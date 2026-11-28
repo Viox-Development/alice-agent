@@ -7,7 +7,10 @@ can read [CONTRIBUTING.md](CONTRIBUTING.md); everything here applies to them too
 
 - Issues labeled **good first issue** and **help wanted** are written to be picked up as they are: each names the
   files, what to change and what "done" means. Start there.
-- Comment on the issue before you start, so two people (or agents) don't do the same work.
+- **Claim the issue before you write any code.** Read its assignees and comments first: if it is assigned, or
+  someone has commented that they're working on it, pick another issue. Otherwise comment that you're taking it (or
+  which part) and wait to be assigned. A pull request for an issue someone else claimed is closed as a duplicate,
+  however good it is. A claim with no pull request or update after a week is free to take again.
 - One issue per pull request. Anything you notice on the way goes in a new issue, not in the same pull request.
 
 ## Set up and check
