@@ -65,7 +65,7 @@ def network_mismatch(host: str, me: str | None = None) -> str | None:
         if ip.startswith("10.2.0.") else ""
     return _("{ip} is not on the computer's network (computer {me}).{vpn} Turn off the VPN on the phone and "
              "make sure the phone is on the same Wi-Fi; the Wireless debugging screen should show an address "
-             "starting with {prefix}.", ip=ip, me=me, vpn=vpn, prefix=me.rsplit(".", 1)[0])
+             "starting with {prefix}.x", ip=ip, me=me, vpn=vpn, prefix=me.rsplit(".", 1)[0])
 
 
 def port_open(host: str, port: int, timeout: float = 0.4) -> bool:
