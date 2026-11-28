@@ -199,3 +199,19 @@ def test_assistant_writes_decision_next_to_recent_audio(tmp_path, monkeypatch):
     va.handle_audio(_audio(), direct=False)
     (reason, path), = seen
     assert reason == "uyandirma_yok" and json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))["head"]
+
+
+def test_format_report_follows_the_interface_language(monkeypatch):
+    from alice import i18n
+
+    rep = {"n": 2, "rows": [], "false_wakes": [], "false_wakes_strong": [], "neg": 0, "neg_hours": 0.0,
+           "pos": 0, "missed": [], "user_min": None, "other_max": None, "unstable": [], "p50_ms": 0.0,
+           "p95_ms": 0.0}
+    monkeypatch.setenv("ALICE_LANG", "en")
+    english = corpus.format_report(rep)
+    assert "Corpus: 2 recordings" in english
+    assert "False wakes" in english
+    monkeypatch.setenv("ALICE_LANG", "tr")
+    turkish = corpus.format_report(rep)
+    assert "Korpus: 2 kayıt" in turkish
+    assert "Yanlış uyanma" in turkish

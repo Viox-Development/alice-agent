@@ -20,6 +20,7 @@ about half the time).
 
 from __future__ import annotations
 
+from alice.i18n import _
 import json
 import os
 import threading
@@ -285,11 +286,11 @@ class Collector:
         if label is None or not self._pending:
             return
         while self._pending and correction(self._pending[-1][2]):
-            _, cid, _ = self._pending.pop()  # correction sentence: said to ALICE, a correct wake
+            _ignored, cid, _ignored2 = self._pending.pop()  # correction sentence: said to ALICE, a correct wake
             relabel(cid, self.base, confidence="guclu", note="düzeltme cümlesi")
         if not self._pending:
             return
-        _, cid, _ = self._pending.pop()
+        _ignored, cid, _ignored2 = self._pending.pop()
         fields: dict[str, Any] = {"label": label, "note": text[:160],
                                   "confidence": "zayif" if label == "belirsiz" else "guclu"}
         if label == "uyanmamaliydi":
@@ -465,7 +466,7 @@ def evaluate(cases: list[Case], va, base: Path | None = None, runs: int = 1,
     rows = []
     for i, c in enumerate(cases):
         progress(i, len(cases))
-        ds = [replay(c, va, base) for _ in range(max(1, runs))]
+        ds = [replay(c, va, base) for _ignored in range(max(1, runs))]
         woke = sum(d.woke for d in ds) * 2 > len(ds)
         rows.append({"id": c.id, "label": c.label, "bucket": c.bucket, "confidence": c.confidence,
                      "expect": expected(c), "woke": woke, "reason": ds[0].reason, "spk": ds[0].spk,
@@ -498,26 +499,34 @@ def format_report(rep: dict[str, Any], threshold: float | None = None) -> str:
     rows = rep["rows"]
     conf = {k: sum(r["confidence"] == k for r in rows) for k in ("kesin", "guclu", "zayif")}
     unsure = sum(r["expect"] is None for r in rows)
-    lines = [f"Korpus: {rep['n']} kayıt (kesin {conf['kesin']}, güçlü {conf['guclu']}, zayıf {conf['zayif']}, "
-             f"belirsiz {unsure})" + (f", ses izi eşiği {threshold:.2f}" if threshold is not None else "")]
+    header = _("Corpus: {n} recordings (certain {certain}, strong {strong}, weak {weak}, unsure {unsure})",
+               n=rep["n"], certain=conf["kesin"], strong=conf["guclu"], weak=conf["zayif"], unsure=unsure)
+    if threshold is not None:
+        header += _(", voice print threshold {threshold}", threshold=f"{threshold:.2f}")
+    lines = [header]
     fa_h = len(rep["false_wakes"]) / rep["neg_hours"] if rep["neg_hours"] else 0.0
-    lines.append(f"Yanlış uyanma : {len(rep['false_wakes'])}/{rep['neg']} (güçlülerde {len(rep['false_wakes_strong'])}; "
-                 f"saatte {fa_h:.1f}, olumsuz ses {rep['neg_hours'] * 60:.1f} dk)")
+    lines.append(_("False wakes    : {n}/{total} ({strong} on strong; {per_hour:.1f}/h, {minutes:.1f} min of negative audio)",
+                   n=len(rep["false_wakes"]), total=rep["neg"], strong=len(rep["false_wakes_strong"]),
+                   per_hour=fa_h, minutes=rep["neg_hours"] * 60))
     if rep["pos"]:
-        lines.append(f"Kaçan uyanma  : {len(rep['missed'])}/{rep['pos']} (%{100 * len(rep['missed']) / rep['pos']:.0f})")
+        lines.append(_("Missed wakes   : {n}/{total} ({percent:.0f}%)",
+                       n=len(rep["missed"]), total=rep["pos"], percent=100 * len(rep["missed"]) / rep["pos"]))
     else:
-        lines.append("Kaçan uyanma  : ölçülemiyor (korpusta henüz 'uyanmalıydı' kaydı yok)")
+        lines.append(_("Missed wakes   : not measurable (no 'should have woken' recording in the corpus yet)"))
     if rep["user_min"] is not None or rep["other_max"] is not None:
         um = f"{rep['user_min']:.3f}" if rep["user_min"] is not None else "-"
         om = f"{rep['other_max']:.3f}" if rep["other_max"] is not None else "-"
-        lines.append(f"Ses izi       : kullanıcı en düşük {um} | başka biri en yüksek {om}")
-    lines.append(f"Kararsız      : {len(rep['unstable'])}/{rep['n']}")
-    lines.append(f"Süre          : kayıt başına p50 {rep['p50_ms'] / 1000:.1f} sn, p95 {rep['p95_ms'] / 1000:.1f} sn")
+        lines.append(_("Voice print    : user min {user_min} | other speaker max {other_max}",
+                       user_min=um, other_max=om))
+    lines.append(_("Unstable       : {n}/{total}", n=len(rep["unstable"]), total=rep["n"]))
+    lines.append(_("Duration       : p50 {p50:.1f} s per recording, p95 {p95:.1f} s",
+                   p50=rep["p50_ms"] / 1000, p95=rep["p95_ms"] / 1000))
     bad = [r for r in rows if r["expect"] is not None and r["woke"] != r["expect"]]
     for r in bad[:30]:
-        want = "uyanmalıydı" if r["expect"] else "uyanmamalıydı"
-        spk = f", ses izi {r['spk']:.3f}" if r["spk"] is not None else ""
-        lines.append(f"  ✗ {r['id']}  {want}, karar: {r['reason']}{spk} ({r['confidence']})")
+        want = _("should have woken") if r["expect"] else _("should not have woken")
+        spk = _(" voice print {spk:.3f}", spk=r["spk"]) if r["spk"] is not None else ""
+        lines.append(_("  ✗ {id}  {want}, decision: {reason}{spk} ({confidence})",
+                       id=r["id"], want=want, reason=r["reason"], spk=spk, confidence=r["confidence"]))
     return "\n".join(lines)
 
 
