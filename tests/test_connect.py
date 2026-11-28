@@ -262,7 +262,7 @@ def test_yerlesik_arac_adi_cakisirsa_atlanir(monkeypatch, tmp_path):
     notes: list[str] = []
     tools = connector_tools(make_config({"brain": ["a:m"]}), notes.append, reserved={"web_search"})
     assert "web_search" not in {t.name for t in tools}
-    assert any("zaten bir araç adı" in n for n in notes)
+    assert any("already a tool name" in n for n in notes)
 
 
 def test_baglanti_araclari_connect_grubunda():

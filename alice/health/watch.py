@@ -11,6 +11,12 @@ import time
 from pathlib import Path
 from typing import Any
 
+from alice.i18n import _
+
+from alice.i18n import _
+
+from alice.i18n import _
+
 from alice.config import alice_home
 from alice.core.store import Store
 
@@ -136,11 +142,11 @@ def cadence(store: Store, key: str = "watch.hr", since_hours: float = 24) -> dic
         med = statistics.median(gaps) if gaps else None
         out["median_gap_s"] = med
         if med is not None:
-            out["verdict"] = ("canlı (birkaç saniyede bir): uçuşta anlık tepki mümkün" if med <= 15 else
-                              "birkaç dakikada bir: gün içi takip, uyarılar ve uçuş grafiği mümkün" if med <= 900 else
-                              "seyrek: sadece günlük özetler için yeterli")
+            out["verdict"] = (_("live (every few seconds): instant feedback during a flight") if med <= 15 else
+                              _("every few minutes: day tracking, alerts and a flight graph") if med <= 900 else
+                              _("sparse: enough for daily summaries only"))
     else:
-        out["verdict"] = "veri yok ya da çok az"
+        out["verdict"] = _("no data or too little data")
     return out
 
 
