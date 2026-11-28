@@ -653,3 +653,57 @@ def test_failsafe_corners_cover_all_monitors(monkeypatch):
     corners = computer._desktop_corners()
     assert (0, 0) not in corners  # the gap between two monitors, where the mouse can rest
     assert corners == [(-3440, 0), (-3440, 1439), (3439, 0), (3439, 1439)]
+
+
+
+def test_start_apps_windows_parses_tab_lines_and_caches(monkeypatch):
+    monkeypatch.setattr(desktop, "IS_WIN", True)
+    monkeypatch.setattr(desktop, "_START_APPS", None)
+    calls = []
+
+    class Out:
+        returncode = 0
+        stdout = ("Notepad\tMicrosoft.Windows.Notepad\n"
+                  "WhatsApp\tWhatsApp.123\n"
+                  "  \t\n"
+                  "NoAppId\t\n").encode("utf-8")
+
+    def fake_run(*args, **kwargs):
+        calls.append(args)
+        return Out()
+
+    monkeypatch.setattr(desktop.subprocess, "run", fake_run)
+    expected = [("Notepad", "Microsoft.Windows.Notepad"), ("WhatsApp", "WhatsApp.123")]
+    assert desktop.start_apps() == expected
+    assert desktop.start_apps() == expected  # cache, no second PowerShell call
+    assert len(calls) == 1
+    assert desktop.start_apps(refresh=True) == expected
+    assert len(calls) == 2
+
+
+def test_start_apps_windows_failed_run_caches_empty(monkeypatch):
+    monkeypatch.setattr(desktop, "IS_WIN", True)
+    monkeypatch.setattr(desktop, "_START_APPS", None)
+    calls = []
+
+    class Out:
+        returncode = 1
+        stdout = b"Notepad\tMicrosoft.Windows.Notepad\n"
+
+    def fake_run(*args, **kwargs):
+        calls.append(args)
+        return Out()
+
+    monkeypatch.setattr(desktop.subprocess, "run", fake_run)
+    assert desktop.start_apps() == []
+    assert desktop.start_apps() == []  # the empty result is cached too
+    assert len(calls) == 1
+
+
+def test_open_app_missing_file_path_is_refused(monkeypatch):
+    monkeypatch.setattr(desktop, "IS_WIN", True)
+    launched = []
+    monkeypatch.setattr(desktop.os, "startfile", lambda p: launched.append(p), raising=False)
+    with pytest.raises(ToolError, match="file not found"):
+        desktop.open_app("/this-path-does-not-exist/alice/missing.txt")
+    assert launched == []
