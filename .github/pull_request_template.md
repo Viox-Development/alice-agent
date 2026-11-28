@@ -8,6 +8,7 @@
 
 ## Checklist
 
+- [ ] I commented on the issue before starting, and nobody else had claimed it.
 - [ ] The change is focused on one thing.
 - [ ] `ruff check alice tests` passes.
 - [ ] Related tests pass, and I added a test for the change.
