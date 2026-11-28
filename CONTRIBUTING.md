@@ -5,7 +5,8 @@ Thanks for your interest in ALICE! Bug fixes, tests, documentation, and new tool
 ## Your first pull request in a few steps
 
 1. Pick an issue labeled [good first issue](https://github.com/Viox-Development/alice-agent/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
-   and comment that you're on it. Each one names the files, what to change and when it's done.
+   that nobody has claimed yet, and **comment that you're on it before you start**. Each one names the files, what
+   to change and when it's done.
 2. Fork, clone and set up (any of Windows, Linux or macOS; no API key needed for the tests):
    `pip install -e ".[dev]"`, then `python -m pytest -q -n auto` should pass.
 3. Make the change with a test, run `ruff check alice tests` and the related tests.
@@ -15,8 +16,11 @@ Working with an AI coding agent? Point it at [AGENTS.md](AGENTS.md): setup, chec
 
 ## Before you start
 
-- Look for issues labeled **good first issue** or **help wanted**. Comment on the issue so others know you are
-  working on it.
+- Look for issues labeled **good first issue** or **help wanted**.
+- **Claim the issue first.** Comment on it ("I'll take this", or which part you take if it is split), and we'll
+  assign it to you. Before you claim one, check that it isn't assigned to someone and that nobody has commented
+  that they're on it. If two pull requests do the same work, we can only merge one, and the other person's time is
+  lost. A claim with no pull request or update after a week is free to take again.
 - For larger changes, open an issue first and describe what you plan to do. This avoids work that cannot be merged.
 - Please write issues, pull requests, commit messages, and new code comments in English.
 
