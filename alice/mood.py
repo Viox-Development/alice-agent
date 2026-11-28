@@ -50,9 +50,11 @@ def heard_lines(path: Path, since: float) -> list[str]:
             continue
         if ts < since:
             continue
-        if "duyulan:" in ln:
-            out.append(ln.split("duyulan:", 1)[1].split("|", 1)[0])
-        elif "uyandırma yok" in ln or " uyandı " in ln:
+        # Old Turkish markers stay readable after the voice log switches to English.
+        if "duyulan:" in ln or "heard:" in ln:
+            marker = "duyulan:" if "duyulan:" in ln else "heard:"
+            out.append(ln.split(marker, 1)[1].split("|", 1)[0])
+        elif any(k in ln for k in ("uyandırma yok", " uyandı ", "no wake", " woke ")):
             out.append(ln.split("]:", 1)[-1])
     return out
 
