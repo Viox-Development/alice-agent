@@ -183,3 +183,48 @@ def test_concurrent_state_writes_do_not_fail_or_leave_temp_files(tmp_path):
     # One of the writers sharing "kairos.tmp" got a FileNotFoundError.
     assert errors == [] and kairos.load_state(p)["n"] == 29
     assert [x.name for x in tmp_path.iterdir()] == ["kairos.json"]
+
+
+
+def test_until_tomorrow_before_and_after_the_wake_hour():
+    before = datetime(2026, 11, 13, 6, 0).timestamp()
+    after = datetime(2026, 11, 13, 9, 0).timestamp()
+    assert abs(kairos.Kairos._until_tomorrow(before) - 90 * 60) < 1
+    assert abs(kairos.Kairos._until_tomorrow(after) - 22.5 * 3600) < 1
+
+
+def test_save_state_retries_a_permission_error(tmp_path, monkeypatch):
+    real_replace = kairos.os.replace
+    calls = []
+
+    def flaky_replace(src, dst):
+        calls.append(dst)
+        if len(calls) == 1:
+            raise PermissionError("file briefly locked")
+        return real_replace(src, dst)
+
+    sleeps = []
+    monkeypatch.setattr(kairos.os, "replace", flaky_replace)
+    monkeypatch.setattr(kairos.time, "sleep", lambda n: sleeps.append(n))
+    path = tmp_path / "state.json"
+    kairos.save_state({"next": 123}, path)
+    assert kairos.load_state(path) == {"next": 123}
+    assert len(calls) == 2 and sleeps == [0.05]
+    assert list(tmp_path.glob(".kairos-*.tmp")) == []
+
+
+def test_context_survives_failing_idle_and_memory(tmp_path):
+    def boom():
+        raise RuntimeError("no idle information")
+
+    class BadMemory:
+        def due_followups(self, now):
+            raise RuntimeError("memory unavailable")
+        def followups(self):
+            raise RuntimeError("memory unavailable")
+
+    k = kairos.Kairos(cfg(), runner=lambda p: ("", None), clock=Clock(noon()),
+                      idle=boom, memory=lambda: BadMemory(), policy=lambda: Policy("normal", "all"),
+                      path=tmp_path / "k.json")
+    text = k.context(noon(), {})
+    assert "Mode: normal" in text
