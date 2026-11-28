@@ -574,7 +574,8 @@ class Chatterbox:
             raise TTSError(f"local voice server error: {e}") from e
         if r.status_code != 200:
             try:
-                msg = r.json().get("error", r.text)
+                data = r.json()
+                msg = data.get("error", r.text) if isinstance(data, dict) else r.text
             except ValueError:
                 msg = r.text
             raise TTSError(f"chatterbox: {str(msg)[:200]}")
