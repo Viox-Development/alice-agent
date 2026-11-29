@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import time
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -198,3 +200,58 @@ def test_state_is_written_atomically_and_retries_locked_target(monkeypatch):
         night._save_state(told="x")
     assert json.loads(night.state_path().read_text(encoding="utf-8"))["told"] == "2026-11-15"  # the old version is intact
     assert [p.name for p in night.state_path().parent.iterdir() if p.name.endswith(".tmp")] == []
+
+def test_struggles_reads_recent_sessions_and_skips_broken_files(tmp_path):
+    d = tmp_path / "sessions"
+    d.mkdir()
+    now = time.time()
+    calls = [{"function": {"name": "ask", "arguments": {"q": "x"}}} for _ in range(night.STUCK_REPEAT)]
+    msgs = [{"role": "user", "content": "Find the file"},
+            {"role": "assistant", "tool_calls": calls},
+            {"role": "user", "content": "yine saçmaladı"}]
+    (d / "recent.json").write_text(json.dumps({"messages": msgs}, ensure_ascii=False), encoding="utf-8")
+    (d / "broken.json").write_text("{not json", encoding="utf-8")
+    (d / "wrong.json").write_text(json.dumps({"messages": "not a list"}), encoding="utf-8")
+    old = d / "old.json"
+    old.write_text(json.dumps({"messages": msgs}, ensure_ascii=False), encoding="utf-8")
+    os.utime(old, (now - 200000, now - 200000))
+    found = night.struggles(d, now - 86400)
+    assert len(found) == 2
+    assert any("Repeated the same step" in f.title for f in found)
+    assert any("wasn't happy" in f.title for f in found)
+
+
+def test_analyze_combines_findings_and_tolerates_missing_logs(tmp_path, monkeypatch):
+    now = time.time()
+    monkeypatch.setattr(night, "broken_tools", lambda: [])
+    store = Store([ev(now - 10, kind="error", title="boom") for _ in range(3)])
+    voice = tmp_path / "voice.log"
+    voice.write_text("", encoding="utf-8")
+    core = tmp_path / "core.log"
+    tb = "Traceback (most recent call last):\n  File \"x.py\", line 1, in <module>\nValueError: kötü\n"
+    core.write_text(tb * 3, encoding="utf-8", newline="\n")
+    found = night.analyze(store, now, voice_log=voice, core_log=core, sessions=tmp_path / "no-sessions")
+    assert any(f.kind == "error" for f in found)
+    assert any("Repeated crash" in f.title for f in found)
+    missing = night.analyze(Store([]), now, voice_log=tmp_path / "missing.log",
+                            core_log=tmp_path / "missing-core.log", sessions=tmp_path / "no-sessions")
+    assert missing == []
+
+
+def test_night_cmd_prints_the_rendered_report(monkeypatch, capsys):
+    class FakeStore:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    report = {"date": "2026-11-28", "findings": [], "insights": [], "tomorrow": [], "path": "/tmp/night.md"}
+    from alice.core import store as store_module
+
+    monkeypatch.setattr(store_module, "Store", FakeStore)
+    monkeypatch.setattr(night, "run", lambda *a, **kw: report)
+    assert night.night_cmd([]) == 0
+    out = capsys.readouterr().out
+    assert "Night report: 2026-11-28" in out
+    assert "/tmp/night.md" in out

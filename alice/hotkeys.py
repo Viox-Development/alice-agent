@@ -22,6 +22,8 @@ import threading
 import time
 from typing import Callable
 
+from alice.i18n import _
+
 IS_WIN = sys.platform == "win32"
 
 MODS = {"ctrl": 0x2, "control": 0x2, "alt": 0x1, "shift": 0x4, "cmd": 0x8, "win": 0x8, "super": 0x8}
@@ -155,16 +157,16 @@ def wayland_session() -> bool:
 def pynput_problem() -> str:
     """Why pynput global shortcuts cannot work here ("" if they can)."""
     if wayland_session():
-        return ("Wayland oturumunda programlar başka pencerelerdeki tuşları dinleyemez; kısayolu masaüstünün klavye "
-                "ayarlarında `alice quick --open` komutuna bağla")
+        return _("Wayland sessions do not let programs listen to keys in other windows; bind the shortcut to "
+                 "`alice quick --open` in your desktop's keyboard settings")
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
-        return "X ekranı yok (DISPLAY boş): kısayollar masaüstü oturumu içinde çalışır"
+        return _("No X display (DISPLAY is empty): shortcuts work only inside a desktop session")
     try:
         import pynput.keyboard  # noqa: F401
     except ImportError:
-        return 'pynput yok: pip install "alice-harness[voice]"'
+        return _("pynput is missing: pip install \"alice-harness[voice]\"")
     except Exception as e:  # noqa: BLE001 - pynput raises at import when it can't reach the display server
-        return f"pynput başlatılamadı: {e}"
+        return _("pynput could not start: {e}", e=e)
     return ""
 
 
@@ -187,7 +189,7 @@ class PynputHotkeys:
             self._listener.daemon = True
             self._listener.start()
         except Exception as e:  # noqa: BLE001 - bad combo text or the display server refused
-            self.problem = f"kısayollar başlatılamadı: {e}"
+            self.problem = _("Shortcuts could not start: {e}", e=e)
             self._listener = None
             return False
         return True

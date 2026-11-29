@@ -78,8 +78,8 @@ def install(emit: Callable[[str], None] = print, run=None) -> Path:
                              "reopen PowerShell and try again)"))
     cmd, ver = found
     if ver != "3.11":
-        emit(f"Not: Python {ver} kullanılacak; Chatterbox en sorunsuz 3.11'de kuruluyor. Sorun çıkarsa: "
-             "winget install Python.Python.3.11")
+        emit(_("Note: Python {ver} will be used; Chatterbox installs most smoothly on 3.11. If there is a "
+                "problem: winget install Python.Python.3.11", ver=ver))
     d = venv_dir()
     py = venv_python(d)
     if not py.exists():
@@ -99,7 +99,7 @@ def install(emit: Callable[[str], None] = print, run=None) -> Path:
         version = info.split()[0].split("+")[0]
         audio_ver = _out([str(py), "-c", "import torchaudio; print(torchaudio.__version__.split('+')[0])"])
         for idx in CUDA_INDEXES:
-            emit(f"ekran kartı için CUDA'lı PyTorch {version} deneniyor ({idx})")
+            emit(_("trying CUDA-enabled PyTorch {version} for the graphics card ({idx})", version=version, idx=idx))
             pkgs = [f"torch=={version}"] + ([f"torchaudio=={audio_ver}"] if audio_ver else [])
             if run(pip + ["install", "--force-reinstall", "--no-deps", *pkgs, "--index-url",
                           f"https://download.pytorch.org/whl/{idx}"]) == 0:
@@ -115,8 +115,8 @@ def install(emit: Callable[[str], None] = print, run=None) -> Path:
     if run(pip + ["install", "openai-whisper", "-c", str(cons)]) != 0:
         emit(_("Warning: could not install Whisper; the voice will be checked with Groq (or by length)."))
     if _out([str(py), "-c", "from chatterbox.mtl_tts import ChatterboxMultilingualTTS; print('ok')"]) != "ok":
-        raise RuntimeError("Chatterbox kuruldu ama içe aktarılamıyor. Şunu çalıştırıp çıktıyı gönder: "
-                           f'"{py}" -c "from chatterbox.mtl_tts import ChatterboxMultilingualTTS"')
+        raise RuntimeError(_("Chatterbox installed but cannot be imported. Run this and send me the output: {cmd}",
+                             cmd=f'"{py}" -c "from chatterbox.mtl_tts import ChatterboxMultilingualTTS"'))
     set_config_value("voice", "local_python", str(py))
     set_config_value("voice", "tts_local", "chatterbox")
     return py

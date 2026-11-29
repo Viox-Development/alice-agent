@@ -154,7 +154,9 @@ def recent_feedback(n: int = 20) -> list[dict[str, Any]]:
     return out
 
 
-_LOG_RX = [re.compile(r"live \[[^\]]*\] duyulan: (.*?) \| cevap:"), re.compile(r"duyulan \[[^\]]*\](?: \(doğrudan\))?: (.*)$")]
+# Turkish markers are kept so `alice eval --from-log` still reads logs written before the English switch.
+_LOG_RX = [re.compile(r"live \[[^\]]*\] (?:duyulan|heard): (.*?) \|(?: cevap:| answer:)"),
+           re.compile(r"(?:duyulan|heard) \[[^\]]*\](?: \((?:doğrudan|direct)\))?: (.*)$")]
 
 
 def sayings_from_log(n: int = 20) -> list[str]:
@@ -165,7 +167,7 @@ def sayings_from_log(n: int = 20) -> list[str]:
         return []
     out: list[str] = []
     for line in reversed(lines):
-        if "gürültü sayıldı" in line:
+        if "gürültü sayıldı" in line or "counted as noise" in line:  # old Turkish marker stays readable
             continue
         for rx in _LOG_RX:
             m = rx.search(line)

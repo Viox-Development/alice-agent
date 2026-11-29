@@ -145,7 +145,8 @@ def false_wakes(lines: list[str], day: str) -> Finding | None:
     """voice.log: lines where "uyandı" (woke up) was logged but the spoken text does not contain Alice."""
     n, examples = 0, []
     for ln in lines:
-        if not ln.startswith(day) or " uyandı " not in ln:
+        # " uyandı " is the old Turkish marker; " woke " is the English one.
+        if not ln.startswith(day) or not any(k in ln for k in (" uyandı ", " woke ")):
             continue
         said = ln.split("]:", 1)[-1].strip()
         if re.search(r"\b(alice|alis|alıs|elis|alisa)", said, re.I):

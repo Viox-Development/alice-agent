@@ -7,6 +7,7 @@ from typing import Any
 from alice.connect import verify
 from alice.connect.manifest import Manifest
 from alice.connect.runner import ConnectError, call, ready, render
+from alice.i18n import _
 from alice.tools.base import NETWORK, READ, SEND, WRITE, Tool, ToolContext, ToolError, ToolResult
 
 TYPES = {"string": "string", "integer": "integer", "number": "number", "boolean": "boolean", "array": "array"}
@@ -88,7 +89,7 @@ def connector_tools(cfg: Any = None, emit: Any = None, reserved: set[str] | None
     for m in manifests.values():
         if reserved and m.name in reserved:
             if emit:
-                emit(f"bağlantı atlandı: '{m.name}' zaten bir araç adı")
+                emit(_("Skipped connection: '{name}' is already a tool name", name=m.name))
             continue
         out.append(ConnectTool(m))
     groups.register_connect(t.name for t in out)  # collect them under the "connect" group

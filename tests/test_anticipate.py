@@ -87,7 +87,7 @@ def test_session_lines_use_first_user_message(tmp_path):
     (tmp_path / "20261003-071500.json").write_text(json.dumps({"messages": [
         {"role": "user", "content": "hava nasıl"}, {"role": "assistant", "content": "x"}]}), encoding="utf-8")
     (tmp_path / "bozuk.json").write_text("{", encoding="utf-8")
-    assert a.session_lines(tmp_path) == ["2026-10-03 07:15:00 sohbet duyulan: hava nasıl"]
+    assert a.session_lines(tmp_path) == ["2026-10-03 07:15:00 chat heard: hava nasıl"]
 
 
 def test_game_update_prep_does_not_erase_dnd_note_written_meanwhile(tmp_path, monkeypatch):

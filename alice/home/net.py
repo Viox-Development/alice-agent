@@ -10,6 +10,8 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from alice.i18n import _
+
 
 def run(cmd: list[str], timeout: float = 15, encoding: str | None = None) -> subprocess.CompletedProcess:
     """Run the command; on Windows decode with the console code page (so Turkish netsh/powercfg output is not garbled).
@@ -55,11 +57,11 @@ def network_mismatch(host: str, me: str | None = None) -> str | None:
         return None
     if ipaddress.ip_network(f"{me}/16", strict=False) == ipaddress.ip_network(f"{ip}/16", strict=False) or a == b:
         return None
-    vpn = " 10.2.0.x adresi tipik olarak telefonda açık bir VPN'in (ör. Proton VPN) adresidir." \
+    vpn = _(" A 10.2.0.x address is typically a VPN open on the phone (e.g. Proton VPN).") \
         if ip.startswith("10.2.0.") else ""
-    return (f"{ip} bilgisayarın ağında değil (bilgisayar {me}).{vpn} Telefonda VPN'i kapat, telefonun da aynı Wi-Fi'a "
-            f"bağlı olduğundan emin ol; Kablosuz hata ayıklama ekranında {me.rsplit('.', 1)[0]}.x ile başlayan "
-            "adres görünmeli.")
+    return _("{ip} is not on the computer's network (computer {me}).{vpn} Turn off the VPN on the phone and "
+             "make sure the phone is on the same Wi-Fi; the Wireless debugging screen should show an address "
+             "starting with {prefix}.x", ip=ip, me=me, vpn=vpn, prefix=me.rsplit(".", 1)[0])
 
 
 def port_open(host: str, port: int, timeout: float = 0.4) -> bool:
