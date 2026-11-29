@@ -21,10 +21,12 @@ categories:
     exclusive: true
     when:
       labels: [bug]
+  # Only real security fixes. "security-sensitive" is added by the labeler to any PR that touches those files (docs and
+  # tests included), so it would put unrelated changes under Security.
   - title: "🔒 Security"
     exclusive: true
     when:
-      labels: [security, security-sensitive]
+      labels: [security]
   - title: "📦 Dependencies"
     exclusive: true
     when:
@@ -41,7 +43,8 @@ categories:
   - type: "version-resolver"
     semver-increment: patch
 change-template: "- $TITLE (#$NUMBER, by @$AUTHOR)"
-exclude-contributors: [dependabot, "dependabot[bot]", "github-actions[bot]"]
+# Automated commit authors are left out of the thanks line.
+exclude-contributors: [dependabot, "dependabot[bot]", "github-actions[bot]", claude]
 template: |
   ## Changes
 
