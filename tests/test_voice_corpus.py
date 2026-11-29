@@ -202,8 +202,6 @@ def test_assistant_writes_decision_next_to_recent_audio(tmp_path, monkeypatch):
 
 
 def test_format_report_follows_the_interface_language(monkeypatch):
-    from alice import i18n
-
     rep = {"n": 2, "rows": [], "false_wakes": [], "false_wakes_strong": [], "neg": 0, "neg_hours": 0.0,
            "pos": 0, "missed": [], "user_min": None, "other_max": None, "unstable": [], "p50_ms": 0.0,
            "p95_ms": 0.0}

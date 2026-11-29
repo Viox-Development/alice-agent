@@ -20,7 +20,6 @@ about half the time).
 
 from __future__ import annotations
 
-from alice.i18n import _
 import json
 import os
 import threading
@@ -29,6 +28,8 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
+
+from alice.i18n import _
 
 LABELS = ("uyanmaliydi", "uyanmamaliydi", "belirsiz", "yanlis_dokum")
 STRONG = ("kesin", "guclu")
