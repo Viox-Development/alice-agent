@@ -542,3 +542,82 @@ def test_verified_user_can_interrupt_alice():
     types = [m.get("type") for m in ws.sent]
     assert types.count("response.cancel") == 1 and out.cleared == 1  # one cancel per response
     assert "input_audio_buffer.append" in types
+
+
+# Helpers around the realtime loop (#477): plain data in, data out, so no network or audio is needed.
+
+
+def _fake_tool(name):
+    def spec():
+        return {"function": {"name": name, "description": "A fake tool",
+                             "parameters": {"type": "object", "properties": {"x": {"type": "string"}}}}}
+    return NS(spec=spec)
+
+
+def test_history_text_drops_old_turns_respects_limit_and_omits_empty_reply():
+    s = make_session(live_history_minutes=5)
+    now = time.time()
+    s._history = [(now - 600, "too old", "old"), (now - 100, "first", "answer"), (now - 50, "second", "")]
+    text = s.history_text()
+    assert "too old" not in text
+    assert "first" in text and "answer" in text
+    second = [line for line in text.splitlines() if "second" in line]
+    assert len(second) == 1 and "/ Sen:" not in second[0]
+    limited = s.history_text(limit=1)
+    assert "second" in limited and "first" not in limited
+
+
+def test_remember_appends_reply_to_last_turn_and_caps_history():
+    s = make_session()
+    s._remember("  hello  ", "  hi  ", [])
+    assert len(s._history) == 1 and s._history[0][1] == "hello" and s._history[0][2] == "hi"
+    s._remember("", "again", [])
+    assert len(s._history) == 1 and s._history[0][2] == "hi again"
+    for i in range(25):
+        s._remember(f"turn {i}", "", [])
+    assert len(s._history) == 20 and s._history[-1][1] == "turn 24"
+
+
+def test_tool_specs_skip_mcp_and_loader_and_respect_allowlist():
+    s = make_session(live_realtime_tools="*")
+    s.agent.tools = {"weather": _fake_tool("get_weather"), "mcp__x": _fake_tool("mcp_tool"),
+                     "load_tools": _fake_tool("load_tools")}
+    names = [item["name"] for item in s._tool_specs()]
+    assert "think" in names and "get_weather" in names
+    assert "mcp_tool" not in names and "load_tools" not in names
+    s.allowed_tools = {"weather"}
+    names = [item["name"] for item in s._tool_specs()]
+    assert "get_weather" in names
+    s.allowed_tools = {"something_else"}
+    assert "get_weather" not in [item["name"] for item in s._tool_specs()]
+    s.think = False
+    assert "think" not in [item["name"] for item in s._tool_specs()]
+
+
+def test_instructions_trim_long_base_but_keep_history_and_live_prompt():
+    s = make_session()
+    s.agent.messages[0]["content"] = "BASE " * 5000
+    s._history = [(time.time(), "MARKER_HISTORY", "reply")]
+    text = s._instructions()
+    assert len(text) < 12500
+    assert live_chatgpt.realtime_prompt(s.language) in text
+    assert "MARKER_HISTORY" in text
+    assert "BASE " * 5000 not in text
+
+
+def test_think_role_without_router_is_none_and_chain_is_deduplicated():
+    s = make_session()
+    assert s._think_role() is None
+    router = NS(role_overrides={}, auto_chain=lambda kind: ["m1", "m2", "m1"],
+                chain=lambda kind: ["m2", "m3"])
+    s.agent.router = router
+    s.think_models = []
+    assert s._think_role() == RealtimeSession.THINK_ROLE
+    assert router.role_overrides[RealtimeSession.THINK_ROLE] == ["m1", "m2", "m3"]
+
+
+def test_decode_accepts_str_and_bytes_but_ignores_garbage():
+    assert RealtimeSession._decode('{"type": "x"}') == {"type": "x"}
+    assert RealtimeSession._decode(b'{"n": 1}') == {"n": 1}
+    for bad in ("not json", "[1, 2]", None, b"\xff\xfe"):
+        assert RealtimeSession._decode(bad) == {}
