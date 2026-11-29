@@ -1383,7 +1383,21 @@ class AppState:
         return {"ok": False, "error": _("unknown action: {action}", action=action)}
 
     # ------------------------------------------------------------------ Voice tab
-    PREVIEW_TEXT = "Selam, ben Alice. Bugün ne yapıyoruz? İstersen önce şu indirmeleri bir toparlayayım."
+    # One short sample per speech language: a Turkish sample should not be played to an English speaker.
+    PREVIEW_TEXTS = {
+        "en": "Hi, I'm Alice. What are we doing today? Want me to grab some water first?",
+        "tr": "Selam, ben Alice. Bugün ne yapıyoruz? İstersen önce şu indirmeleri bir toparlayayım.",
+    }
+
+    @staticmethod
+    def preview_text(language: str) -> str:
+        """Sample sentence for a speech language, with English as the fallback for unknown ones."""
+        return AppState.PREVIEW_TEXTS.get(language) or AppState.PREVIEW_TEXTS["en"]
+
+    @staticmethod
+    def preview_path(name: str, language: str) -> Path:
+        """Cache file per voice and language so a sample made in one language is never reused in another."""
+        return alice_home() / "voice" / "previews" / f"{name}-{language}.wav"
 
     def voice_view(self) -> dict[str, Any]:
         from alice.voice.tts import ALL_GEMINI_VOICES
@@ -1395,20 +1409,22 @@ class AppState:
                 "voices": [{"name": n, "desc": _(d)} for n, d in ALL_GEMINI_VOICES.items()]}
 
     def voice_preview(self, name: str) -> dict[str, Any]:
-        """Short Turkish sample with this voice (wav, base64). Generated once, stored in ~/.alice/voice/previews."""
+        """Short sample in the speech language with this voice (wav, base64), cached per voice and language."""
         import base64
 
+        from alice.i18n import speech_language
         from alice.voice.tts import ALL_GEMINI_VOICES, TTSError, make_cloud
 
         if name not in ALL_GEMINI_VOICES:
             return {"ok": False, "error": _("unknown voice: {name}", name=name)}
-        path = alice_home() / "voice" / "previews" / f"{name}.wav"
+        language = speech_language(self.cfg.data.get("voice", {}).get("language", "auto"))
+        path = self.preview_path(name, language)
         if not path.is_file():
             tts = make_cloud(self.cfg, f"gemini:{name}")
             if tts is None:
                 return {"ok": False, "error": _("a Gemini key is needed for the sample (Connections → Keys)")}
             try:
-                audio = tts.synth(self.PREVIEW_TEXT, "happy")
+                audio = tts.synth(self.preview_text(language), "happy")
             except TTSError as e:
                 return {"ok": False, "error": _("could not make the sample: {error}", error=e)}
             path.parent.mkdir(parents=True, exist_ok=True)
