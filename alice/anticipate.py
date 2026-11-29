@@ -273,7 +273,8 @@ class QuietGame:
 
 
 # --------------------------------------------------------------------- morning
-_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2}):\d{2} .*?duyulan(?: \[[^\]]*\])?: (.*?)(?: \| cevap:|$)")
+# Turkish "duyulan" is kept for old logs; new lines use "heard".
+_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2}):\d{2} .*?(?:duyulan|heard)(?: \[[^\]]*\])?: (.*?)(?: \|(?: cevap:| answer:)|$)")
 
 
 def morning_habits(lines: list[str]) -> tuple[Counter, list[int]]:
@@ -323,7 +324,7 @@ def session_lines(folder: Path | None = None, limit: int = 300) -> list[str]:
                      "")
         if first:
             y, mo, d, h, mi, s = m.groups()
-            out.append(f"{y}-{mo}-{d} {h}:{mi}:{s} sohbet duyulan: {' '.join(first.split())[:200]}")
+            out.append(f"{y}-{mo}-{d} {h}:{mi}:{s} chat heard: {' '.join(first.split())[:200]}")
     return sorted(out)
 
 
