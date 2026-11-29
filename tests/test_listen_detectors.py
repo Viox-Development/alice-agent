@@ -5,8 +5,9 @@ without __init__ and inject fake sessions/models so the buffering, threshold and
 reset logic is covered on every platform.
 """
 
-import numpy as np
 import pytest
+
+np = pytest.importorskip("numpy")  # comes with the voice extras; not installed in CI
 
 import alice.voice.listen as listen
 from alice.voice.listen import SileroVAD, WakeWord, make_vad
