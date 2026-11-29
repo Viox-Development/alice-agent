@@ -307,6 +307,8 @@ def parse_lua_table(text: str) -> Any:
                 continue
             out.append(c)
             i += 1
+        if i >= n:
+            raise LuaError(f"unterminated string at position {i}")
         i += 1
         return "".join(out)
 
@@ -316,12 +318,16 @@ def parse_lua_table(text: str) -> Any:
         close = "]" + m.group(1) + "]"
         start = i + m.end()
         end = text.find(close, start)
+        if end < 0:
+            raise LuaError(f"unterminated long string at position {i}")
         i = end + len(close)
         return text[start:end]
 
     def value():
         nonlocal i
         skip()
+        if i >= n:
+            raise LuaError(f"unexpected end of input at position {i}")
         c = text[i]
         if c == "{":
             return table()
@@ -340,7 +346,7 @@ def parse_lua_table(text: str) -> Any:
             if text.startswith(word, i):
                 i += len(word)
                 return val
-        raise LuaError(f"beklenmeyen karakter {c!r} (konum {i})")
+        raise LuaError(f"unexpected character {c!r} at position {i}")
 
     def table():
         nonlocal i
@@ -349,6 +355,8 @@ def parse_lua_table(text: str) -> Any:
         auto = 1
         while True:
             skip()
+            if i >= n:
+                raise LuaError(f"unexpected end of input at position {i}")
             if text[i] == "}":
                 i += 1
                 break
@@ -369,6 +377,8 @@ def parse_lua_table(text: str) -> Any:
                     out[auto] = value()
                     auto += 1
             skip()
+            if i >= n:
+                raise LuaError(f"unexpected end of input at position {i}")
             if text[i] in ",;":
                 i += 1
         return out
