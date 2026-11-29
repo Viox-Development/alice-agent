@@ -115,8 +115,8 @@ def install(emit: Callable[[str], None] = print, run=None) -> Path:
     if run(pip + ["install", "openai-whisper", "-c", str(cons)]) != 0:
         emit(_("Warning: could not install Whisper; the voice will be checked with Groq (or by length)."))
     if _out([str(py), "-c", "from chatterbox.mtl_tts import ChatterboxMultilingualTTS; print('ok')"]) != "ok":
-        raise RuntimeError(_("Chatterbox installed but cannot be imported. Run this and send me the output: "
-                             f'"{py}" -c "from chatterbox.mtl_tts import ChatterboxMultilingualTTS"'))
+        raise RuntimeError(_("Chatterbox installed but cannot be imported. Run this and send me the output: {cmd}",
+                             cmd=f'"{py}" -c "from chatterbox.mtl_tts import ChatterboxMultilingualTTS"'))
     set_config_value("voice", "local_python", str(py))
     set_config_value("voice", "tts_local", "chatterbox")
     return py

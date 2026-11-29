@@ -164,7 +164,7 @@ def pynput_problem() -> str:
     try:
         import pynput.keyboard  # noqa: F401
     except ImportError:
-        return 'pynput yok: pip install "alice-harness[voice]"'
+        return _("pynput is missing: pip install \"alice-harness[voice]\"")
     except Exception as e:  # noqa: BLE001 - pynput raises at import when it can't reach the display server
         return _("pynput could not start: {e}", e=e)
     return ""

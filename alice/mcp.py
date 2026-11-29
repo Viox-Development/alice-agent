@@ -29,7 +29,6 @@ from typing import Any, Callable
 from alice import __version__
 from alice.config import Config, alice_home
 from alice.i18n import _
-from alice.i18n import _
 from alice.tools.base import DANGER, EXEC, READ, WRITE, Tool, ToolContext, ToolError, ToolResult
 
 # Trace for swallowed errors: silent by default, visible with `logging.basicConfig(level=logging.DEBUG)`.

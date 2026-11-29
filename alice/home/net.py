@@ -12,10 +12,6 @@ from pathlib import Path
 
 from alice.i18n import _
 
-from alice.i18n import _
-
-from alice.i18n import _
-
 
 def run(cmd: list[str], timeout: float = 15, encoding: str | None = None) -> subprocess.CompletedProcess:
     """Run the command; on Windows decode with the console code page (so Turkish netsh/powercfg output is not garbled).

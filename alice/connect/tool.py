@@ -8,7 +8,6 @@ from alice.connect import verify
 from alice.connect.manifest import Manifest
 from alice.connect.runner import ConnectError, call, ready, render
 from alice.i18n import _
-from alice.i18n import _
 from alice.tools.base import NETWORK, READ, SEND, WRITE, Tool, ToolContext, ToolError, ToolResult
 
 TYPES = {"string": "string", "integer": "integer", "number": "number", "boolean": "boolean", "array": "array"}

@@ -11,14 +11,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-from alice.i18n import _
-
-from alice.i18n import _
-
-from alice.i18n import _
-
 from alice.config import alice_home
 from alice.core.store import Store
+from alice.i18n import _
 
 # Gadgetbridge column -> ALICE key and valid range
 COLUMNS = {
