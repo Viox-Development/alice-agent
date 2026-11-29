@@ -30,7 +30,7 @@ from typing import Any, Callable, Protocol
 import httpx
 
 from alice.config import Config, alice_home
-from alice.i18n import _, edge_voice, speech_language, spoken
+from alice.i18n import _, edge_voice, speech_language, speech_language_name, spoken
 from alice.voice.audio import Audio
 from alice.voice.tone import CHATTERBOX, DIRECTION, EMOTIONS, NAMES_TR
 
@@ -244,13 +244,15 @@ class GeminiTTS:
             return text
         if fmt == "tag":
             return f"[{TAGS.get(emotion, TAGS['calm'])}] {text}"
-        # The spoken text goes under its own heading, in the structure Google recommends.
+        # The spoken text goes under its own heading, in the structure Google recommends. The speech language
+        # follows [voice] language; the tag/plain formats are deliberately language-agnostic.
+        language = speech_language_name()
         return (
             "Synthesize speech for the performance defined below. The audio profile and director's notes are "
             "direction only. Do NOT speak them. Speak ONLY the lines under #### TRANSCRIPT, exactly as written, "
-            "in Turkish.\n\n"
-            "# AUDIO PROFILE\nALICE: a young adult female AI assistant with a calm, warm voice, native Turkish "
-            "speaker.\n\n"
+            f"in {language}.\n\n"
+            "# AUDIO PROFILE\nALICE: a young adult female AI assistant with a calm, warm voice, "
+            f"native {language} speaker.\n\n"
             f"### DIRECTOR'S NOTES\nStyle: {DIRECTION.get(emotion, DIRECTION['calm'])}\n\n"
             f"#### TRANSCRIPT\n{text}")
 

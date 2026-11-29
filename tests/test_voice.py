@@ -93,6 +93,23 @@ def test_gemini_tts_request_and_decode():
         bad.synth("x")
 
 
+def test_gemini_prompt_follows_speech_language(monkeypatch):
+    from alice.voice import tts as tts_mod
+
+    monkeypatch.setattr(tts_mod, "speech_language_name", lambda: "English")
+    english = GeminiTTS.prompt("Hello.", "calm")
+    assert "exactly as written, in English." in english
+    assert "native English speaker." in english and "Turkish" not in english
+
+    monkeypatch.setattr(tts_mod, "speech_language_name", lambda: "Turkish")
+    turkish = GeminiTTS.prompt("Merhaba.", "calm")
+    assert "exactly as written, in Turkish." in turkish
+    assert "native Turkish speaker." in turkish
+
+    assert GeminiTTS.prompt("x", "calm", fmt="tag").startswith("[calm")
+    assert GeminiTTS.prompt("x", "calm", fmt="plain") == "x"
+
+
 class FakeTTS:
     def __init__(self, name, fail=False, delay=0.0):
         self.name = name
