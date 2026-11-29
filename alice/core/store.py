@@ -44,12 +44,13 @@ class Stats:
     total: float | None = None
 
     def line(self) -> str:
+        # Model-facing text: plain English, never translated (AGENTS.md).
         if not self.count:
-            return f"{self.key}: veri yok"
+            return f"{self.key}: no data"
         when = f" ({datetime.fromtimestamp(self.max_ts):%d.%m %H:%M})" if self.max_ts else ""
-        total = f", toplam {self.total:.0f}" if self.key.endswith("steps") and self.total is not None else ""
-        return (f"{self.key}: ort {self.avg:.1f}, en düşük {self.min:.1f}, en yüksek {self.max:.1f}{when}, "
-                f"son {self.last:.1f} ({self.count} ölçüm{total})")
+        total = f", total {self.total:.0f}" if self.key.endswith("steps") and self.total is not None else ""
+        return (f"{self.key}: avg {self.avg:.1f}, min {self.min:.1f}, max {self.max:.1f}{when}, "
+                f"last {self.last:.1f} ({self.count} measurements{total})")
 
 
 @dataclass

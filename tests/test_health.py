@@ -32,7 +32,7 @@ def test_import_incremental(tmp_path):
     make_db(db, [(now - 60, 5, 80)])
     assert import_gadgetbridge(db, st) == {"watch.hr": 1, "watch.steps": 1}
     s = st.stats("watch.steps")
-    assert s.total == 47 and "toplam 47" in s.line()
+    assert s.total == 47 and "total 47" in s.line()
 
 
 def test_cadence_verdicts():

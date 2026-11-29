@@ -374,7 +374,7 @@ def test_metrics_actions(core_ctx):
     lines = series.splitlines()
     assert lines[0] == "pc.cpu.percent, 130 measurements (1 in every 2 shown)" and len(lines) == 66
     assert m.run(core_ctx, action="series", key="watch.hr").text == "no data"
-    assert "ort" in m.run(core_ctx, action="stats", key="pc.*").text
+    assert "avg" in m.run(core_ctx, action="stats", key="pc.*").text
     with pytest.raises(ToolError, match="key is required"):
         m.run(core_ctx, action="stats")
     with pytest.raises(ToolError, match="could not understand the time"):
