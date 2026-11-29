@@ -56,7 +56,7 @@ def test_user_calls_alice_and_gets_spoken_answer_sentence_by_sentence(setup):
     r = state.call_action("start", {})
     assert r["ok"] and r["state"] == "active" and not r["outbound"]
     ev, _ = wait_for(events, lambda e: e["type"] == "call_audio")
-    assert ev["audio"] and ev["text"] in call.GREETINGS
+    assert ev["audio"] and ev["text"] in call.greetings()
     assert state.calls.audio(r["id"], ev["n"]).startswith(b"RIFF")
     prov.script.append("Saat beşi on geçiyor. Bir de yağmur başlamış, şemsiye al.")
     assert state.call_action("say", {"id": r["id"], "text": "saat kaç"})["turn"] == 1
@@ -253,3 +253,41 @@ def test_live_call_warns_phone_when_no_mic_audio_arrives(setup):
     state.call_action("mic", {"id": r["id"], "pcm": base64.b64encode(b"\x00\x40" * 960).decode()})
     assert c.mic_bytes == 1920 and c.mic_peak == 0x4000
     state.call_action("hangup", {"id": r["id"]})
+
+
+
+def test_greeting_and_goodbye_follow_speech_language(setup, monkeypatch):
+    state, prov, tts, events = setup
+    monkeypatch.setattr(call, "speech_language", lambda *a, **k: "en")
+    cid = state.call_action("start", {})["id"]
+    spoken, _ = wait_for(events, lambda e: e["type"] == "call_audio")
+    assert spoken["text"] in call.greetings("en")
+    assert spoken["text"] not in call.GREETINGS  # the Turkish-only tuple is not used for English
+    n = len(prov.calls)
+    state.call_action("say", {"id": cid, "text": "bye"})
+    done, _ = wait_for(events, lambda e: e["type"] == "call_turn_done" and e.get("end"))
+    assert done["end"] and len(prov.calls) == n  # farewell never reached the model
+    spoken, _ = wait_for(events, lambda e: e["type"] == "call_audio" and e.get("text") in call.goodbyes("en"))
+    assert spoken["text"] in call.goodbyes("en")
+    state.call_action("hangup", {"id": cid})
+
+    monkeypatch.setattr(call, "speech_language", lambda *a, **k: "tr")
+    cid2 = state.call_action("start", {})["id"]
+    spoken, _ = wait_for(events, lambda e: e["type"] == "call_audio" and e.get("text") in call.greetings("tr"))
+    assert spoken["text"] in call.greetings("tr")
+    state.call_action("say", {"id": cid2, "text": "görüşürüz"})
+    done, _ = wait_for(events, lambda e: e["type"] == "call_turn_done" and e.get("end"))
+    assert done["end"]
+    spoken, _ = wait_for(events, lambda e: e["type"] == "call_audio" and e.get("text") in call.goodbyes("tr"))
+    assert spoken["text"] in call.goodbyes("tr")
+
+
+def test_english_bye_inside_sentence_is_not_a_farewell(setup, monkeypatch):
+    state, prov, tts, events = setup
+    monkeypatch.setattr(call, "speech_language", lambda *a, **k: "en")
+    cid = state.call_action("start", {})["id"]
+    prov.script.append("I can help with that.")
+    state.call_action("say", {"id": cid, "text": "By the way, I said bye earlier."})
+    done, _ = wait_for(events, lambda e: e["type"] == "call_turn_done")
+    assert not done["end"]
+    assert len(prov.calls) >= 1  # the sentence went to the model, not the hangup path
