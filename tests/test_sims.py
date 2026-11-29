@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from alice.sims import checklists, kneeboard
-from alice.sims.dcs import DCSListener, install, parse_lua_table, read_mission, to_state, uninstall
+from alice.sims.dcs import DCSListener, LuaError, install, parse_lua_table, read_mission, to_state, uninstall
 from alice.sims.flight import KT, NM, FlightCompanion, FlightState, TouchdownTracker, profile_for, save_debrief
 from alice.sims.warthunder import WarThunderPoller
 
@@ -920,3 +920,59 @@ def test_flapping_lock_and_missile_are_not_repeated_aloud():
         contact(t, missile=True, vision=True)
     contact(215, missile=True, vision=True, id=2)  # another missile 4 s later: not said
     assert said.count("Füze atıldı! Chaff at, dön!") == 2
+
+
+def test_lua_parser_realistic_mission():
+    text = """mission = {
+  -- a line comment
+  theatre = "Caucasus",
+  title = [==[Operation Sunrise -- Day 1]==],
+  weather = { wind = { speed = 12, dir = 270 }, turbulence = false },
+  tasks = { [1] = "CAP", [2] = "BAI", note = nil },
+  points = { { x = 1.5, y = -2e1 }, { x = 0x10, y = .5 } },
+  --[[ a block comment
+  ignored = 42
+  ]]
+  active = true,
+}
+"""
+    assert parse_lua_table(text) == {
+        "theatre": "Caucasus",
+        "title": "Operation Sunrise -- Day 1",
+        "weather": {"wind": {"speed": 12, "dir": 270}, "turbulence": False},
+        "tasks": {1: "CAP", 2: "BAI", "note": None},
+        "points": {1: {"x": 1.5, "y": -20.0}, 2: {"x": 16, "y": 0.5}},
+        "active": True,
+    }
+
+
+@pytest.mark.parametrize(
+    "bad, message",
+    [
+        ("mission = { 1, 2", "unexpected end of input"),
+        ('x = "abc', "unterminated string"),
+        ("x = [[abc", "unterminated long string"),
+    ],
+)
+def test_lua_parser_rejects_broken_input(bad, message):
+    with pytest.raises(LuaError, match=message):
+        parse_lua_table(bad)
+
+
+def test_dcs_cmd_reports_missing_saved_games(monkeypatch, capsys):
+    from alice.sims import dcs
+
+    monkeypatch.setattr(dcs, "saved_games_dirs", lambda: [])
+    assert dcs.dcs_cmd(["install"]) == 1
+    assert "DCS Saved Games folder not found" in capsys.readouterr().out
+
+
+def test_dcs_cmd_install_and_status(tmp_path, monkeypatch):
+    from alice.sims import dcs
+
+    monkeypatch.setattr(dcs, "saved_games_dirs", lambda: [tmp_path])
+    monkeypatch.setattr(dcs, "install", lambda dirs, **kw: dirs)
+    monkeypatch.setattr(dcs, "uninstall", lambda dirs=None: dirs or [tmp_path])
+    assert dcs.dcs_cmd(["install"]) == 0
+    assert dcs.dcs_cmd(["status"]) == 0
+    assert dcs.dcs_cmd(["uninstall"]) == 0
