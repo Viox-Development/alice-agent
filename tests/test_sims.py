@@ -976,3 +976,39 @@ def test_dcs_cmd_install_and_status(tmp_path, monkeypatch):
     assert dcs.dcs_cmd(["install"]) == 0
     assert dcs.dcs_cmd(["status"]) == 0
     assert dcs.dcs_cmd(["uninstall"]) == 0
+
+
+# ------------------------------------------------------------------ issue #534: learning cruise fuel
+def _flight(aircraft):
+    t = list(range(0, 301, 5))
+    return {"aircraft": aircraft,
+            "series": {"t": t, "alt_ft": [5000] * len(t), "g": [1.0] * len(t),
+                       "ias_kt": [200] * len(t), "fuel_kg": [100.0 - 0.5 * x for x in t]}}
+
+
+def test_learn_cruise_from_recorded_flights(tmp_path):
+    from alice.sims import flight
+
+    for n in range(3):
+        (tmp_path / f"flight{n}.json").write_text(
+            __import__("json").dumps(_flight("TestCraft")), encoding="utf-8")
+    (tmp_path / "broken.json").write_text("{not json", encoding="utf-8")
+
+    result = flight.learn_cruise(tmp_path)
+    assert set(result) == {"TestCraft"}
+    assert result["TestCraft"]["parts"] == 3
+    kg_nm = result["TestCraft"]["kg_nm"]
+    assert 0.5 <= kg_nm <= 40
+    written = __import__("json").loads((tmp_path / "cruise.json").read_text(encoding="utf-8"))
+    assert written == result
+    assert flight.learned_cruise("TestCraft", tmp_path) == kg_nm
+
+
+def test_learn_cruise_skips_flights_without_cruise_segments(tmp_path):
+    from alice.sims import flight
+
+    (tmp_path / "short.json").write_text(
+        __import__("json").dumps({"aircraft": "NoCruise", "series": {"t": [0, 10], "alt_ft": [0, 0],
+                                                                     "g": [1, 1], "ias_kt": [200, 200],
+                                                                     "fuel_kg": [10, 9]}}), encoding="utf-8")
+    assert flight.learn_cruise(tmp_path) == {}
