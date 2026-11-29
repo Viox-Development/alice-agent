@@ -465,3 +465,76 @@ def test_same_step_error_is_logged_once_a_day_even_across_restarts():
     service.Core._step_error(SimpleNamespace(store=store), "takvim takibi", err)  # like a new process: empty memory
     service.Core._step_error(SimpleNamespace(store=store), "takvim takibi", ConnectionError("başka hata"))
     assert len(events) == 2
+
+
+# --------------------------------------------------- core-loop coverage (#506)
+def test_tick_collects_rows_from_every_monitor(tmp_path):
+    a = Mon("a", rows=[("cpu.load", 1.0, None)])
+    b = Mon("b", rows=[("mem.used", 2.0, None)])
+    core, _ = make_core(tmp_path, monitors=[a, b])
+    core.tick(1000)
+    assert core.store.last("cpu.load")[1] == 1.0
+    assert core.store.last("mem.used")[1] == 2.0
+
+
+def test_update_mode_uses_forced_then_falls_back_to_process_name(tmp_path, monkeypatch):
+    from alice import prwatch  # noqa: F401 - keep import surface identical to the module under test
+
+    force = tmp_path / "core-force"
+    monkeypatch.setattr(service, "force_path", lambda: force)
+    core, _ = make_core(tmp_path, monitors=[Mon(procs={"Unity.exe"})])
+    force.write_text("dev", encoding="utf-8")
+    core._update_mode(1000)
+    assert core.modes.forced == "dev" and core.modes.current == "dev"
+    assert core.store.last(MODE_KEY)[2] == "dev"
+    force.write_text("not-a-mode", encoding="utf-8")
+    core._update_mode(1015)
+    assert core.modes.forced is None
+
+
+def test_maybe_prwatch_skips_without_store_and_before_interval(tmp_path, monkeypatch):
+    from alice import prwatch
+
+    store = tmp_path / "prwatch.json"
+    monkeypatch.setattr(prwatch, "store_path", lambda: store)
+    core, _ = make_core(tmp_path)
+    core._maybe_prwatch(1000)
+    assert core._prwatch_thread is None
+    store.write_text("[]", encoding="utf-8")
+    core._prwatch_last = 1000
+    core._maybe_prwatch(1010)  # interval not elapsed
+    assert core._prwatch_thread is None and core._prwatch_last == 1000
+
+
+def test_maybe_prwatch_starts_one_thread_and_respects_it(tmp_path, monkeypatch):
+    from alice import prwatch
+
+    store = tmp_path / "prwatch.json"
+    store.write_text("[]", encoding="utf-8")
+    monkeypatch.setattr(prwatch, "store_path", lambda: store)
+    monkeypatch.setattr(prwatch, "load", lambda: [object()])
+    monkeypatch.setattr(prwatch, "check_all", lambda *a, **k: iter(()))
+
+    made = []
+
+    class FakeThread:
+        def __init__(self, target, daemon, name):
+            self.target, self.daemon, self.name = target, daemon, name
+            self.alive = True
+            made.append(self)
+
+        def start(self):
+            pass
+
+        def is_alive(self):
+            return self.alive
+
+    monkeypatch.setattr(service.threading, "Thread", FakeThread)
+    core, _ = make_core(tmp_path)
+    core._maybe_prwatch(5000)
+    assert len(made) == 1 and core._prwatch_last == 5000
+    core._maybe_prwatch(9000)  # still running: no second check
+    assert len(made) == 1
+    made[0].alive = False
+    core._maybe_prwatch(20_000)  # finished and interval passed: a new check starts
+    assert len(made) == 2 and core._prwatch_last == 20_000
