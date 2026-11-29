@@ -368,6 +368,8 @@ have their own issue and are good places to start contributing.
 
 Have an idea, a wish, or something that annoyed you? [Share it in Ideas](https://github.com/Viox-Development/alice-agent/discussions/categories/ideas), even if it is rough. Upvote the ideas you want most: they shape what gets built next. Questions go to [Q&A](https://github.com/Viox-Development/alice-agent/discussions/categories/q-a), bugs to [issues](https://github.com/Viox-Development/alice-agent/issues/new/choose).
 
+If ALICE is useful to you, a ⭐ on GitHub helps other people find it.
+
 ## Contributing
 
 Contributions are welcome! Read [CONTRIBUTING.md](CONTRIBUTING.md), look for

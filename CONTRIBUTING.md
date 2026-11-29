@@ -1,6 +1,7 @@
 # Contributing to ALICE
 
-Thanks for your interest in ALICE! Bug fixes, tests, documentation, and new tools are all welcome.
+Thanks for your interest in ALICE! Bug fixes, tests, documentation, and new tools are all welcome. If you enjoy
+working on it, starring the repository helps other contributors find the project.
 
 ## Your first pull request in a few steps
 
