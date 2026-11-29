@@ -183,3 +183,78 @@ def test_concurrent_state_writes_do_not_fail_or_leave_temp_files(tmp_path):
     # One of the writers sharing "kairos.tmp" got a FileNotFoundError.
     assert errors == [] and kairos.load_state(p)["n"] == 29
     assert [x.name for x in tmp_path.iterdir()] == ["kairos.json"]
+
+
+def test_blocked_reasons_and_until_tomorrow(tmp_path):
+    k_ok, clock = make(tmp_path / "ok", lambda p: ("sessiz", None))
+    assert k_ok._blocked(kairos.settings(k_ok.cfg), {}, clock.t) == ""
+
+    k_quiet, c_quiet = make(tmp_path / "q", lambda p: ("sessiz", None), c=cfg(quiet_hours="11:00-13:00"))
+    assert k_quiet._blocked(kairos.settings(k_quiet.cfg), {}, c_quiet.t) == "sessiz saatler"
+
+    k_mode, c_mode = make(tmp_path / "m", lambda p: ("sessiz", None), policy=Policy("flight", "warn"))
+    assert k_mode._blocked(kairos.settings(k_mode.cfg), {}, c_mode.t).startswith("mod:")
+
+    today = datetime.fromtimestamp(clock.t).strftime("%Y-%m-%d")
+    k_limit, c_limit = make(tmp_path / "l", lambda p: ("sessiz", None), c=cfg(daily_wakes=3))
+    assert k_limit._blocked(kairos.settings(k_limit.cfg), {"day": today, "wakes": 3}, c_limit.t) == "günlük sınır"
+
+    early = datetime(2026, 11, 13, 6, 0).timestamp()
+    assert kairos.Kairos._until_tomorrow(early) == 90 * 60
+    after = datetime(2026, 11, 13, 12, 0).timestamp()
+    assert kairos.Kairos._until_tomorrow(after) == 19.5 * 3600
+
+
+def test_tick_postpones_30_minutes_when_blocked_by_mode(tmp_path):
+    called = []
+    k, clock = make(tmp_path, lambda p: (called.append(1) or "x", None), policy=Policy("flight", "warn"))
+    kairos.save_state({"next": clock.t}, tmp_path / "k.json")
+    assert not run_sync(k) and not called
+    st = kairos.load_state(tmp_path / "k.json")
+    assert st["next"] == clock.t + 30 * 60
+    assert st["skipped"].startswith("mod:")
+
+
+def test_context_handles_failing_idle_and_memory(tmp_path):
+    def bad_idle():
+        raise RuntimeError("no display")
+
+    class BadNotes:
+        @staticmethod
+        def logs_since(ts):
+            raise RuntimeError("log unreadable")
+
+    class BadMem:
+        notes = BadNotes()
+
+        def due_followups(self, now):
+            raise RuntimeError("db locked")
+
+    k, clock = make(tmp_path, lambda p: ("", None), memory=lambda: BadMem(), policy=Policy("normal", "info"))
+    k.idle = bad_idle
+    text = k.context(clock.t, {})
+    assert "Mode: normal" in text
+    assert "User:" not in text
+
+
+def test_save_state_retries_permission_error(tmp_path, monkeypatch):
+    target = tmp_path / "kairos.json"
+    real_replace = kairos.os.replace
+    attempts = 0
+    sleeps = []
+
+    def flaky_replace(src, dst):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise PermissionError("busy")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(kairos.os, "replace", flaky_replace)
+    monkeypatch.setattr(kairos.time, "sleep", sleeps.append)
+
+    kairos.save_state({"ok": True}, target)
+    assert attempts == 2
+    assert sleeps == [0.05]
+    assert kairos.load_state(target) == {"ok": True}
+    assert [x.name for x in tmp_path.iterdir()] == ["kairos.json"]
