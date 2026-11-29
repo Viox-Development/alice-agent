@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import json
+import sys
+import types
+
+import pytest
 from datetime import datetime
 
 from alice import anticipate as a
@@ -144,3 +148,142 @@ def test_steam_outside_windows(monkeypatch, tmp_path):
     (tmp_path / "Steam" / "steamapps").mkdir(parents=True)
     assert a._steam_root() == tmp_path / "Steam"
     assert a.steam_running({"steam"}) and a.steam_running({"Steam.exe"}) and not a.steam_running({"steamwebhelper"})
+
+
+# --- platform-specific helpers (#475) ---------------------------------------------------------------
+# conftest replaces the module attribute for every test; keep the real function for these tests.
+_REAL_START_STEAM = a.start_steam_silent
+
+
+def test_save_state_writes_json_atomically_without_leftover_temp(tmp_path):
+    p = tmp_path / "anticipate.json"
+    a.save_state({"x": 1, "note": "şimdi"}, p)
+    assert json.loads(p.read_text(encoding="utf-8")) == {"x": 1, "note": "şimdi"}
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_save_state_retries_permission_error(monkeypatch, tmp_path):
+    real_replace = a.os.replace
+    attempts, sleeps = [], []
+
+    def flaky(src, dst):
+        attempts.append(src)
+        if len(attempts) == 1:
+            raise PermissionError("temporarily locked")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(a.os, "replace", flaky)
+    monkeypatch.setattr(a.time, "sleep", sleeps.append)
+    p = tmp_path / "state.json"
+    a.save_state({"retried": True}, p)
+    assert len(attempts) == 2 and sleeps == [0.05]
+    assert json.loads(p.read_text(encoding="utf-8")) == {"retried": True}
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_save_state_cleans_temp_after_lasting_oserror(monkeypatch, tmp_path):
+    def broken(_src, _dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(a.os, "replace", broken)
+    p = tmp_path / "state.json"
+    a.save_state({"lost": True}, p)
+    assert not p.exists()
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_steam_root_on_linux_uses_steam_dirs_and_home(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    root = tmp_path / ".local/share/Steam"
+    (root / "steamapps").mkdir(parents=True)
+    assert a._steam_root() == root
+    monkeypatch.setattr(a, "STEAM_DIRS", ("~/does-not-exist",))
+    assert a._steam_root() is None
+
+
+def test_steam_root_on_windows_reads_fake_registry(monkeypatch, tmp_path):
+    class FakeKey:
+        def __init__(self, values):
+            self.values = values
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+    class FakeWinreg:
+        HKEY_CURRENT_USER = object()
+
+        def __init__(self, path):
+            self.path = str(path)
+
+        def OpenKey(self, root, path):
+            assert root is FakeWinreg.HKEY_CURRENT_USER
+            assert path == r"Software\Valve\Steam"
+            return FakeKey({"SteamPath": (self.path, 0)})
+
+        def QueryValueEx(self, key, name):
+            return key.values[name]
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "winreg", FakeWinreg(tmp_path / "Steam"))
+    assert a._steam_root() == tmp_path / "Steam"
+
+
+@pytest.mark.parametrize("platform,expected_cmd", [
+    ("win32", "steam.exe"),
+    ("linux", "steam"),
+    ("darwin", "open"),
+])
+def test_start_steam_silent_uses_platform_command(monkeypatch, tmp_path, platform, expected_cmd):
+    calls = []
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr(a.shutil, "which", lambda name: "/usr/bin/steam" if name == "steam" else None)
+    monkeypatch.setattr(a.subprocess, "Popen", lambda cmd, **kw: calls.append(cmd) or object())
+    root = tmp_path / "Steam"
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "steam.exe").write_text("fake", encoding="utf-8")
+    monkeypatch.setattr(a, "_steam_root", lambda: root)
+    assert _REAL_START_STEAM() is True
+    assert calls and expected_cmd in calls[0][0]
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+def test_start_steam_silent_returns_false_when_not_found(monkeypatch, platform):
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr(a.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(a, "_steam_root", lambda: None)
+    monkeypatch.setattr(a.subprocess, "Popen", lambda *_a, **_kw: pytest.fail("must not start a process"))
+    assert _REAL_START_STEAM() is False
+
+
+def test_start_steam_silent_returns_false_on_popen_error(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(a.shutil, "which", lambda _name: "/usr/bin/steam")
+    def fail(*_args, **_kwargs):
+        raise OSError("cannot start")
+    monkeypatch.setattr(a.subprocess, "Popen", fail)
+    assert _REAL_START_STEAM() is False
+
+
+def test_fetchers_game_and_mail_answers(monkeypatch):
+    cfg = types.SimpleNamespace(data={"brief": {"city": "Ankara"}})
+    now = datetime(2026, 11, 29, 8, 0)
+    monkeypatch.setattr(a, "steam_manifest", lambda: {"name": "War Thunder"})
+    monkeypatch.setattr(a, "update_state", lambda _m: {"name": "War Thunder", "pending": True})
+    fetchers = a._fetchers(cfg, now)
+    assert fetchers["oyun"]() == "War Thunder update pending"
+    monkeypatch.setattr(a, "update_state", lambda _m: {"name": "War Thunder", "pending": False})
+    assert fetchers["oyun"]() == "War Thunder is up to date"
+    monkeypatch.setattr(a, "steam_manifest", lambda: None)
+    monkeypatch.setattr(a, "update_state", lambda _m: None)
+    assert fetchers["oyun"]() == ""
+
+    from alice import presence
+    monkeypatch.setattr(presence, "unread_mail", lambda _cfg: ["a@example.test", "b@example.test", "c@example.test"])
+    assert fetchers["posta"]() == "3 important unread emails: a@example.test; b@example.test; c@example.test"
+    monkeypatch.setattr(presence, "unread_mail", lambda _cfg: [])
+    assert fetchers["posta"]() == "no important new emails"
