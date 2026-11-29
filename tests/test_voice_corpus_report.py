@@ -60,16 +60,16 @@ def test_metrics_on_a_mixed_corpus():
 def test_format_report_without_a_threshold():
     rows = [_row("hit", True, True)]
     text = corpus.format_report({**corpus.metrics(rows), "rows": rows})
-    assert text.startswith("Korpus: 1 kay")
-    assert "ses izi esigi" not in text
-    assert "uyanma  : 0/1" in text
+    assert text.startswith("Corpus: 1 recordings")
+    assert "voice print threshold" not in text
+    assert "Missed wakes   : 0/1" in text
 
 
 def test_format_report_with_a_threshold():
     rows = [_row("hit", True, True), _row("false", False, True)]
     text = corpus.format_report({**corpus.metrics(rows), "rows": rows}, threshold=0.31)
-    assert "ses izi" in text and "0.31" in text
-    assert "uyanma : 1/1" in text
+    assert "voice print threshold" in text and "0.31" in text
+    assert "False wakes    : 1/1" in text
 
 
 def test_remove_an_existing_case_and_a_missing_one(tmp_path):
