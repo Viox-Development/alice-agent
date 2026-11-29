@@ -477,9 +477,19 @@ def test_tick_collects_rows_from_every_monitor(tmp_path):
     assert core.store.last("mem.used")[1] == 2.0
 
 
-def test_update_mode_uses_forced_then_falls_back_to_process_name(tmp_path, monkeypatch):
-    from alice import prwatch  # noqa: F401 - keep import surface identical to the module under test
+def test_tick_keeps_other_monitor_rows_when_one_collect_raises(tmp_path):
+    good1 = Mon("first", rows=[("tick.first", 1.0, None)])
+    broken = Mon("broken", error=RuntimeError("collector down"))
+    good2 = Mon("last", rows=[("tick.last", 2.0, None)])
+    core, _ = make_core(tmp_path, monitors=[good1, broken, good2])
+    core.tick(1000)
+    assert core.store.last("tick.first")[1] == 1.0
+    assert core.store.last("tick.last")[1] == 2.0
+    errs = [e for e in core.store.events(kind="error") if "broken monitor failed" in e.title]
+    assert len(errs) == 1
 
+
+def test_update_mode_uses_forced_then_falls_back_to_process_name(tmp_path, monkeypatch):
     force = tmp_path / "core-force"
     monkeypatch.setattr(service, "force_path", lambda: force)
     core, _ = make_core(tmp_path, monitors=[Mon(procs={"Unity.exe"})])
@@ -506,6 +516,19 @@ def test_maybe_prwatch_skips_without_store_and_before_interval(tmp_path, monkeyp
     assert core._prwatch_thread is None and core._prwatch_last == 1000
 
 
+def test_maybe_prwatch_no_thread_when_store_is_empty(tmp_path, monkeypatch):
+    from alice import prwatch
+
+    store = tmp_path / "prwatch.json"
+    store.write_text("[]", encoding="utf-8")
+    monkeypatch.setattr(prwatch, "store_path", lambda: store)
+    monkeypatch.setattr(prwatch, "load", lambda: [])
+    monkeypatch.setattr(prwatch, "check_all", lambda *a, **k: pytest.fail("no watches: no check"))
+    core, _ = make_core(tmp_path)
+    core._maybe_prwatch(5000)
+    assert core._prwatch_thread is None and core._prwatch_last == 5000
+
+
 def test_maybe_prwatch_starts_one_thread_and_respects_it(tmp_path, monkeypatch):
     from alice import prwatch
 
@@ -529,8 +552,11 @@ def test_maybe_prwatch_starts_one_thread_and_respects_it(tmp_path, monkeypatch):
         def is_alive(self):
             return self.alive
 
-    monkeypatch.setattr(service.threading, "Thread", FakeThread)
     core, _ = make_core(tmp_path)
+    # Patch only this module's Thread reference, and only after Core init (which needs threading.Event).
+    # Never replace Thread in the global threading module: that would fake unrelated background threads
+    # started elsewhere in the process, the same pattern as the flaky test in #505.
+    monkeypatch.setattr(service, "threading", SimpleNamespace(Thread=FakeThread))
     core._maybe_prwatch(5000)
     assert len(made) == 1 and core._prwatch_last == 5000
     core._maybe_prwatch(9000)  # still running: no second check
@@ -538,3 +564,20 @@ def test_maybe_prwatch_starts_one_thread_and_respects_it(tmp_path, monkeypatch):
     made[0].alive = False
     core._maybe_prwatch(20_000)  # finished and interval passed: a new check starts
     assert len(made) == 2 and core._prwatch_last == 20_000
+
+
+def test_maybe_prwatch_records_check_lines_as_info_events(tmp_path, monkeypatch):
+    from alice import prwatch
+
+    store = tmp_path / "prwatch.json"
+    store.write_text("[]", encoding="utf-8")
+    monkeypatch.setattr(prwatch, "store_path", lambda: store)
+    monkeypatch.setattr(prwatch, "load", lambda: [object()])
+    monkeypatch.setattr(prwatch, "check_all", lambda *a, **k: iter(["line"]))
+    core, _ = make_core(tmp_path)
+    core._maybe_prwatch(5000)
+    thread = core._prwatch_thread
+    assert thread is not None
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert any(e.body == "line" for e in core.store.events(kind="info"))
