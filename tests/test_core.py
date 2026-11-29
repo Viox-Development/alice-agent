@@ -333,7 +333,7 @@ def test_tools(tmp_path, isolated_home):
     st.add(MODE_KEY, text="normal", ts=ts("2026-10-08T21:00"))
     st.add("pc.gpu.temp", 50, ts=ts("2026-10-08T22:00"))
     out = Metrics().run(ctx, action="stats", key="pc.gpu.temp", since="2026-10-08T00:00", mode="flight").text
-    assert "en yüksek 78.0" in out and "1 ölçüm" in out
+    assert "max 78.0" in out and "1 measurement" in out
     assert "flight: 08.10 20:00 - 21:00" in Metrics().run(ctx, action="modes", since="2026-10-08T00:00").text
 
     r = Rules()

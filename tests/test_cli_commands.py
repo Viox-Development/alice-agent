@@ -86,11 +86,11 @@ def test_core_stats_single_and_glob(out):
     st.add("pc.cpu.temp", 50, ts=now - 30)
     st.close()
     assert core_cli.core_cmd(["stats", "pc.gpu.temp", "1h"]) == 0
-    assert "pc.gpu.temp: ort 75.0, en düşük 70.0, en yüksek 80.0" in out()
+    assert "pc.gpu.temp: avg 75.0, min 70.0, max 80.0" in out()
     assert core_cli.core_cmd(["stats", "pc.*.temp"]) == 0
-    assert "pc.cpu.temp: ort 50.0" in out()
+    assert "pc.cpu.temp: avg 50.0" in out()
     assert core_cli.core_cmd(["stats", "watch.hr"]) == 0
-    assert "watch.hr: veri yok" in out()
+    assert "watch.hr: no data" in out()
 
 
 def test_core_status_not_running_lists_events(out):
