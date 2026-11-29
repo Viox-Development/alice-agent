@@ -842,3 +842,65 @@ def test_listening_island_animates_wave():
     for i in range(80):
         _, moving = isl.frame(i / 60)
     assert moving and isl.calm  # the wave is moving but can be drawn sparsely
+
+
+# ------------------------------------------------------------------ issue #529: drawing helpers
+def test_wrap_short_text_and_overlong_word():
+    from alice.hud import style
+
+    class FakeFont:
+        size = 10
+
+        @staticmethod
+        def getlength(s):
+            return len(s) * 10
+
+    f = FakeFont()
+    assert style._wrap("hello world", f, 200) == ["hello world"]
+    # A single word longer than the width is kept whole, not dropped.
+    assert style._wrap("supercalifragilistic", f, 30) == ["supercalifragilistic"]
+    lines = style._wrap("alpha beta gamma delta", f, 60)
+    assert len(lines) == 3 and lines[-1].endswith("…")
+
+
+def test_ring_sizes_and_clamps_value(monkeypatch):
+    from PIL import Image, ImageChops
+
+    from alice.hud import style
+
+    def draw(value):
+        img = Image.new("RGBA", (40, 40), (0, 0, 0, 0))
+        style.ring(img, 20, 20, 12, value, (47, 107, 255), 1.0)
+        assert img.size == (40, 40)
+        return img
+
+    empty = draw(0.0)
+    assert empty.getbbox() is not None  # the background circle is still drawn
+    assert ImageChops.difference(draw(0.5), empty).getbbox() is not None
+    # Values outside 0..1 are clamped: 1.5 and 1.0 draw the same arc.
+    assert ImageChops.difference(draw(1.5), draw(1.0)).getbbox() is None
+
+
+def test_glyph_known_and_unknown_names():
+    from PIL import Image
+
+    from alice.hud import style
+
+    for name in ("arrow", "warning", "drop", "thermometer", "check", "cursor",
+                 "radar", "wave", "music", "clock", "gauge", "sparkle", "not-an-icon"):
+        img = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
+        style.glyph(img, name, 16, 16, 12, (47, 107, 255))  # unknown names fall back to sparkle
+        assert img.size == (32, 32)
+        assert img.getbbox() is not None, name
+
+
+def test_adjust_preserves_size_and_scales_alpha():
+    from PIL import Image
+
+    from alice.hud import style
+
+    img = Image.new("RGBA", (20, 20), (47, 107, 255, 200))
+    faded = style.adjust(img, alpha=0.5)
+    assert faded.size == (20, 20) and faded.getpixel((10, 10))[3] == 100
+    for grow in (0.5, 2.0):
+        assert style.adjust(img, grow=grow).size == (20, 20)
