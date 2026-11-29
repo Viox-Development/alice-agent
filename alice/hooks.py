@@ -235,7 +235,7 @@ class Hooks:
                                  cwd=str(self.cwd) if self.cwd else None, env=env,
                                  creationflags=0x08000000 if sys.platform == "win32" else 0)
         except OSError as e:
-            return HookResult(h, 1, "", f"hook çalıştırılamadı: {e}")
+            return HookResult(h, 1, "", f"hook could not be run: {e}")
         try:
             out, err = p.communicate(data, timeout=h.timeout)
             return HookResult(h, p.returncode, (out or "").strip()[:4000], (err or "").strip()[:4000])
@@ -243,10 +243,10 @@ class Hooks:
             # On timeout, subprocess.run killed only the shell and waited forever for the pipes to close:
             # if the program the shell started (cmd /c python ...) held the pipes, the hook agent locked up forever.
             _kill(p)
-            return HookResult(h, 1, "", f"hook {h.timeout:.0f} sn içinde bitmedi: {h.command}")
+            return HookResult(h, 1, "", f"hook did not finish within {h.timeout:.0f}s: {h.command}")
         except OSError as e:
             _kill(p)
-            return HookResult(h, 1, "", f"hook çalıştırılamadı: {e}")
+            return HookResult(h, 1, "", f"hook could not be run: {e}")
 
 
 def _kill(p: subprocess.Popen) -> None:
@@ -302,8 +302,8 @@ def decision(results: list[HookResult]) -> dict[str, Any]:
 
 def feedback(results: list[HookResult]) -> str:
     """stderr of blocking hooks (text sent to the model): exit code 2, or a broken hook with on_failure="block"."""
-    return "\n".join((f"hook başarısız oldu, güvenlik için engellendi (on_failure=block): " if r.failed else "")
-                     + (r.stderr or r.stdout or f"hook engelledi: {r.hook.command}") for r in results if r.blocked)
+    return "\n".join((f"hook failed, blocked for safety (on_failure=block): " if r.failed else "")
+                     + (r.stderr or r.stdout or f"hook blocked: {r.hook.command}") for r in results if r.blocked)
 
 
 def context(results: list[HookResult]) -> str:

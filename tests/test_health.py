@@ -40,12 +40,12 @@ def test_cadence_verdicts():
     now = time.time()
     for i in range(20):
         st.add("watch.hr", 70 + i % 5, ts=now - 3600 + i * 180)
-    assert "birkaç dakikada bir" in cadence(st)["verdict"]
+    assert "every few minutes" in cadence(st)["verdict"]
     st2 = Store(":memory:")
     for i in range(60):
         st2.add("watch.hr", 90, ts=now - 60 + i)
-    assert "canlı" in cadence(st2)["verdict"]
-    assert cadence(Store(":memory:"))["verdict"].startswith("veri yok")
+    assert "live" in cadence(st2)["verdict"]
+    assert cadence(Store(":memory:"))["verdict"].startswith("no data")
 
 
 def test_ingest_live():

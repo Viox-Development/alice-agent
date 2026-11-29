@@ -105,7 +105,7 @@ def test_timed_out_hook_does_not_hang_on_grandchild(tmp_path):
     t = time.monotonic()
     res = hooks.run("PreToolUse", {"args": {}}, "x")
     assert time.monotonic() - t < 15
-    assert res[0].failed and "bitmedi" in res[0].stderr
+    assert res[0].failed and "did not finish" in res[0].stderr
 
 
 def test_bad_timeout_in_config_does_not_break_hooks():

@@ -28,6 +28,7 @@ from typing import Any, Callable
 
 from alice import __version__
 from alice.config import Config, alice_home
+from alice.i18n import _
 from alice.tools.base import DANGER, EXEC, READ, WRITE, Tool, ToolContext, ToolError, ToolResult
 
 # Trace for swallowed errors: silent by default, visible with `logging.basicConfig(level=logging.DEBUG)`.
@@ -136,7 +137,7 @@ class MCPServer:
         finally:
             self.proc.stdout.close()  # process ended: don't leak the pipe handle
             for ev, box in list(self._pending.values()):  # process died
-                box.setdefault("error", {"message": "sunucu kapandı"})
+                box.setdefault("error", {"message": "server closed"})
                 ev.set()
 
     def request(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -232,7 +233,7 @@ class MCPTool(Tool):
                 images.append(part["data"])
             elif part.get("type") == "resource":
                 r = part.get("resource") or {}
-                texts.append(r.get("text") or f"[kaynak: {r.get('uri', '')}]")
+                texts.append(r.get("text") or f"[source: {r.get('uri', '')}]")
         if res.get("structuredContent") and not texts:
             texts.append(json.dumps(res["structuredContent"], ensure_ascii=False, indent=1))
         return ToolResult("\n".join(texts) or "(empty result)", images=images, is_error=bool(res.get("isError")))
@@ -250,12 +251,12 @@ def load_mcp(config: Config, emit: Callable[[str], None] = lambda s: None) -> tu
             srv.start()
             found = srv.list_tools()
         except (MCPError, OSError) as e:
-            emit(f"MCP '{name}' başlatılamadı: {e}")
+            emit(_("MCP '{name}' could not start: {e}", name=name, e=e))
             srv.close()
             continue
         servers.append(srv)
         tools += [MCPTool(srv, t) for t in found]
-        emit(f"MCP '{name}' bağlandı: {len(found)} araç")
+        emit(_("MCP '{name}' connected: {n} tools", name=name, n=len(found)))
     return servers, tools
 
 
