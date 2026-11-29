@@ -27,28 +27,77 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from alice.i18n import _
+from alice.i18n import _, speech_language
 
 RING_SECONDS = 45.0
 END_MARK = "[kapat]"
 GREETINGS = ("Efendim?", "Alo, söyle.", "Söyle bakalım, dinliyorum.")
 CALL_PROMPT = """# Phone call
-You are now talking with the user on the phone through the ALICE app; what you say is read aloud. Speak Turkish.
+You are now talking with the user on the phone through the ALICE app; what you say is read aloud. Speak {language}.
 - Speak short and natural: usually 1-2 sentences. No lists, code, links, tables or emoji.
 - If a job is asked for, call the relevant tool right away. If it will take a while, first say what you are doing in
   one short sentence.
-- If the user wants to end the call ("kapat", "görüşürüz", "hoşça kal", "tamam bu kadar"), say a short goodbye and
+- If the user wants to end the call ({farewells}), say a short goodbye and
   write [kapat] at the very end of your answer.
 - If you made the call, you said why in your first sentence; carry on according to the user's answer."""
 LIVE_CALL_PROMPT = """# Phone call
-You are now talking with the user on the phone through the ALICE app, by live voice. Speak Turkish.
+You are now talking with the user on the phone through the ALICE app, by live voice. Speak {language}.
 - Speak short and natural: usually 1-2 sentences. Don't read out lists, code or links.
 - If a job is asked for, call the relevant tool right away; if it will take a while, first say what you are doing in
   one short sentence.
 - If the user wants to end the call, say a short goodbye; the app hangs up."""
 PCM_FRAME = 960  # 16 kHz PCM16, 30 ms: same as the voice assistant's microphone frame
-_BYE = re.compile(r"^\s*(kapat(ıyorum|abilirsin)?|görüşürüz|hoşça ?kal|bay ?bay|güle ?güle|tamam,? (bu kadar|kapat))\W*$",
-                  re.I)
+_BYE = re.compile(
+    r"^\s*(kapat(ıyorum|abilirsin)?|görüşürüz|hoşça ?kal|bay ?bay|güle ?güle"
+    r"|tamam,? (bu kadar|kapat)|bye|good ?bye|talk to you later|hang ?up|that'?s all)\W*$",
+    re.I,
+)
+
+# Spoken phrases follow the speech language, not the interface `_()` catalogue.
+_GREETINGS = {
+    "en": ("Hello?", "Hi, I'm listening.", "Yes, go ahead."),
+    "tr": GREETINGS,
+}
+_GOODBYES = {
+    "en": ("Goodbye.", "Talk to you later.", "Bye for now."),
+    "tr": ("Tamam, görüşürüz.", "Görüşürüz.", "Tamamdır, kapatıyorum."),
+}
+_FAREWELL_EXAMPLES = {
+    "en": ("bye", "goodbye", "talk to you later", "hang up", "that's all"),
+    "tr": ("kapat", "görüşürüz", "hoşça kal", "tamam bu kadar"),
+}
+_LANG_NAMES = {"en": "English", "tr": "Turkish"}
+
+
+def _speech_lang() -> str:
+    try:
+        return (speech_language() or "en").split("-")[0].lower()
+    except Exception:
+        return "en"
+
+
+def _speech_name() -> str:
+    lang = _speech_lang()
+    return _LANG_NAMES.get(lang, lang)
+
+
+def greetings(lang: str | None = None) -> tuple[str, ...]:
+    """Short spoken greetings in `lang` (or the configured speech language)."""
+    key = (lang or _speech_lang()).split("-")[0].lower()
+    return _GREETINGS.get(key, _GREETINGS["en"])
+
+
+def goodbyes(lang: str | None = None) -> tuple[str, ...]:
+    """Short spoken goodbyes in `lang` (or the configured speech language)."""
+    key = (lang or _speech_lang()).split("-")[0].lower()
+    return _GOODBYES.get(key, _GOODBYES["en"])
+
+
+def call_prompt(live: bool) -> str:
+    """The call system prompt for the current speech language."""
+    template = LIVE_CALL_PROMPT if live else CALL_PROMPT
+    examples = ", ".join('"%s"' % e for e in _FAREWELL_EXAMPLES.get(_speech_lang(), _FAREWELL_EXAMPLES["en"]))
+    return template.format(language=_speech_name(), farewells=examples)
 
 _current: "CallManager | None" = None
 
@@ -126,7 +175,7 @@ class CallManager:
         from alice.voice.assistant import voice_prompt
 
         chat = Chat(self.app, self.app.ctx.cwd, self.app.agent.permissions.mode)
-        prompt = LIVE_CALL_PROMPT if c.live else CALL_PROMPT
+        prompt = call_prompt(c.live)
         chat.agent.messages[0]["content"] += "\n\n" + voice_prompt() + "\n\n" + prompt
         if "voice" in self.app.cfg.roles:
             chat.agent.role = "voice"
@@ -226,9 +275,9 @@ class CallManager:
             self._new_chat(c, "[The user called you from the ALICE app and you picked up.]")
             self._state(c)
             self._run_live(c, "[The user called you from the ALICE app and you picked up. Give a short, natural greeting "
-                              "in Turkish, such as \"Efendim?\" or \"Alo, söyle\".]")
+                              f"in {_speech_name()}, such as \"{greetings()[0]}\" or \"{greetings()[1]}\".]")
             return {"ok": True, **c.view()}
-        greet = random.choice(GREETINGS)
+        greet = random.choice(greetings())
         self._new_chat(c, "[The user called you from the ALICE app and you picked up.]")
         c.chat.agent.messages.append({"role": "assistant", "content": greet})
         c.lines.append({"who": "alice", "text": greet})
@@ -287,7 +336,7 @@ class CallManager:
         turn = c.turn
         c.lines.append({"who": "user", "text": text})
         if _BYE.match(text):  # explicit farewell: hang up without going to the model
-            bye = random.choice(("Tamam, görüşürüz.", "Görüşürüz.", "Tamamdır, kapatıyorum."))
+            bye = random.choice(goodbyes())
             chat.agent.messages += [{"role": "user", "content": text}, {"role": "assistant", "content": bye}]
             c.lines.append({"who": "alice", "text": bye})
             c.hang_after_turn = True
@@ -474,7 +523,7 @@ class CallManager:
             return
         c.live, c.rt = False, None
         msg = c.chat.agent.messages[0]
-        msg["content"] = str(msg["content"]).replace(LIVE_CALL_PROMPT, CALL_PROMPT)
+        msg["content"] = str(msg["content"]).replace(call_prompt(True), call_prompt(False))
         self._state(c)
         self._say(c, _("The live connection dropped, I switched to a normal call. Go ahead."))
         self.publish({"type": "call_turn_done", "id": c.id, "turn": c.turn, "end": False})
