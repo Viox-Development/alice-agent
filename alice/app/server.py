@@ -1385,7 +1385,7 @@ class AppState:
     # ------------------------------------------------------------------ Voice tab
     # One short sample per speech language: a Turkish sample should not be played to an English speaker.
     PREVIEW_TEXTS = {
-        "en": "Hi, I'm Alice. What are we doing today? Want me to grab some water first?",
+        "en": "Hi, I'm Alice. What are we doing today? Want me to tidy up those downloads first?",
         "tr": "Selam, ben Alice. Bugün ne yapıyoruz? İstersen önce şu indirmeleri bir toparlayayım.",
     }
 
