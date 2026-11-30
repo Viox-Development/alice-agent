@@ -263,6 +263,9 @@ live_realtime_tools = ["youtube", "media", "windows", "weather", "notes", "now",
 live_realtime_transcribe = "gpt-4o-mini-transcribe"
 # When an answer ends and "Alice" is heard, the next session is prepared in the background (connection + setup ≈ 2 s).
 live_realtime_prewarm = true
+# Keep one prepared session waiting all the time (renewed every minute), so "Alice" doesn't wait ~1 s for it on
+# Discord or in games, where sessions aren't prepared per sentence.
+live_realtime_keep_warm = true
 # true: for the first sentence a local Whisper transcript is sent instead of audio (the old behaviour; ChatGPT hears
 # the audio itself).
 live_realtime_text_hint = false
@@ -282,6 +285,8 @@ live_screen = "off"
 live_fillers = true
 # think's models, in order. Empty = the fast models measured for voice, then the brain chain.
 live_think_models = []
+# Seconds think may take before the live talk moves on; the job keeps running and its result is said when it's done.
+live_think_wait = 45
 # Names given as hints to speech recognition and Live: these + Start menu programs + bookmarks.
 vocab = []
 # Silence (s) to count your speech as finished. Short = quick answer; too short cuts you off mid-sentence.

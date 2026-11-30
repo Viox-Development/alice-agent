@@ -447,6 +447,26 @@ def is_script_target(target: str) -> bool:
     return t.endswith(SCRIPT_EXT)
 
 
+def running_window(target: str) -> str | None:
+    """Title of an open window of the app named `target` ("War Thunder"), or None.
+
+    Only plain app names are matched: paths, files and URLs always open. The title must start with the name, and
+    browser windows don't count: a tab titled "War Thunder - Wiki - Opera" is not the game."""
+    want = fold(target).strip()
+    if len(want) < 3 or URI_RX.match(target) or FILE_PATH_RX.match(target) or re.search(r"[\\/]|\.\w{2,4}$", target):
+        return None
+    try:
+        titles = list_windows()
+    except Exception:  # noqa: BLE001 - no window list (wmctrl missing): just open it
+        return None
+    browsers = tuple(fold(b) for b in BROWSER_TITLES.values())
+    for title in titles:
+        t = fold(title).strip()
+        if t.startswith(want) and not t.endswith(browsers):
+            return title
+    return None
+
+
 def open_app(target: str) -> str:
     """Open an app name, exe path, file or URL."""
     target = (target or "").strip()
@@ -881,6 +901,14 @@ class Windows(Tool):
         if action == "open":
             if not target:
                 raise ToolError("open needs target")
+            running = running_window(target)
+            if running:
+                # Launching an already running game a second time (War Thunder, 30 Nov) started its launcher again or
+                # showed an "already running" box over the match; bring the open window forward instead.
+                try:
+                    return ToolResult(f"already open, brought to the front: {focus_window(running)}")
+                except ToolError as e:
+                    return ToolResult(f"already open: {running} (not launched again; {e})")
             msg = open_app(target)
             if "://" not in target:  # wait for the app window to appear; opening a site is not worth waiting for
                 time.sleep(1.5)

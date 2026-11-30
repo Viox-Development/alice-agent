@@ -621,3 +621,154 @@ def test_decode_accepts_str_and_bytes_but_ignores_garbage():
     assert RealtimeSession._decode(b'{"n": 1}') == {"n": 1}
     for bad in ("not json", "[1, 2]", None, b"\xff\xfe"):
         assert RealtimeSession._decode(bad) == {}
+
+
+# Discord/game sessions (30 Nov): friends' sentences reached the open session and were answered.
+
+
+def _transcript(text, item):
+    return {"type": "conversation.item.input_audio_transcription.completed", "transcript": text, "item_id": item}
+
+
+def _discord_session(ws, addressed, out=None, **voice):
+    s = make_session(**voice)
+    s.single_turn = True
+    s._connect = lambda url, secret: ws
+    s._secret = lambda: "test-secret"  # noqa: SLF001
+    s._out_factory = lambda: out or RecordingOut()
+    s._addressed = lambda text, last=None: addressed(text)  # noqa: SLF001
+    return s
+
+
+def test_discord_follow_up_said_to_friends_is_not_answered_and_ends_session():
+    ws = FakeWS([
+        {"type": "session.created"},
+        {"type": "input_audio_buffer.committed", "item_id": "i1"},
+        {"type": "response.created"},
+        _transcript("Alice naber", "i1"),
+        {"type": "response.done", "response": {"status": "in_progress"}},
+        {"type": "input_audio_buffer.committed", "item_id": "i2"},
+        _transcript("DoorDash", "i2"),
+    ])
+    checked = []
+    s = _discord_session(ws, lambda text: checked.append(text) or False, live_idle=5)
+    t0 = time.monotonic()
+    s.converse("", queue.Queue(), threading.Event(), first_audio=b"\x01\x00" * 480)
+    assert time.monotonic() - t0 < 2  # closed on the friend's sentence, not after the idle window
+    assert checked == ["DoorDash"]  # the first (answered) turn is not checked again
+    updates = [m for m in ws.sent if m.get("type") == "session.update"]
+    assert updates[-1]["session"]["audio"]["input"]["turn_detection"]["create_response"] is False
+    assert [m for m in ws.sent if m.get("type") == "response.create"] == []
+    assert "DoorDash" not in s.history_text() and "Alice naber" in s.history_text()
+
+
+def test_discord_follow_up_said_to_alice_is_answered():
+    ws = FakeWS([
+        {"type": "session.created"},
+        {"type": "response.created"},
+        {"type": "response.done", "response": {"status": "in_progress"}},
+        {"type": "input_audio_buffer.committed", "item_id": "i2"},
+        _transcript("War Thunder'ı aç", "i2"),
+    ])
+    s = _discord_session(ws, lambda text: True, live_idle=0.2)
+    s.converse("selam", queue.Queue(), threading.Event())
+    assert sum(m.get("type") == "response.create" for m in ws.sent) == 2  # "selam" + the follow-up
+    assert "War Thunder'ı aç" in s.history_text()
+
+
+def test_discord_barge_in_waits_for_transcript_before_cutting_alice():
+    class SpeakingOut(RecordingOut):
+        def put(self, pcm):
+            super().put(pcm)
+            self.playing = True
+
+        def clear(self):
+            super().clear()
+            self.playing = False
+
+    events = [
+        {"type": "session.created"},
+        {"type": "response.created"},
+        {"type": "response.output_audio.delta", "delta": base64.b64encode(b"\x01\x02" * 12).decode()},
+    ]
+    ws = FakeWS(events)
+    out = SpeakingOut()
+    s = _discord_session(ws, lambda text: "Alice" in text, out=out, live_idle=0.5)
+    s.barge_ok = lambda: True
+    frames: queue.Queue = queue.Queue()
+    stop = threading.Event()
+    t = threading.Thread(target=s.converse, args=("selam", frames, stop), daemon=True)
+    t.start()
+    end = time.monotonic() + 2
+    while not out.playing and time.monotonic() < end:
+        time.sleep(0.01)
+    frames.put(b"\x10\x00" * 480)  # a friend on Discord passes the voice print
+    time.sleep(0.15)
+    ws.events += [{"type": "input_audio_buffer.committed", "item_id": "f"}, _transcript("Stay blessed", "f")]
+    time.sleep(0.2)
+    assert out.cleared == 0 and {"type": "response.cancel"} not in ws.sent  # ALICE kept talking
+    out.playing = True
+    frames.put(b"\x10\x00" * 480)
+    time.sleep(0.15)
+    ws.events += [{"type": "input_audio_buffer.committed", "item_id": "u"}, _transcript("Alice dur bir", "u")]
+    time.sleep(0.2)
+    stop.set()
+    t.join(3)
+    assert out.cleared == 1 and {"type": "response.cancel"} in ws.sent
+
+
+def test_slow_think_moves_to_background_and_result_is_announced_later():
+    s = make_session(live_think_wait=5)
+    s.think_wait = 0.1
+    release = threading.Event()
+
+    def run_turn(text):
+        release.wait(3)
+        return "Maça girdim."
+
+    s.agent.run_turn = run_turn
+    said = []
+    s.announce = said.append
+    res = s._think(json.dumps({"request": "War Thunder'da maça gir"}))  # noqa: SLF001
+    assert not res.is_error and "background" in res.text
+    busy = s._think(json.dumps({"request": "başka bir şey"}))  # noqa: SLF001 - the lock is still held
+    assert busy.is_error and "still running" in busy.text
+    release.set()
+    end = time.monotonic() + 2
+    while not said and time.monotonic() < end:
+        time.sleep(0.01)
+    assert said == ["Maça girdim."]
+    assert s._think_lock.acquire(timeout=1)  # noqa: SLF001 - released once the job finished
+
+
+def test_keep_warm_keeps_one_session_ready_only_when_allowed(monkeypatch):
+    """30 Nov: on Discord every "Alice" waited ~1.1 s for a new connection; keep one ready instead."""
+    s = make_session()
+    s._connect = None  # noqa: SLF001 - the keeper is off for injected (test) connections
+    monkeypatch.setattr(RealtimeSession, "KEEP_WARM_EVERY", 0.01)
+    calls = []
+
+    def fake_prefetch(owner=None):
+        calls.append(owner)
+        s._pre = {"t": time.monotonic()}  # noqa: SLF001
+
+    s.prefetch = fake_prefetch
+    allowed = threading.Event()
+    stop = threading.Event()
+    t = s.keep_warm(allowed.is_set, stop)
+    time.sleep(0.1)
+    assert calls == []  # not allowed (busy, live not ready)
+    allowed.set()
+    end = time.monotonic() + 2
+    while not calls and time.monotonic() < end:
+        time.sleep(0.01)
+    time.sleep(0.1)
+    assert calls == [None]  # one waiting session, not one per tick
+    s._pre = {}  # noqa: SLF001 - it expired or was used: the keeper prepares the next one
+    end = time.monotonic() + 2
+    while len(calls) < 2 and time.monotonic() < end:
+        time.sleep(0.01)
+    stop.set()
+    t.join(1)
+    assert len(calls) == 2 and not t.is_alive()
+    assert make_session(live_realtime_keep_warm=False).keep_warm(lambda: True, stop) is None
