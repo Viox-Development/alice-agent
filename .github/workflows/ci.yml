@@ -94,7 +94,7 @@ jobs:
       contents: write  # push the coverage-badge branch
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: coverage
       - name: Publish the badge data
