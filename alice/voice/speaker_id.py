@@ -12,6 +12,12 @@ it never rejected the voice enrolled with 4 sentences; at threshold 0.6 it accep
 The threshold is adjusted per person from how similar their enrollment recordings are, and stays between 0.45-0.6
 (a wrong rejection is more annoying than a wrong acceptance: an assistant that does not answer the user is useless).
 The score of every comparison is written to voice.log.
+
+The fingerprint follows the voice over time (SpeakerGate.learn): a voice changes with the day, a cold, a tired evening
+or a different mic, and one enrollment didn't keep up (Oct 24 profile, own voice scoring 0.30-0.80 a month later).
+Sentences that are clearly the user's (called "Alice" and scored well, or push-to-talk) are added to a bank of recent
+recordings; the fingerprint is the mean of the enrollment and that bank. A new recording must still resemble the
+enrollment itself, so a friend's voice can't pull the fingerprint away step by step.
 """
 
 from __future__ import annotations
@@ -31,6 +37,10 @@ MODEL_NAME = "nemo_en_titanet_small.onnx"
 MODEL_URL = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/" + MODEL_NAME)
 MIN_SECONDS = 0.6  # voice fingerprints are unreliable on shorter audio: no decision is made, it is accepted
 THRESHOLD_RANGE = (0.45, 0.6)
+LEARN_MAX = 60  # recent recordings kept in the bank; the oldest goes first
+LEARN_MARGIN = 0.10  # a sentence is learned only if it scores this far above the threshold
+LEARN_GAP = 30.0  # s: at most one recording per this interval, so one long talk doesn't fill the bank
+ENROLL_WEIGHT = 5  # the enrollment counts as this many recordings in the mean
 # Read aloud while enrolling: English keys, read in the speech language (enroll_sentences()).
 ENROLL_SENTENCES = [
     "Hey Alice, what time is it?",
@@ -151,13 +161,30 @@ class Embedder:
 
 
 def save_profile(embeddings: list[list[float]], path: Path | None = None) -> dict[str, Any]:
+    """A new enrollment: the learned bank starts over, it belonged to the old voice."""
     threshold, consistency = calibrate(embeddings)
-    data = {"model": MODEL_NAME, "vector": mean_vector(embeddings), "threshold": threshold,
+    vector = mean_vector(embeddings)
+    data = {"model": MODEL_NAME, "vector": vector, "enrolled": vector, "learned": [], "threshold": threshold,
             "consistency": consistency, "samples": len(embeddings), "created": time.time()}
-    path = path or profile_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data), encoding="utf-8")
+    _write_profile(data, path or profile_path())
     return data
+
+
+def _write_profile(data: dict[str, Any], path: Path) -> None:
+    """Atomic write: the core re-reads the file when it changes and must never see half of it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    tmp.replace(path)
+
+
+def blended_vector(enrolled: list[float], learned: list[list[float]]) -> list[float]:
+    """Enrollment (weighted as ENROLL_WEIGHT recordings) + the recent recordings."""
+    if not learned:
+        return _norm(list(enrolled))
+    base = _norm(list(enrolled))
+    rows = [[x * ENROLL_WEIGHT for x in base]] + [_norm(v) for v in learned]
+    return _norm([sum(col) for col in zip(*rows)])
 
 
 def load_profile(path: Path | None = None) -> dict[str, Any] | None:
@@ -189,11 +216,15 @@ class SpeakerGate:
         self.log = log
         self._warned = ""
         self.last_score = 0.0
+        self.last_embedding: list[float] | None = None
+        self._profile: dict[str, Any] | None = None
+        self._learned_at = 0.0
         self.last_note = ""  # if no decision was made, the reason (short audio, error): written to voice.log
         if path is not None:
             self.refresh()
 
     def _apply(self, profile: dict[str, Any] | None) -> None:
+        self._profile = profile
         self.vector = list(profile["vector"]) if profile and profile.get("vector") else None
         thr = self.fixed_threshold if self.fixed_threshold is not None else (profile or {}).get("threshold")
         self.threshold = float(thr if thr is not None else THRESHOLD_RANGE[0])
@@ -271,9 +302,57 @@ class SpeakerGate:
             self.last_score = 1.0
             return True
         try:
-            self.last_score = cosine(self.vector or [], self.embedder.embed(pcm, rate))
+            emb = self.embedder.embed(pcm, rate)
+            self.last_embedding = list(emb)
+            self.last_score = cosine(self.vector or [], emb)
         except Exception as e:  # noqa: BLE001 - if voice recognition fails, do not penalize the user
             self.last_score = 1.0
             self.last_note = f"voice recognition error, not checked: {type(e).__name__}: {str(e)[:120]}"
             return True
         return self.last_score >= self.threshold
+
+    def learn(self, embedding: list[float] | None, score: float, sure: bool = False) -> bool:
+        """Add a recording that is clearly the user's to the bank and move the fingerprint toward it.
+
+        sure: push-to-talk (the key was pressed), so no margin above the threshold is needed. Returns True if learned."""
+        profile = self._profile
+        if not embedding or self.path is None or not profile or not self.active:
+            return False
+        if not sure and score < self.threshold + LEARN_MARGIN:
+            return False
+        now = time.monotonic()
+        if self._learned_at and now - self._learned_at < LEARN_GAP:
+            return False
+        enrolled = list(profile.get("enrolled") or profile["vector"])
+        if cosine(enrolled, embedding) < self.threshold:
+            return False  # not close enough to the enrolled voice itself: never let the fingerprint drift that far
+        learned = [list(v) for v in profile.get("learned") or []] + [_norm(list(embedding))]
+        data = {**profile, "enrolled": enrolled, "learned": learned[-LEARN_MAX:], "updated": time.time()}
+        data["vector"] = blended_vector(enrolled, data["learned"])
+        try:
+            _write_profile(data, self.path)
+            self._mtime = self.path.stat().st_mtime
+        except OSError as e:
+            self.log(f"voice recognition profile could not be updated: {e}")
+            return False
+        self._learned_at = now
+        self._apply(data)
+        return True
+
+    def forget_last(self) -> bool:
+        """The last learned sentence turned out not to be the user's ("sana demedim"): take it out again."""
+        profile = self._profile
+        if (not profile or not profile.get("learned") or self.path is None or not self._learned_at
+                or time.monotonic() - self._learned_at > 120):
+            return False
+        learned = [list(v) for v in profile["learned"]][:-1]
+        enrolled = list(profile.get("enrolled") or profile["vector"])
+        data = {**profile, "enrolled": enrolled, "learned": learned, "vector": blended_vector(enrolled, learned)}
+        try:
+            _write_profile(data, self.path)
+            self._mtime = self.path.stat().st_mtime
+        except OSError:
+            return False
+        self._learned_at = 0.0
+        self._apply(data)
+        return True

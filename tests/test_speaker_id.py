@@ -527,3 +527,77 @@ def test_discord_follow_up_continues_only_for_users_voice():
     assert wait_for(lambda: live.texts == [b"\1"])
     va.social_follow = False
     assert not va._armed()  # noqa: SLF001 - once off, Discord needs "Alice" again
+
+
+# The voice print follows the voice over time (30 Nov: a 5-recording Oct 24 profile scored the user 0.30-0.80).
+
+
+def learning_gate(tmp_path, threshold=0.3):
+    path = tmp_path / "speaker.json"
+    sid.save_profile([[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]], path)
+    return sid.SpeakerGate(threshold=threshold, path=path, embedder=FakeEmbedder()), path
+
+
+def test_clear_user_sentence_moves_print_and_survives_reload(tmp_path):
+    g, path = learning_gate(tmp_path)
+    assert g.learn([0.8, 0.6, 0.0], score=0.8)
+    stored = sid.load_profile(path)
+    assert len(stored["learned"]) == 1 and stored["enrolled"] == [1.0, 0.0, 0.0]
+    assert 0.0 < g.vector[1] < 0.6  # pulled toward the new recording, still anchored on the enrollment
+    again = sid.SpeakerGate(threshold=0.3, path=path, embedder=FakeEmbedder())
+    assert again.vector == g.vector
+
+
+def test_unsure_drifting_or_too_frequent_sentences_are_not_learned(tmp_path):
+    g, path = learning_gate(tmp_path)
+    assert not g.learn([1.0, 0.0, 0.0], score=0.35)  # within LEARN_MARGIN of the threshold
+    assert not g.learn([0.1, 1.0, 0.0], score=0.9)  # far from the enrolled voice: a friend can't take over the print
+    assert g.learn([1.0, 0.1, 0.0], score=0.9)
+    assert not g.learn([1.0, 0.1, 0.0], score=0.9)  # LEARN_GAP: one per interval
+    assert len(sid.load_profile(path)["learned"]) == 1
+
+
+def test_push_to_talk_learns_without_margin_and_bank_is_capped(tmp_path, monkeypatch):
+    g, path = learning_gate(tmp_path)
+    monkeypatch.setattr(sid, "LEARN_GAP", 0.0)
+    monkeypatch.setattr(sid, "LEARN_MAX", 3)
+    for _ in range(5):
+        assert g.learn([1.0, 0.0, 0.0], score=0.31, sure=True)
+    assert len(sid.load_profile(path)["learned"]) == 3
+
+
+def test_forget_last_and_new_enrollment_reset_the_bank(tmp_path):
+    g, path = learning_gate(tmp_path)
+    before = list(g.vector)
+    assert g.learn([0.8, 0.6, 0.0], score=0.8)
+    assert g.forget_last() and g.vector == before and sid.load_profile(path)["learned"] == []
+    assert not g.forget_last()
+    sid.save_profile([[0.0, 0.0, 1.0]], path)
+    assert sid.load_profile(path)["learned"] == []
+
+
+def test_old_profile_without_enrolled_vector_still_learns(tmp_path):
+    path = tmp_path / "speaker.json"
+    path.write_text('{"vector": [1.0, 0.0, 0.0], "threshold": 0.45}', encoding="utf-8")
+    g = sid.SpeakerGate(threshold=0.3, path=path, embedder=FakeEmbedder())
+    assert g.learn([1.0, 0.2, 0.0], score=0.9)
+    assert sid.load_profile(path)["enrolled"] == [1.0, 0.0, 0.0]
+
+
+def test_wake_with_alice_teaches_the_voice_print():
+    learned = []
+
+    class LearningGate(sid.SpeakerGate):
+        def learn(self, embedding, score, sure=False):
+            learned.append((embedding, round(score, 2), sure))
+            return True
+
+    g = LearningGate({"vector": [1.0, 0.0, 0.0], "threshold": 0.5}, FakeEmbedder())
+    va = VoiceAssistant(FakeAgent(), FakeSpeaker(), stt=CloudSTT(), speaker_gate=g)
+    audio = Audio(b"\1\0" * 24000, 16000)
+    assert va._is_user(audio, wake=True)  # noqa: SLF001
+    va._learn_voice(audio)  # noqa: SLF001
+    assert wait_for(lambda: learned) and learned[0] == ([1.0, 0.0, 0.0], 1.0, False)
+    va._learn_voice(Audio(b"\1\0" * 8000, 16000))  # noqa: SLF001 - too short to learn from
+    va._learn_voice(Audio(b"\1\0" * 24000, 16000), sure=True)  # noqa: SLF001 - push-to-talk: scored here
+    assert wait_for(lambda: len(learned) == 2) and learned[1][2] is True

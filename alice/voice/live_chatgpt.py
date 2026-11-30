@@ -180,6 +180,8 @@ class RealtimeSession:
         # think's model order (same setting as the Gemini path). It used to use the voice agent's own chain:
         # when the first model stalled (Nov 6: gemini-flash-latest ReadTimeout), a single "open video" took ~95 s.
         self.think_models = [str(r) for r in v.get("live_think_models") or []]
+        # After this many seconds think goes on in the background and its result is said when it's done.
+        self.think_wait = max(5.0, float(v.get("live_think_wait", 45)))
         # Only the fast single-step tools go to the live model; the rest go to the strong model via think. The
         # 69 tool schemas (~112 KB) added ~1 s to each session.update and to first audio (Nov 6 measurement).
         tools = v.get("live_realtime_tools", REALTIME_TOOLS)
@@ -192,6 +194,7 @@ class RealtimeSession:
         self.language = speech_language(v.get("language", "auto"))
         # After a reply, prepare the next session in the background so connect + setup (≈2 s) doesn't delay speech.
         self.prewarm = bool(v.get("live_realtime_prewarm", True))
+        self.keep_warm_on = self.prewarm and bool(v.get("live_realtime_keep_warm", True))
         self._think_lock = threading.Lock()
         self.gated = False
         self.hushed = False
@@ -423,6 +426,29 @@ class RealtimeSession:
             timer.daemon = True
             timer.start()
 
+    KEEP_WARM_EVERY = 1.0  # s: how often the keeper checks that a warmed session is waiting
+
+    def keep_warm(self, should: Callable[[], bool], stop: threading.Event) -> threading.Thread | None:
+        """Keep one warmed session waiting at all times, renewed as each one expires (WARM_MAX).
+
+        On Discord/in games no session was warmed per sentence (almost all are said to friends), so every "Alice"
+        waited ~1.1 s for connect + setup on top of the wake check (30 Nov: 3.2-4.8 s to the first sound). One
+        connection a minute costs less than one per sentence and the session is ready when "Alice" is heard."""
+        if not self.keep_warm_on or self._connect is not None:
+            return None
+
+        def loop() -> None:
+            while not stop.wait(self.KEEP_WARM_EVERY):
+                try:
+                    if self._ws is None and not self._pre and should():
+                        self.prefetch()
+                except Exception as e:  # noqa: BLE001 - the keeper must never stop the voice assistant
+                    self.log(f"realtime ısıtma hatası: {e}")
+
+        t = threading.Thread(target=loop, daemon=True, name="alice-live-rt-warm")
+        t.start()
+        return t
+
     def discard(self, owner: Any = None) -> None:
         """No wake word after all: close the connection opened for that sentence. Don't touch anyone else's session
         (e.g. one warmed up after an answer)."""
@@ -468,7 +494,11 @@ class RealtimeSession:
                  "echo_notice": False, "finish": False, "said_parts": [], "tools": [],
                  # A follow-up sentence in Discord: an answer is produced only if Jev says "it was said to ALICE" (addressed.py).
                  "gate": "pending" if check_addressed else "open", "gate_until": time.monotonic() + 8.0,
-                 "check": check_addressed, "muted": False, "responding": False, "barged": False}
+                 "check": check_addressed, "muted": False, "responding": False, "barged": False,
+                 # Discord/game (single_turn): after the first answer the server no longer answers on its own; every
+                 # later sentence in the session goes through the same Jev check. On 30 Nov friends' "Stay blessed"
+                 # and "DoorDash" reached the open session, were answered and DoorDash was opened.
+                 "gating": check_addressed, "answered_items": set(), "barge_wait": False}
         self.declined = False
         self.log(f"realtime oturumu açıldı [{self.model}] {'ısıtılmış' if warm else 'yeni bağlantı'} "
                  f"{time.monotonic() - t0:.2f} sn")
@@ -525,7 +555,13 @@ class RealtimeSession:
                         if self.echo_guard and (self.playing or time.monotonic() < state["output_until"]):
                             if not (any(frame) and self.barge_ok()):
                                 continue
-                            if not state["barged"]:
+                            if not state["barged"] and self.single_turn:
+                                # Discord/game: the voice print also lets friends' voices through (30 Nov: ALICE was cut
+                                # off three times in one answer). Keep talking until the transcript shows the sentence
+                                # was said to ALICE; "Alice sus" still cuts at once.
+                                self.log("realtime: araya ses girdi, ALICE'e mi söylendi bakılıyor")
+                                state.update(barged=True, barge_wait=True)
+                            elif not state["barged"]:
                                 # The voice print confirmed it: the user is interrupting ALICE (every frame arriving while
                                 # it spoke used to be dropped; neither cutting in nor "Alice sus" worked, 7 November). Once
                                 # per answer: after the audio is cut the player looks "playing" for a moment, and a cancel
@@ -576,7 +612,17 @@ class RealtimeSession:
                 ev = self._decode(raw)
                 kind = ev.get("type", "")
                 if kind == "response.created":
-                    state.update(muted=False, responding=True, barged=False)  # a new answer (also after an interruption)
+                    state.update(muted=False, responding=True)  # a new answer (also after an interruption)
+                    if not state["barge_wait"]:
+                        state["barged"] = False
+                    if self.single_turn and not state["gating"]:
+                        td = self._session_config()["session"]["audio"]["input"]["turn_detection"]
+                        send({"type": "session.update", "session": {"type": "realtime", "audio": {"input": {
+                            "turn_detection": {**td, "create_response": False}}}}})
+                        state["gating"] = True
+                elif kind == "input_audio_buffer.committed":
+                    if not state["gating"]:  # the server answers this turn itself: its transcript needs no check
+                        state["answered_items"].add(str(ev.get("item_id") or ""))
                 elif kind in ("response.output_audio.delta", "response.audio.delta") and state["muted"]:
                     continue  # chunks of the interrupted answer still on the way
                 elif kind in ("response.output_audio.delta", "response.audio.delta"):
@@ -607,8 +653,8 @@ class RealtimeSession:
                     state["said"] = ""
                 elif kind == "conversation.item.input_audio_transcription.completed":
                     text = str(ev.get("transcript") or "").strip()
+                    item = str(ev.get("item_id") or "")
                     if text:
-                        state["heard"] += " " + text
                         ui.heard(text + " ")
                         self.log(f"realtime duydu: {text[:160]}")
                         if self.on_heard is not None:
@@ -629,10 +675,31 @@ class RealtimeSession:
                         elif state["gate"] == "pending":
                             if self._addressed(text):
                                 state["gate"] = "open"
+                                state["heard"] += " " + text
                                 send({"type": "response.create", "response": {"output_modalities": ["audio"]}})
                             else:
                                 self.declined = True
                                 state["done"] = True
+                        elif state["gating"] and item and item not in state["answered_items"]:
+                            last = state["said_parts"][-1] if state["said_parts"] else state["said"]
+                            if self._addressed(text, last):
+                                state["heard"] += " " + text
+                                if state["barge_wait"]:
+                                    self.log("realtime: kullanıcı araya girdi, ALICE susuyor")
+                                    out.clear()
+                                    if state["responding"]:
+                                        send({"type": "response.cancel"})
+                                    state.update(output_until=0.0, finish=False, muted=state["responding"])
+                                state["barge_wait"] = False
+                                send({"type": "response.create", "response": {"output_modalities": ["audio"]}})
+                            else:
+                                self.log("realtime: başkasına söylenen cümle, cevap yok")
+                                busy = (tool_thread is not None and tool_thread.is_alive()) or state["responding"]
+                                state.update(barge_wait=False, barged=state["responding"])
+                                if not busy and not self.playing:
+                                    state["done"] = True  # the talk with ALICE is over; don't keep listening to friends
+                        else:
+                            state["heard"] += " " + text
                         touch()
                 elif kind == "input_audio_buffer.speech_started":
                     # With echo protection on, this event mostly comes from the previous few mic frames.
@@ -749,11 +816,13 @@ class RealtimeSession:
                 pass
 
     # ------------------------------------------------------------------ helpers
-    def _addressed(self, text: str) -> bool:
-        """Was the follow-up sentence addressed to ALICE (Jev)? If it can't be checked, yes: don't lock the conversation."""
+    def _addressed(self, text: str, last: str | None = None) -> bool:
+        """Was the follow-up sentence addressed to ALICE (Jev)? If it can't be checked, yes: don't lock the conversation.
+        `last` is ALICE's last reply in this session; by default the previous session's."""
         from alice.voice.addressed import is_addressed
 
-        last = self._history[-1][2] if self._history else ""
+        if not last:
+            last = self._history[-1][2] if self._history else ""
         ok, p = is_addressed(self.cfg, text, last, log=self.log)
         if p is not None:
             who = "ALICE'e" if ok else "arkadaşlara/kendine, cevap yok"
@@ -851,8 +920,12 @@ class RealtimeSession:
         if not request:
             return ToolResult("think: the request is empty", is_error=True)
         if not self._think_lock.acquire(timeout=2):
-            return ToolResult("think: the previous request is still running; ask again when it is done", is_error=True)
-        try:
+            return ToolResult("think: the previous request is still running in the background; its result will be "
+                              "said when it is done. Tell the user that in one short sentence.", is_error=True)
+        box: dict[str, Any] = {}
+        guard = threading.Lock()
+
+        def work() -> None:
             text = request
             try:
                 from alice.voice.assistant import with_clock
@@ -861,21 +934,50 @@ class RealtimeSession:
             except Exception:  # noqa: BLE001 - if the clock can't be added, the request goes out as is
                 pass
             old_role = getattr(self.agent, "role", None)
-            role = self._think_role(request)
+            role = None
             t0 = time.monotonic()
             try:
+                role = self._think_role(request)
                 if role:
                     self.agent.role = role
-                reply = str(self.agent.run_turn(text) or "").strip()
+                box["reply"] = str(self.agent.run_turn(text) or "").strip()
             except Exception as e:  # noqa: BLE001 - don't let the live conversation crash
-                return ToolResult(f"think error: {type(e).__name__}: {e}", is_error=True)
+                box["error"] = f"{type(e).__name__}: {e}"
             finally:
                 if role:
                     self.agent.role = old_role
                 self.log(f"realtime think {time.monotonic() - t0:.1f} sn [{role or old_role}]")
-            return ToolResult(reply or "The strong model returned an empty answer.", is_error=not reply)
-        finally:
-            self._think_lock.release()
+                self._think_lock.release()
+                with guard:
+                    box["done"] = True
+                    late = box.get("late", False)
+            if late:
+                # The live talk already moved on: say the result the way a finished background job is said.
+                reply = box.get("reply") or ""
+                self.log(f"realtime think arka planda bitti: {reply[:160]}")
+                if reply and not self.hushed and callable(self.announce):
+                    try:
+                        self.announce(reply[:600])
+                    except Exception:  # noqa: BLE001
+                        pass
+
+        worker = threading.Thread(target=work, daemon=True, name="alice-live-rt-think")
+        worker.start()
+        worker.join(self.think_wait)
+        with guard:
+            if not box.get("done"):
+                box["late"] = True
+        if box.get("late"):
+            # A long job (a computer-control task took 184 s on 30 Nov) kept the session open, listening to everything
+            # said meanwhile, and the user heard nothing. Let the live model say it's still working and end the turn.
+            self.log(f"realtime think {self.think_wait:.0f} sn'yi geçti, arka planda sürüyor")
+            return ToolResult(f"Still working on it in the background (over {self.think_wait:.0f} s). Tell the user in "
+                              "one short sentence that you'll say the result when it's done. Don't call think again "
+                              "for this request and don't claim it is done.")
+        if "error" in box:
+            return ToolResult(f"think error: {box['error']}", is_error=True)
+        reply = box.get("reply") or ""
+        return ToolResult(reply or "The strong model returned an empty answer.", is_error=not reply)
 
     THINK_ROLE = "live-think"
 

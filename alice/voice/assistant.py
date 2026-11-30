@@ -606,6 +606,8 @@ class VoiceAssistant:
             # hears the audio itself. It used to be transcribed by Groq Whisper first, so the live model got misspelled
             # text, not the sound ("İyi geçti günüm" -> "İyi eğitim geçti gönöm"), and STT added ~1 s of delay.
             voice_log(f"takip: ses doğrudan canlı modele ({audio.seconds:.1f} sn ses, yazıya çevrilmedi)")
+            if ptt:
+                self._learn_voice(audio, sure=True)
             self._live_q_at = time.monotonic()
             self._live_q = queue.Queue()
             self._pre_text = (None, True)
@@ -673,6 +675,8 @@ class VoiceAssistant:
                 if self._live_ready() and not self._busy.is_set():
                     # Live conversation: skip transcription, send the sentence's audio straight to Live (~0.5 s saved).
                     voice_log(f"uyandı [{_gate_time(gate)}]: {head}")
+                    if strip_wake(head) is not None:
+                        self._learn_voice(audio)
                     self._live_q_at = time.monotonic()
                     self._live_q = queue.Queue()  # so nothing said while connecting is lost: frames pile up now
                     self._pre_text = (full, armed and strip_wake(head) is None)
@@ -722,6 +726,7 @@ class VoiceAssistant:
                 return True  # no voice enrolled yet: everyone is accepted, nothing is logged
             score = float(gate.last_score)
             self._score = (audio, score)
+            self._emb = (audio, getattr(gate, "last_embedding", None))
             note = getattr(gate, "last_note", "")
             if score >= thr:
                 voice_log(f"ses tanındı ({score:.3f}{', ' + note if note else ''})")
@@ -732,6 +737,33 @@ class VoiceAssistant:
         if score >= thr:
             return True
         return wake and score >= thr - self.GRAY
+
+    def _learn_voice(self, audio: Audio, sure: bool = False) -> None:
+        """A sentence that is clearly the user's ("Alice ..." with a good score, or push-to-talk) updates the voice
+        print in the background, so it follows the voice as it changes instead of staying as it was on enrollment."""
+        gate = self.speaker_gate
+        learn = getattr(gate, "learn", None)
+        if not callable(learn) or audio.seconds < 1.0:
+            return
+        cached = getattr(self, "_emb", None)
+        score = getattr(self, "_score", None)
+        emb = cached[1] if cached is not None and cached[0] is audio else None
+        value = score[1] if score is not None and score[0] is audio else None
+        if not sure and (emb is None or value is None):
+            return  # this sentence wasn't scored (no profile yet, short audio): nothing to learn from
+
+        def run() -> None:
+            nonlocal emb, value
+            try:
+                if emb is None:  # push-to-talk skips the voice check: score it now, off the listening thread
+                    gate.check(audio.pcm, audio.rate)
+                    emb, value = getattr(gate, "last_embedding", None), float(gate.last_score)
+                if learn(emb, float(value or 0.0), sure=sure):
+                    voice_log(f"ses izi güncellendi ({value:.3f}{', bas-konuş' if sure else ''})")
+            except Exception as e:  # noqa: BLE001 - learning is a bonus; it must never break listening
+                voice_log(f"ses izi güncellenemedi: {e}")
+
+        threading.Thread(target=run, daemon=True, name="alice-voice-learn").start()
 
     def _scan_wake(self, gate, audio: Audio, head: str, step: float = 2.0, limit: int = 5) -> tuple[Audio, str]:
         """If the sentence does not start with speech (a long recording starting with game/music sound), "Hey Alice"
@@ -904,6 +936,9 @@ class VoiceAssistant:
         misunderstood)): the corpus labels that sentence."""
         if not self._last_wake_at or time.monotonic() - self._last_wake_at > 120:
             return
+        forget = getattr(self.speaker_gate, "forget_last", None)
+        if callable(forget) and forget():  # the false wake may have been a friend's voice: don't keep learning from it
+            voice_log("son öğrenilen ses kaydı geri alındı")
         hook = getattr(self, "on_correct", None)
         if hook is not None:
             try:
@@ -1054,6 +1089,9 @@ class VoiceAssistant:
         ptt = PushToTalk(self.ptt_key) if self.ptt_key else None
         wake = WakeWord(self.wake_model) if self.wake_model else None
         self.wake_phrase = self.wake_phrase and wake is None
+        keep_warm = getattr(self.live, "keep_warm", None)
+        if callable(keep_warm):
+            keep_warm(lambda: self._live_ready() and not self._busy.is_set(), self.stop_event)
         try:
             opened = self._open_mic()
             if opened is not None:

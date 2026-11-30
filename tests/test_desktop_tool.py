@@ -707,3 +707,41 @@ def test_open_app_missing_file_path_is_refused(monkeypatch):
     with pytest.raises(ToolError, match="file not found"):
         desktop.open_app("/this-path-does-not-exist/alice/missing.txt")
     assert launched == []
+
+
+def test_open_brings_running_app_forward_instead_of_launching_again(ctx, monkeypatch, no_sleep):
+    """30 Nov: "War Thunder'ı aç" launched the game again while it was already open."""
+    monkeypatch.setattr(desktop, "list_windows", lambda: ["War Thunder - Opera", "War Thunder", "Discord"])
+    launched = []
+    monkeypatch.setattr(desktop, "open_app", lambda t: launched.append(t) or f"opened: {t}")
+    monkeypatch.setattr(desktop, "focus_window", lambda t: t)
+    res = desktop.Windows().run(ctx, "open", target="war thunder")
+    assert res.text == "already open, brought to the front: War Thunder" and launched == []
+
+
+def test_open_running_app_that_cannot_be_focused_is_not_launched_again(ctx, monkeypatch, no_sleep):
+    monkeypatch.setattr(desktop, "list_windows", lambda: ["War Thunder"])
+    monkeypatch.setattr(desktop, "open_app", lambda t: pytest.fail("launched again"))
+
+    def refuse(t):
+        raise ToolError("Windows didn't allow it")
+
+    monkeypatch.setattr(desktop, "focus_window", refuse)
+    assert "already open: War Thunder" in desktop.Windows().run(ctx, "open", target="War Thunder").text
+
+
+@pytest.mark.parametrize("target", ["https://example.com", "C:/Games/War Thunder/launcher.exe", "notes.txt", "wt"])
+def test_running_window_ignores_paths_urls_files_and_short_names(target, monkeypatch):
+    monkeypatch.setattr(desktop, "list_windows", lambda: [target, "War Thunder", "notes.txt - Notepad"])
+    assert desktop.running_window(target) is None
+
+
+def test_running_window_ignores_browser_tabs_and_missing_window_list(monkeypatch):
+    monkeypatch.setattr(desktop, "list_windows", lambda: ["Discord - Official site - Google Chrome"])
+    assert desktop.running_window("Discord") is None
+
+    def broken():
+        raise ToolError("wmctrl missing")
+
+    monkeypatch.setattr(desktop, "list_windows", broken)
+    assert desktop.running_window("Discord") is None
