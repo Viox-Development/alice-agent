@@ -43,6 +43,15 @@ def test_alis_roots_and_mentions_do_not_wake():
               "Bak şimdi Alice'ten bahsediyorum"):
         assert strip_wake(t) is None and strip_wake(t, strict=True) is None, t
     assert strip_wake("Alisneber") == "neber"  # "Alice naber" written together ("Alisneber") still wakes
+
+
+def test_dotted_glued_alice_wakes_in_discord():
+    # Corpus: in Discord Whisper wrote "Alice naber" as "Alişnaber"; the dotless "alış-" root still does not wake.
+    for t, rest in (("Alişnaber.", "naber"), ("Alişnasız sen?", "nasiz sen"), ("Alish install da not.",
+                                                                              "install da not.")):
+        assert strip_wake(t, strict=True) == rest, t
+    for t in ("Alışanlar.", "Alişveriş yapalım", "Alişkın değilim", "Alişte"):
+        assert strip_wake(t, strict=True) is None, t
     assert strip_wake("Alice'cim naber") == "naber"  # the affectionate suffix ("Alice'cim") is a call
     assert strip_wake("Alice, saat kaç") == "saat kaç"
 

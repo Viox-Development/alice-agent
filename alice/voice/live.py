@@ -13,6 +13,7 @@ import json
 import os
 import queue
 import re
+import sys
 import threading
 import time
 from typing import Any, Callable
@@ -374,6 +375,20 @@ class LiveUI:
         return "n"  # the model asks the user; if they say "evet" (yes), it repeats the same call
 
 
+def _raise_thread_priority() -> None:
+    """Windows: run the playback thread above normal priority. During a game the CPU is saturated (the local wake
+    check took up to 15 s on Dec 1) and a starved playback thread lets the audio run dry mid-sentence."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        kernel = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        kernel.SetThreadPriority(kernel.GetCurrentThread(), 2)  # THREAD_PRIORITY_HIGHEST
+    except Exception:  # noqa: BLE001 - only a hint; playback works without it
+        pass
+
+
 class AudioOut:
     """Plays 24 kHz PCM chunks in order; clear() silences it at once (on interruption)."""
 
@@ -457,6 +472,7 @@ class AudioOut:
     def _play(self) -> None:
         import sounddevice as sd
 
+        _raise_thread_priority()
         with sd.RawOutputStream(samplerate=self.rate, channels=1, dtype="int16", latency="high") as out:
             while True:
                 item = self.q.get()

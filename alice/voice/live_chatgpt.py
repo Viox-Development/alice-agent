@@ -181,7 +181,7 @@ class RealtimeSession:
         # when the first model stalled (Nov 6: gemini-flash-latest ReadTimeout), a single "open video" took ~95 s.
         self.think_models = [str(r) for r in v.get("live_think_models") or []]
         # After this many seconds think goes on in the background and its result is said when it's done.
-        self.think_wait = max(5.0, float(v.get("live_think_wait", 45)))
+        self.think_wait = max(5.0, float(v.get("live_think_wait", 12)))
         # Only the fast single-step tools go to the live model; the rest go to the strong model via think. The
         # 69 tool schemas (~112 KB) added ~1 s to each session.update and to first audio (Nov 6 measurement).
         tools = v.get("live_realtime_tools", REALTIME_TOOLS)
@@ -777,6 +777,9 @@ class RealtimeSession:
                         drain(60.0, stop.is_set)
                     except Exception:  # noqa: BLE001
                         pass
+            if getattr(out, "underruns", 0):
+                # The user hears choppy speech; this line tells a starved playback thread from a slow network.
+                self.log(f"realtime ses takıldı: {out.underruns} kez")
             try:
                 out.close()
             except Exception:  # noqa: BLE001

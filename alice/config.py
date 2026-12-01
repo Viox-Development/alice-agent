@@ -285,8 +285,9 @@ live_screen = "off"
 live_fillers = true
 # think's models, in order. Empty = the fast models measured for voice, then the brain chain.
 live_think_models = []
-# Seconds think may take before the live talk moves on; the job keeps running and its result is said when it's done.
-live_think_wait = 45
+# Seconds think may take before the live talk moves on (ALICE says it is still working); the job keeps running and
+# its result is said when it is done. Longer waits felt like ALICE was stuck.
+live_think_wait = 12
 # Names given as hints to speech recognition and Live: these + Start menu programs + bookmarks.
 vocab = []
 # Silence (s) to count your speech as finished. Short = quick answer; too short cuts you off mid-sentence.

@@ -772,3 +772,24 @@ def test_keep_warm_keeps_one_session_ready_only_when_allowed(monkeypatch):
     t.join(1)
     assert len(calls) == 2 and not t.is_alive()
     assert make_session(live_realtime_keep_warm=False).keep_warm(lambda: True, stop) is None
+
+
+def test_playback_stutter_is_logged():
+    """Choppy speech must leave a trace: the playback thread's underrun count goes to voice.log at session end."""
+    logs = []
+    out = RecordingOut()
+    out.underruns = 3
+    ws = FakeWS([{"type": "session.created"},
+                 {"type": "response.output_audio.delta", "delta": base64.b64encode(b"\x01\x02" * 12).decode()}])
+    s = make_session()
+    s.log = logs.append
+    s._connect = lambda url, secret: ws
+    s._secret = lambda: "test-secret"  # noqa: SLF001
+    s._out_factory = lambda: out
+    s.converse("selam", queue.Queue(), threading.Event())
+    assert "realtime ses takıldı: 3 kez" in logs
+
+
+def test_think_wait_default_is_short():
+    """A 45 s wait felt like a hang (Dec 1, 50 s War Thunder think): the live talk moves on after 12 s."""
+    assert make_session().think_wait == 12.0
