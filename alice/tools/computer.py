@@ -241,14 +241,20 @@ def press_keys(keys: str) -> None:
         pg.hotkey(*parts)
 
 
+# Windows: keys go out as hardware scan codes (see press_keys_game). Tests turn it off.
+SCANCODES = sys.platform == "win32"
 _EXTENDED_VK = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x5B, 0x5C, 0xA3, 0xA5}
 
 
-def press_keys_game(keys: str, seconds: float = 0.06) -> None:
+def press_keys_game(keys: str, seconds: float | None = None) -> None:
     """Press keys as hardware scan codes (Windows). Games read raw input/DirectInput and ignore the virtual-key
-    events pyautogui sends; scan codes reach them like a real keyboard. Elsewhere: hold_keys."""
-    if sys.platform != "win32":
-        hold_keys(keys, seconds)
+    events pyautogui sends; scan codes reach them like a real keyboard. seconds: hold that long (None = a tap).
+    Elsewhere: pyautogui (press_keys / hold_keys)."""
+    if not SCANCODES:
+        if seconds is None:
+            press_keys(keys)
+        else:
+            hold_keys(keys, seconds)
         return
     import ctypes
     import ctypes.wintypes as wintypes
@@ -289,7 +295,7 @@ def press_keys_game(keys: str, seconds: float = 0.06) -> None:
     try:
         for vk in vks:
             send(vk, False)
-        time.sleep(max(0.03, min(float(seconds), 10.0)))
+        time.sleep(0.06 if seconds is None else max(0.03, min(float(seconds), 10.0)))
     finally:
         for vk in reversed(vks):
             send(vk, True)

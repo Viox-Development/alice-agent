@@ -946,7 +946,7 @@ class RealtimeSession:
             args = json.loads(raw or "{}")
             keys = str(args.get("keys") or "").strip()
             window = str(args.get("window") or "").strip()
-            hold = float(args.get("hold_seconds") or 0.06)
+            hold = float(args["hold_seconds"]) if args.get("hold_seconds") else None
         except (TypeError, ValueError):
             return ToolResult("press_key: the arguments are not valid JSON", is_error=True)
         if not keys:

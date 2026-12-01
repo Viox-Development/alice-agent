@@ -848,3 +848,15 @@ def test_think_routes_on_the_users_words_not_the_retelling():
     s._user_words = lambda: "War Thunder'ı aç F'ye bas"  # noqa: SLF001
     s._think(json.dumps({"request": "Check whether there is a safe and possible way using the tools to..."}))  # noqa: SLF001
     assert routed == ["War Thunder'ı aç F'ye bas"]
+
+
+def test_scan_code_sender_falls_back_to_pyautogui_off_windows(monkeypatch):
+    from alice.tools import computer
+
+    calls = []
+    monkeypatch.setattr(computer, "SCANCODES", False)
+    monkeypatch.setattr(computer, "press_keys", lambda k: calls.append(("tap", k)))
+    monkeypatch.setattr(computer, "hold_keys", lambda k, s: calls.append(("hold", k, s)))
+    computer.press_keys_game("enter")
+    computer.press_keys_game("w", 2.0)
+    assert calls == [("tap", "enter"), ("hold", "w", 2.0)]

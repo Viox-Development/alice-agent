@@ -477,7 +477,7 @@ class DesktopObserver:
 
     def act(self, action: str, item: Item | None = None, text: str = "", keys: str = "",
             drop: Item | None = None) -> None:
-        from alice.tools.computer import _pyautogui, hold_keys, press_keys, type_text
+        from alice.tools.computer import _pyautogui, press_keys_game, type_text
         from alice.tools.desktop import ui_act
 
         if action in ("click", "double_click", "right_click", "type_text", "drag") and item is None:
@@ -502,11 +502,12 @@ class DesktopObserver:
                 time.sleep(0.15)
                 type_text(text)
         elif action == "press_key":
-            press_keys(keys)
+            # Scan codes on Windows: games ignore pyautogui's virtual keys (the old way reached menus but not games).
+            press_keys_game(keys)
         elif action == "type_keys":
             type_text(text)  # to the foreground window (screen() brought it to the front): calculator, terminal, game
         elif action == "hold_key":
-            hold_keys(keys, self.hold_seconds)
+            press_keys_game(keys, self.hold_seconds)
         elif action == "drag":
             if drop is None:
                 raise ValueError("dragging needs a target element")
