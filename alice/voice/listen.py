@@ -201,7 +201,7 @@ _FILLERS = {"e", "ee", "eee", "şey", "ya", "hmm", "hı", "ıı", "a", "ah", "oh
 _HEYS = {"hey", "hay", "hei", "heyy", "ey", "hi", "he", "hej", "hello", "helo", "selam", "alo",
          "merhaba", "merhabalar", "selamlar", "slm", "gunaydin", "naber", "bak", "baksana"}
 _NAMES = {"alice", "alis", "alise", "alize", "aliz", "alisa", "alys", "elis", "ellis", "elise", "ales", "ailis",
-          "alıs", "alıse", "aliş", "alış", "allis", "alliss", "alist"}
+          "alıs", "alıse", "aliş", "alış", "allis", "alliss", "alist", "alish"}
 _TR = str.maketrans("ıİçÇşŞğĞöÖüÜ", "iIcCsSgGoOuU")
 
 
@@ -287,8 +287,11 @@ def strip_wake(text: str, strict: bool = False) -> str | None:
     if i < len(words) and i <= 1:
         w = words[i].group().lower().translate(_TR)
         # "Alışanlar", "Alışver", "Alışıyorsun": the "alış-" (with ş) is a real Turkish root, not a glued "Alice"
-        # (at least 4 false wake-ups in voice.log). Whisper always writes a glued "Alice" with an s ("Alisneber").
-        glued = not re.match(r"al[ıi]ş", words[i].group().lower())
+        # (at least 4 false wake-ups in voice.log). The root is written with a dotless ı; Whisper writes a glued
+        # "Alice" as "Alisneber" or, in Discord, "Alişnaber", "Alişnasız" (4 missed wakes in the corpus, while
+        # 11k unwoken log lines held a single dotted "Aliş-" word, too short to count as glued).
+        lw = words[i].group().lower()
+        glued = not re.match(r"alış|alişver|alişan|alişk|aliştır", lw)
         for pre in ("alice", "alis", "alic", "alıs") if glued else ():
             pre = pre.translate(_TR)
             if w.startswith(pre) and len(w) > len(pre) + 2 and w not in {n.translate(_TR) for n in _NAMES}:

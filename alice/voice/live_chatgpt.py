@@ -26,8 +26,9 @@ from alice.voice.live import AudioOut, LiveError, LiveUI, sanitize_schema
 REALTIME_PROMPT = """# Live voice conversation
 You are talking with the user live, by voice. ALWAYS SPEAK {language}: natural, warm and short (usually 1-2 sentences).
 {pronunciation}Don't read out lists, code, long paths or numbers; if needed, say you put it on the screen.
-Do one-step jobs (play music/video, open something on YouTube, open an app or a site, volume, reminder, timer) right
-away with the relevant tool; don't call `think` for these, it is far too slow.
+Do one-step jobs (play music/video, open something on YouTube, open an app or a site, volume, reminder, timer,
+pressing a key in a game or app) right away with the relevant tool; don't call `think` for these, it is far too slow.
+"Open the game and press X" is two quick steps: `windows` open, then `press_key`. No `think`.
 When information, an explanation, a plan, code, a calculation, something current or a multi-step job is asked for,
 call the `think` tool. First announce it in one short sentence ("Bir bakayım."), then tell the result `think`
 returned in your own words, short and natural. Don't read the result out as is. Don't say "yaptım" (I did it) before
@@ -69,8 +70,24 @@ THINK_TOOL = {
                     "ALICE's tools to the strong model. Tell the user the result in short sentences in their language; if "
                     "a question comes back, pass it to the user."),
     "parameters": {"type": "object", "properties": {
-        "request": {"type": "string", "description": "The user's request; complete, as said"}},
+        "request": {"type": "string", "description": "The user's request in their own words, as said. Don't add "
+                                                     "plans, steps, tool names or safety checks."}},
         "required": ["request"]},
+}
+
+# "Open the game and press X" used to go through think: the strong model took screenshots and planned for ~50 s
+# (Dec 1). Pressing a key is one step, so the live model does it itself.
+KEY_TOOL = {
+    "type": "function",
+    "name": "press_key",
+    "description": ("Press a key or key combination in a window, as a real keyboard does (works in games). One "
+                    "step: no screenshot, no planning."),
+    "parameters": {"type": "object", "properties": {
+        "keys": {"type": "string", "description": "Key or combination, e.g. 'enter', 'space', 'f', 'ctrl+s', 'esc'"},
+        "window": {"type": "string", "description": "Part of the window title to bring to the front first "
+                                                    "(e.g. 'War Thunder'); empty = the window in front"},
+        "hold_seconds": {"type": "number", "description": "How long to hold the keys; default a short tap"}},
+        "required": ["keys"]},
 }
 
 # Fast tools the live model calls directly (config: [voice] live_realtime_tools, "*" = all).
@@ -181,7 +198,7 @@ class RealtimeSession:
         # when the first model stalled (Nov 6: gemini-flash-latest ReadTimeout), a single "open video" took ~95 s.
         self.think_models = [str(r) for r in v.get("live_think_models") or []]
         # After this many seconds think goes on in the background and its result is said when it's done.
-        self.think_wait = max(5.0, float(v.get("live_think_wait", 45)))
+        self.think_wait = max(5.0, float(v.get("live_think_wait", 12)))
         # Only the fast single-step tools go to the live model; the rest go to the strong model via think. The
         # 69 tool schemas (~112 KB) added ~1 s to each session.update and to first audio (Nov 6 measurement).
         tools = v.get("live_realtime_tools", REALTIME_TOOLS)
@@ -318,6 +335,8 @@ class RealtimeSession:
         out: list[dict[str, Any]] = [THINK_TOOL] if self.think else []
         if not self.tools_on:
             return out
+        if self.allowed_tools is None or "press_key" in self.allowed_tools or "windows" in self.allowed_tools:
+            out.append(KEY_TOOL)
         tools = getattr(self.agent, "tools", None)
         if isinstance(tools, dict):
             raw = [t.spec() for name, t in tools.items() if not name.startswith("mcp__") and name != "load_tools"
@@ -500,6 +519,8 @@ class RealtimeSession:
                  # and "DoorDash" reached the open session, were answered and DoorDash was opened.
                  "gating": check_addressed, "answered_items": set(), "barge_wait": False}
         self.declined = False
+        # think routes on what the user said, not on the live model's retelling (see _think).
+        self._user_words = lambda: str(state["heard"]).strip()
         self.log(f"realtime oturumu açıldı [{self.model}] {'ısıtılmış' if warm else 'yeni bağlantı'} "
                  f"{time.monotonic() - t0:.2f} sn")
         self._hud("listen", "")
@@ -541,7 +562,15 @@ class RealtimeSession:
                 pending_audio = b""
             else:
                 pending_audio = resample_16_to_24(first_audio)
+                if pending_audio:
+                    # Local VAD already decided the sentence ended. Server VAD counts silence in audio time, so
+                    # sending it right away saves the real-time wait for silence_duration_ms (~0.6 s of the 1.75 s
+                    # between the end of "Alice ..." and the first sound, Dec 1 measurement).
+                    pending_audio += b"\0\0" * (24000 * self.silence_ms // 1000)
             while not stop.is_set() and not state["done"]:
+                if pending_audio:  # the sentence itself before mic frames that piled up while connecting
+                    send_pcm(pending_audio)
+                    pending_audio = b""
                 while True:  # mikrofondan biriken kareler (16 kHz -> 24 kHz)
                     try:
                         frame = frames.get_nowait()
@@ -578,9 +607,6 @@ class RealtimeSession:
                         # Silent frames must not keep the session open: it closes if nobody speaks for 5 s.
                         if any(frame):
                             touch()
-                if pending_audio:
-                    send_pcm(pending_audio)
-                    pending_audio = b""
                 try:
                     raw = ws.recv(timeout=0.05)
                 except TimeoutError:
@@ -777,6 +803,9 @@ class RealtimeSession:
                         drain(60.0, stop.is_set)
                     except Exception:  # noqa: BLE001
                         pass
+            if getattr(out, "underruns", 0):
+                # The user hears choppy speech; this line tells a starved playback thread from a slow network.
+                self.log(f"realtime ses takıldı: {out.underruns} kez")
             try:
                 out.close()
             except Exception:  # noqa: BLE001
@@ -896,6 +925,8 @@ class RealtimeSession:
     def _run_tool(self, call: dict[str, Any]) -> ToolResult:
         if call.get("function", {}).get("name") == "think":
             return self._think(str(call["function"].get("arguments") or "{}"))
+        if call.get("function", {}).get("name") == "press_key":
+            return self._press_key(str(call["function"].get("arguments") or "{}"))
         if self._tools_q is None:
             q: queue.Queue = queue.Queue()
             self._tools_q = q
@@ -906,6 +937,30 @@ class RealtimeSession:
             self.log(f"realtime araç takıldı: {call['function']['name']}")
             return ToolResult(f"{call['function']['name']} did not finish within {self.TOOL_TIMEOUT:.0f} s", is_error=True)
         return job["res"]
+
+    def _press_key(self, raw: str) -> ToolResult:
+        from alice.tools.computer import press_keys_game
+        from alice.tools.desktop import focus_window
+
+        try:
+            args = json.loads(raw or "{}")
+            keys = str(args.get("keys") or "").strip()
+            window = str(args.get("window") or "").strip()
+            hold = float(args["hold_seconds"]) if args.get("hold_seconds") else None
+        except (TypeError, ValueError):
+            return ToolResult("press_key: the arguments are not valid JSON", is_error=True)
+        if not keys:
+            return ToolResult("press_key: keys is empty", is_error=True)
+        try:
+            title = ""
+            if window:
+                title = focus_window(window)
+                time.sleep(0.3)  # the game needs a moment to take keyboard focus
+            press_keys_game(keys, hold)
+        except Exception as e:  # noqa: BLE001 - ToolError or an OS error: the model tells the user
+            return ToolResult(f"press_key failed: {e}", is_error=True)
+        self.log(f"realtime tuş: {keys}{' -> ' + title if title else ''}")
+        return ToolResult(f"pressed {keys}" + (f" in '{title}'" if title else ""))
 
     def _think(self, raw: str) -> ToolResult:
         """The fast voice model hands the job to the strong model: the ALICE agent runs the request with its tools.
@@ -937,7 +992,11 @@ class RealtimeSession:
             role = None
             t0 = time.monotonic()
             try:
-                role = self._think_role(request)
+                # The live model retells "open the game and press F" as "check whether there is a safe and possible
+                # way, using the available tools...", and Jev rated that as deep thinking (Sonnet, 50 s on Dec 1).
+                # Route on the user's own words when they were transcribed.
+                said = getattr(self, "_user_words", lambda: "")()
+                role = self._think_role(said or request)
                 if role:
                     self.agent.role = role
                 box["reply"] = str(self.agent.run_turn(text) or "").strip()

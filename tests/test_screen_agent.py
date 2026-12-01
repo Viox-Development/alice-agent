@@ -189,6 +189,7 @@ def test_desktop_actions_map_to_mouse_keyboard_and_uia(monkeypatch):
 
     monkeypatch.setattr(computer, "_pyautogui", lambda: PG())
     monkeypatch.setattr(computer, "press_keys", lambda k: calls.append(("keys", k)))
+    monkeypatch.setattr(computer, "SCANCODES", False)  # pyautogui path; never real keys in tests
     monkeypatch.setattr(computer, "type_text", lambda t: calls.append(("type", t)))
     monkeypatch.setattr(desktop, "ui_act", lambda ctx, ref, action, text=None: calls.append(("ui", ref, action, text)))
     monkeypatch.setattr(observers.time, "sleep", lambda s: None)
@@ -482,6 +483,7 @@ def test_keyboard_typing_combos_and_holding_on_desktop(monkeypatch):
 
     monkeypatch.setattr(computer, "_pyautogui", lambda: PG())
     monkeypatch.setattr(computer.time, "sleep", lambda s: calls.append(("sleep", s)))
+    monkeypatch.setattr(computer, "SCANCODES", False)
     monkeypatch.setattr(computer, "type_text", lambda t: calls.append(("type", t)))
     obs = observers.DesktopObserver(ctx=None)
     obs.act("type_keys", text="1234*5678=")
@@ -990,3 +992,18 @@ def test_read_only_goal_also_blocks_key_presses():
     res = ScreenAgent(obs, Brain([{"action": "press_key", "key": "enter"}]), translate=lambda g: g, settle=0).run(
         "Listeyi oku, hiçbir tuşa basma")
     assert res.status == "needs_help" and obs.acts == []
+
+
+def test_reflex_keys_go_out_as_scan_codes_for_games(monkeypatch):
+    """Games ignore pyautogui's virtual keys: reflex press_key/hold_key use the scan-code sender (Dec 1)."""
+    from alice.reflex import observers
+    from alice.tools import computer
+
+    calls = []
+    monkeypatch.setattr(computer, "press_keys_game", lambda keys, seconds=None: calls.append((keys, seconds)))
+    monkeypatch.setattr(computer, "_pyautogui", lambda: None)  # CI has no pyautogui
+    obs = observers.DesktopObserver(ctx=None)
+    obs.hold_seconds = 1.5
+    obs.act("press_key", keys="f")
+    obs.act("hold_key", keys="shift+w")
+    assert calls == [("f", None), ("shift+w", 1.5)]

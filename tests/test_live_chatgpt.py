@@ -466,12 +466,12 @@ def test_only_quick_tools_go_to_realtime_and_transcription_is_on():
         "type": "object", "properties": {"x": {"type": "string"}}}})
     s.agent.tools = {"youtube": spec("youtube"), "github": spec("github"), "blender": spec("blender")}
     session = s._session_config()["session"]
-    assert [t["name"] for t in session["tools"]] == ["think", "youtube"]
+    assert [t["name"] for t in session["tools"]] == ["think", "press_key", "youtube"]
     assert session["audio"]["input"]["transcription"] == {"model": "gpt-4o-mini-transcribe", "language": "tr"}  # "auto": the speech language (tests: Turkish)
     assert make_session(live_realtime_tools="*")._tool_specs is not None
     s2 = make_session(live_realtime_tools="*")
     s2.agent.tools = s.agent.tools
-    assert len(s2._session_config()["session"]["tools"]) == 4
+    assert len(s2._session_config()["session"]["tools"]) == 5
 
 
 def test_prefetched_session_is_reused_without_second_update():
@@ -772,3 +772,91 @@ def test_keep_warm_keeps_one_session_ready_only_when_allowed(monkeypatch):
     t.join(1)
     assert len(calls) == 2 and not t.is_alive()
     assert make_session(live_realtime_keep_warm=False).keep_warm(lambda: True, stop) is None
+
+
+def test_playback_stutter_is_logged():
+    """Choppy speech must leave a trace: the playback thread's underrun count goes to voice.log at session end."""
+    logs = []
+    out = RecordingOut()
+    out.underruns = 3
+    ws = FakeWS([{"type": "session.created"},
+                 {"type": "response.output_audio.delta", "delta": base64.b64encode(b"\x01\x02" * 12).decode()}])
+    s = make_session()
+    s.log = logs.append
+    s._connect = lambda url, secret: ws
+    s._secret = lambda: "test-secret"  # noqa: SLF001
+    s._out_factory = lambda: out
+    s.converse("selam", queue.Queue(), threading.Event())
+    assert "realtime ses takıldı: 3 kez" in logs
+
+
+def test_think_wait_default_is_short():
+    """A 45 s wait felt like a hang (Dec 1, 50 s War Thunder think): the live talk moves on after 12 s."""
+    assert make_session().think_wait == 12.0
+
+
+def test_wake_sentence_is_sent_first_with_silence_for_server_vad():
+    """The "Alice ..." audio goes before mic frames queued while connecting, followed by silence_duration_ms of
+    silence: server VAD counts audio time, so it ends the turn at once instead of waiting ~0.6 s in real time."""
+    ws = FakeWS([{"type": "session.created"}])
+    frames = queue.Queue()
+    frames.put(b"\x07\x00" * 480)  # said while the connection opened
+    s = make_session(live_silence_ms=600)
+    s._connect = lambda url, secret: ws
+    s._secret = lambda: "test-secret"  # noqa: SLF001
+    s.converse("", frames, threading.Event(), first_audio=b"\x01\x00" * 1600)
+    chunks = [base64.b64decode(m["audio"]) for m in ws.sent if m.get("type") == "input_audio_buffer.append"]
+    first = chunks[0]
+    tail = 24000 * 600 // 1000 * 2
+    assert len(first) == 2400 * 2 + tail and first[-tail:] == b"\0" * tail and any(first[:-tail])
+    assert any(chunks[1])  # the queued mic frame comes after the sentence
+
+
+def test_press_key_is_a_live_tool_and_focuses_the_window(monkeypatch):
+    """"Open the game and press F" must not go through think (Dec 1: ~50 s of planning for one key)."""
+    from alice.tools import computer, desktop
+
+    s = make_session()
+    assert "press_key" in [t["name"] for t in s._tool_specs()]  # noqa: SLF001
+    done = []
+    monkeypatch.setattr(desktop, "focus_window", lambda title: done.append(("focus", title)) or "War Thunder")
+    monkeypatch.setattr(computer, "press_keys_game", lambda keys, hold: done.append(("press", keys)))
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    res = s._run_tool({"function": {"name": "press_key",  # noqa: SLF001
+                                    "arguments": json.dumps({"keys": "f", "window": "war thunder"})}})
+    assert not res.is_error and done == [("focus", "war thunder"), ("press", "f")]
+    assert s._run_tool({"function": {"name": "press_key", "arguments": "{}"}}).is_error  # noqa: SLF001
+
+
+def test_press_key_failure_goes_back_to_the_model(monkeypatch):
+    from alice.tools import desktop
+    from alice.tools.base import ToolError
+
+    def refuse(title):
+        raise ToolError("could not bring it to the front")
+
+    monkeypatch.setattr(desktop, "focus_window", refuse)
+    res = make_session()._press_key(json.dumps({"keys": "enter", "window": "Oyun"}))  # noqa: SLF001
+    assert res.is_error and "could not bring" in res.text
+
+
+def test_think_routes_on_the_users_words_not_the_retelling():
+    s = make_session()
+    routed = []
+    s._think_role = lambda text="": routed.append(text) or None  # noqa: SLF001
+    s.agent.run_turn = lambda text: "tamam"
+    s._user_words = lambda: "War Thunder'ı aç F'ye bas"  # noqa: SLF001
+    s._think(json.dumps({"request": "Check whether there is a safe and possible way using the tools to..."}))  # noqa: SLF001
+    assert routed == ["War Thunder'ı aç F'ye bas"]
+
+
+def test_scan_code_sender_falls_back_to_pyautogui_off_windows(monkeypatch):
+    from alice.tools import computer
+
+    calls = []
+    monkeypatch.setattr(computer, "SCANCODES", False)
+    monkeypatch.setattr(computer, "press_keys", lambda k: calls.append(("tap", k)))
+    monkeypatch.setattr(computer, "hold_keys", lambda k, s: calls.append(("hold", k, s)))
+    computer.press_keys_game("enter")
+    computer.press_keys_game("w", 2.0)
+    assert calls == [("tap", "enter"), ("hold", "w", 2.0)]
