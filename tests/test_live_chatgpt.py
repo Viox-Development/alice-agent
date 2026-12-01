@@ -793,3 +793,20 @@ def test_playback_stutter_is_logged():
 def test_think_wait_default_is_short():
     """A 45 s wait felt like a hang (Dec 1, 50 s War Thunder think): the live talk moves on after 12 s."""
     assert make_session().think_wait == 12.0
+
+
+def test_wake_sentence_is_sent_first_with_silence_for_server_vad():
+    """The "Alice ..." audio goes before mic frames queued while connecting, followed by silence_duration_ms of
+    silence: server VAD counts audio time, so it ends the turn at once instead of waiting ~0.6 s in real time."""
+    ws = FakeWS([{"type": "session.created"}])
+    frames = queue.Queue()
+    frames.put(b"\x07\x00" * 480)  # said while the connection opened
+    s = make_session(live_silence_ms=600)
+    s._connect = lambda url, secret: ws
+    s._secret = lambda: "test-secret"  # noqa: SLF001
+    s.converse("", frames, threading.Event(), first_audio=b"\x01\x00" * 1600)
+    chunks = [base64.b64decode(m["audio"]) for m in ws.sent if m.get("type") == "input_audio_buffer.append"]
+    first = chunks[0]
+    tail = 24000 * 600 // 1000 * 2
+    assert len(first) == 2400 * 2 + tail and first[-tail:] == b"\0" * tail and any(first[:-tail])
+    assert any(chunks[1])  # the queued mic frame comes after the sentence

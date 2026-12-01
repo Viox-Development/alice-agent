@@ -541,7 +541,15 @@ class RealtimeSession:
                 pending_audio = b""
             else:
                 pending_audio = resample_16_to_24(first_audio)
+                if pending_audio:
+                    # Local VAD already decided the sentence ended. Server VAD counts silence in audio time, so
+                    # sending it right away saves the real-time wait for silence_duration_ms (~0.6 s of the 1.75 s
+                    # between the end of "Alice ..." and the first sound, Dec 1 measurement).
+                    pending_audio += b"\0\0" * (24000 * self.silence_ms // 1000)
             while not stop.is_set() and not state["done"]:
+                if pending_audio:  # the sentence itself before mic frames that piled up while connecting
+                    send_pcm(pending_audio)
+                    pending_audio = b""
                 while True:  # mikrofondan biriken kareler (16 kHz -> 24 kHz)
                     try:
                         frame = frames.get_nowait()
@@ -578,9 +586,6 @@ class RealtimeSession:
                         # Silent frames must not keep the session open: it closes if nobody speaks for 5 s.
                         if any(frame):
                             touch()
-                if pending_audio:
-                    send_pcm(pending_audio)
-                    pending_audio = b""
                 try:
                     raw = ws.recv(timeout=0.05)
                 except TimeoutError:
