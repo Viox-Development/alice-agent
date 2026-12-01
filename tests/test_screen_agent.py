@@ -1001,6 +1001,7 @@ def test_reflex_keys_go_out_as_scan_codes_for_games(monkeypatch):
 
     calls = []
     monkeypatch.setattr(computer, "press_keys_game", lambda keys, seconds=None: calls.append((keys, seconds)))
+    monkeypatch.setattr(computer, "_pyautogui", lambda: None)  # CI has no pyautogui
     obs = observers.DesktopObserver(ctx=None)
     obs.hold_seconds = 1.5
     obs.act("press_key", keys="f")
