@@ -251,7 +251,7 @@ def press_keys_game(keys: str, seconds: float = 0.06) -> None:
         hold_keys(keys, seconds)
         return
     import ctypes
-    from ctypes import wintypes
+    import ctypes.wintypes as wintypes
 
     from pyautogui import _pyautogui_win as pw
 
