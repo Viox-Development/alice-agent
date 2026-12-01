@@ -241,6 +241,60 @@ def press_keys(keys: str) -> None:
         pg.hotkey(*parts)
 
 
+_EXTENDED_VK = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x5B, 0x5C, 0xA3, 0xA5}
+
+
+def press_keys_game(keys: str, seconds: float = 0.06) -> None:
+    """Press keys as hardware scan codes (Windows). Games read raw input/DirectInput and ignore the virtual-key
+    events pyautogui sends; scan codes reach them like a real keyboard. Elsewhere: hold_keys."""
+    if sys.platform != "win32":
+        hold_keys(keys, seconds)
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    from pyautogui import _pyautogui_win as pw
+
+    alias = {"control": "ctrl", "windows": "win", "return": "enter", "esc": "escape", "del": "delete"}
+    names = [alias.get(k.strip().lower(), k.strip().lower()) for k in keys.replace(" ", "").split("+") if k.strip()]
+    if not names:
+        raise ToolError("no key given")
+    vks = []
+    for n in names:
+        vk = pw.keyboardMapping.get(n)
+        if not vk:
+            raise ToolError(f"unknown key: {n}")
+        vks.append(vk)
+
+    class KEYBDINPUT(ctypes.Structure):
+        _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                    ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.POINTER(ctypes.c_ulong))]
+
+    class _U(ctypes.Union):
+        _fields_ = [("ki", KEYBDINPUT), ("pad", ctypes.c_byte * 32)]
+
+    class INPUT(ctypes.Structure):
+        _fields_ = [("type", wintypes.DWORD), ("u", _U)]
+
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+
+    def send(vk: int, up: bool) -> None:
+        flags = 0x0008 | (0x0002 if up else 0)  # KEYEVENTF_SCANCODE (| KEYUP)
+        if vk & 0xFF in _EXTENDED_VK:
+            flags |= 0x0001  # KEYEVENTF_EXTENDEDKEY: arrows, Home/End... share scan codes with the numpad
+        scan = user32.MapVirtualKeyW(vk & 0xFF, 0)
+        inp = INPUT(type=1, u=_U(ki=KEYBDINPUT(0, scan, flags, 0, None)))
+        user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+
+    try:
+        for vk in vks:
+            send(vk, False)
+        time.sleep(max(0.03, min(float(seconds), 10.0)))
+    finally:
+        for vk in reversed(vks):
+            send(vk, True)
+
+
 def hold_keys(keys: str, seconds: float) -> None:
     """Hold keys such as 'shift+w' down together, then release them in reverse order: running, walking in games."""
     pg = _pyautogui()
