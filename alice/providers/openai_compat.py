@@ -409,7 +409,8 @@ class OpenAICompatProvider:
         if "openrouter.ai" in self.cfg.base_url:  # usage and cost arrive in the last chunk (project cost tracking)
             body.setdefault("usage", {"include": True})
         t0 = time.monotonic()
-        first_limit = first_data_limit(self.FIRST_DATA, messages, tools)
+        # A provider-level setting wins: local servers read long prompts far slower than the automatic limit allows.
+        first_limit = self.cfg.first_data_timeout or first_data_limit(self.FIRST_DATA, messages, tools)
         text_parts: list[str] = []
         calls: dict[int, dict[str, Any]] = {}
         announced: set[int] = set()  # calls (completed) already reported via on_call
