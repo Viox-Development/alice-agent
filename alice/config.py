@@ -647,6 +647,9 @@ base_url = "http://localhost:11434/v1"
 api_key_env = ""
 vision_models = ["*vl*", "llava*", "gemma3*"]
 max_input_tokens = 32000
+# Seconds to wait for a local model's first answer (0 = the automatic cloud limit, at most 2 min). A model partly
+# in RAM reads a long agent prompt slowly; set the same key on any other local server you add.
+first_data_timeout = 600
 
 # Local Claude Code proxy (CLIProxyAPI, ~/.alice/cliproxy). ALICE downloads and starts it itself when needed.
 [cliproxy]
@@ -1084,6 +1087,9 @@ class ProviderConfig:
     kind: str = ""
     # OpenAI-compatible server added via UI: can be deleted from Keys page.
     custom: bool = False
+    # Seconds to wait for the first answer; 0 = automatic (30 s, growing with the prompt up to 2 min). Local servers
+    # (Ollama, llama.cpp) on a small GPU need far longer: they read a 20k-token agent prompt at a few hundred tokens/s.
+    first_data_timeout: float = 0.0
     # In keypool, client for a single key is set up with this field (alice/providers/keypool.py).
     key_override: str = ""
 
@@ -1194,6 +1200,7 @@ class Config:
                 auth=str(p.get("auth", "")),
                 kind=str(p.get("kind", "")),
                 custom=bool(p.get("custom", False)),
+                first_data_timeout=float(p.get("first_data_timeout", 0) or 0),
             )
         return out
 

@@ -224,3 +224,35 @@ def test_stream_gives_up_when_first_answer_never_comes():
     with pytest.raises(ProviderError) as ei:
         p.chat_stream("m", [], lambda t: None)
     assert "timed out" in str(ei.value) and "first" in str(ei.value) and time.monotonic() - t0 < 1.5
+
+
+def test_provider_first_data_timeout_overrides_the_automatic_limit():
+    """A local server (llama.cpp with experts in RAM) needed ~60 s to read ALICE's agent prompt, past the ~45 s
+    automatic limit: a provider-level first_data_timeout must be used instead, both longer and shorter."""
+    class Slow(httpx.SyncByteStream):
+        def __iter__(self):
+            time.sleep(0.4)
+            yield b'data: {"choices": [{"delta": {"content": "ok"}}]}\n\ndata: [DONE]\n\n'
+
+    def make(timeout: float) -> OpenAICompatProvider:
+        cfg = ProviderConfig("local", "http://x", first_data_timeout=timeout)
+        p = OpenAICompatProvider(cfg, client=httpx.Client(transport=httpx.MockTransport(
+            lambda r: httpx.Response(200, stream=Slow()))))
+        p.FIRST_DATA = 0.1  # the automatic limit alone would give up before the answer
+        return p
+
+    assert make(5.0).chat_stream("m", [], lambda t: None).text == "ok"
+    with pytest.raises(ProviderError) as ei:
+        make(0.0).chat_stream("m", [], lambda t: None)
+    assert "timed out" in str(ei.value)
+
+
+def test_first_data_timeout_is_read_from_config(tmp_path):
+    from alice.config import load_config
+
+    (tmp_path / "config.toml").write_text(
+        '[providers.llamacpp]\nbase_url = "http://127.0.0.1:8080/v1"\nfirst_data_timeout = 900\n', encoding="utf-8")
+    provs = load_config(tmp_path / "config.toml").providers()
+    assert provs["llamacpp"].first_data_timeout == 900
+    assert provs["ollama"].first_data_timeout == 600  # the default for the built-in local provider
+    assert provs["groq"].first_data_timeout == 0
