@@ -228,3 +228,111 @@ def test_missing_packages_explain_what_to_install(monkeypatch):
     monkeypatch.setitem(sys.modules, "keyring", None)
     with pytest.raises(RuntimeError, match=r"alice-harness\[timeline\]"):
         timeline.protect(b"x")
+
+
+def test_keyring_that_drops_the_key_gives_a_clear_error(fake_keyring, monkeypatch):
+    fake_keyring()
+    keyring = pytest.importorskip("keyring")
+    monkeypatch.setattr(keyring, "set_password", lambda *a: None)  # accepts the write but keeps nothing
+    with pytest.raises(RuntimeError, match="could not be read back"):
+        timeline.protect(b"x")
+
+
+def test_key_is_read_from_the_keyring_once_per_process(fake_keyring, monkeypatch):
+    kr = fake_keyring()
+    calls = []
+    real_get = kr.get_password
+    keyring = pytest.importorskip("keyring")
+    monkeypatch.setattr(keyring, "get_password", lambda *a: calls.append(a) or real_get(*a))
+    first = timeline.protect(b"one")
+    n = len(calls)
+    timeline.protect(b"two")
+    timeline.unprotect(first)
+    assert len(calls) == n  # later calls use the cached Fernet, no keyring round trip
+
+
+@pytest.mark.parametrize("junk", [b"", b"plain text, never encrypted", b"gAAAAA-not-really-fernet"])
+def test_unprotect_rejects_data_that_was_never_encrypted(fake_keyring, junk):
+    fake_keyring()
+    with pytest.raises(OSError, match="could not be decrypted"):
+        timeline.unprotect(junk)
+
+
+def test_tampered_ciphertext_is_rejected_not_returned(fake_keyring):
+    fake_keyring()
+    enc = bytearray(timeline.protect(b"secret link"))
+    enc[-5] ^= 0x01  # flip one bit: Fernet's HMAC must catch it
+    with pytest.raises(OSError, match="could not be decrypted"):
+        timeline.unprotect(bytes(enc))
+
+
+# ---------------------------------------------------------------- alice timeline (#448)
+def seed(rows):
+    t = Timeline()  # the real default path under the per-test ALICE_HOME, real protect/unprotect
+    try:
+        for row in rows:
+            t.add(*row)
+    finally:
+        t.close()
+
+
+def test_timeline_cmd_search_prints_matches(fake_keyring, capsys):
+    fake_keyring()
+    import time as _time
+
+    now = _time.time()
+    seed([("discord", "Discord - #genel", "Ali: link https://example.com/oyun", now - 60),
+          ("opera", "Haber", "hava güzel", now - 30)])
+    assert timeline.timeline_cmd(["search", "example", "oyun"]) == 0
+    out = capsys.readouterr().out
+    assert "discord" in out and "https://example.com/oyun" in out and "Haber" not in out
+
+
+def test_timeline_cmd_search_with_no_match(fake_keyring, capsys):
+    fake_keyring()
+    assert timeline.timeline_cmd(["search", "nothing-like-this"]) == 0
+    assert "Nothing found" in capsys.readouterr().out
+
+
+def test_timeline_cmd_status_counts_records(fake_keyring, capsys):
+    fake_keyring()
+    seed([("a", "t", "one", 1.0), ("a", "t", "two", 2.0)])
+    assert timeline.timeline_cmd([]) == 0  # no argument means status
+    out = capsys.readouterr().out
+    assert "2" in out and "off" in out and str(timeline.db_path()) in out
+
+
+def test_timeline_cmd_status_says_on_when_enabled(fake_keyring, capsys, monkeypatch):
+    fake_keyring()
+    from types import SimpleNamespace
+
+    from alice import config
+
+    monkeypatch.setattr(config, "load_config", lambda: SimpleNamespace(data={"timeline": {"enabled": True}}))
+    assert timeline.timeline_cmd(["status"]) == 0
+    assert "timeline: on" in capsys.readouterr().out
+
+
+def test_timeline_cmd_wipe_deletes_everything(fake_keyring, capsys):
+    fake_keyring()
+    seed([("a", "t", "one", 1.0), ("a", "t", "two", 2.0), ("a", "t", "three", 3.0)])
+    assert timeline.timeline_cmd(["wipe"]) == 0
+    assert "3" in capsys.readouterr().out
+    t = Timeline()
+    try:
+        assert t.count() == 0
+    finally:
+        t.close()
+
+
+@pytest.mark.parametrize("argv", [["search"], ["bogus"]])
+def test_timeline_cmd_usage_on_bad_arguments(fake_keyring, capsys, argv):
+    fake_keyring()
+    assert timeline.timeline_cmd(argv) == 2
+    assert "alice timeline search" in capsys.readouterr().out
+
+
+def test_timeline_cmd_never_touches_the_real_home(fake_keyring, tmp_path):
+    fake_keyring()
+    timeline.timeline_cmd(["status"])
+    assert timeline.db_path().is_relative_to(tmp_path)
