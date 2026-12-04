@@ -292,8 +292,9 @@ def test_download_skips_save_as_and_returns_path(ext, files_server, tmp_path, mo
     assert r.text == f"downloaded: {dl / 'Sonora-Setup.exe'}, 0.3 MB — open the installer/file at this path"
     assert (dl / "Sonora-Setup.exe").read_bytes()[:2] == b"MZ" and not list(dl.glob("*.part"))
     assert browser.Browser().risk_for({"action": "download"}) == "network"
-    assert not any(c == "download" for c, _ in fh.calls)  # tarayıcıya hiç gitmedi
-    # windows open ile açılan kurulum bağlantısı da tarayıcıya gitmez; ikinci kopya üzerine yazmaz
+    assert not any(c == "download" for c, _ in fh.calls)  # never went to the browser
+    # an installer link opened with `windows open` doesn't go to the browser either; the second copy doesn't
+    # overwrite the first
     assert open_app(url).startswith(f"downloaded (not opened): {dl / 'Sonora-Setup (1).exe'}")
     assert "Sonora-Setup (1).exe | complete" in browser.Browser().run(ctx, "downloads").text
 
