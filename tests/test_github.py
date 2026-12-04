@@ -1231,3 +1231,17 @@ def test_audit_without_remote_or_branch(tmp_path):
     assert "Auth: no token found." in out
     git(work, "checkout", "--detach")
     assert "detached HEAD" in Git().run(ctx_for(work), action="audit").text
+
+
+@needs_git
+def test_audit_without_upstream_names_the_branch_not_the_error(tmp_path):
+    work = tmp_path / "w"
+    work.mkdir()
+    git(work, "init", "-b", "main")
+    git(work, "commit", "--allow-empty", "-m", "one")
+    git(work, "branch", "other")
+    out = Git().run(ctx_for(work), action="audit").text
+    assert "fatal:" not in out
+    assert "No upstream set." in out
+    assert "'main' has no upstream: it doesn't count as pushed" in out
+    assert "Other branches without an upstream: main, other" in out
