@@ -310,7 +310,10 @@ def _diagnose(path: Path, root: Path) -> tuple[str, list[str]]:
         except ValueError as e:
             found.append(f"{path.name}: {e}")
     elif ext == ".toml":
-        import tomllib
+        if sys.version_info >= (3, 11):
+            import tomllib
+        else:  # pragma: no cover
+            import tomli as tomllib  # Python 3.10 has no tomllib
 
         used.append("toml")
         try:
