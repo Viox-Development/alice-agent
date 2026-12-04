@@ -76,6 +76,34 @@ def _direct(stmt):
     return {n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
 
 
+def _certain(stmt, blocks):
+    """Names a compound statement certainly sets on every path that continues past it, given the `_Body` of each of
+    its blocks in the order `_blocks` yields them."""
+    if isinstance(stmt, ast.If):
+        body, orelse = blocks
+        return body.certain & orelse.certain
+    if isinstance(stmt, ast.Try):
+        body, orelse, final, *handlers = blocks
+        core = (body.certain | orelse.certain)
+        for handler in handlers:
+            core &= handler.certain
+        return core | final.certain
+    if isinstance(stmt, (ast.With, ast.AsyncWith)):
+        (body,) = blocks
+        return body.certain
+    if isinstance(stmt, ast.Match):
+        last = stmt.cases[-1] if stmt.cases else None
+        wildcard = (last is not None and last.guard is None and isinstance(last.pattern, ast.MatchAs)
+                    and last.pattern.pattern is None)
+        if not wildcard:
+            return set()
+        certain = blocks[0].certain
+        for b in blocks[1:]:
+            certain = certain & b.certain
+        return certain
+    return set()
+
+
 class _Body:
     """What a loop body sets, worked out once: asking the whole body again for every function in it took minutes for a
     script of 40 KB."""
@@ -96,7 +124,10 @@ class _Body:
             if blocks:
                 gone.update(*(b.gone for b in blocks))
                 self.inner.append(((stmt.lineno, stmt.col_offset), end, blocks))
+                for name in _certain(stmt, blocks):
+                    self.first.setdefault(name, end)
         self.gone = gone  # deleted somewhere in it: never certain
+        self.certain = set(self.first) - self.gone  # certainly set by the time this whole block is done
 
     def set_before(self, here):
         """Names certainly set by the time execution reaches `here` in this block."""
