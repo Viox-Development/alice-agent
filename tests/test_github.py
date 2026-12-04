@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -1148,7 +1149,10 @@ def test_worktree_actions(repo, monkeypatch):
     out = t.run(ctx, action="worktree", branch="yeni", create=True).text
     wt = ctx.cwd
     assert wt != work and (wt / ".git").exists() and "separate working copy" in out
-    assert str(wt) in t.run(ctx_for(work), action="worktrees").text
+    # git prints real paths with forward slashes (/private/var/... on macOS, C:/... on Windows): compare as paths
+    out = t.run(ctx_for(work), action="worktrees").text
+    listed = [Path(re.match(r"(.+?)\s+[0-9a-f]{7,}\s", line).group(1)).resolve() for line in out.splitlines()]
+    assert wt.resolve() in listed
     with pytest.raises(ToolError, match="needs path"):
         t.run(ctx_for(work), action="worktree_remove")
     with pytest.raises(ToolError, match="main working copy"):
