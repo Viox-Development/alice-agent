@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -389,6 +390,9 @@ def test_unauthorized_alice_token_falls_back_to_git_login(monkeypatch, tmp_path)
     """If ALICE's key is not authorised for this private repo (403), retry with git's own saved login;
     previously the update failed with "The requested URL returned error: 403"."""
     runs = []
+    # git config passed in the environment by the machine itself (CI runners, proxies) must not look like ALICE's key
+    for k in [k for k in os.environ if k.startswith("GIT_CONFIG_")]:
+        monkeypatch.delenv(k)
 
     def fake_run(args, cwd, timeout, env):
         authed = any(k.startswith("GIT_CONFIG_KEY") for k in env)
