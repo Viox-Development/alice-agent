@@ -1,4 +1,4 @@
-"""Eylem kaydı: başkasına giden her şey yazılır (gönderilen, reddedilen, engellenen, başarısız)."""
+"""Action log: everything that goes to someone else is recorded (sent, denied, blocked, failed)."""
 
 from __future__ import annotations
 
@@ -79,7 +79,7 @@ def test_arac_ve_bicim(workdir):
     out = ActionLog().run(None, limit=5).text
     lines = out.splitlines()
     assert "[reddedildi] app whatsapp · send" in lines[0] and "[gönderildi] discord" in lines[1]
-    assert ActionLog().run(None, hours=0.0001).text  # saat sınırı
+    assert ActionLog().run(None, hours=0.0001).text  # hour limit
     old = time.time() - 3 * 3600
     assert all(float(r["ts"]) >= old for r in actionlog.recent(10, since=old))
 
@@ -99,8 +99,8 @@ def test_buyuyunce_doner(monkeypatch):
 def test_bozuk_satir_kaydi_okunmaz_yapmaz():
     actionlog.log("t", "ilk mesaj", "sent")
     with open(actionlog.path(), "ab") as f:
-        f.write(b'{"ts": 1, "summary": "yar\xc4')  # çökme: yarım kalmış UTF-8 satırı
-        f.write(b'\n[1, 2]\n"metin"\n{"ts": "dun"}\n')  # sözlük olmayan/bozuk satırlar
+        f.write(b'{"ts": 1, "summary": "yar\xc4')  # a crash: a half-written UTF-8 line
+        f.write(b'\n[1, 2]\n"metin"\n{"ts": "dun"}\n')  # lines that are not dicts, or are broken
     actionlog.log("t", "son mesaj", "sent")
     assert [r["summary"] for r in actionlog.recent(10)] == ["son mesaj", "ilk mesaj"]
 

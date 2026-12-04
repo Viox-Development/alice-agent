@@ -69,7 +69,7 @@ def test_voice_chain_only_promotes_heavy_work(monkeypatch):
     assert jev_route.voice_chain(None, cfg, "tatil planı yap", fast)[0] == ["cliproxy:claude-sonnet-5-5", *fast]
     for tier in ("light", "normal"):
         monkeypatch.setattr(jev_route, "route", lambda *a, t=tier, **k: jev_route.Route(t, "x"))
-        assert jev_route.voice_chain(None, cfg, "spotify aç", fast)[0] == fast  # seste hız önce
+        assert jev_route.voice_chain(None, cfg, "spotify aç", fast)[0] == fast  # in voice, speed comes first
     off = NS(data={"routing": {"enabled": True, "voice": False, "voice_strong": ["cliproxy:claude-sonnet-5-5"]}})
     monkeypatch.setattr(jev_route, "route", lambda *a, **k: jev_route.Route("strong", "x"))
     assert jev_route.voice_chain(None, off, "tatil planı yap", fast)[0] == fast

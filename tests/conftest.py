@@ -37,10 +37,10 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setenv("ALICE_HOME", str(home))
     from alice.providers import ranking
 
-    monkeypatch.setattr(ranking, "_health", None)  # gerçek kullanım kaydı her testte boş başlasın
+    monkeypatch.setattr(ranking, "_health", None)  # every test starts with an empty usage record
     from alice.providers import arena
 
-    monkeypatch.setattr(arena, "_cache", None)  # LMArena verisi yok: testler elle yazılmış tabloyla çalışır
+    monkeypatch.setattr(arena, "_cache", None)  # no LMArena data: tests use the hand-written table
     monkeypatch.setattr(ranking, "_offset", (0.0, 0))
     from alice import i18n
 
@@ -51,19 +51,19 @@ def isolated_home(tmp_path, monkeypatch):
     i18n.set_language(None)
     from alice import anticipate
 
-    # Gerçek Windows "Rahatsız etmeyin" ayarına testte asla dokunulmasın (bir test uçuş moduna geçince açık kalmıştı)
+    # Never touch the real Windows "Do Not Disturb" setting (it stayed on after a test switched to flight mode)
     monkeypatch.setattr(anticipate, "_wnf", lambda: None)
     monkeypatch.setattr(anticipate, "start_steam_silent", lambda root=None: False)
     from alice.tools import outcome
 
-    monkeypatch.setattr(outcome, "IS_WIN", False)  # eylem sonrası gözlem gerçek masaüstü pencerelerine bakmasın
+    monkeypatch.setattr(outcome, "IS_WIN", False)  # the post-action check must not look at real desktop windows
     from alice.app import phone_apk
 
-    monkeypatch.setattr(phone_apk, "refresh_async", lambda: None)  # testte GitHub'dan APK çekilmesin
+    monkeypatch.setattr(phone_apk, "refresh_async", lambda: None)  # no APK download from GitHub in tests
     monkeypatch.setattr(phone_apk, "_last", {"at": 0.0, "error": ""})
     from alice.app import cliproxy
 
-    # Uygulama sunucusu kuran her test açılışta CLIProxyAPI'yi GitHub'dan indirip başlatmaya kalkmasın.
+    # A test that builds the app server must not download CLIProxyAPI from GitHub and start it.
     monkeypatch.setattr(cliproxy, "start_in_background", lambda install=False, version="": None)
     for k in ("GEMINI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "NVIDIA_API_KEY", "CEREBRAS_API_KEY",
               "TYPESAFE_API_KEY", "MISTRAL_API_KEY", "SAMBANOVA_API_KEY", "GITHUB_MODELS_TOKEN", "ZAI_API_KEY",
@@ -74,13 +74,13 @@ def isolated_home(tmp_path, monkeypatch):
     import re
 
     for k in [k for k in os.environ if re.fullmatch(r"[A-Z_]+_API_(KEY|TOKEN)_\d+", k)]:
-        monkeypatch.delenv(k, raising=False)  # anahtar havuzundaki ek anahtarlar (GEMINI_API_KEY_2...)
+        monkeypatch.delenv(k, raising=False)  # extra keys of a key pool (GEMINI_API_KEY_2...)
     return home
 
 
 @pytest.fixture(autouse=True)
 def close_sqlite_stores(monkeypatch):
-    """Testlerin açtığı SQLite depolarını test sonunda kapat (ResourceWarning: unclosed database)."""
+    """Close the SQLite stores a test opened when it ends (ResourceWarning: unclosed database)."""
     from alice import memory
     from alice.core.store import Store
 
@@ -102,7 +102,7 @@ def close_sqlite_stores(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_project_scan(monkeypatch):
-    """Testler gerçek ev klasörünü (ve Windows'ta diğer sürücüleri) proje diye taramasın."""
+    """Tests must not scan the real home folder (or other drives on Windows) for projects."""
     from alice import projects
 
     monkeypatch.setattr(projects, "enabled", lambda cfg=None: False)
@@ -110,9 +110,9 @@ def no_project_scan(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_real_package_install(monkeypatch):
-    """`alice core run` açılışta eksik paketleri arka planda gerçek `pip install -e .[...]` ile kurar. Çekirdeği
-    başlatan testlerde bu, depoya gerçek kurulum yapıp dakikalarca sürüyordu (ve test ortamını değiştiriyordu).
-    deps.heal'i sınayan testler kendi sahte `run`'ını verir; arka plan sürümü burada kapatılır."""
+    """On start, `alice core run` installs missing packages in the background with a real `pip install -e .[...]`.
+    In tests that start the core, this really installed into the checkout, took minutes and changed the test
+    environment. Tests of deps.heal pass their own fake `run`; the background version is turned off here."""
     import threading
 
     from alice import deps, updater
@@ -123,17 +123,17 @@ def no_real_package_install(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_real_keyboard(monkeypatch):
-    """Testler gerçek klavye girdisi göndermesin (send_unicode Windows'ta öndeki pencereye yazar). Bir test kendi
-    sahtesini koyabilir."""
+    """Tests must not send real keyboard input (on Windows send_unicode types into the window in front). A test can
+    put in its own fake."""
     from alice.tools import computer
 
     monkeypatch.setattr(computer, "send_unicode", lambda text: False)
-    monkeypatch.setattr(computer, "unpark_mouse", lambda x, y: False)  # gerçek fare de oynamasın
+    monkeypatch.setattr(computer, "unpark_mouse", lambda x, y: False)  # and must not move the real mouse
 
 
 @pytest.fixture(autouse=True)
 def clear_web_cache(monkeypatch):
-    """web_fetch/web_search ve bağlantı önbellekleri testler arasında sızmasın; tekrar deneme beklemesin."""
+    """web_fetch/web_search and connector caches must not leak between tests, and retries must not wait."""
     from alice.connect import runner
     from alice.tools import web
 
@@ -146,13 +146,13 @@ def clear_web_cache(monkeypatch):
 
 
 def rm_rf(name: str) -> str:
-    """Özyinelemeli silme komutu: Windows'ta PowerShell, diğerlerinde bash."""
+    """A recursive delete command: PowerShell on Windows, bash elsewhere."""
     import sys
     return f"Remove-Item -Recurse -Force {name}" if sys.platform == "win32" else f"rm -rf {name}"
 
 
 class FakeProvider:
-    """Sıradaki cevabı ya da hatayı script'ten döndüren sahte sağlayıcı."""
+    """A fake provider that returns the next reply or error from its script."""
 
     def __init__(self, name: str, script: list[Any] | Callable[..., Any]):
         self.name = name
@@ -167,7 +167,7 @@ class FakeProvider:
         if isinstance(item, str):
             item = {"content": item}
         item = dict(item)
-        finish = str(item.pop("_finish", ""))  # "length": cevap çıktı sınırında kesilmiş gibi
+        finish = str(item.pop("_finish", ""))  # "length": as if the reply was cut at the output limit
         return ChatResult(normalize_message(item), self.name, model, {"prompt_tokens": 10, "completion_tokens": 5},
                           finish=finish)
 
@@ -181,12 +181,13 @@ def make_config(roles: dict[str, list[str]], providers: dict[str, dict] | None =
     }
     data["models"] = {}
     data["decider"]["chain"] = ["llm:fast"]
-    # Arka planda modele giden işler sahte modelin cevap sırasını bozmasın: hafıza çıkarımı, BUDDY yorumu, öneriler.
+    # Background jobs that call the model must not take the fake model's scripted replies: memory extraction, BUDDY
+    # chatter, suggestions.
     data.setdefault("memory", {})["auto_extract"] = False
     data.setdefault("buddy", {})["chatter"] = False
     data.setdefault("agent", {}).setdefault("suggestions", False)
-    data.setdefault("voice", {})["call_live"] = False  # aramalar gerçek Realtime proxy'sine bağlanmasın
-    data["agent"]["verify_claims"] = False  # kanıt kontrolü de aynı sahte modelden cevap çeker: istenen testte açılır
+    data.setdefault("voice", {})["call_live"] = False  # calls must not connect to the real Realtime proxy
+    data["agent"]["verify_claims"] = False  # the claim check would take the fake model's replies too: tests turn it on
     data["agent"].update(agent)
     return Config(data)
 
@@ -204,9 +205,9 @@ def workdir(tmp_path) -> Path:
 
 
 def patch_sleep(monkeypatch, module, fn) -> None:
-    """Sadece `module`'ün gördüğü time.sleep'i değiştir. `monkeypatch.setattr(module.time, "sleep", ...)` süreçteki
-    bütün time.sleep'i değiştirir; paralel testte (pytest-xdist) işçinin kendi iş parçacıkları da sahte sleep'e
-    düşer, KeyboardInterrupt atan sahte sleep işçiyi öldürür."""
+    """Replace only the time.sleep that `module` sees. `monkeypatch.setattr(module.time, "sleep", ...)` replaces
+    time.sleep for the whole process: in a parallel run (pytest-xdist) the worker's own threads also hit the fake
+    sleep, and a fake sleep that raises KeyboardInterrupt kills the worker."""
     import time as real_time
     from types import SimpleNamespace
 

@@ -26,7 +26,7 @@ def test_listing_hides_dotfolders_and_marks_git(tmp_path):
 
 def test_make_dir_rejects_bad_names(tmp_path):
     assert folders.make_dir(str(tmp_path), "yeni")["ok"] and (tmp_path / "yeni").is_dir()
-    assert not folders.make_dir(str(tmp_path), "yeni")["ok"]  # zaten var
+    assert not folders.make_dir(str(tmp_path), "yeni")["ok"]  # already exists
     for bad in ("", "..", "a/b", "a\\b", "x:y"):
         assert not folders.make_dir(str(tmp_path), bad)["ok"]
 

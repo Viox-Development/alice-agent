@@ -28,7 +28,8 @@ def make_agent(script, workdir, mode="auto", approve="y", providers=None, **agen
 def test_tool_loop_writes_file_and_finishes(workdir):
     import sys
 
-    # Testi çalıştıran Python: PATH'te python olmayabilir; Windows'ta komut PowerShell'de çalışır ("||" yok, & gerekir).
+    # The Python running the tests: python may not be on PATH; on Windows the command runs in PowerShell (no "||",
+    # & is needed).
     run = f'& "{sys.executable}" hello.py' if sys.platform == "win32" else f'"{sys.executable}" hello.py'
     script = [tool_call("write_file", {"path": "hello.py", "content": "print('selam')\n"}),
               tool_call("run_command", {"command": run}, cid="c2"),
@@ -39,7 +40,7 @@ def test_tool_loop_writes_file_and_finishes(workdir):
     assert (workdir / "hello.py").read_text(encoding="utf-8") == "print('selam')\n"
     tool_msgs = [m for m in agent.messages if m["role"] == "tool"]
     assert "selam" in tool_msgs[1]["content"]
-    # Her tool_call'un cevabı geçmişte olmalı
+    # every tool_call has its result in the history
     assert [m["tool_call_id"] for m in tool_msgs] == ["c1", "c2"]
 
 
@@ -94,8 +95,8 @@ def test_images_described_when_brain_lacks_vision(workdir):
     agent.tools["shot"] = Shot()
     agent.run_turn("ekrana bak")
     tool_msg = [m for m in agent.messages if m["role"] == "tool"][0]["content"]
-    assert "bir buton var" in tool_msg  # vision rolü açıkladı
-    assert provs["b"].calls, "vision rolü çağrılmalıydı"
+    assert "bir buton var" in tool_msg  # the vision role described it
+    assert provs["b"].calls, "the vision role should have been called"
 
 
 def test_images_attached_when_brain_has_vision(workdir):
@@ -114,7 +115,7 @@ def test_images_attached_when_brain_has_vision(workdir):
     agent.tools["shot"] = Shot()
     agent.run_turn("bak")
     imgs = [m for m in agent.messages if m.get("_image")]
-    assert len(imgs) == 1  # keep_images + IMAGE_SLACK aşılınca topluca budandı
+    assert len(imgs) == 1  # pruned in one go once keep_images + IMAGE_SLACK was exceeded
     assert not provs["b"].calls
 
 
@@ -174,7 +175,7 @@ def test_stop_returns_quickly_during_slow_model_call(workdir):
     release = threading.Event()
 
     def slow(model, messages, tools, **kw):
-        release.wait(10)  # cevap vermeyen model
+        release.wait(10)  # a model that doesn't answer
         return "geç cevap"
 
     agent, _, ui = make_agent(slow, workdir, stream=False)
@@ -220,13 +221,13 @@ def test_tool_groups_keep_requests_small(workdir):
             return tool_call("load_tools", {"groups": ["system"]}, cid="c9")
         return "tamam"
 
-    # Kelimeyle grup açma (sohbet ortasında önbellek için not düşmek yerine): bkz. test_prompt_cache.
+    # Opening a group by keyword (instead of adding a note mid-conversation, for the cache): see test_prompt_cache.
     agent, _, _ = make_agent(script, workdir, cache_stable_tools=False)
     agent.run_turn("merhaba")
     assert "read_file" in seen[0] and "browser" not in seen[0] and "blender" not in seen[0]
     agent.run_turn("blender'da bir ev yap")
     assert "blender" in seen[1] and "computer" not in seen[1]
-    assert "system_info" in seen[2]  # load_tools ile açıldı
+    assert "system_info" in seen[2]  # opened with load_tools
     full = len(json.dumps([t.spec() for t in agent.tools.values()]))
     small = len(json.dumps(agent.tool_specs()))
     assert small < full
@@ -250,8 +251,8 @@ def test_mcp_tools_grouped_by_server():
 
 
 def test_long_tool_chain_is_compacted_to_fit_a_small_model(workdir):
-    """Ajanın tek görev mesajıyla uzun araç zinciri büyüdü ve sadece dar bağlamlı model açık: hata vermek yerine
-    konuşma o modele sığacak kadar özetlenip devam edilir."""
+    """A long tool chain grew from a single task message and only a small-context model is available: instead of
+    failing, the conversation is summarized until it fits that model, and the turn goes on."""
     seen = {"summary_chars": 0}
 
     def script(model, messages, tools, **kw):
@@ -264,14 +265,14 @@ def test_long_tool_chain_is_compacted_to_fit_a_small_model(workdir):
                  "b": {"base_url": "http://b", "api_key_env": "", "max_input_tokens": 30000}}
     agent, _, ui = make_agent(script, workdir, providers=providers, compact_at_tokens=10**6)
     agent.messages.append({"role": "user", "content": "Görevine başla."})
-    for i in range(120):  # uzun araç zinciri: araç tanımlarıyla birlikte 30K sınırını aşar
+    for i in range(120):  # a long tool chain: with the tool definitions it goes over the 30K limit
         agent.messages.append({"role": "assistant", "content": "", "tool_calls": [
             {"id": f"t{i}", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]})
         agent.messages.append({"role": "tool", "tool_call_id": f"t{i}", "name": "read_file", "content": "z " * 600})
     assert agent.run_turn("devam et") == "bitti"
     assert any("ÖZET" in str(m.get("content")) for m in agent.messages)
     assert 0 < seen["summary_chars"] <= int(30000 * 2.4)
-    for i, m in enumerate(agent.messages):  # araç çağrısı ve sonucu ayrılmamış olmalı
+    for i, m in enumerate(agent.messages):  # a tool call and its result must not be split
         if m["role"] == "tool":
             assert agent.messages[i - 1]["role"] in ("assistant", "tool")
 
@@ -286,21 +287,22 @@ def test_tool_specs_get_lean_when_they_alone_fill_a_tiny_model(workdir):
 
 
 def test_claim_without_evidence_is_sent_back_once(workdir):
-    """Canlı kayıt: ALICE dosya inmeden "indirmeyi başlattım", sürüm sayfasında Setup.exe varken "Windows sürümü yok"
-    dedi. Sonuç bildiren cevap araç sonuçlarıyla desteklenmiyorsa model bir kez doğrulamaya geri gönderilir."""
+    """Live recording: ALICE said "indirmeyi başlattım" (I started the download) before any file arrived, and
+    "Windows sürümü yok" (there is no Windows version) while the release page had Setup.exe. If an answer that
+    reports a result isn't backed by tool results, the model is sent back once to verify it."""
     script = [tool_call("list_dir", {"path": "."}),
-              "Sonora-Setup.exe indirildi, kurulum hazır.",  # araç sonucu boş klasör: dayanağı yok
-              '{"unsupported": ["Sonora-Setup.exe indirildi"]}',  # hızlı modelin kararı
+              "Sonora-Setup.exe indirildi, kurulum hazır.",  # the tool result is an empty folder: nothing backs this
+              '{"unsupported": ["Sonora-Setup.exe indirildi"]}',  # the fast model's verdict
               "Klasörde Sonora-Setup.exe yok; indirmeyi doğrulayamadım."]
     agent, provs, ui = make_agent(script, workdir, verify_claims=True)
     out = agent.run_turn("sonorayı indir")
-    # Düzeltme asıl cevabın yerine geçmez, ardına eklenir: hafızaya "selam" -> "Haklısın, doğrulayamadım" gibi
-    # asıl cevabı olmayan turlar yazılıyordu.
+    # The correction is added after the original answer instead of replacing it: turns with no real answer, like
+    # "selam" -> "Haklısın, doğrulayamadım" (you're right, I couldn't verify it), were being saved to memory.
     assert out == ("Sonora-Setup.exe indirildi, kurulum hazır.\n\n"
                    "Klasörde Sonora-Setup.exe yok; indirmeyi doğrulayamadım.")
     nudge = [m for m in agent.messages if m.get("_nudge")]
     assert len(nudge) == 1 and "have no basis" in nudge[0]["content"] and "Sonora-Setup.exe indirildi" in nudge[0]["content"]
-    assert "does NOT see this note" in nudge[0]["content"]  # model hatırlatmaya "Haklısın" diye cevap yazmasın
+    assert "does NOT see this note" in nudge[0]["content"]  # no "Haklısın" (you're right) reply to it
 
 
 def test_supported_claim_passes_and_plain_answers_are_not_checked(workdir):
@@ -309,12 +311,13 @@ def test_supported_claim_passes_and_plain_answers_are_not_checked(workdir):
     assert agent.run_turn("klasörde ne var") == "Klasör boş, hiçbir dosya yok."
     assert not any(m.get("_nudge") for m in agent.messages)
     agent2, _, _ = make_agent(["Merhaba! Nasıl yardımcı olayım?"], workdir, verify_claims=True)
-    assert agent2.run_turn("selam") == "Merhaba! Nasıl yardımcı olayım?"  # araç yok, iddia yok: kontrol yok
+    assert agent2.run_turn("selam") == "Merhaba! Nasıl yardımcı olayım?"  # no tools, no claims: no check
 
 
 def test_compacted_messages_are_kept_in_the_session_archive(workdir):
-    """Canlı kayıt (8-9 Kasım): uzun sohbet özetlenince eski mesajlar hem ekrandan hem oturum dosyasından siliniyordu.
-    Model özetle devam eder ama mesajlar oturumun arşivine yazılır ve sohbet ekranında görünmeye devam eder."""
+    """Live recording (Nov 8-9): when a long chat was summarized, the old messages were deleted from both the screen
+    and the session file. The model goes on with the summary, but the messages are written to the session's
+    archive and stay visible in the chat."""
     from alice import session as sess
     from alice.app.server import display_history
 
@@ -329,11 +332,11 @@ def test_compacted_messages_are_kept_in_the_session_archive(workdir):
         agent.run_turn(f"mesaj {i} " + "y" * 300)
     assert any(str(m.get("content")).startswith("[Summary of the earlier conversation]") for m in agent.messages)
     live = [h["text"] for h in display_history(agent.messages) if h["type"] == "user"]
-    assert not any(t.startswith("mesaj 0") for t in live)  # bağlamdan çıktı
+    assert not any(t.startswith("mesaj 0") for t in live)  # out of the context
     items = display_history(agent.messages, archive=sess.load_archive("s1"))
     users = [h for h in items if h["type"] == "user"]
-    assert [h["text"].split(" y")[0] for h in users] == [f"mesaj {i}" for i in range(6)]  # hepsi, sırayla, bir kez
-    # arşivdekiler ajan geçmişinde yok: geri sarma indeksi taşımazlar; canlı olanlar taşır
+    assert [h["text"].split(" y")[0] for h in users] == [f"mesaj {i}" for i in range(6)]  # all of them, in order, once
+    # archived ones aren't in the agent's history, so they carry no rewind index; live ones do
     assert "mi" not in users[0] and agent.messages[users[-1]["mi"]]["role"] == "user"
     assert any(h["type"] == "info" and "summarized" in h["text"] for h in items)
     assert sess.load_archive("yok") == []
@@ -350,7 +353,7 @@ def test_cut_off_reply_is_continued_and_joined(workdir):
 def test_cut_off_continuation_is_bounded(workdir):
     agent, provs, _ = make_agent([{"content": f"p{i} ", "_finish": "length"} for i in range(5)], workdir)
     out = agent.run_turn("sonsuz")
-    assert out.startswith("p0 p1 p2 p3") and len(provs["a"].calls) == 4  # 1 + en fazla 3 devam
+    assert out.startswith("p0 p1 p2 p3") and len(provs["a"].calls) == 4  # 1 + at most 3 continuations
 
 
 def test_large_tool_output_is_saved_not_lost(workdir):
@@ -374,14 +377,14 @@ def test_large_tool_output_is_saved_not_lost(workdir):
     from pathlib import Path
 
     path = Path(re.search(r"full output in file: (.+?\.txt)", msg["content"]).group(1))
-    assert "GİZLİ-ORTA" in path.read_text(encoding="utf-8")  # kesilen kısım dosyada duruyor
+    assert "GİZLİ-ORTA" in path.read_text(encoding="utf-8")  # the cut part is kept in the file
 
 
 def test_repeated_denials_stop_the_turn(workdir):
     calls = [tool_call("write_file", {"path": f"x{i}.txt", "content": "a"}, f"w{i}") for i in range(6)] + ["bitti"]
     agent, provs, _ = make_agent(calls, workdir, mode="plan")
     out = agent.run_turn("dosya yaz")
-    assert "kept trying" in out and len(provs["a"].calls) == 3  # üçüncü retten sonra durdu
+    assert "kept trying" in out and len(provs["a"].calls) == 3  # stopped after the third denial
     assert not any((workdir / f"x{i}.txt").exists() for i in range(6))
 
 
@@ -395,7 +398,8 @@ def test_allowed_call_resets_denial_streak(workdir):
 
 
 def test_request_prefix_stays_identical_for_prompt_cache(workdir):
-    """Önbellek isteğin başından itibaren eşleşir: sistem istemi ve araç listesi turlar boyunca aynı kalmalı."""
+    """The cache matches from the start of the request: the system prompt and tool list must stay the same across
+    turns."""
     from alice.memory import LongMemory
 
     agent, provs, _ = make_agent(["bir", tool_call("windows", {"action": "list"}), "iki", "üç"], workdir)
@@ -403,21 +407,22 @@ def test_request_prefix_stays_identical_for_prompt_cache(workdir):
     agent.run_turn("selam")
     system1 = agent.messages[0]["content"]
     names1 = [s["function"]["name"] for s in provs["a"].calls[-1]["tools"]]
-    agent.run_turn("pencereleri listele")  # masaüstü grubu açılır: yeni araçlar sona eklenmeli
+    agent.run_turn("pencereleri listele")  # the desktop group opens: new tools must go at the end
     agent.run_turn("teşekkürler")
-    assert agent.messages[0]["content"] == system1  # konuşma kaydı sistem istemini değiştirmez
+    assert agent.messages[0]["content"] == system1  # saving the conversation doesn't change the system prompt
     names3 = [s["function"]["name"] for s in provs["a"].calls[-1]["tools"]]
     assert names3[:len(names1)] == names1 and len(names3) > len(names1)
     agent.memory.remember("Kullanıcı uzun açıklama sever.", "preference", source="otomatik")
     agent.refresh_memory()
-    assert agent.messages[0]["content"] == system1  # sohbet ortasında otomatik not sistem istemini bozmaz
+    assert agent.messages[0]["content"] == system1  # an automatic note mid-chat doesn't change the system prompt
     agent.memory.remember("Kullanıcı kısa cevap sever.", "preference", source="kullanıcı")
     agent.refresh_memory()
-    assert agent.messages[0]["content"] != system1  # kullanıcı hafızayı değiştirince yenilenir
+    assert agent.messages[0]["content"] != system1  # refreshed when the user changes memory
 
 
 def test_stop_during_turn_setup_is_not_lost(workdir):
-    # Durdur, hatırlama/kurulum sırasında basılırsa tur modele gitmeden durmalı (bayrak sonradan silinmemeli).
+    # If Stop is pressed during recall/setup, the turn must stop before reaching the model (the flag must not be
+    # cleared afterwards).
     calls = []
 
     def model(model, messages, tools, **kw):
@@ -435,11 +440,11 @@ def test_stop_during_turn_setup_is_not_lost(workdir):
     assert calls == []
     assert ("info", "stopped") in ui.events
     agent._recall = lambda text: ""
-    assert agent.run_turn("tekrar") == "cevap"  # sonraki tur temiz başlar
+    assert agent.run_turn("tekrar") == "cevap"  # the next turn starts clean
 
 
 def test_stop_check_catches_stop_pressed_just_before_turn(workdir):
-    # Takım üyesi: Durdur, takımın son kontrolü ile run_turn'ün bayrağı temizlemesi arasına düşerse kaybolmasın.
+    # Team member: a Stop that lands between the team's last check and run_turn clearing the flag must not be lost.
     calls = []
 
     def model(model, messages, tools, **kw):
