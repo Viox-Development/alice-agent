@@ -248,8 +248,12 @@ def voice_env(monkeypatch, out):
         "alice.voice.vocab": types.SimpleNamespace(known_names=lambda cfg: None),
         "alice.voice.corpus": types.SimpleNamespace(attach=lambda va, log=None: setattr(va, "corpus", True)),
     }
+    import alice.voice
+
     for name, mod in mods.items():
         monkeypatch.setitem(sys.modules, name, mod)
+        # `from alice.voice import corpus` reads the package attribute first, which a real import left behind
+        monkeypatch.setattr(alice.voice, name.rsplit(".", 1)[1], mod, raising=False)
     import alice.hotkeys
     from alice import config
 
