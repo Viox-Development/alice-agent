@@ -382,7 +382,7 @@ class GitHubAPI:
                 body = r.json()
                 msg = body.get("message", "")
                 errs = "; ".join(
-                                      str(x.get("message") or x) if isinstance(x, dict) else str(x) for x in body.get("errors") or []
+                    str(x.get("message") or x) if isinstance(x, dict) else str(x) for x in body.get("errors") or []
                 )
             except ValueError:
                 msg, errs = r.text[:300], ""
