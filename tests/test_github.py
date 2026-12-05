@@ -714,14 +714,14 @@ def test_api_error_hints(status, hint):
 
 
 def test_api_error_string_entries():
-        api = api_with(
-                    {("GET", /x"): (422, {"message": "Validation Failed", "errors": ["some text", {"message": "field bad"}]})}
-                        )
-                            with pytest.raises(ToolError) as e:
-                                    api.get("/x")
-                                        assert str(e.value) == "GitHub 422: Validation Failed [some text; field bad]"
+    api = api_with(
+        {("GET", "/x"): (422, {"message": "Validation Failed", "errors": ["some text", {"message": "field bad"}]})}
+    )
+    with pytest.raises(ToolError) as e:
+        api.get("/x")
+    assert str(e.value) == "GitHub 422: Validation Failed [some text; field bad]"
 
-                                
+
 def test_api_non_json_error_network_error_and_empty_body():
     api = api_with({("GET", "/html"): (502, "<html>bad gateway</html>"),
                     ("GET", "/down"): httpx.ConnectError("boom"),
