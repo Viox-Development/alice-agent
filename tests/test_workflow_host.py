@@ -172,6 +172,82 @@ return [g() for g in fs]
     assert call_main(src) == [(0, 0), (1, 10), (2, 20)]
 
 
+def test_name_set_in_both_branches_of_if_else_is_kept():
+    src = """
+calls = []
+for n in range(3):
+    if n % 2:
+        p = f"odd {n}"
+    else:
+        p = f"even {n}"
+    calls.append(lambda: p)
+return [g() for g in calls]
+"""
+    assert call_main(src) == ["even 0", "odd 1", "even 2"]
+
+
+def test_name_set_in_try_finally_body_is_kept():
+    src = """
+calls = []
+for n in range(3):
+    try:
+        p = n * 10
+    finally:
+        pass
+    calls.append(lambda: p)
+return [g() for g in calls]
+"""
+    assert call_main(src) == [0, 10, 20]
+
+
+def test_name_set_in_with_body_is_kept():
+    """Scripts cannot define classes, so the context manager is driven in from the budget API slot."""
+    class Ctx:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    src = """
+calls = []
+for n in range(3):
+    with budget:
+        p = n * 10
+    calls.append(lambda: p)
+return [g() for g in calls]
+"""
+    assert call_main(src, budget=Ctx()) == [0, 10, 20]
+
+
+def test_match_with_a_wildcard_case_is_kept():
+    src = """
+calls = []
+for n in range(3):
+    match n % 2:
+        case 0:
+            p = f"even {n}"
+        case _:
+            p = f"odd {n}"
+    calls.append(lambda: p)
+return [g() for g in calls]
+"""
+    assert call_main(src) == ["even 0", "odd 1", "even 2"]
+
+
+def test_name_set_in_only_one_branch_is_left_alone():
+    src = """
+calls = []
+q = 0
+for n in range(3):
+    if n == 1:
+        q = n * 100
+    calls.append(lambda: q)
+return [g() for g in calls]
+"""
+    assert call_main(src) == [100, 100, 100]  # q isn't certain after the if, so it isn't frozen: ordinary late binding
+
+
 # Names a script can reach ---------------------------------------------------------------------------------------
 
 def test_names_only_expose_their_functions():
