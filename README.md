@@ -309,6 +309,8 @@ require_green_ci = true
 
 Everything lives in `~/.alice/` (`config.toml`, `.env`, sessions, memory, projects); set `ALICE_HOME` to move it.
 A project's `ALICE.md` (or `CLAUDE.md` / `AGENTS.md`) is read as project instructions.
+Read or change a setting from the command line: `alice config get agent.permission_mode`,
+`alice config set agent.max_steps 40`, `alice config list [section]` (values are TOML; secrets print as `***`).
 
 ```toml
 [agent]
