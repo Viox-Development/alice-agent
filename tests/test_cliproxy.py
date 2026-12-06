@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import httpx
 import pytest
 
@@ -41,7 +43,7 @@ def test_status_lists_accounts_with_quota_and_cooldown(proxy_home, monkeypatch):
             "email": "hayate@example.com",
             "status": "active",
             "quota": {"signals": {"X-Codex-Primary-Used-Percent": "46",
-                                  "X-Codex-Primary-Reset-At": "1796553389"}},
+                                  "X-Codex-Primary-Reset-At": str(int(time.time()) + 3 * 86400)}},
             "cooldowns": [{"model": "gpt-5.6-terra", "until": 9999999999}],
             "failed": 1,
         },
