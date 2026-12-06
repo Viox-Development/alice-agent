@@ -4,6 +4,7 @@
   alice "task"               start REPL with this message
   alice -p "task"            run once, print result, exit (--output-format json|stream-json: for scripts)
   alice init [--force]       create config.toml, .env, and personality.md under ~/.alice
+  alice config get|set|list  read and change settings in config.toml
   alice eval [--add|--from-log N]   test set from real conversations: fixed or broken
   alice setup google         Google Calendar + Gmail setup wizard (step-by-step, opens pages on its own)
   alice doctor               test keys, models, and optional dependencies
@@ -37,6 +38,12 @@ import re
 import sys
 import time
 from pathlib import Path
+from typing import Any
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10
+    import tomli as tomllib
 
 from rich.console import Console
 from rich.markdown import Markdown
@@ -733,6 +740,204 @@ def write_roles(chains: dict[str, list[str]]) -> Path:
     return path
 
 
+# ------------------------------------------------------------------- config
+_SECRET_WORDS = ("token", "key", "secret", "password")
+
+
+def _looks_secret(key: str) -> bool:
+    """True when the key's last word looks like a credential (api_key, token, client_secret): its value is never
+    printed. A word like "tokens" in the middle (turn_token_budget, max_input_tokens) does not count."""
+    parts = re.split(r"[^a-z0-9]+", key.lower())
+    return bool(parts) and parts[-1] in _SECRET_WORDS
+
+
+def _toml_value(value: Any) -> str:
+    """Format a config value the way it looks in config.toml, so get/list output can be pasted back into set."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml_value(v) for v in value) + "]"
+    if isinstance(value, dict):
+        parts = []
+        for k, v in value.items():
+            name = k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else json.dumps(k, ensure_ascii=False)
+            parts.append(f"{name} = {_toml_value(v)}")
+        return "{" + ", ".join(parts) + "}"
+    try:
+        return json.dumps(value, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return json.dumps(str(value), ensure_ascii=False)
+
+
+_MISSING: Any = object()
+
+
+def _find_setting(data: dict[str, Any], dotted: str) -> Any:
+    """The value at a dotted path (section.key, section may itself be dotted), or _MISSING when it is not there."""
+    node: Any = data
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return _MISSING
+        node = node[part]
+    return node
+
+
+def _user_config(required: bool = True) -> dict[str, Any] | None:
+    """The user's config.toml as a dict. None when it cannot be read (reason printed); {} when the file does not
+    exist yet and the caller can create it (set)."""
+    path = alice_home() / "config.toml"
+    if not path.is_file():
+        if required:
+            console.print(_("[red]No config file yet:[/] {path} (run alice init or set a value first)",
+                            path=escape(str(path))))
+            return None
+        return {}
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8-sig"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError) as e:
+        console.print(_("[red]Could not read {path}:[/] {error}", path=escape(str(path)), error=escape(str(e))))
+        return None
+
+
+def _split_setting(dotted: str) -> tuple[str, str] | None:
+    """'section.key' -> (section, key), splitting at the last dot so dotted sections work; None when the shape
+    is wrong."""
+    if "." not in dotted:
+        return None
+    section, key = dotted.rsplit(".", 1)
+    if not section or not key:
+        return None
+    return section, key
+
+
+def _print_settings(data: dict[str, Any], prefix: str = "") -> None:
+    """Print settings as TOML: [section] headers with key = value lines; secrets print as ***."""
+    for key, value in data.items():
+        if isinstance(value, dict):
+            header = f"{prefix}.{key}" if prefix else key
+            console.print(f"[{header}]", markup=False, highlight=False)
+            _print_settings(value, header)
+        else:
+            shown = "***" if _looks_secret(key) else _toml_value(value)
+            console.print(f"{key} = {shown}", markup=False, highlight=False)
+
+
+def config_cmd(argv: list[str]) -> int:
+    """alice config get <section.key> | set <section.key> <value> | list [section]
+
+    Read and change settings in ~/.alice/config.toml from the command line:
+
+      alice config get agent.permission_mode   print the value
+      alice config set agent.max_steps 40      set it (values are TOML: true, 3, "text", [1, 2])
+      alice config list [section]              print the settings
+
+    get and list read the file itself, so they show what is set (not the defaults).
+    Values whose key looks like a credential (token, key, secret, password) print as ***.
+    """
+    from alice.config import set_config_value
+
+    if not argv:
+        console.print(config_cmd.__doc__, markup=False, highlight=False)
+        return 2
+    action, rest = argv[0], argv[1:]
+    if action == "get":
+        if len(rest) != 1:
+            console.print(config_cmd.__doc__, markup=False, highlight=False)
+            return 2
+        split = _split_setting(rest[0])
+        if split is None:
+            console.print(_("[red]Use section.key, e.g. agent.permission_mode[/]"))
+            return 2
+        data = _user_config()
+        if data is None:
+            return 2
+        section, key = split
+        node: Any = data
+        for part in section.split("."):
+            if not isinstance(node, dict) or part not in node:
+                console.print(_("[red]No such section:[/] {section}", section=escape(section)))
+                return 2
+            node = node[part]
+        if not isinstance(node, dict) or key not in node:
+            console.print(_("[red]No such setting:[/] {dotted}", dotted=escape(rest[0])))
+            return 2
+        console.print("***" if _looks_secret(key) else _toml_value(node[key]), markup=False, highlight=False)
+        return 0
+    if action == "set":
+        if len(rest) != 2:
+            console.print(config_cmd.__doc__, markup=False, highlight=False)
+            return 2
+        split = _split_setting(rest[0])
+        if split is None:
+            console.print(_("[red]Use section.key, e.g. agent.permission_mode[/]"))
+            return 2
+        try:
+            value = tomllib.loads(f"value = {rest[1]}")["value"]
+        except tomllib.TOMLDecodeError:
+            console.print(_("[red]Could not parse {value} as a TOML value:[/] quote text, e.g. \"hello\"",
+                            value=escape(rest[1])))
+            return 2
+        if isinstance(value, dict) or (isinstance(value, list) and any(isinstance(v, dict) for v in value)):
+            console.print(_("[red]Cannot set a whole table; set its keys one by one[/]"))
+            return 2
+        section, key = split
+        data = _user_config(required=False)
+        if data is None:
+            return 2
+        # set_config_value writes key = value under [section]; it cannot create a section under a scalar value
+        # or replace a table with a value, and either would leave config.toml invalid TOML.
+        node = data
+        for part in section.split("."):
+            if not isinstance(node, dict) or part not in node:
+                node = None
+                break
+            node = node[part]
+        if node is not None and not isinstance(node, dict):
+            console.print(
+                _(
+                    "[red]Cannot set {dotted}: {section} is a value, not a section[/]",
+                    dotted=escape(rest[0]),
+                    section=escape(section),
+                )
+            )
+            return 2
+        if isinstance(_find_setting(data, rest[0]), dict):
+            console.print(_("[red]Cannot replace a table with a value; set its keys one by one[/]"))
+            return 2
+        set_config_value(section, key, value)
+        shown = "***" if _looks_secret(key) else _toml_value(value)
+        console.print(f"set {rest[0]} = {shown}", markup=False, highlight=False)
+        return 0
+    if action == "list":
+        if len(rest) > 1:
+            console.print(config_cmd.__doc__, markup=False, highlight=False)
+            return 2
+        data = _user_config()
+        if data is None:
+            return 2
+        if rest:
+            section = rest[0]
+            node = _find_setting(data, section)
+            if node is _MISSING:
+                console.print(_("[red]No such section:[/] {section}", section=escape(section)))
+                return 2
+            if not isinstance(node, dict):
+                console.print(_("[red]Not a section:[/] {section}", section=escape(section)))
+                return 2
+            console.print(f"[{section}]", markup=False, highlight=False)
+            _print_settings(node, section)
+        else:
+            _print_settings(data)
+        return 0
+    console.print(_("[red]Unknown action:[/] {action} (use get, set or list)", action=escape(action)))
+    console.print(config_cmd.__doc__, markup=False, highlight=False)
+    return 2
+
+
 # ------------------------------------------------------------------- reflex
 def reflex_cmd(cfg: Config, a: argparse.Namespace) -> int:
     from alice.reflex.loop import ReflexLoop, make_text_writer
@@ -994,7 +1199,7 @@ def package_version() -> str:
 # -------------------------------------------------------------- subcommands
 SUBCOMMANDS = ("init", "doctor", "models", "reflex", "app", "shortcut", "core", "rules", "tasks", "voice", "quick",
                "dcs", "watch", "phone", "notes", "brief", "report", "plugins", "update", "connect", "feeds",
-               "log", "setup", "eval", "hud", "vision", "night", "timeline", "relay")
+               "log", "setup", "eval", "hud", "vision", "night", "timeline", "relay", "config")
 
 # Subcommands without own argparse: shows this text instead of running `alice <command> --help`
 # (e.g. prevent `alice phone --help` from opening bridge and waiting, `alice notes --help` listing notes).
@@ -1005,6 +1210,7 @@ _SUB_DOCS: dict[str, tuple[str, str | None]] = {
     "watch": ("alice.app.phone", "watch_cmd"), "phone": ("alice.app.phone", "phone_cmd"),
     "dcs": ("alice.sims.dcs", "dcs_cmd"), "relay": ("alice.app.relay", "relay_cmd"), "vision": ("alice.sims.vision", None),
     "night": ("alice.night", None), "timeline": ("alice.timeline", None), "plugins": ("alice.plugins", "plugins_cmd"), "quick": ("", None),
+    "config": ("alice.cli", "config_cmd"),
 }
 
 _HELP_ARGS = ("-h", "--help", "help")
@@ -1175,6 +1381,8 @@ def _dispatch(argv: list[str]) -> int:
         TrArgumentParser(prog="alice doctor", description=_("Sends a test request to each provider, tries the decision engine and shows the missing "
                                        "optional packages.")).parse_args(argv[1:])
         return doctor(load_config())
+    if cmd == "config":
+        return config_cmd(argv[1:])
     if cmd == "models":
         mp = TrArgumentParser(prog="alice models", description=_("Measure and rank the free models live "
                                                                       "(the result goes to ~/.alice/models.json)."))
