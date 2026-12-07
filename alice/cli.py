@@ -25,6 +25,7 @@
   alice phone [--new-token]  phone bridge (ALICE from phone, live pulse)
   alice notes | brief | report         notes, morning brief, weekly computer report
   alice plugins [new <name>] list plugins / create new plugin template
+  alice completion <bash|zsh|powershell>  print a shell completion script
 
 For details on each command: alice <command> --help
 """
@@ -994,7 +995,7 @@ def package_version() -> str:
 # -------------------------------------------------------------- subcommands
 SUBCOMMANDS = ("init", "doctor", "models", "reflex", "app", "shortcut", "core", "rules", "tasks", "voice", "quick",
                "dcs", "watch", "phone", "notes", "brief", "report", "plugins", "update", "connect", "feeds",
-               "log", "setup", "eval", "hud", "vision", "night", "timeline", "relay")
+               "log", "setup", "eval", "hud", "vision", "night", "timeline", "relay", "completion")
 
 # Subcommands without own argparse: shows this text instead of running `alice <command> --help`
 # (e.g. prevent `alice phone --help` from opening bridge and waiting, `alice notes --help` listing notes).
@@ -1175,6 +1176,10 @@ def _dispatch(argv: list[str]) -> int:
         TrArgumentParser(prog="alice doctor", description=_("Sends a test request to each provider, tries the decision engine and shows the missing "
                                        "optional packages.")).parse_args(argv[1:])
         return doctor(load_config())
+    if cmd == "completion":
+        from alice.completion import completion_cmd
+
+        return completion_cmd(argv[1:])
     if cmd == "models":
         mp = TrArgumentParser(prog="alice models", description=_("Measure and rank the free models live "
                                                                       "(the result goes to ~/.alice/models.json)."))
