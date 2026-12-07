@@ -249,7 +249,7 @@ def test_audit(repo, monkeypatch):
     # 1. Clean repo audit
     out = t.run(ctx, action="audit").text
     assert "Remotes:" in out
-    assert "Dal: " in out
+    assert "Branch: " in out
     assert "Upstream: origin/" in out
 
     # 2. Ahead state
@@ -347,7 +347,7 @@ def test_repos_listing_filters():
         {"full_name": "hayat/alice", "private": True, "description": "asistan", "default_branch": "main"},
         {"full_name": "hayat/oyun", "private": False, "description": None, "default_branch": "main"}]})
     out = GitHub().run(gh_ctx(api), action="repos", query="asis")
-    assert "hayat/alice (gizli)" in out.text and "oyun" not in out.text
+    assert "hayat/alice (private)" in out.text and "oyun" not in out.text
 
 
 @needs_git
@@ -589,7 +589,7 @@ def test_public_only_token_is_kept_when_nothing_better_exists(monkeypatch):
     (lambda mp: fake_gh(mp, "tok_x"), "gh CLI (keyring)"),
     (lambda mp: mp.setenv("GITHUB_PAT", "tok_x"), "Environment (GITHUB_PAT)"),
     (lambda mp: mp.setenv("GITHUB_MODELS_TOKEN", "tok_x"), "Environment (GITHUB_MODELS_TOKEN)"),
-    (lambda mp: None, "bilinmiyor"),
+    (lambda mp: None, "unknown"),
 ])
 def test_token_source_names_where_the_token_came_from(monkeypatch, setup, expected):
     from alice.tools.github import token_source
@@ -604,9 +604,9 @@ def test_token_source_mcp_env_and_header_and_none(monkeypatch):
     fake_gh(monkeypatch, "someone_else")  # gh answers with a different token: not the source
     cfg = mcp_cfg(github_srv={"env": {"GITHUB_TOKEN": "tok_env"}, "headers": {"Authorization": "bearer tok_head"}},
                   slack={"env": {"SLACK_TOKEN": "tok_slack"}})
-    assert token_source(cfg, "tok_env") == "MCP sunucusu (github_srv)"
-    assert token_source(cfg, "tok_head") == "MCP sunucusu (github_srv)"
-    assert token_source(cfg, "tok_slack") == "bilinmiyor"
+    assert token_source(cfg, "tok_env") == "MCP server (github_srv)"
+    assert token_source(cfg, "tok_head") == "MCP server (github_srv)"
+    assert token_source(cfg, "tok_slack") == "unknown"
     assert token_source(cfg, None) == "none" and token_source(cfg, "") == "none"
 
 
@@ -781,7 +781,7 @@ def test_prs_and_issues():
                                        "base": {"ref": "main"}, "user": {"login": "ali"}}],
         ("GET", "/repos/o/r/issues"): [{"number": 4, "title": "Bug"},
                                         {"number": 3, "title": "Fix", "pull_request": {}}]})
-    assert run_gh(api, action="prs", repo="o/r").text == "#3 Fix  (f -> main, taslak, ali)"
+    assert run_gh(api, action="prs", repo="o/r").text == "#3 Fix  (f -> main, draft, ali)"
     assert run_gh(api, action="issues", repo="o/r").text == "#4 Bug"
     empty = api_with({("GET", "/repos/o/r/pulls"): [], ("GET", "/repos/o/r/issues"): []})
     assert run_gh(empty, action="prs", repo="o/r").text == "no PRs"
@@ -798,9 +798,9 @@ def checks_routes(sha="abc", conclusion="success", statuses=()):
 def test_checks_by_number_branch_and_neither(monkeypatch):
     routes = {**pr_routes(), **checks_routes(), **checks_routes("dev", "failure", [{"context": "ext", "state": "error"}])}
     out = run_gh(api_with(routes), action="checks", repo="o/r", number=5).text
-    assert out == "CI: running (2 kontrol) running: test"
+    assert out == "CI: running (2 checks) running: test"
     out = run_gh(api_with(routes), action="checks", repo="o/r", branch="dev").text
-    assert "red (3 kontrol)" in out and "failed: lint, ext" in out
+    assert "red (3 checks)" in out and "failed: lint, ext" in out
     monkeypatch.setattr("alice.tools.github.current_branch", lambda cwd: "")
     with pytest.raises(ToolError, match="checks needs branch or number"):
         run_gh(api_with(routes), action="checks", repo="o/r")
@@ -814,7 +814,7 @@ def test_pr_view_shows_state_conflict_and_body():
     routes[("GET", "/repos/o/r/pulls/5")].update(mergeable=False, draft=True, body="Long description", additions=3,
                                                   deletions=1, changed_files=2, commits=1)
     out = run_gh(api_with(routes), action="pr_view", repo="o/r", number=5).text
-    assert "#5 t  [open, taslak]" in out and "CONFLICT" in out and "+3 -1, 2 dosya" in out
+    assert "#5 t  [open, draft]" in out and "CONFLICT" in out and "+3 -1, 2 files" in out
     assert "CI: green" in out and out.endswith("Long description")
     with pytest.raises(ToolError, match="number"):
         run_gh(api_with(routes), action="pr_view", repo="o/r")
@@ -824,7 +824,7 @@ def test_pr_comment_and_issue_create():
     calls: list = []
     api = api_with({("POST", "/repos/o/r/issues/5/comments"): {"id": 77, "html_url": "c-url"},
                     ("POST", "/repos/o/r/issues"): {"number": 8, "html_url": "i-url"}}, calls)
-    assert run_gh(api, action="pr_comment", repo="o/r", number=5, body="hi").text == "yorum eklendi: c-url"
+    assert run_gh(api, action="pr_comment", repo="o/r", number=5, body="hi").text == "comment posted: c-url"
     assert run_gh(api, action="issue_create", repo="o/r", title="T", body="B").text == "issue #8 opened: i-url"
     assert calls[-1][2] == {"title": "T", "body": "B"}
     with pytest.raises(ToolError, match="needs body"):
@@ -937,7 +937,7 @@ def graphql_threads(req):
 def test_reviews_are_wrapped_as_untrusted():
     ctx = gh_ctx(api_with({("POST", "/graphql"): graphql_threads}))
     out = GitHub().run(ctx, action="reviews", repo="o/r", number=5).text
-    assert out.startswith('<untrusted_content source="github">') and "[konu T1] a.py:3" in out
+    assert out.startswith('<untrusted_content source="github">') and "[thread T1] a.py:3" in out
     assert "#9 stranger (outside)" in out
 
 
@@ -950,7 +950,7 @@ def test_review_reply_resolve_and_request_review():
         "reply posted: r-url"
     assert calls[-1][2]["body"].endswith("— ALICE")
     assert run_gh(api, action="review_resolve", repo="o/r", thread="T1").text == "thread marked as resolved"
-    assert run_gh(api, action="request_review", repo="o/r", number=5, reviewers=["ali"]).text == "inceleme istendi: ali"
+    assert run_gh(api, action="request_review", repo="o/r", number=5, reviewers=["ali"]).text == "review requested: ali"
     assert calls[-1][2] == {"reviewers": ["ali"]}
     for kw, msg in [({"action": "review_reply", "number": 5}, "needs number, comment_id and body"),
                     ({"action": "review_resolve"}, "needs thread"),
