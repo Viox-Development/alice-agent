@@ -402,7 +402,7 @@ def test_main_dispatches_subcommands(monkeypatch, cmd, mod, attr):
 
 def test_main_doctor_models_shortcut_app(monkeypatch):
     seen = []
-    monkeypatch.setattr(cli, "doctor", lambda cfg: seen.append("doctor") or 3)
+    monkeypatch.setattr(cli, "doctor", lambda cfg, json_output=False: seen.append("doctor") or 3)
     monkeypatch.setattr(cli, "models_cmd", lambda cfg, r, w: seen.append(("models", r, w)) or 4)
     monkeypatch.setattr(cli, "shortcut_cmd", lambda: seen.append("shortcut") or 5)
     monkeypatch.setattr(cli, "app_cmd", lambda argv: seen.append(("app", argv)) or 6)
