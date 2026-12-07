@@ -126,7 +126,7 @@ def github_token(cfg: Any = None) -> str | None:
 
 def token_source(cfg: Any, token: str | None) -> str:
     """Find where the chosen key came from, in the same order as _token_candidates (gh, environment, MCP, Models).
-    So the audit report doesn't say 'Auth: bilinmiyor' (unknown): a key from the MCP server shows up by name too."""
+    So the audit report doesn't say 'Auth: unknown': a key from the MCP server shows up by name too."""
     if not token:
         return "none"
     gh = shutil.which("gh")
@@ -148,14 +148,14 @@ def token_source(cfg: Any, token: str | None) -> str:
             continue
         for k, v in (spec.get("env") or {}).items():
             if "TOKEN" in k.upper() and os.path.expandvars(str(v)) == token:
-                return f"MCP sunucusu ({name})"
+                return f"MCP server ({name})"
         for h in (spec.get("headers") or {}).values():
             m = re.match(r"(?i)bearer\s+(\S+)", os.path.expandvars(str(h)))
             if m and m.group(1) == token:
-                return f"MCP sunucusu ({name})"
+                return f"MCP server ({name})"
     if os.environ.get("GITHUB_MODELS_TOKEN") == token:
         return "Environment (GITHUB_MODELS_TOKEN)"
-    return "bilinmiyor"
+    return "unknown"
 
 
 # ---------------------------------------------------------------------------------------------- git
@@ -185,7 +185,7 @@ def run_git(args: list[str], cwd: Path, token: str | None = None, timeout: int =
         r = subprocess.run([git, *harden(args, cwd)], cwd=cwd, capture_output=True, timeout=timeout, env=git_env(token),
                            stdin=subprocess.DEVNULL, creationflags=NO_WINDOW, startupinfo=hidden_startupinfo())
     except subprocess.TimeoutExpired as e:
-        raise ToolError(f"git {args[0]} {timeout} sn'de bitmedi") from e
+        raise ToolError(f"git {args[0]} did not finish in {timeout} s") from e
     out = (r.stdout + r.stderr).decode("utf-8", errors="replace").strip()
     if token:
         out = out.replace(token, "***")
@@ -560,17 +560,17 @@ def format_threads(data: dict[str, list[dict[str, Any]]], only_open: bool = True
     for t in data["threads"]:
         if only_open and t["resolved"]:
             continue
-        rows.append(f"[konu {t['id']}] {t['path']}:{t['line'] or '?'}{' (outdated)' if t['outdated'] else ''}"
+        rows.append(f"[thread {t['id']}] {t['path']}:{t['line'] or '?'}{' (outdated)' if t['outdated'] else ''}"
                     f"{' (resolved)' if t['resolved'] else ''}")
         for c in t["comments"]:
             rows.append(f"  #{c['id']} {c['author']}{'' if c['trusted'] else ' (outside)'}: "
                         + " ".join(c["body"].split())[:1200])
     for r in data["reviews"]:
         if r["body"].strip() and r["state"] in ("CHANGES_REQUESTED", "COMMENTED"):
-            rows.append(f"[inceleme #{r['id']}] {r['author']} {r['state']}: " + " ".join(r["body"].split())[:800])
+            rows.append(f"[review #{r['id']}] {r['author']} {r['state']}: " + " ".join(r["body"].split())[:800])
     for c in data["comments"]:
         if not by_alice(c["body"]):
-            rows.append(f"[yorum #{c['id']}] {c['author']}: " + " ".join(c["body"].split())[:800])
+            rows.append(f"[comment #{c['id']}] {c['author']}: " + " ".join(c["body"].split())[:800])
     return "\n".join(rows) or ("no open review threads" if only_open else "no comments")
 
 
@@ -628,14 +628,14 @@ class Git(Tool):
         "branch": {"type": "string", "description": "For switch/push: branch name. Empty in push: the current branch."},
         "create": {"type": "boolean", "description": "switch: create the branch if it doesn't exist. Default false."},
         "message": {"type": "string", "description": "Commit message (first line a short summary)."},
-        "files": {"type": "array", "items": {"type": "string", "description": "Dosya yolu."},
+        "files": {"type": "array", "items": {"type": "string", "description": "File path."},
                   "description": "commit: files to stage. If empty and all=false, only what is already staged."},
         "all": {"type": "boolean", "description": "commit: stage all changes (new files included)."},
         "staged": {"type": "boolean", "description": "diff: only changes staged for commit."},
         "path": {"type": "string", "description": "diff/log: only this file or folder. worktree_remove: the working "
                                                   "copy to remove."},
         "count": {"type": "integer", "description": "log: how many commits. Default 15."},
-        "force": {"type": "boolean", "description": "push: --force-with-lease. Her zaman onay ister."},
+        "force": {"type": "boolean", "description": "push: --force-with-lease. Always asks for approval."},
         "protected": {"type": "boolean", "description": "push: push straight to a protected branch (main/master/the "
                                                         "default branch); only if the user clearly asks. Asks for "
                                                         "approval."},
@@ -662,7 +662,7 @@ class Git(Tool):
         limit = int(ctx.config.agent.get("tool_output_chars", 12000))
         if action == "status":
             _, out = run_git(["status", "--short", "--branch"], root)
-            return ToolResult(out or "temiz")
+            return ToolResult(out or "clean")
         if action == "diff":
             args = ["diff", "--no-color", "--stat", "--patch"] + (["--cached"] if staged else [])
             _, out = run_git(args + (["--", path] if path else []), root)
@@ -759,7 +759,7 @@ class Git(Tool):
         if code == 0:
             raise ToolError("nothing to commit (give files or all=true)")
         _, out = run_git(["commit", "-m", message], root)
-        return ToolResult(out.splitlines()[0] if out else "commit'lendi")
+        return ToolResult(out.splitlines()[0] if out else "committed")
 
     def _audit(self, ctx: ToolContext, root: Path) -> ToolResult:
         """Audits the repo and auth status (all read-only)."""
@@ -791,14 +791,14 @@ class Git(Tool):
         branch = current_branch(root)
         if branch:
             upstream = run_git(["rev-parse", "--abbrev-ref", f"{branch}@{{u}}"], root, check=False)[1].strip()
-            lines.append(f"\nDal: {branch}")
+            lines.append(f"\nBranch: {branch}")
             if upstream:
                 lines.append(f"Upstream: {upstream}")
                 # Ahead/Behind
                 ab_out = run_git(["rev-list", "--left-right", "--count", f"{upstream}...{branch}"], root, check=False)[1]
                 if ab_out and "\t" in ab_out:
                     behind, ahead = ab_out.strip().split("\t")
-                    lines.append(f"Durum: {ahead} ahead, {behind} behind")
+                    lines.append(f"Status: {ahead} ahead, {behind} behind")
                 
                 # Local-only commits
                 local_only = run_git(["log", f"{upstream}..{branch}", "--oneline", "-n", "5"], root, check=False)[1]
@@ -833,7 +833,7 @@ class Git(Tool):
             issues.append("a branch's upstream was deleted (': gone]'); it should be published again")
 
         if issues:
-            lines.append("\nSorunlar:" + "".join(f"\n- {i}" for i in issues))
+            lines.append("\nProblems:" + "".join(f"\n- {i}" for i in issues))
         else:
             lines.append("\nNo problems found.")
         return ToolResult("\n".join(lines))
@@ -890,14 +890,14 @@ class GitHub(Tool):
                    "description": "What to do."},
         "comment_id": {"type": "integer", "description": "review_reply: id of the line comment to answer (the #number "
                                                          "in the reviews output)."},
-        "thread": {"type": "string", "description": "review_resolve: thread id (the 'konu ...' in the reviews "
+        "thread": {"type": "string", "description": "review_resolve: thread id (the 'thread ...' in the reviews "
                                                     "output)."},
         "workflow": {"type": "string", "description": "ci_run: workflow file name or id (e.g. ci.yml)."},
         "minutes": {"type": "integer", "description": "ci_wait: wait at most this many minutes. Default 15, at most "
                                                       "45."},
-        "inputs": {"type": "object", "description": "ci_run: workflow_dispatch girdileri."},
+        "inputs": {"type": "object", "description": "ci_run: workflow_dispatch inputs."},
         "reviewers": {"type": "array", "items": {"type": "string", "description": "GitHub user name."},
-                      "description": "request_review: inceleyiciler."},
+                      "description": "request_review: reviewers."},
         "auto_fix": {"type": "boolean", "description": "watch: fix it itself on red CI or a conflict. Default true."},
         "address_comments": {"type": "boolean", "description": "watch: apply and answer trusted review comments. "
                                                                "Default true."},
@@ -914,7 +914,7 @@ class GitHub(Tool):
                                                   "branch."},
         "head": {"type": "string", "description": "pr_create: source branch. Default: the current branch."},
         "branch": {"type": "string", "description": "clone: branch to switch to. checks: branch/commit to check."},
-        "draft": {"type": "boolean", "description": "pr_create: taslak PR."},
+        "draft": {"type": "boolean", "description": "pr_create: draft PR."},
         "state": {"type": "string", "enum": ["open", "closed", "all"], "description": "Filter for prs/issues. Default "
                                                                                       "open."},
         "method": {"type": "string", "enum": ["merge", "squash", "rebase"],
@@ -965,7 +965,7 @@ class GitHub(Tool):
             rows = api.user_repos(query)
             if not rows:
                 return ToolResult("repo not found")
-            return ToolResult("\n".join(f"{r['full_name']}{' (gizli)' if r['private'] else ''}  {r['description'][:80]}"
+            return ToolResult("\n".join(f"{r['full_name']}{' (private)' if r['private'] else ''}  {r['description'][:80]}"
                                         for r in rows))
         if action == "clone":
             if not repo:
@@ -991,7 +991,7 @@ class GitHub(Tool):
             if not rows:
                 return ToolResult("no PRs")
             return ToolResult("\n".join(f"#{p['number']} {p['title']}  ({p['head']['ref']} -> {p['base']['ref']}"
-                                        f"{', taslak' if p.get('draft') else ''}, {p['user']['login']})" for p in rows))
+                                        f"{', draft' if p.get('draft') else ''}, {p['user']['login']})" for p in rows))
         if action == "issues":
             rows = [i for i in api.get(f"/repos/{repo}/issues", state=state or "open", per_page=30)
                     if "pull_request" not in i]
@@ -1014,7 +1014,7 @@ class GitHub(Tool):
 
             c = api.post(f"/repos/{repo}/issues/{self._need(number)}/comments", {"body": body})
             undercover.remember_own(c.get("id"))
-            return ToolResult(f"yorum eklendi: {c.get('html_url', '')}")
+            return ToolResult(f"comment posted: {c.get('html_url', '')}")
         if action == "issue_create":
             if not title:
                 raise ToolError("issue needs title")
@@ -1069,7 +1069,7 @@ class GitHub(Tool):
             if not reviewers:
                 raise ToolError("request_review needs reviewers")
             api.post(f"/repos/{repo}/pulls/{self._need(number)}/requested_reviewers", {"reviewers": reviewers})
-            return ToolResult("inceleme istendi: " + ", ".join(reviewers))
+            return ToolResult("review requested: " + ", ".join(reviewers))
         if action == "update_branch":
             api.call("PUT", f"/repos/{repo}/pulls/{self._need(number)}/update-branch")
             return ToolResult(f"#{number}'s branch is being updated from the base branch (GitHub adds a merge commit)")
@@ -1090,7 +1090,7 @@ class GitHub(Tool):
 
     def _wait(self, ctx: ToolContext, api: GitHubAPI, repo: str, number: int, branch: str, minutes: int) -> ToolResult:
         """Wait until CI finishes (or the time runs out). Right after a push the checks may not be visible yet, so
-        the first minute of "kontrol yok" (no checks) does not count as done. If the user presses Durdur (Stop),
+        the first minute of "no checks" does not count as done. If the user presses Durdur (Stop),
         it stops waiting."""
         import time
 
@@ -1129,10 +1129,10 @@ class GitHub(Tool):
         p = api.get(f"/repos/{repo}/pulls/{number}")
         ch = api.checks(repo, p["head"]["sha"])
         merge = {True: "no conflict", False: "CONFLICT", None: "computing"}.get(p.get("mergeable"), "?")
-        lines = [f"#{number} {p['title']}  [{p['state']}{', taslak' if p.get('draft') else ''}"
+        lines = [f"#{number} {p['title']}  [{p['state']}{', draft' if p.get('draft') else ''}"
                  f"{', merged' if p.get('merged') else ''}]",
                  f"{p['head']['ref']} -> {p['base']['ref']}, {p.get('commits', '?')} commit, "
-                 f"+{p.get('additions', 0)} -{p.get('deletions', 0)}, {p.get('changed_files', 0)} dosya, {merge}",
+                 f"+{p.get('additions', 0)} -{p.get('deletions', 0)}, {p.get('changed_files', 0)} files, {merge}",
                  _fmt_checks(ch), p["html_url"]]
         if p.get("body"):
             lines.append("\n" + p["body"][:1500])
@@ -1181,7 +1181,7 @@ def _fmt_checks(ch: dict[str, Any]) -> str:
     if ch["state"] == "none":
         return "CI: no checks"
     label = {"success": "green", "failure": "red", "pending": "running"}[ch["state"]]
-    out = f"CI: {label} ({ch['total']} kontrol)"
+    out = f"CI: {label} ({ch['total']} checks)"
     if ch["failed"]:
         out += " failed: " + ", ".join(ch["failed"][:10])
     if ch["pending"]:
