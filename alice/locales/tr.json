@@ -2830,6 +2830,7 @@
  "preparing the {emotion} recording": "{emotion} kaydı hazırlanıyor",
  "preparing…": "hazırlanıyor…",
  "presented the plan": "planı sundu",
+ "print the checks as JSON for a bug report (no keys, home shown as ~)": "kontrolleri bir hata raporu için JSON olarak yazdır (anahtar yok, ev dizini ~ olarak gösterilir)",
  "project '{title}' finished: {summary}": "'{title}' projesi bitti: {summary}",
  "project '{title}' is asking you: {question}": "'{title}' projesi sana soruyor: {question}",
  "project finished": "proje bitti",
