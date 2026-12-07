@@ -628,7 +628,13 @@ def _doctor_update(cfg: Config) -> None:
                         version=__version__, local=info.local[:7], mode=mode))
 
 
-def doctor(cfg: Config) -> int:
+def doctor(cfg: Config, json_output: bool = False) -> int:
+    if json_output:
+        # Plain print, not console.print: rich would read the JSON's [brackets] as markup.
+        from alice.doctor import doctor_report
+
+        print(json.dumps(doctor_report(cfg, Path.cwd()), ensure_ascii=False, indent=2))
+        return 0
     router = Router(cfg, max_wait=0)
     console.print(_("[bold]ALICE home:[/] {home}  config: {path}", home=alice_home(), path=cfg.path or _("(default)")))
     for name, why in cfg.provider_errors().items():
@@ -1172,9 +1178,15 @@ def _dispatch(argv: list[str]) -> int:
     if cmd == "update":
         return update_cmd(argv[1:])
     if cmd == "doctor":
-        TrArgumentParser(prog="alice doctor", description=_("Sends a test request to each provider, tries the decision engine and shows the missing "
-                                       "optional packages.")).parse_args(argv[1:])
-        return doctor(load_config())
+        dp = TrArgumentParser(prog="alice doctor", description=_("Sends a test request to each provider, tries the decision engine and shows the missing "
+                                       "optional packages."))
+        dp.add_argument(
+            "--json",
+            action="store_true",
+            help=_("print the checks as JSON for a bug report (no keys, home shown as ~)"),
+        )
+        a = dp.parse_args(argv[1:])
+        return doctor(load_config(), json_output=a.json)
     if cmd == "models":
         mp = TrArgumentParser(prog="alice models", description=_("Measure and rank the free models live "
                                                                       "(the result goes to ~/.alice/models.json)."))

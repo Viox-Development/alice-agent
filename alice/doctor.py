@@ -7,8 +7,10 @@ Checks that make network requests run with a short timeout; if one fails, the ot
 from __future__ import annotations
 
 import os
+import platform
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable
 
 from alice.i18n import _
@@ -271,6 +273,40 @@ def run_all(cfg, cwd=None, network: bool = True) -> list[Check]:
         _safe(_("Screen reading (OCR)"), lambda: check_ocr(cfg)),
         _safe(_("Update health"), lambda: check_update_health(cfg)),
     ]
+
+
+# ------------------------------------------------------------------------------------------- JSON report
+_SECRET_ENV_HINTS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
+
+
+def scrub_text(text: str) -> str:
+    """Make a check detail safe to paste into a bug report: home paths become `~`, and any secret-shaped value
+    from the environment (an API key or token that leaked into an error message) is replaced with `***`.
+    Environment variable names stay: only their values are redacted."""
+    from alice.config import alice_home
+
+    out = text.replace(str(alice_home()), "~").replace(str(Path.home()), "~")
+    for name, value in os.environ.items():
+        if len(value) >= 8 and any(hint in name.upper() for hint in _SECRET_ENV_HINTS) and value in out:
+            out = out.replace(value, "***")
+    return out
+
+
+def doctor_report(cfg, cwd=None, network: bool = True) -> dict[str, Any]:
+    """The `alice doctor --json` output: the ALICE version, OS and Python version, and the feature checks as
+    plain data, scrubbed so it can be pasted into a bug report as-is. Provider probes are not included: they
+    make network requests and take minutes, while the checks are what a bug report needs first."""
+    from alice import __version__
+
+    return {
+        "version": __version__,
+        "os": f"{platform.system()} {platform.release()}",
+        "python": platform.python_version(),
+        "checks": [
+            {"name": c.name, "status": c.status, "detail": scrub_text(c.detail), "fix": scrub_text(c.fix)}
+            for c in run_all(cfg, cwd, network)
+        ],
+    }
 
 
 def test_ref(router, name: str, pc: Any, explicit: str = "") -> str:
