@@ -15,7 +15,7 @@ import pytest
 from alice.config import Config, alice_home, default_config_dict
 from alice.core import service
 from alice.core.modes import ModeManager
-from alice.core.notify import Notifier
+from alice.core.notify import Notification, Notifier
 from alice.core.rules import RuleSet
 from alice.core.schedule import ScheduledTask, TaskStore
 from alice.core.service import (Core, acquire_lock, autostart_path, force_mode, force_path, install_autostart,
@@ -581,3 +581,90 @@ def test_maybe_prwatch_records_check_lines_as_info_events(tmp_path, monkeypatch)
     thread.join(timeout=5)
     assert not thread.is_alive()
     assert any(e.body == "line" for e in core.store.events(kind="info"))
+
+
+# ------------------------------------------------------- muted summary (#577)
+def _muted_core(tmp_path, monitors=None, **core_cfg):
+    """Core whose notifier follows the core's own mode (make_core wires it to a separate ModeManager)."""
+    core, sent = make_core(tmp_path, monitors=monitors, **core_cfg)
+    core.notifier.policy = lambda: core.modes.policy
+    return core, sent
+
+
+def test_muted_summary_after_flight(tmp_path):
+    mon = Mon(procs={"aces.exe"})  # War Thunder: flight mode mutes info/warn notifications
+    core, sent = _muted_core(tmp_path, monitors=[mon])
+    core.tick(1000)
+    assert core.modes.current == "flight"
+    core.notifier.send(Notification("Weekly summary", "your week", "info", "core"))
+    core.notifier.send(Notification("Disk low", "only 2 GB left", "warn", "pc"))
+    assert sent == []  # both muted by the flight policy
+    mon.processes = set()
+    core.tick(1000 + 6 * 60)  # the game lasted 6 minutes: over the 5-minute summary threshold
+    assert core.modes.current == "normal"
+    assert len(sent) == 1
+    summary = sent[0]
+    assert summary.title == "While you were playing: 2 notifications"
+    assert summary.severity == "warn"  # the highest severity among the muted ones
+    assert summary.body.index("Disk low") < summary.body.index("Weekly summary")  # highest severity first
+
+
+def test_no_muted_summary_when_nothing_was_muted(tmp_path):
+    mon = Mon(procs={"aces.exe"})
+    core, sent = _muted_core(tmp_path, monitors=[mon])
+    core.tick(1000)
+    assert core.modes.current == "flight"
+    mon.processes = set()
+    core.tick(1360)
+    assert core.modes.current == "normal" and sent == []
+
+
+def test_short_muting_mode_skips_the_summary(tmp_path):
+    mon = Mon(procs={"aces.exe"})
+    core, sent = _muted_core(tmp_path, monitors=[mon])
+    core.tick(1000)
+    core.notifier.send(Notification("Disk low", "only 2 GB left", "warn", "pc"))
+    mon.processes = set()
+    core.tick(1060)  # the game lasted one minute: under the 5-minute threshold
+    assert core.modes.current == "normal" and sent == []
+
+
+def test_muted_summary_threshold_is_configurable(tmp_path):
+    mon = Mon(procs={"aces.exe"})
+    core, sent = _muted_core(tmp_path, monitors=[mon], muted_summary_min_minutes=0)
+    core.tick(1000)
+    core.notifier.send(Notification("Disk low", "only 2 GB left", "warn", "pc"))
+    mon.processes = set()
+    core.tick(1060)  # one minute, but the threshold is off
+    assert len(sent) == 1 and sent[0].title == "While you were playing: 1 notification"
+
+
+def test_muted_summary_after_quiet(tmp_path):
+    core, sent = _muted_core(tmp_path)
+    force_mode("quiet")
+    core._update_mode(1000)
+    assert core.modes.current == "quiet"
+    core.notifier.send(Notification("Weekly summary", "your week", "info", "core"))
+    assert sent == []  # info is muted by the quiet policy
+    force_mode(None)
+    core._update_mode(1360)
+    assert core.modes.current == "normal"
+    assert len(sent) == 1
+    assert sent[0].title == "While you were away: 1 notification"
+
+
+def test_muted_summary_spans_back_to_back_muting_modes(tmp_path):
+    mon = Mon(procs={"aces.exe"})
+    core, sent = _muted_core(tmp_path, monitors=[mon])
+    core.tick(1000)  # flight
+    core.notifier.send(Notification("Disk low", "only 2 GB left", "warn", "pc"))
+    force_mode("quiet")  # flight -> quiet: still muting, so no summary yet
+    core.tick(1300)
+    assert core.modes.current == "quiet" and sent == []
+    core.notifier.send(Notification("Weekly summary", "your week", "info", "core"))
+    force_mode(None)
+    mon.processes = set()
+    core.tick(1600)  # back to normal after 10 minutes in muting modes
+    assert len(sent) == 1
+    assert sent[0].title == "While you were playing: 2 notifications"  # the window started in flight
+    assert "Disk low" in sent[0].body and "Weekly summary" in sent[0].body
