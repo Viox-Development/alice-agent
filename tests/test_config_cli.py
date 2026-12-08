@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import io
-import tomllib
-
 import pytest
 from rich.console import Console
 
 from alice import cli
-from alice.config import alice_home
+from alice.config import alice_home, tomllib
 
 TEMP_CONFIG = """\
 [agent]
@@ -17,6 +15,7 @@ permission_mode = "auto"
 max_steps = 40
 confirm_outward = true
 hidden_models = ["a", "b"]
+auth_header = "Bearer sk-test-2222"
 
 [roles]
 brain = ["auto", "ollama:qwen3:8b"]
@@ -27,6 +26,10 @@ api_key = "sk-test-1111"
 
 [providers.gemini]
 api_key_env = "GEMINI_API_KEY"
+
+[mcp.servers.github]
+headers = { Authorization = "Bearer sk-test-0000" }
+env = { GITHUB_TOKEN = "ghp_test0000" }
 """
 
 
@@ -97,6 +100,23 @@ def test_get_does_not_mask_other_uses_of_the_words(isolated_home, out):
     assert out().strip() == "40"
 
 
+def test_get_masks_secrets_inside_tables_and_bearer_values(isolated_home, out):
+    # masking walks tables: a secret under a non-secret key, or a whole table, never prints in clear.
+    _write_config(isolated_home)
+    assert cli.main(["config", "get", "mcp.servers.github.headers"]) == 0
+    text = out()
+    assert "***" in text and "sk-test-0000" not in text
+    assert cli.main(["config", "get", "mcp.servers.github.env"]) == 0
+    text = out()
+    assert "***" in text and "ghp_test0000" not in text
+    assert cli.main(["config", "get", "mcp.servers.github"]) == 0
+    text = out()
+    assert "***" in text and "sk-test-0000" not in text and "ghp_test0000" not in text
+    # a Bearer value under a non-secret key is masked too
+    assert cli.main(["config", "get", "agent.auth_header"]) == 0
+    assert out().strip() == "***"
+
+
 def test_get_with_no_config_file(isolated_home, out):
     assert cli.main(["config", "get", "agent.max_steps"]) == 2
     assert "No config file yet" in out()
@@ -145,6 +165,18 @@ def test_set_table_value_is_refused(isolated_home, out):
     assert "Cannot set a whole table" in out()
 
 
+def test_set_nan_inf_and_date_are_refused(isolated_home, out):
+    # nan/inf write as NaN/Infinity, which is not valid TOML, and a date crashes json.dumps. Setting
+    # one used to corrupt config.toml so every later read failed.
+    path = _write_config(isolated_home)
+    before = path.read_text(encoding="utf-8")
+    for bad in ("nan", "inf", "-inf", "1979-05-27", "1979-05-27T07:32:00Z", "[nan]", "[1, inf]"):
+        assert cli.main(["config", "set", "agent.x", bad]) == 2
+        assert "Cannot set" in out()
+        assert path.read_text(encoding="utf-8") == before
+    assert _read_config()["agent"]["max_steps"] == 40
+
+
 def test_set_cannot_replace_a_table_or_a_value(isolated_home, out):
     _write_config(isolated_home)
     assert cli.main(["config", "set", "providers.gemini", '"x"']) == 2
@@ -178,6 +210,14 @@ def test_list_section(isolated_home, out):
     assert "No such section: nope" in out()
     assert cli.main(["config", "list", "agent.max_steps"]) == 2
     assert "Not a section" in out()
+
+
+def test_list_masks_secrets_inside_tables(isolated_home, out):
+    _write_config(isolated_home)
+    assert cli.main(["config", "list", "mcp.servers.github"]) == 0
+    text = out()
+    assert "Authorization = ***" in text and "GITHUB_TOKEN = ***" in text
+    assert "sk-test-0000" not in text and "ghp_test0000" not in text
 
 
 # ------------------------------------------------------------------ usage
