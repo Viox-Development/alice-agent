@@ -2009,6 +2009,7 @@
  "[red]Cannot replace a table with a value; set its keys one by one[/]": "[red]Bir tablo değerle değiştirilemez; anahtarlarını tek tek ayarla[/]",
  "[red]Cannot set a whole table; set its keys one by one[/]": "[red]Bütün bir tablo ayarlanamaz; anahtarlarını tek tek ayarla[/]",
  "[red]Cannot set {dotted}: {section} is a value, not a section[/]": "[red]{dotted} ayarlanamaz: {section} bir bölüm değil, bir değer[/]",
+ "[red]Cannot set {dotted}: {value} is not a string, number, true/false or a list of those[/]": "[red]{dotted} ayarlanamaz: {value} bir metin, sayı, true/false ya da bunlardan oluşan bir liste değil[/]",
  "[red]Could not connect to your open browser, and opening a separate window is off.[/] Start your browser with --remote-debugging-port=9222, or add browser_allow_separate = true to the {section} section of config.toml.": "[red]Açık tarayıcına bağlanılamadı ve ayrı pencere açmak kapalı.[/] Tarayıcını --remote-debugging-port=9222 ile aç ya da config.toml {section} bölümüne browser_allow_separate = true yaz.",
  "[red]Could not parse {value} as a TOML value:[/] quote text, e.g. \"hello\"": "[red]{value} TOML değeri olarak okunamadı:[/] metni tırnak içine al, ör. \"hello\"",
  "[red]Could not read {path}:[/] {error}": "[red]{path} okunamadı:[/] {error}",
