@@ -34,16 +34,12 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import math
 import re
 import sys
 import time
 from pathlib import Path
 from typing import Any
-
-try:
-    import tomllib
-except ModuleNotFoundError:  # Python 3.10
-    import tomli as tomllib
 
 from rich.console import Console
 from rich.markdown import Markdown
@@ -52,7 +48,7 @@ from rich.table import Table
 
 from alice import __version__
 from alice.agent import Agent
-from alice.config import Config, alice_home, init_home, load_config, refresh_home
+from alice.config import Config, alice_home, init_home, load_config, refresh_home, tomllib
 from alice.i18n import _, language
 from alice.decider import Decider
 from alice.memory import attach_memory, shared_memory
@@ -741,7 +737,7 @@ def write_roles(chains: dict[str, list[str]]) -> Path:
 
 
 # ------------------------------------------------------------------- config
-_SECRET_WORDS = ("token", "key", "secret", "password")
+_SECRET_WORDS = ("token", "key", "secret", "password", "authorization")
 
 
 def _looks_secret(key: str) -> bool:
@@ -771,6 +767,38 @@ def _toml_value(value: Any) -> str:
         return json.dumps(value, ensure_ascii=False)
     except (TypeError, ValueError):
         return json.dumps(str(value), ensure_ascii=False)
+
+
+def _is_settable_value(value: Any) -> bool:
+    """True when a parsed TOML value can be written back as TOML: a string, bool, int, finite float, or a
+    list of those. nan/inf and dates are refused: json.dumps writes NaN/Infinity, which is not valid TOML,
+    and dates crash it, so setting one would corrupt config.toml."""
+    if isinstance(value, (str, int)):
+        return True
+    if isinstance(value, float):
+        return math.isfinite(value)
+    if isinstance(value, list):
+        return all(_is_settable_value(v) for v in value)
+    return False
+
+
+def _masked_toml_value(key: str, value: Any) -> str:
+    """TOML rendering of a value with secrets masked: a value under a secret-looking key, or a string
+    starting with "Bearer ", prints as ***. Tables and arrays are walked so secrets inside them are masked
+    per key too, instead of only the top-level key being checked."""
+    if _looks_secret(key):
+        return "***"
+    if isinstance(value, str) and value.startswith("Bearer "):
+        return "***"
+    if isinstance(value, dict):
+        parts = []
+        for k, v in value.items():
+            name = k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else json.dumps(k, ensure_ascii=False)
+            parts.append(f"{name} = {_masked_toml_value(k, v)}")
+        return "{" + ", ".join(parts) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(_masked_toml_value("", v) for v in value) + "]"
+    return _toml_value(value)
 
 
 _MISSING: Any = object()
@@ -822,7 +850,7 @@ def _print_settings(data: dict[str, Any], prefix: str = "") -> None:
             console.print(f"[{header}]", markup=False, highlight=False)
             _print_settings(value, header)
         else:
-            shown = "***" if _looks_secret(key) else _toml_value(value)
+            shown = _masked_toml_value(key, value)
             console.print(f"{key} = {shown}", markup=False, highlight=False)
 
 
@@ -836,7 +864,8 @@ def config_cmd(argv: list[str]) -> int:
       alice config list [section]              print the settings
 
     get and list read the file itself, so they show what is set (not the defaults).
-    Values whose key looks like a credential (token, key, secret, password) print as ***.
+    Values whose key looks like a credential (token, key, secret, password, authorization) print as ***,
+    as do values starting with "Bearer "; tables and arrays are masked per key inside.
     """
     from alice.config import set_config_value
 
@@ -865,7 +894,7 @@ def config_cmd(argv: list[str]) -> int:
         if not isinstance(node, dict) or key not in node:
             console.print(_("[red]No such setting:[/] {dotted}", dotted=escape(rest[0])))
             return 2
-        console.print("***" if _looks_secret(key) else _toml_value(node[key]), markup=False, highlight=False)
+        console.print(_masked_toml_value(key, node[key]), markup=False, highlight=False)
         return 0
     if action == "set":
         if len(rest) != 2:
@@ -883,6 +912,15 @@ def config_cmd(argv: list[str]) -> int:
             return 2
         if isinstance(value, dict) or (isinstance(value, list) and any(isinstance(v, dict) for v in value)):
             console.print(_("[red]Cannot set a whole table; set its keys one by one[/]"))
+            return 2
+        if not _is_settable_value(value):
+            console.print(
+                _(
+                    "[red]Cannot set {dotted}: {value} is not a string, number, true/false or a list of those[/]",
+                    dotted=escape(rest[0]),
+                    value=escape(rest[1]),
+                )
+            )
             return 2
         section, key = split
         data = _user_config(required=False)
@@ -909,7 +947,7 @@ def config_cmd(argv: list[str]) -> int:
             console.print(_("[red]Cannot replace a table with a value; set its keys one by one[/]"))
             return 2
         set_config_value(section, key, value)
-        shown = "***" if _looks_secret(key) else _toml_value(value)
+        shown = _masked_toml_value(key, value)
         console.print(f"set {rest[0]} = {shown}", markup=False, highlight=False)
         return 0
     if action == "list":
