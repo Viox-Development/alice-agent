@@ -58,7 +58,13 @@ def test_auto_without_city_uses_the_location_from_the_ip():
 def test_auto_without_a_nearest_area_still_answers():
     data = {"current_condition": [{"temp_C": "21", "weatherDesc": [{"value": "Sunny"}]}], "weather": [TODAY]}
     out = brief.weather("", wttr(data), auto=True)
-    assert out.endswith(": now 21°C, sunny; today low 9°C, high 18°C, chance of rain up to 65%")
+    assert out == "around here: now 21°C, sunny; today low 9°C, high 18°C, chance of rain up to 65%"
+
+
+def test_auto_without_a_nearest_area_in_turkish(monkeypatch):
+    monkeypatch.setenv("ALICE_LANG", "tr")
+    data = {"current_condition": [{"temp_C": "21", "weatherDesc": [{"value": "Sunny"}]}], "weather": [TODAY]}
+    assert brief.weather("", wttr(data), auto=True).startswith("buralar: ")
 
 
 @pytest.mark.parametrize("error", [httpx.ConnectError("no network"), httpx.ReadTimeout("slow")])
