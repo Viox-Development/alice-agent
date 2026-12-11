@@ -268,7 +268,7 @@ def test_log_tail_of_a_missing_file_is_empty(tmp_path):
 
 def test_log_tail_keeps_only_the_end(tmp_path):
     p = tmp_path / "voice.log"
-    p.write_text("first\nsecond\nthird\n", encoding="utf-8")
+    p.write_bytes(b"first\nsecond\nthird\n")  # bytes, so Windows newlines do not change the tail size
     assert a._read_log_tail(p, max_bytes=6) == ["third"]
 
 
