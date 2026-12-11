@@ -349,6 +349,8 @@ def test_saved_project_read_retries_while_file_is_being_replaced(tmp_path, monke
     real, calls = Path.read_text, []
 
     def flaky(self, *a, **k):
+        if self != f:  # other threads in the worker read files too: only the file under test is locked and counted
+            return real(self, *a, **k)
         calls.append(1)
         if len(calls) < 3:
             raise PermissionError(13, "Permission denied")
@@ -397,6 +399,8 @@ def test_list_projects_survives_file_being_replaced(monkeypatch):
     real, calls = Path.read_text, []
 
     def flaky(self, *a, **k):
+        if self.name != "p1.json":  # other threads in the worker read files too: only lock the project file
+            return real(self, *a, **k)
         calls.append(1)
         if len(calls) < 3:
             raise PermissionError(13, "Permission denied")
