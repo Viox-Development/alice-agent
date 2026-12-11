@@ -208,3 +208,224 @@ def test_utf16_text_file_reads_and_edit_keeps_encoding(ctx, workdir):
     raw = f.read_bytes()
     assert raw[:2] in (b"\xff\xfe", b"\xfe\xff")
     assert raw.decode("utf-16") == "ışık açık\r\n2. satır\r\n"
+
+
+# ------------------------------------------------------------------ PDF reading fallbacks (no real PDF tools)
+class _FakePage:
+    def __init__(self, text):
+        self.text = text
+
+    def extract_text(self):
+        return self.text
+
+
+def _fake_pypdf(monkeypatch, pages=None, error: Exception | None = None):
+    """Install a stand-in pypdf module whose PdfReader returns the given page texts, or raises error."""
+    import sys
+    import types
+
+    seen: list[str] = []
+
+    class PdfReader:
+        def __init__(self, path):
+            seen.append(path)
+            if error is not None:
+                raise error
+            self.pages = [_FakePage(t) for t in pages or []]
+
+    monkeypatch.setitem(sys.modules, "pypdf", types.SimpleNamespace(PdfReader=PdfReader))
+    return seen
+
+
+def _no_pypdf(monkeypatch, pdftotext=None):
+    """pypdf missing; pdftotext on PATH (a fake subprocess.run) when pdftotext is a callable, else not on PATH."""
+    import sys
+
+    from alice.tools import files
+
+    monkeypatch.setitem(sys.modules, "pypdf", None)  # `from pypdf import PdfReader` raises ImportError
+    monkeypatch.setattr(files.shutil, "which", lambda name: "/usr/bin/pdftotext" if pdftotext and name == "pdftotext"
+                        else None)
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        if pdftotext is None:
+            raise AssertionError("pdftotext must not run when it isn't on PATH")
+        return pdftotext(cmd)
+
+    monkeypatch.setattr(files.subprocess, "run", fake_run)
+    return calls
+
+
+def test_read_pdf_with_pypdf(monkeypatch, tmp_path):
+    from alice.tools.files import read_pdf
+
+    p = tmp_path / "doc.pdf"
+    seen = _fake_pypdf(monkeypatch, ["  first page  ", "second page", None])
+    out = read_pdf(p, None, 10_000)
+    assert seen == [str(p)]
+    assert out == "--- sayfa 1/3 ---\nfirst page\n\n--- sayfa 2/3 ---\nsecond page\n\n--- sayfa 3/3 ---\n"
+    assert read_pdf(p, "2-3", 10_000).startswith("--- sayfa 2/3 ---\nsecond page")
+
+
+def test_read_pdf_with_pypdf_cuts_long_text_and_reports_bad_ranges(monkeypatch, tmp_path):
+    from alice.tools.files import read_pdf
+
+    _fake_pypdf(monkeypatch, ["x" * 500])
+    out = read_pdf(tmp_path / "doc.pdf", None, 100)
+    assert out.startswith("--- sayfa 1/1 ---\nxxx") and out.endswith("[cut; ask for a smaller range with pages]")
+    assert len(out.split("\n...")[0]) == 100
+    with pytest.raises(ToolError, match="out of range"):
+        read_pdf(tmp_path / "doc.pdf", "5", 100)
+
+
+def test_read_pdf_with_pypdf_scanned_and_broken(monkeypatch, tmp_path):
+    from alice.tools.files import read_pdf
+
+    _fake_pypdf(monkeypatch, ["", "   "])
+    assert "the PDF has no text" in read_pdf(tmp_path / "scan.pdf", None, 1000)
+    _fake_pypdf(monkeypatch, error=ValueError("file has not been decrypted"))
+    with pytest.raises(ToolError, match="could not read the PDF: ValueError: file has not been decrypted"):
+        read_pdf(tmp_path / "locked.pdf", None, 1000)
+
+
+def test_read_pdf_falls_back_to_pdftotext(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from alice.tools.files import read_pdf
+
+    calls = _no_pypdf(monkeypatch, lambda cmd: SimpleNamespace(returncode=0, stdout="layout text\n", stderr=""))
+    p = tmp_path / "doc.pdf"
+    assert read_pdf(p, None, 1000) == "layout text\n"
+    assert read_pdf(p, "2-4", 1000) == "layout text\n"
+    assert read_pdf(p, "3", 1000) == "layout text\n"
+    assert calls == [["pdftotext", "-layout", str(p), "-"],
+                     ["pdftotext", "-layout", "-f", "2", "-l", "4", str(p), "-"],
+                     ["pdftotext", "-layout", "-f", "3", "-l", "3", str(p), "-"]]
+
+
+def test_read_pdf_pdftotext_error_and_empty_output(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from alice.tools.files import read_pdf
+
+    _no_pypdf(monkeypatch, lambda cmd: SimpleNamespace(returncode=1, stdout="", stderr="Syntax Error: broken xref\n"))
+    with pytest.raises(ToolError, match="pdftotext error: Syntax Error: broken xref"):
+        read_pdf(tmp_path / "doc.pdf", None, 1000)
+    _no_pypdf(monkeypatch, lambda cmd: SimpleNamespace(returncode=0, stdout="\n\f\n", stderr=""))
+    assert "the PDF has no text" in read_pdf(tmp_path / "doc.pdf", None, 1000)
+
+
+def test_read_pdf_without_pypdf_or_pdftotext(monkeypatch, tmp_path):
+    from alice.tools.files import read_pdf
+
+    calls = _no_pypdf(monkeypatch)
+    with pytest.raises(ToolError, match="reading PDFs needs pypdf"):
+        read_pdf(tmp_path / "doc.pdf", None, 1000)
+    assert calls == []
+
+
+# ------------------------------------------------------------------ grep: ripgrep and the pure Python path agree
+def _grep_tree(workdir):
+    a = "def foo():\n    return 1\n\n\ndef bar():\n    return foo()\n"
+    (workdir / "a.py").write_text(a, encoding="utf-8", newline="\n")
+    (workdir / "sub").mkdir()
+    (workdir / "sub" / "b.py").write_text("x = 1\nFOO = 2\nprint(foo)\n", encoding="utf-8", newline="\n")
+    (workdir / "notes.md").write_text("foo in markdown\n", encoding="utf-8", newline="\n")
+    (workdir / "data.bin").write_bytes(b"\0\1foo\2")
+
+
+GREP_CASES = [
+    {"pattern": "foo"},
+    {"pattern": "foo", "ignore_case": True},
+    {"pattern": "foo", "glob": "*.py"},
+    {"pattern": "foo", "output_mode": "files_with_matches"},
+    {"pattern": "foo", "output_mode": "count"},
+    {"pattern": "return", "context": 1, "glob": "*.py"},
+    {"pattern": "no such text anywhere"},
+]
+
+
+@pytest.mark.parametrize("case", GREP_CASES, ids=lambda c: ",".join(f"{k}={v}" for k, v in c.items()))
+def test_grep_ripgrep_and_python_paths_give_the_same_matches(monkeypatch, ctx, workdir, case):
+    import shutil
+
+    rg = shutil.which("rg")
+    if rg is None:
+        pytest.skip("ripgrep is not installed")
+    _grep_tree(workdir)
+
+    def run(which):
+        monkeypatch.setattr("alice.tools.files.shutil.which", which)
+        out = Grep().run(ctx, **case).text
+        # rg searches files in parallel, so the order of files differs; the lines of one file keep their order.
+        return sorted(out.splitlines())
+
+    via_rg = run(lambda name: rg if name == "rg" else None)
+    via_py = run(lambda name: None)
+    assert via_rg == via_py
+    if case["pattern"] != "no such text anywhere":
+        assert via_py and "data.bin" not in "\n".join(via_py)
+
+
+def test_grep_python_path_matches_without_ripgrep(monkeypatch, ctx, workdir):
+    # Runs on every machine, rg installed or not: the expected lines of the pure Python path.
+    import os
+
+    _grep_tree(workdir)
+    monkeypatch.setattr("alice.tools.files.shutil.which", lambda name: None)
+    b = os.path.join("sub", "b.py")
+    assert sorted(Grep().run(ctx, pattern="foo", glob="*.py").text.splitlines()) == \
+        ["a.py:1:def foo():", "a.py:6:    return foo()", f"{b}:3:print(foo)"]
+    assert sorted(Grep().run(ctx, pattern="foo", output_mode="count").text.splitlines()) == \
+        ["a.py:2", "notes.md:1", f"{b}:1"]
+    assert Grep().run(ctx, pattern="return", path="a.py", context=1).text.splitlines() == \
+        ["a.py-1-def foo():", "a.py:2:    return 1", "a.py-3-", "--", "a.py-5-def bar():", "a.py:6:    return foo()"]
+
+
+def test_grep_multiline_match_starts_on_the_same_line_on_both_paths(monkeypatch, ctx, workdir):
+    # rg prints every line a multiline match spans; the Python path prints the line it starts on. Both agree on
+    # where it starts, which is what this checks.
+    import shutil
+
+    rg = shutil.which("rg")
+    _grep_tree(workdir)
+    case = {"pattern": r"foo\(\):\n    return", "glob": "*.py"}
+    monkeypatch.setattr("alice.tools.files.shutil.which", lambda name: None)
+    assert Grep().run(ctx, **case).text.splitlines() == ["a.py:1:def foo():"]
+    if rg is None:
+        return
+    monkeypatch.setattr("alice.tools.files.shutil.which", lambda name: rg if name == "rg" else None)
+    assert Grep().run(ctx, **case).text.splitlines()[0] == "a.py:1:def foo():"
+
+
+def test_grep_bad_regex_is_an_error_on_both_paths(monkeypatch, ctx, workdir):
+    import shutil
+
+    rg = shutil.which("rg")
+    _grep_tree(workdir)
+    monkeypatch.setattr("alice.tools.files.shutil.which", lambda name: None)
+    with pytest.raises(ToolError, match="invalid regex"):
+        Grep().run(ctx, pattern="foo(")
+    if rg is None:
+        return
+    monkeypatch.setattr("alice.tools.files.shutil.which", lambda name: rg if name == "rg" else None)
+    with pytest.raises(ToolError, match="rg error"):
+        Grep().run(ctx, pattern="foo(")
+
+
+def test_grep_ripgrep_timeout_returns_a_note(monkeypatch, ctx, workdir):
+    import subprocess
+
+    from alice.tools import files
+
+    _grep_tree(workdir)
+    monkeypatch.setattr(files.shutil, "which", lambda name: "/fake/rg" if name == "rg" else None)
+
+    def slow(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd, 60)
+
+    monkeypatch.setattr(files.subprocess, "run", slow)
+    out = Grep().run(ctx, pattern="foo").text
+    assert "no matches" in out and "60 sn" in out
