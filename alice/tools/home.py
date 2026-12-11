@@ -94,6 +94,13 @@ class Wifi(Tool):
             return DANGER
         return COMPUTER if a in ("connect", "disconnect", "radio_on", "radio_off", "wake") else READ
 
+    def summary(self, args: dict[str, Any]) -> str:
+        # The default summary is the raw arguments: the Wi-Fi password would show in plain text in the activity row,
+        # the approval prompt and a teammate's status line.
+        if args.get("password"):
+            args = {**args, "password": "***"}
+        return super().summary(args)
+
     def run(self, ctx: ToolContext, action: str, ssid: str = "", password: str = "", mac: str = "") -> ToolResult:
         from alice.home import net, wifi
 
