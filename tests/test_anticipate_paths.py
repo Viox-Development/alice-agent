@@ -182,7 +182,9 @@ def test_wnf_reads_and_writes_the_quiet_hours_state(monkeypatch):
     nt = FakeNtdll(0)
     read, write = fake_windows(monkeypatch, nt)
     assert read() == 0
-    assert write(a.DND_ALARMS_ONLY) is True and nt.value == a.DND_ALARMS_ONLY and read() == 2
+    wrote = write(a.DND_ALARMS_ONLY)
+    after = read()
+    assert wrote is True and nt.value == a.DND_ALARMS_ONLY and after == 2
 
 
 @pytest.mark.parametrize("nt", [FakeNtdll(0, query_status=1), FakeNtdll(0, size=8)])
@@ -194,7 +196,8 @@ def test_wnf_read_failures_are_none(monkeypatch, nt):
 @pytest.mark.parametrize("nt", [FakeNtdll(0, update_status=5), FakeNtdll(0, sticky=True)])
 def test_wnf_write_that_did_not_stick_is_false(monkeypatch, nt):
     _read, write = fake_windows(monkeypatch, nt)
-    assert write(a.DND_ALARMS_ONLY) is False
+    wrote = write(a.DND_ALARMS_ONLY)
+    assert wrote is False
 
 
 def test_quiet_game_switched_off_does_nothing(tmp_path):
