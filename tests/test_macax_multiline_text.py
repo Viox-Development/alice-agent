@@ -31,11 +31,11 @@ def test_text_area_with_several_lines_is_kept():
 
 def test_name_with_a_carriage_return_is_kept():
     text = "Window\n" + row("AXButton", "Save\rAll", "", 5, 5, 90, 30) + "\n"
-    _title, (item,) = macax.parse(text)
+    (item,) = macax.parse(text)[1]
     assert item["name"] == "Save All" and item["rect"] == (5, 5, 95, 35)
 
 
 def test_a_broken_row_does_not_take_the_next_one_with_it():
     text = "\n".join(["Window", "AXButton" + SEP + "half a row", row("AXButton", "OK", "", 1, 1, 50, 20)]) + "\n"
-    _title, items = macax.parse(text)
+    items = macax.parse(text)[1]
     assert [i["name"] for i in items] == ["OK"]
