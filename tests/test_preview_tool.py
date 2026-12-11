@@ -316,3 +316,23 @@ def test_wait_is_clamped(ctx, browser, server, monkeypatch, wait, expected):
 
 def test_tools_are_registered():
     assert [t.name for t in preview.TOOLS] == ["preview"]
+
+
+# ---------------------------------------------------------------- model-facing text is English
+
+
+def test_console_rows_are_labelled_in_english():
+    assert format_logs([{"kind": "console", "level": "error", "text": "boom"}]).endswith("- [console error] boom")
+
+
+def test_page_header_is_english(ctx):
+    assert "\nPage: My app — http://localhost:5173/" in "\n" + Preview().run(ctx, action="check").text
+
+
+def test_stopped_wait_says_so_in_english(ctx, server):
+    stop = threading.Event()
+    stop.set()
+    ctx.state["agent"] = SimpleNamespace(cancel=stop)
+    server["answers"] = [False]
+    with pytest.raises(ToolError, match="^stopped by the user$"):
+        Preview().run(ctx, action="open", url="http://localhost:5173", command="npm run dev")
