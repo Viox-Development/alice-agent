@@ -582,6 +582,7 @@ def _local_server_diagnosis(eng) -> str:
         conn.close()
     except OSError as e:
         probe = f"{type(e).__name__}: {e}"
+    sockets = _port_sockets(eng.port)
     proc = eng._proc
     if proc is None:
         state = "not started"
@@ -597,7 +598,36 @@ def _local_server_diagnosis(eng) -> str:
                 pass
     log = alice_home() / "voice" / "tts-server.log"
     text = log.read_text(encoding="utf-8", errors="replace")[-6000:] if log.is_file() else "(no log file)"
-    return f"\n--- GET /health with http.client: {probe}\n--- server process: {state}\n--- tts-server.log ---\n{text}"
+    return (f"\n--- GET /health with http.client: {probe}\n--- server process: {state}\n{sockets}"
+            f"--- tts-server.log ---\n{text}")
+
+
+def _port_sockets(port: int) -> str:
+    """Who holds the port, seen from outside both processes (#575): the log on macOS shows the server bound and
+    idle in serve_forever while connections to it time out. A fresh Python process tries /health too (is it only
+    this test process that can't connect?), lsof lists every socket on the port with its owner and state (another
+    listener? connections stuck in SYN_SENT?) and, on macOS, netstat -L shows the listen queue (full backlog?)."""
+    import subprocess
+    import sys
+
+    probe = ("import http.client as h;c=h.HTTPConnection('127.0.0.1',%d,timeout=3);c.request('GET','/health');"
+             "print(c.getresponse().status)" % port)
+    cmds = [("fresh python GET /health", [sys.executable, "-I", "-c", probe]),
+            ("lsof", ["lsof", "-nP", f"-iTCP:{port}"]),
+            ("netstat -L", ["netstat", "-anL", "-p", "tcp"] if sys.platform == "darwin" else [])]
+    out = ""
+    for name, cmd in cmds:
+        if not cmd:
+            continue
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+            lines = (r.stdout + r.stderr).strip().splitlines()
+        except (OSError, subprocess.TimeoutExpired) as e:
+            lines = [f"{type(e).__name__}: {e}"]
+        if name == "netstat -L":
+            lines = [ln for ln in lines if f".{port}" in ln or "Listen" in ln or "qlen" in ln]
+        out += f"--- {name} ---\n" + "\n".join(lines[-20:]) + "\n"
+    return out
 
 
 def _synth_or_explain(eng, text: str, emotion: str):
