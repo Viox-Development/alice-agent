@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from alice.tools.base import DANGER, READ, Tool, ToolContext, ToolError, ToolResult, obj
@@ -39,9 +40,22 @@ class TimelineSearch(Tool):
                 return ToolResult(f"Timeline deleted ({tl.wipe()} records).")
             if not query.strip():
                 raise ToolError("search needs query")
-            return ToolResult(timeline.fmt(tl.search(query, days=float(days or 30))))
+            return ToolResult(timeline.fmt(tl.search(query, days=_days(days))))
         finally:
             tl.close()
+
+
+
+def _days(value: Any) -> float:
+    """How far back to search: a positive number of days, or the 30-day default when it is missing, zero, negative
+    or not finite (a negative window would quietly find nothing, as if the text had never been seen)."""
+    if value is None or value == "":
+        return 30.0
+    try:
+        days = float(value)
+    except (TypeError, ValueError):
+        raise ToolError(f"days must be a number, not {value!r}") from None
+    return days if math.isfinite(days) and days > 0 else 30.0
 
 
 TOOLS = [TimelineSearch()]
