@@ -115,7 +115,9 @@ class PhoneWatch:
                     self.pending[pkg] = self.pending.get(pkg, 0) + 1
                     continue
                 self.app_last[pkg] = now
-                msg = f"{MESSAGING[pkg]}, {title}: {text}".strip(": ,")[:220]
+                # Sender and text, whichever the notification has (an SMS can come with only a text line).
+                body = ": ".join(p for p in (title.strip(), text.strip()) if p)
+                msg = (f"{MESSAGING[pkg]}, {body}" if body else MESSAGING[pkg])[:220]
                 if self.notify(Notification("Telefon", msg, "info", "phone", kind="info")):
                     said.append(msg)
             else:
