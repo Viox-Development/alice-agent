@@ -70,7 +70,7 @@ def backend() -> tuple[str, str]:
             try:
                 r = subprocess.run([exe, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "true"],
                                    capture_output=True, timeout=10)
-                res = ("bwrap", "" if r.returncode == 0 else f"bwrap does not work: {r.stderr.decode()[:160]}")
+                res = ("bwrap", "" if r.returncode == 0 else f"bwrap does not work: {r.stderr.decode(errors='replace')[:160]}")
             except (OSError, subprocess.SubprocessError) as e:
                 res = ("bwrap", f"bwrap does not work: {e}")
     _probe["result"] = res
@@ -103,6 +103,12 @@ def boxable(folder: Path) -> str:
             continue
         if p == d or d in p.parents:
             return (f"{p} can't be a sandbox area (personal folder: {d.name}); work in a project folder or give cwd")
+        # A folder that holds one of them can't be either: the sandbox could write inside it (ALICE's home moved
+        # into a project with ALICE_HOME would let a command rewrite config.toml), and on Windows the label would
+        # reach it too.
+        if p in d.parents:
+            return (f"{p} can't be a sandbox area (it contains a personal folder: {d}); work in a project folder "
+                    "or give cwd")
     return ""
 
 
