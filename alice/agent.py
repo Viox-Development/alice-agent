@@ -183,12 +183,16 @@ def fits_after_compact(errors: list[str]) -> int:
     return max(limits)
 
 
+class ArgsNotObject(json.JSONDecodeError):
+    """The tool arguments are valid JSON (or already parsed) but not an object: a list, a number, a string."""
+
+
 def parse_args(raw: str | dict | None) -> dict[str, Any]:
     if isinstance(raw, dict):
         return raw
     if raw is not None and not isinstance(raw, str):
         # Some providers send the arguments as a list/number: don't crash, return it to the model as an error.
-        raise json.JSONDecodeError("arguments are not an object", str(raw), 0)
+        raise ArgsNotObject("arguments are not an object", str(raw), 0)
     if not raw or not raw.strip():
         return {}
     try:
@@ -201,7 +205,7 @@ def parse_args(raw: str | dict | None) -> dict[str, Any]:
             raise
         val = json.loads(m.group(0))
     if not isinstance(val, dict):
-        raise json.JSONDecodeError("arguments are not an object", str(raw), 0)
+        raise ArgsNotObject("arguments are not an object", str(raw), 0)
     return val
 
 
@@ -1540,10 +1544,11 @@ class Agent:
             self._autoload(name)
         try:
             args = parse_args(call["function"].get("arguments"))
+        except ArgsNotObject:
+            # Valid JSON, wrong shape ("[1, 2]", 7): "not valid JSON" sent the model fixing its syntax instead.
+            return ToolResult("the arguments must be a JSON object ({\"name\": value}). Try again.", is_error=True)
         except json.JSONDecodeError as e:
             return ToolResult(f"the arguments are not valid JSON ({e}). Try again.", is_error=True)
-        if not isinstance(args, dict):
-            return ToolResult("the arguments must be a JSON object ({\"name\": value}). Try again.", is_error=True)
         bad = check_args(tool, args)
         if bad:
             return ToolResult(bad + " Fix it and call again.", is_error=True)
