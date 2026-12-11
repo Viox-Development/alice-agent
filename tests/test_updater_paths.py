@@ -734,6 +734,7 @@ def no_exit(monkeypatch):
 
 
 def test_restart_starts_detached_child_with_extra_env(monkeypatch, no_exit):
+    monkeypatch.setattr(updater.sys, "platform", "linux")  # the Windows flags have their own test below
     seen = {}
     monkeypatch.setattr(updater.subprocess, "Popen", lambda args, **kw: seen.update(args=args, **kw))
     with pytest.raises(Exited):
