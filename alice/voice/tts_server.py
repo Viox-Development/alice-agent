@@ -31,7 +31,8 @@ import json  # noqa: E402
 import threading  # noqa: E402
 import traceback  # noqa: E402
 import wave  # noqa: E402
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import socketserver  # noqa: E402
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E402
 
 LOCK = threading.Lock()
 STATE = {"model": None, "device": None, "ref": None}
@@ -413,13 +414,25 @@ class Handler(BaseHTTPRequestHandler):
             self._send(500, json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), "application/json")
 
 
+class Server(ThreadingHTTPServer):
+    """HTTPServer.server_bind looks up the bound address's full host name (socket.getfqdn) before it starts
+    listening. On macOS that reverse lookup of 127.0.0.1 can take ~35 s, longer than the client waits for the server
+    to come up, so every connection timed out (#575). The name is never used here: skip the lookup."""
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8771)
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--preload", action="store_true", help="modeli açılışta yükle")
     a = ap.parse_args()
-    srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+    srv = Server(("127.0.0.1", a.port), Handler)
     if a.preload:
         def preload():
             with LOCK:
