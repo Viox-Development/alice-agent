@@ -160,7 +160,7 @@ def test_start_clamps_minutes_and_every(workdir, monkeypatch):
 
 def test_process_source_reads_only_new_output_and_sees_the_end(workdir):
     log = workdir / "p.log"
-    log.write_text("old line\n", encoding="utf-8")
+    log.write_text("old line\n", encoding="utf-8", newline="\n")
 
     class Popen:
         code = None
@@ -180,7 +180,7 @@ def test_process_source_reads_only_new_output_and_sees_the_end(workdir):
     read = Monitor._source(ctx, watcher(kind="process", target="5"))
     assert proc.notify is False
     assert read() == ("", False)
-    with open(log, "a", encoding="utf-8") as f:
+    with open(log, "a", encoding="utf-8", newline="\n") as f:
         f.write("new line\n")
     proc.popen.code = 0
     assert read() == ("new line\n", True)
@@ -195,15 +195,15 @@ def test_process_source_when_log_not_written_yet(workdir):
     ctx = make_ctx(workdir)
     ctx.state["bg_procs"] = {6: Proc()}
     read = Monitor._source(ctx, watcher(kind="process", target="6"))
-    Proc.log.write_text("hello\n", encoding="utf-8")
+    Proc.log.write_text("hello\n", encoding="utf-8", newline="\n")
     assert read() == ("hello\n", False)
 
 
 def test_file_source_starts_at_the_current_end(workdir):
     log = workdir / "a.log"
-    log.write_text("before\n", encoding="utf-8")
+    log.write_text("before\n", encoding="utf-8", newline="\n")
     read = Monitor._source(make_ctx(workdir), watcher(target=str(log)))
-    with open(log, "a", encoding="utf-8") as f:
+    with open(log, "a", encoding="utf-8", newline="\n") as f:
         f.write("after\n")
     assert read() == ("after\n", False)
 
@@ -212,7 +212,7 @@ def test_file_source_for_a_file_that_does_not_exist_yet(workdir):
     log = workdir / "b.log"
     read = Monitor._source(make_ctx(workdir), watcher(target=str(log)))
     assert read() == ("", False)
-    log.write_text("first\n", encoding="utf-8")
+    log.write_text("first\n", encoding="utf-8", newline="\n")
     assert read() == ("first\n", False)
 
 
@@ -265,9 +265,9 @@ def test_tail_missing_file(workdir):
 
 def test_tail_rewritten_file_starts_over(workdir):
     f = workdir / "r.log"
-    f.write_text("a long first version\n", encoding="utf-8")
+    f.write_text("a long first version\n", encoding="utf-8", newline="\n")
     pos = [f.stat().st_size]
-    f.write_text("short\n", encoding="utf-8")
+    f.write_text("short\n", encoding="utf-8", newline="\n")
     assert _tail(f, pos) == "short\n" and pos == [6]
     assert _tail(f, pos) == ""
 
