@@ -1284,6 +1284,7 @@ function sessionMenu(anchor, s) {
       await api("/api/session/pin", { id: s.id, pinned: !s.pinned });
       loadSessions();
     });
+    menuItem(m, IC.file, _("Export as Markdown"), _("Saves the chat as a .md file"), () => exportSession(s));
     menuItem(m, IC.trash, _("Delete"), _("Permanently from history"), async () => {
       if (!(await confirmDialog(_("Delete the chat?"), _("\"{title}\" will be deleted from history permanently.", { title: s.title || _("(empty)") }), _("Delete")))) return;
       const r = await api("/api/session/delete", { id: s.id });
@@ -1292,6 +1293,21 @@ function sessionMenu(anchor, s) {
       loadSessions();
     });
   }, "right", true);
+}
+// A chat as Markdown (#573): the server builds the text, the browser saves it as "<chat title>.md".
+async function exportSession(s) {
+  const r = await api("/api/session/export?id=" + encodeURIComponent(s.id));
+  if (!r || r.ok === false || typeof r.markdown !== "string") return toast((r && r.error) || _("Could not export"));
+  // Characters Windows and macOS refuse in file names become "_"; a long title is cut.
+  const name = (r.title || s.title || "chat").replace(/[\\/:*?"<>|\x00-\x1f]+/g, "_").trim().slice(0, 80) || "chat";
+  const url = URL.createObjectURL(new Blob([r.markdown], { type: "text/markdown;charset=utf-8" }));
+  const a = el("a");
+  a.href = url;
+  a.download = name + ".md";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 // Yerinde yeniden adlandırma: satırdaki ya da üst çubuktaki başlık yazı kutusuna döner. Enter kaydeder, Esc vazgeçer;
 // boş bırakmak otomatik başlığa döndürür.
