@@ -240,6 +240,7 @@ def test_enabled_reads_the_config():
 
 def enable(monkeypatch):
     monkeypatch.setattr(pj, "enabled", REAL_ENABLED)
+    monkeypatch.setattr(pj, "_refreshing", threading.Event())  # a flag left by another test can't block these
 
 
 def test_get_refreshes_in_the_background(monkeypatch, home):
@@ -289,11 +290,8 @@ def test_get_waits_for_the_scan_when_asked(monkeypatch, home):
 def test_get_does_not_start_a_second_refresh(monkeypatch, home):
     enable(monkeypatch)
     pj._refreshing.set()
-    try:
-        monkeypatch.setattr(pj, "refresh", lambda c=None: pytest.fail("already refreshing"))
-        assert pj.get() == []
-    finally:
-        pj._refreshing.clear()
+    monkeypatch.setattr(pj, "refresh", lambda c=None: pytest.fail("already refreshing"))
+    assert pj.get() == []
 
 
 def test_find_needs_letters():
