@@ -422,7 +422,7 @@ def test_deploy_saves_the_address_and_a_new_key(wrangler):
     step, kwargs = wrangler.calls[2]
     assert step == "secret" and kwargs["input"] == s["key"] + "\n"  # the Worker gets the same key
     assert all(k["env"]["WRANGLER_SEND_METRICS"] == "false" for _, k in wrangler.calls)
-    assert out[-1].endswith("https://alice-relay.sen.workers.dev")
+    assert out[-1] == relay._("Ready: {url}", url="https://alice-relay.sen.workers.dev")
 
 
 def test_deploy_to_the_same_address_keeps_the_key(wrangler):
