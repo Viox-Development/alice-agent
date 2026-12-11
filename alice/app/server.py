@@ -18,6 +18,7 @@ import queue
 import secrets
 import subprocess
 import sys
+import socketserver
 import threading
 import time
 import traceback
@@ -3311,6 +3312,14 @@ class QuietHTTPServer(ThreadingHTTPServer):
         if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
             return
         super().handle_error(request, client_address)
+
+    def server_bind(self) -> None:
+        """Skip HTTPServer's reverse lookup of the bound address (socket.getfqdn): on macOS it took ~35 s before the
+        server started listening, and the name is never used."""
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = str(host)
+        self.server_port = int(port)
 
 
 class AppServer:
