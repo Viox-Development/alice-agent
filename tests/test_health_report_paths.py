@@ -68,9 +68,7 @@ def test_collect_runs_the_real_doctor_when_no_checks_are_given(monkeypatch):
         return [Check("Takvim", "fail", "404")]
 
     monkeypatch.setitem(sys.modules, "alice.doctor", types.SimpleNamespace(run_all=run_all))
-    import alice
-
-    monkeypatch.setattr(alice, "doctor", sys.modules["alice.doctor"], raising=False)
+    monkeypatch.setattr(sys.modules["alice"], "doctor", sys.modules["alice.doctor"], raising=False)
     found = hr.collect("cfg", None, now=_now(), network=False, usage={})
     assert seen["args"] == ("cfg", False) and found == {"doctor:Takvim": "Takvim: 404"}
 
