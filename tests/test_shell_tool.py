@@ -15,11 +15,11 @@ from unittest.mock import MagicMock
 import psutil
 import pytest
 
-import alice.tools.shell as sh
+from alice.tools import shell as sh
 from alice.tools.base import DANGER, EXEC, ToolContext, ToolError
 from alice.tools.shell import BgProc, FgJob, ProcessOutput, ProcessStop, ProcessWait, RunCommand
 
-PY = f'"{sys.executable}"'
+PY = f'& "{sys.executable}"' if sys.platform == "win32" else f'"{sys.executable}"'  # PowerShell: & is needed for a quoted exe
 
 
 @pytest.fixture
@@ -331,7 +331,7 @@ def test_ps_hint(command, err, hint):
 def _bg(ctx, tmp_path, code, name="bg.py"):
     pop = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.DEVNULL)
     log = tmp_path / f"{name}.log"
-    log.write_text("line one\nline two\n", encoding="utf-8")
+    log.write_bytes(b"line one\nline two\n")  # bytes: write_text would turn \n into \r\n on Windows
     p = BgProc(pop.pid, f"cmd {name}", pop, log, time.time())
     ctx.state.setdefault("bg_procs", {})[pop.pid] = p
     return p
