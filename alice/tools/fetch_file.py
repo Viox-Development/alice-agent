@@ -73,6 +73,26 @@ def _unique(folder: Path, name: str) -> Path:
     return p
 
 
+def _reserve(folder: Path, name: str) -> Path:
+    """Pick a free name and create its .part file at once, so two downloads of the same name can't share a file."""
+    with _LOCK:
+        while True:
+            p = _unique(folder, name)
+            try:
+                p.with_name(p.name + ".part").touch(exist_ok=False)
+            except FileExistsError:  # another process took it between the check and the create
+                continue
+            return p
+
+
+def _length(headers: Any) -> int:
+    """Content-Length as a number; 0 (unknown) when it is missing or not a number."""
+    try:
+        return max(int(headers.get("Content-Length") or 0), 0)
+    except ValueError:
+        return 0
+
+
 def fetch(url: str, folder: Path | None = None, wait: float = 240.0, opener=None) -> dict[str, Any]:
     """Start the download. If it finishes within `wait` seconds, return its final state; if not, return the state
     still in progress (it continues in the background). Raises NeedsBrowser for links that ask for login/session."""
@@ -90,8 +110,8 @@ def fetch(url: str, folder: Path | None = None, wait: float = 240.0, opener=None
     if ctype.startswith("text/html"):
         resp.close()
         raise NeedsBrowser("the link isn't a file, it opens a page (it may be a sign-in or download page)")
-    path = _unique(folder, _safe(_filename(resp.geturl() if hasattr(resp, "geturl") else url, resp.headers)))
-    total = int(resp.headers.get("Content-Length") or 0)
+    path = _reserve(folder, _safe(_filename(resp.geturl() if hasattr(resp, "geturl") else url, resp.headers)))
+    total = _length(resp.headers)
     job = {"file": str(path), "url": url, "state": "in_progress", "error": "", "bytes": 0, "total": total,
            "started": time.time()}
     with _LOCK:
@@ -106,6 +126,9 @@ def fetch(url: str, folder: Path | None = None, wait: float = 240.0, opener=None
                 while chunk := resp.read(CHUNK):
                     f.write(chunk)
                     job["bytes"] += len(chunk)
+            if total and job["bytes"] < total:
+                # http.client ends quietly when the server closes early; a half installer must not look complete
+                raise ConnectionError(f"the server stopped after {job['bytes']} of {total} bytes")
             part.replace(path)
             job["state"] = "complete"
         except Exception as e:  # noqa: BLE001
