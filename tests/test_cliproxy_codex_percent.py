@@ -37,3 +37,9 @@ def test_claude_utilization_stays_a_fraction():
     sig = {"signals": {"Anthropic-Ratelimit-Unified-5h-Utilization": "0.93",
                        "Anthropic-Ratelimit-Unified-5h-Reset": str(time.time() + 900)}}
     assert cliproxy._quota_summary(sig)["percent"] == 93
+
+
+def test_unreadable_utilization_is_skipped():
+    sig = {"signals": {"Anthropic-Ratelimit-Unified-5h-Utilization": "n/a",
+                       "X-Codex-Primary-Used-Percent": "12", "X-Codex-Primary-Reset-At": str(time.time() + 60)}}
+    assert [w["label"] for w in cliproxy._quota_summary(sig)["windows"]] == ["short term"]
