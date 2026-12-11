@@ -181,12 +181,17 @@ def important_unread(cfg=None, limit: int = 5, query: str = "is:unread is:import
     return out[:limit * 2]
 
 
+def _one_line(value: str, sep: str) -> str:
+    """Header values can't hold line breaks (EmailMessage raises ValueError): join the lines with sep."""
+    return sep.join(part.strip() for part in re.split(r"[\r\n]+", value) if part.strip())
+
+
 def _raw(to: str, subject: str, body: str, cc: str = "", reply: dict[str, str] | None = None) -> str:
     msg = EmailMessage()
-    msg["To"] = to
+    msg["To"] = _one_line(to, ", ")
     if cc:
-        msg["Cc"] = cc
-    msg["Subject"] = subject
+        msg["Cc"] = _one_line(cc, ", ")
+    msg["Subject"] = _one_line(subject, " ")
     if reply:
         if reply.get("message-id"):
             msg["In-Reply-To"] = reply["message-id"]
