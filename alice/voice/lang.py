@@ -85,9 +85,26 @@ _CORRECTION = re.compile(
     re.I)
 
 
+# The same corrections in English, for an English speech language. "n't" also matches "nt", "n’t" and " not".
+_NT = r"(?:n['’]?t|\s+not)"
+_NOT_FOR_ME_EN = re.compile(
+    rf"\b(i\s+was{_NT}\s+(?:talking|speaking)\s+to\s+you|i['’]?m\s+not\s+(?:talking|speaking)\s+to\s+you|"
+    rf"i\s+did{_NT}\s+(?:call|ask|mean)\s+you|(?:that|this|it)\s+was{_NT}\s+(?:for|to)\s+you)\b", re.I)
+_MISHEARD_EN = re.compile(
+    rf"\b(you\s+(?:misunderstood|misheard)|you\s+heard\s+(?:me\s+|that\s+|it\s+)?wrong|"
+    rf"you\s+got\s+(?:it|that|me)\s+wrong|you\s+did{_NT}\s+(?:understand|hear\s+me)|"
+    rf"i\s+did{_NT}\s+say\s+(?:that|this)|(?:that|this)(?:['’]?s|\s+is){_NT}\s+what\s+i\s+(?:said|meant))\b", re.I)
+_CORRECTION_EN = re.compile(
+    rf"\b(nonsense|that\s+makes\s+no\s+sense|you\s+did{_NT}\s+do\s+it|it\s+did{_NT}\s+work|"
+    rf"(?:that|this)(?:['’]?s|\s+is){_NT}\s+what\s+i\s+asked)\b|^\s*no\s*[,.!]", re.I)
+
+
 def correction(text: str) -> bool:
-    """"Is this a correction like "I didn't tell you", "you misunderstood", "you're talking nonsense", "no, ..."? """
-    return bool(_CORRECTION.search(text or ""))
+    """"Is this a correction like "I didn't tell you", "you misunderstood", "you're talking nonsense", "no, ..."?
+    Turkish or English."""
+    t = text or ""
+    return bool(_CORRECTION.search(t) or _CORRECTION_EN.search(t) or _NOT_FOR_ME_EN.search(t)
+                or _MISHEARD_EN.search(t))
 
 
 # Narrow classes for corpus labeling (see corpus.correction_label)
@@ -96,10 +113,12 @@ _MISHEARD = re.compile(r"\b(yanlış anla\w*|yanlış duy\w*|anlamad[ıi]n|onu d
 
 
 def not_for_me(text: str) -> bool:
-    """"I didn't say to you", "I didn't call": wasn't addressed to ALICE (false wake-up)."""
-    return bool(_NOT_FOR_ME.search(text or ""))
+    """"I didn't say to you", "I didn't call": wasn't addressed to ALICE (false wake-up). Turkish or English."""
+    t = text or ""
+    return bool(_NOT_FOR_ME.search(t) or _NOT_FOR_ME_EN.search(t))
 
 
 def misheard(text: str) -> bool:
-    """"You misunderstood", "I didn't say that": was addressed to ALICE but misheard."""
-    return bool(_MISHEARD.search(text or "")) and not not_for_me(text)
+    """"You misunderstood", "I didn't say that": was addressed to ALICE but misheard. Turkish or English."""
+    t = text or ""
+    return bool(_MISHEARD.search(t) or _MISHEARD_EN.search(t)) and not not_for_me(t)

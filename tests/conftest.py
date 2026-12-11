@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import tempfile
@@ -143,6 +144,45 @@ def clear_web_cache(monkeypatch):
     yield
     web.cache_clear()
     runner.cache_clear()
+
+
+@contextlib.contextmanager
+def stopping_nowplaying_watchers():
+    """Stops every now-playing watcher started inside the block, and waits for its thread to end.
+
+    `alice core run` with the HUD on starts nowplaying.Watcher, which polls the real media session every few seconds
+    (osascript on macOS) and is never stopped. Left running, its next poll landed inside a later test in the same
+    xdist worker that had replaced subprocess.Popen (tests/test_tts_engines.py), and that test saw a stray call."""
+    import threading
+
+    from alice.extras import nowplaying
+
+    started: list[Any] = []
+    threads: list[threading.Thread] = []
+    real_start = nowplaying.Watcher.start
+
+    def start(self):
+        before = set(threading.enumerate())
+        started.append(self)
+        out = real_start(self)
+        threads.extend(t for t in threading.enumerate() if t not in before and t.name == "alice-nowplaying")
+        return out
+
+    nowplaying.Watcher.start = start  # type: ignore[method-assign]
+    try:
+        yield started
+    finally:
+        nowplaying.Watcher.start = real_start  # type: ignore[method-assign]
+        for w in started:
+            w.stop()
+        for t in threads:
+            t.join(timeout=10)  # a poll already under way finishes here, not inside the next test
+
+
+@pytest.fixture(autouse=True)
+def stop_nowplaying_watchers():
+    with stopping_nowplaying_watchers():
+        yield
 
 
 def rm_rf(name: str) -> str:
