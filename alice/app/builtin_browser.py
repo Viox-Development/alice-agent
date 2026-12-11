@@ -167,18 +167,17 @@ class CDPPage:
 def _headless_browsers(profile: Path) -> list[tuple[int, int]]:
     """(debug port, pid) of headless Chromium processes started with this profile and still running. When the app is
     restarted while the panel browser is open, the old process keeps the profile lock; a new one cannot start with the
-    same --user-data-dir and the panel reported "tarayıcı açılamadı". Reading them back lets us reuse or kill it."""
+    same --user-data-dir and the panel reported "tarayıcı açılamadı". Reading them back lets us reuse or kill it.
+    Processes are matched by their arguments, not their name: the profile folder is ALICE's own, and the browser's name
+    differs per platform and build (msedge.exe, chrome, "Google Chrome", chromium-browser, or ALICE_CHROMIUM's)."""
     try:
         import psutil
     except ImportError:
         return []
     want = str(profile.resolve()).lower()
     out = []
-    for p in psutil.process_iter(["pid", "name", "cmdline"]):
+    for p in psutil.process_iter(["pid", "cmdline"]):
         try:
-            name = (p.info.get("name") or "").lower()
-            if name not in ("msedge.exe", "chrome.exe", "chromium.exe"):
-                continue
             args = [str(a) for a in (p.info.get("cmdline") or [])]
             if "--headless" not in " ".join(args):
                 continue

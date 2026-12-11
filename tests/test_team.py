@@ -349,6 +349,8 @@ def test_saved_project_read_retries_while_file_is_being_replaced(tmp_path, monke
     real, calls = Path.read_text, []
 
     def flaky(self, *a, **k):
+        if self != f:  # other threads in the worker read files too: only the file under test is locked and counted
+            return real(self, *a, **k)
         calls.append(1)
         if len(calls) < 3:
             raise PermissionError(13, "Permission denied")
@@ -397,6 +399,8 @@ def test_list_projects_survives_file_being_replaced(monkeypatch):
     real, calls = Path.read_text, []
 
     def flaky(self, *a, **k):
+        if self.name != "p1.json":  # other threads in the worker read files too: only lock the project file
+            return real(self, *a, **k)
         calls.append(1)
         if len(calls) < 3:
             raise PermissionError(13, "Permission denied")
@@ -583,3 +587,19 @@ def test_stop_member_before_its_agent_exists(workdir):
     assert m.status == "stopped" and "backend" not in calls
     with pytest.raises(ToolError):
         team.stop("kimse")
+
+
+@pytest.mark.parametrize(("lang", "text"), [("en", "there is no 'ghost' in the project"),
+                                            ("tr", "projede 'ghost' yok")])
+def test_unknown_agent_error_follows_the_interface_language(workdir, monkeypatch, lang, text):
+    """It used to be Turkish in every language: the text was written without _()."""
+    monkeypatch.setenv("ALICE_LANG", lang)
+    _agent, _prov, ctx = make(simple, workdir)
+    team = Team(ctx, "hedef")
+    calls = [lambda: team.ask_council("ghost"), lambda: team.review_member("ghost", True),
+             lambda: team.diff("ghost"), lambda: team.revert("ghost"), lambda: team.restart("ghost"),
+             lambda: team.thread_view("ghost"), lambda: team.stop("ghost")]
+    for call in calls:
+        with pytest.raises(ToolError) as e:
+            call()
+        assert str(e.value) == text
