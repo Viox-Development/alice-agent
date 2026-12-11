@@ -281,11 +281,11 @@ class _Tab:
         while True:
             left = end - time.monotonic()
             if left <= 0:
-                raise RenderError(f"{method} cevap vermedi")
+                raise RenderError(f"{method} did not answer")
             try:
                 raw = self.ws.recv(timeout=left)
             except TimeoutError as e:
-                raise RenderError(f"{method} cevap vermedi") from e
+                raise RenderError(f"{method} did not answer") from e
             msg = json.loads(raw)
             if msg.get("id") == mid:
                 if "error" in msg:
