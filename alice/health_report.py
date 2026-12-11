@@ -75,7 +75,7 @@ def collect(cfg, store, now: float | None = None, network: bool = True,
         for key in store.keys("pc.disk.*.percent", since=now - 3600):
             last = store.last(key)
             if last and last[1] is not None and last[1] >= 90:
-                disk = key.split(".")[2].upper()
+                disk = key[len("pc.disk."):-len(".percent")].upper()  # the mount part may hold dots (mnt_data.vol)
                 found[f"disk:{disk}"] = f"{disk}: diski %{last[1]:.0f} dolu"
         try:
             size = Path(store.path).stat().st_size / 2**20
