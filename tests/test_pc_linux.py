@@ -174,6 +174,6 @@ def test_phone_lock_and_sleep_work_on_linux(linux, monkeypatch):
     linux()
     with pytest.raises(ValueError, match="loginctl"):
         remote.action({"action": "lock"})
-    monkeypatch.setattr(remote.sys, "platform", "darwin")
-    with pytest.raises(ValueError, match="sadece Windows ve Linux"):
+    monkeypatch.setattr(remote.sys, "platform", "freebsd14")  # macOS works now (see test_remote_lock_sleep_macos.py)
+    with pytest.raises(ValueError, match="only on Windows, macOS and Linux"):
         remote.action({"action": "sleep"})

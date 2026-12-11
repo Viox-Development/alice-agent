@@ -40,6 +40,7 @@ Rollback (a broken version must not leave ALICE unable to start):
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -83,14 +84,58 @@ EXTRA_PROBE = {"computer": "mss", "browser": "playwright", "app": "webview", "co
                "voice": "sounddevice", "home": "websockets", "timeline": "keyring"}
 
 
+MODES = ("auto", "notify", "off")
+CHANNELS = ("stable", "main")
+
+
+def _number(value: Any, default: float) -> float:
+    """A positive, finite number from config.toml or update.json. Anything else (a typo like "60m", a list, NaN,
+    true) gives the default instead of raising: these are read at startup, and a ValueError there stopped ALICE."""
+    if isinstance(value, bool):
+        return default
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return default
+    return n if math.isfinite(n) and n > 0 else default
+
+
+def _flag(value: Any, default: bool) -> bool:
+    """true/false from config.toml. A quoted "false" used to count as true (a non-empty string)."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value != 0
+    word = str(value).strip().lower() if isinstance(value, str) else ""
+    if word in ("true", "yes", "on", "1"):
+        return True
+    if word in ("false", "no", "off", "0"):
+        return False
+    return default
+
+
 def settings(cfg: Any = None) -> dict[str, Any]:
+    """The [update] settings, cleaned up. A hand-edited config.toml can hold `update = "off"` or a string where a
+    number belongs; every caller (startup, the app's background check, the core) reads these, so bad values fall back
+    to the defaults here instead of raising there."""
     data = getattr(cfg, "data", None) or {}
-    out = {**DEFAULTS, **(data.get("update") or {})}
+    section = data.get("update") if isinstance(data, dict) else None
+    out = {**DEFAULTS, **(section if isinstance(section, dict) else {})}
+    mode = str(out.get("mode") or "").strip().lower()
+    # An unknown mode never pulls by itself (as before, it acted like notify); "OFF" now means off.
+    out["mode"] = mode if mode in MODES else "notify"
+    channel = str(out.get("channel") or "").strip().lower()
+    out["channel"] = channel if channel in CHANNELS else DEFAULTS["channel"]
+    out["branch"] = str(out.get("branch") or "").strip() or DEFAULTS["branch"]
+    for key in ("check_every_minutes", "startup_timeout"):
+        out[key] = _number(out.get(key), DEFAULTS[key])
+    for key in ("require_green_ci", "startup_check"):
+        out[key] = _flag(out.get(key), DEFAULTS[key])
     env = os.environ.get("ALICE_UPDATE_MODE")
-    if env in ("auto", "notify", "off"):
+    if env in MODES:
         out["mode"] = env
     channel = os.environ.get("ALICE_UPDATE_CHANNEL")
-    if channel in ("stable", "main"):
+    if channel in CHANNELS:
         out["channel"] = channel
     return out
 
@@ -184,7 +229,7 @@ def ensure_git(wait: bool = False) -> str | None:
         t = _git_install
         if t is None or not t.is_alive():
             winget = shutil.which("winget")
-            if not winget or time.time() - float(read_state().get("git_install_tried") or 0) < GIT_INSTALL_RETRY:
+            if not winget or time.time() - _number(read_state().get("git_install_tried"), 0.0) < GIT_INSTALL_RETRY:
                 return None
             write_state(git_install_tried=time.time())
             t = _git_install = threading.Thread(target=_install_git, args=(winget,), daemon=True,
@@ -620,7 +665,7 @@ def consume_announcement(who: str) -> dict[str, Any] | None:
     st = read_state()
     if not st.get("last_update") or st.get(f"announced_{who}"):
         return None
-    if time.time() - float(st.get("last_update") or 0) > 7 * 86400:
+    if time.time() - _number(st.get("last_update"), 0.0) > 7 * 86400:
         return None  # don't announce an update older than a week
     write_state(**{f"announced_{who}": True})
     return {"from": st.get("update_from", ""), "to": st.get("update_to", ""), "changes": st.get("changes") or []}
@@ -789,7 +834,7 @@ def boot_check(repo: Path | None = None) -> str:
     repo = repo or repo_dir()
     if not pending or repo is None or local_commit(repo) != pending:
         return ""
-    boots = int(st.get("bad_boots") or 0)
+    boots = int(_number(st.get("bad_boots"), 0.0))
     if boots >= MAX_BAD_BOOTS and st.get("update_from"):
         if is_dirty(repo):
             return ""  # manual changes were made: don't touch
@@ -819,7 +864,7 @@ def watch_health(delay: float = HEALTHY_AFTER) -> None:
 def consume_rollback(who: str) -> dict[str, Any] | None:
     """If a rollback happened, return it once for this consumer (app | core)."""
     rb = read_state().get("rollback")
-    if not isinstance(rb, dict) or rb.get(f"announced_{who}") or time.time() - float(rb.get("ts") or 0) > 7 * 86400:
+    if not isinstance(rb, dict) or rb.get(f"announced_{who}") or time.time() - _number(rb.get("ts"), 0.0) > 7 * 86400:
         return None
     write_state(rollback={**rb, f"announced_{who}": True})
     return rb
@@ -907,4 +952,4 @@ def due(cfg: Any = None) -> bool:
     if s.get("mode") == "off":
         return False
     every = max(5.0, float(s.get("check_every_minutes") or 60)) * 60
-    return time.time() - float(read_state().get("last_check") or 0) >= every
+    return time.time() - _number(read_state().get("last_check"), 0.0) >= every

@@ -346,9 +346,16 @@ def _platform(ua: str) -> str:
 
 
 def render(url: str, timeout: float = 35.0, scroll: bool = True) -> dict[str, Any]:
-    """Load url in the stealth renderer and return {status, url, title, html}. Raises RenderError."""
+    """Load url in the stealth renderer and return {status, url, title, html}. Raises RenderError, and only that:
+    web_fetch falls back to the plain response on RenderError, so a browser that can't start (OSError), a renderer
+    that dies mid-page (closed WebSocket) or an odd DevTools answer must not escape as something else."""
     with _render_lock:
-        return _render(url, timeout, scroll)
+        try:
+            return _render(url, timeout, scroll)
+        except RenderError:
+            raise
+        except Exception as e:  # noqa: BLE001 - see the docstring
+            raise RenderError(f"{type(e).__name__}: {e}" if str(e) else type(e).__name__) from e
 
 
 def _render(url: str, timeout: float, scroll: bool) -> dict[str, Any]:

@@ -904,6 +904,18 @@ def make_translator(router) -> Callable[[str], str]:
              "'hedef'). Return only the translation."},
             {"role": "user", "content": goal},
         ], temperature=0, max_tokens=200)
-        return res.text.strip().strip('"')
+        return _unwrap_quotes(res.text)
 
     return translate
+
+
+def _unwrap_quotes(text: str) -> str:
+    """Drop one pair of double quotes only when it wraps the whole answer.
+
+    A plain strip('"') also ate the closing quote of quoted text at the end
+    (Click "Kaydet" became Click "Kaydet), so the pair is removed only when
+    no other double quote stands between them."""
+    text = text.strip()
+    if len(text) >= 2 and text[0] == text[-1] == '"' and '"' not in text[1:-1]:
+        return text[1:-1].strip()
+    return text
