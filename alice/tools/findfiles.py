@@ -16,6 +16,7 @@ import os
 import shutil
 import sys
 import time
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -60,13 +61,19 @@ def kind_of(path: Path) -> str:
     return next((k for k, exts in KINDS.items() if ext in exts), "")
 
 
+def _fold(text: str) -> str:
+    """Lower case for name matching. NFC first: macOS keeps names decomposed ("s" + cedilla), so "şablon" never
+    matched; then the dot that lower() leaves on a capital İ ("İstanbul" -> "i" + U+0307) is dropped."""
+    return unicodedata.normalize("NFC", text).lower().replace("i\u0307", "i")
+
+
 def _match(path: Path, query: str, kind: str) -> bool:
     if kind and kind_of(path) != kind:
         return False
     if not query:
         return True
-    name = path.name.lower()
-    return all(w in name for w in query.lower().split())
+    name = _fold(path.name)
+    return all(w in name for w in _fold(query).split())
 
 
 def _since(days: float | None) -> float:

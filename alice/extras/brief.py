@@ -39,7 +39,7 @@ def weather(city: str, client: httpx.Client | None = None, auto: bool = False) -
         rain = max(int(h.get("chanceofrain", 0)) for h in today.get("hourly", [{}]))
         if not city:
             area = (d.get("nearest_area") or [{}])[0]
-            city = ((area.get("areaName") or [{"value": "buralar"}])[0]["value"])
+            city = (area.get("areaName") or [{"value": _("around here")}])[0]["value"]
         return _("{city}: now {now}°C, {desc}; today low {low}°C, high {high}°C, chance of rain up to {rain}%",
                  city=city, now=cur["temp_C"], desc=desc.lower(), low=today["mintempC"], high=today["maxtempC"], rain=rain)
     except (KeyError, IndexError, ValueError):

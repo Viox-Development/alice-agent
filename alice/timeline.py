@@ -21,6 +21,7 @@ How it works:
 
 from __future__ import annotations
 
+import math
 import sqlite3
 import sys
 import threading
@@ -212,10 +213,32 @@ def snippet(text: str, words: list[str], width: int = 160) -> str:
     return ("…" if start else "") + out + ("…" if start + width < len(flat) else "")
 
 
+# ------------------------------------------------------------------- config
+def _number(value: Any, default: float) -> float:
+    """A positive, finite number from the config; anything else ("30s", -1, nan, true) gives the default."""
+    if isinstance(value, bool):
+        return float(default)
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return float(default)
+    return n if math.isfinite(n) and n > 0 else float(default)
+
+
+def _words(extra: Any) -> list[str]:
+    """[timeline] exclude as a list of words. A single string is one word (not one word per letter, which would
+    exclude nearly every window); blanks and non-strings are dropped (a blank would match everything)."""
+    if isinstance(extra, str):
+        extra = [extra]
+    if not isinstance(extra, (list, tuple, set)):
+        return []
+    return [x.strip().casefold() for x in extra if isinstance(x, str) and x.strip()]
+
+
 # ------------------------------------------------------------------- capture
-def excluded(app: str, title: str, extra: list[str] | None = None) -> bool:
+def excluded(app: str, title: str, extra: list[str] | str | None = None) -> bool:
     a, t = (app or "").lower(), (title or "").casefold()
-    extra_l = [x.casefold() for x in (extra or [])]
+    extra_l = _words(extra)
     return a in EXCLUDE_APPS or any(x in t for x in EXCLUDE_TITLES) or any(x in a or x in t for x in extra_l)
 
 
@@ -271,6 +294,8 @@ class Recorder:
     ocr: Callable[[Any], list[tuple[str, Any]]] | None = None
 
     def __post_init__(self) -> None:
+        if not isinstance(self.cfg, dict):  # "timeline = true" in the config: use the defaults, don't crash the thread
+            self.cfg = {}
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_small = None
@@ -283,7 +308,7 @@ class Recorder:
         now = time.time() if now is None else now
         if now - self._pruned > 3600:
             self._pruned = now
-            self.timeline.prune(float(self.cfg.get("keep_days", DEFAULTS["keep_days"])), now)
+            self.timeline.prune(_number(self.cfg.get("keep_days"), DEFAULTS["keep_days"]), now)
         if self.mode() in ("flight", "quiet"):  # the screen is not read in games (performance and focus)
             return False
         app, title, box = self.foreground()
@@ -309,7 +334,7 @@ class Recorder:
         return True
 
     def run(self) -> None:
-        every = max(5.0, float(self.cfg.get("every", DEFAULTS["every"])))
+        every = max(5.0, _number(self.cfg.get("every"), DEFAULTS["every"]))
         while not self._stop.wait(every):
             try:
                 self.step()
@@ -353,7 +378,8 @@ def timeline_cmd(argv: list[str]) -> int:
         if sub == "status":
             from alice.config import load_config
 
-            on = bool((load_config().data.get("timeline") or {}).get("enabled"))
+            section = load_config().data.get("timeline")
+            on = isinstance(section, dict) and bool(section.get("enabled"))  # same test the core uses to start it
             size = db_path().stat().st_size / 1e6 if db_path().exists() else 0
             print(_("timeline: {state}, {n} records, {size} MB ({path})", state=_("on") if on else _("off"), n=tl.count(),
                     size=f"{size:.1f}", path=db_path()))
