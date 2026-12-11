@@ -86,6 +86,8 @@ APPS_REQUEST = {"method": "ms.channel.emit", "params": {"event": "ed.installedAp
 def find_app(name: str, installed: list[dict]) -> str | None:
     """Name -> appId: the TV's installed list first (e.g. 'exxen'), then the known table. Numeric IDs pass through."""
     n = name.strip().casefold()
+    if not n:  # a blank name would match every installed app's name
+        return None
     if n.isdigit() or (len(n) > 8 and n.replace(".", "").isalnum() and "." in n):
         return name.strip()
     for a in installed:
