@@ -198,3 +198,125 @@ def test_backup_and_restore_cover_category_folders(tmp_path):
     n = b.get("nehir")
     assert n is not None and n.category == "people" and n.path.parent.name == "people"
     assert b.get("later") is None and b.get("profile") is not None
+
+
+# ------------------------------------------------------------------------- Dream lock, PID check, atomic writes
+def _hold_lock(book, pid, age=0.0):
+    """Write a Dream lock as if process pid had taken it age seconds ago."""
+    import os
+    import time
+
+    book.ensure()
+    book.lock_path.write_text(str(pid), encoding="utf-8")
+    t = time.time() - age
+    os.utime(book.lock_path, (t, t))
+    return t
+
+
+def test_try_lock_takes_a_free_lock(tmp_path):
+    import os
+
+    b = NoteBook(tmp_path / "mem")
+    assert b.try_lock() == 0.0  # no earlier Dream: nothing to restore
+    assert b.lock_path.read_text(encoding="utf-8") == str(os.getpid())
+
+
+def test_try_lock_refuses_a_lock_held_by_a_live_process(tmp_path, monkeypatch):
+    b = NoteBook(tmp_path)
+    _hold_lock(b, 424242)
+    asked = []
+    monkeypatch.setattr(memdir, "_pid_alive", lambda pid: asked.append(pid) or True)
+    assert b.try_lock() is None
+    assert asked == [424242]
+    assert b.lock_path.read_text(encoding="utf-8") == "424242"
+
+
+def test_try_lock_takes_over_a_lock_left_by_a_dead_process(tmp_path, monkeypatch):
+    import os
+
+    b = NoteBook(tmp_path)
+    taken = _hold_lock(b, 424242, age=60)
+    monkeypatch.setattr(memdir, "_pid_alive", lambda pid: False)
+    assert b.try_lock() == pytest.approx(taken, abs=1)
+    assert b.lock_path.read_text(encoding="utf-8") == str(os.getpid())
+
+
+def test_try_lock_takes_over_a_stale_lock_without_checking_the_process(tmp_path, monkeypatch):
+    b = NoteBook(tmp_path)
+    taken = _hold_lock(b, 424242, age=memdir.LOCK_STALE + 60)
+
+    def must_not_ask(pid):
+        raise AssertionError("a stale lock is taken over without asking whether its process lives")
+
+    monkeypatch.setattr(memdir, "_pid_alive", must_not_ask)
+    assert b.try_lock() == pytest.approx(taken, abs=1)
+
+
+def test_try_lock_treats_an_unreadable_pid_as_free(tmp_path, monkeypatch):
+    b = NoteBook(tmp_path)
+    _hold_lock(b, "not-a-pid")
+    monkeypatch.setattr(memdir, "_pid_alive", lambda pid: True)
+    assert b.try_lock() is not None
+
+
+def test_try_lock_refuses_a_second_dream_in_the_same_process(tmp_path):
+    b = NoteBook(tmp_path)
+    prior = b.try_lock()
+    assert prior is not None
+    assert b.try_lock() is None
+    b.release(prior)
+    assert b.try_lock() is not None
+
+
+def test_pid_alive_for_the_current_process_and_an_impossible_pid():
+    import os
+
+    assert memdir._pid_alive(os.getpid())
+    assert not memdir._pid_alive(2**31 - 1)  # above every OS's PID limit, so no real process is touched
+
+
+def test_pid_alive_without_psutil(monkeypatch):
+    import os
+    import sys
+
+    monkeypatch.setitem(sys.modules, "psutil", None)  # makes `import psutil` raise ImportError
+    calls = []
+
+    def fake_kill(pid, sig):
+        calls.append((pid, sig))
+        if pid != 111:
+            raise ProcessLookupError(pid)
+
+    monkeypatch.setattr(os, "kill", fake_kill)
+    monkeypatch.setattr(os, "name", "posix")
+    assert memdir._pid_alive(111)
+    assert not memdir._pid_alive(222)
+    assert calls == [(111, 0), (222, 0)]  # signal 0 only asks; nothing is killed
+    monkeypatch.setattr(os, "name", "nt")
+    calls.clear()
+    assert memdir._pid_alive(222)  # can't tell on Windows without psutil: the lock goes stale after an hour
+    assert calls == []
+
+
+def test_atomic_write_writes_the_file_and_leaves_no_temp_file(tmp_path):
+    p = tmp_path / "sub" / "note.md"
+    memdir._atomic_write(p, "first\n")
+    memdir._atomic_write(p, "second\n")
+    assert p.read_bytes() == b"second\n"
+    assert sorted(x.name for x in p.parent.iterdir()) == ["note.md"]
+
+
+def test_atomic_write_failure_keeps_the_old_file(tmp_path, monkeypatch):
+    import os
+
+    p = tmp_path / "note.md"
+    p.write_text("old\n", encoding="utf-8")
+
+    def broken_replace(src, dst):
+        raise PermissionError("file is in use")
+
+    monkeypatch.setattr(os, "replace", broken_replace)
+    with pytest.raises(PermissionError):
+        memdir._atomic_write(p, "new\n")
+    assert p.read_text(encoding="utf-8") == "old\n"
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["note.md"]
