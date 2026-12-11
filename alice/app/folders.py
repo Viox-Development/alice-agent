@@ -83,6 +83,7 @@ def listing(path: str, show_hidden: bool = False) -> dict[str, Any]:
     if not p.is_dir():
         return {"ok": False, "error": _("no such folder: {path}", path=p)}
     dirs: list[dict[str, Any]] = []
+    truncated = False
     try:
         entries = sorted(os.scandir(p), key=lambda e: e.name.casefold())
     except OSError as e:
@@ -95,15 +96,16 @@ def listing(path: str, show_hidden: bool = False) -> dict[str, Any]:
                 continue
         except OSError:
             continue
+        if len(dirs) >= LIST_MAX:  # one more subfolder than the cap: only now is something left out
+            truncated = True
+            break
         dirs.append({"name": e.name, "path": os.path.join(str(p), e.name),
                      "git": os.path.isdir(os.path.join(str(p), e.name, ".git"))})
-        if len(dirs) >= LIST_MAX:
-            break
     parent = str(p.parent) if p.parent != p else ""
     # Breadcrumbs: every segment from root to this folder is clickable.
     crumbs = [{"name": part.name or str(part), "path": str(part)} for part in reversed([p, *p.parents])]
     return {"ok": True, "path": str(p), "parent": parent, "dirs": dirs, "crumbs": crumbs,
-            "git": (p / ".git").is_dir(), "truncated": len(dirs) >= LIST_MAX}
+            "git": (p / ".git").is_dir(), "truncated": truncated}
 
 
 def make_dir(parent: str, name: str) -> dict[str, Any]:
