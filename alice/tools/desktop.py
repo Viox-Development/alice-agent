@@ -404,11 +404,14 @@ def find_installed_apps(name: str, limit: int = 15) -> list[str]:
         pass  # not Windows: no registry to search
 
     # Program folders and Steam: exes inside folders whose name matches
-    bases = [Path(os.environ.get(k, "")) for k in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432")]
-    bases.append(Path(os.environ.get("LOCALAPPDATA", "")) / "Programs")
+    # An unset variable is skipped: Path("") is ".", so it used to scan the current working folder (and .\Programs).
+    env = {k: os.environ.get(k, "").strip() for k in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "LOCALAPPDATA")}
+    bases = [Path(env[k]) for k in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432") if env[k]]
+    if env["LOCALAPPDATA"]:
+        bases.append(Path(env["LOCALAPPDATA"]) / "Programs")
     bases += _steam_libraries()
     for base in dict.fromkeys(bases):
-        if not str(base) or not base.is_dir():
+        if not base.is_dir():
             continue
         try:
             subs = list(base.iterdir())
