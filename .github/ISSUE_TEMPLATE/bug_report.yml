@@ -57,3 +57,9 @@ body:
       label: Logs
       description: Relevant lines from `~/.alice/app.log` or `~/.alice/core.log`. Remove anything private first.
       render: text
+  - type: textarea
+    id: doctor_json
+    attributes:
+      label: alice doctor --json output
+      description: Output of `alice doctor --json`. It contains no API keys — paste it as-is.
+      render: text
