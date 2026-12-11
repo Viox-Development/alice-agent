@@ -503,11 +503,32 @@ class BuiltinBrowser:
         return [r for r in list(conn.logs) if r["t"] >= since and (not errors_only or r["level"] in ("error", "warning"))]
 
 
+# Schemes the panel never opens: they run script in the page or read local files (view-source:file:///... shows a
+# file too), and anything ALICE or the user types into the address bar ends up here.
+BLOCKED_SCHEMES = frozenset({"file", "javascript", "data", "vbscript", "view-source"})
+_C0 = "".join(chr(c) for c in range(33))  # what the URL standard strips from the front: controls and space
+
+
+def _scheme(url: str) -> str:
+    """The scheme as the browser reads it: leading control characters are skipped, tabs and newlines inside are
+    dropped (a tab in the middle of "javascript:" still counts) and case is ignored. Empty when there is no scheme."""
+    head = "".join(ch for ch in url.lstrip(_C0).split("/", 1)[0] if ch not in "\t\n\r")
+    name, sep, _rest = head.partition(":")
+    if not sep or not name or not name[0].isalpha():
+        return ""
+    if not all(ch.isalnum() or ch in "+-." for ch in name):
+        return ""
+    return name.lower()
+
+
 def _normalize(url: str) -> str:
     url = (url or "").strip()
     if not url:
         return "about:blank"
-    if "://" in url or url.startswith(("about:", "data:", "file:")):
+    scheme = _scheme(url)
+    if scheme in BLOCKED_SCHEMES:
+        raise BrowserError(f"the built-in browser does not open {scheme}: addresses")
+    if "://" in url or url.startswith("about:"):
         return url
     if url.startswith(("localhost", "127.0.0.1")) or (":" in url.split("/")[0] and "." not in url.split(":")[0]):
         return "http://" + url
