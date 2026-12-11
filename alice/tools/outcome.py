@@ -138,14 +138,17 @@ class Watch:
             if new:
                 break
         lines: list[str] = []
+        dialog = False  # set by the dialog lines only: a window title may contain the word "dialog" too
         fg = foreground()
         for h, w in list(new.items())[:4]:
             if w["cls"] == DIALOG_CLASS:
+                dialog = True
                 body = dialog_text(h)
                 lines.append(f"new dialog '{w['title']}'" + (f": {body}" if body else ""))
             else:
                 lines.append(f"new window '{w['title']}'")
         if fg and fg not in new and fg in self.before and self.before[fg]["cls"] == DIALOG_CLASS:
+            dialog = True
             body = dialog_text(fg)
             lines.append(f"a dialog is open in front '{self.before[fg]['title']}'" + (f": {body}" if body else ""))
         if not self.uac and uac_open():
@@ -156,7 +159,6 @@ class Watch:
                          "(it either never opened or is opening slowly)")
         if not lines:
             return ""
-        dialog = any("dialog" in s for s in lines)
         tail = (" If it's a warning/error you didn't expect, read what it says first and change your plan to fit; don't "
                 "press Enter/OK blindly or repeat the same step.") if dialog else ""
         return "\n\n[on screen] " + "; ".join(lines) + "." + tail

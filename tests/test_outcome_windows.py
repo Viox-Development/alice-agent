@@ -267,3 +267,17 @@ def test_watch_note_is_written_in_english(monkeypatch):
     note = w.note(sleep=lambda s: None)
     assert note.startswith("\n\n[on screen] new window 'Paint'; new dialog 'Error': File not found | OK.")
     assert "ekranda" not in note and "yeni" not in note
+
+
+@pytest.mark.parametrize("title", ["Dialogflow Console", "Save dialog sample - Notepad", "dialog.py - VS Code"])
+def test_watch_gives_dialog_advice_only_for_real_dialogs(title, monkeypatch):
+    """The advice used to follow the word "dialog" anywhere in the note, a window title included."""
+    wins: dict[int, dict] = {}
+    monkeypatch.setattr(outcome, "IS_WIN", True)
+    monkeypatch.setattr(outcome, "windows", lambda: dict(wins))
+    monkeypatch.setattr(outcome, "foreground", lambda: 0)
+    monkeypatch.setattr(outcome, "uac_open", lambda: False)
+    w = outcome.Watch()
+    wins[2] = {"title": title, "cls": "Chrome_WidgetWin_1", "pid": 6}
+    note = w.note(sleep=lambda s: None)
+    assert f"new window '{title}'" in note and "Enter/OK blindly" not in note
