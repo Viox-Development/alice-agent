@@ -181,7 +181,7 @@ class Android(Tool):
                    "the TV) or connect with host; for a phone, pair (pairs and connects by itself). The address is "
                    "saved once.")
     parameters = obj({
-        "device": {"type": "string", "enum": ["tv", "phone"], "description": "Hangi cihaz."},
+        "device": {"type": "string", "enum": ["tv", "phone"], "description": "Which device."},
         "action": {"type": "string", "enum": ["connect", "pair", "find", "power", "key", "open_app", "youtube",
                                               "open_url", "type", "screenshot", "apps", "battery", "notifications",
                                               "send_file"],
@@ -380,7 +380,7 @@ class SamsungTV(Tool):
                         continue
                     if samsung.is_samsung(d):
                         tvs.append(f"{ip} ({(d.get('device') or {}).get('name') or d.get('name') or 'Samsung TV'})")
-                return ToolResult(("Bulunan Samsung TV: " + ", ".join(tvs) + ". To connect: connect host=...")
+                return ToolResult(("Samsung TVs found: " + ", ".join(tvs) + ". To connect: connect host=...")
                                   if tvs else "No Samsung TV found on the network (is the TV on and on the same network?)")
             if action == "connect":
                 target = host or conf.get("host", "")
