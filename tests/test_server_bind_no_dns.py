@@ -1,6 +1,7 @@
 """#575: HTTPServer.server_bind looked up the bound address's host name (socket.getfqdn) before listening. On the
 macOS CI runner that took ~35 s per server, longer than the local voice server's start wait, so its tests timed out.
-The voice server and the app server skip the lookup; these tests fail if it comes back."""
+The voice server, the app server and the other local servers (alice.localhttp) skip the lookup; these tests fail
+if it comes back."""
 
 from __future__ import annotations
 
@@ -8,12 +9,15 @@ import http.client
 import importlib.util
 import socket
 import threading
+import urllib.request
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
 
 import alice.voice.tts as tts
 from alice.app.server import QuietHTTPServer
+from alice.localhttp import LocalHTTPServer, LocalThreadingHTTPServer
 
 
 @pytest.fixture
@@ -49,17 +53,29 @@ def test_voice_server_starts_without_a_reverse_lookup(no_reverse_dns):
     assert _serves(srv) == 200
 
 
-def test_app_server_binds_without_a_reverse_lookup(no_reverse_dns):
-    from http.server import BaseHTTPRequestHandler
+class Ok(BaseHTTPRequestHandler):
+    def do_GET(self):  # noqa: N802
+        self.send_response(204)
+        self.end_headers()
 
-    class Ok(BaseHTTPRequestHandler):
-        def do_GET(self):  # noqa: N802
-            self.send_response(204)
-            self.end_headers()
+    def log_message(self, *a):
+        pass
 
-        def log_message(self, *a):
-            pass
 
-    srv = QuietHTTPServer(("127.0.0.1", 0), Ok)
-    assert srv.server_name == "127.0.0.1"
+@pytest.mark.parametrize("cls", [QuietHTTPServer, LocalHTTPServer, LocalThreadingHTTPServer])
+def test_local_servers_bind_without_a_reverse_lookup(no_reverse_dns, cls):
+    srv = cls(("127.0.0.1", 0), Ok)
+    assert srv.server_name == "127.0.0.1" and srv.server_port == srv.server_address[1]
     assert _serves(srv) == 204
+
+
+def test_site_preview_serves_without_a_reverse_lookup(no_reverse_dns, tmp_path):
+    from alice import site
+
+    (tmp_path / "index.html").write_text("<h1>ok</h1>", encoding="utf-8")
+    srv, url = site.serve(tmp_path)
+    try:
+        assert urllib.request.urlopen(url, timeout=5).read() == b"<h1>ok</h1>"
+    finally:
+        srv.shutdown()
+        srv.server_close()

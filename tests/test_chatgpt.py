@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import socket
 import threading
 import time
 from urllib.parse import parse_qs, urlparse
@@ -207,7 +208,13 @@ def test_not_logged_in_is_auth_error():
     assert ei.value.kind == "auth" and "sign" in str(ei.value)
 
 
+def _no_reverse_lookup(*a, **kw):
+    raise AssertionError("socket.getfqdn must not be called when a local server starts")
+
+
 def test_browser_login_flow(monkeypatch):
+    # The loopback server must not look up its own host name first: on macOS that took ~35 s (#575).
+    monkeypatch.setattr(socket, "getfqdn", _no_reverse_lookup)
     exchanged = {}
 
     def fake_exchange(code, verifier, client=None):
@@ -217,7 +224,7 @@ def test_browser_login_flow(monkeypatch):
     monkeypatch.setattr(chatgpt, "exchange", fake_exchange)
     monkeypatch.setattr(chatgpt, "PORT", 0)  # an empty port for the test
 
-    real_server = chatgpt.HTTPServer
+    real_server = chatgpt.LocalHTTPServer
     ports = {}
 
     class Server(real_server):
@@ -225,7 +232,7 @@ def test_browser_login_flow(monkeypatch):
             super().__init__(("127.0.0.1", 0), handler)
             ports["p"] = self.server_address[1]
 
-    monkeypatch.setattr(chatgpt, "HTTPServer", Server)
+    monkeypatch.setattr(chatgpt, "LocalHTTPServer", Server)
 
     def open_url(url):
         q = parse_qs(urlparse(url).query)
