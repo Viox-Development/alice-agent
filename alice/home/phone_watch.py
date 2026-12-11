@@ -31,6 +31,8 @@ SKIP = ("android", "com.android.systemui", "com.google.android.gms", "com.androi
 APP_GAP = 30.0
 DIGEST_EVERY = 3600.0
 DIGEST_MIN = 3
+READ_LIMIT = 15  # alice.home.android.parse_notifications returns at most this many (the newest ones)
+SEEN_MAX = 200   # notifications remembered while the phone's list is cut to READ_LIMIT
 
 
 def _app_name(pkg: str) -> str:
@@ -53,7 +55,8 @@ class PhoneWatch:
         self.clock = clock
         self.background = background
         self.last_poll = float("-inf")
-        self.seen: set[tuple[str, str, str]] | None = None  # None: first read; existing ones are not spoken
+        # key -> when it was last in the list. None: first read; existing ones are not spoken
+        self.seen: dict[tuple[str, str, str], float] | None = None
         self.app_last: dict[str, float] = {}
         self.pending: dict[str, int] = {}
         self.last_digest = clock()
@@ -104,10 +107,17 @@ class PhoneWatch:
     def handle(self, items: list[dict[str, Any]], now: float) -> list[str]:
         keys = {(i.get("app", ""), i.get("title", ""), i.get("text", "")) for i in items}
         if self.seen is None:
-            self.seen = keys
+            self.seen = dict.fromkeys(keys, now)
             return []
         fresh = [k for k in keys if k not in self.seen and not k[0].startswith(SKIP)]
-        self.seen = keys
+        if len(items) >= READ_LIMIT:
+            # Only the newest notifications are read: one missing from the list may still be on the phone and come
+            # back when a newer one is dismissed, so it is remembered (the most recently seen SEEN_MAX) and not spoken
+            # again. With a shorter list everything on the phone was read, and a missing one was dismissed.
+            merged = {**self.seen, **dict.fromkeys(keys, now)}
+            self.seen = dict(sorted(merged.items(), key=lambda kv: kv[1])[-SEEN_MAX:])
+        else:
+            self.seen = dict.fromkeys(keys, now)
         said = []
         for pkg, title, text in sorted(fresh):
             if pkg in MESSAGING:
@@ -115,7 +125,9 @@ class PhoneWatch:
                     self.pending[pkg] = self.pending.get(pkg, 0) + 1
                     continue
                 self.app_last[pkg] = now
-                msg = f"{MESSAGING[pkg]}, {title}: {text}".strip(": ,")[:220]
+                # Sender and text, whichever the notification has (an SMS can come with only a text line).
+                body = ": ".join(p for p in (title.strip(), text.strip()) if p)
+                msg = (f"{MESSAGING[pkg]}, {body}" if body else MESSAGING[pkg])[:220]
                 if self.notify(Notification("Telefon", msg, "info", "phone", kind="info")):
                     said.append(msg)
             else:

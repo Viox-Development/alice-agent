@@ -19,6 +19,7 @@ import base64
 import concurrent.futures
 import itertools
 import json
+import math
 import threading
 import time
 from typing import Any
@@ -119,10 +120,13 @@ class ExtHub:
                     msg = json.loads(raw)
                 except ValueError:
                     continue
-                if "hello" in msg:
-                    self.info = msg["hello"] or {}
+                if not isinstance(msg, dict):  # e.g. `null` or a list: skipped, it must not drop the connection
                     continue
-                fut = self.pending.pop(msg.get("id"), None) if "id" in msg else None
+                if "hello" in msg:
+                    self.info = msg["hello"] if isinstance(msg["hello"], dict) else {}
+                    continue
+                cid = msg.get("id")
+                fut = self.pending.pop(cid, None) if isinstance(cid, int) else None
                 if fut is None or fut.done():
                     continue
                 if "error" in msg:
@@ -224,16 +228,28 @@ def _center(info: Any) -> tuple[int, int] | None:
 
 
 def _viewport_point(info: Any, x: float, y: float) -> tuple[int, int] | None:
-    """Point inside the page (CSS px) -> screen (physical px)."""
+    """Point inside the page (CSS px) -> screen (physical px). None when the window measurements don't make sense
+    or the point is outside the page: the real mouse would otherwise click the screen corner or another window
+    (the same checks as browser.screen_box)."""
+    from alice.tools.browser import MAX_TOOLBAR
+
     if not isinstance(info, dict) or not info.get("visible"):
         return None
     try:
-        side = (info["ow"] - info["iw"]) / 2
-        toolbar = info["oh"] - info["ih"] - side
-        k = float(info["dpr"])
-        return round((info["sx"] + side + x) * k), round((info["sy"] + toolbar + y) * k)
+        v = {k: float(info[k]) for k in ("sx", "sy", "ow", "oh", "iw", "ih", "dpr")}
+        x, y = float(x), float(y)
     except (KeyError, TypeError, ValueError):
         return None
+    if not all(math.isfinite(n) for n in (*v.values(), x, y)) or v["dpr"] <= 0:
+        return None
+    if v["iw"] <= 0 or v["ih"] <= 0 or v["ow"] < v["iw"] or v["oh"] < v["ih"]:
+        return None
+    side = (v["ow"] - v["iw"]) / 2
+    toolbar = v["oh"] - v["ih"] - side
+    if not 0 <= toolbar <= MAX_TOOLBAR or not (0 <= x <= v["iw"] and 0 <= y <= v["ih"]):
+        return None
+    k = v["dpr"]
+    return round((v["sx"] + side + x) * k), round((v["sy"] + toolbar + y) * k)
 
 
 class ExtKeyboard:

@@ -7,8 +7,8 @@ did not help (the sandbox can rename it and create it again from scratch). So:
 
   * ALICE's git calls run with hooks off (core.hooksPath points to a nonexistent folder the sandbox cannot write to),
     fsmonitor off, the ext:: protocol forbidden, and external diff/textconv programs off for diff commands.
-  * Before and after a command in the sandbox, a trace of .git/hooks and .git/config is taken; if it changed, the
-    tool result carries a warning.
+  * Before and after a command in the sandbox, a trace of .git/hooks, .git/config and .git/config.worktree is taken;
+    if it changed, the tool result carries a warning.
 """
 
 from __future__ import annotations
@@ -45,24 +45,33 @@ _SAFE_DEFAULTS = {"core.sshcommand": "ssh", "core.gitproxy": "", "core.askpass":
                   "gpg.ssh.defaultkeycommand": ""}
 _SUB_RX = re.compile(r"^(filter|diff|merge)\.(.+)\.(clean|smudge|process|command|textconv|driver)$")
 _REMOTE_RX = re.compile(r"^remote\.(.+)\.(uploadpack|receivepack)$")
-_cache: dict[str, tuple[float, list[str]]] = {}
+_cache: dict[str, tuple[str, list[str]]] = {}
 
 
 def _local_config(cwd: Path) -> list[tuple[str, str]]:
-    """The repo's local config (includes too). `git config` runs no programs."""
+    """The repo's own config (includes too): .git/config and, when extensions.worktreeConfig is on, config.worktree.
+    `--local` alone skips config.worktree, though git applies it. `git config` runs no programs."""
+    out: list[tuple[str, str]] = []
+    for scope in ("--local", "--worktree"):
+        try:
+            r = subprocess.run(["git", "-C", str(cwd), "config", scope, "--includes", "--list", "-z"],
+                               capture_output=True, timeout=10, stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if r.returncode != 0:  # --worktree fails with several worktrees and the extension off: --local covers it
+            continue
+        for item in r.stdout.decode("utf-8", errors="replace").split("\0"):
+            if item:
+                key, _, val = item.partition("\n")
+                out.append((key.lower(), val))
+    return list(dict.fromkeys(out))  # without the extension --worktree reads the same file as --local
+
+
+def _read(p: Path) -> bytes:
     try:
-        r = subprocess.run(["git", "-C", str(cwd), "config", "--local", "--includes", "--list", "-z"],
-                           capture_output=True, timeout=10, stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW)
-    except (OSError, subprocess.SubprocessError):
-        return []
-    if r.returncode != 0:
-        return []
-    out = []
-    for item in r.stdout.decode("utf-8", errors="replace").split("\0"):
-        if item:
-            key, _, val = item.partition("\n")
-            out.append((key.lower(), val))
-    return out
+        return p.read_bytes()
+    except OSError:
+        return b""
 
 
 def _global_helpers() -> list[str]:
@@ -87,15 +96,18 @@ def repo_overrides(cwd: Path | str | None) -> list[str]:
         return []
     cfg = dirs[-1] / "config" if len(dirs) > 1 else dirs[0] / "config"
     try:
-        mtime = cfg.stat().st_mtime
+        data = cfg.read_bytes()
     except OSError:
         return []
+    # Keyed on the content, not the modification time: a rewrite within the same clock tick kept a stale list.
+    stamp = hashlib.sha256(data + b"\0" + _read(dirs[0] / "config.worktree")).hexdigest()
     hit = _cache.get(str(cfg))
-    if hit and hit[0] == mtime:
+    if hit and hit[0] == stamp:
         return list(hit[1])
     out: list[str] = []
     helpers = False
-    for key, val in _local_config(Path(cwd)):
+    local = _local_config(Path(cwd))
+    for key, val in local:
         if key in _SAFE_DEFAULTS:
             out += ["-c", f"{key}={_SAFE_DEFAULTS[key]}"]
         elif key == "credential.helper" or (key.startswith("credential.") and key.endswith(".helper")):
@@ -112,7 +124,10 @@ def repo_overrides(cwd: Path | str | None) -> list[str]:
             out += ["-c", f"credential.helper={h}"]
     out = list(dict.fromkeys(_pairs(out)))
     flat = [x for pair in out for x in ("-c", pair)]
-    _cache[str(cfg)] = (mtime, flat)
+    # An included file can change without the config changing, and includeIf (onbranch:, gitdir:) can switch on
+    # after a checkout: with includes the config is read again every time.
+    if not any(k.startswith(("include.", "includeif.")) for k, _ in local):
+        _cache[str(cfg)] = (stamp, flat)
     return list(flat)
 
 
@@ -181,9 +196,10 @@ def snapshot(cwd: Path) -> dict[str, str]:
     """{path: content digest} — the files under .git/config and .git/hooks."""
     out: dict[str, str] = {}
     for gd in _git_dirs(cwd):
-        cfg = gd / "config"
-        if cfg.is_file():
-            out[str(cfg)] = _digest(cfg)
+        for name in ("config", "config.worktree"):  # config.worktree is applied too (extensions.worktreeConfig)
+            cfg = gd / name
+            if cfg.is_file():
+                out[str(cfg)] = _digest(cfg)
         hooks = gd / "hooks"
         try:
             files = [h for h in hooks.iterdir() if h.is_file()] if hooks.is_dir() else []
