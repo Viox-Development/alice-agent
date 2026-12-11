@@ -253,14 +253,14 @@ def test_temps_sensor_error_falls_back_to_lhm(fake_ps):
     assert mon._lhm is True
 
 
-def test_lhm_disables_itself_when_unavailable(fake_ps):
+def test_lhm_waits_before_asking_again_when_unavailable(fake_ps):
     mon = make_mon()
     mon._lhm = True
     assert mon._temps() == []
-    assert mon._lhm is False
+    assert mon._lhm is True  # not turned off for good: tests/test_monitors_lhm_retry.py covers the retry
     n = len(fake_ps.run_calls)
     mon._temps()
-    assert len(fake_ps.run_calls) == n  # powershell is not called again
+    assert len(fake_ps.run_calls) == n  # powershell is not called again right away
 
 
 def test_lhm_no_cpu_lines(fake_ps):
