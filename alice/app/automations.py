@@ -109,7 +109,7 @@ class Automations:
             return {"ok": False, "error": _("unknown action: {action}", action=action)}
         try:
             return fn(d)
-        except (ValueError, TypeError, KeyError) as e:
+        except (ValueError, TypeError, KeyError, OSError) as e:  # OSError: a rule, task or feeds file can't be written
             return {"ok": False, "error": str(e) or type(e).__name__}
 
     # ------------------------------------------------------------------ rules
