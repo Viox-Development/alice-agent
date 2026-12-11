@@ -43,6 +43,12 @@ def isolated_home(tmp_path, monkeypatch):
 
     monkeypatch.setattr(arena, "_cache", None)  # no LMArena data: tests use the hand-written table
     monkeypatch.setattr(ranking, "_offset", (0.0, 0))
+    from alice import plugins
+
+    # Loaded plugins live in module globals, not under ALICE_HOME: a test that loads one (test_plugins.py) must not
+    # leave it active for the next test on the same worker (it made test_setup_panel.py fail in random order).
+    monkeypatch.setattr(plugins, "_ACTIVE", [])
+    monkeypatch.setattr(plugins, "_ERRORS", [])
     from alice import i18n
 
     # Interface language: English unless a test sets it; a test that switches it (the "lang" action) must not leak.
