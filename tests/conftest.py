@@ -66,6 +66,11 @@ def isolated_home(tmp_path, monkeypatch):
 
     # A test that builds the app server must not download CLIProxyAPI from GitHub and start it.
     monkeypatch.setattr(cliproxy, "start_in_background", lambda install=False, version="": None)
+    from alice import plugins
+
+    # Loaded plugins are module state: a plugin a test loaded from its own ALICE_HOME must not show up in the next test.
+    monkeypatch.setattr(plugins, "_ACTIVE", [])
+    monkeypatch.setattr(plugins, "_ERRORS", [])
     for k in ("GEMINI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "NVIDIA_API_KEY", "CEREBRAS_API_KEY",
               "TYPESAFE_API_KEY", "MISTRAL_API_KEY", "SAMBANOVA_API_KEY", "GITHUB_MODELS_TOKEN", "ZAI_API_KEY",
               "COHERE_API_KEY", "AI_GATEWAY_API_KEY", "ANTHROPIC_API_KEY", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "HF_TOKEN",
