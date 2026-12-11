@@ -120,7 +120,8 @@ def test_heal_without_pyproject_does_nothing(monkeypatch, tmp_path):
 def test_heal_base_only_installs_the_bare_project(repo, monkeypatch):
     monkeypatch.setattr(deps, "missing", lambda extras=None: {"": ["httpx"]})
     ran = []
-    assert deps.heal(run=lambda cmd, **kw: ran.append((cmd, kw)) or _ok(cmd)) == ["httpx"]
+    got = deps.heal(run=lambda cmd, **kw: ran.append((cmd, kw)) or _ok(cmd))
+    assert got == ["httpx"]
     cmd, kw = ran[0]
     assert cmd[-1] == "." and kw["cwd"] == str(repo) and kw["timeout"] == 900
     assert kw["creationflags"] == deps.NO_WINDOW
@@ -129,7 +130,8 @@ def test_heal_base_only_installs_the_bare_project(repo, monkeypatch):
 def test_heal_names_are_sorted_and_unique(repo, monkeypatch):
     monkeypatch.setattr(deps, "missing", lambda extras=None: {"voice": ["websockets", "av"], "home": ["websockets"]})
     ran = []
-    assert deps.heal(run=lambda cmd, **kw: ran.append(cmd) or _ok(cmd)) == ["av", "websockets"]
+    got = deps.heal(run=lambda cmd, **kw: ran.append(cmd) or _ok(cmd))
+    assert got == ["av", "websockets"]
     assert ran[0][-1] == ".[home,voice]"
 
 
