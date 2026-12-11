@@ -182,8 +182,12 @@ class Blender(Tool):
 
         timeout = max(10, min(int(timeout), 1800))
         with tempfile.TemporaryFile() as fo:
-            pop = subprocess.Popen(argv, stdout=fo, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                   env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"})
+            try:
+                pop = subprocess.Popen(argv, stdout=fo, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                       env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"})
+            except OSError as e:  # the found Blender can't be started (deleted, not executable)
+                shutil.rmtree(work, ignore_errors=True)
+                raise ToolError(f"could not start Blender ({exe}): {e}") from e
             try:
                 with track_foreground(ctx, pop):
                     rc = pop.wait(timeout=timeout)
@@ -192,6 +196,7 @@ class Blender(Tool):
                 pop.wait()
                 fo.seek(0)
                 tail = fo.read().decode("utf-8", errors="replace")[-3000:]
+                shutil.rmtree(work, ignore_errors=True)  # the work folder goes on this way out too
                 return ToolResult(f"TIMEOUT ({timeout} s): the script did not finish (an endless loop or a very heavy job?)\n{tail}",
                                   is_error=True)
             fo.seek(0)
