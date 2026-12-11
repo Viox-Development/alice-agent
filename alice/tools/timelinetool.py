@@ -17,7 +17,7 @@ class TimelineSearch(Tool):
         "action=wipe deletes the whole record (always asks for approval). If recording is off it returns nothing."
     )
     parameters = obj({
-        "action": {"type": "string", "enum": ["search", "wipe"], "description": "search: ara. wipe: hepsini sil."},
+        "action": {"type": "string", "enum": ["search", "wipe"], "description": "search: find text. wipe: delete it all."},
         "query": {"type": "string", "description": "search: the words to look for (all must appear), e.g. 'discord "
                                                    "link'."},
         "days": {"type": "number", "description": "search: how many days back. Default 30."},
