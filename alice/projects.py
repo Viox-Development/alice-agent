@@ -79,8 +79,10 @@ def roots(cfg=None) -> list[tuple[Path, int]]:
     o = (cfg.data.get("projects", {}) if cfg is not None else {}) or {}
     depth = int(o.get("depth", 3))
     home = Path.home()
-    out: list[tuple[Path, int]] = [(Path(os.path.expandvars(os.path.expanduser(str(p)))), depth)
-                                   for p in o.get("paths", []) or []]
+    paths = o.get("paths", []) or []
+    if isinstance(paths, str):  # paths = "D:/Oyunlar" means that one folder, not one root per character
+        paths = [paths]
+    out: list[tuple[Path, int]] = [(Path(os.path.expandvars(os.path.expanduser(str(p)))), depth) for p in paths]
     out += [(home / r, depth) for r in HOME_ROOTS]
     if sys.platform == "win32" and o.get("other_drives", True):
         sysdrive = os.environ.get("SystemDrive", "C:").upper()
