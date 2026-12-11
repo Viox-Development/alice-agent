@@ -4,6 +4,7 @@ not crash get() and the system prompt brief that calls it."""
 from __future__ import annotations
 
 import json
+import threading
 
 import pytest
 
@@ -26,7 +27,7 @@ def test_odd_cache_reads_as_empty(cache, data):
 def test_brief_survives_an_odd_cache(cache, monkeypatch):
     cache.write_text("[]", encoding="utf-8")
     monkeypatch.setattr(pj, "enabled", lambda cfg=None: True)
-    monkeypatch.setattr(pj, "refresh", lambda cfg=None: [])
+    monkeypatch.setattr(pj, "_refreshing", threading.Event())  # own flag, so the unstarted refresh can't leak
     monkeypatch.setattr(pj.threading, "Thread", lambda **kw: type("T", (), {"start": lambda self: None})())
     assert pj.brief() == ""
 
