@@ -27,7 +27,7 @@ import threading
 from typing import Any, Callable
 
 from alice import __version__
-from alice.config import Config, alice_home
+from alice.config import LOADED_ENV_KEYS, Config, alice_home
 from alice.i18n import _
 from alice.tools.base import DANGER, EXEC, READ, WRITE, Tool, ToolContext, ToolError, ToolResult
 
@@ -41,6 +41,21 @@ _DANGER_NAME = re.compile(r"(^|_)(merge|delete|remove|drop|destroy|close|archive
 
 class MCPError(Exception):
     pass
+
+
+# Names of variables that hold secrets. Passwords, secrets and credentials match anywhere (PGPASSWORD); the short
+# words match only as whole "_" parts of the name, so OPENAI_API_KEY and HF_TOKEN match but PATH, KEYBOARD and
+# TOKENIZERS_PARALLELISM don't.
+_SECRET_NAME = re.compile(
+    r"(?i)passw(or)?d|secret|credential|(^|_)(api_?key|access_?key|private_?key|key|token|pat)(_|$)")
+
+
+def _child_env(own: dict[str, str]) -> dict[str, str]:
+    """The environment an MCP server starts with: ALICE's own, without the keys ALICE loaded from .env and without
+    secret-looking variables, plus what the server's config gives it. Servers are often third-party packages
+    (npx -y ...); one that needs a token names it in `env`, as the module docstring shows."""
+    base = {k: v for k, v in os.environ.items() if k not in LOADED_ENV_KEYS and not _SECRET_NAME.search(k)}
+    return {**base, **own}
 
 
 class MCPServer:
@@ -85,7 +100,7 @@ class MCPServer:
             kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
         with open(alice_home() / f"mcp-{self.name}.log", "ab") as err_log:  # the child gets its own copy
             self.proc = subprocess.Popen(self._argv(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=err_log, env={**os.environ, **self.env}, **kwargs)
+                                         stderr=err_log, env=_child_env(self.env), **kwargs)
         threading.Thread(target=self._reader, daemon=True, name=f"mcp-{self.name}").start()
         res = self.request("initialize", {"protocolVersion": PROTOCOL_VERSION, "capabilities": {},
                                           "clientInfo": {"name": "alice", "version": __version__}})
