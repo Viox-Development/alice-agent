@@ -222,12 +222,10 @@ def bill_router():
 @pytest.mark.parametrize(("router", "mem"), [(None, Mem()), (bill_router(), None)])
 def test_scan_needs_a_router_and_memory(router, mem, tmp_path):
     fetch = pytest.fail  # never called
-    assert (
-        mailwatch.scan(
-            None, router, mem, lambda t, b: True, now=TODAY.timestamp(), path=tmp_path / "m.json", fetch=fetch
-        )
-        == []
+    result = mailwatch.scan(
+        None, router, mem, lambda t, b: True, now=TODAY.timestamp(), path=tmp_path / "m.json", fetch=fetch
     )
+    assert result == []
     assert not (tmp_path / "m.json").exists()
 
 
@@ -248,7 +246,8 @@ def test_scan_force_ignores_the_two_hour_wait(tmp_path):
     path.write_text(json.dumps({"last": now - 60}), encoding="utf-8")
     calls = []
     fetch = lambda: calls.append(1) or []  # noqa: E731
-    assert mailwatch.scan(None, bill_router(), Mem(), lambda t, b: True, now=now, path=path, fetch=fetch) == []
+    result = mailwatch.scan(None, bill_router(), Mem(), lambda t, b: True, now=now, path=path, fetch=fetch)
+    assert result == []
     assert calls == []
     mailwatch.scan(None, bill_router(), Mem(), lambda t, b: True, now=now, path=path, fetch=fetch, force=True)
     assert calls == [1]
@@ -260,10 +259,10 @@ def test_scan_skips_a_mail_the_model_fails_on_and_does_not_retry_it(tmp_path):
     router = Router(error=RuntimeError("model down"))
     fetch = lambda: [("a", "m1", "s", "t", "b")]  # noqa: E731
     sent = []
-    assert (
-        mailwatch.scan(None, router, mem, lambda t, b: sent.append(b), now=TODAY.timestamp(), path=path, fetch=fetch)
-        == []
+    result = mailwatch.scan(
+        None, router, mem, lambda t, b: sent.append(b), now=TODAY.timestamp(), path=path, fetch=fetch
     )
+    assert result == []
     assert mem.added == [] and sent == []
     assert json.loads(path.read_text(encoding="utf-8"))["seen"] == ["m1"]
     router.error = None
