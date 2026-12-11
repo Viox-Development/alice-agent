@@ -72,6 +72,11 @@ def test_cache_keeps_only_the_most_recent_queries():
     assert client.inputs[-1] == ["q1"]
 
 
+# down_until is time.monotonic() + wait. On Windows the clock moves in ~16 ms steps, so it can read the same value twice,
+# and (t + 70.0) - t is then 70.00000000000003 in floating point: allow for that rounding, not for a longer wait.
+CLOCK_SLACK = 1e-6
+
+
 def test_failing_embedder_raises_caches_nothing_and_backs_off():
     client = FakeClient(status=500)
     e = make(client)
@@ -79,7 +84,7 @@ def test_failing_embedder_raises_caches_nothing_and_backs_off():
         e.query("Unity projem")
     assert e._cache == {}
     assert not e.available
-    assert e.cooldown - 5 < e.down_until - time.monotonic() <= e.cooldown
+    assert e.cooldown - 5 < e.down_until - time.monotonic() <= e.cooldown + CLOCK_SLACK
     # While it is off, the next query fails at once without another request.
     with pytest.raises(RuntimeError, match="temporarily off"):
         e.query("Unity projem")
@@ -93,5 +98,5 @@ def test_rate_limited_embedder_waits_a_minute_not_the_full_cooldown():
     e = make(FakeClient(status=429))
     with pytest.raises(RateLimited):
         e.query("Unity projem")
-    assert memvec.RATE_WAIT - 5 < e.down_until - time.monotonic() <= memvec.RATE_WAIT
+    assert memvec.RATE_WAIT - 5 < e.down_until - time.monotonic() <= memvec.RATE_WAIT + CLOCK_SLACK
     assert memvec.RATE_WAIT < e.cooldown
