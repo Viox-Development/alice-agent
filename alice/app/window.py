@@ -89,6 +89,11 @@ def open_window(url: str, title: str = "ALICE", prefer: str = "auto",
             # pywebview on Windows (WinForms) opens the icon with System.Drawing.Icon and crashes with
             # an uncatchable .NET error when given a .png; use .ico there.
             icon = Path(__file__).parent / "static" / ("alice.ico" if sys.platform == "win32" else "icon.png")
+            # Let the page save files it makes, like a chat exported as Markdown (#573); pywebview refuses downloads
+            # by default.
+            settings = getattr(webview, "settings", None)
+            if isinstance(settings, dict):
+                settings["ALLOW_DOWNLOADS"] = True
             win = webview.create_window(title, url, width=1320, height=880, min_size=(820, 560),
                                         background_color="#16161a", minimized=quiet)
             if watch is not None:

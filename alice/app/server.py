@@ -284,6 +284,47 @@ def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None
     return items
 
 
+def _fence(text: str) -> str:
+    """A backtick fence longer than any run of backticks in text, so a result that holds ``` can't close it early."""
+    longest = max((len(r) for r in re.findall(r"`+", text)), default=0)
+    return "`" * max(3, longest + 1)
+
+
+def chat_markdown(title: str, items: list[dict[str, Any]], result_chars: int = 1500) -> str:
+    """A chat as Markdown, from display_history's items (#573): turns under headings, tool calls as collapsed <details>
+    blocks with a trimmed result. display_history has already dropped the system prompt, nudges and screenshots."""
+    import html
+
+    out = [f"# {title.strip() or _('ALICE chat')}", ""]
+    for it in items:
+        kind = it.get("type")
+        if kind == "user":
+            out += [f"## {_('You')}", ""]
+            if it.get("text"):
+                out += [it["text"].strip(), ""]
+            if it.get("n_images"):
+                out += [f"*{_('({n} image(s) left out)', n=it['n_images'])}*", ""]
+        elif kind == "assistant":
+            out += ["## ALICE", "", (it.get("text") or "").strip(), ""]
+        elif kind == "tool":
+            label = it.get("name", "")
+            if it.get("summary"):
+                label += f": {it['summary']}"
+            if it.get("is_error"):
+                label += f" ({_('error')})"
+            res = (it.get("text") or "").strip()
+            if len(res) > result_chars:
+                res = res[:result_chars].rstrip() + "\n" + _("[… {n} more characters]", n=len(res) - result_chars)
+            out += [f"<details><summary>{html.escape(_('Tool'))}: {html.escape(label)}</summary>", ""]
+            if res:
+                fence = _fence(res)
+                out += [fence, res, fence, ""]
+            out += ["</details>", ""]
+        elif kind == "info" and it.get("text"):
+            out += [f"*{it['text']}*", ""]
+    return "\n".join(out).rstrip() + "\n"
+
+
 PREVIEW_TEXT = {".md": "markdown", ".markdown": "markdown", ".txt": "text", ".log": "text", ".csv": "csv",
                 ".tsv": "csv", ".json": "code", ".py": "code", ".js": "code", ".ts": "code", ".html": "html",
                 ".htm": "html", ".css": "code", ".toml": "code", ".yaml": "code", ".yml": "code", ".xml": "code",
@@ -2619,6 +2660,17 @@ def make_handler(state: AppState):
                 return self._json({"windows": remote.windows()})
             if u.path == "/api/history":  # sid: active chat of that device (phone), otherwise foreground
                 return self._json(state.history_for((q.get("sid") or [""])[0]))
+            if u.path == "/api/session/export":  # a chat as Markdown (#573); no id: the foreground chat
+                sid = (q.get("id") or [""])[0]
+                if sid and not state._SID_RX.fullmatch(sid):
+                    return self._json({"ok": False, "error": _("no such chat")}, 404)
+                items = state.history_for(sid)
+                if not items:
+                    return self._json({"ok": False, "error": _("this chat is empty")}, 404)
+                meta = sess.load_meta().get(sid or state.chat.sid) or {}
+                first = next((it.get("text", "") for it in items if it.get("type") == "user"), "")
+                title = meta.get("title") or meta.get("auto_title") or first[:70].replace("\n", " ").strip()
+                return self._json({"ok": True, "title": title, "markdown": chat_markdown(title, items)})
             if u.path == "/api/sessions":
                 rows = []
                 for i, c, t in sess.list_sessions(60):
