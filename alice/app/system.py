@@ -146,14 +146,14 @@ class MicTest:
             self._set(state="done", message=_("no sound from the microphone: is the right microphone selected in the Windows sound settings, "
                                               "and is it muted?"))
             return
-        from alice.voice.stt import STTError, make_stt
+        from alice.voice.stt import make_stt
 
         try:
             stt = (self.make_stt or make_stt)(self.cfg)
             text = stt.transcribe(Audio(b"".join(frames), 16000))
             self._set(state="done", text=text, engine=str(getattr(stt, "last", "") or ""),
                       message="" if text.strip() else _("sound came in but no speech was understood"))
-        except STTError as e:
+        except Exception as e:  # noqa: BLE001 - STTError or any engine/router error: never leave "transcribing"
             self._set(state="done", message=_("could not transcribe: {error}", error=e))
 
 

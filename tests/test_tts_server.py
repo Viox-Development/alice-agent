@@ -459,7 +459,7 @@ def test_main_binds_localhost_and_preloads(monkeypatch, capsys):
             raise KeyboardInterrupt  # Ctrl+C: returns quietly
 
     loads = []
-    monkeypatch.setattr(tts_server, "ThreadingHTTPServer", FakeServer)
+    monkeypatch.setattr(tts_server, "Server", FakeServer)
     monkeypatch.setattr(tts_server, "load", lambda device: loads.append(device))
     threads = []
     real_thread = threading.Thread
