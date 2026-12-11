@@ -185,7 +185,8 @@ def card(path: Path, kind: str) -> Project:
 
 
 def _clean_remote(url: str) -> str:
-    url = re.sub(r"https://[^@/]+@", "https://", url)  # keep a token embedded in the URL out of the card file
+    # Keep a user name or token embedded in the URL out of the card file, whatever the scheme (https, http, ssh...).
+    url = re.sub(r"^([a-zA-Z][a-zA-Z0-9+.-]*://)[^@/]+@", r"\1", url)
     m = re.search(r"github\.com[:/]+([\w.-]+/[\w.-]+?)(?:\.git)?$", url)
     return m.group(1) if m else url
 
