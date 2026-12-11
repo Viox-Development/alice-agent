@@ -349,6 +349,12 @@ def _pct(value: Any) -> int | None:
     return round(f * 100) if f <= 1 else round(f)
 
 
+def _percent(value: Any) -> int | None:
+    """A value that is already a percentage (0-100)."""
+    f = _num(value)
+    return None if f is None else round(f)
+
+
 def _num(value: Any) -> float | None:
     try:
         return float(value)
@@ -394,7 +400,8 @@ def _quota_summary(quota: Any, now: float | None = None) -> dict[str, Any]:
     observed = _iso_ts((quota or {}).get("observed_at"))
     windows: list[dict[str, Any]] = []
     for prefix, label in _WINDOWS:
-        pct = _pct(sig.get(f"{prefix}-Utilization")) if f"{prefix}-Utilization" in sig else _pct(sig.get(f"{prefix}-Used-Percent"))
+        # Utilization is a fraction (0.42); Used-Percent is already a percentage (42), so "1" there means 1%, not 100%.
+        pct = _pct(sig.get(f"{prefix}-Utilization")) if f"{prefix}-Utilization" in sig else _percent(sig.get(f"{prefix}-Used-Percent"))
         if pct is None:
             continue
         reset = _num(sig.get(f"{prefix}-Reset") or sig.get(f"{prefix}-Reset-At")) or 0
@@ -415,12 +422,12 @@ def _duration(seconds: float) -> str:
     if seconds >= 86400:
         return _("{n} days", n=round(seconds / 86400))
     if seconds >= 3600:
-        return f"{round(seconds / 3600)} sa"
-    return f"{max(1, round(seconds / 60))} dk"
+        return _("{n} hours", n=round(seconds / 3600))
+    return _("{n} min", n=max(1, round(seconds / 60)))
 
 
 def _cooldown_summary(cooldowns: Any, now: float | None = None) -> str:
-    """If any model is waiting, how much time is left ("3 gün", "2 sa", "15 dk"), otherwise empty. Proxy reports time
+    """If any model is waiting, how much time is left ("3 days", "2 hours", "15 min"), otherwise empty. Proxy reports time
     via `remaining_seconds` and `retry_at`; previously these were not read, and card displayed "beklemede · beklemede"."""
     if not cooldowns:
         return ""
@@ -460,7 +467,7 @@ def _account_error(f: dict[str, Any]) -> tuple[bool, str]:
     if str(f.get("status") or "").lower() == "error" or f.get("unavailable"):
         if f.get("quota_blocked") or _cooldown_summary(f.get("cooldowns")):
             return False, ""  # quota: displayed separately
-        return False, " ".join(msg.split())[:120] or "hata"
+        return False, " ".join(msg.split())[:120] or _("error")
     return False, ""
 
 
@@ -483,7 +490,7 @@ def _account(f: dict[str, Any]) -> dict[str, Any]:
         "name": name,
         "email": str(f.get("email") or f.get("account") or f.get("label") or name),
         "provider": provider,
-        "provider_name": PROVIDER_NAMES.get(provider, provider or "hesap"),
+        "provider_name": PROVIDER_NAMES.get(provider, provider or _("account")),
         "disabled": bool(f.get("disabled")),
         "status": str(f.get("status") or ""),
         "status_message": str(f.get("status_message") or ""),
@@ -580,7 +587,7 @@ def login_url(provider: str) -> dict[str, Any]:
     """Initiate OAuth login link for a service: {ok, url, state}. User clicks the link and signs in with their account."""
     provider = str(provider or "").strip().lower()
     if provider not in PROVIDER_NAMES and provider not in ("meta", "devin"):
-        return {"ok": False, "error": "bilinmeyen servis"}
+        return {"ok": False, "error": _("unknown provider")}
     try:
         # is_webui=1: proxy listens to localhost:54545/1455 returned by the browser and
         # redirects to management callback. Without this flag, browser got stuck on "connection refused"

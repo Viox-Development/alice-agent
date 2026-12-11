@@ -186,8 +186,11 @@ class CallManager:
             orig_delta(text)
             sp = splitter_box.get("s")
             if sp is not None:
+                # Tag with the turn whose answer is streaming: after a barge-in the old answer can still stream for a
+                # moment, and c.turn is already the new turn, so its sentences would otherwise be spoken.
+                turn = splitter_box.get("turn")
                 for piece in sp.feed(text):
-                    self._say(c, piece)
+                    self._say(c, piece, turn)
 
         def reset() -> None:
             orig_reset()
@@ -348,6 +351,7 @@ class CallManager:
         def run() -> None:
             box = chat._call_splitter
             box["s"] = SentenceSplitter()
+            box["turn"] = turn
             reply = ""
             try:
                 reply = chat.agent.run_turn(with_clock(text)) or ""
@@ -358,6 +362,7 @@ class CallManager:
             finally:
                 chat.queued = False
             sp = box.pop("s", None)
+            box.pop("turn", None)
             if turn != c.turn or c.state == "ended":
                 return
             for piece in sp.flush() if sp else []:
@@ -538,13 +543,18 @@ class CallManager:
         if even:
             c.mic_peak = max(c.mic_peak, max(abs(v) for v in array.array("h", pcm[:even])))
         for i in range(0, even, PCM_FRAME):
+            frame = pcm[i:i + PCM_FRAME]
             try:
-                c.mic.put_nowait(pcm[i:i + PCM_FRAME])
-            except queue.Full:  # session reconnecting: avoid accumulating stale audio
+                c.mic.put_nowait(frame)
+            except queue.Full:  # session reconnecting: drop the oldest frame so stale audio doesn't pile up
                 try:
                     c.mic.get_nowait()
                 except queue.Empty:
                     pass  # already drained by the reader
+                try:
+                    c.mic.put_nowait(frame)  # keep the newest frame: it is what the user is saying now
+                except queue.Full:
+                    pass  # another request refilled the queue meanwhile
         return {"ok": True}
 
     def interrupt(self, cid: str) -> dict[str, Any]:
