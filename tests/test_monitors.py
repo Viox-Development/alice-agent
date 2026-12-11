@@ -297,7 +297,7 @@ def test_gpu_parses_nvidia_smi(fake_ps):
                           ("pc.gpu.mem_percent", 25.0, None)]
 
 
-@pytest.mark.parametrize("out", [None, "", "N/A, 3, 1, 2", "1, 2, 3"])
+@pytest.mark.parametrize("out", [None, "", "1, 2, 3", "1, 2, 3, 4, 5"])
 def test_gpu_bad_output(fake_ps, out):
     mon = make_mon()
     mon._nvidia = "nvidia-smi"

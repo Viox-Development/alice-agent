@@ -10,6 +10,7 @@ if LibreHardwareMonitor is running, its WMI record is read (psutil does not prov
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import shutil
@@ -233,6 +234,15 @@ def _win_proc_stats() -> list[tuple[int, str, int, float]] | None:
     return out
 
 
+def _gpu_number(text: str) -> float | None:
+    """One nvidia-smi CSV field as a number; None for "[N/A]", "[Not Supported]" and other non-numbers."""
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
+
+
 class PCMonitor:
     name = "pc"
 
@@ -325,12 +335,19 @@ class PCMonitor:
                      "--format=csv,noheader,nounits"])
         if not text:
             return []
-        try:
-            temp, util, used, total = (float(x) for x in text.splitlines()[0].split(","))
-        except ValueError:
+        fields = text.splitlines()[0].split(",")
+        if len(fields) != 4:
             return []
-        return [("pc.gpu.temp", temp, None), ("pc.gpu.util", util, None),
-                ("pc.gpu.mem_percent", 100 * used / total if total else 0.0, None)]
+        # Laptop and older cards report single fields as "[N/A]" or "[Not Supported]": drop only those rows.
+        temp, util, used, total = (_gpu_number(x) for x in fields)
+        out: list[Row] = []
+        if temp is not None:
+            out.append(("pc.gpu.temp", temp, None))
+        if util is not None:
+            out.append(("pc.gpu.util", util, None))
+        if used is not None and total is not None:
+            out.append(("pc.gpu.mem_percent", 100 * used / total if total else 0.0, None))
+        return out
 
     def _procs(self) -> list[Row]:
         mem: dict[str, float] = {}
