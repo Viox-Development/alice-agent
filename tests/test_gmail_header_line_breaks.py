@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import email
+from email import policy
 
 import pytest
 
@@ -11,7 +12,7 @@ from alice.tools import gmail
 
 
 def parsed(raw):
-    return email.message_from_bytes(base64.urlsafe_b64decode(raw))
+    return email.message_from_bytes(base64.urlsafe_b64decode(raw), policy=policy.default)
 
 
 def test_subject_with_line_breaks_becomes_one_line():
