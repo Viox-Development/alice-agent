@@ -454,7 +454,10 @@ class ProcessStop(Tool):
         p.notify = False
         kill_tree(pid)
         _reap(p.popen)
-        return ToolResult(f"durduruldu: {pid}")
+        # The description promises the last output: the model stops a server to read what it printed (the error
+        # that made it stop), and only got "durduruldu: <pid>" back, so it had to call process_output as well.
+        tail = p.text()[-4000:].strip() or "(no output)"
+        return ToolResult(f"stopped pid={pid}\n--- end of output ---\n{tail}")
 
 
 @contextlib.contextmanager
@@ -739,7 +742,7 @@ class ProcessWait(Tool):
     }, ["pid"])
 
     def summary(self, args: dict[str, Any]) -> str:
-        return f"pid {args.get('pid')} {args.get('pattern') or 'bitene kadar'}"
+        return f"pid {args.get('pid')} {args.get('pattern') or 'until it finishes'}"
 
     def run(self, ctx: ToolContext, pid: int, pattern: str = "", timeout: int = 60) -> ToolResult:
         procs: dict[int, BgProc] = ctx.state.get("bg_procs", {})
