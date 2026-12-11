@@ -184,13 +184,22 @@ class RelayClient:
             m = json.loads(raw)
         except ValueError:
             return
+        if not isinstance(m, dict):  # a stray message must not drop the link and every pending request with it
+            return
         kind, rid = m.get("t"), str(m.get("rid") or "")
         if kind == "req":
             self._reqs[rid] = _Req(rid, str(m.get("m") or "GET"), str(m.get("p") or "/"), dict(m.get("h") or {}))
         elif kind == "body":
             r = self._reqs.get(rid)
             if r is not None:
-                r.body += base64.b64decode(str(m.get("b") or ""))
+                try:
+                    r.body += base64.b64decode(str(m.get("b") or ""), validate=True)
+                except ValueError:  # broken chunk: this request can't be forwarded as sent
+                    self._reqs.pop(rid, None)
+                    self._send({"t": "head", "rid": rid, "s": 400, "h": {"Content-Type": "application/json"}})
+                    self._send({"t": "data", "rid": rid, "b": base64.b64encode(
+                        json.dumps({"ok": False, "error": "bad request body"}).encode()).decode()})
+                    self._send({"t": "end", "rid": rid})
         elif kind == "bend":
             r = self._reqs.get(rid)
             if r is not None:
@@ -214,20 +223,24 @@ class RelayClient:
         stream = r.path.split("?", 1)[0] in STREAM_PATHS
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=None if stream else 120)
         r.conn = conn
+        head_sent = False
         try:
             headers = {k: v for k, v in r.headers.items() if k.lower() not in ("content-length",)}
             conn.request(r.method, r.path, body=bytes(r.body) if r.body else None, headers=headers)
             resp = conn.getresponse()
             self._send({"t": "head", "rid": r.rid, "s": resp.status,
                         "h": {k: v for k, v in resp.getheaders() if k.lower() not in ("content-length", "connection")}})
+            head_sent = True
             while not r.cancelled:
                 data = resp.read1(CHUNK) if stream else resp.read(CHUNK)
                 if not data:
                     break
                 if not self._send({"t": "data", "rid": r.rid, "b": base64.b64encode(data).decode()}):
                     break
-        except Exception as e:  # noqa: BLE001 - local server did not respond
-            if not r.cancelled:
+        except Exception as e:  # noqa: BLE001 - local server did not respond, or stopped mid-answer
+            # Once the head is out the status can't change: a 502 head is ignored by the relay and its JSON would
+            # be appended to the body that already started (an image or event stream ending in an error text).
+            if not r.cancelled and not head_sent:
                 self._send({"t": "head", "rid": r.rid, "s": 502, "h": {"Content-Type": "application/json"}})
                 self._send({"t": "data", "rid": r.rid, "b": base64.b64encode(
                     json.dumps({"ok": False, "error": f"bilgisayar: {e}"}).encode()).decode()})
