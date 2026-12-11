@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -71,28 +72,26 @@ def test_cache_keeps_only_the_most_recent_queries():
     assert client.inputs[-1] == ["q1"]
 
 
-def test_failing_embedder_raises_caches_nothing_and_backs_off(monkeypatch):
-    clock = [1000.0]
-    monkeypatch.setattr(memvec.time, "monotonic", lambda: clock[0])
+def test_failing_embedder_raises_caches_nothing_and_backs_off():
     client = FakeClient(status=500)
     e = make(client)
     with pytest.raises(RuntimeError, match="HTTP 500"):
         e.query("Unity projem")
     assert e._cache == {}
     assert not e.available
+    assert e.cooldown - 5 < e.down_until - time.monotonic() <= e.cooldown
     # While it is off, the next query fails at once without another request.
     with pytest.raises(RuntimeError, match="temporarily off"):
         e.query("Unity projem")
     assert len(client.inputs) == 1
-    clock[0] += e.cooldown
+    e.down_until = 0.0  # the cooldown is over (time.monotonic is not patched: it is the process-wide clock)
     client.status = 200
     assert e.query("Unity projem") == pytest.approx(memvec.normalize([12.0, 1.0]))
 
 
-def test_rate_limited_embedder_waits_a_minute_not_the_full_cooldown(monkeypatch):
-    clock = [1000.0]
-    monkeypatch.setattr(memvec.time, "monotonic", lambda: clock[0])
+def test_rate_limited_embedder_waits_a_minute_not_the_full_cooldown():
     e = make(FakeClient(status=429))
     with pytest.raises(RateLimited):
         e.query("Unity projem")
-    assert e.down_until == 1000.0 + memvec.RATE_WAIT
+    assert memvec.RATE_WAIT - 5 < e.down_until - time.monotonic() <= memvec.RATE_WAIT
+    assert memvec.RATE_WAIT < e.cooldown
