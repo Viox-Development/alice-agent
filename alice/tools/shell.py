@@ -40,19 +40,30 @@ def hidden_startupinfo() -> subprocess.STARTUPINFO | None:
 # Patterns that are hard to undo or could break the system. In "auto" mode these ask for approval.
 DANGEROUS = [
     r"\brm\s+(-\w+\s+)*-\w*[rR]",  # recursive delete
+    r"\brm\b[^\n|;&]*\s--recursive\b",  # "rm --force --recursive build"
     r"\bmkfs\b", r"\bdd\s+if=", r"\bfdisk\b", r"\bdiskpart\b", r"\bformat\s+[a-z]:",
     r"\b(shutdown|reboot|halt|poweroff)\b", r"Stop-Computer", r"Restart-Computer",
-    r"Remove-Item\b.*-Recurse", r"\brd\s+/s\b", r"\brmdir\s+/s\b", r"\bdel\s+/[sq]",
-    # PowerShell aliases, with the flag after the path: "rm .\build -Recurse -Force", "ri C:\x -r"
-    r"\b(rm|ri|del|erase|rd|rmdir)\b[^\n|;&]*\s-r(ecurse)?\b",
+    r"Remove-Item\b.*-Recurse",
+    # cmd switches in any order: "del /f /s /q x", "rd /q /s C:\x"
+    r"\b(del|erase)\b[^\n|;&]*\s/[sq]\b", r"\b(rd|rmdir)\b[^\n|;&]*\s/s\b",
+    # The recursive flag after the path, as PowerShell and GNU rm allow: "rm .\build -Recurse -Force",
+    # "ri C:\x -r", "Remove-Item C:\x -Rec" (PowerShell takes any prefix of a parameter name), "rm build -rf".
+    r"\b(rm|ri|del|erase|rd|rmdir|Remove-Item)\b[^\n|;&]*\s-(?:[fiIdv]*r[fiIdv]*|r(e(c(u(r(se?)?)?)?)?)?)(?=\s|$|:)",
     r"\|\s*(Remove-Item|ri|rm|del|erase)\b",  # Get-ChildItem ... | Remove-Item
     r"\breg\s+(delete|add)\b", r"Remove-ItemProperty", r"Set-ItemProperty\s+.*HKLM",
     r"\bbcdedit\b", r"\bvssadmin\b.*delete", r"\bcipher\s+/w", r"Clear-Disk", r"Format-Volume",
     r"\bchmod\s+-R\s+[0-7]{3}\s+/", r"\bchown\s+-R\b.*\s/(\s|$)",
-    r"git\s+push\s+.*--force", r"git\s+reset\s+--hard", r"git\s+clean\s+-[a-z]*f",
+    # Force push in every spelling: --force, -f (alone or with other short flags), a "+" refspec.
+    r"git\s+push\s+.*--force", r"git\s+push\b[^\n|;&]*\s(-[a-z]*f[a-z]*|\+\S+)(?=\s|$)",
+    r"git\s+reset\s+--hard", r"git\s+clean\b[^\n|;&]*\s(-[a-z]*f[a-z]*|--force)(?=\s|$)",
     r":\(\)\s*\{\s*:\|:&\s*\};:",  # fork bomb
     r"Set-ExecutionPolicy\s+Unrestricted", r"netsh\s+advfirewall\s+set\s+.*off",
-    r"\bcurl\b.*\|\s*(sh|bash|iex)", r"\biwr\b.*\|\s*iex", r"Invoke-Expression.*DownloadString",
+    # Running a script straight from the internet: "curl ... | sudo bash", "irm ... | iex",
+    # "iex (irm ...)", 'bash -c "$(curl ...)"'.
+    (r"\b(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n;&]*\|\s*(sudo\s+(-\S+\s+)*)?"
+     r"(sh|bash|zsh|dash|ksh|fish|iex|Invoke-Expression|pwsh|powershell)\b"),  # one pattern over two lines
+    r"\b(iex|Invoke-Expression)\b[^\n]*\b(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|DownloadString)\b",
+    r"\b(sh|bash|zsh|dash|ksh)\b[^\n]*(<\(|\$\()\s*(curl|wget)\b",
 ]
 _DANGER_RX = [re.compile(p, re.I) for p in DANGEROUS]
 # Programs that lock a file or leave an install half-done when two copies run at once: in parallel
