@@ -164,6 +164,7 @@ def test_overrides_are_cached_until_the_config_changes(monkeypatch, tmp_path):
     assert gitsafe.repo_overrides(tmp_path) == ["-c", "core.askpass="] and len(reads) == 1
     cfg = tmp_path / ".git" / "config"
     st = cfg.stat()
+    cfg.write_text("[core]\n\taskpass = evil\n", encoding="utf-8")
     os.utime(cfg, (st.st_atime, st.st_mtime + 5))
     gitsafe.repo_overrides(tmp_path)
     assert len(reads) == 2
