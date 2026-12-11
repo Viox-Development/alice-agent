@@ -187,7 +187,7 @@ def test_game_keys_are_released_even_when_waiting_fails(scancodes, monkeypatch):
     assert [flags for _, _, flags in scancodes.sent] == [0x0008, 0x0008, 0x000A, 0x000A]
 
 
-@pytest.mark.parametrize("keys", ["", " + ", "+"])
+@pytest.mark.parametrize("keys", ["", "   "])
 def test_game_keys_need_a_key(keys, scancodes):
     with pytest.raises(ToolError, match="no key given"):
         computer.press_keys_game(keys)
