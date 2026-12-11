@@ -320,7 +320,9 @@ def save_marked(region: tuple[int, int, int, int], out: Path) -> Path:
 
 
 def test_files(paths: list[Path], region: tuple[int, int, int, int] | None, cfg: dict[str, Any]) -> list[str]:
-    """Recognition on saved images: if it is a full-screen screenshot, the configured region is cropped."""
+    """Recognition on saved images: if it is a full-screen screenshot, the configured region is cropped. With the
+    watcher's settings (vision_cmd passes them merged with DEFAULTS) it uses the same method as in flight, so a sample
+    tests what flight will see: "text" reads the RWR words. Settings without a method use the red marker."""
     import numpy as np
     from PIL import Image
 
@@ -330,9 +332,21 @@ def test_files(paths: list[Path], region: tuple[int, int, int, int] | None, cfg:
         if region is not None and a.shape[0] > region[3] and a.shape[1] > region[2]:
             x, y, w, h = region
             a = a[y:y + h, x:x + w]
-        d = detect(a, cfg)
-        out.append(f"{p.name}: " + (_("mark found, {clock} o'clock ({n} pixels)", clock=d.clock, n=d.pixels) if d else _("no mark")))
+        out.append(f"{p.name}: " + (_describe_text(read_rwr(a, cfg)) if cfg.get("method") == "text"
+                                    else _describe_red(detect(a, cfg))))
     return out
+
+
+def _describe_red(d: Detection | None) -> str:
+    return _("mark found, {clock} o'clock ({n} pixels)", clock=d.clock, n=d.pixels) if d else _("no mark")
+
+
+def _describe_text(t: TextDetection | None) -> str:
+    if t is not None and t.launch:
+        return _("Missile! {clock} o'clock. Chaff, turn!", clock=t.clock) if t.clock else _("Missile launched! Chaff, turn!")
+    if t is not None and t.track:
+        return _("Locked from {clock} o'clock.", clock=t.clock) if t.clock else _("You're locked!")
+    return _("no mark")
 
 
 def record(cfg: dict[str, Any], seconds: float = 3600.0) -> int:
