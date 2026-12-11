@@ -1183,7 +1183,8 @@ def _fake_memory(monkeypatch, notes):
     alice_home().mkdir(parents=True, exist_ok=True)
     (alice_home() / "memory.db").write_bytes(b"")
     fakes = [SimpleNamespace(description=d, body=b) for d, b in notes]
-    monkeypatch.setattr(memory, "shared_memory", lambda *a, **k: SimpleNamespace(notes=SimpleNamespace(scan=lambda: fakes)))
+    mem = SimpleNamespace(notes=SimpleNamespace(scan=lambda: fakes))
+    monkeypatch.setattr(memory, "shared_memory", lambda *a, **k: mem)
 
 
 def test_vocab_memory_names_without_memory_file():
