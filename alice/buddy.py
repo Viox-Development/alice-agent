@@ -212,7 +212,7 @@ def _soul(st: dict[str, Any], bones: Bones, router: Any = None, seed: str | None
                 temperature=0.9, max_tokens=120)
             raw = (getattr(res, "text", None) or (res.message.get("content") if hasattr(res, "message") else "") or "").strip()
             data = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
-            name = str(data.get("name") or "").strip()[:20]
+            name = str(data.get("name") or "").strip()[:20].rstrip()
             persona = str(data.get("persona") or "").strip()[:200]
         except Exception:  # noqa: BLE001 - from list if no model
             pass
@@ -298,7 +298,7 @@ def act(action: str, value: str = "", path: Path | None = None, now: float | Non
                 st["fed"] = now
                 out = _("{name} ate happily.", name=name)
         elif action == "rename":
-            new = " ".join(value.split())[:20]
+            new = " ".join(value.split())[:20].rstrip()
             if not new:
                 return _("a new name is needed")
             st["name"] = new
