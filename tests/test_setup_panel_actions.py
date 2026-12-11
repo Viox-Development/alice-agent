@@ -457,9 +457,7 @@ def test_plugin_folder_that_cannot_be_opened(monkeypatch, plugin_dir):
 def window_mod(monkeypatch):
     mod = ModuleType("alice.app.window")
     monkeypatch.setitem(sys.modules, "alice.app.window", mod)
-    import alice.app
-
-    monkeypatch.setattr(alice.app, "window", mod, raising=False)
+    monkeypatch.setattr("alice.app.window", mod, raising=False)
     return mod
 
 
