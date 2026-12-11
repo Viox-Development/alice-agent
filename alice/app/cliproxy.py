@@ -349,6 +349,12 @@ def _pct(value: Any) -> int | None:
     return round(f * 100) if f <= 1 else round(f)
 
 
+def _percent(value: Any) -> int | None:
+    """A value that is already a percentage (0-100)."""
+    f = _num(value)
+    return None if f is None else round(f)
+
+
 def _num(value: Any) -> float | None:
     try:
         return float(value)
@@ -394,7 +400,8 @@ def _quota_summary(quota: Any, now: float | None = None) -> dict[str, Any]:
     observed = _iso_ts((quota or {}).get("observed_at"))
     windows: list[dict[str, Any]] = []
     for prefix, label in _WINDOWS:
-        pct = _pct(sig.get(f"{prefix}-Utilization")) if f"{prefix}-Utilization" in sig else _pct(sig.get(f"{prefix}-Used-Percent"))
+        # Utilization is a fraction (0.42); Used-Percent is already a percentage (42), so "1" there means 1%, not 100%.
+        pct = _pct(sig.get(f"{prefix}-Utilization")) if f"{prefix}-Utilization" in sig else _percent(sig.get(f"{prefix}-Used-Percent"))
         if pct is None:
             continue
         reset = _num(sig.get(f"{prefix}-Reset") or sig.get(f"{prefix}-Reset-At")) or 0
