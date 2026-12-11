@@ -42,7 +42,13 @@ def test_a_point_outside_the_page_gives_no_point(x, y):
 def test_the_mouse_refuses_instead_of_clicking_the_screen_corner(monkeypatch):
     clicks = []
     monkeypatch.setattr(computer, "_dpi_aware", lambda: None)
-    monkeypatch.setattr(computer, "_pyautogui", lambda: type("PG", (), {"click": lambda *a, **k: clicks.append(a)})())
+
+    class FakePyAutoGUI:
+        @staticmethod
+        def click(*a, **k):
+            clicks.append(a)
+
+    monkeypatch.setattr(computer, "_pyautogui", FakePyAutoGUI)  # _pyautogui() then gives an instance
 
     class Hub:
         connected = True
