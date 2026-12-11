@@ -28,6 +28,7 @@ the normal approval flow, in on mode an error is raised.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -41,12 +42,22 @@ IS_WIN = sys.platform == "win32"
 PERSONAL_DIRS = ("Downloads", "Desktop", "Documents", "Pictures", "Music", "Videos", "OneDrive", ".ssh", ".config")
 MODES = ("off", "auto", "on")
 _probe: dict[str, Any] = {}
+_warned: set[str] = set()
+log = logging.getLogger(__name__)
 
 
 def mode(ctx: Any) -> str:
+    """[agent] sandbox, read without regard to case or spaces ("On" is "on"). An unknown value means "auto" and is
+    logged once, so a typo that turns the sandbox down from "on" doesn't go unnoticed."""
     agent = getattr(getattr(ctx, "config", None), "agent", None)
-    m = str(agent.get("sandbox", "auto")) if isinstance(agent, dict) else "auto"
-    return m if m in MODES else "auto"
+    raw = agent.get("sandbox", "auto") if isinstance(agent, dict) else "auto"
+    m = str(raw).strip().lower()
+    if m in MODES:
+        return m
+    if m not in _warned:
+        _warned.add(m)
+        log.warning("unknown [agent] sandbox value %r, using \"auto\" (expected off, auto or on)", raw)
+    return "auto"
 
 
 def network(ctx: Any) -> bool:
