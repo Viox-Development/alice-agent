@@ -65,8 +65,21 @@ def test_an_unwritable_recent_list_is_not_an_error(tmp_path, monkeypatch):
 # ---------------------------------------------------------------- places
 
 
+def fake_os_name(monkeypatch, name):
+    """Give only the folders module another os.name. Changing the real os.name makes pathlib on Python 3.10/3.11
+    build WindowsPath/PosixPath objects that can't exist on this system, which breaks pytest itself."""
+
+    class Os:
+        def __getattr__(self, attr):
+            return getattr(os, attr)
+
+    fake = Os()
+    fake.name = name
+    monkeypatch.setattr(folders, "os", fake)
+
+
 def test_places_with_english_folders_and_a_clone_root(fake_home, tmp_path, monkeypatch):
-    monkeypatch.setattr(folders.os, "name", "posix")
+    fake_os_name(monkeypatch, "posix")
     for name in ("Desktop", "Documents", "Downloads"):
         (fake_home / name).mkdir()
     clones = tmp_path / "clones"
@@ -79,7 +92,7 @@ def test_places_with_english_folders_and_a_clone_root(fake_home, tmp_path, monke
 
 
 def test_places_find_turkish_folder_names(fake_home, monkeypatch):
-    monkeypatch.setattr(folders.os, "name", "posix")
+    fake_os_name(monkeypatch, "posix")
     (fake_home / "Masaüstü").mkdir()
     (fake_home / "İndirilenler").mkdir()
     out = folders.places(fake_home / "missing-clones")
@@ -88,7 +101,7 @@ def test_places_find_turkish_folder_names(fake_home, monkeypatch):
 
 
 def test_places_on_windows_list_the_drives_that_exist(fake_home, monkeypatch):
-    monkeypatch.setattr(folders.os, "name", "nt")
+    fake_os_name(monkeypatch, "nt")
     real_exists = Path.exists
     monkeypatch.setattr(Path, "exists", lambda self: str(self) in ("C:\\", "D:\\") or (
         not str(self).endswith(":\\") and real_exists(self)))
