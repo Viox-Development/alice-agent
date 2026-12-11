@@ -36,7 +36,14 @@ log = logging.getLogger(__name__)
 
 PROTOCOL_VERSION = "2025-06-18"
 # Irreversible actions (merging PRs, deleting files/branches/repos, closing): ask for approval even in auto mode.
-_DANGER_NAME = re.compile(r"(^|_)(merge|delete|remove|drop|destroy|close|archive|transfer|force)", re.I)
+_DANGER_WORDS = ("merge", "delete", "remove", "drop", "destroy", "close", "archive", "transfer", "force")
+# Word breaks in tool names: separators (delete_file, branch-delete, page.delete) and case changes (repoDelete,
+# APIDelete). Only "_" counted before, so kebab-case and camelCase delete tools ran without asking in auto mode.
+_WORD_BREAK = re.compile(r"[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+
+
+def _is_danger(name: str) -> bool:
+    return any(w.lower().startswith(_DANGER_WORDS) for w in _WORD_BREAK.split(name) if w)
 
 
 class MCPError(Exception):
@@ -208,7 +215,7 @@ class MCPTool(Tool):
         ann = spec.get("annotations") or {}
         if ann.get("readOnlyHint") and getattr(server, "trust_annotations", False):
             self.risk = READ
-        elif _DANGER_NAME.search(spec["name"]):
+        elif _is_danger(spec["name"]):
             self.risk = DANGER
         elif ann.get("readOnlyHint"):
             # The server sets the "read-only" tag itself. An untrusted server could use it to mark a write tool
