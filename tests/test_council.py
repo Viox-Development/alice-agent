@@ -372,3 +372,218 @@ def test_council_setup_failure_marks_entry_failed(workdir):
     with pytest.raises(RuntimeError):
         team._council("adhoc", "site.html", "bağlam", store)
     assert store[0]["state"] == "failed" and "ekran" in store[0]["result"]["error"]
+
+
+# ---------------------------------------------------------------- _ask, _parallel and run's error paths
+class FakeMember:
+    """Stands in for a council member's agent: answers from a list (or raises), and records each prompt."""
+
+    def __init__(self, *answers, before=None):
+        self.answers = list(answers)
+        self.before = before  # called before each answer, e.g. to wait on a barrier
+        self.prompts: list[str] = []
+        self.images: list = []
+
+    def run_turn(self, prompt, max_steps=0, images=None):
+        self.prompts.append(prompt)
+        self.images.append(images)
+        if self.before is not None:
+            self.before()
+        a = self.answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+
+def bare_council(workdir, members: dict, **kw) -> Council:
+    """A Council whose members are FakeMember objects instead of real agents (no router, no model)."""
+    from alice.tools import ToolContext
+    from tests.conftest import make_config
+
+    ctx = ToolContext(cwd=workdir, config=make_config({"brain": ["a:m"]}))
+    c = Council(ctx, "work", "küçük iş", "a\n" * 10, depth=1, **kw)
+    c._agent = lambda role: members[role]
+    return c
+
+
+def test_ask_returns_the_answer_and_records_progress(workdir):
+    member = FakeMember(js(vote="approve", reason="iyi"))
+    c = bare_council(workdir, {"critic": member})
+    ticks = []
+    c.on_change = lambda: ticks.append(dict(c.activity.get("critic", {})))
+    text = c._ask("critic", "incele")
+    assert parse_block(text)["vote"] == "approve"
+    assert member.prompts == ["incele"] and member.images == [None]
+    assert c.activity["critic"] == {"state": "done", "last": "", "vote": "approve"}
+    assert c.transcript == [{"round": 0, "role": "critic", "text": text}]
+    assert {"state": "working", "last": "", "vote": ""} in ticks
+    assert c._agents == [member]
+
+
+def test_ask_marks_a_member_that_raises_as_failed(workdir):
+    import pytest
+
+    c = bare_council(workdir, {"critic": FakeMember(RuntimeError("model down"))})
+    with pytest.raises(RuntimeError, match="model down"):
+        c._ask("critic", "incele")
+    assert c.activity["critic"]["state"] == "failed"
+    assert c.transcript == []
+
+
+def test_ask_asks_once_more_for_a_missing_json_block(workdir):
+    member = FakeMember("Bence iş iyi.", js(vote="conditional", conditions=["test ekle"]))
+    c = bare_council(workdir, {"critic": member})
+    text = c._ask("critic", "incele")
+    assert len(member.prompts) == 2 and "JSON block" in member.prompts[1]
+    assert text.startswith("Bence iş iyi.") and parse_block(text)["vote"] == "conditional"
+    assert c.activity["critic"]["vote"] == "conditional"
+
+
+def test_ask_keeps_the_prose_when_the_second_try_has_no_json_either(workdir):
+    member = FakeMember("Bence iş iyi.", "Yine JSON yok.")
+    c = bare_council(workdir, {"critic": member})
+    assert c._ask("critic", "incele") == "Bence iş iyi."
+    assert c.activity["critic"] == {"state": "done", "last": "", "vote": ""}
+
+
+def test_ask_counts_an_empty_answer_as_failed_without_asking_again(workdir):
+    member = FakeMember("   ")
+    c = bare_council(workdir, {"critic": member})
+    assert c._ask("critic", "incele") == "   "
+    assert len(member.prompts) == 1 and c.activity["critic"]["state"] == "failed"
+
+
+def test_ask_after_stop_does_not_start_a_member(workdir):
+    import pytest
+
+    from alice.council import CouncilStopped
+
+    started = []
+    c = bare_council(workdir, {})
+    c._agent = lambda role: started.append(role)
+    c.stop()
+    with pytest.raises(CouncilStopped):
+        c._ask("critic", "incele")
+    assert started == []
+
+
+def test_ask_stopped_while_the_member_answers_raises_after_recording(workdir):
+    import pytest
+
+    from alice.council import CouncilStopped
+
+    c = bare_council(workdir, {})
+    member = FakeMember(js(vote="approve"), before=lambda: c._stop.set())
+    c._agent = lambda role: member
+    with pytest.raises(CouncilStopped):
+        c._ask("critic", "incele")
+    assert c.transcript and c.transcript[0]["role"] == "critic"
+
+
+def test_ask_sends_screenshots_only_to_the_users_eye(workdir):
+    ux, critic = FakeMember(js(vote="approve")), FakeMember(js(vote="approve"))
+    c = bare_council(workdir, {"ux": ux, "critic": critic},
+                     images={"anasayfa": "data:image/png;base64,AAAA", "referans-ornek": "data:image/png;base64,BBBB"})
+    assert "ux" in c.roles
+    c._ask("ux", "incele")
+    c._ask("critic", "incele")
+    assert ux.images == [["data:image/png;base64,AAAA", "data:image/png;base64,BBBB"]]
+    assert "Screenshots of the site are attached (anasayfa, referans-ornek)" in ux.prompts[0]
+    assert "Images starting with 'referans-'" in ux.prompts[0]
+    assert critic.images == [None] and critic.prompts == ["incele"]
+
+
+def test_ask_without_reference_images_has_no_reference_note(workdir):
+    ux = FakeMember(js(vote="approve"))
+    c = bare_council(workdir, {"ux": ux}, images={"anasayfa": "data:image/png;base64,AAAA"})
+    c._ask("ux", "incele")
+    assert "Screenshots of the site" in ux.prompts[0] and "referans-" not in ux.prompts[0]
+
+
+def test_parallel_asks_every_member_at_once_and_a_failure_loses_no_other_answer(workdir):
+    import threading
+    import time
+
+    # Every member waits until all three have started: this only passes if they really run at the same time.
+    barrier = threading.Barrier(3, timeout=10)
+
+    def slow(seconds):
+        def wait():
+            barrier.wait()
+            time.sleep(seconds)
+        return wait
+
+    members = {"critic": FakeMember(js(vote="reject"), before=slow(0.05)),
+               "advocate": FakeMember(js(vote="approve"), before=slow(0.0)),
+               "security": FakeMember(RuntimeError("kota doldu"), before=slow(0.02))}
+    c = bare_council(workdir, members)
+    out = c._parallel(list(members), lambda r: f"prompt for {r}")
+    assert parse_block(out["critic"])["vote"] == "reject"
+    assert parse_block(out["advocate"])["vote"] == "approve"
+    assert out["security"] == ""
+    assert {"round": 0, "role": "security", "text": "(hata: kota doldu)"} in c.transcript
+    assert members["critic"].prompts == ["prompt for critic"]
+    assert c.activity["security"]["state"] == "failed" and c.activity["advocate"]["state"] == "done"
+
+
+def test_parallel_raises_stopped_once_every_member_has_returned(workdir):
+    import pytest
+
+    from alice.council import CouncilStopped
+
+    c = bare_council(workdir, {})
+    members = {"critic": FakeMember(js(vote="approve")),
+               "advocate": FakeMember(js(vote="approve"), before=lambda: c._stop.set())}
+    c._agent = lambda role: members[role]
+    with pytest.raises(CouncilStopped):
+        c._parallel(["critic", "advocate"], lambda r: "incele")
+
+
+def test_run_when_stopped_reports_stopped_and_cleans_up(workdir):
+    from alice.council import CouncilStopped
+
+    agent, _, ctx = make(lambda *a, **k: js(vote="approve"), workdir)
+    c = Council(ctx, "work", "küçük iş", "a\n" * 10, depth=1)
+    ctx.router.role_overrides[f"council:{c.id}:critic"] = ["a:m"]
+    c._roles_router.append(f"council:{c.id}:critic")
+    changes = []
+    c.on_change = lambda: changes.append(c.state)
+
+    def stopped():
+        raise CouncilStopped()
+
+    c._round1 = stopped
+    snap = c.run()
+    assert snap["state"] == "stopped" and snap["result"]["decision"] == "stopped" and snap["ended"] > 0
+    assert f"council:{c.id}:critic" not in ctx.router.role_overrides
+    assert changes and changes[-1] == "stopped"
+
+
+def test_run_crash_is_contested_with_the_error(workdir):
+    agent, _, ctx = make(lambda *a, **k: js(vote="approve"), workdir)
+    c = Council(ctx, "work", "küçük iş", "a\n" * 10, depth=1)
+
+    def crash():
+        raise KeyError("findings")
+
+    c._verify = crash
+    snap = c.run()
+    assert snap["state"] == "failed"
+    assert snap["result"]["decision"] == "contested" and snap["result"]["error"] == "KeyError: 'findings'"
+    assert snap["ended"] > 0
+
+
+def test_run_end_to_end_when_a_member_forgets_the_json(workdir):
+    def script(model, messages, tools, **kw):
+        role = role_of(messages)
+        last = str(messages[-1]["content"])
+        if role == "critic" and "didn't end with the requested JSON" not in last:
+            return "Küçük bir iş, sorun görmedim."
+        return js(vote="approve", reason="iyi")
+
+    agent, _, ctx = make(script, workdir)
+    snap = Council(ctx, "work", "küçük iş", "a\n" * 10, depth=1).run()
+    assert snap["state"] == "done" and snap["result"]["decision"] == "approve"
+    critic = next(v for v in snap["votes"] if v["role"] == "critic")
+    assert critic["first"] == "approve"
+    assert any(t["role"] == "critic" and "sorun görmedim" in t["text"] for t in snap["transcript"])
