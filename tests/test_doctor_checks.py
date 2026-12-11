@@ -636,3 +636,11 @@ def test_probe_timeout_in_the_old_wording(monkeypatch):
     rows = probe(monkeypatch, {"a": {"base_url": "http://a", "api_key_env": "", "models": ["m"]}},
                  lambda name: lambda *a, **k: err("network", "zaman aşımı (ReadTimeout)"), timeout=12)
     assert rows["a"]["status"] == "fail" and rows["a"]["detail"].startswith("no answer in 12 s")
+
+
+@pytest.mark.parametrize("text", ["timed out (ReadTimeout)", "connection timed out (a)",
+                                  "timed out: the model hasn't given its first answer for 30 s"])
+def test_probe_timeout_in_the_current_wording(monkeypatch, text):
+    rows = probe(monkeypatch, {"a": {"base_url": "http://a", "api_key_env": "", "models": ["m"]}},
+                 lambda name: lambda *a, **k: err("network", text), timeout=12)
+    assert rows["a"]["status"] == "fail" and rows["a"]["detail"].startswith("no answer in 12 s")

@@ -414,7 +414,7 @@ def probe_providers(cfg: Any, emit: Callable[[str], None] = lambda s: None,
                 if err.startswith(("[rate_limit]", "[server]")):
                     row.update(status="warn", detail=_("busy or rate limited right now (provider side, temporary); "
                                                        "ALICE goes on with the next model"))
-                elif "zaman aşımı" in err:
+                elif "timed out" in err or "zaman aşımı" in err:  # providers now say "timed out"
                     row.update(status="fail", detail=_("no answer in {secs} s; slow or stuck right now, ALICE goes on "
                                                        "with the next model for a while", secs=f"{timeout:.0f}"))
                 else:
