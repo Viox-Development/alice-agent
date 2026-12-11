@@ -73,6 +73,7 @@ def label(table: dict[str, str], key: str) -> str:
 NAMES = ("Pıtır", "Fıstık", "Bıcır", "Zıpzıp", "Mırnav", "Köpük", "Tarçın", "Kıvılcım", "Bulgur", "Pofuduk", "Limon",
          "Şeker", "Boncuk", "Duman", "Mısır", "Zeytin")
 _lock = threading.Lock()
+_seed_override: str | None = None  # the seed of a reroll in this process, used even if config.toml could not be saved
 
 
 def settings(cfg: Any) -> dict[str, Any]:
@@ -107,6 +108,8 @@ class Bones:
 def roll(seed: str | None = None) -> Bones:
     """Bones from seed: user seed or custom seed."""
     from alice.config import load_config
+    if seed is None:
+        seed = _seed_override
     if seed is None:
         try:
             seed = load_config().data.get("buddy", {}).get("seed") or None
@@ -300,7 +303,10 @@ def act(action: str, value: str = "", path: Path | None = None, now: float | Non
             out = _("Its name is now {name}.", name=new)
         elif action == "reroll":
             import uuid
+
+            global _seed_override
             new_seed = uuid.uuid4().hex[:12]
+            _seed_override = new_seed
             try:
                 from alice.config import set_config_value
                 set_config_value("buddy", "seed", new_seed)

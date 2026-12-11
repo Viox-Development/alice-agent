@@ -194,6 +194,7 @@ def test_unknown_action_saves_nothing(p):
 
 
 def test_reroll_saves_a_new_seed(p, monkeypatch):
+    monkeypatch.setattr(buddy, "_seed_override", None)
     saved = []
     monkeypatch.setattr(config, "set_config_value", lambda *a: saved.append(a))
     buddy.view(path=p, now=t(12))
@@ -206,6 +207,7 @@ def test_reroll_saves_a_new_seed(p, monkeypatch):
 
 
 def test_reroll_survives_a_config_that_cannot_be_written(p, monkeypatch):
+    monkeypatch.setattr(buddy, "_seed_override", None)
     def boom(*a):
         raise OSError("read-only")
 
