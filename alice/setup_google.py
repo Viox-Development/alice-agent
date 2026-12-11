@@ -65,7 +65,9 @@ def set_env(path: Path, key: str, value: str) -> None:
 def read_client_json(text: str) -> tuple[str, str]:
     """(client_id, client_secret) from the content of the client_secret_*.json that Google downloads."""
     data = json.loads(text)
-    block = data.get("installed") or data.get("web") or data
+    block = (data.get("installed") or data.get("web") or data) if isinstance(data, dict) else None
+    if not isinstance(block, dict):  # a list, a string or null: some other JSON file, not a crash in the wizard
+        raise ValueError(_("this is not a Google OAuth client file (no client_id found)"))
     cid, secret = str(block.get("client_id") or ""), str(block.get("client_secret") or "")
     if not cid.endswith(".apps.googleusercontent.com"):
         raise ValueError(_("this is not a Google OAuth client file (no client_id found)"))
