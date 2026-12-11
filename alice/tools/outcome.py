@@ -144,7 +144,7 @@ class Watch:
                 body = dialog_text(h)
                 lines.append(f"new dialog '{w['title']}'" + (f": {body}" if body else ""))
             else:
-                lines.append(f"yeni pencere '{w['title']}'")
+                lines.append(f"new window '{w['title']}'")
         if fg and fg not in new and fg in self.before and self.before[fg]["cls"] == DIALOG_CLASS:
             body = dialog_text(fg)
             lines.append(f"a dialog is open in front '{self.before[fg]['title']}'" + (f": {body}" if body else ""))
@@ -159,4 +159,4 @@ class Watch:
         dialog = any("dialog" in s for s in lines)
         tail = (" If it's a warning/error you didn't expect, read what it says first and change your plan to fit; don't "
                 "press Enter/OK blindly or repeat the same step.") if dialog else ""
-        return "\n\n[ekranda olan] " + "; ".join(lines) + "." + tail
+        return "\n\n[on screen] " + "; ".join(lines) + "." + tail
