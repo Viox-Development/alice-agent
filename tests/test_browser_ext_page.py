@@ -390,7 +390,8 @@ def test_screenshot_decodes_the_data_url_and_can_make_a_jpeg():
     assert p.screenshot() == png()
     assert hub.calls[-1][:2] == ("capture", 17.0)
     jpg = p.screenshot(type="jpeg", quality=50, timeout=5000)
-    assert jpg[:3] == b"\xff\xd8\xff" and Image.open(io.BytesIO(jpg)).size == (4, 3)
+    size = Image.open(io.BytesIO(jpg)).size  # decoded outside the assert, so it also runs under python -O
+    assert jpg[:3] == b"\xff\xd8\xff" and size == (4, 3)
     assert hub.calls[-1][:2] == ("capture", 7.0)
 
 
