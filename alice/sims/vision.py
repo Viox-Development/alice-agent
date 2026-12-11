@@ -8,10 +8,10 @@ and the HUD arrow work without any changes.
 
 It does not touch the game or read its memory: it takes screenshots the way OBS does. The GPU is not used.
 
-  alice vision region X Y G Y    set the RWR region (physical pixels), save the marked image
-  alice vision show              frame the configured region on a full-screen screenshot and save it (for confirmation)
-  alice vision record            collect samples with a hotkey: Ctrl+Alt+M missile present, Ctrl+Alt+N none
-  alice vision test DOSYA...     try recognition on saved images
+  alice vision region X Y WIDTH HEIGHT  set the RWR region (physical pixels), save the marked image
+  alice vision show                     frame the configured region on a full-screen screenshot and save it (for confirmation)
+  alice vision record                   collect samples with a hotkey: Ctrl+Alt+M missile present, Ctrl+Alt+N none
+  alice vision test FILE...             try recognition on saved images
 """
 
 from __future__ import annotations
@@ -390,6 +390,9 @@ def vision_cmd(argv: list[str]) -> int:
         try:
             r = [int(v) for v in argv[1:5]]
         except ValueError:
+            print(_("usage: alice vision region X Y WIDTH HEIGHT"))
+            return 2
+        if region_of({"vision_region": r}) is None:  # the watcher ignores a region under 8 px: don't save one
             print(_("usage: alice vision region X Y WIDTH HEIGHT"))
             return 2
         set_config_value("sims", "vision_region", r)
