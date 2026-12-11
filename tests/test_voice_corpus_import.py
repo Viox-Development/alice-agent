@@ -204,11 +204,16 @@ def test_threads_adding_and_relabelling_at_once_keep_every_case(tmp_path):
     assert len(cases) == 17 and cases["first"].note == "7"
 
 
-def test_lock_file_is_removed_even_when_the_block_fails(tmp_path):
-    base = tmp_path / "corpus"
-    with pytest.raises(RuntimeError), corpus._locked(base):
+def _fail_while_locked(base: Path) -> None:
+    with corpus._locked(base):
         assert (base / "manifest.lock").exists()
         raise RuntimeError("write failed")
+
+
+def test_lock_file_is_removed_even_when_the_block_fails(tmp_path):
+    base = tmp_path / "corpus"
+    with pytest.raises(RuntimeError, match="write failed"):
+        _fail_while_locked(base)
     assert not (base / "manifest.lock").exists()
     with corpus._locked(base, wait=0.5):  # and the next caller gets in straight away
         pass
