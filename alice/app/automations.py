@@ -104,7 +104,8 @@ class Automations:
         return {"ok": True, "code": r.code, "stdout": r.stdout, "stderr": r.stderr}
 
     def action(self, action: str, d: dict[str, Any]) -> dict[str, Any]:
-        fn = getattr(self, "_" + action, None) if action.isidentifier() else None
+        # Only the panel's own "_name" methods: a leading underscore would reach dunders like __init__.
+        fn = getattr(self, "_" + action, None) if action.isidentifier() and not action.startswith("_") else None
         if fn is None:
             return {"ok": False, "error": _("unknown action: {action}", action=action)}
         try:
