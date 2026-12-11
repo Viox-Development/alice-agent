@@ -186,8 +186,11 @@ class CallManager:
             orig_delta(text)
             sp = splitter_box.get("s")
             if sp is not None:
+                # Tag with the turn whose answer is streaming: after a barge-in the old answer can still stream for a
+                # moment, and c.turn is already the new turn, so its sentences would otherwise be spoken.
+                turn = splitter_box.get("turn")
                 for piece in sp.feed(text):
-                    self._say(c, piece)
+                    self._say(c, piece, turn)
 
         def reset() -> None:
             orig_reset()
@@ -348,6 +351,7 @@ class CallManager:
         def run() -> None:
             box = chat._call_splitter
             box["s"] = SentenceSplitter()
+            box["turn"] = turn
             reply = ""
             try:
                 reply = chat.agent.run_turn(with_clock(text)) or ""
@@ -358,6 +362,7 @@ class CallManager:
             finally:
                 chat.queued = False
             sp = box.pop("s", None)
+            box.pop("turn", None)
             if turn != c.turn or c.state == "ended":
                 return
             for piece in sp.flush() if sp else []:
