@@ -115,8 +115,9 @@ def run(ask: Callable[[str], str], say: Callable[[str], None], open_url: Callabl
                 say(_("No client entered. To resume: alice setup google"))
                 return 1
             try:
-                if raw.endswith(".json") or raw.startswith("{"):
-                    cid, secret = read_client_json(Path(raw).read_text(encoding="utf-8") if raw.endswith(".json")
+                is_file = raw.lower().endswith(".json")  # Windows shows "client.JSON" too; ~ is the home folder
+                if is_file or raw.startswith("{"):
+                    cid, secret = read_client_json(Path(raw).expanduser().read_text(encoding="utf-8") if is_file
                                                    else raw)
                 elif raw.endswith(".apps.googleusercontent.com"):
                     cid = raw
