@@ -42,8 +42,8 @@ class CodeReview(Tool):
         return WRITE if args.get("post") else READ
 
     def summary(self, args: dict[str, Any]) -> str:
-        what = f"PR #{args['number']}" if args.get("number") else "local changes"
-        return f"{what} ({args.get('focus') or 'bugs'})" + (", PR'a yaz" if args.get("post") else "")
+        what = f"PR #{args['number']}" if args.get("number") else _("local changes")
+        return f"{what} ({args.get('focus') or 'bugs'})" + (_(", post to the PR") if args.get("post") else "")
 
     def run(self, ctx: ToolContext, target: str = "", number: int = 0, repo: str = "", base: str = "",
             focus: str = "bugs", post: bool = False, verify: bool = True) -> ToolResult:

@@ -213,8 +213,13 @@ def compose(b: dict[str, Any], mem=None, router=None) -> str:
     parts = [_("{greeting}, welcome back.", greeting=b["greeting"])]
     if mo and mo.get("weather"):
         parts.append(mo["weather"] + ".")
-    if b["followups"]:
-        parts.append(b["followups"][0].text)
+    # A reminder (from mail) is written for the user and can be read out. An "ask" or unfinished-work note is
+    # ALICE's own note to itself in the model's words ("Ask how ... went."), so the fallback only says one is there.
+    remind = [f for f in b["followups"] if f.kind == "remind"]
+    if remind:
+        parts.append(remind[0].text)
+    elif b["followups"]:
+        parts.append(_("There is something I wanted to ask you about."))
     if b["events"]:
         parts.append(_("You have {n} things on your calendar today, the first is {first}.", n=len(b["events"]), first=b["events"][0]))
     if b["mail"]:

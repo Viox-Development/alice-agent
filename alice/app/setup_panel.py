@@ -217,13 +217,13 @@ class SetupPanel:
         weights = ranking.load_weights()
         role = str(d.get("role", ""))
         if role and role not in ranking.DEFAULT_WEIGHTS:  # also on reset: unknown role was a KeyError
-            return {"ok": False, "error": f"bilinmeyen rol: {role}"}
+            return {"ok": False, "error": _("unknown role: {role}", role=role)}
         if d.get("reset"):
             weights = {r: dict(w) for r, w in ranking.DEFAULT_WEIGHTS.items()} if not role else \
                 {**weights, role: dict(ranking.DEFAULT_WEIGHTS[role])}
         else:
             if not role:
-                return {"ok": False, "error": "rol gerekli"}
+                return {"ok": False, "error": _("pick a role")}
             new = d.get("weights") or {}
             if not isinstance(new, dict):
                 return {"ok": False, "error": _("the weights must map metric → number")}
@@ -284,7 +284,7 @@ class SetupPanel:
         from alice.providers import chatgpt
 
         if not chatgpt.use(str(d.get("key") or "")):
-            return {"ok": False, "error": "hesap yok"}
+            return {"ok": False, "error": _("no such account")}
         self._chatgpt_reset()
         return {"ok": True}
 
@@ -443,7 +443,7 @@ class SetupPanel:
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f"{name.replace('-', '_')}.py"
         if path.exists():
-            return {"ok": False, "error": f"zaten var: {path}"}
+            return {"ok": False, "error": _("already exists: {path}", path=path)}
         path.write_text(plugins.TEMPLATE.format(name=name.replace("-", "_")), encoding="utf-8")
         try:
             open_file(path)
