@@ -6,6 +6,7 @@ Offline: httpx, the release and the download are faked."""
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
 import os
@@ -26,21 +27,24 @@ def home(tmp_path, monkeypatch):
     return h
 
 
+# Both builders give the same bytes on every call: the release fixture builds the archive once for checksums.txt
+# and again for the download, so a timestamp (gzip header mtime, zip entry date) that crossed a second made the
+# checksum differ.
 def tar_blob(files: dict[str, bytes]) -> bytes:
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+    with tarfile.open(fileobj=buf, mode="w") as t:
         for name, data in files.items():
             info = tarfile.TarInfo(name)
             info.size = len(data)
             t.addfile(info, io.BytesIO(data))
-    return buf.getvalue()
+    return gzip.compress(buf.getvalue(), mtime=0)
 
 
 def zip_blob(files: dict[str, bytes]) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         for name, data in files.items():
-            z.writestr(name, data)
+            z.writestr(zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0)), data)
     return buf.getvalue()
 
 
