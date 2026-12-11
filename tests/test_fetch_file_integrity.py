@@ -134,3 +134,19 @@ def test_reserve_skips_a_part_file_another_process_created(tmp_path, monkeypatch
     got = ff._reserve(tmp_path, "x.bin")
     assert got == tmp_path / "x (1).bin" and len(calls) == 2
     assert (tmp_path / "x (1).bin.part").exists()
+
+
+def test_reserve_keeps_the_file_inside_the_download_folder(tmp_path):
+    from alice.tools import fetch_file as ff
+
+    folder = tmp_path / "dl"
+    folder.mkdir()
+    p = ff._reserve(folder, "report.pdf")
+    assert p.parent == folder.resolve() and p.with_name("report.pdf.part").exists()
+    # a name that would point outside (here through a link in the folder) is refused, nothing is created outside
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (folder / "escape.part").symlink_to(outside / "x.part")
+    with pytest.raises(ValueError, match="leave the download folder"):
+        ff._reserve(folder, "escape")
+    assert not (outside / "x.part").exists()

@@ -8,6 +8,7 @@ downloaded directly here. Links that need login (a page, or a 401/403 response) 
 
 from __future__ import annotations
 
+import os
 import re
 import threading
 import time
@@ -75,14 +76,19 @@ def _unique(folder: Path, name: str) -> Path:
 
 def _reserve(folder: Path, name: str) -> Path:
     """Pick a free name and create its .part file at once, so two downloads of the same name can't share a file."""
+    base = os.path.realpath(folder)
     with _LOCK:
         while True:
-            p = _unique(folder, name)
+            # The name comes from the server. _safe already removes separators and leading dots; this makes sure
+            # the file really lands in the folder whatever the name turns into (a link inside the folder included).
+            part = os.path.realpath(os.path.join(base, _unique(folder, name).name + ".part"))
+            if not part.startswith(base + os.sep):
+                raise ValueError(f"the file name would leave the download folder: {name}")
             try:
-                p.with_name(p.name + ".part").touch(exist_ok=False)
+                Path(part).touch(exist_ok=False)
             except FileExistsError:  # another process took it between the check and the create
                 continue
-            return p
+            return Path(part[: -len(".part")])
 
 
 def _length(headers: Any) -> int:
