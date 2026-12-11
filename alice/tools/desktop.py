@@ -484,6 +484,11 @@ def open_app(target: str) -> str:
         # kept pressing Enter in it (the missing Sonora-Setup.exe; the file had been downloaded as e.exe).
         raise ToolError(missing_file(path))
     if IS_WIN:
+        if target.lower().startswith("shell:appsfolder"):
+            # Before the URI check: URI_RX also matches "shell:", so this branch was never reached. Store apps are
+            # opened through explorer.exe, as match_start_app's results are below.
+            subprocess.Popen(["explorer.exe", target])
+            return f"opened: {target}"
         if URI_RX.match(target):
             # ms-settings:nightlight, mailto:, steam:// ...: open directly; via search, Settings took 42 sec to open.
             os.startfile(target)  # type: ignore[attr-defined]
@@ -491,9 +496,6 @@ def open_app(target: str) -> str:
         p = Path(os.path.expandvars(target)).expanduser()
         if p.exists() or "://" in target or shutil.which(target):
             os.startfile(str(p) if p.exists() else (shutil.which(target) or target))  # type: ignore[attr-defined]
-            return f"opened: {target}"
-        if target.lower().startswith("shell:appsfolder"):
-            subprocess.Popen(["explorer.exe", target])
             return f"opened: {target}"
         lnk = _start_menu_lookup(target)
         if lnk:
