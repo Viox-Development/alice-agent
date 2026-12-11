@@ -21,6 +21,8 @@ from typing import Any, Callable, Protocol
 import psutil
 
 Row = tuple[str, float | None, str | None]
+LHM_EVERY = 60.0    # seconds between LibreHardwareMonitor reads while it answers
+LHM_RETRY = 600.0   # seconds before asking again after it did not answer (it may start after ALICE at login)
 
 
 class Monitor(Protocol):
@@ -240,10 +242,10 @@ class PCMonitor:
         self.top_n = top_n
         self.processes: set[str] = set()  # process names in the last collection (for mode detection)
         self._nvidia = shutil.which("nvidia-smi")
-        self._lhm = sys.platform == "win32"  # disabled on first failure
+        self._lhm = sys.platform == "win32"  # LibreHardwareMonitor is only asked on Windows
         # -inf: first measurement is taken immediately (monotonic() can be < 60 in the first 60s after boot)
         self._disk_at = float("-inf")
-        self._temps_at = float("-inf")
+        self._temps_at = float("-inf")  # next LibreHardwareMonitor read is allowed from this moment
         self._temps_last: list[Row] = []
         psutil.cpu_percent(interval=None)  # first call always returns 0, warm it up
 
@@ -295,19 +297,28 @@ class PCMonitor:
                 out.append(("pc.cpu.temp", max(cpu), None))
         if self._lhm and not out:
             # Each query spawns a PowerShell (~0.5s CPU): once a minute is sufficient rather than every 15s.
-            if time.monotonic() - self._temps_at >= 60:
-                self._temps_at = time.monotonic()
-                self._temps_last = self._lhm_temps()
+            # When it does not answer, ask again every 10 minutes instead of giving up for good: at login,
+            # LibreHardwareMonitor often starts after ALICE, and the CPU temperature never showed until a restart.
+            if time.monotonic() >= self._temps_at:
+                text = self._lhm_query()
+                self._temps_last = self._lhm_parse(text) if text else []
+                self._temps_at = time.monotonic() + (LHM_EVERY if text else LHM_RETRY)
             out += self._temps_last
         return out
 
-    def _lhm_temps(self) -> list[Row]:
+    def _lhm_query(self) -> str | None:
+        """Temperature sensors from LibreHardwareMonitor's WMI record ("identifier|value" lines); None if it is not
+        running or PowerShell failed."""
         ps = ("Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor -ErrorAction Stop | "
               "Where-Object {$_.SensorType -eq 'Temperature'} | ForEach-Object {\"$($_.Identifier)|$($_.Value)\"}")
-        text = _run(["powershell", "-NoProfile", "-Command", ps], timeout=8)
-        if not text:
-            self._lhm = False
-            return []
+        return _run(["powershell", "-NoProfile", "-Command", ps], timeout=8) or None
+
+    def _lhm_temps(self) -> list[Row]:
+        text = self._lhm_query()
+        return self._lhm_parse(text) if text else []
+
+    @staticmethod
+    def _lhm_parse(text: str) -> list[Row]:
         cpu = []
         for ident, _, v in (ln.partition("|") for ln in text.splitlines()):
             if "cpu" not in ident.lower():
