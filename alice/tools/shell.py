@@ -15,7 +15,6 @@ import sys
 import tempfile
 import threading
 import time
-import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -277,15 +276,17 @@ class RunCommand(Tool):
             raise ToolError("a background process can't take stdin/python; write the code to a file and run the file")
         if background:
             # The name used to be a timestamp: two processes started in the same millisecond wrote to one file
-            # and their output got mixed.
-            log = Path(tempfile.gettempdir()) / f"alice-bg-{int(time.time() * 1000)}-{uuid.uuid4().hex[:6]}.log"
+            # and their output got mixed. mkstemp makes a new file every time and opens it as 0600 on POSIX, like the
+            # foreground logs: open(..., "wb") left it 0644 in the shared temp folder, readable by other users.
+            fd, name = tempfile.mkstemp(prefix="alice-bg-", suffix=".log")
+            log = Path(name)
             kwargs: dict[str, Any] = {}
             if IS_WIN:
                 kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | NO_WINDOW  # type: ignore[attr-defined]
                 kwargs["startupinfo"] = hidden_startupinfo()
             else:
                 kwargs["start_new_session"] = True
-            with open(log, "wb") as fh:  # the child process gets its own copy; our handle must not leak
+            with os.fdopen(fd, "wb") as fh:  # the child process gets its own copy; our handle must not leak
                 pop = subprocess.Popen(argv, cwd=wd, stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                        env=env, **kwargs)
             procs: dict[int, BgProc] = ctx.state.setdefault("bg_procs", {})
