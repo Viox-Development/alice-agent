@@ -201,9 +201,10 @@ def apps(limit: int = 400) -> list[str]:
 
 
 def _linux_pc(fn) -> str:
-    """Lock/sleep on Linux through alice.home.pc (loginctl, systemctl); other systems are not supported."""
-    if not sys.platform.startswith("linux"):
-        raise ValueError("sadece Windows ve Linux")
+    """Lock/sleep on Linux and macOS through alice.home.pc (loginctl/systemctl, pmset); other systems are not
+    supported."""
+    if not sys.platform.startswith(("linux", "darwin")):
+        raise ValueError("lock and sleep work only on Windows, macOS and Linux")
     try:
         return fn()
     except (RuntimeError, OSError) as e:
