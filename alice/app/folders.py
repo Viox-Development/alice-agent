@@ -78,7 +78,7 @@ def listing(path: str, show_hidden: bool = False) -> dict[str, Any]:
     p = Path(path).expanduser() if path else Path.home()
     try:
         p = p.resolve()
-    except OSError:
+    except (OSError, ValueError):  # ValueError: a null byte in the path, which is_dir() below turns into "no such"
         pass  # keep the unresolved path
     if not p.is_dir():
         return {"ok": False, "error": _("no such folder: {path}", path=p)}
@@ -108,7 +108,8 @@ def listing(path: str, show_hidden: bool = False) -> dict[str, Any]:
 
 def make_dir(parent: str, name: str) -> dict[str, Any]:
     name = name.strip()
-    if not name or name in (".", "..") or any(c in name for c in '/\\:*?"<>|'):
+    # Control characters (a null byte crashes mkdir) are not allowed in Windows names either.
+    if not name or name in (".", "..") or any(c in '/\\:*?"<>|' or ord(c) < 32 for c in name):
         return {"ok": False, "error": _("invalid folder name")}
     base = Path(parent).expanduser()
     if not base.is_dir():
