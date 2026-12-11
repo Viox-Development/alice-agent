@@ -45,7 +45,7 @@ class Notes(Tool):
             return ToolResult("note taken")
         if action == "undo":
             n = notes.remove_last()
-            return ToolResult(f"silindi: {n.text}" if n else "silinecek not yok")
+            return ToolResult(f"deleted: {n.text}" if n else "no note to delete")
         try:
             t0, t1 = parse_time(since), parse_time(until)
         except ValueError as e:
