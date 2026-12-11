@@ -2054,14 +2054,13 @@ class Agent:
             else:
                 break
         old = self.messages[1:cut]
-        if not old:
-            # It grew too big even within a single turn: shorten the large tool outputs.
-            changed = False
+        if limit and estimate_tokens(self.messages[cut:]) > budget:
+            # Even the newest step alone does not fit the narrow model (one huge tool output): summarizing what comes
+            # before it cannot make the conversation fit, so the large tool outputs in the kept part are shortened too.
+            # This used to sit under "if not old", which never ran: every cut point is past messages[1].
             for m in self.messages[cut:]:
                 if m["role"] == "tool" and isinstance(m.get("content"), str) and len(m["content"]) > 3000:
                     m["content"] = truncate(m["content"], 3000)
-                    changed = True
-            return changed and bool(limit)
         self.ui.info(_("the context grew, summarizing..."))
         # First try: ask for the summary on top of the conversation itself (same system, tools and messages as the
         # main thread, the instruction appended at the end). The whole history is then read from the prompt cache
