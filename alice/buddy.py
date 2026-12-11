@@ -196,7 +196,9 @@ def level(xp: int) -> int:
     return int(math.sqrt(max(0, xp) / 5)) + 1
 
 
-def _soul(st: dict[str, Any], bones: Bones, router: Any = None) -> None:
+def _soul(st: dict[str, Any], bones: Bones, router: Any = None, seed: str | None = None) -> None:
+    """Name and persona, once. A fallback name comes from the seed the bones were rolled from, so a reroll can
+    bring a new name too."""
     if st.get("name"):
         return
     name, persona = "", ""
@@ -214,7 +216,7 @@ def _soul(st: dict[str, Any], bones: Bones, router: Any = None) -> None:
             persona = str(data.get("persona") or "").strip()[:200]
         except Exception:  # noqa: BLE001 - from list if no model
             pass
-    rng = random.Random(hashlib.sha256((user_seed() + "|ad").encode()).digest())
+    rng = random.Random(hashlib.sha256(((seed or user_seed()) + "|ad").encode()).digest())
     st["name"] = name or rng.choice(NAMES)
     st["persona"] = persona or (_("A curious, slightly mischievous {species}.") if bones.stats["KAOS"] > 50 else
                                 _("A curious, rather calm {species}.")).format(species=label(SPECIES_EN, bones.species))
@@ -315,7 +317,7 @@ def act(action: str, value: str = "", path: Path | None = None, now: float | Non
             st.pop("name", None)
             st.pop("persona", None)
             bones = roll(new_seed)
-            _soul(st, bones)
+            _soul(st, bones, seed=new_seed)
             out = _("A new friend joined! Species: {species} ({rarity}), name: {name}.", species=label(SPECIES_EN, bones.species),
                     rarity=label(RARITY_EN, bones.rarity), name=st["name"])
         else:
