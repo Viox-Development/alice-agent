@@ -68,7 +68,8 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setattr(cliproxy, "start_in_background", lambda install=False, version="": None)
     from alice import plugins
 
-    # Loaded plugins are module state: a plugin a test loaded from its own ALICE_HOME must not show up in the next test.
+    # Loaded plugins are module state: one test's scaffold plugin ("hava_durumu") showed up in the setup panel's
+    # plugin list of a later test on the same worker.
     monkeypatch.setattr(plugins, "_ACTIVE", [])
     monkeypatch.setattr(plugins, "_ERRORS", [])
     for k in ("GEMINI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "NVIDIA_API_KEY", "CEREBRAS_API_KEY",
