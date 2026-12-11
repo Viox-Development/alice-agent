@@ -152,7 +152,10 @@ def card(path: Path, kind: str) -> Project:
     if git.is_dir():
         try:
             head = (git / "HEAD").read_text(encoding="utf-8", errors="replace").strip()
-            pr.branch = head.rsplit("/", 1)[-1] if head.startswith("ref:") else head[:7]
+            if head.startswith("ref:"):  # "ref: refs/heads/feature/login" -> "feature/login"
+                pr.branch = head[4:].strip().removeprefix("refs/heads/")
+            else:
+                pr.branch = head[:7]
         except OSError:
             pass  # branch stays unknown
         try:
