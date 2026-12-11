@@ -240,6 +240,8 @@ def test_command_source_timeout_capped_at_two_minutes(workdir, monkeypatch):
     seen = []
     monkeypatch.setattr(mon.subprocess, "run",
                         lambda argv, **kw: seen.append(kw["timeout"]) or subprocess.CompletedProcess(argv, 0, b"", b""))
+    # A fresh CI machine can have a monotonic clock below `every`, which would skip the first run.
+    monkeypatch.setattr(mon.time, "monotonic", lambda: 1_000_000.0)
     Monitor._source(make_ctx(workdir), watcher(kind="command", target="x", every=300.0))()
     assert seen == [120]
 
