@@ -60,8 +60,8 @@ DANGEROUS = [
     r"Set-ExecutionPolicy\s+Unrestricted", r"netsh\s+advfirewall\s+set\s+.*off",
     # Running a script straight from the internet: "curl ... | sudo bash", "irm ... | iex",
     # "iex (irm ...)", 'bash -c "$(curl ...)"'.
-    r"\b(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n;&]*\|\s*(sudo\s+(-\S+\s+)*)?"
-    r"(sh|bash|zsh|dash|ksh|fish|iex|Invoke-Expression|pwsh|powershell)\b",
+    (r"\b(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n;&]*\|\s*(sudo\s+(-\S+\s+)*)?"
+     r"(sh|bash|zsh|dash|ksh|fish|iex|Invoke-Expression|pwsh|powershell)\b"),  # one pattern over two lines
     r"\b(iex|Invoke-Expression)\b[^\n]*\b(curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|DownloadString)\b",
     r"\b(sh|bash|zsh|dash|ksh)\b[^\n]*(<\(|\$\()\s*(curl|wget)\b",
 ]
