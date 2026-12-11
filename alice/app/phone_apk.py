@@ -33,6 +33,14 @@ def apk_path() -> Path:
     return folder() / "ALICE.apk"
 
 
+def _code(meta: dict[str, Any]) -> int:
+    """version_code as an int, or 0 when it is missing or not a whole number (the file comes from disk or a branch)."""
+    try:
+        return int(meta.get("version_code") or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def info() -> dict[str, Any] | None:
     """Version of the APK on the PC: {"version_code", "version_name", "size", "sha256"} or None."""
     try:
@@ -40,9 +48,9 @@ def info() -> dict[str, Any] | None:
         size = apk_path().stat().st_size
     except (OSError, ValueError):
         return None
-    if not isinstance(meta, dict) or int(meta.get("version_code") or 0) <= 0:
+    if not isinstance(meta, dict) or _code(meta) <= 0:
         return None
-    return {"version_code": int(meta["version_code"]), "version_name": str(meta.get("version_name") or ""),
+    return {"version_code": _code(meta), "version_name": str(meta.get("version_name") or ""),
             "size": size, "sha256": str(meta.get("sha256") or "")}
 
 
@@ -89,8 +97,11 @@ def refresh(force: bool = False, repo: Path | None = None) -> dict[str, Any] | N
         if not isinstance(meta, dict):
             _last["error"] = "no version.json on the android-apk branch"
             return info()
+        if _code(meta) <= 0:
+            _last["error"] = "the version.json on the android-apk branch has no valid version_code"
+            return info()
         cur = info()
-        if cur and cur["version_code"] >= int(meta.get("version_code") or 0):
+        if cur and cur["version_code"] >= _code(meta):
             _last["error"] = ""
             return cur
         apk = _blob(repo, "ALICE.apk")
