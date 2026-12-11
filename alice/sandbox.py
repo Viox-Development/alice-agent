@@ -28,6 +28,7 @@ the normal approval flow, in on mode an error is raised.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -41,12 +42,22 @@ IS_WIN = sys.platform == "win32"
 PERSONAL_DIRS = ("Downloads", "Desktop", "Documents", "Pictures", "Music", "Videos", "OneDrive", ".ssh", ".config")
 MODES = ("off", "auto", "on")
 _probe: dict[str, Any] = {}
+_warned: set[str] = set()
+log = logging.getLogger(__name__)
 
 
 def mode(ctx: Any) -> str:
+    """[agent] sandbox, read without regard to case or spaces ("On" is "on"). An unknown value means "auto" and is
+    logged once, so a typo that turns the sandbox down from "on" doesn't go unnoticed."""
     agent = getattr(getattr(ctx, "config", None), "agent", None)
-    m = str(agent.get("sandbox", "auto")) if isinstance(agent, dict) else "auto"
-    return m if m in MODES else "auto"
+    raw = agent.get("sandbox", "auto") if isinstance(agent, dict) else "auto"
+    m = str(raw).strip().lower()
+    if m in MODES:
+        return m
+    if m not in _warned:
+        _warned.add(m)
+        log.warning("unknown [agent] sandbox value %r, using \"auto\" (expected off, auto or on)", raw)
+    return "auto"
 
 
 def network(ctx: Any) -> bool:
@@ -70,7 +81,7 @@ def backend() -> tuple[str, str]:
             try:
                 r = subprocess.run([exe, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "true"],
                                    capture_output=True, timeout=10)
-                res = ("bwrap", "" if r.returncode == 0 else f"bwrap does not work: {r.stderr.decode()[:160]}")
+                res = ("bwrap", "" if r.returncode == 0 else f"bwrap does not work: {r.stderr.decode(errors='replace')[:160]}")
             except (OSError, subprocess.SubprocessError) as e:
                 res = ("bwrap", f"bwrap does not work: {e}")
     _probe["result"] = res
@@ -103,6 +114,12 @@ def boxable(folder: Path) -> str:
             continue
         if p == d or d in p.parents:
             return (f"{p} can't be a sandbox area (personal folder: {d.name}); work in a project folder or give cwd")
+        # A folder that holds one of them can't be either: the sandbox could write inside it (ALICE's home moved
+        # into a project with ALICE_HOME would let a command rewrite config.toml), and on Windows the label would
+        # reach it too.
+        if p in d.parents:
+            return (f"{p} can't be a sandbox area (it contains a personal folder: {d}); work in a project folder "
+                    "or give cwd")
     return ""
 
 
