@@ -90,29 +90,31 @@ def sha256_of(path: Path) -> str:
 
 
 def _extract(archive: Path, dest: Path) -> None:
+    """Unpack into `dest`. The archive is unpacked into a scratch folder first, so a single top folder in the
+    archive (zip or tar) is moved up even when `dest` already holds the config, keys and accounts."""
     dest.mkdir(parents=True, exist_ok=True)
-    if archive.name.endswith(".zip"):
-        with zipfile.ZipFile(archive) as z:
-            z.extractall(dest)
-        return
-    with tarfile.open(archive) as t:
-        if hasattr(tarfile, "data_filter"):
-            # "data" filter: rejects absolute paths, "..", links outside folder, device files, and setuid.
-            t.extractall(dest, filter="data")
-        else:  # pragma: no cover - older Python without filter: perform the same checks manually
-            root = dest.resolve()
-            for m in t.getmembers():
-                target = (dest / m.name).resolve()
-                if (not (m.isfile() or m.isdir()) or os.path.isabs(m.name)
-                        or (target != root and root not in target.parents)):
-                    raise ValueError(f"unsafe entry in the archive: {m.name}")
-            t.extractall(dest)
-    # If tar archive contains a single directory, move contents up
-    entries = list(dest.iterdir())
-    if len(entries) == 1 and entries[0].is_dir():
-        for child in entries[0].iterdir():
-            shutil.move(str(child), str(dest / child.name))
-        entries[0].rmdir()
+    with tempfile.TemporaryDirectory(prefix=".unpack-", dir=dest.parent) as tmp:
+        out = Path(tmp)
+        if archive.name.endswith(".zip"):
+            with zipfile.ZipFile(archive) as z:
+                z.extractall(out)
+        else:
+            with tarfile.open(archive) as t:
+                if hasattr(tarfile, "data_filter"):
+                    # "data" filter: rejects absolute paths, "..", links outside folder, device files, and setuid.
+                    t.extractall(out, filter="data")
+                else:  # pragma: no cover - older Python without filter: perform the same checks manually
+                    root = out.resolve()
+                    for m in t.getmembers():
+                        target = (out / m.name).resolve()
+                        if (not (m.isfile() or m.isdir()) or os.path.isabs(m.name)
+                                or (target != root and root not in target.parents)):
+                            raise ValueError(f"unsafe entry in the archive: {m.name}")
+                    t.extractall(out)
+        entries = list(out.iterdir())
+        top = entries[0] if len(entries) == 1 and entries[0].is_dir() else out
+        # Copy over what is there: files are replaced, folders are merged, nothing already in dest is removed.
+        shutil.copytree(top, dest, dirs_exist_ok=True)
 
 
 def _write_config(home: Path, keys: dict[str, str]) -> None:

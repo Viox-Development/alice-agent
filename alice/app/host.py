@@ -190,13 +190,14 @@ class AppHost:
     def publish(self) -> None:
         """Write address to app.json. Called again when the phone bridge replaces the shared state token with its
         own persistent token; open window switches to the new address."""
-        if self.server is None:
-            return
-        try:
-            info_path().write_text(json.dumps({"url": self.server.url, "pid": os.getpid()}), encoding="utf-8")
-            restarting_path().unlink(missing_ok=True)
-        except OSError:
-            pass  # the window finds the server by port instead
+        with self._lock:  # stop() sets _stopped under this lock: never write app.json after stop
+            if self.server is None or self._stopped:
+                return
+            try:
+                info_path().write_text(json.dumps({"url": self.server.url, "pid": os.getpid()}), encoding="utf-8")
+                restarting_path().unlink(missing_ok=True)
+            except OSError:
+                pass  # the window finds the server by port instead
 
     @property
     def busy(self) -> bool:
