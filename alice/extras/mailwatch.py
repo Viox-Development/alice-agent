@@ -13,6 +13,7 @@ not done automatically, only offered if asked.
 from __future__ import annotations
 
 import json
+import math
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -62,6 +63,8 @@ def extract(router, sender: str, subject: str, body: str, today: datetime) -> di
         due = datetime.fromisoformat(str(data["due"]).strip())
     except ValueError:
         return None
+    if due.tzinfo is not None:  # "...T23:59+03:00": compare in local time, an aware date can't meet `today`
+        due = due.astimezone().replace(tzinfo=None)
     horizon = 60 if data["kind"] == "bill" else 200  # bills are monthly: a "son ödeme" over 2 months away is misread
     if due.date() < today.date() or due > today + timedelta(days=horizon):
         return None
@@ -77,10 +80,29 @@ def remind_at(item: dict[str, Any], now: datetime) -> float:
 
 
 def reminder_text(item: dict[str, Any]) -> str:
-    when = item["due"].strftime("%d.%m") + (item["due"].strftime(" %H:%M") if item["due"].hour else "")
+    due = item["due"]
+    when = due.strftime("%d.%m") + (due.strftime(" %H:%M") if due.hour or due.minute else "")
     if item["kind"] == "bill":
         return f"{item['title']} son ödeme {when}" + (f", {item['amount']}" if item["amount"] else "") + "."
     return f"{item['title']}: {when}."
+
+
+def load_state(path: Path) -> dict[str, Any]:
+    """The state file, with anything of the wrong shape dropped, so a damaged file never stops the scan."""
+    try:
+        st = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        st = {}
+    if not isinstance(st, dict):
+        st = {}
+    try:
+        last = float(st.get("last") or 0)
+    except (TypeError, ValueError):
+        last = 0.0
+    st["last"] = last if math.isfinite(last) else 0.0  # "Infinity" would otherwise never be two hours ago
+    seen = st.get("seen")
+    st["seen"] = [x for x in seen if isinstance(x, str)] if isinstance(seen, list) else []
+    return st
 
 
 def messages(cfg, query: str = QUERY, client: Any = None) -> list[tuple[str, str, str, str, str]]:
@@ -105,13 +127,10 @@ def scan(cfg, router, mem, notify: Callable[[str, str], bool], now: float | None
     """If it is time, scan for new mails; return the texts of the reminders added."""
     now = time.time() if now is None else now
     path = path or state_path()
-    try:
-        st = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        st = {}
-    if router is None or mem is None or (not force and now - float(st.get("last") or 0) < EVERY):
+    st = load_state(path)
+    if router is None or mem is None or (not force and now - st["last"] < EVERY):
         return []
-    seen = set(st.get("seen") or [])
+    seen = set(st["seen"])
     today = datetime.fromtimestamp(now)
     added = []
     query = QUERY if st.get("last") else QUERY.replace("newer_than:3d", "newer_than:30d")  # first scan: last month

@@ -35,8 +35,16 @@ from alice.tools.base import DANGER, EXEC, READ, WRITE, Tool, ToolContext, ToolE
 log = logging.getLogger(__name__)
 
 PROTOCOL_VERSION = "2025-06-18"
+MAX_PAGES = 100  # tools/list pages: a server that always sends a nextCursor must not hold start-up forever
 # Irreversible actions (merging PRs, deleting files/branches/repos, closing): ask for approval even in auto mode.
-_DANGER_NAME = re.compile(r"(^|_)(merge|delete|remove|drop|destroy|close|archive|transfer|force)", re.I)
+_DANGER_WORDS = ("merge", "delete", "remove", "drop", "destroy", "close", "archive", "transfer", "force")
+# Word breaks in tool names: separators (delete_file, branch-delete, page.delete) and case changes (repoDelete,
+# APIDelete). Only "_" counted before, so kebab-case and camelCase delete tools ran without asking in auto mode.
+_WORD_BREAK = re.compile(r"[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+
+
+def _is_danger(name: str) -> bool:
+    return any(w.lower().startswith(_DANGER_WORDS) for w in _WORD_BREAK.split(name) if w)
 
 
 class MCPError(Exception):
@@ -169,8 +177,12 @@ class MCPServer:
         finally:
             self._pending.pop(rid, None)
         if "error" in box:
-            raise MCPError(f"{self.name}: {box['error'].get('message', box['error'])}")
-        return box.get("result", {})
+            err = box["error"]
+            raise MCPError(f"{self.name}: {err.get('message', err) if isinstance(err, dict) else err}")
+        result = box.get("result", {})
+        if not isinstance(result, dict):
+            raise MCPError(f"{self.name}: {method} answered with {type(result).__name__}, not an object")
+        return result
 
     def notify(self, method: str, params: dict[str, Any] | None = None) -> None:
         self._write({"jsonrpc": "2.0", "method": method, "params": params or {}})
@@ -179,12 +191,16 @@ class MCPServer:
     def list_tools(self) -> list[dict[str, Any]]:
         tools: list[dict[str, Any]] = []
         cursor = None
-        while True:
+        seen: set[str] = set()
+        for _page in range(MAX_PAGES):
             res = self.request("tools/list", {"cursor": cursor} if cursor else {})
-            tools += res.get("tools", [])
+            page = res.get("tools")
+            tools += page if isinstance(page, list) else []
             cursor = res.get("nextCursor")
-            if not cursor:
-                return tools
+            if not cursor or not isinstance(cursor, str) or cursor in seen:  # a cursor seen before loops forever
+                break
+            seen.add(cursor)
+        return tools
 
     def list_resources(self) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
@@ -215,15 +231,17 @@ class MCPTool(Tool):
         self.server = server
         self.remote_name = spec["name"]
         self.name = f"mcp__{_safe(server.name)}__{_safe(spec['name'])}"[:64]
-        self.description = f"[MCP: {server.name}] " + (spec.get("description") or spec["name"])[:1000]
-        schema = spec.get("inputSchema") or {"type": "object", "properties": {}}
+        desc = spec.get("description")
+        self.description = f"[MCP: {server.name}] " + (desc if isinstance(desc, str) and desc else spec["name"])[:1000]
+        schema = spec.get("inputSchema")
+        schema = dict(schema) if isinstance(schema, dict) else {}
         schema.setdefault("type", "object")
         schema.setdefault("properties", {})
         self.parameters = schema
         ann = spec.get("annotations") or {}
         if ann.get("readOnlyHint") and getattr(server, "trust_annotations", False):
             self.risk = READ
-        elif _DANGER_NAME.search(spec["name"]):
+        elif _is_danger(spec["name"]):
             self.risk = DANGER
         elif ann.get("readOnlyHint"):
             # The server sets the "read-only" tag itself. An untrusted server could use it to mark a write tool
@@ -241,7 +259,10 @@ class MCPTool(Tool):
         except MCPError as e:
             raise ToolError(str(e)) from e
         texts, images = [], []
-        for part in res.get("content") or []:
+        content = res.get("content")
+        for part in content if isinstance(content, list) else []:
+            if not isinstance(part, dict):
+                continue
             if part.get("type") == "text":
                 texts.append(part.get("text", ""))
             elif part.get("type") == "image" and part.get("data"):
@@ -254,24 +275,45 @@ class MCPTool(Tool):
         return ToolResult("\n".join(texts) or "(empty result)", images=images, is_error=bool(res.get("isError")))
 
 
+def _valid_spec(spec: Any) -> bool:
+    return isinstance(spec, dict) and isinstance(spec.get("name"), str) and bool(spec["name"].strip())
+
+
+def _unique_name(name: str, taken: set[str]) -> str:
+    """Two tools can end up with one name after _safe() and the 64-character cut ("a.b" and "a_b"); the later one
+    used to replace the earlier one silently. Give it a numbered name instead."""
+    out, n = name, 2
+    while out in taken:
+        suffix = f"_{n}"
+        out, n = name[: 64 - len(suffix)] + suffix, n + 1
+    taken.add(out)
+    return out
+
+
 def load_mcp(config: Config, emit: Callable[[str], None] = lambda s: None) -> tuple[list[MCPServer], list[Tool]]:
     servers: list[MCPServer] = []
     tools: list[Tool] = []
+    taken: set[str] = set()
     for name, spec in (config.data.get("mcp", {}).get("servers") or {}).items():
-        if spec.get("enabled", True) is False or not spec.get("command"):
+        if not isinstance(spec, dict) or spec.get("enabled", True) is False or not spec.get("command"):
             continue
-        srv = MCPServer(name, spec["command"], spec.get("args"), spec.get("env"), float(spec.get("timeout", 60)))
-        srv.trust_annotations = spec.get("trust_annotations") is True
+        srv: MCPServer | None = None
         try:
+            srv = MCPServer(name, spec["command"], spec.get("args"), spec.get("env"), float(spec.get("timeout", 60)))
+            srv.trust_annotations = spec.get("trust_annotations") is True
             srv.start()
-            found = srv.list_tools()
-        except (MCPError, OSError) as e:
+            found = [t for t in srv.list_tools() if _valid_spec(t)]
+            made = [MCPTool(srv, t) for t in found]
+        except Exception as e:  # noqa: BLE001 - one broken server or setting must not stop ALICE from starting
             emit(_("MCP '{name}' could not start: {e}", name=name, e=e))
-            srv.close()
+            if srv is not None:
+                srv.close()
             continue
+        for t in made:
+            t.name = _unique_name(t.name, taken)
         servers.append(srv)
-        tools += [MCPTool(srv, t) for t in found]
-        emit(_("MCP '{name}' connected: {n} tools", name=name, n=len(found)))
+        tools += made
+        emit(_("MCP '{name}' connected: {n} tools", name=name, n=len(made)))
     return servers, tools
 
 
