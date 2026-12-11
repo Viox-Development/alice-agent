@@ -400,3 +400,31 @@ def test_app_state_config_shows_the_brain_chain_as_names(tmp_path, state):
 def test_app_state_config_keeps_a_single_model_name(tmp_path, state):
     cfg = SimpleNamespace(roles={"brain": "ollama:qwen3:8b"})
     assert "Model: ollama:qwen3:8b" in AppState().run(ToolContext(cwd=tmp_path, config=cfg), section="config").text
+
+
+def test_service_log_includes_stderr_of_a_moved_command(ctx, state, tmp_path):
+    # A command moved to the background keeps its stderr in a separate file; the error lived only there.
+    ctx.state["bg_procs"] = {51: bg(tmp_path, 51, "pip install x", "Collecting x\n", code=1,
+                                    err="ERROR: No matching distribution found for x\n")}
+    text = ServiceDiagnose().run(ctx, service="51").text
+    assert "Collecting x\n[stderr]\nERROR: No matching distribution found for x" in text
+
+
+def test_service_log_with_only_stderr_is_not_reported_missing(ctx, state, tmp_path):
+    ctx.state["bg_procs"] = {52: bg(tmp_path, 52, "tool", None, code=1, err="Traceback: boom\n")}
+    text = ServiceDiagnose().run(ctx, service="52").text
+    assert "Traceback: boom" in text and "(log file not found)" not in text
+
+
+def test_service_unknown_pid_says_so(ctx, state, tmp_path):
+    ctx.state["bg_procs"] = {53: bg(tmp_path, 53, "server", "up")}
+    text = ServiceDiagnose().run(ctx, service="99").text
+    assert "No background process with PID 99." in text
+    assert "### Background process logs" not in text and "PID 53" not in text
+
+
+@pytest.mark.parametrize("tail", [0, -5])
+def test_service_tail_lines_below_one_shows_the_last_line(ctx, state, tmp_path, tail):
+    ctx.state["bg_procs"] = {54: bg(tmp_path, 54, "loop", "a\nb\nc\nd\ne\nf\n")}
+    text = ServiceDiagnose().run(ctx, service="54", tail_lines=tail).text
+    assert text.endswith("---\nf")
