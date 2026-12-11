@@ -95,7 +95,11 @@ def heal(log: Callable[[str], None] = lambda s: None, run=subprocess.run) -> lis
     """Install missing packages if any. Returns what was installed (empty if nothing was missing or install failed)."""
     if not (REPO / "pyproject.toml").exists():
         return []
-    lack = missing()
+    try:
+        lack = missing()
+    except (ValueError, OSError) as e:  # broken TOML, merge conflict markers, not UTF-8: log, don't crash the thread
+        log(f"could not read pyproject.toml: {e}")
+        return []
     if not lack:
         return []
     names = sorted({n for v in lack.values() for n in v})

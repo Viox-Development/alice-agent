@@ -229,12 +229,32 @@ def type_text(text: str) -> None:
             pass
 
 
+def split_keys(keys: str, alias: dict[str, str] | None = None) -> list[str]:
+    """Split a combination such as 'ctrl+shift+t' into key names (lower case, spaces dropped, aliases applied).
+    A '+' standing where a key is expected, with no key name right after it, is the plus key itself: 'ctrl++' is
+    ctrl and plus (zoom in), '+' alone is plus. Splitting on every '+' dropped it, so 'ctrl++' pressed only ctrl
+    and '+' pressed nothing. A doubled separator between two names stays a typo: 'alt++tab' is alt and tab."""
+    names: list[str] = []
+    want_key = True
+    toks = re.findall(r"\+|[^+]+", keys.replace(" ", "").lower())
+    for i, tok in enumerate(toks):
+        if tok == "+":
+            nxt = toks[i + 1] if i + 1 < len(toks) else "+"
+            if not want_key or nxt != "+":
+                want_key = True  # a separator (or a doubled one before the next key name)
+                continue
+        names.append((alias or {}).get(tok, tok))
+        want_key = False
+    return names
+
+
 def press_keys(keys: str) -> None:
     pg = _pyautogui()
-    parts = [k.strip().lower() for k in keys.replace(" ", "").split("+") if k.strip()]
     alias = {"control": "ctrl", "cmd": "command", "win": "win", "windows": "win", "return": "enter",
              "esc": "escape", "del": "delete", "pgup": "pageup", "pgdn": "pagedown"}
-    parts = [alias.get(p, p) for p in parts]
+    parts = split_keys(keys, alias)
+    if not parts:
+        raise ToolError("no key given")
     if len(parts) == 1:
         pg.press(parts[0])
     else:
@@ -262,7 +282,7 @@ def press_keys_game(keys: str, seconds: float | None = None) -> None:
     from pyautogui import _pyautogui_win as pw
 
     alias = {"control": "ctrl", "windows": "win", "return": "enter", "esc": "escape", "del": "delete"}
-    names = [alias.get(k.strip().lower(), k.strip().lower()) for k in keys.replace(" ", "").split("+") if k.strip()]
+    names = split_keys(keys, alias)
     if not names:
         raise ToolError("no key given")
     vks = []
@@ -305,7 +325,9 @@ def hold_keys(keys: str, seconds: float) -> None:
     """Hold keys such as 'shift+w' down together, then release them in reverse order: running, walking in games."""
     pg = _pyautogui()
     alias = {"control": "ctrl", "win": "win", "windows": "win", "return": "enter", "esc": "escape"}
-    parts = [alias.get(k.strip().lower(), k.strip().lower()) for k in keys.replace(" ", "").split("+") if k.strip()]
+    parts = split_keys(keys, alias)
+    if not parts:
+        raise ToolError("no key given")
     try:
         for k in parts:
             pg.keyDown(k)
