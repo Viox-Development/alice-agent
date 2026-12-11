@@ -66,9 +66,12 @@ def open_pr(team: Any) -> str:
         wt = repo_root(Path(team.cwd))
         if _git(wt, "status", "--porcelain").stdout.strip():
             _git(wt, "add", "-A", "--", ".", ":(exclude).alice-team")  # keep agents' worktrees out of the PR
-            r = _git(wt, *IDENT, "commit", "-q", "-m", f"ALICE projesi: {team.title[:60]}")
-            if r.returncode != 0:
-                return f"could not open the PR: commit failed ({(r.stderr or r.stdout).strip()[:200]})"
+            # Only agents' worktrees in .alice-team may be dirty: then nothing is staged and the commits the agents
+            # already made still go into the PR.
+            if _git(wt, "diff", "--cached", "--quiet").returncode != 0:
+                r = _git(wt, *IDENT, "commit", "-q", "-m", f"ALICE projesi: {team.title[:60]}")
+                if r.returncode != 0:
+                    return f"could not open the PR: commit failed ({(r.stderr or r.stdout).strip()[:200]})"
         ahead = _git(wt, "rev-list", "--count", f"{team.pr_sha}..HEAD").stdout.strip()
         if ahead in ("", "0"):
             return "PR not opened: no changes in the project"
