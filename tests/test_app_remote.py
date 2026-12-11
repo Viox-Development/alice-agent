@@ -130,7 +130,7 @@ def test_status_now_block_is_cached(monkeypatch):
 
 
 def test_status_still_opens_when_the_database_fails(monkeypatch):
-    import alice.core.store as store_mod
+    from alice.core import store as store_mod
 
     _quiet_extras(monkeypatch)
 
