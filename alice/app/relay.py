@@ -54,11 +54,15 @@ def settings() -> dict[str, str] | None:
 def save_settings(url: str, key: str) -> None:
     p = settings_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"url": url.rstrip("/"), "key": key}, indent=2), encoding="utf-8")
+    # The key is written into a file that is private from the start: writing first and chmod-ing after left it
+    # readable by every local user (umask 022 gives 0644) for that moment, or for good when chmod failed.
     try:
-        p.chmod(0o600)
+        p.chmod(0o600)  # an existing file from an older version may be 0644: tighten it before the key goes in
     except OSError:
-        pass  # Windows: chmod is not supported; the file is in the user's folder
+        pass  # missing yet, or Windows (no chmod); the file is in the user's folder
+    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(json.dumps({"url": url.rstrip("/"), "key": key}, indent=2))
     _hide(p)
 
 
