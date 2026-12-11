@@ -220,6 +220,7 @@ def test_youtube_search_parses_titles_and_skips_duplicates():
                     ("Bad \\x escape", "ccccccccccc")]
     (req,) = seen
     assert req.url.params["search_query"] == "Coldplay Yellow" and req.url.params["hl"] == "tr"
+    assert req.url.params["gl"] == "TR"
     assert "Mozilla" in req.headers["user-agent"]
 
 
@@ -250,6 +251,25 @@ def test_youtube_search_expired_cache_fetches_again_and_closes_its_client(monkey
 
     monkeypatch.setattr(extras.httpx, "Client", OwnClient)
     assert extras.youtube_search("q") == [("new", "nnnnnnnnnnn")]
+    assert closed == [True]
+
+
+def test_youtube_search_closes_its_own_client_on_error(monkeypatch):
+    closed: list[bool] = []
+
+    class Broken:
+        def __init__(self, **kw):
+            pass
+
+        def get(self, *a, **k):
+            raise httpx.ConnectError("offline")
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(extras.httpx, "Client", Broken)
+    with pytest.raises(httpx.ConnectError):
+        extras.youtube_search("q")
     assert closed == [True]
 
 
