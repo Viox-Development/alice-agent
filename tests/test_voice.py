@@ -1216,6 +1216,26 @@ def test_vocab_memory_names_picks_names_in_the_middle_of_sentences(monkeypatch):
     assert vocab.memory_names() == ["War", "Thunder", "Efe", "Discord", "DCS", "F-16", "Caucasus"]
 
 
+def test_vocab_memory_names_skips_every_sentence_start(monkeypatch):
+    from alice.voice import vocab
+
+    _fake_memory(monkeypatch, [
+        ("Efe is a close friend", "Plays War Thunder. Uses Discord every day! Likes DCS"),
+        ("Games", "Owns a joystick.\n- Flies the F-16 with Efe\n2. Prefers Caucasus maps"),
+    ])
+    # "Plays", "Uses" and "Likes" open sentences in the body, "Flies" and "Prefers" open lines after a bullet or a
+    # number: none of them is a name. The names inside the sentences are kept.
+    assert vocab.memory_names() == ["War", "Thunder", "Discord", "DCS", "F-16", "Efe", "Caucasus"]
+
+
+def test_vocab_memory_names_sentence_end_inside_quotes(monkeypatch):
+    from alice.voice import vocab
+
+    _fake_memory(monkeypatch, [("Notes", 'he said "it works." Then asked about Steam?) Maybe on Discord')])
+    # A sentence can end inside quotes or brackets: "Then" and "Maybe" start sentences, so they are not names.
+    assert vocab.memory_names() == ["Steam", "Discord"]
+
+
 def test_vocab_memory_names_counts_duplicates_once(monkeypatch):
     from alice.voice import vocab
 
