@@ -422,12 +422,12 @@ def _duration(seconds: float) -> str:
     if seconds >= 86400:
         return _("{n} days", n=round(seconds / 86400))
     if seconds >= 3600:
-        return f"{round(seconds / 3600)} sa"
-    return f"{max(1, round(seconds / 60))} dk"
+        return _("{n} hours", n=round(seconds / 3600))
+    return _("{n} min", n=max(1, round(seconds / 60)))
 
 
 def _cooldown_summary(cooldowns: Any, now: float | None = None) -> str:
-    """If any model is waiting, how much time is left ("3 gün", "2 sa", "15 dk"), otherwise empty. Proxy reports time
+    """If any model is waiting, how much time is left ("3 days", "2 hours", "15 min"), otherwise empty. Proxy reports time
     via `remaining_seconds` and `retry_at`; previously these were not read, and card displayed "beklemede · beklemede"."""
     if not cooldowns:
         return ""
@@ -467,7 +467,7 @@ def _account_error(f: dict[str, Any]) -> tuple[bool, str]:
     if str(f.get("status") or "").lower() == "error" or f.get("unavailable"):
         if f.get("quota_blocked") or _cooldown_summary(f.get("cooldowns")):
             return False, ""  # quota: displayed separately
-        return False, " ".join(msg.split())[:120] or "hata"
+        return False, " ".join(msg.split())[:120] or _("error")
     return False, ""
 
 
@@ -490,7 +490,7 @@ def _account(f: dict[str, Any]) -> dict[str, Any]:
         "name": name,
         "email": str(f.get("email") or f.get("account") or f.get("label") or name),
         "provider": provider,
-        "provider_name": PROVIDER_NAMES.get(provider, provider or "hesap"),
+        "provider_name": PROVIDER_NAMES.get(provider, provider or _("account")),
         "disabled": bool(f.get("disabled")),
         "status": str(f.get("status") or ""),
         "status_message": str(f.get("status_message") or ""),
@@ -587,7 +587,7 @@ def login_url(provider: str) -> dict[str, Any]:
     """Initiate OAuth login link for a service: {ok, url, state}. User clicks the link and signs in with their account."""
     provider = str(provider or "").strip().lower()
     if provider not in PROVIDER_NAMES and provider not in ("meta", "devin"):
-        return {"ok": False, "error": "bilinmeyen servis"}
+        return {"ok": False, "error": _("unknown provider")}
     try:
         # is_webui=1: proxy listens to localhost:54545/1455 returned by the browser and
         # redirects to management callback. Without this flag, browser got stuck on "connection refused"
