@@ -120,16 +120,16 @@ def test_brightness_falls_back_to_the_built_in_screen_without_ddc_monitors(windo
     assert pc.brightness(140) == "built-in screen 100%" and "[byte]100" in seen[-1][-1]
 
 
-def test_brightness_for_a_missing_monitor_index(windows, monkeypatch):
-    dx = Dxva2({11: (50, 100)})
+def test_brightness_for_a_listed_monitor_without_ddc(windows, monkeypatch):
+    dx = Dxva2({12: (50, 100)})  # handle 11 is listed but answers no DDC/CI read (a laptop's own panel)
     windows(dxva2=dx)
-    _monitors(monkeypatch, [(11, "Dell")])
+    _monitors(monkeypatch, [(11, "Generic PnP Monitor"), (12, "Dell")])
     seen = []
     monkeypatch.setattr(pc, "run", lambda cmd, timeout=15: seen.append(cmd) or _done(cmd, "", "", 1))
     with pytest.raises(RuntimeError, match="DDC/CI"):
-        pc.brightness(40, monitor=3)
-    # The only external monitor is never touched; the request goes on to the built-in screen (WMI), which fails here.
-    assert dx.reads == [] and dx.sets == [] and dx.destroyed == [11]
+        pc.brightness(40, monitor=1)
+    # The DDC/CI monitor is never touched; the request goes on to the built-in screen (WMI), which fails here.
+    assert dx.sets == [] and dx.destroyed == [11, 12]
     assert "[byte]40" in seen[-1][-1]
 
 
