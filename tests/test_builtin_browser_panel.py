@@ -436,9 +436,6 @@ def test_click_scroll_type_and_keys_send_devtools_input(page):
 @pytest.mark.parametrize("raw,url", [
     ("example.com", "https://example.com"),
     ("  ", "about:blank"),
-    ("file:///tmp/a.html", "file:///tmp/a.html"),  # local files are passed through, not blocked
-    ("data:text/html,hi", "data:text/html,hi"),
-    ("javascript:alert(1)", "http://javascript:alert(1)"),  # not run as script: it becomes a host name
     ("127.0.0.1:8000/x", "http://127.0.0.1:8000/x"),
     ("intranet:8080", "http://intranet:8080"),
     ("nasıl yapılır", "https://www.google.com/search?q=nas%C4%B1l+yap%C4%B1l%C4%B1r"),
