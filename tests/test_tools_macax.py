@@ -44,24 +44,24 @@ def test_parse_skips_rows_with_bad_numbers_and_keeps_reals_and_negatives():
 
 
 def test_parse_keeps_unnamed_fields_and_web_areas_but_not_other_unnamed_controls():
-    _t, items = macax.parse(out(row("AXSearchField"), row("AXWebArea"), row("AXLink"), row("AXPopUpButton")))
+    items = macax.parse(out(row("AXSearchField"), row("AXWebArea"), row("AXLink"), row("AXPopUpButton")))[1]
     assert [i["role"] for i in items] == ["Edit", "Document", "ComboBox"]
 
 
 def test_parse_drops_values_of_controls_that_are_not_edited():
-    _t, items = macax.parse(out(row("AXCheckBox", "Wrap", "1"), row("AXComboBox", "Font", " Menlo ")))
+    items = macax.parse(out(row("AXCheckBox", "Wrap", "1"), row("AXComboBox", "Font", " Menlo ")))[1]
     assert [(i["name"], i["value"]) for i in items] == [("Wrap", ""), ("Font", "Menlo")]
 
 
 def test_parse_cuts_long_names_and_values_and_fills_the_common_fields():
-    _t, (item,) = macax.parse(out(row("AXTextArea", "n" * 100, "v" * 100)))
+    (item,) = macax.parse(out(row("AXTextArea", "n" * 100, "v" * 100)))[1]
     assert len(item["name"]) == len(item["value"]) == 80
     assert item["auto_id"] == "" and item["enabled"] is True and item["id"] == 1
 
 
 def test_parse_stops_at_the_limit():
     rows = [row("AXButton", f"b{i}") for i in range(10)]
-    _t, items = macax.parse(out(*rows), limit=3)
+    items = macax.parse(out(*rows), limit=3)[1]
     assert [i["name"] for i in items] == ["b0", "b1", "b2"] and [i["id"] for i in items] == [1, 2, 3]
 
 
