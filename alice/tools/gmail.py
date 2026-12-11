@@ -119,7 +119,7 @@ def _when(msg: dict[str, Any]) -> str:
         from datetime import datetime
 
         return datetime.fromtimestamp(int(msg.get("internalDate", 0)) / 1000).strftime("%d.%m %H:%M")
-    except (ValueError, OSError):
+    except (ValueError, OSError, OverflowError):  # OverflowError: too large for the platform's time_t
         return ""
 
 
