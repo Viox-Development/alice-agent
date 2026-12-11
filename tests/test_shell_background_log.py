@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-import alice.tools.shell as sh
+from alice.tools import shell as sh
 from alice.tools.base import ToolContext
 from alice.tools.shell import ProcessOutput, RunCommand
 
@@ -33,7 +33,8 @@ def ctx(tmp_path, monkeypatch):
 
 
 def _start(ctx, code="print('secret-output')"):
-    res = RunCommand().run(ctx, command=f'"{sys.executable}" -c "{code}"', background=True)
+    call = "& " if sys.platform == "win32" else ""  # PowerShell: & is needed for a quoted exe
+    res = RunCommand().run(ctx, command=f'{call}"{sys.executable}" -c "{code}"', background=True)
     return res, next(iter(ctx.state["bg_procs"].values()))
 
 
