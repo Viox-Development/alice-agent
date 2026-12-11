@@ -565,6 +565,33 @@ class ChatterboxMultilingualTTS:
 """
 
 
+def _local_server_diagnosis(port: int) -> str:
+    """When the local voice server doesn't answer: its log, and whether /health answers without httpx (no proxies)."""
+    import http.client
+
+    from alice.config import alice_home
+
+    log = alice_home() / "voice" / "tts-server.log"
+    text = log.read_text(encoding="utf-8", errors="replace")[-4000:] if log.is_file() else "(no log file)"
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        conn.request("GET", "/health")
+        probe = f"{conn.getresponse().status}"
+        conn.close()
+    except OSError as e:
+        probe = f"{type(e).__name__}: {e}"
+    return f"\n--- tts-server.log ---\n{text}\n--- GET /health with http.client: {probe}"
+
+
+def _synth_or_explain(eng, text: str, emotion: str):
+    from alice.voice.tts import TTSError
+
+    try:
+        return eng.synth(text, emotion)
+    except TTSError as e:
+        raise AssertionError(f"{e}{_local_server_diagnosis(eng.port)}") from e
+
+
 def test_chatterbox_local_server_end_to_end(tmp_path, monkeypatch):
     """Start the real tts_server.py process with fake chatterbox/torch modules and talk to it."""
     import socket
@@ -586,7 +613,7 @@ def test_chatterbox_local_server_end_to_end(tmp_path, monkeypatch):
     lib.mkdir()
     eng = Chatterbox(sys.executable, port, library=EmotionLibrary(lib), allow_gpu=lambda: True, start_timeout=30)
     try:
-        a = eng.synth("Merhaba, ben ALICE.", "urgent")
+        a = _synth_or_explain(eng, "Merhaba, ben ALICE.", "urgent")
         assert a.rate == 24000 and a.seconds > 0.5
         assert eng.healthy()
         b = eng.synth("Tekrar.", "calm")  # same server, no restart
@@ -734,7 +761,7 @@ def test_local_server_whisper_trims_and_retries(tmp_path, monkeypatch):
                      trim=lambda a, t: (_ for _ in ()).throw(AssertionError("sunucu kesti, istemci kesmemeli")))
     try:
         # the fake model produces 0.15 s per character (~2.7 s); Whisper hears "dön" at 1.5 s
-        a = eng.synth("Yakıt az, eve dön.", "urgent")
+        a = _synth_or_explain(eng, "Yakıt az, eve dön.", "urgent")
         assert float(eng.last_quality) >= 0.85                 # the second attempt was selected
         assert a.seconds < 1.5 + 0.15 + 0.06 + 0.15 + 0.05      # everything after "dön" was cut (+fade/gap)
     finally:
