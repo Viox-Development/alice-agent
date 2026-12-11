@@ -101,3 +101,232 @@ def test_linux_control_maps_actions_to_playerctl(playerctl):
     assert nowplaying.control("pause") is False  # no player: the caller falls back to the media keys
     assert nowplaying.control("bogus") is False
     assert calls == [["play-pause"], ["next"], ["pause"]]
+
+
+def test_parse_playerctl_reads_paused_and_unknown_states():
+    sep = nowplaying.SEP
+    assert nowplaying.parse_playerctl(sep.join([" vlc ", "Paused", " Intro ", "", ""])) == {
+        "app": "VLC", "title": "Intro", "artist": "", "album": "", "status": "paused"}
+    assert nowplaying.parse_playerctl(sep.join(["mpv", "", "t", "a", "b"]))["status"] == "unknown"
+    assert nowplaying.parse_playerctl(None) is None
+    assert nowplaying.parse_playerctl(sep.join(["too", "few"])) is None
+
+
+@pytest.mark.parametrize("status", ["Playing", "Paused"])
+def test_linux_now_and_control_with_playerctl_faked(monkeypatch, status):
+    sep = nowplaying.SEP
+    monkeypatch.setattr(nowplaying.sys, "platform", "linux")
+    calls = []
+    monkeypatch.setattr(nowplaying, "_playerctl",
+                        lambda *a: calls.append(a) or sep.join(["firefox", status, "Clip", "Channel", ""]))
+    assert nowplaying.now() == {"app": "Firefox", "title": "Clip", "artist": "Channel", "album": "",
+                                "status": status.lower()}
+    assert nowplaying.control("previous") is True
+    assert nowplaying.control("play_pause") is True
+    assert calls[1:] == [("previous",), ("play-pause",)]
+
+
+def test_linux_nothing_playing_and_failing_playerctl(monkeypatch):
+    monkeypatch.setattr(nowplaying.sys, "platform", "linux")
+    monkeypatch.setattr(nowplaying, "_playerctl", lambda *a: None)
+    assert nowplaying.now() is None
+    assert nowplaying.control("stop") is False
+
+
+def test_playerctl_that_cannot_start_or_times_out_is_none(monkeypatch):
+    monkeypatch.setattr(nowplaying.shutil, "which", lambda n: "/usr/bin/" + n)
+
+    def boom(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 5))
+
+    monkeypatch.setattr(nowplaying.subprocess, "run", boom)
+    assert nowplaying._playerctl("status") is None
+    monkeypatch.setattr(nowplaying.subprocess, "run", lambda cmd, **kw: (_ for _ in ()).throw(OSError("denied")))
+    assert nowplaying._playerctl("status") is None
+
+
+# ---------- macOS: Spotify and Music through AppleScript ----------
+
+
+@pytest.fixture
+def osascript(monkeypatch):
+    """Fake _osascript on macOS. `players` maps an app to its (state, title, artist, album), or None when the app
+    isn't running; control scripts are recorded and answered with `control_reply`."""
+    monkeypatch.setattr(nowplaying.sys, "platform", "darwin")
+    sent: list[str] = []
+    state = {"players": {}, "control_reply": ""}
+
+    def fake(script):
+        for app in nowplaying.MAC_APPS:
+            if script == nowplaying.mac_now_script(app):
+                track = state["players"].get(app)
+                return None if track is None else nowplaying.SEP.join([app, *track]) + "\n"
+        sent.append(script)
+        return state["control_reply"]
+
+    monkeypatch.setattr(nowplaying, "_osascript", fake)
+    return state, sent
+
+
+def test_mac_now_reads_spotify_first(osascript):
+    state, _sent = osascript
+    state["players"] = {"Spotify": ("playing", "Bir Derdim Var", "mor ve ötesi", "Dünya Yalan Söylüyor"),
+                        "Music": ("playing", "Other", "Someone", "")}
+    assert nowplaying.now() == {"app": "Spotify", "title": "Bir Derdim Var", "artist": "mor ve ötesi",
+                                "album": "Dünya Yalan Söylüyor", "status": "playing"}
+
+
+def test_mac_now_falls_back_to_music_when_spotify_is_not_running(osascript):
+    state, _sent = osascript
+    state["players"] = {"Music": ("paused", "Track", "Artist", "Album")}
+    n = nowplaying.now()
+    assert n["app"] == "Music" and n["status"] == "paused"
+
+
+def test_mac_now_nothing_playing(osascript):
+    state, sent = osascript
+    assert nowplaying.now() is None  # neither app is running
+    state["players"] = {"Spotify": ("stopped", "", "", ""), "Music": ("stopped", "", "", "")}
+    assert nowplaying.now() is None  # running, but no track
+    assert sent == []
+
+
+@pytest.mark.parametrize(("action", "verb"), [("play_pause", "playpause"), ("next", "next track"),
+                                              ("previous", "previous track"), ("stop", "pause"),
+                                              ("play", "play"), ("pause", "pause")])
+def test_mac_control_tells_the_playing_app(osascript, action, verb):
+    state, sent = osascript
+    state["players"] = {"Music": ("playing", "Track", "Artist", "")}
+    assert nowplaying.control(action) is True
+    assert sent == [f'tell application "Music" to {verb}']
+
+
+def test_mac_control_fails_with_nothing_playing_or_a_failing_script(osascript):
+    state, sent = osascript
+    assert nowplaying.control("next") is False  # nothing to control: no script is sent
+    assert sent == []
+    state["players"] = {"Spotify": ("paused", "Track", "Artist", "")}
+    state["control_reply"] = None  # osascript failed
+    assert nowplaying.control("play_pause") is False
+    assert sent == ['tell application "Spotify" to playpause']
+    assert nowplaying.control("rewind") is False and len(sent) == 1
+
+
+def test_mac_now_script_does_not_launch_the_app():
+    script = nowplaying.mac_now_script("Spotify")
+    assert script.startswith('if application "Spotify" is running then tell application "Spotify"')
+    assert script.count("(character id 31)") == 4  # the same separator as playerctl's format
+
+
+def test_osascript_runs_the_script_and_returns_stdout(monkeypatch):
+    calls = []
+    monkeypatch.setattr(nowplaying.shutil, "which", lambda n: "/usr/bin/osascript" if n == "osascript" else None)
+
+    def run(cmd, **kw):
+        calls.append((cmd, kw.get("timeout")))
+        code = 0 if "ok" in cmd[2] else 1
+        return subprocess.CompletedProcess(cmd, code, "out\n" if code == 0 else "", "" if code == 0 else "error")
+
+    monkeypatch.setattr(nowplaying.subprocess, "run", run)
+    assert nowplaying._osascript('return "ok"') == "out\n"
+    assert calls == [(["/usr/bin/osascript", "-e", 'return "ok"'], 5)]
+    assert nowplaying._osascript("bad") is None
+    monkeypatch.setattr(nowplaying.subprocess, "run",
+                        lambda cmd, **kw: (_ for _ in ()).throw(subprocess.TimeoutExpired(cmd, 5)))
+    assert nowplaying._osascript('return "ok"') is None
+    monkeypatch.setattr(nowplaying.shutil, "which", lambda n: None)  # not a Mac
+    assert nowplaying._osascript('return "ok"') is None
+
+
+# ---------- Windows: the media session (winrt), faked so the package is never imported ----------
+
+
+class FakeSession:
+    def __init__(self, status=4, title="Ölürüm Sana", artist="Tarkan", album=None, ok=True, fail=False):
+        self.source_app_user_model_id = "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"
+        self._props = type("Props", (), {"title": title, "artist": artist, "album_title": album})()
+        self._status, self.ok, self.fail = status, ok, fail
+        self.calls: list[str] = []
+
+    async def try_get_media_properties_async(self):
+        return self._props
+
+    def get_playback_info(self):
+        return type("Info", (), {"playback_status": self._status})()
+
+    def __getattr__(self, name):
+        if name not in nowplaying.CONTROL.values():
+            raise AttributeError(name)
+
+        async def call():
+            self.calls.append(name)
+            if self.fail:
+                raise OSError("session closed")
+            return self.ok
+        return call
+
+
+@pytest.fixture
+def windows(monkeypatch):
+    monkeypatch.setattr(nowplaying.sys, "platform", "win32")
+    current = {"session": None}
+
+    async def session():
+        return current["session"]
+
+    monkeypatch.setattr(nowplaying, "_session", session)
+    return current
+
+
+@pytest.mark.parametrize(("status", "word"), [(4, "playing"), (5, "paused"), (3, "stopped"), (99, "unknown")])
+def test_windows_now_reads_the_current_session(windows, status, word):
+    windows["session"] = FakeSession(status=status)
+    assert nowplaying.now() == {"app": "Spotify", "title": "Ölürüm Sana", "artist": "Tarkan", "album": "",
+                                "status": word}
+
+
+def test_windows_now_with_no_session_is_none(windows):
+    assert nowplaying.now() is None
+    windows["session"] = FakeSession(title=None, artist=None)
+    assert nowplaying.now()["title"] == "" and nowplaying.now()["artist"] == ""
+
+
+@pytest.mark.parametrize("action", sorted(nowplaying.CONTROL))
+def test_windows_control_calls_the_sessions_method(windows, action):
+    s = windows["session"] = FakeSession()
+    assert nowplaying.control(action) is True
+    assert s.calls == [nowplaying.CONTROL[action]]
+
+
+def test_windows_control_fails_without_session_or_when_the_call_fails(windows):
+    assert nowplaying.control("next") is False
+    s = windows["session"] = FakeSession(ok=False)
+    assert nowplaying.control("next") is False and s.calls == ["try_skip_next_async"]
+    windows["session"] = FakeSession(fail=True)
+    assert nowplaying.control("next") is False  # the error is swallowed; the caller falls back to media keys
+    assert nowplaying.control("fast_forward") is False
+
+
+def test_windows_with_run_faked(monkeypatch):
+    """With _run faked the coroutine is never started, so winrt can't be imported even by accident."""
+    monkeypatch.setattr(nowplaying.sys, "platform", "win32")
+    monkeypatch.setattr(nowplaying, "_session", lambda: pytest.fail("the media session was opened"))
+    ran = []
+    monkeypatch.setattr(nowplaying, "_run", lambda fn: ran.append(fn) or None)
+    assert nowplaying.now() is None
+    assert nowplaying.control("play") is False
+    assert len(ran) == 2
+
+
+def test_run_does_nothing_off_windows_and_swallows_errors(monkeypatch):
+    async def ok():
+        return "value"
+
+    async def broken():
+        raise ImportError("No module named 'winrt'")
+
+    monkeypatch.setattr(nowplaying.sys, "platform", "linux")
+    assert nowplaying._run(ok) is None
+    monkeypatch.setattr(nowplaying.sys, "platform", "win32")
+    assert nowplaying._run(ok) == "value"
+    assert nowplaying._run(broken) is None

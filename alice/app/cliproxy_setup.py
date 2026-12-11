@@ -194,8 +194,17 @@ def _find_checksums(release: dict[str, Any]) -> str:
     raise FileNotFoundError("no checksums.txt in the release")
 
 
+_install_lock = threading.Lock()  # the Install button and the startup install can run at the same time
+
+
 def install(version: str = "", force: bool = False, log: Callable[[str], None] | None = None) -> dict[str, Any]:
-    """Download, verify, and install CLIProxyAPI into `~/.alice/cliproxy`. Existing config/accounts are preserved."""
+    """Download, verify, and install CLIProxyAPI into `~/.alice/cliproxy`. Existing config/accounts are preserved.
+    One install at a time: a second one waits, then finds the proxy installed."""
+    with _install_lock:
+        return _install(version, force, log)
+
+
+def _install(version: str, force: bool, log: Callable[[str], None] | None) -> dict[str, Any]:
     emit = log or _log
     home = cliproxy.home()
     binary = home / cliproxy.binary_name()
