@@ -230,7 +230,9 @@ def _sleep() -> str:
         return _linux_pc(pc.suspend)
     import ctypes
 
-    ctypes.windll.powrprof.SetSuspendState(0, 0, 0)
+    # Returns 0 when Windows refuses (e.g. a policy or a driver blocks sleep); the phone must not say it worked.
+    if not ctypes.windll.powrprof.SetSuspendState(0, 0, 0):
+        raise ValueError(_("Windows refused the sleep request"))
     return _("going to sleep")
 
 
