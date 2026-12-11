@@ -1173,6 +1173,79 @@ def test_vocab_names_from_bookmarks_and_start_menu(tmp_path):
     assert vocab.whisper_prompt(["GitHub", "Steam"]) == "Hey Alice. GitHub, Steam."
 
 
+def _fake_memory(monkeypatch, notes):
+    """memory_names reads notes through shared_memory(); give it fake notes and the memory.db it checks for."""
+    from types import SimpleNamespace
+
+    from alice import memory
+    from alice.config import alice_home
+
+    alice_home().mkdir(parents=True, exist_ok=True)
+    (alice_home() / "memory.db").write_bytes(b"")
+    fakes = [SimpleNamespace(description=d, body=b) for d, b in notes]
+    monkeypatch.setattr(memory, "shared_memory", lambda *a, **k: SimpleNamespace(notes=SimpleNamespace(scan=lambda: fakes)))
+
+
+def test_vocab_memory_names_without_memory_file():
+    from alice.voice import vocab
+
+    assert vocab.memory_names() == []
+
+
+def test_vocab_memory_names_when_memory_cannot_open(monkeypatch):
+    from alice import memory
+    from alice.config import alice_home
+    from alice.voice import vocab
+
+    alice_home().mkdir(parents=True, exist_ok=True)
+    (alice_home() / "memory.db").write_bytes(b"")
+    monkeypatch.setattr(memory, "shared_memory", lambda *a, **k: None)
+    assert vocab.memory_names() == []
+
+
+def test_vocab_memory_names_picks_names_in_the_middle_of_sentences(monkeypatch):
+    from alice.voice import vocab
+
+    _fake_memory(monkeypatch, [
+        ("Efe is a close friend", "plays War Thunder with Efe'nin brother on Discord."),
+        ("Kullanıcı likes flight sims", "flies DCS and Kullanıcının favourite is the F-16 in Caucasus."),
+    ])
+    # The first word of each note starts a sentence, so "Efe" and "Kullanıcı" there are not counted for it; the
+    # Turkish suffix in "Efe'nin" is cut, and "Kullanıcı(nın)" (the user) is never a name.
+    assert vocab.memory_names() == ["War", "Thunder", "Efe", "Discord", "DCS", "F-16", "Caucasus"]
+
+
+def test_vocab_memory_names_counts_duplicates_once(monkeypatch):
+    from alice.voice import vocab
+
+    _fake_memory(monkeypatch, [("Notes about Steam", "uses Steam and Steam, Discord."),
+                               ("Friend from Discord", "met on Discord: Steam group.")])
+    assert vocab.memory_names() == ["Steam", "Discord"]
+
+
+def test_vocab_memory_names_skips_short_words_and_kullanici(monkeypatch):
+    from alice.voice import vocab
+
+    _fake_memory(monkeypatch, [("Notes", "about Kullanıcı, AI, Go and Ok games on Steam.")])
+    assert vocab.memory_names() == ["Steam"]
+
+
+def test_vocab_memory_names_reads_only_the_start_of_the_body(monkeypatch):
+    from alice.voice import vocab
+
+    _fake_memory(monkeypatch, [("Notes about Discord", "x " * 150 + "Steam is mentioned too late.")])
+    assert vocab.memory_names() == ["Discord"]
+
+
+def test_vocab_memory_names_limit(monkeypatch):
+    from alice.voice import vocab
+
+    _fake_memory(monkeypatch, [("Games", "plays Aaa Bbb Ccc"), ("Apps", "uses Ddd Eee"), ("More", "Fff Ggg")])
+    assert vocab.memory_names(limit=2) == ["Aaa", "Bbb"]
+    # The limit is checked after each note, so later notes are not read once it is reached.
+    assert vocab.memory_names(limit=4) == ["Aaa", "Bbb", "Ccc", "Ddd"]
+
+
 def test_live_follow_up_without_wake_word_after_conversation():
     class Gate:
         model_name, last_seconds = "small", 0.1
