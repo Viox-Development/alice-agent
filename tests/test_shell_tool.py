@@ -202,7 +202,9 @@ def test_sandboxed_failure_mentions_the_sandbox_and_git_changes(ctx, monkeypatch
     monkeypatch.setenv("SECRET_X", "s")
     code = "import os, sys; print(os.environ.get('BOXED'), os.environ.get('SECRET_X')); sys.exit(3)"
     res = RunCommand().run(ctx, command=_script(tmp_path, code))
-    assert res.is_error and "exit code 3" in res.text and "1 None" in res.text
+    # PowerShell -Command reports any failing native command as exit code 1
+    want = "exit code 1" if sys.platform == "win32" else "exit code 3"
+    assert res.is_error and want in res.text and "1 None" in res.text
     assert "[sandbox: the command could write only to" in res.text and res.text.endswith("[git warning]")
 
 
