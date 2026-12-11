@@ -28,6 +28,8 @@ from alice.providers.openai_compat import ProviderError
 
 ROTATE = ("rate_limit", "quota", "auth")
 COOLDOWN = {"rate_limit": 20.0, "quota": 3600.0}
+# Every provider's pool shares key-cooldowns.json: one pool's read-modify-write must not overwrite another's.
+_FILE_LOCK = threading.Lock()
 
 
 def fingerprint(key: str) -> str:
@@ -82,20 +84,23 @@ class KeyPool:
 
     def _save(self) -> None:
         wall, mono = time.time(), time.monotonic()
-        mine = {f"{fp}|{model}": round(wall + (u - mono)) for (fp, model), u in self.until.items()
-                if self.kind.get((fp, model)) == "quota" and u - mono > 600}
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict):
+        with self._lock:  # requests run in parallel: another one may be adding a wait right now
+            until, kind = dict(self.until), dict(self.kind)
+        mine = {f"{fp}|{model}": round(wall + (u - mono)) for (fp, model), u in until.items()
+                if kind.get((fp, model)) == "quota" and u - mono > 600}
+        with _FILE_LOCK:
+            try:
+                data = json.loads(self.path.read_text(encoding="utf-8"))
+                if not isinstance(data, dict):
+                    data = {}
+            except (OSError, ValueError):
                 data = {}
-        except (OSError, ValueError):
-            data = {}
-        data[self.name] = mine
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps(data, indent=1), encoding="utf-8")
-        except OSError:
-            pass  # key state is a convenience; it is rebuilt from the next requests
+            data[self.name] = mine
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                self.path.write_text(json.dumps(data, indent=1), encoding="utf-8")
+            except OSError:
+                pass  # key state is a convenience; it is rebuilt from the next requests
 
     # --------------------------------------------------------------------------------------- selection
     def _waiting(self, ks: KeyState, model: str, now: float) -> float:
@@ -123,8 +128,9 @@ class KeyPool:
             wait = seconds_until_reset(self.name, self.pc.base_url) if getattr(e, "daily", False) else COOLDOWN["quota"]
         else:
             wait = e.retry_after or COOLDOWN["rate_limit"]
-        self.until[(ks.fp, model)] = time.monotonic() + max(1.0, min(wait, 36 * 3600))
-        self.kind[(ks.fp, model)] = e.kind
+        with self._lock:
+            self.until[(ks.fp, model)] = time.monotonic() + max(1.0, min(wait, 36 * 3600))
+            self.kind[(ks.fp, model)] = e.kind
         if e.kind == "quota":
             self._save()
 
@@ -189,9 +195,12 @@ class KeyPool:
         from alice.config import mask_secret
 
         now = time.monotonic()
+        with self._lock:  # the settings page asks while requests may be adding waits
+            until = list(self.until.items())
         rows = []
         for i, ks in enumerate(self.keys):
-            waits = {m: int(u - now) for (fp, m), u in self.until.items() if fp == ks.fp and u > now}
+            key_fp = ks.fp
+            waits = {m: int(u - now) for (fp, m), u in until if fp == key_fp and u > now}
             state = "off" if ks.dead else ("waiting" if waits else "ready")
             rows.append({"index": i + 1, "preview": mask_secret(ks.key), "state": state, "uses": ks.uses,
                          "errors": ks.errors, "waiting": waits, "error": ks.dead or ks.last_error})
