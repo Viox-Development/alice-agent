@@ -116,6 +116,18 @@ def project_names(cfg=None) -> list[str]:
     return [n for n in projects.names(cfg, 15) if 2 < len(n) <= 40]
 
 
+def _inner_words(text: str):
+    """The words of text that do not start a sentence: not the first word of a line or the word after . ! ? or ..."""
+    for line in text.splitlines():
+        start = True
+        for raw in line.split():
+            if not any(ch.isalnum() for ch in raw):
+                continue  # a bullet or a dash: the sentence has not started yet
+            if not start:
+                yield raw
+            start = raw.rstrip("\"')]»”’").endswith((".", "!", "?", "…"))
+
+
 def memory_names(limit: int = 25) -> list[str]:
     """Proper names in memory (people, games, applications): capitalized words that are not at the start of a sentence."""
     from alice.config import alice_home
@@ -129,9 +141,9 @@ def memory_names(limit: int = 25) -> list[str]:
         return []
     out: list[str] = []
     for f in mem.notes.scan():
-        words = f"{f.description} {f.body[:300]}".split()
-        for w in words[1:]:
-            w = w.strip(".,;:!?()\"'").split("'")[0].split("’")[0]
+        # The description and the body are read apart: the body's first word starts a sentence too.
+        for raw in (*_inner_words(f.description), *_inner_words(f.body[:300])):
+            w = raw.strip(".,;:!?()\"'").split("'")[0].split("’")[0]
             if len(w) > 2 and w[0].isupper() and w not in out and w.lower() not in ("kullanıcı", "kullanıcının"):
                 out.append(w)
         if len(out) >= limit:

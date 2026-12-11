@@ -902,9 +902,13 @@ class Grep(Tool):
                 shown = str(f.relative_to(base) if base.is_dir() else f)
             lines = text.splitlines()
             if multiline:
-                starts = sorted({text.count("\n", 0, m.start()) for m in rx.finditer(text)})
+                # Like rg: show every line a match spans (a line end that closes the match stays on its own line).
+                spans = [(text.count("\n", 0, m.start()), text.count("\n", 0, max(m.start(), m.end() - 1)))
+                         for m in rx.finditer(text)]
+                starts = sorted({first for first, _last in spans})
+                hits = sorted({j for s, e in spans for j in range(s, min(e, len(lines) - 1) + 1)})
             else:
-                starts = [i for i, line in enumerate(lines) if rx.search(line)]
+                starts = hits = [i for i, line in enumerate(lines) if rx.search(line)]
             if not starts:
                 continue
             if mode == "files_with_matches":
@@ -913,14 +917,15 @@ class Grep(Tool):
                 out.append(f"{shown}:{len(starts)}")
             else:
                 shown_lines: set[int] = set()
+                hit = set(hits)
                 prev = -2
-                for i in starts:
+                for i in hits:
                     for j in range(max(0, i - context), min(len(lines), i + context + 1)):
                         if j in shown_lines:
                             continue
                         if context and prev >= 0 and j > prev + 1:
                             out.append("--")
-                        sep = ":" if j == i or (multiline and j in starts) else "-"
+                        sep = ":" if j in hit else "-"
                         out.append(f"{shown}{sep}{j + 1}{sep}{lines[j][:300]}")
                         shown_lines.add(j)
                         prev = j

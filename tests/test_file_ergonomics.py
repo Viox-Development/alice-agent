@@ -384,20 +384,40 @@ def test_grep_python_path_matches_without_ripgrep(monkeypatch, ctx, workdir):
         ["a.py-1-def foo():", "a.py:2:    return 1", "a.py-3-", "--", "a.py-5-def bar():", "a.py:6:    return foo()"]
 
 
-def test_grep_multiline_match_starts_on_the_same_line_on_both_paths(monkeypatch, ctx, workdir):
-    # rg prints every line a multiline match spans; the Python path prints the line it starts on. Both agree on
-    # where it starts, which is what this checks.
+MULTILINE_CASES = [
+    {"pattern": r"foo\(\):\n    return", "glob": "*.py"},
+    {"pattern": r"def.*?return", "multiline": True, "glob": "*.py"},
+    {"pattern": r"return 1\n", "glob": "*.py"},
+    {"pattern": r"def foo.*?return", "multiline": True, "context": 1, "glob": "*.py"},
+    {"pattern": r"def.*?return", "multiline": True, "output_mode": "count", "glob": "*.py"},
+]
+
+
+@pytest.mark.parametrize("case", MULTILINE_CASES, ids=lambda c: ",".join(f"{k}={v}" for k, v in c.items()))
+def test_grep_multiline_matches_show_the_same_lines_on_both_paths(monkeypatch, ctx, workdir, case):
     import shutil
 
     rg = shutil.which("rg")
-    _grep_tree(workdir)
-    case = {"pattern": r"foo\(\):\n    return", "glob": "*.py"}
-    monkeypatch.setattr("alice.tools.files.shutil.which", lambda name: None)
-    assert Grep().run(ctx, **case).text.splitlines() == ["a.py:1:def foo():"]
     if rg is None:
-        return
+        pytest.skip("ripgrep is not installed")
+    _grep_tree(workdir)
+    monkeypatch.setattr("alice.tools.files.shutil.which", lambda name: None)
+    via_py = Grep().run(ctx, **case).text.splitlines()
     monkeypatch.setattr("alice.tools.files.shutil.which", lambda name: rg if name == "rg" else None)
-    assert Grep().run(ctx, **case).text.splitlines()[0] == "a.py:1:def foo():"
+    assert sorted(Grep().run(ctx, **case).text.splitlines()) == sorted(via_py)
+
+
+def test_grep_python_path_shows_every_line_a_multiline_match_spans(monkeypatch, ctx, workdir):
+    # Runs without rg too: a match over two lines shows both; a line end that closes a match adds no line.
+    _grep_tree(workdir)
+    monkeypatch.setattr("alice.tools.files.shutil.which", lambda name: None)
+    assert Grep().run(ctx, pattern=r"foo\(\):\n    return", path="a.py").text.splitlines() == \
+        ["a.py:1:def foo():", "a.py:2:    return 1"]
+    assert Grep().run(ctx, pattern=r"return 1\n", path="a.py").text.splitlines() == ["a.py:2:    return 1"]
+    assert Grep().run(ctx, pattern=r"def foo.*?return", multiline=True, path="a.py", context=1).text.splitlines() \
+        == ["a.py:1:def foo():", "a.py:2:    return 1", "a.py-3-"]
+    assert Grep().run(ctx, pattern=r"def.*?return", multiline=True, path="a.py",
+                      output_mode="count").text.splitlines() == ["a.py:2"]
 
 
 def test_grep_bad_regex_is_an_error_on_both_paths(monkeypatch, ctx, workdir):
