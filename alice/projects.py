@@ -265,7 +265,7 @@ def load() -> tuple[float, list[Project]]:
         fields = set(Project.__dataclass_fields__)
         return float(data.get("scanned", 0)), [Project(**{k: v for k, v in p.items() if k in fields})
                                                for p in data.get("projects", [])]
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, AttributeError):  # missing, broken or not the object we wrote
         return 0.0, []
 
 
