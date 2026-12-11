@@ -34,7 +34,7 @@ class AppState(Tool):
         state = read_state()
         
         if section in ("all", "mode", "service"):
-            mode_info = f"Mod: {state.get('mode', 'bilinmiyor')}"
+            mode_info = f"Mode: {state.get('mode', 'unknown')}"
             if state.get("forced"):
                 mode_info += " (pinned by hand)"
             out.append(f"### Servis ve Mod\n{mode_info}")
@@ -104,7 +104,7 @@ class ServiceDiagnose(Tool):
             out.append(f"### Core service diagnosis")
             if state.get("running"):
                 out.append(f"Status: RUNNING (pid={state.get('pid')})")
-                out.append(f"Mod: {state.get('mode')}")
+                out.append(f"Mode: {state.get('mode')}")
             else:
                 out.append("Status: STOPPED or not running.")
             
@@ -230,10 +230,10 @@ class TestRun(Tool):
 
             filtered = [f"### Test summary: {full_command}", f"Duration: {duration:.2f}s, Code: {returncode}"]
             if summary_match:
-                filtered.append(f"Durum: {summary_match.group(1).strip()}")
+                filtered.append(f"Status: {summary_match.group(1).strip()}")
 
             if blocks:
-                filtered.append("\n### Hatalar")
+                filtered.append("\n### Failures")
                 for kind, name, trace in blocks[:10]:
                     filtered.append(f"\n--- {kind}: {name.strip()} ---\n{truncate(trace.strip(), 2000)}")
             elif short_failed:
@@ -250,7 +250,7 @@ class TestRun(Tool):
 
             return ToolResult("\n".join(filtered), is_error=returncode != 0)
 
-        return ToolResult(f"Test Sonucu ({returncode}):\n{truncate(body, 8000)}", is_error=returncode != 0)
+        return ToolResult(f"Test result (code {returncode}):\n{truncate(body, 8000)}", is_error=returncode != 0)
 
 
 TOOLS = [AppState(), ServiceDiagnose(), TestRun()]

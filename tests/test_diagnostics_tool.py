@@ -163,7 +163,7 @@ def test_service_core_running_lists_only_warnings_and_errors(ctx, state):
     store = FakeStore(events)
     ctx.state["core_store"] = store
     text = ServiceDiagnose().run(ctx, service="core").text
-    assert "Status: RUNNING (pid=77)" in text and "Mod: work" in text
+    assert "Status: RUNNING (pid=77)" in text and "Mode: work" in text
     assert "### Recent errors/warnings" in text
     for line in ("WARN: disk low", "error: crash", "Critical: dead", "warning: slow"):
         assert line in text
@@ -382,7 +382,7 @@ def test_test_run_without_filter_returns_the_whole_output(ctx, fake_proc):
     res = TestRun().run(ctx, filter_noise=False)
     assert not res.is_error
     assert res.text.endswith("tests/test_a.py ....\nall good\n")
-    assert "(0)" in res.text
+    assert res.text.startswith("Test result (code 0):\n")
 
 
 def test_tools_are_registered():
@@ -428,3 +428,15 @@ def test_service_tail_lines_below_one_shows_the_last_line(ctx, state, tmp_path, 
     ctx.state["bg_procs"] = {54: bg(tmp_path, 54, "loop", "a\nb\nc\nd\ne\nf\n")}
     text = ServiceDiagnose().run(ctx, service="54", tail_lines=tail).text
     assert text.endswith("---\nf")
+
+
+def test_model_facing_text_is_english(ctx, state, fake_proc):
+    # Tool results are read by the model, so they stay in English (AGENTS.md).
+    assert "Mode: unknown" in AppState().run(ctx, section="mode").text
+    fake_proc.code = 1
+    fake_proc.out = (b"__________ FAILED test_two __________\nE assert 1 == 2\n"
+                     b"========== 1 failed in 0.10s ==========\n")
+    text = TestRun().run(ctx).text
+    assert "Status: 1 failed" in text and "### Failures" in text
+    for turkish in ("Mod:", "bilinmiyor", "Durum", "Hatalar", "Sonucu"):
+        assert turkish not in text + AppState().run(ctx, section="mode").text
