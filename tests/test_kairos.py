@@ -74,7 +74,7 @@ def test_blocked_by_mode_quiet_hours_and_daily_limit(tmp_path):
     k, clock = make(tmp_path, lambda p: (called.append(1) or "x", None), policy=Policy("flight", "warn"))
     kairos.save_state({"next": clock.t}, tmp_path / "k.json")
     assert not run_sync(k) and not called
-    assert kairos.load_state(tmp_path / "k.json")["skipped"].startswith("mod")
+    assert kairos.load_state(tmp_path / "k.json")["skipped"].startswith("mode:")
     # quiet hours
     k2, c2 = make(tmp_path / "b", lambda p: (called.append(1) or "x", None), c=cfg(quiet_hours="11:00-13:00"))
     (tmp_path / "b").mkdir()
@@ -86,6 +86,7 @@ def test_blocked_by_mode_quiet_hours_and_daily_limit(tmp_path):
     kairos.save_state({"next": c3.t, "day": "2026-11-13", "wakes": 2}, tmp_path / "c" / "k.json")
     assert not run_sync(k3) and not called
     assert kairos.load_state(tmp_path / "c" / "k.json")["next"] > c3.t + 12 * 3600  # tomorrow morning
+    assert kairos.load_state(tmp_path / "c" / "k.json")["skipped"] == "daily_limit"  # a code, shown translated
 
 
 def test_forced_wake_ignores_gates_and_disabled_state_wins(tmp_path):
@@ -190,14 +191,14 @@ def test_blocked_reasons_and_until_tomorrow(tmp_path):
     assert k_ok._blocked(kairos.settings(k_ok.cfg), {}, clock.t) == ""
 
     k_quiet, c_quiet = make(tmp_path / "q", lambda p: ("sessiz", None), c=cfg(quiet_hours="11:00-13:00"))
-    assert k_quiet._blocked(kairos.settings(k_quiet.cfg), {}, c_quiet.t) == "sessiz saatler"
+    assert k_quiet._blocked(kairos.settings(k_quiet.cfg), {}, c_quiet.t) == "quiet_hours"
 
     k_mode, c_mode = make(tmp_path / "m", lambda p: ("sessiz", None), policy=Policy("flight", "warn"))
-    assert k_mode._blocked(kairos.settings(k_mode.cfg), {}, c_mode.t).startswith("mod:")
+    assert k_mode._blocked(kairos.settings(k_mode.cfg), {}, c_mode.t) == "mode:flight"
 
     today = datetime.fromtimestamp(clock.t).strftime("%Y-%m-%d")
     k_limit, c_limit = make(tmp_path / "l", lambda p: ("sessiz", None), c=cfg(daily_wakes=3))
-    assert k_limit._blocked(kairos.settings(k_limit.cfg), {"day": today, "wakes": 3}, c_limit.t) == "günlük sınır"
+    assert k_limit._blocked(kairos.settings(k_limit.cfg), {"day": today, "wakes": 3}, c_limit.t) == "daily_limit"
 
     early = datetime(2026, 11, 13, 6, 0).timestamp()
     assert kairos.Kairos._until_tomorrow(early) == 90 * 60
@@ -212,7 +213,7 @@ def test_tick_postpones_30_minutes_when_blocked_by_mode(tmp_path):
     assert not run_sync(k) and not called
     st = kairos.load_state(tmp_path / "k.json")
     assert st["next"] == clock.t + 30 * 60
-    assert st["skipped"].startswith("mod:")
+    assert st["skipped"].startswith("mode:")
 
 
 def test_context_handles_failing_idle_and_memory(tmp_path):

@@ -413,7 +413,7 @@ def session_changes(checkpoints: dict[int, dict[str, bytes | None]], cwd: Path) 
             continue
         if new == old:
             continue
-        status = "eklendi" if old is None else "silindi" if new is None else "değişti"
+        status = "added" if old is None else "deleted" if new is None else "modified"
         try:
             rel = str(p.relative_to(cwd))
         except ValueError:

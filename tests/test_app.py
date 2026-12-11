@@ -218,8 +218,8 @@ def test_changes_panel_lists_and_reverts_session_edits(app, workdir):
     assert client.post("/api/send", json={"text": "yaz"}).json()["ok"]
     t.join()
     changes = {c["path"]: c for c in client.get("/api/changes").json()}
-    assert changes["yeni.txt"]["status"] == "eklendi" and changes["yeni.txt"]["added"] == 1
-    assert changes["eski.txt"]["status"] == "değişti"
+    assert changes["yeni.txt"]["status"] == "added" and changes["yeni.txt"]["added"] == 1
+    assert changes["eski.txt"]["status"] == "modified"
     assert (changes["eski.txt"]["added"], changes["eski.txt"]["removed"]) == (1, 1)
     assert "+üç" in changes["eski.txt"]["diff"]
     r = client.post("/api/changes/revert", json={"path": changes["eski.txt"]["abs"]}).json()
