@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import math
 import subprocess
 import sys
 import threading
@@ -62,8 +63,48 @@ def idle_seconds() -> float | None:
         return None
 
 
+def _number(value: Any, default: float, low: float = 0.0, high: float = math.inf) -> float:
+    """A finite number in [low, high] from config.toml; anything else ("90m", "13:00", a list, true) is the default."""
+    if isinstance(value, bool):
+        return default
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return default
+    if not (math.isfinite(n) and low <= n <= high):
+        return default
+    return int(n) if n.is_integer() else n
+
+
+def _flag(value: Any, default: bool) -> bool:
+    """true/false from config.toml. A quoted "false" used to count as true (a non-empty string)."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value != 0
+    word = value.strip().lower() if isinstance(value, str) else ""
+    if word in ("true", "yes", "on", "1"):
+        return True
+    if word in ("false", "no", "off", "0"):
+        return False
+    return default
+
+
 def settings(cfg) -> dict[str, Any]:
-    return {**DEFAULTS, **((getattr(cfg, "data", None) or {}).get("greeting") or {})}
+    """The [greeting] settings, cleaned up. The core calls tick() every turn: a hand-edited value it could not read
+    ("90m", `greeting = "off"`) raised there on every turn, filling the event log and never greeting."""
+    data = getattr(cfg, "data", None) or {}
+    section = data.get("greeting") if isinstance(data, dict) else None
+    out = {**DEFAULTS, **(section if isinstance(section, dict) else {})}
+    out["enabled"] = _flag(out.get("enabled"), bool(DEFAULTS["enabled"]))
+    # At least a minute: with 0, any idle time counted as away and the return was never seen.
+    out["away_minutes"] = _number(out.get("away_minutes"), DEFAULTS["away_minutes"], low=1.0)
+    out["min_gap_hours"] = _number(out.get("min_gap_hours"), DEFAULTS["min_gap_hours"])
+    out["morning_until"] = int(_number(out.get("morning_until"), DEFAULTS["morning_until"], high=24.0))
+    quiet = out.get("quiet_hours")
+    if not isinstance(quiet, str):  # false/empty turns quiet hours off; any other non-text value keeps the default
+        out["quiet_hours"] = "" if not quiet else DEFAULTS["quiet_hours"]
+    return out
 
 
 def part_of_day(now: datetime) -> str:
@@ -140,9 +181,12 @@ def morning_info(cfg, now: datetime) -> dict[str, Any]:
     try:
         from alice import health_report
 
-        pending = (json.loads(health_report.state_path().read_text(encoding="utf-8")).get("pending") or {})
-        if pending.get("body"):
-            out["health"] = pending["body"]
+        state = json.loads(health_report.state_path().read_text(encoding="utf-8"))
+        pending = state.get("pending") if isinstance(state, dict) else None
+        # A file of another shape used to raise AttributeError here, and the whole morning summary (weather and
+        # schedule too) was dropped by greet().
+        if isinstance(pending, dict) and pending.get("body"):
+            out["health"] = str(pending["body"])
     except (OSError, ValueError):
         pass  # no health report pending
     return out
