@@ -231,30 +231,26 @@ def test_compose_template_capitalizes_labels_and_skips_empty_values():
 @pytest.mark.parametrize("when", [datetime(2026, 11, 1, 18, 59), datetime(2026, 10, 31, 22), datetime(2026, 11, 2, 20)])
 def test_maybe_send_waits_for_sunday_evening(when, tmp_path):
     sent = []
-    assert (
-        weekly.maybe_send(
-            None,
-            None,
-            None,
-            lambda t, b: sent.append(b) or True,
-            now=when.timestamp(),
-            path=tmp_path / "w.json",
-            flights=[],
-        )
-        is None
+    result = weekly.maybe_send(
+        None,
+        None,
+        None,
+        lambda t, b: sent.append(b) or True,
+        now=when.timestamp(),
+        path=tmp_path / "w.json",
+        flights=[],
     )
+    assert result is None
     assert sent == [] and not (tmp_path / "w.json").exists()
 
 
 def test_maybe_send_with_nothing_to_say_still_marks_the_week(tmp_path):
     path = tmp_path / "w.json"
     sent = []
-    assert (
-        weekly.maybe_send(
-            None, None, None, lambda t, b: sent.append(b) or True, now=SUNDAY_EVENING, path=path, flights=[]
-        )
-        is None
+    result = weekly.maybe_send(
+        None, None, None, lambda t, b: sent.append(b) or True, now=SUNDAY_EVENING, path=path, flights=[]
     )
+    assert result is None
     assert sent == [] and json.loads(path.read_text(encoding="utf-8")) == {"week": WEEK_KEY}
 
 
@@ -262,12 +258,10 @@ def test_maybe_send_retries_when_the_mode_mutes_it(tmp_path):
     path = tmp_path / "w.json"
     flights = [{"aircraft": "A", "start_wall": SUNDAY_EVENING, "duration_s": 60}]
     titles = []
-    assert (
-        weekly.maybe_send(
-            None, None, None, lambda t, b: titles.append(t) and False, now=SUNDAY_EVENING, path=path, flights=flights
-        )
-        is None
+    result = weekly.maybe_send(
+        None, None, None, lambda t, b: titles.append(t) and False, now=SUNDAY_EVENING, path=path, flights=flights
     )
+    assert result is None
     assert titles == [weekly._("Your week in summary")] and not path.exists()
     text = weekly.maybe_send(None, None, None, lambda t, b: True, now=SUNDAY_EVENING + 60, path=path, flights=flights)
     assert "1 flights" in text and json.loads(path.read_text(encoding="utf-8"))["week"] == WEEK_KEY
@@ -277,16 +271,19 @@ def test_maybe_send_keeps_other_state_and_reads_a_bad_file_as_empty(tmp_path):
     path = tmp_path / "w.json"
     path.write_text(json.dumps({"week": "2026-10-19", "other": 1}), encoding="utf-8")
     flights = [{"aircraft": "A", "start_wall": SUNDAY_EVENING, "duration_s": 60}]
-    assert weekly.maybe_send(None, None, None, lambda t, b: True, now=SUNDAY_EVENING, path=path, flights=flights)
+    result = weekly.maybe_send(None, None, None, lambda t, b: True, now=SUNDAY_EVENING, path=path, flights=flights)
+    assert result
     assert json.loads(path.read_text(encoding="utf-8")) == {"week": WEEK_KEY, "other": 1}
     path.write_text("{not json", encoding="utf-8")
-    assert weekly.maybe_send(None, None, None, lambda t, b: True, now=SUNDAY_EVENING, path=path, flights=flights)
+    result = weekly.maybe_send(None, None, None, lambda t, b: True, now=SUNDAY_EVENING, path=path, flights=flights)
+    assert result
 
 
 def test_maybe_send_creates_the_folder_and_survives_a_write_error(tmp_path, monkeypatch):
     path = tmp_path / "deep" / "w.json"
     flights = [{"aircraft": "A", "start_wall": SUNDAY_EVENING, "duration_s": 60}]
-    assert weekly.maybe_send(None, None, None, lambda t, b: True, now=SUNDAY_EVENING, path=path, flights=flights)
+    result = weekly.maybe_send(None, None, None, lambda t, b: True, now=SUNDAY_EVENING, path=path, flights=flights)
+    assert result
     assert path.is_file()
 
     def no_write(self, *a, **k):
@@ -294,10 +291,12 @@ def test_maybe_send_creates_the_folder_and_survives_a_write_error(tmp_path, monk
 
     other = tmp_path / "ro" / "w.json"
     monkeypatch.setattr(type(other), "write_text", no_write)
-    assert weekly.maybe_send(None, None, None, lambda t, b: True, now=SUNDAY_EVENING, path=other, flights=flights)
+    result = weekly.maybe_send(None, None, None, lambda t, b: True, now=SUNDAY_EVENING, path=other, flights=flights)
+    assert result
 
 
 def test_maybe_send_uses_the_default_state_path(tmp_path, monkeypatch):
     monkeypatch.setattr(weekly, "alice_home", lambda: tmp_path)
-    assert weekly.maybe_send(None, None, None, lambda t, b: True, now=SUNDAY_EVENING, flights=[]) is None
+    result = weekly.maybe_send(None, None, None, lambda t, b: True, now=SUNDAY_EVENING, flights=[])
+    assert result is None
     assert json.loads((tmp_path / "weekly-state.json").read_text(encoding="utf-8")) == {"week": WEEK_KEY}
