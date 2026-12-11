@@ -66,14 +66,14 @@ def test_roots_skip_a_folder_that_cannot_be_resolved(monkeypatch, home):
         return real(self, strict)
 
     monkeypatch.setattr(pj.Path, "resolve", resolve)
-    assert pj.roots() == [(home / "GitHub", 3)]
+    assert pj.roots(cfg(other_drives=False)) == [(home / "GitHub", 3)]
 
 
 def test_roots_use_config_paths_and_depth_once(home, tmp_path):
     extra = tmp_path / "games"
     extra.mkdir()
     (home / "Desktop").mkdir()
-    assert pj.roots(cfg(paths=[str(extra), str(extra)], depth=1)) == [(extra, 1), (home / "Desktop", 1)]
+    assert pj.roots(cfg(paths=[str(extra), str(extra)], depth=1, other_drives=False)) == [(extra, 1), (home / "Desktop", 1)]
 
 
 # --- detect and scan ------------------------------------------------------------------------------------------------
