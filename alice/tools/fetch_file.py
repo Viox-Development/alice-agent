@@ -58,9 +58,19 @@ def _filename(url: str, headers: Any) -> str:
     return name or "indirilen"
 
 
+# Bidirectional text controls: "invoice\u202etxt.exe" shows as "invoiceexe.txt" in Explorer and Finder.
+_BIDI = re.compile("[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+# Names Windows keeps for devices, even with an extension (NUL.txt): writing there loses the file.
+_RESERVED = re.compile(r"(?i)^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)")
+
+
 def _safe(name: str) -> str:
-    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
-    return name[:180] or "indirilen"
+    name = _BIDI.sub("", name)
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]', "_", name).strip(" .")
+    name = name[:180]
+    if _RESERVED.match(name):
+        name = "_" + name
+    return name or "indirilen"
 
 
 def _unique(folder: Path, name: str) -> Path:
@@ -76,6 +86,13 @@ def _unique(folder: Path, name: str) -> Path:
 def fetch(url: str, folder: Path | None = None, wait: float = 240.0, opener=None) -> dict[str, Any]:
     """Start the download. If it finishes within `wait` seconds, return its final state; if not, return the state
     still in progress (it continues in the background). Raises NeedsBrowser for links that ask for login/session."""
+    scheme = urlparse(url).scheme.lower()
+    if scheme not in ("http", "https"):
+        from alice.tools.base import ToolError
+
+        # urllib also opens file:, ftp: and data: links; a file: link would copy any local file into Downloads
+        raise ToolError(f"only http and https links can be downloaded, not {scheme}: links" if scheme
+                        else "the link has no http:// or https:// in front")
     folder = folder or downloads_dir()
     folder.mkdir(parents=True, exist_ok=True)
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*"})
