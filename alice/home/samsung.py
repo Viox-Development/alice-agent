@@ -153,7 +153,7 @@ class Remote:
 
     def _recv(self, timeout: float) -> dict | None:
         try:
-            return json.loads(self.ws.recv(timeout=max(0.1, timeout)))
+            msg = json.loads(self.ws.recv(timeout=max(0.1, timeout)))
         except TimeoutError:
             return None
         except (ValueError, TypeError):
@@ -162,6 +162,7 @@ class Remote:
             if _closed(e):
                 raise TVError(CLOSED_MSG) from e
             raise
+        return msg if isinstance(msg, dict) else {}  # None means "no answer", so a JSON null must not turn into it
 
     def send(self, payload: dict) -> None:
         try:
