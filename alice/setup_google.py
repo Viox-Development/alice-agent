@@ -148,7 +148,8 @@ def run(ask: Callable[[str], str], say: Callable[[str], None], open_url: Callabl
             continue
         connected.append(f"{acc}" + (f" ({email})" if email else ""))
         say(_("connected: {account}", account=connected[-1]))
-    say(_("\nDone. ") + (f"Gmail: {', '.join(connected)}. " if connected else "") + _("To check: alice doctor"))
+    say(_("\nDone. ") + (_("Gmail: {accounts}. ", accounts=", ".join(connected)) if connected else "")
+        + _("To check: alice doctor"))
     return 0
 
 

@@ -22,6 +22,7 @@ from typing import Any, Callable
 import httpx
 
 from alice.app import cliproxy
+from alice.i18n import _
 
 REPO = "router-for-me/CLIProxyAPI"
 PINNED_VERSION = "v8.0.57"  # tested version; can be changed via [cliproxy] version in config
@@ -169,7 +170,7 @@ def ensure_config() -> dict[str, str]:
     if keys_file.exists():
         for line in keys_file.read_text(encoding="utf-8", errors="replace").splitlines():
             if "=" in line:
-                k, _, v = line.partition("=")
+                k, _sep, v = line.partition("=")
                 keys[k.strip()] = v.strip()
     if not keys.get("api_key") or not keys.get("management_key"):
         keys = {"api_key": "alice-" + secrets.token_urlsafe(24), "management_key": secrets.token_urlsafe(32)}
@@ -218,7 +219,7 @@ def _install(version: str, force: bool, log: Callable[[str], None] | None) -> di
     if version.lower() in ("", "latest"):
         version = PINNED_VERSION
     name = asset_name(version)
-    emit(f"CLIProxyAPI {version} indiriliyor: {name}")
+    emit(_("Downloading CLIProxyAPI {version}: {name}", version=version, name=name))
     release = _release_json(version)
     url = _asset_url(release, name)
     checksums = _find_checksums(release)
@@ -228,7 +229,7 @@ def _install(version: str, force: bool, log: Callable[[str], None] | None) -> di
         got = sha256_of(archive)
         if got != want:
             return {"ok": False, "error": f"checksum mismatch ({got[:12]}… != {want[:12]}…)"}
-        emit("checksum matches, unpacking")
+        emit(_("Checksum matches, unpacking"))
         _extract(archive, home)
     binary = home / cliproxy.binary_name()
     if not binary.exists():
@@ -236,7 +237,7 @@ def _install(version: str, force: bool, log: Callable[[str], None] | None) -> di
     if os.name != "nt":
         binary.chmod(binary.stat().st_mode | 0o111)
     ensure_config()
-    emit("kurulum tamam")
+    emit(_("Install complete"))
     return {"ok": True, "version": version, "path": str(home)}
 
 
