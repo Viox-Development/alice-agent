@@ -2030,6 +2030,7 @@
  "[red]--input must look like field=text:[/] {value}": "[red]--input alan=metin biçiminde olmalı:[/] {value}",
  "[red]--model is invalid:[/] {error}, e.g. gemini:gemini-flash-latest": "[red]--model geçersiz:[/] {error}, ör. gemini:gemini-flash-latest",
  "[red]Could not connect to your open browser, and opening a separate window is off.[/] Start your browser with --remote-debugging-port=9222, or add browser_allow_separate = true to the {section} section of config.toml.": "[red]Açık tarayıcına bağlanılamadı ve ayrı pencere açmak kapalı.[/] Tarayıcını --remote-debugging-port=9222 ile aç ya da config.toml {section} bölümüne browser_allow_separate = true yaz.",
+ "[red]Missing package: {name}.[/] Install it with: [bold]{hint}[/]": "[red]Eksik paket: {name}.[/] Kurmak için: [bold]{hint}[/]",
  "[red]No such folder: {path}[/]": "[red]klasör yok: {path}[/]",
  "[red]No task for -p.[/] Usage: alice -p \"task\" (or give the task on stdin)": "[red]-p için görev yok.[/] Kullanım: alice -p \"görev\" (ya da görevi stdin'den ver)",
  "[red]No usable brain model.[/] Run [bold]alice init[/] first and add at least one API key to {env} (GEMINI_API_KEY is the easiest).": "[red]Kullanılabilir beyin modeli yok.[/] Önce [bold]alice init[/] çalıştır ve {env} dosyasına en az bir API anahtarı ekle (en kolayı GEMINI_API_KEY).",
