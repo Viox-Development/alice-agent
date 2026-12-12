@@ -111,6 +111,11 @@ def crawl(start: str, query: str, max_pages: int = 15, max_depth: int = 3, fetch
     stale = 0
     reason = "page limit"
     skipped_robots = 0
+    site = start  # where the start page really lives: it may redirect (http -> https, d.test -> docs.d.test)
+    opened: set[str] = set()  # final URLs, so two links that redirect to the same page count once
+
+    def on_site(url: str) -> bool:
+        return reader.same_site(url, start) or reader.same_site(url, site)
 
     def visit(item: _Item) -> _PageResult:
         try:
@@ -131,7 +136,7 @@ def crawl(start: str, query: str, max_pages: int = 15, max_depth: int = 3, fetch
     with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
         while queue and len(pages) < max_pages:
             if cancelled():
-                reason = "durduruldu"
+                reason = "stopped"
                 break
             batch: list[_Item] = []
             while queue and len(batch) < min(PARALLEL, max_pages - len(pages)):
@@ -140,11 +145,25 @@ def crawl(start: str, query: str, max_pages: int = 15, max_depth: int = 3, fetch
                     skipped_robots += 1
                     continue
                 batch.append(item)
-            if not batch:
+            if not batch:  # everything left in the queue was blocked by robots.txt
+                reason = "no links left to visit"
                 break
             futures = {pool.submit(visit, it): it for it in batch}
             for fut in as_completed(futures):
                 res = fut.result()
+                seen.add(res.url)
+                if not res.error:
+                    if res.depth == 0:
+                        site = res.url
+                    elif not on_site(res.url):
+                        # A link on the site that redirects elsewhere (a login page, a shortener): its content is not
+                        # the site's and used to be returned as one of its pages.
+                        res = _PageResult(res.url, "", res.depth, res.score, "", [], set(),
+                                          error=f"redirected off the site to {urlparse(res.url).hostname or res.url}")
+                    elif res.url in opened:
+                        continue  # the same page again through another link that redirects to it
+                if not res.error:
+                    opened.add(res.url)
                 pages.append(res)
                 if res.error:
                     continue
@@ -156,7 +175,7 @@ def crawl(start: str, query: str, max_pages: int = 15, max_depth: int = 3, fetch
                 if res.depth >= max_depth:
                     continue
                 for url, text in res.links:
-                    if url in seen or not reader.same_site(url, start) or reader.SKIP_EXT.search(url):
+                    if url in seen or not on_site(url) or reader.SKIP_EXT.search(url):
                         continue
                     seen.add(url)
                     s = _link_score(url, text, query, rel, res.depth + 1) if query else 0.5 - res.depth * 0.1
@@ -226,7 +245,7 @@ class WebCrawl(Tool):
             # The numbered links inside an excerpt refer to that page's own list; drop the markers to avoid
             # confusing numbers across pages, the page URL is what matters here.
             body = reader.strip_link_marks(body)
-            lines.append(f"\n## {i}. {p.title or p.url}\n{p.url} (alaka %{p.score * 100:.0f}{via})\n\n{body}")
+            lines.append(f"\n## {i}. {p.title or p.url}\n{p.url} (relevance {p.score * 100:.0f}%{via})\n\n{body}")
         limit = int(ctx.config.agent.get("tool_output_chars", 12000)) * 2
         return ToolResult(truncate("\n".join(lines), limit))
 
