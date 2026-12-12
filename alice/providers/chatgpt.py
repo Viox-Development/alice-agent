@@ -1009,10 +1009,7 @@ class ChatGPTProvider(OpenAICompatProvider):
             raise _transport_error(e) from e
         finally:
             stop.set()
-        if aborted[0] == "cancel":
-            raise StreamCancelled()
-        if aborted[0] == "first" and not completed:
-            raise first_timeout()
+        # The watchdog raises as soon as it sets `aborted`, so a stream that ends normally was never aborted.
         if not completed and any(cid not in closed for cid in calls):
             # The stream was cut before its end event and a tool call's arguments are partial (empty text from
             # output_item.added). Before, the call counted as a success with empty arguments and the tool ran that way.
