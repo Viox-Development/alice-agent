@@ -29,13 +29,26 @@ def test_browser_candidates_on_windows_look_in_program_files_and_keep_existing_o
     assert window._browser_candidates() == [str(edge)]
 
 
-def test_browser_candidates_on_macos_and_from_path(monkeypatch, tmp_path):
-    chromium = tmp_path / "chromium"
-    chromium.write_text("", encoding="utf-8")
+def test_browser_candidates_on_macos_and_from_path(monkeypatch):
+    chrome_app = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    edge_app = "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"
+    chromium = "/opt/bin/chromium"
+    checked = []
+
+    class FakePath:
+        # A real macOS runner has Chrome in /Applications, so existence is faked rather than read from the disk.
+        def __init__(self, p):
+            self.p = p
+            checked.append(p)
+
+        def exists(self):
+            return self.p in (chrome_app, chromium)
+
+    monkeypatch.setattr(window, "Path", FakePath)
     monkeypatch.setattr(window.sys, "platform", "darwin")
-    monkeypatch.setattr(window.shutil, "which", lambda name: str(chromium) if name == "chromium" else None)
-    # The /Applications bundles don't exist here, only the one found on PATH stays.
-    assert window._browser_candidates() == [str(chromium)]
+    monkeypatch.setattr(window.shutil, "which", lambda name: chromium if name == "chromium" else None)
+    assert window._browser_candidates() == [chrome_app, chromium]
+    assert checked == [chrome_app, edge_app, chromium]
 
 
 def test_browser_candidates_drop_a_path_entry_that_is_gone(monkeypatch, tmp_path):
