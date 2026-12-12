@@ -76,8 +76,11 @@ def test_a_pattern_with_very_many_choices_costs_infinitely_much():
 
 def test_cost_on_a_python_without_re_parser(monkeypatch):
     pytest.importorskip("sre_parse")
-    monkeypatch.delattr(re, "_parser", raising=False)
-    monkeypatch.setitem(sys.modules, "re._parser", None)
+    if hasattr(re, "_parser"):  # Python 3.11+: hide re._parser so the sre_parse fallback runs
+        monkeypatch.delattr(re, "_parser")
+        monkeypatch.setitem(sys.modules, "re._parser", None)
+    # On 3.10 re is a plain module with no _parser, so the import already fails. A None in sys.modules there would
+    # be handed back by "from re import _parser" as the module itself (the from-import falls back to sys.modules).
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
         assert 0 < _cost("abc", 10) < 1e6  # Python 3.10 has only sre_parse
