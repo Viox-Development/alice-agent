@@ -11,6 +11,7 @@ from __future__ import annotations
 import array
 import math
 import re
+import time
 import unicodedata
 from typing import Callable
 
@@ -89,15 +90,27 @@ def by_length(audio: Audio, text: str, chars_per_sec: float = 11.0, slack: float
 
 
 def make_trimmer(stt=None) -> Callable[[Audio, str], Audio]:
-    """Cut with Whisper (Groq, word-timed) if available, otherwise based on length."""
+    """Cut with Whisper (Groq, word-timed) if available, otherwise based on length.
+
+    A failed word-timing call rests the engine for the router's cooldown (300 s by default) before it is tried again.
+    Without that, a Groq outage or rate limit made every Chatterbox sentence wait for the same failing request (up to
+    its 20 s timeout) before it could play; the router already skips an engine that is down, the trimmer did not."""
+    engine = next((e for e in (getattr(stt, "engines", None) or []) if hasattr(e, "words")), None) if stt else None
+    rest = float(getattr(stt, "cooldown", 300) or 300)
+    resting_until = [0.0]
+
+    def usable(now: float) -> bool:
+        down = getattr(stt, "down", None)
+        router_until = down.get(getattr(engine, "name", ""), 0) if isinstance(down, dict) else 0
+        return now >= resting_until[0] and now >= router_until
+
     def trim(audio: Audio, text: str) -> Audio:
-        engine = next((e for e in getattr(stt, "engines", []) if hasattr(e, "words")), None) if stt else None
-        if engine is not None:
+        if engine is not None and usable(time.monotonic()):
             try:
                 out = by_words(audio, engine.words(audio), text)
                 if out is not None:
                     return out
-            except Exception:
-                pass  # word timing failed: fall back to trimming by length
+            except Exception:  # noqa: BLE001 - word timing failed: fall back to trimming by length
+                resting_until[0] = time.monotonic() + rest
         return by_length(audio, text)
     return trim
