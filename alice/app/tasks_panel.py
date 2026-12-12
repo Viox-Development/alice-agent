@@ -29,6 +29,10 @@ the user's own PC. Reply ONLY with JSON:
 User request: {text}"""
 
 
+# What the tasks page and the phone may call through /api/tasks/action. Helpers such as _fields stay private.
+ACTIONS = frozenset({"create", "update", "enable", "remove", "run", "forget", "parse", "answer"})
+
+
 class TasksPanel:
     def __init__(self, cfg: Any = None, router: Any = None, book: TaskBook | None = None):
         self.cfg, self.router = cfg, router
@@ -65,8 +69,8 @@ class TasksPanel:
         return {"approvals": inbox(self.book)}
 
     def action(self, action: str, d: dict[str, Any]) -> dict[str, Any]:
-        fn = getattr(self, f"_{action}", None)
-        if fn is None or action.startswith("_"):
+        fn = getattr(self, f"_{action}", None) if action in ACTIONS else None
+        if fn is None:
             return {"ok": False, "error": _("unknown action: {action}", action=action)}
         try:
             return fn(d)
