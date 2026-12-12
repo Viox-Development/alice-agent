@@ -64,10 +64,10 @@ def gather(store, mem=None, now: float | None = None, flights: list[dict[str, An
                            + (f"; softest landing {min(lands):.1f} m/s" if lands else ""))
     if store is not None:
         apps = app_minutes(store.texts("pc.foreground", since, now))
-        top = sorted(apps.items(), key=lambda x: -x[1])[:5]
-        if top:
-            data["most used programs"] = ", ".join(
-                f"{APP_NAMES.get(a, a.removesuffix('.exe'))} {m / 60:.1f} h" for a, m in top if m >= 20)
+        top = [(a, m) for a, m in sorted(apps.items(), key=lambda x: -x[1])[:5] if m >= 20]
+        if top:  # programs used less than 20 minutes say nothing, so no empty line reaches the summary
+            data["most used programs"] = ", ".join(f"{APP_NAMES.get(a, a.removesuffix('.exe'))} {m / 60:.1f} h"
+                                                   for a, m in top)
         from alice.core.watchdogs import outages
 
         n, mins = outages(store, since)
@@ -139,6 +139,8 @@ def maybe_send(store, mem, router, send: Callable[[str, str], bool], now: float 
         st = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         st = {}
+    if not isinstance(st, dict):
+        st = {}  # a state file holding other JSON (a list, null) would otherwise stop the summary every round
     if st.get("week") == week:
         return None
     data = gather(store, mem, now, **kw)

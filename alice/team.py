@@ -944,7 +944,7 @@ class Team:
         if name:
             m = self.members.get(name)
             if m is None:
-                raise ToolError(f"projede '{name}' yok")
+                raise ToolError(_("there is no '{name}' in the project", name=name))
             if m.status in ACTIVE or m.council_running:
                 raise ToolError(_("{name} is running or its council is in progress; ask when it's done", name=name))
             self._spawn(self._member_council, m, True)
@@ -995,7 +995,7 @@ class Team:
     def review_member(self, name: str, approve: bool, feedback: str = "", by: str = LEAD) -> str:
         m = self.members.get(name)
         if m is None:
-            raise ToolError(f"projede '{name}' yok")
+            raise ToolError(_("there is no '{name}' in the project", name=name))
         if approve:
             if m.status not in ("review", "done", "failed", "stopped"):
                 raise ToolError(_("{name} is {status} right now; it can be approved when it's done", name=name, status=m.status))
@@ -1064,7 +1064,7 @@ class Team:
         """Diff of the changes the agent made with file tools."""
         m = self.members.get(name)
         if m is None:
-            raise ToolError(f"projede '{name}' yok")
+            raise ToolError(_("there is no '{name}' in the project", name=name))
         parts = []
         # On a copy: if an agent touches a new file while running (council, final council), the dict grows and the
         # diff used to crash the council with "dictionary changed size during iteration".
@@ -1088,7 +1088,7 @@ class Team:
         """Revert the changes the agent made with file tools."""
         m = self.members.get(name)
         if m is None:
-            raise ToolError(f"projede '{name}' yok")
+            raise ToolError(_("there is no '{name}' in the project", name=name))
         if m.status in ACTIVE:
             raise ToolError(_("{name} is running; stop it first", name=name))
         done = []
@@ -1117,7 +1117,7 @@ class Team:
         """Restart the agent from scratch with a clean conversation."""
         m = self.members.get(name)
         if m is None:
-            raise ToolError(f"projede '{name}' yok")
+            raise ToolError(_("there is no '{name}' in the project", name=name))
         if m.status in ACTIVE:
             raise ToolError(_("{name} is running; stop it first", name=name))
         m.agent, m.saved_messages, m.result, m.steps, m.last = None, [], "", 0, ""
@@ -1846,7 +1846,7 @@ How to do it:
                     "question": "", "reviews": 0, "limit_hit": False, "last": "", "councils": self.councils}
         m = self.members.get(name)
         if m is None:
-            raise ToolError(f"projede '{name}' yok")
+            raise ToolError(_("there is no '{name}' in the project", name=name))
         return {**m.snapshot(), "messages": m.messages(), "councils": m.councils}
 
     member_view = thread_view
@@ -1913,7 +1913,7 @@ How to do it:
 
     def stop(self, name: str | None = None) -> None:
         if name and name not in self.members:
-            raise ToolError(f"projede '{name}' yok")
+            raise ToolError(_("there is no '{name}' in the project", name=name))
         targets = [self.members[name]] if name else list(self.members.values())
         self.mark(USER, "stop", _("{name} stopped", name=name) if name else _("project stopped"))
         if not name:

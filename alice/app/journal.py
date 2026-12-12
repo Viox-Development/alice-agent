@@ -132,6 +132,12 @@ class Journal:
             return {**self._eval, "results": list(self._eval["results"])}
 
     def logs_action(self, action: str, d: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return self._logs_action(action, d)
+        except (ValueError, TypeError, OSError) as e:  # a broken evals.toml (TOML error), a bad count, a write error
+            return {"ok": False, "error": str(e)}
+
+    def _logs_action(self, action: str, d: dict[str, Any]) -> dict[str, Any]:
         from alice import evals
 
         if action == "eval_run":
