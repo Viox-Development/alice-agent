@@ -7,6 +7,7 @@ Edge/Chrome --app mode (standalone window without an address bar) -> default bro
 from __future__ import annotations
 
 import json
+import math
 import os
 import shlex
 import shutil
@@ -72,7 +73,7 @@ def window_state_path() -> Path:
 
 
 def _number(v: Any) -> int | None:
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (float("inf"), float("-inf")):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
         return None
     return int(v)
 

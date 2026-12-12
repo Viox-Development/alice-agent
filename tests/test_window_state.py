@@ -210,7 +210,7 @@ class Event:
 
 class BrokenEvent:
     def __iadd__(self, handler):
-        raise RuntimeError("cannot subscribe")
+        return NotImplemented  # so "+=" raises TypeError, as an event that refuses handlers would
 
 
 def test_attach_subscribes_to_the_events_that_exist():
