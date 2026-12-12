@@ -41,6 +41,8 @@ Coverage of one module: `python -m pytest tests/test_x.py --cov=alice.x --cov-re
 - **Security-sensitive files** (see [CONTRIBUTING.md](CONTRIBUTING.md#security-sensitive-areas)) get a stricter
   review: keep changes small and add tests for the failure paths.
 - No secrets anywhere, not even in tests: use obviously fake values like `sk-test-0000`.
+- **voice.log lines are parsed by code.** Before changing a `voice_log(...)` line, or the Live sessions' log lines,
+  read [docs/VOICE-LOG.md](docs/VOICE-LOG.md): it lists the markers each reader depends on.
 
 ## Style
 
