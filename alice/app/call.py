@@ -454,7 +454,7 @@ class CallManager:
 
             from alice.voice.assistant import voice_log
 
-            rt = RealtimeSession(self.app.cfg, c.chat.agent, log=lambda line: voice_log(f"arama: {line}"),
+            rt = RealtimeSession(self.app.cfg, c.chat.agent, log=lambda line: voice_log(f"call: {line}"),
                                  out_factory=PhoneOut)
         rt.idle = 3600.0  # call is hung up by user, not silence
         rt.hud_on = False
