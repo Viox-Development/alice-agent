@@ -209,7 +209,8 @@ def test_with_a_token_the_wait_is_short(monkeypatch):
     connect_to(monkeypatch, ws)
     with samsung.Remote("tv", "t", timeout=30):
         pass
-    assert ws.timeouts[0] <= 8
+    # deadline - monotonic() can come out as 8.000000000000028 when the clock hasn't moved (Windows' coarse clock)
+    assert ws.timeouts[0] == pytest.approx(8, abs=0.5)
 
 
 def test_other_messages_before_connect_are_skipped(monkeypatch):
