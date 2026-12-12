@@ -238,7 +238,7 @@ def test_app_enroll_cancel_and_silent_mic(tmp_path, monkeypatch):
     wait_state(s, "recording")
     s.cancel()
     s._thread.join(10)
-    assert s.view()["state"] == "cancelled" and s.view()["message"] == "iptal edildi"
+    assert s.view()["state"] == "cancelled" and s.view()["message"] == "cancelled"
     assert s.test()["ok"] is False  # no profile: nothing to try
 
 
@@ -252,7 +252,7 @@ def test_app_enroll_installs_package_and_downloads_with_progress(tmp_path, monke
     assert not s.view()["available"]
     s.install()
     s._thread.join(10)
-    assert s.view()["message"] == "sherpa-onnx kuruldu" and s.view()["available"]
+    assert s.view()["message"] == "sherpa-onnx installed" and s.view()["available"]
     steps = []
 
     def fake_download(emit=None, progress=lambda d, t: None):
