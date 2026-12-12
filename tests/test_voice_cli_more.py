@@ -105,7 +105,7 @@ def test_corpus_label_plays_each_recording_and_saves_the_answers(corpus_home, mo
         _row("skipped", confidence="zayif"),
         _row("never", confidence="zayif"),
     ])
-    monkeypatch.setattr(corpus_mod, "to_label", lambda cases: list(cases))
+    monkeypatch.setattr(corpus_mod, "to_label", list)
     played = []
     monkeypatch.setattr(corpus_mod, "play", lambda path: played.append(path.name))
     # "t" plays the first one again; then e, h, h, m, s; "q" stops before the last one.
