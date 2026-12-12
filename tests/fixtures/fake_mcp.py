@@ -1,4 +1,4 @@
-"""Test için minimal MCP sunucusu (stdio, satır başına JSON-RPC)."""
+"""Minimal MCP server for tests (stdio, one JSON-RPC message per line)."""
 import json
 import sys
 

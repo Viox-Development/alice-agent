@@ -149,7 +149,7 @@ def test_voice_chain_prefers_low_ttft():
            Probe("q:tiny", True, 90, latency=1, ttft=0.3)]
     ch = build_chains(res, pcs())
     assert ch["brain"][0] == "g:flash"  # the 12 s model is behind despite 5 points higher quality
-    assert ch["voice"] == ["q:tiny", "g:flash", "n:glm"]  # küçük bağlamlı hızlı model de sese girer
+    assert ch["voice"] == ["q:tiny", "g:flash", "n:glm"]  # the fast small-context model also goes into voice
 
 
 def test_voice_chain_from_old_cache_sorts_brain_by_ttft():
