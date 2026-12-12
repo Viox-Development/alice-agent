@@ -855,14 +855,15 @@ def test_missing_target_window_stops_instead_of_using_the_foreground_one(monkeyp
 
     from alice.reflex import observers
     from alice.tools import desktop
-    from alice.tools.base import ToolError
+    from types import SimpleNamespace
 
-    def missing(title):
-        raise ToolError(f"'{title}' başlıklı pencere yok. Açık pencereler: War Thunder - In battle")
+    def missing(title):  # focus_window's own lookup, with the real (English) error
+        return desktop.pick_window([SimpleNamespace(title="War Thunder - In battle")], title)
 
     monkeypatch.setattr(desktop, "focus_window", missing)
     obs = observers.DesktopObserver(ctx=None, window_title="Setup - Sonora")
-    with pytest.raises(ToolError, match="pencere yok"):
+    # The check used to look for the Turkish "pencere yok"; once the message was English it never matched
+    with pytest.raises(desktop.WindowNotFound, match="no window titled 'Setup - Sonora'. Open windows: War Thunder"):
         obs.screen("Next'e bas")
 
 

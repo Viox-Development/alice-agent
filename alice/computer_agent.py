@@ -242,13 +242,16 @@ class Screen:
             # if window exists bring it to foreground, otherwise let the model know foreground is still the old window.
             name = target.strip()
             if name and "://" not in name and "\\" not in name and "/" not in name:
-                try:
-                    from alice.tools.desktop import focus_window
+                from alice.tools.desktop import WindowNotInFront, focus_window
 
+                try:
                     focus_window(name)
-                except Exception as e:  # noqa: BLE001
-                    if "could not bring it to the front" in str(e):
-                        res += f"; {e}"
+                except WindowNotInFront as e:
+                    # By type, not by text: the check for "could not bring it to the front" never matched the real
+                    # message ("could not bring 'Notepad' to the front ..."), so the model wasn't told.
+                    res += f"; {e}"
+                except Exception:  # noqa: BLE001 - no such window (yet): open_app's own answer stands
+                    pass
             return res
         if kind == "wait":
             time.sleep(max(0.5, min(float(a.get("seconds", 1)), 5.0)))
