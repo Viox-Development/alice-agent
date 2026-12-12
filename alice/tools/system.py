@@ -104,6 +104,17 @@ def _same_name(proc_name: str, wanted: str) -> bool:
     return a == b or (sys.platform == "win32" and not b.endswith(".exe") and a == f"{b}.exe")
 
 
+def _is_own_name(name: str, *pids: int) -> bool:
+    """Does closing every process called name also close one of these (ALICE and the process that started it)?"""
+    for pid in pids:
+        try:
+            if _same_name(psutil.Process(pid).name(), name):
+                return True
+        except Exception:  # noqa: BLE001 - gone or not readable: decide by the other rules
+            continue
+    return False
+
+
 class ProcessKill(Tool):
     name = "process_kill"
     description = ("Force-ends a process by PID or exact name; by name, ALL processes with that name are closed.\n"
@@ -120,13 +131,16 @@ class ProcessKill(Tool):
     risk = EXEC
 
     def risk_for(self, args: dict[str, Any]) -> str:
-        n = (args.get("name") or "").lower()
+        import os
+
+        # run() strips the name (_same_name), so " explorer.exe" must count as explorer.exe here too.
+        n = str(args.get("name") or "").strip().lower()
         if n and not n.endswith(".exe") and f"{n}.exe" in PROTECTED:
             n += ".exe"  # "explorer" also closes explorer.exe (see _same_name)
+        if n and _is_own_name(n, os.getpid(), os.getppid()):
+            return DANGER  # by name ALL matching processes close: "python.exe" would end ALICE itself
         pid = args.get("pid")
         if pid:  # when given by PID too, ask before touching protected processes (explorer, winlogon) and ALICE itself
-            import os
-
             try:
                 pid = int(pid)
                 if pid in (os.getpid(), os.getppid()) or psutil.Process(pid).name().lower() in PROTECTED:
