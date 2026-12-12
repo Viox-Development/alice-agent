@@ -42,10 +42,16 @@ def notes_path() -> Path:
 
 
 def load_notes() -> list[dict]:
+    """The saved notes, each as {"time", "text"}. A file that is not a list of notes (edited by hand, half written)
+    gives no notes instead of breaking add_note and the kneeboard pages; entries without text are skipped."""
     try:
-        return json.loads(notes_path().read_text(encoding="utf-8"))
+        data = json.loads(notes_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
+    if not isinstance(data, list):
+        return []
+    return [{"time": str(n.get("time") or ""), "text": n["text"]}
+            for n in data if isinstance(n, dict) and isinstance(n.get("text"), str)]
 
 
 def add_note(text: str) -> list[dict]:
@@ -73,11 +79,17 @@ class Page:
         self.y += 60
         self.d.line((40, self.y, W - 40, self.y), fill=(120, 110, 90), width=2)
         self.y += 20
+        self.top = self.y
 
-    def line(self, text: str, size: int = 26, mono: bool = False, color=(30, 30, 30), gap: int = 10) -> bool:
-        """Add a line; return False if the page is full."""
+    def line(self, text: str, size: int = 26, mono: bool = False, color=(30, 30, 30), gap: int = 10,
+             whole: bool = False) -> bool:
+        """Add a line; return False if the page is full. whole: if the wrapped text doesn't fit in full, draw none of it
+        (unless the page is still empty), so a caller that moves it to the next page doesn't draw its start twice."""
         font = _font(size, mono)
-        for chunk in _wrap(self.d, text, font, W - 80):
+        chunks = _wrap(self.d, text, font, W - 80)
+        if whole and self.y > self.top and self.y + len(chunks) * (size + gap) - gap > H - 40:
+            return False
+        for chunk in chunks:
             if self.y + size > H - 40:
                 return False
             self.d.text((40, self.y), chunk, font=font, fill=color)
@@ -140,7 +152,7 @@ def render(mission: MissionInfo | None, notes: list[dict]) -> list:
     if notes:
         p = Page(spoken("Notes"))
         for n in notes:
-            if not p.line(f"{n.get('time', '')}  {n['text']}", size=26):
+            if not p.line(f"{n.get('time', '')}  {n['text']}", size=26, whole=True):
                 pages.append(p.img)
                 p = Page(spoken("Notes (continued)"))
                 p.line(f"{n.get('time', '')}  {n['text']}", size=26)
