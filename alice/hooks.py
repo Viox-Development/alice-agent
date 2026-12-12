@@ -116,10 +116,17 @@ def _stamp() -> tuple[float, int]:
         return 0.0, 0
 
 
-def _parse(data: dict[str, Any]) -> list[Hook]:
-    hooks = []
+def _parse(data: Any) -> list[Hook]:
+    hooks: list[Hook] = []
+    if not isinstance(data, dict):  # hooks = 5 in hooks.toml raised on every tool call
+        return hooks
     for event in EVENTS:
-        for h in data.get(event, []) or []:
+        rows = data.get(event) or []
+        if isinstance(rows, dict):  # [hooks.Stop] written as one table instead of [[hooks.Stop]]
+            rows = [rows]
+        if not isinstance(rows, list):  # Stop = 3: skip it, the other events still work
+            continue
+        for h in rows:
             if isinstance(h, dict) and str(h.get("command", "")).strip():
                 on_failure = "block" if str(h.get("on_failure", "")).lower() == "block" else "ignore"
                 try:  # A value like timeout = "30s" must not crash all hooks (and every tool call)
@@ -190,7 +197,7 @@ class Hooks:
     @classmethod
     def from_config(cls, cfg, cwd: Path | None = None) -> "Hooks":
         self = cls([], cwd)
-        self._cfg_hooks = _parse(dict(((getattr(cfg, "data", None) or {}).get("hooks")) or {}))
+        self._cfg_hooks = _parse((getattr(cfg, "data", None) or {}).get("hooks") or {})
         self._reload()
         return self
 
