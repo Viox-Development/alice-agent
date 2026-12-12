@@ -233,8 +233,9 @@ def test_study_sends_url_goal_note_and_all_shots(chain):
     role, _chain, messages, kw = r.calls[0]
     parts = messages[0]["content"]
     assert out == "1. Sakin" and kw["max_tokens"] == 1800
-    assert "https://example.org" in parts[0]["text"] and "masaüstü, uzun" in parts[0]["text"]
-    assert "Look especially at: başlıklar" in parts[0]["text"] and "x" * 601 not in parts[0]["text"]
+    # The whole prompt is compared, so the address, the views, the goal cut at 600 and the note are all checked.
+    assert parts[0]["text"] == dc.STUDY_PROMPT.format(url="https://example.org", views="masaüstü, uzun", goal="x" * 600,
+                                                      note="Look especially at: başlıklar\n")
     assert [p["image_url"]["url"] for p in parts[1:]] == ["data:image/png;base64,AA", "data:image/png;base64,BB"]
     dc.study(r, {"m": "AA"}, "u", "g", note="  ")
     assert "Look especially" not in r.calls[1][2][0]["content"][0]["text"]
