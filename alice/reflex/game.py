@@ -1,18 +1,18 @@
-"""Oyun oturumu: oyunu oynarken kendisi öğrenir. Koda oyuna özel bilgi yazılmaz (bkz. docs/GAME-LEARNING.md).
+"""Game session: it learns the game while playing it. No game-specific knowledge goes into the code (see docs/GAME-LEARNING.md).
 
-Tek bir reflex çağrısı oyunu bilmez: her seferinde ekranı sıfırdan okur, önceki turu, oyunun arayüzünü ve stratejiyi
-hatırlamaz. Oturum bunları turlar ve oturumlar boyunca taşır:
+A single reflex call does not know the game: it reads the screen from scratch every time and doesn't remember the last
+turn, the game's interface or the strategy. The session carries these across turns and sessions:
 
-- dersler (`~/.alice/games/<oyun>/lessons.jsonl`): "ekranda şu görünüyorsa (trigger) şunu yap/yapma (do)". ExpeL / ERL
-  gibi her turdan sonra kanıta bakılarak güncellenir: eklenir, doğrulanır (puan +1), çelişince düşer. Her adımda
-  Jev'e sadece ekrandakine uyan dersler gider;
-- keşif: hiç dersi olmayan oyunda ilk ekran ve modelin oyun hakkında bildikleriyle başlangıç dersleri yazılır;
-  bunlar doğrulanmamış (prior) sayılır, oyunda karşılığı görülünce güçlenir;
-- kanıt kodda çıkarılır: her eylemden sonra ekranda ne çıktı, ne kayboldu, hiçbir şey değişti mi. Model bunun dışında
-  bir oyun olayı uyduramaz; aynı eylemin iki kez hiçbir şey yapmaması gibi kesin dersleri kod kendisi yazar;
-- gözlemci turlar arasında yaşar (yalnızca değişen bölgeler yeniden okunur); her turdan sonra kısa özet
-  (`turns.jsonl`), son üç özet sonraki turların bağlamına girer;
-- `notes.md`: kullanıcının ya da beyin modelin elle yazdığı notlar, her zaman gider.
+- lessons (`~/.alice/games/<game>/lessons.jsonl`): "when this is on screen (trigger), do / don't do this (do)". Like ExpeL / ERL
+  they are updated after every turn from the evidence: added, confirmed (score +1), dropped when contradicted. Each step
+  Jev gets only the lessons that fit the current screen;
+- discovery: in a game with no lessons yet, starting lessons are written from the first screen and what the model knows
+  about the game; they count as unconfirmed (prior) and grow stronger once the game bears them out;
+- evidence is worked out in code: after each action, what appeared on screen, what disappeared, whether anything changed.
+  The model cannot invent a game event beyond that; certain lessons, like an action doing nothing twice, the code writes itself;
+- the observer lives across turns (only regions that changed are read again); after each turn a short summary
+  (`turns.jsonl`), and the last three summaries go into the context of the next turns;
+- `notes.md`: notes written by hand by the user or the brain model, always sent.
 """
 
 from __future__ import annotations
@@ -26,20 +26,20 @@ from typing import Any, Callable
 
 from alice.reflex.perceive import words
 
-RECENT_TURNS = 3  # sonraki turun bağlamına giren özet sayısı
-NOTES_MAX = 4000  # karakter: Jev'e giden notların üst sınırı
-LESSONS_SHOWN = 10  # bir adımda Jev'e giden en fazla ders
-LESSONS_MAX = 80  # dosyada tutulan en fazla ders (fazlası: puanı en düşük, en eski olan düşer)
-ADDS_PER_TURN = 3  # bir turdan en fazla bu kadar yeni ders
-TRIGGER_SHARE = 0.6  # tetiğin kelimelerinin bu kadarı ekranda görünüyorsa ders bu ekrana uyar
+RECENT_TURNS = 3  # summaries that go into the next turn's context
+NOTES_MAX = 4000  # characters: upper limit of the notes sent to Jev
+LESSONS_SHOWN = 10  # most lessons sent to Jev in one step
+LESSONS_MAX = 80  # most lessons kept in the file (beyond that the lowest scored, oldest one is dropped)
+ADDS_PER_TURN = 3  # at most this many new lessons from one turn
+TRIGGER_SHARE = 0.6  # a lesson fits this screen when this share of its trigger's words is visible
 SUMMARY_MIN_WORDS = 4
 CLICK_RX = re.compile(r"^(?:clicked|double-clicked|right-clicked) \w+ '([^']+)'")
-# Her oyunda geçerli, koddan gelen tek kural: keşif bir keresinde "istenirse Microsoft hesabıyla giriş yap" yazdı ve
-# Solitaire'in açılışındaki gizlilik onayı kabul edildi. Oyun oturumu kullanıcı adına hiçbir şeyi onaylamaz.
+# The one rule from code, valid in every game: discovery once wrote "sign in with a Microsoft account if asked" and the
+# privacy consent at Solitaire's start got accepted. A game session never accepts anything on the user's behalf.
 SAFETY = ("Never sign in, accept terms or consent screens, buy anything or click ads; if one of these blocks the game, "
           "stop and leave it to the user.")
 FORBIDDEN = "Never suggest signing in, accepting terms or consent screens, purchases or ads."
-# Model ne derse desin bu yönde bir "yap" dersi kaydedilmez ("avoid/never ..." diyen ders kalır).
+# Whatever the model says, a "do" lesson in this direction is not saved (a lesson that says "avoid/never ..." stays).
 UNSAFE_RX = re.compile(r"^(?!.*\b(?:avoid|never|do not|don't)\b).*\b(?:sign ?in|log ?in|accept|agree|purchase|buy|"
                        r"subscribe|watch (?:an )?ad)", re.I)
 
@@ -47,13 +47,13 @@ Chat = Callable[[list[dict[str, str]]], str]
 
 
 def game_key(name: str) -> str:
-    """'Unciv' / 'Slay the Spire!' -> 'unciv' / 'slay-the-spire' (klasör adı)."""
+    """'Unciv' / 'Slay the Spire!' -> 'unciv' / 'slay-the-spire' (folder name)."""
     s = re.sub(r"[^\w]+", "-", (name or "").strip().lower(), flags=re.U).strip("-")
     return s or "game"
 
 
 def _json_block(text: str) -> dict[str, Any]:
-    """Model cevabındaki ilk JSON nesnesi (kod bloğu içinde de olabilir); yoksa {}."""
+    """The first JSON object in the model's answer (it may be inside a code block); {} if there is none."""
     m = re.search(r"\{.*\}", text or "", re.S)
     if not m:
         return {}
@@ -67,10 +67,10 @@ def _json_block(text: str) -> dict[str, Any]:
 @dataclass
 class GameSession:
     name: str
-    title: str  # pencere başlığından parça
+    title: str  # part of the window title
     root: Path
     turn: int = 0
-    observer: Any = None  # fark kipindeki gözlemci: turlar arasında yaşar
+    observer: Any = None  # observer in diff mode: lives across turns
 
     @classmethod
     def open(cls, home: Path, name: str, title: str = "") -> "GameSession":
@@ -80,7 +80,7 @@ class GameSession:
         s.turn = len(s.turns())
         return s
 
-    # ---------------------------------------------------------------- elle yazılan notlar
+    # ---------------------------------------------------------------- notes written by hand
     @property
     def notes_path(self) -> Path:
         return self.root / "notes.md"
@@ -93,7 +93,7 @@ class GameSession:
         return [ln[2:].strip() if ln.startswith("- ") else ln.strip() for ln in text.splitlines() if ln.strip()]
 
     def add_note(self, note: str) -> bool:
-        """Notu ekle (aynısı varsa ekleme). Eklendiyse True."""
+        """Add a note (unless the same one is already there). True when it was added."""
         note = " ".join((note or "").split())
         if not note or note.lower() in (n.lower() for n in self.notes()):
             return False
@@ -115,12 +115,12 @@ class GameSession:
         self.lessons_path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
 
     def apply(self, ops: dict[str, Any], source: str = "seen", seen_texts: list[str] | None = None) -> dict[str, int]:
-        """Model ya da kodun önerdiği değişiklikleri uygula: add / confirm / contradict / edit. Uygulanan sayıları döner.
+        """Apply the changes the model or the code proposes: add / confirm / contradict / edit. Returns the counts applied.
 
-        Puan: gözlenen ders 1'den, doğrulanmamış (prior) 0'dan başlar; confirm +1 (prior'ı gözlenene çevirir),
-        contradict -2; puanı sıfırın altına düşen ders silinir.
-        seen_texts: bu turda ekranda görülen yazılar. Tetiği bunlarda geçmeyen yeni ders alınmaz: model "clicked
-        something visible at left-top" gibi kendi cümlesini tetik yazmıştı, o ders hiçbir ekrana uymaz."""
+        Score: an observed lesson starts at 1, an unconfirmed one (prior) at 0; confirm +1 (turns a prior into observed),
+        contradict -2; a lesson whose score drops below zero is deleted.
+        seen_texts: the texts seen on screen this turn. A new lesson whose trigger is not among them is not taken: the model
+        had written its own sentence such as "clicked something visible at left-top" as a trigger, which fits no screen."""
         rows = self.lessons()
         by_id = {r["id"]: r for r in rows}
         done = {"add": 0, "confirm": 0, "contradict": 0, "edit": 0}
@@ -164,9 +164,9 @@ class GameSession:
         return done
 
     def relevant(self, visible: list[str] | None, limit: int = LESSONS_SHOWN) -> list[dict[str, Any]]:
-        """Bu ekrana uyan dersler: tetiği ekranda görünenler önce, sonra tetiksiz (her zaman geçerli) olanlar; puanı
-        yüksek olan önce. ERL: hepsini her seferinde göndermek gürültü; ilgili olanları seçmek gerekiyor.
-        visible None: ekran yok (start/status), hepsi puan sırasıyla."""
+        """Lessons that fit this screen: those whose trigger is visible first, then the ones without a trigger (always
+        valid); higher score first. ERL: sending them all every time is noise; the relevant ones have to be picked.
+        visible None: no screen (start/status), all of them by score."""
         hits, general = [], []
         for r in self.lessons():
             if not [w for w in words(r.get("trigger", "")) if len(w) > 1]:
@@ -174,8 +174,8 @@ class GameSession:
             elif visible is None or _on_screen(r["trigger"], visible):
                 hits.append(r)
         key = lambda r: (-r.get("score", 0), -r.get("ts", 0))  # noqa: E731
-        # Oyunun kuralları Jev'e her adımda önce gider (hangi hamlenin yasal olduğu buna bağlı), sonra bu ekrana uyan
-        # dersler, sonra diğer genel dersler.
+        # The game's rules go to Jev first at every step (which move is legal depends on them), then the lessons that
+        # fit this screen, then the other general lessons.
         rules = [r for r in general if r.get("kind") == "rule"]
         rest = [r for r in general if r.get("kind") != "rule"]
         return (sorted(rules, key=key) + sorted(hits, key=key) + sorted(rest, key=key))[:limit]
@@ -197,7 +197,7 @@ class GameSession:
         return row
 
     def context(self, visible: list[str] | None = None) -> str:
-        """Jev'e giden notes: elle yazılan notlar + bu ekrana uyan dersler + son turların özetleri."""
+        """The notes sent to Jev: notes written by hand + lessons that fit this screen + summaries of the last turns."""
         parts = [f"Game: {self.name}. {SAFETY}"]
         notes = "\n".join(f"- {n}" for n in self.notes())
         if notes:
@@ -214,7 +214,7 @@ class GameSession:
 
 
 def _on_screen(trigger: str, visible: list[str]) -> bool:
-    """Tetiğin kelimelerinin çoğu ekrandaki yazılarda geçiyor mu?"""
+    """Are most of the trigger's words among the texts on screen?"""
     tw = [w for w in words(trigger) if len(w) > 1]
     vis: set[str] = set()
     for v in visible:
@@ -238,13 +238,13 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     return out
 
 
-# -------------------------------------------------------------------------------------------- keşif
+# -------------------------------------------------------------------------------------------- discovery
 def discover(chat: Chat | None, game: str, visible: list[str], board: str = "") -> dict[str, Any]:
-    """Oyunu tanı ve kurallarını çıkar: ekran (görüntü modelinin okuması + yazılar) + ana modelin oyun bilgisi ->
-    hangi oyun/mod olduğu (identified) ve başlangıç dersleri (prior), önce kurallar. Kullanıcının önerisi: oyun açılınca
-    ana model ekrana bakıp ne oynadığını anlasın, kuralları Jev'e versin ("Microsoft Solitaire Collection" adıyla model
-    hangi oyun olduğunu bilemeyip hiç kural yazmamıştı; masa görülünce Klondike olduğu anlaşılır).
-    Model yoksa ya da cevap bozuksa boş: oyun yine oynanır, dersler yansıtmayla birikir."""
+    """Recognise the game and work out its rules: the screen (the vision model's reading + texts) + the main model's
+    knowledge of the game -> which game/mode it is (identified) and starting lessons (prior), rules first. The user's idea:
+    when the game opens, the main model looks at the screen, works out what is being played and gives Jev the rules (from
+    the name "Microsoft Solitaire Collection" alone the model couldn't tell the game and wrote no rules; the table shows
+    it is Klondike). Empty without a model or with a broken answer: the game is still played, lessons build up by reflection."""
     if chat is None:
         return {}
     facts = (f"Program: {game}\n" + (f"What the screen shows (read by a vision model):\n{board}\n" if board else "")
@@ -265,14 +265,14 @@ def discover(chat: Chat | None, game: str, visible: list[str], board: str = "") 
              "only menu lessons. Answer with JSON only: {\"identified\": \"which game and mode, or 'menu'\", "
              "\"add\": [{\"trigger\": \"...\", \"do\": \"...\", \"kind\": \"ui|rule|strategy\"}]}"},
             {"role": "user", "content": facts}])
-    except Exception:  # noqa: BLE001 - keşif olmazsa oyun yine oynanır
+    except Exception:  # noqa: BLE001 - without discovery the game is still played
         return {}
     return _json_block(out)
 
 
-# -------------------------------------------------------------------------------------------- bakış ve plan
-Ask = Callable[[list[dict[str, Any]]], str]  # görüntü de alabilen model (vision rolü)
-LOOK_MAX_WIDTH = 2000  # piksel: pencere bundan genişse küçültülür (beyin modelin ekran görüntüsü 1366'ya iniyordu)
+# -------------------------------------------------------------------------------------------- look and plan
+Ask = Callable[[list[dict[str, Any]]], str]  # a model that also takes images (vision role)
+LOOK_MAX_WIDTH = 2000  # pixels: a wider window is scaled down (the brain model's screenshot was being cut to 1366)
 
 
 def image_part(img: Any, max_width: int = LOOK_MAX_WIDTH) -> dict[str, Any]:
@@ -288,16 +288,16 @@ def image_part(img: Any, max_width: int = LOOK_MAX_WIDTH) -> dict[str, Any]:
 
 
 def rule_text(lessons: list[dict[str, Any]], limit: int = 20) -> str:
-    """Oyunun bilinen kuralları (kind=rule), puanı yüksek önce; doğrulanmamışlar işaretli."""
+    """The game's known rules (kind=rule), highest score first; unconfirmed ones are marked."""
     rules = sorted((r for r in lessons if r.get("kind") == "rule"), key=lambda r: -r.get("score", 0))[:limit]
     return "\n".join(f"- {r['id']}: {r['do']}" + (" (unverified)" if r.get("source") == "prior" else "")
                      for r in rules)
 
 
 def look_board(ask: Ask | None, game: str, image: Any, lessons: list[dict[str, Any]]) -> str:
-    """Oyun penceresini görüntü modeline okut: tahtanın metin hali. Kartlar, taşlar, birimler yazı değil; OCR okumuyor,
-    Jev kural bilmiyor. Planlayıcı (ve beyin model) tahtayı buradan bilir. Kurallar verilir ki neyin önemli olduğunu
-    (renk, sayı, sıra) bilsin; ama oyun bilgisi yazılmaz."""
+    """Have the vision model read the game window: the board as text. Cards, pieces and units are not text; OCR can't read
+    them and Jev doesn't know the rules. The planner (and the brain model) know the board from this. The rules are given
+    so that it knows what matters (colour, number, order); but no game knowledge is written in."""
     if ask is None or image is None:
         return ""
     rules = rule_text(lessons)
@@ -310,19 +310,19 @@ def look_board(ask: Ask | None, game: str, image: Any, lessons: list[dict[str, A
         prompt += f"\nKnown rules of this game, for what to pay attention to:\n{rules}"
     try:
         return ask([{"role": "user", "content": [{"type": "text", "text": prompt}, image_part(image)]}]).strip()
-    except Exception as e:  # noqa: BLE001 - bakış olmazsa plan yapılamaz, söylenir
+    except Exception as e:  # noqa: BLE001 - without a look no plan can be made; say so
         return f"(tahta okunamadı: {str(e)[:200]})"
 
 
 def plan_move(chat: Chat | None, game: str, goal: str, board: str, lessons: list[dict[str, Any]],
               recent: list[str], board2: str = "") -> dict[str, Any]:
-    """Tahta + kurallar + hedef -> tek somut hamle: ekranda ne yapılacağı (Jev'in uygulayacağı kısa hedef), neden ve ne
-    değişmesi beklendiği. Kural akıl yürütme ister: Jev oynanabilir kartı seçemiyordu (7♣'e tıkladı, 4♣ oynanırdı).
-    Karar ve gerekçe açık yazılır ki yansıtma beklenenle olanı kıyaslayıp kuralı düzeltebilsin."""
+    """Board + rules + goal -> one concrete move: what to do on screen (a short goal for Jev to carry out), why, and what
+    is expected to change. Rules need reasoning: Jev couldn't pick the playable card (it clicked 7♣ when 4♣ could be played).
+    The decision and the reason are written out so that reflection can compare the expected with what happened and fix the rule."""
     if chat is None or not board:
         return {}
     others = "\n".join(f"- {r['do']}" for r in lessons if r.get("kind") != "rule")[:3000]
-    # İki bağımsız okuma: görüntü modeli bazen masayı yanlış okuyor ("4♦, 4♣'nin üstünde"); imkânsız hamle denendi.
+    # Two independent readings: the vision model sometimes misreads the table ("4♦ on top of 4♣"); an impossible move was tried.
     second = f"\n\nSecond, independent reading of the same board:\n{board2}" if board2 and board2 != board else ""
     facts = (f"Game: {game}\nWhat the player wants now: {goal}\n\nBoard:\n{board}{second}\n\nRules known so far:\n"
              f"{rule_text(lessons) or '(none yet)'}\n\nOther lessons:\n{others or '(none)'}"
@@ -349,7 +349,7 @@ def plan_move(chat: Chat | None, game: str, goal: str, board: str, lessons: list
     return data if str(data.get("move", "")).strip() else {}
 
 
-# -------------------------------------------------------------------------------------------- yansıtma
+# -------------------------------------------------------------------------------------------- reflection
 def evidence_lines(evidence: list[dict[str, Any]]) -> list[str]:
     out = []
     for n, e in enumerate(evidence, 1):
@@ -359,18 +359,18 @@ def evidence_lines(evidence: list[dict[str, Any]]) -> list[str]:
         if e.get("disappeared"):
             line += " | disappeared: " + "; ".join(e["disappeared"])
         if e.get("changed_places"):
-            # Yazısız değişim (kart açıldı, birim yürüdü): nerede olduğu, model yorumlasın diye.
+            # A change without text (a card turned over, a unit moved): where it happened, for the model to interpret.
             line += " | picture changed at: " + ", ".join(e["changed_places"])
         out.append(line)
     return out
 
 
 def code_lessons(evidence: list[dict[str, Any]]) -> dict[str, Any]:
-    """Kodun kesin bildiği dersler (model gerekmez):
-    - aynı yazıya tıklamak iki kez hiçbir şeyi değiştirmediyse o yazı burada tıklanacak bir şey değil (Unciv'de
-      'Pick a construction' başlığına defalarca basılmıştı);
-    - aynı şeye bir turda üç kez ve daha fazla basıldıysa ekranlar arasında gidip geliniyor (Solitaire'de 'KLONDIKE'
-      kartına dört kez basıldı; ekran her seferinde değiştiği için ilk kurala girmedi)."""
+    """Lessons the code knows for certain (no model needed):
+    - if clicking the same text twice changed nothing, that text is not something to click here (in Unciv the
+      'Pick a construction' heading was pressed again and again);
+    - if the same thing was pressed three times or more in one turn, it is going back and forth between screens (in Solitaire
+      the 'KLONDIKE' card was pressed four times; the screen changed each time, so the first rule didn't catch it)."""
     dead: dict[str, int] = {}
     repeats: dict[str, int] = {}
     for e in evidence:
@@ -395,10 +395,10 @@ def code_lessons(evidence: list[dict[str, Any]]) -> dict[str, Any]:
 def reflect(chat: Chat | None, game: str, goal: str, status: str, reason: str, evidence: list[dict[str, Any]],
             lessons: list[dict[str, Any]], visible: list[str] | None = None,
             intent: dict[str, Any] | None = None, board_after: str = "") -> tuple[str, dict[str, Any]]:
-    """Tur sonu: (özet, ders değişiklikleri). Model yalnızca kodun çıkardığı kanıta dayanır. visible: turun sonunda
-    ekrandaki yazılar; tetik bunlardan (ya da kanıttaki yazılardan) seçilmeli. intent (play): planlanan hamle, gerekçesi
-    ve beklenen değişiklik; board_after: hamleden sonra tahta. Beklenenle olan kıyaslanıp kurallar düzeltilir
-    (Cogito, Ergo Ludo: kuralları oynayarak çıkarmak)."""
+    """End of turn: (summary, lesson changes). The model relies only on the evidence the code worked out. visible: the
+    texts on screen at the end of the turn; the trigger has to be picked from these (or from the texts in the evidence).
+    intent (play): the planned move, its reason and the expected change; board_after: the board after the move. The
+    expected and the actual are compared and the rules are fixed (Cogito, Ergo Ludo: learning rules by playing)."""
     lines = evidence_lines(evidence)
     fallback = f"{goal} -> {status}" + (f"; last: {lines[-1]}" if lines else "")
     if chat is None:
@@ -439,10 +439,10 @@ def reflect(chat: Chat | None, game: str, goal: str, status: str, reason: str, e
              "lesson, keep the rule). "
              f"{FORBIDDEN}"},
             {"role": "user", "content": facts}])
-    except Exception:  # noqa: BLE001 - yansıtma olmazsa tur yine kaydedilir
+    except Exception:  # noqa: BLE001 - without reflection the turn is still saved
         return fallback[:300], {}
     data = _json_block(out)
     summary = " ".join(str(data.get("summary") or "").split())[:400]
-    if len(summary.split()) < SUMMARY_MIN_WORDS:  # yarım cevap ("The"): kayıttan kurulan
+    if len(summary.split()) < SUMMARY_MIN_WORDS:  # half an answer ("The"): use the one built from the record
         summary = fallback[:300]
     return summary, data
