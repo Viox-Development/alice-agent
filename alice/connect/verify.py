@@ -11,6 +11,9 @@ the same way; returning an error to the model and having it search for devices a
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
+import sys
 from typing import Any
 
 from alice.connect import runner
@@ -58,11 +61,20 @@ def _wait_playing(m: Manifest, seconds: float) -> bool:
 
 
 def _open_local(uri: str) -> bool:
+    """Hand a spotify: uri to the Spotify app: os.startfile on Windows, `open` on macOS, `xdg-open` elsewhere."""
     start = getattr(os, "startfile", None)
-    if start is None:
+    if start is not None:
+        try:
+            start(uri)
+        except OSError:
+            return False
+        return True
+    opener = shutil.which("open" if sys.platform == "darwin" else "xdg-open")
+    if opener is None:
         return False
     try:
-        start(uri)
+        subprocess.Popen([opener, uri], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError:
         return False
     return True
