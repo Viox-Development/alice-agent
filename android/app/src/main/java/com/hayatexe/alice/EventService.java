@@ -25,11 +25,11 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Uygulama kapalıyken de ALICE'i dinler ve önemli şeyleri bildirim olarak gösterir:
- *  - ALICE izin istediğinde (komut çalıştırma, mesaj gönderme): bildirimde "İzin ver" ve "Reddet"
- *  - ALICE soru sorduğunda (seçenekli soru, projedeki ajanın sorusu)
- *  - bilgisayardaki önemli uyarılar (GPU ısındı, disk doldu...): çekirdeğin olay kaydından
- * Bilgisayardaki olay akışına (/api/events) bağlı kalır; koparsa artan aralıklarla yeniden dener.
+ * Listens to ALICE even while the app is closed and shows the important things as notifications:
+ *  - when ALICE asks for permission (running a command, sending a message): "Allow" and "Deny" in the notification
+ *  - when ALICE asks a question (a multiple-choice question, a question from an agent in a project)
+ *  - important alerts on the computer (the GPU got hot, the disk is full...): from the core's event log
+ * It stays connected to the computer's event stream (/api/events); if that drops, it retries at growing intervals.
  */
 public class EventService extends Service {
     static final String CH_STATUS = "status", CH_ASK = "ask", CH_ALERT = "alert";
@@ -46,20 +46,20 @@ public class EventService extends Service {
         try {
             c.startForegroundService(new Intent(c, EventService.class));
         } catch (Exception ignored) {
-            // Android arka plandan başlatmaya izin vermediyse uygulama açılınca yeniden denenir.
+            // If Android didn't allow starting from the background, it is tried again when the app opens.
         }
     }
 
     static void channels(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null) return;
-        NotificationChannel st = new NotificationChannel(CH_STATUS, "Bağlantı", NotificationManager.IMPORTANCE_MIN);
-        st.setDescription("ALICE'e bağlı olduğunu gösteren sessiz bildirim");
+        NotificationChannel st = new NotificationChannel(CH_STATUS, c.getString(R.string.ch_status), NotificationManager.IMPORTANCE_MIN);
+        st.setDescription(c.getString(R.string.ch_status_desc));
         st.setShowBadge(false);
-        NotificationChannel ask = new NotificationChannel(CH_ASK, "Onay ve sorular", NotificationManager.IMPORTANCE_HIGH);
-        ask.setDescription("ALICE izin istediğinde ya da soru sorduğunda");
-        NotificationChannel al = new NotificationChannel(CH_ALERT, "Uyarılar", NotificationManager.IMPORTANCE_DEFAULT);
-        al.setDescription("Bilgisayardaki önemli uyarılar");
+        NotificationChannel ask = new NotificationChannel(CH_ASK, c.getString(R.string.ch_ask), NotificationManager.IMPORTANCE_HIGH);
+        ask.setDescription(c.getString(R.string.ch_ask_desc));
+        NotificationChannel al = new NotificationChannel(CH_ALERT, c.getString(R.string.ch_alerts), NotificationManager.IMPORTANCE_DEFAULT);
+        al.setDescription(c.getString(R.string.ch_alerts_desc));
         nm.createNotificationChannel(st);
         nm.createNotificationChannel(ask);
         nm.createNotificationChannel(al);
@@ -73,7 +73,7 @@ public class EventService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        Notification n = statusNotification("Bağlanıyor…");
+        Notification n = statusNotification(getString(R.string.connecting));
         if (Build.VERSION.SDK_INT >= 34) startForeground(ID_STATUS, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         else startForeground(ID_STATUS, n);
         if (!running) {
@@ -120,7 +120,7 @@ public class EventService extends Service {
         return PendingIntent.getActivity(c, req, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    /** Uyarı ya da soru bildirimi. permId verilirse "İzin ver / Reddet" düğmeleri eklenir. */
+    /** An alert or question notification. With a permId it gets "Allow / Deny" buttons. */
     static void notifyAlert(Context c, String title, String body, String tag, String tab, String permId) {
         notifyAlert(c, title, body, tag, tab, permId, false);
     }
@@ -140,8 +140,8 @@ public class EventService extends Service {
                 .setContentIntent(openApp(c, tab, id));
         if (permId != null) {
             b.setCategory(Notification.CATEGORY_MESSAGE);
-            b.addAction(new Notification.Action.Builder(null, send ? "Gönder" : "İzin ver", ActionReceiver.pending(c, permId, "y", id)).build());
-            b.addAction(new Notification.Action.Builder(null, "Reddet", ActionReceiver.pending(c, permId, "n", id)).build());
+            b.addAction(new Notification.Action.Builder(null, c.getString(send ? R.string.perm_send : R.string.perm_allow), ActionReceiver.pending(c, permId, "y", id)).build());
+            b.addAction(new Notification.Action.Builder(null, c.getString(R.string.perm_deny), ActionReceiver.pending(c, permId, "n", id)).build());
         }
         nm.notify(id, b.build());
     }
@@ -151,28 +151,27 @@ public class EventService extends Service {
         if (nm != null && tag != null) nm.cancel((tag.hashCode() & 0x7fffffff) | 0x100);
     }
 
-    /* ---------------------------------------------------------------- olay akışı */
+    /* ---------------------------------------------------------------- event stream */
     private void sseLoop() {
         long wait = 2000;
         while (running) {
             HttpURLConnection h = null;
             try {
-                Prefs.pick(this);  // ağ değiştiyse (ev Wi-Fi'ı / mobil veri) doğru adres
+                Prefs.pick(this);  // the right address if the network changed (home Wi-Fi / mobile data)
                 h = (HttpURLConnection) new URL(Prefs.base(this) + "/api/events").openConnection();
-                h.setRequestProperty("X-Alice-Token", Prefs.token(this));  // anahtar adreste (sunucu günlüğünde) değil
+                h.setRequestProperty("X-Alice-Token", Prefs.token(this));  // the key goes in a header, not in the address (the server log)
                 h.setConnectTimeout(6000);
-                h.setReadTimeout(60000);  // sunucu boşta 15 sn'de bir canlılık satırı yollar
+                h.setReadTimeout(60000);  // when idle the server sends a keep-alive line every 15 s
                 h.setRequestProperty("Accept", "text/event-stream");
                 BufferedReader r = new BufferedReader(new InputStreamReader(h.getInputStream(), StandardCharsets.UTF_8));
-                setStatus(Prefs.viaRelay(this) ? "Bağlı (internet üzerinden) · onay ve uyarılar burada görünür"
-                        : "Bağlı · onay ve uyarılar burada görünür");
+                setStatus(getString(Prefs.viaRelay(this) ? R.string.status_connected_relay : R.string.status_connected));
                 wait = 2000;
                 String line;
                 while (running && (line = r.readLine()) != null) {
                     if (line.startsWith("data:")) handle(line.substring(5).trim());
                 }
             } catch (Exception e) {
-                if (running) setStatus("Bilgisayara ulaşılamıyor, yeniden deneniyor");
+                if (running) setStatus(getString(R.string.status_unreachable));
             } finally {
                 if (h != null) h.disconnect();
             }
@@ -188,13 +187,13 @@ public class EventService extends Service {
             if ("permission".equals(type)) {
                 boolean send = "send".equals(ev.optString("risk"));
                 String name = ev.optString("name");
-                String what = send ? "Şunu göndereceğim:" : "run_command".equals(name) ? "Şu komutu çalıştırmak istiyorum:" : "Şunu yapmak istiyorum:";
-                notifyAlert(this, send ? "ALICE bir şey gönderecek" : "ALICE izin istiyor", what + " " + ev.optString("summary"),
+                String what = getString(send ? R.string.perm_what_send : "run_command".equals(name) ? R.string.perm_what_command : R.string.perm_what_do);
+                notifyAlert(this, getString(send ? R.string.perm_title_send : R.string.perm_title), what + " " + ev.optString("summary"),
                         "perm-" + ev.optString("id"), "bell", ev.optString("id"), send);
             } else if ("ask_choice".equals(type)) {
-                notifyAlert(this, "ALICE soruyor", ev.optString("question"), "perm-" + ev.optString("id"), "bell", null);
+                notifyAlert(this, getString(R.string.ask_title), ev.optString("question"), "perm-" + ev.optString("id"), "bell", null);
             } else if ("call".equals(type)) {
-                // Uygulama öndeyse arama ekranını sayfa açar (zil dahil); değilse tam ekran arama bildirimi.
+                // With the app in front the page opens the call screen (ringer included); otherwise a full-screen call notification.
                 if (!MainActivity.visible) Calls.notifyIncoming(this, ev.optString("id"), ev.optString("reason"), ev.optString("text"));
             } else if ("call_state".equals(type)) {
                 if (!"ringing".equals(ev.optString("state"))) Calls.cancel(this);
@@ -204,13 +203,13 @@ public class EventService extends Service {
                 else Calls.cancel(this);
             } else if ("permission_done".equals(type) || "ask_choice_done".equals(type)) {
                 cancel(this, "perm-" + ev.optString("id"));
-                setStatus("Bağlı · onay ve uyarılar burada görünür");
+                setStatus(getString(R.string.status_connected));
             }
         } catch (Exception ignored) {
         }
     }
 
-    /* ---------------------------------------------------------------- uyarılar ve proje soruları */
+    /* ---------------------------------------------------------------- alerts and project questions */
     private void pollLoop() {
         boolean first = Prefs.lastEventTs(this) == 0;
         while (running) {
@@ -225,7 +224,7 @@ public class EventService extends Service {
                         if (ts <= last) continue;
                         newest = Math.max(newest, ts);
                         String sev = e.optString("severity");
-                        // İlk açılışta eski olaylar bildirilmez; sonra sadece uyarı ve kritikler.
+                        // Old events aren't notified on the first run; after that, only warnings and critical ones.
                         if (!first && ("warn".equals(sev) || "critical".equals(sev))) {
                             notifyAlert(this, e.optString("title"), e.optString("body"), "ev-" + ts, "bell", null);
                         }
@@ -238,13 +237,13 @@ public class EventService extends Service {
                     if (p.optInt("questions") <= 0) continue;
                     String key = p.optString("id") + ":" + p.optInt("questions");
                     if (seenQuestions.add(key) && !first) {
-                        notifyAlert(this, "Projede bir soru var", p.optString("title"), "proj-" + p.optString("id"), "bell", null);
+                        notifyAlert(this, getString(R.string.project_question), p.optString("title"), "proj-" + p.optString("id"), "bell", null);
                     }
                 }
                 first = false;
-                Updater.check(this, false);  // yeni sürüm bilgisayara indiyse kendini güncelle (3 saatte bir bakar)
+                Updater.check(this, false);  // update itself if a new version reached the computer (checks every 3 hours)
             } catch (Exception ignored) {
-                // bilgisayar uyuyor ya da ağ yok: sonraki turda yeniden
+                // the computer is asleep or there's no network: again next round
             }
             try { Thread.sleep(60000); } catch (InterruptedException e) { return; }
         }

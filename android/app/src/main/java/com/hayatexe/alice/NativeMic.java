@@ -11,9 +11,10 @@ import android.media.audiofx.NoiseSuppressor;
 import android.util.Base64;
 
 /**
- * Canlı arama mikrofonu: 16 kHz PCM16, 120 ms'lik parçalar. Sayfa ev ağında düz http ile açıldığından WebView
- * getUserMedia vermiyor; mikrofonu uygulama açar, parçaları sayfaya verir. Ses kaynağı VOICE_COMMUNICATION ve
- * arama modu: telefonun yankı engelleyicisi ALICE'in sesini mikrofondan siler, kullanıcı konuşunca araya girebilir.
+ * Live call microphone: 16 kHz PCM16 in 120 ms chunks. The page is opened over plain http on the home network, so the
+ * WebView won't give it getUserMedia; the app opens the microphone and hands the chunks to the page. The audio source is
+ * VOICE_COMMUNICATION in call mode: the phone's echo canceller removes ALICE's voice from the microphone, so the user
+ * can talk over it.
  */
 final class NativeMic {
     interface Sink {
@@ -21,7 +22,7 @@ final class NativeMic {
     }
 
     private static final int RATE = 16000;
-    private static final int CHUNK = 1920; // örnek: 120 ms
+    private static final int CHUNK = 1920; // samples: 120 ms
 
     private final Context ctx;
     private volatile boolean on;
@@ -87,7 +88,7 @@ final class NativeMic {
                     sink.chunk(Base64.encodeToString(out, 0, n * 2, Base64.NO_WRAP), peak / 32768f);
                 }
             } catch (Exception ignored) {
-                // mikrofon başka uygulamada ya da kayıt durdu
+                // another app has the microphone, or recording stopped
             } finally {
                 try { rec.stop(); } catch (Exception ignored) { }
                 rec.release();

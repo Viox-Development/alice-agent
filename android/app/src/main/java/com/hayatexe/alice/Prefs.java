@@ -7,8 +7,8 @@ import android.net.Uri;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
-/** Bağlantı bilgisi: bilgisayardaki ALICE'in yerel adresi (http://192.168.1.24:8765), varsa evin dışından
- *  ulaşmak için aktarma sunucusunun adresi (https://alice-relay.….workers.dev) ve telefon anahtarı. */
+/** Connection details: the local address of ALICE on the computer (http://192.168.1.24:8765), the relay server's
+ *  address for reaching it from outside the home if there is one (https://alice-relay.….workers.dev), and the phone key. */
 final class Prefs {
     private static final String NAME = "alice";
 
@@ -18,7 +18,7 @@ final class Prefs {
         return c.getSharedPreferences(NAME, Context.MODE_PRIVATE);
     }
 
-    /** Şu an kullanılan adres: evdeyken yerel, dışarıdayken aktarma (pick() seçer). */
+    /** The address in use now: local at home, the relay when out (pick() chooses). */
     private static volatile String active = null;
 
     static String lan(Context c) { return sp(c).getString("base", ""); }
@@ -26,8 +26,8 @@ final class Prefs {
     static String base(Context c) { String a = active; return a != null ? a : lan(c); }
     static boolean viaRelay(Context c) { String r = relay(c); return !r.isEmpty() && r.equals(active); }
 
-    /** Hangi adres: önce bilgisayara doğrudan (aynı ağdaysak hızlı), olmazsa aktarma sunucusu.
-     *  Ağ isteği yapar: ana iş parçacığında çağrılmaz. */
+    /** Which address: the computer directly first (fast on the same network), otherwise the relay server.
+     *  Makes a network request: never called on the main thread. */
     static String pick(Context c) {
         String lan = lan(c), relay = relay(c);
         if (relay.isEmpty() || reachable(lan + "/api/state", token(c), 1500)) active = lan;
@@ -39,7 +39,7 @@ final class Prefs {
         HttpURLConnection h = null;
         try {
             h = (HttpURLConnection) new URL(url).openConnection();
-            h.setRequestProperty("X-Alice-Token", tok);  // anahtar adreste değil başlıkta
+            h.setRequestProperty("X-Alice-Token", tok);  // the key goes in a header, not in the address
             h.setConnectTimeout(ms);
             h.setReadTimeout(ms + 1500);
             return h.getResponseCode() == 200;
@@ -58,7 +58,7 @@ final class Prefs {
     static double lastEventTs(Context c) { return Double.longBitsToDouble(sp(c).getLong("last_event", 0)); }
     static void setLastEventTs(Context c, double ts) { sp(c).edit().putLong("last_event", Double.doubleToLongBits(ts)).apply(); }
 
-    /** "alice phone"un gösterdiği adres (http://ip:port/m?t=anahtar[&r=aktarma]) ya da alice://connect?url=... */
+    /** The address "alice phone" shows (http://ip:port/m?t=key[&r=relay]) or alice://connect?url=... */
     static boolean saveFromUrl(Context c, String raw) {
         if (raw == null) return false;
         raw = raw.trim();
@@ -71,7 +71,7 @@ final class Prefs {
         if (!scheme.equals("http") && !scheme.equals("https")) return false;
         String base = scheme + "://" + host + (u.getPort() > 0 ? ":" + u.getPort() : "");
         String r = u.getQueryParameter("r");
-        if (r != null && !r.startsWith("https://")) r = null;  // aktarma yalnızca şifreli bağlantıyla
+        if (r != null && !r.startsWith("https://")) r = null;  // the relay only over an encrypted connection
         if (r != null) while (r.endsWith("/")) r = r.substring(0, r.length() - 1);
         SharedPreferences.Editor e = sp(c).edit().putString("base", base).putString("token", t);
         if (r != null) e.putString("relay", r);

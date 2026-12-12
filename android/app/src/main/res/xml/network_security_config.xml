@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- ALICE bilgisayardaki sunucuya ev ağında düz HTTP ile bağlanır (adres anahtarı taşır, sadece yerel ağ).
-     Tailscale gibi bir yolla HTTPS kullanılırsa o da çalışır. -->
+<!-- ALICE connects to the server on the computer over plain HTTP on the home network (the address carries the key,
+     local network only). HTTPS through something like Tailscale works too. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>

@@ -12,9 +12,9 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 
 /**
- * Çökme kaydı: uygulama çökerse (QR okuyucu dahil, aynı süreçte çalışır) hatanın yığını saklanır ve bir sonraki
- * açılışta "Kopyala" düğmesiyle gösterilir. Telefon bilgisayara bağlı değilken çökmenin sebebi başka türlü
- * görülemiyordu ("QR kodu okut deyince her seferinde çöküyor", 7 Kasım).
+ * Crash log: if the app crashes (the QR scanner included, it runs in the same process) the stack trace is kept and
+ * shown at the next launch with a "Copy" button. With the phone not connected to a computer there was no other way to
+ * see why it crashed ("it crashes every time I tap Scan the QR code", 7 November).
  */
 final class CrashLog {
     private static final String PREFS = "alice_crash";
@@ -23,7 +23,7 @@ final class CrashLog {
 
     private CrashLog() {}
 
-    /** Bir kez kur; önceki işleyiciye (Android'in "uygulama durdu" penceresi) yine devreder. */
+    /** Install once; it still hands over to the previous handler (Android's "app has stopped" window). */
     static synchronized void install(Context ctx) {
         if (installed) return;
         installed = true;
@@ -38,31 +38,31 @@ final class CrashLog {
                 app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                         .putString(KEY, text.length() > 6000 ? text.substring(0, 6000) : text).commit();
             } catch (Throwable ignored) {
-                // kayıt yazılamasa da çökme olağan yoluyla sürsün
+                // even if the log can't be written, the crash goes on its usual way
             }
             if (prev != null) prev.uncaughtException(t, e);
         });
     }
 
-    /** Önceki çökme varsa göster (bir kez). */
+    /** Show the previous crash, if any (once). */
     static void showIfAny(Activity a) {
         SharedPreferences p = a.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String text = p.getString(KEY, null);
         if (text == null) return;
         p.edit().remove(KEY).apply();
         new AlertDialog.Builder(a)
-                .setTitle("ALICE son açılışta çöktü")
-                .setMessage("Hatanın ayrıntısını kopyalayıp ALICE'e (ya da geliştiriciye) gönderirsen sebebi bulunur.\n\n"
+                .setTitle(a.getString(R.string.crash_title))
+                .setMessage(a.getString(R.string.crash_body) + "\n\n"
                         + (text.length() > 1200 ? text.substring(0, 1200) + "…" : text))
-                .setPositiveButton("Kopyala", (d, w) -> {
+                .setPositiveButton(a.getString(R.string.copy), (d, w) -> {
                     ClipboardManager cm = (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
-                    if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("ALICE çökme", text));
+                    if (cm != null) cm.setPrimaryClip(ClipData.newPlainText(a.getString(R.string.crash_clip), text));
                 })
-                .setNegativeButton("Kapat", null)
+                .setNegativeButton(a.getString(R.string.close), null)
                 .show();
     }
 
-    /** Sürüm adı (BuildConfig'e bağımlı olmadan). */
+    /** The version name (without depending on BuildConfig). */
     static final class BuildConfigInfo {
         static String version(Context c) {
             try {

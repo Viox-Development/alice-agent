@@ -70,7 +70,7 @@ jobs:
             echo "ALICE_KEYSTORE_PASSWORD=android" >> "$GITHUB_ENV"
             echo "ALICE_KEY_ALIAS=androiddebugkey" >> "$GITHUB_ENV"
           fi
-      - name: Derle
+      - name: Build the APK
         run: ./gradlew --no-daemon assembleRelease
       - run: cp app/build/outputs/apk/release/app-release.apk ALICE.apk
       - uses: actions/upload-artifact@v7
