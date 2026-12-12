@@ -34,9 +34,10 @@ class Obs:
         self.drag_error: Exception | None = None
 
     def screen(self, goal=""):
-        if self.screen_error is not None:
+        error = self.screen_error
+        if error is not None:
             if self.screen_ok <= 0:
-                raise self.screen_error
+                raise error
             self.screen_ok -= 1
         image = self.image(self.page) if callable(self.image) else self.image
         return Screen(self.page, "desktop", list(self.pages[self.page]), focused=self.focused, image=image)
@@ -53,8 +54,9 @@ class Obs:
         self.clicks.append((round(fx, 2), round(fy, 2)))
 
     def drag_at(self, fx, fy, tx, ty):
-        if self.drag_error is not None:
-            raise self.drag_error
+        error = self.drag_error
+        if error is not None:
+            raise error
         self.clicks.append(("drag", round(fx, 2), round(fy, 2), round(tx, 2), round(ty, 2)))
 
 
