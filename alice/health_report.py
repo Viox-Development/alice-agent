@@ -71,16 +71,17 @@ def collect(cfg, store, now: float | None = None, network: bool = True,
             counts.setdefault(ev.title, []).append(ev)
         for title, evs in counts.items():
             if len(evs) >= ERROR_REPEAT:
-                found[f"error:{title}"] = f"{title} ({len(evs)} kez, son: {evs[0].body[:100]})"
+                found[f"error:{title}"] = _("{title} ({n} times, last: {last})", title=title, n=len(evs),
+                                             last=evs[0].body[:100])
         for key in store.keys("pc.disk.*.percent", since=now - 3600):
             last = store.last(key)
             if last and last[1] is not None and last[1] >= 90:
                 disk = key[len("pc.disk."):-len(".percent")].upper()  # the mount part may hold dots (mnt_data.vol)
-                found[f"disk:{disk}"] = f"{disk}: diski %{last[1]:.0f} dolu"
+                found[f"disk:{disk}"] = _("{disk}: the disk is {percent}% full", disk=disk, percent=f"{last[1]:.0f}")
         try:
             size = Path(store.path).stat().st_size / 2**20
             if size > 500:
-                found["db"] = f"core.db {size:.0f} MB oldu"
+                found["db"] = _("core.db has grown to {size} MB", size=f"{size:.0f}")
         except (OSError, TypeError):
             pass  # no database file to measure
     if usage is None:
