@@ -12,6 +12,7 @@ Security → Accessibility.
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from typing import Any
@@ -26,6 +27,7 @@ ROLES = {
 }
 EDITABLE = {"Edit", "ComboBox"}
 SEP = "\x1f"
+ROW_START = re.compile(r"AX\w*" + SEP)  # every element row starts with its AX role
 
 # Lists the front window (or the first window whose title contains the given text) and its elements, one per line:
 # role, name, value, x, y, width, height separated by SEP. The first line is the window title.
@@ -80,8 +82,14 @@ def parse(text: str, limit: int = 150) -> tuple[str, list[dict[str, Any]]]:
     """osascript output -> (window title, items in collect_ui_elements format)."""
     lines = (text or "").splitlines()
     title = lines[0].strip() if lines else ""
-    items: list[dict[str, Any]] = []
+    rows: list[str] = []
     for ln in lines[1:]:
+        if rows and not ROW_START.match(ln):
+            rows[-1] += " " + ln  # a name or value with a line break (a text area's text) goes on over several lines
+        else:
+            rows.append(ln)
+    items: list[dict[str, Any]] = []
+    for ln in rows:
         parts = ln.split(SEP)
         if len(parts) != 7:
             continue
