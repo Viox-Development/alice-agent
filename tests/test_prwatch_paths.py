@@ -451,8 +451,8 @@ def test_with_fixing_off_red_ci_and_conflicts_are_reported_once():
     assert notes == [("o/r#7: CI red, conflict", "Automatic fixing is off for this PR; you need to take a look.")]
     w = prwatch.load()[0]
     assert {"ci:abc123", "conflict:abc123"} <= set(w.handled) and w.status == "CI red, conflict reported"
-    assert prwatch.check_all(make_config({"brain": ["a:m"]}), lambda t, b: notes.append(t), api=api, run_fix=run) == []
-    assert len(notes) == 1
+    again = prwatch.check_all(make_config({"brain": ["a:m"]}), lambda t, b: notes.append(t), api=api, run_fix=run)
+    assert again == [] and len(notes) == 1
 
 
 def test_a_failing_review_is_logged_and_not_retried_on_the_same_commit():
