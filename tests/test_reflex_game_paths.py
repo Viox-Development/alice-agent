@@ -32,6 +32,17 @@ def test_the_lesson_file_keeps_the_best_scored_newest_lessons(tmp_path, monkeypa
     assert [r["do"] for r in sess.lessons()] == ["Old rule.", "Newest rule."]
 
 
+def test_lessons_added_in_the_same_clock_tick_keep_the_later_one(tmp_path, monkeypatch):
+    # Windows' clock can return the same time for lessons added back to back; the later one still counts as newer.
+    monkeypatch.setattr(game_mod, "LESSONS_MAX", 2)
+    monkeypatch.setattr(game_mod.time, "time", lambda: 1000.0)
+    sess = GameSession.open(tmp_path, "Klondike")
+    sess.apply({"add": [{"do": "Old rule."}, {"do": "Newer rule."}]}, source="prior")
+    sess.apply({"confirm": ["l1"]})
+    sess.apply({"add": [{"do": "Newest rule."}]}, source="prior")
+    assert [r["do"] for r in sess.lessons()] == ["Old rule.", "Newest rule."]
+
+
 def test_malformed_new_lessons_are_skipped(tmp_path):
     sess = GameSession.open(tmp_path, "Klondike")
     done = sess.apply({"add": ["Click Draw", {"trigger": "Draw"}, {"do": "   "}, {"do": "Click Draw."}]},

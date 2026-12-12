@@ -95,7 +95,7 @@ class EnrollSession:
             try:
                 fn()
             except Cancelled:
-                self._reset("cancelled", message="iptal edildi")
+                self._reset("cancelled", message=_("cancelled"))
             except Exception as e:  # noqa: BLE001 - show it on screen, don't crash the app
                 self._set(state="error", message=str(e) or type(e).__name__, level=0.0, hearing=False)
             finally:
@@ -141,6 +141,8 @@ class EnrollSession:
             sid.profile_path().unlink()
         except FileNotFoundError:
             pass  # no profile yet: nothing to delete
+        except OSError as e:  # locked or read-only: say so on screen instead of failing the request
+            return {"ok": False, "error": _("could not delete the voice print: {e}", e=e)}
         self._reset("idle", message=_("voice recognition turned off: ALICE answers everyone's voice again"))
         return {"ok": True}
 
@@ -157,7 +159,7 @@ class EnrollSession:
         importlib.invalidate_caches()
         if not sid.available():
             raise RuntimeError(_("sherpa-onnx was installed but could not be loaded; restart the app"))
-        self._reset("idle", message="sherpa-onnx kuruldu")
+        self._reset("idle", message=_("sherpa-onnx installed"))
 
     def _prepare(self) -> Any:
         if not sid.available():
@@ -232,7 +234,7 @@ class EnrollSession:
                 self._done.clear()
                 if len(pcm) / 32000 >= 1.0 and max((rms(f) for f in (buf or ring)), default=0) > 0.01:
                     return Audio(pcm, 16000)
-                self._set(message="ses gelmedi, bir daha oku")
+                self._set(message=_("no sound came, read it again"))
                 continue
             if buf is not None and took >= 1.0 and (silent >= end_frames or quiet >= quiet_frames or took >= MAX_TAKE):
                 self._set(hearing=False, level=0.0)

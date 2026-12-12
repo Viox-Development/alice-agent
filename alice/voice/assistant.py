@@ -999,11 +999,16 @@ class VoiceAssistant:
             # (it just errored), the queue stayed open, every mic frame went there and ALICE heard nothing.
             self._live_q = None
             try:
-                text = strip_wake(self.stt.transcribe(audio)) or ""
+                heard = self.stt.transcribe(audio)
             except STTError as e:
                 self.emit(_("could not understand: {error}", error=e))
                 return
-            if not text:
+            # The sentence was already accepted (woken, follow-up window or push-to-talk): a transcript without
+            # "Alice" is the request itself. It used to be dropped, so a follow-up or push-to-talk sentence got no
+            # answer whenever Live failed to open.
+            rest = strip_wake(heard)
+            text = (heard if rest is None else rest).strip()
+            if not text or is_hallucination(text):
                 return
         else:
             text = job
@@ -1023,7 +1028,7 @@ class VoiceAssistant:
         msgs = getattr(self.agent, "messages", None)
         if isinstance(msgs, list) and msgs:
             if self._last_turn and now - self._last_turn > self.idle_reset:
-                msgs[:] = msgs[:1]  # uzun sessizlik: yeni sohbet
+                msgs[:] = msgs[:1]  # a long silence: start a new conversation
             else:
                 msgs[:] = trim_history(msgs, self.keep_turns)
         reply = ""
