@@ -203,4 +203,5 @@ def test_write_replaces_old_pages_in_every_folder(tmp_path):
     assert written == [dirs[0] / "ALICE_01.png", dirs[1] / "ALICE_01.png"]
     assert sorted(p.name for p in dirs[0].iterdir()) == ["ALICE_01.png", "mine.png"]
     assert (dirs[0] / "ALICE_01.png").read_bytes()[:4] == b"\x89PNG"
-    assert kb.write([], [dirs[1]]) == [] and not list(dirs[1].glob("ALICE_*.png"))
+    cleared = kb.write([], [dirs[1]])
+    assert cleared == [] and not list(dirs[1].glob("ALICE_*.png"))
