@@ -1124,10 +1124,11 @@ def main(argv: list[str] | None = None) -> int:
         name = e.name or ""
         if name.split(".", 1)[0] not in OPTIONAL_EXTRAS:
             raise
-        console.print(f"[red]Eksik paket: {escape(name)}.[/] Kur: [bold]{escape(install_hint(name))}[/]")
+        console.print(_("[red]Missing package: {name}.[/] Install it with: [bold]{hint}[/]", name=escape(name),
+                        hint=escape(install_hint(name))))
         return 1
     except KeyboardInterrupt:
-        console.print("[dim]durduruldu[/]")
+        console.print("[dim]" + _("stopped") + "[/]")
         return 130
 
 
