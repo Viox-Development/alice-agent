@@ -202,7 +202,8 @@ def test_mark_cache_read_only_with_nothing_to_mark_leaves_the_messages_alone():
 def test_the_client_is_built_once_with_retries_off(sdk, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_TEST_KEY", "sk-ant-1")
     p = provider(base_url="https://proxy.test/", headers={"x-team": "a"})
-    assert p.client is p.client
+    first = p.client
+    assert p.client is first  # built on first use, then reused
     [kw] = sdk.built
     assert kw["api_key"] == "sk-ant-1" and kw["max_retries"] == 0 and kw["base_url"] == "https://proxy.test"
     assert kw["default_headers"] == {"x-team": "a"} and kw["timeout"].read == p.STREAM_READ
