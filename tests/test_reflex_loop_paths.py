@@ -160,7 +160,8 @@ def test_text_writer_asks_the_fast_model_and_keeps_the_lines():
         return SimpleNamespace(text='```\n1\n2\n3\n```')
 
     write = make_text_writer(SimpleNamespace(chat=chat))
-    assert write("write 1 to 3 one under another", "input 'Body'") == "1\n2\n3"
+    text = write("write 1 to 3 one under another", "input 'Body'")
+    assert text == "1\n2\n3"
     tier, messages, kw = calls[0]
     assert tier == "fast" and kw == {"temperature": 0, "max_tokens": 400}
     assert messages[1]["content"] == "Goal: write 1 to 3 one under another\nField: input 'Body'\nText to type:"
