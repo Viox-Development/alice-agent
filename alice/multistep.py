@@ -94,7 +94,7 @@ def _first_json(text: str) -> dict[str, Any]:
     cleaned = re.sub(r"```(?:json)?", "", text or "")
     m = re.search(r"\{.*\}", cleaned, re.S)
     if not m:
-        raise ValueError(f"planda JSON yok: {(text or '')[:160]}")
+        raise ValueError(f"no JSON in the plan: {(text or '')[:160]}")
     val = json.loads(m.group(0))
     if not isinstance(val, dict):
         raise ValueError("the plan is not a JSON object")
@@ -258,7 +258,7 @@ class TaskRunner:
 
         parent = self.ctx.state.get("agent")
         if parent is None or self.ctx.router is None:
-            raise RuntimeError("ajan yok")
+            raise RuntimeError("no agent to run the step")
         tools = [t for n, t in parent.tools.items() if n not in HIDDEN]
         perms = Permissions("plan") if verify else parent.permissions
         child = Agent(parent.config, parent.router, tools, self.ctx, perms, _TaskUI(self), parent.decider,
@@ -285,7 +285,7 @@ class TaskRunner:
     def make_plan(self) -> Plan:
         parent = self.ctx.state.get("agent")
         names = sorted(n for n in getattr(parent, "tools", {}) if n not in HIDDEN and not n.startswith("mcp__"))
-        prompt = PLANNER.format(max_steps=self.max_steps, tools=", ".join(names) or "(bilinmiyor)")
+        prompt = PLANNER.format(max_steps=self.max_steps, tools=", ".join(names) or "(unknown)")
         last: Exception | None = None
         for _try in range(2):
             res = self.ctx.router.chat("brain", [{"role": "system", "content": prompt},

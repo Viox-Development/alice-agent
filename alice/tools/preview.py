@@ -26,7 +26,7 @@ def _reachable(url: str) -> bool:
 def format_logs(rows: list[dict[str, Any]], limit: int = 40) -> str:
     if not rows:
         return "No console errors/warnings, no failed network requests."
-    kinds = {"console": "konsol", "exception": "uncaught error", "log": "browser", "network": "network"}
+    kinds = {"console": "console", "exception": "uncaught error", "log": "browser", "network": "network"}
     out = [f"- [{kinds.get(r['kind'], r['kind'])} {r['level']}] {' '.join(str(r['text']).split())[:400]}"
            for r in rows[-limit:]]
     errors = sum(1 for r in rows if r["level"] == "error")
@@ -90,7 +90,7 @@ class Preview(Tool):
             logs = bb.logs(since=started)
         except BrowserError as e:
             raise ToolError(f"built-in browser: {e}") from e
-        head = f"Sayfa: {tab.get('title') or '(untitled)'} — {tab.get('url')}" + ("" if loaded else " (not finished loading)")
+        head = f"Page: {tab.get('title') or '(untitled)'} — {tab.get('url')}" + ("" if loaded else " (not finished loading)")
         return ToolResult("\n".join(x for x in (note, head, format_logs(logs),
                                                 "The screenshot is attached; the user sees it in the panel too.") if x),
                           images=[png] if png else [])
@@ -114,7 +114,7 @@ class Preview(Tool):
                 tail = proc.log.read_bytes().decode("utf-8", errors="replace")[-1500:] if proc.log.exists() else ""
                 raise ToolError(f"the server command ended (code {proc.popen.returncode}); the page didn't open:\n{tail}")
             if ctx.cancelled():
-                raise ToolError("durduruldu")
+                raise ToolError("stopped by the user")
             time.sleep(0.5)
         raise ToolError(f"{url} did not answer within {wait} s (server pid={proc.pid if proc else '?'} keeps running in the background)")
 

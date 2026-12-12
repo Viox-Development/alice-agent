@@ -412,3 +412,17 @@ def test_set_edit_text_on_a_read_only_field():
 
 def test_window_text_of_an_unnamed_element():
     assert element(Node(name="")).window_text() == ""
+
+
+def test_set_focus_clicks_when_grabbing_focus_fails(clicks):
+    n = Node()
+    n.get_component_iface = lambda: SimpleNamespace(grab_focus=boom)  # type: ignore[method-assign]
+    element(n).set_focus()
+    assert clicks == [(20, 10, 1, "left")]
+
+
+def test_set_focus_clicks_when_the_component_cannot_be_read(clicks):
+    n = Node()
+    n.get_component_iface = boom  # type: ignore[method-assign]
+    element(n).set_focus()
+    assert clicks == [(20, 10, 1, "left")]
