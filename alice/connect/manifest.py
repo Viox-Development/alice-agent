@@ -121,6 +121,17 @@ class Manifest:
         return self.title or self.name
 
 
+def _strs(raw: Any) -> list[str]:
+    """A TOML list of strings; one bare string counts as a one-item list (not as a list of its letters)."""
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        return [raw]
+    if isinstance(raw, list):
+        return [str(x) for x in raw]
+    raise TypeError(f"expected a list, got {type(raw).__name__}")
+
+
 def _param(name: str, raw: Any) -> Param:
     if not isinstance(raw, dict):
         raise ManifestError(_("parameter {name}: must be a table", name=name))
@@ -129,7 +140,7 @@ def _param(name: str, raw: Any) -> Param:
         raise ManifestError(_("parameter {name}: into must be query|path|body|header|template", name=name))
     return Param(name=name, type=str(raw.get("type", "string")), description=str(raw.get("description", "")),
                  required=bool(raw.get("required")), into=into,
-                 enum=[str(x) for x in raw.get("enum", [])], default=raw.get("default"))
+                 enum=_strs(raw.get("enum")), default=raw.get("default"))
 
 
 def _action(name: str, raw: Any) -> Action:
@@ -144,7 +155,7 @@ def _action(name: str, raw: Any) -> Action:
         query={str(k): str(v) for k, v in (raw.get("query") or {}).items()},
         headers={str(k): str(v) for k, v in (raw.get("headers") or {}).items()},
         body=dict(raw.get("body") or {}), params=params, pick=str(raw.get("pick", "")),
-        fields=[str(x) for x in raw.get("fields", [])], limit=int(raw.get("limit", 25) or 25),
+        fields=_strs(raw.get("fields")), limit=int(raw.get("limit", 25) or 25),
         writes=bool(raw.get("writes", method != "GET")), sends=bool(raw.get("sends", False)),
         cache_seconds=float(raw.get("cache_seconds", 0) or 0))
 
@@ -161,7 +172,7 @@ def _auth(raw: Any) -> Auth:
              help=str(raw.get("help", "")), client_id_env=str(raw.get("client_id_env", "")),
              client_secret_env=str(raw.get("client_secret_env", "")),
              authorize_url=str(raw.get("authorize_url", "")), token_url=str(raw.get("token_url", "")),
-             scopes=[str(x) for x in raw.get("scopes", [])], pkce=bool(raw.get("pkce", True)),
+             scopes=_strs(raw.get("scopes")), pkce=bool(raw.get("pkce", True)),
              redirect_port=int(raw.get("redirect_port", 0) or 0),
              extra_authorize={str(k): str(v) for k, v in (raw.get("extra_authorize") or {}).items()})
     if a.kind in ("api_key", "bearer") and not a.env:
@@ -174,6 +185,18 @@ def _auth(raw: Any) -> Auth:
 
 
 def parse(data: dict[str, Any], source: str = "") -> Manifest:
+    """A definition table -> Manifest. Anything wrong in it, a value of the wrong type included, is a ManifestError,
+    so discover() skips that one file instead of failing for all of them."""
+    try:
+        return _parse(data, source)
+    except ManifestError:
+        raise
+    except (AttributeError, TypeError, ValueError) as e:
+        name = str(data.get("name", "")) if isinstance(data, dict) else "?"
+        raise ManifestError(f"{name}: a value has the wrong type: {e}") from e
+
+
+def _parse(data: dict[str, Any], source: str) -> Manifest:
     name = str(data.get("name", "")).strip()
     if not NAME_RX.match(name):
         raise ManifestError(_("name must be lowercase letters/digits/underscores: {name}", name=repr(name)))
@@ -182,7 +205,7 @@ def parse(data: dict[str, Any], source: str = "") -> Manifest:
         raise ManifestError(_("base_url must start with http(s)"))
     actions = {k: _action(k, v) for k, v in (data.get("actions") or {}).items()}
     if not actions:
-        raise ManifestError("en az bir [actions.<ad>] gerekir")
+        raise ManifestError("at least one [actions.<name>] table is needed")
     return Manifest(name=name, title=str(data.get("title", "")), description=str(data.get("description", "")),
                     base_url=base, keywords=str(data.get("keywords", "")), docs=str(data.get("docs", "")),
                     auth=_auth(data.get("auth")), actions=actions, source=source)
