@@ -259,3 +259,181 @@ def test_save_state_retries_permission_error(tmp_path, monkeypatch):
     assert sleeps == [0.05]
     assert kairos.load_state(target) == {"ok": True}
     assert [x.name for x in tmp_path.iterdir()] == ["kairos.json"]
+
+
+# ------------------------------------------------------------------------------- remaining failure paths
+def test_save_state_gives_up_after_five_permission_errors_and_leaves_no_temp_file(tmp_path, monkeypatch):
+    def busy(src, dst):
+        raise PermissionError("still busy")
+
+    monkeypatch.setattr(kairos.os, "replace", busy)
+    monkeypatch.setattr(kairos.time, "sleep", lambda s: None)
+    import pytest
+
+    with pytest.raises(PermissionError):
+        kairos.save_state({"ok": True}, tmp_path / "kairos.json")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_save_state_raises_the_write_error_even_when_the_temp_file_cannot_be_removed(tmp_path, monkeypatch):
+    def full(src, dst):
+        raise OSError(28, "No space left on device")
+
+    def stuck(path):
+        raise OSError("in use")
+
+    monkeypatch.setattr(kairos.os, "replace", full)
+    monkeypatch.setattr(kairos.os, "unlink", stuck)
+    import pytest
+
+    with pytest.raises(OSError, match="No space left"):
+        kairos.save_state({"ok": True}, tmp_path / "kairos.json")
+
+
+def test_set_enabled_keeps_the_state_when_config_cannot_be_written(tmp_path, monkeypatch):
+    def readonly(*a, **k):
+        raise PermissionError("config.toml is read-only")
+
+    monkeypatch.setattr("alice.config.set_config_value", readonly)
+    path = tmp_path / "k.json"
+    kairos.set_enabled(cfg(), True, path)
+    st = kairos.load_state(path)
+    assert st["enabled"] is True and st["next"] > 0
+
+
+def test_tick_does_not_start_a_second_wake_while_one_runs(tmp_path):
+    k, clock = make(tmp_path, lambda p: ("sessiz", None))
+    kairos.save_state({"next": clock.t}, tmp_path / "k.json")
+
+    class Running:
+        @staticmethod
+        def is_alive():
+            return True
+
+    k._thread = Running()
+    assert k.tick() is False
+    assert kairos.load_state(tmp_path / "k.json") == {"next": clock.t}  # nothing moved
+
+
+def event(ts, title, body="", topic="", severity="info"):
+    from alice.core.store import Event
+
+    return Event(1, ts, "info", title, body, severity, topic, True)
+
+
+def test_context_lists_events_since_the_last_wake_but_not_its_own(tmp_path):
+    seen = {}
+
+    class Store:
+        def events(self, since=None, limit=50):
+            seen["since"] = since
+            return [event(noon() - 60, "CI red", "test (macos) failed " + "x" * 300, severity="warn"),
+                    event(noon() - 30, "KAIROS", "sessiz", topic="kairos")]
+
+    k, clock = make(tmp_path, lambda p: ("", None), store=Store())
+    text = k.context(clock.t, {"last": clock.t - 600})
+    assert seen["since"] == clock.t - 600
+    assert "Events since the last wake-up:" in text and "[warn] CI red: test (macos) failed" in text
+    assert "x" * 161 not in text  # the body is cut
+    assert "KAIROS" not in text
+    # No earlier wake-up: the last six hours.
+    k.context(clock.t, {})
+    assert seen["since"] == clock.t - 6 * 3600
+
+
+def test_context_survives_a_failing_store_and_prwatch(tmp_path, monkeypatch):
+    from alice import prwatch
+
+    class Store:
+        def events(self, since=None, limit=50):
+            raise RuntimeError("database is locked")
+
+    def broken():
+        raise RuntimeError("prwatch.json unreadable")
+
+    monkeypatch.setattr(prwatch, "store_path", broken)
+    k, clock = make(tmp_path, lambda p: ("", None), store=Store())
+    assert k.context(clock.t, {}) == "User: at the computer"
+
+
+def test_context_shows_watched_prs(tmp_path, monkeypatch):
+    from alice import prwatch
+
+    monkeypatch.setattr(prwatch, "store_path", lambda: tmp_path)  # exists
+    monkeypatch.setattr(prwatch, "load", lambda: ["o/r#5"])
+    monkeypatch.setattr(prwatch, "describe", lambda: "o/r#5 [F] CI green")
+    k, clock = make(tmp_path, lambda p: ("", None))
+    assert "Watched PRs:\no/r#5 [F] CI green" in k.context(clock.t, {})
+
+
+def test_a_failing_event_store_does_not_lose_the_wake_up(tmp_path):
+    class Store:
+        def add_event(self, *a, **k):
+            raise RuntimeError("database is locked")
+
+        def events(self, since=None, limit=50):
+            return []
+
+    k, clock = make(tmp_path, lambda p: ("PR #5 turned red, notified", (60, "busy")), store=Store())
+    kairos.save_state({"next": clock.t}, tmp_path / "k.json")
+    assert run_sync(k)
+    st = kairos.load_state(tmp_path / "k.json")
+    assert st["history"][-1]["summary"] == "PR #5 turned red, notified" and st["next"] == clock.t + 60 * 60
+
+
+def test_run_agent_runs_a_plan_mode_agent_with_the_sleep_tool_and_closes_everything(tmp_path, monkeypatch):
+    import pytest
+
+    from alice import agent as agent_mod
+    from alice import decider as decider_mod
+    from alice import tools as tools_mod
+    from alice.providers import router as router_mod
+    from alice.tools.base import Tool
+
+    log: list = []
+
+    class Router:
+        def __init__(self, c, background=False):
+            log.append(("router", background))
+
+        def close(self):
+            log.append("router closed")
+
+    class Decider:
+        @classmethod
+        def from_config(cls, c, router):
+            return cls()
+
+        def close(self):
+            log.append("decider closed")
+
+    def named(n):
+        return type(n, (Tool,), {"name": n, "description": "", "parameters": {}})()
+
+    class Agent:
+        fail = False
+
+        def __init__(self, c, router, tools, ctx, perms, ui, decider):
+            log.append(("agent", [t.name for t in tools], perms.mode, ui.approve, set(ctx.state["tool_groups"])))
+            self.ctx = ctx
+
+        def run_turn(self, prompt):
+            if Agent.fail:
+                raise RuntimeError("all providers failed")
+            self.ctx.state["kairos_sleep"] = (90, "quiet")
+            return "sessiz"
+
+    monkeypatch.setattr(router_mod, "Router", Router)
+    monkeypatch.setattr(decider_mod, "Decider", Decider)
+    monkeypatch.setattr(agent_mod, "Agent", Agent)
+    monkeypatch.setattr(tools_mod, "all_tools", lambda c: [named("read_file"), named("enter_plan_mode")])
+    monkeypatch.setattr(tools_mod, "cleanup", lambda ctx: log.append("cleanup"))
+    k = kairos.Kairos(cfg(), idle=lambda: None, path=tmp_path / "k.json")
+    assert k._run_agent("wake") == ("sessiz", (90, "quiet"))
+    assert log == [("router", True), ("agent", ["read_file", "kairos_sleep"], "plan", "n", {"notify"}),
+                   "cleanup", "decider closed", "router closed"]
+    log.clear()
+    Agent.fail = True
+    with pytest.raises(RuntimeError, match="all providers failed"):
+        k._run_agent("wake")
+    assert log[-3:] == ["cleanup", "decider closed", "router closed"]
