@@ -1691,7 +1691,7 @@ class Agent:
                 result = replace(result, text=verdict["updatedToolOutput"][:200_000])
             back = "\n".join(x for x in (feedback(post), verdict.get("additionalContext", "")) if x)
             if back:
-                result = replace(result, text=result.text + "\n\n[hook geri bildirimi]\n" + back)
+                result = replace(result, text=result.text + "\n\n[hook feedback]\n" + back)
         self._log_outward(tool, args, summary, "failed" if result.is_error else "sent", result.text)
         self.ui.tool_end(call["id"], tool.name, result)
         return self._fence(tool, result)
