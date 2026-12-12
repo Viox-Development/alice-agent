@@ -82,7 +82,20 @@ def load_manifest(base: Path | None = None) -> list[Case]:
             row = json.loads(line)
         except ValueError:
             continue
-        out.append(Case(**{k: v for k, v in row.items() if k in names}))
+        # One hand-edited or half-written line (a list, a row without "id") raised AttributeError/TypeError here,
+        # and the core's collector, labeling and replay all failed on the whole corpus. Skip that line only.
+        if not isinstance(row, dict) or not all(isinstance(row.get(k), str) for k in ("id", "path", "label")):
+            continue
+        row = {k: v for k, v in row.items() if k in names}
+        for k in ("state", "orig"):
+            if not isinstance(row.get(k, {}), dict):
+                row[k] = {}  # replay and import read these with .get()
+        for k in ("dur", "ts"):  # to_label sorts by ts and metrics add up dur: a string there raised TypeError
+            try:
+                row[k] = float(row.get(k) or 0.0)
+            except (TypeError, ValueError):
+                row[k] = 0.0
+        out.append(Case(**row))
     return out
 
 
@@ -109,7 +122,7 @@ def _locked(base: Path, wait: float = 10.0):
                 except OSError:
                     pass  # lock vanished or unreadable; try again
                 if time.monotonic() > deadline:
-                    raise TimeoutError("korpus manifesti kilitli") from None
+                    raise TimeoutError("the corpus manifest is locked") from None
                 time.sleep(0.05)
         try:
             yield
@@ -130,6 +143,7 @@ def save_manifest(cases: list[Case], base: Path | None = None) -> None:
             return
         except PermissionError:  # Windows: the file is being read by another process right now
             if i == 4:
+                tmp.unlink(missing_ok=True)  # don't leave a stray manifest copy behind for every failed save
                 raise
             time.sleep(0.1)
 
@@ -566,7 +580,9 @@ def import_recent(va=None, recent: Path | None = None, base: Path | None = None,
         if side.exists():
             try:
                 d = json.loads(side.read_text(encoding="utf-8"))
-            except ValueError:
+            except (OSError, ValueError):
+                d = {}
+            if not isinstance(d, dict):  # a list or a number in the side file raised AttributeError and stopped the import
                 d = {}
         if not d and va is not None:
             tmp = Case(wav.stem, str(wav), 0.0, "belirsiz")
