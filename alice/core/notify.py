@@ -33,6 +33,12 @@ def _ps_quote(s: str) -> str:
     return "'" + s.replace("'", "''") + "'"
 
 
+def _as_quote(s: str) -> str:
+    """AppleScript string literal: double quotes only, with backslash escapes. Python's repr gave 'single quotes',
+    which osascript rejects as a syntax error, so no notification showed on macOS."""
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def desktop_notify(n: Notification) -> bool:
     """Show the operating system's notification toast. False if failed."""
     try:
@@ -53,8 +59,8 @@ def desktop_notify(n: Notification) -> bool:
                                creationflags=flags)
             return r.returncode == 0
         if sys.platform == "darwin":
-            r = subprocess.run(["osascript", "-e", f"display notification {n.body!r} with title {n.title!r}"],
-                               capture_output=True, timeout=10)
+            script = f"display notification {_as_quote(n.body)} with title {_as_quote(n.title)}"
+            r = subprocess.run(["osascript", "-e", script], capture_output=True, timeout=10)
             return r.returncode == 0
         if shutil.which("notify-send"):
             urgency = {"critical": "critical", "warn": "normal"}.get(n.severity, "low")
