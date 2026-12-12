@@ -441,6 +441,25 @@ def test_write_state_gives_up_cleanly_when_file_stays_busy(monkeypatch):
     assert [p.name for p in updater._state_path().parent.iterdir() if p.name.endswith(".tmp")] == []
 
 
+
+def test_write_state_leaves_a_temp_file_it_cannot_remove(monkeypatch):
+    """When the replace fails and the leftover temp file can't be removed either, the write still ends quietly: the
+    old state stays, and a stray .tmp next to it is harmless."""
+    updater.write_state(x=1)
+    monkeypatch.setattr(updater.os, "replace", lambda s, d: (_ for _ in ()).throw(PermissionError("kilitli")))
+    monkeypatch.setattr(updater.time, "sleep", lambda s: None)
+    real_unlink = Path.unlink
+
+    def stuck(self, missing_ok=False):
+        if self.name.endswith(".tmp"):
+            raise PermissionError("in use")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", stuck)
+    updater.write_state(x=2)  # does not raise
+    assert updater.read_state() == {"x": 1}
+    assert len([p for p in updater._state_path().parent.iterdir() if p.name.endswith(".tmp")]) == 1
+
 def test_mark_running_remembers_start_commit(monkeypatch):
     monkeypatch.setattr(updater, "_RUNNING", None)
     monkeypatch.setattr(updater, "repo_dir", lambda: None)
