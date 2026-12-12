@@ -25,7 +25,7 @@ from typing import Any, Callable
 import psutil
 
 from alice.config import Config, alice_home
-from alice.core.modes import ModeManager, Policy
+from alice.core.modes import SEVERITIES, ModeManager, Policy
 from alice.core.monitors import Monitor, PCMonitor
 from alice.core.notify import Notification, Notifier
 from alice.core.rules import RuleEngine, RuleSet
@@ -35,6 +35,9 @@ from alice.i18n import _, pick
 
 # Display names (English keys, translated with _() where shown).
 MODE_NAMES = {"normal": "Normal", "dev": "Development", "flight": "Flight", "quiet": "Quiet"}
+
+# The most muted notification titles listed in the summary sent when a muting mode ends.
+MAX_MUTED_TITLES = 4
 
 
 # When an event containing these words ends, ALICE asks "how did it go?" (not for every meeting).
@@ -159,6 +162,11 @@ class Core:
         self.interval = float(c.get("interval", 15))
         self.voice = "off"  # written to core-state.json: "listening" (microphone is being listened to), "no-mic", "off"
         self.retention_days = float(c.get("retention_days", 30))
+        # Shortest muting stretch (a game, a flight) that earns a muted-notification summary when it ends.
+        self.muted_summary_min_seconds = float(c.get("muted_summary_min_minutes", 5)) * 60
+        self._muting_since_id: int | None = None  # first event id of the current muting stretch, if any
+        self._muting_started_at = 0.0
+        self._muting_mode: str | None = None  # the mode the stretch started in (for the summary wording)
         self.store = store or Store()
         self.pc = PCMonitor()
         self.modes = ModeManager(c)
@@ -355,6 +363,43 @@ class Core:
                     self.store.add_event("info", did, topic="now")
             except Exception:  # noqa: BLE001
                 pass
+            if self._is_muting(mode):
+                if self._muting_since_id is None:  # a new muting stretch starts; back-to-back muting modes share one
+                    self._muting_since_id = self.store.last_event_id()
+                    self._muting_started_at = now
+                    self._muting_mode = mode
+            elif self._muting_since_id is not None:
+                self._send_muted_summary(now)
+
+    def _is_muting(self, mode: str) -> bool:
+        """True when the mode's policy holds back some notifications (flight, quiet): an info notification
+        with no topic does not get through."""
+        pol = self.modes.policies.get(mode)
+        return pol is not None and not pol.allows("info")
+
+    def _send_muted_summary(self, now: float) -> None:
+        """After a muting mode ends, send one digest of the notifications muted during it, highest severity
+        first. Short stretches stay quiet (see muted_summary_min_minutes)."""
+        since_id, started_at, mode = self._muting_since_id, self._muting_started_at, self._muting_mode
+        self._muting_since_id, self._muting_started_at, self._muting_mode = None, 0.0, None
+        if since_id is None or now - started_at < self.muted_summary_min_seconds:
+            return
+        muted = [e for e in self.store.events_after(since_id, limit=1000) if not e.delivered]
+        if not muted:
+            return
+        muted.sort(key=lambda e: SEVERITIES.index(e.severity) if e.severity in SEVERITIES else 0, reverse=True)
+        top = muted[:MAX_MUTED_TITLES]
+        if len(muted) == 1:
+            title = (
+                _("While you were playing: 1 notification")
+                if mode == "flight"
+                else _("While you were away: 1 notification")
+            )
+        elif mode == "flight":
+            title = _("While you were playing: {count} notifications", count=len(muted))
+        else:
+            title = _("While you were away: {count} notifications", count=len(muted))
+        self.notifier.send(Notification(title, "\n".join(e.title for e in top), top[0].severity, "mode", kind="info"))
 
     def _reload_if_changed(self) -> None:
         """Reload the rule/task files if another process (the CLI, an agent tool) changed them."""

@@ -161,6 +161,9 @@ retention_days = 30
 # Quiet mode during these hours: only warnings and above, no speech. Empty = off.
 quiet_hours = "00:30-08:00"
 desktop_notifications = true
+# After a muting mode (a game, a flight) ends, one summary of the notifications muted during it is sent — but only
+# when the mode lasted at least this many minutes, so a brief accidental launch stays quiet. 0 = always summarise.
+muted_summary_min_minutes = 5
 # Permission mode of unattended ALICE in scheduled tasks and research rules.
 # Steps that need approval (dangerous commands in auto) are refused while unattended.
 task_permission_mode = "auto"
