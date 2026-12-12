@@ -58,6 +58,9 @@ SNAPSHOT_JS = r"""
 """
 
 TEXT_JS = "() => document.body ? document.body.innerText : ''"
+# The summary the page already carries for search results and link previews (HUD page card, no model call).
+DESC_JS = """() => { const m = document.querySelector('meta[name="description"], meta[property="og:description"]');
+  return m ? (m.getAttribute('content') || '') : ''; }"""
 
 # Element box within the page + window position on screen, for framing on the HUD (screen_box maps it to screen).
 PLACE_JS = """el => { const r = el.getBoundingClientRect(); return {
@@ -120,6 +123,22 @@ def mark_on_hud(b: Any, loc: Any, label: str, ttl: float | None = None, wait: bo
 # Start of a function: "function", "async function", "(a, b) =>", "x =>", "async () =>". Expressions like
 # "(() => 1)()" (immediately invoked) or ones that merely contain an arrow function don't match this; they get wrapped.
 _JS_FN_HEAD = re.compile(r"^(?:async\b\s*)?(?:function\b|(?:\([^()]*\)|[A-Za-z_$][\w$]*)\s*=>)")
+
+
+def page_card(b: Any, title: str, url: str, text: str) -> bool:
+    """If the HUD is on and the page is long, a summary card at the side. Never blocks or breaks reading the page."""
+    from alice.hud import client, views
+
+    if not client.active or len(" ".join(str(text or "").split())) < views.PAGE_LONG:
+        return False
+    try:
+        desc = b.evaluate(DESC_JS, timeout=2000)
+    except Exception:  # noqa: BLE001
+        desc = ""
+    try:
+        return views.page_summary(title or host_of(url), str(text), desc if isinstance(desc, str) else "")
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def js_function(js: str) -> str:
@@ -870,7 +889,9 @@ class Browser(Tool):
             page.go_back(wait_until="domcontentloaded", timeout=30000)
             return snap("geri")
         if action == "text":
-            return ToolResult(truncate(f"{b.title_of(page)}\n{page.url}\n\n{b.evaluate(TEXT_JS)}", limit))
+            title, body = b.title_of(page), b.evaluate(TEXT_JS)
+            page_card(b, title, page.url, body)  # a long page: its summary as a card at the side, if the HUD is on
+            return ToolResult(truncate(f"{title}\n{page.url}\n\n{body}", limit))
         if action == "screenshot":
             png = page.screenshot(type="png", timeout=15000)  # do not wait forever on a frozen tab
             from io import BytesIO

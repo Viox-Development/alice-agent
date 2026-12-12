@@ -75,7 +75,7 @@ def collect(cfg, store, now: float | None = None, network: bool = True,
         for key in store.keys("pc.disk.*.percent", since=now - 3600):
             last = store.last(key)
             if last and last[1] is not None and last[1] >= 90:
-                disk = key.split(".")[2].upper()
+                disk = key[len("pc.disk."):-len(".percent")].upper()  # the mount part may hold dots (mnt_data.vol)
                 found[f"disk:{disk}"] = f"{disk}: diski %{last[1]:.0f} dolu"
         try:
             size = Path(store.path).stat().st_size / 2**20
@@ -119,7 +119,9 @@ def report(cfg, store, send: Callable[[str, str], bool], now: float | None = Non
     found = collect(cfg, store, now, **kw)
     seen: dict[str, float] = st.get("said") or {}
     new = [k for k in found if now - float(seen.get(k) or 0) >= REMIND_EVERY]
-    fixed = [k for k in seen if k not in found]
+    # when the checks crashed, their earlier problems are unknown, not fixed: keep them until the checks run again
+    crashed = "doctor" in found
+    fixed = [k for k in seen if k not in found and not (crashed and k.startswith("doctor:"))]
     st["last_run"] = now
     for k in fixed:
         seen.pop(k)

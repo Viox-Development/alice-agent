@@ -183,10 +183,21 @@ def check_code(code: str, name: str, manifest: dict[str, Any]) -> list[str]:
 
 
 # ---------------------------------------------------------------------- trial
+def _cache_dir() -> Path:
+    """The user's cache folder: ~/Library/Caches on macOS, $XDG_CACHE_HOME (if absolute) or ~/.cache elsewhere."""
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches"
+    xdg = os.environ.get("XDG_CACHE_HOME", "")
+    return Path(xdg) if xdg and Path(xdg).is_absolute() else Path.home() / ".cache"
+
+
 def staging_dir(name: str) -> Path:
+    """The folder a written tool's test runs in. It becomes the sandbox's writable area, so it must be a folder
+    sandbox.boxable() accepts: ALICE's home is refused (a test there could rewrite config.toml), so on Linux and
+    macOS it lives in the user's cache folder; on Windows under LocalLow, which low-integrity processes may write."""
     from alice import sandbox
 
-    base = sandbox.low_temp() if sandbox.IS_WIN else Path(alice_home()) / "selftools-staging"
+    base = sandbox.low_temp() if sandbox.IS_WIN else _cache_dir() / "alice-selftools"
     d = base / "selftools" / name
     d.mkdir(parents=True, exist_ok=True)
     return d

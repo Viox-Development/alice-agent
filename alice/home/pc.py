@@ -352,6 +352,10 @@ def brightness(level: int | None = None, monitor: int | None = None) -> str:
     mons = _physical_monitors()
     lines = []
     try:
+        # A number past the last monitor is a mistake, not the built-in screen: say so instead of changing the laptop
+        # screen through WMI. (A listed monitor that doesn't speak DDC/CI still falls back to WMI below.)
+        if monitor and mons and not 1 <= monitor <= len(mons):
+            raise RuntimeError(_("there is no screen {n}; there are {count}", n=monitor, count=len(mons)))
         dxva2 = ctypes.windll.dxva2  # type: ignore[attr-defined]
         for i, (h, desc) in enumerate(mons, 1):
             if monitor and i != monitor:

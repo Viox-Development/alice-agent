@@ -152,3 +152,37 @@ def test_devtools_port_does_not_allow_any_origin(monkeypatch, tmp_path):
     b._launch("chrome.exe")
     assert seen and f"--remote-debugging-port={b.port}" in seen[0]
     assert not any(a.startswith("--remote-allow-origins") for a in seen[0])
+
+
+def test_fallback_log_texts_are_plain_english():
+    """An exception or a failed load with no text of its own gets an English placeholder: the logs go to the model."""
+    page = object.__new__(bbm.CDPPage)
+    page.logs, page._urls = deque(maxlen=50), {}
+    page._event("Runtime.exceptionThrown", {"exceptionDetails": {}})
+    page._event("Network.requestWillBeSent", {"requestId": "7", "request": {"url": "http://localhost/x.js"}})
+    page._event("Network.loadingFailed", {"requestId": "7"})
+    assert [r["text"] for r in page.logs] == ["error", "failed to load http://localhost/x.js"]
+
+
+def test_waiting_calls_fail_with_a_translated_message_when_the_tab_closes():
+    """A call still waiting when the tab connection drops gets the interface-language message, not a Turkish one."""
+    import threading
+
+    from alice import i18n
+
+    page = object.__new__(bbm.CDPPage)
+    page.closed, page._waiting = False, {}
+
+    class DeadSocket:
+        def __iter__(self):
+            raise OSError("gone")
+
+    page.ws = DeadSocket()
+    ev, box = threading.Event(), {}
+    page._waiting[1] = (ev, box)
+    try:
+        i18n.set_language("en")
+        page._read()
+        assert ev.is_set() and box["error"]["message"] == "the tab connection closed"
+    finally:
+        i18n.set_language(None)

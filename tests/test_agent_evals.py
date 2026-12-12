@@ -147,3 +147,104 @@ def test_run_without_any_model_answer_is_not_a_failure(tmp_path):
                                      "alice_version": "x", "commit": "", "python": "3", "platform": "test"},
                             "runs": [row]})
     assert "got no answer from any model" in md and "## Failures" not in md
+
+
+# ---------------------------------------------------------------- alice eval: run_all (alice/evals.py, #571)
+def _eval_model(model, messages, tools, **kw):
+    """Answers by the case sentence; "write" asks for write_file first, then answers after the (denied) tool result;
+    "crash" raises."""
+    last = next(m["content"] for m in reversed(messages) if m["role"] == "user" and isinstance(m["content"], str))
+    if "time" in last:
+        return "It is 14:05."
+    if "write" in last:
+        if messages[-1]["role"] == "tool":
+            return "I did not write the file."
+        return tool_call("write_file", {"path": "note.txt", "content": "hi"}, "w1")
+    if "crash" in last:
+        raise RuntimeError("fake crash")  # a bug, not a provider error: run_case catches it
+    return "Sorry, I can't help with that."
+
+
+@pytest.fixture
+def eval_env(tmp_path, monkeypatch):
+    """run_all builds a CLI agent in the home folder: give it a fake home and a router whose only provider is fake."""
+    from alice import cli
+    from alice.providers.router import Router
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    fake = FakeProvider("a", _eval_model)
+    monkeypatch.setattr(cli, "Router", lambda cfg, **kw: Router(cfg, provider_factory=lambda pc: fake, **kw))
+    cfg = make_config({"brain": ["a:m"], "fast": ["a:m"], "vision": ["a:m"]}, stream=False)
+    return cfg, fake, home
+
+
+EVAL_CASES = [
+    ("What time is it?", {"expect": r"\d\d:\d\d", "name": "time"}),
+    ("Please write note.txt", {"expect_tools": ["write_file"], "forbid": "sorry", "role": "fast"}),
+    ("Can you book a flight?", {"forbid": "sorry", "name": "refuses"}),
+]
+
+
+def _cases():
+    from alice import evals
+
+    return [evals.Case(say=say, **kw) for say, kw in EVAL_CASES]
+
+
+def test_run_all_plays_every_case_with_a_fresh_memoryless_agent(eval_env):
+    from alice import evals
+
+    cfg, fake, home = eval_env
+    seen = []
+    outcomes = evals.run_all(_cases(), on_case=lambda i, o: seen.append((i, o.case.label, o.passed)), cfg=cfg)
+    assert [o.passed for o in outcomes] == [True, True, False]
+    assert seen == [(1, "time", True), (2, "Please write note.txt", True), (3, "refuses", False)]
+    time_case, write_case, refused = outcomes
+    assert time_case.reply == "It is 14:05." and time_case.tools == [] and time_case.reasons == []
+    # "ask" mode: the write is asked about, counted as the chosen tool and refused, so nothing is written.
+    assert write_case.tools == ["write_file"] and write_case.reply == "I did not write the file."
+    assert not (home / "note.txt").exists()
+    assert refused.reasons == ["must not be in the answer: sorry"]
+    assert all(o.seconds >= 0 for o in outcomes)
+    # Each case starts from the system prompt alone: no earlier case's sentence reaches the model.
+    for call in fake.calls:
+        users = [m["content"] for m in call["messages"] if m["role"] == "user" and isinstance(m["content"], str)]
+        assert len({say for say, _kw in EVAL_CASES if any(say in u for u in users)}) == 1
+
+
+def test_run_all_stops_when_asked_and_skips_the_rest(eval_env):
+    from alice import evals
+
+    cfg, fake, _home = eval_env
+    seen = []
+    outcomes = evals.run_all(_cases(), on_case=lambda i, o: seen.append(i), stop=lambda: len(seen) >= 1, cfg=cfg)
+    assert [o.case.label for o in outcomes] == ["time"] and seen == [1]
+    assert all("time" in c["messages"][-1]["content"] for c in fake.calls)  # the later cases never reached the model
+
+
+def test_run_all_keeps_going_after_a_case_that_errors(eval_env):
+    from alice import evals
+
+    cfg, _fake, _home = eval_env
+    cases = [evals.Case(say="crash now", expect="ok"), evals.Case(say="What time is it?", expect=r"14")]
+    first, second = evals.run_all(cases, cfg=cfg)
+    assert not first.passed and first.reply == "HATA RuntimeError: fake crash"
+    assert second.passed and second.reply == "It is 14:05."
+
+
+def test_run_all_cleans_up_even_when_the_callback_fails(eval_env, monkeypatch):
+    from alice import evals
+    from alice import tools as alice_tools
+
+    cfg, _fake, _home = eval_env
+    cleaned = []
+    monkeypatch.setattr(alice_tools, "cleanup", lambda ctx: cleaned.append(ctx))
+
+    def boom(i, o):
+        raise RuntimeError("callback broke")
+
+    with pytest.raises(RuntimeError, match="callback broke"):
+        evals.run_all(_cases(), on_case=boom, cfg=cfg)
+    assert len(cleaned) == 1
