@@ -86,7 +86,7 @@ def test_sentences_from_an_older_turn_are_not_spoken(setup):
 
 def test_a_live_call_ends_cleanly_when_its_chat_cannot_be_saved(setup):
     state, prov, tts, events = setup
-    state._calls = CallManager(state, tts_factory=lambda: tts, live_factory=lambda agent, out: FakeRealtime(agent, out))
+    state._calls = CallManager(state, tts_factory=lambda: tts, live_factory=FakeRealtime)
     r = state.call_action("start", {})
     c = state.calls.call
 
@@ -112,3 +112,17 @@ def test_the_phone_microphone_level_is_logged_when_the_live_session_is_real(setu
     m._mic_check(c, wait=0)
     assert lines == ["call: phone microphone 4 kB, peak level 50%"]
     assert published == []  # audio arrived: no warning to the phone
+
+
+def test_audio_older_than_forty_sentences_is_dropped(setup):
+    state = setup[0]
+    published, tts = [], FakeTTS()
+    m = CallManager(state, tts_factory=lambda: tts, publish=published.append)
+    c = Call(id="c1", outbound=False, state="active", turn=1)
+    m._speech.put((c, 1, 1, "First."))
+    m._speech.put((c, 50, 1, "Much later."))
+    end = time.time() + 5
+    while len(published) < 2 and time.time() < end:
+        time.sleep(0.02)
+    m._speech.put(None)  # stop the speaker thread
+    assert list(c.audio) == [50]  # the phone already played sentence 1; keeping it would only grow memory
