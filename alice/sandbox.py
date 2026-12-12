@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any
 
 IS_WIN = sys.platform == "win32"
-# Ev klasöründe sandbox'ın yazılabilir alanı olamayacak kişisel klasörler (alt klasörleri dahil).
+# Personal folders in the home folder that can't be the sandbox's writable area (their subfolders included).
 PERSONAL_DIRS = ("Downloads", "Desktop", "Documents", "Pictures", "Music", "Videos", "OneDrive", ".ssh", ".config")
 MODES = ("off", "auto", "on")
 _probe: dict[str, Any] = {}
@@ -102,8 +102,8 @@ def boxable(folder: Path) -> str:
     if p == Path(p.anchor) or p == home or p in home.parents or is_system_path(p):
         return ((f"{p} can't be a sandbox area (home folder, root or a system folder); work in a project folder "
                 "or give cwd"))
-    # Kişisel klasörler de olamaz: Windows'ta etiketlenen klasöre düşük seviyeli bir komut dosya bırakabilir.
-    # Downloads etiketlenince oradan açılan kurulum dosyaları da düşük yetkiyle çalışıyordu.
+    # Personal folders can't be either: on Windows a low-integrity command can drop files into a labeled folder.
+    # With Downloads labeled, installers opened from there also ran with low integrity.
     from alice.config import alice_home
 
     personal = [home / n for n in PERSONAL_DIRS] + [alice_home()]
@@ -241,10 +241,10 @@ _EXE_FIXED: set[str] = set()
 
 
 def _restore_exes(folder: Path) -> None:
-    """Klasördeki .exe'leri normal (Medium) seviyeye döndür. Windows düşük etiketli bir exe'yi düşük bütünlükle
-    başlatır: proje klasörü etiketlenince .venv/Scripts/python.exe de etiketleniyor, ALICE'in kendisi düşük
-    yetkiyle açılıp ~/.alice'e ve Temp'e yazamıyordu ("attempt to write a readonly database"). Hata olursa sessiz
-    geçilir: etiket sandbox'ın çalışmasını engellemez."""
+    """Set the folder's .exe files back to the normal (Medium) integrity level. Windows starts an exe with a low label
+    at low integrity: labeling the project folder also labeled .venv/Scripts/python.exe, so ALICE itself started with
+    low integrity and could not write to ~/.alice or Temp ("attempt to write a readonly database"). Errors are
+    ignored: the label doesn't stop the sandbox from working."""
     try:
         subprocess.run(["icacls", str(Path(folder) / "*.exe"), "/setintegritylevel", "M", "/T", "/C", "/Q"],
                        capture_output=True, text=True, timeout=300, creationflags=0x08000000)
@@ -262,7 +262,7 @@ def label_low(folder: Path) -> None:
         done = set()
     key = str(folder).lower()
     if key in done:
-        if key not in _EXE_FIXED:  # eski sürümün etiketlediği klasörde exe'ler hâlâ düşük olabilir
+        if key not in _EXE_FIXED:  # in a folder an older version labeled, exes may still be low
             _restore_exes(folder)
             _EXE_FIXED.add(key)
         return

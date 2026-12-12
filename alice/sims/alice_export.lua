@@ -1,9 +1,9 @@
--- ALICE DCS export betiği: uçuş verisini OKUR ve yerel UDP ile ALICE'e gönderir.
--- Sesli kokpit komutları için sadece 127.0.0.1'den, sadece aşağıdaki izin listesindeki komutları kabul eder
--- (teker, flap, hava freni, kanca, chaff, flare, telsiz frekansı); silah atma/bırakma gibi komut yoktur. `alice dcs install` bunu Saved Games\DCS\Scripts altına koyar
--- ve Export.lua'ya tek satır ekler. Diğer export betikleriyle (SRS, TacView, Helios) birlikte çalışır.
+-- ALICE DCS export script: READS flight data and sends it to ALICE over local UDP.
+-- For voice cockpit commands it accepts only commands from 127.0.0.1, and only those on the allow list below
+-- (gear, flaps, airbrake, hook, chaff, flare, radio frequency); there is no command to fire or release weapons. `alice dcs install` puts this under Saved Games\DCS\Scripts
+-- and adds one line to Export.lua. It works alongside other export scripts (SRS, TacView, Helios).
 do
-  -- Export ortamında LuaSocket'in yolu tanımlı değil: diğer export betikleri (SRS, TacView) gibi ekle.
+  -- LuaSocket's path isn't set in the Export environment: add it, as other export scripts (SRS, TacView) do.
   package.path = package.path .. ";.\\LuaSocket\\?.lua"
   package.cpath = package.cpath .. ";.\\LuaSocket\\?.dll"
   local function note(msg)
@@ -19,7 +19,7 @@ do
   local HOST, PORT, HZ = "127.0.0.1", 41230, 10
   local udp, next_send = nil, 0
   local cmd_sock, ack = nil, nil
-  -- İzin verilen LoSetCommand kimlikleri (DCS'in genel komut numaraları)
+  -- Allowed LoSetCommand ids (DCS's general command numbers)
   local ALLOWED = { gear = 68, hook = 69, flaps = 72, airbrake = 73, flare = 357, chaff = 358 }
   local next_radio, radios = 0, nil
 
@@ -61,7 +61,7 @@ do
     local d = { t = try(LoGetModelTime) }
     local me = try(LoGetSelfData)
     if not me then
-      -- Çok oyunculuda sunucu veri paylaşımını kısıtlamış olabilir.
+      -- In multiplayer the server may have restricted data sharing.
       d.restricted = true
       return d
     end
@@ -93,7 +93,7 @@ do
     end
     d.pilot = try(LoGetPilotName)
 
-    -- Ayrıntı: hepsi kendi uçağının, kokpitte de görülen verisi (resmi Export API; başka uçakların konumu yok).
+    -- Detail: all of it is the player's own aircraft's data, also visible in the cockpit (official Export API; no positions of other aircraft).
     d.mach = try(LoGetMachNumber)
     d.mag_heading = try(LoGetMagneticYaw)
     d.radalt = try(LoGetRadarAltimeter)
@@ -135,7 +135,7 @@ do
       d.weapons = table.concat(parts, ", ")
       if pl.Cannon then d.gun = pl.Cannon.shells end
     end
-    -- Radar uyarı alıcısı (RWR): kokpitteki ekranda görülen yayıcılar. "kimlik|açı(rad)|sinyal|tip|güç" ; ile
+    -- Radar warning receiver (RWR): emitters shown on the cockpit display. "id|angle(rad)|signal|type|power" joined with ;
     local tws = try(LoGetTWSInfo)
     if tws and tws.Emitters then
       local parts = {}
@@ -152,7 +152,7 @@ do
     end
     d.ils_glide = try(LoGetGlideDeviation)
     d.ils_side = try(LoGetSideDeviation)
-    -- Telsiz frekansları: kokpit cihazlarından get_frequency verenler (her modülde aynı yöntem; 2 sn'de bir).
+    -- Radio frequencies: cockpit devices that give get_frequency (same method in every module; every 2 s).
     if GetDevice and (d.t or 0) >= next_radio then
       next_radio = (d.t or 0) + 2
       local seen, list = {}, {}
@@ -175,7 +175,7 @@ do
     return d
   end
 
-  -- Telsiz: frekansı aynı bantta olan ilk cihaza (UHF 225-400, VHF 108-174 / 30-88 MHz) set_frequency.
+  -- Radio: set_frequency on the first device whose band holds the frequency (UHF 225-400, VHF 108-174 / 30-88 MHz).
   local function band(mhz)
     if mhz >= 225 and mhz <= 400 then return "uhf" end
     if mhz >= 108 and mhz < 174 then return "vhf" end
