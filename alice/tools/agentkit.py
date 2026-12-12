@@ -125,8 +125,10 @@ class McpResources(Tool):
                 try:
                     items = s.list_resources()
                 except MCPError as e:
-                    out.append(f"## {s.name}: kaynak listelenemedi ({e})")
+                    out.append(f"## {s.name}: could not list resources ({e})")
                     continue
+                # A server can send anything: keep only resource objects, so one bad entry doesn't hide the rest.
+                items = [r for r in items if isinstance(r, dict)] if isinstance(items, list) else []
                 out.append(f"## {s.name} ({len(items)})")
                 out += [f"- {r.get('uri')} — {r.get('name') or ''}"
                         + (f" [{r['mimeType']}]" if r.get("mimeType") else "")
@@ -143,7 +145,10 @@ class McpResources(Tool):
                     errors.append(str(e))
                     continue
                 texts, images = [], []
-                for c in res.get("contents") or []:
+                contents = res.get("contents") if isinstance(res, dict) else None
+                for c in contents if isinstance(contents, list) else []:
+                    if not isinstance(c, dict):
+                        continue
                     if c.get("text") is not None:
                         texts.append(str(c["text"]))
                     elif c.get("blob") and str(c.get("mimeType", "")).startswith("image/"):
@@ -424,7 +429,7 @@ class Advisor(Tool):
         agent = ctx.state.get("agent")
         if router is None or agent is None:
             raise ToolError("the advisor can't be used here")
-        msgs = [m for m in list(agent.messages) if not m.get("_image")]
+        msgs = [m for m in list(agent.messages) if isinstance(m, dict) and not m.get("_image")]
         # The last assistant message is the call to this tool: no result yet, and the provider would reject it.
         while msgs and msgs[-1].get("role") == "assistant" and msgs[-1].get("tool_calls"):
             msgs.pop()
