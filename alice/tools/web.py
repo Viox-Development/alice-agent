@@ -256,6 +256,7 @@ class WebFetch(Tool):
             f = fetch_page(url, allow_browser=not raw)
             ctype = f.ctype
             refs = ""
+            card: tuple[str, str] | None = None  # (title, description) of an HTML page, for the HUD page card
             if "pdf" in ctype or (not ctype and f.url.lower().endswith(".pdf")):
                 body = _pdf_text(f.body)
             elif not f.text and not _looks_textual(ctype, f.body):
@@ -269,6 +270,7 @@ class WebFetch(Tool):
                     title = f"# {page.title}\n\n" if page.title and not page.markdown.lstrip().startswith("# ") else ""
                     body = title + (page.markdown or html_to_text(f.text, main_only=True))
                     refs = reader.references(page.links)
+                    card = (page.title or "", page.description or "")
                     if f.note:
                         body = f.note + "\n\n" + body
                 elif not raw and "json" in ctype:
@@ -276,21 +278,37 @@ class WebFetch(Tool):
                         body = json.dumps(json.loads(body), ensure_ascii=False, indent=1)
                     except ValueError:
                         pass  # not valid JSON: return the body as is
-            hit = (f.status, f.url, body, refs)
+            hit = (f.status, f.url, body, refs, card)
             if f.status < 400:
                 cache_put(key, hit)  # only successful downloads; failed pages may be retried
-        status, final_url, body, refs = hit
+        status, final_url, body, refs, card = hit
         head = f"HTTP {status} {final_url}\n\n"
         if prompt and status < 400:
             answer = _extract(ctx, final_url, body + refs, prompt)
             if answer:
+                if card and not start:
+                    _page_card(card[0], final_url, body, answer)  # the small model's answer is already a summary
                 return ToolResult(head + answer)
+        if card and status < 400 and not start:
+            _page_card(card[0], final_url, body, card[1])
         limit = int(ctx.config.agent.get("tool_output_chars", 12000))
         shown = _paginate(body, start, limit)
         # The link list belongs to what is shown: only the numbers that appear in this slice of the page.
         tail = reader.references([(u, t) if i in reader.used_links(shown) else ("", "")
                                   for i, (u, t) in enumerate(_links_of(refs), 1)], reader.used_links(shown)) if refs else ""
         return ToolResult(head + shown + tail, is_error=status >= 400)
+
+
+def _page_card(title: str, url: str, text: str, summary: str) -> None:
+    """A long HTML page read with web_fetch gets the same HUD card as a page read in the browser (alice/hud/views.py
+    page_summary). Best effort: never slows or breaks the fetch."""
+    try:
+        from alice.hud import client, views
+
+        if client.active:
+            views.page_summary(title or (urlparse(url).hostname or ""), text, summary)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _links_of(refs: str) -> list[tuple[str, str]]:

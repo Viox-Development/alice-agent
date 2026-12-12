@@ -487,15 +487,17 @@ class HudWindow:
 
 
 # ---------------------------------------------------------------------- command
-DEMO = [
-    {"kind": "arrow", "clock": 2, "text": "SAM · 12 km", "severity": "warn", "id": "demo-sam"},
-    {"kind": "edge", "clock": 7, "severity": "critical", "id": "demo-six.edge"},
-    {"kind": "arrow", "clock": 7, "text": "Arkanda · 1,2 km", "severity": "critical", "id": "demo-six"},
-    {"kind": "label", "text": "Yakıt ~6 dk", "severity": "warn", "id": "demo-fuel"},
-    {"kind": "card", "title": "ALICE", "text": "Deneme: tıklamalar alttaki pencereye geçer, odak kaymaz. "
-     "Gizle/göster: Ctrl+Alt+H."},
-    {"kind": "progress", "value": 0.62, "text": "GPU 84°C", "severity": "info", "id": "demo-gpu"},
-]
+def demo_items() -> list[dict[str, Any]]:
+    """The test items for `alice hud --demo` and `--preview`, in the interface language."""
+    return [
+        {"kind": "arrow", "clock": 2, "text": "SAM · 12 km", "severity": "warn", "id": "demo-sam"},
+        {"kind": "edge", "clock": 7, "severity": "critical", "id": "demo-six.edge"},
+        {"kind": "arrow", "clock": 7, "text": _("Behind you · 1.2 km"), "severity": "critical", "id": "demo-six"},
+        {"kind": "label", "text": _("Fuel ~6 min"), "severity": "warn", "id": "demo-fuel"},
+        {"kind": "card", "title": "ALICE",
+         "text": _("Test: clicks pass through to the window below, focus doesn't move. Hide/show: Ctrl+Alt+H.")},
+        {"kind": "progress", "value": 0.62, "text": "GPU 84°C", "severity": "info", "id": "demo-gpu"},
+    ]
 
 
 def _parent_alive(pid: int) -> Callable[[], bool]:
@@ -519,17 +521,17 @@ def hud_cmd(argv: list[str]) -> int:
     from alice.cli import TrArgumentParser
     from alice.config import load_config
 
-    ap = TrArgumentParser(prog="alice hud", description="Ekran üstü HUD: tıklama geçen, odak almayan saydam katman.")
-    ap.add_argument("--demo", action="store_true", help="ok, kenar ışığı, kart ve gösterge çiz (30 sn)")
-    ap.add_argument("--preview", metavar="DOSYA", help="denemeyi pencere açmadan PNG olarak kaydet")
-    ap.add_argument("--port", type=int, default=None, help=f"komut portu (varsayılan [hud] port ya da {PORT})")
+    ap = TrArgumentParser(prog="alice hud", description=_("On-screen HUD: a see-through layer that lets clicks pass and never takes focus."))
+    ap.add_argument("--demo", action="store_true", help=_("draw an arrow, an edge glow, a card and a gauge (30 s)"))
+    ap.add_argument("--preview", metavar=_("FILE"), help=_("save the test as a PNG without opening a window"))
+    ap.add_argument("--port", type=int, default=None, help=_("command port (default: [hud] port or {port})", port=PORT))
     ap.add_argument("--parent", type=int, default=0, help=argparse.SUPPRESS)  # the core's pid
     a = ap.parse_args(argv)
     hud = load_config().data.get("hud", {}) or {}
     port = int(a.port or hud.get("port") or PORT)
     if a.preview:
-        style.preview(DEMO).save(a.preview)
-        print(f"Kaydedildi: {a.preview}")
+        style.preview(demo_items()).save(a.preview)
+        print(_("Saved: {path}", path=a.preview))
         return 0
     if a.demo:
         return _demo(port, hud)
@@ -572,7 +574,7 @@ def run(port: int, hud: dict[str, Any], alive: Callable[[], bool] = lambda: True
 
 
 def _demo(port: int, hud: dict[str, Any]) -> int:
-    seed = [{**m, "ttl": 30} for m in DEMO]
+    seed = [{**m, "ttl": 30} for m in demo_items()]
     code = run(port, hud, seed=seed, seconds=31)
     if code == EXIT_BUSY:  # HUD is already open (the core started it): send the demo to it
         from alice.hud import client

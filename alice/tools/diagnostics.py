@@ -70,7 +70,9 @@ class AppState(Tool):
                 model_str = brain_val[0] if brain_val else "default"
             else:
                 roles = getattr(cfg, "roles", None)
-                model_str = (roles.get("brain") if roles else None) or "default"
+                chain = (roles.get("brain") if roles else None) or "default"
+                # roles.brain is a fallback chain (a list); show it as names, not a Python list.
+                model_str = ", ".join(map(str, chain)) if isinstance(chain, (list, tuple)) else str(chain)
             out.append(f"Model: {model_str}")
             out.append(f"Working folder: {ctx.cwd}")
             out.append(f"ALICE Home: {os.environ.get('ALICE_HOME', '~/.alice')}")

@@ -712,15 +712,29 @@ class Agent:
             self.role = routed
         self._turn_blocked = False
         self._turn_error = False
+        turn_started = time.monotonic()
         try:
             final = self._run_turn(user_text, max_steps, images, recall)
         finally:
             self._last_turn_role = self.role  # so the next turn's routing can stay on the model with the warm cache
             self.role = old_role
+        if not self._turn_blocked and not self._turn_error:
+            self._page_card_answer(final, turn_started)
         if not self._turn_blocked:  # a message blocked by a hook must not be written to memory as an empty turn
             # A provider error text is not ALICE's answer: memory keeps only what the user said.
             self._remember_turn(user_text, "" if self._turn_error else final)
         return final
+
+    @staticmethod
+    def _page_card_answer(final: str, since: float) -> None:
+        """A page card shown in this turn (alice/hud/views.py page_summary) gets ALICE's own answer as its summary,
+        in place of the page's description. Best effort: the HUD never breaks a turn."""
+        try:
+            from alice.hud import views
+
+            views.page_answer(final, since)
+        except Exception:  # noqa: BLE001
+            pass
 
     ROUTE_ROLES = {"strong": "route-strong", "light": "route-light"}
 
@@ -2054,14 +2068,13 @@ class Agent:
             else:
                 break
         old = self.messages[1:cut]
-        if not old:
-            # It grew too big even within a single turn: shorten the large tool outputs.
-            changed = False
+        if limit and estimate_tokens(self.messages[cut:]) > budget:
+            # Even the newest step alone does not fit the narrow model (one huge tool output): summarizing what comes
+            # before it cannot make the conversation fit, so the large tool outputs in the kept part are shortened too.
+            # This used to sit under "if not old", which never ran: every cut point is past messages[1].
             for m in self.messages[cut:]:
                 if m["role"] == "tool" and isinstance(m.get("content"), str) and len(m["content"]) > 3000:
                     m["content"] = truncate(m["content"], 3000)
-                    changed = True
-            return changed and bool(limit)
         self.ui.info(_("the context grew, summarizing..."))
         # First try: ask for the summary on top of the conversation itself (same system, tools and messages as the
         # main thread, the instruction appended at the end). The whole history is then read from the prompt cache
