@@ -687,7 +687,7 @@ class Team:
         except _Stopped:
             final = "stopped"
         except Exception as e:  # noqa: BLE001 - one agent's crash must not stop the project
-            m.result = f"hata: {type(e).__name__}: {e}"
+            m.result = _("error: {kind}: {error}", kind=type(e).__name__, error=e)
         finally:
             # The end shows only after the record is saved to disk, so waiting items and the list stay consistent.
             with self.cond:
@@ -971,7 +971,7 @@ class Team:
         store = self.members[name].councils if name in self.members else self.councils
         done = [i for i, c in enumerate(store) if c.get("state") in ("done", "failed")]
         if not done:
-            raise ToolError("oylanacak kurul sonucu yok")
+            raise ToolError(_("there is no council result to vote on"))
         i = done[-1]
         store[i] = retally(store[i], {"vote": vote, "note": note.strip()})
         snap = store[i]
@@ -1078,7 +1078,7 @@ class Team:
             if before == after:
                 continue
             if after is None:
-                parts.append(f"--- a/{rel}\n+++ /dev/null\n@@ dosya silindi @@")
+                parts.append(f"--- a/{rel}\n+++ /dev/null\n@@ file deleted @@")
                 continue
             parts.append(make_diff(rel, before or "", after, max_lines=800))
         text = "\n".join(x for x in parts if x)
@@ -1529,8 +1529,8 @@ Rules:
         m.resume_note = ("[system] Your previous step was cut off because it made no progress for a long time. Continue where you left off. "
                          "Don't write large files in one go: write the skeleton first, then edit it section by section.")
         self.mark(SYSTEM, "run", _("{name} restarted automatically", name=m.name) + (f" ({model})" if model else ""))
-        self.event(f"{m.name} was stuck; the system stopped it and " + (f"{model} ile " if model else "") +
-                   "continued it where it left off. You don't need to do anything.")
+        self.event(f"{m.name} was stuck; the system stopped it and continued it where it left off" +
+                   (f" with {model}" if model else "") + ". You don't need to do anything.")
         self._emit(_("{title} / {name} got stuck and was restarted automatically", title=self.title, name=m.name), kind="info")
         self._launch(m, resume=True)
         self._changed(save=True)
@@ -1703,8 +1703,8 @@ How to do it:
             s = m.snapshot()
             rows.append(f"{icon.get(m.status, '?')} {m.name} [{m.status}, {m.model}"
                         f"{', thinking ' + m.thinking if m.thinking != 'default' else ''}, {m.steps} steps, {s['secs']} s]"
-                        + (f" sonra: {','.join(m.after)}" if m.after and m.status == "queued" else "")
-                        + (f" dal={m.branch}" if m.branch else "") + (f" son: {m.last}" if m.last else ""))
+                        + (f" after: {','.join(m.after)}" if m.after and m.status == "queued" else "")
+                        + (f" branch={m.branch}" if m.branch else "") + (f" last: {m.last}" if m.last else ""))
         open_q = [q["text"] for q in self.questions if not q.get("answer")]
         if open_q:
             rows.append("Open questions to the user: " + " | ".join(open_q))
@@ -1858,7 +1858,7 @@ How to do it:
         self._nudges = 0
         if announce and len(self.members) > 1:
             others = [n for n in list(self.members) if n != m.name]
-            note = f"a new agent joined the team: {m.name}: {m.task[:200]}" + (f" (yazar: {', '.join(m.scope)})" if m.scope else "")
+            note = f"a new agent joined the team: {m.name}: {m.task[:200]}" + (f" (writes to: {', '.join(m.scope)})" if m.scope else "")
             with self.cond:
                 msg = Message(SYSTEM, "all", note)
                 self.log.append(msg)
@@ -1876,7 +1876,7 @@ How to do it:
             if self._live_ui:
                 self.publish({"type": "project_note", "id": self.id, "title": self.title, "text": text, "kind": kind})
             else:
-                self.parent_ctx.emit(f"proje: {text}")
+                self.parent_ctx.emit(_("project: {text}", text=text))
         except Exception:  # noqa: BLE001
             pass
 
@@ -2046,7 +2046,7 @@ class MemberUI:
 
     def tool_end(self, call_id: str, name: str, result: ToolResult) -> None:
         if result.is_error:
-            self.member.last = f"{name} hata: {result.text[:90]}"
+            self.member.last = _("{name} error: {text}", name=name, text=result.text[:90])
             self.team._changed()
 
     def ask_permission(self, name: str, summary: str, risk: str) -> str:
