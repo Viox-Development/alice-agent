@@ -30,8 +30,12 @@ DIRECTION = {
 CHATTERBOX = {
     "calm": (0.35, 0.5), "happy": (0.7, 0.4), "serious": (0.4, 0.55), "urgent": (0.9, 0.3), "playful": (0.75, 0.4)}
 
-_URGENT = re.compile(r"\b(bingo|acil|dikkat|tehlike|hemen|yakıt|pull up|stall|çok sıcak|kritik)\b", re.I)
-_SERIOUS = re.compile(r"\b(hata|başarısız|çöktü|olmadı|bulunamadı|yapamadım|uyarı|maalesef|sorun|dolu)\b", re.I)
+# Turkish nouns take suffixes ("yakıtın", "hatası", "uyarılar"): the stems below match with any ending. Those
+# forms used to be read calmly, so "Derleme hatası var" ("there is a build error") got no serious tone.
+_URGENT = re.compile(r"\b(bingo|hemen|pull up|stall|çok sıcak|kritik|(?:acil|dikkat|tehlike|yakıt)\w*)\b", re.I)
+# A serious stem with the "-less" suffix is good news: "hatasız" (error-free), "sorunsuz" (trouble-free).
+_SERIOUS = re.compile(r"\b(çöktü|olmadı|bulunamadı|yapamadım|maalesef|dolu|"
+                      r"(?:hata|başarısız|uyarı|sorun)(?!s[ıiuüIİUÜ]z)\w*)\b", re.I)
 _HAPPY = re.compile(r"\b(tamamlandı|bitti|başarı|harika|süper|hazır|tebrik|güzel|oldu|geçti)\b|!\s*$", re.I)
 _PLAYFUL = re.compile(r"(😄|😉|😏|haha|:\)|;\))", re.I)
 
@@ -101,6 +105,12 @@ def _holds(buf: str, m: re.Match) -> bool:
     return False
 
 
+def _says(piece: str) -> bool:
+    """Is there anything to read aloud? A piece of bare punctuation ("." or "...") used to go to the voice engine as
+    a sentence of its own: a wasted call and a click of noise."""
+    return bool(re.search(r"\w", piece))
+
+
 class SentenceSplitter:
     """Extracts completed sentences from streaming text: speech starts as soon as the first sentence is ready."""
 
@@ -118,10 +128,10 @@ class SentenceSplitter:
             if cut is None:
                 break
             piece, self.buf = for_speech(self.buf[:cut]), self.buf[cut:]
-            if piece:
+            if _says(piece):
                 out.append(piece)
         return out
 
     def flush(self) -> list[str]:
         piece, self.buf = for_speech(self.buf), ""
-        return [piece] if piece else []
+        return [piece] if _says(piece) else []
