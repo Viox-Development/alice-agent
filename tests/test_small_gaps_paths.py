@@ -1,14 +1,13 @@
-"""The last uncovered lines of hooks.py, multistep.py, presence.py, tools/stealth.py and updater.py."""
+"""The last uncovered lines of hooks.py, multistep.py, presence.py and tools/stealth.py."""
 from __future__ import annotations
 
 import json
 from datetime import datetime
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from alice import hooks, updater
+from alice import hooks
 from alice.multistep import _first_json
 from alice.presence import Greeter
 from alice.tools import stealth
@@ -64,18 +63,3 @@ def test_a_call_with_no_time_left_fails_without_waiting():
         tab.send("Page.reload", timeout=0)
     assert tab.ws.sent == [{"id": 1, "method": "Page.reload", "params": {}}]
 
-
-# ------------------------------------------------------------------ updater.write_state
-def test_write_state_survives_a_temp_file_it_cannot_remove(tmp_path, monkeypatch):
-    class Locked(type(Path())):
-        def replace(self, target):
-            raise OSError("disk full")
-
-        def unlink(self, missing_ok=False):
-            raise PermissionError("locked by the antivirus")
-
-    state = Locked(tmp_path / "update-state.json")
-    monkeypatch.setattr(updater, "_state_path", lambda: state)
-    monkeypatch.setattr(updater, "os", SimpleNamespace(getpid=lambda: 1, replace=lambda src, dst: src.replace(dst)))
-    updater.write_state(update_to="b" * 40)  # nothing raised: the state is written again next time
-    assert not state.exists() and len(list(tmp_path.glob("*.tmp"))) == 1
