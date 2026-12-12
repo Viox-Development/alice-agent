@@ -1,18 +1,18 @@
-"""Reflex döngüsü: System One ile hızlı arayüz gezintisi.
+"""Reflex loop: fast interface navigation with System One.
 
-Her adım:
-  1. observe  -> ekrandaki öğeler ID'li listeye çevrilir
-  2. rank     -> hedefle en alakalı N aday seçilir (Jev'e az ve net seçenek gitsin)
-  3. decide   -> tek System One çağrısı: "sıradaki aksiyon?" + "hedef tamam mı?". Jev görsel görebiliyorsa
-                (TypeSafe anahtarı, [decider] jev_images) pencerenin görüntüsü de gider ve aynı istekte
-                "listede olmayan ama ekranda görünen bir şeye tıkla" seçeneği için hedefin var olup olmadığı (Noul)
-                ve yeri (Box) da sorulur: içi okunamayan pencerelerde (WebView, oyun menüsü) de tıklanabilsin.
-  4. act      -> seçilen aday uygulanır; metin gerekiyorsa hızlı LLM üretir
-  5. düşük güven / aynı aksiyonun tekrarı / 'stuck' -> beyne (System 2) geri döner
+Each step:
+  1. observe  -> the elements on screen are turned into a list with IDs
+  2. rank     -> the N candidates most relevant to the goal are picked (so Jev gets few, clear options)
+  3. decide   -> one System One call: "next action?" + "is the goal done?". When Jev can see images
+                (TypeSafe key, [decider] jev_images) the window's image goes too, and the same request also asks,
+                for the "click something that is on screen but not in the list" option, whether the target is there (Noul)
+                and where (Box): so that windows whose contents can't be read (WebView, a game menu) can be clicked too.
+  4. act      -> the chosen candidate is carried out; if text is needed, the fast LLM writes it
+  5. low confidence / the same action repeated / 'stuck' -> hands back to the brain (System 2)
 
-Planlama yok, uzun düşünme yok: bu döngü bilinen bir hedefe giden kısa tıklama
-dizileri için. Karmaşık işlerde beyin modeli bu döngüyü `reflex` aracıyla parça
-parça çağırır.
+No planning, no long thinking: this loop is for short click sequences toward a known goal.
+For complex work the brain model calls this loop piece by piece through the `reflex`
+tool.
 """
 
 from __future__ import annotations
@@ -39,15 +39,15 @@ VISUAL_OPTION = "Click a button, link, tab, field or menu item that is visible i
 TARGET = "the button, link, tab, field or menu item in `screen` that a person would click next to work toward `goal`"
 TARGET_VISIBLE = ("Is there a button, link, tab, field or menu item in `screen` that a person would click next to "
                   "work toward `goal`?")
-VISIBLE_MIN = 0.7  # "hedef ekranda var mı?" bundan düşükse Box'a güvenilmez (Box her zaman bir kutu döndürür)
-SCREEN_REF = "alice-screen-6f1c0d2e"  # görselin istekteki yer tutucusu: metinde kazara geçemeyecek bir dize
+VISIBLE_MIN = 0.7  # below this "is the target on screen?" Box is not trusted (Box always returns a box)
+SCREEN_REF = "alice-screen-6f1c0d2e"  # placeholder for the image in the request: a string that can't appear in text by chance
 ZOOM_REF = "alice-zoom-3b8e91a7"
-ZOOM_MIN = 0.4  # "var mı?" en az bu kadarsa kutunun çevresi yakından bir kez daha sorulur
-ZOOM_SPAN = (0.3, 0.4)  # yakın görüntü en az pencerenin bu kadarı (genişlik, yükseklik)
+ZOOM_MIN = 0.4  # when "is it there?" is at least this, the area around the box is asked about once more, close up
+ZOOM_SPAN = (0.3, 0.4)  # the close-up is at least this share of the window (width, height)
 
-# Hedef tek bir tıklamaysa ("ilk projeye tıkla") ekranda görülen hedefe tıklanınca iş biter. Önceden Jev'in
-# "bitti mi?" sorusu tıklananın ne olduğunu bilmediği için düşük kalıyor, aynı yere üç kez tıklanıp "yapılamadı"
-# deniyordu. Sonraki adım içeren hedefler (yaz, gönder, sonra...) bu kısa yoldan geçmez.
+# When the goal is a single click ("click the first project"), the job is done once the target seen on screen is clicked.
+# Before, Jev's "done?" answer stayed low because it didn't know what had been clicked, the same place got clicked three
+# times and it ended with "couldn't do it". Goals with a next step (write, send, then...) don't take this shortcut.
 _CLICK_GOAL = re.compile(r"tıkla|tikla|click|\bbas\b|basar|\bseç\b|seçer|\baç\b", re.I)
 _MULTI_STEP = re.compile(r"\byaz|gir\b|doldur|gönder|kaydet|sonra|ardından|\bve\b|,|then|\band\b|type|"
                          r"\bara\b|arat|indir|kopyala|yapıştır", re.I)
@@ -78,8 +78,8 @@ def rank(elements: list[Element], goal: str, limit: int, typed: set[int]) -> lis
 
 
 def _named_in_goal(key: str, by_key: dict[str, Element], elements: list[Element], goal: str) -> bool:
-    """Seçilen tıklama, hedefte adı geçen ve ekranda o adı taşıyan TEK öğe mi? ("ekrandaki Impossible'a tıkla")
-    Öyleyse karar motorunun güveni düşük olsa da (tıkla mı arama kutusuna mı yaz, kararsız kalıyor) uygula."""
+    """Is the chosen click the ONLY element named in the goal that carries that name on screen? ("click Impossible on
+    screen") If so, carry it out even though the decider's confidence is low (it can't decide between clicking and typing in the search box)."""
     el = by_key.get(key)
     if el is None or not key.startswith("click_"):
         return False
@@ -91,43 +91,43 @@ def _named_in_goal(key: str, by_key: dict[str, Element], elements: list[Element]
     best = hits(el)
     if best == 0:
         return False
-    # Aynı şey sayfada birkaç kez geçebilir (başlık, kapak resmi, "oynat" düğmesi): hepsi aynı öğeyse sorun yok.
+    # The same thing can appear several times on a page (heading, cover image, "play" button): fine if they are all the same element.
     rivals = [_words(e.label) & gw for e in elements if e.id != el.id and hits(e) >= best]
     return all(r == (_words(el.label) & gw) for r in rivals)
 
 
 @dataclass
 class ReflexResult:
-    # done | clicked (tek tıklamalık hedef, sonuç doğrulanmadı) | likely_done (son eylem ekranı değiştirdi, Jev bitti
-    # sanıyor ama emin değil) | steps_done (plan adımları yapıldı, bütünü doğrulanmadı) | needs_help | needs_login (giriş ekranı, kullanıcının işi) | max_steps | error
+    # done | clicked (single-click goal, result not verified) | likely_done (the last action changed the screen, Jev thinks
+    # it is done but isn't sure) | steps_done (the plan's steps were done, the whole not verified) | needs_help | needs_login (sign-in screen, the user's job) | max_steps | error
     status: str
     steps: int
     reason: str
     log: list[str] = field(default_factory=list)
     title: str = ""
     location: str = ""
-    changes: dict[str, list[str]] | None = None  # başa göre ekranda çıkan/kaybolan yazılar
+    changes: dict[str, list[str]] | None = None  # texts that appeared/disappeared on screen compared to the start
 
     def report(self) -> str:
         head = f"reflex: {self.status} ({self.steps} steps) - {self.reason}\nscreen: {self.title} | {self.location}"
         out = head + ("\nsteps:\n" + "\n".join(self.log[-15:]) if self.log else "")
         c = self.changes or {}
         if c.get("appeared") or c.get("disappeared"):
-            # Sonuç (hesap makinesindeki sayı) burada görünür; ana model okumak için ayrı tur harcamaz.
+            # The result (the number in a calculator) shows here; the main model doesn't spend a separate turn reading it.
             out += ("\nwhat's on screen, by relevance: " + "; ".join(c.get("appeared") or ["-"])
                     + "\ndisappeared: " + "; ".join(c.get("disappeared") or ["-"]))
         return out
 
 
-# Giriş/kayıt ekranının kontrolleri. Hedef bunu istemiyorsa refleks bunlara dokunmaz: oturumu kapalı WhatsApp Web'de
-# "Telefon numarası kullanarak giriş yapın"a tıklayıp numara alanına yazmaya çalışmıştı. Giriş kullanıcının işi.
+# Controls of a sign-in / sign-up screen. Unless the goal asks for that, reflex doesn't touch them: on a signed-out WhatsApp
+# Web it had clicked "Use a phone number to sign in" and tried to type into the number field. Signing in is the user's job.
 LOGIN_RX = re.compile(r"(?<![\w])(giriş yap|oturum aç|log ?in|sign ?in|sign ?up|kaydol|kayıt ol|üye ol|hesap oluştur|"
                       r"create (an )?account|şifre|parola|password|telefon numara|phone number|doğrulama kodu|"
                       r"verification code|qr kod|qr code)", re.I)
 
 
 def login_text(text: str, *goals: str) -> bool:
-    """Yazı bir giriş/kayıt kontrolünün mü, ve hedef(ler) giriş yapmayı istemiyor mu?"""
+    """Is the text a sign-in / sign-up control, and do the goal(s) not ask to sign in?"""
     return bool(LOGIN_RX.search(text or "")) and not any(LOGIN_RX.search(g or "") for g in goals)
 
 
@@ -149,12 +149,12 @@ class ReflexLoop:
         self.max_cands = max_candidates
         self.emit = emit
         self.settle = settle
-        self.visual = True  # görsel istek bir kez reddedilirse (izin yok, görüntü kabul edilmedi) bu çalışmada kapanır
-        self._no_look = ""  # ekrana neden bakılamadığı (son söylenen)
+        self.visual = True  # once a visual request is refused (no permission, image not accepted) it stays off for this run
+        self._no_look = ""  # why the screen couldn't be looked at (the last one said)
 
     def _look(self) -> tuple[bytes, tuple[float, float], Any] | None:
-        """Pencerenin Jev'e gidecek görüntüsü, Box kesirlerini asıl görüntüye çevirme çarpanı ve asıl görüntü;
-        olmuyorsa None."""
+        """The window's image for Jev, the factor that turns Box fractions into the full image, and the full image;
+        None if it can't be had."""
         snap = getattr(self.obs, "snapshot", None)
         why = ("" if self.visual else "the image request was refused in this run") or \
               ("" if callable(snap) else "this observer can't take screenshots") or \
@@ -164,21 +164,21 @@ class ReflexLoop:
         if not why:
             try:
                 img = snap()
-            except Exception as e:  # noqa: BLE001 - görüntü alınamadı: görselsiz devam
+            except Exception as e:  # noqa: BLE001 - no screenshot: carry on without images
                 why = f"could not take a screenshot: {e}"
             else:
                 why = "" if img is not None else "could not capture the foreground window"
         if why:
-            if why != self._no_look:  # her adımda aynı uyarıyı tekrarlama
+            if why != self._no_look:  # don't repeat the same warning at every step
                 self.emit(f"not looking at the screen; continuing with the accessibility tree only: {why}")
                 self._no_look = why
             return None
         return prepare_image(img), padded_fraction(img.size), img
 
     def _zoom(self, goal: str, img: Any, box: tuple[float, float, float, float]) -> tuple[float, float, float] | None:
-        """Kutunun çevresini asıl çözünürlükte kırpıp Jev'e yakından tekrar sor. Geniş ekranda (3440x1440) bütün
-        pencere 1568 piksele küçülünce yazılar okunmuyor, Box kabaca doğru yeri gösterse de "var mı?" düşük
-        kalıyordu. (var mı?, x, y) pencere kesirleriyle; olmazsa None."""
+        """Crop the area around the box at full resolution and ask Jev again, close up. On a wide screen (3440x1440) the
+        whole window shrunk to 1568 pixels makes the text unreadable, and "is it there?" stayed low even when Box pointed
+        roughly at the right place. (is it there?, x, y) in window fractions; None if it fails."""
         l, t, r, b = box
         w, h = img.size
         hw, hh = max((r - l) * 1.5, ZOOM_SPAN[0] / 2), max((b - t) * 1.5, ZOOM_SPAN[1] / 2)
@@ -200,7 +200,7 @@ class ReflexLoop:
 
     def run(self, goal: str, max_steps: int = 25, inputs: dict[str, str] | None = None) -> ReflexResult:
         if hasattr(self.obs, "goal"):
-            self.obs.goal = goal  # pencere çerçevesi süzgeci "kapat" gibi hedefleri bilsin
+            self.obs.goal = goal  # so the window frame filter knows goals like "close"
         log: list[str] = []
         typed: set[int] = set()
         last_keys: list[str] = []
@@ -222,8 +222,8 @@ class ReflexLoop:
             t0 = time.monotonic()
             d = None
             if look is not None:
-                # Aynı isteğe hem sıradaki adım hem "ekranda tıklanacak şey var mı, nerede?" (spekülatif soru:
-                # cevabı sadece click_on_screen seçilirse kullanılır).
+                # One request asks both for the next step and "is there something to click on screen, where?" (a speculative
+                # question: its answer is used only if click_on_screen is picked).
                 state = {"goal": goal, "window": f"{ob.title} | {ob.location}", "screen": SCREEN_REF,
                          "recent_actions": log[-8:]}
                 try:
@@ -262,14 +262,14 @@ class ReflexLoop:
                 return ReflexResult("done", step - 1, "goal reached", log, ob.title, ob.location)
             if (seen_on_screen is not None and seen_on_screen >= ZOOM_MIN and nxt.value != VISUAL_KEY
                     and (nxt.value == "stuck" or nxt.confidence < self.min_conf)):
-                # Seçeneklerde yok (ör. WebView2 penceresi ağaçta sadece "Document") ama Jev hedefi ekranda görüyor:
-                # pes etmek yerine gördüğü yere tıkla.
+                # Not among the options (e.g. a WebView2 window is just "Document" in the tree) but Jev sees the target on
+                # screen: click where it sees it instead of giving up.
                 self.emit(f"[{step}] no suitable option, but the goal is visible on screen: clicking that place on screen")
                 nxt = replace(nxt, value=VISUAL_KEY)
             if nxt.value == "stuck":
                 return ReflexResult("needs_help", step - 1, "no suitable option", log, ob.title, ob.location)
             if nxt.value == VISUAL_KEY:
-                # Box her zaman bir kutu döndürür: "ekranda var mı?" düşükse kutuya güvenme, beyne bırak.
+                # Box always returns a box: if "is it on screen?" is low, don't trust the box, leave it to the brain.
                 seen = d["target_visible"].value
                 b = d["target"].value
                 sx, sy = look[1] if look else (1.0, 1.0)
@@ -309,7 +309,7 @@ class ReflexLoop:
                                     log, ob.title, ob.location)
             el = by_key.get(nxt.value)
             if el is not None and login_text(f"{el.label} {el.value}", goal):
-                # Giriş kullanıcının işi (bkz. LOGIN_RX): oturumu kapalı sitede numara yazmaya kalkmasın.
+                # Signing in is the user's job (see LOGIN_RX): don't try to type a number on a signed-out site.
                 return ReflexResult("needs_login", step - 1, f"sign-in screen: '{el.label[:60]}' asks for the user's "
                                     "sign-in", log, ob.title, ob.location)
             last_keys.append(nxt.value)
@@ -359,7 +359,7 @@ class ReflexLoop:
 
 
 def make_text_writer(router) -> Callable[[str, str], str]:
-    """System One metin üretmediği için yazılacak metni hızlı LLM'e ürettir."""
+    """System One doesn't write text, so the fast LLM writes the text to type."""
 
     def write(goal: str, field_desc: str) -> str:
         res = router.chat("fast", [
@@ -374,8 +374,8 @@ def make_text_writer(router) -> Callable[[str, str], str]:
 
 
 def clean_typed(text: str) -> str:
-    """Modelin yazılacak metni: tırnak ve kod bloğu çitleri atılır, satırlar korunur. Sadece ilk satır alınıyordu:
-    "1'den 10'a alt alta yaz" hedefinde 20 adım boyunca "1, Enter" yazıldı."""
+    """The text the model will type: quotes and code fences are removed, lines are kept. Only the first line was taken:
+    with the goal "write 1 to 10 one under the other", "1, Enter" was typed for 20 steps."""
     t = (text or "").strip()
     if t.startswith("```"):
         t = t.split("\n", 1)[1] if "\n" in t else ""
