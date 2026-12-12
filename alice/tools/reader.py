@@ -89,6 +89,7 @@ class _TreeBuilder(HTMLParser):
         self.cur = self.root
         self.title = ""
         self._in_title = False
+        self._got_title = False
         self.meta: dict[str, str] = {}
 
     def _open(self, tag: str) -> bool:
@@ -109,7 +110,9 @@ class _TreeBuilder(HTMLParser):
     def handle_starttag(self, tag, attrs):
         a = {k: (v or "") for k, v in attrs}
         if tag == "title":
-            self._in_title = True
+            # Only the page's own title: an icon's <svg><title>Search</title></svg> in the body (or a second <title>)
+            # was appended to it, so pages came back titled "My PageSearchClose".
+            self._in_title = not self._got_title and not self._open("svg")
         if tag == "meta":
             key = (a.get("name") or a.get("property") or "").lower()
             if key in ("description", "og:description", "og:title", "robots"):
@@ -130,6 +133,7 @@ class _TreeBuilder(HTMLParser):
 
     def handle_endtag(self, tag):
         if tag == "title":
+            self._got_title = self._got_title or self._in_title
             self._in_title = False
         if tag in VOID:
             return
