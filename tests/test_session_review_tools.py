@@ -299,3 +299,9 @@ def test_code_review_post_is_refused_for_local_changes(tmp_path, monkeypatch):
         CodeReview().run(ctx, target="local", post=True)
     assert fake.calls == []
     assert said == []
+
+
+def test_session_message_answer_is_written_in_english(tmp_path):
+    # Tool results are model-facing text and are written in English (AGENTS.md); the message answer was Turkish.
+    out = Session().run(_ctx(tmp_path, sessions=FakeSessions()), action="message", id="s1", prompt="also add tests")
+    assert out.text == "Sent to session s1."
