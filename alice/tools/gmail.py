@@ -338,7 +338,8 @@ def seen_path():
 
 
 def new_important(cfg=None, client: Any = None) -> list[str]:
-    """Important e-mails received since the last check (first run only records them, no notification flood)."""
+    """Important e-mails received since the last check. An account's first check only records its mail (also for an
+    account connected later), so there is no notification flood."""
     g = ((getattr(cfg, "data", None) or {}).get("gmail") or {}) if cfg is not None else {}
     if not g.get("notify", True) or not accounts():
         return []
@@ -347,16 +348,16 @@ def new_important(cfg=None, client: Any = None) -> list[str]:
         seen = json.loads(seen_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         seen = {}
-    first = not seen
     fresh = []
     for acc in accounts():
         try:
             msgs = search(acc, query, 10, client)
         except Exception:  # noqa: BLE001
             continue
+        first = acc not in seen
         known = set(seen.get(acc) or [])
         for m in msgs:
-            if m.get("id") not in known:
+            if not first and m.get("id") not in known:
                 h = _headers(m)
                 fresh.append(f"{acc}: {_short_from(h.get('from', ''))} — {h.get('subject', '(konusuz)')[:80]}")
         seen[acc] = (list(known) + [m["id"] for m in msgs if m.get("id") not in known])[-200:]
@@ -365,4 +366,4 @@ def new_important(cfg=None, client: Any = None) -> list[str]:
         seen_path().write_text(json.dumps(seen), encoding="utf-8")
     except OSError:
         pass  # the seen list is saved again on the next check
-    return [] if first else fresh
+    return fresh
