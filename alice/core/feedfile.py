@@ -15,7 +15,11 @@ from typing import Any
 from alice.core.feeds import feeds_path, parse_feed
 from alice.i18n import _
 
-HEAD_RX = re.compile(r"(?m)^\[\[feed\]\]\s*$")
+# TOML allows spaces inside the brackets, indentation and a comment after the header: "[[feed]]  # morning" is a feed
+# too. Missed, it was glued to the feed before it, and removing that one removed both.
+HEAD_RX = re.compile(r"(?m)^[ \t]*\[\[[ \t]*feed[ \t]*\]\][ \t]*(?:#.*)?$")
+SUB_RX = re.compile(r"\n(?=[ \t]*\[[ \t]*feed[ \t]*\.)")  # the first subtable of a block
+ENABLED_RX = re.compile(r"(?m)^[ \t]*enabled[ \t]*=.*$")
 NAME_RX = re.compile(r'(?m)^name\s*=\s*"([^"]*)"')
 BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
 SUBTABLES = ("when", "escalate")
@@ -66,6 +70,17 @@ def _split(text: str) -> tuple[str, list[str]]:
 
 
 def _name(block: str) -> str:
+    """The feed's name as TOML reads it. The regex alone missed a name in single quotes (which render_block writes for
+    one with a backslash) and stopped at an escaped quote: such a feed could not be removed or switched off."""
+    from alice.config import tomllib
+
+    try:
+        feeds = tomllib.loads(block).get("feed")
+        name = feeds[0].get("name") if isinstance(feeds, list) and feeds and isinstance(feeds[0], dict) else None
+        if isinstance(name, str):
+            return name
+    except (tomllib.TOMLDecodeError, ValueError):
+        pass  # a block the user broke by hand: the name line may still be readable
     m = NAME_RX.search(block)
     return m.group(1) if m else ""
 
@@ -117,14 +132,14 @@ def set_enabled(name: str, on: bool, path: Path | None = None) -> bool:
     for i, b in enumerate(blocks):
         if _name(b) != name:
             continue
-        head = b.split("\n[feed.", 1)  # enabled line must be in the main table, not in subtables
+        head = SUB_RX.split(b, maxsplit=1)  # enabled line must be in the main table, not in subtables
         main = head[0]
         line = f"enabled = {'true' if on else 'false'}"
-        if re.search(r"(?m)^enabled\s*=", main):
-            main = re.sub(r"(?m)^enabled\s*=.*$", line, main, count=1)
+        if ENABLED_RX.search(main):  # an indented one too: a second enabled key would break the whole file
+            main = ENABLED_RX.sub(line, main, count=1)
         else:
             main = main.rstrip("\n") + f"\n{line}\n"
-        blocks[i] = main + ("\n[feed." + head[1] if len(head) > 1 else "")
+        blocks[i] = main + ("\n" + head[1] if len(head) > 1 else "")
         p.write_text(pre + "".join(blocks), encoding="utf-8")
         return True
     return False
