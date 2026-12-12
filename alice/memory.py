@@ -852,13 +852,13 @@ class LongMemory:
         sem = self._semantic(clean, kinds) if clean.strip() else {}
         if not q and not sem:
             return []
-        frows: list[Any] = []  # the old "facts" table moved to notes; searching notes: search_notes
         with self._lock:
             srows = self.db.execute("SELECT id, start, end, channel, text, terms FROM summaries "
                                     "ORDER BY end DESC LIMIT 500").fetchall() if summaries and episodes else []
             erows = self.db.execute("SELECT id, ts, channel, user, reply, terms FROM episodes "
                                     "ORDER BY ts DESC LIMIT 3000").fetchall() if episodes else []
-        docs = [set(r[-1].split()) for r in frows + srows + erows]
+        # The old "facts" table moved to notes (searched with search_notes), so only summaries and turns are scored.
+        docs = [set(r[-1].split()) for r in srows + erows]
         n = len(docs) or 1
         df = {t: sum(1 for d in docs if t in d) for t in q}
         idf = {t: math.log(1 + n / (1 + df[t])) + 0.1 for t in q}
@@ -873,20 +873,14 @@ class LongMemory:
             return max(a, b) + 0.1 * min(a, b)
 
         hits: list[Hit] = []
-        for r, d in zip(frows, docs[:len(frows)]):
-            score = mix(kw(d), sem.get(("fact", r[0]), 0.0))
-            if score >= min_score:
-                hits.append(Hit(score + min(r[5], 10) * 0.005, Fact(*r[:6])))
-        off = len(frows)
-        for r, d in zip(srows, docs[off:off + len(srows)]):
+        for r, d in zip(srows, docs[:len(srows)]):
             if exclude_after is not None and r[1] >= exclude_after:
                 continue
             score = mix(kw(d, min(2, len(q))), sem.get(("summary", r[0]), 0.0))
             score *= 0.7 + 0.3 * math.exp(-(now - r[2]) / 86400 / 90)
             if score >= min_score + 0.1:
                 hits.append(Hit(score, Summary(*r[:5])))
-        off += len(srows)
-        for r, d in zip(erows, docs[off:]):
+        for r, d in zip(erows, docs[len(srows):]):
             if exclude_after is not None and r[1] >= exclude_after:
                 continue
             # In chats one shared word is often chance: unless the query is short, require two matching words.
@@ -1187,12 +1181,17 @@ class LongMemory:
         if summary:
             channels = ", ".join(dict.fromkeys(e.channel for e in group if e.channel))
             self.add_summary(group[0].ts, group[-1].ts, summary, channels)
-        for fid in data.get("done") or []:
+        # A reply where "done" or "followups" is not a list (a number, a dict) used to raise after the summary was
+        # saved; the conversation was then retried and summarized again every 15 minutes, piling up duplicates.
+        raw_done, raw_fups = data.get("done"), data.get("followups")
+        done_ids: list[Any] = raw_done if isinstance(raw_done, list) else []
+        followups: list[Any] = raw_fups if isinstance(raw_fups, list) else []
+        for fid in done_ids:
             try:
                 self.done_followup(int(fid))
             except (TypeError, ValueError):
                 continue
-        for f in (data.get("followups") or [])[:5]:
+        for f in followups[:5]:
             if not isinstance(f, dict) or not isinstance(f.get("text"), str):
                 continue
             due = _parse_day(f.get("due"))
@@ -1376,7 +1375,13 @@ class LongMemory:
         from alice.memdir import TYPES, MemoryFull
 
         done: list[str] = []
-        for s in (data.get("save") or [])[:max_save]:
+        # The model sometimes sends one note as an object or one name as a string instead of a list: a dict here
+        # raised TypeError (the whole extraction/Dream failed) and a string was walked letter by letter.
+        saves = data.get("save") or []
+        saves = [saves] if isinstance(saves, dict) else saves if isinstance(saves, list) else []
+        deletes = data.get("delete") or []
+        deletes = [deletes] if isinstance(deletes, str) else deletes if isinstance(deletes, list) else []
+        for s in saves[:max_save]:
             if not isinstance(s, dict):
                 continue
             content = str(s.get("content") or s.get("body") or "").strip()
@@ -1418,7 +1423,7 @@ class LongMemory:
                 continue
             done.append(_("added {note}", note=note.key) if new else _("updated {note}", note=note.key))
         removed = 0
-        for key in data.get("delete") or []:
+        for key in deletes:
             if removed >= max_delete:
                 break
             b, n = (book, book.get(str(key))) if book is not None else self.find_note(str(key), cwd)
