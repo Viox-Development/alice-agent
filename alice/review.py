@@ -104,14 +104,19 @@ def local_diff(cwd: Path, base: str = "") -> tuple[str, str]:
     code, mb = run_git(["merge-base", "HEAD", base], root, check=False)
     start = mb.strip() if code == 0 and mb.strip() else "HEAD"
     _, diff = run_git(["diff", "--no-color", "-U5", start], root)
-    _, untracked = run_git(["ls-files", "--others", "--exclude-standard"], root, check=False)
+    # -z: names are given as they are, NUL-separated (without it git quotes a name with non-ASCII letters, like
+    # "t\303\274r.py", and that file was silently left out of the review)
+    _, untracked = run_git(["ls-files", "-z", "--others", "--exclude-standard"], root, check=False)
     extra = []
-    for name in untracked.splitlines()[:20]:  # new files don't appear in the diff: they are added with their contents
-        p = root / name.strip()
+    for name in [n for n in untracked.split("\0") if n.strip()][:20]:  # new files don't appear in the diff: added with their contents
+        p = root / name
         try:
             if p.is_file() and p.stat().st_size < 60_000:
-                extra.append(f"--- /dev/null\n+++ b/{name}\n" + "".join(f"+{ln}\n" for ln in
-                                                                      p.read_text(encoding="utf-8").splitlines()))
+                rows = p.read_text(encoding="utf-8").splitlines()
+                # The hunk header gives the new file's line numbers from 1 (without it they started at 0, so the
+                # workflow audit's findings in a new workflow file never matched their line and were dropped).
+                hunk = f"@@ -0,0 +1,{len(rows)} @@\n" if rows else ""
+                extra.append(f"--- /dev/null\n+++ b/{name}\n{hunk}" + "".join(f"+{ln}\n" for ln in rows))
         except (OSError, UnicodeDecodeError):
             continue
     full = (diff + ("\n" + "\n".join(extra) if extra else "")).strip()
@@ -164,10 +169,14 @@ def _agent(cfg: Any, router: Any, cwd: Path, system: str) -> Any:
 
 
 def parse_json(text: str, key: str) -> list[dict[str, Any]]:
-    """JSON in the reply (in a code block or plain). An empty list if none is found."""
-    for m in re.finditer(r"\{.*\}", text or "", re.S):
+    """JSON in the reply (in a code block or plain). An empty list if none is found. Each "{" is tried as the start
+    of an object: a greedy match from the first "{" to the last "}" failed whenever the reply had other braces too
+    (prose like "read {path}" before the JSON, or after the code block), and the findings were lost."""
+    text = text or ""
+    decoder = json.JSONDecoder()
+    for m in re.finditer(r"\{", text):
         try:
-            data = json.loads(m.group(0))
+            data, _ = decoder.raw_decode(text, m.start())
         except ValueError:
             continue
         if isinstance(data, dict) and isinstance(data.get(key), list):
@@ -366,8 +375,9 @@ def post(api: Any, repo: str, number: int, sha: str, findings: list[Finding], di
         (inline if at > 0 else outside).append((f, at))
     comments = [{"path": f.file, "line": at, "side": "RIGHT", "body": f.text() + f"\n\n{ALICE_MARK}"}
                 for f, at in inline]
-    summary = (f"Independent review: {len(findings)} findings" + (f" ({len(comments)} line comments)" if comments else "")
-               + "." if findings else "Independent review: no verified problems found.")
+    head = (f"Independent review: {len(findings)} findings" if findings
+            else "Independent review: no verified problems found.")
+    summary = head + (f" ({len(comments)} line comments)." if comments else "." if findings else "")
     if outside:
         summary += "\n\nFindings outside the diff:\n\n" + "\n\n".join(f.text() for f, _ in outside)
     summary += f"\n\n{ALICE_MARK}"
@@ -375,9 +385,9 @@ def post(api: Any, repo: str, number: int, sha: str, findings: list[Finding], di
     try:
         r = api.post(f"/repos/{repo}/pulls/{number}/reviews", payload)
     except ToolError:
-        payload = {"commit_id": sha, "event": "COMMENT",
-                   "body": summary.removesuffix(f"\n\n{ALICE_MARK}") + "\n\n"
-                   + "\n\n".join(f.text() for f in findings) + f"\n\n{ALICE_MARK}"}
+        # Everything goes into the text, each finding once (the findings outside the diff used to appear twice here).
+        body = head + ("." if findings else "") + "".join(f"\n\n{f.text()}" for f in findings)
+        payload = {"commit_id": sha, "event": "COMMENT", "body": body + f"\n\n{ALICE_MARK}"}
         r = api.post(f"/repos/{repo}/pulls/{number}/reviews", payload)
     from alice import undercover
 
