@@ -208,18 +208,18 @@
   <aside id="panel">
     <div class="panel-head">
       <div class="tabs" role="tablist">
-        <button class="tab" data-tab="plan">Plan</button>
-        <button class="tab" data-tab="changes"><span data-i18n>Changes</span> <span class="badge" id="chCount"></span></button>
-        <button class="tab" data-tab="context" data-i18n>Context</button>
-        <button class="tab" data-tab="browser" data-i18n>Browser</button>
-        <button class="tab" data-tab="prs" data-i18n>PRs</button>
-        <button class="tab" data-tab="agents" data-i18n>Agents</button>
+        <button class="tab" role="tab" aria-controls="panelBody" aria-selected="false" data-tab="plan">Plan</button>
+        <button class="tab" role="tab" aria-controls="panelBody" aria-selected="false" data-tab="changes"><span data-i18n>Changes</span> <span class="badge" id="chCount"></span></button>
+        <button class="tab" role="tab" aria-controls="panelBody" aria-selected="false" data-tab="context" data-i18n>Context</button>
+        <button class="tab" role="tab" aria-controls="panelBody" aria-selected="false" data-tab="browser" data-i18n>Browser</button>
+        <button class="tab" role="tab" aria-controls="panelBody" aria-selected="false" data-tab="prs" data-i18n>PRs</button>
+        <button class="tab" role="tab" aria-controls="panelBody" aria-selected="false" data-tab="agents" data-i18n>Agents</button>
       </div>
       <button class="icon-btn" id="panelClose" title="Close (Ctrl+J)" aria-label="Close (Ctrl+J)" data-i18n-attr="title aria-label">
         <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
       </button>
     </div>
-    <div class="panel-body" id="panelBody"></div>
+    <div class="panel-body" id="panelBody" role="tabpanel"></div>
   </aside>
 </div>
 

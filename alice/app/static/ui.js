@@ -692,7 +692,11 @@ function emptyState(icon, title, text) {
 }
 function renderPanel() {
   if (!PREFS.panel) return;
-  $$("#panel .tab").forEach((b) => b.classList.toggle("on", b.dataset.tab === PREFS.tab));
+  $$("#panel .tab").forEach((b) => {
+    const on = b.dataset.tab === PREFS.tab;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", String(on));  // screen readers announce the open tab
+  });
   app.classList.toggle("panel-browser", PREFS.tab === "browser");
   if (PREFS.tab === "browser") { renderBrowserPane(); return; }
   if (PREFS.tab === "prs") { renderPrPane(); return; }
