@@ -673,8 +673,15 @@ def normalize_message(msg: dict[str, Any]) -> dict[str, Any]:
         content = strip_think(content)
     out: dict[str, Any] = {"role": "assistant", "content": content}
     calls = []
-    for i, tc in enumerate(msg.get("tool_calls") or []):
-        fn = tc.get("function") or {}
+    raw = msg.get("tool_calls")
+    # A provider may send a malformed list ([null], a bare string, "function" as text): skip what is not an object
+    # instead of raising AttributeError, which escaped the router as a non-ProviderError.
+    for i, tc in enumerate(raw if isinstance(raw, list) else []):
+        if not isinstance(tc, dict):
+            continue
+        fn = tc.get("function")
+        if not isinstance(fn, dict):
+            fn = {}
         args = fn.get("arguments")
         if isinstance(args, dict):
             args = json.dumps(args, ensure_ascii=False)
