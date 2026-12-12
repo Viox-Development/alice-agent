@@ -137,19 +137,22 @@ class ServiceDiagnose(Tool):
             bg_procs = ctx.state.get("bg_procs", {})
             target_pid = int(service) if service.isdigit() else None
             
-            if bg_procs:
+            shown = {pid: p for pid, p in bg_procs.items() if target_pid is None or pid == target_pid}
+            tail_lines = max(1, tail_lines)  # lines[-0:] would be the whole log
+            if shown:
                 out.append("\n### Background process logs")
-                for pid, p in bg_procs.items():
-                    if target_pid and pid != target_pid:
-                        continue
+                for pid, p in shown.items():
                     status = "running" if p.popen.poll() is None else f"finished (code {p.popen.returncode})"
                     out.append(f"\n--- PID {pid} ({status}) :: {p.command[:80]} ---")
-                    if p.log.exists():
-                        lines = p.log.read_text(errors="replace").splitlines()
+                    if p.log.exists() or (p.err and p.err.exists()):
+                        # text() adds the separate stderr of a command that was moved to the background.
+                        lines = p.text().splitlines()
                         log_tail = "\n".join(lines[-tail_lines:])
                         out.append(log_tail or "(log empty)")
                     else:
                         out.append("(log file not found)")
+            elif bg_procs and target_pid is not None:
+                out.append(f"\nNo background process with PID {target_pid}.")
             elif service != "core":
                  out.append("\nNo active background processes.")
 
