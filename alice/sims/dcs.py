@@ -297,20 +297,25 @@ def parse_lua_table(text: str) -> Any:
         nonlocal i
         q = text[i]
         i += 1
-        out = []
+        out = bytearray()  # bytes: a \ddd escape is one byte, and a run of them spells a UTF-8 character
         while i < n and text[i] != q:
             c = text[i]
             if c == "\\" and i + 1 < n:
+                digits = re.match(r"\d{1,3}", text[i + 1:i + 4])
+                if digits:  # Lua's decimal escape: "\000", or "\195\182" for an o with umlaut
+                    out.append(min(int(digits.group(0)), 255))
+                    i += 1 + digits.end()
+                    continue
                 nxt = text[i + 1]
-                out.append({"n": "\n", "t": "\t", "r": "\r", "\\": "\\", '"': '"', "'": "'", "\n": "\n"}.get(nxt, nxt))
+                out += {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", '"': '"', "'": "'", "\n": "\n"}.get(nxt, nxt).encode()
                 i += 2
                 continue
-            out.append(c)
+            out += c.encode()
             i += 1
         if i >= n:
             raise LuaError(f"unterminated string at position {i}")
         i += 1
-        return "".join(out)
+        return out.decode("utf-8", errors="replace")
 
     def long_string():
         nonlocal i
