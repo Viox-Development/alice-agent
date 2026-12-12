@@ -209,7 +209,7 @@ class ApplyPatch(Tool):
             elif op.kind == "delete":
                 before = current(p)
                 if before is None:
-                    raise ToolError(f"silinecek dosya yok: {op.path}")
+                    raise ToolError(f"no file to delete: {op.path}")
                 pending[p] = None
                 to_trash.add(p)
                 diffs.append(make_diff(op.path, before, ""))
@@ -247,6 +247,10 @@ class ApplyPatch(Tool):
                 else:
                     p.unlink(missing_ok=True)  # added and deleted in the same patch: never existed on disk
             else:
+                if p in to_trash and p.is_file():
+                    # Deleted, then added again (or a moved file landed on it) in the same patch: the old file still
+                    # goes to the trash first. It used to be overwritten, although the patch reported it as deleted.
+                    trashed.append(f"{p.name} -> {FileOps._trash(ctx, p)}")  # noqa: SLF001
                 p.parent.mkdir(parents=True, exist_ok=True)
                 write_encoded(p, body, encodings.get(p, "utf-8"))
                 mark_read(ctx, p)  # it knows what it wrote, so edit_file won't then say "changed on disk"
