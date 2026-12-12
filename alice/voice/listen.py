@@ -492,8 +492,15 @@ class PushToTalk:
             return
         from pynput import keyboard
 
-        name = key.strip("<>").lower()
-        self._target = getattr(keyboard.Key, name, None) or keyboard.KeyCode.from_char(name[:1])
+        name = key.strip().strip("<>").lower()
+        target = getattr(keyboard.Key, name, None)
+        if target is None:
+            # An unknown name such as "<scrolllock>" used to become its first letter ("s"): every "s" typed anywhere
+            # opened the microphone. Same rule as the Windows key poller: a name pynput doesn't know is an error.
+            if len(name) != 1:
+                raise ValueError(f"could not understand the key: {key}")
+            target = keyboard.KeyCode.from_char(name)
+        self._target = target
 
         def on_press(k):
             if k == self._target and not self.pressed.is_set():
