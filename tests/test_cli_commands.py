@@ -150,6 +150,8 @@ def fake_core(monkeypatch):
     released = []
     monkeypatch.setattr(service, "acquire_lock", lambda: True)
     monkeypatch.setattr(service, "release_lock", lambda: released.append(True))
+    # The real one points the process-wide faulthandler at a crash log under this test's home, which pytest deletes.
+    monkeypatch.setattr(service, "enable_crash_log", lambda: None)
     return released
 
 

@@ -906,7 +906,11 @@ def enable_crash_log() -> None:
         f.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} core started (pid {os.getpid()})\n")
         f.flush()
         faulthandler.enable(f, all_threads=True)
-        _crash_file = f  # must stay open: faulthandler holds the file handle
+        old, _crash_file = _crash_file, f  # must stay open: faulthandler holds the file handle
+        if old is not None:
+            # A second start in the same process (tests, an in-process restart): faulthandler now writes to the new
+            # file, so close the old one instead of leaving it to the garbage collector (ResourceWarning).
+            old.close()
     except (OSError, ValueError, RuntimeError):
         pass  # crash logging is optional
     try:
