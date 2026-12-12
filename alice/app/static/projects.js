@@ -23,7 +23,7 @@ function renderTeam(t) {
   open.append(el("i", "dot st-" + t.status), el("b", "", t.title), el("span", "pill " + t.status, PROJ_ST[t.status] || t.status),
     progressBar(done, total), el("span", "team-sum", total ? `${done}/${total}` : ""));
   open.addEventListener("click", () => openProject(t.id));
-  const x = el("button", "act"); x.title = _("Hide"); x.appendChild(svg(IC.x));
+  const x = el("button", "act"); x.title = _("Hide"); x.setAttribute("aria-label", x.title); x.appendChild(svg(IC.x));
   x.addEventListener("click", () => { box.dataset.closed = t.id; box.hidden = true; });
   head.append(open, x);
   box.appendChild(head);
@@ -273,7 +273,8 @@ function renderProject() {
   const head = el("div", "pv-head");
   // Geri: proje listesine (kenar çubuğundaki Projeler bölümü açık kalır).
   const back = el("button", "pv-back"); back.title = _("Back to the project list");
-  back.innerHTML = '<svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg><span>Projeler</span>';
+  back.innerHTML = '<svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>';
+  back.appendChild(el("span", "", _("Projects")));
   back.addEventListener("click", () => { markSection("projects"); closeProject(); });
   const mid = el("div", "grow");
   const t1 = el("div", "pv-trow");
@@ -315,7 +316,7 @@ function renderProject() {
     rs.addEventListener("click", () => projectAction("resume", ""));
     acts.appendChild(rs);
   }
-  const more = el("button", "icon-btn pv-more"); more.title = _("More");
+  const more = el("button", "icon-btn pv-more"); more.title = _("More"); more.setAttribute("aria-label", more.title);
   more.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg>';
   more.addEventListener("click", () => openMenu(more, (m) => {
     if (d.council && d.members.length)
@@ -390,7 +391,7 @@ function renderProject() {
   const list = el("div", "pv-threads");
   const lh = el("div", "th-head");
   lh.appendChild(el("span", "", _("Team")));
-  const railBtn = el("button", "icon-btn"); railBtn.title = ui.rail ? _("Open the list") : _("Collapse the list");
+  const railBtn = el("button", "icon-btn"); railBtn.title = ui.rail ? _("Open the list") : _("Collapse the list"); railBtn.setAttribute("aria-label", railBtn.title);
   railBtn.innerHTML = '<svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg>';
   railBtn.addEventListener("click", () => { projUI({ rail: !ui.rail }); renderProject(); });
   lh.appendChild(railBtn);
@@ -1237,7 +1238,7 @@ function agentCard(spec, n) {
   const th = sel(THINK_OPTS, spec.thinking || "default");
   const iso = sel(PLACE_OPTS, spec.isolation || "shared");
   top.append(el("span", "np-n", String(n || "")), field("Ad", nm), field("Model", model), field(_("Thinking level"), th), field(_("Workplace"), iso));
-  const x = el("button", "act"); x.title = _("Remove"); x.appendChild(svg(IC.x));
+  const x = el("button", "act"); x.title = _("Remove"); x.setAttribute("aria-label", x.title); x.appendChild(svg(IC.x));
   x.addEventListener("click", () => box.remove());
   top.appendChild(x);
   const task = el("textarea"); task.placeholder = _("What will it do, in which files, and how will it verify?"); task.value = spec.task || "";
@@ -1384,7 +1385,7 @@ function projectDialog(project) {
         const b = el("button", "", t.name);
         b.title = `${_("{n} agents", { n: (t.agents || []).length })} · ${(t.goal || "").slice(0, 120)}`;
         b.addEventListener("click", () => fill(t));
-        const x = el("button", "x", "×"); x.title = _("Delete the template");
+        const x = el("button", "x", "×"); x.title = _("Delete the template"); x.setAttribute("aria-label", x.title);
         x.addEventListener("click", async () => { await api("/api/project/template/delete", { name: t.name }); c.remove(); });
         c.append(b, x);
         mine.appendChild(c);

@@ -227,7 +227,7 @@ function addUser(text, mi, images) {
   }
   b.appendChild(document.createTextNode(text));
   const acts = el("div", "msg-actions");
-  const cp = el("button", "act"); cp.title = _("Copy"); cp.appendChild(svg(IC.copy));
+  const cp = el("button", "act"); cp.title = _("Copy"); cp.setAttribute("aria-label", cp.title); cp.appendChild(svg(IC.copy));
   cp.addEventListener("click", () => copyText(text));
   acts.appendChild(cp);
   if (mi !== undefined && mi !== null) {
@@ -1032,6 +1032,7 @@ function setBusy(v) {
   app.classList.toggle("busy", S.busy);
   document.title = S.busy ? "● ALICE" : "ALICE";
   $("#sendBtn").title = S.busy ? _("Stop (Esc)") : _("Send (Enter)");
+  $("#sendBtn").setAttribute("aria-label", $("#sendBtn").title);
   if (S.busy && !S.cur && !S.working) showWorking(_("Working"));
   if (!S.busy) { hideWorking(); markFinals(); flushQueue(); setTimeout(collapseSteps, 0); }
   if (ended) { turnSummary(); refreshChanges(); }

@@ -615,7 +615,7 @@ def test_microphone_open_read_reopen_with_fake_device(monkeypatch):
         m.reopen()
         assert state["opened"] == 2 and state["closed"] == 1
     assert state["closed"] == 2
-    with pytest.raises(OSError, match="kapalı"):
+    with pytest.raises(OSError, match="microphone is closed"):
         mic.read()
 
 

@@ -47,7 +47,7 @@ class Audio:
             ch, width, rate = w.getnchannels(), w.getsampwidth(), w.getframerate()
             frames = w.readframes(w.getnframes())
         if width != 2:
-            raise ValueError("sadece 16 bit WAV destekleniyor")
+            raise ValueError("only 16-bit WAV is supported")
         if ch > 1:
             a = array.array("h", frames)
             frames = array.array("h", (sum(a[i:i + ch]) // ch for i in range(0, len(a), ch))).tobytes()
@@ -60,7 +60,8 @@ class Audio:
 
     @classmethod
     def from_floats(cls, samples, rate: int) -> "Audio":
-        a = array.array("h", (max(-32768, min(32767, int(float(s) * 32767))) for s in samples))
+        # Clamp before int(): a TTS model's NaN or inf sample raised ValueError/OverflowError and lost the sentence.
+        a = array.array("h", (_to_int16(s) for s in samples))
         return cls(a.tobytes(), rate)
 
     @classmethod
@@ -104,7 +105,10 @@ class Audio:
         """Linear interpolation; good enough for speech."""
         if rate == self.rate or not self.pcm:
             return Audio(self.pcm, rate)
-        src = array.array("h", self.pcm)
+        # An odd byte (a cut stream) made array() raise; the half sample is dropped as in polish() and rms().
+        src = array.array("h", self.pcm[: len(self.pcm) // 2 * 2])
+        if not src:
+            return Audio(b"", rate)
         n = int(len(src) * rate / self.rate)
         ratio = self.rate / rate
         out = array.array("h", bytes(2 * n))
@@ -115,6 +119,11 @@ class Audio:
             f = x - j
             out[i] = int(src[j] * (1 - f) + src[min(j + 1, last)] * f)
         return Audio(out.tobytes(), rate)
+
+
+def _to_int16(sample) -> int:
+    v = float(sample) * 32767
+    return 0 if math.isnan(v) else int(max(-32768.0, min(32767.0, v)))
 
 
 def rms(pcm: bytes) -> float:
@@ -247,7 +256,7 @@ class Microphone:
         try:
             self.name = str(sd.query_devices(self.device, "input")["name"])
         except Exception:  # noqa: BLE001
-            self.name = str(self.device or "varsayılan")
+            self.name = str(self.device or "default")
         return st
 
     def __enter__(self) -> "Microphone":
@@ -276,7 +285,7 @@ class Microphone:
 
     def read(self) -> bytes:
         if self._stream is None:  # reopen failed: the caller should try again
-            raise OSError("mikrofon kapalı")
+            raise OSError("microphone is closed")
         data, _ = self._stream.read(self.FRAME)
         data = bytes(data)
         return self._apply_gain(data) if self.auto_gain else data
