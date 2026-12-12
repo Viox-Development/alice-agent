@@ -20,9 +20,9 @@ jobs:
           python-version: "3.12"
       - run: pip install "ruff>=0.6"
       - name: Ruff (error rules)
-        run: ruff check alice tests evals
+        run: ruff check alice tests evals examples
       - name: Build (SyntaxWarning counts as an error)
-        run: python -W error -m compileall -q alice tests evals
+        run: python -W error -m compileall -q alice tests evals examples
 
   # Type checking, one package at a time (#229): the packages listed under [tool.pyright] include in pyproject.toml.
   typecheck:

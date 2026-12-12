@@ -1,0 +1,13 @@
+# One "word: meaning" per line. The plugin picks one per day, in a fixed order.
+serendipity: finding something good without looking for it
+ephemeral: lasting for a very short time
+sonder: the feeling that every passer-by has a life as full as your own
+petrichor: the smell of rain on dry ground
+eloquent: fluent and persuasive in speaking or writing
+resilient: able to recover quickly from difficulties
+meticulous: showing great attention to detail
+ubiquitous: found everywhere
+candid: truthful and straightforward
+lucid: expressed clearly and easy to understand
+tenacious: holding firmly to a purpose
+wanderlust: a strong desire to travel

@@ -11,6 +11,9 @@ alice plugins                 # lists installed plugins and their errors
 
 Edit the file, then restart ALICE (core, app or voice).
 
+For complete, working examples to read or copy (dice, unit conversion, a folder plugin with a data file), see
+[examples/plugins/](../examples/plugins/README.md).
+
 ## Plugin file
 
 ```python
