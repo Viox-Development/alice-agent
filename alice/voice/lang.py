@@ -65,9 +65,7 @@ def foreign(text: str, language: str | None = None) -> bool:
         return False  # no word lists for other languages: only the writing system is checked
     if _TURKISH_LETTERS.search(t) and not _FOREIGN_LETTERS.search(t):
         return False
-    words = [w.lower() for w in re.findall(r"[\w']+", t)]
-    if not words:
-        return False
+    words = [w.lower() for w in re.findall(r"[\w']+", t)]  # never empty: every letter is a \w character
     alien = sum(w in _FOREIGN_WORDS for w in words) + 2 * len(_FOREIGN_LETTERS.findall(t))
     native = sum(w in _TURKISH_WORDS for w in words) + len(_TURKISH_LETTERS.findall(t))
     return alien >= 2 and alien > native

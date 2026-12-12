@@ -103,9 +103,17 @@ class SocialWatch:
     def __init__(self, cfg: Any = None, mics: Callable[[], list[str]] = mic_users,
                  procs: Callable[[], set[str]] = running_names, every: float = 10.0,
                  log: Callable[[str], None] = lambda s: None):
-        v = ((getattr(cfg, "data", None) or {}).get("voice", {})) if cfg is not None else {}
+        data = getattr(cfg, "data", None) if cfg is not None else None
+        v = data.get("voice") if isinstance(data, dict) else None
+        v = v if isinstance(v, dict) else {}
         self.enabled = bool(v.get("social_mode", True))
-        self.voice_apps = {**VOICE_APPS, **{str(a).lower(): str(a) for a in v.get("social_apps", []) or []}}
+        apps = v.get("social_apps") or []
+        if isinstance(apps, str):
+            # social_apps = "Mumble" used to be read letter by letter, so the key "u" matched almost any app
+            # using the microphone and selective wake stayed on all the time.
+            apps = [apps]
+        extra = {str(a).strip().lower(): str(a).strip() for a in apps} if isinstance(apps, (list, tuple)) else {}
+        self.voice_apps = {**VOICE_APPS, **{k: label for k, label in extra.items() if k}}
         self.mics, self.procs, self.every, self.log = mics, procs, every, log
         self._at = -1e9
         self._reason = ""
@@ -133,7 +141,10 @@ class SocialWatch:
         for key, label in self.voice_apps.items():
             if any(key in u.rsplit("\\", 1)[-1] for u in using):
                 return f"in a {label} voice call"
-        names = self.procs()
+        try:
+            names = self.procs()
+        except Exception:  # noqa: BLE001
+            names = set()  # a broken process list must not stop the voice loop
         for exe, label in GAMES.items():
             if exe in names:
                 return f"{label} is open"

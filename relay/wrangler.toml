@@ -1,4 +1,4 @@
-# ALICE aktarma sunucusu. Kurulum ve güncelleme: `alice relay deploy` (wrangler bunu kullanır).
+# ALICE relay server. Setup and updates: `alice relay deploy` (wrangler uses this file).
 name = "alice-relay"
 main = "src/index.js"
 compatibility_date = "2025-09-01"
@@ -8,7 +8,7 @@ workers_dev = true
 name = "HUB"
 class_name = "Hub"
 
-# Ücretsiz planda yalnızca SQLite tabanlı Durable Object açılabiliyor.
+# On the free plan only SQLite-backed Durable Objects can be created.
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Hub"]

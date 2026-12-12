@@ -3066,7 +3066,8 @@ async function showSettings(tab) {
     if (tab === "general") {
       pane.append(el("h2", "", _("General")));
       pane.append(
-        setRow(_("Language / Dil"), _("The language of the interface and ALICE's messages; translation is in progress and some text is still Turkish"),
+        setRow(_("Language / Dil"), [_("The language of the interface and ALICE's messages; translation is in progress and some text is still Turkish"),
+          voiceNote(S.status.language || "en")].filter(Boolean).join(" "),
           segmented(ALICE_LANGUAGES, S.status.language || "en",
             (v) => api("/api/features/action", { action: "lang", lang: v }).then((r) => { if (r && r.ok) { S.status.language = v; location.reload(); } }))),
         setRow(_("Theme"), _("System follows the Windows light/dark setting"),
