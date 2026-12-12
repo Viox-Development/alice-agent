@@ -270,12 +270,12 @@ def test_label_low_restores_exes_and_repairs_old_labels(tmp_path, monkeypatch):
     proj = tmp_path / "proje"
     sandbox.label_low(proj)
     assert calls[0][1:3] == [str(proj), "/setintegritylevel"] and calls[0][3] == "(OI)(CI)low"
-    assert calls[1][1] == str(proj / "*.exe") and calls[1][3] == "M"  # .venv python'u düşük açılmasın
+    assert calls[1][1] == str(proj / "*.exe") and calls[1][3] == "M"  # .venv's python must not start low
     sandbox.label_low(proj)
-    assert len(calls) == 2  # aynı süreçte tekrar dokunulmaz
+    assert len(calls) == 2  # not touched again in the same process
 
     calls.clear()
-    monkeypatch.setattr(sandbox, "_EXE_FIXED", set())  # eski sürümün etiketlediği klasör, yeni süreç
+    monkeypatch.setattr(sandbox, "_EXE_FIXED", set())  # a folder an older version labeled, new process
     sandbox.label_low(proj)
     assert calls == [["icacls", str(proj / "*.exe"), "/setintegritylevel", "M", "/T", "/C", "/Q"]]
 

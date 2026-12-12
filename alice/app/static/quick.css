@@ -1,7 +1,7 @@
-/* ALICE hızlı bar: tek satır giriş, altında kısa cevap. */
+/* ALICE quick bar: a one-line input with a short answer below it. */
 @font-face { font-family: "Geist"; src: url("/static/Geist.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "Geist Mono"; src: url("/static/GeistMono.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
-/* Renkler masaüstüyle aynı (app.css :root, Grafit). */
+/* Same colors as the desktop app (app.css :root, Graphite). */
 :root {
   --bg: #fbfbfb; --panel: #ffffff; --text: #18181b; --muted: #63636b; --line: #e7e7ea;
   --accent: #2f6bff; --accent-ink: #ffffff; --err: #d93a3a; --code: #f5f5f6;

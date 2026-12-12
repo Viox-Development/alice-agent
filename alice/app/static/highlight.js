@@ -1,8 +1,8 @@
 "use strict";
-/* Küçük sözdizimi renklendirici: kod blokları ve diff satırları için.
-   Dışarıdan kütüphane yüklenmez (CSP sadece 'self'); yaygın dillerin anahtar
-   kelimeleri, metinleri, yorumları ve sayıları renklenir. Çıktı her zaman
-   kaçışlanmış HTML'dir, model çıktısı buradan sayfaya kod sokamaz. */
+/* Small syntax highlighter for code blocks and diff lines.
+   No outside library is loaded (the CSP allows only 'self'); the keywords,
+   strings, comments and numbers of common languages are colored. The output is always
+   escaped HTML, so model output can't inject code into the page through it. */
 (function () {
   const words = (s) => new Set(s.split(" "));
   const C_LIKE = "if else for while do switch case default break continue return function var let const new delete typeof instanceof " +
@@ -33,7 +33,7 @@
       lit: words("true false null"), line: "--", block: ["/*", "*/"], str: ["'", '"'], ci: true },
     toml: { kw: words(""), lit: words("true false"), line: "#", str: ['"""', '"', "'"], ini: true },
   };
-  // Büyük/küçük harf duyarsız dillerde kümeleri bir kez küçült.
+  // In case-insensitive languages, lowercase the sets once.
   for (const L of Object.values(LANGS)) {
     if (L.ci) { L.kw = new Set(Array.from(L.kw, (k) => k.toLowerCase())); L.lit = new Set(Array.from(L.lit, (k) => k.toLowerCase())); }
   }
@@ -55,7 +55,7 @@
     return ALIAS[ext] || null;
   }
 
-  // Satır satır değil, tüm metin tek geçişte: çok satırlı yorum ve metinler doğru kapanır.
+  // The whole text in one pass, not line by line: multi-line comments and strings close correctly.
   function highlight(code, lang) {
     const L = LANGS[langOf(lang)];
     if (!L) return esc(code);
@@ -86,7 +86,7 @@
         j = Math.min(n, j + (rest(q, j) ? q.length : 0));
         flush();
         const s = code.slice(i, j);
-        // JSON anahtarları ve TOML anahtarları metinden ayrı renklensin
+        // JSON keys and TOML keys get a color of their own, apart from strings
         out += span(L === LANGS.json && /^\s*:/.test(code.slice(j, j + 3)) ? "p" : "s", s);
         i = j; continue;
       }
@@ -98,7 +98,7 @@
         const m = code.slice(i).match(/^@[\w.]+/);
         flush(); out += span("f", m[0]); i += m[0].length; continue;
       }
-      // Kapanmamış "${" (akış sırasında yarım gelen kod) eşleşmez: düz metin say, yoksa m[0] hata atıyordu.
+      // An unclosed "${" (half-arrived code while streaming) doesn't match: count it as plain text, otherwise m[0] threw.
       const vm = L.vars && ch === "$" && /[\w{(]/.test(code[i + 1] || "") && code.slice(i).match(/^\$(\{[^}]*\}|\(|[\w:]+)/);
       if (vm) {
         const lit = L.lit.has(vm[0].toLowerCase());
@@ -108,7 +108,7 @@
         const m = code.slice(i).match(L.css ? /^[@!#.]?[\w-]+/ : /^[#@]?[A-Za-z_][\w-]*/);
         if (m) {
           let w = m[0];
-          // Tireli kelimeler sadece PowerShell/CSS'te tek kelime; diğerlerinde a-b işlemdir.
+          // Hyphenated words are one word only in PowerShell/CSS; elsewhere a-b is an operation.
           if (!L.css && !L.ci && w.includes("-")) w = w.split("-")[0] || w[0];
           const key = L.ci ? w.toLowerCase() : w;
           const has = (set) => set.has(key);

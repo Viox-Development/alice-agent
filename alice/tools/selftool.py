@@ -84,7 +84,7 @@ class MakeTool(Tool):
             try:
                 path, tools = selftools.install(name.strip().lower())
             except Exception as e:  # noqa: BLE001 - make the install error meaningful to the model
-                raise ToolError(f"eklenmedi: {type(e).__name__}: {e}") from e
+                raise ToolError(f"not installed: {type(e).__name__}: {e}") from e
             agent = ctx.state.get("agent")
             if agent is not None:  # usable right away in this conversation (visible without waiting for the group)
                 for t in tools:

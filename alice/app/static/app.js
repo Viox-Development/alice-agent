@@ -12,25 +12,25 @@ const input = $("#input");
 const S = {
   busy: false,
   status: {},
-  cur: null,          // akmakta olan asistan cevabı
-  working: null,      // "çalışıyor" göstergesi
+  cur: null,          // the assistant answer that is streaming in
+  working: null,      // the "working" indicator
   tools: new Map(),
   perms: new Map(),
   attachments: [],    // base64 PNG
-  queue: [],          // meşgulken yazılan mesajlar
+  queue: [],          // messages typed while busy
   commands: [],
   popup: null,        // {kind, items, sel, start}
-  turnStart: 0,       // işin başladığı an (performance.now)
-  sent: [],           // yukarı okla geri çağrılacak gönderilmiş mesajlar
+  turnStart: 0,       // when the work started (performance.now)
+  sent: [],           // sent messages, recalled with the up arrow
   sentIdx: -1,
   online: true,
-  todo: "",           // son plan (todo_write çıktısı)
-  turn: null,         // bu turun sayaçları: araç, hata, değişen dosyalar
-  changes: [],        // oturumdaki dosya değişiklikleri (/api/changes)
+  todo: "",           // the latest plan (todo_write output)
+  turn: null,         // this turn's counters: tools, errors, changed files
+  changes: [],        // file changes in the session (/api/changes)
   started: Date.now(),
 };
 
-/* Kullanıcı tercihleri (tema, yazı boyutu, araç ayrıntıları, panel) tarayıcıda saklanır. */
+/* User preferences (theme, text size, tool details, panel) are kept in the browser. */
 const PREFS_KEY = "alice.prefs";
 const PREFS = Object.assign({ theme: "system", size: "normal", verbose: false, panel: false, tab: "plan" },
   (() => { try { return JSON.parse(localStorage.getItem(PREFS_KEY) || "{}"); } catch { return {}; } })());
@@ -132,7 +132,7 @@ function renderMd(text) {
   });
   const tpl = document.createElement("template");
   tpl.innerHTML = html;
-  // Kod bloklarını başlık + kopyala butonlu kutuya sar.
+  // Wrap code blocks in a box with a header and a copy button.
   for (const pre of tpl.content.querySelectorAll("pre")) {
     const code = pre.querySelector("code");
     const lang = ((code && code.className.match(/language-([\w+#-]+)/)) || [])[1] || "";
@@ -178,7 +178,7 @@ async function copyText(text, btn) {
   } else toast(_("Copied"));
 }
 
-/* ================================================================== kaydırma */
+/* ================================================================== scrolling */
 function nearBottom() { return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 140; }
 function toBottom(force) { if (force || nearBottom()) scroller.scrollTop = scroller.scrollHeight; updateJump(); }
 function add(node, force) {
@@ -192,8 +192,8 @@ function setEmpty(v) { app.classList.toggle("empty", v); }
 function clearChat() {
   hideWorking();
   list.replaceChildren();
-  // Süren araç satırlarının sayaçları da durur: sohbet değişince/yeniden bağlanınca satır atılıyor ama aralığı sonsuza
-  // dek kopuk düğümü güncelliyordu (tool_end yeni bir satıra gider).
+  // The counters of running tool rows stop too: on a chat switch or reconnect the row was dropped but its interval kept
+  // updating the detached node forever (tool_end goes to a new row).
   for (const t of S.tools.values()) clearInterval(t._timer);
   S.tools.clear(); S.perms.clear(); S.cur = null;
   setTodo("");
@@ -213,7 +213,7 @@ function greet() {
 /* ================================================================== mesajlar */
 function addUser(text, mi, images) {
   const wrap = el("div", "turn-user");
-  wrap.dataset.say = text;  // cevaba 👎 verilince hangi isteğin cevabı olduğu bilinsin
+  wrap.dataset.say = text;  // when the answer gets a 👎, know which request it answered
   const b = el("div", "bubble");
   if (images && images.length) {
     const th = el("div", "thumbs");
@@ -244,7 +244,7 @@ function addUser(text, mi, images) {
   return add(wrap, true);
 }
 
-// Göstergede geçen süre de yazar: uzun bir adımda arayüz donmuş gibi görünmesin.
+// The indicator also shows the time spent, so the interface doesn't look frozen during a long step.
 function showWorking(label) {
   if (S.working) { S.working.querySelector(".lbl").textContent = label; return; }
   const w = el("div", "working");
@@ -367,8 +367,8 @@ function addAiStatic(text) {
   aiActions(root, text, "");
   add(root);
 }
-// Aynı not art arda gelirse (model atlandı, limit...) satır çoğalmasın, sayaç artsın.
-/* /btw yan sorusu: iş sürerken sorulur, konuşmaya yazılmaz. Önce "düşünüyor" kartı, cevap gelince aynı kart dolar. */
+// When the same note comes again and again (model skipped, limit...), count it instead of adding rows.
+/* /btw side question: asked while work runs, not written into the conversation. First a "thinking" card, then the answer fills that card. */
 function addBtw(ev) {
   let card = [...document.querySelectorAll(".btw-card.pending")].find((c) => c._q === ev.q);
   if (!card) {
@@ -396,7 +396,7 @@ function addNote(text, kind) {
   return add(n);
 }
 
-/* =================================================================== araçlar */
+/* =================================================================== tools */
 const VERBS = {
   read_file: [_("Read"), IC.file], write_file: [_("Written"), IC.pen], edit_file: [_("Edited"), IC.pen],
   multi_edit: [_("Edited"), IC.pen],
@@ -422,7 +422,7 @@ function verbFor(name) {
   return VERBS[name] || [name, IC.bolt];
 }
 
-// Art arda gelen salt okuma çağrıları tek satırda toplanır: "3 dosya okundu, 2 arama yapıldı".
+// Read-only calls in a row are gathered on one line: "3 files read, 2 searches".
 const GROUP_KIND = {
   read_file: "file", list_dir: "dir", glob: "search", grep: "search", web_search: "web", web_fetch: "page",
   system_info: "sys", process_list: "sys", process_output: "sys",
@@ -469,8 +469,8 @@ function updateGroup(g) {
   if (errors) g._meta.appendChild(el("span", "d", `${errors} hata`));
 }
 
-// Adımlar kartı: başlıkta özet ("4 adım · 2 dosya · 1,2 sn"), tıklayınca açılıp kapanır. İş bitince 3+ adımlı ve hatasız
-// kartlar kendiliğinden kapanır; ham çıktılar ancak kart açılınca görünür.
+// Steps card: a summary in the header ("4 steps · 2 files · 1.2 s"), click to open or close. When the work ends, cards
+// with 3+ steps and no errors close by themselves; raw outputs show only when the card is opened.
 const FILE_TOOLS = new Set(["write_file", "edit_file", "multi_edit", "apply_patch", "notebook_edit"]);
 function makeSteps() {
   const box = el("div", "steps");
@@ -510,12 +510,12 @@ function collapseSteps() {
   }
 }
 
-// Araç satırı (listeye eklemeden): sohbet ve proje konuşmaları aynı parçayı kullanır.
+// Tool row (without adding it to the list): chats and project conversations use the same piece.
 function makeTool(name, summary, running) {
   const [verb, icon] = verbFor(name);
   const t = el("div", "tool" + (running ? " running" : ""));
   const row = el("div", "tool-row");
-  // Durum yuvası: çalışırken dönen halka, bitince araç simgesi ve yeşil/kırmızı nokta.
+  // Status slot: a spinning ring while running, then the tool icon and a green/red dot.
   const st = el("span", "tstat");
   st.append(svg(icon, "ti"), el("i", "spin"));
   row.appendChild(st);
@@ -537,14 +537,14 @@ function toolRow(id, name, summary, running) {
   const t = makeTool(name, summary, running);
   if (running && S.turn) S.turn.tools++;
   if (running) {
-    // Uzun süren araçta geçen süre canlı yazsın (Claude Code'daki gibi).
+    // For a long-running tool, show the elapsed time live (as in Claude Code).
     t._timer = setInterval(() => {
       const s = (performance.now() - t._t0) / 1000;
       if (s >= 2) t._meta.textContent = fmtDur(s);
     }, 500);
   }
   if (id) S.tools.set(id, t);
-  // Art arda gelen araçlar tek bir "adımlar" kartında toplanır; araya cevap, plan ya da izin kartı girince yeni kart açılır.
+  // Tools in a row are gathered in one "steps" card; an answer, plan or permission card in between starts a new card.
   let box = lastContent();
   if (!box || !box.classList.contains("steps")) box = add(makeSteps());
   const card = box;
@@ -571,7 +571,7 @@ function toolRow(id, name, summary, running) {
   toBottom(stick);
   return t;
 }
-// 1.8k, 840k, 1M gibi kısa token yazımı.
+// Short token counts such as 1.8k, 840k, 1M.
 function fmtTok(n) {
   if (n >= 1e6) {
     const m = n / 1048576;
@@ -586,7 +586,7 @@ const DECIMAL = (1.5).toLocaleString(ALICE_LOCALE).replace(/\d/g, "") || ".";
 function decimal(text) { return DECIMAL === "." ? text : text.replace(".", DECIMAL); }
 function fmtDur(s) { return s < 10 ? _("{secs} s", { secs: decimal(s.toFixed(1)) }) : fmtSecs(Math.round(s)); }
 
-// Satır numaralı, renklendirilmiş unified diff (Codex/Claude Code'daki gibi).
+// Unified diff with line numbers and colors (as in Codex/Claude Code).
 function renderDiff(diff, title) {
   const box = el("div", "diff");
   const head = el("div", "diff-head");
@@ -700,11 +700,11 @@ function finishTool(t, ev, live) {
   if (live && S.turn && ev.is_error) S.turn.errs++;
   if (t._name === "todo_write" && !ev.is_error) {
     setTodo(ev.text || "");
-    // Aynı turdaki eski plan kartı kalkar, güncel olanı en sonda durur (Codex'teki gibi tek plan).
+    // The older plan card of the same turn is removed; the current one stays at the end (one plan, as in Codex).
     for (let n = t.previousElementSibling; n && !n.classList.contains("turn-user"); n = n.previousElementSibling) {
       if (n.classList.contains("todo")) { n.remove(); break; }
     }
-    // Plan kartı adımlar kartının içinde değil, hemen altında durur.
+    // The plan card sits right below the steps card, not inside it.
     const todo = renderTodo(ev.text || "");
     if (steps) {
       steps.after(todo);
@@ -747,8 +747,8 @@ function finishTool(t, ev, live) {
     body.appendChild(imgs);
     t.classList.add("open");
   }
-  // Dosya kartları ve özet kutusu adımların içinde değil mesaj düzeyinde: tur bitince adımlar katlanıyor, kart da
-  // onlarla birlikte gözden kayboluyordu.
+  // File cards and the summary box are at message level, not inside the steps: when the turn ended the steps folded and
+  // the card disappeared with them.
   if (ev.files && ev.files.length) placeAfter(t, fileCards(ev.files));
   if (ev.card && ev.card.kind === "next_step") placeAfter(t, nextStepCard(ev.card, live));
   if (ev.card && ev.card.kind === "usage") {
@@ -764,7 +764,7 @@ function placeAfter(t, node) {
   if (S.working) list.appendChild(S.working);
 }
 
-/* send_file: kullanıcıya gösterilen dosyalar. Aç / Klasörde göster sadece bu dosyalar için çalışır (/api/reveal). */
+/* send_file: files shown to the user. Open / Show in folder work only for these files (/api/reveal). */
 function fmtSize(n) {
   return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
 }
@@ -806,7 +806,7 @@ function fileCards(files) {
   }
   return box;
 }
-// Dosyayı uygulamadan çıkmadan göster: markdown işlenir, kod renklenir, CSV tablo olur, HTML yalıtılmış çerçevede.
+// Show a file without leaving the app: markdown is rendered, code highlighted, CSV becomes a table, HTML is in an isolated frame.
 async function previewFile(f) {
   const r = await api("/api/file_preview?path=" + encodeURIComponent(f.path));
   if (!r || !r.ok) return toast((r && r.error) || _("could not preview"));
@@ -826,7 +826,7 @@ async function previewFile(f) {
       const fr = el("iframe");
       const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
       fr.src = url;
-      onDialogClose = () => URL.revokeObjectURL(url);  // her önizleme PDF'i (15 MB'a kadar) bellekte bırakıyordu
+      onDialogClose = () => URL.revokeObjectURL(url);  // every preview PDF (up to 15 MB) was left in memory
       body.appendChild(fr);
     } else if (r.kind === "markdown") {
       const md = el("div", "md");
@@ -834,7 +834,7 @@ async function previewFile(f) {
       body.appendChild(md);
     } else if (r.kind === "html") {
       const fr = el("iframe");
-      fr.setAttribute("sandbox", "");  // betik çalışmaz, ALICE'e erişemez
+      fr.setAttribute("sandbox", "");  // no scripts run, and it can't reach ALICE
       fr.srcdoc = r.text;
       body.appendChild(fr);
     } else if (r.kind === "csv") {
@@ -860,8 +860,8 @@ async function previewFile(f) {
   });
 }
 
-/* Tur sonu kutusu (next_step aracı): kısa özet, varsa tek soru ve düğmeler. Düğmeye basınca metni cevap olarak
-   gider. Yalnız en sondaki kutu tıklanabilir; yeni mesaj yazılınca eskiler sönükleşir. */
+/* End-of-turn box (next_step tool): a short summary, a single question if there is one, and buttons. A button sends
+   its text as the answer. Only the last box is clickable; once a new message is written the older ones fade. */
 function nextStepCard(card, live) {
   $$(".next-step").forEach((n) => n.classList.add("stale"));
   const box = el("div", "next-step" + (live ? "" : " stale"));
@@ -902,14 +902,14 @@ function onPermission(ev) {
     el("small", "", `${verb} · ${ev.name}`));
   q.append(ic, qt);
   const acts = el("div", "perm-actions");
-  // 1-4 tuşları da cevaplar (Claude Code'daki gibi).
+  // The 1-4 keys answer too (as in Claude Code).
   const mk = (label, ans, cls, key) => {
     const b = el("button", "btn " + (cls || ""));
     b.append(document.createTextNode(label), el("kbd", "", key));
     b.addEventListener("click", () => api("/api/permission", { id: ev.id, answer: ans }));
     return b;
   };
-  // Tehlikeli ve dışarı giden işlerde kalıcı izin yok (sunucu da kabul etmez).
+  // No permanent permission for dangerous or outgoing actions (the server refuses it too).
   const lasting = ev.risk !== "danger" && ev.risk !== "send";
   acts.append(mk(_("Allow"), "y", "primary", "1"), mk(_("Always allow in this session"), "a", "", "2"));
   if (lasting) acts.append(mk(_("Always allow in this project"), "p", "", "3"));
@@ -929,7 +929,7 @@ function onPermissionDone(ev) {
   card._acts.replaceWith(el("div", "perm-done " + (ev.answer === "n" ? "no" : "yes"), txt));
   card.classList.add("answered");
 }
-/* ===================================================================== seçenekli soru */
+/* ===================================================================== multiple-choice question */
 function onChoice(ev) {
   if (S.perms.has(ev.id)) return;
   hideWorking();
@@ -992,7 +992,7 @@ function shortModel(ref) {
   const m = ref.split(":").slice(1).join(":");
   return (m.split("/").pop() || ref).replace(/:free$/, "");
 }
-// Menüde ve düğmede görünen ad: claude-opus-5-5 -> Opus 5.5, gpt-6.1-terra -> GPT-6.1 Terra, kimi-k3.1-pro -> Kimi K3.1 Pro
+// Name shown in the menu and on the button: claude-opus-5-5 -> Opus 5.5, gpt-6.1-terra -> GPT-6.1 Terra, kimi-k3.1-pro -> Kimi K3.1 Pro
 function prettyModel(ref) {
   const id = shortModel(ref && ref.includes(":") ? ref : "x:" + (ref || ""));
   if (!ref || !/^[a-z]/.test(id)) return id;
@@ -1007,7 +1007,7 @@ function prettyModel(ref) {
   const named = parts.map((w) => up[w] || w[0].toUpperCase() + w.slice(1));
   return named[0] === "GPT" && named.length > 1 ? "GPT-" + named.slice(1).join(" ") : named.join(" ");
 }
-// Kopyala satırı sadece bir turun son cevabında görünsün (Claude'daki gibi).
+// The copy row shows only on the last answer of a turn (as in Claude).
 function markFinals() {
   const kids = Array.from(list.children);
   kids.forEach((n, i) => {
@@ -1041,7 +1041,7 @@ function setBusy(v) {
   setTodo(S.todo);
   updateSend();
 }
-// İş bitince tek satırlık özet: süre, araç sayısı, değişen dosyalar.
+// When the work ends, a one-line summary: time, tool count, changed files.
 function turnSummary() {
   const t = S.turn;
   S.turn = null;
@@ -1066,9 +1066,9 @@ function turnSummary() {
   }
   add(row);
 }
-/* ================================================================ güncelleme */
-// Sunucu açılışta ve saatte bir GitHub'daki dala bakar; yeni commit varsa bu çubuk çıkar.
-// "Sonra" denen sürüm hatırlanır: durum her yenilendiğinde çubuk geri geliyordu. Yeni bir commit gelince yine çıkar.
+/* ================================================================ update */
+// The server checks the branch on GitHub at start and every hour; this bar appears when there is a new commit.
+// A version dismissed with "Later" is remembered: the bar came back on every status refresh. It shows again for a new commit.
 const updateKey = (u) => (u.available ? "r:" + u.remote : "s:" + u.local);
 function updateDismissed(u) {
   try { return localStorage.getItem("alice.updateLater") === updateKey(u); } catch (e) { return false; }
@@ -1124,11 +1124,11 @@ async function checkUpdate() {
 function applyStatus(s) {
   Object.assign(S.status, s);
   const st = S.status;
-  // Oturum süresi sohbetin ilk açılışından sayılır (sayfa yenilenince ya da uygulama yeniden açılınca sıfırlanmasın).
+  // Session time counts from the chat's first opening (it isn't reset when the page reloads or the app reopens).
   if (s.started) S.started = s.started * 1000;
   if ("team" in s) renderTeam(s.team);
   if (st.cwd !== undefined) {
-    // Üst çubukta sadece klasörün adı; tam yol üzerine gelince.
+    // Only the folder name in the top bar; the full path on hover.
     $("#cwd").textContent = st.cwd.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || st.cwd;
     $("#cwdBtn").title = st.cwd + "\n" + _("Click to change the folder");
   }
@@ -1143,7 +1143,7 @@ function applyStatus(s) {
   }
   $("#modelLabel").textContent = st.model ? prettyModel(st.model) : shortModel(st.model);
   if (st.thinking) {
-    // Seçili modelin gerçekten uyguladığı seviye (model desteklemiyorsa en yakını); destek yoksa düğme sönük.
+    // The level the selected model really applies (the nearest one if it doesn't support it); the button fades without support.
     const merged = { ...S.status, ...st };
     const lab = thinkLabel(merged);
     if (lab) {
@@ -1157,7 +1157,7 @@ function applyStatus(s) {
       $("#thinkBtn").classList.toggle("ultra", ultra);
     }
   }
-  // Sabitlenen model cevap veremeyip yedeğe geçildiyse düğme seçileni, çubuk gerçekten cevap vereni gösterir.
+  // If the pinned model couldn't answer and a fallback took over, the button shows the chosen one and the bar the one that answered.
   const served = st.served_model || st.model;
   const fellBack = st.brain_pinned && st.served_model && st.served_model !== st.model;
   $("#modelBtn").title = fellBack ? _("Chosen: {model} · last answer from: {served} (the chosen model could not answer)", { model: st.model, served: st.served_model }) : st.model || "";
@@ -1181,9 +1181,9 @@ function applyStatus(s) {
     $$(".st-br").forEach((n) => { n.hidden = !st.branch; });
   }
   if (PREFS.panel && PREFS.tab === "context") renderPanel();
-  // Sadece gelen durumda busy varsa uygula: kısmi güncelleme (ör. model değişimi) eski busy değeriyle işi bitmiş saymasın.
+  // Apply busy only when the incoming status has it: a partial update (e.g. a model change) must not end the work with an old busy value.
   if (s.busy !== undefined && s.busy !== S.busy) setBusy(s.busy);
-  // Arkadaki sohbetin sorusu öndekine çizilmez (olayı da çizilmiyor; cevabı gelince kart açık kalıyordu).
+  // A background chat's question isn't drawn into the front one (its event isn't either; the card stayed open after its answer came).
   for (const p of st.pending || []) {
     if (!p.sid || !st.session || p.sid === st.session) (p.type === "ask_choice" ? onChoice : onPermission)(p);
   }
@@ -1196,10 +1196,10 @@ async function refreshStatus() { const s = await api("/api/state"); if (s && s.v
 $("#upApply").addEventListener("click", applyUpdate);
 $("#upLater").addEventListener("click", () => {
   $("#update").hidden = true;
-  try { if (S.update) localStorage.setItem("alice.updateLater", updateKey(S.update)); } catch (e) { /* depolama kapalı */ }
+  try { if (S.update) localStorage.setItem("alice.updateLater", updateKey(S.update)); } catch (e) { /* storage is off */ }
 });
 
-/* ============================================================ geçmiş/oturum */
+/* ============================================================ history/session */
 function renderHistory(items) {
   clearChat();
   for (const it of items || []) {
@@ -1211,7 +1211,7 @@ function renderHistory(items) {
   }
   if (!items || !items.length) setEmpty(true);
   markFinals();
-  setTimeout(collapseSteps, 0);  // özetler (setTimeout ile) yazıldıktan sonra
+  setTimeout(collapseSteps, 0);  // after the summaries are written (with setTimeout)
   toBottom(true);
 }
 async function loadHistory() {
@@ -1219,7 +1219,7 @@ async function loadHistory() {
   renderHistory(await api("/api/history"));
 }
 
-// Kenar çubuğu: aramayla süzülen, tarihe göre gruplanmış sohbetler.
+// Sidebar: chats filtered by search and grouped by date.
 async function loadSessions() {
   const rows = await api("/api/sessions");
   S.sessions = Array.isArray(rows) ? rows : [];
@@ -1254,7 +1254,7 @@ function drawSessions() {
     drawChatTitle();
     return;
   }
-  // Sabitlenenler en üstte, gerisi güne göre.
+  // Pinned ones on top, the rest by day.
   const ordered = [...rows.filter((s) => s.pinned), ...rows.filter((s) => !s.pinned)];
   let group = null;
   for (const s of ordered) {
@@ -1312,8 +1312,8 @@ async function exportSession(s) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-// Yerinde yeniden adlandırma: satırdaki ya da üst çubuktaki başlık yazı kutusuna döner. Enter kaydeder, Esc vazgeçer;
-// boş bırakmak otomatik başlığa döndürür.
+// Rename in place: the title in the row or the top bar turns into a text box. Enter saves, Esc cancels;
+// leaving it empty goes back to the automatic title.
 function renameSession(s, host) {
   const span = host || document.querySelector(`.sess[data-id="${CSS.escape(s.id)}"] .st`);
   if (!span) return;
@@ -1342,7 +1342,7 @@ function renameSession(s, host) {
   span.replaceWith(inp);
   inp.focus(); inp.select();
 }
-// Üst çubuk: açık sohbetin adı (tıklayınca yeniden adlandırılır).
+// Top bar: the name of the open chat (click to rename).
 function drawChatTitle() {
   const t = $("#chatTitle");
   if (!t) return;
@@ -1352,7 +1352,7 @@ function drawChatTitle() {
   t.title = s ? _("Click to rename") : "";
   t.disabled = !s;
 }
-// Öndeki sohbet ve arkada hâlâ çalışanlar (bir sohbet çalışırken başka sohbete geçilebilir).
+// The chat in front and the ones still running in the background (you can switch chats while one is working).
 function markSessions() {
   const running = new Set(S.status.running || []);
   $$(".sess").forEach((b) => {
@@ -1361,8 +1361,8 @@ function markSessions() {
     if (running.has(b.dataset.id)) b.title = b.title.replace(/^(⏳ [^\n]*\n)?/, "⏳ " + _("running in the background") + "\n");
   });
 }
-// Sohbet değişirken: öndekinin bekleyen mesajları yenisine gitmesin, turunun özeti yenisine yazılmasın.
-// Meşgul durumu sessizce bırakılır; yeni sohbetin durumu applyStatus ile gelir.
+// On a chat switch: the front chat's pending messages must not go to the new one, nor its turn summary be written there.
+// The busy state is dropped quietly; the new chat's state arrives through applyStatus.
 function leaveChat() {
   S.queue = [];
   if (typeof drawQueue === "function") drawQueue();
@@ -1373,10 +1373,10 @@ $("#sessSearch").addEventListener("input", drawSessions);
 $("#sessSearch").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.target.value = ""; drawSessions(); e.target.blur(); } });
 async function resume(id) {
   if (app.dataset.sec !== "chat") markSection("chat");
-  // Proje ekranı açıkken sohbete tıklamak önce projeyi kapatır; aynı sohbetse sadece ona dönülür.
+  // Clicking a chat while the project screen is open closes the project first; for the same chat it just returns to it.
   if (S.proj) { closeProject(); drawSessions(); if (id === S.status.session) { closeSideOnMobile(); return; } }
   if (id === S.status.session) { closeSideOnMobile(); return; }
-  // Çalışan sohbet durmaz: arkada sürer, kenar çubuğunda işaretlenir.
+  // A working chat doesn't stop: it goes on in the background and is marked in the sidebar.
   const r = await api("/api/resume", { id });
   if (!r.ok) return toast(r.error || _("Could not load the session"));
   leaveChat();
@@ -1408,7 +1408,7 @@ async function rewindTo(mi, edit) {
   if (edit) { input.value = r.text; autosize(); input.focus(); }
 }
 
-// Mesajı yerinde düzenle: balon yazı kutusuna döner; Gönder konuşmayı o mesajın öncesine sarar ve yeni metni yollar.
+// Edit a message in place: the bubble turns into a text box; Send rewinds the conversation to before that message and sends the new text.
 function editInline(wrap, text, mi) {
   if (wrap.querySelector(".edit-box")) return;
   const box = el("div", "edit-box");
@@ -1442,7 +1442,7 @@ function editInline(wrap, text, mi) {
   ta.focus();
   ta.setSelectionRange(ta.value.length, ta.value.length);
 }
-// ALICE çalışıyorsa önce durdurur (bitmesini en fazla ~10 sn bekler), sonra geri sarıp yeni metni gönderir.
+// If ALICE is working, stop it first (waits at most ~10 sec for it to finish), then rewind and send the new text.
 async function resendFrom(mi, text) {
   if (S.busy) {
     stop();
@@ -1459,8 +1459,8 @@ async function resendFrom(mi, text) {
   return true;
 }
 
-/* ============================================================ durum çubuğu panelleri */
-// Oturum istatistiği, token kullanımı ve bağlam dağılımı: çubukta kısa özet, üzerine gelince ayrıntı paneli.
+/* ============================================================ status bar panels */
+// Session statistics, token use and context breakdown: a short summary in the bar, a detail panel on hover.
 function fmtDurShort(s) {
   s = Math.round(s || 0);
   if (s < 60) return `${s}s`;
@@ -1525,8 +1525,8 @@ function renderStats(s, st) {
   }
 }
 
-/* Kullanım dökümü: bu oturumda tokenlar hangi modele, bağlam hangi araç çıktılarına gitti. Durum çubuğundaki token
-   balonundan ya da usage aracının kartından açılır. */
+/* Usage breakdown: which model the tokens went to in this session, and which tool outputs the context went to. Opens from the
+   token bubble in the status bar or from the usage tool's card. */
 function usageBars(rows, label, value, sub, color) {
   const box = el("div", "us-list");
   const max = Math.max(1, ...rows.map(value));
