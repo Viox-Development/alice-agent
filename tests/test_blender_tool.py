@@ -21,7 +21,7 @@ from tests.conftest import make_config
 PNG = b"\x89PNG\r\n\x1a\nfake"
 
 
-def _out(*, user: str = "", error: str = "", scene: str = "Cube [MESH] konum=(0, 0, 0) boyut=(2, 2, 2)",
+def _out(*, user: str = "", error: str = "", scene: str = "Cube [MESH] location=(0, 0, 0) size=(2, 2, 2)",
          notes: tuple[str, ...] = (), banner: bool = True) -> str:
     """What Blender prints for a run: its own banner, the user's prints, then the wrapper's marked sections."""
     lines = ["Blender 4.2.1 LTS (hash 396f546c9d82 built 2024-08-19)", "Read prefs: /home/u/.config/blender/userpref.blend",
@@ -235,7 +235,7 @@ def test_run_first_time_starts_from_the_factory_scene(tmp_path, proc):
     assert p.argv[:3] == ["/opt/blender/blender", "-b", "--factory-startup"]
     assert p.argv[3] == "--python" and p.argv[4].endswith("wrapper.py")
     user, out_blend, preview = _argv_tail(p)
-    assert Path(user).name == "betik.py" and out_blend == str(blend) and preview == "-"
+    assert Path(user).name == "script.py" and out_blend == str(blend) and preview == "-"
     assert blend.parent.is_dir()
     assert p.kwargs["stderr"] == subprocess.STDOUT and p.kwargs["stdin"] == subprocess.DEVNULL
     assert p.kwargs["env"]["PYTHONIOENCODING"] == "utf-8" and p.kwargs["env"]["PYTHONUNBUFFERED"] == "1"
@@ -289,7 +289,7 @@ def test_run_with_preview_but_no_image_written(tmp_path, proc):
 
 def test_run_success_lists_prints_and_objects_without_blenders_own_lines(tmp_path, proc):
     proc.output = _out(user="made 3 walls\n\nrender | Saved: '/tmp/x.png'",
-                       scene="Wall [MESH] konum=(0, 0, 1) boyut=(4, 0.2, 2)\nCamera [CAMERA] konum=(7, -7, 5) boyut=(0, 0, 0)")
+                       scene="Wall [MESH] location=(0, 0, 1) size=(4, 0.2, 2)\nCamera [CAMERA] location=(7, -7, 5) size=(0, 0, 0)")
     res = bl.Blender().run(_ctx(tmp_path), action="run", code="import bpy")
     assert not res.is_error
     assert "print output:\nmade 3 walls" in res.text
@@ -375,3 +375,39 @@ def test_run_registers_blender_for_the_stop_button(tmp_path, proc, monkeypatch):
 def test_run_removes_its_work_folder(tmp_path, proc):
     bl.Blender().run(_ctx(tmp_path), action="run", code="import bpy", preview=True)
     assert _work_dirs(tmp_path) == []
+
+
+def test_run_timeout_removes_its_work_folder(tmp_path, proc):
+    # The timeout answer returned before the clean-up, so every timed-out run left its script folder in temp.
+    proc.hang = True
+    bl.Blender().run(_ctx(tmp_path), action="run", code="while True: pass", timeout=10)
+    assert _work_dirs(tmp_path) == []
+
+
+def test_run_blender_that_wont_start_is_a_tool_error_and_leaves_no_folder(tmp_path, proc, monkeypatch):
+    # A Blender path that can't be started (deleted since, or not executable) raised a bare OSError past the tool and
+    # left the work folder behind.
+    def refuse(argv, **kwargs):
+        raise PermissionError(13, "Permission denied", argv[0])
+
+    monkeypatch.setattr(bl.subprocess, "Popen", refuse)
+    with pytest.raises(ToolError, match=r"could not start Blender \(/opt/blender/blender\): .*Permission denied"):
+        bl.Blender().run(_ctx(tmp_path), action="run", code="import bpy")
+    assert _work_dirs(tmp_path) == []
+
+
+def test_run_answer_is_written_in_english(tmp_path, proc):
+    # Tool results are model-facing text and are written in English (AGENTS.md); the success line, the object list's
+    # heading and the wrapper's location/size labels were Turkish.
+    res = bl.Blender().run(_ctx(tmp_path), action="run", code="import bpy")
+    blend = tmp_path / "home" / "blender" / "sahne.blend"
+    assert res.text.splitlines()[0] == f"done, the scene was saved: {blend}"
+    assert "objects in the scene:\nCube [MESH]" in res.text
+    for turkish in ("tamam", "kaydedildi", "sahnedeki", "nesneler"):
+        assert turkish not in res.text
+
+
+def test_wrapper_reports_objects_and_tracebacks_in_english():
+    assert 'print(f"{o.name} [{o.type}] location={loc} size={dim}")' in bl.WRAPPER
+    assert 'compile(code, "script.py", "exec")' in bl.WRAPPER  # the file name the model sees in a traceback
+    assert "konum=" not in bl.WRAPPER and "boyut=" not in bl.WRAPPER and "betik" not in bl.WRAPPER

@@ -65,8 +65,10 @@ def test_install_downloads_verifies_and_extracts(tmp_path, monkeypatch):
         return dest
 
     monkeypatch.setattr(cliproxy_setup, "_download", fake_download)
-    r = cliproxy_setup.install("v9.9.9")
+    steps = []
+    r = cliproxy_setup.install("v9.9.9", log=steps.append)
     assert r["ok"] and (home / cliproxy.binary_name()).read_bytes() == b"MZfake"
+    assert steps == [f"Downloading CLIProxyAPI v9.9.9: {name}", "Checksum matches, unpacking", "Install complete"]
     assert (home / "config.yaml").exists()
     assert "api_key" not in r  # the key is not returned to the UI
     assert "api_key" not in cliproxy_setup.install("v9.9.9")  # also when already installed

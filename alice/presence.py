@@ -257,8 +257,13 @@ def compose(b: dict[str, Any], mem=None, router=None) -> str:
     parts = [_("{greeting}, welcome back.", greeting=b["greeting"])]
     if mo and mo.get("weather"):
         parts.append(mo["weather"] + ".")
-    if b["followups"]:
-        parts.append(b["followups"][0].text)
+    # A reminder (from mail) is written for the user and can be read out. An "ask" or unfinished-work note is
+    # ALICE's own note to itself in the model's words ("Ask how ... went."), so the fallback only says one is there.
+    remind = [f for f in b["followups"] if f.kind == "remind"]
+    if remind:
+        parts.append(remind[0].text)
+    elif b["followups"]:
+        parts.append(_("There is something I wanted to ask you about."))
     if b["events"]:
         parts.append(_("You have {n} things on your calendar today, the first is {first}.", n=len(b["events"]), first=b["events"][0]))
     if b["mail"]:
@@ -333,6 +338,19 @@ class Greeter:
         span = parse_hours(str(s.get("quiet_hours") or ""))
         return not (span and in_hours(self.clock(), span))
 
+    def _save_day(self, day: str) -> None:
+        had = self.last_day
+        self.last_day = day
+        if day == had and day:
+            return
+        try:
+            if day:
+                self.state_path.write_text(json.dumps({"last_day": day}), encoding="utf-8")
+            else:
+                self.state_path.unlink(missing_ok=True)  # back to "never greeted"
+        except (OSError, AttributeError):
+            pass  # the greeting is still counted for this process
+
     def _greet_bg(self, away: float) -> None:
         """Background greeting: do not let thread crash silently when memory is closed (core shutting down) or summary cannot be prepared; greeting is skipped this time."""
         try:
@@ -359,15 +377,15 @@ class Greeter:
             text = compose(b, mem, self.router())
             from alice.core.notify import Notification
 
+            # The day is recorded before the greeting is shown: notify can take a while (it may be spoken), and an
+            # ALICE that starts meanwhile (the core restarted) must not greet a second time.
+            before = self.last_day
+            self._save_day(now.strftime("%Y-%m-%d"))
             if not self.notify(Notification(_("Welcome back!"), text, "info", "presence", kind="info",
                                             emotion="cheerful")):
+                self._save_day(before)
                 return ""  # mode silenced: do not count, can be retried later
             self.last_greet = time.time()
-            self.last_day = now.strftime("%Y-%m-%d")
-            try:
-                self.state_path.write_text(json.dumps({"last_day": self.last_day}), encoding="utf-8")
-            except (OSError, AttributeError):
-                pass  # the greeting is still counted for this process
             self._after(mem, b, text)
             return text
         finally:

@@ -299,3 +299,32 @@ def test_code_review_post_is_refused_for_local_changes(tmp_path, monkeypatch):
         CodeReview().run(ctx, target="local", post=True)
     assert fake.calls == []
     assert said == []
+
+
+def test_session_message_answer_is_written_in_english(tmp_path):
+    # Tool results are model-facing text and are written in English (AGENTS.md); the message answer was Turkish.
+    out = Session().run(_ctx(tmp_path, sessions=FakeSessions()), action="message", id="s1", prompt="also add tests")
+    assert out.text == "Sent to session s1."
+
+
+@pytest.mark.parametrize("title", ["", "   ", "\n\t"])
+def test_session_start_blank_title_falls_back_to_the_prompt(tmp_path, title):
+    # A title of only spaces counted as a title, so the sidebar showed an empty name for the new session.
+    api = FakeSessions()
+    out = Session().run(_ctx(tmp_path, sessions=api), action="start", prompt="\n  Translate the docs  \nAll of docs/",
+                        title=title)
+    assert api.started[0][1] == "Translate the docs"
+    assert out.text.startswith("Separate session started: s1 ('Translate the docs').")
+
+
+def test_session_start_answer_names_the_title_the_sidebar_shows(tmp_path):
+    # The answer cut the prompt at 40 characters (leading spaces and newlines included) instead of naming the title
+    # the session was given, so the model and the sidebar called the same session by different names.
+    api = FakeSessions()
+    long_line = "Rewrite the whole settings page so every option has a help text"
+    out = Session().run(_ctx(tmp_path, sessions=api), action="start", prompt="  " + long_line, title="  Settings  ")
+    assert api.started[0][1] == "Settings"
+    assert out.text.startswith("Separate session started: s1 ('Settings').")
+    out = Session().run(_ctx(tmp_path, sessions=api), action="start", prompt="  " + long_line)
+    assert api.started[1][1] == long_line
+    assert out.text.startswith(f"Separate session started: s2 ('{long_line}').")

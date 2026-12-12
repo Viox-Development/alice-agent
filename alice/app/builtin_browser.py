@@ -107,7 +107,7 @@ class CDPPage:
             pass
         self.closed = True
         for ev, box in list(self._waiting.values()):
-            box["error"] = {"message": "bağlantı kapandı"}
+            box["error"] = {"message": _("the tab connection closed")}
             ev.set()
 
     def _event(self, method: str, p: dict[str, Any]) -> None:
@@ -117,7 +117,7 @@ class CDPPage:
             self.logs.append({"t": now, "kind": "console", "level": p.get("type"), "text": text[:1000]})
         elif method == "Runtime.exceptionThrown":
             d = p.get("exceptionDetails") or {}
-            text = (d.get("exception") or {}).get("description") or d.get("text") or "hata"
+            text = (d.get("exception") or {}).get("description") or d.get("text") or "error"
             self.logs.append({"t": now, "kind": "exception", "level": "error", "text": str(text)[:1500],
                               "url": d.get("url", ""), "line": d.get("lineNumber")})
         elif method == "Log.entryAdded":
@@ -137,7 +137,7 @@ class CDPPage:
         elif method == "Network.loadingFailed" and not p.get("canceled"):
             url = self._urls.get(p.get("requestId", ""), "")
             self.logs.append({"t": now, "kind": "network", "level": "error",
-                              "text": f"{p.get('errorText', 'yüklenemedi')} {url}"[:600]})
+                              "text": f"{p.get('errorText', 'failed to load')} {url}"[:600]})
         elif method == "Page.frameNavigated" and not (p.get("frame") or {}).get("parentId"):
             self.logs.append({"t": now, "kind": "nav", "level": "info", "text": (p.get("frame") or {}).get("url", "")})
 
@@ -151,7 +151,7 @@ class CDPPage:
             self.ws.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
         if not ev.wait(timeout):
             self._waiting.pop(mid, None)
-            raise BrowserError(f"{method} cevap vermedi")
+            raise BrowserError(_("{method} did not answer", method=method))
         if "error" in box:
             raise BrowserError(str(box["error"].get("message") or box["error"]))
         return box.get("result") or {}

@@ -41,7 +41,7 @@ def test_greets_after_long_absence_with_followups():
     assert g.tick()  # came back
     assert wait_for(lambda: sent)
     text = sent[0].body
-    assert text.startswith("Good afternoon") and "Matematik" in text and sent[0].topic == "presence"
+    assert text.startswith("Good afternoon") and "something I wanted to ask" in text and sent[0].topic == "presence"
     assert wait_for(lambda: voice.armed_until > time.monotonic())  # answers without needing "Hey Alice"
     assert mem.due_followups() == [] and [f.id for f in mem.followups(include_done=True)] == [fid]
     assert mem.recent(1)[0].channel == "greeting"  # Live sees it in the most recent conversation

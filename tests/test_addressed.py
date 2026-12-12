@@ -53,8 +53,7 @@ def test_engine_error_answers_and_logs():
     lines: list[str] = []
     engine = FakeEngine(error=RuntimeError("connection refused"))
     assert is_addressed(None, "ne diyorsun", "Hazırım", engine=engine, log=lines.append) == (True, None)
-    assert len(lines) == 1
-    assert "connection refused" in lines[0]
+    assert lines == ["addressed check failed (connection refused), answering"]  # English since #480
 
 
 def test_engine_error_message_is_cut_in_the_log():

@@ -96,7 +96,7 @@ def running_names() -> set[str]:
 
 
 class SocialWatch:
-    """reason(): if selective mode is on, the reason (e.g. "Discord sesli konuşmada", "in a Discord voice call"),
+    """reason(): if selective mode is on, the reason (e.g. "in a Discord voice call", "War Thunder is open"),
     otherwise "". The result is cached for a few seconds so the registry and process list are not scanned on every
     utterance."""
 
@@ -121,7 +121,7 @@ class SocialWatch:
             self._at = now
             new = self._check()
             if new != self._reason:
-                self.log(f"seçici uyanma: {new} ('Alice' cümlenin başında olmalı)" if new else "seçici uyanma kapandı")
+                self.log(f"selective wake: {new} ('Alice' must start the sentence)" if new else "selective wake off")
             self._reason = new
             return new
 
@@ -132,9 +132,9 @@ class SocialWatch:
             using = []
         for key, label in self.voice_apps.items():
             if any(key in u.rsplit("\\", 1)[-1] for u in using):
-                return f"{label} sesli konuşmada"
+                return f"in a {label} voice call"
         names = self.procs()
         for exe, label in GAMES.items():
             if exe in names:
-                return f"{label} açık"
+                return f"{label} is open"
         return ""

@@ -34,7 +34,7 @@ class AppState(Tool):
         state = read_state()
         
         if section in ("all", "mode", "service"):
-            mode_info = f"Mod: {state.get('mode', 'bilinmiyor')}"
+            mode_info = f"Mode: {state.get('mode', 'unknown')}"
             if state.get("forced"):
                 mode_info += " (pinned by hand)"
             out.append(f"### Servis ve Mod\n{mode_info}")
@@ -70,7 +70,9 @@ class AppState(Tool):
                 model_str = brain_val[0] if brain_val else "default"
             else:
                 roles = getattr(cfg, "roles", None)
-                model_str = (roles.get("brain") if roles else None) or "default"
+                chain = (roles.get("brain") if roles else None) or "default"
+                # roles.brain is a fallback chain (a list); show it as names, not a Python list.
+                model_str = ", ".join(map(str, chain)) if isinstance(chain, (list, tuple)) else str(chain)
             out.append(f"Model: {model_str}")
             out.append(f"Working folder: {ctx.cwd}")
             out.append(f"ALICE Home: {os.environ.get('ALICE_HOME', '~/.alice')}")
@@ -102,7 +104,7 @@ class ServiceDiagnose(Tool):
             out.append(f"### Core service diagnosis")
             if state.get("running"):
                 out.append(f"Status: RUNNING (pid={state.get('pid')})")
-                out.append(f"Mod: {state.get('mode')}")
+                out.append(f"Mode: {state.get('mode')}")
             else:
                 out.append("Status: STOPPED or not running.")
             
@@ -135,19 +137,22 @@ class ServiceDiagnose(Tool):
             bg_procs = ctx.state.get("bg_procs", {})
             target_pid = int(service) if service.isdigit() else None
             
-            if bg_procs:
+            shown = {pid: p for pid, p in bg_procs.items() if target_pid is None or pid == target_pid}
+            tail_lines = max(1, tail_lines)  # lines[-0:] would be the whole log
+            if shown:
                 out.append("\n### Background process logs")
-                for pid, p in bg_procs.items():
-                    if target_pid and pid != target_pid:
-                        continue
+                for pid, p in shown.items():
                     status = "running" if p.popen.poll() is None else f"finished (code {p.popen.returncode})"
                     out.append(f"\n--- PID {pid} ({status}) :: {p.command[:80]} ---")
-                    if p.log.exists():
-                        lines = p.log.read_text(errors="replace").splitlines()
+                    if p.log.exists() or (p.err and p.err.exists()):
+                        # text() adds the separate stderr of a command that was moved to the background.
+                        lines = p.text().splitlines()
                         log_tail = "\n".join(lines[-tail_lines:])
                         out.append(log_tail or "(log empty)")
                     else:
                         out.append("(log file not found)")
+            elif bg_procs and target_pid is not None:
+                out.append(f"\nNo background process with PID {target_pid}.")
             elif service != "core":
                  out.append("\nNo active background processes.")
 
@@ -225,10 +230,10 @@ class TestRun(Tool):
 
             filtered = [f"### Test summary: {full_command}", f"Duration: {duration:.2f}s, Code: {returncode}"]
             if summary_match:
-                filtered.append(f"Durum: {summary_match.group(1).strip()}")
+                filtered.append(f"Status: {summary_match.group(1).strip()}")
 
             if blocks:
-                filtered.append("\n### Hatalar")
+                filtered.append("\n### Failures")
                 for kind, name, trace in blocks[:10]:
                     filtered.append(f"\n--- {kind}: {name.strip()} ---\n{truncate(trace.strip(), 2000)}")
             elif short_failed:
@@ -245,7 +250,7 @@ class TestRun(Tool):
 
             return ToolResult("\n".join(filtered), is_error=returncode != 0)
 
-        return ToolResult(f"Test Sonucu ({returncode}):\n{truncate(body, 8000)}", is_error=returncode != 0)
+        return ToolResult(f"Test result (code {returncode}):\n{truncate(body, 8000)}", is_error=returncode != 0)
 
 
 TOOLS = [AppState(), ServiceDiagnose(), TestRun()]

@@ -132,7 +132,9 @@ def test_open_running_reuses_the_quick_bar_of_a_running_process(monkeypatch, tmp
         def log_message(self, *a):
             pass
 
-    srv = http.server.HTTPServer(("127.0.0.1", 0), OK)
+    from alice.localhttp import LocalHTTPServer
+
+    srv = LocalHTTPServer(("127.0.0.1", 0), OK)  # http.server.HTTPServer took ~35 s to start on macOS (#575)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         url = f"http://127.0.0.1:{srv.server_address[1]}/quick?t=abc"

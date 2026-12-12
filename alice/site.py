@@ -17,6 +17,8 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from alice.localhttp import LocalThreadingHTTPServer
+
 SKIP_DIRS = {"node_modules", ".git", "__pycache__", ".venv", "venv", ".alice"}
 ENTRY_DIRS = ("", "dist", "build", "public", "site", "www", "docs", "src", "web", "frontend")
 VIEWPORTS = {"masaüstü": (1366, 860), "telefon": (390, 844)}
@@ -106,7 +108,7 @@ class _Quiet(SimpleHTTPRequestHandler):
 
 def serve(root: Path) -> tuple[ThreadingHTTPServer, str]:
     """Temporarily serve the folder on 127.0.0.1 (for screenshots). Returns (server, address); shut down when done."""
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), partial(_Quiet, directory=str(root)))
+    httpd = LocalThreadingHTTPServer(("127.0.0.1", 0), partial(_Quiet, directory=str(root)))
     threading.Thread(target=httpd.serve_forever, daemon=True, name="site-preview").start()
     return httpd, f"http://127.0.0.1:{httpd.server_address[1]}/"
 

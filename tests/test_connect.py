@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import threading
 import urllib.request
 from pathlib import Path
@@ -314,8 +315,14 @@ def test_yenileme_tokeni_yoksa_tekrar_baglan_denir():
 
 
 # ------------------------------------------------------------------------------ OAuth flow
+def _no_reverse_lookup(*a, **kw):
+    raise AssertionError("socket.getfqdn must not be called when a local server starts")
+
+
 def test_oauth_akisi_kodu_yakalar_ve_token_saklar(monkeypatch):
     """Real loopback server: we send the request to the address ourselves instead of using a browser."""
+    # The loopback server must not look up its own host name first: on macOS that took ~35 s (#575).
+    monkeypatch.setattr(socket, "getfqdn", _no_reverse_lookup)
     auth = mf.Auth(kind="oauth2", client_id_env="X_ID", authorize_url="https://servis.example/auth",
                    token_url="https://servis.example/token", scopes=["oku"], pkce=True)
     posted: dict = {}

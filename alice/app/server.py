@@ -18,11 +18,10 @@ import queue
 import secrets
 import subprocess
 import sys
-import socketserver
 import threading
 import time
 import traceback
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -34,6 +33,7 @@ from alice.config import Config, alice_home
 from alice.decider import Decider
 from alice.i18n import _, pick
 from alice.i18n import language as ui_language
+from alice.localhttp import LocalThreadingHTTPServer
 from alice.permissions import MODES, Permissions
 from alice.providers.router import ChatRouter, Router, parse_ref
 from alice.tools import ToolContext, all_tools, attach_mcp, cleanup, shell
@@ -414,7 +414,7 @@ def session_changes(checkpoints: dict[int, dict[str, bytes | None]], cwd: Path) 
             continue
         if new == old:
             continue
-        status = "eklendi" if old is None else "silindi" if new is None else "değişti"
+        status = "added" if old is None else "deleted" if new is None else "modified"
         try:
             rel = str(p.relative_to(cwd))
         except ValueError:
@@ -3303,7 +3303,7 @@ def make_handler(state: AppState):
     return Handler
 
 
-class QuietHTTPServer(ThreadingHTTPServer):
+class QuietHTTPServer(LocalThreadingHTTPServer):
     """Browser/phone closing the connection itself (tab closed, page refreshed, network changed) is not an error.
     The default server dumped a 20-line traceback to core log on each one (65 times a day): real errors
     were lost in between."""
@@ -3312,14 +3312,6 @@ class QuietHTTPServer(ThreadingHTTPServer):
         if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
             return
         super().handle_error(request, client_address)
-
-    def server_bind(self) -> None:
-        """Skip HTTPServer's reverse lookup of the bound address (socket.getfqdn): on macOS it took ~35 s before the
-        server started listening, and the name is never used."""
-        socketserver.TCPServer.server_bind(self)
-        host, port = self.server_address[:2]
-        self.server_name = str(host)
-        self.server_port = int(port)
 
 
 class AppServer:

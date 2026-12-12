@@ -173,7 +173,29 @@ def page_summary(title: str, text: str, summary: str = "") -> bool:
     if len(short) > PAGE_SUMMARY:
         short = short[: PAGE_SUMMARY - 1].rstrip() + "…"
     head = " ".join((title or "").split()) or "ALICE"
-    return client.show("card", title=head[:60], text=short, severity="info", ttl=PAGE_CARD_TTL, id="page")
+    ok = client.show("card", title=head[:60], text=short, severity="info", ttl=PAGE_CARD_TTL, id="page")
+    if ok:
+        _page_card.update(title=head[:60], at=time.monotonic())
+    return ok
+
+
+_page_card: dict[str, object] = {}  # the last page card: its title and when it went up, until ALICE's answer replaces it
+
+
+def page_answer(text: str, since: float) -> bool:
+    """ALICE's own answer about the page it read in this turn (`since`: when the turn started, time.monotonic()) takes
+    the place of the page's description on the card: the summary the model already wrote, with no extra model call.
+    No page card in this turn, or a one-line answer, leaves the card as it is."""
+    card = dict(_page_card)
+    if not card or float(card.get("at", 0.0)) < since or not client.active:
+        return False
+    _page_card.clear()
+    short = re.sub(r"[*_`#]+", "", " ".join((text or "").split()))
+    if len(short) < 40:
+        return False
+    if len(short) > PAGE_SUMMARY:
+        short = short[: PAGE_SUMMARY - 1].rstrip() + "…"
+    return client.show("card", title=card["title"], text=short, severity="info", ttl=PAGE_CARD_TTL, id="page")
 
 
 PAGE_TTL = 1.5  # sec: frame of clicked/typed element in browser

@@ -636,3 +636,23 @@ def test_probe_timeout_in_the_old_wording(monkeypatch):
     rows = probe(monkeypatch, {"a": {"base_url": "http://a", "api_key_env": "", "models": ["m"]}},
                  lambda name: lambda *a, **k: err("network", "zaman aşımı (ReadTimeout)"), timeout=12)
     assert rows["a"]["status"] == "fail" and rows["a"]["detail"].startswith("no answer in 12 s")
+
+
+@pytest.mark.parametrize("text", ["timed out (ReadTimeout)", "connection timed out (a)",
+                                  "timed out: the model hasn't given its first answer for 30 s"])
+def test_probe_timeout_in_the_current_wording(monkeypatch, text):
+    rows = probe(monkeypatch, {"a": {"base_url": "http://a", "api_key_env": "", "models": ["m"]}},
+                 lambda name: lambda *a, **k: err("network", text), timeout=12)
+    assert rows["a"]["status"] == "fail" and rows["a"]["detail"].startswith("no answer in 12 s")
+
+
+def test_ocr_missing_package_gets_the_install_hint(monkeypatch):
+    from alice import deps
+    from alice.reflex import perceive
+
+    why = "the OCR package isn't installed in this Python (ALICE installs it at startup), by hand: pip install winrt"
+    monkeypatch.setattr(perceive, "ocr_available", lambda: (False, why))
+    monkeypatch.setattr(deps, "install_command", lambda pkgs: "py -m pip install winrt-runtime")
+    row = doctor.check_ocr(cfg())
+    assert row.status == "off"
+    assert row.fix == "ALICE installs missing packages itself on start; right now: py -m pip install winrt-runtime"
