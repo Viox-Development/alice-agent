@@ -56,14 +56,27 @@ def test_windows_argv_puts_command_on_own_line_not_encoded(monkeypatch):
     assert script.split("\n", 1)[1] == "gh api x --jq .content"
 
 
+# The timeout has to cover starting the shell, then Python, then the child before it fires. On a busy Windows runner
+# PowerShell plus two interpreter starts took longer than 4 s: the command timed out before the child existed and
+# the test failed reading a pid file that was never written (seen on PR #921, passed on rerun).
+SLEEPER_TIMEOUT = 15 if sys.platform == "win32" else 4
+
+
 def _spawn_sleeper_script(tmp_path: Path, pidfile: Path) -> str:
+    # The pid goes to a temp file first and is renamed into place, so the test never reads a half-written number.
     code = (
-        "import subprocess, sys, time\n"
+        "import os, subprocess, sys, time\n"
         "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
-        f"open(r'{pidfile}', 'w').write(str(c.pid))\n"
+        f"open(r'{pidfile}.tmp', 'w').write(str(c.pid))\n"
+        f"os.replace(r'{pidfile}.tmp', r'{pidfile}')\n"
         "time.sleep(60)\n"
     )
     return _script(tmp_path, code)
+
+
+def _child_pid(pidfile: Path) -> int:
+    assert pidfile.exists(), f"the command timed out before it started its child; raise SLEEPER_TIMEOUT ({SLEEPER_TIMEOUT} s)"
+    return int(pidfile.read_text())
 
 
 def _wait_gone(pid: int, secs: float = 10) -> bool:
@@ -84,9 +97,9 @@ def _wait_gone(pid: int, secs: float = 10) -> bool:
 def test_timeout_kills_console_children(ctx, tmp_path):
     # On timeout, not only the shell but also the hung console child processes must die.
     pidfile = tmp_path / "child.pid"
-    res = RunCommand().run(ctx, command=_spawn_sleeper_script(tmp_path, pidfile), timeout=4)
+    res = RunCommand().run(ctx, command=_spawn_sleeper_script(tmp_path, pidfile), timeout=SLEEPER_TIMEOUT)
     assert res.is_error and "TIMEOUT" in res.text
-    child = int(pidfile.read_text())
+    child = _child_pid(pidfile)
     assert _wait_gone(child)
 
 
@@ -97,8 +110,8 @@ def test_timeout_keeps_gui_children(ctx, tmp_path, monkeypatch):
     import alice.tools.shell as sh
     pidfile = tmp_path / "child.pid"
     monkeypatch.setattr(sh, "_is_gui_process", lambda proc, wp: pidfile.exists() and proc.pid == int(pidfile.read_text()))
-    RunCommand().run(ctx, command=_spawn_sleeper_script(tmp_path, pidfile), timeout=4)
-    child = int(pidfile.read_text())
+    RunCommand().run(ctx, command=_spawn_sleeper_script(tmp_path, pidfile), timeout=SLEEPER_TIMEOUT)
+    child = _child_pid(pidfile)
     try:
         assert psutil.Process(child).is_running()
     finally:
