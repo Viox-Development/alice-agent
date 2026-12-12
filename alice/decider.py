@@ -229,10 +229,16 @@ class JevEngine:
             conf = a.get("confidence")
             return Answer("box", box, float(conf) if isinstance(conf, (int, float)) else 0.0)
         if isinstance(q, Noul):
-            if isinstance(a, (int, float)):
-                p = float(a)
-            else:
-                p = float(next(a[k] for k in ("value", "probability", "answer", "noul") if k in a))
+            raw = a
+            if isinstance(a, dict):
+                raw = next((a[k] for k in ("value", "probability", "answer", "noul") if k in a), None)
+            try:
+                p = float(raw)
+            except (TypeError, ValueError):
+                raise DeciderError(f"could not parse the jev noul answer: {a!r}"[:200]) from None
+            if p != p:  # NaN
+                raise DeciderError(f"could not parse the jev noul answer: {a!r}"[:200])
+            p = min(1.0, max(0.0, p))
             return Answer("noul", p, max(p, 1 - p), {"yes": p, "no": 1 - p})
         probs = {str(k): float(v) for k, v in (a.get("probabilities") or {}).items()} if isinstance(a, dict) else {}
         label = None

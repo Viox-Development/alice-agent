@@ -33,9 +33,10 @@ def state_path() -> Path:
 
 def _load_state() -> dict[str, Any]:
     try:
-        return json.loads(state_path().read_text(encoding="utf-8"))
+        st = json.loads(state_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    return st if isinstance(st, dict) else {}
 
 
 def _save_state(st: dict[str, Any]) -> None:
@@ -54,10 +55,22 @@ def _match(col: str) -> str | None:
     return None
 
 
+def _number(v: Any) -> float | None:
+    if isinstance(v, bool):
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if f == f else None  # drop NaN
+
+
 def import_gadgetbridge(db: Path, store: Store) -> dict[str, int]:
     """Write the samples that arrived since the last import to the store. Returns the count added per key."""
     st = _load_state()
-    marks: dict[str, float] = st.get("marks", {})
+    marks = st.get("marks")
+    if not isinstance(marks, dict):
+        marks = {}
     added: dict[str, int] = {}
     # Read from a copy so the phone's file is not opened while it is being written.
     with tempfile.TemporaryDirectory() as tmp:
@@ -77,12 +90,16 @@ def import_gadgetbridge(db: Path, store: Store) -> dict[str, int]:
                         continue
                     key, lo, hi = COLUMNS[kind]
                     mark_key = f"{table}.{col}"
-                    since = marks.get(mark_key, 0)
+                    since = _number(marks.get(mark_key)) or 0
                     rows = con.execute(f'SELECT "{ts_col}", "{col}" FROM "{table}" WHERE "{ts_col}" > ? '
                                        f'ORDER BY "{ts_col}"', (since,)).fetchall()
                     batch: list[tuple[float, float]] = []
                     last = since
                     for ts, v in rows:
+                        # SQLite keeps whatever type was written, so a text cell must not stop the import.
+                        ts, v = _number(ts), _number(v)
+                        if ts is None:
+                            continue
                         last = max(last, ts)
                         if v is None or not lo <= v <= hi or (kind == "STEPS" and v == 0):
                             continue
@@ -103,6 +120,8 @@ def import_gadgetbridge(db: Path, store: Store) -> dict[str, int]:
 
 def ingest(store: Store, payload: dict[str, Any]) -> int:
     """Live data: {"hr": 88, "ts": 1700000000} or {"samples": [{...}, ...]}. Returns the number added."""
+    if not isinstance(payload, dict):
+        return 0
     items = payload.get("samples") if isinstance(payload.get("samples"), list) else [payload]
     n = 0
     for item in items:
