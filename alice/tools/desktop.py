@@ -146,7 +146,7 @@ def window_op(title: str, op: str) -> str:
         elif op == "maximize":
             _wmctrl(["-r", title, "-b", "add,maximized_vert,maximized_horz"], title)
         else:
-            raise ToolError(f"Linux'ta {op} desteklenmiyor")
+            raise ToolError(f"{op} is not supported on Linux")
         return title
     import pygetwindow as gw
 
@@ -778,7 +778,7 @@ def format_ui(title: str, items: list[dict[str, Any]]) -> str:
         if i["value"]:
             bits.append(f"value='{i['value']}'")
         if not i["enabled"]:
-            bits.append("(pasif)")
+            bits.append("(disabled)")
         rows.append(" ".join(bits))
     return "\n".join(rows)
 
