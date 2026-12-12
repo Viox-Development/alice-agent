@@ -213,11 +213,12 @@ def test_install_cuda_build_tried_on_every_index_then_warns(setup, monkeypatch):
     monkeypatch.setattr(il, "has_nvidia", lambda: True)
     answers["torch"] = "2.6.0+cpu  False"
     answers["torchaudio"] = None  # torchaudio missing: only torch is reinstalled
-    steps = Steps(venv, fail=("download.pytorch.org",))
+    steps = Steps(venv, fail=("--index-url",))
     il.install(emit=emitted.append, run=steps)
-    tried = [line for line in steps.lines() if "download.pytorch.org" in line]
-    assert [t.rsplit("/", 1)[1] for t in tried] == il.CUDA_INDEXES
-    assert all("torch==2.6.0" in t and "torchaudio" not in t for t in tried)
+    tried = [c for c in steps.calls if "--index-url" in c]
+    assert [c[c.index("--index-url") + 1] for c in tried] == [f"https://download.pytorch.org/whl/{i}"
+                                                               for i in il.CUDA_INDEXES]
+    assert all("torch==2.6.0" in c and not any(p.startswith("torchaudio") for p in c) for c in tried)
     assert any("could not install PyTorch with CUDA" in e for e in emitted)
 
 
@@ -226,7 +227,7 @@ def test_install_skips_cuda_when_torch_already_uses_the_card(setup, monkeypatch)
     monkeypatch.setattr(il, "has_nvidia", lambda: True)
     steps = Steps(venv)
     il.install(emit=emitted.append, run=steps)
-    assert not any("download.pytorch.org" in line for line in steps.lines())
+    assert not any("--index-url" in c for c in steps.calls)
     assert "PyTorch: 2.6.0 12.4 True" in emitted
 
 
