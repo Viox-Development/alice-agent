@@ -321,9 +321,16 @@ def test_open_app_windows_existing_file_and_path_command(win_open, tmp_path, mon
     assert win_open == [("startfile", str(doc)), ("startfile", r"C:\Windows\notepad.exe")]
 
 
-def test_open_app_windows_apps_folder_target_opens_as_uri(win_open):
-    assert desktop.open_app(r"shell:AppsFolder\SpotifyAB.Spotify") == r"opened: shell:AppsFolder\SpotifyAB.Spotify"
-    assert win_open == [("startfile", r"shell:AppsFolder\SpotifyAB.Spotify")]  # URI form: shell: opens directly
+@pytest.mark.parametrize("target", [r"shell:AppsFolder\SpotifyAB.Spotify!Spotify", r"SHELL:appsfolder\x!App"])
+def test_open_app_windows_apps_folder_target_goes_to_explorer(target, win_open):
+    """URI_RX also matches "shell:": the AppsFolder target used to go to os.startfile and never reached explorer.exe."""
+    assert desktop.open_app(target) == f"opened: {target}"
+    assert win_open == [("popen", ["explorer.exe", target], {})]
+
+
+def test_open_app_windows_other_shell_folders_still_open_as_uri(win_open):
+    assert desktop.open_app("shell:Downloads") == "opened: shell:Downloads"
+    assert win_open == [("startfile", "shell:Downloads")]
 
 
 def test_open_app_windows_start_menu_shortcut(win_open, tmp_path, monkeypatch):
