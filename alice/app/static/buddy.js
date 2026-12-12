@@ -1,5 +1,5 @@
-/* BUDDY: sohbet kutusunun üstünde, sağda duran küçük arkadaş. Tıklayınca okşanır; menüden beslenir, adı değişir
-   ya da gizlenir. Ara sıra konuşmaya kısa bir yorum yapar (balon). Durum /api/buddy'den 20 sn'de bir okunur. */
+/* BUDDY: the small companion at the top right of the chat box. Clicking pets it; from its menu it is fed, renamed
+   or hidden. Now and then it makes a short remark about the conversation (a bubble). State is read from /api/buddy every 20 sec. */
 (() => {
   const B = { box: null, last: 0, data: null, bubbleTimer: 0 };
   const hidden = () => { try { return localStorage.getItem("buddyHidden") === "1"; } catch { return false; } };
