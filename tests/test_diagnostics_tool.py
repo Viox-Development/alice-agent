@@ -387,3 +387,16 @@ def test_test_run_without_filter_returns_the_whole_output(ctx, fake_proc):
 
 def test_tools_are_registered():
     assert [t.name for t in diagnostics.TOOLS] == ["app_state", "service_diagnose", "test_run"]
+
+
+def test_app_state_config_shows_the_brain_chain_as_names(tmp_path, state):
+    # The real Config keeps roles.brain as a fallback chain (a list); it used to print as "['model-a', 'model-b']".
+    cfg = SimpleNamespace(roles={"brain": ["model-a", "model-b"]})
+    text = AppState().run(ToolContext(cwd=tmp_path, config=cfg), section="config").text
+    assert "Model: model-a, model-b\n" in text
+    assert "[" not in text.split("Model: ", 1)[1].splitlines()[0]
+
+
+def test_app_state_config_keeps_a_single_model_name(tmp_path, state):
+    cfg = SimpleNamespace(roles={"brain": "ollama:qwen3:8b"})
+    assert "Model: ollama:qwen3:8b" in AppState().run(ToolContext(cwd=tmp_path, config=cfg), section="config").text
