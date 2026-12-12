@@ -278,10 +278,14 @@ class UsageTracker:
             self.data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             self.data = {}
+        if not isinstance(self.data, dict):  # JSON but not an object: record() would fail on every request
+            self.data = {}
 
     def record(self, ref: str, usage: dict[str, Any], ok: bool) -> None:
         with self._lock:
             day = self.data.setdefault(date.today().isoformat(), {})
+            if not isinstance(day, dict):
+                day = self.data[date.today().isoformat()] = {}
             row = day.setdefault(ref, {"requests": 0, "errors": 0, "prompt_tokens": 0, "completion_tokens": 0})
             if ok:
                 row["requests"] += 1
@@ -359,8 +363,10 @@ class Router:
             saved = json.loads(self.cooldown_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return
+        if not isinstance(saved, dict):  # JSON but not an object: used to stop the router from starting
+            return
         wall, mono = time.time(), time.monotonic()
-        for ref, until in (saved or {}).items():
+        for ref, until in saved.items():
             try:
                 left = float(until) - wall
             except (TypeError, ValueError):
