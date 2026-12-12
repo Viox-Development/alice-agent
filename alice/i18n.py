@@ -38,6 +38,12 @@ def _normalize(value: Any) -> str:
     return v if v in SUPPORTED else DEFAULT
 
 
+def _table(data: Any, name: str) -> dict[str, Any]:
+    """A config table, or {} when config.toml has something else there (`ui = "tr"` instead of `[ui]`)."""
+    t = data.get(name) if isinstance(data, dict) else None
+    return t if isinstance(t, dict) else {}
+
+
 def _from_config() -> str:
     """[ui] language from config.toml, read directly so that importing this module stays cheap."""
     try:
@@ -47,7 +53,7 @@ def _from_config() -> str:
         data = tomllib.loads(path.read_text(encoding="utf-8-sig")) if path.is_file() else {}
     except Exception:  # noqa: BLE001 - a broken config must not break every message; load_config reports it
         data = {}
-    return _normalize((data.get("ui") or {}).get("language"))
+    return _normalize(_table(data, "ui").get("language"))
 
 
 def _voice_from_config() -> str:
@@ -59,7 +65,7 @@ def _voice_from_config() -> str:
         data = tomllib.loads(path.read_text(encoding="utf-8-sig")) if path.is_file() else {}
     except Exception:  # noqa: BLE001 - a broken config must not break speech; load_config reports it
         data = {}
-    return str((data.get("voice") or {}).get("language") or "auto")
+    return str(_table(data, "voice").get("language") or "auto")
 
 
 def language() -> str:
