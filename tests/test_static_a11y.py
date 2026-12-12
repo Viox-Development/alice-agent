@@ -1,0 +1,126 @@
+"""Every control in the desktop app's static pages has an accessible name (#548).
+
+A screen reader reads a button by its text, aria-label or aria-labelledby; a `title` alone is a tooltip and is
+not reliably announced, and a placeholder disappears once the field has text. The pages also translate aria-label
+the same way as title and placeholder, so an aria-label with a translated twin has to be listed in data-i18n-attr.
+"""
+from __future__ import annotations
+
+import re
+from html.parser import HTMLParser
+from pathlib import Path
+
+import pytest
+
+STATIC = Path(__file__).resolve().parents[1] / "alice" / "app" / "static"
+PAGES = ["index.html", "quick.html", "m.html"]
+# Hidden until a script fills their text: #stProcs with the running commands, #branchChip with the branch name.
+SCRIPT_FILLED = {"stProcs", "branchChip"}
+VOID = {"input", "img", "br", "hr", "meta", "link", "source", "wbr", "area", "base", "col", "embed", "track"}
+
+
+class _Controls(HTMLParser):
+    """Collects buttons, text fields and textareas with their attributes and the text inside them."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.found: list[dict] = []
+        self._open: list[dict] = []
+        self._labels: list[list[dict]] = []
+        self._label_ids: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        a = {k: (v or "") for k, v in attrs}
+        if tag == "label":
+            if a.get("for"):
+                self._label_ids.add(a["for"])
+            self._labels.append([])
+            return
+        for c in self._open:
+            if tag == "img" and a.get("alt"):
+                c["text"] += a["alt"]
+        if tag in ("button", "textarea", "input", "select"):
+            c = {"tag": tag, "attrs": a, "text": "", "line": self.getpos()[0], "in_label": bool(self._labels)}
+            self.found.append(c)
+            if self._labels:
+                self._labels[-1].append(c)
+            if tag not in VOID:
+                self._open.append(c)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "label" and self._labels:
+            self._labels.pop()
+        elif self._open and self._open[-1]["tag"] == tag:
+            self._open.pop()
+
+    def handle_data(self, data: str) -> None:
+        for c in self._open:
+            c["text"] += data
+        if self._labels and data.strip():
+            for c in self._labels[-1]:
+                c["label_text"] = True
+
+
+def _controls(page: str) -> list[dict]:
+    p = _Controls()
+    p.feed((STATIC / page).read_text(encoding="utf-8"))
+    for c in p.found:
+        c["labelled_for"] = c["attrs"].get("id", "") in p._label_ids
+    return p.found
+
+
+def _named(c: dict) -> bool:
+    a = c["attrs"]
+    if a.get("aria-label", "").strip() or a.get("aria-labelledby", "").strip():
+        return True
+    if c["tag"] == "input" and a.get("type") in ("file", "hidden"):
+        return True                                       # opened from a named button, never focused itself
+    if a.get("id") in SCRIPT_FILLED:
+        return True
+    if c["tag"] == "button":
+        return bool(c["text"].strip())
+    return bool(c.get("labelled_for") or c.get("label_text"))
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_every_control_has_an_accessible_name(page):
+    missing = [f'{page}:{c["line"]} <{c["tag"]} id={c["attrs"].get("id", "")!r}>' for c in _controls(page) if not _named(c)]
+    assert not missing, "controls without an accessible name:\n" + "\n".join(missing)
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_aria_label_is_translated_with_its_twin(page):
+    """An aria-label copied from a translated title or placeholder is translated too, so Turkish users don't hear English."""
+    bad = []
+    for c in _controls(page):
+        a = c["attrs"]
+        names = a.get("data-i18n-attr", "").split()
+        if not a.get("aria-label") or "aria-label" in names:
+            continue
+        if any(t in names and a.get(t) == a["aria-label"] for t in ("title", "placeholder")):
+            bad.append(f'{page}:{c["line"]} {a["aria-label"]!r}')
+    assert not bad, "aria-label left out of data-i18n-attr:\n" + "\n".join(bad)
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_a_button_with_visible_text_keeps_that_text_in_its_name(page):
+    """WCAG 2.5.3: a visible word on the button must be part of its accessible name, or voice control can't find it."""
+    bad = []
+    for c in _controls(page):
+        label, text = c["attrs"].get("aria-label", ""), re.sub(r"\s+", " ", c["text"]).strip()
+        if c["tag"] == "button" and label and len(text) > 1 and text.lower() not in label.lower():
+            bad.append(f'{page}:{c["line"]} text {text!r} vs aria-label {label!r}')
+    assert not bad, "\n".join(bad)
+
+
+def test_the_send_button_label_follows_its_title():
+    """The send button turns into Stop while ALICE works; its spoken name has to change with the tooltip."""
+    src = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert re.search(r'\$\("#sendBtn"\)\.title = .*\n\s*\$\("#sendBtn"\)\.setAttribute\("aria-label", \$\("#sendBtn"\)\.title\);', src)
+
+
+def test_the_project_back_button_is_translated():
+    """The back button used to say "Projeler" in every language."""
+    src = (STATIC / "projects.js").read_text(encoding="utf-8")
+    assert "<span>Projeler</span>" not in src
+    assert 'back.appendChild(el("span", "", _("Projects")));' in src
