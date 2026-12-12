@@ -300,7 +300,8 @@ def test_exchange_reports_a_rejected_code_and_closes_its_own_client(monkeypatch)
 
 
 def _login_with(monkeypatch, visit_path):
-    """Run login() with a browser that visits `visit_path(state)` on the loopback server; returns the pages seen."""
+    """Run login() with a browser that visits `visit_path(state)` on the loopback server. Returns the pages seen and
+    open_url; open_url.wait() waits for the browser, since login() can return before the page reaches it."""
     monkeypatch.setattr(socket, "getfqdn", lambda *a, **k: pytest.fail("no reverse lookup"))
     real = chatgpt.LocalHTTPServer
     ports: dict = {}
@@ -314,14 +315,22 @@ def _login_with(monkeypatch, visit_path):
     monkeypatch.setattr(chatgpt, "LocalHTTPServer", Server)
     monkeypatch.setattr(chatgpt, "exchange", lambda code, verifier, client=None: {"code": code})
 
+    browsers: list[threading.Thread] = []
+
     def open_url(url):
         state = parse_qs(urlparse(url).query)["state"][0]
 
         def visit():
             for path in visit_path(state):
                 pages.append(httpx.get(f"http://127.0.0.1:{ports['p']}{path}"))
-        threading.Thread(target=visit).start()
+        browsers.append(threading.Thread(target=visit))
+        browsers[-1].start()
 
+    def wait():
+        for t in browsers:
+            t.join(10)
+
+    open_url.wait = wait
     return pages, open_url
 
 
@@ -329,6 +338,7 @@ def test_login_ignores_other_paths_and_reports_a_state_mismatch(monkeypatch):
     pages, open_url = _login_with(monkeypatch, lambda state: ["/favicon.ico", "/auth/callback?code=x&state=forged"])
     with pytest.raises(ProviderError, match="security check") as ei:
         chatgpt.login(open_url=open_url, timeout=10)
+    open_url.wait()
     assert ei.value.kind == "auth" and pages[0].status_code == 404
 
 
@@ -337,6 +347,7 @@ def test_login_shows_the_providers_error_escaped(monkeypatch):
         f"/auth/callback?state={state}&error=access_denied&error_description=%3Cscript%3Ealert(1)%3C/script%3E"])
     with pytest.raises(ProviderError, match="sign-in failed"):
         chatgpt.login(open_url=open_url, timeout=10)
+    open_url.wait()
     assert "<script>" not in pages[0].text and "&lt;script&gt;" in pages[0].text
 
 
