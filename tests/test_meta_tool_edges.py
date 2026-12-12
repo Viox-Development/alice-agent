@@ -150,3 +150,63 @@ def test_last_user_text_skips_nudges_and_joins_text_parts():
         == ("ana",)
     assert _last_user_text(NS(state={"agent": NS(messages=[{"role": "user", "content": ""}])})) == ()
     assert _last_user_text(NS(state=None)) == ()
+
+
+# ------------------------------------------------------------------------------------------------- reflex
+def fake_reflex(monkeypatch, status: str, reason: str = "ran out of steps"):
+    """Replace the screen agent and its helpers: no screen, no model. Returns what the loop was given."""
+    from alice.reflex import agent as agent_mod
+    from alice.reflex import observers
+    from alice.reflex.loop import ReflexResult
+
+    seen: dict = {}
+
+    class Observer:
+        hold_seconds = 1.0
+
+        def __init__(self, *a, **k):
+            seen["observer"] = self
+
+    class Loop:
+        def __init__(self, observer, *a, **k):
+            seen["loop"] = self
+
+        def run(self, goal, **kw):
+            seen["run"] = (goal, kw)
+            return ReflexResult(status, 20, reason, [], "Calculator", "desktop")
+
+    monkeypatch.setattr(agent_mod, "ScreenAgent", Loop)
+    for name in ("make_consultant", "make_planner", "make_translator"):
+        monkeypatch.setattr(agent_mod, name, lambda router: None)
+    monkeypatch.setattr("alice.reflex.loop.make_text_writer", lambda router: None)
+    monkeypatch.setattr(observers, "DesktopObserver", Observer)
+    return seen
+
+
+def reflex_ctx(ctx):
+    ctx.decider, ctx.router = object(), object()
+    return ctx
+
+
+@pytest.mark.parametrize("asked, held", [(3, 3.0), (60, 10.0), (0.001, 0.05)])
+def test_reflex_hold_seconds_is_kept_between_a_tap_and_ten_seconds(ctx, monkeypatch, asked, held):
+    from alice.tools.meta import Reflex
+
+    seen = fake_reflex(monkeypatch, "done", "pressed")
+    Reflex().run(reflex_ctx(ctx), "hold w", "desktop", hold_seconds=asked)
+    assert seen["observer"].hold_seconds == held
+
+
+def test_reflex_tells_the_model_to_split_a_long_goal_that_did_not_finish(ctx, monkeypatch):
+    from alice.tools.meta import Reflex
+
+    goal = "open the file menu, then pick save as, type report and press enter to save it"
+    fake_reflex(monkeypatch, "max_steps")
+    out = Reflex().run(reflex_ctx(ctx), goal, "desktop").text
+    assert "This goal had several jobs in it" in out
+    # Stopped inside a plan it made itself: the steps are already split, so no advice to split again.
+    fake_reflex(monkeypatch, "needs_help", "step 3 of the plan failed")
+    assert "several jobs" not in Reflex().run(reflex_ctx(ctx), goal, "desktop").text
+    # A short goal that did not finish gets the plain verdict only.
+    fake_reflex(monkeypatch, "max_steps")
+    assert "several jobs" not in Reflex().run(reflex_ctx(ctx), "click Save", "desktop").text
