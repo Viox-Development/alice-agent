@@ -3168,6 +3168,7 @@
  "the review failed: {error}": "inceleme yapılamadı: {error}",
  "the roles will be ordered by the measurements": "roller ölçüme göre sıralanacak",
  "the run failed: {error}": "çalıştırma başarısız: {error}",
+ "the server did not answer": "sunucu cevap vermedi",
  "the server did not answer: {error}": "sunucu cevap vermedi: {error}",
  "the session ended (alice connect {name})": "oturum bitti (alice connect {name})",
  "the shortcuts are used by another program": "kısayollar başka bir program tarafından kullanılıyor",

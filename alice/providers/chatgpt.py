@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import functools
 import hashlib
+import html
 import json
 import os
 import queue
@@ -97,7 +98,11 @@ def _store() -> dict[str, Any]:
     if "accounts" not in data:  # old format: single account
         key = data.get("account_id") or data.get("email") or "hesap"
         return {"active": key, "accounts": {key: data}} if data.get("access_token") else {"active": "", "accounts": {}}
-    return {"active": str(data.get("active") or ""), "accounts": dict(data.get("accounts") or {})}
+    # A hand-edited or half-written file ("accounts" as a list, an account as a string) raised TypeError/ValueError
+    # here, and every ChatGPT request and the Setup card failed until the file was deleted.
+    accs = data.get("accounts")
+    accs = {str(k): v for k, v in accs.items() if isinstance(v, dict)} if isinstance(accs, dict) else {}
+    return {"active": str(data.get("active") or ""), "accounts": accs}
 
 
 def _write(store: dict[str, Any]) -> None:
@@ -281,7 +286,7 @@ def models_error() -> str:
     if a.get("models_error"):
         return str(a["models_error"])
     if a and not a.get("models") and a.get("models_tried") and time.time() - float(a["models_tried"]) >= LOADING_MAX:
-        return "sunucu cevap vermedi"
+        return _("the server did not answer")
     return ""
 
 
@@ -296,11 +301,16 @@ def _window(raw: dict[str, Any] | None) -> dict[str, Any] | None:
     used = raw.get("used_percent")
     if used is None:
         return None
-    secs = raw.get("limit_window_seconds") or (float(raw.get("window_minutes") or 0) * 60)
-    reset = raw.get("reset_after_seconds")
-    reset_at = raw.get("reset_at") or (time.time() + float(reset) if reset is not None else None)
-    return {"used_percent": round(float(used), 1), "window_minutes": round(float(secs or 0) / 60),
-            "reset_at": float(reset_at) if reset_at else None}
+    # A field that is not a number (null spelled as text, a date string) raised ValueError out of fetch_usage, so
+    # the limit check on the Setup card failed instead of showing the windows it could read.
+    try:
+        secs = raw.get("limit_window_seconds") or (float(raw.get("window_minutes") or 0) * 60)
+        reset = raw.get("reset_after_seconds")
+        reset_at = raw.get("reset_at") or (time.time() + float(reset) if reset is not None else None)
+        return {"used_percent": round(float(used), 1), "window_minutes": round(float(secs or 0) / 60),
+                "reset_at": float(reset_at) if reset_at else None}
+    except (TypeError, ValueError):
+        return None
 
 
 def limits_from_headers(headers: Any) -> dict[str, Any] | None:
@@ -394,9 +404,11 @@ def _limit_error(status: int, body: str, headers: dict[str, str]) -> ProviderErr
     if not isinstance(info, dict) or "usage_limit" not in str(info.get("type") or info.get("code") or ""):
         return err
     secs = info.get("resets_in_seconds")
-    if secs is None and info.get("resets_at"):
-        secs = float(info["resets_at"]) - time.time()
     try:
+        if secs is None and info.get("resets_at"):
+            # A resets_at that is not a number (a date string) raised ValueError here: the 429 reached the router
+            # as a crash, not as a usage limit, and the account was never marked as full.
+            secs = float(info["resets_at"]) - time.time()
         secs = max(60.0, float(secs)) if secs is not None else None
     except (TypeError, ValueError):
         secs = None
@@ -538,7 +550,8 @@ def login(open_url: Callable[[str], Any] | None = None, timeout: float = 300.0,
             else:
                 got["code"] = q.get("code", [""])[0]
             msg = _("Signed in; you can close this tab.") if got.get("code") else _("Sign-in failed: {error}", error=got.get("error"))
-            body = DONE_PAGE.format(msg=msg).encode()
+            # The error text comes from the redirect's query string: escape it so it can't add markup to the page.
+            body = DONE_PAGE.format(msg=html.escape(msg)).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -609,6 +622,8 @@ def to_responses(messages:list[dict[str, Any]], codex_prompt: str | None = None)
             parts.append({"type": kind, "text": c})
         elif isinstance(c, list):
             for p in c:
+                if not isinstance(p, dict):
+                    continue  # a stray string or None in a part list raised AttributeError and failed the request
                 if p.get("type") == "text" and p.get("text"):
                     parts.append({"type": kind, "text": p["text"]})
                 elif p.get("type") == "image_url" and role != "assistant":
@@ -946,7 +961,7 @@ class ChatGPTProvider(OpenAICompatProvider):
                         on_reasoning(ev["delta"])
                     elif kind in ("response.output_item.added", "response.output_item.done"):
                         item = ev.get("item") or {}
-                        if item.get("type") == "function_call":
+                        if isinstance(item, dict) and item.get("type") == "function_call":
                             cid = item.get("call_id") or item.get("id") or f"call_{len(calls)}"
                             calls[cid] = {"id": cid, "type": "function", "function": {
                                 "name": item.get("name") or "", "arguments": item.get("arguments") or ""}}
@@ -963,19 +978,22 @@ class ChatGPTProvider(OpenAICompatProvider):
                                     pass
                     elif kind in ("response.completed", "response.incomplete"):
                         completed = True
-                        resp = ev.get("response") or {}
-                        if (resp.get("incomplete_details") or {}).get("reason") == "max_output_tokens":
+                        resp = ev.get("response")
+                        resp = resp if isinstance(resp, dict) else {}  # a non-object raised AttributeError mid-answer
+                        details = resp.get("incomplete_details")
+                        if isinstance(details, dict) and details.get("reason") == "max_output_tokens":
                             finish = "length"
                         served = resp.get("model") or served
-                        u = resp.get("usage") or {}
+                        u = resp.get("usage") if isinstance(resp.get("usage"), dict) else {}
+                        cached = u.get("input_tokens_details")
                         usage = {"prompt_tokens": u.get("input_tokens", 0), "completion_tokens": u.get("output_tokens", 0),
-                                 "cached_tokens": (u.get("input_tokens_details") or {}).get("cached_tokens", 0)}
+                                 "cached_tokens": cached.get("cached_tokens", 0) if isinstance(cached, dict) else 0}
                     elif kind in ("response.failed", "error"):
                         err = (ev.get("response") or {}).get("error") or ev.get("error") or ev
                         msg = err.get("message") if isinstance(err, dict) else str(err)
                         code = str(err.get("code") or "") if isinstance(err, dict) else ""
                         if "usage_limit" in code or "rate_limit" in code:
-                            limit_err = ProviderError("rate_limit", f"ChatGPT limiti doldu: {msg}", 429)
+                            limit_err = ProviderError("rate_limit", f"ChatGPT usage limit reached: {msg}", 429)
                             limit_err.usage_limit = "usage_limit" in code  # usage limit: the account counts as full
                             raise limit_err
                         if any(h in f"{code} {msg}".lower() for h in _TOO_LARGE_HINTS):
