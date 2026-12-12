@@ -130,6 +130,9 @@ def test_save_retries_a_locked_replace_then_raises(monkeypatch):
     tries = []
 
     def flaky(self, target):
+        # Only prwatch's own file counts: a thread left over from another test can call Path.replace meanwhile.
+        if self != prwatch.store_path().with_suffix(".json.tmp"):
+            return real(self, target)
         tries.append(1)
         if fails["left"]:
             fails["left"] -= 1
