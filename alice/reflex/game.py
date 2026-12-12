@@ -273,6 +273,7 @@ def discover(chat: Chat | None, game: str, visible: list[str], board: str = "") 
 # -------------------------------------------------------------------------------------------- look and plan
 Ask = Callable[[list[dict[str, Any]]], str]  # a model that also takes images (vision role)
 LOOK_MAX_WIDTH = 2000  # pixels: a wider window is scaled down (the brain model's screenshot was being cut to 1366)
+BOARD_ERROR = "(could not read the board: "  # how look_board says the vision model failed; the text is not a board
 
 
 def image_part(img: Any, max_width: int = LOOK_MAX_WIDTH) -> dict[str, Any]:
@@ -311,7 +312,7 @@ def look_board(ask: Ask | None, game: str, image: Any, lessons: list[dict[str, A
     try:
         return ask([{"role": "user", "content": [{"type": "text", "text": prompt}, image_part(image)]}]).strip()
     except Exception as e:  # noqa: BLE001 - without a look no plan can be made; say so
-        return f"(tahta okunamadı: {str(e)[:200]})"
+        return f"{BOARD_ERROR}{str(e)[:200]})"
 
 
 def plan_move(chat: Chat | None, game: str, goal: str, board: str, lessons: list[dict[str, Any]],

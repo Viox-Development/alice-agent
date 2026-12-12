@@ -15,6 +15,13 @@ AFTER_MOVE_WAIT = 1.2  # seconds: after a move, before reading the board (animat
 SCREEN_ERROR = "(could not read the screen: "  # how _look and _look_twice say the screen could not be captured
 
 
+def unread(board: str) -> bool:
+    """Is it an error message instead of a board: the screen could not be captured, or the vision model failed?"""
+    from alice.reflex.game import BOARD_ERROR
+
+    return board.startswith((SCREEN_ERROR, BOARD_ERROR))
+
+
 class Game(Tool):
     name = "game"
     description = (
@@ -65,16 +72,16 @@ class Game(Tool):
             raise ToolError("no open game session: first action=start, game=<the game's name>")
         if action == "note":
             added = sess.add_note(note)
-            return ToolResult("not eklendi" if added else "the note is empty or already there")
+            return ToolResult("note added" if added else "the note is empty or already there")
         if action == "status":
-            return ToolResult(f"{sess.name}: {sess.turn} tur, {len(sess.lessons())} ders\n\n{sess.context()}")
+            return ToolResult(f"{sess.name}: {sess.turn} turns, {len(sess.lessons())} lessons\n\n{sess.context()}")
         if action == "end":
             ctx.state.pop(STATE_KEY, None)
             return ToolResult(f"game session closed: {sess.name}, {sess.turn} turns, {len(sess.lessons())} lessons in total; "
                               f"all under {sess.root}")
         if action == "look":
             board = self._look(ctx, sess)
-            if board.startswith(SCREEN_ERROR):
+            if unread(board):
                 return ToolResult(board, is_error=True)
             return ToolResult(board or "could not read the board (no vision model)", is_error=not board)
         if action == "play":
@@ -114,6 +121,8 @@ class Game(Tool):
             return f"could not read the first screen ({e}); lessons will build up as you play\n"
         visible = [i.label for i in scr.items]
         board = self._read_board(ctx, sess, scr.image)
+        if unread(board):
+            board = ""  # the vision model failed: discovery goes by the texts on screen (an error is not a board)
         found = discover(self._chat(ctx, "brain", 1500), sess.name, visible, board)
         n = sess.apply(found, source="prior", seen_texts=visible)["add"]
         identified = " ".join(str(found.get("identified") or "").split())[:120]
@@ -154,9 +163,11 @@ class Game(Tool):
             # Started on a menu or game unidentified; if a board/map is visible now, the main model re-identifies it.
             self._discover(ctx, sess)
         board, board2 = self._look_twice(ctx, sess)
-        if board.startswith(SCREEN_ERROR):
+        if unread(board):
             # The planner used to get the error text as the board and could invent a move (and click it) from it.
             return ToolResult(f"no move could be chosen: {board}", is_error=True)
+        if unread(board2):
+            board2 = ""  # a failed second reading is not a reading that disagrees with the first
         recent = [f"turn {t['turn']}: {t['summary']}" for t in sess.turns()[-3:] if t.get("summary")]
         plan = plan_move(self._chat(ctx, "brain", 600), sess.name, goal, board, sess.lessons(), recent, board2)
         if not plan:
@@ -193,7 +204,7 @@ class Game(Tool):
             # in Solitaire a card was drawn but read as "unchanged" before the table-opening animation ended.
             time.sleep(AFTER_MOVE_WAIT)
             board_after = self._look(ctx, sess)
-            if board_after.startswith(SCREEN_ERROR):
+            if unread(board_after):
                 ctx.emit(board_after)
                 board_after = ""  # an error message is not the board: reflect judges by what it saw while playing
         visible = [i.label for i in (agent.last.items if agent.last else [])]
@@ -212,9 +223,9 @@ class Game(Tool):
                                              if status == "failed" else "")
         lessons = (f"lessons: +{learned['add'] + sure['add']} new, {learned['confirm']} confirmed, "
                    f"{learned['contradict']} contradicted, {learned['edit']} corrected")
-        head = f"tur {row['turn']} ({sess.name})\n"
+        head = f"turn {row['turn']} ({sess.name})\n"
         if intent:
-            head += (f"hamle: {intent['move']}\nneden: {intent.get('why', '')}\nbeklenen: {intent.get('expect', '')}"
+            head += (f"move: {intent['move']}\nwhy: {intent.get('why', '')}\nexpected: {intent.get('expect', '')}"
                      "\n")
         tail = f"\nboard now:\n{board_after[:BOARD_SHOWN]}" if board_after else ""
         return ToolResult(f"{head}{res.report()}\nsummary: {summary}\n{lessons}" + ("\n" + verdict if verdict else "")

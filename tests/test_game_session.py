@@ -430,7 +430,7 @@ def test_game_tool_discovers_plays_and_learns(monkeypatch, tmp_path):
     lessons = {x["do"]: x for x in GameSession.open(tmp_path, "Hiç Görülmemiş Oyun").lessons()}
     assert lessons["Begin here."]["source"] == "seen"
     assert any(d.startswith("Clicking 'Exit' changes nothing") for d in lessons)
-    assert "2 ders" in tool.run(ctx, "status").text
+    assert "2 lessons" in tool.run(ctx, "status").text
     assert "1 turns" in tool.run(ctx, "end").text and STATE_KEY not in ctx.state
 
 
@@ -458,7 +458,7 @@ def test_look_board_sends_window_image_and_rules():
     def broken(messages):
         raise RuntimeError("kota")
 
-    assert look_board(broken, "G", frame(), []).startswith("(tahta okunamadı")
+    assert look_board(broken, "G", frame(), []) == "(could not read the board: kota)"
 
 
 def test_plan_move_uses_board_rules_and_checks_answer():
@@ -557,7 +557,7 @@ def test_game_tool_play_looks_plans_acts_and_learns_rules(monkeypatch, tmp_path)
     assert goal == "Click the 4 of clubs" and "Expected: 4 moves onto 5" in notes  # Jev makes the planned move
     assert calls == ["vision", "vision", "brain", "vision", "fast"]  # two reads, plan, (play), look again, compare
     assert "Second, independent reading of the same board:\nColumn 3: 4 of spades" in planned[0]
-    assert "hamle: Click the 4 of clubs" in r and "board now:\nColumn 6: 5 of diamonds, 4 of clubs." in r
+    assert "move: Click the 4 of clubs" in r and "board now:\nColumn 6: 5 of diamonds, 4 of clubs." in r
     assert "1 confirmed" in r
     (rule,) = [x for x in GameSession.open(tmp_path, "Solitaire").lessons() if x["kind"] == "rule"]
     assert rule["source"] == "seen" and rule["score"] == 1  # rule confirmed by playing
