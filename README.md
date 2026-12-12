@@ -271,6 +271,9 @@ Other commands: `alice voice`, `alice phone`, `alice watch`, `alice connect`, `a
 `alice plugins`, `alice reflex`, `alice dcs`, `alice eval`. Every command accepts `--help`. More in
 [docs/guide/terminal.md](docs/guide/terminal.md).
 
+Shell completion for sub-command names: `source <(alice completion bash)`, `alice completion zsh > ~/.zsh/completions/_alice`
+(add that folder to `fpath`), or `alice completion powershell | Out-String | Invoke-Expression`.
+
 In the REPL: `/help`, `/plan`, `/mode plan|ask|auto|yolo` (or Shift+Tab), `/model`, `/think`, `/memory`, `/mcp`,
 `/tools`, `/usage`, `/sessions`, `/resume`, `/rewind`, `/compact`, `/update`.
 
