@@ -380,19 +380,19 @@ class LoadTools(Tool):
         wanted = set(groups)
         unknown = wanted - known
         if unknown:
-            raise ToolError(f"bilinmeyen grup: {', '.join(sorted(unknown))}. Gruplar: {', '.join(groups_)}")
+            raise ToolError(f"unknown group: {', '.join(sorted(unknown))}. Groups: {', '.join(groups_)}")
         enabled: set[str] = ctx.state.setdefault("tool_groups", set())
         enabled |= wanted
         names = sorted(n for g in wanted if g in groups_ for n in groups_[g][0])
         names += sorted(g for g in wanted if g.startswith("mcp:"))
-        text = f"açıldı: {', '.join(names)}"
+        text = f"opened: {', '.join(names)}"
         agent = ctx.state.get("agent")
         deferred = agent.deferred_tools() if agent is not None and hasattr(agent, "deferred_tools") else set()
         if deferred:
-            # Önbellek sıcak: tanımlar araç listesine sonra girer (listeyi değiştirmek bütün konuşmayı önbelleğe
-            # yeniden yazdırır). Model parametreleri buradan görüp aracı adıyla çağırabilir.
+            # The cache is warm: the definitions join the tool list later (changing the list rewrites the whole
+            # conversation into the cache). The model sees the parameters here and can call the tool by name.
             specs = [agent.tools[n].spec()["function"] for n in sorted(deferred) if n in agent.tools]
-            text += ("\nTanımlar (araçlar adıyla çağrılabilir):\n"
+            text += ("\nDefinitions (call these tools by name):\n"
                      + "\n".join(json.dumps({"name": s.get("name"), "description": s.get("description"),
                                              "parameters": s.get("parameters")}, ensure_ascii=False) for s in specs))
         return ToolResult(text)
