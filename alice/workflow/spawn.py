@@ -138,13 +138,22 @@ def _prompt(call: "AgentCall") -> str:
 
 
 def _json_answer(text: str) -> Any:
-    """The object in a plain-text answer (a model that wrote the JSON instead of calling return_result), else None."""
-    m = re.search(r"\{.*\}", text or "", re.S)
-    try:
-        value = json.loads(m.group(0)) if m else None
-    except ValueError:
-        return None
-    return value if isinstance(value, dict) else None
+    """The object in a plain-text answer (a model that wrote the JSON instead of calling return_result), else None. The
+    first "{" that starts a whole object counts: text around it may hold braces of its own ("{name} is filled in")."""
+    decode = json.JSONDecoder().raw_decode
+    text = text or ""
+    start = text.find("{")
+    for _ in range(50):  # each try reads at most the rest of the text: bounded for answers full of braces
+        if start < 0:
+            return None
+        try:
+            value, _end = decode(text, start)
+        except ValueError:
+            value = None
+        if isinstance(value, dict):
+            return value
+        start = text.find("{", start + 1)
+    return None
 
 
 class Spawner:

@@ -99,8 +99,31 @@ def _cost(pattern: str, length: int) -> float:
 
 
 def _python(pattern: str) -> str:
-    """JSON Schema means ECMA patterns: "$" is the very end (Python's also matches before a final newline)."""
-    return re.sub(r"(?<!\\)((?:\\\\)*)\$$", r"\1\\Z", pattern)
+    """JSON Schema means ECMA patterns: "$" is the very end (Python's also matches before a final newline). Every "$"
+    that is an anchor counts, not only the last character: ^a$|^b$ must not take "a\\n" either."""
+    out, i, in_class = [], 0, False
+    while i < len(pattern):
+        c = pattern[i]
+        if c == "\\":  # an escape stays as it is, inside a class too
+            out.append(pattern[i:i + 2])
+            i += 2
+            continue
+        if in_class:
+            in_class = c != "]"
+        elif c == "[":
+            in_class = True
+            out.append(c)
+            i += 1
+            for lead in ("^", "]"):  # [^]...] and []...]: Python reads this "]" as a character, not the end
+                if pattern[i:i + 1] == lead:
+                    out.append(lead)
+                    i += 1
+            continue
+        elif c == "$":
+            c = "\\Z"
+        out.append(c)
+        i += 1
+    return "".join(out)
 
 
 _SEARCH = ("import json, re, sys\np, s = json.loads(sys.stdin.buffer.read())\n"
