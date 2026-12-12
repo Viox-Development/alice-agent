@@ -39,13 +39,13 @@ def test_notes_undo_removes_the_last_note(ctx):
     notes.add("first")
     notes.add("second")
     text = Notes().run(ctx, action="undo").text
-    assert "second" in text
+    assert text == "deleted: second"
     assert [n.text for n in notes.all_notes()] == ["first"]
 
 
 def test_notes_undo_with_no_notes(ctx):
     res = Notes().run(ctx, action="undo")
-    assert not res.is_error and res.text
+    assert not res.is_error and res.text == "no note to delete"
 
 
 def test_notes_search_by_words_and_dates(ctx):
