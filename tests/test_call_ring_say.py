@@ -219,7 +219,7 @@ def test_model_error_in_a_turn_keeps_the_call_and_asks_again(setup):
     chat.agent.run_turn = broken
     state.calls.say(cid, "hava nasıl")
     info, seen = wait_for(events, lambda e: e["type"] == "info")
-    assert info["text"] == "arama: bağlantı koptu"
+    assert info["text"] == "call: bağlantı koptu"
     done, more = wait_for(events, lambda e: e["type"] == "call_turn_done")
     assert done["turn"] == 1 and not done["end"]
     spoken = [e["text"] for e in seen + more if e["type"] == "call_audio"]
@@ -395,7 +395,7 @@ def test_live_call_reconnects_after_a_dropped_connection(setup, monkeypatch):
     monkeypatch.setattr(FailingRealtime, "errors", ["bağlantı koptu"])
     cid, c, rt = _live(state, tts, FailingRealtime)
     info, _ = wait_for(events, lambda e: e["type"] == "info")
-    assert info["text"] == "arama: bağlantı koptu"
+    assert info["text"] == "call: bağlantı koptu"
     assert _until(lambda: len(rt.firsts) == 2)
     # The dropped session may not have said the greeting yet, so the reconnect sends the opening again.
     assert "greeting" in rt.firsts[0] and rt.firsts[1] == rt.firsts[0]

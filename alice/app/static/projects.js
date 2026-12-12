@@ -136,7 +136,7 @@ function drawProjects() {
   if (!rows.length) { nav.appendChild(el("div", "side-empty small", _("No projects yet"))); return; }
   for (const p of rows.slice(0, 30)) {
     const b = el("button", "proj-row" + (S.proj && S.proj.id === p.id ? " active" : ""));
-    b.title = `${p.goal || p.title}\n${PROJ_ST[p.status] || p.status} · ${(p.members || []).length} ajan`;
+    b.title = `${p.goal || p.title}\n${PROJ_ST[p.status] || p.status} · ${_("{n} agents", { n: (p.members || []).length })}`;
     b.append(el("i", "dot st-" + p.status), el("span", "pt", p.title || _("(untitled)")));
     const rev = (p.members || []).filter((m) => m.status === "review").length;
     if (p.questions) b.appendChild(el("span", "badge ask", "?"));
@@ -1382,7 +1382,7 @@ function projectDialog(project) {
       for (const t of rows) {
         const c = el("span", "chip-btn tpl");
         const b = el("button", "", t.name);
-        b.title = `${(t.agents || []).length} ajan · ${(t.goal || "").slice(0, 120)}`;
+        b.title = `${_("{n} agents", { n: (t.agents || []).length })} · ${(t.goal || "").slice(0, 120)}`;
         b.addEventListener("click", () => fill(t));
         const x = el("button", "x", "×"); x.title = _("Delete the template");
         x.addEventListener("click", async () => { await api("/api/project/template/delete", { name: t.name }); c.remove(); });

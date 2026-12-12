@@ -358,7 +358,7 @@ class CallManager:
             except Exception as e:  # noqa: BLE001 - keep call from dropping
                 reply = ""
                 self._say(c, _("Something went wrong, could you say that again?"), turn)
-                self.publish({"type": "info", "text": f"arama: {e}"})
+                self.publish({"type": "info", "text": _("call: {error}", error=e)})
             finally:
                 chat.queued = False
             sp = box.pop("s", None)
@@ -497,7 +497,7 @@ class CallManager:
                     first, fails = "", 0
                 except Exception as e:  # noqa: BLE001 - connection lost: reconnect, if fails fall back to legacy path
                     fails += 1
-                    self.publish({"type": "info", "text": f"arama: {e}"})
+                    self.publish({"type": "info", "text": _("call: {error}", error=e)})
                     low = str(e).lower()
                     if fails >= 3 or "quota" in low or "limit" in low:
                         self._fallback(c)

@@ -570,7 +570,7 @@ function githubPicker(err) {
       const b = el("button", "list-row gh-row");
       const l = el("span", "l", r.full_name);
       if (r.description) l.title = r.description;
-      b.append(l, el("span", "r" + (r.local ? " ok" : ""), r.local ? "bilgisayarda" : r.private ? "gizli" : ""));
+      b.append(l, el("span", "r" + (r.local ? " ok" : ""), r.local ? _("on this computer") : r.private ? _("private") : ""));
       b.addEventListener("click", async () => {
         list.querySelectorAll("button").forEach((x) => (x.disabled = true));
         note.textContent = r.local ? _("Updating {repo}…", { repo: r.full_name }) : _("Cloning {repo}…", { repo: r.full_name });
@@ -1425,7 +1425,7 @@ function systemPane(pane) {
       _("Turning it on restarts the core, which starts listening to the microphone.") + (v.ptt_key ? _(" Push-to-talk key: {key}.", { key: keyName(v.ptt_key) }) : ""),
       segmented([[true, _("On")], [false, _("Off")]], !!v.enabled, (on) => act("voice", { on }, on ? _("voice assistant starting") : _("voice assistant turned off")))));
     const ok = (x) => x ? "✓" : "✗";
-    body.appendChild(setRow(_("Microphone"), (v.mic ? "bulundu" : _("not found")) + _(" · speech to text: ") + ((v.stt || []).join(", ") || _("none (enter a Groq or Gemini key)")),
+    body.appendChild(setRow(_("Microphone"), (v.mic ? _("found") : _("not found")) + _(" · speech to text: ") + ((v.stt || []).join(", ") || _("none (enter a Groq or Gemini key)")),
       el("span", "chk " + (v.mic ? "ok" : "fail"), ok(v.mic))));
     body.appendChild(mic);
     // Paketler
@@ -2932,7 +2932,7 @@ function showProjects() {
       const r = el("button", "card-row");
       const l = el("span", "l");
       l.append(el("b", "", p.title || _("(untitled)")), el("small", "", p.goal || ""));
-      r.append(el("i", "dot st-" + p.status), l, el("span", "r", `${PROJ_ST[p.status] || p.status} · ${(p.members || []).length} ajan · ${relTime(p.updated || p.created)}`));
+      r.append(el("i", "dot st-" + p.status), l, el("span", "r", `${PROJ_ST[p.status] || p.status} · ${_("{n} agents", { n: (p.members || []).length })} · ${relTime(p.updated || p.created)}`));
       r.addEventListener("click", () => openProject(p.id));
       list.appendChild(r);
     }
@@ -2965,7 +2965,7 @@ async function drawOnboarding() {
   box.replaceChildren();
   const head = el("div", "ob-head");
   const t = el("div");
-  t.append(el("b", "", _("Getting started")), el("small", "", `${done}/${steps.length} tamam`));
+  t.append(el("b", "", _("Getting started")), el("small", "", _("{done}/{total} done", { done, total: steps.length })));
   const bar = el("i", "ob-bar"); const fill = el("i"); fill.style.width = (100 * done / steps.length) + "%"; bar.appendChild(fill);
   const x = iconAct(IC.x, _("Hide"), () => { try { localStorage.setItem("alice.onboard", "0"); } catch { /* yok */ } box.hidden = true; });
   head.append(t, bar, x);
