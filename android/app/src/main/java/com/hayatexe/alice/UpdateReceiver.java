@@ -6,7 +6,7 @@ import android.content.Intent;
 import android.content.pm.PackageInstaller;
 import android.os.Build;
 
-/** Paket kurucunun cevabı: Android onay isterse onayı aç (uygulama önündeyse) ya da bildirimle sor. */
+/** The package installer's answer: if Android wants confirmation, open it (when the app is in front) or ask with a notification. */
 public class UpdateReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent i) {
@@ -22,22 +22,21 @@ public class UpdateReceiver extends BroadcastReceiver {
                     c.startActivity(confirm);
                     return;
                 } catch (Exception ignored) {
-                    // arka plandan açılamadı: bildirime düş
+                    // couldn't open it from the background: fall back to a notification
                 }
             }
-            Updater.notify(c, "ALICE güncellemesi hazır", "Kurmak için dokun.", confirm);
+            Updater.notify(c, c.getString(R.string.update_ready_title), c.getString(R.string.update_ready_body), confirm);
         } else if (status == PackageInstaller.STATUS_FAILURE_CONFLICT || status == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE) {
-            Updater.notify(c, "ALICE güncellenemedi",
-                    "Yeni sürüm farklı bir anahtarla imzalanmış. Uygulamayı bir kez silip bilgisayardaki QR'den yeniden kur.", null);
+            Updater.notify(c, c.getString(R.string.update_failed_title), c.getString(R.string.update_conflict_body), null);
         } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {
-            // Kullanıcı onay ekranında "İptal"e bastı: bir sonraki kontrolde yeniden sorulur.
-            Updater.notify(c, "ALICE güncellemesi iptal edildi", "Ayarlar → Uygulama'dan yeniden başlatabilirsin.", null);
+            // The user pressed "Cancel" on the confirmation screen: it is asked again at the next check.
+            Updater.notify(c, c.getString(R.string.update_cancelled_title), c.getString(R.string.update_cancelled_body), null);
         } else if (status != PackageInstaller.STATUS_SUCCESS) {
-            // Eskiden diğer hatalar sessizce yutuluyordu: kullanıcı neden güncellenmediğini hiç görmüyordu (#461).
+            // Other failures used to be swallowed silently: the user never saw why it didn't update (#461).
             String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-            Updater.notify(c, "ALICE güncellenemedi",
-                    "Android kurulumu tamamlamadı (" + status + (msg != null && !msg.isEmpty() ? ": " + msg : "") + ").", null);
+            Updater.notify(c, c.getString(R.string.update_failed_title),
+                    c.getString(R.string.update_install_failed, status + (msg != null && !msg.isEmpty() ? ": " + msg : "")), null);
         }
-        // STATUS_SUCCESS: Android uygulamayı yeniden başlatır, BootReceiver (MY_PACKAGE_REPLACED) servisi açar.
+        // STATUS_SUCCESS: Android restarts the app, and BootReceiver (MY_PACKAGE_REPLACED) starts the service.
     }
 }

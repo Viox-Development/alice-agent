@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="tr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -17,19 +17,34 @@
 </style>
 </head>
 <body>
-  <h1>Bilgisayara ulaşılamıyor</h1>
+  <h1 data-t="title">Can't reach the computer</h1>
   <p id="host"></p>
   <ul>
-    <li>Bilgisayar açık ve ALICE çalışıyor mu?</li>
-    <li>Telefon ve bilgisayar aynı Wi-Fi'de mi?</li>
-    <li>Bilgisayarın IP adresi değişmiş olabilir: bağlantıyı yeniden kur.</li>
+    <li data-t="on">Is the computer on and ALICE running?</li>
+    <li data-t="wifi">Are the phone and the computer on the same Wi-Fi?</li>
+    <li data-t="ip">The computer's IP address may have changed: set up the connection again.</li>
   </ul>
-  <button class="p" onclick="AliceNative.retry()">Yeniden dene</button>
-  <button onclick="AliceNative.reconfigure()">Bağlantıyı değiştir</button>
+  <button class="p" data-t="retry" onclick="AliceNative.retry()">Try again</button>
+  <button data-t="change" onclick="AliceNative.reconfigure()">Change the connection</button>
   <small id="why"></small>
   <script>
+    // English by default; Turkish on a phone set to Turkish, like the app's own texts (res/values-tr).
+    const TR = {
+      title: "Bilgisayara ulaşılamıyor",
+      on: "Bilgisayar açık ve ALICE çalışıyor mu?",
+      wifi: "Telefon ve bilgisayar aynı Wi-Fi'de mi?",
+      ip: "Bilgisayarın IP adresi değişmiş olabilir: bağlantıyı yeniden kur.",
+      retry: "Yeniden dene",
+      change: "Bağlantıyı değiştir",
+      address: "Adres: ",
+    };
+    const tr = (navigator.language || "").toLowerCase().startsWith("tr");
+    if (tr) {
+      document.documentElement.lang = "tr";
+      document.querySelectorAll("[data-t]").forEach(el => { el.textContent = TR[el.dataset.t]; });
+    }
     const q = new URLSearchParams(location.search);
-    document.getElementById("host").textContent = q.get("host") ? "Adres: " + q.get("host") : "";
+    document.getElementById("host").textContent = q.get("host") ? (tr ? TR.address : "Address: ") + q.get("host") : "";
     document.getElementById("why").textContent = q.get("why") || "";
     setTimeout(() => AliceNative.retry(), 15000);
   </script>

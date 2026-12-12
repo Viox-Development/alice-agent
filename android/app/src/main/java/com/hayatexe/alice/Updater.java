@@ -27,15 +27,16 @@ import java.net.URL;
 import java.security.MessageDigest;
 
 /**
- * Kendini güncelleme. Bilgisayar GitHub'daki son APK'yı indirip /api/phone/app.apk'den verir (alice/app/phone_apk.py).
- * Uygulama ara ara sürümü sorar; yeniyse indirir, özetini (SHA-256) doğrular ve Android'in paket kurucusuyla kurar.
- * Android 12 ve sonrasında uygulama kendini sormadan güncelleyebilir; daha eskilerde ya da Android sorarsa
- * "Güncelle" onayı çıkar. "Bilinmeyen uygulamaları yükle" izni bir kez verilir.
+ * Self-update. The computer downloads the latest APK from GitHub and serves it at /api/phone/app.apk
+ * (alice/app/phone_apk.py). Now and then the app asks for the version; if it is newer it downloads it, checks its
+ * checksum (SHA-256) and installs it with Android's package installer. On Android 12 and later the app can update
+ * itself without asking; on older versions, or if Android asks, an "Update" confirmation appears. The "Install unknown
+ * apps" permission is given once.
  */
 final class Updater {
     static final int ID_UPDATE = 3;
     private static final long EVERY_MS = 3 * 3600 * 1000L;
-    // Bilgisayar uyuyordu ya da ağ yoktu: 3 saat değil, 15 dakika sonra yeniden dene (#461).
+    // The computer was asleep or there was no network: try again in 15 minutes, not 3 hours (#461).
     private static final long RETRY_MS = 15 * 60 * 1000L;
     private static volatile boolean busy;
     private static volatile long lastCheck;
@@ -51,12 +52,12 @@ final class Updater {
         }
     }
 
-    /** Arka planda kontrol et. force: zaman sınırına bakma (kullanıcı "Güncelle"ye bastı). */
+    /** Check in the background. force: ignore the time limit (the user pressed "Update"). */
     static void check(Context c, boolean force) {
         Context app = c.getApplicationContext();
         if (!Prefs.configured(app)) return;
         if (busy) {
-            if (force) toast(app, "Güncellemeye zaten bakılıyor…");
+            if (force) toast(app, app.getString(R.string.update_busy));
             return;
         }
         long now = System.currentTimeMillis();
@@ -67,9 +68,9 @@ final class Updater {
             try {
                 run(app, force);
             } catch (Exception e) {
-                // bilgisayar kapalı ya da indirme yarıda kaldı: 15 dakika sonra yeniden
+                // the computer is off or the download stopped halfway: again in 15 minutes
                 lastCheck = System.currentTimeMillis() - EVERY_MS + RETRY_MS;
-                if (force) toast(app, "Güncellenemedi: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
+                if (force) toast(app, app.getString(R.string.update_failed, e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
             } finally {
                 busy = false;
             }
@@ -77,16 +78,16 @@ final class Updater {
     }
 
     private static void run(Context c, boolean interactive) throws Exception {
-        // refresh=1: bilgisayar önce GitHub'daki android-apk dalını çeker, sonra cevap verir. Eskiden önce cevap verip
-        // sonra çekiyordu: yeni sürümden sonraki ilk soru hep eski sürümü görüyordu ve telefon 3 saat bekliyordu (#461).
+        // refresh=1: the computer first pulls the android-apk branch from GitHub, then answers. It used to answer first and
+        // pull after: the first question after a new release always saw the old version and the phone waited 3 hours (#461).
         JSONObject info = new JSONObject(getInfo(c));
         long remote = info.optLong("version_code", 0);
         String name = info.optString("version_name");
         if (remote <= versionCode(c)) {
             if (interactive) {
                 String err = info.optString("error");
-                if (remote <= 0) toast(c, "Bilgisayarda telefon uygulaması yok" + (err.isEmpty() ? "" : ": " + err));
-                else toast(c, "Uygulama güncel (" + name + ")" + (err.isEmpty() ? "" : ". Bilgisayar yeni sürüme bakamadı: " + err));
+                if (remote <= 0) toast(c, c.getString(R.string.update_no_app) + (err.isEmpty() ? "" : ": " + err));
+                else toast(c, c.getString(R.string.update_current, name) + (err.isEmpty() ? "" : ". " + c.getString(R.string.update_check_failed, err)));
             }
             return;
         }
@@ -94,20 +95,19 @@ final class Updater {
             Intent s = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.getPackageName()));
             s.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             if (interactive && MainActivity.visible) c.startActivity(s);
-            else notify(c, "ALICE güncellemesi var (" + name + ")",
-                    "Kendini güncelleyebilmesi için bir kez izin ver: dokun, \"Bu kaynaktan izin ver\"i aç.", s);
+            else notify(c, c.getString(R.string.update_available, name), c.getString(R.string.update_permission), s);
             return;
         }
-        if (interactive) toast(c, "Güncelleme indiriliyor (" + name + ")…");
+        if (interactive) toast(c, c.getString(R.string.update_downloading, name));
         File apk = download(c, info.optString("sha256"));
-        if (interactive) toast(c, "Güncelleme kuruluyor…");
+        if (interactive) toast(c, c.getString(R.string.update_installing));
         install(c, apk);
     }
 
     private static String getInfo(Context c) throws IOException {
         HttpURLConnection h = (HttpURLConnection) new URL(Prefs.base(c) + "/api/phone/app?refresh=1").openConnection();
         h.setConnectTimeout(6000);
-        h.setReadTimeout(120000);  // bilgisayar yeni APK'yı GitHub'dan indiriyor olabilir
+        h.setReadTimeout(120000);  // the computer may be downloading the new APK from GitHub
         h.setRequestProperty("X-Alice-Token", Prefs.token(c));
         try {
             if (h.getResponseCode() != 200) throw new IOException("HTTP " + h.getResponseCode());
@@ -123,7 +123,7 @@ final class Updater {
         }
     }
 
-    /** Kullanıcı "Güncelle"ye bastıysa sonucu söyle (arka plan iş parçacığından). */
+    /** If the user pressed "Update", tell them the result (from a background thread). */
     static void toast(Context c, String text) {
         new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(c, text, Toast.LENGTH_LONG).show());
     }
@@ -151,7 +151,7 @@ final class Updater {
         if (!sha256.isEmpty() && !sha256.equalsIgnoreCase(hex.toString())) {
             //noinspection ResultOfMethodCallIgnored
             out.delete();
-            throw new IOException("APK özeti tutmuyor (indirme bozuk)");
+            throw new IOException(c.getString(R.string.update_bad_hash));
         }
         return out;
     }

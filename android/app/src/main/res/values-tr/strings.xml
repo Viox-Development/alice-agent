@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Turkish texts for phones set to Turkish; keep the keys in step with values/strings.xml. -->
+<resources>
+    <string name="ch_calls">Aramalar</string>
+    <string name="ch_calls_desc">ALICE seni aradığında çalar</string>
+    <string name="call_incoming">ALICE arıyor</string>
+    <string name="call_decline">Reddet</string>
+    <string name="call_answer">Aç</string>
+    <string name="call_missed">Cevapsız arama: ALICE</string>
+    <string name="ch_status">Bağlantı</string>
+    <string name="ch_status_desc">ALICE\'e bağlı olduğunu gösteren sessiz bildirim</string>
+    <string name="ch_ask">Onay ve sorular</string>
+    <string name="ch_ask_desc">ALICE izin istediğinde ya da soru sorduğunda</string>
+    <string name="ch_alerts">Uyarılar</string>
+    <string name="ch_alerts_desc">Bilgisayardaki önemli uyarılar</string>
+    <string name="connecting">Bağlanıyor…</string>
+    <string name="status_connected">Bağlı · onay ve uyarılar burada görünür</string>
+    <string name="status_connected_relay">Bağlı (internet üzerinden) · onay ve uyarılar burada görünür</string>
+    <string name="status_unreachable">Bilgisayara ulaşılamıyor, yeniden deneniyor</string>
+    <string name="perm_send">Gönder</string>
+    <string name="perm_allow">İzin ver</string>
+    <string name="perm_deny">Reddet</string>
+    <string name="perm_what_send">Şunu göndereceğim:</string>
+    <string name="perm_what_command">Şu komutu çalıştırmak istiyorum:</string>
+    <string name="perm_what_do">Şunu yapmak istiyorum:</string>
+    <string name="perm_title_send">ALICE bir şey gönderecek</string>
+    <string name="perm_title">ALICE izin istiyor</string>
+    <string name="ask_title">ALICE soruyor</string>
+    <string name="project_question">Projede bir soru var</string>
+    <string name="action_allowed">İzin verildi</string>
+    <string name="action_denied">Reddedildi</string>
+    <string name="action_failed">olmadı</string>
+    <string name="call_declined">Arama reddedildi</string>
+    <string name="unreachable">Bilgisayara ulaşılamadı</string>
+    <string name="update_ready_title">ALICE güncellemesi hazır</string>
+    <string name="update_ready_body">Kurmak için dokun.</string>
+    <string name="update_failed_title">ALICE güncellenemedi</string>
+    <string name="update_conflict_body">Yeni sürüm farklı bir anahtarla imzalanmış. Uygulamayı bir kez silip bilgisayardaki QR\'den yeniden kur.</string>
+    <string name="update_cancelled_title">ALICE güncellemesi iptal edildi</string>
+    <string name="update_cancelled_body">Ayarlar → Uygulama\'dan yeniden başlatabilirsin.</string>
+    <string name="update_install_failed" formatted="true">Android kurulumu tamamlamadı (%1$s).</string>
+    <string name="update_busy">Güncellemeye zaten bakılıyor…</string>
+    <string name="update_failed" formatted="true">Güncellenemedi: %1$s</string>
+    <string name="update_no_app">Bilgisayarda telefon uygulaması yok</string>
+    <string name="update_current" formatted="true">Uygulama güncel (%1$s)</string>
+    <string name="update_check_failed" formatted="true">Bilgisayar yeni sürüme bakamadı: %1$s</string>
+    <string name="update_available" formatted="true">ALICE güncellemesi var (%1$s)</string>
+    <string name="update_permission">Kendini güncelleyebilmesi için bir kez izin ver: dokun, \"Bu kaynaktan izin ver\"i aç.</string>
+    <string name="update_downloading" formatted="true">Güncelleme indiriliyor (%1$s)…</string>
+    <string name="update_installing">Güncelleme kuruluyor…</string>
+    <string name="update_bad_hash">APK özeti tutmuyor (indirme bozuk)</string>
+    <string name="crash_title">ALICE son açılışta çöktü</string>
+    <string name="crash_body">Hatanın ayrıntısını kopyalayıp ALICE\'e (ya da geliştiriciye) gönderirsen sebebi bulunur.</string>
+    <string name="crash_clip">ALICE çökme</string>
+    <string name="copy">Kopyala</string>
+    <string name="close">Kapat</string>
+    <string name="setup_change">Bağlantıyı değiştir</string>
+    <string name="setup_title">ALICE\'e bağlan</string>
+    <string name="setup_help">Bilgisayarda ALICE açıkken terminalde \"alice phone\" yaz (ya da Ayarlar\'da telefonu aç). Bir QR kod ve adres çıkar. QR\'yi okut ya da adresi buraya yapıştır. Telefon ve bilgisayar aynı Wi-Fi\'de olmalı.</string>
+    <string name="setup_scan">QR kodu okut</string>
+    <string name="setup_or">ya da adresi yapıştır</string>
+    <string name="setup_paste">Panodan yapıştır</string>
+    <string name="setup_connect">Bağlan</string>
+    <string name="setup_scan_prompt">Bilgisayardaki ALICE QR kodunu çerçeveye al</string>
+    <string name="setup_scan_failed" formatted="true">QR okuyucu açılamadı (%1$s). Adresi yapıştırarak bağlanabilirsin.</string>
+    <string name="setup_no_camera">Kamera izni verilmedi. QR yerine bilgisayardaki adresi yapıştırarak bağlanabilirsin.</string>
+    <string name="setup_bad_url">Bu bir ALICE adresine benzemiyor. \"alice phone\"un gösterdiği adresin tamamını yapıştır (…/m?t=… ile biter).</string>
+    <string name="setup_unreachable" formatted="true">Bilgisayara ulaşılamadı (%1$s). Aynı Wi-Fi\'de misin, ALICE açık mı, güvenlik duvarı izin veriyor mu?</string>
+    <string name="setup_connected">Bağlandı</string>
+    <string name="setup_connected_host" formatted="true">Bağlandı: %1$s</string>
+    <string name="speech_unavailable">Telefonda konuşma tanıma yok (Google uygulaması gerekli)</string>
+    <string name="speech_no_match">Bir şey duyamadım</string>
+    <string name="speech_network">Konuşma tanıma için internet gerekli</string>
+    <string name="speech_error" formatted="true">Ses anlaşılamadı (%1$s)</string>
+    <string name="net_none">ağ yok</string>
+    <string name="net_mobile">mobil veri</string>
+    <string name="net_connected">bağlı</string>
+</resources>

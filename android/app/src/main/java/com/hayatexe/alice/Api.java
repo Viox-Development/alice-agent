@@ -10,7 +10,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
-/** Bilgisayardaki ALICE'e kısa istekler (bildirimdeki "İzin ver" gibi). Ana iş parçacığında çağrılmaz. */
+/** Short requests to ALICE on the computer (like "Allow" in a notification). Never called on the main thread. */
 final class Api {
     private Api() {}
 

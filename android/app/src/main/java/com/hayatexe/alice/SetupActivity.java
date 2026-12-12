@@ -26,8 +26,8 @@ import com.journeyapps.barcodescanner.ScanOptions;
 import org.json.JSONObject;
 
 /**
- * İlk açılış: bilgisayardaki ALICE'e bağlan. Bilgisayarda "alice phone" bir adres ve QR kod gösterir;
- * QR okutulur ya da adres yapıştırılır. Kaydetmeden önce bağlantı denenir.
+ * First launch: connect to ALICE on the computer. On the computer "alice phone" shows an address and a QR code;
+ * scan the QR code or paste the address. The connection is tried before it is saved.
  */
 public class SetupActivity extends Activity {
     private static final int REQ_SCAN = 21;
@@ -53,19 +53,18 @@ public class SetupActivity extends Activity {
         logo.setImageResource(R.mipmap.ic_launcher_round);
         col.addView(logo, new LinearLayout.LayoutParams(dp(64), dp(64)));
 
-        TextView h = text(getIntent().getBooleanExtra("change", false) ? "Bağlantıyı değiştir" : "ALICE'e bağlan", 28, true, R.color.text);
+        TextView h = text(getString(getIntent().getBooleanExtra("change", false) ? R.string.setup_change : R.string.setup_title), 28, true, R.color.text);
         h.setPadding(0, dp(20), 0, dp(8));
         col.addView(h);
-        col.addView(text("Bilgisayarda ALICE açıkken terminalde \"alice phone\" yaz (ya da Ayarlar'da telefonu aç). "
-                + "Bir QR kod ve adres çıkar. QR'yi okut ya da adresi buraya yapıştır. Telefon ve bilgisayar aynı Wi-Fi'de olmalı.", 15, false, R.color.muted));
+        col.addView(text(getString(R.string.setup_help), 15, false, R.color.muted));
 
-        Button scan = button("QR kodu okut", true);
+        Button scan = button(getString(R.string.setup_scan), true);
         scan.setOnClickListener(v -> scan());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
         lp.topMargin = dp(28);
         col.addView(scan, lp);
 
-        TextView or = text("ya da adresi yapıştır", 13, false, R.color.muted);
+        TextView or = text(getString(R.string.setup_or), 13, false, R.color.muted);
         or.setGravity(Gravity.CENTER);
         or.setPadding(0, dp(20), 0, dp(8));
         col.addView(or);
@@ -82,7 +81,7 @@ public class SetupActivity extends Activity {
         if (Prefs.configured(this)) field.setText(Prefs.appUrl(this));
         col.addView(field, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        Button paste = button("Panodan yapıştır", false);
+        Button paste = button(getString(R.string.setup_paste), false);
         paste.setOnClickListener(v -> {
             ClipboardManager cm = getSystemService(ClipboardManager.class);
             ClipData c = cm == null ? null : cm.getPrimaryClip();
@@ -92,7 +91,7 @@ public class SetupActivity extends Activity {
         lp2.topMargin = dp(8);
         col.addView(paste, lp2);
 
-        connect = button("Bağlan", true);
+        connect = button(getString(R.string.setup_connect), true);
         connect.setOnClickListener(v -> tryConnect(field.getText().toString()));
         LinearLayout.LayoutParams lp3 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
         lp3.topMargin = dp(16);
@@ -105,7 +104,7 @@ public class SetupActivity extends Activity {
         CrashLog.showIfAny(this);
     }
 
-    /** Kamera izni okuyucu açılmadan önce burada istenir: izinsiz açılan okuyucu bazı telefonlarda çöküyordu. */
+    /** The camera permission is asked here, before the scanner opens: a scanner opened without it crashed on some phones. */
     private void scan() {
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
@@ -118,12 +117,12 @@ public class SetupActivity extends Activity {
         try {
             ScanOptions o = new ScanOptions();
             o.setDesiredBarcodeFormats(ScanOptions.QR_CODE);
-            o.setPrompt("Bilgisayardaki ALICE QR kodunu çerçeveye al");
+            o.setPrompt(getString(R.string.setup_scan_prompt));
             o.setBeepEnabled(false);
             o.setOrientationLocked(false);
             startActivityForResult(o.createScanIntent(this), REQ_SCAN);
         } catch (Exception e) {
-            status.setText("QR okuyucu açılamadı (" + e.getClass().getSimpleName() + "). Adresi yapıştırarak bağlanabilirsin.");
+            status.setText(getString(R.string.setup_scan_failed, e.getClass().getSimpleName()));
         }
     }
 
@@ -134,7 +133,7 @@ public class SetupActivity extends Activity {
         if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
             startScanner();
         } else {
-            status.setText("Kamera izni verilmedi. QR yerine bilgisayardaki adresi yapıştırarak bağlanabilirsin.");
+            status.setText(getString(R.string.setup_no_camera));
         }
     }
 
@@ -149,15 +148,15 @@ public class SetupActivity extends Activity {
         }
     }
 
-    /** Adresi dene: /api/state cevap verirse kaydet ve uygulamayı aç. */
+    /** Try the address: if /api/state answers, save it and open the app. */
     private void tryConnect(String raw) {
         String before = Prefs.configured(this) ? Prefs.appUrl(this) : "";
         if (!Prefs.saveFromUrl(this, raw)) {
-            status.setText("Bu bir ALICE adresine benzemiyor. \"alice phone\"un gösterdiği adresin tamamını yapıştır (…/m?t=… ile biter).");
+            status.setText(getString(R.string.setup_bad_url));
             return;
         }
         connect.setEnabled(false);
-        status.setText("Bağlanıyor…");
+        status.setText(getString(R.string.connecting));
         new Thread(() -> {
             String err = null;
             String host = "";
@@ -166,7 +165,7 @@ public class SetupActivity extends Activity {
                 if (st.optString("error").length() > 0) err = st.optString("error");
                 host = st.optString("user");
             } catch (Exception e) {
-                err = "Bilgisayara ulaşılamadı (" + e.getClass().getSimpleName() + "). Aynı Wi-Fi'de misin, ALICE açık mı, güvenlik duvarı izin veriyor mu?";
+                err = getString(R.string.setup_unreachable, e.getClass().getSimpleName());
             }
             final String fErr = err, fHost = host;
             runOnUiThread(() -> {
@@ -176,7 +175,7 @@ public class SetupActivity extends Activity {
                     if (!before.isEmpty()) Prefs.saveFromUrl(this, before); else Prefs.clear(this);
                     return;
                 }
-                status.setText("Bağlandı" + (fHost.isEmpty() ? "" : ": " + fHost));
+                status.setText(fHost.isEmpty() ? getString(R.string.setup_connected) : getString(R.string.setup_connected_host, fHost));
                 EventService.start(this);
                 Intent i = new Intent(this, MainActivity.class);
                 i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK | Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -186,7 +185,7 @@ public class SetupActivity extends Activity {
         }).start();
     }
 
-    /* ---------------------------------------------------------------- küçük görünüm yardımcıları */
+    /* ---------------------------------------------------------------- small view helpers */
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
     private TextView text(String s, int sp, boolean bold, int color) {

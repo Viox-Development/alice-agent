@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The phone app's own texts. The page it opens (/m) is translated by ALICE itself (alice/locales). -->
+<resources>
+    <string name="ch_calls">Calls</string>
+    <string name="ch_calls_desc">Rings when ALICE calls you</string>
+    <string name="call_incoming">ALICE is calling</string>
+    <string name="call_decline">Decline</string>
+    <string name="call_answer">Answer</string>
+    <string name="call_missed">Missed call: ALICE</string>
+    <string name="ch_status">Connection</string>
+    <string name="ch_status_desc">A silent notification that shows you\'re connected to ALICE</string>
+    <string name="ch_ask">Approvals and questions</string>
+    <string name="ch_ask_desc">When ALICE asks for permission or asks a question</string>
+    <string name="ch_alerts">Alerts</string>
+    <string name="ch_alerts_desc">Important alerts from the computer</string>
+    <string name="connecting">Connecting…</string>
+    <string name="status_connected">Connected · approvals and alerts show up here</string>
+    <string name="status_connected_relay">Connected (over the internet) · approvals and alerts show up here</string>
+    <string name="status_unreachable">Can\'t reach the computer, retrying</string>
+    <string name="perm_send">Send</string>
+    <string name="perm_allow">Allow</string>
+    <string name="perm_deny">Deny</string>
+    <string name="perm_what_send">I\'m going to send this:</string>
+    <string name="perm_what_command">I want to run this command:</string>
+    <string name="perm_what_do">I want to do this:</string>
+    <string name="perm_title_send">ALICE is about to send something</string>
+    <string name="perm_title">ALICE is asking for permission</string>
+    <string name="ask_title">ALICE has a question</string>
+    <string name="project_question">A project has a question</string>
+    <string name="action_allowed">Allowed</string>
+    <string name="action_denied">Denied</string>
+    <string name="action_failed">That didn\'t work</string>
+    <string name="call_declined">Call declined</string>
+    <string name="unreachable">Couldn\'t reach the computer</string>
+    <string name="update_ready_title">ALICE update ready</string>
+    <string name="update_ready_body">Tap to install.</string>
+    <string name="update_failed_title">ALICE couldn\'t update</string>
+    <string name="update_conflict_body">The new version is signed with a different key. Uninstall the app once and reinstall it from the QR code on the computer.</string>
+    <string name="update_cancelled_title">ALICE update cancelled</string>
+    <string name="update_cancelled_body">You can start it again from Settings → App.</string>
+    <string name="update_install_failed" formatted="true">Android didn\'t finish the install (%1$s).</string>
+    <string name="update_busy">Already checking for an update…</string>
+    <string name="update_failed" formatted="true">Couldn\'t update: %1$s</string>
+    <string name="update_no_app">The computer has no phone app</string>
+    <string name="update_current" formatted="true">The app is up to date (%1$s)</string>
+    <string name="update_check_failed" formatted="true">The computer couldn\'t check for a new version: %1$s</string>
+    <string name="update_available" formatted="true">ALICE update available (%1$s)</string>
+    <string name="update_permission">Allow it once so the app can update itself: tap, then turn on \"Allow from this source\".</string>
+    <string name="update_downloading" formatted="true">Downloading the update (%1$s)…</string>
+    <string name="update_installing">Installing the update…</string>
+    <string name="update_bad_hash">The APK checksum doesn\'t match (the download is corrupt)</string>
+    <string name="crash_title">ALICE crashed the last time it opened</string>
+    <string name="crash_body">If you copy the error details and send them to ALICE (or the developer), the cause can be found.</string>
+    <string name="crash_clip">ALICE crash</string>
+    <string name="copy">Copy</string>
+    <string name="close">Close</string>
+    <string name="setup_change">Change the connection</string>
+    <string name="setup_title">Connect to ALICE</string>
+    <string name="setup_help">With ALICE open on the computer, type \"alice phone\" in a terminal (or turn on the phone in Settings). A QR code and an address appear. Scan the QR code or paste the address here. The phone and the computer must be on the same Wi-Fi.</string>
+    <string name="setup_scan">Scan the QR code</string>
+    <string name="setup_or">or paste the address</string>
+    <string name="setup_paste">Paste from clipboard</string>
+    <string name="setup_connect">Connect</string>
+    <string name="setup_scan_prompt">Fit the ALICE QR code from the computer in the frame</string>
+    <string name="setup_scan_failed" formatted="true">Couldn\'t open the QR scanner (%1$s). You can connect by pasting the address.</string>
+    <string name="setup_no_camera">Camera permission wasn\'t given. Instead of the QR code, you can connect by pasting the address from the computer.</string>
+    <string name="setup_bad_url">This doesn\'t look like an ALICE address. Paste the whole address that \"alice phone\" shows (it ends in …/m?t=…).</string>
+    <string name="setup_unreachable" formatted="true">Couldn\'t reach the computer (%1$s). Are you on the same Wi-Fi, is ALICE open, does the firewall allow it?</string>
+    <string name="setup_connected">Connected</string>
+    <string name="setup_connected_host" formatted="true">Connected: %1$s</string>
+    <string name="speech_unavailable">This phone has no speech recognition (the Google app is needed)</string>
+    <string name="speech_no_match">I didn\'t hear anything</string>
+    <string name="speech_network">Speech recognition needs the internet</string>
+    <string name="speech_error" formatted="true">Couldn\'t understand the audio (%1$s)</string>
+    <string name="net_none">no network</string>
+    <string name="net_mobile">mobile data</string>
+    <string name="net_connected">connected</string>
+</resources>

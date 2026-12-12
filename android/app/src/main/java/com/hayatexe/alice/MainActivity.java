@@ -42,8 +42,8 @@ import java.util.ArrayList;
 import java.util.Locale;
 
 /**
- * ALICE telefon uygulaması: bilgisayardaki ALICE'in telefon arayüzünü (/m) tam ekran açar ve sayfaya
- * window.AliceNative köprüsünü verir (konuşma tanıma, titreşim, bildirim, tema, bağlantı ayarı).
+ * The ALICE phone app: opens the phone interface (/m) of ALICE on the computer full screen and gives the page the
+ * window.AliceNative bridge (speech recognition, vibration, notifications, theme, connection settings).
  */
 public class MainActivity extends Activity {
     private static final int REQ_FILE = 11, REQ_MIC = 12, REQ_NOTIFY = 13, REQ_LIVE_MIC = 14;
@@ -57,12 +57,12 @@ public class MainActivity extends Activity {
     private TextToSpeech tts;
     private boolean ttsReady;
     private String pendingSpeech;
-    private String pendingCall;  // bildirimden açılan arama: sayfa yüklenince sayfaya verilir
+    private String pendingCall;  // a call opened from a notification: handed to the page once it loads
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        CrashLog.install(this);  // çökerse bir sonraki açılışta ayrıntısı gösterilir (CrashLog)
+        CrashLog.install(this);  // if it crashes, the details are shown at the next launch (CrashLog)
         if (handleLink(getIntent())) { /* yeni adres kaydedildi */ }
         if (!Prefs.configured(this)) {
             startActivity(new Intent(this, SetupActivity.class));
@@ -83,7 +83,7 @@ public class MainActivity extends Activity {
         load(intent);
     }
 
-    /** QR kodundaki http://ip:port/m?t=... ya da alice://connect bağlantısıyla açıldıysa adresi kaydet. */
+    /** If opened from the QR code's http://ip:port/m?t=... or an alice://connect link, save the address. */
     private boolean handleLink(Intent i) {
         if (i == null || !Intent.ACTION_VIEW.equals(i.getAction()) || i.getData() == null) return false;
         String before = Prefs.appUrl(this);
@@ -107,7 +107,7 @@ public class MainActivity extends Activity {
             return;
         }
         pageFailed = false;
-        // Evdeysek bilgisayara doğrudan, değilsek aktarma sunucusu üzerinden (Prefs.pick ağ isteği yapar).
+        // At home straight to the computer, otherwise through the relay server (Prefs.pick makes a network request).
         new Thread(() -> {
             Prefs.pick(this);
             String url = Prefs.appUrl(this) + (tab != null ? "#" + tab : "");
@@ -132,7 +132,7 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
-                // ALICE'in kendi sayfaları uygulamada, dış bağlantılar tarayıcıda açılır.
+                // ALICE's own pages open in the app, outside links in the browser.
                 if (u.toString().startsWith(Prefs.base(MainActivity.this))) return false;
                 try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) { }
                 return true;
@@ -167,7 +167,7 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPermissionRequest(PermissionRequest r) {
-                // Sayfa mikrofon isterse (tarayıcı yolu) izin uygulamanın iznine bağlı.
+                // If the page asks for the microphone (the browser route), it depends on the app's permission.
                 ui.post(() -> {
                     if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                         r.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
@@ -187,7 +187,7 @@ public class MainActivity extends Activity {
         web.evaluateJavascript(js, null);
     }
 
-    /** Görüşmede bilgisayar ses üretemezse ALICE'in cümlesini telefonun kendi sesi okur. */
+    /** If the computer can't produce audio during a call, the phone's own voice reads ALICE's sentence. */
     private void speakNow(String text) {
         if (tts == null) {
             pendingSpeech = text;
@@ -215,7 +215,7 @@ public class MainActivity extends Activity {
         ui.post(() -> { if (web != null) web.evaluateJavascript("window.aliceSpoke && aliceSpoke()", null); });
     }
 
-    /** Bilgisayara ulaşılamadı: uygulamanın içindeki küçük hata sayfası (yeniden dene / adresi değiştir). */
+    /** The computer couldn't be reached: the app's small built-in error page (retry / change the address). */
     private void showOffline(String why) {
         if (pageFailed) return;
         pageFailed = true;
@@ -232,7 +232,7 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** Uygulama önde mi: güncelleme onayı doğrudan açılabilir mi, bildirimle mi sorulmalı. */
+    /** Is the app in front: can the update confirmation open directly, or must it be asked in a notification. */
     static volatile boolean visible;
 
     @Override
@@ -298,7 +298,7 @@ public class MainActivity extends Activity {
         ui.post(() -> { if (web != null) web.evaluateJavascript("window." + fn + " && window." + fn + "(" + json + ")", null); });
     }
 
-    /* ---------------------------------------------------------------- konuşma tanıma */
+    /* ---------------------------------------------------------------- speech recognition */
     private String lastLang = "tr-TR";
 
     private void startListening(String lang) {
@@ -308,7 +308,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            js("aliceVoice", "{\"type\":\"error\",\"text\":\"Telefonda konuşma tanıma yok (Google uygulaması gerekli)\"}");
+            js("aliceVoice", "{\"type\":\"error\",\"text\":" + JSONObject.quote(getString(R.string.speech_unavailable)) + "}");
             return;
         }
         if (speech != null) speech.destroy();
@@ -324,8 +324,8 @@ public class MainActivity extends Activity {
             @Override public void onEndOfSpeech() { }
             @Override public void onError(int err) {
                 String msg = err == SpeechRecognizer.ERROR_NO_MATCH || err == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-                        ? "Bir şey duyamadım" : err == SpeechRecognizer.ERROR_NETWORK || err == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
-                        ? "Konuşma tanıma için internet gerekli" : "Ses anlaşılamadı (" + err + ")";
+                        ? getString(R.string.speech_no_match) : err == SpeechRecognizer.ERROR_NETWORK || err == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
+                        ? getString(R.string.speech_network) : getString(R.string.speech_error, String.valueOf(err));
                 js("aliceVoice", "{\"type\":\"error\",\"text\":" + JSONObject.quote(msg) + "}");
                 js("aliceVoice", "{\"type\":\"end\"}");
             }
@@ -349,12 +349,12 @@ public class MainActivity extends Activity {
         speech.startListening(i);
     }
 
-    /* ---------------------------------------------------------------- sayfaya açılan köprü */
+    /* ---------------------------------------------------------------- the bridge open to the page */
     private class Bridge {
         @JavascriptInterface public void listen(String lang) { ui.post(() -> startListening(lang)); }
         @JavascriptInterface public void stopListening() { ui.post(() -> { if (speech != null) speech.stopListening(); }); }
         @JavascriptInterface public void cancelListening() { ui.post(() -> { if (speech != null) speech.cancel(); }); }
-        /** Canlı arama mikrofonu: parçalar window.aliceMic({pcm, lv}) ile gelir. İzin yoksa false (izin istenir). */
+        /** Live call microphone: chunks arrive through window.aliceMic({pcm, lv}). Without permission, false (permission is asked). */
         @JavascriptInterface public boolean micStart() {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 ui.post(() -> requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_LIVE_MIC));
@@ -384,7 +384,7 @@ public class MainActivity extends Activity {
             });
         }
 
-        @JavascriptInterface public void setBadge(int n) { /* başlatıcı rozeti bildirim sayısından gelir */ }
+        @JavascriptInterface public void setBadge(int n) { /* the launcher badge comes from the notification count */ }
 
         @JavascriptInterface public void reconfigure() {
             ui.post(() -> {
@@ -401,11 +401,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface public String network() {
             ConnectivityManager cm = getSystemService(ConnectivityManager.class);
             NetworkCapabilities nc = cm == null ? null : cm.getNetworkCapabilities(cm.getActiveNetwork());
-            if (nc == null) return "ağ yok";
+            if (nc == null) return MainActivity.this.getString(R.string.net_none);
             if (nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return "VPN";
             if (nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return "Wi-Fi";
-            if (nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return "mobil veri";
-            return "bağlı";
+            if (nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return MainActivity.this.getString(R.string.net_mobile);
+            return MainActivity.this.getString(R.string.net_connected);
         }
 
         @JavascriptInterface public void setTheme(String t) {
@@ -425,7 +425,7 @@ public class MainActivity extends Activity {
             });
         }
 
-        // Çevrimdışı sayfasından: yeniden dene.
+        // From the offline page: retry.
         @JavascriptInterface public void retry() {
             new Thread(() -> {
                 Prefs.pick(MainActivity.this);
@@ -434,7 +434,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Sürüm adı (BuildConfig'e bağımlı olmadan). */
+    /** The version name (without depending on BuildConfig). */
     static final class BuildConfigVersion {
         static String name(Context c) {
             try { return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName; } catch (Exception e) { return "?"; }

@@ -15,8 +15,8 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 
 /**
- * ALICE'in araması: uygulama açıkken zil (Ringer), kapalıyken gelen arama bildirimi (tam ekran, Aç / Reddet).
- * Görüşmenin kendisi telefon arayüzünde (m.js, ARAMA bölümü).
+ * ALICE calling: a ringer while the app is open, an incoming-call notification while it's closed (full screen,
+ * Answer / Decline). The call itself runs in the phone interface (m.js, the CALL section).
  */
 final class Calls {
     static final String CH_CALL = "call";
@@ -25,7 +25,7 @@ final class Calls {
 
     private Calls() {}
 
-    /* ---------------------------------------------------------------- zil (uygulama öndeyken) */
+    /* ---------------------------------------------------------------- ringer (app in front) */
     static synchronized void ring(Context c, boolean on) {
         Vibrator v = c.getSystemService(Vibrator.class);
         if (!on) {
@@ -51,12 +51,19 @@ final class Calls {
         if (v != null && v.hasVibrator()) v.vibrate(VibrationEffect.createWaveform(new long[]{0, 700, 900}, 0));
     }
 
-    /* ---------------------------------------------------------------- bildirim (uygulama kapalıyken) */
+    /* ---------------------------------------------------------------- notification (app closed) */
     static void channel(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
-        if (nm == null || nm.getNotificationChannel(CH_CALL) != null) return;
-        NotificationChannel ch = new NotificationChannel(CH_CALL, "Aramalar", NotificationManager.IMPORTANCE_HIGH);
-        ch.setDescription("ALICE seni aradığında çalar");
+        if (nm == null) return;
+        NotificationChannel old = nm.getNotificationChannel(CH_CALL);
+        if (old != null) {  // only the name and description can change on an existing channel: follow the phone's language
+            old.setName(c.getString(R.string.ch_calls));
+            old.setDescription(c.getString(R.string.ch_calls_desc));
+            nm.createNotificationChannel(old);
+            return;
+        }
+        NotificationChannel ch = new NotificationChannel(CH_CALL, c.getString(R.string.ch_calls), NotificationManager.IMPORTANCE_HIGH);
+        ch.setDescription(c.getString(R.string.ch_calls_desc));
         ch.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
         ch.enableVibration(true);
@@ -84,7 +91,7 @@ final class Calls {
         PendingIntent decline = PendingIntent.getBroadcast(c, 43, dec, flags);
         Notification.Builder b = new Notification.Builder(c, CH_CALL)
                 .setSmallIcon(R.drawable.ic_notify)
-                .setContentTitle("ALICE arıyor")
+                .setContentTitle(c.getString(R.string.call_incoming))
                 .setContentText(reason == null || reason.isEmpty() ? text : reason)
                 .setCategory(Notification.CATEGORY_CALL)
                 .setOngoing(true)
@@ -92,10 +99,10 @@ final class Calls {
                 .setTimeoutAfter(45000)
                 .setContentIntent(show)
                 .setFullScreenIntent(show, true)
-                .addAction(new Notification.Action.Builder(null, "Reddet", decline).build())
-                .addAction(new Notification.Action.Builder(null, "Aç", answer).build());
+                .addAction(new Notification.Action.Builder(null, c.getString(R.string.call_decline), decline).build())
+                .addAction(new Notification.Action.Builder(null, c.getString(R.string.call_answer), answer).build());
         Notification n = b.build();
-        n.flags |= Notification.FLAG_INSISTENT;  // açılana kadar zil sürsün
+        n.flags |= Notification.FLAG_INSISTENT;  // keep ringing until it is answered
         nm.notify(ID_CALL, n);
     }
 
@@ -111,7 +118,7 @@ final class Calls {
         if (nm == null) return;
         nm.notify(ID_MISSED, new Notification.Builder(c, EventService.CH_ASK)
                 .setSmallIcon(R.drawable.ic_notify)
-                .setContentTitle("Cevapsız arama: ALICE")
+                .setContentTitle(c.getString(R.string.call_missed))
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text))
                 .setAutoCancel(true)
