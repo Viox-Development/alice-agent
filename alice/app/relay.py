@@ -247,7 +247,7 @@ class RelayClient:
             if not r.cancelled and not head_sent:
                 self._send({"t": "head", "rid": r.rid, "s": 502, "h": {"Content-Type": "application/json"}})
                 self._send({"t": "data", "rid": r.rid, "b": base64.b64encode(
-                    json.dumps({"ok": False, "error": f"bilgisayar: {e}"}).encode()).decode()})
+                    json.dumps({"ok": False, "error": _("computer: {error}", error=e)}).encode()).decode()})
         finally:
             try:
                 conn.close()
@@ -339,5 +339,5 @@ def relay_cmd(argv: list[str]) -> int:
     except Exception as e:  # noqa: BLE001
         print(_("{url} — unreachable: {error}", url=s["url"], error=e))
         return 1
-    print(f"{s['url']} — bilgisayar {_('connected') if st.get('pc') else _('not connected')}")
+    print(_("{url} — computer {state}", url=s["url"], state=_("connected") if st.get("pc") else _("not connected")))
     return 0

@@ -299,7 +299,7 @@ def test_local_server_down_gives_a_502_with_the_reason():
     head, data, end = client.out
     assert head == {"t": "head", "rid": "3", "s": 502, "h": {"Content-Type": "application/json"}}
     body = json.loads(base64.b64decode(data["b"]))
-    assert body["ok"] is False and body["error"].startswith("bilgisayar: ")
+    assert body["ok"] is False and body["error"].startswith("computer: ")
     assert end == {"t": "end", "rid": "3"} and "3" not in client._reqs
 
 
