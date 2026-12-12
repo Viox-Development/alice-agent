@@ -412,3 +412,22 @@ def test_setup_cmd_connect_gmail(console, monkeypatch):
     monkeypatch.setattr(gmail, "connect", broken)
     assert got["connect_gmail"]("personal") is None
     assert console.printed[-1] == r"[red]could not connect: port 8080 \[busy][/]"
+
+
+@pytest.mark.parametrize("text", ["[1, 2]", '"client"', "null", "42", '{"installed": "x"}', '{"web": ["x"]}'])
+def test_read_client_json_refuses_json_that_is_not_an_object(text):
+    # A JSON file that isn't an object (or whose installed/web block isn't one) raised AttributeError, which the
+    # wizard doesn't catch, so picking the wrong .json file crashed `alice setup google`.
+    with pytest.raises(ValueError, match="not a Google OAuth client file"):
+        setup_google.read_client_json(text)
+
+
+def test_wizard_survives_a_pasted_json_file_that_is_a_list(tmp_path):
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    wrong = other / "package-lock.json"
+    wrong.write_text("[]", encoding="utf-8")
+    w = Wizard(tmp_path, STEPS_DONE + [str(wrong), CID, SECRET, "n", ""])
+    assert w.run() == 0
+    assert "could not read it: this is not a Google OAuth client file (no client_id found)" in w.said
+    assert w.env_lines() == [f"GOOGLE_CLIENT_ID={CID}", f"GOOGLE_CLIENT_SECRET={SECRET}"]
