@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import sqlite3
 import statistics
@@ -62,7 +63,7 @@ def _number(v: Any) -> float | None:
         f = float(v)
     except (TypeError, ValueError):
         return None
-    return f if f == f else None  # drop NaN
+    return None if math.isnan(f) else f
 
 
 def import_gadgetbridge(db: Path, store: Store) -> dict[str, int]:

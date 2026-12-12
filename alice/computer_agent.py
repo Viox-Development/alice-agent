@@ -312,9 +312,12 @@ def recipes_path():
 def load_recipes() -> list[dict[str, Any]]:
     try:
         data = json.loads(recipes_path().read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else []
     except (OSError, ValueError):
         return []
+    if not isinstance(data, list):
+        return []
+    # A hand-edited or half-written file: skip rows that would crash save/similar/hint instead of losing all recipes
+    return [r for r in data if isinstance(r, dict) and isinstance(r.get("goal"), str)]
 
 
 def save_recipe(goal: str, status: str, summary: str, steps: list[str], title: str = "") -> None:
@@ -354,6 +357,8 @@ def similar_recipes(goal: str, min_score: float = 0.5) -> list[dict[str, Any]]:
 def recipe_hint(goal: str) -> str:
     out = []
     for r in similar_recipes(goal):
+        steps = r.get("steps")
+        r = {**r, "steps": [s for s in steps if isinstance(s, str)] if isinstance(steps, list) else []}
         if r.get("status") == "done":
             out.append(f"PAST SUCCESS on a similar goal ('{r['goal']}'). These steps worked; follow them if the screen "
                        "matches, verify each one:\n" + "\n".join(r.get("steps", [])))
