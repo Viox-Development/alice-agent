@@ -781,7 +781,9 @@ class Git(Tool):
             issues.append("no remote is set: can't push/pull")
         else:
             # Remote reachability check (ls-remote); capped at 15 s so the audit doesn't hang when there is no network.
-            fetch_check = run_git(["ls-remote", "--exit-code", "--refs", "origin", "HEAD"], root, timeout=15, check=False)
+            # Only the exit code counts: `--refs` hides HEAD and `--exit-code` fails when nothing matches, so together
+            # they reported every reachable remote (and an empty one) as unreachable.
+            fetch_check = run_git(["ls-remote", "origin", "HEAD"], root, timeout=15, check=False)
             if fetch_check[0] != 0:
                 issues.append("the remote (origin) can't be reached, or there is a network/permission problem")
             else:
