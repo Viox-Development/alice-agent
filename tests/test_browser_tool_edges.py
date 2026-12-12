@@ -66,7 +66,7 @@ def test_live_endpoints_answer(server):
 def test_devtools_port_file_from_the_browser_folders(server, tmp_path, monkeypatch):
     env, sub = browser.USER_DATA_DIRS[0]
     folder = tmp_path / sub
-    folder.mkdir()
+    folder.mkdir(parents=True)               # Windows sub-folders are nested (Opera Software\Opera GX Stable)
     for other_env, _sub in browser.USER_DATA_DIRS:
         monkeypatch.delenv(other_env, raising=False)
     monkeypatch.setenv(env, str(tmp_path))
