@@ -79,11 +79,11 @@ def classify(text: str) -> str:
     """The task domain from the task text. If nothing matches, code (most agent work is code)."""
     low = (text or "").lower()
     hits = {d: len(re.findall(rx, low)) for d, rx in KEYWORDS.items()}
+    # A tie goes to the domain listed first; light is listed last, so one light word ("rename") in a code or design
+    # task never makes it a light job.
     best = max(hits, key=lambda d: hits[d])
     if not hits[best]:
         return "code"
-    if best == "light" and hits["light"] < 2 and (hits["code"] or hits["design"]):
-        return "design" if hits["design"] >= hits["code"] else "code"
     return best
 
 
