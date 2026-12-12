@@ -167,7 +167,7 @@ def fetch(get: Callable[..., Any] | None = None, workers: int = 8) -> list[dict[
                 if client is None or attempt == 3:
                     raise
                 time.sleep(1.5 * (attempt + 1))
-        raise RuntimeError("unreachable")
+        raise RuntimeError("unreachable")  # pragma: no cover - the loop returns or re-raises
 
     try:
         first = page(0)
