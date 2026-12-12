@@ -83,6 +83,27 @@ def _cuda_ok(model) -> bool:
         return False
 
 
+def _answer(r: httpx.Response, who: str) -> dict:
+    """The JSON object of a cloud engine's answer. A body that is not JSON, or JSON that is not an object (an HTML
+    error page from a proxy, a bare list), used to escape as ValueError/AttributeError instead of STTError."""
+    if r.status_code != 200:
+        raise STTError(f"{who} {r.status_code}: {r.text[:200]}")
+    try:
+        data = r.json()
+    except ValueError as e:
+        raise STTError(f"{who}: the answer is not JSON: {r.text[:200]}") from e
+    if not isinstance(data, dict):
+        raise STTError(f"{who}: unexpected answer: {r.text[:200]}")
+    return data
+
+
+def _seconds(value: Any) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 class ElevenScribe:
     """ElevenLabs Scribe (ELEVENLABS_API_KEY). Clearly better than Groq Whisper in Turkish: Whisper wrote
     "Alice naber" (Turkish for "what's up") as "Aysenabek" and "Alessandraş". With keyterms, "Alice" and flight
@@ -107,9 +128,7 @@ class ElevenScribe:
                                  files={"file": ("speech.wav", audio.resample(16000).to_wav(), "audio/wav")})
         except httpx.HTTPError as e:
             raise STTError(f"elevenlabs connection error: {e}") from e
-        if r.status_code != 200:
-            raise STTError(f"elevenlabs {r.status_code}: {r.text[:200]}")
-        return str(r.json().get("text", "")).strip()
+        return str(_answer(r, "elevenlabs").get("text") or "").strip()
 
 
 class GroqWhisper:
@@ -133,9 +152,7 @@ class GroqWhisper:
                                  files={"file": ("speech.wav", audio.resample(16000).to_wav(), "audio/wav")})
         except httpx.HTTPError as e:
             raise STTError(f"groq connection error: {e}") from e
-        if r.status_code != 200:
-            raise STTError(f"groq {r.status_code}: {r.text[:200]}")
-        return str(r.json().get("text", "")).strip()
+        return str(_answer(r, "groq").get("text") or "").strip()
 
     def words(self, audio: Audio) -> list[tuple[str, float, float]]:
         """Transcribe with word timings: [(word, start in seconds, end in seconds)]."""
@@ -146,10 +163,10 @@ class GroqWhisper:
                                  files={"file": ("speech.wav", audio.resample(16000).to_wav(), "audio/wav")})
         except httpx.HTTPError as e:
             raise STTError(f"groq connection error: {e}") from e
-        if r.status_code != 200:
-            raise STTError(f"groq {r.status_code}: {r.text[:200]}")
-        return [(str(w.get("word", "")), float(w.get("start", 0)), float(w.get("end", 0)))
-                for w in r.json().get("words", []) or []]
+        words = _answer(r, "groq").get("words")
+        # A word that is not an object, or a missing/null time, used to raise AttributeError/TypeError.
+        return [(str(w.get("word") or ""), _seconds(w.get("start")), _seconds(w.get("end")))
+                for w in (words if isinstance(words, list) else []) if isinstance(w, dict)]
 
     def transcribe_file(self, data: bytes, filename: str) -> str:
         """Recordings from the browser, such as webm/ogg (Groq decodes them itself)."""
@@ -160,9 +177,7 @@ class GroqWhisper:
                                  files={"file": (filename, data, "application/octet-stream")})
         except httpx.HTTPError as e:
             raise STTError(f"groq connection error: {e}") from e
-        if r.status_code != 200:
-            raise STTError(f"groq {r.status_code}: {r.text[:200]}")
-        return str(r.json().get("text", "")).strip()
+        return str(_answer(r, "groq").get("text") or "").strip()
 
 
 class LocalWhisper:
@@ -320,9 +335,12 @@ class WakeGate:
                 except Exception:  # noqa: BLE001 - no CUDA: small model on the CPU
                     pass
                 self._cuda_failed = True  # don't try moving to the graphics card again
-            self.device, self.model_name = "cpu", self.cpu_model
             # In flight the CPU is needed by DCS: Whisper should use 4 threads, not all the cores.
-            return WhisperModel(self.cpu_model, device="cpu", compute_type="int8", cpu_threads=4)
+            m = WhisperModel(self.cpu_model, device="cpu", compute_type="int8", cpu_threads=4)
+            # Set only once the model is there: a failed move (sync) keeps the old model, and the device used to
+            # say "cpu" anyway, so the gate never tried to move again.
+            self.device, self.model_name = "cpu", self.cpu_model
+            return m
         finally:
             self.load_seconds = time.monotonic() - t0
 
