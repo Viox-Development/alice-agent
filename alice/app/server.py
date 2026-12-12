@@ -1126,16 +1126,17 @@ class AppState:
                 if not text:
                     return {"ok": False, "error": _("message is empty")}, 400
                 sub = subagents.resume(self.ctx, str(d.get("id", "")), text, background=True)
-                return {"ok": True, "note": f"{sub.id} devam ediyor; bitince sonucu sohbete gelecek"}, 200
+                return {"ok": True, "note": _("{id} is continuing; its result comes to the chat when it finishes",
+                                              id=sub.id)}, 200
             if path == "/api/agents/save":
                 a = skills.save_agent(str(d.get("name", "")), str(d.get("description", "")), str(d.get("prompt", "")),
                                       [str(t) for t in d.get("tools") or []], str(d.get("model", "")),
                                       int(d.get("max_steps") or 40), str(d.get("where") or "user"), self.ctx.cwd)
-                return {"ok": True, "note": f"{a.name} kaydedildi"}, 200
+                return {"ok": True, "note": _("{name} saved", name=a.name)}, 200
             if path == "/api/agents/delete":
                 skills.delete_agent(str(d.get("name", "")), self.ctx.cwd)
                 return {"ok": True, "note": _("deleted")}, 200
-        except (ToolError, ValueError, OSError) as e:
+        except (ToolError, ValueError, TypeError, OSError) as e:  # TypeError: e.g. a list as max_steps
             return {"ok": False, "error": str(e)[:300]}, 400
         return {"ok": False, "error": _("unknown action")}, 404
 
@@ -2617,7 +2618,8 @@ def make_handler(state: AppState):
                 try:
                     body = phone_apk.apk_path().read_bytes()
                 except OSError:
-                    return self._send(404, b"telefon uygulamasi henuz indirilmedi", "text/plain")
+                    return self._send(404, _("the phone app has not been downloaded yet").encode("utf-8"),
+                                      "text/plain; charset=utf-8")
                 return self._send(200, body, "application/vnd.android.package-archive",
                                   {"Content-Disposition": 'attachment; filename="ALICE.apk"'})
             if u.path == "/api/quick/pending":
@@ -2739,8 +2741,11 @@ def make_handler(state: AppState):
                     if u.path == "/api/browser/tabs":
                         return self._json({"ok": True, "tabs": [{k: t[k] for k in ("id", "title", "url")}
                                                                 for t in bb.tabs()], "current": bb.current()["id"]})
-                    return self._json(bb.frame(int((q.get("q") or ["60"])[0]),
-                                               int((q.get("w") or ["0"])[0]), int((q.get("h") or ["0"])[0])))
+                    try:
+                        size = [int((q.get(k) or [dflt])[0]) for k, dflt in (("q", "60"), ("w", "0"), ("h", "0"))]
+                    except ValueError:  # ?q=abc: the request is wrong, not the server
+                        return self._json({"ok": False, "error": _("q, w and h must be whole numbers")}, 400)
+                    return self._json(bb.frame(*size))
                 except (BrowserError, OSError) as e:
                     return self._json({"ok": False, "error": str(e)[:200]})
             if u.path == "/api/file_preview":
@@ -3161,7 +3166,7 @@ def make_handler(state: AppState):
                                 return self._json({"ok": False, "error": _("auto-merge needs confirmation")}, 400)
                             if not prwatch.set_flag(repo, number, str(d.get("flag", "")), bool(d.get("value"))):
                                 return self._json({"ok": False, "error": _("not watched, or unknown setting")}, 404)
-                            note = "kaydedildi"
+                            note = _("saved")
                         elif p == "/api/prs/rerun":
                             from alice.tools.github import GitHubAPI, github_token, rerun_failed
 
@@ -3204,7 +3209,7 @@ def make_handler(state: AppState):
                             bb.close_tab(str(d.get("id", "")))
                         else:
                             return self._json({"ok": False, "error": _("unknown action")}, 400)
-                    except (BrowserError, OSError, KeyError, ValueError) as e:
+                    except (BrowserError, OSError, KeyError, ValueError, TypeError) as e:  # TypeError: "x": null
                         return self._json({"ok": False, "error": str(e)[:200]})
                     return self._json({"ok": True})
                 if p in ("/api/git/branches", "/api/git/switch"):

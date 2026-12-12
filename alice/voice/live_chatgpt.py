@@ -114,7 +114,8 @@ def openai_schema(schema: Any) -> Any:
             if key == "type" and isinstance(value, str):
                 out["type"] = _OPENAI_TYPES.get(value.upper(), value.lower())
             elif key == "type" and isinstance(value, list):
-                types = [_OPENAI_TYPES.get(str(t).upper(), str(t).lower()) for t in value if t != "null"]
+                # ["null"] alone left an empty type list, which the server rejects with the whole session.update.
+                types = [_OPENAI_TYPES.get(str(t).upper(), str(t).lower()) for t in value if t != "null"] or ["null"]
                 out["type"] = types[0] if len(types) == 1 else types
             elif key == "nullable":
                 continue  # The OpenAI schema doesn't know "nullable"; the field isn't required anyway
@@ -664,7 +665,7 @@ class RealtimeSession:
                     state["answered"] = True
                     touch()
                 elif kind in ("response.output_audio_transcript.delta", "response.audio_transcript.delta"):
-                    state["said"] += ev.get("delta", "")
+                    state["said"] += str(ev.get("delta") or "")
                     touch()
                 elif kind == "response.output_audio_transcript.done" or kind == "response.audio_transcript.done":
                     # "Bir bakayım." (let me look) before a tool and the answer after it are separate answers: log both.
@@ -748,7 +749,8 @@ class RealtimeSession:
                         "function": {"name": str(ev.get("name") or ""), "arguments": str(ev.get("arguments") or "{}")}}
                 elif kind == "response.done":
                     state["responding"] = False
-                    status = str((ev.get("response") or {}).get("status") or "")
+                    resp = ev.get("response")
+                    status = str(resp.get("status") or "") if isinstance(resp, dict) else ""
                     if status and status not in ("completed", "in_progress"):
                         self.log(f"realtime answer ended early: {status}")
                     calls = [c for c in state["calls"].values() if c["function"]["name"]]
@@ -768,10 +770,14 @@ class RealtimeSession:
                 elif kind == "session.created" or kind == "session.updated":
                     continue
                 elif kind == "error":
-                    if (ev.get("error") or {}).get("code") == "response_cancel_not_active":
+                    info = ev.get("error") or {}
+                    if not isinstance(info, dict):
+                        # A bare string error (a proxy's own message) crashed converse with AttributeError instead of
+                        # being logged and checked for a quota or key problem.
+                        info = {"message": str(info)}
+                    if info.get("code") == "response_cancel_not_active":
                         continue  # there was no answer to silence (tap/interruption): harmless
                     self.log(f"realtime error: {json.dumps(ev.get('error') or ev, ensure_ascii=False)[:300]}")
-                    info = ev.get("error") or {}
                     err = str(info.get("code") or info.get("type") or "")
                     msg = str(info.get("message") or "")
                     if err in ("invalid_api_key", "session_expired"):
@@ -944,6 +950,10 @@ class RealtimeSession:
 
         try:
             args = json.loads(raw or "{}")
+            if not isinstance(args, dict):
+                # A list or a bare string from the model raised AttributeError, which killed the tool thread: the
+                # model never got an output for the call and the turn hung.
+                raise ValueError("not an object")
             keys = str(args.get("keys") or "").strip()
             window = str(args.get("window") or "").strip()
             hold = float(args["hold_seconds"]) if args.get("hold_seconds") else None
@@ -969,6 +979,8 @@ class RealtimeSession:
         Since the same agent object is reused, later `think` calls continue the conversation where it left off."""
         try:
             args = json.loads(raw or "{}")
+            if not isinstance(args, dict):  # same as press_key: an AttributeError here left the call unanswered
+                raise ValueError("not an object")
             request = str(args.get("request") or "").strip()
         except (TypeError, ValueError):
             return ToolResult("think: the argument is not valid JSON", is_error=True)

@@ -335,6 +335,7 @@ function modelsPage(pane, data) {
           const q = el("span", "q"); q.title = _("Quality score"); q.style.setProperty("--q", (x.quality || 0) + "%");
           const pin = el("button", "icon-btn" + (all.pinned === x.ref ? " on" : ""));
           pin.title = all.pinned === x.ref ? _("Unpin") : _("Pin this model");
+          pin.setAttribute("aria-label", pin.title);
           pin.appendChild(svg(IC.pin));
           pin.addEventListener("click", async () => { await pinModel(all.pinned === x.ref ? "reset" : x.ref); showSettings("models"); });
           const tb = switchEl(!x.hidden, x.hidden ? _("Show") : _("Hide"), async (on) => { await hideModel(x.ref, !on); showSettings("models"); });
@@ -481,7 +482,7 @@ function pickFolder(opts) {
           for (const r of state.recent) side.appendChild(place(IC.clock, short(r), r));
         }
         crumbs.replaceChildren();
-        const up = el("button", "icon-btn"); up.title = _("Parent folder"); up.appendChild(svg(IC.up));
+        const up = el("button", "icon-btn"); up.title = _("Parent folder"); up.setAttribute("aria-label", up.title); up.appendChild(svg(IC.up));
         up.disabled = !state.parent; up.addEventListener("click", () => go(state.parent));
         crumbs.appendChild(up);
         state.crumbs.forEach((c, i) => {
@@ -1243,6 +1244,7 @@ function voicePane(pane, data) {
     const card = el("div", "voice-card" + (on ? " on" : ""));
     const play = el("button", "vc-play");
     play.title = d.can_preview ? _("Listen") : _("A sample needs a Gemini key");
+    play.setAttribute("aria-label", play.title);
     play.disabled = !d.can_preview;
     play.appendChild(svg('<path d="M8 5v14l11-7z"/>'));
     play.addEventListener("click", () => {
@@ -3257,7 +3259,7 @@ function drawAttachments() {
   S.attachments.forEach((b64, i) => {
     const a = el("div", "att");
     const img = el("img"); img.src = "data:image/png;base64," + b64;
-    const x = el("button"); x.title = _("Remove"); x.appendChild(svg(IC.x));
+    const x = el("button"); x.title = _("Remove"); x.setAttribute("aria-label", x.title); x.appendChild(svg(IC.x));
     x.addEventListener("click", () => { S.attachments.splice(i, 1); drawAttachments(); });
     a.append(img, x);
     box.appendChild(a);
@@ -3348,7 +3350,7 @@ function drawQueue() {
   S.queue.forEach((item, i) => {
     const row = el("div", "queued");
     row.append(el("small", "", _("Queued")), el("span", "", item.text));
-    const x = el("button", "act"); x.title = _("Remove from the queue"); x.appendChild(svg(IC.x));
+    const x = el("button", "act"); x.title = _("Remove from the queue"); x.setAttribute("aria-label", x.title); x.appendChild(svg(IC.x));
     x.addEventListener("click", () => { S.queue.splice(i, 1); drawQueue(); });
     row.appendChild(x);
     q.appendChild(row);
