@@ -20,7 +20,8 @@ def image_to_png_b64(img: Image.Image, max_width: int) -> tuple[str, float]:
     scale = 1.0
     if img.width > max_width:
         scale = img.width / max_width
-        img = img.resize((max_width, round(img.height / scale)), Image.BILINEAR)
+        # A thin strip (10000x3 at 1000 wide) would round to 0 rows, which PIL refuses.
+        img = img.resize((max_width, max(1, round(img.height / scale))), Image.BILINEAR)
     if img.mode not in ("RGB", "RGBA"):
         img = img.convert("RGB")
     buf = io.BytesIO()
