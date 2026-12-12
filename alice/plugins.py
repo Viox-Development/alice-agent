@@ -74,6 +74,14 @@ def _settings(cfg: "Config | None") -> dict[str, Any]:
     return dict((cfg.data if cfg is not None else {}).get("plugins", {}) or {})
 
 
+def _names(value: Any) -> list[str]:
+    """A list setting that may have been written as one string (`disabled = "ping"`): iterating the string gave its
+    letters, so that plugin stayed on and a path became one bogus path per character."""
+    if not value:
+        return []
+    return [value] if isinstance(value, str) else [str(v) for v in value]
+
+
 def _from_module(mod: Any, source: str) -> list[Plugin]:
     found: Any = None
     if hasattr(mod, "register") and callable(mod.register):
@@ -87,7 +95,7 @@ def _from_module(mod: Any, source: str) -> list[Plugin]:
     items = found if isinstance(found, (list, tuple)) else [found]
     for p in items:
         if not isinstance(p, Plugin):
-            raise TypeError(f"Plugin bekleniyordu, {type(p).__name__} geldi")
+            raise TypeError(f"expected a Plugin, got {type(p).__name__}")
         p.source = p.source or source
     return list(items)
 
@@ -118,8 +126,8 @@ def _candidates(settings: dict[str, Any]) -> list[Path]:
                 continue
             if (p.is_file() and p.suffix == ".py") or (p.is_dir() and (p / "__init__.py").is_file()):
                 out.append(p)
-    for raw in settings.get("paths", []) or []:
-        out.append(Path(str(raw)).expanduser())
+    for raw in _names(settings.get("paths")):
+        out.append(Path(raw).expanduser())
     return out
 
 
@@ -141,7 +149,7 @@ def load_plugins(cfg: "Config | None" = None, emit: Callable[[str], None] = lamb
     if settings.get("enabled", True) is False:
         _ACTIVE, _ERRORS = [], []
         return []
-    disabled = {str(n) for n in settings.get("disabled", []) or []}
+    disabled = set(_names(settings.get("disabled")))
 
     loaded: list[Plugin] = []
     for path in _candidates(settings):
