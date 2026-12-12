@@ -24,6 +24,7 @@ fails, the same question is asked of a free fast LLM in JSON format.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import time
@@ -236,7 +237,7 @@ class JevEngine:
                 p = float(raw)
             except (TypeError, ValueError):
                 raise DeciderError(f"could not parse the jev noul answer: {a!r}"[:200]) from None
-            if p != p:  # NaN
+            if math.isnan(p):
                 raise DeciderError(f"could not parse the jev noul answer: {a!r}"[:200])
             p = min(1.0, max(0.0, p))
             return Answer("noul", p, max(p, 1 - p), {"yes": p, "no": 1 - p})

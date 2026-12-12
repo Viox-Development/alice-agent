@@ -14,6 +14,7 @@ into a rule with the fast model.
 from __future__ import annotations
 
 import fnmatch
+import math
 import operator
 import threading
 import time
@@ -67,7 +68,7 @@ class Rule:
                 f = float(v)
             except (TypeError, ValueError):
                 f = float("nan")
-            if isinstance(v, bool) or f != f:
+            if isinstance(v, bool) or math.isnan(f):
                 raise ValueError(f"invalid {name}: {v!r}")
             setattr(self, name, f)
         if isinstance(self.modes, str):

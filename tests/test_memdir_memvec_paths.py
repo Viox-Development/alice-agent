@@ -183,7 +183,8 @@ def test_save_rejects_empty_and_cuts_long_body(tmp_path):
 def test_delete_missing_and_trash_pruning(tmp_path, monkeypatch):
     monkeypatch.setattr(memdir, "KEEP_TRASH", 1)
     b = book(tmp_path)
-    assert b.delete("nope") is None
+    gone = b.delete("nope")
+    assert gone is None
     for name in ("one", "two"):
         b.save(name, name, "user", name)
         b.delete(name)
@@ -201,7 +202,8 @@ def test_index_line_hooks_and_points_to(tmp_path):
 
 
 def test_repair_index_on_empty_book(tmp_path):
-    assert book(tmp_path).repair_index() is False
+    changed = book(tmp_path).repair_index()
+    assert changed is False
 
 
 def test_index_for_prompt_cuts_by_bytes(tmp_path, monkeypatch):
@@ -231,15 +233,18 @@ def test_try_lock_read_back_mismatch(tmp_path, monkeypatch):
     b = book(tmp_path)
     pids = iter([111, 222])
     monkeypatch.setattr(memdir.os, "getpid", lambda: next(pids))
-    assert b.try_lock() is None
+    first = b.try_lock()
+    assert first is None
     b.lock_path.unlink()
     monkeypatch.setattr(memdir.os, "getpid", lambda: "x")
-    assert b.try_lock() is None
+    second = b.try_lock()
+    assert second is None
 
 
 def test_release_restores_time_and_ignores_os_errors(tmp_path, monkeypatch):
     b = book(tmp_path)
-    assert b.try_lock() is not None
+    prior = b.try_lock()
+    assert prior is not None
     b.release(prior=1_000_000.0, ok=False)
     assert b.last_dream() == pytest.approx(1_000_000.0)
 
@@ -252,7 +257,8 @@ def test_release_restores_time_and_ignores_os_errors(tmp_path, monkeypatch):
 
 def test_backup_none_and_pruning(tmp_path, monkeypatch):
     b = book(tmp_path)
-    assert b.backup() is None
+    none = b.backup()
+    assert none is None
     b.save("n", "d", "user", "b")
     monkeypatch.setattr(memdir, "KEEP_BACKUPS", 1)
     b.backup()
