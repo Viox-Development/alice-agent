@@ -16,6 +16,7 @@ first suitable moment after 08:00 (silent in flight mode, announces later). Manu
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import tempfile
@@ -230,8 +231,10 @@ def struggles(sessions: Path | None, since: float) -> list[Finding]:
             if not isinstance(m, dict):
                 continue
             role, content = m.get("role"), m.get("content")
+            # One hand-edited or half-written chat file (content a number, a part's text not a string, tool calls
+            # not dicts) used to raise here and stop the whole night report; such parts are skipped instead.
             text = content if isinstance(content, str) else " ".join(
-                x.get("text", "") for x in content or [] if isinstance(x, dict))
+                str(x.get("text") or "") for x in (content if isinstance(content, list) else []) if isinstance(x, dict))
             if role == "user" and not m.get("_nudge") and not m.get("_image") and not text.startswith("["):
                 if FRUSTRATION.search(text) and prev_ask:
                     out.append(Finding("stuck", _("The user wasn't happy: \"{text}\"", text=text[:60]),
@@ -241,8 +244,11 @@ def struggles(sessions: Path | None, since: float) -> list[Finding]:
                 prev_ask = ask or text
                 ask, calls = text, Counter()
             elif role == "assistant":
-                for c in m.get("tool_calls") or []:
-                    fn = c.get("function") or {}
+                tool_calls = m.get("tool_calls")
+                for c in tool_calls if isinstance(tool_calls, list) else []:
+                    fn = c.get("function") if isinstance(c, dict) else None
+                    if not isinstance(fn, dict):
+                        continue
                     key = f"{fn.get('name')}({str(fn.get('arguments') or '')[:120]})"
                     calls[key] += 1
                     if calls[key] == STUCK_REPEAT:
@@ -281,10 +287,25 @@ def _day_of(ts: float) -> str:
     return (datetime.fromtimestamp(ts) - timedelta(hours=6)).strftime("%Y-%m-%d")
 
 
+def _positive(v: Any, stamp: bool = False) -> bool:
+    """A real, finite number above zero (a bool, a word or NaN is not); stamp: also a date datetime can show."""
+    if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+        return False
+    try:
+        f = float(v)
+        if stamp:
+            datetime.fromtimestamp(f)
+    except (ValueError, OverflowError, OSError):
+        return False
+    return math.isfinite(f) and f > 0
+
+
 def insights(flights: list[dict[str, Any]]) -> list[str]:
     """Hidden connections. Almost all War Thunder flights end without a landing (death or respawn), so the
     "no-landing rate" tells nothing: a flight that goes down quickly is short. The measure is average flight time."""
-    fs = [f for f in flights if f.get("start_wall") and f.get("duration_s")]
+    # A flight file with a word for its time (or not a dict at all) used to raise in float() and lose the night's
+    # report: only rows with real numbers count.
+    fs = [f for f in flights if isinstance(f, dict) and _positive(f.get("start_wall"), stamp=True) and _positive(f.get("duration_s"))]
     if len(fs) < 20:
         return []
 
