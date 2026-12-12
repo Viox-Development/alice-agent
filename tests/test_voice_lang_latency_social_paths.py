@@ -196,7 +196,7 @@ def test_social_watch_survives_failing_mic_and_process_lists():
 def test_social_watch_logs_only_when_the_reason_changes():
     seen: list[str] = []
     mics = ["C:#Program Files#Discord#Discord.exe"]
-    watch = social.SocialWatch(mics=lambda: mics, procs=lambda: set(), every=0, log=seen.append)
+    watch = social.SocialWatch(mics=lambda: mics, procs=set, every=0, log=seen.append)
     assert watch.reason() == "in a Discord voice call"
     assert watch.reason() == "in a Discord voice call"
     mics = []

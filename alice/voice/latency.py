@@ -8,6 +8,7 @@ There used to be "live response latency" lines in voice.log, but they were scatt
 from __future__ import annotations
 
 import json
+import math
 import statistics
 import threading
 import time
@@ -65,7 +66,7 @@ def load(days: float = 7) -> list[dict[str, Any]]:
 
 
 def _number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value  # NaN != NaN
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and not math.isnan(value)
 
 
 def _p(values: list[float], q: float) -> float:
