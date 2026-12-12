@@ -15,6 +15,12 @@ working on it, starring the repository helps other contributors find the project
 
 Working with an AI coding agent? Point it at [AGENTS.md](AGENTS.md): setup, checks and the rules CI enforces.
 
+**Open in a dev container or Codespaces.** The repository has a [dev container](.devcontainer/devcontainer.json)
+(Python 3.12, the dev dependencies, ripgrep, and the Python and Ruff extensions). On the repository page choose
+**Code → Codespaces → Create codespace**, or in VS Code with the Dev Containers extension run **Dev Containers: Reopen
+in Container**. Once it has been created, `ruff check alice tests` and `python -m pytest -q -n auto` work straight away.
+It needs no GPU, microphone or API key; the tests that need a display or audio skip, as they do in CI.
+
 ## Before you start
 
 - Look for issues labeled **good first issue** or **help wanted**.
