@@ -163,6 +163,7 @@ async function modelMenu(anchor, full) {
       let find = null;
       if (all_) {
         find = el("input", "menu-find"); find.type = "search"; find.placeholder = _("Search models");
+        find.setAttribute("aria-label", find.placeholder);
         m.appendChild(find);
       } else m.appendChild(el("div", "menu-title", _("Main model")));
       menuItem(m, IC.spark, _("Automatic"), _("The first suitable model in the chain; moves to the next at its limit"),
@@ -282,6 +283,7 @@ function modelsPage(pane, data) {
   const sh = el("div", "mp-sec");
   sh.append(el("div", "sec", _("Providers · {ready}/{total} ready", { ready, total: provs.length })));
   const f = el("input"); f.type = "search"; f.placeholder = _("Search models");
+  f.setAttribute("aria-label", f.placeholder);
   sh.appendChild(f);
   pane.appendChild(sh);
   const grid = el("div", "prov-grid");
@@ -443,6 +445,7 @@ function pickFolder(opts) {
       const crumbs = el("div", "fp-crumbs");
       const tools = el("div", "fp-tools");
       const filter = el("input"); filter.type = "text"; filter.placeholder = _("Search this folder");
+      filter.setAttribute("aria-label", filter.placeholder);
       const hidden = el("label", "chk"); const hcb = el("input"); hcb.type = "checkbox";
       hidden.append(hcb, document.createTextNode(" " + _("Show hidden")));
       tools.append(filter, hidden);
@@ -523,6 +526,7 @@ function pickFolder(opts) {
       mk.addEventListener("click", () => {
         const row = el("div", "fp-new");
         const inp = el("input"); inp.type = "text"; inp.placeholder = _("Name of the new folder");
+        inp.setAttribute("aria-label", inp.placeholder);
         const save = el("button", "btn primary", _("Create"));
         const create = async () => {
           const r = await api("/api/dirs/mkdir", { parent: state.path, name: inp.value });
@@ -560,6 +564,7 @@ async function askCwd() {
 function githubPicker(err) {
   const box = el("div", "gh-pick");
   const q = el("input"); q.type = "text"; q.placeholder = _("Search GitHub repositories…");
+  q.setAttribute("aria-label", q.placeholder);
   const list = el("div", "gh-list");
   const note = el("div", "note", _("Loading repositories…"));
   box.append(el("h3", "", _("Open from GitHub")), q, note, list);
@@ -931,6 +936,7 @@ function toolsPage(pane, tools) {
     el("p", "", _("ALICE can use {n} tools. You can add MCP servers under [mcp.servers] in config.toml.", { n: tools.length })));
   const bar = el("div", "tl-bar");
   const f = el("input"); f.type = "search"; f.placeholder = _("Search tools");
+  f.setAttribute("aria-label", f.placeholder);
   bar.appendChild(f);
   const chips = el("div", "tl-chips");
   const cats = [_("All"), ...TOOL_CATS.map(([c]) => c), _("Other")].filter((c) => c === _("All") || tools.some((t) => toolCat(t.name) === c));
@@ -1198,6 +1204,7 @@ function assistantPane(pane, data) {
     const row = el("div", "list-row");
     const inp = el("input", "set-filter");
     inp.placeholder = _("Account name (e.g. school) and Enter: pick that account in the browser");
+    inp.setAttribute("aria-label", inp.placeholder);
     inp.addEventListener("keydown", (e) => {
       if (e.key !== "Enter" || !inp.value.trim()) return;
       api("/api/assistant/action", { action: "gmail_connect", account: inp.value.trim() })
@@ -1522,6 +1529,7 @@ function switchEl(on, title, onChange) {
   b.setAttribute("role", "switch");
   b.setAttribute("aria-checked", on ? "true" : "false");
   b.title = title || (on ? _("On") : _("Off"));
+  b.setAttribute("aria-label", b.title);
   b.addEventListener("click", () => onChange(!on));
   return b;
 }
@@ -1558,6 +1566,7 @@ function autoPane(pane) {
     const inp = el("input");
     inp.type = "text";
     inp.placeholder = placeholder;
+    inp.setAttribute("aria-label", inp.placeholder);
     const go = el("button", "btn primary", _("Add"));
     const out = el("div");
     const run = () => {
@@ -1642,10 +1651,13 @@ function autoPane(pane) {
     body.appendChild(el("div", "sec", `Hook'lar (${(d.hooks || []).length})`));
     const hk = el("div", "auto-new hook-new");
     const ev = el("select");
+    ev.setAttribute("aria-label", _("Event type"));
     for (const e of d.hook_events || []) { const o = el("option", "", e); o.value = e; ev.appendChild(o); }
     ev.value = "PostToolUse";
     const mt = el("input"); mt.type = "text"; mt.placeholder = _("tool (regex) e.g. edit_file|write_file|multi_edit");
+    mt.setAttribute("aria-label", mt.placeholder);
     const cmd = el("input"); cmd.type = "text"; cmd.placeholder = _("command e.g. ruff format \"$ALICE_TOOL_PATH\"");
+    cmd.setAttribute("aria-label", cmd.placeholder);
     const addH = small(_("Add"), async () => {
       if (!cmd.value.trim()) return toast(_("the command is empty"));
       const ok = await confirmDialog(_("Add the hook?"),
@@ -1725,6 +1737,7 @@ function scheduleRow(title, sub, info, def, weekdaysOpt, prefix, after) {
   l.append(el("b", "", title), el("small", "", info ? `kurulu: ${info.when}${info.enabled ? "" : _(" (off)")}` : sub));
   const at = el("input");
   at.type = "time";
+  at.setAttribute("aria-label", title);
   at.value = (info && info.at) || def;
   const ctl = el("span", "enroll-act");
   ctl.appendChild(at);
@@ -1757,6 +1770,7 @@ function notesPane(pane) {
   const inp = el("input");
   inp.type = "text";
   inp.placeholder = _("Type a new note, or to search");
+  inp.setAttribute("aria-label", inp.placeholder);
   const addBtn = el("button", "btn primary", _("Take a note"));
   add.append(inp, addBtn);
   const head = el("div");
@@ -2005,6 +2019,7 @@ function setupPane(pane) {
         const row = el("div", "key-edit auto-new");
         const inp = el("input");
         inp.type = "text"; inp.placeholder = _("Model name (e.g. gpt-5.5)");
+        inp.setAttribute("aria-label", inp.placeholder);
         row.append(inp, btn(_("Add"), () => act("chatgpt_model_add", { name: inp.value }).then(done(_("model added; it's in the model menu"))), true),
           btn(_("Try again"), () => act("chatgpt_models_retry").then(done())));
         c2b.appendChild(row);
@@ -2041,9 +2056,11 @@ function setupPane(pane) {
       const inp = el("input");
       inp.type = "text";
       inp.placeholder = _("Client ID (….apps.googleusercontent.com) or the JSON content");
+      inp.setAttribute("aria-label", inp.placeholder);
       const sec = el("input");
       sec.type = "password";
       sec.placeholder = "Client secret";
+      sec.setAttribute("aria-label", sec.placeholder);
       const save = btn(_("Save"), () => act("google_client", { text: inp.value, secret: sec.value }).then(done(_("Google client saved"))), true);
       row.append(inp, sec, save);
       if (g.found_json) c3.appendChild(card(_("Found in Downloads: ") + g.found_json, _("Is this the file you downloaded from Google?"),
@@ -2055,6 +2072,7 @@ function setupPane(pane) {
       const acc = el("input");
       acc.type = "text";
       acc.placeholder = _("Gmail account name (e.g. school)");
+      acc.setAttribute("aria-label", acc.placeholder);
       const gm = btn(_("Add Gmail"), () => api("/api/assistant/action", { action: "gmail_connect", account: acc.value.trim() })
         .then((x) => { toast(x && x.ok ? _("The permission page opened in the browser") : (x && x.error) || _("could not start")); gm.disabled = false; }));
       row.append(cal, acc, gm);
@@ -2098,6 +2116,7 @@ function setupPane(pane) {
     const name = el("input");
     name.type = "text";
     name.placeholder = _("new plugin name");
+    name.setAttribute("aria-label", name.placeholder);
     const c6 = card(_("Your own tools"), _("As Python files in ") + pl.dir + _(". Changes apply when ALICE restarts."),
       btn(_("Open the folder"), () => act("plugin_folder").then(done())));
     const nr = el("div", "key-edit auto-new");
@@ -2270,6 +2289,7 @@ function memoryPane(pane, data) {
   instHead.append(el("b", "", _("Custom instructions & identity")),
     el("small", "", _("Given to the model directly at the start of every conversation (your name, role, preferred language). Stored only on your own device, never in the git repository.")));
   const instArea = el("textarea", "input");
+  instArea.setAttribute("aria-label", _("Custom instructions & identity"));
   instArea.style.cssText = "width: 100%; min-height: 80px; font-family: monospace; font-size: 13px; resize: vertical;";
   instArea.value = d.instructions || "";
   const instSaveBtn = el("button", "btn primary", _("Save the instructions"));
@@ -2305,6 +2325,7 @@ function memoryPane(pane, data) {
   pane.appendChild(dbox);
 
   const f = el("input"); f.type = "text"; f.placeholder = _("Search notes"); f.className = "set-filter";
+  f.setAttribute("aria-label", f.placeholder);
   pane.appendChild(f);
 
   // Claude memory categories tabs/sections
@@ -2336,6 +2357,7 @@ function memoryPane(pane, data) {
     if ((book.backups || []).length) {
       const row = el("div", "list-row");
       const sel = el("select");
+      sel.setAttribute("aria-label", _("Restore a backup"));
       for (const s of book.backups) { const o = el("option", "", s); o.value = s; sel.appendChild(o); }
       const rb = el("button", "btn", _("Restore a backup"));
       rb.addEventListener("click", () => {
@@ -2431,7 +2453,7 @@ function noteRow(x, notes, redraw) {
   l.append(el("b", "", x.title || x.name), el("small", "", String(x.description || "").replace(/\[\[([^\]]+)\]\]/g, "$1")), el("small", "mem-meta", meta));
   const body = el("div", "mem-body");
   body.hidden = true;
-  const ta = el("textarea"); ta.value = x.body; ta.rows = Math.min(14, Math.max(3, x.body.split("\n").length + 1));
+  const ta = el("textarea"); ta.value = x.body; ta.setAttribute("aria-label", x.title || x.name); ta.rows = Math.min(14, Math.max(3, x.body.split("\n").length + 1));
   const save = el("button", "btn primary", _("Save"));
   save.addEventListener("click", () => {
     save.disabled = true;
@@ -2512,6 +2534,7 @@ function keyPool(k) {
   const inp = el("input");
   inp.type = "password"; inp.autocomplete = "off"; inp.spellcheck = false;
   inp.placeholder = _("paste another key (another account)");
+  inp.setAttribute("aria-label", inp.placeholder);
   const go = el("button", "btn", _("Add"));
   go.addEventListener("click", () => {
     if (!inp.value.trim()) return inp.focus();
@@ -2542,6 +2565,7 @@ function serverCard() {
     const row = el("div", "kc-row");
     const i = el("input");
     i.type = type || "text"; i.placeholder = ph; i.spellcheck = false; i.autocomplete = "off";
+    i.setAttribute("aria-label", label);
     row.append(el("span", "kc-field", label), i);
     form.appendChild(row);
     return i;
@@ -2791,6 +2815,7 @@ function keyRow(parts) {
     const inp = el("input");
     inp.type = "password"; inp.autocomplete = "off"; inp.spellcheck = false;
     inp.placeholder = p.set ? _("paste a new {what}", { what: many ? p.field : _("key") }) : _("paste the {what}", { what: many ? p.field : _("key") });
+    inp.setAttribute("aria-label", inp.placeholder);
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter") saveAll(); if (e.key === "Escape") { form.hidden = true; } });
     row.appendChild(inp);
     if (p.source === "file") {
@@ -3422,6 +3447,7 @@ async function branchMenu() {
       showDialog((d) => {
         const inp = el("input", "text");
         inp.placeholder = _("e.g. feature/new-setting");
+        inp.setAttribute("aria-label", inp.placeholder);
         const row = el("div", "row");
         const no = el("button", "btn", _("Cancel"));
         const yes = el("button", "btn accent", _("Create and switch"));
@@ -3618,6 +3644,7 @@ function renderBrowserPane() {
     mk(IC.reload, _("Reload"), () => bbSend({ type: "reload" })));
   const url = el("input", "bb-url");
   url.placeholder = _("Address or search");
+  url.setAttribute("aria-label", url.placeholder);
   url.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { bbSend({ type: "navigate", url: url.value }); url.blur(); }
   });
@@ -3922,6 +3949,7 @@ function subCard(s) {
     const inp = el("input", "agp-send");
     inp.type = "text";
     inp.placeholder = _("A follow-up for this agent…");
+    inp.setAttribute("aria-label", inp.placeholder);
     const go = el("button", "act", _("Send"));
     const send = () => {
       const t = inp.value.trim();

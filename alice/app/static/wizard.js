@@ -279,6 +279,7 @@ function wzKeyForm(k) {
   const inp = el("input");
   inp.type = "password";
   inp.placeholder = wt("paste");
+  inp.setAttribute("aria-label", inp.placeholder);
   inp.autocomplete = "off";
   inp.spellcheck = false;
   const status = el("small", "wz-status");
