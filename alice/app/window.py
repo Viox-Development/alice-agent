@@ -7,6 +7,7 @@ Edge/Chrome --app mode (standalone window without an address bar) -> default bro
 from __future__ import annotations
 
 import json
+import math
 import os
 import shlex
 import shutil
@@ -61,6 +62,146 @@ def _watch(watch: Callable[[], str | None], close: Callable[[], None], load: Cal
     threading.Thread(target=loop, daemon=True, name="alice-window-watch").start()
 
 
+WINDOW_SIZE = (1320, 880)  # first launch, or when the saved size can't be used
+WINDOW_MIN = (820, 560)
+_MAX_SIDE = 16384  # larger than any real display; a bigger saved value is a broken file
+_OFFSCREEN = -30000  # Windows parks a minimized window at -32000,-32000
+
+
+def window_state_path() -> Path:
+    return alice_home() / "app-window.json"
+
+
+def _number(v: Any) -> int | None:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        return None
+    return int(v)
+
+
+def _on_a_screen(x: int, y: int, width: int, screens: list[Any]) -> bool:
+    """Is enough of the window's top edge on one of the screens to grab it: 100 px across and the title bar's height
+    down from the top. A position on a monitor that was unplugged fails this."""
+    for sc in screens:
+        sx, sy, sw, sh = (_number(getattr(sc, k, None)) for k in ("x", "y", "width", "height"))
+        if sx is None or sy is None or not sw or not sh:
+            continue
+        across = min(x + width, sx + sw) - max(x, sx)
+        if across >= 100 and sy <= y <= sy + sh - 40:
+            return True
+    return False
+
+
+def load_window_state(screens: list[Any] | None = None, path: Path | None = None) -> dict[str, Any]:
+    """The window's size, position and maximized state from the last launch (#576).
+
+    Missing or broken file: the defaults. Sizes below WINDOW_MIN are raised to it. The position is kept only when
+    `screens` (pywebview's `webview.screens`) shows it on a connected display; otherwise x and y are None and
+    pywebview centres the window, so it never opens out of sight."""
+    out: dict[str, Any] = {"width": WINDOW_SIZE[0], "height": WINDOW_SIZE[1], "x": None, "y": None,
+                           "maximized": False}
+    try:
+        data = json.loads((path or window_state_path()).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return out
+    if not isinstance(data, dict):
+        return out
+    w, h = _number(data.get("width")), _number(data.get("height"))
+    if w is not None and h is not None and 0 < w <= _MAX_SIDE and 0 < h <= _MAX_SIDE:
+        out["width"], out["height"] = max(w, WINDOW_MIN[0]), max(h, WINDOW_MIN[1])
+    x, y = _number(data.get("x")), _number(data.get("y"))
+    if x is not None and y is not None and screens and _on_a_screen(x, y, out["width"], list(screens)):
+        out["x"], out["y"] = x, y
+    out["maximized"] = data.get("maximized") is True
+    return out
+
+
+def save_window_state(state: dict[str, Any], path: Path | None = None) -> bool:
+    """Write the state next to the config; False (and nothing raised) when the folder can't be written."""
+    target = path or window_state_path()
+    keep = {k: state.get(k) for k in ("width", "height", "x", "y", "maximized")}
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(".tmp")
+        tmp.write_text(json.dumps(keep), encoding="utf-8")
+        os.replace(tmp, target)
+        return True
+    except OSError:
+        return False
+
+
+class WindowTracker:
+    """Follows a pywebview window's resized/moved/maximized/minimized/restored events.
+
+    While the window is maximized or minimized its size and position are not the ones to restore, so only the flag
+    changes and the last normal size and position stay for the next launch."""
+
+    # Some backends fire "resized"/"moved" with the full-screen size before "maximized": a change this close before
+    # it is undone, so the next launch doesn't remember the maximized size as the normal one.
+    SETTLE = 1.0
+
+    def __init__(self, state: dict[str, Any], clock: Callable[[], float] = time.monotonic):
+        self.state = dict(state)
+        self.minimized = False
+        self._clock = clock
+        self._undo: list[tuple[float, dict[str, Any]]] = []
+
+    def _change(self, **values: Any) -> None:
+        now = self._clock()
+        self._undo = [(t, old) for t, old in self._undo if now - t <= self.SETTLE]
+        self._undo.append((now, {k: self.state[k] for k in values}))
+        self.state.update(values)
+
+    def resized(self, width: Any = None, height: Any = None) -> None:
+        w, h = _number(width), _number(height)
+        if w and h and not self.state["maximized"] and not self.minimized:
+            self._change(width=w, height=h)
+
+    def moved(self, x: Any = None, y: Any = None) -> None:
+        x, y = _number(x), _number(y)
+        if x is None or y is None or x <= _OFFSCREEN or y <= _OFFSCREEN:
+            return
+        if not self.state["maximized"] and not self.minimized:
+            self._change(x=x, y=y)
+
+    def maximized(self) -> None:
+        now = self._clock()
+        for t, old in reversed(self._undo):
+            if now - t <= self.SETTLE:
+                self.state.update(old)
+        self._undo = []
+        self.state["maximized"] = True
+
+    def minimized_(self) -> None:
+        self.minimized = True
+
+    def restored(self) -> None:
+        # "restored" follows both un-maximizing and un-minimizing; a window restored from the taskbar to its
+        # maximized size fires "maximized" again on the backends that report it.
+        if self.minimized:
+            self.minimized = False
+        else:
+            self.state["maximized"] = False
+
+    def attach(self, win: Any) -> None:
+        events = getattr(win, "events", None)
+        for name, handler in (("resized", self.resized), ("moved", self.moved), ("maximized", self.maximized),
+                              ("minimized", self.minimized_), ("restored", self.restored)):
+            event = getattr(events, name, None)
+            if event is None:
+                continue  # an older pywebview without this event
+            try:
+                event += handler
+            except Exception:  # noqa: BLE001 - remembering the window is a nicety, never a reason not to open it
+                continue
+
+
+def _screens(webview: Any) -> list[Any]:
+    try:
+        return list(getattr(webview, "screens", None) or [])
+    except Exception:  # noqa: BLE001 - some backends can't list displays before start()
+        return []
+
+
 def gaming() -> bool:
     """Is game/flight mode active (from core state file)? If so, the window must not come to front and steal focus."""
     try:
@@ -94,15 +235,26 @@ def open_window(url: str, title: str = "ALICE", prefer: str = "auto",
             settings = getattr(webview, "settings", None)
             if isinstance(settings, dict):
                 settings["ALLOW_DOWNLOADS"] = True
-            win = webview.create_window(title, url, width=1320, height=880, min_size=(820, 560),
-                                        background_color="#16161a", minimized=quiet)
+            saved = load_window_state(_screens(webview))
+            place: dict[str, Any] = {}
+            if saved["x"] is not None:
+                place.update(x=saved["x"], y=saved["y"])
+            if saved["maximized"] and not quiet:
+                place["maximized"] = True
+            win = webview.create_window(title, url, width=saved["width"], height=saved["height"], min_size=WINDOW_MIN,
+                                        background_color="#16161a", minimized=quiet, **place)
+            tracker = WindowTracker(saved)
+            tracker.attach(win)
             if watch is not None:
                 _watch(watch, win.destroy, win.load_url)
             kwargs = {"icon": str(icon)} if icon.exists() else {}
             try:
-                webview.start(**kwargs)
-            except TypeError:
-                webview.start()
+                try:
+                    webview.start(**kwargs)
+                except TypeError:
+                    webview.start()
+            finally:
+                save_window_state(tracker.state)
             return "webview"
         except ImportError:
             if prefer == "webview":
