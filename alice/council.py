@@ -110,12 +110,20 @@ _AREA_ALIASES = {"kapsam": "kapsam", "scope": "kapsam", "coverage": "kapsam", "b
                  "tasarım": "tasarım", "tasarim": "tasarım", "design": "tasarım"}
 
 
+def _lowers(value: Any) -> tuple[str, str]:
+    """The text lower-cased both ways: Turkish ("SIRA" -> "sıra", "İ" -> "i") and plain ("RISK" -> "risk"). A model
+    may write a Turkish or an English word in capitals, and one rule alone breaks the other language."""
+    raw = str(value or "").strip()
+    return raw.replace("İ", "i").replace("I", "ı").lower(), raw.lower()
+
+
 def norm_area(value: Any) -> str:
-    """Maps the area the model wrote ("Kapsam", "SIRA", "scope", "kapsam|bölme") to a known area; empty if unknown."""
-    raw = str(value or "").replace("İ", "i").replace("I", "ı").lower()
-    for part in re.split(r"[|,/ ]+", raw):
-        if part in _AREA_ALIASES:
-            return _AREA_ALIASES[part]
+    """Maps the area the model wrote ("Kapsam", "SIRA", "scope", "RISK", "kapsam|bölme") to a known area; empty if
+    unknown."""
+    for raw in _lowers(value):
+        for part in re.split(r"[|,/ ]+", raw):
+            if part in _AREA_ALIASES:
+                return _AREA_ALIASES[part]
     return ""
 
 
@@ -249,12 +257,14 @@ def prose(text: str, limit: int = 1500) -> str:
 
 
 def norm_vote(v: Any) -> str:
-    v = str(v or "").strip().lower()
     aliases = {"onay": "approve", "onayla": "approve", "approved": "approve", "şartlı": "conditional",
                "sartli": "conditional", "şartlı onay": "conditional", "ret": "reject", "red": "reject",
                "reddet": "reject", "rejected": "reject", "revise": "reject"}
-    v = aliases.get(v, v)
-    return v if v in VOTES else ""
+    for raw in _lowers(v):
+        raw = aliases.get(raw, raw)
+        if raw in VOTES:
+            return raw
+    return ""
 
 
 def relevant_experts(text: str) -> list[str]:
@@ -751,10 +761,11 @@ Always end your last message with the requested JSON block inside ```json ... ``
             for s in as_list(data.get("stances")):
                 f = by_id.get(str((s or {}).get("id") or "").strip().upper()) if isinstance(s, dict) else None
                 if f is not None and str(s.get("note") or "").strip():
-                    note = {"by": role, "stance": str(s.get("stance") or ""), "note": str(s["note"])[:400]}
+                    stance = str(s.get("stance") or "").strip().lower()  # "Agree" / "AGREE" count too
+                    note = {"by": role, "stance": stance, "note": str(s["note"])[:400]}
                     if note not in f.notes:  # don't record the same view again every round
                         f.notes.append(note)
-                    if str(s.get("stance")) == "agree" and f.id not in v.basis and role != "verifier":
+                    if stance == "agree" and f.id not in v.basis and role != "verifier":
                         v.basis.append(f.id)
             if role == "verifier":
                 self._apply_checks(data)

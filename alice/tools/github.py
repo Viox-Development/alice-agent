@@ -19,6 +19,7 @@ Rules (as in Claude Code / Codex), config.toml [github]:
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
 import re
 import shutil
@@ -719,6 +720,9 @@ class Git(Tool):
         if not branch or branch.startswith("-") or ".." in branch:
             raise ToolError("worktree needs a valid branch")
         target = alice_home() / "worktrees" / f"{root.name}-{re.sub(r'[^A-Za-z0-9_.-]+', '-', branch)}"
+        if (target / ".git").exists() and current_branch(target) != branch:
+            # "feat/x" and "feat-x" map to the same folder name: never hand back another branch's working copy.
+            target = target.with_name(f"{target.name}-{hashlib.sha1(branch.encode()).hexdigest()[:8]}")
         if not (target / ".git").exists():
             target.parent.mkdir(parents=True, exist_ok=True)
             have = run_git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], root, check=False)[0] == 0
@@ -770,6 +774,8 @@ class Git(Tool):
         # (otherwise the audit itself was leaking the key to the agent/log).
         remotes_out = run_git(["remote", "-v"], root)[1]
         remotes_shown = re.sub(r"(https?://)[^/@\s]+:[^/@\s]+@", r"\1***:***@", remotes_out)
+        # A token alone before the @ ("https://ghp_...@github.com/o/r") is a key too: mask it as well.
+        remotes_shown = re.sub(r"(https?://)[^/@\s:]+@", r"\1***@", remotes_shown)
         lines = [f"Remotes:\n{remotes_shown or 'none'}"]
         if not remotes_out.strip():
             issues.append("no remote is set: can't push/pull")
@@ -781,7 +787,8 @@ class Git(Tool):
             else:
                 lines.append("Remote reachability: OK (origin connection works)")
         # If the remote URL has key info embedded in it (masked in the report)
-        if re.search(r"(https?://)[^/@\s]+:[^/@\s]+@github\.com", remotes_out):
+        if re.search(r"(https?://)[^/@\s]+:[^/@\s]+@github\.com", remotes_out) or re.search(
+                r"https?://(?:gh[pousr]_|github_pat_)[^/@\s]+@github\.com", remotes_out):
             issues.append("user:token is embedded in the remote URL (`.git/config` should be cleaned)")
         bad_hosts = set(re.findall(r"git@([^:]+):", remotes_out)) - {"github.com"}
         for host in sorted(bad_hosts):

@@ -316,6 +316,8 @@ class AgentDefs(Tool):
             tools: list[str] | None = None, model: str = "", max_steps: int = 40, where: str = "user") -> ToolResult:
         from alice import skills
 
+        if isinstance(tools, str):  # "read_file, grep" as one text: one tool per name, not one per letter
+            tools = [t for t in tools.replace(",", " ").split() if t]
         try:
             if action == "save":
                 a = skills.save_agent(name, description, prompt, tools, model, max_steps, where, ctx.cwd)
@@ -494,6 +496,8 @@ class AskUser(Tool):
         ui = getattr(ctx.state.get("agent"), "ui", None)
         # Must be defined on the class: sub-agent/voice __getattr__ silently returns a function for any name.
         ask = getattr(ui, "ask_choice", None) if callable(getattr(type(ui), "ask_choice", None)) else None
+        # One text instead of a list: one option per line, never one option per letter.
+        options = options.splitlines() if isinstance(options, str) else options
         opts = [str(o).strip() for o in options or [] if str(o).strip()][:6]
         if len(opts) < 2:
             raise ToolError("at least two options are needed")
@@ -620,7 +624,8 @@ class SendFile(Tool):
 
     def run(self, ctx: ToolContext, paths: list[str], caption: str = "") -> ToolResult:
         files, images, missing = [], [], []
-        for raw in (paths or [])[:10]:
+        paths = [paths] if isinstance(paths, str) else paths  # one path as text, not a list: not one per letter
+        for raw in list(dict.fromkeys(str(p) for p in paths or []))[:10]:
             p = ctx.resolve(str(raw))
             if not p.is_file():
                 missing.append(str(p))
@@ -667,6 +672,7 @@ class NextStep(Tool):
     def run(self, ctx: ToolContext, recap: str, question: str = "", options: list[str] | None = None) -> ToolResult:
         recap = " ".join(str(recap).split())[:400]
         question = " ".join(str(question or "").split())[:140]
+        options = options.splitlines() if isinstance(options, str) else options  # one text: a button per line
         opts = [" ".join(str(o).split())[:40] for o in (options or []) if str(o).strip()][:3] if question else []
         return ToolResult("The summary box was shown. Don't repeat the summary in your last answer; don't ask the question again.",
                           card={"kind": "next_step", "recap": recap, "question": question, "options": opts})
