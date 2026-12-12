@@ -284,6 +284,13 @@ def current_branch(cwd: Path) -> str:
     return out.strip()
 
 
+def branch_upstream(root: Path, branch: str) -> str:
+    """Upstream of a branch, or "" when it has none. `rev-parse ... @{u}` exits non-zero without
+    one, and its stderr ("fatal: no upstream configured ...") would otherwise read as the name."""
+    code, out = run_git(["rev-parse", "--abbrev-ref", f"{branch}@{{u}}"], root, check=False)
+    return out.strip() if code == 0 else ""
+
+
 def origin_repo(cwd: Path) -> str | None:
     code, out = run_git(["remote", "get-url", "origin"], cwd, check=False)
     return parse_remote(out) if code == 0 else None
@@ -790,7 +797,7 @@ class Git(Tool):
         # 2. Branch and upstream status
         branch = current_branch(root)
         if branch:
-            upstream = run_git(["rev-parse", "--abbrev-ref", f"{branch}@{{u}}"], root, check=False)[1].strip()
+            upstream = branch_upstream(root, branch)
             lines.append(f"\nDal: {branch}")
             if upstream:
                 lines.append(f"Upstream: {upstream}")
@@ -813,8 +820,7 @@ class Git(Tool):
 
         # 2b. Branches without an upstream (may not have been pushed)
         no_up = run_git(["for-each-ref", "--format=%(refname:short)", "refs/heads/"], root, check=False)[1].splitlines()
-        orphans = [b.strip() for b in no_up if b.strip()
-                   and not run_git(["rev-parse", "--abbrev-ref", f"{b.strip()}@{{u}}"], root, check=False)[1].strip()]
+        orphans = [b.strip() for b in no_up if b.strip() and not branch_upstream(root, b.strip())]
         if len(orphans) > 1 or (orphans and orphans != [branch]):
             lines.append("Other branches without an upstream: " + ", ".join(orphans))
 
