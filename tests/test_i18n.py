@@ -164,7 +164,8 @@ def test_pages_carry_the_language_and_its_catalog(monkeypatch):
     i18n.set_language("tr")
     page = server._page("quick.html", "tok")
     block = re.search(r'<script type="application/json" id="alice-i18n">(.*?)</script>', page).group(1)
-    assert '<html lang="tr">' in page and json.loads(block) == {"lang": "tr", "catalog": {"Projects": "Projeler</script>"}}
+    assert '<html lang="tr">' in page and {k: v for k, v in json.loads(block).items() if k in ("lang", "catalog")} == {"lang": "tr", "catalog": {"Projects": "Projeler</script>"}}
+    assert json.loads(block)["locale"] == "tr-TR" and ["tr", "Türkçe"] in json.loads(block)["languages"]
     assert page.index('id="alice-i18n"') < page.index("/static/i18n.js") < page.index("/static/quick.js")
 
 

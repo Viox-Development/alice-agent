@@ -71,7 +71,9 @@ class FeaturesPanel:
     def action(self, action: str, d: dict[str, Any]) -> dict[str, Any]:
         if action == "lang":
             lang = str(d.get("lang", ""))
-            if lang not in ("en", "tr"):
+            from alice.i18n import languages
+
+            if lang not in languages():
                 return {"ok": False, "error": f"unknown language: {lang}"}
             from alice.config import set_config_value
 

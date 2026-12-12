@@ -76,3 +76,25 @@ computer:
 
 If you find a security vulnerability, please do **not** open a public issue. Report it privately through
 GitHub's "Report a vulnerability" button on the Security tab.
+
+## Add a language
+
+The app, the CLI and ALICE's messages are written in English and translated from JSON files in `alice/locales/`.
+A new interface language needs no code change:
+
+1. Copy `alice/locales/tr.json` to `alice/locales/<code>.json`, where `<code>` is the two-letter ISO 639-1 code
+   (`de`, `es`, `fr`), and translate the values. Keep the keys (the English text) as they are, and keep every
+   `{placeholder}` with the same name. A line you leave out is shown in English.
+2. Add an entry for it to `alice/locales/languages.toml`:
+
+   ```toml
+   [de]
+   name = "Deutsch"        # the language's own name, shown in the language picker
+   english = "German"      # its English name
+   locale = "de-DE"        # for dates and numbers in the app
+   voice = "de-DE-KatjaNeural"  # optional: an Edge voice; without one, ALICE speaks English
+   ```
+3. Run `python -m pytest tests/test_i18n.py tests/test_i18n_languages.py -q`.
+
+The language then shows up in Settings → General and in the setup wizard. The setup wizard's own texts
+(`alice/app/static/wizard.js`) stay English until the language gets a table there too.

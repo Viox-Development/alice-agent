@@ -177,7 +177,7 @@ function wzWelcome() {
   const body = el("div", "wz-langs");
   body.appendChild(el("label", "wz-label", wt("language")));
   const row = el("div", "wz-seg");
-  for (const [code, name] of [["en", "English"], ["tr", "Türkçe"]]) {
+  for (const [code, name] of ALICE_LANGUAGES) {
     const b = el("button", code === WZ.lang ? "on" : "", name);
     b.addEventListener("click", async () => {
       WZ.lang = code;

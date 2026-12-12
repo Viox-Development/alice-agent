@@ -8,34 +8,91 @@ Translations live in `alice/locales/<lang>.json` as {"English text": "translated
 translation is shown in English. Placeholders use `str.format` names, and a translation must keep the same names
 (tests/test_i18n.py checks this, and that every `_()` string in the code has a Turkish translation).
 
-The language is `[ui] language` in config.toml ("en" or "tr", default "en"; the setup wizard and Settings write it).
-The ALICE_LANG environment variable overrides it, for scripts and tests.
+The language is `[ui] language` in config.toml (a code from languages(), default "en"; the setup wizard and Settings
+write it). The ALICE_LANG environment variable overrides it, for scripts and tests.
+
+The list of languages is data (#453): English plus every `alice/locales/<code>.json`, with its name, locale and Edge
+voice from `alice/locales/languages.toml`. Adding a language is adding those two, see CONTRIBUTING.md.
 
 Speech follows it too: `[voice] language` is the language that is recognised and spoken; "auto" (the default) means
 the interface language, a code like "tr" or "en" pins it (speech_language()). ALICE_SPEECH_LANG overrides "auto".
+An interface language without a voice in languages.toml speaks English under "auto", rather than an unknown tag.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
+import re
 import threading
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-SUPPORTED = ("en", "tr")
 DEFAULT = "en"
 LOCALES = Path(__file__).with_name("locales")
+_CODE = re.compile(r"^[a-z]{2,3}$")
+log = logging.getLogger(__name__)
 
 _lock = threading.Lock()
 _current: str | None = None
 _voice: str | None = None
 
 
+def _meta() -> dict[str, Any]:
+    """alice/locales/languages.toml, or {} when it is missing or broken (the codes then stand for their names)."""
+    try:
+        from alice.config import tomllib
+
+        data = tomllib.loads((LOCALES / "languages.toml").read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - a broken list must not take the interface down; English still works
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+@lru_cache(maxsize=8)
+def _languages(folder: str) -> dict[str, dict[str, str]]:
+    meta = _meta()
+    codes = [DEFAULT] + sorted(p.stem for p in Path(folder).glob("*.json") if _CODE.match(p.stem) and p.stem != DEFAULT)
+    out: dict[str, dict[str, str]] = {}
+    for code in codes:
+        m = meta.get(code)
+        m = m if isinstance(m, dict) else {}
+        name = str(m.get("name") or code)
+        out[code] = {"name": name, "english": str(m.get("english") or name), "locale": str(m.get("locale") or code),
+                     "voice": str(m.get("voice") or "")}
+    return out
+
+
+def languages() -> dict[str, dict[str, str]]:
+    """The interface languages: {code: {"name", "english", "locale", "voice"}}, English first, then the locale files."""
+    return _languages(str(LOCALES))
+
+
+def __getattr__(name: str) -> Any:
+    # SUPPORTED, LANGUAGE_NAMES, SPEECH_TAGS and EDGE_VOICES used to be fixed tables; they now follow languages().
+    langs = languages()
+    if name == "SUPPORTED":
+        return tuple(langs)
+    if name == "LANGUAGE_NAMES":
+        return {c: m["english"] for c, m in langs.items()}
+    if name == "SPEECH_TAGS":
+        return {c: m["locale"] for c, m in langs.items() if m["voice"]}
+    if name == "EDGE_VOICES":
+        return {c: m["voice"] for c, m in langs.items() if m["voice"]}
+    raise AttributeError(name)
+
+
+def locale(lang: str | None = None) -> str:
+    """BCP-47 locale of a language (the current one when None), for dates and numbers: "tr-TR"."""
+    code = language() if lang is None else lang
+    return languages().get(code, languages()[DEFAULT])["locale"]
+
+
 def _normalize(value: Any) -> str:
     v = str(value or "").strip().lower().replace("_", "-").split("-")[0]
-    return v if v in SUPPORTED else DEFAULT
+    return v if v in languages() else DEFAULT
 
 
 def _table(data: Any, name: str) -> dict[str, Any]:
@@ -69,7 +126,7 @@ def _voice_from_config() -> str:
 
 
 def language() -> str:
-    """The current language code ("en" or "tr")."""
+    """The current language code, one of languages() ("en", "tr", ...)."""
     global _current
     env = os.environ.get("ALICE_LANG")
     if env:
@@ -84,6 +141,7 @@ def set_language(value: str | None) -> str:
     """Switch the language for this process (Settings calls it after writing the config). None: read it again."""
     global _current
     global _voice
+    _languages.cache_clear()  # a locale file added since start shows up on the next switch
     with _lock:
         _current = _normalize(value) if value is not None else None
         _voice = None
@@ -113,12 +171,20 @@ def _(text: str, /, **values: Any) -> str:
         return text.format(**values)  # a broken translation falls back to English rather than failing
 
 
-# Speech: BCP-47 tags for the speech services and the free Edge voice used as the last fallback, per language.
-SPEECH_TAGS = {"en": "en-US", "tr": "tr-TR"}
-EDGE_VOICES = {"en": "en-US-AriaNeural", "tr": "tr-TR-EmelNeural"}
+# Speech: BCP-47 tags for the speech services and the free Edge voice used as the last fallback, per language, come
+# from languages.toml (SPEECH_TAGS, EDGE_VOICES and LANGUAGE_NAMES above).
+_told: set[str] = set()
 
 
-LANGUAGE_NAMES = {"en": "English", "tr": "Turkish"}
+def _voiced(lang: str) -> str:
+    """`lang` when it has a voice in languages.toml, otherwise English (once logged, so the fallback is visible)."""
+    if languages().get(lang, {}).get("voice"):
+        return lang
+    if lang not in _told:
+        _told.add(lang)
+        log.warning("no voice for the interface language %r yet (alice/locales/languages.toml); ALICE speaks English. "
+                    "Set [voice] language to pin another one.", lang)
+    return DEFAULT
 
 
 def speech_language(value: Any = None) -> str:
@@ -133,13 +199,14 @@ def speech_language(value: Any = None) -> str:
     v = str(value or "").strip().lower()
     if v and v != "auto":
         return v
-    return str(os.environ.get("ALICE_SPEECH_LANG") or "").strip().lower() or language()
+    return str(os.environ.get("ALICE_SPEECH_LANG") or "").strip().lower() or _voiced(language())
 
 
 def speech_tag(value: Any = None) -> str:
     """BCP-47 tag of the speech language ("tr-TR"), for services that want one."""
     lang = speech_language(value)
-    return SPEECH_TAGS.get(lang, lang)
+    m = languages().get(lang)
+    return m["locale"] if m and m["voice"] else lang
 
 
 def edge_voice(setting: Any, value: Any = None) -> str:
@@ -147,13 +214,14 @@ def edge_voice(setting: Any, value: Any = None) -> str:
     v = str(setting or "").strip()
     if v.lower() != "auto":
         return v
-    return EDGE_VOICES.get(speech_language(value), EDGE_VOICES["en"])
+    return languages().get(speech_language(value), {}).get("voice") or languages()[DEFAULT]["voice"] or "en-US-AriaNeural"
 
 
 def speech_language_name(value: Any = None) -> str:
     """English name of the speech language ("Turkish"), for prompts."""
     lang = speech_language(value)
-    return LANGUAGE_NAMES.get(lang, lang)
+    m = languages().get(lang)
+    return m["english"] if m else lang
 
 
 def spoken(text: str, /, **values: Any) -> str:

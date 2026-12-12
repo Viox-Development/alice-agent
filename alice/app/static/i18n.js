@@ -12,7 +12,9 @@
   } catch (e) { /* a broken block leaves the app in English rather than not starting */ }
   const fill = (text, vars) => text.replace(/\{(\w+)\}/g, (m, k) => (vars && k in vars ? String(vars[k]) : m));
   window.ALICE_LANG = data.lang || "en";
-  window.ALICE_LOCALE = window.ALICE_LANG === "tr" ? "tr-TR" : "en-US";  // dates, numbers, case-insensitive search
+  window.ALICE_LOCALE = data.locale || "en-US";  // dates, numbers, case-insensitive search
+  // [[code, own name], ...] from alice/locales (#453), for the language pickers in Settings and the setup wizard.
+  window.ALICE_LANGUAGES = Array.isArray(data.languages) && data.languages.length ? data.languages : [["en", "English"]];
   window._ = function (text, vars) {
     const out = (data.catalog && data.catalog[text]) || text;
     return vars ? fill(out, vars) : out;

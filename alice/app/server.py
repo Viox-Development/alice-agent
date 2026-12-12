@@ -57,10 +57,12 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';
 
 def _page(name: str, token: str) -> str:
     """An app page with its token, language and translations filled in (static/i18n.js reads the JSON block)."""
-    from alice.i18n import catalog
+    from alice.i18n import catalog, languages, locale
 
     lang = ui_language()
-    data = json.dumps({"lang": lang, "catalog": catalog(lang)}, ensure_ascii=False).replace("</", "<\\/")
+    data = json.dumps({"lang": lang, "locale": locale(lang), "catalog": catalog(lang),
+                       "languages": [[c, m["name"]] for c, m in languages().items()]},
+                      ensure_ascii=False).replace("</", "<\\/")
     return ((STATIC / name).read_text(encoding="utf-8").replace("{{TOKEN}}", token).replace("{{LANG}}", lang)
             .replace("{{I18N}}", data))
 
