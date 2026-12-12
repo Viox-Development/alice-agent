@@ -351,14 +351,14 @@ def _left(run_id: str, folder: Path) -> int | None:
     """What is left of the ceiling of the run that is resumed: resuming must not be a way around it."""
     try:
         total = json.loads(_text(folder / "budget.json") or "null")
-        spent = json.loads(_text(folder / "result.json") or "{}").get("spent") or 0
-    except (ValueError, AttributeError):
+        spent = int(json.loads(_text(folder / "result.json") or "{}").get("spent") or 0)
+    except (ValueError, TypeError, AttributeError):  # a result.json edited or cut by hand
         return None
     if not isinstance(total, int) or total <= 0:
         return None
-    left = total - int(spent)
+    left = total - spent
     if left <= 0:
-        raise ToolError(f"{run_id} used up its token budget ({int(spent):,} of {total:,}); to go on, give a new "
+        raise ToolError(f"{run_id} used up its token budget ({spent:,} of {total:,}); to go on, give a new "
                         "budget_tokens")
     return left
 
@@ -525,7 +525,13 @@ class Workflow(Tool):
                 args = json.loads(args)
             except ValueError:
                 pass  # it is text after all
-        asked = int(budget_tokens or 0)
+        try:
+            asked = int(budget_tokens or 0)
+        except (TypeError, ValueError):
+            raise ToolError(f"budget_tokens must be a whole number of tokens, not {budget_tokens!r}") from None
+        if asked < 0:
+            # A negative ceiling counted as one that is already used up: every agent failed with "0 of -1".
+            raise ToolError(f"budget_tokens must be positive (or left out for no ceiling), not {asked}")
         target = target_left(ctx)  # an explicit budget may be smaller than what is left of the user's target, not larger
         budget = min(asked, target) if asked and target else asked or target
         background = callable(_deliverer(ctx, str(ctx.state.get("session_id") or "")))
