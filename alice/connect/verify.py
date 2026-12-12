@@ -31,7 +31,7 @@ def after(m: Manifest, act: Action, args: dict[str, Any], data: Any) -> str:
 def recover(m: Manifest, act: Action, args: dict[str, Any], err: Exception) -> str:
     """If action failed but can be done another way, do it; result for model (empty: keep error as is)."""
     if m.name == "spotify" and act.name == "play" and "NO_ACTIVE_DEVICE" in str(err):
-        return _spotify_local(m, args, "Spotify'da etkin cihaz yoktu")
+        return _spotify_local(m, args, "Spotify had no active device")
     return ""
 
 

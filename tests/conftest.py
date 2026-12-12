@@ -43,6 +43,12 @@ def isolated_home(tmp_path, monkeypatch):
 
     monkeypatch.setattr(arena, "_cache", None)  # no LMArena data: tests use the hand-written table
     monkeypatch.setattr(ranking, "_offset", (0.0, 0))
+    from alice import plugins
+
+    # Loaded plugins live in module globals, not under ALICE_HOME: a test that loads one (test_plugins.py) must not
+    # leave it active for the next test on the same worker (it made test_setup_panel.py fail in random order).
+    monkeypatch.setattr(plugins, "_ACTIVE", [])
+    monkeypatch.setattr(plugins, "_ERRORS", [])
     from alice import i18n
 
     # Interface language: English unless a test sets it; a test that switches it (the "lang" action) must not leak.
@@ -66,6 +72,12 @@ def isolated_home(tmp_path, monkeypatch):
 
     # A test that builds the app server must not download CLIProxyAPI from GitHub and start it.
     monkeypatch.setattr(cliproxy, "start_in_background", lambda install=False, version="": None)
+    from alice import plugins
+
+    # Loaded plugins are module state: one test's scaffold plugin ("hava_durumu") showed up in the setup panel's
+    # plugin list of a later test on the same worker.
+    monkeypatch.setattr(plugins, "_ACTIVE", [])
+    monkeypatch.setattr(plugins, "_ERRORS", [])
     for k in ("GEMINI_API_KEY", "OPENROUTER_API_KEY", "GROQ_API_KEY", "NVIDIA_API_KEY", "CEREBRAS_API_KEY",
               "TYPESAFE_API_KEY", "MISTRAL_API_KEY", "SAMBANOVA_API_KEY", "GITHUB_MODELS_TOKEN", "ZAI_API_KEY",
               "COHERE_API_KEY", "AI_GATEWAY_API_KEY", "ANTHROPIC_API_KEY", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "HF_TOKEN",
