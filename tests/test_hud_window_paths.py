@@ -562,8 +562,10 @@ def started(monkeypatch):
 
 def test_preview_saves_a_png_without_opening_anything(hud_config, started, tmp_path, capsys):
     out = tmp_path / "hud.png"
-    assert window.hud_cmd(["--preview", str(out)]) == 0
-    assert Image.open(out).size == (1920, 1080)
+    code = window.hud_cmd(["--preview", str(out)])
+    with Image.open(out) as img:
+        size = img.size
+    assert code == 0 and size == (1920, 1080)
     assert str(out) in capsys.readouterr().out and started == {}
 
 
