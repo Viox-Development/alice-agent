@@ -315,12 +315,10 @@ def test_run_due_frees_the_task_when_marking_it_fails(tmp_path, monkeypatch):
 
 
 def test_run_task_starts_a_project_through_the_app(tmp_path, monkeypatch):
-    import alice.core.schedule as schedule
-
     core, sent = make_core(tmp_path, run_agent=boom)
     core.project_starter = lambda d: "p1"
     seen = []
-    monkeypatch.setattr(schedule, "start_project", lambda task, starter: seen.append(starter({})) or "project p1 started")
+    monkeypatch.setattr("alice.core.schedule.start_project", lambda task, starter: seen.append(starter({})) or "project p1 started")
     task = ScheduledTask(cron="* * * * *", prompt="", project="Nightly", description="nightly build")
     core.tasks.add(task)
     core.running_tasks.add(task.id)
@@ -448,13 +446,16 @@ def test_core_log_rotates_past_two_megabytes_and_gives_up_quietly():
     log.parent.mkdir(parents=True, exist_ok=True)
     with open(log, "wb") as f:
         f.truncate(2_000_001)
-    f = service._open_core_log()
-    assert f is not None
-    f.close()
+    opened = service._open_core_log()
+    assert opened is not None
+    opened.close()
     assert (alice_home() / "core.log.1").stat().st_size == 2_000_001 and log.stat().st_size == 0
     log.unlink()
     log.mkdir()
-    assert service._open_core_log() is None
+    opened = service._open_core_log()
+    if opened is not None:  # only on failure: keep the file handle from leaking into later tests
+        opened.close()
+    assert opened is None
 
 
 def test_enable_crash_log_without_a_usable_stderr(monkeypatch):
