@@ -9,7 +9,7 @@ import threading
 
 from alice.agent import ACK_SUMMARY, RUNNING_HEAD, SUMMARY_HEAD, Agent, NullUI
 from alice.permissions import Permissions
-from alice.providers.router import AllProvidersFailed, Router
+from alice.providers.router import AllProvidersFailed, Router, estimate_tokens
 from alice.session import NUDGE_PREFIX
 from alice.tools import ToolContext
 from alice.tools.base import READ, WRITE, Tool, ToolResult
@@ -415,6 +415,37 @@ def test_compact_for_a_narrow_model_sends_only_the_end_of_the_transcript(workdir
     assert len(sent[1]["content"]) <= int(8000 * 2.4)
     assert prov.calls[0]["max_tokens"] == 1000  # the summary's share: limit // 8
     assert "narrow model summary" in agent.messages[1]["content"]
+
+
+def _huge_last_step(agent, size: int = 60000) -> None:
+    agent.messages += [{"role": "user", "content": "read the whole log"},
+                       {"role": "assistant", "content": "reading",
+                        "tool_calls": [{"id": "t9", "type": "function",
+                                        "function": {"name": "peek", "arguments": '{"path": "app.log"}'}}]},
+                       {"role": "tool", "tool_call_id": "t9", "name": "peek", "content": "L" * size}]
+
+
+def test_compact_for_a_narrow_model_shortens_a_step_that_alone_is_too_big(workdir):
+    """The newest step alone was bigger than the narrow model: the history before it was summarized, but the huge tool
+    output stayed, so the conversation still did not fit and the retry failed again."""
+    agent, prov, _ = make_agent(workdir, script=["# Summary\nthe earlier requests"], compact_at_tokens=16000)
+    _long_chat(agent, turns=3, size=500)
+    _huge_last_step(agent)
+    assert agent._maybe_compact(force=True, limit=8000) is True
+    assert len(prov.calls) == 1
+    out = agent.messages[-1]
+    assert out["role"] == "tool" and out["tool_call_id"] == "t9"
+    assert len(out["content"]) < 3500 and out["content"].startswith("L")
+    assert estimate_tokens(agent.messages, agent._specs()) < 8000  # now it fits the narrow model
+
+
+def test_compact_without_a_model_limit_keeps_the_newest_tool_output(workdir):
+    agent, _, _ = make_agent(workdir, script=["# Summary\nthe earlier requests"], compact_at_tokens=16000,
+                             compact_shared_cache=False)
+    _long_chat(agent, turns=3, size=500)
+    _huge_last_step(agent)
+    assert agent._maybe_compact(force=True) is True
+    assert agent.messages[-1]["content"] == "L" * 60000
 
 
 def test_compact_waits_for_real_growth_after_a_summary(workdir):
