@@ -91,8 +91,15 @@ def _number(raw: str) -> str:
     elif re.fullmatch(r"\d+[.,]\d+", s):
         whole, frac = re.split(r"[.,]", s)
         out = f"{say_int(int(whole))} virgül {say_digits(frac)}"
+    elif re.search(r"[.,]", s):
+        # A list such as "1,2,3" or "3,5,7" used to be glued into one number ("yüz yirmi üç"): read each part.
+        out = re.sub(r"\d+", lambda d: _number(d.group()), s).replace(",", ", ").replace(".", " nokta ")
+    elif len(s) > 1 and s.startswith("0"):
+        # A code or a phone number: "007" used to be read as "yedi", "0532" as "beş yüz otuz iki".
+        rest = s.lstrip("0")
+        out = " ".join(["sıfır"] * (len(s) - len(rest)) + ([say_int(int(rest))] if rest else []))
     else:
-        out = say_int(int(re.sub(r"[.,]", "", s)))
+        out = say_int(int(s))
     return ("eksi " + out) if neg else out
 
 
