@@ -117,3 +117,22 @@ def test_cli_install_with_a_bad_time_explains_instead_of_a_traceback(monkeypatch
     monkeypatch.setattr(extras_cli.console, "print", lambda *a, **k: printed.append(" ".join(map(str, a))))
     assert cmd(argv) == 2
     assert argv[1] in printed[-1] and "time" in printed[-1]
+
+
+def test_build_finds_the_weeks_alerts_under_a_flood_of_newer_notifications(monkeypatch, tmp_path):
+    monkeypatch.setenv("ALICE_HOME", str(tmp_path))
+    now = 100 * 86400.0
+    st = Store(":memory:")
+    st.add_event("alert", "GPU hot", body="GPU 92 °C", ts=now - 3 * 86400)
+    st.add_event("alert", "Disk full", ts=now - 2 * 86400)  # no body: the title is counted
+    for i in range(1200):  # newer than both alerts: the old query's limit of 1000 kept only these
+        st.add_event("notify", f"Mail {i}", ts=now - 86400 + i)
+    r = report.build(st, 7, now=now)
+    assert sorted(r["alerts"]) == [("Disk full", 1), ("GPU 92 °C", 1)]
+
+
+def test_save_html_writes_the_disk_percent_the_way_the_language_does(monkeypatch, tmp_path):
+    r = _empty(disks=[("C", 50.0, 60.0)])
+    assert "60% (+10.0)" in report.save_html(r, tmp_path / "en").read_text(encoding="utf-8")  # was "%60" in English
+    monkeypatch.setenv("ALICE_LANG", "tr")
+    assert "%60 (+10.0)" in report.save_html(r, tmp_path / "tr").read_text(encoding="utf-8")
