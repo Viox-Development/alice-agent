@@ -167,6 +167,17 @@ def test_status_minimal(monkeypatch, out):
     assert "sounddevice" in text and "openwakeword" in text
 
 
+def test_status_shows_the_first_line_of_last_weeks_latency(monkeypatch, out):
+    from alice.voice import latency
+
+    _status_fakes(monkeypatch, cloud=None, mic=False)
+    monkeypatch.setattr(latency, "summary", lambda days: "direct: 5 turns, median 1.1 s [x]\nlive: 2 turns" if days == 7 else "")
+    assert vcli._status(_cfg(tts_local=""), []) == 0
+    text = out()
+    assert "Latency (7 days): direct: 5 turns, median 1.1 s [x]" in text
+    assert "live: 2 turns" not in text
+
+
 def test_status_with_library_mismatch_and_chatterbox(monkeypatch, out, tmp_path):
     import subprocess
     import sys
