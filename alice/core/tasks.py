@@ -210,7 +210,7 @@ class TaskBook:
         for (data,) in self._q("SELECT data FROM tasks ORDER BY json_extract(data, '$.created')"):
             try:
                 out.append(Task.from_dict(json.loads(data)))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, AttributeError):  # AttributeError: the row is JSON but not an object
                 continue  # a broken row must not hide the others
         return out
 
@@ -220,7 +220,7 @@ class TaskBook:
             return None
         try:
             return Task.from_dict(json.loads(row[0][0]))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, AttributeError):
             return None
 
     def save(self, task: Task) -> Task:
