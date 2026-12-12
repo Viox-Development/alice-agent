@@ -3,107 +3,58 @@
 /* First-run setup wizard (and Settings → Features). The installer only sets up ALICE and the app; this screen picks
    the language, connects a model and installs the optional features the person wants (/api/features). */
 
+// English keys translated through alice/locales like the rest of the app, so a new language file covers the
+// wizard too (#453). Picking a language reloads the page to load its catalog.
 const WZ_T = {
-  en: {
-    welcome: "Welcome to ALICE",
-    welcomeText: "A personal AI agent that lives on your computer. A few quick steps and it's ready.",
-    language: "Language",
-    langNote: "The rest of the app is still mostly in Turkish; English is on the way.",
-    start: "Get started",
-    modelTitle: "Connect a model",
-    modelText: "Sign in with a subscription you already have, or use free API keys. One is enough; you can add more later in Settings.",
-    subsTitle: "Sign in with a subscription",
-    subsText: "Claude Pro / Max, ChatGPT (Codex) or Google Antigravity: higher limits and stronger models than free keys. ALICE installs a small local proxy (Claude Code proxy) for the sign-in.",
-    keysTitle: "Or use API keys",
-    getKey: "Get a free key",
-    paste: "Paste the key",
-    save: "Save and test",
-    testing: "Testing…",
-    works: "Works",
-    failed: "Didn't work",
-    chatgpt: "Sign in with ChatGPT",
-    chatgptText: "Use your ChatGPT account instead of an API key (free plan included).",
-    chatgptWait: "Waiting for the browser…",
-    chatgptOk: "ChatGPT connected",
-    featTitle: "Pick what ALICE can do",
-    featText: "Everything here is optional. You can add or remove features later in Settings.",
-    autostart: "Start the background core when I sign in",
-    installed: "Installed",
-    willRemove: "will be removed",
-    removing: "Remove",
-    apply: "Apply changes",
-    recommended: "Recommended",
-    needs: "needs",
-    install: "Install",
-    total: "Download",
-    installing: "Applying changes…",
-    installDone: "All set",
-    installErr: "Something went wrong",
-    retry: "Try again",
-    doneTitle: "ALICE is ready",
-    doneText: "Ask it anything below. Try: \"What's using my disk space?\" or \"Fix the failing test in my project\".",
-    doneVoice: "Voice is on: say \"Hey Alice\" once the background core has started.",
-    finish: "Start using ALICE",
-    back: "Back",
-    next: "Next",
-    skip: "Skip for now",
-    close: "Close",
-    features: "Features",
-    featuresText: "Voice, computer control, browser, background core, phone app: install what you need.",
-    manage: "Manage features",
-  },
-  tr: {
-    welcome: "ALICE'e hoş geldin",
-    welcomeText: "Bilgisayarında yaşayan kişisel yapay zekâ ajanın. Birkaç kısa adımda hazır.",
-    language: "Dil",
-    langNote: "",
-    start: "Başlayalım",
-    modelTitle: "Bir model bağla",
-    modelText: "Zaten olan bir aboneliğinle giriş yap ya da ücretsiz API anahtarları kullan. Biri yeter; sonra Ayarlar'dan daha fazlasını ekleyebilirsin.",
-    subsTitle: "Aboneliğinle giriş yap",
-    subsText: "Claude Pro / Max, ChatGPT (Codex) ya da Google Antigravity: ücretsiz anahtarlardan daha yüksek limit ve daha güçlü modeller. Giriş için ALICE küçük bir yerel proxy (Claude Code proxy) kurar.",
-    keysTitle: "Ya da API anahtarı kullan",
-    getKey: "Ücretsiz anahtar al",
-    paste: "Anahtarı yapıştır",
-    save: "Kaydet ve dene",
-    testing: "Deneniyor…",
-    works: "Çalışıyor",
-    failed: "Çalışmadı",
-    chatgpt: "ChatGPT ile giriş yap",
-    chatgptText: "API anahtarı yerine ChatGPT hesabını kullan (ücretsiz plan dahil).",
-    chatgptWait: "Tarayıcıda bekleniyor…",
-    chatgptOk: "ChatGPT bağlı",
-    featTitle: "ALICE neler yapabilsin?",
-    featText: "Hepsi isteğe bağlı. Sonradan Ayarlar'dan ekleyip çıkarabilirsin.",
-    autostart: "Oturum açınca arka plan çekirdeği başlasın",
-    installed: "Kurulu",
-    willRemove: "kaldırılacak",
-    removing: "Kaldırılacak",
-    apply: "Değişiklikleri uygula",
-    recommended: "Önerilen",
-    needs: "gerekir:",
-    install: "Kur",
-    total: "İndirme",
-    installing: "Değişiklikler uygulanıyor…",
-    installDone: "Hazır",
-    installErr: "Bir şeyler ters gitti",
-    retry: "Tekrar dene",
-    doneTitle: "ALICE hazır",
-    doneText: "Aşağıya istediğini yaz. Örneğin: \"Diskimi ne dolduruyor?\" ya da \"Projemdeki bozuk testi düzelt\".",
-    doneVoice: "Ses açık: arka plan çekirdeği başlayınca \"Hey Alice\" de.",
-    finish: "ALICE'i kullanmaya başla",
-    back: "Geri",
-    next: "İleri",
-    skip: "Şimdilik geç",
-    close: "Kapat",
-    features: "Özellikler",
-    featuresText: "Ses, bilgisayar kontrolü, tarayıcı, arka plan çekirdeği, telefon uygulaması: ihtiyacın olanı kur.",
-    manage: "Özellikleri yönet",
-  },
+  welcome: _("Welcome to ALICE"),
+  welcomeText: _("A personal AI agent that lives on your computer. A few quick steps and it's ready."),
+  language: _("Language"),
+  start: _("Get started"),
+  modelTitle: _("Connect a model"),
+  modelText: _("Sign in with a subscription you already have, or use free API keys. One is enough; you can add more later in Settings."),
+  subsTitle: _("Sign in with a subscription"),
+  subsText: _("Claude Pro / Max, ChatGPT (Codex) or Google Antigravity: higher limits and stronger models than free keys. ALICE installs a small local proxy (Claude Code proxy) for the sign-in."),
+  keysTitle: _("Or use API keys"),
+  getKey: _("Get a free key"),
+  paste: _("Paste the key"),
+  save: _("Save and test"),
+  testing: _("Testing…"),
+  works: _("Works"),
+  failed: _("Didn't work"),
+  chatgpt: _("Sign in with ChatGPT"),
+  chatgptText: _("Use your ChatGPT account instead of an API key (free plan included)."),
+  chatgptWait: _("Waiting for the browser…"),
+  chatgptOk: _("ChatGPT connected"),
+  featTitle: _("Pick what ALICE can do"),
+  featText: _("Everything here is optional. You can add or remove features later in Settings."),
+  autostart: _("Start the background core when I sign in"),
+  installed: _("Installed"),
+  willRemove: _("will be removed"),
+  removing: _("To remove"),
+  apply: _("Apply changes"),
+  recommended: _("Recommended"),
+  needs: _("needs"),
+  install: _("Install"),
+  total: _("Download"),
+  installing: _("Applying changes…"),
+  installDone: _("All set"),
+  installErr: _("Something went wrong"),
+  retry: _("Try again"),
+  doneTitle: _("ALICE is ready"),
+  doneText: _("Ask it anything below. Try: \"What's using my disk space?\" or \"Fix the failing test in my project\"."),
+  doneVoice: _("Voice is on: say \"Hey Alice\" once the background core has started."),
+  finish: _("Start using ALICE"),
+  back: _("Back"),
+  next: _("Next"),
+  skip: _("Skip for now"),
+  close: _("Close"),
+  features: _("Features"),
+  featuresText: _("Voice, computer control, browser, background core, phone app: install what you need."),
+  manage: _("Manage features"),
 };
 
 const WZ = { step: 0, lang: "en", data: null, picked: null, autostart: true, timer: 0, mode: "wizard" };
-const wt = (k) => (WZ_T[WZ.lang] || WZ_T.en)[k] ?? WZ_T.en[k] ?? k;
+const wt = (k) => WZ_T[k] ?? k;
 
 async function wzLoad() {
   WZ.data = await api("/api/features");
@@ -180,15 +131,15 @@ function wzWelcome() {
   for (const [code, name] of ALICE_LANGUAGES) {
     const b = el("button", code === WZ.lang ? "on" : "", name);
     b.addEventListener("click", async () => {
-      WZ.lang = code;
-      await api("/api/features/action", { action: "lang", lang: code });
-      await wzLoad();
-      wzDraw();
+      if (code === WZ.lang) return;
+      const r = await api("/api/features/action", { action: "lang", lang: code });
+      if (r && r.ok) location.reload();  // the wizard opens again on its first step, now in that language
     });
     row.appendChild(b);
   }
   body.appendChild(row);
-  if (wt("langNote")) body.appendChild(el("small", "wz-note", wt("langNote")));
+  const note = voiceNote(WZ.lang);
+  if (note) body.appendChild(el("small", "wz-note", note));
   wzShell(wt("welcome"), wt("welcomeText"), body, [
     wzBtn(wt("start"), async () => {
       await api("/api/features/action", { action: "lang", lang: WZ.lang });
