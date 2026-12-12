@@ -21,6 +21,7 @@ audio recorder.
 
 from __future__ import annotations
 
+import os
 import secrets
 import socket
 import time
@@ -60,12 +61,20 @@ def token(new: bool = False) -> str:
             return t
     t = secrets.token_urlsafe(24)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(t, encoding="utf-8")
-    try:
-        p.chmod(0o600)
-    except OSError:
-        pass  # Windows: chmod is not supported; the file is in the user's folder
-    _hide(p)
+    # The old file (or a link planted in its place) is removed and a new one is created owner-only (0600) and
+    # labelled for the sandbox while still empty: the key is never readable by another user or a sandboxed program,
+    # not even for the moment between writing it and tightening it.
+    for attempt in range(2):
+        p.unlink(missing_ok=True)
+        try:
+            fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            break
+        except FileExistsError:  # another ALICE process wrote its key in between: replace it once more
+            if attempt:
+                raise
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        _hide(p)
+        fh.write(t)
     return t
 
 

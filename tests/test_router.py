@@ -725,3 +725,280 @@ def test_known_vision_models_and_cliproxy():
     assert custom.supports_vision("claude-3-5-sonnet")
     assert custom.supports_vision("gpt-6-luna")
     assert not custom.supports_vision("deepseek-v3")
+
+
+# ------------------------------------------------- live catalogs, catalog view and failure penalties (#531)
+def _catalog_router(monkeypatch, handler, kind: str = ""):
+    """A router with one provider whose /models reply comes from `handler`: the throwaway client that
+    _fetch_catalog builds gets a mock transport, so nothing reaches the network."""
+    import httpx
+
+    real_client = httpx.Client
+    made: list[dict] = []
+
+    class RecordingClient(real_client):
+        def __init__(self, *args, **kw):
+            made.append({"timeout": kw.get("timeout"), "closed": False})
+            kw["transport"] = httpx.MockTransport(handler)
+            super().__init__(*args, **kw)
+
+        def close(self):
+            made[-1]["closed"] = True
+            super().close()
+
+    monkeypatch.setattr(httpx, "Client", RecordingClient)
+    cfg = make_config({"brain": ["p:m"]}, auto_models=False,
+                      providers={"p": {"base_url": "https://p.example/v1", "api_key_env": "", "kind": kind}})
+    return router_with(cfg, {"p": FakeProvider("p", [])}), made
+
+
+def test_fetch_catalog_reads_models_on_a_short_lived_client(monkeypatch):
+    import httpx
+
+    seen = []
+
+    def handler(request):
+        seen.append(str(request.url))
+        return httpx.Response(200, json={"data": [{"id": "m-one"}, {"id": "m-two"}, "not a model"]})
+
+    r, made = _catalog_router(monkeypatch, handler)
+    assert r._fetch_catalog("p") == [{"id": "m-one"}, {"id": "m-two"}]
+    assert seen == ["https://p.example/v1/models"]
+    # its own client, with the short catalog timeout, closed afterwards so it doesn't linger
+    assert len(made) == 1 and made[0]["closed"]
+    assert made[0]["timeout"].read == r.CATALOG_TIMEOUT
+    assert r._clients == {}  # the shared chat client was never built for this
+
+
+def test_fetch_catalog_timeout_raises_and_still_closes_the_client(monkeypatch):
+    import httpx
+
+    def handler(request):
+        raise httpx.ReadTimeout("read timed out", request=request)
+
+    r, made = _catalog_router(monkeypatch, handler)
+    with pytest.raises(ProviderError) as e:
+        r._fetch_catalog("p")
+    assert e.value.kind == "network" and "timed out" in str(e.value)
+    assert made[0]["closed"]
+
+
+@pytest.mark.parametrize(("status", "kind"), [(401, "auth"), (500, "server")])
+def test_fetch_catalog_http_error_raises_and_still_closes_the_client(monkeypatch, status, kind):
+    import httpx
+
+    r, made = _catalog_router(monkeypatch, lambda request: httpx.Response(status, json={"error": "nope"}))
+    with pytest.raises(ProviderError) as e:
+        r._fetch_catalog("p")
+    assert e.value.kind == kind and e.value.status == status
+    assert made[0]["closed"]
+
+
+def test_fetch_catalog_uses_the_anthropic_client_for_claude_providers(monkeypatch):
+    from alice.providers import anthropic_api
+
+    made = []
+
+    class FakeAnthropic:
+        def __init__(self, pc, timeout):
+            made.append({"name": pc.name, "timeout": timeout, "closed": False})
+
+        def list_models(self):
+            return [{"id": "claude-x", "context_length": 200000}]
+
+        def close(self):
+            made[-1]["closed"] = True
+
+    monkeypatch.setattr(anthropic_api, "AnthropicProvider", FakeAnthropic)
+    r, http_made = _catalog_router(monkeypatch, lambda request: pytest.fail("the OpenAI-style /models was called"),
+                                   kind="anthropic")
+    assert r._fetch_catalog("p") == [{"id": "claude-x", "context_length": 200000}]
+    assert made == [{"name": "p", "timeout": r.CATALOG_TIMEOUT, "closed": True}]
+    assert http_made == []
+
+
+def test_catalog_view_shows_measured_and_config_only_models():
+    """Models that answered in measurement carry their score and latency; models only written in the config (a
+    paid provider with auto = false and a fixed list) still show, marked untested."""
+    cfg = make_config({"brain": ["a:measured"]}, auto_models=False, providers={
+        "a": {"base_url": "http://a", "api_key_env": ""},
+        "paid": {"base_url": "http://paid", "api_key_env": "", "auto": False, "models": ["big-1", "big-2"]},
+    })
+    cache = {"results": {"a:measured": {"ok": True, "quality": 80, "latency": 2.345},
+                         "a:once": {"ok": False, "ever_ok": True, "quality": 40, "latency": 9.0},
+                         "a:never": {"ok": False, "error_kind": "server"}}}
+    r = router_with(cfg, {"a": FakeProvider("a", []), "paid": FakeProvider("paid", [])}, auto_cache=cache)
+    view = {p["name"]: p for p in r.catalog_view()}
+    rows = {m["ref"]: m for m in view["a"]["models"]}
+    assert set(rows) == {"a:measured", "a:once"}  # a model that never answered is left out
+    assert rows["a:measured"]["tested"] and rows["a:measured"]["quality"] == 80
+    assert rows["a:measured"]["latency"] == 2.3 and rows["a:measured"]["ok"]
+    assert [m["ref"] for m in view["a"]["models"]] == ["a:measured", "a:once"]  # best score first
+    paid = {m["ref"]: m for m in view["paid"]["models"]}
+    assert set(paid) == {"paid:big-1", "paid:big-2"}
+    assert not any(m["tested"] for m in paid.values()) and all(m["ok"] for m in paid.values())
+    assert all(m["latency"] == 0 for m in paid.values())
+
+
+def test_catalog_view_status_follows_cooldowns_and_skips_retired_models():
+    """A model cooling down still shows, with why it is not ready. A model written in a role but missing from the
+    provider's last catalog (retired or renamed) is left out."""
+    import time as _time
+
+    cfg = make_config({"brain": ["a:busy", "a:retired"]}, auto_models=False)
+    cache = {"probed_ts": _time.time(), "results": {"a:busy": {"ok": True, "quality": 50}},
+             "catalog": {"a": ["busy", "other"]}}
+    r = router_with(cfg, {"a": FakeProvider("a", [])}, auto_cache=cache)
+    r.cooldown_until["a:busy"] = _time.monotonic() + 120
+    view = {p["name"]: p for p in r.catalog_view()}
+    rows = {m["ref"]: m for m in view["a"]["models"]}
+    assert set(rows) == {"a:busy"}
+    assert not rows["a:busy"]["ok"] and "cooling down" in rows["a:busy"]["status"]
+
+
+def test_catalog_view_adds_the_model_picked_by_hand():
+    cfg = make_config({"brain": ["a:m1"]}, auto_models=False)
+    cache = {"results": {"a:m1": {"ok": True, "quality": 60}}}
+    r = router_with(cfg, {"a": FakeProvider("a", []), "b": FakeProvider("b", [])}, auto_cache=cache)
+    r.role_overrides["brain"] = ["b:picked"]
+    view = {p["name"]: p for p in r.catalog_view()}
+    assert [m["ref"] for m in view["b"]["models"]] == ["b:picked"]
+    assert [m["ref"] for m in view["a"]["models"]] == ["a:m1"]
+
+
+class _Clock:
+    def __init__(self, t: float = 1000.0):
+        self.t = t
+
+    def __call__(self) -> float:
+        return self.t
+
+
+def _clocked_router(monkeypatch, roles=None, providers=None):
+    """A router whose monotonic clock is a fake that the test moves by hand."""
+    import time as _time
+    import types
+
+    from alice.providers import router as router_mod
+
+    clock = _Clock()
+    monkeypatch.setattr(router_mod, "time", types.SimpleNamespace(monotonic=clock, time=_time.time,
+                                                                  sleep=lambda s: None))
+    cfg = make_config(roles or {"brain": ["a:m1", "b:m2"]}, providers=providers)
+    return Router(cfg, provider_factory=lambda pc: None, sleep=lambda s: None), clock
+
+
+def test_penalized_model_moves_down_and_comes_back_after_the_window(monkeypatch):
+    r, clock = _clocked_router(monkeypatch)
+    assert r.first_available("brain") == "a:m1"
+    r._penalize("a:m1", "a", ProviderError("server", "503 overloaded", 503), False, False)
+    assert r.first_available("brain") == "b:m2"
+    assert r.available("a:m1") == (False, "cooling down (30 s)")
+    clock.t += 29
+    assert r.first_available("brain") == "b:m2"
+    clock.t += 2  # the 30 s window has passed
+    assert r.first_available("brain") == "a:m1"
+    assert r.available("a:m1") == (True, "ready")
+
+
+def test_repeated_failures_lengthen_the_penalty(monkeypatch):
+    r, clock = _clocked_router(monkeypatch)
+    windows = []
+    for _ in range(3):
+        start = clock.t
+        r._penalize("a:m1", "a", ProviderError("server", "503", 503), False, False)
+        windows.append(r.cooldown_until["a:m1"] - start)
+        clock.t = r.cooldown_until["a:m1"] + 1  # wait it out, then fail again
+    assert windows == [30.0, 60.0, 120.0]
+    # the doubling stops after five steps
+    r.strikes["a:m1"] = 50
+    start = clock.t
+    r._penalize("a:m1", "a", ProviderError("server", "503", 503), False, False)
+    assert r.cooldown_until["a:m1"] - start == 30.0 * 2 ** 5
+    # a server-given wait is capped at six hours
+    r._penalize("a:m1", "a", ProviderError("server", "503", 503, retry_after=10 * 86400), False, False)
+    assert r.cooldown_until["a:m1"] - start == 6 * 3600
+
+
+def test_server_retry_after_is_respected(monkeypatch):
+    r, clock = _clocked_router(monkeypatch)
+    r._penalize("a:m1", "a", ProviderError("server", "503", 503, retry_after=90), False, False)
+    assert r.cooldown_until["a:m1"] - clock.t == 90
+    assert r.cooldown_kind["a:m1"] == "server"
+
+
+def test_bad_request_without_tools_benches_the_model_for_a_minute(monkeypatch):
+    r, clock = _clocked_router(monkeypatch)
+    r._penalize("a:m1", "a", ProviderError("bad_request", "unsupported parameter", 400), False, False)
+    assert r.cooldown_until["a:m1"] - clock.t == 60
+    assert "a:m1" not in r.no_tools
+    # a bad request only because of a response format with no tools is not the model's fault
+    r2, _clock2 = _clocked_router(monkeypatch)
+    r2._penalize("a:m1", "a", ProviderError("bad_request", "response_format", 400), False, True)
+    assert "a:m1" not in r2.cooldown_until
+
+
+def test_proxy_quota_fails_over_fast_then_backs_off(monkeypatch):
+    """The proxy fronts a pool of accounts: the first quota error only pauses the model briefly so the proxy can
+    switch accounts; repeated errors mean the pool is used up and back off, capped at three minutes."""
+    providers = {"cliproxy": {"base_url": "http://127.0.0.1:8317/v1", "api_key_env": ""},
+                 "b": {"base_url": "http://b", "api_key_env": ""}}
+    r, clock = _clocked_router(monkeypatch, {"brain": ["cliproxy:claude-x", "b:m2"]}, providers)
+    quota = ProviderError("quota", "all accounts exhausted", 429)
+    r._penalize("cliproxy:claude-x", "cliproxy", quota, False, False)
+    assert r.cooldown_until["cliproxy:claude-x"] - clock.t == 5.0
+    assert r.cooldown_kind["cliproxy:claude-x"] == "quota"
+    assert r.first_available("brain") == "b:m2"
+    clock.t += 6
+    assert r.first_available("brain") == "cliproxy:claude-x"
+    waits = []
+    for n in (2, 3, 4, 5):
+        r.strikes["cliproxy:claude-x"] = n
+        r._penalize("cliproxy:claude-x", "cliproxy", quota, False, False)
+        waits.append(r.cooldown_until["cliproxy:claude-x"] - clock.t)
+    assert waits == [60.0, 120.0, 180.0, 180.0]
+    r._penalize("cliproxy:claude-x", "cliproxy", ProviderError("quota", "x", 429, retry_after=2), False, False)
+    assert r.cooldown_until["cliproxy:claude-x"] - clock.t == 15.0  # never shorter than 15 s once repeating
+
+
+def test_catalog_view_lists_the_proxys_live_models_and_survives_it_being_down(monkeypatch):
+    from alice.app import cliproxy
+
+    cfg = make_config({"brain": ["a:m1"]}, auto_models=False, providers={
+        "a": {"base_url": "http://a", "api_key_env": "", "models": ["m1"]},
+        "cliproxy": {"base_url": "http://127.0.0.1:8317/v1", "api_key_env": "", "models": ["unused"]}})
+    monkeypatch.setattr(cliproxy, "live_models", lambda: ["kimi-k3", "kimi-k2"])
+    r = router_with(cfg, {"a": FakeProvider("a", []), "cliproxy": FakeProvider("cliproxy", [])})
+    r._real_clients = True
+    refs = {m["ref"] for g in r.catalog_view() for m in g["models"]}
+    assert {"cliproxy:kimi-k3", "cliproxy:kimi-k2"} <= refs
+
+    def down():
+        raise OSError("proxy not running")
+
+    monkeypatch.setattr(cliproxy, "live_models", down)
+    refs = {m["ref"] for g in r.catalog_view() for m in g["models"]}
+    assert "a:m1" in refs and not any(ref.startswith("cliproxy:kimi") for ref in refs)
+
+
+def test_catalog_view_chatgpt_sign_in_shows_cached_models_or_the_loading_state(monkeypatch):
+    from alice.providers import chatgpt
+
+    state = {"models": ["gpt-x"], "state": "ok"}
+    monkeypatch.setattr(chatgpt, "logged_in", lambda: True)
+    monkeypatch.setattr(chatgpt, "ensure_models", lambda pc: None)
+    monkeypatch.setattr(chatgpt, "cached_models", lambda: list(state["models"]))
+    monkeypatch.setattr(chatgpt, "models_state", lambda: state["state"])
+    monkeypatch.setattr(chatgpt, "models_error", lambda: "")
+    monkeypatch.setattr(chatgpt, "limit_note", lambda: "5 h: 40%")
+    cfg = make_config({"brain": ["a:m1"]}, auto_models=False, providers={
+        "a": {"base_url": "http://a", "api_key_env": ""},
+        "chatgpt": {"base_url": "https://chatgpt.com/backend-api/codex", "api_key_env": "", "auth": "chatgpt"}})
+    r = router_with(cfg, {"a": FakeProvider("a", []), "chatgpt": FakeProvider("chatgpt", [])})
+    view = {p["name"]: p for p in r.catalog_view()}
+    assert [m["ref"] for m in view["chatgpt"]["models"]] == ["chatgpt:gpt-x"]
+    assert view["chatgpt"]["note"] == "5 h: 40%" and not view["chatgpt"]["loading"]
+    # signed in, but the model list is still being read: the menu says so instead of showing an empty card
+    state.update(models=[], state="loading")
+    view = {p["name"]: p for p in r.catalog_view()}
+    assert view["chatgpt"]["models"] == [] and view["chatgpt"]["loading"]

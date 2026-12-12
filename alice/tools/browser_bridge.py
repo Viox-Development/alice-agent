@@ -23,6 +23,7 @@ import hmac
 import json
 import os
 import secrets
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -85,24 +86,27 @@ def read_token() -> str:
 
 
 def write_token() -> str:
-    """Generate and write a new key. The file is first written under a temp name, hidden from the sandbox, then moved
-    into place, so the key is never readable."""
+    """Generate and write a new key. The temp file is created owner-only (0600) and hidden from the sandbox while it
+    is still empty, the key is written into it, then it is moved into place, so the key is never readable by another
+    user or a sandboxed program."""
     token = secrets.token_urlsafe(32)
     path = token_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(token, encoding="utf-8")
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp = Path(name)
     try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass  # Windows: chmod is not supported; the file is in the user's folder
-    try:
-        from alice.sandbox import hide_from_sandbox
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            try:
+                from alice.sandbox import hide_from_sandbox
 
-        hide_from_sandbox(tmp)
-    except Exception:  # noqa: BLE001 - if the label can't be set, the key still works
-        pass
-    os.replace(tmp, path)
+                hide_from_sandbox(tmp)
+            except Exception:  # noqa: BLE001 - if the label can't be set, the key still works
+                pass
+            fh.write(token)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return token
 
 

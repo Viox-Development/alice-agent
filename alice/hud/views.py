@@ -139,6 +139,65 @@ def system_gauge(name: str, value: float, limit: float, unit: str, warn: float |
                        id=f"sys:{name}")
 
 
+PAGE_LONG = 3000  # characters of page text: a shorter page is read at a glance, so it gets no summary card
+PAGE_CARD_TTL = 12.0  # sec: the summary card stays while ALICE answers about the page
+PAGE_SUMMARY = 240  # characters: about 2-4 lines on the card
+_SENTENCE_END = re.compile(r"[.!?…:]$")
+
+
+def page_lead(text: str, limit: int = PAGE_SUMMARY) -> str:
+    """The opening of a page's article text: menus, buttons and headings are short lines without a full stop, so only
+    lines that read as sentences are kept."""
+    out = ""
+    for line in (text or "").splitlines():
+        line = " ".join(line.split())
+        if len(line) < 60 or " " not in line or not _SENTENCE_END.search(line):
+            continue
+        out = f"{out} {line}".strip()
+        if len(out) >= limit:
+            break
+    return out if len(out) <= limit else out[: limit - 1].rstrip() + "…"
+
+
+def page_summary(title: str, text: str, summary: str = "") -> bool:
+    """A long page ALICE read for the user: a small card at the side with its title and a 2-4 line summary. The summary
+    is one already written (the page's own description); without one, the opening sentences of the page. No model call.
+    Short pages get no card. An info card: in game mode (games, flights) the HUD itself keeps it hidden."""
+    if not client.active or len(" ".join((text or "").split())) < PAGE_LONG:
+        return False
+    short = " ".join((summary or "").split())
+    if len(short) < 40:  # a one-word description says nothing
+        short = page_lead(text)
+    if not short:
+        return False
+    if len(short) > PAGE_SUMMARY:
+        short = short[: PAGE_SUMMARY - 1].rstrip() + "…"
+    head = " ".join((title or "").split()) or "ALICE"
+    ok = client.show("card", title=head[:60], text=short, severity="info", ttl=PAGE_CARD_TTL, id="page")
+    if ok:
+        _page_card.update(title=head[:60], at=time.monotonic())
+    return ok
+
+
+_page_card: dict[str, object] = {}  # the last page card: its title and when it went up, until ALICE's answer replaces it
+
+
+def page_answer(text: str, since: float) -> bool:
+    """ALICE's own answer about the page it read in this turn (`since`: when the turn started, time.monotonic()) takes
+    the place of the page's description on the card: the summary the model already wrote, with no extra model call.
+    No page card in this turn, or a one-line answer, leaves the card as it is."""
+    card = dict(_page_card)
+    if not card or float(card.get("at", 0.0)) < since or not client.active:
+        return False
+    _page_card.clear()
+    short = re.sub(r"[*_`#]+", "", " ".join((text or "").split()))
+    if len(short) < 40:
+        return False
+    if len(short) > PAGE_SUMMARY:
+        short = short[: PAGE_SUMMARY - 1].rstrip() + "…"
+    return client.show("card", title=card["title"], text=short, severity="info", ttl=PAGE_CARD_TTL, id="page")
+
+
 PAGE_TTL = 1.5  # sec: frame of clicked/typed element in browser
 SHOW_TTL = 6.0  # sec: element shown to user (browser action=highlight) stays longer
 
