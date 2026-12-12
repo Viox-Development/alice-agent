@@ -36,7 +36,7 @@ ok = True
 try:
     with open(user_script, encoding="utf-8") as f:
         code = f.read()
-    exec(compile(code, "betik.py", "exec"), {"__name__": "__main__", "bpy": bpy})
+    exec(compile(code, "script.py", "exec"), {"__name__": "__main__", "bpy": bpy})
 except Exception:
     ok = False
     print(MARK + "HATA")
@@ -47,7 +47,7 @@ bpy.context.view_layer.update()  # son değişen ölçek/konum boyutlara yansıs
 for o in bpy.context.scene.objects:
     loc = tuple(round(v, 2) for v in o.location)
     dim = tuple(round(v, 2) for v in o.dimensions)
-    print(f"{o.name} [{o.type}] konum={loc} boyut={dim}")
+    print(f"{o.name} [{o.type}] location={loc} size={dim}")
 print(MARK + "SON")
 
 if ok:
@@ -171,7 +171,7 @@ class Blender(Tool):
 
         blend.parent.mkdir(parents=True, exist_ok=True)
         work = Path(tempfile.mkdtemp(prefix="alice-blender-"))
-        user = work / "betik.py"
+        user = work / "script.py"
         user.write_text(code, encoding="utf-8")
         wrapper = work / "wrapper.py"
         wrapper.write_text(WRAPPER, encoding="utf-8")
@@ -182,8 +182,12 @@ class Blender(Tool):
 
         timeout = max(10, min(int(timeout), 1800))
         with tempfile.TemporaryFile() as fo:
-            pop = subprocess.Popen(argv, stdout=fo, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                   env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"})
+            try:
+                pop = subprocess.Popen(argv, stdout=fo, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                       env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"})
+            except OSError as e:  # the found Blender can't be started (deleted, not executable)
+                shutil.rmtree(work, ignore_errors=True)
+                raise ToolError(f"could not start Blender ({exe}): {e}") from e
             try:
                 with track_foreground(ctx, pop):
                     rc = pop.wait(timeout=timeout)
@@ -192,6 +196,7 @@ class Blender(Tool):
                 pop.wait()
                 fo.seek(0)
                 tail = fo.read().decode("utf-8", errors="replace")[-3000:]
+                shutil.rmtree(work, ignore_errors=True)  # the work folder goes on this way out too
                 return ToolResult(f"TIMEOUT ({timeout} s): the script did not finish (an endless loop or a very heavy job?)\n{tail}",
                                   is_error=True)
             fo.seek(0)
@@ -213,11 +218,11 @@ class Blender(Tool):
         elif rc != 0 or not scene:
             parts.append(f"Blender exited with code {rc}:\n" + out[-3000:])
         else:
-            parts.append(f"tamam, sahne kaydedildi: {blend}")
+            parts.append(f"done, the scene was saved: {blend}")
         if user_out.strip():
             parts.append("print output:\n" + user_out.strip())
         if scene:
-            parts.append("sahnedeki nesneler:\n" + scene)
+            parts.append("objects in the scene:\n" + scene)
         parts += notes
         images = []
         if preview and png.exists():

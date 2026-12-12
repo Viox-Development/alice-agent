@@ -65,7 +65,9 @@ def set_env(path: Path, key: str, value: str) -> None:
 def read_client_json(text: str) -> tuple[str, str]:
     """(client_id, client_secret) from the content of the client_secret_*.json that Google downloads."""
     data = json.loads(text)
-    block = data.get("installed") or data.get("web") or data
+    block = (data.get("installed") or data.get("web") or data) if isinstance(data, dict) else None
+    if not isinstance(block, dict):  # a list, a string or null: some other JSON file, not a crash in the wizard
+        raise ValueError(_("this is not a Google OAuth client file (no client_id found)"))
     cid, secret = str(block.get("client_id") or ""), str(block.get("client_secret") or "")
     if not cid.endswith(".apps.googleusercontent.com"):
         raise ValueError(_("this is not a Google OAuth client file (no client_id found)"))
@@ -113,8 +115,9 @@ def run(ask: Callable[[str], str], say: Callable[[str], None], open_url: Callabl
                 say(_("No client entered. To resume: alice setup google"))
                 return 1
             try:
-                if raw.endswith(".json") or raw.startswith("{"):
-                    cid, secret = read_client_json(Path(raw).read_text(encoding="utf-8") if raw.endswith(".json")
+                is_file = raw.lower().endswith(".json")  # Windows shows "client.JSON" too; ~ is the home folder
+                if is_file or raw.startswith("{"):
+                    cid, secret = read_client_json(Path(raw).expanduser().read_text(encoding="utf-8") if is_file
                                                    else raw)
                 elif raw.endswith(".apps.googleusercontent.com"):
                     cid = raw

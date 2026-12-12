@@ -931,9 +931,9 @@ kbd {
 .ch-row .tchev { width: 14px; height: 14px; color: var(--faint); transition: transform .15s; }
 .ch-file.open .ch-row .tchev { transform: rotate(90deg); }
 .ch-st { font: 700 10px var(--sans); width: 17px; height: 17px; border-radius: var(--r-xs); display: grid; place-items: center; flex: none; }
-.ch-st.eklendi { background: var(--add-bg); color: var(--add-fg); }
-.ch-st.değişti { background: var(--accent-soft); color: var(--warn); }
-.ch-st.silindi { background: var(--del-bg); color: var(--del-fg); }
+.ch-st.added { background: var(--add-bg); color: var(--add-fg); }
+.ch-st.modified { background: var(--accent-soft); color: var(--warn); }
+.ch-st.deleted { background: var(--del-bg); color: var(--del-fg); }
 .ch-name { flex: 1; min-width: 0; font: 500 12.5px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-name small { color: var(--faint); font-weight: 400; font-size: 12px; }
 .ch-revert { opacity: 0; }

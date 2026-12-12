@@ -404,11 +404,14 @@ def find_installed_apps(name: str, limit: int = 15) -> list[str]:
         pass  # not Windows: no registry to search
 
     # Program folders and Steam: exes inside folders whose name matches
-    bases = [Path(os.environ.get(k, "")) for k in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432")]
-    bases.append(Path(os.environ.get("LOCALAPPDATA", "")) / "Programs")
+    # An unset variable is skipped: Path("") is ".", so it used to scan the current working folder (and .\Programs).
+    env = {k: os.environ.get(k, "").strip() for k in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "LOCALAPPDATA")}
+    bases = [Path(env[k]) for k in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432") if env[k]]
+    if env["LOCALAPPDATA"]:
+        bases.append(Path(env["LOCALAPPDATA"]) / "Programs")
     bases += _steam_libraries()
     for base in dict.fromkeys(bases):
-        if not str(base) or not base.is_dir():
+        if not base.is_dir():
             continue
         try:
             subs = list(base.iterdir())
@@ -484,6 +487,11 @@ def open_app(target: str) -> str:
         # kept pressing Enter in it (the missing Sonora-Setup.exe; the file had been downloaded as e.exe).
         raise ToolError(missing_file(path))
     if IS_WIN:
+        if target.lower().startswith("shell:appsfolder"):
+            # Before the URI check: URI_RX also matches "shell:", so this branch was never reached. Store apps are
+            # opened through explorer.exe, as match_start_app's results are below.
+            subprocess.Popen(["explorer.exe", target])
+            return f"opened: {target}"
         if URI_RX.match(target):
             # ms-settings:nightlight, mailto:, steam:// ...: open directly; via search, Settings took 42 sec to open.
             os.startfile(target)  # type: ignore[attr-defined]
@@ -491,9 +499,6 @@ def open_app(target: str) -> str:
         p = Path(os.path.expandvars(target)).expanduser()
         if p.exists() or "://" in target or shutil.which(target):
             os.startfile(str(p) if p.exists() else (shutil.which(target) or target))  # type: ignore[attr-defined]
-            return f"opened: {target}"
-        if target.lower().startswith("shell:appsfolder"):
-            subprocess.Popen(["explorer.exe", target])
             return f"opened: {target}"
         lnk = _start_menu_lookup(target)
         if lnk:
