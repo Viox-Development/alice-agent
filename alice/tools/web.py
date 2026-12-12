@@ -507,7 +507,7 @@ def gemini_search(query: str, key: str, model: str, timeout: float = 25.0) -> di
         text = "".join(p.get("text", "") for p in (cand.get("content") or {}).get("parts", [])).strip()
         meta = cand.get("groundingMetadata") or {}
     except (ValueError, AttributeError) as e:
-        raise ValueError(f"bozuk cevap: {e}") from e
+        raise ValueError(f"malformed response: {e}") from e
     sources = [{"title": (c.get("web") or {}).get("title", ""), "url": (c.get("web") or {}).get("uri", "")}
                for c in meta.get("groundingChunks") or [] if c.get("web")]
     if not text or not sources:
@@ -542,6 +542,44 @@ def _json_arg(name: str, v: Any) -> Any:
         return json.loads(v)
     except ValueError as e:
         raise ToolError(f"{name} is not valid JSON: {e}") from e
+
+
+MAX_REDIRECTS = 10
+_REDIRECT_CODES = (301, 302, 303, 307, 308)
+
+
+def _same_origin(a: httpx.URL, b: httpx.URL) -> bool:
+    """Same scheme, host and port; an http -> https upgrade on the same host counts too (httpx keeps Authorization
+    across that one as well)."""
+    if a.host != b.host:
+        return False
+    if a.scheme == b.scheme:
+        return a.port == b.port
+    return a.scheme == "http" and b.scheme == "https" and a.port in (None, 80) and b.port in (None, 443)
+
+
+def _redirect_to(r: httpx.Response) -> httpx.URL | None:
+    if r.status_code not in _REDIRECT_CODES or not r.headers.get("location"):
+        return None
+    return r.url.join(r.headers["location"])
+
+
+def _next_hop(r: httpx.Response, origin: httpx.URL, method: str, kw: dict[str, Any]) -> tuple[str, str] | str | None:
+    """Requests that carry ${env:...} headers follow redirects here, one hop at a time. httpx drops only
+    Authorization (and Cookie) when a redirect leaves the origin: an X-Api-Key style header with the user's secret
+    went on to whatever host the server named. Returns None (not a redirect), the next (method, url) on the same
+    origin, or the reason to stop when the redirect leaves it."""
+    nxt = _redirect_to(r)
+    if nxt is None:
+        return None
+    if not _same_origin(origin, nxt):
+        return (f"the server redirected to {nxt.host}; not followed, because the request carries secret headers "
+                f"(${{env:...}}) meant for {origin.host}. If that address is expected, call it directly.")
+    if r.status_code == 303 or (r.status_code in (301, 302) and method == "POST"):
+        method = "GET"
+        kw.pop("json", None)
+        kw.pop("content", None)
+    return method, str(nxt)
 
 
 class HttpRequest(Tool):
@@ -607,31 +645,37 @@ class HttpRequest(Tool):
         method = method.upper()
         # If the URL has ${env:..}, show the template, not the expanded r.url, so the key does not reach the model.
         where = (lambda r: url) if _ENV_RX.search(url) else (lambda r: r.url)
+        target = _expand_env(url)
+        secret = any(_ENV_RX.search(str(v)) for v in (headers or {}).values())
+        if secret:
+            kw["follow_redirects"] = False  # followed by hand below, so the secret headers never leave the origin
+        try:
+            origin = httpx.URL(target)
+        except httpx.InvalidURL as e:
+            raise ToolError(f"invalid URL: {e}") from e
         try:
             if save_to:
                 dest = ctx.resolve(save_to)
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                size = 0
-                with httpx.stream(method, _expand_env(url), **kw) as r:
-                    if r.status_code >= 400:
-                        r.read()
-                        return ToolResult(f"HTTP {r.status_code} {where(r)}\n\n{truncate(r.text, 2000)}", is_error=True)
-                    # Write to a side file first. Opening the target with "wb" up front deleted the existing file
-                    # if a download was cut off (network error, Durdur/Stop) it left a half-written file behind.
-                    tmp = dest.with_name(dest.name + ".part")
-                    try:
-                        with open(tmp, "wb") as f:
-                            for part in r.iter_bytes():
-                                if ctx.cancelled():
-                                    raise ToolError("stopped by the user; the file was not saved")
-                                f.write(part)
-                                size += len(part)
-                        tmp.replace(dest)
-                    except BaseException:
-                        tmp.unlink(missing_ok=True)
-                        raise
-                return ToolResult(f"HTTP {r.status_code}: {size} byte kaydedildi -> {dest}")
-            r = httpx.request(method, _expand_env(url), **kw)
+                for _ in range(MAX_REDIRECTS + 1):
+                    with httpx.stream(method, target, **kw) as r:
+                        hop = _next_hop(r, origin, method, kw) if secret else None
+                        if hop is None:
+                            return self._save(ctx, r, dest, where(r))
+                    if isinstance(hop, str):
+                        return ToolResult(f"HTTP {r.status_code} {where(r)}\n\n{hop}", is_error=True)
+                    method, target = hop
+                raise ToolError(f"more than {MAX_REDIRECTS} redirects")
+            for _ in range(MAX_REDIRECTS + 1):
+                r = httpx.request(method, target, **kw)
+                hop = _next_hop(r, origin, method, kw) if secret else None
+                if hop is None:
+                    break
+                if isinstance(hop, str):
+                    return ToolResult(f"HTTP {r.status_code} {where(r)}\n\n{hop}", is_error=True)
+                method, target = hop
+            else:
+                raise ToolError(f"more than {MAX_REDIRECTS} redirects")
         except httpx.HTTPError as e:
             raise ToolError(f"request failed: {type(e).__name__}: {e}") from e
         keep = ("content-type", "location", "retry-after", "x-ratelimit-remaining", "link", "etag")
@@ -645,6 +689,28 @@ class HttpRequest(Tool):
         limit = int(ctx.config.agent.get("tool_output_chars", 12000))
         return ToolResult(truncate(f"HTTP {r.status_code} {where(r)}\n{shown}\n\n{text}", limit),
                           is_error=r.status_code >= 400)
+
+    @staticmethod
+    def _save(ctx: ToolContext, r: httpx.Response, dest: Any, shown_url: Any) -> ToolResult:
+        if r.status_code >= 400:
+            r.read()
+            return ToolResult(f"HTTP {r.status_code} {shown_url}\n\n{truncate(r.text, 2000)}", is_error=True)
+        # Write to a side file first. Opening the target with "wb" up front deleted the existing file
+        # if a download was cut off (network error, Durdur/Stop) it left a half-written file behind.
+        tmp = dest.with_name(dest.name + ".part")
+        size = 0
+        try:
+            with open(tmp, "wb") as f:
+                for part in r.iter_bytes():
+                    if ctx.cancelled():
+                        raise ToolError("stopped by the user; the file was not saved")
+                    f.write(part)
+                    size += len(part)
+            tmp.replace(dest)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        return ToolResult(f"HTTP {r.status_code}: {size} bytes saved -> {dest}")
 
 
 TOOLS = [WebFetch(), WebSearch(), HttpRequest()]
