@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import io
+import os
 import subprocess
 import sys
 import threading
@@ -149,8 +150,12 @@ class QuickBar:
         try:
             path = url_file()
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(self.url, encoding="utf-8")
-            path.chmod(0o600)  # the URL carries the token
+            # The URL carries the token: create the file private, and tighten an older file before writing to it.
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                if hasattr(os, "fchmod"):
+                    os.fchmod(f.fileno(), 0o600)
+                f.write(self.url)
         except OSError:
             pass  # only the Wayland shortcut path needs it
 

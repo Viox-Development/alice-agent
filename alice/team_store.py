@@ -68,16 +68,31 @@ def list_projects() -> list[dict[str, Any]]:
             data = json.loads(_read_saved(f))
         except (OSError, json.JSONDecodeError):
             continue
-        members = data.get("members") or []
+        if not isinstance(data, dict):
+            continue  # not a project: one such file used to take the whole Projects page down
+        members = [m for m in _list(data.get("members")) if isinstance(m, dict)]
+        questions = [q for q in _list(data.get("questions")) if isinstance(q, dict)]
         status = data.get("status") or "stopped"
         out.append({"id": data.get("id") or f.stem, "title": data.get("title") or "", "goal": data.get("goal", ""),
                     "created": data.get("created", 0), "updated": data.get("updated", 0),
                     "origin": data.get("origin", "alice"), "cwd": data.get("cwd", ""),
                     "status": status if status in ("done", "stopped") else "stopped",
-                    "questions": sum(1 for q in data.get("questions") or [] if not q.get("answer")),
+                    "questions": sum(1 for q in questions if not q.get("answer")),
                     "members": [{"name": m.get("name"), "status": m.get("status")} for m in members]})
         _list_cache[str(f)] = (sig, dict(out[-1]))
-    return sorted(out, key=lambda x: -float(x.get("updated") or x.get("created") or 0))
+    return sorted(out, key=lambda x: -_stamp(x.get("updated") or x.get("created")))
+
+
+def _list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _stamp(value: Any) -> float:
+    """A saved time as a number for sorting; a value that is not a number sorts as oldest."""
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def guess_check(cwd: Path) -> str:
@@ -85,7 +100,8 @@ def guess_check(cwd: Path) -> str:
     try:
         if (cwd / "package.json").is_file():
             data = json.loads((cwd / "package.json").read_text(encoding="utf-8"))
-            if (data.get("scripts") or {}).get("test"):
+            scripts = data.get("scripts") if isinstance(data, dict) else None
+            if isinstance(scripts, dict) and scripts.get("test"):
                 return "npm test"
         if any((cwd / f).is_file() for f in ("pytest.ini", "tox.ini")) or (cwd / "tests").is_dir() or \
                 "pytest" in ((cwd / "pyproject.toml").read_text(encoding="utf-8")
