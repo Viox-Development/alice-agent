@@ -67,7 +67,7 @@ class _Catcher(http.server.BaseHTTPRequestHandler):
             type(self).result = {"code": code}
             title, text = _("Connected"), _("You can close this tab and go back to ALICE.")
         else:
-            type(self).result = {"error": err or (_("the state did not match") if code else "kod gelmedi")}
+            type(self).result = {"error": err or (_("the state did not match") if code else _("the code did not come back"))}
             title, text = _("Failed"), type(self).result["error"]
         type(self).done.set()
         body = PAGE.format(title=title, text=text).encode("utf-8")
@@ -134,7 +134,7 @@ def authorize(auth: Auth, name: str, client_id: str, client_secret: str = "", ti
         raise OAuthError(_("could not get the token: {error}", error=e)) from e
     if r.status_code >= 400:
         raise OAuthError(_("could not get the token (HTTP {code}): {text}", code=r.status_code, text=r.text[:200]))
-    tok = _save(name, r.json())
+    tok = _save(name, _json(r))
     say(_("connection done"))
     return tok
 
@@ -157,7 +157,7 @@ def refresh(auth: Auth, name: str, client_id: str, client_secret: str = "") -> d
     try:
         r = httpx.post(auth.token_url, data=data, headers={"Accept": "application/json"}, timeout=30)
     except Exception as e:  # noqa: BLE001
-        raise OAuthError(f"token yenilenemedi: {e}") from e
+        raise OAuthError(_("could not refresh the token: {error}", error=e)) from e
     if r.status_code >= 400:
         # Only invalid_grant indicates token death. Errors like unauthorized_client are client ID/config issues:
         # no permanent lock is placed, the real error is shown each time (resolves once config is fixed).
@@ -166,7 +166,7 @@ def refresh(auth: Auth, name: str, client_id: str, client_secret: str = "") -> d
             store.save(name, refresh_dead=_fingerprint(rt), refresh_error=why, refresh_dead_at=time.time())
             raise OAuthError(dead_message(name, why))
         raise OAuthError(_("could not refresh the token (HTTP {code}): {text}. Connect again: alice connect {name}", code=r.status_code, text=r.text[:200], name=name))
-    return _save(name, r.json(), keep_refresh=rt)
+    return _save(name, _json(r), keep_refresh=rt)
 
 
 def _fingerprint(token: str) -> str:
@@ -197,10 +197,24 @@ def dead_message(name: str, why: str = "") -> str:
     return text
 
 
+def _json(r: Any) -> dict[str, Any]:
+    # Callers only catch OAuthError: a token endpoint answering with HTML or an empty body (a proxy's error page,
+    # a misconfigured token_url) raised JSONDecodeError past them. The body is not echoed: it may hold a token.
+    try:
+        body = r.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        raise OAuthError(_("the token response is not JSON (HTTP {code})", code=r.status_code))
+    return body
+
+
 def _save(name: str, body: dict[str, Any], keep_refresh: str = "") -> dict[str, Any]:
     access = str(body.get("access_token") or "")
     if not access:
-        raise OAuthError(f"cevapta access_token yok: {str(body)[:200]}")
+        # Only the provider's error text or the field names: the whole body may carry a refresh or id token.
+        detail = str(body.get("error_description") or body.get("error") or ", ".join(sorted(map(str, body))))
+        raise OAuthError(_("the response has no access_token: {detail}", detail=detail[:200]))
     expires_in = float(body.get("expires_in") or 0)
     row = {"access_token": access, "token_type": str(body.get("token_type") or "Bearer"),
            "scope": str(body.get("scope") or ""), "obtained_at": time.time(),

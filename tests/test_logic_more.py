@@ -1060,7 +1060,7 @@ def test_reachable(monkeypatch):
     monkeypatch.setattr(httpx, "get", get)
     assert site.reachable("https://ornek.com") == (True, "https://www.ornek.com/")
     assert site.reachable("https://ornek.com") == (False, "HTTP 404")
-    assert site.reachable("https://ornek.com") == (False, "web sayfası değil (application/json)")
+    assert site.reachable("https://ornek.com") == (False, "not a web page (application/json)")
     assert site.reachable("https://ornek.com")[0] is True  # no content type: counts as a page
     assert site.reachable("https://ornek.com") == (False, "ConnectError: DNS hatası")
 

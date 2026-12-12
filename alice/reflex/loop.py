@@ -320,7 +320,7 @@ class ReflexLoop:
             try:
                 entry = self._act(nxt.value, by_key, goal, inputs or {}, typed, options)
             except Exception as e:  # noqa: BLE001
-                log.append(f"{step}. {nxt.value} -> HATA {e}")
+                log.append(f"{step}. {nxt.value} -> ERROR {e}")  # model-facing (the report): English, was "HATA"
                 continue
             log.append(f"{step}. {entry}")
             time.sleep(self.settle)

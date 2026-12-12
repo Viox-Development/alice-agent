@@ -1,12 +1,12 @@
--- ALICE kanat adamı hook'u: sesle yönetilen yapay zekâ kanat adamları (DCS GameGUI hook'u, SRS/Tacview gibi).
--- `alice dcs install` (ya da çekirdek açılışta) bunu Saved Games\DCS\Scripts\Hooks altına koyar.
+-- ALICE wingmen hook: voice-commanded AI wingmen (a DCS GameGUI hook, like SRS/Tacview).
+-- `alice dcs install` (or the core at startup) puts this under Saved Games\DCS\Scripts\Hooks.
 --
--- Güvenlik:
---   * Sadece 127.0.0.1'de UDP dinler; başka adresten gelen paket yok sayılır.
---   * Ağdan gelen metin ASLA Lua olarak çalıştırılmaz. Sadece "ALICE1|fiil|sıra|hedef|yön|grup" satırı kabul
---     edilir; her alan izin listesi / sayı / sınırlı karakter olarak doğrulanır, görev Lua'sını bu dosya kurar.
---   * Sadece tek oyunculuda ya da biz sunucuyken çalışır; başkasının sunucusunda hiçbir şey yapmaz.
---   * Komut hızı sınırlıdır; her hata sessizce dcs.log'a yazılır, oyunu bozmaz.
+-- Security:
+--   * Listens for UDP on 127.0.0.1 only; packets from any other address are ignored.
+--   * Text from the network is NEVER run as Lua. Only an "ALICE1|verb|index|target|direction|group" line is
+--     accepted; every field is checked against an allow list / as a number / limited characters, and this file sets up the mission Lua.
+--   * Runs only in single player or when we are the server; does nothing on someone else's server.
+--   * Commands are rate limited; every error is written quietly to dcs.log and never breaks the game.
 do
   package.path = package.path .. ";.\\LuaSocket\\?.lua"
   package.cpath = package.cpath .. ";.\\LuaSocket\\?.dll"
@@ -29,8 +29,8 @@ do
   local TARGETS = { sam = true, air = true, ground = true, ship = true, any = true }
   local DIRS = { right = true, left = true, front = true, behind = true, any = true }
 
-  -- Görev ortamında çalışan SABİT kod. Ağdan gelen hiçbir şey buraya metin olarak eklenmez; sadece aşağıdaki
-  -- ALICE_WM.run(...) çağrısına doğrulanmış argümanlar string.format("%q"/"%d") ile geçer.
+  -- FIXED code that runs in the mission environment. Nothing from the network is added here as text; only validated
+  -- arguments are passed to the ALICE_WM.run(...) call below, with string.format("%q"/"%d").
   local MISSION_LIB = [==[
 if not ALICE_WM then
   ALICE_WM = {}
@@ -69,8 +69,8 @@ if not ALICE_WM then
     return false
   end
 
-  -- Kanat adamları: [sims] dcs_wingmen verilmişse o sırayla; yoksa oyuncunun koalisyonundaki, oyuncunun grubu
-  -- olmayan, içinde insan olmayan AI uçak/helikopter grupları, oyuncuya uzaklığa göre.
+  -- Wingmen: in the [sims] dcs_wingmen order if given; otherwise the AI aircraft/helicopter groups in the player's coalition
+  -- that aren't the player's group and have no human in them, by distance to the player.
   local function wingmen(pu, names)
     local out, pg = {}, pu:getGroup()
     local pid = pg and pg:getID()
@@ -96,8 +96,8 @@ if not ALICE_WM then
     return out
   end
 
-  -- Sıra: oyuncu lider (1) sayılır; "İkinci" = listedeki ilk (en yakın) kanat adamı, "Üçüncü" = ikincisi...
-  -- "Birinci" de ilkini seçer. 0 = hepsi. Tek kanat adamı varsa sıra ne olursa olsun o.
+  -- Index: the player counts as lead (1); "İkinci" (second) = the first (closest) wingman in the list, "Üçüncü" (third) = the next...
+  -- "Birinci" (first) also picks the first one. 0 = all. With a single wingman, it is that one whatever the index.
   local function pick(list, idx, gname)
     if gname ~= "" then
       for _, g in ipairs(list) do
@@ -276,7 +276,7 @@ end
     note("kanat hook'u dinliyor: 127.0.0.1:" .. ALICE_PORT)
   end
 
-  -- "ALICE1|fiil|sıra|hedef|yön|grup" -> doğrulanmış alanlar ya da nil
+  -- "ALICE1|verb|index|target|direction|group" -> validated fields or nil
   local function parse(line)
     if type(line) ~= "string" or #line > MAX_LINE then return nil end
     local f = {}

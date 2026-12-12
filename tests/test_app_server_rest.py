@@ -381,9 +381,9 @@ def test_a_voice_sample_that_cant_be_made_and_an_unknown_voice(state, monkeypatc
 
 
 def test_panels_are_made_once_and_the_core_restart_needs_a_hook(state, monkeypatch):
-    assert state.features is state.features
-    assert state.tasks is state.tasks
-    assert state.automations is state.automations
+    for name in ("features", "tasks", "automations"):
+        first = getattr(state, name)
+        assert getattr(state, name) is first, name  # built on first use, then the same panel every time
     state.restart_hook = None
     assert state._restart_core() is False
     started = threading.Event()

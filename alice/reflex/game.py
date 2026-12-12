@@ -111,7 +111,10 @@ class GameSession:
 
     def _save_lessons(self, rows: list[dict[str, Any]]) -> None:
         if len(rows) > LESSONS_MAX:
-            rows = sorted(rows, key=lambda r: (r.get("score", 0), r.get("ts", 0)), reverse=True)[:LESSONS_MAX]
+            # The row's place in the file breaks ties: Windows' clock can give two lessons added together the same
+            # ts, and the one added later is still the newer one.
+            ranked = sorted(enumerate(rows), key=lambda p: (p[1].get("score", 0), p[1].get("ts", 0), p[0]), reverse=True)
+            rows = [r for _, r in ranked[:LESSONS_MAX]]
         self.lessons_path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
 
     def apply(self, ops: dict[str, Any], source: str = "seen", seen_texts: list[str] | None = None) -> dict[str, int]:
@@ -273,6 +276,7 @@ def discover(chat: Chat | None, game: str, visible: list[str], board: str = "") 
 # -------------------------------------------------------------------------------------------- look and plan
 Ask = Callable[[list[dict[str, Any]]], str]  # a model that also takes images (vision role)
 LOOK_MAX_WIDTH = 2000  # pixels: a wider window is scaled down (the brain model's screenshot was being cut to 1366)
+BOARD_ERROR = "(could not read the board: "  # how look_board says the vision model failed; the text is not a board
 
 
 def image_part(img: Any, max_width: int = LOOK_MAX_WIDTH) -> dict[str, Any]:
@@ -311,7 +315,7 @@ def look_board(ask: Ask | None, game: str, image: Any, lessons: list[dict[str, A
     try:
         return ask([{"role": "user", "content": [{"type": "text", "text": prompt}, image_part(image)]}]).strip()
     except Exception as e:  # noqa: BLE001 - without a look no plan can be made; say so
-        return f"(tahta okunamadı: {str(e)[:200]})"
+        return f"{BOARD_ERROR}{str(e)[:200]})"
 
 
 def plan_move(chat: Chat | None, game: str, goal: str, board: str, lessons: list[dict[str, Any]],

@@ -21,8 +21,8 @@ def test_disk_name_keeps_dots_and_two_disks_stay_apart():
     store.add("pc.disk.media_usb.1.percent", 95.0, ts=now - 60)
     store.add("pc.disk.media_usb.2.percent", 97.0, ts=now - 60)
     found, _ = _collect(store)
-    assert found == {"disk:MEDIA_USB.1": "MEDIA_USB.1: diski %95 dolu",
-                     "disk:MEDIA_USB.2": "MEDIA_USB.2: diski %97 dolu"}
+    assert found == {"disk:MEDIA_USB.1": "MEDIA_USB.1: the disk is 95% full",
+                     "disk:MEDIA_USB.2": "MEDIA_USB.2: the disk is 97% full"}
 
 
 def test_plain_drive_letter_is_unchanged():
@@ -30,4 +30,4 @@ def test_plain_drive_letter_is_unchanged():
     _, now = _collect(store)
     store.add("pc.disk.c.percent", 92.0, ts=now - 60)
     found, _ = _collect(store)
-    assert found == {"disk:C": "C: diski %92 dolu"}
+    assert found == {"disk:C": "C: the disk is 92% full"}

@@ -219,21 +219,21 @@ class LiveError(Exception):
 
 
 def monitor_layout() -> str:
-    """A short description, e.g. '1: ana, 3440x1440, sağda; 2: 3440x1440, solda' (1: main, right; 2: left)."""
+    """A short description for the model, e.g. '1: main, 3440x1440, right; 2: 3440x1440, left'."""
     try:
         from alice.tools.imaging import screen_capture
 
         with screen_capture() as sct:
             mons = sct.monitors[1:]
     except Exception:  # noqa: BLE001
-        return "bilinmiyor"
+        return "unknown"
     if len(mons) <= 1:
         return "one monitor (1)"
     xs = sorted(m["left"] for m in mons)
     out = []
     for i, m in enumerate(mons, 1):
-        side = "solda" if m["left"] == xs[0] else "sağda" if m["left"] == xs[-1] else "ortada"
-        out.append(f"{i}: {'ana, ' if m.get('is_primary') else ''}{m['width']}x{m['height']}, {side}")
+        side = "left" if m["left"] == xs[0] else "right" if m["left"] == xs[-1] else "middle"
+        out.append(f"{i}: {'main, ' if m.get('is_primary') else ''}{m['width']}x{m['height']}, {side}")
     return "; ".join(out)
 
 
@@ -706,7 +706,7 @@ class LiveSession:
             # Canned replies ("Buradayım efendim, nasıl yardımcı olabilirim?" = I'm here, how can I help?) are not put
             # into the history: seeing its own old sentence, the model built the same one over and over.
             if reply and not canned_reply(reply):
-                line += f" / Sen: {reply[:300]}"
+                line += f" / You: {reply[:300]}"
             lines.append(line)
         return "\n".join(lines)
 
@@ -1207,6 +1207,7 @@ class LiveSession:
         return ((f"NOT TYPED: the window in front is '{title[:80]}', but the user said {', '.join(names)}. Switch to "
                 "the right window first (windows action=switch_tab/focus), then try again; if unsure, ask the user."))
 
+    DENIED = ("The user denied this call", "reddetti")  # the agent's refusal text (old builds: Turkish)
     TOOL_TIMEOUT = 25.0  # sec: if a tool hangs, return an error to the model so the conversation doesn't freeze
     BACKGROUND = {"computer_task", "run_plan"}  # can take minutes: runs in background, result goes to chat when done
     # No filler for these: background jobs already say "başladım" (started); the rest are silent bookkeeping.
@@ -1602,9 +1603,7 @@ class LiveSession:
             except Exception:  # noqa: BLE001 - connection may already be closed
                 pass
             return
-        turn = getattr(self, "_turn", None)
-        if turn is None:
-            turn = self._turn = {"n": 0, "last": None}
+        turn = self._turn  # _guard made sure there is one
         turn["calls"] = turn.get("calls", 0) + 1
         user = str(turn.get("user") or "")
         if not self._is_read(fc) and foreign(user, getattr(self, "speech_lang", None)):
@@ -1677,7 +1676,11 @@ class LiveSession:
         self.log(f"live tool result {name} [{fc.get('id') or '-'}] {'error' if res.is_error else 'ok'}: "
                  f"{text[:200].replace(chr(10), ' | ')}")
         fails = turn.setdefault("fails", {})
-        if res.is_error and "reddetti" in text:
+        # The first call is refused on purpose (LiveUI.ask_permission) so the model asks the user out loud. The agent's
+        # refusal became English ("The user denied this call. Don't try the same thing again"), and this check still
+        # looked for the old Turkish "reddetti": the model was told never to retry, so no voice approval could pass.
+        approval = res.is_error and any(w in text for w in self.DENIED)
+        if approval:
             text = "approval needed: ask the user briefly; if they say yes, repeat the same call."
         elif res.is_error:
             turn.setdefault("errors", []).append(f"{name}: {text[:120]}")
@@ -1691,7 +1694,8 @@ class LiveSession:
             fails[name] = 0
             turn["ok"] = turn.get("ok", 0) + 1
         timer.cancel()
-        self._remember(fc, text)
+        if not approval:  # repeating the call after the user's "evet" (yes) is what was asked for: don't block it
+            self._remember(fc, text)
         for img in (getattr(res, "images", None) or [])[:1]:  # tool image (screen/tab): show it to the model
             frame = _to_jpeg(img)
             if frame:

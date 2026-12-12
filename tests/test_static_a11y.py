@@ -124,3 +124,30 @@ def test_the_project_back_button_is_translated():
     src = (STATIC / "projects.js").read_text(encoding="utf-8")
     assert "<span>Projeler</span>" not in src
     assert 'back.appendChild(el("span", "", _("Projects")));' in src
+
+
+# The agent form puts these fields inside a <label> with visible text (field() in agentForm), which names them.
+LABELLED_BY_FIELD = ("const input = (v, ph) =>", "prompt.placeholder = ")
+
+
+@pytest.mark.parametrize("script", ["ui.js", "wizard.js"])
+def test_script_built_fields_have_a_name_beyond_the_placeholder(script):
+    """Settings and setup build their fields in script; a placeholder alone is gone once the field has text, so each
+    one also gets an aria-label (or sits in a labelled field)."""
+    lines = (STATIC / script).read_text(encoding="utf-8").split("\n")
+    bad = []
+    for i, line in enumerate(lines):
+        for m in re.finditer(r"([\w.]+)\.placeholder\s*=", line):
+            var = m.group(1)
+            if any(marker in line for marker in LABELLED_BY_FIELD):
+                continue
+            if not any(f'{var}.setAttribute("aria-label"' in x for x in lines[i:i + 3]):
+                bad.append(f"{script}:{i + 1} {line.strip()[:100]}")
+    assert not bad, "fields named only by their placeholder:\n" + "\n".join(bad)
+
+
+def test_switches_carry_their_title_as_their_name():
+    """switchEl is the on/off toggle on every settings page; its title used to be its only name."""
+    src = (STATIC / "ui.js").read_text(encoding="utf-8")
+    body = src[src.index("function switchEl("):src.index("function iconAct(")]
+    assert 'b.setAttribute("aria-label", b.title);' in body

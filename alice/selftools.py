@@ -96,7 +96,7 @@ def describe_access(m: dict[str, Any]) -> str:
     if m["folders"]:
         parts.append("folder: " + ", ".join(m["folders"]))
     if m["apps"]:
-        parts.append("uygulama: " + ", ".join(m["apps"]))
+        parts.append("app: " + ", ".join(m["apps"]))
     out = "; ".join(parts) or "accesses nothing (only computes)"
     return out + ("; asks for approval on every use as well" if m["asks_each_time"] else "")
 
@@ -225,8 +225,8 @@ def run_tests(name: str, source: str, test: str, ctx: Any, timeout: float = TEST
         old.unlink()
     (d / f"{name}.py").write_text(source, encoding="utf-8")
     (d / f"test_{name}.py").write_text(test, encoding="utf-8")
-    # Geçici klasör testin kendi klasöründe ve gerçek yolu çözülmüş: kullanıcı klasörü iki adla göründüğünde
-    # pytest'in tmp_path'i "normalized and relative path değil" diye çöküyordu.
+    # The temp folder sits in the test's own folder with its real path resolved: when the user folder showed up under
+    # two names, pytest's tmp_path crashed saying the path was not normalized and relative.
     basetemp = (d / "tmp").resolve()
     argv = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--basetemp={basetemp}",
             f"test_{name}.py"]
@@ -242,7 +242,7 @@ def run_tests(name: str, source: str, test: str, ctx: Any, timeout: float = TEST
                            errors="replace", timeout=timeout,
                            creationflags=0x08000000 if sys.platform == "win32" else 0)
     except subprocess.TimeoutExpired:
-        return False, f"test {timeout:.0f} sn'de bitmedi"
+        return False, f"the test did not finish in {timeout:.0f} s"
     out = (r.stdout + r.stderr).strip()
     return r.returncode == 0, out[-3000:]
 
@@ -390,7 +390,7 @@ def listing() -> str:
     lines = []
     for name, i in sorted(reg.items(), key=lambda kv: kv[1].get("created", "")):
         state = "off (3 errors)" if i.get("disabled") else "on"
-        err = f", son hata: {i['last_error'][:80]}" if i.get("last_error") else ""
+        err = f", last error: {i['last_error'][:80]}" if i.get("last_error") else ""
         lines.append(f"- {name} ({i.get('created', '?')}, {state}): {i.get('description', '')} "
                      f"Used {i.get('uses', 0)}, errors {i.get('errors', 0)}{err}. "
                      f"Access: {describe_access(normalize_manifest(i.get('manifest')))}.")
