@@ -141,7 +141,7 @@ def reachable(url: str, timeout: float = 12.0) -> tuple[bool, str]:
     if r.status_code >= 400:
         return False, f"HTTP {r.status_code}"
     if "html" not in r.headers.get("content-type", "html"):
-        return False, f"web sayfası değil ({r.headers.get('content-type')})"
+        return False, f"not a web page ({r.headers.get('content-type')})"
     return True, str(r.url)
 
 
