@@ -144,6 +144,17 @@ class Cron:
         return f"{' / '.join(days) or _('every day')} {when}"
 
 
+def _is_time(v: Any) -> bool:
+    """A usable epoch timestamp: a real number (not a bool) that datetime can turn into a local time."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    try:
+        datetime.fromtimestamp(v)
+    except (ValueError, OverflowError, OSError):
+        return False
+    return True
+
+
 @dataclass
 class ScheduledTask:
     cron: str
@@ -162,6 +173,12 @@ class ScheduledTask:
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
 
     def __post_init__(self) -> None:
+        # Times read back from a hand-edited tasks.json: a word or null here used to raise TypeError in due() on
+        # every turn and stop all the other tasks; fall back to "created now" / "never ran" instead.
+        if not _is_time(self.created):
+            self.created = time.time()
+        if self.last_run is not None and not _is_time(self.last_run):
+            self.last_run = None
         # Fail right away if invalid. A date that never comes, like "30 Şubat" (30 February), is rejected before
         # it is saved; otherwise due() would blow up every turn and stop all the other tasks.
         Cron(self.cron).next_after(datetime.now())
