@@ -159,9 +159,13 @@ def _parse_iso(value: Any) -> float | None:
     if not isinstance(value, str) or not value.strip():
         return None
     try:
-        return datetime.fromisoformat(value.strip()).timestamp()
-    except ValueError:
+        ts = datetime.fromisoformat(value.strip()).timestamp()
+        datetime.fromtimestamp(ts)  # the note's dates are shown with this later
+    except (ValueError, OverflowError, OSError):
+        # A hand-edited date the platform can't convert (on Windows, any naive date before 1970 or after 3000 raises
+        # OSError) must not stop the whole memory from loading.
         return None
+    return ts
 
 
 def _fm_value(v: str) -> str:
