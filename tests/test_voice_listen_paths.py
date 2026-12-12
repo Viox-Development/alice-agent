@@ -228,6 +228,19 @@ def test_push_to_talk_takes_a_letter_key(monkeypatch):
     monkeypatch.setattr(hotkeys, "IS_WIN", False)
     _fake_pynput(monkeypatch)
     assert listen.PushToTalk("<V>")._target == "char:v"
+    assert listen.PushToTalk(" v ")._target == "char:v"
+
+
+@pytest.mark.parametrize("key", ["<scrolllock>", "<ctrl+x>", "<>", "f99"])
+def test_push_to_talk_rejects_a_key_name_pynput_does_not_know(monkeypatch, key):
+    """A typo such as "<scrolllock>" used to bind its first letter ("s"): every "s" typed anywhere opened the
+    microphone. Like the Windows key poller, an unknown name is an error now."""
+    from alice import hotkeys
+
+    monkeypatch.setattr(hotkeys, "IS_WIN", False)
+    _fake_pynput(monkeypatch)
+    with pytest.raises(ValueError, match="could not understand the key"):
+        listen.PushToTalk(key)
 
 
 def test_push_to_talk_polls_the_key_on_windows(monkeypatch):
