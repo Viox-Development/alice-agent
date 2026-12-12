@@ -223,3 +223,11 @@ def test_open_local_startfile_error(monkeypatch):
 
     monkeypatch.setattr(os, "startfile", refuse, raising=False)
     assert verify._open_local("spotify:track:a") is False
+
+
+def test_no_active_device_note_is_written_in_english(spotify, monkeypatch):
+    # Tool results are model-facing text and are written in English (AGENTS.md); this reason was Turkish.
+    FakeSpotify(monkeypatch, [STOPPED], after_open=[PLAYING])
+    note = verify.recover(spotify, spotify.actions["play"], {"uris": ["spotify:track:a"]},
+                          runner.ConnectError("NO_ACTIVE_DEVICE"))
+    assert note == "Spotify had no active device; the track was opened in the Spotify app, verified: playing"
