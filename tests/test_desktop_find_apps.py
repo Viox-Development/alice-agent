@@ -241,6 +241,30 @@ def test_find_installed_apps_windows_skips_missing_paths(tmp_path, monkeypatch):
     assert desktop.find_installed_apps("app") == []
 
 
+@pytest.mark.parametrize("blank", [None, "", "   "])
+def test_find_installed_apps_windows_skips_unset_program_folders(blank, tmp_path, monkeypatch):
+    """An unset ProgramFiles or LOCALAPPDATA is Path("") == ".": the search used to scan the working folder."""
+    monkeypatch.setattr(desktop, "IS_WIN", True)
+    monkeypatch.setattr(desktop.shutil, "which", lambda n: None)
+    monkeypatch.setattr(desktop, "start_apps", lambda refresh=False: [])
+    monkeypatch.setattr(desktop, "_shortcut_files", lambda: [])
+    monkeypatch.setattr(desktop, "_resolve_lnks", lambda lnks: {})
+    monkeypatch.setattr(desktop, "_steam_libraries", lambda: [])
+    monkeypatch.setitem(sys.modules, "winreg", FakeWinreg({}))
+    for var in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "LOCALAPPDATA"):
+        if blank is None:
+            monkeypatch.delenv(var, raising=False)
+        else:
+            monkeypatch.setenv(var, blank)
+    touch(tmp_path / "Blender" / "blender.exe")
+    touch(tmp_path / "Programs" / "blender" / "blender.exe")
+    monkeypatch.chdir(tmp_path)
+    assert desktop.find_installed_apps("blender") == []
+    real = touch(tmp_path / "pf" / "Blender" / "blender.exe")
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "pf"))
+    assert desktop.find_installed_apps("blender") == [f"folder: {real}"]
+
+
 # ------------------------------------------------------------------ open_app: installer links
 
 
