@@ -1224,8 +1224,8 @@ class VoiceAssistant:
 
     def _mic_health(self, frame: bytes) -> bool:
         """If the mic is completely silent (muted, headset off), ALICE hears nothing and nobody knows why. If there is
-        no sound at all for 15 s, say so once and log it; log it again when sound comes back."""
-        """Döner: mikrofon akışı yeniden açılmalı mı (dijital sessizlik sürüyor; her 15 sn'de bir dener)."""
+        no sound at all for 15 s, say so once and log it; log it again when sound comes back. Returns whether the mic
+        stream should be reopened (the digital silence goes on; it tries every 15 s)."""
         now = time.monotonic()
         if not hasattr(self, "_mic_silent_since"):
             self._mic_silent_since, self._mic_warned, self._mic_retry = now, False, now
