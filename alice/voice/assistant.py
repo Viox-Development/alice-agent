@@ -355,7 +355,7 @@ class VoiceAssistant:
             self._cut = getattr(self.speaker, "last_cut", None)
             if self._busy.is_set():
                 self.agent.stop()
-            self.emit("araya girildi, susuyorum")
+            self.emit(_("interrupted, going quiet"))
 
     def _on_speech_start(self) -> None:
         self._speech_at = time.monotonic()
@@ -403,8 +403,8 @@ class VoiceAssistant:
             self.ui.mute()
             self.agent.stop()
         self._hud(None)
-        voice_log(f"susturuldu{f': {why}' if why else ''} (yeniden 'Alice' denene kadar komut alınmıyor)")
-        self.emit("sustum; 'Alice' diyene kadar dinlemiyorum")
+        voice_log(f"hushed{f': {why}' if why else ''} (no commands until 'Alice' is said again)")
+        self.emit(_("Quiet now; I won't listen until you say 'Alice'"))
 
     def ask_yes_no(self, question: str, timeout: float = 10) -> bool:
         """Voice confirmation: say the question, and count the next utterance as the answer."""
@@ -447,7 +447,7 @@ class VoiceAssistant:
             if rest is None and not direct:
                 return self._decide("susturulmus")  # muted: only "Alice ..." or push-to-talk wakes it
             self.muted = False
-            voice_log("susturma kalktı")
+            voice_log("hush lifted")
         # Strip the wake word whenever present; otherwise it only applies to push-to-talk or the follow-up window.
         if rest is not None and (armed or self.wake_phrase):
             text = rest
@@ -584,7 +584,7 @@ class VoiceAssistant:
                 try:
                     hook(audio, d, path)
                 except Exception as e:  # noqa: BLE001 - a corpus error must not break listening
-                    voice_log(f"korpus kaydı yazılamadı: {e}")
+                    voice_log(f"could not write the corpus entry: {e}")
 
     def _handle_audio(self, audio: Audio, direct: bool, started: float | None, ptt: bool) -> None:
         if audio.seconds < 0.3:
@@ -598,14 +598,14 @@ class VoiceAssistant:
         if direct and not ptt and self.social() and not self._awaiting_answer \
                 and (started or 0.0) > getattr(self, "_called_until", 0.0) and not self._is_user(audio):
             # Follow-up window on Discord: a friend's voice must not reach ALICE (the voice print did not verify it).
-            voice_log("takip penceresinde başkası konuştu (ses izi), cevap yok")
+            voice_log("someone else spoke in the follow-up window (voice print), no answer")
             return self._decide("gri")
         if (direct or ptt) and self._live_ready() and not self._busy.is_set() \
                 and getattr(self.live, "prefers_audio", False) is True and audio.seconds >= 0.3:
             # A sentence in the follow-up window (continuing without "Alice") or from push-to-talk: the live model
             # hears the audio itself. It used to be transcribed by Groq Whisper first, so the live model got misspelled
             # text, not the sound ("İyi geçti günüm" -> "İyi eğitim geçti gönöm"), and STT added ~1 s of delay.
-            voice_log(f"takip: ses doğrudan canlı modele ({audio.seconds:.1f} sn ses, yazıya çevrilmedi)")
+            voice_log(f"follow-up: audio straight to the live model ({audio.seconds:.1f} s of audio, not transcribed)")
             if ptt:
                 self._learn_voice(audio, sure=True)
             self._live_q_at = time.monotonic()
@@ -644,7 +644,7 @@ class VoiceAssistant:
                 ear = prev + Audio.silence(0.15, audio.rate) + audio if prev is not None else audio
                 better = self._second_ear(ear, head)
                 if better and strip_wake(better, strict=self._strict()) is not None:
-                    voice_log(f"uyandırmayı ikinci kulak buldu{' (önceki cümleyle)' if prev is not None else ''}: "
+                    voice_log(f"the second ear found 'Alice'{' (with the previous sentence)' if prev is not None else ''}: "
                               f"{head!r} -> {better!r}")
                     head, woke, full, audio = better, True, None, ear
             if pre and not woke:
@@ -663,18 +663,18 @@ class VoiceAssistant:
                 return self._decide("gri")
             if head is not None and woke and self.muted:
                 self.muted = False
-                voice_log("susturma kalktı")
+                voice_log("hush lifted")
             if head is not None:
                 if not woke:
                     if audio.seconds <= self.JOIN_MAX:
                         self._unwoken = (audio, time.monotonic())
                     if audio.seconds >= 0.6:
-                        voice_log(f"uyandırma yok [{_gate_time(gate)}]: {head}")
+                        voice_log(f"no wake [{_gate_time(gate)}]: {head}")
                     return self._decide("uyandirma_yok")  # no wake word: never send the audio to the cloud
                 direct = True  # the local model heard "Hey Alice"; accept it even if the cloud transcript differs
                 if self._live_ready() and not self._busy.is_set():
                     # Live conversation: skip transcription, send the sentence's audio straight to Live (~0.5 s saved).
-                    voice_log(f"uyandı [{_gate_time(gate)}]: {head}")
+                    voice_log(f"woke [{_gate_time(gate)}]: {head}")
                     if strip_wake(head) is not None:
                         self._learn_voice(audio)
                     self._live_q_at = time.monotonic()
@@ -685,14 +685,14 @@ class VoiceAssistant:
         try:
             text = self.stt.transcribe(audio)
         except STTError as e:
-            self.emit(f"anlaşılamadı: {e}")
+            self.emit(_("could not understand: {error}", error=e))
             return self._decide("stt_hata")
         self.emit(_("heard: {text}", text=text))
         self.decision.update(head=text, path="stt")
         if is_hallucination(text):
-            voice_log(f"duyulan (gürültü sayıldı) [{getattr(self.stt, 'last', '')}]: {text}")
+            voice_log(f"heard (counted as noise) [{getattr(self.stt, 'last', '')}]: {text}")
             return self._decide("halusinasyon")
-        voice_log(f"duyulan [{getattr(self.stt, 'last', '')}]{' (doğrudan)' if direct else ''}: {text}")
+        voice_log(f"heard [{getattr(self.stt, 'last', '')}]{' (direct)' if direct else ''}: {text}")
         if (not direct and not self._awaiting_answer and not is_hush(text)
                 and (strip_wake(text, strict=self._strict()) is not None or self._armed())
                 and not self._is_user(audio, wake=strip_wake(text, strict=self._strict()) is not None)):
@@ -711,7 +711,7 @@ class VoiceAssistant:
         from alice.voice.speaker_id import enrolling
 
         if enrolling():
-            voice_log("uygulamada ses tanıtılıyor: okunan cümleye cevap yok")
+            voice_log("voice enrollment in the app: no answer to the sentence read out")
             return False
         gate = self.speaker_gate
         if gate is None:
@@ -729,11 +729,11 @@ class VoiceAssistant:
             self._emb = (audio, getattr(gate, "last_embedding", None))
             note = getattr(gate, "last_note", "")
             if score >= thr:
-                voice_log(f"ses tanındı ({score:.3f}{', ' + note if note else ''})")
+                voice_log(f"voice recognized ({score:.3f}{', ' + note if note else ''})")
             elif score >= thr - self.GRAY:
-                voice_log(f"ses gri bölgede ({score:.3f}, eşik {thr:.3f}): sadece 'Alice' diye seslenince kabul")
+                voice_log(f"voice in the grey zone ({score:.3f}, threshold {thr:.3f}): accepted only when called with 'Alice'")
             else:
-                voice_log(f"başka biri konuştu (ses benzerliği {score:.3f} < {thr:.3f}), cevap yok")
+                voice_log(f"someone else spoke (voice similarity {score:.3f} < {thr:.3f}), no answer")
         if score >= thr:
             return True
         return wake and score >= thr - self.GRAY
@@ -759,9 +759,9 @@ class VoiceAssistant:
                     gate.check(audio.pcm, audio.rate)
                     emb, value = getattr(gate, "last_embedding", None), float(gate.last_score)
                 if learn(emb, float(value or 0.0), sure=sure):
-                    voice_log(f"ses izi güncellendi ({value:.3f}{', bas-konuş' if sure else ''})")
+                    voice_log(f"voice print updated ({value:.3f}{', push-to-talk' if sure else ''})")
             except Exception as e:  # noqa: BLE001 - learning is a bonus; it must never break listening
-                voice_log(f"ses izi güncellenemedi: {e}")
+                voice_log(f"could not update the voice print: {e}")
 
         threading.Thread(target=run, daemon=True, name="alice-voice-learn").start()
 
@@ -777,7 +777,7 @@ class VoiceAssistant:
             part = Audio(audio.pcm[int(start * audio.rate) * 2:], audio.rate)
             text = gate.heard(part)
             if text and strip_wake(text) is not None:
-                voice_log(f"uyandırma kaydın {start:.0f}. saniyesinde bulundu: {text}")
+                voice_log(f"'Alice' found at second {start:.0f} of the recording: {text}")
                 return part, text
             if text and text.strip():
                 break  # there is real speech there, but no wake word
@@ -828,7 +828,7 @@ class VoiceAssistant:
             t.join(self.live_text_wait)
             r = box.get("r")
             if not r:
-                voice_log("yerel döküm yetişmedi, ses gönderiliyor")
+                voice_log("the local transcript was not ready in time, sending the audio")
                 return None
             text, conf = r
             rest = strip_wake(text)
@@ -837,7 +837,7 @@ class VoiceAssistant:
             words = [w.lower() for w in re.findall(r"\w+", rest or "")]
             looping = len(words) >= 3 and len(set(words)) <= len(words) // 2  # "YouTube, YouTube, YouTube"
             if not rest or looping or is_hallucination(rest) or conf < self.live_text_min:
-                voice_log(f"yerel döküm güvenilmez ({conf:.2f}), ses gönderiliyor: {text}")
+                voice_log(f"the local transcript is not reliable ({conf:.2f}), sending the audio: {text}")
                 return None
             return rest
 
@@ -877,19 +877,19 @@ class VoiceAssistant:
                 self.live.converse(text, q, self.stop_event)
             return True
         except LiveError as e:
-            voice_log(f"live açılamadı, eski yola dönülüyor: {e}")
+            voice_log(f"live could not open, falling back to the normal voice path: {e}")
             if e.limited:
                 # Quota exhausted: instead of showing the same English error every 5 minutes, use the normal voice path for an hour.
                 self._live_down = time.monotonic() + LIVE_LIMIT_WAIT
                 self.emit(_("The Gemini live voice quota is used up; for an hour I'll carry on with the normal voice path (STT + model + TTS)."))
             else:
-                self._live_down = time.monotonic() + 300  # 5 dk eski yolla devam
-                self.emit(f"live açılamadı: {e}")
+                self._live_down = time.monotonic() + 300  # carry on with the normal path for 5 min
+                self.emit(_("Live voice could not open: {error}", error=e))
             return False
         finally:
             self._live_q = None
             if getattr(self.live, "hushed", False) is True:
-                self._hush("canlı konuşmada")
+                self._hush("in a live conversation")
             else:
                 # The window counts from the last speech (Alice's or the user's); if Live already closed after that much
                 # silence, no time is left and "Alice" is needed again.
@@ -910,18 +910,18 @@ class VoiceAssistant:
                 # never heard (59 sentences in two days, most under 20 s). If no newer one follows, it is processed, but
                 # the follow-up window has expired: it is answered only if "Alice" was said explicitly.
                 if age > self.UTTER_HARD_AGE or not self._utter_q.empty():
-                    voice_log(f"eski cümle atlandı ({age:.1f} sn sırada bekledi, {audio.seconds:.1f} sn ses)")
+                    voice_log(f"old sentence skipped (waited {age:.1f} s in the queue, {audio.seconds:.1f} s of audio)")
                     continue
                 direct, started = False, None
             try:
                 self.handle_audio(audio, direct, started, ptt)
             except Exception as e:  # noqa: BLE001 - one sentence must not break listening, but leave a trace
-                voice_log(f"cümle işlenemedi ({type(e).__name__}): {e}")
+                voice_log(f"could not handle the sentence ({type(e).__name__}): {e}")
 
     def _announce(self, text: str) -> None:
         """Result of a job that finished after the live conversation closed: show it on the island and say it unless
         hushed (after "Alice sus" (Alice, be quiet) the result went to the closed connection and was lost)."""
-        voice_log(f"arka plan sonucu konuşma dışında iletildi: {text[:200]}")
+        voice_log(f"background result delivered outside the conversation: {text[:200]}")
         try:
             from alice.hud import views
 
@@ -938,13 +938,13 @@ class VoiceAssistant:
             return
         forget = getattr(self.speaker_gate, "forget_last", None)
         if callable(forget) and forget():  # the false wake may have been a friend's voice: don't keep learning from it
-            voice_log("son öğrenilen ses kaydı geri alındı")
+            voice_log("the last learned voice sample was undone")
         hook = getattr(self, "on_correct", None)
         if hook is not None:
             try:
                 hook(text)
             except Exception as e:  # noqa: BLE001
-                voice_log(f"korpus düzeltmesi yazılamadı: {e}")
+                voice_log(f"could not write the corpus correction: {e}")
 
     def _hud(self, state: str | None, detail: str = "") -> None:
         """Voice state on the island (the classic path too: it used to be shown only for Live)."""
@@ -962,8 +962,8 @@ class VoiceAssistant:
                 self._handle_job(job)
             except Exception as e:  # noqa: BLE001 - one job (STT, CUDA, network) must not silence the voice assistant for good
                 self._busy.clear()
-                voice_log(f"iş hatası ({type(e).__name__}): {e}")
-                self.emit(f"hata: {e}")
+                voice_log(f"job error ({type(e).__name__}): {e}")
+                self.emit(_("error: {error}", error=e))
 
     LIVE_Q_ORPHAN = 20.0  # sn
 
@@ -992,7 +992,7 @@ class VoiceAssistant:
                     if self._converse_live("", audio):
                         return
                 except Exception as e:  # noqa: BLE001
-                    voice_log(f"live hatası: {e}")
+                    voice_log(f"live error: {e}")
                 finally:
                     self._busy.clear()
             # Only the live conversation drains the queue opened on wake-up. If Live went back to "not ready" meanwhile
@@ -1001,7 +1001,7 @@ class VoiceAssistant:
             try:
                 text = strip_wake(self.stt.transcribe(audio)) or ""
             except STTError as e:
-                self.emit(f"anlaşılamadı: {e}")
+                self.emit(_("could not understand: {error}", error=e))
                 return
             if not text:
                 return
@@ -1013,7 +1013,7 @@ class VoiceAssistant:
                 if self._converse_live(text):
                     return
             except Exception as e:  # noqa: BLE001
-                voice_log(f"live hatası: {e}")
+                voice_log(f"live error: {e}")
             finally:
                 self._busy.clear()
         if not text:
@@ -1030,7 +1030,7 @@ class VoiceAssistant:
         old_role = getattr(self.agent, "role", "brain")
         if self.smart_route and old_role == "voice" and needs_thinking(text):
             self.agent.role = "brain"  # for this turn: starts a bit later but gives a correct, complete answer
-            voice_log("düşünmesi gereken soru: beyin modeline gidiyor")
+            voice_log("question that needs thinking: going to the brain model")
         expect = getattr(self.speaker, "expect", None)
         if callable(expect):
             expect(started, lambda wait: self._latency(wait, audio is not None))
@@ -1040,7 +1040,7 @@ class VoiceAssistant:
             reply = self.agent.run_turn(with_clock(text)) or ""
         except Exception as e:
             self.speaker.say(_("Something went wrong, I put it on the screen."), "serious")
-            self.emit(f"hata: {e}")
+            self.emit(_("error: {error}", error=e))
             reply = f"HATA {e}"
         finally:
             if hasattr(self.agent, "role"):
@@ -1048,7 +1048,7 @@ class VoiceAssistant:
             self._busy.clear()
             self._last_turn = time.monotonic()
             tools = f" tools: {', '.join(self.ui.tools)}" if self.ui.tools else ""
-            voice_log(f"cevap [{', '.join(dict.fromkeys(self.ui.models))}]{tools}: {reply}")
+            voice_log(f"answer [{', '.join(dict.fromkeys(self.ui.models))}]{tools}: {reply}")
         self._hud("speak")
         self.speaker.wait(120)
         self._hud(None)
@@ -1081,7 +1081,7 @@ class VoiceAssistant:
                     None)
         if note and last is not None:
             last["content"] = last["content"].rstrip() + "\n\n" + note
-            voice_log(f"söz kesildi, söylenemeyen kısım not edildi: {unheard[:120]}")
+            voice_log(f"cut off, the unsaid part was noted: {unheard[:120]}")
 
     # ------------------------------------------------------------------ loop
     def run(self) -> None:
@@ -1104,7 +1104,7 @@ class VoiceAssistant:
                         except Exception as e:  # noqa: BLE001
                             if self.stop_event.is_set():
                                 break
-                            voice_log(f"dinleme döngüsü hata verdi, yeniden başlıyor: {e!r}")
+                            voice_log(f"the listening loop failed, restarting: {e!r}")
                             time.sleep(1.0)
                 finally:
                     cm.__exit__(None, None, None)
@@ -1122,19 +1122,19 @@ class VoiceAssistant:
                 cm = self.mic_factory()
                 mic = cm.__enter__()
             except ImportError as e:
-                voice_log(f"mikrofon kullanılamıyor: {e}")
+                voice_log(f"the microphone cannot be used: {e}")
                 self.emit(_("the microphone can't be used ({name} is not installed): ", name=getattr(e, 'name', None) or e)
                           + "pip install 'alice-harness[voice]'")
                 return None
             except Exception as e:  # noqa: BLE001 - PortAudioError, OSError: device missing/busy
                 if not warned:
                     warned = True
-                    voice_log(f"mikrofon açılamadı, {retry:.0f} sn'de bir yeniden denenecek: {e}")
+                    voice_log(f"could not open the microphone, retrying every {retry:.0f} s: {e}")
                     self.emit(_("could not open the microphone: {error}; I'll start listening when it is plugged in", error=e))
                 self.stop_event.wait(retry)
                 continue
             if warned:
-                voice_log(f"mikrofon açıldı: {getattr(mic, 'name', '')}")
+                voice_log(f"microphone opened: {getattr(mic, 'name', '')}")
             return cm, mic
         return None
 
@@ -1144,14 +1144,14 @@ class VoiceAssistant:
         def mic_failed(e: Exception) -> None:
             """The headset was unplugged/turned off: don't kill listening, wait and try to reopen."""
             if not mic_down:
-                voice_log(f"mikrofon okunamadı, yeniden deneniyor: {e}")
+                voice_log(f"could not read the microphone, retrying: {e}")
                 self.emit(_("can't read the microphone; trying again"))
             mic_down.append(time.monotonic())
             self.stop_event.wait(1.0)
             if hasattr(mic, "reopen"):
                 try:
                     mic.reopen()
-                    voice_log(f"mikrofon yeniden açıldı: {getattr(mic, 'name', '')}")
+                    voice_log(f"microphone reopened: {getattr(mic, 'name', '')}")
                     mic_down.clear()
                 except Exception:  # noqa: BLE001
                     pass
@@ -1175,16 +1175,16 @@ class VoiceAssistant:
                 if self._mic_health(frame) and hasattr(mic, "reopen"):
                     try:
                         mic.reopen()
-                        voice_log(f"mikrofon yeniden açıldı: {getattr(mic, 'name', '')}")
+                        voice_log(f"microphone reopened: {getattr(mic, 'name', '')}")
                     except Exception as e:  # noqa: BLE001
-                        voice_log(f"mikrofon yeniden açılamadı: {e}")
+                        voice_log(f"could not reopen the microphone: {e}")
                 # Read it once: another thread can set it to None while Live closes; when that happened between the check
                 # and the put, the listening loop crashed and ALICE heard nothing until restarted (2026-11-02).
                 live_q = self._live_q
                 if (live_q is not None and not self._busy.is_set()
                         and time.monotonic() - self._live_q_at > self.LIVE_Q_ORPHAN):
                     # The queue was opened but the conversation that drains it never started: the mic must not stay deaf.
-                    voice_log("canlı konuşma kuyruğu sahipsiz kaldı, mikrofon normale döndü")
+                    voice_log("the live conversation queue was left without an owner, the microphone went back to normal")
                     self._live_q = live_q = None
                 if live_q is not None:  # in a live conversation the mic goes to Live (noise filtered)
                     if self.live_gate is not None:
@@ -1218,7 +1218,7 @@ class VoiceAssistant:
         """Discord/games: sentences from the open mic don't go to ALICE (push-to-talk only)."""
         why = self.social() if self.social_ptt else ""
         if why and why != self._social_noted:
-            voice_log(f"{why}: mikrofon ALICE'e kapalı, sadece bas-konuş ({self.ptt_key})")
+            voice_log(f"{why}: the microphone is closed to ALICE, push-to-talk only ({self.ptt_key})")
         self._social_noted = why
         return bool(why)
 
@@ -1231,13 +1231,13 @@ class VoiceAssistant:
             self._mic_silent_since, self._mic_warned, self._mic_retry = now, False, now
         if any(frame):  # a single non-zero sample is enough: it is not digital silence
             if self._mic_warned:
-                voice_log("mikrofondan ses geliyor yine")
+                voice_log("sound is coming from the microphone again")
             self._mic_silent_since, self._mic_warned, self._mic_retry = now, False, now
             return False
         if not self._mic_warned and now - self._mic_silent_since > 15:
             self._mic_warned = True
-            voice_log("mikrofon tamamen sessiz: sessize alınmış ya da kapalı olabilir")
-            self.emit("mikrofon sessiz")
+            voice_log("the microphone is completely silent: it may be muted or off")
+            self.emit(_("microphone is silent"))
             self.speaker.say(_("No sound is coming from your microphone; it may be muted."), "serious")
         if now - self._mic_retry > 15:
             self._mic_retry = now
@@ -1250,10 +1250,10 @@ class VoiceAssistant:
 
 
 def _gate_time(gate) -> str:
-    """How long the wake check took, plus the model wait if there was one ("base 1.20sn, 0.80 bekleme")."""
+    """How long the wake check took, plus the model wait if there was one ("base 1.20s, 0.80 wait")."""
     total, wait = float(getattr(gate, "last_seconds", 0) or 0), float(getattr(gate, "last_wait", 0) or 0)
-    extra = f", {wait:.2f} bekleme" if isinstance(getattr(gate, "last_wait", None), (int, float)) and wait >= 0.1 else ""
-    return f"{getattr(gate, 'model_name', '?')} {total:.2f}sn{extra}"
+    extra = f", {wait:.2f} wait" if isinstance(getattr(gate, "last_wait", None), (int, float)) and wait >= 0.1 else ""
+    return f"{getattr(gate, 'model_name', '?')} {total:.2f}s{extra}"
 
 
 def live_text_options(v: dict[str, Any]) -> dict[str, Any]:
@@ -1283,10 +1283,10 @@ def make_live(cfg, agent):
 
             rt = RealtimeSession(cfg, agent, log=voice_log)
             if rt.available:
-                voice_log(f"canlı konuşma: ChatGPT realtime ({rt.model})")
+                voice_log(f"live conversation: ChatGPT realtime ({rt.model})")
                 return rt
         except Exception as e:  # noqa: BLE001 - no realtime endpoint: fall back to Gemini
-            voice_log(f"ChatGPT realtime kullanılamıyor: {e}")
+            voice_log(f"ChatGPT realtime cannot be used: {e}")
         if backend != "auto":
             return None
     from alice.voice.live import LiveSession
