@@ -1,13 +1,13 @@
-// ALICE aktarma sunucusu (Cloudflare Workers, ücretsiz plan).
+// ALICE relay server (Cloudflare Workers, free plan).
 //
-// Telefon evin dışındayken bilgisayara doğrudan ulaşamaz (CGNAT, kapalı portlar). Bilgisayardaki ALICE bu sunucuya
-// kendisi bağlanır ve bağlantıyı açık tutar (/_alice/pc, WebSocket, PC_KEY ile). Telefonun buraya gelen her isteği o
-// bağlantı üzerinden bilgisayara iletilir, cevap parça parça geri akar (canlı olay akışı ve arama sesi dahil).
-// Kimlik doğrulama değişmez: telefonun anahtarını (t / X-Alice-Token) bilgisayardaki ALICE kontrol eder.
+// When the phone is away from home it can't reach the computer directly (CGNAT, closed ports). ALICE on the computer
+// connects to this server itself and keeps the connection open (/_alice/pc, WebSocket, with PC_KEY). Every request the
+// phone sends here is passed to the computer over that connection, and the answer streams back in chunks (live event stream and call audio included).
+// Authentication doesn't change: ALICE on the computer checks the phone's key (t / X-Alice-Token).
 //
-// Kurulum: `alice relay deploy` (bkz. alice/app/relay.py). Tek kullanıcılık: her kurulum tek bir bilgisayara aittir.
+// Setup: `alice relay deploy` (see alice/app/relay.py). Single user: each setup belongs to one computer.
 
-const CHUNK = 256 * 1024; // WebSocket mesajı başına gövde parçası
+const CHUNK = 256 * 1024; // body chunk per WebSocket message
 const MAX_BODY = 25 * 1024 * 1024;
 const HEAD_TIMEOUT = 45000;
 const DROP_REQ = new Set(["connection", "keep-alive", "upgrade", "transfer-encoding", "accept-encoding", "cf-connecting-ip",
@@ -46,7 +46,7 @@ export class Hub {
     this.env = env;
     this.pending = new Map();
     this.seq = 0;
-    // Bilgisayarın canlılık yoklaması nesneyi uyandırmadan cevaplansın (ücretsiz planda süre sayılmasın).
+    // Answer the computer's liveness ping without waking the object (so it doesn't count as time on the free plan).
     state.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
@@ -91,14 +91,14 @@ export class Hub {
     clearTimeout(timer);
     if (h.timeout || h.gone) {
       this.pending.delete(rid);
-      try { pc.send(JSON.stringify({ t: "cancel", rid })); } catch (e) { /* kapandı */ }
+      try { pc.send(JSON.stringify({ t: "cancel", rid })); } catch (e) { /* closed */ }
       return json({ ok: false, error: h.gone ? "bilgisayar bağlantısı koptu" : "bilgisayar cevap vermedi" }, h.gone ? 502 : 504);
     }
     const out = new Headers();
     for (const [k, v] of Object.entries(h.h || {})) if (!DROP_RES.has(k.toLowerCase())) out.append(k, v);
     if (NO_BODY.has(h.s) || req.method === "HEAD") {
       this.pending.delete(rid);
-      try { writer.close(); } catch (e) { /* yok */ }
+      try { writer.close(); } catch (e) { /* gone */ }
       return new Response(null, { status: h.s, headers: out });
     }
     return new Response(readable, { status: h.s, headers: out });
@@ -107,7 +107,7 @@ export class Hub {
   connectPc(req) {
     if ((req.headers.get("Upgrade") || "").toLowerCase() !== "websocket") return json({ ok: false, error: "WebSocket gerekli" }, 426);
     if (!sameSecret(req.headers.get("X-Relay-Key"), this.env.PC_KEY)) return json({ ok: false, error: "yetkisiz" }, 401);
-    for (const old of this.state.getWebSockets("pc")) { try { old.close(4000, "yeni bağlantı"); } catch (e) { /* yok */ } }
+    for (const old of this.state.getWebSockets("pc")) { try { old.close(4000, "yeni bağlantı"); } catch (e) { /* gone */ } }
     this.failAll();
     const [client, server] = Object.values(new WebSocketPair());
     this.state.acceptWebSocket(server, ["pc"]);
@@ -115,12 +115,12 @@ export class Hub {
   }
 
   failAll(ws) {
-    // ws verilirse yalnızca o bağlantıdan bekleyenler (eski bağlantının geç gelen kapanışı yenisini bozmasın)
+    // If ws is given, only the ones waiting on that connection (so a late close of the old connection doesn't break the new one)
     for (const [rid, p] of this.pending) {
       if (ws && p.pc !== ws) continue;
       this.pending.delete(rid);
       p.gotHead({ s: 502, h: {}, gone: true });
-      try { p.writer.close(); } catch (e) { /* yok */ }
+      try { p.writer.close(); } catch (e) { /* gone */ }
     }
   }
 
@@ -132,9 +132,9 @@ export class Hub {
     if (m.t === "head") p.gotHead({ s: m.s | 0 || 502, h: m.h || {} });
     else if (m.t === "data") {
       p.writer.write(unb64(m.b)).catch(() => {
-        // telefon bağlantıyı kapattı (ör. olay akışı): bilgisayar akıtmayı bıraksın
+        // the phone closed the connection (e.g. event stream): the computer stops streaming
         this.pending.delete(m.rid);
-        try { ws.send(JSON.stringify({ t: "cancel", rid: m.rid })); } catch (e) { /* yok */ }
+        try { ws.send(JSON.stringify({ t: "cancel", rid: m.rid })); } catch (e) { /* gone */ }
       });
     } else if (m.t === "end") {
       this.pending.delete(m.rid);
