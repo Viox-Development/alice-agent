@@ -437,8 +437,8 @@ def test_permissions_tool_apply_needs_rules_and_rejects_unknown_actions(workdir)
     assert PermissionsTool().risk_for({"action": "list"}) == READ
 
 
-def test_share_summary_lists_the_first_three_paths():
-    assert Share().summary({"paths": ["a", "b", "c", "d"]}) == "a, b, c"
+def test_share_summary_lists_every_path():
+    assert Share().summary({"paths": ["a", "b", "c", "d"]}) == "a, b, c, d"
     assert Share().summary({}) == ""
 
 
