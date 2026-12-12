@@ -236,7 +236,7 @@ def smart_truncate(text: str, limit: int, failed: bool = False) -> str:
     head_n = int(limit * (0.3 if failed else 0.45))
     tail_n = int(limit * (0.45 if failed else 0.35))
     sig_n = limit - head_n - tail_n
-    head, tail = squeezed[:head_n], squeezed[-tail_n:]
+    head, tail = squeezed[:head_n], squeezed[len(squeezed) - tail_n:]  # [-0:] would be the whole text
     # Middle lines with a signal, deduplicated, numbered so the model can read around them in the saved file.
     start_line = head.count("\n")
     middle = squeezed[head_n:len(squeezed) - tail_n].splitlines()
