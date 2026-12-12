@@ -13,6 +13,7 @@ quietly.
 
 from __future__ import annotations
 
+import math
 import statistics
 import time
 from dataclasses import dataclass, field
@@ -68,16 +69,18 @@ def predict_next(starts: list[float], now: float) -> float | None:
     if len(starts) < MIN_SESSIONS:
         return None
     today = datetime.fromtimestamp(now)
-    for offset in (0, 1):
-        day = today + timedelta(days=offset)
-        same = [s for s in starts if datetime.fromtimestamp(s).weekday() == day.weekday()]
-        pool = same if len(same) >= MIN_SESSIONS else starts
-        mins = [datetime.fromtimestamp(s).hour * 60 + datetime.fromtimestamp(s).minute for s in pool]
-        m = int(statistics.median(mins))
-        at = day.replace(hour=m // 60, minute=m % 60, second=0, microsecond=0).timestamp()
-        if at > now:
-            return at
-    return None
+    at = _habit_at(starts, today)
+    # Today's habit time has passed: tomorrow's is always ahead of now.
+    return at if at > now else _habit_at(starts, today + timedelta(days=1))
+
+
+def _habit_at(starts: list[float], day: datetime) -> float:
+    """The usual launch minute on that day (from the same weekday if there are enough samples, else all days)."""
+    same = [s for s in starts if datetime.fromtimestamp(s).weekday() == day.weekday()]
+    pool = same if len(same) >= MIN_SESSIONS else starts
+    mins = [datetime.fromtimestamp(s).hour * 60 + datetime.fromtimestamp(s).minute for s in pool]
+    m = int(statistics.median(mins))
+    return day.replace(hour=m // 60, minute=m % 60, second=0, microsecond=0).timestamp()
 
 
 def game_times(store: Any, now: float, days: int = 28) -> list[float]:
@@ -108,7 +111,7 @@ def snapshot(store: Any, now: float | None = None, flights: list[dict[str, Any]]
     day0 = datetime.fromtimestamp(now).replace(hour=6, minute=0, second=0, microsecond=0).timestamp()
     if datetime.fromtimestamp(now).hour < 6:
         day0 -= 86400  # a match played at 2 a.m. still counts as "today's"
-    fs = sorted((f for f in flights if f.get("start_wall") and f.get("duration_s")), key=lambda f: f["start_wall"])
+    fs = _flight_rows(flights)
     today = [f for f in fs if float(f["start_wall"]) >= day0]
     snap.flights_today = len(today)
     if today:
@@ -127,6 +130,31 @@ def snapshot(store: Any, now: float | None = None, flights: list[dict[str, Any]]
     snap.next_game = predict_next(session_starts(game_times(store, now)), now)
     snap.advice = advise(snap)
     return snap
+
+
+def _number(v: Any) -> float | None:
+    """A real, finite number (a bool, a word, NaN or a list is not)."""
+    if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+        return None
+    try:
+        f = float(v)
+    except ValueError:
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _flight_rows(flights: list[Any]) -> list[dict[str, Any]]:
+    """Flights with usable times, oldest first, times as floats. A flight file with a word for a time (or one that
+    is not a dict) used to raise here, and the mixed str/float times could not even be sorted."""
+    out = []
+    for f in flights:
+        if not isinstance(f, dict):
+            continue
+        start, dur = _number(f.get("start_wall")), _number(f.get("duration_s"))
+        if not start or not dur or start < 0 or dur < 0:
+            continue
+        out.append({**f, "start_wall": start, "duration_s": dur, "end_wall": _number(f.get("end_wall")) or 0.0})
+    return sorted(out, key=lambda f: f["start_wall"])
 
 
 def advise(s: Snapshot) -> list[str]:

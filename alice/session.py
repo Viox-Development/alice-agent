@@ -190,7 +190,8 @@ def is_removed_screenshot(text: Any) -> bool:
 def first_prompt(messages: list[dict[str, Any]]) -> str:
     """The first message the user actually wrote (summaries, reminders and screenshot notes are skipped)."""
     for m in messages:
-        if m.get("role") != "user" or m.get("_nudge") or m.get("_image"):
+        # list_sessions passes the file's raw messages: one non-dict entry used to raise and empty the whole sidebar
+        if not isinstance(m, dict) or m.get("role") != "user" or m.get("_nudge") or m.get("_image"):
             continue
         c = m.get("_display") or m.get("content")
         if isinstance(c, list):
@@ -345,8 +346,11 @@ def saved_cwd(session_id: str) -> Path | None:
         return None
     if not isinstance(data, dict):
         return None
-    cwd = Path(data.get("cwd") or "")
-    return cwd if data.get("cwd") and cwd.is_dir() else None
+    raw = data.get("cwd")
+    if not isinstance(raw, str) or not raw:  # a number or list here used to raise TypeError in Path()
+        return None
+    cwd = Path(raw)
+    return cwd if cwd.is_dir() else None
 
 
 # The user's name and pin for a chat. Kept separate because the session file is rewritten from scratch at every step:
