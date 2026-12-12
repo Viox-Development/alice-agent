@@ -431,3 +431,27 @@ def test_wizard_survives_a_pasted_json_file_that_is_a_list(tmp_path):
     assert w.run() == 0
     assert "could not read it: this is not a Google OAuth client file (no client_id found)" in w.said
     assert w.env_lines() == [f"GOOGLE_CLIENT_ID={CID}", f"GOOGLE_CLIENT_SECRET={SECRET}"]
+
+
+def test_pasted_path_in_the_home_folder_with_a_tilde(tmp_path, monkeypatch):
+    # "~/Downloads/x.json" was read literally (a folder named "~"), so the file was "not found".
+    home = tmp_path / "home"
+    (home / "keys").mkdir(parents=True)
+    _client_file(home / "keys", "google.json")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    w = Wizard(tmp_path, STEPS_DONE + ["~/keys/google.json", "n", ""])
+    assert w.run() == 0
+    assert not any(s.startswith("could not read it") for s in w.said)
+    assert w.env_lines() == [f"GOOGLE_CLIENT_ID={CID}", f"GOOGLE_CLIENT_SECRET={SECRET}"]
+
+
+def test_pasted_path_with_an_upper_case_extension(tmp_path):
+    # A path ending in ".JSON" was taken for neither a file nor a Client ID and refused.
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    path = _client_file(other, "CLIENT_SECRET.JSON")
+    w = Wizard(tmp_path, STEPS_DONE + [str(path), "n", ""])
+    assert w.run() == 0
+    assert not any(s.startswith("That doesn't look like") for s in w.said)
+    assert w.env_lines() == [f"GOOGLE_CLIENT_ID={CID}", f"GOOGLE_CLIENT_SECRET={SECRET}"]
