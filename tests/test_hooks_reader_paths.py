@@ -3,6 +3,8 @@ statistics, page titles with icon <title>s, inline markup, tables, the pruner, B
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 from alice import hooks as hk
@@ -36,14 +38,16 @@ def test_hooks_remove_and_test_by_index(home, workdir):
     ctx = ToolContext(cwd=workdir, config=make_config({"brain": ["a:m"]}))
     assert t.run(ctx, "list").text == "hook yok"
     t.run(ctx, "add", event="Stop", command="echo one")
-    t.run(ctx, "add", event="PostToolUse", command="echo two >&2; exit 2", matcher="edit_file")
+    # Portable: cmd.exe on Windows has no ";" separator, so "echo two >&2; exit 2" exited 0 there.
+    fail = f'"{sys.executable}" -c "import sys; sys.stderr.write(\'two\'); sys.exit(2)"'
+    t.run(ctx, "add", event="PostToolUse", command=fail, matcher="edit_file")
     out = t.run(ctx, "test", index=0)  # listed in event order: PostToolUse before Stop
     assert "exit code 2 (blocks / gives feedback)" in out.text and "stderr: two" in out.text
     for bad in (2, -1):
         with pytest.raises(ToolError, match="no such hook"):
             t.run(ctx, "test", index=bad)
     assert t.run(ctx, "remove", index=1).text == "silindi: Stop echo one"
-    assert [h.command for h in hk.file_hooks()] == ["echo two >&2; exit 2"]
+    assert [h.command for h in hk.file_hooks()] == [fail]
     with pytest.raises(ToolError, match="no such hook"):
         t.run(ctx, "remove")  # no index: -1 must not quietly remove the last hook
     with pytest.raises(ToolError):
