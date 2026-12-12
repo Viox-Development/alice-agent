@@ -1,5 +1,5 @@
-/* ALICE telefon uygulaması. Masaüstüyle aynı Grafit paleti (app.css :root) ve Geist; yapı Android'in alt sekme
-   düzeni. Kartlar yerine çoğunlukla çizgiyle ayrılmış satırlar: içerik önde, süs geride. */
+/* ALICE phone app. The same Graphite palette as the desktop (app.css :root) and Geist; the layout is Android's bottom tab
+   layout. Mostly rows separated by lines instead of cards: content first, decoration second. */
 @font-face { font-family: "Geist"; src: url("/static/Geist.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "Geist Mono"; src: url("/static/GeistMono.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 :root {
@@ -65,7 +65,7 @@ a { color: var(--accent); }
   border-radius: 12px; background: var(--warn); color: #fff; font-size: 13.5px; font-weight: 500; text-align: center;
 }
 
-/* başlıklar */
+/* headings */
 .hd { flex: none; padding: calc(var(--safe-t) + 12px) 16px 10px; display: flex; align-items: center; gap: 8px; }
 .hd h1 { margin: 0; flex: 1; min-width: 0; font-size: 28px; font-weight: 700; letter-spacing: -.03em; line-height: 1.15;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -316,9 +316,9 @@ textarea.field { resize: none; min-height: 110px; line-height: 1.45; }
 .banner span { flex: 1; }
 .banner button { font-weight: 600; color: var(--err); }
 
-/* tam ekran ekran görüntüsü */
+/* full-screen screenshot */
 #viewer { position: fixed; inset: 0; z-index: 70; background: #000; display: flex; flex-direction: column; }
-#viewer img { flex: 1; min-height: 0; width: 100%; object-fit: contain; touch-action: none; /* dokunuşlar bilgisayara gider (m.js viewerTouch) */ }
+#viewer img { flex: 1; min-height: 0; width: 100%; object-fit: contain; touch-action: none; /* touches go to the computer (m.js viewerTouch) */ }
 .viewer-bar { position: absolute; top: calc(var(--safe-t) + 8px); left: 12px; right: 12px; display: flex; align-items: center; gap: 10px; color: #fff; font-size: 13px; }
 .viewer-bar span { flex: 1; text-shadow: 0 1px 3px #000; }
 
@@ -448,7 +448,7 @@ body.in-call .toast { bottom: calc(var(--safe-b) + 150px); }
 .c-btn.hang svg { transform: rotate(135deg); }
 .call.ringing.outbound .c-btn.green button { animation: shake 1.2s ease-in-out infinite; }
 @keyframes shake { 0%, 60%, 100% { transform: rotate(0); } 10%, 30%, 50% { transform: rotate(-12deg); } 20%, 40% { transform: rotate(12deg); } }
-/* Görev onayları (bildirim kutusu) */
+/* Task approvals (notification box) */
 .ask2.task .ta-act summary { font-size: 12.5px; color: var(--muted); }
 .ask2.task .ta-act code { margin-top: 6px; }
 .ask2.done { opacity: .5; pointer-events: none; }

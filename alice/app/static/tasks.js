@@ -21,7 +21,7 @@ function taskBadge() {
   dot.hidden = !n;
   dot.title = n ? _("{n} waiting for approval", { n }) : "";
 }
-// Onay kutusu rozeti: sayfa açık değilken de yeni onayları görmek için ara ara bakılır.
+// Approval box badge: checked now and then so new approvals show even while the page isn't open.
 setInterval(() => { if (!document.hidden) api("/api/tasks/approvals").then((r) => {
   if (!r || !r.approvals) return;
   const before = TASKS ? (TASKS.approvals || []).map((a) => a.id).join() : "";
@@ -76,7 +76,7 @@ function drawTasks() {
   page.appendChild(el("div", "sec", inbox.length ? `Onay bekleyenler (${inbox.length})` : _("Approval box")));
   if (!inbox.length) page.appendChild(el("div", "list-row muted", _("No approvals waiting. When a task needs a decision it shows here and on your phone.")));
   for (const a of inbox) page.appendChild(approvalCard(a));
-  // Görevler
+  // Tasks
   const tasks = d.tasks || [];
   page.appendChild(el("div", "sec", _("Tasks ({n})", { n: tasks.length })));
   if (!tasks.length) {
@@ -169,7 +169,7 @@ function templateCard(tp) {
   return b;
 }
 
-/* Yeni görev / düzenle. Düz cümle yazılırsa hızlı model formu doldurur; kullanıcı görüp kaydeder. */
+/* New task / edit. If a plain sentence is typed, the fast model fills the form; the user looks it over and saves. */
 function taskDialog(x) {
   const editing = !!(x && x.id);
   const v = Object.assign({ name: "", responsibility: "", trigger: { type: "manual" }, tools: [], permission: "read", role: "brain", notify: true }, x || {});
@@ -271,7 +271,7 @@ function taskDialog(x) {
         if (tg.type === "manual") tf.appendChild(el("small", "enroll-note", _("Runs only with \"Run now\".")));
       };
       drawTrig();
-      // İzin seviyesi
+      // Permission level
       const perm = el("div", "task-perm");
       for (const [k, [label, hint]] of Object.entries(TASK_PERM)) {
         const b = el("button", "perm-opt" + (v.permission === k ? " on" : ""));
@@ -280,7 +280,7 @@ function taskDialog(x) {
         perm.appendChild(b);
       }
       form.appendChild(field(_("Permission"), perm, v.permission === "full" ? _("Careful: it also does things that can't be undone without asking.") : _("Approval requests come to the desktop and the phone.")));
-      // Araçlar
+      // Tools
       const tools = el("div", "task-tools");
       for (const g of (TASKS && TASKS.groups) || []) {
         const on = (v.tools || []).includes(g);

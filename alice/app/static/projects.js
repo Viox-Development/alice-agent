@@ -1,11 +1,11 @@
 "use strict";
 
-/* ALICE — takım, projeler ve inceleme kurulu.
-   Sıradan (modül olmayan) betikler: hepsi aynı kapsamı paylaşır, index.html'deki sırayla yüklenir
-   (app.js → projects.js → ui.js → main.js). Yükleme anında çalışan kod sadece önceki dosyaları kullanır. */
+/* ALICE — team, projects and the review council.
+   Plain (non-module) scripts: they all share one scope and load in index.html's order
+   (app.js → projects.js → ui.js → main.js). Code that runs at load time uses only the earlier files. */
 
-/* ===================================================================== takım */
-// Sohbetteki mini kart: ALICE'in başlattığı projenin durumu. Ayrıntı ve yönetim Projeler sayfasında.
+/* ===================================================================== team */
+// The mini card in the chat: the state of the project ALICE started. Details and management are on the Projects page.
 const TEAM_ST = { queued: _("queued"), running: _("working"), waiting: _("waiting"), asking: _("asking"),
   review: _("awaiting review"), done: _("done"), failed: _("error"), stopped: _("stopped"), idle: _("idle") };
 const PROJ_ST = { planning: _("planning"), running: _("working"), review: _("in review"), needs_you: _("asking you"),
@@ -42,14 +42,14 @@ function progressBar(done, total) {
   b.appendChild(i);
   return b;
 }
-// Sohbetteki kart sadece ALICE'in o anki projesini gösterir; Projeler sayfası ve listesi her projeyi izler.
+// The chat card shows only ALICE's current project; the Projects page and its list follow every project.
 function onTeamEvent(ev) {
   if (!S.team || S.team.id === ev.id || ev.origin === "alice") renderTeam(ev);
   if (S.proj && S.proj.id === ev.id) refreshProjectSoon();
   clearTimeout(onTeamEvent._t);
   onTeamEvent._t = setTimeout(loadProjects, 800);
 }
-// Ajan ya da yönetici cevabını yazarken metin ve düşünme canlı gelir; açık konuşmanın altında akar.
+// While an agent or the lead writes its answer, text and thinking arrive live; they stream below the open conversation.
 function onTeamLive(ev) {
   S.live = S.live || {};
   const key = ev.id + "/" + ev.name;
@@ -66,7 +66,7 @@ function drawLive() {
   if (!ev) { if (box) box.remove(); return; }
   const stick = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
   if (!box) {
-    // Normal sohbetteki canlı cevapla aynı: açılır düşünme bölümü, imleçli metin, araç hazırlanırken gösterge.
+    // The same as the live answer in a normal chat: a collapsible thinking section, text with a cursor, an indicator while a tool is prepared.
     box = el("div", "turn-ai pf-stream");
     const th = el("details", "thought");
     const sum = el("summary");
@@ -98,7 +98,7 @@ function drawLive() {
   }
   if (stick) feed.scrollTop = feed.scrollHeight;
 }
-// Projeden sohbete bildirim (soru, bitiş): tıklanınca projeyi açan kart.
+// Project-to-chat notification (question, finish): a card that opens the project when clicked.
 function onProjectNote(ev) {
   const b = el("button", "pnote " + (ev.kind || "info"));
   b.append(el("i", "dot st-" + (ev.kind === "ask" ? "needs_you" : ev.kind === "done" ? "done" : "running")),
@@ -117,9 +117,9 @@ async function teamAction(action, name, text) {
   if (r.team) renderTeam(r.team);
 }
 
-/* ================================================================== projeler */
-// Claude Code'daki Projeler gibi: her proje kendi yöneticisi (Alice) olan bir ajan takımı; her ajan ayrı bir konuşma.
-// Konular duruma göre gruplanır: soru soranlar ve inceleme bekleyenler üstte, bitenler altta.
+/* ================================================================== projects */
+// Like Projects in Claude Code: each project is an agent team with its own lead (Alice); each agent is a separate conversation.
+// Topics are grouped by state: those asking a question or waiting for review on top, finished ones at the bottom.
 async function loadProjects() {
   const rows = await api("/api/projects");
   S.projects = Array.isArray(rows) ? rows : [];
@@ -129,7 +129,7 @@ function drawProjects() {
   const nav = $("#projects");
   nav.replaceChildren();
   const rows = S.projects || [];
-  // Şeritteki Projeler simgesinde nokta: bir proje cevap ya da onay bekliyor.
+  // A dot on the rail's Projects icon: a project is waiting for an answer or an approval.
   const dot = $("#projDot");
   if (dot) dot.hidden = !rows.some((p) => p.questions || (p.members || []).some((m) => m.status === "review"));
   if (app.dataset.sec === "projects" && !S.proj && typeof showProjects === "function") showProjects();
@@ -156,8 +156,8 @@ async function openProject(id, sel) {
   closeSideOnMobile();
   await refreshProject();
 }
-// ---- site önizlemesi: korumalı (ayrı kökenli) çerçeve. Çerçeve, sık yenilenen proje ekranının dışında durur ve
-// sadece yerine oturtulur; böylece her güncellemede site baştan yüklenmez, dosyalar değişince kendini yeniler.
+// ---- site preview: a protected (separate origin) frame. The frame stays outside the often refreshed project screen and
+// is only slotted into place, so the site doesn't reload on every update; it refreshes itself when files change.
 function renderPreview(det, d) {
   const pr = S.proj, p = d.preview;
   const h = el("div", "pd-head");
@@ -230,7 +230,7 @@ function refreshProjectSoon() {
   if (refreshProjectSoon._t) return;
   refreshProjectSoon._t = setTimeout(() => { refreshProjectSoon._t = null; refreshProject(); }, 700);
 }
-// İlk açılışta dikkat isteyen konu seçilir: soru soran, inceleme bekleyen, çalışan; yoksa yönetici.
+// On first opening, the topic that needs attention is picked: asking a question, waiting for review, working; otherwise the lead.
 function pickThread(d) {
   for (const st of ["asking", "review", "running", "waiting"]) {
     const m = d.members.find((x) => x.status === st);
@@ -246,7 +246,7 @@ async function refreshProject() {
     if (!d0 || d0.ok === false || !d0.id) { toast((d0 && d0.error) || _("Could not open the project")); closeProject(); loadProjects(); return; }
     pr.sel = pickThread(d0);
   }
-  const sel = pr.sel !== "__log" ? pr.sel : "";  // "__council": proje kurulları, "__preview": site önizlemesi
+  const sel = pr.sel !== "__log" ? pr.sel : "";  // "__council": project councils, "__preview": site preview
   const q = `/api/project?id=${encodeURIComponent(pr.id)}` + (sel ? `&member=${encodeURIComponent(sel)}` : "");
   const [d, df] = await Promise.all([api(q),
     pr.tab === "diff" && sel && !["alice", "__council", "__timeline", "__preview"].includes(sel) ? api(`/api/project/diff?id=${encodeURIComponent(pr.id)}&member=${encodeURIComponent(sel)}`) : null]);
@@ -258,10 +258,10 @@ async function refreshProject() {
 }
 function renderProject() {
   const pr = S.proj, d = pr.data, v = $("#projectView");
-  // Yazılmakta olan mesaj ve kaydırma yeri yenilemede kaybolmasın.
+  // The message being typed and the scroll position aren't lost on a refresh.
   const keep = {};
   for (const t of v.querySelectorAll("textarea[data-k], input[data-k], select[data-k]")) keep[t.dataset.k] = { v: t.value, f: document.activeElement === t };
-  // Açılıp kapanan bölümler (kurul kartları, adımlar, ayrıntılar) yenilemede kullanıcının bıraktığı gibi kalsın.
+  // Collapsible parts (council cards, steps, details) stay as the user left them across refreshes.
   pr.openState = pr.openState || {};
   for (const x of v.querySelectorAll("details[data-k]")) pr.openState[x.dataset.k] = x.open;
   const feed = v.querySelector(".pd-feed");
@@ -269,9 +269,9 @@ function renderProject() {
   const oldTop = feed ? feed.scrollTop : 0;
   v.replaceChildren();
 
-  // ---- başlık: başlık, durum ve ilerleme; ikincil işler "⋯" menüsünde
+  // ---- header: title, state and progress; secondary actions in the "⋯" menu
   const head = el("div", "pv-head");
-  // Geri: proje listesine (kenar çubuğundaki Projeler bölümü açık kalır).
+  // Back: to the project list (the sidebar's Projects section stays open).
   const back = el("button", "pv-back"); back.title = _("Back to the project list");
   back.innerHTML = '<svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>';
   back.appendChild(el("span", "", _("Projects")));
@@ -293,7 +293,7 @@ function renderProject() {
   }
   mid.append(t1, t2);
   const g = (d.goal || "").trim();
-  // Başlık hedefin kısaltılmışıysa hedefi ayrıca yazma (aynı cümle iki kez görünüyordu).
+  // If the title is a shortened goal, don't write the goal again (the same sentence showed twice).
   const stem = d.title.trim().replace(/[….]+$/, "");
   if (g && g !== d.title.trim() && !g.startsWith(stem)) {
     const goal = el("div", "pv-goal", g);
@@ -341,7 +341,7 @@ function renderProject() {
   head.append(back, mid, acts);
   v.appendChild(head);
 
-  // ---- sorular ve özet
+  // ---- questions and summary
   for (const q of (d.questions || []).filter((q) => !q.answer)) {
     const c = el("div", "pv-ask");
     c.append(el("b", "", _("Alice asks")), el("div", "pv-ask-q", q.text));
@@ -356,7 +356,7 @@ function renderProject() {
     v.appendChild(c);
   }
   if (d.pr && d.pr.on) {
-    // Sonuç PR olan proje: kendi dalında çalışır, bitince PR açılır (alice/team_pr.py).
+    // A project whose result is a PR: it works on its own branch and a PR is opened when done (alice/team_pr.py).
     const c = el("div", "pv-pr");
     c.appendChild(svg(IC.branch));
     if (d.pr.url) {
@@ -372,7 +372,7 @@ function renderProject() {
   if (d.summary) {
     const c = el("details", "pv-summary");
     c.dataset.k = "summary";
-    // Kapalı başlar: her sekmede ekranın üstünü kaplıyordu. Açınca açık kalır.
+    // Starts closed: it covered the top of the screen on every tab. Once opened it stays open.
     c.open = !!pr.summaryOpen;
     c.addEventListener("toggle", () => { pr.summaryOpen = c.open; });
     const sm = el("summary", "");
@@ -384,7 +384,7 @@ function renderProject() {
     v.appendChild(c);
   }
 
-  // ---- konular: daraltılabilir gruplar; liste gizlenebilir (sadece avatarlar) ve genişliği sürüklenir
+  // ---- topics: collapsible groups; the list can be hidden (avatars only) and its width dragged
   const ui = projUI();
   const body = el("div", "pv-body" + (ui.rail ? " rail" : ""));
   body.style.setProperty("--list-w", ui.w + "px");
@@ -443,7 +443,7 @@ function renderProject() {
 
   drawLive();
   placePreview();
-  if (d.council_busy) setTimeout(() => { if (S.proj === pr) refreshProjectSoon(); }, 4000);  // süren kurulun süresi aksın
+  if (d.council_busy) setTimeout(() => { if (S.proj === pr) refreshProjectSoon(); }, 4000);  // the running council's time keeps ticking
   const nf = v.querySelector(".pd-feed");
   if (nf) nf.scrollTop = atBottom || pr.lastSel !== pr.sel ? nf.scrollHeight : oldTop;
   pr.lastSel = pr.sel;
@@ -453,14 +453,14 @@ function renderProject() {
     if (k) { t.value = k.v; if (k.f) t.focus(); }
   }
 }
-// Token (ve sağlayıcı bildiriyorsa ücret) özeti: "84k token · $0,12"
+// Token (and cost, if the provider reports it) summary: "84k token · $0,12"
 function usageText(u) {
   if (!u) return "";
   const n = (u.in || 0) + (u.out || 0);
   if (!n) return "";
   return `${fmtTok(n)} token` + (u.cost ? ` · $${u.cost < 0.01 ? u.cost.toFixed(4) : u.cost.toFixed(2)}` : "");
 }
-// Proje ekranı tercihleri (liste genişliği, daraltılmış gruplar) bu tarayıcıda hatırlanır.
+// Project screen preferences (list width, collapsed groups) are remembered in this browser.
 function projUI(patch) {
   let ui = { w: 288, rail: false, closed: { done: false } };
   try { ui = { ...ui, ...JSON.parse(localStorage.getItem("alice.projUI") || "{}") }; } catch {}
@@ -499,7 +499,7 @@ function threadItem(m, isLead) {
   const top = el("div", "th-top");
   top.append(el("b", "", isLead ? "Alice" : m.name), el("small", "st-" + st, TEAM_ST[st] || st));
   tx.appendChild(top);
-  // Tek satır: çalışırken ne yaptığı, beklerken neyi beklediği; yoksa görevi.
+  // One line: what it is doing while working, what it waits for while waiting; otherwise its task.
   let line;
   if (m.status === "queued" && m.after && m.after.length) line = _("starts when {names} finish", { names: m.after.join(", ") });
   else if (m.status === "asking" && m.question) line = m.question;
@@ -563,7 +563,7 @@ function renderThread(det, m, d) {
   const pacts = el("div", "pd-acts");
   for (const b of [...r1.querySelectorAll(":scope > .btn")]) pacts.appendChild(b);
   r1.appendChild(pacts);
-  // Görev tek satır; tıklayınca görev, sınırlar ve kapsam açılır.
+  // The task on one line; a click opens the task, limits and scope.
   const task = el("div", "pd-task");
   task.appendChild(el("span", "", m.task));
   const more = el("div", "pd-task-more");
@@ -645,7 +645,7 @@ function renderThread(det, m, d) {
     for (const node of buildFeed(m.history || [], isLead)) feed.appendChild(node);
     if (st === "running") {
       const w = el("div", "working pf-live");
-      const live = isLead ? runningCouncil(d) : null;  // yönetici planı kurulda bekletiyorsa bunu söyle
+      const live = isLead ? runningCouncil(d) : null;  // if the lead is holding the plan in council, say so
       const lbl = live ? councilLine(live) : m.last ? friendlyLast(m.last) : _("working…");
       w.append(svg(IC.spark, "spark"), el("span", "lbl shimmer", lbl.charAt(0).toUpperCase() + lbl.slice(1)));
       feed.appendChild(w);
@@ -681,7 +681,7 @@ function councilItem(d) {
     last ? _("{kind}: {decision}", { kind: KIND_TR[last.kind] || last.kind, decision: DEC_TR[last.decision] || _("in progress") }) : "";
   return navItem("__council", _("Council"), sub, IC.shield, "");
 }
-// Süren proje kurulu (plan, final, kurula sor) ve tek satırlık durumu: "Plan kurulu · 2/6 üye bitirdi · 3 dk"
+// The running project council (plan, final, ask the council) and its one-line state: "Plan council · 2/6 members done · 3 min"
 function runningCouncil(d) {
   return [...(d.councils || [])].reverse().find((c) => c.state === "running") || null;
 }
@@ -692,7 +692,7 @@ function councilLine(c) {
   if (c.started) parts.push(fmtSecs(Math.max(0, Math.round(Date.now() / 1000 - c.started))));
   return parts.join(" · ");
 }
-// Süren kurulun canlı görünümü: aşama, geçen süre ve her üyenin durumu (inceliyor / bitti + oyu / ne okuyor).
+// Live view of the running council: phase, elapsed time and each member's state (reviewing / done + vote / what it reads).
 function councilProgress(c) {
   const box = el("div", "cc-live");
   const secs = c.started ? Math.max(0, Math.round(Date.now() / 1000 - c.started)) : 0;
@@ -730,7 +730,7 @@ function renderProjectCouncils(det, d) {
   if (!list.length) feed.appendChild(el("div", "pd-empty", d.council_busy ? _("The council is meeting…") : _("The council hasn't met yet")));
   det.append(h, feed);
 }
-// ---- zaman çizelgesi
+// ---- timeline
 const TL_ICON = { start: "▶", run: "▷", review: "◎", done: "✓", approve: "✓", revise: "↺", failed: "✗", stopped: "■",
   stop: "■", resume: "▶", council: "⚖", ask: "?", answer: "↩", finish: "★", check: "✔", conflict: "⚠", stall: "⏳", plan: "✎", msg: "✉", design: "◐" };
 function timelineItem(d) {
@@ -774,13 +774,13 @@ function saveTemplateDialog(d) {
     setTimeout(() => inp.focus(), 0);
   });
 }
-// Eski kayıtlarda döküm ham JSON içerebilir; okunur kısmı al.
+// In old records the transcript may contain raw JSON; take the readable part.
 function councilProse(t) {
   t = (t || "").replace(/```(?:json)?\s*\{[\s\S]*?\}\s*```/g, "");
   const m = t.search(/\{\s*"(?:vote|checks|stances|findings|reason|conditions)"/);
   if (m >= 0) t = t.slice(0, m);
   t = t.replace(/```(?:json)?\s*$/, "").trim();
-  if (/"(?:stance|status|id)"\s*:/.test(t)) return "";  // baştan kırpılmış JSON parçası
+  if (/"(?:stance|status|id)"\s*:/.test(t)) return "";  // a JSON fragment cut off at the start
   return t;
 }
 function findingRow(f) {
@@ -809,7 +809,7 @@ function findingRow(f) {
 function councilCard(c, target, latest) {
   const res = c.result || {};
   const running = c.state === "running";
-  // Eski toplantılar tek satır başlık olarak kapalı durur; en son ve süren açık.
+  // Old meetings stay closed as a one-line header; the latest and the running one are open.
   const card = el("details", "cc" + (running ? " live" : ""));
   card.open = !!(latest || running);
   card.dataset.k = "cc" + (c.id || c.started || "") + target;
@@ -821,7 +821,7 @@ function councilCard(c, target, latest) {
   card.appendChild(head);
   if (res.error) card.appendChild(el("div", "cc-err", _("The council could not finish.")));
 
-  // İlk bakışta sadece özet: oyların tek cümlesi ve düzeltilecek birkaç madde. Gerisi _("Details")da.
+  // At first glance only the summary: the votes in one sentence and a few items to fix. The rest is under _("Details").
   const vs = (c.votes || []).filter((v) => v.last);
   if (running) card.appendChild(councilProgress(c));
   else if (vs.length) {
@@ -831,13 +831,13 @@ function councilCard(c, target, latest) {
     card.appendChild(el("div", "cc-sum", _("{n} members voted: {votes}.", { n: vs.length, votes: parts.join(", ") })));
   }
   if (!running && (res.veto || []).length) {
-    // Oylar onay yönündeyken karar "düzeltme" olabiliyor: doğrulanmış kritik bulgu veto eder. Nedenini söyle.
+    // The decision can be "fix" while the votes lean to approval: a verified critical finding vetoes. Say why.
     const byId = Object.fromEntries((c.findings || []).map((f) => [f.id, f]));
     const names = res.veto.map((id) => (byId[id] ? byId[id].title : id)).slice(0, 2).join("; ");
     card.appendChild(el("div", "cc-sum veto", _("A verified critical finding turned the decision into a fix: {names}", { names: names })));
   }
   if (!running && c.rubric && Object.keys(c.rubric).length) {
-    // Plan kurulu: ölçüt başına ortalama puan (1-5)
+    // Plan council: average score per criterion (1-5)
     const rb = el("div", "cc-rubric");
     for (const [k, v] of Object.entries(c.rubric)) {
       const chip = el("span", "rb " + (v >= 4 ? "ok" : v >= 3 ? "mid" : "low"));
@@ -883,7 +883,7 @@ function councilCard(c, target, latest) {
   if (res.error) card.appendChild(el("div", "cc-err", res.error));
   if ((c.screens || []).length) card.appendChild(el("div", "cc-title", _("The user's-eye expert also looked at the site's {screens} screenshots.", { screens: c.screens.join(_(" and ")) })));
 
-  // oylar: rol başına küçük kutu; gerekçe iki satır, tıklayınca tamamı
+  // votes: a small box per role; the reason in two lines, all of it on click
   const votes = el("div", "cc-votes");
   const voteBox = (name, model, v, weight, reason, off) => {
     const box = el("div", "cv v-" + (v || "none") + (off ? " off" : ""));
@@ -910,7 +910,7 @@ function councilCard(c, target, latest) {
   if (c.user_vote) votes.appendChild(voteBox("sen", "", c.user_vote.vote, 3, c.user_vote.note, ""));
   if (votes.childNodes.length) card.appendChild(votes);
 
-  // bulgular: doğrulanan ve belirsizler görünür, çürütülenler kapalı; ayrıntı tıklayınca
+  // findings: verified and uncertain ones are shown, refuted ones closed; details on click
   const order = { confirmed: 0, unclear: 1, pending: 2, refuted: 3 };
   const sev = { critical: 0, major: 1, minor: 2 };
   const fs = (c.findings || []).slice().sort((a, b) => (order[a.status] - order[b.status]) || (sev[a.severity] - sev[b.severity]) || a.id.localeCompare(b.id, undefined, { numeric: true }));
@@ -930,7 +930,7 @@ function councilCard(c, target, latest) {
     }
     card.appendChild(box);
   } else if (!running) card.appendChild(el("div", "cc-title", _("No findings.")));
-  // tartışma dökümü: tur tur, her rol kapalı; JSON kararlar zaten yukarıda
+  // debate transcript: round by round, each role closed; the JSON decisions are already above
   const tr = (c.transcript || []).map((t) => ({ ...t, text: councilProse(t.text) })).filter((t) => t.text);
   if (tr.length) {
     const dt = el("details", "cc-tr");
@@ -952,9 +952,9 @@ function councilCard(c, target, latest) {
   }
   return card0;
 }
-// ---- konuşmayı insanca göster: iç olaylar küçük notlara, araç çağrıları tek açılır satıra dönüşür.
+// ---- show the conversation in human terms: internal events become small notes, tool calls a single collapsible row.
 function rawView() { try { return localStorage.getItem("alice.rawThreads") === "1"; } catch { return false; } }
-const HIDDEN_TOOLS = new Set(["ask_user", "finish", "project_status"]);  // içerikleri soru kartında ve özette zaten var
+const HIDDEN_TOOLS = new Set(["ask_user", "finish", "project_status"]);  // their content is already in the question card and the summary
 const TOOL_ING = { write_file: _("writing a file"), edit_file: _("editing"), multi_edit: _("editing"), apply_patch: _("preparing a patch"),
   run_command: _("preparing a command"), team_send: _("writing a message"), message: _("writing a message"), assign: _("setting up an agent"), plan: _("preparing the plan"),
   finish: _("writing the summary"), todo_write: _("writing the plan") };
@@ -985,7 +985,7 @@ function friendlyLast(last) {
   if (HIDDEN_TOOLS.has(name)) return _("working…");
   return toolLine({ name, summary: last.slice(name.length + 1) });
 }
-// Yöneticiye giden olay metinleri (talimat içerir) kısa notlara çevrilir.
+// Event texts sent to the lead (they contain instructions) become short notes.
 const EVENT_RULES = [
   [/^The project has started and there are no agents yet/, () => _("The project started; Alice is planning the work.")],
   [/^The project has started; the agents are working/, () => _("The project started; the agents are working.")],
@@ -1026,7 +1026,7 @@ const EVENT_RULES = [
   [/^Kurul çalışamadı/, () => _("The council couldn't meet; Alice is reviewing itself.")],
 ];
 function eventNotes(body) {
-  // "[olaylar]" gövdesi: sistem olayları ve "[kimden -> kime] mesaj" satırları, boş satırla ayrılmış
+  // "[olaylar]" ("[events]" in old records) body: system events and "[from -> to] message" lines, separated by blank lines
   const out = [];
   for (const part of body.split(/\n\n(?=\S)/)) {
     const msg = part.match(/^\[([^\]]+?) -> ([^\]]+?)\] ([\s\S]*)$/);
@@ -1042,13 +1042,13 @@ function msgCard(from, to, text) {
   if (from === "sistem") return el("div", "pf-note", text.split("\n")[0].replace(/^takıma yeni ajan katıldı: ([^:]+):.*/, _("$1 joined the team")).slice(0, 160));
   const c = el("div", "pf-msg" + (from === "kullanıcı" ? " me" : ""));
   c.append(el("b", "", from === "kullanıcı" ? _("You") : from === "alice" ? "Alice" : from), el("span", "", to && to !== "alice" ? ` → ${to}` : ""));
-  // Soruya verilen cevaplar yöneticiye "Sorduğun soruya cevap (soru): cevap" diye gider; kullanıcıya sadece cevap.
+  // Answers to a question reach the lead as "Sorduğun soruya cevap (soru): cevap" in old records ("Answer to your question (question): answer"); the user sees only the answer.
   if (from === "kullanıcı") text = text.replace(/^Sorduğun soruya cevap \([\s\S]*?\): /, "");
   c.appendChild(clamp(text, 6, "pf-msg-t"));
   return c;
 }
-// Proje konuşması normal sohbetle aynı görünür: balonlar, araç satırları (okumalar gruplanır), terminal ve
-// fark kutuları. İç olaylar kısa notlara, takım mesajları kartlara dönüşür.
+// A project conversation looks the same as a normal chat: bubbles, tool rows (reads are grouped), terminal and
+// diff boxes. Internal events become short notes, team messages become cards.
 function chatBubble(text) {
   const wrap = el("div", "turn-user");
   const b = el("div", "bubble");
@@ -1120,7 +1120,7 @@ function feedItem(it) {
     const label = /^\[(olaylar|events)\]/.test(txt) ? _("events") : /^\[(takım mesaj|team message)/.test(txt) ? _("team message")
       : txt === "Görevine başla." || txt === "Start your task." ? _("start") : "";
     if (label) u.appendChild(el("small", "", label));
-    // Yöneticiye giden olaylardaki "[durum]" tablosu zaten solda görünüyor; konuşmada gizle.
+    // The "[durum]" ("[status]") table in events sent to the lead already shows on the left; hide it in the conversation.
     u.appendChild(document.createTextNode(txt.replace(/^\[(olaylar|takım mesajı|takım mesajları|events|team message|team messages)\]\n/, "")
       .replace(/\n\n\[(durum|status)\]\n[\s\S]*$/, "")));
     return u;
@@ -1141,7 +1141,7 @@ function feedItem(it) {
   }
   return el("div", "pf-tool", it.text || "");
 }
-// Uzun metin: birkaç satırla sınırlı, tıklayınca tamamı.
+// Long text: limited to a few lines, all of it on click.
 function clamp(text, lines, cls) {
   const t = el("div", "clamp" + (cls ? " " + cls : ""));
   t.style.setProperty("--lines", lines);
@@ -1366,7 +1366,7 @@ function projectDialog(project) {
     row.append(no, ok);
     d.appendChild(row);
     setTimeout(() => goal.focus(), 0);
-    // Şablonlarım: kayıtlı projeden hedef, ayarlar ve ajanlar tek tıkla gelir
+    // My templates: the goal, settings and agents of a saved project come with one click
     const fill = (t) => {
       goal.value = t.goal || "";
       lm.value = t.lead_model || "auto"; lt.value = t.lead_thinking || "default";

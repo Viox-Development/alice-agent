@@ -1,7 +1,7 @@
 "use strict";
 
-/* Komutlar (durum çubuğu): ALICE'in beklediği ve arka planda çalışan komutlar. Beklenen komut buradan ya da
-   Ctrl+Shift+B ile arka plana alınır; Durdur komutu öldürmez, arka plana alır, öldürmek buradan yapılır. */
+/* Commands (status bar): the commands ALICE is waiting for and the ones running in the background. A waited-for command is moved
+   to the background from here or with Ctrl+Shift+B; Stop doesn't kill it but moves it to the background, killing is done here. */
 const PROCS = { rows: [], seen: new Set(), timer: 0 };
 
 async function procsRefresh() {
@@ -13,7 +13,7 @@ async function procsRefresh() {
   PROCS.timer = setTimeout(procsRefresh, S.busy || PROCS.rows.some((p) => p.state !== "done") ? 1500 : 4000);
 }
 function procsDraw(all) {
-  // Biten komut, menü bir kez açılana kadar durur.
+  // A finished command stays until the menu has been opened once.
   PROCS.rows = all.filter((p) => p.state !== "done" || !PROCS.seen.has(p.pid)).filter((p) => p.state !== "foreground" || p.secs >= 2);
   const b = $("#stProcs");
   const fg = PROCS.rows.filter((p) => p.state === "foreground"), run = PROCS.rows.filter((p) => p.state === "running");
