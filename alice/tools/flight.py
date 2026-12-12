@@ -81,7 +81,7 @@ class Flight(Tool):
                                  "alert_fuel": ("kg", kg, hub.ACTIVE.alert_fuel)}[action]
             value = _number(value)
             if not value or value <= 0:
-                raise ToolError(f"{name} gerekli")
+                raise ToolError(f"{name} is required (a positive number)")
             return ToolResult(call(value))
         if action.startswith("checklist_"):
             return self._checklist(ctx, action[len("checklist_"):], name)
