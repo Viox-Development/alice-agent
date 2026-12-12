@@ -189,6 +189,8 @@ def parse_plans(text: str) -> list[dict]:
 
 def find_plan(plans: list[dict], wanted: str) -> dict | None:
     w = wanted.strip().casefold()
+    if not w:
+        return None  # "" is a substring of every name and alias, so a blank name would pick the first plan
     for p in plans:
         if p["guid"] == w or p["name"].casefold() == w:
             return p
