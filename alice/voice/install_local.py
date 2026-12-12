@@ -44,8 +44,10 @@ def find_python() -> tuple[list[str], str] | None:
     import os
 
     cands: list[list[str]] = []
-    if sys.platform == "win32":
-        base = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Python"
+    local_appdata = os.environ.get("LOCALAPPDATA", "")
+    if sys.platform == "win32" and local_appdata:
+        # Without LOCALAPPDATA the old code looked under the current folder (Path("") / "Programs" / "Python").
+        base = Path(local_appdata) / "Programs" / "Python"
         cands += [[str(base / f"Python{v}" / "python.exe")] for v in ("311", "312", "310")
                   if (base / f"Python{v}" / "python.exe").exists()]
     if sys.platform == "win32" and shutil.which("py"):
@@ -66,10 +68,14 @@ def has_nvidia() -> bool:
 
 
 def install(emit: Callable[[str], None] = print, run=None) -> Path:
-    """Installs it and returns the server's Python path. On failure raises RuntimeError (Turkish message)."""
+    """Installs it and returns the server's Python path. On failure raises RuntimeError (translated message)."""
     def default_run(cmd: list[str]) -> int:
         emit("$ " + " ".join(cmd))
-        return subprocess.call(cmd)
+        try:
+            return subprocess.call(cmd)
+        except OSError:
+            # A missing program (e.g. a venv without its python) is a failed step, not a traceback in `alice voice`.
+            return 127
 
     run = run or default_run
     found = find_python()
@@ -84,7 +90,9 @@ def install(emit: Callable[[str], None] = print, run=None) -> Path:
     py = venv_python(d)
     if not py.exists():
         emit(_("creating the virtual environment: {path}", path=d))
-        if run(cmd + ["-m", "venv", str(d)]) != 0:
+        # A venv command can exit 0 and still leave no interpreter (e.g. a half-made folder): every pip step after it
+        # would then fail with a missing-file error instead of this message.
+        if run(cmd + ["-m", "venv", str(d)]) != 0 or not py.exists():
             raise RuntimeError(_("could not create the virtual environment"))
     pip = [str(py), "-m", "pip"]
     run(pip + ["install", "--upgrade", "pip"])
