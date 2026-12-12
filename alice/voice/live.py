@@ -1370,16 +1370,18 @@ class LiveSession:
         lock = threading.Lock()
         answered = [False]
 
-        def respond(text: str) -> None:
+        def respond(text: str) -> bool:
+            """Answer the think call once; False when another answer (the timeout's) already went out."""
             with lock:
                 if answered[0]:
-                    return
+                    return False
                 answered[0] = True
             try:
                 ws.send(json.dumps({"toolResponse": {"functionResponses": [
                     {"id": fc.get("id"), "name": "think", "response": {"result": text}}]}}))
             except Exception:  # noqa: BLE001 - conversation already closed
                 pass
+            return True
 
         if not question:
             respond("ERROR: question is empty. Put the user's question in question.")
@@ -1420,7 +1422,8 @@ class LiveSession:
                                                           answered, lock, timer, time.monotonic(), release),
                          daemon=True, name="alice-live-think").start()
 
-    def _think_thread(self, ws, question: str, context: str, respond: Callable[[str], None], answered: list[bool],
+    def _think_thread(self, ws, question: str, context: str, respond: Callable[[str], bool | None],
+                      answered: list[bool],
                       lock: threading.Lock, timer: threading.Timer, t0: float,
                       release: Callable[[], None] | None = None) -> None:
         try:
@@ -1434,8 +1437,9 @@ class LiveSession:
             timer.cancel()
             with lock:
                 late = answered[0]
-            if not late:
-                respond(text)
+            # The timeout can still fire between the check and respond (cancel does not stop a timer that is
+            # already running): then respond refuses, and the answer used to be lost. It goes out as a late answer.
+            if not late and respond(text) is not False:
                 return
             if time.monotonic() - t0 > THINK_STALE:
                 # An answer arriving minutes later was read out at an unrelated moment: don't say it.
