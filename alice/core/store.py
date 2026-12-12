@@ -65,7 +65,8 @@ class Event:
     delivered: bool
 
     def line(self) -> str:
-        mark = "" if self.delivered else " [susturuldu]"
+        # Model-facing (the core tool's event list): English, like Stats.line
+        mark = "" if self.delivered else " [muted]"
         body = f": {self.body}" if self.body else ""
         return f"{datetime.fromtimestamp(self.ts):%d.%m %H:%M} {self.kind}/{self.severity}{mark} {self.title}{body}"
 

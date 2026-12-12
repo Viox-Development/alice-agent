@@ -89,16 +89,24 @@ class WinHotkeys:
         import ctypes
         import ctypes.wintypes as wintypes
 
-        user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
-        self._tid = kernel32.GetCurrentThreadId()
         actions: dict[int, Callable[[], None]] = {}
-        for i, (combo, fn) in enumerate(self.mapping.items(), start=1):
-            parsed = parse_combo(combo)
-            if parsed is None or not user32.RegisterHotKey(None, i, parsed[0] | MOD_NOREPEAT, parsed[1]):
-                self.failed.append(combo)
-                continue
-            actions[i] = fn
-        self._ready.set()
+        try:
+            user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+            self._tid = kernel32.GetCurrentThreadId()
+            for i, (combo, fn) in enumerate(self.mapping.items(), start=1):
+                parsed = parse_combo(combo)
+                if parsed is None or not user32.RegisterHotKey(None, i, parsed[0] | MOD_NOREPEAT, parsed[1]):
+                    self.failed.append(combo)
+                    continue
+                actions[i] = fn
+        except Exception:  # noqa: BLE001 - start() must not report shortcuts that were never registered as working
+            for i in actions:
+                user32.UnregisterHotKey(None, i)
+            self.failed = list(self.mapping)
+            self._tid = 0
+            return
+        finally:
+            self._ready.set()
         msg = wintypes.MSG()
         try:
             while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
@@ -141,7 +149,10 @@ class KeyPoller:
             now = bool(state(self.vk) & 0x8000)
             if now != down:
                 down = now
-                (self.on_press if down else self.on_release)()
+                try:
+                    (self.on_press if down else self.on_release)()
+                except Exception:  # noqa: BLE001 - one failed press must not leave push-to-talk dead
+                    pass
             time.sleep(self.every)
 
     def stop(self) -> None:

@@ -64,7 +64,7 @@ def text(r: dict) -> str:
         lines.append(_("- No alerts"))
     if r["flights"]:
         lines.append(_("- Flights: {n}", n=r["flights"]))
-    if len(lines) == 2 and not r["rows"]:
+    if not (r["rows"] or r["disks"] or r["procs"] or r["alerts"] or r["flights"]):
         lines.append(_("- Not enough data (is the core running?)"))
     return "\n".join(lines)
 
@@ -101,7 +101,9 @@ th{{text-align:left;color:var(--mut);font-weight:400;padding:4px 16px 4px 0;vert
 def install(at: str = "20:00", weekday: int = 0):
     from alice.core.schedule import ScheduledTask, TaskStore
 
-    h, m = (int(x) for x in at.split(":"))
+    from alice.extras import parse_hhmm
+
+    h, m = parse_hhmm(at)
     task = ScheduledTask(cron=f"{m} {h} * * {weekday}", prompt=REPORT_PROMPT, description=_("weekly computer report"),
                          catch_up=True, created=time.time(), id="weekly-report")
     return TaskStore().add(task)

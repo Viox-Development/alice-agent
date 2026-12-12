@@ -92,7 +92,9 @@ def render(data: dict[str, Any]) -> str:
 def install(at: str = "08:00", weekdays_only: bool = False):
     from alice.core.schedule import ScheduledTask, TaskStore
 
-    h, m = (int(x) for x in at.split(":"))
+    from alice.extras import parse_hhmm
+
+    h, m = parse_hhmm(at)
     task = ScheduledTask(cron=f"{m} {h} * * {'1-5' if weekdays_only else '*'}", prompt=BRIEF_PROMPT,
                          description=_("morning brief"), catch_up=False, created=time.time(), id="brief")
     return TaskStore().add(task)
