@@ -289,9 +289,7 @@ def decision(results: list[HookResult]) -> dict[str, Any]:
         try:
             data = json.loads(r.stdout)
         except ValueError:
-            continue
-        if not isinstance(data, dict):
-            continue
+            continue  # stdout starts with "{", so whatever parses is a JSON object
         data = data.get("hookSpecificOutput", data) if isinstance(data.get("hookSpecificOutput"), dict) else data
         if isinstance(data.get("updatedInput"), dict):
             out["updatedInput"] = data["updatedInput"]

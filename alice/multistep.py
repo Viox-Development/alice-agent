@@ -95,10 +95,7 @@ def _first_json(text: str) -> dict[str, Any]:
     m = re.search(r"\{.*\}", cleaned, re.S)
     if not m:
         raise ValueError(f"no JSON in the plan: {(text or '')[:160]}")
-    val = json.loads(m.group(0))
-    if not isinstance(val, dict):
-        raise ValueError("the plan is not a JSON object")
-    return val
+    return json.loads(m.group(0))  # the match starts with "{": it parses to an object or raises
 
 
 def parse_plan(goal: str, text: str, max_steps: int = 8) -> Plan:
