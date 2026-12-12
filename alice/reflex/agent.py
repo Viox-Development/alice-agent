@@ -521,7 +521,7 @@ class ScreenAgent:
                         self.obs.act("press_key", None, keys=k)
                     self.obs.act("type_keys", None, text=self._keyboard_text)
                 except Exception as e:  # noqa: BLE001
-                    log.append(f"{step}. klavyeyle yazma -> HATA {e}")
+                    log.append(f"{step}. typing on the keyboard -> ERROR {e}")
                     history.append(f"type_keys failed: {str(e)[:120]}")
                 else:
                     first = getattr(self, "_press_first", [])
@@ -706,7 +706,7 @@ class ScreenAgent:
                         continue
                 self.obs.act(choice, item if needs_item else None, text=text, keys=key, drop=drop)
             except Exception as e:  # noqa: BLE001
-                log.append(f"{step}. {choice} -> HATA {e}")
+                log.append(f"{step}. {choice} -> ERROR {e}")
                 history.append(f"{choice} failed: {str(e)[:120]}")
                 time.sleep(self.settle)
                 continue
