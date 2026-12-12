@@ -111,7 +111,10 @@ class GameSession:
 
     def _save_lessons(self, rows: list[dict[str, Any]]) -> None:
         if len(rows) > LESSONS_MAX:
-            rows = sorted(rows, key=lambda r: (r.get("score", 0), r.get("ts", 0)), reverse=True)[:LESSONS_MAX]
+            # The row's place in the file breaks ties: Windows' clock can give two lessons added together the same
+            # ts, and the one added later is still the newer one.
+            ranked = sorted(enumerate(rows), key=lambda p: (p[1].get("score", 0), p[1].get("ts", 0), p[0]), reverse=True)
+            rows = [r for _, r in ranked[:LESSONS_MAX]]
         self.lessons_path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
 
     def apply(self, ops: dict[str, Any], source: str = "seen", seen_texts: list[str] | None = None) -> dict[str, int]:
