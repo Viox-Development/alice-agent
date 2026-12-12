@@ -49,8 +49,8 @@ accident, read the reader that uses it and run its tests.**
 | `no wake [wake model time]: TEXT` | `assistant.py`, sentence without the wake word | mood |
 | `chat heard: TEXT` | not written to the file: built in memory from typed chats | anticipate |
 
-Phone calls pass the realtime session's lines through with a prefix (`arama: realtime heard: ...`), so they are read
-like `realtime` lines.
+Phone calls pass the realtime session's lines through with a prefix (`call: realtime heard: ...`; `arama: ` in old
+logs), so they are read like `realtime` lines.
 
 ## The readers
 
