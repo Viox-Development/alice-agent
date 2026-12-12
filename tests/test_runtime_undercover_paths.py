@@ -37,7 +37,8 @@ def test_windows_restart_is_detached(monkeypatch, tmp_path):
     runtime.remember(other)
     monkeypatch.setattr(runtime.sys, "platform", "win32")
     started = []
-    assert runtime.redirect_core(["run"], popen=lambda cmd, **k: started.append(k))
+    restarted = runtime.redirect_core(["run"], popen=lambda cmd, **k: started.append(k))
+    assert restarted
     kwargs = started[0]
     assert kwargs["creationflags"] == 0x00000008 | 0x00000200 and "start_new_session" not in kwargs
 

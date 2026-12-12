@@ -60,7 +60,8 @@ def test_a_failing_shared_engine_is_rested(fresh_jev, monkeypatch):
     eng = Boom()
     monkeypatch.setattr(jev_route, "_engine", eng)
     logs = []
-    assert jev_route.route(jev_config(), "selam", log=logs.append).reason == "jev error"
+    first = jev_route.route(jev_config(), "selam", log=logs.append)
+    assert first.reason == "jev error"
     assert jev_route._broken_until > 0 and "HTTP 503" in logs[0]
     assert jev_route.route(jev_config(), "selam").reason == "jev temporarily off"
     assert eng.calls == 1
