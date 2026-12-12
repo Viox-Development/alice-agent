@@ -110,6 +110,9 @@ def update(state: dict[str, Any], router: Any, messages: list[dict[str, Any]], n
         new = re.sub(r"^```(?:markdown|md)?\s*\n|\n```\s*$", "", new)
         if not new or NO_CHANGE in new[:60] or not MAGIC_RX.match(new.splitlines()[0].strip()):
             continue
+        # The title line is the user's: a model that renamed the document (or changed its case) would also change what
+        # the registry and the user know it by, so the original line is put back.
+        new = "\n".join([lines[0], *new.splitlines()[1:]])
         with _lock:
             try:
                 if _read(path) != doc:

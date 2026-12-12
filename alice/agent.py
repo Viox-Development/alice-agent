@@ -183,12 +183,16 @@ def fits_after_compact(errors: list[str]) -> int:
     return max(limits)
 
 
+class ArgsNotObject(json.JSONDecodeError):
+    """The tool arguments are valid JSON (or already parsed) but not an object: a list, a number, a string."""
+
+
 def parse_args(raw: str | dict | None) -> dict[str, Any]:
     if isinstance(raw, dict):
         return raw
     if raw is not None and not isinstance(raw, str):
         # Some providers send the arguments as a list/number: don't crash, return it to the model as an error.
-        raise json.JSONDecodeError("arguments are not an object", str(raw), 0)
+        raise ArgsNotObject("arguments are not an object", str(raw), 0)
     if not raw or not raw.strip():
         return {}
     try:
@@ -201,7 +205,7 @@ def parse_args(raw: str | dict | None) -> dict[str, Any]:
             raise
         val = json.loads(m.group(0))
     if not isinstance(val, dict):
-        raise json.JSONDecodeError("arguments are not an object", str(raw), 0)
+        raise ArgsNotObject("arguments are not an object", str(raw), 0)
     return val
 
 
@@ -1554,10 +1558,11 @@ class Agent:
             self._autoload(name)
         try:
             args = parse_args(call["function"].get("arguments"))
+        except ArgsNotObject:
+            # Valid JSON, wrong shape ("[1, 2]", 7): "not valid JSON" sent the model fixing its syntax instead.
+            return ToolResult("the arguments must be a JSON object ({\"name\": value}). Try again.", is_error=True)
         except json.JSONDecodeError as e:
             return ToolResult(f"the arguments are not valid JSON ({e}). Try again.", is_error=True)
-        if not isinstance(args, dict):
-            return ToolResult("the arguments must be a JSON object ({\"name\": value}). Try again.", is_error=True)
         bad = check_args(tool, args)
         if bad:
             return ToolResult(bad + " Fix it and call again.", is_error=True)
@@ -2068,14 +2073,13 @@ class Agent:
             else:
                 break
         old = self.messages[1:cut]
-        if not old:
-            # It grew too big even within a single turn: shorten the large tool outputs.
-            changed = False
+        if limit and estimate_tokens(self.messages[cut:]) > budget:
+            # Even the newest step alone does not fit the narrow model (one huge tool output): summarizing what comes
+            # before it cannot make the conversation fit, so the large tool outputs in the kept part are shortened too.
+            # This used to sit under "if not old", which never ran: every cut point is past messages[1].
             for m in self.messages[cut:]:
                 if m["role"] == "tool" and isinstance(m.get("content"), str) and len(m["content"]) > 3000:
                     m["content"] = truncate(m["content"], 3000)
-                    changed = True
-            return changed and bool(limit)
         self.ui.info(_("the context grew, summarizing..."))
         # First try: ask for the summary on top of the conversation itself (same system, tools and messages as the
         # main thread, the instruction appended at the end). The whole history is then read from the prompt cache

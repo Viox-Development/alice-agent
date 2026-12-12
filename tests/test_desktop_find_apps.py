@@ -241,6 +241,30 @@ def test_find_installed_apps_windows_skips_missing_paths(tmp_path, monkeypatch):
     assert desktop.find_installed_apps("app") == []
 
 
+@pytest.mark.parametrize("blank", [None, "", "   "])
+def test_find_installed_apps_windows_skips_unset_program_folders(blank, tmp_path, monkeypatch):
+    """An unset ProgramFiles or LOCALAPPDATA is Path("") == ".": the search used to scan the working folder."""
+    monkeypatch.setattr(desktop, "IS_WIN", True)
+    monkeypatch.setattr(desktop.shutil, "which", lambda n: None)
+    monkeypatch.setattr(desktop, "start_apps", lambda refresh=False: [])
+    monkeypatch.setattr(desktop, "_shortcut_files", lambda: [])
+    monkeypatch.setattr(desktop, "_resolve_lnks", lambda lnks: {})
+    monkeypatch.setattr(desktop, "_steam_libraries", lambda: [])
+    monkeypatch.setitem(sys.modules, "winreg", FakeWinreg({}))
+    for var in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "LOCALAPPDATA"):
+        if blank is None:
+            monkeypatch.delenv(var, raising=False)
+        else:
+            monkeypatch.setenv(var, blank)
+    touch(tmp_path / "Blender" / "blender.exe")
+    touch(tmp_path / "Programs" / "blender" / "blender.exe")
+    monkeypatch.chdir(tmp_path)
+    assert desktop.find_installed_apps("blender") == []
+    real = touch(tmp_path / "pf" / "Blender" / "blender.exe")
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "pf"))
+    assert desktop.find_installed_apps("blender") == [f"folder: {real}"]
+
+
 # ------------------------------------------------------------------ open_app: installer links
 
 
@@ -321,9 +345,16 @@ def test_open_app_windows_existing_file_and_path_command(win_open, tmp_path, mon
     assert win_open == [("startfile", str(doc)), ("startfile", r"C:\Windows\notepad.exe")]
 
 
-def test_open_app_windows_apps_folder_target_opens_as_uri(win_open):
-    assert desktop.open_app(r"shell:AppsFolder\SpotifyAB.Spotify") == r"opened: shell:AppsFolder\SpotifyAB.Spotify"
-    assert win_open == [("startfile", r"shell:AppsFolder\SpotifyAB.Spotify")]  # URI form: shell: opens directly
+@pytest.mark.parametrize("target", [r"shell:AppsFolder\SpotifyAB.Spotify!Spotify", r"SHELL:appsfolder\x!App"])
+def test_open_app_windows_apps_folder_target_goes_to_explorer(target, win_open):
+    """URI_RX also matches "shell:": the AppsFolder target used to go to os.startfile and never reached explorer.exe."""
+    assert desktop.open_app(target) == f"opened: {target}"
+    assert win_open == [("popen", ["explorer.exe", target], {})]
+
+
+def test_open_app_windows_other_shell_folders_still_open_as_uri(win_open):
+    assert desktop.open_app("shell:Downloads") == "opened: shell:Downloads"
+    assert win_open == [("startfile", "shell:Downloads")]
 
 
 def test_open_app_windows_start_menu_shortcut(win_open, tmp_path, monkeypatch):
