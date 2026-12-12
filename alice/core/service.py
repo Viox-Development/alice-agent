@@ -304,7 +304,7 @@ class Core:
             try:
                 self.store.prune(self.retention_days, now)
             except Exception as e:  # noqa: BLE001 - if the database is locked, it is tried again the next hour
-                self._step_error("eski veriyi temizleme", e)
+                self._step_error(_("pruning old data"), e)
         self.write_state(now)
 
     def prime(self) -> None:

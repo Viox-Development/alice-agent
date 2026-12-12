@@ -2883,6 +2883,7 @@
  "provider": "sağlayıcı",
  "provider error": "sağlayıcı hatası",
  "provider off (auth)": "sağlayıcı kapalı (auth)",
+ "pruning old data": "eski veriyi temizleme",
  "pulling the update: {old} → {new}": "güncelleme çekiliyor: {old} → {new}",
  "push-to-talk and quick bar shortcuts": "bas-konuş ve hızlı bar kısayolları",
  "push-to-talk and shortcuts": "bas-konuş ve kısayollar",
