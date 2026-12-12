@@ -227,7 +227,7 @@ def test_watch_reports_a_new_ordinary_window_without_the_dialog_advice(monkeypat
 
     note = w.note(sleep=sleep)
     assert slept == list(outcome.SETTLE)  # stopped waiting as soon as it appeared
-    assert "'Not Defteri'" in note
+    assert note == "\n\n[on screen] new window 'Not Defteri'."  # model-facing text is English
     assert "no new window appeared" not in note and "Enter/OK blindly" not in note
 
 
@@ -251,3 +251,19 @@ def test_watch_does_not_repeat_uac_that_was_already_open(monkeypatch):
     monkeypatch.setattr(outcome, "foreground", lambda: 0)
     monkeypatch.setattr(outcome, "uac_open", lambda: True)
     assert outcome.Watch().note(sleep=lambda s: None) == ""
+
+
+def test_watch_note_is_written_in_english(monkeypatch):
+    """Tool results are model-facing and English (AGENTS.md): "[ekranda olan]" and "yeni pencere" were left over."""
+    wins = {1: {"title": "Opera", "cls": "Chrome_WidgetWin_1", "pid": 5}}
+    monkeypatch.setattr(outcome, "IS_WIN", True)
+    monkeypatch.setattr(outcome, "windows", lambda: dict(wins))
+    monkeypatch.setattr(outcome, "foreground", lambda: 0)
+    monkeypatch.setattr(outcome, "uac_open", lambda: False)
+    monkeypatch.setattr(outcome, "dialog_text", lambda h: "File not found | OK")
+    w = outcome.Watch()
+    wins[2] = {"title": "Paint", "cls": "MSPaintApp", "pid": 6}
+    wins[3] = {"title": "Error", "cls": "#32770", "pid": 6}
+    note = w.note(sleep=lambda s: None)
+    assert note.startswith("\n\n[on screen] new window 'Paint'; new dialog 'Error': File not found | OK.")
+    assert "ekranda" not in note and "yeni" not in note
