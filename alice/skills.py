@@ -39,15 +39,33 @@ from alice.i18n import _
 MAX_LISTED = 40
 
 
+def _scalar(v: str) -> str:
+    return v.split(" #", 1)[0].strip().strip('"').strip("'")
+
+
 def front_matter(text: str) -> tuple[dict[str, str], str]:
+    """Simple `key: value` front matter. YAML lists (`tools: [Read, Grep]`, or `tools:` followed by `- Read` lines)
+    become a comma separated value: the block form used to be read as an empty tool list, which gives a subagent
+    meant to only read every tool, and the inline form as tool names "[Read" and "Grep]" that match nothing."""
     meta: dict[str, str] = {}
     if text.startswith("---"):
         end = text.find("\n---", 3)
         if end != -1:
+            open_key = ""  # a key with no value of its own: "- item" lines below it are its list
             for line in text[3:end].splitlines():
+                item = line.strip()
+                if open_key and item.startswith("-"):
+                    item = _scalar(item[1:])
+                    if item:
+                        meta[open_key] = f"{meta[open_key]}, {item}" if meta[open_key] else item
+                    continue
                 k, sep, v = line.partition(":")
                 if sep and k.strip():
-                    meta[k.strip().lower()] = v.split(" #", 1)[0].strip().strip('"').strip("'")
+                    key, val = k.strip().lower(), _scalar(v)
+                    if val.startswith("[") and val.endswith("]"):
+                        val = ", ".join(x for x in (_scalar(p) for p in val[1:-1].split(",")) if x)
+                    meta[key] = val
+                    open_key = key if not val else ""
             text = text[end + 4:]
     return meta, text.strip()
 

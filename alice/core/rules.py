@@ -59,9 +59,23 @@ class Rule:
             raise ValueError(_("invalid action: {action}", action=self.action))
         if self.action == "agent" and not self.prompt:
             raise ValueError(_("action=agent needs prompt"))
-        self.threshold = float(self.threshold)
-        self.duration = float(self.duration)
-        self.cooldown = float(self.cooldown)
+        # The fast model writes these (parse_rule): a null or a word must be a ValueError the callers handle,
+        # not a TypeError, and "modes": "flight" must not be matched letter by letter.
+        for name in ("threshold", "duration", "cooldown"):
+            v = getattr(self, name)
+            try:
+                f = float(v)
+            except (TypeError, ValueError):
+                f = float("nan")
+            if isinstance(v, bool) or f != f:
+                raise ValueError(f"invalid {name}: {v!r}")
+            setattr(self, name, f)
+        if isinstance(self.modes, str):
+            self.modes = [m for m in self.modes.replace(",", " ").split() if m]
+        elif not isinstance(self.modes, (list, tuple)):
+            self.modes = []
+        else:
+            self.modes = [str(m) for m in self.modes]
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "Rule":
@@ -284,7 +298,7 @@ class RuleEngine:
             match = key[len(pre):len(key) - len(post) if post else None]
         try:
             return _(rule.message).format(value=value, key=key, match=match, threshold=rule.threshold)
-        except (KeyError, IndexError, ValueError):
+        except (KeyError, IndexError, ValueError, AttributeError):
             return f"{rule.message} ({key} = {value:g})"
 
     def _confirmed(self, rule: Rule, key: str, value: float, text: str) -> bool:

@@ -310,13 +310,13 @@ def test_plugins_new_creates_a_template_once(isolated_home, capsys):
 def test_plugins_list_shows_plugins_and_errors(isolated_home, capsys, monkeypatch):
     write(isolated_home, "ping.py", PING)
     write(isolated_home, "broken.py", "raise RuntimeError('boom')\n")
-    monkeypatch.setattr("alice.config.load_config", lambda: cfg())
+    monkeypatch.setattr("alice.config.load_config", cfg)
     assert plugins.plugins_cmd([]) == 1
     out = capsys.readouterr().out
     assert "ping" in out and "ping_pong" in out and "boom" in out
 
 
 def test_plugins_list_without_plugins(isolated_home, capsys, monkeypatch):
-    monkeypatch.setattr("alice.config.load_config", lambda: cfg())
+    monkeypatch.setattr("alice.config.load_config", cfg)
     assert plugins.plugins_cmd([]) == 0
     assert "alice plugins new" in capsys.readouterr().out
