@@ -174,7 +174,7 @@ def learn_cruise(folder: Path | None = None) -> dict[str, dict[str, float]]:
             d = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if d.get("aircraft") and d.get("series"):
+        if isinstance(d, dict) and d.get("aircraft") and isinstance(d.get("series"), dict):
             parts.setdefault(d["aircraft"], []).extend(cruise_parts(d["series"]))
     result = {}
     for ac, xs in parts.items():
@@ -202,8 +202,12 @@ def learned_cruise(aircraft: str, folder: Path | None = None) -> float | None:
             _learned_cache.update(mtime=(path, mtime), data=json.loads(path.read_text(encoding="utf-8")))
         except (OSError, ValueError):
             return None
-    entry = (_learned_cache.get("data") or {}).get(aircraft)
-    return float(entry["kg_nm"]) if entry else None
+    data = _learned_cache.get("data")
+    entry = data.get(aircraft) if isinstance(data, dict) else None
+    try:  # a hand-edited or foreign cruise.json must not break profile_for, and with it every flight update
+        return float(entry["kg_nm"]) if isinstance(entry, dict) else None
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def fmt_min(m: float) -> str:
@@ -259,9 +263,11 @@ def load_history(folder: Path | None = None, exclude: float | None = None, limit
     for f in sorted((folder or flights_dir()).glob("2*.json"))[-limit:]:
         try:
             d = json.loads(f.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if exclude is not None and abs(float(d.get("start_wall") or 0) - exclude) < 1:
+            if not isinstance(d, dict):  # the callers (mood, now, night, weekly) read each entry as a flight record
+                continue
+            if exclude is not None and abs(float(d.get("start_wall") or 0) - exclude) < 1:
+                continue
+        except (OSError, TypeError, ValueError):
             continue
         d.pop("series", None)
         out.append(d)
@@ -348,7 +354,7 @@ class FlightCompanion:
         self.heat_flags: set[str] = set()
         self.gear_last_warn = -1e9
         self.gear_fast_said = False
-        self.wp_called: float | None = None
+        self.wp_called: Any = None              # waypoint last announced: its number, or its position if unnumbered
         self.weapons_last: dict[str, int] = {}
         self.gun_start: float | None = None
         self.gun_flag = False
@@ -1025,8 +1031,11 @@ class FlightCompanion:
         num = e.get("wp_num")
         if bn is None:
             return
-        if bn[1] <= 2 and self.wp_called != num:
-            self.wp_called = num
+        # An unnumbered waypoint is told apart by where it is: keyed on its number alone, None matched the initial
+        # "nothing announced yet" and the call never came.
+        key = num if num is not None else (round(e["wp_x"]), round(e["wp_z"]))
+        if bn[1] <= 2 and self.wp_called != key:
+            self.wp_called = key
             self._info(s, spoken("{nm} miles to waypoint {num}.", num=int(num), nm=f"{bn[1]:.0f}") if num is not None
                        else spoken("{nm} miles to the waypoint.", nm=f"{bn[1]:.0f}"))
 
