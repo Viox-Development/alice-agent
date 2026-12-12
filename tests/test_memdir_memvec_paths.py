@@ -68,14 +68,17 @@ def test_embed_rate_limit_and_errors_set_cooldowns():
     e = Embedder("http://x", "k", "m", client=Client((429, {})))
     with pytest.raises(RateLimited):
         e.embed(["a"])
-    assert 60 < e.down_until - time.monotonic() <= memvec.RATE_WAIT
+    # Compare against now + wait, the same sum embed() makes: on Windows the clock may not tick between the two
+    # reads, and (now + 70) - now can come out as 70.00000000000006.
+    now = time.monotonic()
+    assert now + 60 < e.down_until <= now + memvec.RATE_WAIT
     with pytest.raises(RuntimeError, match="temporarily off"):
         e.embed(["a"])
 
     e = Embedder("http://x", "k", "m", client=Client((500, {})), cooldown=5)
     with pytest.raises(RuntimeError, match="HTTP 500"):
         e.embed(["a"])
-    assert e.down_until - time.monotonic() <= 5
+    assert e.down_until <= time.monotonic() + 5
 
 
 def test_embed_incomplete_answer():
