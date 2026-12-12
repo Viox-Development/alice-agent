@@ -108,7 +108,9 @@ class ZTE:
         if not password:
             raise ModemError(("no modem password: add a MODEM_PASSWORD=... line to ~/.alice/.env "
                              "(the password is usually on the label under the modem)"))
-        self.base = f"http://{host}/"
+        # [modem] host may be written as an address ("http://192.168.1.1/"): it used to become "http://http://...".
+        host = (host or "").strip().rstrip("/")
+        self.base = f"{host}/" if "://" in host else f"http://{host}/"
         self.user, self.password = user or "admin", password
         self.c = client or httpx.Client(timeout=8)
         self.token = ""
