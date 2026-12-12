@@ -57,7 +57,7 @@ class Session(Tool):
             err = api.message(id, prompt)
             if err:
                 raise ToolError(err)
-            return ToolResult(f"{id} oturumuna iletildi")
+            return ToolResult(f"Sent to session {id}.")
         if action not in ("start", "handoff"):
             raise ToolError(f"unknown action: {action}")
         if not prompt.strip():
