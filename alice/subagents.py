@@ -278,14 +278,20 @@ def restore(ctx: ToolContext, rows: list[dict[str, Any]]) -> None:
     for d in rows:
         if not isinstance(d, dict) or not d.get("id"):
             continue
-        sub = Sub(id=str(d["id"]), label=str(d.get("label") or "alt ajan"), prompt=str(d.get("prompt") or ""),
-                  kind=str(d.get("kind") or ""), background=bool(d.get("background")),
-                  max_steps=int(d.get("max_steps") or 40),
-                  status=d.get("status") if d.get("status") in ("done", "failed", "stopped") else "stopped",
-                  result=str(d.get("result") or ""), steps=int(d.get("steps") or 0), last=str(d.get("last") or ""),
-                  turns=int(d.get("turns") or 1), started=float(d.get("started") or 0),
-                  ended=float(d.get("ended") or d.get("started") or 0), history=list(d.get("history") or []))
-        sub.history_messages = list(d.get("messages") or [])
+        try:  # one damaged row must not stop the rest (or the chat's workflows and checkpoints) from loading
+            sub = Sub(id=str(d["id"]), label=str(d.get("label") or "alt ajan"), prompt=str(d.get("prompt") or ""),
+                      kind=str(d.get("kind") or ""), background=bool(d.get("background")),
+                      max_steps=int(d.get("max_steps") or 40),
+                      status=d.get("status") if d.get("status") in ("done", "failed", "stopped") else "stopped",
+                      result=str(d.get("result") or ""), steps=int(d.get("steps") or 0),
+                      last=str(d.get("last") or ""), turns=int(d.get("turns") or 1),
+                      started=float(d.get("started") or 0), ended=float(d.get("ended") or d.get("started") or 0),
+                      # snapshot() reads h["q"] and h["a"] on every panel refresh
+                      history=[{"q": str(h.get("q", "")), "a": str(h.get("a", ""))}
+                               for h in d.get("history") or [] if isinstance(h, dict)])
+            sub.history_messages = [m for m in d.get("messages") or [] if isinstance(m, dict)]
+        except (TypeError, ValueError):
+            continue
         subs[sub.id] = sub
         try:
             top = max(top, int(sub.id.lstrip("a")))
