@@ -517,6 +517,15 @@ def _parent_alive(pid: int) -> Callable[[], bool]:
     return alive
 
 
+def _setting(hud: dict[str, Any], key: str, default: Any, cast: Callable[[Any], Any]) -> Any:
+    """A number from [hud]. A value that isn't one falls back to the default: crashing would make the supervisor
+    restart the HUD again and again, and it would never open."""
+    try:
+        return cast(hud.get(key, default))
+    except (TypeError, ValueError):
+        return default
+
+
 def hud_cmd(argv: list[str]) -> int:
     from alice.cli import TrArgumentParser
     from alice.config import load_config
@@ -528,7 +537,9 @@ def hud_cmd(argv: list[str]) -> int:
     ap.add_argument("--parent", type=int, default=0, help=argparse.SUPPRESS)  # the core's pid
     a = ap.parse_args(argv)
     hud = load_config().data.get("hud", {}) or {}
-    port = int(a.port or hud.get("port") or PORT)
+    if not isinstance(hud, dict):  # `hud = true` instead of a [hud] table: use the defaults
+        hud = {}
+    port = int(a.port or _setting(hud, "port", PORT, int) or PORT)
     if a.preview:
         style.preview(demo_items()).save(a.preview)
         print(_("Saved: {path}", path=a.preview))
@@ -549,22 +560,23 @@ def run(port: int, hud: dict[str, Any], alive: Callable[[], bool] = lambda: True
         inbox.put(m)
     rx = Receiver(sock, inbox).start()
     end = time.monotonic() + seconds if seconds else 0.0
-    win = HudWindow(HudModel(mode=str(hud.get("mode", "auto") or "auto")), inbox, monitor=int(hud.get("monitor", 0) or 0),
-                    opacity=float(hud.get("opacity", 0.95) or 0.95),
-                    alive=lambda: alive() and (not end or time.monotonic() < end))
     keys = None
-    combo = str(hud.get("hotkey", "<ctrl>+<alt>+h") or "")
-    if IS_WIN and combo:
-        from alice.hotkeys import WinHotkeys
+    try:  # if the window or the hotkeys fail to start, the port is still freed for the next HUD
+        # 0 is a real opacity (the faintest one, clamped to 0.2): only a missing or broken value means the default
+        win = HudWindow(HudModel(mode=str(hud.get("mode", "auto") or "auto")), inbox,
+                        monitor=_setting(hud, "monitor", 0, int), opacity=_setting(hud, "opacity", 0.95, float),
+                        alive=lambda: alive() and (not end or time.monotonic() < end))
+        combo = str(hud.get("hotkey", "<ctrl>+<alt>+h") or "")
+        if IS_WIN and combo:
+            from alice.hotkeys import WinHotkeys
 
-        binds = {combo: lambda: inbox.put({"kind": "toggle"})}
-        for key, kind in (("mode_hotkey", "mode"), ("history_hotkey", "history")):
-            extra = str(hud.get(key, HOTKEYS[key]) or "")
-            if extra and extra not in binds:
-                binds[extra] = lambda kind=kind: inbox.put({"kind": kind})
-        keys = WinHotkeys(binds)
-        keys.start()
-    try:
+            binds = {combo: lambda: inbox.put({"kind": "toggle"})}
+            for key, kind in (("mode_hotkey", "mode"), ("history_hotkey", "history")):
+                extra = str(hud.get(key, HOTKEYS[key]) or "")
+                if extra and extra not in binds:
+                    binds[extra] = lambda kind=kind: inbox.put({"kind": kind})
+            keys = WinHotkeys(binds)
+            keys.start()
         win.run()
     finally:
         rx.stop()
