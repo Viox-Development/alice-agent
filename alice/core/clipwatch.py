@@ -43,7 +43,20 @@ def load(path: Path | None = None, now: float | None = None) -> list[dict]:
         items = json.loads((path or history_path()).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
-    return [i for i in items if now - float(i.get("ts") or 0) < TTL]
+    if not isinstance(items, list):
+        return []
+    # A hand-edited or half-written file must not stop the watcher: step() runs this on every change.
+    out = []
+    for i in items:
+        if not isinstance(i, dict) or not isinstance(i.get("text"), str):
+            continue
+        try:
+            ts = float(i.get("ts") or 0)
+        except (TypeError, ValueError):
+            continue
+        if now - ts < TTL:
+            out.append(i)
+    return out
 
 
 def add(text: str, path: Path | None = None, now: float | None = None) -> bool:
