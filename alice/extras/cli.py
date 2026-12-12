@@ -50,7 +50,11 @@ def brief_cmd(argv: list[str]) -> int:
     if "--install" in argv:
         i = argv.index("--install")
         at = argv[i + 1] if len(argv) > i + 1 and ":" in argv[i + 1] else "08:00"
-        t = brief.install(at, weekdays_only="--weekdays" in argv)
+        try:
+            t = brief.install(at, weekdays_only="--weekdays" in argv)
+        except ValueError as e:
+            console.print(str(e), markup=False)
+            return 2
         console.print(_("[green]set up:[/] {summary}", summary=escape(t.summary())))
         return 0
     cfg = load_config()
@@ -66,7 +70,11 @@ def report_cmd(argv: list[str]) -> int:
     if "--install" in argv:
         i = argv.index("--install")
         at = argv[i + 1] if len(argv) > i + 1 and ":" in argv[i + 1] else "20:00"
-        t = report.install(at)
+        try:
+            t = report.install(at)
+        except ValueError as e:
+            console.print(str(e), markup=False)
+            return 2
         console.print(_("[green]set up:[/] {summary}", summary=escape(t.summary())))
         return 0
     days = 7
