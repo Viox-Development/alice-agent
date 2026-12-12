@@ -189,7 +189,7 @@ def test_live_mutes_leaked_internal_note(monkeypatch):
     s = LiveSession(cfg, agent, log=logs.append, connect=lambda url, **k: ws, out_factory=lambda: out)
     s.converse("selam", queue.Queue(), threading.Event())
     assert out.chunks == [b"\x01\x00" * 10]  # thought and internal note were not played; the next turn was
-    assert any("iç not susturuldu" in line for line in logs)
+    assert any("internal note muted" in line for line in logs)
 
 
 def test_live_tool_timeout_answers_model(monkeypatch):
@@ -412,7 +412,7 @@ def test_live_falls_back_without_extras_when_model_rejects_them(monkeypatch):
     s, logs = _session(connect, live_affective=True, live_proactive=True)
     s._open()
     assert s.model == "m1" and "v1alpha" in urls[0] and "v1beta" in urls[1]
-    assert any("desteklenmiyor" in line for line in logs)
+    assert any("not supported" in line for line in logs)
     urls.clear()
     s._open()  # a model that rejected it once is not tried again
     assert len(urls) == 1 and "v1beta" in urls[0]
@@ -564,7 +564,7 @@ def test_filler_plays_when_model_calls_a_tool_silently(monkeypatch, tmp_path):
     s.FILL_AFTER = 0.05  # the tool takes longer than this: a filler is played (not for a tool that finishes right away)
     s.converse("Ankara'da hava nasıl", queue.Queue(), threading.Event())
     assert out.chunks[0] == b"\x05\x00" * 50  # a filler was played while the tool was running
-    assert sum("dolgu" in line for line in logs) == 1  # not played again for a second tool in the same turn
+    assert sum("filler played" in line for line in logs) == 1  # not played again for a second tool in the same turn
 
 
 def test_no_filler_after_model_already_spoke():
@@ -665,3 +665,16 @@ def test_live_single_turn_waits_for_model_after_tool_result(monkeypatch):
     s.single_turn = True
     s.converse("kurulumu yap", queue.Queue(), threading.Event())
     assert any("Kurulum bitti." in line for line in logs)  # the rest was heard, then it closed
+
+
+def test_heard_line_is_english_and_still_read_by_the_log_readers(tmp_path):
+    # #480: "live [model] heard: ... | answer: ..." must still be found by evals, mood and the morning habits.
+    from alice import anticipate, evals, mood
+
+    line = "2026-12-12 08:15:02 live [gemini-x] heard: Alice, hava nasıl? | answer: Güneşli. tools: weather"
+    path = tmp_path / "voice.log"
+    path.write_text(line + "\n", encoding="utf-8")
+    assert [h.strip() for h in mood.heard_lines(path, 0)] == ["Alice, hava nasıl?"]
+    m = anticipate._LINE.match(line)  # noqa: SLF001
+    assert m is not None and m.group(4) == "Alice, hava nasıl?"
+    assert any(rx.search(line) and rx.search(line).group(1) == "Alice, hava nasıl?" for rx in evals._LOG_RX)  # noqa: SLF001

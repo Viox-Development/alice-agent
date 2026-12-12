@@ -78,7 +78,7 @@ def test_gemini_must_hear_alice_in_selective_mode(monkeypatch):
         return out.chunks, logs
 
     chunks, logs = run("Alışacak, alışacak.")
-    assert chunks == [] and any("duymadı" in line for line in logs)
+    assert chunks == [] and any("did not hear 'Alice'" in line for line in logs)
     chunks, _ = run("Alice saat kaç")
     assert chunks == [b"\x01\x00" * 100]
 
@@ -136,7 +136,7 @@ def test_foreign_or_junk_answer_is_muted(monkeypatch):
         s.names = lambda: []
         s.ANSWER_WAIT = 0.5  # the fake connection may answer before the tool result: avoids a 20 s wait
         s.converse("nasılsın", queue.Queue(), threading.Event())
-        assert any("susturuldu" in line for line in logs), said
+        assert any("muted:" in line for line in logs), said
 
 
 def test_claim_without_tool_result_gets_corrected(monkeypatch):
@@ -151,7 +151,7 @@ def test_claim_without_tool_result_gets_corrected(monkeypatch):
     s.converse("temayı yeşil yap", queue.Queue(), threading.Event())
     notes = [m for m in ws.sent if "clientContent" in m and "system note" in json.dumps(m, ensure_ascii=False)]
     assert len(notes) == 1  # once: the correction itself is not corrected again
-    assert any("doğrulanmamış iddia" in line for line in logs)
+    assert any("unverified claim" in line for line in logs)
 
 
 def test_claim_backed_by_tool_result_is_left_alone(monkeypatch):

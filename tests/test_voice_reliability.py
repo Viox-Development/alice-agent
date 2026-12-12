@@ -274,7 +274,7 @@ def test_dropped_connection_ends_session_instead_of_hanging(monkeypatch):
     t0 = time.monotonic()
     s.converse("selam", queue.Queue(), threading.Event())
     assert time.monotonic() - t0 < 5
-    assert any("bağlantı bitti" in m for m in logs) and any("live kapandı" in m for m in logs)
+    assert any("live connection ended" in m for m in logs) and any("live closed" in m for m in logs)
 
 
 def test_task_control_error_is_returned_to_model_not_raised(monkeypatch):

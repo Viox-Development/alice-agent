@@ -730,24 +730,24 @@ class LiveSession:
                 try:
                     ws = connect((URL_ALPHA if extras else URL).format(key=self.key), open_timeout=8, max_size=None)
                 except Exception as e:  # noqa: BLE001
-                    raise LiveError(f"bağlanılamadı: {e}") from e
+                    raise LiveError(f"could not connect: {e}") from e
                 try:
                     ws.send(json.dumps(self._setup(model, extras)))
                     msg = decode(ws.recv(timeout=10))
                     if "setupComplete" in msg:
                         self.model = model
                         return ws
-                    errors.append(f"{model}{' (duygulu)' if extras else ''}: {str(msg)[:120]}")
+                    errors.append(f"{model}{' (affective)' if extras else ''}: {str(msg)[:120]}")
                 except Exception as e:  # noqa: BLE001 - no model/turned off, or it doesn't support the feature
-                    errors.append(f"{model}{' (duygulu)' if extras else ''}: {e}")
+                    errors.append(f"{model}{' (affective)' if extras else ''}: {e}")
                 if extras:
                     self._no_extras.add(model)  # it did not open with these features: don't try them in later sessions
-                    self.log(f"live {model}: duygulu konuşma/proactive audio desteklenmiyor, onlarsız açılıyor")
+                    self.log(f"live {model}: affective dialog/proactive audio not supported, opening without them")
                 try:
                     ws.close()
                 except Exception:  # noqa: BLE001
                     pass
-        raise LiveError("; ".join(errors) or "live modeli yok")
+        raise LiveError("; ".join(errors) or "no live model")
 
     def prefetch(self, owner: Any = None) -> None:
         """Start opening the connection as soon as speech ends (alongside the wake check): saves ~0.8 s.
@@ -832,7 +832,7 @@ class LiveSession:
             except Exception:  # noqa: BLE001
                 local = None
             if local:
-                self.log(f"live ilk cümle yerel dökümle: {local}")
+                self.log(f"live first sentence from the local transcript: {local}")
                 first_text, first_audio = local, b""
         out = self._out_factory()
         ui = LiveUI(self.agent.ui)
@@ -848,7 +848,7 @@ class LiveSession:
         state = {"active": time.monotonic(), "said": [], "heard": [], "mute": False, "framed": True, "cur": "",
                  "pending": True, "wake_gate": bool(need_wake and first_audio), "held": [], "ended": ended}
         self.hushed = False
-        self.log(f"live açıldı [{self.model}]")
+        self.log(f"live opened [{self.model}]")
         state["hud"], state["hud_detail"] = "listen", ""
 
         def hud() -> None:  # listening/speaking/working on the island; a HUD error must not break the conversation
@@ -893,7 +893,7 @@ class LiveSession:
             if verdict is None and not final:
                 return True
             if verdict is False and final:
-                self.log(f"live: Gemini 'Alice' duymadı ({''.join(state['heard'])[:120]!r}), cevap verilmedi")
+                self.log(f"live: Gemini did not hear 'Alice' ({''.join(state['heard'])[:120]!r}), not answered")
                 self._corrected("[gemini duymadı] " + "".join(state["heard"])[:120])
                 state["mute"] = True
                 out.clear()
@@ -917,7 +917,7 @@ class LiveSession:
                         if sc.get("interrupted"):
                             out.clear()
                             state["cut"] = True
-                            self.log("live araya girildi (kullanıcı konuştu ya da gürültü)")
+                            self.log("live interrupted (the user spoke, or noise)")
                             self._note_cut(ws, state, out)
                         for part in (sc.get("modelTurn") or {}).get("parts", []):
                             data = (part.get("inlineData") or {}).get("data")
@@ -927,7 +927,7 @@ class LiveSession:
                                 if state.get("asked") and not state.get("spoke"):
                                     state["spoke"] = True  # time from the user's last words to the first sound
                                     wait = time.monotonic() - state["asked"]
-                                    self.log(f"live cevap gecikmesi: {wait:.1f} sn")
+                                    self.log(f"live answer delay: {wait:.1f} s")
                                     self._latency(wait, state, ui)
                                 pcm = base64.b64decode(data)
                                 if not state.get("recv"):
@@ -953,7 +953,7 @@ class LiveSession:
                                 self.hushed = True  # "Alice sus" (be quiet), "sana demedim" (I wasn't talking to you): go quiet at once and close the session
                                 state["mute"] = True
                                 out.clear()
-                                self.log(f"live susturuldu: {state['cur'][-80:]}")
+                                self.log(f"live hushed: {state['cur'][-80:]}")
                                 done.set()
                                 break
                             state["asked"], state["spoke"], state["pending"] = time.monotonic(), False, True
@@ -967,12 +967,12 @@ class LiveSession:
                             state["said"].append(t)
                             state["answered"] = True
                             said = "".join(state["said"]).strip()
-                            why = ("iç not" if looks_internal(said) else "boş çıktı" if len(said) >= 3 and junk(said)
-                                   else "Türkçe değil" if len(said) >= 12 and foreign(said, getattr(self, "speech_lang", None)) else "")
+                            why = ("internal note" if looks_internal(said) else "junk output" if len(said) >= 3 and junk(said)
+                                   else "wrong language" if len(said) >= 12 and foreign(said, getattr(self, "speech_lang", None)) else "")
                             if not state["mute"] and why:
                                 state["mute"] = True  # don't play the rest of this turn
                                 out.clear()
-                                self.log(f"live {why} susturuldu: {said[-160:]}")
+                                self.log(f"live {why} muted: {said[-160:]}")
                         if sc.get("turnComplete") and not done.is_set() and not wake_ok(final=True, end=True):
                             break
                         if sc.get("turnComplete"):
@@ -982,7 +982,7 @@ class LiveSession:
                             # it used to look at the text accumulated over the whole session.
                             state["cur"] = ""
                             if getattr(out, "underruns", 0):
-                                self.log(f"live ses takıldı: {out.underruns} kez")
+                                self.log(f"live audio stuttered: {out.underruns} times")
                                 out.underruns = 0
                             self._flush_log(state, ui)
                             state["mute"] = False
@@ -1002,7 +1002,7 @@ class LiveSession:
                         break
             except Exception as e:  # noqa: BLE001 - the connection closed
                 if not done.is_set():
-                    self.log(f"live bağlantı bitti: {e}")
+                    self.log(f"live connection ended: {e}")
             finally:
                 done.set()
                 calls.put(None)
@@ -1107,10 +1107,10 @@ class LiveSession:
             if isinstance(task_state, dict) and (task_state.get("task_hooks") or {}).get("say") is say:
                 task_state.pop("task_hooks", None)
             if getattr(out, "dead", None) is not None:
-                self.log(f"live ses çıkışı açılamadı: {out.dead}")
+                self.log(f"live could not open the audio output: {out.dead}")
             state["hud"] = None
             hud()
-            self.log("live kapandı")
+            self.log("live closed")
 
     HOLD_BYTES = 24000 * 2 * 3 // 2  # selective mode: buffer max ~1.5 s while the "Alice" transcript is awaited
 
@@ -1155,7 +1155,7 @@ class LiveSession:
         errors = turn.get("errors") or []
         why = (f"tools failed ({'; '.join(errors)[:300]})" if errors else "no tool was called"
                if not turn.get("calls") else "the tool doing the job did not return success")
-        self.log(f"live doğrulanmamış iddia ({why}): {said[-160:]}")
+        self.log(f"live unverified claim ({why}): {said[-160:]}")
         if not send:
             return
         note = ((f"[system note, not the user's words] You just said '{m.group(0)}' but in this request {why}. "
@@ -1222,7 +1222,7 @@ class LiveSession:
             # From the user's last word to the first sound: wake-up, transcript, connection and pre-buffer included.
             # The old measure excluded these (its median of 0.9 s was shorter than what the user actually heard).
             e2e = time.monotonic() - ended + getattr(AudioOut, "PREBUFFER", 0.0)
-            self.log(f"live uçtan uca gecikme: {e2e:.1f} sn")
+            self.log(f"live end-to-end latency: {e2e:.1f} s")
         try:
             latency.record("canlı", wait, model=getattr(self, "model", ""), tools=bool(getattr(ui, "tools", None)),
                            filler=bool(state.get("filled")) and state.get("filled") == state.get("asked"),
@@ -1248,7 +1248,7 @@ class LiveSession:
         except Exception:  # noqa: BLE001
             return
         state["said"] = [(heard + " …(interrupted)").strip()]  # the heard part also goes into the record
-        self.log(f"live söz kesildi: cevabın {len(heard)}/{len(said)} karakteri duyuldu")
+        self.log(f"live cut off: {len(heard)}/{len(said)} characters of the answer were played")
 
     def fillers(self):
         """Ready-made phrases in Live's current voice (a new set if the voice changes in Ayarlar)."""
@@ -1289,7 +1289,7 @@ class LiveSession:
             state["filled"], state["filled_at"] = state.get("asked"), time.monotonic()
             state["fills"] = state.get("fills", 0) + 1
             out.put(pcm)
-            self.log(f"live dolgu çalındı ({name})")
+            self.log(f"live filler played ({name})")
 
     def _run_background(self, ws, fc: dict[str, Any]) -> None:
         name = fc.get("name", "")
@@ -1315,7 +1315,7 @@ class LiveSession:
         turn = getattr(self, "_turn", None)
         if isinstance(turn, dict):
             turn["ok"] = turn.get("ok", 0) + 1  # "başlattım" (I started it) is accurate
-        self.log(f"live arka plan işi başladı: {name} {json.dumps(args, ensure_ascii=False)[:160]}")
+        self.log(f"live background job started: {name} {json.dumps(args, ensure_ascii=False)[:160]}")
 
         def run() -> None:
             try:
@@ -1330,7 +1330,7 @@ class LiveSession:
                 text = res.text[:3000]
             except Exception as e:  # noqa: BLE001
                 text = f"ERROR {type(e).__name__}: {e}"
-            self.log(f"live arka plan işi bitti: {name}: {text[:300]}")
+            self.log(f"live background job finished: {name}: {text[:300]}")
             try:
                 self._deliver(name, text, ws)
             finally:
@@ -1386,7 +1386,7 @@ class LiveSession:
         if getattr(self, "_thinking", 0):
             respond(("The previous question is still being thought about; don't call think again. Answer this question "
                     "briefly yourself or tell the user to wait a little."))
-            self.log(f"live think atlandı (önceki sürüyor): {question[:120]}")
+            self.log(f"live think skipped (the previous one is still running): {question[:120]}")
             return
         self._thinking = getattr(self, "_thinking", 0) + 1
         with self._bg_lock:
@@ -1409,7 +1409,7 @@ class LiveSession:
         def too_slow() -> None:
             respond(("Thinking is taking long; tell the user briefly that it will take a bit longer. I'll write you the "
                     "answer separately when it comes; say it then."))
-            self.log("live think zaman aşımı: cevap gelince konuşmaya yazılacak")
+            self.log("live think timed out: the answer will be added to the conversation when it comes")
             release()
 
         timer = threading.Timer(self.think_timeout, too_slow)
@@ -1425,10 +1425,10 @@ class LiveSession:
         try:
             try:
                 answer = self.think_answer(question, context)
-                self.log(f"live think cevabı ({time.monotonic() - t0:.1f} sn): {answer[:200]}")
+                self.log(f"live think answer ({time.monotonic() - t0:.1f} s): {answer[:200]}")
                 text = "Answer (say it in your own voice without changing its meaning; you may shorten it but don't add anything): " + answer
             except Exception as e:  # noqa: BLE001
-                self.log(f"live think hata: {e}")
+                self.log(f"live think error: {e}")
                 text = f"ERROR: could not think it through ({type(e).__name__}). Give your short answer yourself and say if you're unsure."
             timer.cancel()
             with lock:
@@ -1438,7 +1438,7 @@ class LiveSession:
                 return
             if time.monotonic() - t0 > THINK_STALE:
                 # An answer arriving minutes later was read out at an unrelated moment: don't say it.
-                self.log(f"live think cevabı çok geç geldi ({time.monotonic() - t0:.0f} sn), söylenmedi")
+                self.log(f"live think answer came too late ({time.monotonic() - t0:.0f} s), not said")
                 return
             try:  # the timeout answer had already gone out: send the result as a new message
                 ws.send(json.dumps({"clientContent": {"turns": [{"role": "user", "parts": [{"text": (
@@ -1489,9 +1489,9 @@ class LiveSession:
                 from alice.providers import jev_route
 
                 chain, r = jev_route.voice_chain(router, self.cfg, question, chain, log=self.log)
-                self.log(f"live think yönlendirme: {r.tier} ({r.reason}) -> {chain[0]}")
+                self.log(f"live think routing: {r.tier} ({r.reason}) -> {chain[0]}")
             except Exception as e:  # noqa: BLE001
-                self.log(f"live think yönlendirme hatası: {e}")
+                self.log(f"live think routing error: {e}")
         router.role_overrides[self.THINK_ROLE] = chain  # as in council.py: temp role, own chain
         return self.THINK_ROLE
 
@@ -1505,7 +1505,7 @@ class LiveSession:
         job: dict[str, Any] = {"call": call, "done": threading.Event()}
         self._tools_q.put(job)
         if not job["done"].wait(self.TOOL_TIMEOUT + 1):
-            self.log(f"live araç takıldı, araçlar yeni iş parçacığına geçti: {call['function']['name']}")
+            self.log(f"live tool stuck, tools moved to a new thread: {call['function']['name']}")
             self._tools_q = None
             state = getattr(getattr(self.agent, "ctx", None), "state", None)
             if isinstance(state, dict):
@@ -1565,21 +1565,21 @@ class LiveSession:
         last = turn.get("last")
         repeatable = any(w in str(args.get("action", "")) for w in ("scroll", "key", "wait", "press", "screenshot"))
         if last and last[0] == key and time.monotonic() - last[1] < 5 and not repeatable:
-            self.log(f"live aynı araç çağrısı tekrarlandı, çalıştırılmadı: {name}")
+            self.log(f"live same tool call repeated, not run: {name}")
             return ("You made exactly this call a moment ago; it was not run again. The previous result: " + last[2][:1500]
                     + "\nDon't call the same tool again; answer the user based on this result.")
         # Even with other calls in between, the same read must not run twice in one request (voice.log:
         # Get-Volume, Downloads listing 5-6 times a minute). State-changing actions (click, type) skip this check.
         seen = turn.setdefault("seen", {})
         if key in seen and not repeatable and read_only(name, args):
-            self.log(f"live aynı okuma bu istekte tekrarlandı, çalıştırılmadı: {name}")
+            self.log(f"live same read repeated in this request, not run: {name}")
             return ("You already did this read in this request; the result hasn't changed: " + seen[key][:1500]
                     + "\nTry another way or tell the user what you found.")
         turn["n"] += 1
         budget = int(getattr(self, "tool_budget", 10))
         if turn["n"] > budget:
             if turn["n"] == budget + 1:
-                self.log(f"live araç sınırı: bu istekte {budget} araç çağrıldı, model kullanıcıya dönmeye zorlandı")
+                self.log(f"live tool limit: {budget} tools called in this request, the model was made to answer the user")
             return ((f"STOP: you reached the limit of {budget} tool calls for this request; the tool was NOT RUN. Don't call "
                     "more tools. Now tell the user in one or two sentences what you found and what didn't work, and ask "
                     "whether to continue."))
@@ -1610,13 +1610,13 @@ class LiveSession:
         if not self._is_read(fc) and foreign(user, getattr(self, "speech_lang", None)):
             # A misheard sentence (game, video, another language) must not turn into an action: starting Unciv,
             # opening a song, pressing Install all used to happen this way. Reads are allowed.
-            self.log(f"live dil kapısı: Türkçe olmayan istekle {fc.get('name')} çalıştırılmadı: {user[:120]}")
+            self.log(f"live language gate: {fc.get('name')} not run for a request in another language: {user[:120]}")
             self._reply(ws, fc, ("NOT DONE: the speech heard isn't in the user's language or wasn't understood; most likely it wasn't "
                                 "said to you (game/video/someone else). Say nothing, stay silent."))
             return
         wrong = self._wrong_target(fc)
         if wrong:
-            self.log(f"live hedef pencere uyuşmadı: {wrong[:160]}")
+            self.log(f"live target window did not match: {wrong[:160]}")
             self._reply(ws, fc, wrong)
             return
         if fc.get("name") in self.BACKGROUND:
@@ -1632,7 +1632,7 @@ class LiveSession:
                 res = self.agent._execute_calls([call])[0]
             except Exception as e:  # noqa: BLE001 - error escaped converse; the old path re-ran the first sentence
                 res = ToolResult(f"ERROR {type(e).__name__}: {e}", is_error=True)
-            self.log(f"live görev kontrolü {json.dumps(fc.get('args') or {}, ensure_ascii=False)}: {res.text[:120]}")
+            self.log(f"live task control {json.dumps(fc.get('args') or {}, ensure_ascii=False)}: {res.text[:120]}")
             try:
                 ws.send(json.dumps({"toolResponse": {"functionResponses": [
                     {"id": fc.get("id"), "name": "task_control", "response": {"result": res.text}}]}}))
@@ -1654,7 +1654,7 @@ class LiveSession:
                 pass
 
         def too_slow() -> None:
-            self.log(f"live araç zaman aşımı: {fc.get('name')} {json.dumps(fc.get('args') or {}, ensure_ascii=False)[:120]}")
+            self.log(f"live tool timed out: {fc.get('name')} {json.dumps(fc.get('args') or {}, ensure_ascii=False)[:120]}")
             respond(f"ERROR: the tool did not finish within {self.TOOL_TIMEOUT:.0f} s; the job was NOT done. Tell the user "
                     "briefly that it didn't happen (don't say it's done); try another way (e.g. computer_task).")
 
@@ -1674,7 +1674,7 @@ class LiveSession:
         name = fc.get("name", "")
         # Every result goes to the log: it used to record only 4 tools (37 results for 361 calls), so replies
         # based on flight/window/command results could not be verified.
-        self.log(f"live araç sonucu {name} [{fc.get('id') or '-'}] {'hata' if res.is_error else 'tamam'}: "
+        self.log(f"live tool result {name} [{fc.get('id') or '-'}] {'error' if res.is_error else 'ok'}: "
                  f"{text[:200].replace(chr(10), ' | ')}")
         fails = turn.setdefault("fails", {})
         if res.is_error and "reddetti" in text:
@@ -1721,7 +1721,7 @@ class LiveSession:
             from alice.evals import record_feedback
 
             record_feedback(user, reply, note=_("right after, the user said: {heard}", heard=heard[:200]), source="ses-düzeltme")
-            self.log(f"live düzeltme test setine eklendi: {user[:80]!r} -> {heard[:80]!r}")
+            self.log(f"live correction added to the test set: {user[:80]!r} -> {heard[:80]!r}")
         except Exception:  # noqa: BLE001 - a recording error must not break the conversation
             pass
 
@@ -1752,9 +1752,9 @@ class LiveSession:
             said = "[unverified] " + said
         if heard or said or ui.tools:
             tools = f" tools: {', '.join(ui.tools)}" if ui.tools else ""
-            self.log(f"live [{self.model}] duyulan: {heard} | cevap: {said}{tools}")
+            self.log(f"live [{self.model}] heard: {heard} | answer: {said}{tools}")
         if state.pop("cut", False) and not heard:
-            self.log("live boş kesme: söz kesildi ama kullanıcıdan söz duyulmadı (yankı ya da gürültü)")
+            self.log("live empty cut-off: the answer was cut but no speech came from the user (echo or noise)")
         history = getattr(self, "_history", [])
         if heard and history and correction(heard):
             self._record_correction(history[-1], heard)
