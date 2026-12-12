@@ -40,11 +40,13 @@ def all_notes() -> list[Note]:
     if not path().exists():
         return []
     out = []
-    for line in path().read_text(encoding="utf-8").splitlines():
+    # errors="replace": one corrupt byte in a half-written line (crash, power cut) used to make every note
+    # unreadable with UnicodeDecodeError. A line that is JSON but not a note object is skipped like a broken one.
+    for line in path().read_text(encoding="utf-8", errors="replace").splitlines():
         try:
             d = json.loads(line)
             out.append(Note(float(d["ts"]), str(d["text"])))
-        except (ValueError, KeyError):
+        except (ValueError, KeyError, TypeError):
             continue
     return out
 
