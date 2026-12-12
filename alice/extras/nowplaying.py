@@ -15,7 +15,6 @@ import shutil
 import subprocess
 import sys
 import threading
-import time
 from typing import Any, Callable
 
 STATUS = {4: "playing", 5: "paused", 3: "stopped", 2: "changing", 1: "opened", 0: "closed"}
@@ -191,8 +190,9 @@ class Watcher:
             while not self._stop.wait(self.every):
                 try:
                     self.tick()
-                except Exception:  # noqa: BLE001
-                    time.sleep(self.every)
+                except Exception:  # noqa: BLE001 - back off one more interval, but wake at once on stop()
+                    if self._stop.wait(self.every):
+                        break
 
         threading.Thread(target=loop, daemon=True, name="alice-nowplaying").start()
         return self
