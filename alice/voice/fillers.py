@@ -81,7 +81,9 @@ class Fillers:
             pcm = None
         if pcm:
             self._mem[(tone, text)] = pcm
-        return pcm
+        elif pcm is not None:  # an empty .wav left by an older version: delete it so warm() makes it again
+            f.unlink(missing_ok=True)
+        return pcm or None
 
     def get(self, kind: str = "tool", tone: str = "calm") -> bytes | None:
         """PCM to be played (24 kHz). The same sentence does not repeat consecutively. If the voice for that tone does not exist yet, plays the calm one."""
@@ -119,9 +121,19 @@ class Fillers:
                         audio = self.synth(text, tone)
                     except Exception:  # noqa: BLE001 - quota/network: retry in the next session
                         return
+                    if audio is None or not audio.pcm:
+                        # An empty answer used to be saved as an empty .wav: _load() never plays it and warm() never
+                        # replaces it (the file exists), so that phrase stayed silent for good.
+                        continue
                     tmp = self._file(text, tone).with_suffix(".tmp")
-                    audio.save(tmp)
-                    tmp.replace(self._file(text, tone))
+                    try:
+                        audio.save(tmp)
+                        tmp.replace(self._file(text, tone))
+                    except OSError:  # disk full or read-only: no half-written .tmp left behind, retry next session
+                        tmp.unlink(missing_ok=True)
+                        return
+            except OSError:
+                return  # the folder cannot be created: play nothing extra, try again next session
             finally:
                 self._warming = False
 

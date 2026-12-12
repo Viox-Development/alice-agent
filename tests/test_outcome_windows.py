@@ -281,3 +281,24 @@ def test_watch_gives_dialog_advice_only_for_real_dialogs(title, monkeypatch):
     wins[2] = {"title": title, "cls": "Chrome_WidgetWin_1", "pid": 6}
     note = w.note(sleep=lambda s: None)
     assert f"new window '{title}'" in note and "Enter/OK blindly" not in note
+
+
+# ------------------------------------------------------------------ _win32()
+
+
+def test_win32_hands_back_ctypes_wintypes_and_user32(monkeypatch):
+    """The one place that reaches Windows: ctypes, its wintypes and user32 from ctypes.windll. Off Windows ctypes has
+    no windll, so a stand-in is set for this test only."""
+    import ctypes
+    import ctypes.wintypes
+
+    user32 = object()
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=user32), raising=False)
+    assert outcome._win32() == (ctypes, ctypes.wintypes, user32)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has ctypes.windll")
+def test_win32_fails_off_windows_so_callers_guard_it_with_is_win():
+    """Every caller checks IS_WIN first; calling it elsewhere fails instead of returning a half-working desktop."""
+    with pytest.raises(AttributeError):
+        outcome._win32()

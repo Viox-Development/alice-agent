@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from alice.i18n import _, spoken
+from alice.i18n import _, language, spoken
 from alice.config import alice_home
 from alice.voice.tone import EMOTIONS, NAMES_TR
 
@@ -70,10 +70,11 @@ def run_audition(engines: list, emotions: list[str] | None = None, out: Path | N
                             if q.daily:
                                 exhausted.add(provider)
                             break
-                        emit(f"  {q}; bekleniyor")
+                        emit("  " + _("{error}; waiting", error=q))
                         sleep(q.retry_after + 1)
                     except Exception as e:
-                        err = str(e).splitlines()[0][:160]
+                        # An error with no message ("TimeoutError()") used to raise IndexError and end the whole run.
+                        err = (str(e).strip().splitlines() or [type(e).__name__])[0][:160]
                         break
                 if err is not None:
                     emit("  " + _("skipped: {error}", error=err))
@@ -88,10 +89,14 @@ def run_audition(engines: list, emotions: list[str] | None = None, out: Path | N
         old = json.loads(meta.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         old = {}
-    for name, row in old.items():
-        merged = results.setdefault(name, {})
+    # A results.json that is not {name: {emotion: file}} (edited by hand, cut short) used to stop the run with
+    # AttributeError after all the samples were made; its broken rows and entries are skipped.
+    for name, row in (old.items() if isinstance(old, dict) else ()):
+        if not isinstance(row, dict):
+            continue
+        merged = results.setdefault(str(name), {})
         for emo, f in row.items():
-            if emo not in merged or merged[emo].startswith("!"):
+            if isinstance(f, str) and (emo not in merged or merged[emo].startswith("!")):
                 merged[emo] = f
     meta.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
     page = out / "index.html"
@@ -100,7 +105,7 @@ def run_audition(engines: list, emotions: list[str] | None = None, out: Path | N
 
 
 def render(results: dict[str, dict[str, str]], emotions: list[str]) -> str:
-    head = "".join(f"<th>{_(NAMES_TR[e])}<div class=s>{html.escape(spoken(SAMPLES[e]))}</div></th>" for e in emotions)
+    head = "".join(f"<th>{html.escape(_(NAMES_TR[e]))}<div class=s>{html.escape(spoken(SAMPLES[e]))}</div></th>" for e in emotions)
     rows = []
     for name, row in results.items():
         cells = []
@@ -114,8 +119,8 @@ def render(results: dict[str, dict[str, str]], emotions: list[str]) -> str:
                 cells.append(f'<td class=err>{html.escape(f[1:80]) if f else "-"}</td>')
         rows.append(f"<tr><td><b>{html.escape(name)}</b><code>alice voice use {html.escape(name)}</code></td>"
                     f"{''.join(cells)}</tr>")
-    return f"""<!doctype html><html lang="tr"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>ALICE ses seçimi</title>
+    return f"""<!doctype html><html lang="{language()}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(_("ALICE voice selection"))}</title>
 <style>
 :root{{--bg:#faf9f7;--fg:#222;--mut:#777;--line:#e4e1dc}}
 @media (prefers-color-scheme:dark){{:root{{--bg:#1c1b1a;--fg:#eee;--mut:#999;--line:#333}}}}
@@ -124,8 +129,8 @@ table{{border-collapse:collapse;width:100%}} td,th{{border-bottom:1px solid var(
 th .s{{font-weight:400;color:var(--mut);font-size:12px;margin-top:4px}} code{{display:block;color:var(--mut);font-size:12px;margin-top:4px}}
 audio{{width:190px}} .err{{color:#c55;font-size:12px}} .wrap{{overflow-x:auto}}
 </style></head><body>
-<h1>ALICE için ses seç</h1>
-<p>Her satır bir aday. Aynı cümleleri farklı tonlarda dinle; beğendiğinin altındaki komutu çalıştır.
-Yerel motorlar (xtts, chatterbox) bulut sesinden klonlar: ne kadar benzediklerine de kulak ver.</p>
-<div class=wrap><table><tr><th>aday</th>{head}</tr>{''.join(rows)}</table></div>
+<h1>{html.escape(_("Pick a voice for ALICE"))}</h1>
+<p>{html.escape(_("Each row is a candidate. Listen to the same sentences in different tones and run the command under the one you like."))}
+{html.escape(_("Local engines (xtts, chatterbox) clone the cloud voice: listen to how close they come, too."))}</p>
+<div class=wrap><table><tr><th>{html.escape(_("candidate"))}</th>{head}</tr>{''.join(rows)}</table></div>
 </body></html>"""
