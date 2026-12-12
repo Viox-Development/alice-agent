@@ -8,6 +8,7 @@ There used to be "live response latency" lines in voice.log, but they were scatt
 from __future__ import annotations
 
 import json
+import math
 import statistics
 import threading
 import time
@@ -53,9 +54,19 @@ def load(days: float = 7) -> list[dict[str, Any]]:
             r = json.loads(line)
         except ValueError:
             continue
-        if isinstance(r, dict) and r.get("ts", 0) >= cutoff and isinstance(r.get("s"), (int, float)):
-            rows.append(r)
+        # A hand-edited or half-written row ("ts": "x", no "kind", "s": true) used to stop summary() with a
+        # TypeError or KeyError, so `alice voice latency` and the weekly report failed for the whole file.
+        if not isinstance(r, dict) or not isinstance(r.get("kind"), str):
+            continue
+        ts, s = r.get("ts"), r.get("s")
+        if not _number(ts) or not _number(s) or ts < cutoff:
+            continue
+        rows.append(r)
     return rows
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and not math.isnan(value)
 
 
 def _p(values: list[float], q: float) -> float:
@@ -88,7 +99,7 @@ def weekly_report(now: float | None = None) -> str:
     marker = log_path().with_name("latency-report.json")
     try:
         last = float(json.loads(marker.read_text(encoding="utf-8")).get("last", 0))
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, TypeError):  # TypeError: {"last": null} or a list
         last = 0.0
     if not last:  # first startup: let a week accumulate
         try:

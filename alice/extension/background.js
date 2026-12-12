@@ -1,7 +1,7 @@
-// ALICE tarayıcı eklentisi: ALICE çekirdeğine yerel WebSocket'le bağlanır, gelen komutları senin sekmelerinde yapar.
-// Uzaktan hata ayıklama (CDP) kullanılmaz: Opera her açılışta izin sormaz, indirmeler ve tema ellenmez.
-// Protokol: ALICE -> {id, method, params}; eklenti -> {id, result} | {id, error}. Bağlanınca {hello}, 20 sn'de bir
-// {ping} (servis çalışanı uykuya dalmasın).
+// ALICE browser extension: connects to the ALICE core over a local WebSocket and runs the commands it gets in your tabs.
+// Remote debugging (CDP) is not used: Opera doesn't ask for permission on every start, downloads and theme are left alone.
+// Protocol: ALICE -> {id, method, params}; extension -> {id, result} | {id, error}. On connect {hello}, then {ping}
+// every 20 s (so the service worker doesn't fall asleep).
 
 const URL = "ws://127.0.0.1:9340/alice-ext";
 let ws = null;
@@ -58,7 +58,7 @@ chrome.runtime.onInstalled.addListener(() => connect());
 chrome.runtime.onMessage.addListener((m, _s, send) => { if (m === "state") send(state); });
 connect();
 
-// ------------------------------------------------------------------ sekmeler
+// ------------------------------------------------------------------ tabs
 function tabInfo(t) {
   return {id: t.id, windowId: t.windowId, index: t.index, title: t.title || "", url: t.url || t.pendingUrl || "",
           active: t.active, status: t.status};
@@ -102,7 +102,7 @@ const METHODS = {
   async focus({tabId}) { return focusTab(tabId); },
   async navigate({tabId, url, timeout}) {
     await chrome.tabs.update(tabId, {url});
-    await new Promise((r) => setTimeout(r, 150));  // "complete" eski sayfanınki olmasın
+    await new Promise((r) => setTimeout(r, 150));  // so "complete" isn't the old page's
     return waitLoad(tabId, timeout);
   },
   async create({url, timeout}) {
@@ -120,8 +120,8 @@ const METHODS = {
     const t = await focusTab(tabId);
     return chrome.tabs.captureVisibleTab(t.windowId, {format: "png"});
   },
-  // Dosyayı doğrudan indir: "nereye kaydedilsin" penceresi açılmaz (Opera'da o ayar açıkken ALICE Farklı Kaydet'te
-  // takılıyordu), İndirilenler'e iner. Bitene (ya da süre dolana) kadar bekler, son durumu döner.
+  // Download the file directly: no "where to save" dialog opens (with that setting on in Opera, ALICE got stuck in
+  // Save As), it lands in Downloads. Waits until it finishes (or the time runs out) and returns the last state.
   async download({url, timeout}) {
     const name = decodeURIComponent(url.split("?")[0].split("/").pop() || "").replace(/[^\w.\- ]/g, "_");
     const opts = {url, saveAs: false, conflictAction: "uniquify"};
@@ -161,11 +161,11 @@ const METHODS = {
   },
 };
 
-// ------------------------------------------------------------------ sayfanın içinde çalışanlar
-// executeScript bunları sayfaya metin olarak kopyalar: dışarıdaki hiçbir şeye dayanamazlar ve "function (...)" biçiminde
-// olmalılar (kısa yöntem söz dizimi "ad(...) {}" sayfada çalışmıyor, sessizce boş dönüyordu).
+// ------------------------------------------------------------------ functions that run inside the page
+// executeScript copies these into the page as text: they can't rely on anything outside and must be written as
+// "function (...)" (the short method syntax "name(...) {}" doesn't run in the page, it silently returned nothing).
 const PAGE = {
-  // alice/tools/browser.py SNAPSHOT_JS ile aynı seçici ve alanlar (test eşitliği denetler)
+  // Same selector and fields as SNAPSHOT_JS in alice/tools/browser.py (a test checks they match)
   snapshot: function (limit) {
     const sel = 'a[href],button,input:not([type=hidden]),textarea,select,summary,[role=button],[role=link],' +
                 '[role=tab],[role=menuitem],[role=checkbox],[role=option],[role=combobox],[role=textbox],' +
@@ -201,7 +201,7 @@ const PAGE = {
   text: function () { return document.body ? document.body.innerText : ''; },
   title: function () { return document.title; },
   viewport: function () { return {width: innerWidth, height: innerHeight}; },
-  // Öğenin (ya da id yoksa sayfanın) kutusu ve pencerenin ekrandaki yeri: ekranda gerçek tıklama ve HUD için.
+  // Box of the element (or of the page if there is no id) and the window's place on screen: for real clicks and the HUD.
   place: function (id) {
     let r = {left: 0, top: 0, width: 0, height: 0};
     if (id !== null && id !== undefined) {
@@ -227,7 +227,7 @@ const PAGE = {
     setTimeout(() => { el.style.outline = o; el.style.outlineOffset = f; }, 3000);
     return true;
   },
-  // Pencere arkadayken ya da küçültülmüşken: gerçek fare yerine sayfa olaylarıyla tıkla
+  // When the window is in the background or minimized: click with page events instead of the real mouse
   click: function (id, button, count) {
     const el = document.querySelector('[data-alice-id="' + id + '"]');
     if (!el) return {__error: "öğe [" + id + "] yok; sayfa değişmiş olabilir, snapshot ile yenile"};
@@ -245,7 +245,7 @@ const PAGE = {
     if (count === 2) el.dispatchEvent(new MouseEvent('dblclick', o));
     return true;
   },
-  // Playwright'ın fill'i gibi: alanı temizleyip yazar; React/Vue gibi çatılar değişikliği görür
+  // Like Playwright's fill: clears the field and types; frameworks like React/Vue see the change
   fill: function (id, text) {
     const el = document.querySelector('[data-alice-id="' + id + '"]');
     if (!el) return {__error: "öğe [" + id + "] yok; sayfa değişmiş olabilir, snapshot ile yenile"};
@@ -283,7 +283,7 @@ const PAGE = {
     el.dispatchEvent(new Event('change', {bubbles: true}));
     return opt.text;
   },
-  // Pencere arkadayken tuş: odaktaki öğeye klavye olayları; Enter formdaysa formu gönderir
+  // Key while the window is in the background: keyboard events to the focused element; Enter submits the form if in one
   key: function (key) {
     const el = document.activeElement || document.body;
     const o = {key, code: key, bubbles: true, cancelable: true, composed: true};
