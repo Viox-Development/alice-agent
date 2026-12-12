@@ -7,7 +7,9 @@ from __future__ import annotations
 import json
 import threading
 
-from alice.agent import ACK_SUMMARY, RUNNING_HEAD, SUMMARY_HEAD, Agent, NullUI
+import pytest
+
+from alice.agent import ACK_SUMMARY, RUNNING_HEAD, SUMMARY_HEAD, Agent, ArgsNotObject, NullUI, parse_args
 from alice.permissions import Permissions
 from alice.providers.router import AllProvidersFailed, Router, estimate_tokens
 from alice.session import NUDGE_PREFIX
@@ -103,15 +105,26 @@ def test_prepare_rejects_arguments_that_are_not_json(workdir):
     assert "not valid JSON" in res.text and "Try again" in res.text
 
 
-def test_prepare_rejects_json_that_is_not_an_object(workdir):
+@pytest.mark.parametrize("raw", ["[1, 2]", "7", '"a.txt"', "null", [1, 2], 7])
+def test_prepare_rejects_json_that_is_not_an_object(raw, workdir):
+    """Valid JSON of the wrong shape gets its own message: it used to be reported as "not valid JSON"."""
     agent, _, _ = make_agent(workdir)
-    for raw in ("[1, 2]", "7"):
-        res = agent._prepare(call("peek", raw))
-        assert isinstance(res, ToolResult) and res.is_error
-        assert "not valid JSON (arguments are not an object" in res.text
-    # Some providers send the arguments as a list instead of a string.
-    res = agent._prepare({"id": "c1", "type": "function", "function": {"name": "peek", "arguments": [1, 2]}})
-    assert isinstance(res, ToolResult) and res.is_error and "not an object" in res.text
+    # Some providers send the arguments as a list or number instead of a string.
+    res = agent._prepare({"id": "c1", "type": "function", "function": {"name": "peek", "arguments": raw}})
+    assert isinstance(res, ToolResult) and res.is_error
+    assert "must be a JSON object" in res.text and "not valid JSON" not in res.text
+
+
+def test_parse_args_wrong_shape_is_still_a_json_error():
+    """Callers that catch json.JSONDecodeError (the early-start check, the app's summary) keep working."""
+    for raw in ("[1]", [1]):
+        with pytest.raises(json.JSONDecodeError):
+            parse_args(raw)
+        with pytest.raises(ArgsNotObject):
+            parse_args(raw)
+    with pytest.raises(json.JSONDecodeError) as broken:
+        parse_args('{"a": ')
+    assert not isinstance(broken.value, ArgsNotObject)
 
 
 def test_prepare_takes_arguments_already_parsed_and_empty_ones(workdir):
