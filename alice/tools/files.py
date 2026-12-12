@@ -93,12 +93,12 @@ def _read_text(path: Path) -> str:
     raw = path.read_bytes()
     if raw.startswith(_UTF16_BOMS):
         return raw.decode("utf-16", errors="replace")
-    for enc in ("utf-8-sig", "cp1254", "latin-1"):
+    for enc in ("utf-8-sig", "cp1254"):
         try:
             return raw.decode(enc)
         except UnicodeDecodeError:
             continue
-    return raw.decode("utf-8", errors="replace")
+    return raw.decode("latin-1")  # maps every byte, so it never fails
 
 
 def file_encoding(path: Path) -> str:

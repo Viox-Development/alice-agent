@@ -320,3 +320,12 @@ def test_masaustu_penceresi_tarayici_sekmesiyle_karismaz(monkeypatch):
     assert appsmod._app_windows(apps.find("whatsapp_desktop")) == ["(7) WhatsApp"]
     monkeypatch.setattr("alice.tools.desktop.list_windows", lambda: ["(7) WhatsApp - Opera"])
     assert appsmod._app_windows(apps.find("whatsapp_desktop")) == []
+
+
+# ------------------------------------------------------------------------------- find by title or part of a name
+def test_find_by_exact_title_and_by_part_of_the_name():
+    reg = {"wa": apps.App(name="wa", title="WhatsApp Web"), "notes": apps.App(name="notes", title="Sticky Notes")}
+    assert apps.find("whatsapp web", apps=reg) is reg["wa"]
+    assert apps.find("ticky", apps=reg) is reg["notes"]
+    assert apps.find("ote", apps=reg) is reg["notes"]
+    assert apps.find("telegram", apps=reg) is None
