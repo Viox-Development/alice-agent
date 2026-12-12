@@ -3,7 +3,6 @@ make_tool's list, remove, failed install and argument checks."""
 
 from __future__ import annotations
 
-import time
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -39,8 +38,7 @@ def test_kairos_status_reads_and_the_rest_writes():
 def test_kairos_wake_pulls_the_next_wake_up_to_now(ctx):
     out = Kairos().run(ctx, "wake")
     st = kairos.load_state()
-    # kairos stores time.time(); datetime.now().timestamp() is cut to microseconds and can read a hair earlier.
-    assert st["forced"] is True and st["next"] <= time.time()
+    assert st["forced"] is True and st["next"] <= datetime.now().timestamp()
     assert "next tick" in out.text
 
 
