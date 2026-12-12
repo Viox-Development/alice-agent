@@ -1,4 +1,4 @@
-"""Oyun oturumu: oyunu oynarken kendisi öğrenir. Koda oyuna özel bilgi yazılmaz (bkz. docs/OYUN-OGRENME.md).
+"""Oyun oturumu: oyunu oynarken kendisi öğrenir. Koda oyuna özel bilgi yazılmaz (bkz. docs/GAME-LEARNING.md).
 
 Tek bir reflex çağrısı oyunu bilmez: her seferinde ekranı sıfırdan okur, önceki turu, oyunun arayüzünü ve stratejiyi
 hatırlamaz. Oturum bunları turlar ve oturumlar boyunca taşır:
