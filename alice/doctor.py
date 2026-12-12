@@ -254,7 +254,7 @@ def check_ocr(cfg) -> Check:
 
     return Check(name, "off", _("{why}; reflex works only with the accessibility tree", why=why),
                  _("ALICE installs missing packages itself on start; right now: {command}",
-                   command=install_command([])) if "paket" in why else "")
+                   command=install_command([])) if "package" in why else "")
 
 
 def run_all(cfg, cwd=None, network: bool = True) -> list[Check]:
