@@ -7,6 +7,7 @@ one-minute window, and stopping a HUD that is already gone or won't stop.
 from __future__ import annotations
 
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -149,6 +150,37 @@ def test_start_launches_now_and_keeps_watching():
         sv.stop()
     sv._thread.join(2)
     assert not sv._thread.is_alive() and procs[-1].terminated
+
+
+def test_stop_during_a_restart_still_terminates_the_new_hud():
+    entered, release = threading.Event(), threading.Event()
+    procs = []
+
+    def spawn(argv):
+        entered.set()
+        release.wait(5)  # the watcher thread is mid-restart when stop() comes in
+        procs.append(Proc())
+        return procs[-1]
+
+    sv = HudSupervisor(1, spawn=spawn)
+    watcher = threading.Thread(target=sv.check, args=(0.0,))
+    watcher.start()
+    assert entered.wait(5)
+    stopper = threading.Thread(target=sv.stop)
+    stopper.start()
+    time.sleep(0.05)
+    release.set()
+    watcher.join(5)
+    stopper.join(5)
+    assert sv.proc is None and len(procs) == 1 and procs[0].terminated
+
+
+def test_check_after_stop_starts_nothing():
+    procs = []
+    sv = HudSupervisor(1, spawn=lambda a: procs.append(Proc()) or procs[-1])
+    sv.stop()
+    sv.check(0.0)
+    assert procs == [] and sv.proc is None
 
 
 def test_stop_leaves_a_hud_that_already_exited_alone():
