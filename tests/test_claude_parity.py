@@ -138,7 +138,7 @@ def test_hooks_block_feedback_context_and_stop(workdir):
     first = provs["a"].calls[0]["messages"][-1]["content"]
     assert "[hook context]" in first and "kullanıcı Hayat" in first
     tools = [m for m in agent.messages if m["role"] == "tool"]
-    assert "[hook geri bildirimi]" in tools[0]["content"] and "lint: write_file" in tools[0]["content"]
+    assert "[hook feedback]" in tools[0]["content"] and "lint: write_file" in tools[0]["content"]
     assert "hook blocked this call" in tools[1]["content"] and "komut yasak" in tools[1]["content"]
     assert any(m.get("_nudge") and "testler kırık" in m["content"] for m in agent.messages)
 
