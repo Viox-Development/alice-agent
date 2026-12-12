@@ -82,7 +82,7 @@ def test_gate_load_needs_profile_package_and_model(tmp_path, monkeypatch):
     monkeypatch.setattr(sid, "available", lambda: False)
     sid.save_profile([[1.0, 0.0], [1.0, 0.1]])
     assert g.check(b"\1\0" * 16000) and g.active  # once enrolled from the app, it takes effect without a restart
-    assert "sherpa-onnx" in logs[-1] and "kontrol edilmedi" in g.last_note
+    assert "sherpa-onnx" in logs[-1] and "not checked" in g.last_note
     monkeypatch.setattr(sid, "available", lambda: True)
     assert g.check(b"\1\0" * 16000) and "no voice recognition model" in logs[-1]
     monkeypatch.setattr(sid, "Embedder", lambda: FakeEmbedder())
