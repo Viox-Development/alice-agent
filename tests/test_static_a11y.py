@@ -151,3 +151,49 @@ def test_switches_carry_their_title_as_their_name():
     src = (STATIC / "ui.js").read_text(encoding="utf-8")
     body = src[src.index("function switchEl("):src.index("function iconAct(")]
     assert 'b.setAttribute("aria-label", b.title);' in body
+
+
+class _Tablists(HTMLParser):
+    """Collects the buttons directly inside each role="tablist" element."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.lists: list[list[dict]] = []
+        self._depth: list[int] = []
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        a = {k: (v or "") for k, v in attrs}
+        if self._depth:
+            self._depth[-1] += 1
+            if tag == "button" and self._depth[-1] == 1:
+                self.lists[-1].append({**a, "line": self.getpos()[0]})
+        if a.get("role") == "tablist":
+            self.lists.append([])
+            self._depth.append(0)
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._depth:
+            if self._depth[-1] == 0:
+                self._depth.pop()
+            else:
+                self._depth[-1] -= 1
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_a_tablist_holds_tabs(page):
+    """A role="tablist" whose buttons are not role="tab" is read as an empty list (axe aria-required-children)."""
+    p = _Tablists()
+    p.feed((STATIC / page).read_text(encoding="utf-8"))
+    bad = [f'{page}:{b["line"]} {b.get("data-tab", "")!r}' for tabs in p.lists for b in tabs
+           if b.get("role") != "tab" or b.get("aria-selected") not in ("true", "false")]
+    assert all(p.lists), f"{page}: a tablist with no buttons"
+    assert not bad, "buttons in a tablist without role=tab and aria-selected:\n" + "\n".join(bad)
+
+
+def test_the_side_panel_marks_its_open_tab():
+    """renderPanel moves aria-selected with the highlighted tab, so a screen reader names the open one."""
+    src = (STATIC / "ui.js").read_text(encoding="utf-8")
+    body = src[src.index("function renderPanel("):]
+    body = body[:body.index("\n}\n")]
+    loop = body[body.index('$$("#panel .tab")'):body.index("app.classList.toggle")]
+    assert 'classList.toggle("on", on)' in loop and 'setAttribute("aria-selected", String(on))' in loop
