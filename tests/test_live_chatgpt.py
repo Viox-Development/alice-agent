@@ -328,7 +328,7 @@ def test_next_session_gets_previous_turns_and_log_has_reply():
     s._secret = lambda: "test-secret"  # noqa: SLF001
     s._run_tool = lambda call: ToolResult("tamam")  # noqa: SLF001
     s.converse("Alice, bana video açar mısın?", queue.Queue(), threading.Event())
-    line = [m for m in logs if m.startswith("realtime duyulan:")][0]
+    line = [m for m in logs if m.startswith("realtime heard:")][0]
     assert "video açar mısın" in line and "Bir bakayım. Açtım." in line and "think(" in line
     instr = s._session_config()["session"]["instructions"]
     assert "Recent conversation" in instr and "video açar mısın" in instr and "Açtım." in instr
@@ -787,7 +787,7 @@ def test_playback_stutter_is_logged():
     s._secret = lambda: "test-secret"  # noqa: SLF001
     s._out_factory = lambda: out
     s.converse("selam", queue.Queue(), threading.Event())
-    assert "realtime ses takıldı: 3 kez" in logs
+    assert "realtime audio stuttered: 3 times" in logs
 
 
 def test_think_wait_default_is_short():
@@ -860,3 +860,31 @@ def test_scan_code_sender_falls_back_to_pyautogui_off_windows(monkeypatch):
     computer.press_keys_game("enter")
     computer.press_keys_game("w", 2.0)
     assert calls == [("tap", "enter"), ("hold", "w", 2.0)]
+
+
+def test_heard_line_is_english_and_still_read_by_the_log_readers(tmp_path):
+    # #480: the line is English now; mood and the morning habits must still find what was heard in it.
+    from alice import anticipate, mood
+
+    logs: list[str] = []
+    s = make_session()
+    s.log = logs.append
+    s._remember("Alice, hava nasıl?", "Güneşli.", ["weather"])  # noqa: SLF001
+    assert logs == ["realtime heard: Alice, hava nasıl? | answer: Güneşli. tools: weather"]
+    line = "2026-12-12 08:15:02 " + logs[0]
+    path = tmp_path / "voice.log"
+    path.write_text(line + "\n", encoding="utf-8")
+    assert [h.strip() for h in mood.heard_lines(path, 0)] == ["Alice, hava nasıl?"]
+    m = anticipate._LINE.match(line)  # noqa: SLF001
+    assert m is not None and m.group(4) == "Alice, hava nasıl?"
+
+
+def test_addressed_check_is_logged_in_english(monkeypatch):
+    from alice.voice import addressed
+
+    logs: list[str] = []
+    s = make_session()
+    s.log = logs.append
+    monkeypatch.setattr(addressed, "is_addressed", lambda cfg, text, last, log=None: (False, 0.12))
+    assert s._addressed("gel buraya", "x") is False  # noqa: SLF001
+    assert logs == ["addressed check: to friends/self, no answer (p=0.12)"]
