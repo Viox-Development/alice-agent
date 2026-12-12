@@ -320,8 +320,10 @@ def session_lines(folder: Path | None = None, limit: int = 300) -> list[str]:
             msgs = json.loads(f.read_text(encoding="utf-8")).get("messages") or []
         except (OSError, ValueError, AttributeError):
             continue
-        first = next((x.get("content") for x in msgs if x.get("role") == "user" and isinstance(x.get("content"), str)),
-                     "")
+        if not isinstance(msgs, list):  # a broken file must not stop the morning plan for good
+            continue
+        first = next((x.get("content") for x in msgs
+                      if isinstance(x, dict) and x.get("role") == "user" and isinstance(x.get("content"), str)), "")
         if first:
             y, mo, d, h, mi, s = m.groups()
             out.append(f"{y}-{mo}-{d} {h}:{mi}:{s} chat heard: {' '.join(first.split())[:200]}")
@@ -385,10 +387,12 @@ def ready_line(now: datetime | None = None, path: Path | None = None) -> str:
     """Morning answers prepared for today (added to the voice assistant's context); empty if none or stale."""
     now = now or datetime.now()
     st = load_state(path)
-    ready = st.get("morning") or {}
-    if ready.get("day") != f"{now:%Y-%m-%d}" or now.hour >= READY_UNTIL:
+    ready = st.get("morning")
+    if not isinstance(ready, dict) or ready.get("day") != f"{now:%Y-%m-%d}" or now.hour >= READY_UNTIL:
         return ""
-    answers = ready.get("answers") or {}
+    answers = ready.get("answers")
+    if not isinstance(answers, dict):
+        return ""
     return "; ".join(f"{k}: {v}" for k, v in answers.items())
 
 
@@ -404,8 +408,8 @@ class Morning:
     def check(self, now: datetime | None = None) -> dict[str, str] | None:
         now = now or datetime.now()
         day = f"{now:%Y-%m-%d}"
-        st = load_state(self.path)
-        if (st.get("morning") or {}).get("day") == day:
+        done = load_state(self.path).get("morning")
+        if isinstance(done, dict) and done.get("day") == day:  # a broken entry is replaced below
             return None
         if self._plan_day != day:
             lines = sorted(_read_log_tail(self.log) + session_lines(self.log.parent / "sessions"))  # voice + typed

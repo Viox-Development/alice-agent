@@ -121,13 +121,28 @@ def _files(root: Path) -> list[Path]:
         except OSError:
             continue
         for p in entries:
+            if len(out) >= MAX_FILES:
+                break
             if p.name.startswith(".") or p.name in SKIP_DIRS:
                 continue
             if p.is_dir():
-                stack.append(p)
+                # A linked folder can point back up the tree ("self -> ."): the same files would be counted
+                # again on every level until the OS gives up.
+                if not p.is_symlink():
+                    stack.append(p)
             elif p.suffix.lower() in (".html", ".htm", ".css", ".scss", ".js", ".jsx", ".tsx", ".vue", ".svelte"):
                 out.append(p)
     return out
+
+
+_FOLD = str.maketrans({"İ": "i", "I": "i", "ı": "i"})
+
+
+def _fold(text: str) -> str:
+    """Lower case that keeps every character at its place. str.lower() turns "İ" into two characters ("i" plus a
+    dot), so "YENİ NESİL" did not match "yeni nesil" and the examples after it were cut from the wrong place. The
+    dotted and dotless i are treated as one letter, so Turkish and English upper case both match."""
+    return "".join(c if len(c) == 1 else ch for ch, c in ((ch, ch.lower()) for ch in text.translate(_FOLD)))
 
 
 def lint(root: Path) -> list[Hit]:
@@ -155,9 +170,9 @@ def lint(root: Path) -> list[Hit]:
                 hits["stat_counters"].add(rel, _around(text, m))
             for m in _FAKE.finditer(text):
                 hits["fake_annotations"].add(rel, _around(text, m))
-            low = text.lower()
+            low = _fold(text)
             for w in BUZZWORDS:
-                for m in re.finditer(re.escape(w), low):
+                for m in re.finditer(re.escape(_fold(w)), low):
                     hits["buzzwords"].add(rel, _around(text, m))
             for m in _EMOJI.finditer(text):
                 hits["emoji"].add(rel, _around(text, m))

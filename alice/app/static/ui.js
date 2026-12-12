@@ -649,7 +649,7 @@ function drawChangesChip() {
 }
 async function revertFile(c) {
   const ok = await confirmDialog(_("Undo the change?"),
-    (c.status === "eklendi" ? _("{path} goes back to how it was at the start of this session (deleted, since ALICE created it).", { path: c.path })
+    (c.status === "added" ? _("{path} goes back to how it was at the start of this session (deleted, since ALICE created it).", { path: c.path })
       : _("{path} goes back to how it was at the start of this session.", { path: c.path })), _("Undo"));
   if (!ok) return;
   const r = await api("/api/changes/revert", { path: c.abs });
@@ -714,7 +714,10 @@ function renderPanel() {
       S.changes.forEach((c, i) => {
         const f = el("div", "ch-file" + (i < 3 ? " open" : ""));
         const row = el("div", "ch-row");
-        row.append(svg(IC.chev, "tchev"), el("span", "ch-st " + c.status, c.status[0].toUpperCase()));
+        const stLabel = { added: _("added"), deleted: _("deleted"), modified: _("modified") }[c.status] || c.status;
+        const badge = el("span", "ch-st " + c.status, stLabel[0].toUpperCase());
+        badge.title = stLabel;
+        row.append(svg(IC.chev, "tchev"), badge);
         const name = el("span", "ch-name");
         const slash = c.path.lastIndexOf("/");
         if (slash >= 0) name.appendChild(el("small", "", c.path.slice(0, slash + 1)));
@@ -1074,6 +1077,14 @@ function healthPane(pane, data) {
   }
   poll();
 }
+// Why KAIROS put a wake-up off: an English code from kairos.py, shown in the interface language. An older state
+// file may still hold a Turkish reason; that one is shown as it is.
+function kairosReason(why) {
+  if (why === "quiet_hours") return _("quiet hours");
+  if (why === "daily_limit") return _("daily limit");
+  if (why.startsWith("mode:")) return _("mode: {mode}", { mode: why.slice(5) });
+  return why;
+}
 /* KAIROS: arka plan nöbeti. Aç/kapa, sıradaki uyanış, şimdi uyandır ve son uyanışların özeti. */
 function kairosBlock(pane) {
   const box = el("div");
@@ -1088,7 +1099,7 @@ function kairosBlock(pane) {
     }));
     const sub = k.enabled
       ? (k.next ? _("Next wake ") + when(k.next) : _("First wake within a few minutes")) + _(" · {n} wakes today", { n: k.wakes || 0 }) +
-        (k.skipped ? ` · son erteleme: ${k.skipped}` : "")
+        (k.skipped ? _(" · last postponed: {why}", { why: kairosReason(k.skipped) }) : "")
       : _("While off, ALICE works only when you ask");
     box.replaceChildren(
       setRow(_("Watch"), _("ALICE wakes at intervals it picks and keeps an eye on things; it tells you only when something is really useful. It only reads and changes nothing."),

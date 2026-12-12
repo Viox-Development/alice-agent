@@ -150,7 +150,7 @@ def test_doctor_job_reports_a_working_decider(monkeypatch):
 
 
 def test_weights_need_a_role():
-    assert make_panel().action("weights_set", {"weights": {}}) == {"ok": False, "error": "rol gerekli"}
+    assert make_panel().action("weights_set", {"weights": {}}) == {"ok": False, "error": "pick a role"}
 
 
 def test_models_auto_reloads_the_router_when_a_cache_exists(monkeypatch):
@@ -258,7 +258,7 @@ def test_chatgpt_logout(chatgpt):
 
 def test_chatgpt_use(chatgpt):
     p = make_panel()
-    assert p.action("chatgpt_use", {"key": "missing"}) == {"ok": False, "error": "hesap yok"}
+    assert p.action("chatgpt_use", {"key": "missing"}) == {"ok": False, "error": "no such account"}
     assert p.router.dead_providers == {"chatgpt", "b"}
     assert p.action("chatgpt_use", {"key": "acc2"}) == {"ok": True}
     assert_reset(p.router)

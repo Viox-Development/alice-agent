@@ -822,9 +822,12 @@ class Grep(Tool):
                          + ")")
         # Grep: reading matches and their surrounding context lines counts as reading the file,
         # so the model can edit the matched lines without an extra read_file step if the file is unchanged.
-        for f in {ctx.resolve(ln.split(":", 1)[0]) for ln in page if ":" in ln}:
-            if f.is_file():
-                mark_read(ctx, f)
+        # Only in content mode: a count line ("file:3") shows none of the file, and counting it as read let edit_file
+        # change lines the model had never seen.
+        if output_mode == "content":
+            for f in {ctx.resolve(ln.split(":", 1)[0]) for ln in page if ":" in ln}:
+                if f.is_file():
+                    mark_read(ctx, f)
         return _with_note(body, note)
 
     @staticmethod
@@ -988,7 +991,9 @@ class FileOps(Tool):
         n = len(args.get("paths") or []) + (1 if args.get("path") else 0)
         if args.get("action") == "delete" and n > 20:
             return DANGER
-        for key in ("destination", *(["paths"] if args.get("paths") else [])):
+        # Sources count as much as the destination: deleting or moving away a system file given as path asked no more
+        # than an ordinary write, while the same file given in paths was dangerous.
+        for key in ("path", "destination", *(["paths"] if args.get("paths") else [])):
             vals = args.get(key) or []
             for v in vals if isinstance(vals, list) else [vals]:
                 try:

@@ -11,6 +11,18 @@ import httpx
 from alice.tools.base import COMPUTER, DANGER, READ, WRITE, Tool, ToolContext, ToolError, ToolResult, obj
 
 
+_WHOLE_DAY = re.compile(r"^(?:today|bugün|yesterday|dün|\d{4}-\d{2}-\d{2})$")
+
+
+def _day_end(value: str | None, t: float | None) -> float | None:
+    """An `until` that names a day (yesterday, 2026-10-08) means the end of that day, not its first second."""
+    if t is None or not value or not _WHOLE_DAY.match(value.strip().lower()):
+        return t
+    from datetime import datetime, timedelta
+
+    return (datetime.fromtimestamp(t) + timedelta(days=1)).timestamp() - 0.001
+
+
 class Notes(Tool):
     name = "notes"
     description = ("Saves, searches and lists the user's short notes ('take a note', 'note this down', 'what was in "
@@ -26,7 +38,7 @@ class Notes(Tool):
         "text": {"type": "string", "description": "For add: the note's text, as the user said it."},
         "query": {"type": "string", "description": "For search: words to look for."},
         "since": {"type": "string", "description": "Start: '7d', '2h', 'yesterday', 'today' or an ISO date."},
-        "until": {"type": "string", "description": "End, same format as since. Empty: now."},
+        "until": {"type": "string", "description": "End, same format as since; a day counts to its end. Empty: now."},
     }, ["action"])
     risk = WRITE
 
@@ -45,9 +57,9 @@ class Notes(Tool):
             return ToolResult("note taken")
         if action == "undo":
             n = notes.remove_last()
-            return ToolResult(f"silindi: {n.text}" if n else "silinecek not yok")
+            return ToolResult(f"deleted: {n.text}" if n else "no note to delete")
         try:
-            t0, t1 = parse_time(since), parse_time(until)
+            t0, t1 = parse_time(since), _day_end(until, parse_time(until))
         except ValueError as e:
             raise ToolError(str(e)) from e
         found = notes.search(query if action == "search" else "", t0, t1)

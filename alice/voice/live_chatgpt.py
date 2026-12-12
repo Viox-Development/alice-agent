@@ -183,7 +183,7 @@ class RealtimeSession:
         if self.voice not in REALTIME_VOICES:
             # An invalid voice name (e.g. "quip" from the ChatGPT app) made the server drop the whole session.update:
             # the instructions and tools weren't applied either.
-            log(f"realtime: '{self.voice}' sesi desteklenmiyor, marin kullanılıyor")
+            log(f"realtime: voice '{self.voice}' is not supported, using marin")
             self.voice = "marin"
         self.idle = min(float(v.get("live_idle", 5)), 5)
         self.silence_ms = int(v.get("live_silence_ms", 600))
@@ -324,7 +324,7 @@ class RealtimeSession:
         heard, said = heard.strip(), said.strip()
         if heard or said or tools:
             extra = f" tools: {', '.join(tools)}" if tools else ""
-            self.log(f"realtime duyulan: {heard[:300]} | cevap: {said[:400]}{extra}")
+            self.log(f"realtime heard: {heard[:300]} | answer: {said[:400]}{extra}")
         if heard:
             self._history = (self._history + [(time.time(), heard, said)])[-20:]
         elif said and self._history:
@@ -408,7 +408,7 @@ class RealtimeSession:
             return connect(self._ws_url(), additional_headers={"Authorization": f"Bearer {secret}"},
                            open_timeout=10, max_size=None)
         except Exception as e:  # noqa: BLE001
-            raise LiveError(f"realtime bağlanamadı: {e}") from e
+            raise LiveError(f"realtime could not connect: {e}") from e
 
     def prefetch(self, owner: Any = None) -> None:
         """Warm up the session in advance: connect, get session.created, send the settings (instructions, tools,
@@ -462,7 +462,7 @@ class RealtimeSession:
                     if self._ws is None and not self._pre and should():
                         self.prefetch()
                 except Exception as e:  # noqa: BLE001 - the keeper must never stop the voice assistant
-                    self.log(f"realtime ısıtma hatası: {e}")
+                    self.log(f"realtime warm-up error: {e}")
 
         t = threading.Thread(target=loop, daemon=True, name="alice-live-rt-warm")
         t.start()
@@ -488,7 +488,7 @@ class RealtimeSession:
                 return ws, True
             _close(pre)
             if pre.get("error"):
-                self.log(f"realtime ön hazırlık başarısız: {pre['error']}")
+                self.log(f"realtime pre-connect failed: {pre['error']}")
         return self._open(), False
 
     # ------------------------------------------------------------------ main flow
@@ -521,7 +521,7 @@ class RealtimeSession:
         self.declined = False
         # think routes on what the user said, not on the live model's retelling (see _think).
         self._user_words = lambda: str(state["heard"]).strip()
-        self.log(f"realtime oturumu açıldı [{self.model}] {'ısıtılmış' if warm else 'yeni bağlantı'} "
+        self.log(f"realtime session opened [{self.model}] {'warm' if warm else 'new connection'} "
                  f"{time.monotonic() - t0:.2f} sn")
         self._hud("listen", "")
 
@@ -533,7 +533,7 @@ class RealtimeSession:
             try:
                 ws.send(json.dumps(obj, ensure_ascii=False))
             except Exception as e:  # noqa: BLE001
-                raise LiveError(f"realtime gönderilemedi: {e}") from e
+                raise LiveError(f"realtime could not send: {e}") from e
 
         def send_pcm(pcm: bytes) -> None:
             if pcm:
@@ -588,14 +588,14 @@ class RealtimeSession:
                                 # Discord/game: the voice print also lets friends' voices through (30 Nov: ALICE was cut
                                 # off three times in one answer). Keep talking until the transcript shows the sentence
                                 # was said to ALICE; "Alice sus" still cuts at once.
-                                self.log("realtime: araya ses girdi, ALICE'e mi söylendi bakılıyor")
+                                self.log("realtime: speech came in mid-answer, checking whether it was said to ALICE")
                                 state.update(barged=True, barge_wait=True)
                             elif not state["barged"]:
                                 # The voice print confirmed it: the user is interrupting ALICE (every frame arriving while
                                 # it spoke used to be dropped; neither cutting in nor "Alice sus" worked, 7 November). Once
                                 # per answer: after the audio is cut the player looks "playing" for a moment, and a cancel
                                 # was sent again on every frame (dozens of response_cancel_not_active).
-                                self.log("realtime: kullanıcı araya girdi, ALICE susuyor")
+                                self.log("realtime: the user cut in, ALICE goes quiet")
                                 out.clear()
                                 if state["responding"]:
                                     send({"type": "response.cancel"})
@@ -612,7 +612,7 @@ class RealtimeSession:
                 except TimeoutError:
                     raw = None
                 except Exception as e:  # noqa: BLE001 - the connection dropped
-                    raise LiveError(f"realtime bağlantısı koptu: {e}") from e
+                    raise LiveError(f"realtime connection dropped: {e}") from e
                 if raw is None:
                     if self.playing:
                         # The silence window starts after ALICE stops talking. The model sends audio faster than real
@@ -626,13 +626,13 @@ class RealtimeSession:
                         touch()
                         continue
                     if state["gate"] == "pending" and time.monotonic() > state["gate_until"]:
-                        self.log("realtime: devam cümlesinin dökümü gelmedi, cevap yok")
+                        self.log("realtime: no transcript came for the follow-up sentence, no answer")
                         self.declined = True
                         break
                     if state["finish"]:
                         break  # single-answer turn (Discord/game): the answer played to the end
                     if time.monotonic() - state["active"] > self.idle:
-                        self.log("realtime: sessizlik, oturum kapanıyor")
+                        self.log("realtime: silence, closing the session")
                         break
                     continue
                 ev = self._decode(raw)
@@ -660,7 +660,7 @@ class RealtimeSession:
                     if not state["answered"]:
                         # Latency: from when the user stopped talking (otherwise from the session request) to the first sound.
                         start = ended if isinstance(ended, (int, float)) and ended > 0 else t0
-                        self.log(f"realtime ilk ses: {time.monotonic() - start:.2f} sn")
+                        self.log(f"realtime first audio: {time.monotonic() - start:.2f} s")
                     state["answered"] = True
                     touch()
                 elif kind in ("response.output_audio_transcript.delta", "response.audio_transcript.delta"):
@@ -682,7 +682,7 @@ class RealtimeSession:
                     item = str(ev.get("item_id") or "")
                     if text:
                         ui.heard(text + " ")
-                        self.log(f"realtime duydu: {text[:160]}")
+                        self.log(f"realtime transcript: {text[:160]}")
                         if self.on_heard is not None:
                             try:
                                 self.on_heard(text)
@@ -696,7 +696,7 @@ class RealtimeSession:
                             out.clear()
                             if state["responding"]:
                                 send({"type": "response.cancel"})
-                            self.log(f"realtime susturuldu: {text[-80:]}")
+                            self.log(f"realtime hushed: {text[-80:]}")
                             state["done"] = True
                         elif state["gate"] == "pending":
                             if self._addressed(text):
@@ -711,7 +711,7 @@ class RealtimeSession:
                             if self._addressed(text, last):
                                 state["heard"] += " " + text
                                 if state["barge_wait"]:
-                                    self.log("realtime: kullanıcı araya girdi, ALICE susuyor")
+                                    self.log("realtime: the user cut in, ALICE goes quiet")
                                     out.clear()
                                     if state["responding"]:
                                         send({"type": "response.cancel"})
@@ -719,7 +719,7 @@ class RealtimeSession:
                                 state["barge_wait"] = False
                                 send({"type": "response.create", "response": {"output_modalities": ["audio"]}})
                             else:
-                                self.log("realtime: başkasına söylenen cümle, cevap yok")
+                                self.log("realtime: sentence said to someone else, no answer")
                                 busy = (tool_thread is not None and tool_thread.is_alive()) or state["responding"]
                                 state.update(barge_wait=False, barged=state["responding"])
                                 if not busy and not self.playing:
@@ -732,7 +732,7 @@ class RealtimeSession:
                     # Don't clear the answer or extend the speaking time: both cut the sentence off halfway.
                     if self.echo_guard and (self.playing or time.monotonic() < state["output_until"]):
                         if not state["echo_notice"]:
-                            self.log("realtime: çalarken algılanan ses yankı korumasıyla yok sayıldı")
+                            self.log("realtime: speech heard during playback was ignored by the echo guard")
                             state["echo_notice"] = True
                         continue
                     if not self.echo_guard and self.playing:
@@ -750,7 +750,7 @@ class RealtimeSession:
                     state["responding"] = False
                     status = str((ev.get("response") or {}).get("status") or "")
                     if status and status not in ("completed", "in_progress"):
-                        self.log(f"realtime cevap erken bitti: {status}")
+                        self.log(f"realtime answer ended early: {status}")
                     calls = [c for c in state["calls"].values() if c["function"]["name"]]
                     state["calls"] = {}
                     if calls:
@@ -770,18 +770,18 @@ class RealtimeSession:
                 elif kind == "error":
                     if (ev.get("error") or {}).get("code") == "response_cancel_not_active":
                         continue  # there was no answer to silence (tap/interruption): harmless
-                    self.log(f"realtime hata: {json.dumps(ev.get('error') or ev, ensure_ascii=False)[:300]}")
+                    self.log(f"realtime error: {json.dumps(ev.get('error') or ev, ensure_ascii=False)[:300]}")
                     info = ev.get("error") or {}
                     err = str(info.get("code") or info.get("type") or "")
                     msg = str(info.get("message") or "")
                     if err in ("invalid_api_key", "session_expired"):
-                        raise LiveError(f"realtime oturumu geçersiz: {err}. {msg[:120]}")
+                        raise LiveError(f"realtime session is not valid: {err}. {msg[:120]}")
                     if any(k in (err + msg).lower() for k in ("rate limit", "quota", "exhausted", "billing", "429")):
                         # Quota/limit reached: instead of retrying on every "Hey Alice", VoiceAssistant
                         # uses the normal voice path for an hour (LiveError.limited tells this from the message).
                         raise LiveError(f"realtime quota/rate limit: {err}. {msg[:160]}")
                     if err in ("invalid_model",):
-                        raise LiveError(f"realtime modeli desteklenmiyor: {msg[:160]}")
+                        raise LiveError(f"realtime model is not supported: {msg[:160]}")
         finally:
             self.agent.ui = old_ui
             try:
@@ -805,7 +805,7 @@ class RealtimeSession:
                         pass
             if getattr(out, "underruns", 0):
                 # The user hears choppy speech; this line tells a starved playback thread from a slow network.
-                self.log(f"realtime ses takıldı: {out.underruns} kez")
+                self.log(f"realtime audio stuttered: {out.underruns} times")
             try:
                 out.close()
             except Exception:  # noqa: BLE001
@@ -854,8 +854,8 @@ class RealtimeSession:
             last = self._history[-1][2] if self._history else ""
         ok, p = is_addressed(self.cfg, text, last, log=self.log)
         if p is not None:
-            who = "ALICE'e" if ok else "arkadaşlara/kendine, cevap yok"
-            self.log(f"hitap kontrolü: {who} (p={p:.2f})")
+            who = "to ALICE" if ok else "to friends/self, no answer"
+            self.log(f"addressed check: {who} (p={p:.2f})")
         return ok
 
     @staticmethod
@@ -914,7 +914,7 @@ class RealtimeSession:
                 send({"type": "conversation.item.create", "item": item})
             send({"type": "response.create", "response": {"output_modalities": ["audio"]}})
         except Exception as e:  # noqa: BLE001
-            self.log(f"realtime: araç sonucu gönderilemedi: {e}")
+            self.log(f"realtime: could not send the tool result: {e}")
             # The session closed in the meantime (connection dropped, user hushed): don't lose think's reply.
             if thought and callable(self.announce):
                 try:
@@ -934,7 +934,7 @@ class RealtimeSession:
         job: dict[str, Any] = {"call": call, "done": threading.Event()}
         self._tools_q.put(job)
         if not job["done"].wait(self.TOOL_TIMEOUT):
-            self.log(f"realtime araç takıldı: {call['function']['name']}")
+            self.log(f"realtime tool stuck: {call['function']['name']}")
             return ToolResult(f"{call['function']['name']} did not finish within {self.TOOL_TIMEOUT:.0f} s", is_error=True)
         return job["res"]
 
@@ -959,7 +959,7 @@ class RealtimeSession:
             press_keys_game(keys, hold)
         except Exception as e:  # noqa: BLE001 - ToolError or an OS error: the model tells the user
             return ToolResult(f"press_key failed: {e}", is_error=True)
-        self.log(f"realtime tuş: {keys}{' -> ' + title if title else ''}")
+        self.log(f"realtime keys: {keys}{' -> ' + title if title else ''}")
         return ToolResult(f"pressed {keys}" + (f" in '{title}'" if title else ""))
 
     def _think(self, raw: str) -> ToolResult:
@@ -1005,7 +1005,7 @@ class RealtimeSession:
             finally:
                 if role:
                     self.agent.role = old_role
-                self.log(f"realtime think {time.monotonic() - t0:.1f} sn [{role or old_role}]")
+                self.log(f"realtime think {time.monotonic() - t0:.1f} s [{role or old_role}]")
                 self._think_lock.release()
                 with guard:
                     box["done"] = True
@@ -1013,7 +1013,7 @@ class RealtimeSession:
             if late:
                 # The live talk already moved on: say the result the way a finished background job is said.
                 reply = box.get("reply") or ""
-                self.log(f"realtime think arka planda bitti: {reply[:160]}")
+                self.log(f"realtime think finished in the background: {reply[:160]}")
                 if reply and not self.hushed and callable(self.announce):
                     try:
                         self.announce(reply[:600])
@@ -1029,7 +1029,7 @@ class RealtimeSession:
         if box.get("late"):
             # A long job (a computer-control task took 184 s on 30 Nov) kept the session open, listening to everything
             # said meanwhile, and the user heard nothing. Let the live model say it's still working and end the turn.
-            self.log(f"realtime think {self.think_wait:.0f} sn'yi geçti, arka planda sürüyor")
+            self.log(f"realtime think took over {self.think_wait:.0f} s, still running in the background")
             return ToolResult(f"Still working on it in the background (over {self.think_wait:.0f} s). Tell the user in "
                               "one short sentence that you'll say the result when it's done. Don't call think again "
                               "for this request and don't claim it is done.")
@@ -1058,9 +1058,9 @@ class RealtimeSession:
                 from alice.providers import jev_route
 
                 chain, r = jev_route.voice_chain(router, self.cfg, request, chain, log=self.log)
-                self.log(f"realtime think yönlendirme: {r.tier} ({r.reason}) -> {chain[0]}")
+                self.log(f"realtime think routing: {r.tier} ({r.reason}) -> {chain[0]}")
             except Exception as e:  # noqa: BLE001 - if routing fails: the fast chain
-                self.log(f"realtime think yönlendirme hatası: {e}")
+                self.log(f"realtime think routing error: {e}")
         router.role_overrides[self.THINK_ROLE] = chain
         return self.THINK_ROLE
 

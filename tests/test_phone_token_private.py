@@ -70,7 +70,7 @@ def test_a_key_written_by_another_process_in_between_is_replaced_once(monkeypatc
     real_open = phone.os.open
     calls = []
 
-    def racing_open(path, flags, mode=0o777):
+    def racing_open(path, flags, mode=0o600):
         calls.append(path)
         if len(calls) == 1:  # someone else created the file right after our unlink
             phone.os.close(real_open(path, flags, mode))
@@ -82,7 +82,7 @@ def test_a_key_written_by_another_process_in_between_is_replaced_once(monkeypatc
 
 
 def test_a_second_race_is_reported(monkeypatch):
-    def always_taken(path, flags, mode=0o777):
+    def always_taken(path, flags, mode=0o600):
         raise FileExistsError(path)
     monkeypatch.setattr(phone.os, "open", always_taken)
     with pytest.raises(FileExistsError):

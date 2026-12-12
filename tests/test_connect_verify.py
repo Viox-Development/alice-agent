@@ -223,3 +223,43 @@ def test_open_local_startfile_error(monkeypatch):
 
     monkeypatch.setattr(os, "startfile", refuse, raising=False)
     assert verify._open_local("spotify:track:a") is False
+
+
+def test_no_active_device_note_is_written_in_english(spotify, monkeypatch):
+    # Tool results are model-facing text and are written in English (AGENTS.md); this reason was Turkish.
+    FakeSpotify(monkeypatch, [STOPPED], after_open=[PLAYING])
+    note = verify.recover(spotify, spotify.actions["play"], {"uris": ["spotify:track:a"]},
+                          runner.ConnectError("NO_ACTIVE_DEVICE"))
+    assert note == "Spotify had no active device; the track was opened in the Spotify app, verified: playing"
+
+
+@pytest.mark.parametrize(("platform", "opener"), [("darwin", "open"), ("linux", "xdg-open")])
+def test_open_local_off_windows_uses_the_desktop_opener(monkeypatch, platform, opener):
+    # Without os.startfile (every platform but Windows) the track was never opened, so a stale Spotify session or
+    # NO_ACTIVE_DEVICE always ended in "the Spotify app could not be opened" on macOS and Linux.
+    started: list[tuple[list[str], dict[str, Any]]] = []
+    monkeypatch.delattr(os, "startfile", raising=False)
+    monkeypatch.setattr(verify.sys, "platform", platform)
+    monkeypatch.setattr(verify.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(verify.subprocess, "Popen", lambda argv, **kw: started.append((argv, kw)))
+    assert verify._open_local("spotify:track:a") is True
+    ((argv, kw),) = started
+    assert argv == [f"/usr/bin/{opener}", "spotify:track:a"]
+    assert kw["start_new_session"] is True and kw["stdout"] == verify.subprocess.DEVNULL
+
+
+def test_open_local_off_windows_without_an_opener(monkeypatch):
+    monkeypatch.delattr(os, "startfile", raising=False)
+    monkeypatch.setattr(verify.shutil, "which", lambda name: None)
+    monkeypatch.setattr(verify.subprocess, "Popen", lambda *a, **k: pytest.fail("nothing to start"))
+    assert verify._open_local("spotify:track:a") is False
+
+
+def test_open_local_off_windows_opener_fails_to_start(monkeypatch):
+    def refuse(argv, **kw):
+        raise PermissionError(13, "Permission denied", argv[0])
+
+    monkeypatch.delattr(os, "startfile", raising=False)
+    monkeypatch.setattr(verify.shutil, "which", lambda name: "/usr/bin/xdg-open")
+    monkeypatch.setattr(verify.subprocess, "Popen", refuse)
+    assert verify._open_local("spotify:track:a") is False

@@ -51,6 +51,6 @@ def is_addressed(config, utterance: str, alice_last_reply: str = "", engine: Any
         d = engine.decide(build_state(utterance, alice_last_reply), {"addressed": QUESTION})
         p = float(d["addressed"].value)
     except Exception as e:  # noqa: BLE001 - an error is not an answer: don't lock up the conversation
-        log(f"hitap kontrolü başarısız ({str(e)[:120]}), cevap veriliyor")
+        log(f"addressed check failed ({str(e)[:120]}), answering")
         return True, None
     return p >= ADDRESSED, p

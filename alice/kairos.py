@@ -197,7 +197,7 @@ class Kairos:
         forced = bool(st.get("forced"))
         why = "" if forced else self._blocked(s, st, now)
         if why:
-            st["next"] = now + (30 * 60 if why != "günlük sınır" else self._until_tomorrow(now))
+            st["next"] = now + (30 * 60 if why != "daily_limit" else self._until_tomorrow(now))
             st["skipped"] = why
             save_state(st, self.path)
             return False
@@ -213,13 +213,13 @@ class Kairos:
 
         span = parse_hours(str(s.get("quiet_hours") or ""))
         if span and in_hours(datetime.fromtimestamp(now), span):
-            return "sessiz saatler"
+            return "quiet_hours"
         pol = self.policy()
         if pol is not None and not pol.allows("info"):
-            return f"mod: {getattr(pol, 'mode', '')}"
+            return f"mode:{getattr(pol, 'mode', '')}"
         today = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
         if st.get("day") == today and int(st.get("wakes") or 0) >= int(s["daily_wakes"]):
-            return "günlük sınır"
+            return "daily_limit"
         return ""
 
     @staticmethod

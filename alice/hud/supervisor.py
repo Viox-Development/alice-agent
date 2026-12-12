@@ -36,6 +36,7 @@ class HudSupervisor:
         self._starts: deque[float] = deque()
         self._wait_until = 0.0
         self._stop = threading.Event()
+        self._lock = threading.Lock()  # check() and stop() never interleave, so stop() never misses a fresh HUD
         self._thread = threading.Thread(target=self._run, daemon=True, name="alice-hud-supervisor")
 
     def argv(self) -> list[str]:
@@ -55,7 +56,11 @@ class HudSupervisor:
 
     def check(self, now: float | None = None) -> None:
         """Start the HUD if it is not running (waiting a little if it is in a crash flood)."""
-        now = time.monotonic() if now is None else now
+        with self._lock:
+            if not self._stop.is_set():
+                self._check(time.monotonic() if now is None else now)
+
+    def _check(self, now: float) -> None:
         if self.proc is not None and self.proc.poll() is None:
             return
         if now < self._wait_until:
@@ -83,7 +88,8 @@ class HudSupervisor:
 
     def stop(self) -> None:
         self._stop.set()
-        p, self.proc = self.proc, None
+        with self._lock:
+            p, self.proc = self.proc, None
         if p is not None and p.poll() is None:
             try:
                 p.terminate()

@@ -79,8 +79,10 @@ def roots(cfg=None) -> list[tuple[Path, int]]:
     o = (cfg.data.get("projects", {}) if cfg is not None else {}) or {}
     depth = int(o.get("depth", 3))
     home = Path.home()
-    out: list[tuple[Path, int]] = [(Path(os.path.expandvars(os.path.expanduser(str(p)))), depth)
-                                   for p in o.get("paths", []) or []]
+    paths = o.get("paths", []) or []
+    if isinstance(paths, str):  # paths = "D:/Oyunlar" means that one folder, not one root per character
+        paths = [paths]
+    out: list[tuple[Path, int]] = [(Path(os.path.expandvars(os.path.expanduser(str(p)))), depth) for p in paths]
     out += [(home / r, depth) for r in HOME_ROOTS]
     if sys.platform == "win32" and o.get("other_drives", True):
         sysdrive = os.environ.get("SystemDrive", "C:").upper()
@@ -152,7 +154,10 @@ def card(path: Path, kind: str) -> Project:
     if git.is_dir():
         try:
             head = (git / "HEAD").read_text(encoding="utf-8", errors="replace").strip()
-            pr.branch = head.rsplit("/", 1)[-1] if head.startswith("ref:") else head[:7]
+            if head.startswith("ref:"):  # "ref: refs/heads/feature/login" -> "feature/login"
+                pr.branch = head[4:].strip().removeprefix("refs/heads/")
+            else:
+                pr.branch = head[:7]
         except OSError:
             pass  # branch stays unknown
         try:
@@ -180,7 +185,8 @@ def card(path: Path, kind: str) -> Project:
 
 
 def _clean_remote(url: str) -> str:
-    url = re.sub(r"https://[^@/]+@", "https://", url)  # keep a token embedded in the URL out of the card file
+    # Keep a user name or token embedded in the URL out of the card file, whatever the scheme (https, http, ssh...).
+    url = re.sub(r"^([a-zA-Z][a-zA-Z0-9+.-]*://)[^@/]+@", r"\1", url)
     m = re.search(r"github\.com[:/]+([\w.-]+/[\w.-]+?)(?:\.git)?$", url)
     return m.group(1) if m else url
 
@@ -265,7 +271,7 @@ def load() -> tuple[float, list[Project]]:
         fields = set(Project.__dataclass_fields__)
         return float(data.get("scanned", 0)), [Project(**{k: v for k, v in p.items() if k in fields})
                                                for p in data.get("projects", [])]
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, AttributeError):  # missing, broken or not the object we wrote
         return 0.0, []
 
 

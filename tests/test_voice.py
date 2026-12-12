@@ -1995,5 +1995,5 @@ def test_linux_mic_users_from_pactl():
            "\t\tapplication.name = \"Firefox\"\n")
     assert pactl_mic_users(out) == ["Discord", "Firefox"] and pactl_mic_users("") == []
     w = SocialWatch(mics=lambda: pactl_mic_users(out), procs=set)
-    assert w._check().startswith("Discord")
+    assert w._check() == "in a Discord voice call"
     assert SocialWatch(mics=list, procs=lambda: {"aces"})._check().startswith("War Thunder")

@@ -12,6 +12,7 @@ DEFAULT_PLAY = "Make the best legal next move."
 BOARD_SHOWN = 2500  # characters: the board shown in the result
 SECOND_READ_TEMPERATURE = 0.5  # the second, independent reading of the board
 AFTER_MOVE_WAIT = 1.2  # seconds: after a move, before reading the board (animation)
+SCREEN_ERROR = "(could not read the screen: "  # how _look and _look_twice say the screen could not be captured
 
 
 class Game(Tool):
@@ -73,6 +74,8 @@ class Game(Tool):
                               f"all under {sess.root}")
         if action == "look":
             board = self._look(ctx, sess)
+            if board.startswith(SCREEN_ERROR):
+                return ToolResult(board, is_error=True)
             return ToolResult(board or "could not read the board (no vision model)", is_error=not board)
         if action == "play":
             return self._play(ctx, sess, goal.strip() or DEFAULT_PLAY, max_steps)
@@ -128,7 +131,7 @@ class Game(Tool):
         try:
             img = self._observer(ctx, sess, "").screen("").image
         except Exception as e:  # noqa: BLE001
-            return f"(could not read the screen: {e})"
+            return f"{SCREEN_ERROR}{e})"
         return self._read_board(ctx, sess, img)
 
     def _look_twice(self, ctx: ToolContext, sess: Any) -> tuple[str, str]:
@@ -137,7 +140,7 @@ class Game(Tool):
         try:
             img = self._observer(ctx, sess, "").screen("").image
         except Exception as e:  # noqa: BLE001
-            return f"(could not read the screen: {e})", ""
+            return f"{SCREEN_ERROR}{e})", ""
         return self._read_board(ctx, sess, img), self._read_board(ctx, sess, img, SECOND_READ_TEMPERATURE)
 
     # ------------------------------------------------------------------ playing
@@ -151,6 +154,9 @@ class Game(Tool):
             # Started on a menu or game unidentified; if a board/map is visible now, the main model re-identifies it.
             self._discover(ctx, sess)
         board, board2 = self._look_twice(ctx, sess)
+        if board.startswith(SCREEN_ERROR):
+            # The planner used to get the error text as the board and could invent a move (and click it) from it.
+            return ToolResult(f"no move could be chosen: {board}", is_error=True)
         recent = [f"turn {t['turn']}: {t['summary']}" for t in sess.turns()[-3:] if t.get("summary")]
         plan = plan_move(self._chat(ctx, "brain", 600), sess.name, goal, board, sess.lessons(), recent, board2)
         if not plan:
@@ -187,6 +193,9 @@ class Game(Tool):
             # in Solitaire a card was drawn but read as "unchanged" before the table-opening animation ended.
             time.sleep(AFTER_MOVE_WAIT)
             board_after = self._look(ctx, sess)
+            if board_after.startswith(SCREEN_ERROR):
+                ctx.emit(board_after)
+                board_after = ""  # an error message is not the board: reflect judges by what it saw while playing
         visible = [i.label for i in (agent.last.items if agent.last else [])]
         seen = visible + [t for e in agent.evidence for t in e.get("appeared", []) + e.get("disappeared", [])]
         summary, ops = reflect(self._chat(ctx), sess.name, goal, res.status, res.reason, agent.evidence,

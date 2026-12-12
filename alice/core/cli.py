@@ -68,7 +68,7 @@ def core_cmd(argv: list[str]) -> int:
             from alice import deps
 
             # Whichever Python it was started from (login .venv, manual system Python), don't leave missing packages
-            deps.heal_in_background(lambda s: print(f"[paketler] {s}", flush=True))
+            deps.heal_in_background(lambda s: print(f"[packages] {s}", flush=True))
         hud = _start_hud(cfg, core) if (cfg.data.get("hud", {}) or {}).get("enabled") and "--once" not in argv else None
         if hud is not None:
             from alice.extras import nowplaying

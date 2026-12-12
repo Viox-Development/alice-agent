@@ -13,8 +13,9 @@ Permanent rules (like allow/deny in Claude Code), in config.toml and in the proj
   ask   = ["run_command(git push*)"]
   deny  = ["run_command(*rm -rf*)", "write_file(*.env)", "mcp__github__delete_*"]
 Format: "tool" or "tool(pattern)". The tool name may contain *. The pattern (case-insensitive, fnmatch) is checked
-against the tool's main argument: command, path, url, target, app, action or query (the first one found). deny applies
-in every mode (yolo included); ask always asks except in yolo; allow grants permission without asking (it does not
+against the tool's main argument: command, path, url, target, app, action or query (the first one found). deny and ask
+rules are also checked against every other path the call names ("paths", "destination", the files in a patch), so
+"*(secrets/*)" also stops apply_patch, a multi-file file_ops and a move into the folder. deny applies in every mode (yolo included); ask always asks except in yolo; allow grants permission without asking (it does not
 override plan mode). A dangerous action is only allowed by a rule with a pattern: a bare "run_command" does not let
 rm -r through by itself. And when external content has been read in the current turn, a rule without a pattern does not
 pass command execution, writes outside the project or sending messages without asking either.
@@ -95,7 +96,28 @@ def _path_forms(raw: str, cwd: Path | None) -> list[str]:
     return out
 
 
-def rule_matches(rule: str, tool_name: str, args: dict[str, Any], cwd: Path | None = None) -> bool:
+def _other_paths(args: dict[str, Any]) -> list[str]:
+    """Paths a call names besides "path": the "paths" list, a move/copy "destination" and the files in a patch text.
+    Only the main argument used to be checked, so a deny rule like "*(secrets/*)" did not stop apply_patch (it has no
+    "path"), file_ops with a "paths" list, or a move whose destination was in the folder."""
+    if args.get("command") not in (None, ""):
+        return []
+    out: list[str] = []
+    paths = args.get("paths")
+    if isinstance(paths, list):
+        out += [p for p in paths if isinstance(p, str) and p]
+    dest = args.get("destination")
+    if isinstance(dest, str) and dest:
+        out.append(dest)
+    if isinstance(args.get("patch"), str) and args["patch"]:
+        out += _write_targets({"patch": args["patch"]})
+    return list(dict.fromkeys(out))
+
+
+def rule_matches(rule: str, tool_name: str, args: dict[str, Any], cwd: Path | None = None,
+                 every_path: bool = False) -> bool:
+    """every_path: also match when any other path the call names fits the pattern (deny and ask rules). allow rules
+    keep checking the main argument alone, so this never widens what they let through."""
     name, spec = parse_rule(rule)
     if not fnmatch.fnmatchcase(tool_name, name):
         return False
@@ -105,7 +127,12 @@ def rule_matches(rule: str, tool_name: str, args: dict[str, Any], cwd: Path | No
     is_path = args.get("command") in (None, "") and args.get("path") not in (None, "")  # is the main argument a path?
     values = _path_forms(raw, cwd) if is_path else [raw]
     pattern = spec.replace("\\", "/").lower()
-    return any(fnmatch.fnmatchcase(v.replace("\\", "/").lower(), pattern) for v in values)
+    if any(fnmatch.fnmatchcase(v.replace("\\", "/").lower(), pattern) for v in values):
+        return True
+    if not every_path:
+        return False
+    return any(fnmatch.fnmatchcase(v.replace("\\", "/").lower(), pattern)
+               for p in _other_paths(args) for v in _path_forms(p, cwd))
 
 
 def _trust_path() -> Path:
@@ -401,7 +428,7 @@ class Permissions:
     def matching_rule(self, tool: Tool, args: dict[str, Any], ctx: ToolContext, kind: str) -> str | None:
         for rule in self.rules_for(ctx).get(kind, []):
             try:
-                if rule_matches(rule, tool.name, args, getattr(ctx, "cwd", None)):
+                if rule_matches(rule, tool.name, args, getattr(ctx, "cwd", None), every_path=kind != "allow"):
                     return rule
             except Exception:  # noqa: BLE001 - a weird argument must not break the rule
                 continue

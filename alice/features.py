@@ -216,14 +216,16 @@ class Installer:
         ids = [i for i in with_needs(ids) if i not in remove]
         if not ids and not remove:
             return {"ok": False, "error": "no feature picked"}
-        if self._thread is not None and self._thread.is_alive():
-            return {"ok": False, "error": "an install is already running"}
+        # Checked and claimed under the lock: two clicks (or two app windows) arriving together both saw no running
+        # thread and started two pip processes on the same environment.
         with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return {"ok": False, "error": "an install is already running"}
             self.s = {"state": "running", "lines": [], "ids": ids, "remove": remove, "done": [], "removed": [],
                       "error": "", "started": time.time()}
-        self._thread = threading.Thread(target=self._run, args=(ids, opts or {}, remove), daemon=True,
-                                        name="alice-features")
-        self._thread.start()
+            self._thread = threading.Thread(target=self._run, args=(ids, opts or {}, remove), daemon=True,
+                                            name="alice-features")
+            self._thread.start()
         return {"ok": True, "ids": ids, "remove": remove}
 
     def _run(self, ids: list[str], opts: dict[str, Any], remove: list[str] | None = None) -> None:
