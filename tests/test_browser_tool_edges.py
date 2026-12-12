@@ -151,7 +151,7 @@ def test_aborted_session_is_dead_and_abort_without_a_driver():
 
 
 def test_abort_kills_the_driver_process():
-    psutil = pytest.importorskip("psutil")
+    pytest.importorskip("psutil")                                         # abort() kills the driver with psutil
     proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     try:
         s = make_session()
@@ -161,7 +161,9 @@ def test_abort_kills_the_driver_process():
         gone = make_session()
         gone.driver_pid = proc.pid                                         # already exited: no error
         gone.abort("timeout")
-        assert not psutil.pid_exists(proc.pid) or psutil.Process(proc.pid).status() == psutil.STATUS_ZOMBIE
+        # Ask the process handle, not psutil: on Windows the exited process stays in the process table as "running"
+        # while our Popen handle is open, and its pid can be reused by another process.
+        assert proc.poll() is not None
     finally:
         if proc.poll() is None:
             proc.kill()
