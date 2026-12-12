@@ -24,6 +24,7 @@ import json
 import os
 import threading
 import time
+import wave
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
@@ -120,9 +121,10 @@ class EmotionLibrary:
     @property
     def source(self) -> str:
         try:
-            return json.loads((self.path / "meta.json").read_text(encoding="utf-8")).get("source", "")
+            meta = json.loads((self.path / "meta.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return ""
+        return str(meta.get("source", "")) if isinstance(meta, dict) else ""
 
     def exists(self) -> bool:
         return self.clip("calm") is not None
@@ -151,6 +153,8 @@ def build_library(engine: "TTS", out: Path | None = None, emit: Callable[[str], 
     try:
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
+        meta = {}
+    if not isinstance(meta, dict):  # a list or a number in meta.json raised AttributeError and stopped the library
         meta = {}
     if meta.get("source") and meta["source"] != engine.name:
         redo = True  # don't mix in a library made with a different voice
@@ -220,9 +224,13 @@ class GeminiTTS:
         self.last_model = ""
         self.last_format = ""
         try:
-            self.bad: dict[str, list[str]] = json.loads(self.formats_file.read_text(encoding="utf-8"))
+            bad = json.loads(self.formats_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            self.bad = {}
+            bad = {}
+        # A file that is not {model: [formats]} made every synth() raise AttributeError: the Gemini voice was gone
+        # until the file was deleted by hand.
+        self.bad: dict[str, list[str]] = ({str(k): [str(f) for f in v] for k, v in bad.items() if isinstance(v, list)}
+                                          if isinstance(bad, dict) else {})
 
     def _mark_bad(self, model: str, fmt: str) -> None:
         self.bad.setdefault(model, [])
@@ -278,16 +286,19 @@ class GeminiTTS:
             return "error", f"{model}: {r.status_code} {r.text[:120]}"
         try:
             part = r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]
-        except (KeyError, IndexError, ValueError):
+            # A part without "data" or with broken base64 raised KeyError/binascii.Error out of synth(), past the
+            # TTSError handlers (the emotion library build stopped there).
+            pcm = base64.b64decode(part["data"])
+            mime = str(part.get("mimeType", ""))
+        except (KeyError, IndexError, TypeError, ValueError, AttributeError):
             return "error", f"{model}: returned no audio"
         rate = 24000
-        mime = part.get("mimeType", "")
         if "rate=" in mime:
             try:
                 rate = int(mime.split("rate=")[1].split(";")[0])
             except ValueError:
                 pass  # malformed rate: keep the default
-        return "ok", Audio(base64.b64decode(part["data"]), rate).polish()
+        return "ok", Audio(pcm, rate).polish()
 
     def synth(self, text: str, emotion: str = "calm") -> Audio:
         now = time.monotonic()
@@ -528,7 +539,9 @@ class Chatterbox:
         Does nothing if the server is off."""
         try:
             r = self.client.get(self.base + "/health", timeout=1)
-            if r.status_code == 200 and r.json().get("device") == "cuda":
+            info = r.json() if r.status_code == 200 else {}
+            # A non-object health answer raised AttributeError into the core's switch to flight mode.
+            if isinstance(info, dict) and info.get("device") == "cuda":
                 self.client.post(self.base + "/release", timeout=10)
         except (httpx.HTTPError, ValueError):
             pass  # server not reachable: nothing to release
@@ -581,7 +594,10 @@ class Chatterbox:
             except ValueError:
                 msg = r.text
             raise TTSError(f"chatterbox: {str(msg)[:200]}")
-        audio = Audio.from_wav(r.content)
+        try:
+            audio = Audio.from_wav(r.content)
+        except (wave.Error, EOFError, ValueError) as e:  # a truncated or non-WAV body
+            raise TTSError(f"chatterbox: the voice server sent no valid WAV: {e}") from e
         self._warm = True
         self.last_quality = r.headers.get("X-Alice-Quality", "")
         if r.headers.get("X-Alice-Verified") != "1":
@@ -668,7 +684,9 @@ class ElevenLabsTTS:
         try:
             r = self.client.get(f"{self.URL}/models", headers=self._headers())
             models = r.json() if r.status_code == 200 else []
-            ids = [m.get("model_id", "") for m in models if m.get("can_do_text_to_speech", True)]
+            # Anything but a list of objects (an error object, a wrapped list) raised AttributeError out of synth().
+            models = [m for m in models if isinstance(m, dict)] if isinstance(models, list) else []
+            ids = [str(m.get("model_id", "")) for m in models if m.get("can_do_text_to_speech", True)]
         except (httpx.HTTPError, ValueError):
             ids = []
         named = {i.lower(): i for i in ids}
@@ -808,7 +826,7 @@ class TTSRouter:
 
     @property
     def name(self) -> str:
-        return self.last or (self.order()[0].name if self.order() else "yok")
+        return self.last or (self.order()[0].name if self.order() else "none")
 
     def release_gpu(self) -> None:
         """When the core switches to flight mode: release the local voice model if it is on the GPU.
@@ -893,7 +911,7 @@ class TTSRouter:
                     wait = 3600 if ex.daily else (ex.retry_after or self.cooldown)
                 self.down[e.name] = now + wait
                 errors.append(f"{e.name}: {ex}")
-        raise TTSError("; ".join(errors) or "ses motoru yok")
+        raise TTSError("; ".join(errors) or "no voice engine")
 
 
 def make_cloud(cfg: Config, voice: str | None = None) -> GeminiTTS | None:
