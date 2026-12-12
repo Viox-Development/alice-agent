@@ -23,6 +23,7 @@ from typing import Any, Callable
 from alice.i18n import _
 from alice.connect import store
 from alice.connect.manifest import Auth
+from alice.localhttp import LocalThreadingHTTPServer
 
 PAGE = ("<!doctype html><meta charset=utf-8><title>ALICE</title>"
         "<body style='font:16px system-ui;background:#16161a;color:#eee;display:grid;place-items:center;height:100vh'>"
@@ -87,7 +88,7 @@ def authorize(auth: Auth, name: str, client_id: str, client_secret: str = "", ti
     try:
         # Each connection in a separate thread: if the browser opens an idle pre-connection first, a single-thread
         # server hangs on it, leaving Google's redirect unanswered and freezing the consent page after "Devam Et".
-        srv = http.server.ThreadingHTTPServer(("127.0.0.1", auth.redirect_port), _Catcher)
+        srv = LocalThreadingHTTPServer(("127.0.0.1", auth.redirect_port), _Catcher)
         srv.daemon_threads = True
     except OSError as e:
         raise OAuthError(_("could not open the redirect address (port {port}): {error}. Close the program using that port and try again.", port=auth.redirect_port, error=e)) from e

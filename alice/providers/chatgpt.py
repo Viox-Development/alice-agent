@@ -25,7 +25,7 @@ import socket
 import threading
 import time
 import uuid
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, Callable, Iterator
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -34,6 +34,7 @@ import httpx
 
 from alice.i18n import _
 from alice.config import ProviderConfig, alice_home
+from alice.localhttp import LocalHTTPServer
 from alice.providers.openai_compat import (_TOO_LARGE_HINTS, _TRANSPORT_ERRORS, ChatResult, OpenAICompatProvider,
                                            ProviderError, StreamCancelled, _transport_error, classify_error,
                                            normalize_message, redact_binary)
@@ -549,7 +550,7 @@ def login(open_url: Callable[[str], Any] | None = None, timeout: float = 300.0,
             pass
 
     try:
-        server = HTTPServer(("127.0.0.1", PORT), Handler)
+        server = LocalHTTPServer(("127.0.0.1", PORT), Handler)
     except OSError as e:
         raise ProviderError("network", f"could not open localhost:{PORT} (the Codex CLI sign-in may be open): {e}") from e
     threading.Thread(target=server.serve_forever, daemon=True, name="alice-chatgpt-login").start()
