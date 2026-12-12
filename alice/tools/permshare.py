@@ -61,6 +61,9 @@ class PermissionsTool(Tool):
         raise ToolError(f"unknown action: {action}")
 
 
+MAX_FILES = 10
+
+
 class Share(Tool):
     name = "share"
     description = (
@@ -78,16 +81,26 @@ class Share(Tool):
     risk = SEND
 
     def summary(self, args: dict[str, Any]) -> str:
-        return ", ".join(str(p) for p in (args.get("paths") or [])[:3])
+        # This is what the user approves before anything is published, so it names every file and says when the
+        # Gist would be public. It used to show only the first three paths and never the public flag.
+        text = ", ".join(str(p) for p in (args.get("paths") or []))
+        return f"{text} (public)" if args.get("public") else text
 
     def run(self, ctx: ToolContext, paths: list[str], title: str = "", public: bool = False) -> ToolResult:
         from alice.tools.github import _api
 
+        paths = list(paths or [])
+        if len(paths) > MAX_FILES:
+            # Refused, not cut: the user approved the whole list, and quietly dropping files breaks that.
+            raise ToolError(f"at most {MAX_FILES} files at a time ({len(paths)} given)")
         files: dict[str, dict[str, str]] = {}
-        for raw in (paths or [])[:10]:
+        for raw in paths:
             p = ctx.resolve(str(raw))
             if not p.is_file():
                 raise ToolError(f"dosya yok: {p}")
+            if p.name in files:
+                # A Gist names files by their base name, so the second would replace the first.
+                raise ToolError(f"two files are named {p.name}; rename one or share them separately")
             if p.stat().st_size > 1_000_000:
                 raise ToolError(f"file too large (over 1 MB): {p.name}")
             text = p.read_text(encoding="utf-8", errors="replace")

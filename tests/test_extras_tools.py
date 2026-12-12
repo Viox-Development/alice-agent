@@ -39,13 +39,13 @@ def test_notes_undo_removes_the_last_note(ctx):
     notes.add("first")
     notes.add("second")
     text = Notes().run(ctx, action="undo").text
-    assert "second" in text
+    assert text == "deleted: second"
     assert [n.text for n in notes.all_notes()] == ["first"]
 
 
 def test_notes_undo_with_no_notes(ctx):
     res = Notes().run(ctx, action="undo")
-    assert not res.is_error and res.text
+    assert not res.is_error and res.text == "no note to delete"
 
 
 def test_notes_search_by_words_and_dates(ctx):
@@ -381,3 +381,38 @@ def test_youtube_play_a_url_directly(ctx, tab, monkeypatch):
 
 def test_tools_are_registered():
     assert [t.name for t in extras.TOOLS] == ["notes", "report", "weather", "media", "youtube"]
+
+
+def _at(day: str, clock: str) -> float:
+    from datetime import datetime
+
+    return datetime.fromisoformat(f"{day}T{clock}").timestamp()
+
+
+@pytest.mark.parametrize("until", ["2026-10-08", " 2026-10-08 "])
+def test_notes_until_a_date_includes_that_whole_day(ctx, until):
+    # "Notes from October 8" (since and until both the date) used to find nothing: until meant 00:00 of that day.
+    notes.add("morning standup", ts=_at("2026-10-08", "09:30"))
+    notes.add("late idea", ts=_at("2026-10-08", "23:59"))
+    notes.add("next day", ts=_at("2026-10-09", "00:00:01"))
+    text = Notes().run(ctx, action="search", since="2026-10-08", until=until).text
+    assert "morning standup" in text and "late idea" in text
+    assert "next day" not in text
+
+
+@pytest.mark.parametrize("word", ["yesterday", "dün"])
+def test_notes_until_yesterday_includes_yesterday_evening(ctx, word):
+    from datetime import datetime, timedelta
+
+    midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    notes.add("yesterday evening", ts=(midnight - timedelta(hours=2)).timestamp())
+    notes.add("this morning", ts=(midnight + timedelta(minutes=1)).timestamp())
+    text = Notes().run(ctx, action="search", since=word, until=word).text
+    assert "yesterday evening" in text and "this morning" not in text
+
+
+def test_notes_until_an_exact_time_stays_exact(ctx):
+    notes.add("before", ts=_at("2026-10-08", "19:00"))
+    notes.add("after", ts=_at("2026-10-08", "21:00"))
+    text = Notes().run(ctx, action="search", until="2026-10-08T20:00").text
+    assert "before" in text and "after" not in text

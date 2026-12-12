@@ -86,6 +86,8 @@ APPS_REQUEST = {"method": "ms.channel.emit", "params": {"event": "ed.installedAp
 def find_app(name: str, installed: list[dict]) -> str | None:
     """Name -> appId: the TV's installed list first (e.g. 'exxen'), then the known table. Numeric IDs pass through."""
     n = name.strip().casefold()
+    if not n:  # a blank name would match every installed app's name
+        return None
     if n.isdigit() or (len(n) > 8 and n.replace(".", "").isalnum() and "." in n):
         return name.strip()
     for a in installed:
@@ -153,7 +155,7 @@ class Remote:
 
     def _recv(self, timeout: float) -> dict | None:
         try:
-            return json.loads(self.ws.recv(timeout=max(0.1, timeout)))
+            msg = json.loads(self.ws.recv(timeout=max(0.1, timeout)))
         except TimeoutError:
             return None
         except (ValueError, TypeError):
@@ -162,6 +164,7 @@ class Remote:
             if _closed(e):
                 raise TVError(CLOSED_MSG) from e
             raise
+        return msg if isinstance(msg, dict) else {}  # None means "no answer", so a JSON null must not turn into it
 
     def send(self, payload: dict) -> None:
         try:

@@ -375,3 +375,22 @@ def test_run_registers_blender_for_the_stop_button(tmp_path, proc, monkeypatch):
 def test_run_removes_its_work_folder(tmp_path, proc):
     bl.Blender().run(_ctx(tmp_path), action="run", code="import bpy", preview=True)
     assert _work_dirs(tmp_path) == []
+
+
+def test_run_timeout_removes_its_work_folder(tmp_path, proc):
+    # The timeout answer returned before the clean-up, so every timed-out run left its script folder in temp.
+    proc.hang = True
+    bl.Blender().run(_ctx(tmp_path), action="run", code="while True: pass", timeout=10)
+    assert _work_dirs(tmp_path) == []
+
+
+def test_run_blender_that_wont_start_is_a_tool_error_and_leaves_no_folder(tmp_path, proc, monkeypatch):
+    # A Blender path that can't be started (deleted since, or not executable) raised a bare OSError past the tool and
+    # left the work folder behind.
+    def refuse(argv, **kwargs):
+        raise PermissionError(13, "Permission denied", argv[0])
+
+    monkeypatch.setattr(bl.subprocess, "Popen", refuse)
+    with pytest.raises(ToolError, match=r"could not start Blender \(/opt/blender/blender\): .*Permission denied"):
+        bl.Blender().run(_ctx(tmp_path), action="run", code="import bpy")
+    assert _work_dirs(tmp_path) == []

@@ -106,6 +106,8 @@ def _load_for_write() -> list[Watch]:
 def _rows(rows: Any) -> list[Watch]:
     out = []
     for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict):
+            continue  # a stray value in a hand-edited or half-written file: skip it, keep the other watches
         try:
             out.append(Watch(**{k: v for k, v in r.items() if k in Watch.__dataclass_fields__}))
         except TypeError:
