@@ -155,8 +155,13 @@ class AppTool(Tool):
         if args.get("action") == "list":
             return READ
         if args.get("action") == "flow":
-            app = find(str(args.get("name", "")))
-            if app is not None and str(args.get("flow", "")) in app.sends:
+            apps = registry()
+            app = find(str(args.get("name", "")), apps=apps)
+            flow = str(args.get("flow", ""))
+            # run() may switch to the desktop counterpart (preferred) and run the flow there, so its sends count too:
+            # a web entry without a "dm" flow must not let the desktop app's DM through without asking.
+            alt = apps.get(app.desktop) if app is not None and app.desktop else None
+            if any(a is not None and flow in a.sends for a in (app, alt)):
                 return SEND  # message/DM/e-mail: going to someone else, cannot be undone
         return COMPUTER
 
