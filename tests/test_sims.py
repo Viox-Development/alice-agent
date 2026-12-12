@@ -844,7 +844,7 @@ def test_warthunder_hud_parse_and_nick_learning():
     kill = [{"msg": "=TAG= Pilot_One (␗Su-30MKK) shot down [SQD] Enemy_Two (☢MiG-29SMT)"}]
     assert hud_events(msgs + kill, "=TAG= Pilot_One") == [("fire", "Su-30MK"), ("killed", "Su-30MK"),
                                                             ("kill", "MiG-29SMT")]
-    # Yapay zekâ SAM'inde tip "TEL": düşüren olarak sistemin adı söylenir.
+    # An AI SAM has type "TEL": the system's name is said as the killer.
     sam = [{"msg": "FSAF SAMP/T (TEL) shot down =TAG= Pilot_One (␗Su-30MKK)"}]
     assert hud_events(sam, "=TAG= Pilot_One") == [("killed", "FSAF SAMP/T")]
     assert hud_events(kill, "") == []
