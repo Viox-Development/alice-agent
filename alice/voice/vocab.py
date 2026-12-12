@@ -79,7 +79,7 @@ def bookmark_names(files: Iterable[Path] | None = None) -> list[str]:
                 out.append(_clean(str(node["name"])))
             for v in node.get("children", []) if isinstance(node.get("children"), list) else []:
                 walk(v)
-            if "roots" in node:
+            if isinstance(node.get("roots"), dict):  # a profile with "roots": [] used to lose every bookmark file
                 for v in node["roots"].values():
                     walk(v)
 
@@ -157,8 +157,13 @@ def known_names(cfg=None, refresh: bool = False) -> list[str]:
     with _lock:
         if _cache is not None and not refresh:
             return _cache
-        v = (cfg.data.get("voice", {}) if cfg is not None else {})
-        extra = [str(x) for x in v.get("vocab", []) or []]
+        data = getattr(cfg, "data", None) if cfg is not None else None
+        v = data.get("voice") if isinstance(data, dict) else None
+        v = v if isinstance(v, dict) else {}
+        vocab = v.get("vocab") or []
+        if isinstance(vocab, str):
+            vocab = [vocab]  # vocab = "Steam" used to be read letter by letter, and every letter was too short to keep
+        extra = [str(x) for x in vocab] if isinstance(vocab, (list, tuple)) else []
         groups: list[Iterable[str]] = [extra, COMMON]
         if v.get("vocab_auto", True):
             for source in (memory_names, lambda: project_names(cfg), bookmark_names, start_menu_apps):
@@ -166,7 +171,11 @@ def known_names(cfg=None, refresh: bool = False) -> list[str]:
                     groups.append(source())
                 except Exception:  # noqa: BLE001 - hint; if unreadable, continue with general list
                     pass
-        _cache = merge(groups, int(v.get("vocab_limit", 80)))
+        try:
+            limit = max(1, int(v.get("vocab_limit", 80)))
+        except (TypeError, ValueError):
+            limit = 80  # vocab_limit = "lots" used to raise while Gemini Live built its prompt
+        _cache = merge(groups, limit)
         return _cache
 
 

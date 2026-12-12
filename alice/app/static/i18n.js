@@ -13,11 +13,17 @@
   const fill = (text, vars) => text.replace(/\{(\w+)\}/g, (m, k) => (vars && k in vars ? String(vars[k]) : m));
   window.ALICE_LANG = data.lang || "en";
   window.ALICE_LOCALE = data.locale || "en-US";  // dates, numbers, case-insensitive search
-  // [[code, own name], ...] from alice/locales (#453), for the language pickers in Settings and the setup wizard.
-  window.ALICE_LANGUAGES = Array.isArray(data.languages) && data.languages.length ? data.languages : [["en", "English"]];
+  // [[code, own name, has a voice], ...] from alice/locales (#453), for the language pickers in Settings and the setup
+  // wizard.
+  window.ALICE_LANGUAGES = Array.isArray(data.languages) && data.languages.length ? data.languages : [["en", "English", true]];
   window._ = function (text, vars) {
     const out = (data.catalog && data.catalog[text]) || text;
     return vars ? fill(out, vars) : out;
+  };
+  // A language without a voice in alice/locales/languages.toml speaks English; the pickers say so under the choice.
+  window.voiceNote = function (code) {
+    const x = window.ALICE_LANGUAGES.find((l) => l[0] === code);
+    return x && x[2] === false ? window._("ALICE speaks English for now: there is no {name} voice yet.", { name: x[1] }) : "";
   };
   // Static text in the HTML: <a data-i18n>Projects</a> translates the text, data-i18n-attr="title placeholder"
   // translates those attributes; the English in the HTML is the key.

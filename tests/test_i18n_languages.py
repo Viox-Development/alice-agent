@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -122,7 +125,9 @@ def test_the_app_pages_carry_the_list_and_locale(locales, monkeypatch):
     start = page.index('id="alice-i18n">') + len('id="alice-i18n">')
     data = json.loads(page[start:page.index("</script>", start)])
     assert data["lang"] == "de" and data["locale"] == "de-DE"
-    assert ["de", "Deutsch"] in data["languages"] and data["languages"][0] == ["en", "English"]
+    # The third field says whether the language has a voice: Deutsch has none in languages.toml, so it speaks English.
+    assert ["de", "Deutsch", False] in data["languages"] and ["tr", "Türkçe", True] in data["languages"]
+    assert data["languages"][0][:2] == ["en", "English"]
 
 
 def test_the_language_action_accepts_any_listed_language(locales, monkeypatch):
@@ -148,3 +153,32 @@ def test_the_pickers_use_the_list(name):
 def test_the_front_end_has_no_hard_coded_turkish_locale():
     assert '"tr-TR"' not in (STATIC / "i18n.js").read_text(encoding="utf-8")
     assert 'ALICE_LANG === "tr"' not in (STATIC / "app.js").read_text(encoding="utf-8")
+
+
+def test_the_wizard_text_goes_through_the_catalog():
+    """The wizard had its own English and Turkish tables, so a new locale file left it in English."""
+    src = (STATIC / "wizard.js").read_text(encoding="utf-8")
+    table = src[src.index("const WZ_T = {"):src.index("};", src.index("const WZ_T = {"))]
+    assert "en: {" not in table and "tr: {" not in table
+    keys = re.findall(r"^  (\w+): _\(", table, re.M)
+    assert len(keys) == table.count("\n") - 1  # every entry is an English key for _()
+    used = set(re.findall(r'\bwt\("(\w+)"\)', src))
+    assert used and used <= set(keys), used - set(keys)
+
+
+def test_the_turkish_wizard_reads_the_way_it_did():
+    cat = json.loads((i18n.LOCALES / "tr.json").read_text(encoding="utf-8"))
+    assert cat["Welcome to ALICE"] == "ALICE'e hoş geldin" and cat["To remove"] == "Kaldırılacak"
+    assert cat["ALICE speaks English for now: there is no {name} voice yet."].count("{name}") == 1
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node yok")
+def test_the_pickers_note_a_language_without_a_voice():
+    data = {"lang": "en", "languages": [["en", "English", True], ["de", "Deutsch", False]]}
+    js = ("global.window = global; global.document = {getElementById: () => ({textContent: process.argv[2]}),"
+          " addEventListener() {}}; require(process.argv[1]);"
+          "console.log(JSON.stringify([voiceNote('de'), voiceNote('en'), voiceNote('xx')]));")
+    p = subprocess.run(["node", "-e", js, str(STATIC / "i18n.js"), json.dumps(data)], capture_output=True, text=True,
+                       encoding="utf-8")
+    assert p.returncode == 0, p.stderr[-800:]
+    assert json.loads(p.stdout) == ["ALICE speaks English for now: there is no Deutsch voice yet.", "", ""]
