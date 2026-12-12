@@ -1,206 +1,207 @@
-# ALICE: Sıradaki Adım
+# ALICE: what comes next
 
-Bu belge bir yön haritası, sözleşme değil. İlerledikçe ne işe yarıyor, ne yaramıyor görüp değiştireceğiz.
-
----
-
-## ALICE bugün
-
-İlk plandaki her şey yapıldı ve her gün kullanılıyor. Ayrıntılar README'de.
-
-* **Çekirdek:** Windows açılınca sistem tepsisinde başlar. Bilgisayarı, oyunları ve bağlı servisleri izler, kurallarla karar verir, ortama göre mod değiştirir (uçuşta sadece uçuşla ilgili konuşur, yerel ekran kartını oyuna bırakır). Kendi sağlık raporunu ve haftalık özetini çıkarır.
-* **Ses:** "Hey Alice" ile uyanır, sesini tanır (başkasına cevap vermez), Gemini Live ile canlı konuşur, araya girince susar. Bulut ve yerel ses motorları, tona göre konuşma.
-* **War Thunder:** yakıt, G, yere yaklaşma, düşman yönü ve mesafesi, burnu sana dönük düşman, SAM menzili, düşürme ve vurulma anonsları, uçuş raporu. Yüzlerce uçuşta kullanıldı.
-* **DCS:** aynı uçuş arkadaşı, ayrıca RWR, kontrol listeleri, kneeboard, yaklaşma geri bildirimi. Az denendi.
-* **Bilgisayar:** sıcaklık, bellek, disk, program izleme. Oyunda sadece kritik seviyede uyarır. Ekranda tıklama/yazma, tarayıcı kullanma.
-* **Günlük:** sabah özeti, sesli notlar, hatırlatmalar, e-posta ve takvim takibi, servis akışları, telefondan erişim.
+This document is a roadmap, not a contract. As we go we'll see what works and what doesn't, and change it.
 
 ---
 
-## Bir üst seviye: hayaldeki asistan
+## ALICE today
 
-Buraya kadarki her şey "iyi bir asistan". Bundan sonrası ALICE'i sıradan bir ajandan ayıracak olan kısım. Fark daha zeki bir modelde değil: ALICE'in seni sürekli tanıması, kendini geliştirmesi ve dünyada gerçekten iş bitirmesinde.
+Everything in the first plan has been built and is used every day. Details are in the README.
 
-### Yakın hedefler (elimizdeki parçalarla yapılabilir)
+* **Core:** starts in the system tray when Windows starts. It watches the computer, the games and the connected services, decides with rules, and switches mode to fit what's going on (in flight it only talks about the flight, and it leaves the local graphics card to the game). It writes its own health report and a weekly summary.
+* **Voice:** wakes on "Hey Alice", recognises your voice (it doesn't answer anyone else), talks live through Gemini Live, and goes quiet when you interrupt. Cloud and local voice engines, speech that follows the tone.
+* **War Thunder:** fuel, G, ground proximity, enemy bearing and distance, an enemy pointing its nose at you, SAM range, kill and hit callouts, a flight report. Used over hundreds of flights.
+* **DCS:** the same flight companion, plus RWR, checklists, kneeboard and approach feedback. Tried less.
+* **Computer:** temperature, memory, disk and program monitoring. In a game it only warns at critical levels. Clicking and typing on screen, using a browser.
+* **Daily life:** morning summary, voice notes, reminders, email and calendar tracking, service feeds, access from the phone.
 
-* **Tek bir "şu an" durumu.** Mod, açık program, oyun ve maç durumu, nabız, takvim, son konuşmalar ve ruh hali tek bir canlı durumda toplanır. Her cevap ve her karar ona bakar. "Nasılım?" sorusuna "3 maçtır arkadan vuruluyorsun, nabzın 130, mola ver" diyebilir.
-* **Kendi kendini iyileştirme (gece döngüsü).** ALICE her gece kendi loglarını okur ve tekrarlayan hataları, gereksiz anonsları, yanlış uyanmaları bulur. Düzeltmeyi kendisi yazar, testleri koşar ve sabah "şunları düzelttim, onaylıyor musun?" diye sorar. Senin onayın olmadan hiçbir şey birleşmez.
-* **Kanat adamı koçluğu.** Uçuş kayıtlarından ölüm desenleri çıkarılır: "Son 10 ölümünün 7'si alçakta dönerken arkadan geldi." Maç içinde de hatırlatır: "Bu haritada SAM seni geçen sefer şurada vurdu." Anons değil koçluk.
-* **Sözünü tutan bilgisayar kullanımı.** Uygulama başına öğrenilmiş tarifler tutulur. Başarısız denemeler tarif olarak kaydedilir, tıklama/yazma işleri adım sınırına takılmadan biter.
+---
 
-### Ufuk (futuristik ama yolu görünen)
+## One level up: the assistant we dream of
 
-* **Ekrandan füze görmek.** War Thunder füze ve RWR bilgisini vermiyor ama ekranda gösteriyor. ALICE oyun görüntüsünün RWR/füze uyarısı bölgesini işlemcide küçük bir görüntü tanımayla izler ve gerçek "Füze! Saat 4" der. Uçuşta ekran kartına dokunulmaz.
-* **Ekran üstü HUD, neredeyse her yerde.** Ekranın üstünde, tıklamaları geçiren saydam bir katman. ALICE sadece konuşmaz, gösterir. Tek bir HUD motoru olur (ok, çerçeve, etiket, küçük kart, ilerleme çubuğu), her yer onu kullanır:
-  * **Oyunda:** tehdidin yönüne ok ve mesafe, SAM menzil uyarısı, yakıt dakikası, "arkanda" kenar parlaması, düşürdüğünde küçük bir onay. Uçuşta sade kalır ve göz yormaz.
-  * **Masaüstünde:** ALICE bir şey anlatırken düğmenin etrafına çerçeve çizer ("şuna tıkla"). Ekranda iş yaparken nereye tıklayacağını önceden gösterir. Ne yaptığını görürsün, istersen durdurursun.
-  * **Tarayıcıda:** sayfadaki önemli yeri işaretler, uzun sayfanın özetini kenarda kart olarak gösterir.
-  * **Konuşurken:** söylediğinin kısa yazılı hali, sayı ya da listesi köşede belirip kaybolur. Sesli cevap uzun listeyi okumaz, gösterir.
-  * **Bildirimlerde:** Windows balonu yerine ALICE'in kendi zarif kartı. Önemine göre renk alır, oyundayken oyunu bölmeyecek bir köşede durur.
-  * **Sistemde:** kritik sıcaklık ya da RAM gibi durumlar küçük bir gösterge olarak görünür, konuşma gerekmez.
+Everything so far is "a good assistant". What follows is the part that sets ALICE apart from an ordinary agent. The difference isn't a smarter model: it's that ALICE keeps getting to know you, improves itself, and really gets things done in the world.
 
-  Kurallar: tıklamaları ve klavyeyi asla yakalamaz, odak çalmaz (oyun arkaya düşmez), tam ekran oyunda çalışmazsa kenarlıksız pencere modunda çalışır, tek tuşla tamamen gizlenir.
-* **Önsezi motoru.** ALICE alışkanlıklarından ne yapacağını önceden tahmin eder ve hazırlar:
-  * akşam 9'da War Thunder açacaksın: güncellemesi önceden inmiş olur
-  * maç öncesi Discord'u sessize alır
-  * sabah ilk soracağın şeyin cevabı hazır bekler
-* **Rüya modu.** Gece günü baştan oynatır. Hafızayı toparlar, yarının işlerini prova eder ve senin göremediğin bağlantıları çıkarır: "Geç yattığın gecelerin ertesinde maçlarda iki kat fazla ölüyorsun."
-* **Kendi aracını yazan ALICE.** Bir işi yapacak aracı yoksa "bunu yapamıyorum" demek yerine aracı kendisi yazar. Akış:
-  1. Neyin eksik olduğunu söyler ("Spotify'da çalma listesine ekleyecek aracım yok, yazayım mı?").
-  2. Aracı ve testini yazar, kum havuzunda (ağ ve dosya erişimi kısıtlı) dener.
-  3. Ne yaptığını, neye erişeceğini bir cümleyle anlatıp onayını ister.
-  4. Onaylarsan araç kutusuna eklenir ve hemen kullanılır. Bir sonraki sefere hazırdır.
+### Near goals (doable with the parts we have)
 
-  Kullanılmayan ya da bozulan araçları gece döngüsü fark eder, düzeltir ya da kaldırmayı önerir. Yetenek listesi zamanla senin ihtiyaçlarına göre kendiliğinden büyür.
-* **Her yerde aynı ALICE.** Bilgisayar, telefon, saat ve ev aynı sohbetin parçası olur. Odadan çıkınca konuşma telefondan, saatten devam eder. Eve gelince ev hazırdır.
-* **Duygusal zekâ.** Nabız, ses tonu ve oyun olayları birlikte okunur. Sinirlendiğini (tilt) fark eder, sesini ve konuşma sıklığını buna göre ayarlar. Gerekirse "bir maç ara ver" der.
-* **Zaman makinesi hafıza.** Ekranda gördüğün her şey yerelde, şifreli ve aranabilir bir zaman çizgisine yazılır: "Geçen hafta Discord'da paylaşılan o linki bul." Sadece senin bilgisayarında kalır, istediğin an silinir.
-* **DCS'te sesle yönetilen yapay zekâ kanat adamları.** Tek oyunculu görevlerde ALICE görev betiği üzerinden yapay zekâ uçaklarına doğal dille emir verir: "İkinci, sağdaki SAM'i bastır." Araştırma gerektirir (DCS betik ortamı).
+* **A single "right now" state.** Mode, the open program, the game and match state, heart rate, the calendar, recent conversations and mood are gathered into one live state. Every answer and every decision looks at it. To "how am I?" it can say "you've been shot from behind three matches in a row and your heart rate is 130, take a break." **Built** (`alice/now.py` and the `now` tool).
+* **Self-improvement (the night loop).** Every night ALICE reads its own logs and finds repeated errors, needless callouts and false wake-ups. It writes the fix itself, runs the tests, and in the morning asks "I fixed these, do you approve?" Nothing is merged without your approval. **Built:** the night report includes the connections it found and a fix proposal for each finding (`alice/night.py`).
+* **Wingman coaching.** Death patterns are drawn from flight logs: "7 of your last 10 deaths came from behind while you were turning low." It reminds you during a match too: "On this map a SAM got you here last time." Coaching, not callouts.
+* **Computer use that keeps its word.** Learned recipes are kept per app. Failed attempts are saved as recipes, and click and type jobs finish without running into the step limit. **Built:** learned app recipes (`alice/apps.py`).
 
-### Sıralama
+### The horizon (futuristic, but the way there is visible)
 
-1. **Ekran üstü HUD motoru:** önce oyunda (tehdit oku, uyarılar), sonra masaüstü, konuşma ve bildirimler. Diğer fikirlerin çoğu sonucunu bu katmanda gösterecek.
-2. **Ekrandan füze görme:** HUD'daki tehdit oku gerçek füze uyarısıyla dolsun.
-3. **Kendi aracını yazan ALICE**
-4. **Gece döngüsü (kendi kendini iyileştirme) ve rüya modu:** aynı gece işinin iki yüzü.
-5. **Tek "şu an" durumu ve önsezi motoru**
-6. **Kanat adamı koçluğu, duygusal zekâ**
-7. **Her yerde aynı ALICE, zaman makinesi hafıza, DCS kanat adamları**
+* **Seeing missiles on screen.** War Thunder doesn't give missile and RWR data, but it shows them on screen. ALICE watches the RWR and missile-warning area of the game picture with a small image recognizer on the CPU, and says a real "Missile! 4 o'clock". The graphics card is never touched in flight.
+* **An on-screen HUD, almost everywhere.** A transparent layer over the screen that lets clicks through. ALICE doesn't only talk, it shows. There is one HUD engine (arrow, frame, label, small card, progress bar), and everything uses it:
+  * **In a game:** an arrow and distance toward the threat, a SAM range warning, fuel in minutes, an edge glow for "behind you", a small confirmation when you get a kill. It stays simple in flight and doesn't tire the eyes.
+  * **On the desktop:** when ALICE explains something it draws a frame around the button ("click this"). When it works on screen it shows beforehand where it will click. You see what it does and can stop it if you want. **Built:** HUD click targets.
+  * **In the browser:** it marks the important spot on the page and shows a summary of a long page as a card at the side.
+  * **While talking:** a short written version of what it says, a number or a list, appears in a corner and fades. A spoken answer doesn't read a long list out, it shows it.
+  * **For notifications:** ALICE's own neat card instead of the Windows balloon. It is coloured by importance, and in a game it sits in a corner where it won't interrupt.
+  * **For the system:** states like a critical temperature or RAM show as a small gauge, no talking needed.
 
-Aşağıda ilk üç madde için nasıl yapılacağı yazılı. Diğerlerinin ayrıntısı sırası gelince eklenir.
+  Rules: it never captures clicks or the keyboard, never steals focus (the game never drops to the background), uses a borderless window if it can't work over a fullscreen game, and hides completely with one key.
+* **An anticipation engine.** ALICE predicts what you'll do from your habits and gets it ready:
+  * you'll open War Thunder at 9 pm: its update is already downloaded
+  * it mutes Discord before a match
+  * the answer to the first thing you'll ask in the morning is waiting
+* **Dream mode.** At night it replays the day. It tidies memory, rehearses tomorrow's tasks and draws out connections you can't see: "On the day after a late night you die twice as often in matches."
+* **ALICE that writes its own tools.** When it has no tool for a job, instead of saying "I can't do that" it writes the tool itself. The flow:
+  1. It says what is missing ("I have no tool to add to a Spotify playlist, shall I write one?").
+  2. It writes the tool and its test, and tries them in the sandbox (network and file access restricted).
+  3. It explains in one sentence what the tool does and what it will access, and asks for your approval.
+  4. If you approve, it is added to the toolbox and used right away. It's ready for next time.
 
-### Durum (3 Kasım 2026)
+  The night loop notices tools that go unused or break, and fixes them or suggests removing them. Over time the list of abilities grows by itself, to fit your needs.
+* **The same ALICE everywhere.** The computer, phone, watch and home become parts of the same conversation. When you leave the room the conversation carries on from the phone or the watch. When you get home, the home is ready.
+* **Emotional intelligence.** Heart rate, tone of voice and game events are read together. It notices when you're getting angry (tilt) and adjusts its voice and how often it talks. If needed it says "take a break for one match." **Built:** talking less on tilt (`alice/mood.py`).
+* **Time-machine memory.** Everything you see on screen is written to a local, encrypted, searchable timeline: "Find that link someone shared on Discord last week." It stays on your computer only and can be deleted whenever you want.
+* **Voice-commanded AI wingmen in DCS.** In single-player missions ALICE gives AI aircraft orders in plain language through the mission script: "Two, suppress the SAM on the right." Needs research (the DCS scripting environment).
 
-#157-#174 main'de. 2-3 Kasım işleri (HUD, telefon, önsezi, tarayıcı eklentisi, gözlem ve kanıt kontrolü, füze görme,
-gece döngüsü) #172'de; sesli konuşmanın 12 düzeltmesi #173'te; gerçek ses korpusu #174'te.
+### Order
 
-### Durum (6 Kasım 2026)
+1. **The on-screen HUD engine:** first in games (threat arrow, warnings), then the desktop, speech and notifications. Most of the other ideas will show their results in this layer.
+2. **Seeing missiles on screen:** so the HUD's threat arrow is fed by real missile warnings.
+3. **ALICE that writes its own tools**
+4. **The night loop (self-improvement) and dream mode:** two faces of the same night job.
+5. **The single "right now" state and the anticipation engine**
+6. **Wingman coaching, emotional intelligence**
+7. **The same ALICE everywhere, time-machine memory, DCS wingmen**
 
-#175-#178: masaüstü Grafit arayüzü (#177), telefon uygulaması — yeni `/m` arayüzü, Android WebView uygulaması,
-sesle yazma, izin/soru bildirimleri (#178), uygulamanın kendini güncellemesi ve imza anahtarı, anahtar havuzu +
-resmî Claude API + arayüzden OpenAI uyumlu sunucu. Uygulama içi arama (kullanıcı ALICE'i arar, ALICE kullanıcıyı
-arar; PC tarafı `alice/app/call.py` + `phone_call` aracı, telefon tarafında arama ekranı, kilitliyken bildirim) ve
-yerel Claude Code proxy'si (`cliproxy` sağlayıcısı, CLIProxyAPI). Proxy hesapları uygulamadan bağlanıyor
-(Bağlantılar → Anahtarlar → "Claude Code proxy"): Claude, ChatGPT (Codex), Antigravity, Kimi, xAI; birden çok
-hesapta istekler sırayla paylaştırılıyor ve biri limite takılınca otomatik sıradakine geçiliyor. Ayrıntılar README'de.
+How to do the first three items is written below. Details for the others are added when their turn comes.
 
-ALICE Live (canlı konuşma) artık iki arka uçlu: varsayılan **ChatGPT Realtime** (aynı yerel proxy üzerinden
-`/v1/realtime`; ses en doğal, araçlar function calling ile) ve yedek **Gemini Live**. `[voice] live_backend =
-"auto"` önce ChatGPT'yi dener, olmazsa Gemini'ye düşer.
+### Status (3 November 2026)
 
-| Madde | Durum | Senden beklenen |
+#157-#174 are on main. The work of 2-3 November (HUD, phone, anticipation, browser extension, observation and evidence
+checks, missile seeing, night loop) is in #172; 12 fixes to voice conversation are in #173; the real voice corpus is in #174.
+
+### Status (6 November 2026)
+
+#175-#178: the Graphite desktop interface (#177), the phone app (a new `/m` interface, an Android WebView app, voice
+typing, permission and question notifications) (#178), the app updating itself and its signing key, the key pool, the
+official Claude API and an OpenAI-compatible server from the interface. In-app calling (the user calls ALICE, ALICE calls
+the user; on the PC side `alice/app/call.py` and the `phone_call` tool, on the phone a call screen and a notification
+while locked) and the local Claude Code proxy (the `cliproxy` provider, CLIProxyAPI). Proxy accounts are connected from
+the app (Connections → Keys → "Claude Code proxy"): Claude, ChatGPT (Codex), Antigravity, Kimi, xAI; with several
+accounts, requests are shared in turn, and when one hits its limit the next one takes over automatically. Details are in
+the README.
+
+ALICE Live (live conversation) now has two back ends: **ChatGPT Realtime** by default (over the same local proxy at
+`/v1/realtime`; the most natural voice, tools through function calling) and **Gemini Live** as the fallback. `[voice]
+live_backend = "auto"` tries ChatGPT first and falls back to Gemini.
+
+| Item | Status | What we need from you |
 |---|---|---|
-| HUD motoru (Ada) | Apple'ın Dynamic Island kurallarıyla tek "Ada" (açık buzlu cam, marka mavisi, sürekli köşe, yay animasyonu); kenar ışığı. ALICE'in imleci hedefe kayar, tıklamada halka yayılır; dinlerken dalga ve mavi parıltı; oyunda yalnız tehdit ve uyarı (`[hud] mode`, Ctrl+Alt+K); Ctrl+Alt+J son bildirimler; yönsüz tehdide radar simgesi; çalan şarkı. War Thunder'da kenarlıksız pencerede denendi, FPS'e etkisi yok | — |
-| Ekrandan füze görme (#159) | Medal'deki 344 War Thunder klibinden: RWR turkuaz ve uyarı yazıyla (TRACK kilit, LAUNCH füze, dairedeki MSL yön). Turkuaz maske ve kelime düzeyinde OCR; 40 klipte 28'inde füze yakalandı, örneklenen karelerin hepsi gerçek LAUNCH, kare ~8-15 ms. Bölge ekran yüksekliğine göre kendiliğinden, varsayılan açık | Bir maçta "Füze!" ve "Kilitlendin!" anonslarını dinle; geç ya da yanlış gelirse söyle |
-| Kendi aracını yazan ALICE (#160) | Altyapıdaki dört hata düzeldi (kum havuzu çıktısı kayboluyordu, `from __future__` sırası, çift ters eğik çizgili klasör, iki adla görünen kullanıcı klasöründe tmp_path). Steam aracı (`steam_recent_list`) son oynanmaya göre (bütün hesapların `localconfig.vdf`'i) düzeltildi ve kuruldu; gerçek veride War Thunder, Deadlock en üstte | — |
-| Gece döngüsü ve rüya modu (#161) | Gece raporu, sabah sorusu, bağlantılar. Artık tek seferlik iş parçacığı ölümleri ve sohbetlerdeki takılmalar da (aynı adımı tekrarlama, ekran işinde aynı tuşa basıp durma, kesilen iş, "yine saçmaladı") isteğiyle birlikte rapora girer; kendiliğinden kod değiştirmez | Sabah sorusuna evet/hayır |
-| Şu an durumu ve önsezi (#162, tamamlandı) | Oyundan önce ses hazırlığı ve Steam güncellemesi, maçta Windows "Rahatsız etmeyin", sabah ilk sorulanın hazır cevabı. "Ne çalıyor": Windows medya oturumu (Spotify, Sonora, tarayıcı), durdur/geç tam çalan uygulamaya | Steam'de War Thunder'ı "her zaman güncel tut"a al |
-| Koçluk ve duygusal zekâ (#163) | Ölüm desenleri, maç içi öğüt, tilt'te daha az konuşma, mola önerisi | — |
-| Zaman makinesi hafıza | Şifreli (DPAPI) yerel zaman çizgisi, arama, silme; senin ayarında açık | — |
-| Her yerde aynı ALICE | Telefon uygulaması (`/m`) denendi: sohbet, bilgisayar durumu ve kontrolleri, medya kartında çalan şarkı, canlı ekran, akış | Telefonda `alice phone` adresini aç, ana ekrana ekle. Saat şimdilik beklemede |
-| Sözünü tutan bilgisayar kullanımı | Ekran işleri önce reflex'e (~1 sn/adım), ekran görevi yedek; ekran görevi JPEG ve "ekran durulunca devam" ile hızlı. Ekranı etkileyen her eylemden sonra yeni pencere/hata kutusu/UAC sonuca eklenir; "yaptım/indirildi/yok" diyen cevap araç sonuçlarıyla desteklenmiyorsa bir kez doğrulamaya gönderilir. Olmayan dosya açılmaz, indirmeler Farklı Kaydet'e girmeden doğrudan İndirilenler'e | Sonora gibi bir indirme-kurulum işini baştan sona dene |
-| Tarayıcı eklentisi | Opera'ya ALICE eklentisi: uzaktan hata ayıklama ve izin penceresi yok, indirme/tema ellenmez; sekme, okuma, yazma, tıklama, ekran görüntüsü, indirme listesi. Opera'da kuruldu ve okuma denendi | Opera'da gerçek bir tıklama/yazma işini dene |
-| Tek Python ortamı | ALICE'in Python'u kaydedilir, başka Python'dan başlayan çekirdek kayıtlıyla yeniden başlar; açılışta eksik paketleri kendisi kurar | — |
-| Sesli konuşma (#173) | voice.log'dan 12 madde: "Alış-" ve ek almış "Alice'e" uyandırmaz, Discord'da Gemini de "Alice" duymalı; Türkçe olmayan istekle iş yapılmaz, yabancı/boş cevap susturulur; kanıtsız "yaptım" düzeltilir ve hafızaya olgu diye girmez; onay sorudan sonraki sözden alınır, yanlış pencereye yazılmaz; sağır mikrofon, eski cümle kuyruğu, ses izi gri bölgesi, kendi sesiyle söz kesme, arka plan sonucu, gecikme ölçümü, düzeltmeler test setine | Kendi "Alice" uyandırma modeli ve ses izi profilini oyun/Discord açıkken yenilemek için ses kaydı |
-| Gerçek ses korpusu (#174) | Uyanmalar ve düzeltmeler `~/.alice/voice/corpus`'a birikir; `alice voice replay` gerçek Whisper ve ses iziyle yanlış/kaçan uyanmayı ölçer; `alice voice corpus label` ile çalıp etiketlenir. 30 kayıtta yanlış uyanma 0; repoda kullanıcı sesi içermeyen 10 TTS cümlesi | Normal kullan, oyunda 20-30 kez "Alice ..." de; birkaç gün sonra `alice voice corpus label` |
-| DCS kanat adamları (#170) | Sesle AI gruplarına saldır, yanıma gel, bekle, eve dön. `MissionScripting.lua` değişmedi; sabit komut kabul eden bir DCS hook dosyası kullanılıyor, çekirdek başlarken kurulur. DCS'te denenmedi | Tek oyunculu bir görevde ilk komutu dene; çalışmazsa `dcs.log`'daki `ALICE` satırları |
+| HUD engine (the Island) | A single "Island" following Apple's Dynamic Island rules (light frosted glass, brand blue, a fixed corner, spring animation); an edge light. ALICE's cursor glides to the target and a ring spreads on the click; a wave and a blue glow while listening; in a game only threats and warnings (`[hud] mode`, Ctrl+Alt+K); Ctrl+Alt+J for recent notifications; a radar icon for a threat with no bearing; the song that's playing. Tried in War Thunder in a borderless window, no effect on FPS | — |
+| Seeing missiles on screen (#159) | From 344 War Thunder clips on Medal: the RWR is turquoise and warns in text (TRACK for a lock, LAUNCH for a missile, MSL on the circle for the bearing). A turquoise mask and word-level OCR; a missile was caught in 28 of 40 clips, every sampled frame was a real LAUNCH, ~8-15 ms per frame. The region follows the screen height by itself; on by default | Listen for the "Missile!" and "You're locked!" callouts in a match; tell us if they come late or wrong |
+| ALICE that writes its own tools (#160) | Four bugs in the plumbing were fixed (sandbox output was lost, the `from __future__` order, a folder with doubled backslashes, tmp_path in a user folder that shows under two names). The Steam tool (`steam_recent_list`) was fixed to sort by last played (the `localconfig.vdf` of every account) and installed; on real data War Thunder and Deadlock are at the top | — |
+| Night loop and dream mode (#161) | Night report, morning question, connections. One-off thread deaths and stuck conversations (repeating the same step, pressing the same key over and over in a screen job, interrupted work, "it talked nonsense again") now go into the report along with their request; it never changes code by itself | Yes or no to the morning question |
+| Right-now state and anticipation (#162, done) | Voice warm-up and the Steam update before a game, Windows "Do not disturb" during a match, the answer to the first morning question ready. "What's playing": the Windows media session (Spotify, Sonora, the browser), pause and skip go to the app that is actually playing | Set War Thunder to "always keep this game updated" in Steam |
+| Coaching and emotional intelligence (#163) | Death patterns, in-match advice, talking less on tilt, break suggestions | — |
+| Time-machine memory | An encrypted (DPAPI) local timeline, search, delete; on in your settings | — |
+| The same ALICE everywhere | The phone app (`/m`) was tried: chat, computer status and controls, the song that's playing on the media card, the live screen, feeds | Open the `alice phone` address on your phone and add it to the home screen. The watch is on hold for now |
+| Computer use that keeps its word | Screen jobs go to reflex first (~1 s per step), with the screen task as the fallback; the screen task is fast with JPEG and "continue once the screen settles". After every action that affects the screen, a new window, error box or UAC prompt is added to the result; an answer that says "done / downloaded / not there" without support from the tool results is sent for verification once. A file that doesn't exist isn't opened, and downloads go straight to Downloads without the Save As dialog | Try a download-and-install job like Sonora from start to finish |
+| Browser extension | An ALICE extension for Opera: no remote debugging and no permission window, downloads and themes are left alone; tabs, reading, typing, clicking, screenshots, the download list. Installed in Opera and reading was tried | Try a real click or typing job in Opera |
+| A single Python environment | ALICE's Python is recorded, and a core started from another Python restarts with the recorded one; at startup it installs missing packages itself | — |
+| Voice conversation (#173) | 12 items from voice.log: "Alış-" and "Alice'e" with a suffix (Turkish near-misses of the wake word) don't wake it, and in Discord Gemini also has to hear "Alice"; no work is done on a request that isn't Turkish, and a foreign or empty answer is silenced; an unsupported "done" is corrected and doesn't go into memory as a fact; a confirmation is taken from what is said after the question, and nothing is typed into the wrong window; a deaf microphone, an old sentence queue, the voiceprint grey zone, cutting itself off with its own voice, background results, latency measurement, fixes added to the test set | Voice recordings to refresh your own "Alice" wake model and voiceprint profile with a game or Discord open |
+| Real voice corpus (#174) | Wake-ups and corrections collect in `~/.alice/voice/corpus`; `alice voice replay` measures false and missed wake-ups with real Whisper and the voiceprint; `alice voice corpus label` plays them for labelling. 0 false wake-ups in 30 recordings; 10 TTS sentences with no user voice in the repo | Use it normally, say "Alice ..." 20-30 times in a game; after a few days, `alice voice corpus label` |
+| DCS wingmen (#170) | By voice, AI groups attack, join up, hold and return to base. `MissionScripting.lua` is unchanged; a DCS hook file that accepts fixed commands is used, and the core installs it at startup. Not tried in DCS | Try the first command in a single-player mission; if it doesn't work, the `ALICE` lines in `dcs.log` |
 
-### 1. Ekran üstü HUD motoru
+### 1. The on-screen HUD engine
 
-**Nasıl yapılır.**
-* **Ayrı süreç:** HUD ayrı ve küçük bir süreç olur (`alice hud`). Çekirdek onu başlatır, çökerse yeniden başlatır. HUD çökse de ALICE konuşmaya devam eder.
-* **Pencere:** tkinter ile çizilen, saydam, çerçevesiz, her zaman en üstte bir pencere. Win32 ayarlarıyla tıklamaları altındaki pencereye geçirir (`WS_EX_TRANSPARENT`, `WS_EX_LAYERED`), odak almaz ve görev çubuğunda görünmez (`WS_EX_NOACTIVATE`, `WS_EX_TOOLWINDOW`). Yeni paket gerekmez.
-* **Ekran görüntüsü dışı:** `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` ile ekran görüntülerinden hariç tutulur. Yoksa ALICE ekrana baktığında kendi çizdiği oku görüp onu tehdit sanar.
-* **Haberleşme:** çekirdek ve sesli mod HUD'a yerel bir soket üzerinden kısa komutlar yollar: `{"kind": "arrow", "clock": 4, "text": "SAM 12 km", "ttl": 3}`. Kodun geri kalanı yalnızca "göster" der; nasıl çizileceğini HUD bilir.
-* **Öğeler:** ok (saat yönü), kenar parlaması, etiket, kart, çerçeve (ekran koordinatıyla), ilerleme çubuğu. Her öğenin bir ömrü (ttl) vardır, süresi dolunca kaybolur. Aynı anda en fazla birkaç öğe görünür.
-* **Ayar ve kısayol:** tek kısayolla tamamen gizlenir. `[hud]` ayarlarıyla açılıp kapanır, hangi ekranda ve ne kadar saydam çizileceği seçilir.
+**How.**
+* **A separate process:** the HUD is a separate, small process (`alice hud`). The core starts it and restarts it if it crashes. If the HUD crashes, ALICE keeps talking.
+* **Window:** a transparent, frameless, always-on-top window drawn with tkinter. Win32 settings pass clicks through to the window below (`WS_EX_TRANSPARENT`, `WS_EX_LAYERED`), it takes no focus and doesn't show in the taskbar (`WS_EX_NOACTIVATE`, `WS_EX_TOOLWINDOW`). No new package needed.
+* **Kept out of screenshots:** `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` keeps it out of screenshots. Otherwise, when ALICE looks at the screen it would see the arrow it drew and take it for a threat.
+* **Messaging:** the core and voice mode send the HUD short commands over a local socket: `{"kind": "arrow", "clock": 4, "text": "SAM 12 km", "ttl": 3}`. The rest of the code only says "show"; the HUD knows how to draw it.
+* **Elements:** arrow (clock direction), edge glow, label, card, frame (in screen coordinates), progress bar. Every element has a lifetime (ttl) and disappears when it runs out. Only a few elements show at once.
+* **Settings and shortcut:** one shortcut hides it completely. The `[hud]` settings turn it on and off and choose which screen it draws on and how transparent it is.
 
-**İlk adım.** Masaüstünde sabit bir ok ve kart çizen deneme. Ardından War Thunder kenarlıksız penceredeyken aynı deneme yapılır ve odak ile FPS ölçülür.
+**First step.** A test that draws a fixed arrow and card on the desktop. Then the same test with War Thunder in a borderless window, measuring focus and FPS.
 
-**Bitti sayılır.**
-* War Thunder'da, kenarlıksız pencerede, tehdit oku veri geldikten sonra en geç 0,3 saniyede görünür.
-* Oyunun FPS'i yüzde 2'den fazla düşmez, odak bir saat boyunca hiç kaymaz.
-* ALICE'in kendi ekran görüntülerinde HUD görünmez.
-* HUD çökünce çekirdek 5 saniye içinde yeniden başlatır.
+**Done when.**
+* In War Thunder, in a borderless window, the threat arrow shows at most 0.3 seconds after the data arrives.
+* The game's FPS drops by no more than 2 percent, and focus never moves in an hour.
+* The HUD doesn't show in ALICE's own screenshots.
+* When the HUD crashes, the core restarts it within 5 seconds.
 
-**Riskler.**
-* Özel tam ekranda (exclusive fullscreen) hiçbir pencere oyunun üstüne çizilemez. Çözüm oyunu kenarlıksız pencerede açmak. ALICE bunu fark edip bir kez söyler. Olmazsa oyunda yalnızca sesli kalınır.
-* Hile koruması: ALICE oyuna kod enjekte etmez ve belleğini okumaz. Sadece kendi penceresini çizer, Discord ya da OBS katmanı gibi. Bu sınır kesindir.
-* Birden fazla monitör ve DPI ölçeği: koordinatlar Windows'un DPI farkındalığıyla hesaplanmalı (bilgisayar kullanımı kodunda bu zaten çözülmüştü).
+**Risks.**
+* In exclusive fullscreen no window can be drawn over the game. The fix is to run the game in a borderless window. ALICE notices and says so once. If that's not possible, it stays voice-only in the game.
+* Anti-cheat: ALICE doesn't inject code into the game or read its memory. It only draws its own window, like the Discord or OBS overlay. This line is firm.
+* Several monitors and DPI scaling: coordinates have to be computed with Windows DPI awareness (this was already solved in the computer-use code).
 
-### 2. Ekrandan füze görme
+### 2. Seeing missiles on screen
 
-**Nasıl yapılır.**
-* **Yakalama:** sadece uçuş modunda, ekranın yalnızca ilgili küçük bölgesi (RWR göstergesi ve füze uyarısı) işlemcide saniyede 10 kez yakalanır (`mss`). Tüm ekran yakalanmaz.
-* **Tanıma:** önce kurallarla yapılır: renk eşiği ve şablon eşleme (`numpy`, gerekirse OpenCV; ikisi de kurulu). RWR dairesi üzerindeki işaretin açısından saat yönü çıkar. Yanıp sönen uyarı birkaç karede doğrulanır, tek karelik yanlış alarm olmaz.
-* **Sonuç:** mevcut temas listesine `missile: True` olarak eklenir. Böylece bugünkü "Füze! Saat 4, chaff at" anonsu ve HUD'daki ok hiçbir değişiklik gerekmeden çalışır.
-* **Ayar:** bölge koordinatları ve renkler uçağa ya da HUD düzenine göre değişebilir. Bir kerelik bir "kalibrasyon" komutu olur: ALICE bölgeyi ekran görüntüsünde gösterir, sen onaylarsın.
+**How.**
+* **Capture:** only in flight mode, only the small relevant area of the screen (the RWR display and the missile warning) is captured on the CPU 10 times a second (`mss`). The whole screen is never captured.
+* **Recognition:** done with rules first: colour thresholds and template matching (`numpy`, OpenCV if needed; both are installed). The clock direction comes from the angle of the mark on the RWR circle. A blinking warning is confirmed over a few frames, so there's no single-frame false alarm.
+* **Result:** added to the existing contact list as `missile: True`. That way today's "Missile! 4 o'clock, chaff" callout and the HUD arrow work without any change.
+* **Settings:** the region's coordinates and colours may differ by aircraft or HUD layout. There's a one-off "calibration" command: ALICE shows the region on a screenshot and you confirm it.
 
-**İlk adım (yapıldı, 3 Kasım).** Medal kliplerinden ölçüldü: War Thunder'ın RWR'ı kırmızı değil turkuaz ve uyarıyı yazıyla veriyor (TRACK, LAUNCH, dairede MSL). Renk eşiği yerine turkuaz maske ve kelime düzeyinde Windows OCR kullanılıyor; LAUNCH saniyede ~2 kez yanıp söndüğü için yakalama 6 kare/sn.
+**First step (done, 3 November).** Measured from Medal clips: War Thunder's RWR is turquoise, not red, and it warns in text (TRACK, LAUNCH, MSL on the circle). Instead of a colour threshold it uses a turquoise mask and word-level Windows OCR; since LAUNCH blinks about twice a second, capture is 6 frames per second.
 
-**Bitti sayılır.**
-* Kaydedilmiş oyun görüntülerinde füze uyarılarının en az yüzde 90'ı yakalanır.
-* Bir saatlik normal uçuşta en fazla bir yanlış "Füze!" olur.
-* Uyarı ekranda belirdikten sonra en geç 0,3 saniyede söylenir.
-* Bir işlemci çekirdeğinin yüzde 3'ünden azını kullanır, ekran kartına hiç dokunmaz.
+**Done when.**
+* At least 90 percent of missile warnings in recorded gameplay are caught.
+* At most one false "Missile!" in an hour of normal flying.
+* It is spoken at most 0.3 seconds after the warning shows on screen.
+* It uses less than 3 percent of one CPU core and never touches the graphics card.
 
-**Riskler.**
-* Özel tam ekranda yakalama siyah görüntü dönebilir. Çözüm HUD'daki gibi kenarlıksız pencere.
-* Oyun güncellemesi HUD görünümünü değiştirirse tanıma bozulur. Gece döngüsü "bu maçta hiç füze görmedim ama ölüm kaydında füze var" gibi tutarsızlıkları yakalayıp kalibrasyonu yenilemeyi önerir.
-* Kokpit görünümü ile dış görünüm farklı göstergeler kullanır. İlk sürüm tek bir görünümle başlar.
+**Risks.**
+* In exclusive fullscreen the capture may return a black picture. The fix is a borderless window, as for the HUD.
+* If a game update changes how the HUD looks, recognition breaks. The night loop catches inconsistencies such as "I saw no missile in this match but the death log has one" and suggests recalibrating.
+* The cockpit view and the external view use different displays. The first version starts with one view.
 
-### 3. Kendi aracını yazan ALICE
+### 3. ALICE that writes its own tools
 
-**Nasıl yapılır.**
-* **Araç:** ALICE'in zaten bir eklenti sistemi var (`~/.alice/plugins/`, bkz. `docs/PLUGINS.md`). Kendi yazdığı araç bir eklenti olarak oraya düşer, çekirdek koda dokunulmaz. Yeni araç `make_tool` olur: ihtiyacı alır, eklentiyi ve testini yazar.
-* **Deneme:** yazılan test mevcut kum havuzunda (Windows'ta düşük bütünlük seviyesi) çalışır: sadece geçici klasöre yazabilir, süre sınırı vardır.
-* **Bildirge:** her eklentinin başında neye erişeceği yazar (internet adresleri, klasörler, hangi uygulama). ALICE bunu ve kodun kısa özetini gösterip onay ister. Bildirgede olmayan bir şeye erişen kod reddedilir.
-* **Onaydan sonra:** eklenti yüklenir. İlk kullanımlarda sonucu kontrol edilir. Üç kez hata veren araç kendiliğinden kapanır ve gece döngüsüne düşer.
-* **Kayıt:** bütün yazılan araçlar bir listede durur: ne zaman yazıldı, kaç kez kullanıldı, son hata ne. "Hangi araçları kendin yazdın?" diye sorulabilir.
+**How.**
+* **The tool:** ALICE already has a plugin system (`~/.alice/plugins/`, see `docs/PLUGINS.md`). A tool it writes lands there as a plugin; the core code isn't touched. The new tool is `make_tool`: it takes the need and writes the plugin and its test.
+* **Trial:** the test it wrote runs in the existing sandbox (a low integrity level on Windows): it can only write to a temporary folder, and it has a time limit.
+* **Manifest:** the top of every plugin says what it will access (web addresses, folders, which app). ALICE shows that and a short summary of the code and asks for approval. Code that accesses something not in the manifest is rejected.
+* **After approval:** the plugin is loaded. Its first uses are checked. A tool that fails three times switches itself off and goes to the night loop.
+* **Record:** every tool it wrote stays on a list: when it was written, how many times it was used, its last error. You can ask "which tools did you write yourself?"
 
-**İlk adım.** Küçük ve zararsız bir hedefle uçtan uca deneme. Örneğin "Steam'deki son oynanan oyunları listeleyen araç": ihtiyaç, yazma, test, onay, yükleme ve kullanma.
+**First step.** An end-to-end trial with a small, harmless goal, for example "a tool that lists the games played last on Steam": the need, writing, testing, approval, loading and use.
 
-**Bitti sayılır.**
-* ALICE yapamadığı bir işi fark edip araç önerir, yazar, testini kum havuzunda geçirir.
-* Onaydan sonra aynı konuşmada aracı kullanıp işi bitirir.
-* Onay verilmezse hiçbir dosya eklenti klasörüne girmez.
-* Bozuk bir araç ALICE'i çökertmez.
+**Done when.**
+* ALICE notices a job it can't do, proposes a tool, writes it and passes its test in the sandbox.
+* After approval it uses the tool in the same conversation and finishes the job.
+* Without approval, no file enters the plugin folder.
+* A broken tool doesn't crash ALICE.
 
-**Riskler.**
-* En hassas madde bu: onaylanan eklenti ALICE'in içinde ALICE'in yetkileriyle çalışır. Bu yüzden onay ekranı kısa ve anlaşılır olmalı. Kod değiştiren, para harcayan, mesaj gönderen ya da bir şey silen araçlar her kullanımda ayrıca onay ister.
-* Windows kum havuzunda ağ açık. Test sırasında dışarı veri gönderilmemesi için testler mümkün olduğunca sahte servislerle yazılır. Ağ isteyen test ayrıca belirtilir.
-* Model yanlış ya da gereksiz araç yazabilir. Var olan bir araç ya da bağlantı (connect) işi görüyorsa yenisi yazılmaz.
+**Risks.**
+* This is the most sensitive item: an approved plugin runs inside ALICE with ALICE's permissions. So the approval screen has to be short and clear. Tools that change code, spend money, send messages or delete something ask for approval again on every use.
+* The network is open in the Windows sandbox. So that no data is sent out during a test, tests are written with fake services wherever possible. A test that needs the network says so.
+* The model may write a wrong or needless tool. If an existing tool or connection (connect) already does the job, no new one is written.
 
-### Sınırlar
+### Limits
 
-* War Thunder'ın verdiği veriler sınırlı. Ekrandan okuma yapılmadıkça "füze geliyor" kesin olmaz.
-* Kod değiştiren, para harcayan, mesaj gönderen ya da bir şey silen her adım senin onayınla olur. ALICE önerir, sen karar verirsin.
-* Ekran kaydı ve hafıza gibi özellikler sadece yerelde ve senin kontrolünde çalışır.
+* The data War Thunder gives is limited. Without reading the screen, "a missile is coming" is never certain.
+* Every step that changes code, spends money, sends a message or deletes something happens with your approval. ALICE suggests, you decide.
+* Features like screen recording and memory run only locally and under your control.
 
 ---
 
-## Şu an seni bekleyenler
+## Waiting on you (as of 6 November)
 
-* **Google bağlantıları koptu.** Google Takvim ve 4 Gmail hesabının izni dolmuş, sağlık raporu her gün bunu söylüyor. `alice connect google_calendar` ve Ayarlar → Kurulum → Gmail ekle (aynı adla).
-* **Ekrandan füze görmeyi bir maçta dinle:** "Füze! Saat 4", "Füze atıldı!", "Kilitlendin!". Geç, eksik ya da yanlış gelirse söyle.
-* **Gerçek ses korpusu için seslen:** birkaç gün normal kullan, oyunda 20-30 kez "Alice ..." de; sonra `alice voice corpus label` (belirsizler çalınır, e/h/m). Kaçan uyanma oranı ancak o zaman ölçülür.
-* **Opera'da gerçek bir tıklama/yazma işi ve baştan sona bir indir-kur işi:** ALICE'e sesle ya da yazıyla ver; sorun olursa söyle.
-* **Akıllı saat:** Gadgetbridge dışa aktarması hâlâ bağlı değil (`[watch] export_path` boş). Nabız uçuş raporlarına ve duygusal zekâ fikrine bundan gelecek.
-* **Discord akışı:** şablondaki doldurulmamış `ornek` akışı artık çalıştırılmıyor (her 5 dakikada hata veriyordu). Bir kanal izlemek istersen `~/.alice/feeds.toml`'da kanal kimliğini ve `DISCORD_BOT_TOKEN`'ı ver.
+* **The Google connections broke.** Permission for Google Calendar and 4 Gmail accounts expired, and the health report says so every day. `alice connect google_calendar`, and Settings → Setup → Add Gmail (with the same name).
+* **Listen to missile seeing in a match:** "Missile! 4 o'clock", "Missile launched!", "You're locked!". Tell us if they come late, are missing or are wrong.
+* **Speak for the real voice corpus:** use it normally for a few days and say "Alice ..." 20-30 times in a game; then `alice voice corpus label` (the unclear ones are played, y/n/m). Only then can the missed wake-up rate be measured.
+* **A real click or typing job in Opera, and one download-and-install job from start to finish:** give it to ALICE by voice or in writing; tell us if something goes wrong.
+* **Smartwatch:** the Gadgetbridge export still isn't connected (`[watch] export_path` is empty). Heart rate for the flight reports and the emotional-intelligence idea will come from it.
+* **Discord feed:** the unfilled `ornek` ("example") feed from the template no longer runs (it errored every 5 minutes). If you want to watch a channel, give the channel ID and `DISCORD_BOT_TOKEN` in `~/.alice/feeds.toml`.
 
-Model listesindeki Vercel (kredi kartı istiyor) hiçbir zincirde yok, yalnızca elle seçilir; Ollama yalnızca her şey düşerse denenir ve kapalıyken anında geçilir. İkisi de boşuna beklemiyor, dokunulmadı.
+Vercel in the model list (it asks for a credit card) is in no chain and is only picked by hand; Ollama is only tried when everything else fails, and is skipped at once when it's off. Neither makes anything wait for nothing, so they were left alone.
 
 ---
 
 <details>
-<summary>Araştırmada kullanılan kaynaklar</summary>
+<summary>Sources used in the research</summary>
 
-* [Gemini TTS](https://ai.google.dev/gemini-api/docs/speech-generation) ve [stil yönlendirme rehberi](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/text-to-speech/prompting-guide)
-* [Yerel TTS gecikme ölçümleri](https://gigagpu.com/tts-latency-benchmarks/), [XTTS v2 duygu kontrolü](https://huggingface.co/coqui/XTTS-v2/discussions/19), [Chatterbox](https://github.com/devnen/Chatterbox-TTS-Server)
-* [Açık kaynak Türkçe TTS rehberi](https://www.ablt.dev/blog/turkish-tts/)
-* [Groq Whisper ücretsiz limitleri](https://spokenly.app/blog/free-speech-to-text-apis)
-* [openWakeWord özel kelime eğitimi](https://github.com/briankelley/atlas-voice-training)
-* [Gadgetbridge Huawei desteği](https://gadgetbridge.org/basics/topics/huawei-honor/) ve [Intent API](https://gadgetbridge.org/internals/automations/intents/)
+* [Gemini TTS](https://ai.google.dev/gemini-api/docs/speech-generation) and the [style prompting guide](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/text-to-speech/prompting-guide)
+* [Local TTS latency benchmarks](https://gigagpu.com/tts-latency-benchmarks/), [XTTS v2 emotion control](https://huggingface.co/coqui/XTTS-v2/discussions/19), [Chatterbox](https://github.com/devnen/Chatterbox-TTS-Server)
+* [A guide to open-source Turkish TTS](https://www.ablt.dev/blog/turkish-tts/)
+* [Groq Whisper free limits](https://spokenly.app/blog/free-speech-to-text-apis)
+* [Training a custom openWakeWord word](https://github.com/briankelley/atlas-voice-training)
+* [Gadgetbridge Huawei support](https://gadgetbridge.org/basics/topics/huawei-honor/) and the [Intent API](https://gadgetbridge.org/internals/automations/intents/)
 * [DCS forum: multiplayer export](https://forum.dcs.world/topic/232566-multiplayer-export/)
 
 </details>
