@@ -89,9 +89,12 @@ def shutdown_in(minutes: float) -> str:
     sec = max(0, int(minutes * 60))
     if sys.platform == "win32":
         ok = _run(["shutdown", "/s", "/t", str(sec)])
+        after: float = sec / 60
     else:
-        ok = _run(["shutdown", "-h", f"+{max(1, round(minutes))}"])
-    return _("the computer will shut down in {n} min", n=f"{minutes:g}") if ok else _("could not set the shutdown timer")
+        after = max(1, round(minutes))  # shutdown -h takes whole minutes
+        ok = _run(["shutdown", "-h", f"+{after}"])
+    # say the delay that was actually set, not the one asked for (0 or 2.6 min become 1 and 3 min on Linux)
+    return _("the computer will shut down in {n} min", n=f"{after:g}") if ok else _("could not set the shutdown timer")
 
 
 def cancel_shutdown() -> str:
