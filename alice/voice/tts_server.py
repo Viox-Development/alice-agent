@@ -311,33 +311,33 @@ class BadRequest(ValueError):
 def validate(data) -> dict:
     """Validate the /synth request so a malformed one gets a clear 400 instead of a 500 (stack dump)."""
     if not isinstance(data, dict):
-        raise BadRequest("JSON nesnesi bekleniyor")
+        raise BadRequest("expected a JSON object")
     text = data.get("text")
     if not isinstance(text, str) or not text.strip():
-        raise BadRequest("text bos")
+        raise BadRequest("text is empty")
     if len(text) > MAX_TEXT:
-        raise BadRequest(f"text cok uzun ({len(text)} > {MAX_TEXT})")
+        raise BadRequest(f"text is too long ({len(text)} > {MAX_TEXT})")
     out = dict(data)
     for k in NUMERIC:
         v = data.get(k)
         if v is None:
             continue
         if isinstance(v, bool):
-            raise BadRequest(f"{k} sayi olmali")
+            raise BadRequest(f"{k} must be a number")
         try:
             f = float(v)
         except (TypeError, ValueError):
-            raise BadRequest(f"{k} sayi olmali") from None
+            raise BadRequest(f"{k} must be a number") from None
         if f != f or f in (float("inf"), float("-inf")):
-            raise BadRequest(f"{k} sonlu olmali")
+            raise BadRequest(f"{k} must be finite")
         out[k] = f
     device = data.get("device") or "cuda"
     if device not in ("cuda", "cpu"):
-        raise BadRequest("device cuda ya da cpu olmali")
+        raise BadRequest("device must be cuda or cpu")
     out["device"] = device
     for k in ("ref", "language", "whisper_model"):
         if data.get(k) is not None and not isinstance(data[k], str):
-            raise BadRequest(f"{k} metin olmali")
+            raise BadRequest(f"{k} must be a string")
     return out
 
 
@@ -369,6 +369,8 @@ class Handler(BaseHTTPRequestHandler):
         the OS send a TCP reset, and on Windows the reset discards our response before the client reads it
         (WinError 10053, flaky test_tts_server_limits_body_and_accepts_good_request). A length we refuse (negative
         or over MAX_BODY) may not match what was sent, so only what has already arrived is read, briefly."""
+        if n == 0:
+            return  # no body: waiting for one held every bodiless 404 back by the 0.2 s read timeout
         try:
             if 0 < n <= MAX_BODY:
                 self.rfile.read(n)
@@ -399,12 +401,12 @@ class Handler(BaseHTTPRequestHandler):
         if n < 0 or n > MAX_BODY:
             self.close_connection = True
             self._discard_body(n)
-            return self._send(413 if n > MAX_BODY else 400, b'{"error": "gecersiz Content-Length"}',
+            return self._send(413 if n > MAX_BODY else 400, b'{"error": "invalid Content-Length"}',
                               "application/json")
         try:
             data = validate(json.loads(self.rfile.read(n) or b"{}"))
         except (ValueError, UnicodeDecodeError) as e:  # broken JSON also raises ValueError
-            msg = str(e) if isinstance(e, BadRequest) else "gecersiz JSON"
+            msg = str(e) if isinstance(e, BadRequest) else "invalid JSON"
             return self._send(400, json.dumps({"error": msg}).encode(), "application/json")
         try:
             wav, headers = synth(data)
@@ -430,7 +432,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8771)
     ap.add_argument("--device", default="cuda")
-    ap.add_argument("--preload", action="store_true", help="modeli açılışta yükle")
+    ap.add_argument("--preload", action="store_true", help="load the model at startup")
     a = ap.parse_args()
     srv = Server(("127.0.0.1", a.port), Handler)
     if a.preload:
@@ -439,7 +441,7 @@ def main() -> int:
                 load(a.device)
 
         threading.Thread(target=preload, daemon=True).start()
-    print(f"ALICE ses sunucusu 127.0.0.1:{a.port}", flush=True)
+    print(f"ALICE voice server 127.0.0.1:{a.port}", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

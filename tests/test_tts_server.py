@@ -127,7 +127,7 @@ def test_synth_failure_is_a_500_with_the_error(server, capsys):
 def test_empty_body_is_a_bad_request(server):
     port, calls = server
     status, _, body = request(port, "POST", "/synth", headers={"Content-Length": "0"})
-    assert status == 400 and json.loads(body)["error"] == "text bos" and calls["synth"] == []
+    assert status == 400 and json.loads(body)["error"] == "text is empty" and calls["synth"] == []
 
 
 def raw(port, data: bytes, read_timeout: float = 5) -> bytes:
@@ -171,7 +171,7 @@ def test_oversized_body_gets_413_and_a_full_reply(server):
     n = tts_server.MAX_BODY + 1
     body = b"y" * 70_000  # some of the claimed body really arrives
     reply = raw(port, b"POST /synth HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: %d\r\n\r\n" % n + body)
-    assert reply.startswith(b"HTTP/1.0 413") and b"gecersiz Content-Length" in reply
+    assert reply.startswith(b"HTTP/1.0 413") and b"invalid Content-Length" in reply
     assert calls["synth"] == []
 
 
@@ -190,11 +190,11 @@ def test_log_message_is_silent(server, capsys):
 # validate ------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("data,error", [
-    ({"text": "a", "top_p": float("nan")}, "sonlu olmali"),
-    ({"text": "a", "min_p": float("inf")}, "sonlu olmali"),
-    ({"text": "a", "cfg_weight": [1]}, "sayi olmali"),
-    ({"text": "a", "language": 3}, "metin olmali"),
-    ({"text": "a", "whisper_model": {}}, "metin olmali"),
+    ({"text": "a", "top_p": float("nan")}, "must be finite"),
+    ({"text": "a", "min_p": float("inf")}, "must be finite"),
+    ({"text": "a", "cfg_weight": [1]}, "must be a number"),
+    ({"text": "a", "language": 3}, "must be a string"),
+    ({"text": "a", "whisper_model": {}}, "must be a string"),
 ])
 def test_validate_rejects(data, error):
     with pytest.raises(tts_server.BadRequest, match=error):
