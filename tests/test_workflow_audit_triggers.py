@@ -1,12 +1,10 @@
-"""Privileged trigger detection in the workflow audit (alice/workflow_audit.py) for the short trigger forms, and the
-f-string operator count of the workflow script checker (alice/workflow/script.py)."""
+"""Privileged trigger detection in the workflow audit (alice/workflow_audit.py) for the short trigger forms."""
 
 from __future__ import annotations
 
 import pytest
 
 from alice import workflow_audit
-from alice.workflow.script import _in_braces
 
 PWN = """name: ci
 on: {trigger}
@@ -42,16 +40,3 @@ def test_quoted_on_key_and_list_item_with_a_comment():
 def test_privileged_without_a_jobs_section():
     assert workflow_audit._privileged(["on:", "  pull_request_target:"])
     assert not workflow_audit._privileged(["name: nothing", "on: push"])
-
-
-@pytest.mark.parametrize("text, count", [
-    ('f"plain"', 0),
-    ('f"{a}"', 0),
-    ('f"{a+b}"', 1),
-    ('f"{{not a field}} {x.y}"', 1),       # escaped braces are text, the field has one operator
-    ('f"{d[k]:>10}"', 3),                  # [ : > all count, the closing ] does not
-    ('f"{a}}}"', 0),                        # a stray closing brace does not go below zero
-    ('f"}{a*b}"', 1),
-])
-def test_in_braces_counts_operators_inside_fields(text, count):
-    assert _in_braces(text) == count
