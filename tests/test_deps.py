@@ -117,3 +117,69 @@ def test_heal_in_background_starts_the_thread(monkeypatch):
     thread.join(timeout=5)
     assert not thread.is_alive()
     assert seen == [logs.append]
+
+
+def test_pyproject_falls_back_to_tomli_without_tomllib(monkeypatch, tmp_path):
+    """Python 3.10 has no tomllib: the tomli backport reads the file instead."""
+    monkeypatch.setattr(deps, "REPO", tmp_path)
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+    monkeypatch.setitem(sys.modules, "tomllib", None)  # import tomllib -> ImportError
+    monkeypatch.setitem(sys.modules, "tomli", SimpleNamespace(loads=lambda text: {"read by": "tomli", "text": text}))
+    assert deps._pyproject()["read by"] == "tomli"
+
+
+def test_applies_uses_pips_packaging_when_packaging_is_missing(monkeypatch):
+    pytest = __import__("pytest")
+    vendored = pytest.importorskip("pip._vendor.packaging.markers")
+    monkeypatch.setitem(sys.modules, "packaging.markers", None)
+    monkeypatch.setitem(sys.modules, "pip._vendor.packaging.markers", vendored)
+    assert deps._applies("sys_platform == 'not-a-real-platform'") is False
+
+
+def test_applies_fails_open_without_any_marker_parser(monkeypatch):
+    monkeypatch.setitem(sys.modules, "packaging.markers", None)
+    monkeypatch.setitem(sys.modules, "pip._vendor.packaging.markers", None)
+    assert deps._applies("sys_platform == 'not-a-real-platform'") is True
+
+
+def test_missing_checks_the_extras_alice_was_installed_with(monkeypatch):
+    monkeypatch.setattr(deps, "_pyproject", lambda: {"project": {
+        "dependencies": [], "optional-dependencies": {"voice": ["sounddevice>=0.4.6"], "home": ["websockets>=13"]}}})
+    monkeypatch.setattr(updater, "installed_extras", lambda: ["voice"])
+    monkeypatch.setattr(deps, "_installed", lambda n: False)
+    assert deps.missing() == {"voice": ["sounddevice"]}
+
+
+def test_heal_does_nothing_outside_a_source_checkout(monkeypatch, tmp_path):
+    monkeypatch.setattr(deps, "REPO", tmp_path)  # installed from a wheel: no pyproject.toml next to the package
+
+    def missing(extras=None):
+        raise AssertionError("nothing to read without pyproject.toml")
+
+    monkeypatch.setattr(deps, "missing", missing)
+    assert deps.heal(run=missing) == []
+
+
+def test_heal_logs_when_pip_cannot_be_started(monkeypatch):
+    monkeypatch.setattr(deps, "missing", lambda extras=None: {"": ["pypdf"]})
+    monkeypatch.setattr(updater, "installed_extras", lambda: [])
+    logs = []
+
+    def run(*args, **kwargs):
+        raise OSError("no such file: python")
+
+    assert deps.heal(logs.append, run=run) == []
+    assert logs[-1] == "could not install the missing packages: no such file: python"
+
+
+def test_heal_succeeds_even_when_ocr_cannot_be_reset(monkeypatch):
+    monkeypatch.setattr(deps, "missing", lambda extras=None: {"": ["pypdf"]})
+    monkeypatch.setattr(updater, "installed_extras", lambda: [])
+    import alice.reflex
+
+    monkeypatch.delattr(alice.reflex, "perceive", raising=False)
+    monkeypatch.setitem(sys.modules, "alice.reflex.perceive", None)  # its import fails
+    logs = []
+    ok = SimpleNamespace(returncode=0, stdout="", stderr="")
+    assert deps.heal(logs.append, run=lambda *a, **k: ok) == ["pypdf"]
+    assert logs[-1] == "installed the missing packages: pypdf"
