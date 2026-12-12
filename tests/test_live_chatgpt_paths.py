@@ -174,7 +174,7 @@ def test_secret_without_proxy_and_ws_url():
         s._secret()  # noqa: SLF001
     assert s._ws_url() == "ws://127.0.0.1:8317/v1/realtime?model=gpt-realtime-2.1"  # noqa: SLF001
     s._proxy = {"base": "https://proxy.test", "key": "k"}  # noqa: SLF001
-    assert s._ws_url().startswith("wss://proxy.test/")  # noqa: SLF001
+    assert s._ws_url() == "wss://proxy.test/v1/realtime?model=gpt-realtime-2.1"  # noqa: SLF001
 
 
 def test_open_uses_websockets_with_the_bearer_key(monkeypatch):
