@@ -63,12 +63,14 @@ class Session(Tool):
         if not prompt.strip():
             raise ToolError("prompt is required: the new session's complete task")
         handoff = action == "handoff"
-        sid, err = api.start(prompt.strip(), (title or prompt.strip().splitlines()[0])[:80], fork or handoff)
+        prompt = prompt.strip()
+        title = (title.strip() or prompt.splitlines()[0].strip())[:80]  # a blank title would leave the sidebar empty
+        sid, err = api.start(prompt, title, fork or handoff)
         if err:
             raise ToolError(err)
         tail = (" Leave this job here; go back to the user's new request." if handoff else
                 " When it's done, its result comes to this chat as a '[Session finished]' message; you can continue without waiting.")
-        return ToolResult(f"Separate session started: {sid} ('{title or prompt[:40]}'). It shows in the sidebar.{tail}")
+        return ToolResult(f"Separate session started: {sid} ('{title}'). It shows in the sidebar.{tail}")
 
 
 TOOLS: list[Tool] = [Session()]
