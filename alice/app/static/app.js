@@ -581,7 +581,9 @@ function fmtTok(n) {
   return `${decimal((n / 1000).toFixed(1))}k`;
 }
 // "8.4" in English, "8,4" in Turkish.
-function decimal(text) { return ALICE_LANG === "tr" ? text.replace(".", ",") : text; }
+// The locale's decimal separator ("," in tr-TR, de-DE), read from Intl so a new language needs no code here.
+const DECIMAL = (1.5).toLocaleString(ALICE_LOCALE).replace(/\d/g, "") || ".";
+function decimal(text) { return DECIMAL === "." ? text : text.replace(".", DECIMAL); }
 function fmtDur(s) { return s < 10 ? _("{secs} s", { secs: decimal(s.toFixed(1)) }) : fmtSecs(Math.round(s)); }
 
 // Satır numaralı, renklendirilmiş unified diff (Codex/Claude Code'daki gibi).

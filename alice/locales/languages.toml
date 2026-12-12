@@ -1,0 +1,20 @@
+# Interface languages (#453). English is built in; every other language is a `<code>.json` file next to this one,
+# {"English text": "translated text"}, and an entry here with its name. A file without an entry still works and is
+# listed under its code.
+#
+#   name    the language's own name, as the language picker shows it ("Deutsch")
+#   english its English name, for prompts that tell a model which language to answer in ("German")
+#   locale  BCP-47 tag for dates and numbers in the app ("de-DE")
+#   voice   the free Edge voice ALICE speaks with when [voice] language is "auto"; without it, speech stays English
+
+[en]
+name = "English"
+english = "English"
+locale = "en-US"
+voice = "en-US-AriaNeural"
+
+[tr]
+name = "Türkçe"
+english = "Turkish"
+locale = "tr-TR"
+voice = "tr-TR-EmelNeural"
