@@ -904,3 +904,26 @@ def test_adjust_preserves_size_and_scales_alpha():
     assert faded.size == (20, 20) and faded.getpixel((10, 10))[3] == 100
     for grow in (0.5, 2.0):
         assert style.adjust(img, grow=grow).size == (20, 20)
+
+
+def test_demo_and_help_follow_the_interface_language(capsys):
+    """`alice hud --help` and the demo items are English by default and Turkish with the Turkish interface (#486)."""
+    from alice import i18n
+
+    def texts():
+        return " ".join(str(m.get("text", "")) for m in window.demo_items())
+
+    try:
+        i18n.set_language("en")
+        assert "Fuel ~6 min" in texts() and "Behind you" in texts() and "Yakıt" not in texts()
+        with pytest.raises(SystemExit):
+            window.hud_cmd(["--help"])
+        out = capsys.readouterr().out
+        assert "save the test as a PNG" in out and "kaydet" not in out
+        i18n.set_language("tr")
+        assert "Yakıt ~6 dk" in texts() and "Arkanda · 1,2 km" in texts()
+        with pytest.raises(SystemExit):
+            window.hud_cmd(["--help"])
+        assert "denemeyi pencere açmadan PNG olarak kaydet" in capsys.readouterr().out
+    finally:
+        i18n.set_language(None)
