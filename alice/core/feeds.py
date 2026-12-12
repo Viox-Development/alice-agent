@@ -405,8 +405,15 @@ class FeedMonitor:
         first_run = "seen" not in row
         ids = [self._item_id(feed, it) for it in items]
         known = set(seen)
-        new = [it for i, it in zip(ids, items) if i not in known]
-        row["seen"] = (seen + [i for i in ids if i not in known])[-MAX_SEEN:]
+        new, taken = [], set()
+        for i, it in zip(ids, items):
+            if i not in known and i not in taken:  # an id the service lists twice in one round is notified once
+                new.append(it)
+                taken.add(i)
+        # Ids still on the list go to the end, so trimming drops the ones that left. Trimmed by first sight, an item
+        # that stayed on a busy list was forgotten while still there and notified again as new.
+        here = dict.fromkeys(ids)
+        row["seen"] = ([i for i in seen if i not in here] + list(here))[-MAX_SEEN:]
         if first_run:
             self.emit(f"feed {feed.name}: {len(items)} items seen (first round, no notification)")
             return None
@@ -422,7 +429,7 @@ class FeedMonitor:
         for it in items:
             key = self._item_id(feed, it)
             cur = {f: pick(it, f) if isinstance(it, (dict, list)) else None for f in feed.watch}
-            prev = snap.get(key)
+            prev = snap.pop(key, None)  # re-inserted below: items still on the list survive the trim
             if prev is not None and prev != cur:
                 diff = [f for f in feed.watch if prev.get(f) != cur.get(f)]
                 base = it if isinstance(it, dict) else {"value": it}
