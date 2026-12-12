@@ -39,6 +39,9 @@ KEYS = {
     "power": "POWER", "on": "WAKEUP", "off": "SLEEP", "input": "TV_INPUT", "menu": "MENU",
 }
 PACKAGE = re.compile(r"^[A-Za-z][\w]*(\.[A-Za-z_][\w]*)+$")
+# App names that open an intent action rather than a package. An action looks like a package name too
+# (android.media.action.STILL_IMAGE_CAMERA), so it is told apart by this list, not by its shape.
+INTENT_ACTIONS = frozenset({"android.media.action.STILL_IMAGE_CAMERA"})
 ADB_HINT = "adb not found: install it with `winget install Google.PlatformTools` or give the adb path in config [android]"
 
 
@@ -208,7 +211,7 @@ class Device:
 
     def open_app(self, name: str) -> str:
         pkg = self.resolve_app(name)
-        if not PACKAGE.match(pkg):  # intent actions, such as the camera
+        if pkg in INTENT_ACTIONS:  # intent actions, such as the camera
             self.shell(f"am start -a {shlex.quote(pkg)}")
             return f"{self.kind}: opened {name}"
         cat = "android.intent.category.LEANBACK_LAUNCHER" if self.kind == "tv" else "android.intent.category.LAUNCHER"
