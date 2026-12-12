@@ -66,8 +66,8 @@ BUILD_FILE = ".alice-build"
 GIT_INSTALL_RETRY = 86400.0  # seconds: if Git could not be installed with winget, it is retried no sooner than this
 DEFAULTS: dict[str, Any] = {
     "mode": "auto",              # auto | notify | off
-    # stable: yalnız yayınlanmış sürüm etiketlerine (vX.Y.Z) güncellenir. main'e birleşen her PR kullanıcıların
-    # bilgisayarında hemen çalışmasın diye varsayılan bu. main: dalın en son commit'ine (geliştirici için).
+    # stable: updates only to published release tags (vX.Y.Z). This is the default so that every PR merged into main
+    # doesn't run on users' computers right away. main: the latest commit of the branch (for developers).
     "channel": "stable",
     "branch": "main",
     "check_every_minutes": 60,
@@ -361,7 +361,7 @@ TAG_RX = re.compile(r"^refs/tags/v(\d+)\.(\d+)\.(\d+)$")
 
 
 def latest_release(repo: Path, timeout: float = 20.0) -> tuple[str, str, str]:
-    """En yüksek sürüm etiketi: (commit sha, etiket, hata). Açıklamalı etiketlerde commit'in kendisi (^{}) alınır."""
+    """The highest release tag: (commit sha, tag, error). For annotated tags the commit itself (^{}) is taken."""
     code, out = _git(["ls-remote", "--tags", "origin", "refs/tags/v*"], repo, timeout=timeout)
     if code != 0:
         return "", "", out.strip().splitlines()[-1] if out.strip() else _("ls-remote failed")
@@ -451,11 +451,11 @@ class UpdateInfo:
     commits: list[str] = field(default_factory=list)
     ci: str = "unknown"
     error: str = ""
-    running: str = ""       # bu sürecin başladığı commit (mark_running çağrıldıysa)
-    bad: bool = False       # uzaktaki commit daha önce açılamadığı için geri alındı
-    ahead: bool = False     # uzaktaki commit yerelde zaten var (yerel dal önde): çekecek bir şey yok
-    on: str = ""            # yerelde açık dal; ayarlardaki daldan farklıysa otomatik çekilmez
-    tag: str = ""           # stable kanalında hedef sürüm etiketi (vX.Y.Z)
+    running: str = ""       # the commit this process started from (if mark_running was called)
+    bad: bool = False       # the remote commit was rolled back before because it failed to start
+    ahead: bool = False     # the remote commit is already here (the local branch is ahead): nothing to pull
+    on: str = ""            # the branch checked out here; not pulled automatically if it differs from the configured one
+    tag: str = ""           # target release tag on the stable channel (vX.Y.Z)
 
     @property
     def available(self) -> bool:
@@ -768,7 +768,7 @@ def _apply_locked(info: UpdateInfo, repo: Path, say: Callable[[str], None]) -> t
     code, out = _git(["fetch", "--prune", "origin", *ref], repo, timeout=300)
     if code != 0:
         return False, _("fetch failed: {output}", output=out.strip()[-300:])
-    # Etikette açıklamalı etiket nesnesi değil commit'in kendisi birleştirilir (yoksa ff yerine birleştirme ister).
+    # For a tag, merge the commit itself, not the annotated tag object (otherwise it asks for a merge instead of a fast-forward).
     code, out = _git(["merge", "--ff-only", info.remote if info.tag else "FETCH_HEAD"], repo, timeout=120)
     if code != 0:
         return False, _("fast-forward failed (you may have local commits): {output}", output=out.strip()[-300:])

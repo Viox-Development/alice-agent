@@ -1,9 +1,9 @@
-"""Blender: Python (bpy) betiğiyle 3B sahne kurma.
+"""Blender: building a 3D scene with a Python (bpy) script.
 
-Blender'ın arayüzü UI Automation'a görünmez ve tıklayarak modellemek çok kırılgandır. Bunun yerine
-betik Blender'da penceresiz (-b) çalıştırılır, sahne bir .blend dosyasına kaydedilir ve hata
-izi, print çıktısı ve sahnedeki nesnelerin listesi modele geri döner. Böylece model betiği
-düzeltip tekrar deneyebilir; bitince action=open sahneyi Blender penceresinde açar.
+Blender's interface is invisible to UI Automation, and modelling by clicking is very fragile. Instead the script
+runs in Blender without a window (-b), the scene is saved to a .blend file, and the traceback, the print output
+and the list of objects in the scene go back to the model. So the model can fix the script and try again; when
+it is done, action=open opens the scene in a Blender window.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from alice.tools.shell import track_foreground
 IS_WIN = sys.platform == "win32"
 MARK = "@@ALICE@@"
 
-# Kullanıcı betiğini saran betik. Yollar argv'den gelir (blender ... --python wrapper -- <args>).
+# The script that wraps the user's script. Paths come from argv (blender ... --python wrapper -- <args>).
 WRAPPER = r'''
 import sys, traceback
 import bpy
@@ -43,7 +43,7 @@ except Exception:
     traceback.print_exc(file=sys.stdout)
 
 print(MARK + "SAHNE")
-bpy.context.view_layer.update()  # son değişen ölçek/konum boyutlara yansısın
+bpy.context.view_layer.update()  # so the latest scale/location changes show up in the dimensions
 for o in bpy.context.scene.objects:
     loc = tuple(round(v, 2) for v in o.location)
     dim = tuple(round(v, 2) for v in o.dimensions)
@@ -55,10 +55,10 @@ if ok:
     if preview and preview != "-":
         scene = bpy.context.scene
         if scene.camera is None:
-            # Kamera yoksa sahneyi çerçeveleyen geçici bir kamera koy (dosyaya kaydedilmez, kayıt yukarıda yapıldı).
+            # No camera: add a temporary one that frames the scene (not saved to the file; saving happened above).
             from mathutils import Vector
             meshes = [o for o in scene.objects if o.type == "MESH"]
-            # Zemin gibi büyük düz yüzeyleri çerçeveye katma, yoksa asıl nesne küçücük kalır.
+            # Leave large flat surfaces like the floor out of the frame, or the actual object ends up tiny.
             solid = [o for o in meshes if o.dimensions.z > 0.05] or meshes
             pts = [o.matrix_world @ Vector(c) for o in solid for c in o.bound_box]
             if pts:
@@ -206,7 +206,7 @@ class Blender(Tool):
         scene = _section(out, "SAHNE")
         notes = [line[len(MARK + "NOT "):] for line in out.splitlines() if line.startswith(MARK + "NOT ")]
         user_out = out.split(MARK, 1)[0]
-        # Blender'ın kendi açılış satırlarını at, kullanıcının print'lerini bırak.
+        # Drop Blender's own startup lines, keep the user's prints.
         user_out = "\n".join(line for line in user_out.splitlines()
                              if line.strip() and "render | Saved:" not in line
                              and not line.startswith(("Blender ", "Read prefs", "Read blend",
