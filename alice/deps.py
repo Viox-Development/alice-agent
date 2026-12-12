@@ -108,15 +108,15 @@ def heal(log: Callable[[str], None] = lambda s: None, run=subprocess.run) -> lis
 
     extras = sorted(set(extras) | set(updater.installed_extras()))
     target = f".[{','.join(extras)}]" if extras else "."
-    log(f"eksik paketler kuruluyor ({', '.join(names)}): {sys.executable} -m pip install -e {target}")
+    log(f"installing missing packages ({', '.join(names)}): {sys.executable} -m pip install -e {target}")
     try:
         r = run([sys.executable, "-m", "pip", "install", "-q", "-e", target], cwd=str(REPO), capture_output=True,
                 text=True, encoding="utf-8", errors="replace", timeout=900, creationflags=NO_WINDOW)
     except (OSError, subprocess.SubprocessError) as e:
-        log(f"eksik paketler kurulamadı: {e}")
+        log(f"could not install the missing packages: {e}")
         return []
     if r.returncode != 0:
-        log(f"eksik paketler kurulamadı: {(r.stderr or r.stdout or '').strip()[-300:]}")
+        log(f"could not install the missing packages: {(r.stderr or r.stdout or '').strip()[-300:]}")
         return []
     try:  # retry OCR, which was cached as "not installed" in an earlier attempt
         from alice.reflex import perceive
@@ -124,7 +124,7 @@ def heal(log: Callable[[str], None] = lambda s: None, run=subprocess.run) -> lis
         perceive._ocr_error = ""
     except Exception:  # noqa: BLE001
         pass
-    log(f"eksik paketler kuruldu: {', '.join(names)}")
+    log(f"installed the missing packages: {', '.join(names)}")
     return names
 
 

@@ -129,11 +129,11 @@ def test_social_watch_reads_mic_users_and_games():
     logs = []
     mics = [r"C:#Users#kresu#AppData#Local#Discord#app-1.0.9#Discord.exe", r"C:#Python311#python.exe"]
     w = SocialWatch(None, mics=lambda: mics, procs=lambda: set(), every=0, log=logs.append)
-    assert w.reason() == "Discord sesli konuşmada" and "seçici uyanma" in logs[-1]
+    assert w.reason() == "in a Discord voice call" and "selective wake" in logs[-1]
     mics = []
-    assert w.reason() == "" and logs[-1] == "seçici uyanma kapandı"
+    assert w.reason() == "" and logs[-1] == "selective wake off"
     w.procs = lambda: {"dcs.exe", "explorer.exe"}
-    assert w.reason() == "DCS açık"
+    assert w.reason() == "DCS is open"
     off = SocialWatch(type("C", (), {"data": {"voice": {"social_mode": False}}})(), mics=lambda: mics, every=0)
     mics = [r"C:#x#Discord.exe"]
     assert off.reason() == ""

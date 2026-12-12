@@ -42,7 +42,7 @@ def test_heal_installs_into_the_running_python(monkeypatch):
     assert deps.heal(logs.append, run=run) == ["pypdf", "pywinauto"]
     cmd, cwd = ran[0]
     assert cmd[:5] == [sys.executable, "-m", "pip", "install", "-q"] and cmd[-1] == ".[computer,voice]"
-    assert cwd == str(deps.REPO) and "kuruldu" in logs[-1]
+    assert cwd == str(deps.REPO) and "installed the missing packages" in logs[-1]
 
     monkeypatch.setattr(deps, "missing", lambda extras=None: {})
     assert deps.heal(logs.append, run=lambda *a, **k: (_ for _ in ()).throw(AssertionError("kurmamalı"))) == []
@@ -106,7 +106,7 @@ def test_heal_reports_failing_pip(monkeypatch):
         return SimpleNamespace(returncode=1, stdout="", stderr="pip failed")
 
     assert deps.heal(logs.append, run=run) == []
-    assert any("kurulamad" in line for line in logs)
+    assert any("could not install" in line for line in logs)
 
 
 def test_heal_in_background_starts_the_thread(monkeypatch):
