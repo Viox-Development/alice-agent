@@ -188,7 +188,7 @@ def test_window_op_linux(linux):
     assert desktop.window_op("Firefox", "maximize") == "Firefox"
     assert calls == [["wmctrl", "-c", "Firefox"],
                      ["wmctrl", "-r", "Firefox", "-b", "add,maximized_vert,maximized_horz"]]
-    with pytest.raises(ToolError, match="desteklenmiyor"):
+    with pytest.raises(ToolError, match="minimize is not supported on Linux"):
         desktop.window_op("Firefox", "minimize")
 
 

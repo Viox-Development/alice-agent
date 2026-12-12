@@ -447,3 +447,24 @@ def test_limit_is_best_effort(monkeypatch):
 
 def test_workflow_error_is_a_runtime_error():
     assert issubclass(WorkflowError, RuntimeError)
+
+
+def test_a_task_handed_a_future_that_is_already_settled_runs_again_at_once():
+    """`await` never yields a settled future, but a foreign awaitable can: the task must not wait on it forever."""
+    h = Host(io.BytesIO())
+    settled = host._Future(h, "agent() call 1")
+    settled._settle("ready")
+
+    class Foreign:
+        def __await__(self):
+            yield settled
+            return "after"
+
+    async def script():
+        return await Foreign()
+
+    task = host._Task(h, script(), "t")
+    h.ready.popleft()._step()
+    assert list(h.ready) == [task] and not task._done
+    h.ready.popleft()._step()
+    assert task._done and task._value == "after"

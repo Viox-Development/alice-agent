@@ -318,7 +318,7 @@ class BrowserObserver:
         elif action == "wait":
             page.wait_for_timeout(int(WAIT_SECONDS * 1000))
         else:
-            raise ValueError(f"bilinmeyen eylem: {action}")
+            raise ValueError(f"unknown action: {action}")
         page.wait_for_timeout(300)
 
     def snapshot(self):
@@ -387,17 +387,16 @@ class DesktopObserver:
 
     def screen(self, goal: str = "") -> Screen:
         """The window's accessibility items + on-screen text (OCR), with positions as fractions of the window."""
-        from alice.tools.desktop import collect_ui_elements, focus_window
+        from alice.tools.desktop import WindowNotFound, collect_ui_elements, focus_window
 
         self.goal = goal or self.goal
         if self.title:
             try:
                 focus_window(self.title)  # the image is taken from the foreground window
-            except ToolError as e:
+            except WindowNotFound:
                 # The requested window is missing: continuing with the foreground window sent keys and clicks to
                 # another window ('Setup - Sonora' was requested, but the screen was 'War Thunder - In battle', 2 Nov).
-                if "pencere yok" in str(e):
-                    raise
+                raise
             except Exception:  # noqa: BLE001 - focus failed (focus lock etc.): window exists, continue with foreground
                 pass
         img = self.snapshot(self._target_hwnd())
@@ -523,7 +522,7 @@ class DesktopObserver:
         elif action == "wait":
             time.sleep(WAIT_SECONDS)
         else:
-            raise ValueError(f"bilinmeyen eylem: {action}")
+            raise ValueError(f"unknown action: {action}")
 
     def observe(self) -> Observation:
         from alice.tools.desktop import collect_ui_elements
@@ -589,6 +588,7 @@ class DesktopObserver:
         u32 = ctypes.windll.user32
         hwnd = hwnd or u32.GetForegroundWindow()
         if not hwnd:
+            self._rect = None  # an old window's position would place this screen's items and clicks wrongly
             return None
         # The window and the dialogs it opens (Notepad's Save window sticks out of the main window;
         # the position of its Cancel button, outside it, was unknown).
@@ -610,6 +610,7 @@ class DesktopObserver:
             v = sct.monitors[0]
             box = window_union(rects, (v["left"], v["top"], v["left"] + v["width"], v["top"] + v["height"]))
             if box is None:
+                self._rect = None
                 return None
             left, top, w, h = box
             raw = sct.grab({"left": left, "top": top, "width": w, "height": h})
@@ -649,9 +650,9 @@ class DesktopObserver:
             press_keys("enter")
 
     def scroll(self, down: bool) -> None:
-        import pyautogui
+        from alice.tools.computer import _pyautogui
 
-        pyautogui.scroll(-600 if down else 600)
+        _pyautogui().scroll(-600 if down else 600)  # DPI awareness and the corner failsafe, like every other action
 
     def back(self) -> None:
         from alice.tools.computer import press_keys

@@ -14,7 +14,7 @@ class Buddy(Tool):
                    "reroll: draw a new species/companion.")
     parameters = obj({"action": {"type": "string", "enum": ["status", "pet", "feed", "play", "rename", "reroll"],
                                  "description": "What to do."},
-                      "value": {"type": "string", "description": "rename: yeni ad."}}, ["action"])
+                      "value": {"type": "string", "description": "rename: the new name."}}, ["action"])
     risk = READ
 
     def run(self, ctx: ToolContext, action: str, value: str = "") -> ToolResult:
@@ -60,7 +60,7 @@ def describe(cfg: Any) -> str:
     if on and v["next"]:
         rows.append("next wake-up: " + datetime.fromtimestamp(v["next"]).strftime("%d.%m %H:%M"))
     if v["skipped"]:
-        rows.append(f"son ertelemenin nedeni: {v['skipped']}")
+        rows.append(f"last postponed because: {v['skipped']}")
     rows.append(f"{v['wakes']} wake-ups today")
     for h in v["history"][:8]:
         rows.append(f"- {datetime.fromtimestamp(h['ts']).strftime('%d.%m %H:%M')}: {h.get('summary', '')}")

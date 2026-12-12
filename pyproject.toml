@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "alice-harness"
 version = "0.4.1"
-description = "ALICE: Artificial Logic and Intelligence Computation Engine. Ücretsiz API modelleriyle çalışan, bilgisayarı yönetebilen ajan harness."
+description = "ALICE: Artificial Logic and Intelligence Computation Engine. An agent harness that runs on free API models and can manage your computer."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "AGPL-3.0-only" }
@@ -17,13 +17,13 @@ dependencies = [
     "pypdf>=4",
     "pillow>=10",
     "tomli>=2; python_version < '3.11'",
-    # Windows ekran okuma (OCR): ALICE ile hep gelsin (refleks ve ekran görevi ekrandaki yazıları okur)
+    # Windows screen reading (OCR): always ships with ALICE (reflex and screen tasks read the text on screen)
     "winrt-Windows.Media.Ocr>=2; sys_platform == 'win32'",
     "winrt-Windows.Graphics.Imaging>=2; sys_platform == 'win32'",
     "winrt-Windows.Storage.Streams>=2; sys_platform == 'win32'",
     "winrt-Windows.Globalization>=2; sys_platform == 'win32'",
     "winrt-Windows.Foundation>=2; sys_platform == 'win32'",
-    # Ne çalıyor + çalan uygulamayı kontrol (Spotify, Sonora, tarayıcı...): Windows medya oturumları
+    # What's playing + controlling the player app (Spotify, Sonora, browser...): Windows media sessions
     "winrt-Windows.Media.Control>=2; sys_platform == 'win32'",
     "winrt-Windows.Foundation.Collections>=2; sys_platform == 'win32'",
 ]
@@ -44,7 +44,7 @@ voice = ["sounddevice>=0.4.6", "pynput>=1.7", "webrtcvad-wheels>=2.0.11", "edge-
 home = ["websockets>=13"]
 # Timeline encryption on Linux/macOS (Windows uses DPAPI): key in the OS keyring, Fernet (AES).
 timeline = ["keyring>=24; sys_platform != 'win32'", "cryptography>=42; sys_platform != 'win32'"]
-# Resmi Claude API (console.anthropic.com anahtarıyla, [providers.anthropic])
+# Official Claude API (with a console.anthropic.com key, [providers.anthropic])
 claude = ["anthropic>=2.6"]
 voice-local = ["faster-whisper>=1.0", "openwakeword>=0.6"]
 # XTTS v2 (yerel, Kore sesini taklit eder). transformers 5 XTTS'i bozuyor.
@@ -77,11 +77,11 @@ target-version = "py310"
 extend-exclude = ["evals/tasks/*/repo"]
 
 [tool.ruff.lint]
-# Yalnız gerçek hata yakalayan kurallar: sözdizimi, tanımsız ad, kullanılmayan import/değişken,
-# bugbear (döngü değişkeni kapanışı, değiştirilebilir varsayılan...), çıplak except, pylint hataları,
-# referanssız asyncio görevi, örtük Optional.
+# Only rules that catch real bugs: syntax, undefined name, unused import/variable,
+# bugbear (loop variable closure, mutable default...), bare except, pylint errors,
+# unreferenced asyncio task, implicit Optional.
 select = ["E9", "F63", "F7", "F82", "F401", "F811", "F841", "B", "E722", "PLE", "RUF006", "RUF013"]
-# B905 (zip strict=) gürültü: uzunluklar zaten denetleniyor.
+# B905 (zip strict=) is noise: lengths are already checked.
 ignore = ["B905"]
 
 [tool.ruff.lint.per-file-ignores]

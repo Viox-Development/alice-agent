@@ -111,19 +111,28 @@ def opener(monkeypatch):
 
 
 def test_open_reports_foreground_lock(opener, monkeypatch):
-    def locked(name):
-        raise RuntimeError("found the window but could not bring it to the front")
+    """The real refusal from focus_window: its message was never matched by the old text check."""
+    from alice.tools import desktop
 
-    monkeypatch.setattr("alice.tools.desktop.focus_window", locked)
+    win = SimpleNamespace(title="Untitled - Notepad", _hWnd=7, isMinimized=False, activate=lambda: None)
+    monkeypatch.setattr(desktop, "IS_WIN", True)
+    monkeypatch.setattr(desktop, "force_foreground", lambda hwnd: False)
+    monkeypatch.setitem(__import__("sys").modules, "pygetwindow", SimpleNamespace(getAllWindows=lambda: [win]))
     res = Screen(None).act({"action": "open", "target": "notepad"}, SHOT)
-    assert res == "opened notepad; found the window but could not bring it to the front"
+    assert res.startswith("opened notepad; could not bring 'Untitled - Notepad' to the front")
 
 
-def test_open_ignores_other_focus_errors(opener, monkeypatch):
-    def missing(name):
-        raise RuntimeError("no such window")
+@pytest.mark.parametrize("error", [RuntimeError("found the window but could not bring it to the front"),
+                                   "missing"])
+def test_open_ignores_other_focus_errors(opener, monkeypatch, error):
+    from alice.tools import desktop
 
-    monkeypatch.setattr("alice.tools.desktop.focus_window", missing)
+    def fail(name):
+        if error == "missing":
+            desktop.pick_window([], name)  # the real "no window titled" error
+        raise error
+
+    monkeypatch.setattr("alice.tools.desktop.focus_window", fail)
     assert Screen(None).act({"action": "open", "target": "notepad"}, SHOT) == "opened notepad"
 
 

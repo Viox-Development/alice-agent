@@ -587,3 +587,21 @@ def test_run_end_to_end_when_a_member_forgets_the_json(workdir):
     critic = next(v for v in snap["votes"] if v["role"] == "critic")
     assert critic["first"] == "approve"
     assert any(t["role"] == "critic" and "sorun görmedim" in t["text"] for t in snap["transcript"])
+
+
+def test_ask_stopped_while_the_member_starts_keeps_it_for_cleanup_and_asks_nothing(workdir):
+    import pytest
+
+    from alice.council import CouncilStopped
+
+    c = bare_council(workdir, {})
+    member = FakeMember(js(vote="approve"))
+
+    def start(role):
+        c._stop.set()  # the user pressed stop while this member was being built
+        return member
+
+    c._agent = start
+    with pytest.raises(CouncilStopped):
+        c._ask("critic", "incele")
+    assert member.prompts == [] and member in c._agents

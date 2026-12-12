@@ -230,7 +230,7 @@ def test_run_all_keeps_going_after_a_case_that_errors(eval_env):
     cfg, _fake, _home = eval_env
     cases = [evals.Case(say="crash now", expect="ok"), evals.Case(say="What time is it?", expect=r"14")]
     first, second = evals.run_all(cases, cfg=cfg)
-    assert not first.passed and first.reply == "HATA RuntimeError: fake crash"
+    assert not first.passed and first.reply == "ERROR RuntimeError: fake crash"
     assert second.passed and second.reply == "It is 14:05."
 
 

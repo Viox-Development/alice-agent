@@ -1,10 +1,10 @@
 "use strict";
 
-/* ALICE — menüler, pencereler, yan panel, komut paleti, ayarlar ve yazma kutusu.
-   Sıradan (modül olmayan) betikler: hepsi aynı kapsamı paylaşır, index.html'deki sırayla yüklenir
-   (app.js → projects.js → ui.js → main.js). Yükleme anında çalışan kod sadece önceki dosyaları kullanır. */
+/* ALICE — menus, windows, side panel, command palette, settings and the input box.
+   Plain (non-module) scripts: they all share one scope and load in index.html's order
+   (app.js → projects.js → ui.js → main.js). Code that runs at load time uses only the earlier files. */
 
-/* ==================================================================== menüler */
+/* ==================================================================== menus */
 function openMenu(anchor, build, align, below) {
   const m = $("#menu");
   m.replaceChildren();
@@ -12,7 +12,7 @@ function openMenu(anchor, build, align, below) {
   m.hidden = false;
   const scale = uiZoom();
   const box = anchor.getBoundingClientRect();
-  // getBoundingClientRect ekran (ölçeklenmiş) pikseli verir; menü ise zoomLayer'ın mantıksal koordinatındadır.
+  // getBoundingClientRect gives screen (scaled) pixels; the menu is in zoomLayer's logical coordinates.
   const r = { top: box.top / scale, bottom: box.bottom / scale, left: box.left / scale, right: box.right / scale };
   const vh = window.innerHeight / scale, vw = window.innerWidth / scale;
   const mh = m.offsetHeight, mw = m.offsetWidth;
@@ -64,10 +64,10 @@ const THINK = {
   max: [_("Max"), _("No limit: the slowest, for the hardest problems")],
   default: [_("Auto"), _("The model's own setting")],
 };
-// Yalnız açık/kapalı destekleyen modeller (Qwen, GLM, Kimi...): seviye yerine kapalı/açık gösterilir.
+// Models that only support on/off (Qwen, GLM, Kimi...): off/on is shown instead of levels.
 const THINK_BINARY = { off: [_("Off"), _("Answers right away without thinking")], high: [_("On"), _("Thinks before answering")],
   default: [_("Auto"), _("The model's own setting")] };
-// Seçili modelin desteklediği seviyeler (sunucu modele göre verir); bilinmiyorsa hepsi.
+// Levels the selected model supports (the server gives them per model); all of them if unknown.
 function thinkOptions(st) {
   st = st || S.status;
   const table = st.thinking_kind === "binary" ? THINK_BINARY : THINK;
@@ -103,7 +103,7 @@ async function setThinking(level) {
   toast(_("Effort: {level}", { level: (thinkLabel() || THINK[level] || [level])[0] }));
 }
 
-/* Çaba menüsü (Claude Code ve Codex'teki gibi): hızlıdan akıllıya tek bir kaydırıcı, altında "Otomatik". */
+/* Effort menu (as in Claude Code and Codex): one slider from fast to smart, with "Auto" below it. */
 function thinkMenu() {
   openMenu($("#thinkBtn"), (m) => {
     const opts = thinkOptions();
@@ -152,8 +152,8 @@ function thinkMenu() {
 }
 let _modelsMenuCache = null;
 async function modelMenu(anchor, full) {
-  // Önbellekte model listesi varsa menüyü gecikmesiz (0ms) anında aç.
-  // Arka planda /api/models/all ile taze veriyi çek.
+  // If the model list is cached, open the menu at once (0ms).
+  // Fetch fresh data with /api/models/all in the background.
   const render = (all) => {
     const provs = (all && all.providers) || [];
     const pinned = all ? all.pinned : (S.status.brain_pinned ? S.status.brain_chain[0] : null);
@@ -163,18 +163,19 @@ async function modelMenu(anchor, full) {
       let find = null;
       if (all_) {
         find = el("input", "menu-find"); find.type = "search"; find.placeholder = _("Search models");
+        find.setAttribute("aria-label", find.placeholder);
         m.appendChild(find);
       } else m.appendChild(el("div", "menu-title", _("Main model")));
       menuItem(m, IC.spark, _("Automatic"), _("The first suitable model in the chain; moves to the next at its limit"),
         () => pinModel("reset"), !pinned);
-      // Sağlayıcıya göre gruplu; gizlenen sağlayıcı/modeller ve anahtarı olmayanlar menüde görünmez.
+      // Grouped by provider; hidden providers/models and ones without a key don't show in the menu.
       for (const p of provs) {
         const open = p.enabled && !p.hidden ? p.models.filter((x) => !x.hidden && !x.twin && x.chat !== false) : [];
         const rows = all_ ? open : open.filter((x) => x.main !== false);
         rest += open.length - rows.length;
         if (open.length && !rows.length) continue;
         if (p.name === "chatgpt" && p.enabled && !p.hidden && !rows.length) {
-          // giriş var ama liste henüz yok: boş geçme, nedenini söyle
+          // signed in but no list yet: don't leave it blank, say why
           m.appendChild(el("div", "menu-title", "chatgpt"));
           menuItem(m, null, p.loading ? _("Reading the model list…") : _("Could not get the model list"),
             p.loading ? _("open the menu again in a few seconds") : (p.error || "").slice(0, 120) + _(" · you can add them by hand in Setup"),
@@ -182,7 +183,7 @@ async function modelMenu(anchor, full) {
           continue;
         }
         if (!rows.length && p.enabled && !p.hidden && p.error) {
-          // Eklendi ama hiçbir modeli cevap vermiyor (kota, bakiye, yetki): sessizce kaybolmasın, nedenini söyle.
+          // Added but none of its models answer (quota, balance, permission): don't let it vanish silently, say why.
           m.appendChild(el("div", "menu-title", provLabel(p)));
           menuItem(m, null, _("The models aren't working"), p.error.slice(0, 160), () => showSettings("models"));
           continue;
@@ -222,23 +223,23 @@ async function hideModel(name, hidden, label) {
   applyStatus(r);
   toast((hidden ? _("Hidden: {name}", { name: label || name }) : _("Shown: {name}", { name: label || name })));
 }
-/* Modeller: üstte şu an kullanılan model ve düşünme, ortada sağlayıcı kartları (hazır / anahtar bekliyor / gizli),
-   en altta katlanmış "Gelişmiş": puanlama ağırlıkları ve rol sıraları. */
+/* Models: the model in use and thinking on top, provider cards in the middle (ready / waiting for a key / hidden),
+   and a collapsed "Advanced" at the bottom: scoring weights and role orders. */
 const PROV_LABEL = { gemini: "Google Gemini", openrouter: "OpenRouter", groq: "Groq", nvidia: "NVIDIA NIM", cerebras: "Cerebras",
   mistral: "Mistral", sambanova: "SambaNova", cloudflare: "Cloudflare", cohere: "Cohere", vercel: "Vercel AI Gateway",
   zai: "Z.ai", ollama: _("Ollama (local)"), chatgpt: _("ChatGPT account"), cliproxy: "Claude Code proxy",
   "cliproxy-claude": "Claude" };
-/* Sağlayıcının görünen adı. Proxy modelleri sağlayıcı sağlayıcı gruplanır (Claude, Kimi...): onlar kendi etiketini getirir. */
+/* The provider's display name. Proxy models are grouped provider by provider (Claude, Kimi...): they bring their own label. */
 function provLabel(p) { return p.label || PROV_LABEL[p.name] || p.name; }
-// Sağlayıcı kartlarının açık/kapalı durumunu saklar; bir ayar değiştiğinde sayfa yenilense bile
-// kullanıcının açık bıraktığı sağlayıcılar hatırlanır, ilk sıradaki zorla açılmaz.
+// Keeps the open/closed state of the provider cards; even when the page refreshes after a setting changes,
+// the providers the user left open are remembered and the first one isn't forced open.
 const _modelsOpenSet = new Set();
 
 function modelsPage(pane, data) {
   const all = data.all || { providers: [] };
   pane.append(el("h2", "", _("Models")),
     el("p", "", _("ALICE picks the best free model for each task and moves to the next one when one hits its limit. You can pin a model if you like.")));
-  // Şu an kullanılan
+  // In use now
   const hero = el("div", "mp-hero");
   const cur = S.status.model || "";
   const [prov, ...rest] = cur.split(":");
@@ -261,11 +262,11 @@ function modelsPage(pane, data) {
   hero.appendChild(think);
   pane.appendChild(hero);
 
-  // Sağlayıcılar: Akıllı sıralama
-  // 1. Hazır ve açık modelleri olanlar en üstte
-  // 2. Hazır ama modelleri hata verenler
-  // 3. Anahtar bekleyenler (kapalı olanlar)
-  // 4. Kullanıcının gizlediği sağlayıcılar en altta
+  // Providers: smart order
+  // 1. Those with ready and enabled models on top
+  // 2. Ready but their models fail
+  // 3. Waiting for a key (the closed ones)
+  // 4. Providers the user hid at the bottom
   const provRank = (p) => {
     if (p.hidden) return 4;
     if (p.enabled && p.models.length && !p.error) return 1;
@@ -282,6 +283,7 @@ function modelsPage(pane, data) {
   const sh = el("div", "mp-sec");
   sh.append(el("div", "sec", _("Providers · {ready}/{total} ready", { ready, total: provs.length })));
   const f = el("input"); f.type = "search"; f.placeholder = _("Search models");
+  f.setAttribute("aria-label", f.placeholder);
   sh.appendChild(f);
   pane.appendChild(sh);
   const grid = el("div", "prov-grid");
@@ -294,7 +296,7 @@ function modelsPage(pane, data) {
       const rows = p.models.filter((x) => !q || x.ref.toLowerCase().includes(q));
       if (q && !rows.length) continue;
       const failing = p.enabled && !p.hidden && !p.models.length && !!p.error;
-      // 0/0 model açık olan sağlayıcılar hazır görünmemeli
+      // providers with 0/0 models enabled must not look ready
       const hasModels = p.models.length > 0;
       const st = p.hidden ? "hidden" : failing ? "off" : (p.enabled && hasModels) ? "ok" : "off";
       const card = el("div", "prov-card " + st + (openSet.has(p.name) || q ? " open" : ""));
@@ -351,7 +353,7 @@ function modelsPage(pane, data) {
   f.addEventListener("input", draw);
   draw();
 
-  // Gelişmiş
+  // Advanced
   const adv = el("details", "mp-adv");
   adv.appendChild(el("summary", "", _("Advanced: scoring weights and role orders")));
   adv.appendChild(scorePane());
@@ -388,7 +390,7 @@ function showDialog(build) {
   build(d);
   $("#overlay").hidden = false;
 }
-// Esc ya da dışarı tıklamak da _("Cancel") sayılır; onay bekleyen kod askıda kalmasın.
+// Esc or a click outside also counts as _("Cancel"), so code waiting for the confirmation isn't left hanging.
 function closeDialog() {
   $("#overlay").hidden = true;
   const f = onDialogClose;
@@ -422,9 +424,9 @@ function confirmDialog(title, text, okLabel) {
 function showImage(src) {
   showDialog((d) => { const i = el("img", "full"); i.src = src; d.appendChild(i); dialogClose(d); });
 }
-/* Klasör seçici: elle yol yazmadan gez ve seç. Solda hızlı yerler ve son kullanılanlar, sağda klasörün alt
-   klasörleri; üstte tıklanabilir yol. GitHub'dan açma ikinci sekmede. pickFolder sadece yolu döndürür
-   (proje penceresi de kullanır); askCwd seçileni çalışma klasörü yapar. */
+/* Folder picker: browse and pick without typing a path. Quick places and recent ones on the left, the folder's
+   subfolders on the right; a clickable path on top. Opening from GitHub is on the second tab. pickFolder only returns
+   the path (the project window uses it too); askCwd makes the picked one the working folder. */
 function pickFolder(opts) {
   opts = opts || {};
   return new Promise((resolve) => {
@@ -443,6 +445,7 @@ function pickFolder(opts) {
       const crumbs = el("div", "fp-crumbs");
       const tools = el("div", "fp-tools");
       const filter = el("input"); filter.type = "text"; filter.placeholder = _("Search this folder");
+      filter.setAttribute("aria-label", filter.placeholder);
       const hidden = el("label", "chk"); const hcb = el("input"); hcb.type = "checkbox";
       hidden.append(hcb, document.createTextNode(" " + _("Show hidden")));
       tools.append(filter, hidden);
@@ -523,6 +526,7 @@ function pickFolder(opts) {
       mk.addEventListener("click", () => {
         const row = el("div", "fp-new");
         const inp = el("input"); inp.type = "text"; inp.placeholder = _("Name of the new folder");
+        inp.setAttribute("aria-label", inp.placeholder);
         const save = el("button", "btn primary", _("Create"));
         const create = async () => {
           const r = await api("/api/dirs/mkdir", { parent: state.path, name: inp.value });
@@ -556,10 +560,11 @@ async function askCwd() {
   if (!r.ok) return toast(r.error || _("The folder didn't change"));
   applyStatus(r); toast(_("Folder: {path}", { path }));
 }
-// GitHub'daki depolar: tıklanınca ~/GitHub altına klonlanır (varsa güncellenir) ve çalışma klasörü olur.
+// Repositories on GitHub: a click clones it under ~/GitHub (or updates it if there) and makes it the working folder.
 function githubPicker(err) {
   const box = el("div", "gh-pick");
   const q = el("input"); q.type = "text"; q.placeholder = _("Search GitHub repositories…");
+  q.setAttribute("aria-label", q.placeholder);
   const list = el("div", "gh-list");
   const note = el("div", "note", _("Loading repositories…"));
   box.append(el("h3", "", _("Open from GitHub")), q, note, list);
@@ -602,13 +607,13 @@ const showMemory = () => showSettings("memory");
 const showUsage = () => showSettings("usage");
 const showHelp = () => showSettings("keys");
 
-/* ================================================================ plan çubuğu */
+/* ================================================================ plan bar */
 function setTodo(text) {
   S.todo = text || "";
   const items = parseTodo(S.todo);
   const done = items.filter((i) => i.state === "done").length;
   const bar = $("#planbar");
-  // Plan çubuğu sadece iş sürerken görünür; bitince plan yan panelde kalır.
+  // The plan bar shows only while work is running; afterwards the plan stays in the side panel.
   const open = S.busy && items.length && done < items.length;
   bar.hidden = !open;
   if (open) {
@@ -625,7 +630,7 @@ function setTodo(text) {
 }
 $("#planbar").addEventListener("click", () => openPanel("plan"));
 
-/* ============================================================ değişiklikler */
+/* ============================================================ changes */
 let changesSeq = 0;
 async function refreshChanges() {
   const seq = ++changesSeq;
@@ -663,7 +668,7 @@ async function revertFile(c) {
 
 /* ================================================================= yan panel */
 function openPanel(tab) {
-  // Yan panel sohbetin parçası: bir bölüm sayfasındayken önce sohbete dönülür.
+  // The side panel belongs to the chat: on a section page, go back to the chat first.
   if (app.classList.contains("in-page") && app.dataset.sec !== "projects") showChat();
   if (tab) PREFS.tab = tab;
   PREFS.panel = true;
@@ -805,7 +810,7 @@ function paletteItems() {
   for (const s of S.sessions || []) act(_("Chats"), IC.chat, s.title || _("(empty)"), relTime(s.updated), () => resume(s.id));
   return items;
 }
-// Sırayla geçen harf eşleşmesi; ardışık harfler ve kelime başları daha yüksek puan alır.
+// Letters matched in order; consecutive letters and word starts score higher.
 function fuzzy(q, text) {
   if (!q) return 1;
   const t = text.toLocaleLowerCase(ALICE_LOCALE);
@@ -904,11 +909,11 @@ function setRow(title, sub, control) {
   r.append(t, control);
   return r;
 }
-/* Sistem > Asistan: özelliklerin durumu, güvenlik/karşılama ayarları, izin kuralları, Gmail hesapları, skill'ler. */
-/* Sistem > Sağlık: özelliklerin durumu (alice doctor'ın kontrol listesi) ve sağlayıcıları tek tuşla deneme. Sorunlar
-   en üstte, çalışanlar altta, kapalı olanlar en sonda ve katlanmış. */
-/* Ayarlar > Araçlar: ALICE'in kullanabildiği araçlar, ne işe yaradıklarına göre gruplu. Risk rozeti: okur / yazar /
-   komut çalıştırır / ekranı kullanır / dışarı gönderir. */
+/* System > Assistant: feature states, safety/greeting settings, permission rules, Gmail accounts, skills. */
+/* System > Health: feature states (alice doctor's checklist) and trying the providers with one button. Problems
+   on top, working ones below, disabled ones last and collapsed. */
+/* Settings > Tools: the tools ALICE can use, grouped by what they do. Risk badge: reads / writes /
+   runs commands / uses the screen / sends out. */
 const TOOL_CATS = [
   [_("Files and code"), /^(read_file|write_file|edit_file|multi_edit|list_dir|glob|grep|file_ops|notebook_edit|apply_patch|git|github|find_files)$/],
   [_("Command"), /^(run_command|process_output|process_stop|blender|sandbox)/],
@@ -931,6 +936,7 @@ function toolsPage(pane, tools) {
     el("p", "", _("ALICE can use {n} tools. You can add MCP servers under [mcp.servers] in config.toml.", { n: tools.length })));
   const bar = el("div", "tl-bar");
   const f = el("input"); f.type = "search"; f.placeholder = _("Search tools");
+  f.setAttribute("aria-label", f.placeholder);
   bar.appendChild(f);
   const chips = el("div", "tl-chips");
   const cats = [_("All"), ...TOOL_CATS.map(([c]) => c), _("Other")].filter((c) => c === _("All") || tools.some((t) => toolCat(t.name) === c));
@@ -953,7 +959,7 @@ function toolsPage(pane, tools) {
     for (const t of rows) { const c = toolCat(t.name); if (!groups.has(c)) groups.set(c, []); groups.get(c).push(t); }
     for (const [c, list] of groups) {
       if (cur === _("All")) box.appendChild(el("div", "sec", `${c} · ${list.length}`));
-      // MCP Araçları çok fazla olduğunda sunucu bazında alt gruplara ayır
+      // When there are too many MCP tools, split them into subgroups per server
       if (c === _("MCP tools") && list.length > 6) {
         const byServer = new Map();
         for (const t of list) {
@@ -964,7 +970,7 @@ function toolsPage(pane, tools) {
         }
         for (const [srv, srvTools] of byServer) {
           const det = el("details", "tl-mcp-group");
-          // Arama yapılıyorsa veya filtre aktifse otomatik açık olsun
+          // Open automatically while searching or when a filter is active
           if (q || cur === _("MCP tools")) det.open = true;
           const sum = el("summary", "", _("{server} ({n} tools)", { server: srv.toUpperCase(), n: srvTools.length }));
           det.appendChild(sum);
@@ -1036,7 +1042,7 @@ function healthPane(pane, data) {
     const b = el("div", "hl-list"); off.forEach((c) => b.appendChild(row(c))); det.appendChild(b);
     pane.appendChild(det);
   }
-  // Sağlayıcıları dene (alice doctor)
+  // Try the providers (alice doctor)
   const sec = el("div", "sec", _("Try the model providers"));
   const box = el("div", "hl-doc");
   pane.append(sec, box);
@@ -1086,7 +1092,7 @@ function kairosReason(why) {
   if (why.startsWith("mode:")) return _("mode: {mode}", { mode: why.slice(5) });
   return why;
 }
-/* KAIROS: arka plan nöbeti. Aç/kapa, sıradaki uyanış, şimdi uyandır ve son uyanışların özeti. */
+/* KAIROS: background watch. On/off, the next wake-up, wake now and a summary of the last wake-ups. */
 function kairosBlock(pane) {
   const box = el("div");
   pane.append(el("div", "sec", _("KAIROS · background watch")), box);
@@ -1198,6 +1204,7 @@ function assistantPane(pane, data) {
     const row = el("div", "list-row");
     const inp = el("input", "set-filter");
     inp.placeholder = _("Account name (e.g. school) and Enter: pick that account in the browser");
+    inp.setAttribute("aria-label", inp.placeholder);
     inp.addEventListener("keydown", (e) => {
       if (e.key !== "Enter" || !inp.value.trim()) return;
       api("/api/assistant/action", { action: "gmail_connect", account: inp.value.trim() })
@@ -1226,7 +1233,7 @@ function assistantPane(pane, data) {
     pane.appendChild(row);
   }
 }
-/* Sistem > Ses: Gemini seslerini dinle ve seç (Live ve normal sesli cevap aynı sesle konuşur). */
+/* System > Voice: listen to and pick Gemini voices (Live and normal spoken answers use the same voice). */
 let previewAudio = null;
 function voicePane(pane, data) {
   const d = data || {};
@@ -1276,8 +1283,8 @@ function voicePane(pane, data) {
   }
   pane.appendChild(grid);
 }
-/* Sistem > Ses > Sesimi tanıt: okunacak cümle büyük yazılır, mikrofon seviyesi canlı görünür. Kayıt sunucuda
-   (mikrofonun olduğu bilgisayarda) yürür; burası durumu sık sık okur. Kart ekrandan kalkınca okuma durur. */
+/* System > Voice > voice enrollment: the sentence to read is shown large, the microphone level live. Recording runs on the
+   server (the computer with the microphone); this page reads the state often. Reading stops when the card leaves the screen. */
 const ENROLL_BUSY = ["preparing", "installing", "downloading", "recording", "testing"];
 function enrollCard() {
   const card = el("div", "enroll");
@@ -1332,7 +1339,7 @@ function enrollCard() {
         const bar = el("i");
         bar.style.width = Math.round((s.level || 0) * 100) + "%";
         meter.appendChild(bar);
-        // Ne olduğu hep yazsın: dinliyor mu, duyuyor mu, kaç saniyedir, alındı mı.
+        // Always say what is happening: listening or not, hearing or not, for how many seconds, whether it was taken.
         const status = s.got ? s.got
           : s.hearing ? _("● listening… {secs} s. It takes it by itself when the sentence ends; if you're done, press \"Done reading\".", { secs: decimal(Number(s.took || 0).toFixed(1)) })
           : (s.message === "oku" ? _("listening, read it aloud") : s.message) + (s.left ? ` (${s.left} sn)` : "");
@@ -1365,7 +1372,7 @@ function enrollCard() {
     }
     return busy;
   };
-  let shown = false;  // ilk çizim kart sayfaya eklenmeden yapılır
+  let shown = false;  // the first drawing is done before the card is added to the page
   function poll() {
     clearTimeout(timer);
     api("/api/voice/enroll").then((s) => {
@@ -1377,8 +1384,8 @@ function enrollCard() {
   poll();
   return card;
 }
-/* Sistem > Çekirdek: arka plandaki ALICE (bildirimler, görevler, "Hey Alice") ve sesli asistan. Komut satırındaki
-   alice core status/install/mode ve alice voice on/off/test burada düğme. Durum birkaç saniyede bir tazelenir. */
+/* System > Core: ALICE in the background (notifications, tasks, "Hey Alice") and the voice assistant. The command line's
+   alice core status/install/mode and alice voice on/off/test are buttons here. The state refreshes every few seconds. */
 const MODE_LABELS = { auto: _("Automatic"), normal: _("Normal"), dev: _("Development"), flight: _("Flight"), quiet: _("Quiet") };
 function systemPane(pane) {
   pane.append(el("h2", "", _("Core")),
@@ -1386,7 +1393,7 @@ function systemPane(pane) {
       + _("rules. It is the ALICE icon in the tray. It keeps running when you close this window.")));
   const body = el("div");
   pane.appendChild(body);
-  const mic = micTestCard();  // tek kart: durum tazelenirken süren test sıfırlanmasın
+  const mic = micTestCard();  // one card: a running test isn't reset while the state refreshes
   let timer = null;
   const act = (action, extra, msg) => api("/api/system/action", Object.assign({ action }, extra || {})).then((r) => {
     if (!r || !r.ok) return toast((r && r.error) || _("didn't work"));
@@ -1512,16 +1519,17 @@ function micTestCard() {
   poll();
   return card;
 }
-/* Otomasyonlar > Otomasyon: kurallar ("GPU 85'i geçerse haber ver"), zamanlanmış görevler ("her sabah 9'da ...") ve
-   akışlar (bağlı servisleri izleyip haber verenler). Kural/görev düz cümleyle yazılır; ne anlaşıldığı gösterilir,
-   onaylanınca kaydedilir. */
-/* Ortak küçük bileşenler: aç/kapa anahtarı ve simgeli düğme. Sayfalar "Kapat / Aç / Sil" yazılı düğme yığını yerine
-   bunları kullanır. */
+/* Automations > Automation: rules ("tell me if the GPU goes over 85"), scheduled tasks ("every morning at 9 ...") and
+   feeds (they watch connected services and notify). A rule/task is written as a plain sentence; what was understood is shown,
+   and it is saved once confirmed. */
+/* Shared small components: an on/off switch and an icon button. Pages use these instead of a stack of buttons labeled
+   "Close / Open / Delete". */
 function switchEl(on, title, onChange) {
   const b = el("button", "switch" + (on ? " on" : ""));
   b.setAttribute("role", "switch");
   b.setAttribute("aria-checked", on ? "true" : "false");
   b.title = title || (on ? _("On") : _("Off"));
+  b.setAttribute("aria-label", b.title);
   b.addEventListener("click", () => onChange(!on));
   return b;
 }
@@ -1551,13 +1559,14 @@ function autoPane(pane) {
     b.addEventListener("click", fn);
     return b;
   };
-  // Cümle yaz -> _("What I understood") önizlemesi -> Kaydet
+  // Write a sentence -> _("What I understood") preview -> Save
   const composer = (placeholder, examples, parse, preview, save) => {
     const box = el("div", "auto-new");
     const row = el("div", "key-edit");
     const inp = el("input");
     inp.type = "text";
     inp.placeholder = placeholder;
+    inp.setAttribute("aria-label", inp.placeholder);
     const go = el("button", "btn primary", _("Add"));
     const out = el("div");
     const run = () => {
@@ -1590,7 +1599,7 @@ function autoPane(pane) {
     box.append(row, el("small", "enroll-note", _("Example: ") + examples), out);
     return box;
   };
-  const kept = {};  // tazelenince yazılan cümle ve önizleme kaybolmasın
+  const kept = {};  // the typed sentence and the preview aren't lost on a refresh
   function draw(d) {
     body.replaceChildren();
     if (!d.core_running) {
@@ -1616,7 +1625,7 @@ function autoPane(pane) {
         iconAct(IC.trash, _("Delete the rule"), () => call("rule_rm", { id: r.id }).then(after(_("rule deleted"))), "danger"));
       body.appendChild(row);
     }
-    // Görevler
+    // Tasks
     body.appendChild(el("div", "sec", _("Scheduled tasks ({n})", { n: d.tasks.length })));
     kept.task = kept.task || composer(_("What should I do, and when?"), _("\"summarize the Discord messages every morning at 9\", \"weekly report on Friday at 18:00\""),
       (text) => call("task_parse", { text }),
@@ -1642,10 +1651,13 @@ function autoPane(pane) {
     body.appendChild(el("div", "sec", `Hook'lar (${(d.hooks || []).length})`));
     const hk = el("div", "auto-new hook-new");
     const ev = el("select");
+    ev.setAttribute("aria-label", _("Event type"));
     for (const e of d.hook_events || []) { const o = el("option", "", e); o.value = e; ev.appendChild(o); }
     ev.value = "PostToolUse";
     const mt = el("input"); mt.type = "text"; mt.placeholder = _("tool (regex) e.g. edit_file|write_file|multi_edit");
+    mt.setAttribute("aria-label", mt.placeholder);
     const cmd = el("input"); cmd.type = "text"; cmd.placeholder = _("command e.g. ruff format \"$ALICE_TOOL_PATH\"");
+    cmd.setAttribute("aria-label", cmd.placeholder);
     const addH = small(_("Add"), async () => {
       if (!cmd.value.trim()) return toast(_("the command is empty"));
       const ok = await confirmDialog(_("Add the hook?"),
@@ -1677,7 +1689,7 @@ function autoPane(pane) {
       }
       body.appendChild(row);
     }
-    // Akışlar
+    // Feeds
     body.appendChild(el("div", "sec", _("Feeds ({n})", { n: d.feeds.length })));
     const fh = el("div", "list-row");
     const fl = el("span", "l");
@@ -1718,13 +1730,14 @@ function autoPane(pane) {
   }
   reload();
 }
-/* Otomasyonlar > Notlar: ALICE'e "not al" dediklerin, sabah özeti ve haftalık rapor (alice notes / brief / report). */
+/* Automations > Notes: what you told ALICE to "take a note" of, the morning brief and the weekly report (alice notes / brief / report). */
 function scheduleRow(title, sub, info, def, weekdaysOpt, prefix, after) {
   const row = el("div", "list-row sched-row");
   const l = el("span", "l");
   l.append(el("b", "", title), el("small", "", info ? `kurulu: ${info.when}${info.enabled ? "" : _(" (off)")}` : sub));
   const at = el("input");
   at.type = "time";
+  at.setAttribute("aria-label", title);
   at.value = (info && info.at) || def;
   const ctl = el("span", "enroll-act");
   ctl.appendChild(at);
@@ -1757,6 +1770,7 @@ function notesPane(pane) {
   const inp = el("input");
   inp.type = "text";
   inp.placeholder = _("Type a new note, or to search");
+  inp.setAttribute("aria-label", inp.placeholder);
   const addBtn = el("button", "btn primary", _("Take a note"));
   add.append(inp, addBtn);
   const head = el("div");
@@ -1825,7 +1839,7 @@ function notesPane(pane) {
   }
   load();
 }
-/* Otomasyonlar > Kayıtlar: ALICE'in kime ne gönderdiği, beğenmediğin cevaplar ve test seti (alice log / alice eval). */
+/* Automations > Logs: what ALICE sent to whom, answers you didn't like and the test set (alice log / alice eval). */
 function logsPane(pane) {
   pane.append(el("h2", "", _("Logs")),
     el("p", "", _("What ALICE sent on your behalf, and answers you didn't like. Every answer you didn't like goes into the test set; ")
@@ -1916,7 +1930,7 @@ function logsPane(pane) {
   }
   refresh();
 }
-/* Sistem > Kurulum: sağlayıcıları dene (doctor), modelleri ölç, Google, telefon, DCS, eklentiler, kısayol. */
+/* System > Setup: try the providers (doctor), measure models, Google, phone, DCS, plugins, shortcut. */
 function setupPane(pane) {
   pane.append(el("h2", "", _("Setup")),
     el("p", "", _("One-time jobs and troubleshooting. If something doesn't work, start with \"Try all\".")));
@@ -1952,7 +1966,7 @@ function setupPane(pane) {
     body.appendChild(card(_("Features"), _("Voice, computer control, browser, background core, phone app: install what you need."),
       btn(_("Manage features"), () => openFeatures().then(() => setTimeout(load, 300)), true),
       btn(_("Setup wizard"), () => openWizard(0))));
-    // Sağlayıcılar
+    // Providers
     body.appendChild(el("div", "sec", _("Models")));
     // Modeller
     const mo = d.models;
@@ -1969,7 +1983,7 @@ function setupPane(pane) {
       c2.appendChild(it);
     }
     body.appendChild(c2);
-    // ChatGPT hesabıyla giriş (Codex limiti; ücretsiz plan dahil)
+    // Sign in with a ChatGPT account (Codex limit; free plan included)
     const cg = d.chatgpt || {};
     const c2b = card(cg.logged_in ? _("ChatGPT connected ✓") : _("Sign in with ChatGPT"),
       cg.logged_in ? _("{account}{plan}. Once measured, the models join the automatic order; at the limit the next one is used.", { account: cg.email || _("account"), plan: cg.plan ? " · " + cg.plan : "" })
@@ -1978,7 +1992,7 @@ function setupPane(pane) {
         () => act("chatgpt_login").then(done()), cg.state !== "running"));
     c2b.appendChild(jobLines(cg));
     if (cg.logged_in) {
-      // Limit: Codex'in 5 saatlik ve haftalık penceresi (her cevapta güncellenir, _("Refresh the limit") ile şimdi sorulur)
+      // Limit: Codex's 5-hour and weekly windows (updated with every answer, asked now with _("Refresh the limit"))
       const lim = cg.limits || {};
       const fmtReset = (t) => { if (!t) return ""; const m = Math.max(0, Math.round((t * 1000 - Date.now()) / 60000));
         return m >= 60 * 24 ? _(" · resets in {n} days", { n: Math.round(m / 1440) }) : m >= 60 ? _(" · resets in {h} h {m} min", { h: Math.floor(m / 60), m: m % 60 }) : _(" · resets in {m} min", { m: m }); };
@@ -2001,16 +2015,17 @@ function setupPane(pane) {
       else {
         c2b.appendChild(el("div", "enroll-result " + (cg.models_state === "loading" ? "" : "bad"),
           cg.models_state === "loading" ? _("Reading the model list…") : _("Could not get the model list: ") + (cg.models_error || "bilinmiyor")));
-        // Liste gelmese de kullanılabilsin: adı elle ekle
+        // Usable even when no list comes: add the name by hand
         const row = el("div", "key-edit auto-new");
         const inp = el("input");
         inp.type = "text"; inp.placeholder = _("Model name (e.g. gpt-5.5)");
+        inp.setAttribute("aria-label", inp.placeholder);
         row.append(inp, btn(_("Add"), () => act("chatgpt_model_add", { name: inp.value }).then(done(_("model added; it's in the model menu"))), true),
           btn(_("Try again"), () => act("chatgpt_models_retry").then(done())));
         c2b.appendChild(row);
       }
     }
-    // Kayıtlı hesaplar: tek tıkla geç ya da kaldır
+    // Saved accounts: switch or remove with one click
     for (const a of cg.accounts || []) {
       const it = el("div", "auto-line");
       const acts = el("span", "enroll-act");
@@ -2041,9 +2056,11 @@ function setupPane(pane) {
       const inp = el("input");
       inp.type = "text";
       inp.placeholder = _("Client ID (….apps.googleusercontent.com) or the JSON content");
+      inp.setAttribute("aria-label", inp.placeholder);
       const sec = el("input");
       sec.type = "password";
       sec.placeholder = "Client secret";
+      sec.setAttribute("aria-label", sec.placeholder);
       const save = btn(_("Save"), () => act("google_client", { text: inp.value, secret: sec.value }).then(done(_("Google client saved"))), true);
       row.append(inp, sec, save);
       if (g.found_json) c3.appendChild(card(_("Found in Downloads: ") + g.found_json, _("Is this the file you downloaded from Google?"),
@@ -2055,6 +2072,7 @@ function setupPane(pane) {
       const acc = el("input");
       acc.type = "text";
       acc.placeholder = _("Gmail account name (e.g. school)");
+      acc.setAttribute("aria-label", acc.placeholder);
       const gm = btn(_("Add Gmail"), () => api("/api/assistant/action", { action: "gmail_connect", account: acc.value.trim() })
         .then((x) => { toast(x && x.ok ? _("The permission page opened in the browser") : (x && x.error) || _("could not start")); gm.disabled = false; }));
       row.append(cal, acc, gm);
@@ -2068,7 +2086,7 @@ function setupPane(pane) {
       segmented([[true, _("On")], [false, _("Off")]], !!ph.enabled, (on) => act("phone_enable", { on }).then(done(on ? _("phone bridge starting") : _("phone bridge turned off")))));
     if (ph.enabled) {
       const box = el("div", "phone-box");
-      // Resim olarak: satır içi SVG'yi uygulamanın simge kuralı (svg { fill: none; stroke }) boyayıp siliyordu.
+      // As an image: the app's icon rule (svg { fill: none; stroke }) repainted and erased the inline SVG.
       if (ph.qr) { const q = el("img", "phone-qr"); q.alt = _("QR code"); q.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(ph.qr); box.appendChild(q); }
       const info = el("div", "phone-info");
       info.append(el("small", "", _("Scan the QR code with the phone's camera. If the app is installed choose \"Open with ALICE\"; otherwise the page opens in the browser and offers to install the app.")), el("code", "", ph.url));
@@ -2098,6 +2116,7 @@ function setupPane(pane) {
     const name = el("input");
     name.type = "text";
     name.placeholder = _("new plugin name");
+    name.setAttribute("aria-label", name.placeholder);
     const c6 = card(_("Your own tools"), _("As Python files in ") + pl.dir + _(". Changes apply when ALICE restarts."),
       btn(_("Open the folder"), () => act("plugin_folder").then(done())));
     const nr = el("div", "key-edit auto-new");
@@ -2124,15 +2143,15 @@ function setupPane(pane) {
     api("/api/setup").then((d) => {
       if (!d || (shown && !body.isConnected)) return;
       shown = true;
-      const keep = body.querySelector("input:focus");  // yazarken tazelenip yazılan silinmesin
+      const keep = body.querySelector("input:focus");  // doesn't refresh while typing and erase the text
       if (keep) { timer = setTimeout(load, 1500); return; }
       if (draw(d)) timer = setTimeout(load, 1000);
     });
   }
   load();
 }
-/* Ayarlar > Modeller > Puanlama: her model zekâ / hız / ilk kelime / akış'ta 0-100 puan alır; rolün ağırlıklarıyla
-   genel puan çıkar ve otomatik sıra buna göre kurulur. Ağırlık değişince modeller tekrar ölçülmeden sıra yenilenir. */
+/* Settings > Models > Scoring: each model gets 0-100 points for intelligence / speed / first word / streaming; with the role's
+   weights that gives an overall score, and the automatic order is built from it. When a weight changes the order is redone without measuring the models again. */
 const ROLE_NAMES = { brain: _("Main model"), voice: _("Voice"), fast: _("Quick tasks"), vision: _("Images") };
 const METRIC_SHORT = { zeka: _("Intelligence"), hiz: _("Speed"), tepki: _("First token"), akis: _("Streaming"), baglam: _("Context"), guven: _("Reliability") };
 const kTok = (n) => !n ? "?" : n >= 1000000 ? Math.round(n / 100000) / 10 + "M" : Math.round(n / 1000) + "K";
@@ -2179,7 +2198,7 @@ function scorePane() {
     sliders.appendChild(reset);
     box.appendChild(sliders);
     const chain = data.chains[scoreRole] || [];
-    // Önce ALICE'in sırası (gerçekte denenme sırası), sonra sırada olmayanlar puana göre, nedeniyle.
+    // ALICE's order first (the real try order), then the ones not in the order by score, with the reason.
     const rank = (r) => { const i = chain.indexOf(r.ref); return i < 0 ? 1e6 : i; };
     const rows = data.rows.filter((r) => r.ok || chain.includes(r.ref)).sort((a, b) => rank(a) - rank(b) || (b.scores[scoreRole] || 0) - (a.scores[scoreRole] || 0));
     if (!rows.length) {
@@ -2205,7 +2224,7 @@ function scorePane() {
         const c = el("span", "score-c");
         const bar = el("i");
         bar.style.width = Math.round(v) + "%";
-        const unmeasured = !r.ok && (k === "hiz" || k === "tepki" || k === "akis");  // yedek: ölçüm hatayla bitti
+        const unmeasured = !r.ok && (k === "hiz" || k === "tepki" || k === "akis");  // fallback: the measurement ended with an error
         if (unmeasured) bar.style.width = "0";
         c.append(bar, el("em", "", k === "zeka" && !r.known ? "?" : k === "baglam" ? kTok(r.context)
           : unmeasured || (k === "akis" && !(r.tps > 0)) ? "–" : String(Math.round(v))));
@@ -2221,7 +2240,7 @@ function scorePane() {
       table.appendChild(row);
     }
     box.appendChild(table);
-    // Ölçümde çalışmayanlar: neden listede olmadıkları görünsün (ör. gemini-3.8-flash zaman aşımı, kota).
+    // Models that failed the measurement: show why they aren't in the list (e.g. gemini-3.8-flash timeout, quota).
     const failed = data.rows.filter((r) => !r.ok && !chain.includes(r.ref));
     if (failed.length) {
       const det = el("details", "score-failed");
@@ -2241,7 +2260,7 @@ function scorePane() {
   api("/api/models/scores").then((d) => { data = d; draw(); });
   return box;
 }
-/* Ayarlar > Hafıza: notlar (genel ve proje), Dream, takipler ve eski rolden ("sevgili") kalan izler. */
+/* Settings > Memory: notes (general and project), Dream, follow-ups and traces left from the old role ("sevgili", partner). */
 function memoryPane(pane, data) {
   const d = data || {};
   pane.append(el("h2", "", _("Memory")),
@@ -2263,13 +2282,14 @@ function memoryPane(pane, data) {
     box.append(l, b);
     pane.appendChild(box);
   }
-  // Instructions (Özel Kullanıcı Talimatları - Claude tarzı her konuşmaya doğrudan enjekte edilen metin)
+  // Instructions (custom user instructions, Claude style: text injected directly into every conversation)
   const instBox = el("div", "list-row");
   instBox.style.cssText = "flex-direction: column; align-items: stretch; gap: 8px; margin-bottom: 16px;";
   const instHead = el("div", "l");
   instHead.append(el("b", "", _("Custom instructions & identity")),
     el("small", "", _("Given to the model directly at the start of every conversation (your name, role, preferred language). Stored only on your own device, never in the git repository.")));
   const instArea = el("textarea", "input");
+  instArea.setAttribute("aria-label", _("Custom instructions & identity"));
   instArea.style.cssText = "width: 100%; min-height: 80px; font-family: monospace; font-size: 13px; resize: vertical;";
   instArea.value = d.instructions || "";
   const instSaveBtn = el("button", "btn primary", _("Save the instructions"));
@@ -2284,7 +2304,7 @@ function memoryPane(pane, data) {
   instBox.append(instHead, instArea, instSaveBtn);
   pane.appendChild(instBox);
 
-  // Dream: günde bir (yeterince konuşma birikince) kendiliğinden; buradan şimdi de çalıştırılabilir.
+  // Dream: once a day by itself (when enough conversation has piled up); it can also be run now from here.
   const dr = d.dream || {};
   const dbox = el("div", "list-row");
   const dl = el("span", "l");
@@ -2305,6 +2325,7 @@ function memoryPane(pane, data) {
   pane.appendChild(dbox);
 
   const f = el("input"); f.type = "text"; f.placeholder = _("Search notes"); f.className = "set-filter";
+  f.setAttribute("aria-label", f.placeholder);
   pane.appendChild(f);
 
   // Claude memory categories tabs/sections
@@ -2336,6 +2357,7 @@ function memoryPane(pane, data) {
     if ((book.backups || []).length) {
       const row = el("div", "list-row");
       const sel = el("select");
+      sel.setAttribute("aria-label", _("Restore a backup"));
       for (const s of book.backups) { const o = el("option", "", s); o.value = s; sel.appendChild(o); }
       const rb = el("button", "btn", _("Restore a backup"));
       rb.addEventListener("click", () => {
@@ -2390,8 +2412,8 @@ function memoryPane(pane, data) {
     }
   }
 }
-/* Geçmiş sohbetler: Claude'daki "Search and reference chats" gibi tek bir anahtar. Turlar burada tek tek listelenmez
-   (Hafıza sayfası notlar içindir); ALICE gerekince eski sohbetleri kendisi arar. Kapalıyken turlar hiç saklanmaz. */
+/* Past chats: a single switch like "Search and reference chats" in Claude. Turns aren't listed one by one here
+   (the Memory page is for notes); ALICE searches old chats itself when needed. When off, turns aren't kept at all. */
 function historyBlock(pane, d) {
   const on = d.chat_history !== false, h = d.history || {};
   pane.appendChild(el("div", "sec", _("Past chats")));
@@ -2431,7 +2453,7 @@ function noteRow(x, notes, redraw) {
   l.append(el("b", "", x.title || x.name), el("small", "", String(x.description || "").replace(/\[\[([^\]]+)\]\]/g, "$1")), el("small", "mem-meta", meta));
   const body = el("div", "mem-body");
   body.hidden = true;
-  const ta = el("textarea"); ta.value = x.body; ta.rows = Math.min(14, Math.max(3, x.body.split("\n").length + 1));
+  const ta = el("textarea"); ta.value = x.body; ta.setAttribute("aria-label", x.title || x.name); ta.rows = Math.min(14, Math.max(3, x.body.split("\n").length + 1));
   const save = el("button", "btn primary", _("Save"));
   save.addEventListener("click", () => {
     save.disabled = true;
@@ -2451,7 +2473,7 @@ function noteRow(x, notes, redraw) {
   row.append(l, open, del);
   return row;
 }
-/* Bağlantılar > Anahtarlar: API anahtarlarını uygulamanın içinden gir. Değerin tamamı sunucudan hiç gelmez; sadece son 4 hane. */
+/* Connections > Keys: enter API keys inside the app. The full value never comes from the server; only the last 4 characters. */
 function keysPane(pane, data) {
   const d = data || {};
   pane.append(el("h2", "", _("Keys")),
@@ -2460,7 +2482,7 @@ function keysPane(pane, data) {
   const groups = [["model", _("Model providers")], ["connect", _("Services")]];
   for (const [g, title] of groups) {
     const cards = new Map();
-    // Model sağlayıcısına bağlı anahtarlar bir grupta, gerisi (GitHub, ses, Steam...) servisler grubunda.
+    // Keys tied to a model provider are in one group, the rest (GitHub, voice, Steam...) in the services group.
     const byKey = Object.fromEntries((d.keys || []).map((x) => [x.key, x]));
     const isModel = (x) => !!(x.provider || (byKey[x.part_of] || {}).provider);
     for (const k of (d.keys || []).filter((x) => (g === "model") === isModel(x))) {
@@ -2472,7 +2494,7 @@ function keysPane(pane, data) {
     const done = list.filter((parts) => parts.every((p) => p.set)).length;
     pane.appendChild(el("div", "sec", _("{title} · {done}/{total} connected", { title: title, done: done, total: list.length })));
     if (g === "model") {
-      // Anahtar havuzu: bir sağlayıcıya birden çok anahtar eklenince istekler nasıl paylaştırılsın.
+      // Key pool: how requests are shared when a provider has several keys.
       const row = el("div", "kc-strategy");
       row.append(el("small", "", _("When a provider has more than one key:")),
         segmented([["round-robin", _("Use them in turn")], ["fill-first", _("Switch when one runs out")]], d.strategy || "round-robin",
@@ -2483,7 +2505,7 @@ function keysPane(pane, data) {
     for (const parts of list) grid.appendChild(keyRow(parts));
     if (g === "model") grid.appendChild(serverCard());
     pane.appendChild(grid);
-    if (g === "model") cliproxySection(pane);  // abonelik hesapları: model sağlayıcılarının hemen altında
+    if (g === "model") cliproxySection(pane);  // subscription accounts: right below the model providers
   }
 }
 /* Key pool: a provider's extra keys and the state of each (ready, waiting, off). */
@@ -2512,6 +2534,7 @@ function keyPool(k) {
   const inp = el("input");
   inp.type = "password"; inp.autocomplete = "off"; inp.spellcheck = false;
   inp.placeholder = _("paste another key (another account)");
+  inp.setAttribute("aria-label", inp.placeholder);
   const go = el("button", "btn", _("Add"));
   go.addEventListener("click", () => {
     if (!inp.value.trim()) return inp.focus();
@@ -2527,7 +2550,7 @@ function keyPool(k) {
   box.appendChild(el("small", "kc-hint", _("Keys of other accounts at the same provider: when one hits its limit or daily quota, ALICE goes on with another without waiting.")));
   return box;
 }
-/* Kendi sunucun ya da OpenAI uyumlu başka bir servis (LM Studio, vLLM, LiteLLM, bir proxy): adresle ekle. */
+/* Your own server or another OpenAI-compatible service (LM Studio, vLLM, LiteLLM, a proxy): add it by address. */
 function serverCard() {
   const card = el("div", "key-card");
   const head = el("div", "kc-head");
@@ -2542,6 +2565,7 @@ function serverCard() {
     const row = el("div", "kc-row");
     const i = el("input");
     i.type = type || "text"; i.placeholder = ph; i.spellcheck = false; i.autocomplete = "off";
+    i.setAttribute("aria-label", label);
     row.append(el("span", "kc-field", label), i);
     form.appendChild(row);
     return i;
@@ -2571,9 +2595,9 @@ function serverCard() {
   open.addEventListener("click", () => { form.hidden = !form.hidden; if (!form.hidden) setTimeout(() => name.focus(), 0); });
   return card;
 }
-/* Abonelikler (Claude Code proxy, CLIProxyAPI): her servis ayrı kart. Kartın _("Sign in") düğmesi o servisin giriş
-   sayfasını tarayıcıda açar; kullanıcı kendi hesabıyla girince proxy hesabı saklar, kart kendiliğinden tazelenir.
-   Aynı serviste birden çok hesap varsa istekler sırayla paylaşılır, biri sınıra takılınca diğerine geçilir. */
+/* Subscriptions (Claude Code proxy, CLIProxyAPI): one card per service. The card's _("Sign in") button opens that service's
+   sign-in page in the browser; once the user signs in with their own account the proxy keeps it and the card refreshes itself.
+   With several accounts on one service, requests take turns; when one hits its limit, the next one is used. */
 function cliproxySection(pane) {
   const box = el("div", "cp-section");
   pane.appendChild(box);
@@ -2589,14 +2613,14 @@ function cliproxySection(pane) {
     const names = Object.fromEntries((d.providers || []).map((p) => [p.key, p.name]));
     const keys = (d.providers || []).map((p) => p.key);
     for (const a of accs) if (!keys.includes(a.provider)) { keys.push(a.provider); names[a.provider] = a.provider_name || a.provider; }
-    // Hesabı olan servisler önce.
+    // Services with an account first.
     keys.sort((x, y) => accs.some((a) => a.provider === y) - accs.some((a) => a.provider === x));
     for (const k of keys) grid.appendChild(serviceCard(k, names[k], accs.filter((a) => a.provider === k), refresh));
     box.appendChild(grid);
   };
   refresh();
 }
-// Hesap şu an istek alamıyor mu: kapalı, kotada, girişi düşmüş ya da proxy hata bildiriyor.
+// Whether the account can't take requests right now: disabled, out of quota, signed out, or the proxy reports an error.
 function cpBlocked(a) { return !!(a.disabled || a.quota_blocked || a.cooldown || a.needs_sign_in || a.error || a.ready === false); }
 function cpUntil(ts) {
   const m = Math.max(0, Math.round((ts * 1000 - Date.now()) / 60000));
@@ -2686,7 +2710,7 @@ function serviceCard(key, name, accs, refresh) {
       const row = el("div", "cp-flow-btns");
       row.append(again, cancel);
       flow.replaceChildren(msg, row);
-      api("/api/open", { url: r.url });  // masaüstünde sistem tarayıcısında (iç pencere giriş sayfasını açamayabilir)
+      api("/api/open", { url: r.url });  // in the system browser on the desktop (the inner window may not open the sign-in page)
       let n = 0;
       stop();
       poll = setInterval(async () => {
@@ -2711,7 +2735,7 @@ function serviceCard(key, name, accs, refresh) {
       : a.cooldown ? _("quota full · ") + a.cooldown + _(" until it opens") : a.quota_blocked ? _("quota full")
       : a.error ? "hata" : _("ready");
     const q = el("div", "cp-quota");
-    // Her kota penceresi (Claude: 5 saat ve 7 gün) ayrı çubuk. Sıfırlanma zamanı geçmiş pencere boş sayılır.
+    // Each quota window (Claude: 5 hours and 7 days) is its own bar. A window whose reset time has passed counts as empty.
     const wins = (a.quota && a.quota.windows) || (a.quota && a.quota.percent != null ? [a.quota] : []);
     for (const w of wins) {
       const pct = Math.max(0, Math.min(100, w.percent));
@@ -2752,7 +2776,7 @@ function keyRow(parts) {
   const head = el("div", "kc-head");
   const dot = el("span", "kc-dot");
   const l = el("span", "l");
-  // "Cohere (deneme anahtarı ücretsiz, ...)": ad başlıkta, parantez içi açıklama alt satırda.
+  // "Cohere (trial key free, ...)": the name in the header, the text in parentheses on the line below.
   const m = /^(.*?)\s*\((.*)\)\s*$/.exec(k.label);
   const title = m ? m[1] : k.label, note = m ? m[2] : "";
   const sub = all ? (many ? _("connected") : (k.preview || _("connected")) + (k.source === "env" ? _(" · environment variable") : ""))
@@ -2791,6 +2815,7 @@ function keyRow(parts) {
     const inp = el("input");
     inp.type = "password"; inp.autocomplete = "off"; inp.spellcheck = false;
     inp.placeholder = p.set ? _("paste a new {what}", { what: many ? p.field : _("key") }) : _("paste the {what}", { what: many ? p.field : _("key") });
+    inp.setAttribute("aria-label", inp.placeholder);
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter") saveAll(); if (e.key === "Escape") { form.hidden = true; } });
     row.appendChild(inp);
     if (p.source === "file") {
@@ -2825,7 +2850,7 @@ function keyRow(parts) {
   });
   return card;
 }
-/* Bağlantılar: servislerin durumu, OAuth bağlanma/çıkış ve izleyen akışlar. */
+/* Connections: service states, OAuth connect/disconnect and the feeds that watch them. */
 function connectPane(pane, data) {
   const d = data || {};
   pane.append(el("h2", "", _("Connections")),
@@ -2836,8 +2861,8 @@ function connectPane(pane, data) {
     const row = el("div", "list-row conn-row");
     const l = el("span", "l");
     l.append(el("b", "", c.title), el("small", "", c.description || ""));
-    // Durum kısa etiket; uzun açıklama ("… yok — sayfa → Bot → Reset Token") alta iner. Eskiden uzun durum sağda
-    // daralmadan duruyor, açıklamayı sıfır genişliğe itip harf harf alt alta döküyordu.
+    // The state is a short label; a long explanation ("… missing — page → Bot → Reset Token") goes below. A long state used to
+    // stay on the right without shrinking, pushing the explanation to zero width so it ran letter by letter down the page.
     const [short, ...more] = String(c.ready ? _("ready") : c.status || _("not ready")).split(" — ");
     if (more.length) l.appendChild(el("small", "conn-help", more.join(" — ")));
     const right = el("span", "conn-act");
@@ -2870,7 +2895,7 @@ function connectPane(pane, data) {
     const row = el("div", "list-row");
     const l = el("span", "l");
     l.append(el("b", "", f.name), el("small", "", f.describe || `${f.connector}.${f.action}`));
-    // Hata metni uzun olabilir; sağ sütuna koyarsak soldaki adı tek harf genişliğine ezer.
+    // The error text may be long; in the right column it would squeeze the name on the left to one letter wide.
     if (f.error) l.appendChild(el("small", "err", f.error));
     const st = f.error ? "hata" : !f.enabled ? _("off") : f.held ? _("{n} items waiting for the summary", { n: f.held }) : _("on");
     row.append(l, el("span", "r" + (f.error ? "" : " ok"), st));
@@ -2888,8 +2913,8 @@ const SETTINGS_TABS = [
   ["connect", _("Connections"), IC.plug], ["memory", _("Memory"), IC.brain], ["usage", _("Usage"), IC.gauge],
   ["keys", _("Shortcuts"), IC.keyboard],
 ];
-/* Sol şeritteki bölümler. Eskiden hepsi tek bir Ayarlar penceresindeydi; özellikler (otomasyon, çekirdek,
-   bağlantılar) artık kendi tam sayfalarında, Ayarlar'da sadece gerçek ayarlar kalır. */
+/* Sections on the left rail. They all used to be in one Settings window; features (automation, core,
+   connections) now have their own full pages, and Settings keeps only real settings. */
 const SECTIONS = {
   auto: [_("Automations"), ["auto", "notes", "logs"]],
   system: [_("System"), ["health", "system", "assistant", "voice", "setup", "usage"]],
@@ -2907,7 +2932,7 @@ function markSection(sec) {
   $("#pageView").hidden = !inPage;
   if (!inPage) $("#pageView").replaceChildren();
 }
-// Sohbete dön: açık proje ya da sayfa kapanır, son sohbet olduğu gibi durur.
+// Back to the chat: the open project or page closes, and the last chat stays as it was.
 function showChat() {
   markSection("chat");
   if (S.proj) closeProject();
@@ -2942,8 +2967,8 @@ function showProjects() {
   }
   $("#pageView").replaceChildren(page);
 }
-/* Başlarken: boş sohbette, kurulum bitmemişse 3 adım. Her adım gerçek durumdan okunur (anahtar/model var mı,
-   modeller ölçüldü mü, çekirdek çalışıyor mu); hepsi tamamsa ya da kapatılırsa görünmez. */
+/* Getting started: 3 steps in an empty chat while setup isn't finished. Each step is read from the real state (is there a key/model,
+   were the models measured, is the core running); hidden when all are done or when dismissed. */
 async function drawOnboarding() {
   const box = $("#onboard");
   if (!box) return;
@@ -3015,7 +3040,7 @@ async function showSettings(tab) {
   if (S.proj) closeProject();
   if (!$("#overlay").hidden && $("#dialog").classList.contains("settings")) closeDialog();
   markSection(sec);
-  // Bölümün alt sekmeleri kenar çubuğunda.
+  // The section's sub-tabs are in the sidebar.
   const nav = $("#sideNav");
   nav.replaceChildren();
   const labels = Object.fromEntries(SETTINGS_TABS.map(([k, l, i]) => [k, [l, i]]));
@@ -3030,7 +3055,7 @@ async function showSettings(tab) {
     const d = $("#pageView");
     d.scrollTop = 0;
     const pane = el("div", "set-pane page");
-    // Dar pencerede kenar çubuğu kapalı: alt sekmeler sayfanın üstünde yatay durur.
+    // In a narrow window the sidebar is closed: the sub-tabs sit horizontally at the top of the page.
     const tabs = el("div", "page-tabs");
     for (const b of nav.children) {
       const c = b.cloneNode(true);
@@ -3095,7 +3120,7 @@ async function showSettings(tab) {
         cached_tokens: a.cached_tokens + (r.cached_tokens || 0), cache_write_tokens: a.cache_write_tokens + (r.cache_write_tokens || 0) }),
       { prompt_tokens: 0, cached_tokens: 0, cache_write_tokens: 0 });
       if (sum.prompt_tokens) {
-        // Önbellek oranı: girdinin ne kadarı önbellekten okundu (ucuz ve hızlı). Yazılan, sonraki istekler için önbelleğe alınan.
+        // Cache rate: how much of the input was read from the cache (cheap and fast). Written: what was cached for the next requests.
         const head = el("p", "use-cache", _("Cache hits today {pct}% · {k}k read", { pct: pct(sum), k: decimal((sum.cached_tokens / 1000).toFixed(1)) }) +
           (sum.cache_write_tokens ? _(" · {k}k written", { k: decimal((sum.cache_write_tokens / 1000).toFixed(1)) }) : ""));
         head.title = _("The share of input read from the cache. Expected to be high in long chats; it drops when the model changes often.");
@@ -3141,7 +3166,7 @@ const SHORTCUTS = [
   ["Ctrl+B", _("Sidebar")], ["Ctrl+Shift+O", _("New chat")], ["Ctrl+V", _("Paste an image")],
 ];
 
-/* =========================================================== slash komutları */
+/* =========================================================== slash commands */
 async function runCommand(text) {
   const [cmd, ...rest] = text.slice(1).split(" ");
   const arg = rest.join(" ").trim();
@@ -3181,7 +3206,7 @@ async function runCommand(text) {
       return true;
     case "tools": case "mcp": showTools(); return true;
     case "memory": showMemory(); return true;
-    default: return false; // /init ve özel komutlar sunucuya gider
+    default: return false; // /init and custom commands go to the server
   }
 }
 
@@ -3237,7 +3262,7 @@ function choosePopup(i) {
   hidePopup();
   autosize();
   input.focus();
-  if (it.value.endsWith("/ ")) { // klasör: içine girmeye devam et
+  if (it.value.endsWith("/ ")) { // folder: keep going into it
     input.value = input.value.slice(0, caret - 1) + input.value.slice(caret);
     input.setSelectionRange(caret - 1, caret - 1);
     updatePopup();
@@ -3273,7 +3298,7 @@ function addImageFile(file) {
   reader.onload = () => {
     const img = new Image();
     img.onload = () => {
-      // PNG'ye çevir ve 1600 px'e küçült: her sağlayıcı aynı formatı alsın, token israf olmasın.
+      // Convert to PNG and scale down to 1600 px: every provider gets the same format, and no tokens are wasted.
       const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
       const c = document.createElement("canvas");
       c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
@@ -3297,24 +3322,24 @@ async function submit(textArg) {
   }
   if (textArg === undefined) remember(text);
   if (/^\/btw(\s|$)/i.test(text)) {
-    // Yan soru işi beklemez ve bölmez: hemen gider, cevap kart olarak gelir.
+    // A side question doesn't wait for or interrupt the work: it goes at once and the answer comes as a card.
     if (textArg === undefined) { input.value = ""; autosize(); }
     const r = await api("/api/send", { text });
     if (!r || !r.ok) toast((r && r.error) || _("could not send the side question"));
     return;
   }
   if (S.busy && text.startsWith("/")) {
-    S.queue.push({ text, images });  // komutlar yeni tur ister: iş bitince çalışır
+    S.queue.push({ text, images });  // commands need a new turn: they run when the work is done
     drawQueue();
   } else if (S.busy) {
-    // Çalışan işe ilet (steer): ALICE bir sonraki adımda görür, iş bitmesi beklenmez. Tur tam o an bittiyse sunucu
-    // _("working") der ya da yeni tur başlatır; olmazsa eskisi gibi sıraya girer.
+    // Pass it to the running work (steer): ALICE sees it at the next step, without waiting for the work to end. If the turn ended
+    // right then, the server says _("working") or starts a new turn; otherwise it is queued as before.
     const r = await api("/api/send", { text, images });
     if (!r || !r.ok) { S.queue.push({ text, images }); drawQueue(); }
   } else {
     const r = await api("/api/send", { text, images });
     if (!r.ok) {
-      // Sesli asistan aynı anda iş başlatmış olabilir: mesaj kaybolmasın, sıraya girsin.
+      // The voice assistant may have started work at the same moment: don't lose the message, queue it.
       if (/çalışıyor|busy|already running/i.test(r.error || "")) {
         S.queue.push({ text, images }); drawQueue();
         await refreshStatus();
@@ -3327,7 +3352,7 @@ async function submit(textArg) {
     input.value = ""; S.attachments = []; drawAttachments(); autosize();
   }
 }
-// Kutu boşken (ya da geri çağrılmış bir mesaj değişmeden duruyorken) oklar önceki mesajlarda gezer.
+// While the box is empty (or a recalled message is unchanged), the arrows move through earlier messages.
 function recallSent(dir) {
   const cur = S.sentIdx >= 0 ? S.sent[S.sent.length - 1 - S.sentIdx] : "";
   if (input.value !== cur || !S.sent.length) return false;
@@ -3398,8 +3423,8 @@ $("#modeBtn").addEventListener("click", modeMenu);
 $("#modelBtn").addEventListener("click", () => modelMenu());
 $("#thinkBtn").addEventListener("click", thinkMenu);
 $("#cwdBtn").addEventListener("click", askCwd);
-/* Dal menüsü: üst çubuktaki dal etiketine tıklayınca yerel ve uzaktaki dallar; seçilene geçilir, uzakta olup
-   yerelde olmayan dal izleyen dal olarak açılır. _("New branch") şu anki daldan yeni bir dal açar. */
+/* Branch menu: clicking the branch label in the top bar lists local and remote branches; picking one switches to it, and a
+   remote branch with no local copy is opened as a tracking branch. _("New branch") makes a new branch from the current one. */
 async function branchMenu() {
   const r = await api("/api/git/branches", {});
   if (!r || !r.ok) return toast((r && r.error) || _("could not read the branches"));
@@ -3422,6 +3447,7 @@ async function branchMenu() {
       showDialog((d) => {
         const inp = el("input", "text");
         inp.placeholder = _("e.g. feature/new-setting");
+        inp.setAttribute("aria-label", inp.placeholder);
         const row = el("div", "row");
         const no = el("button", "btn", _("Cancel"));
         const yes = el("button", "btn accent", _("Create and switch"));
@@ -3457,7 +3483,7 @@ $("#collapseSide").addEventListener("click", toggleSide);
 $("#openSide").addEventListener("click", toggleSide);
 try { if (localStorage.getItem("alice.side") === "0") app.classList.add("side-hidden"); } catch { /* yok */ }
 
-// Geniş sohbet: mesajlar ve yazma kutusu pencere genişliğine yayılır; seçim tarayıcıda hatırlanır.
+// Wide chat: messages and the input box spread to the window width; the choice is remembered in the browser.
 function toggleWide() {
   app.classList.toggle("wide");
   try { localStorage.setItem("alice.wide", app.classList.contains("wide") ? "1" : "0"); } catch { /* yok */ }
@@ -3465,29 +3491,29 @@ function toggleWide() {
 $("#wideBtn").addEventListener("click", toggleWide);
 try { if (localStorage.getItem("alice.wide") === "1") app.classList.add("wide"); } catch { /* yok */ }
 
-// Yakınlaştırma: Ctrl +, Ctrl -, Ctrl 0 bütün arayüzü aynı oranda büyütür (#zoomLayer ölçeklenir, bkz. app.css).
-// Seçim tarayıcıda hatırlanır. Ekran koordinatı kullanan kod uiZoom() ile katmanın koordinatına çevirir.
+// Zoom: Ctrl +, Ctrl -, Ctrl 0 scale the whole interface by the same ratio (#zoomLayer is scaled, see app.css).
+// The choice is remembered in the browser. Code that uses screen coordinates converts them to the layer's with uiZoom().
 const ZOOM_MIN = 0.6, ZOOM_MAX = 2, ZOOM_MIN_WIDTH = 780;
 function cleanZoom(val) {
-  const z = Math.round(parseFloat(val) * 20) / 20;  // 0.05 adım: 1.1 + 0.1 = 1.2000000000000002 birikmesin
+  const z = Math.round(parseFloat(val) * 20) / 20;  // 0.05 steps: so 1.1 + 0.1 = 1.2000000000000002 doesn't pile up
   return Number.isFinite(z) ? Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z)) : 1;
 }
-// Pencerenin kaldırabildiği en büyük oran: dar ekran düzenine geçiren @media kuralları pencerenin gerçek genişliğine
-// bakar, ölçeklenmiş katmanınkine değil. Katman 780px'in altına inerse masaüstü düzeni sığmaz (yazma kutusunun
-// düğmeleri taşar); o yüzden oran pencereye göre sınırlanır, pencere büyüyünce seçilen orana geri döner.
+// The largest ratio the window can take: the @media rules that switch to the narrow layout look at the window's real
+// width, not the scaled layer's. If the layer drops below 780px the desktop layout doesn't fit (the input box's
+// buttons overflow); so the ratio is capped by the window, and it returns to the chosen ratio when the window grows.
 function zoomLimit() {
   const w = window.innerWidth || 0;
   return w ? Math.max(1, Math.min(ZOOM_MAX, Math.floor(w / ZOOM_MIN_WIDTH * 20) / 20)) : ZOOM_MAX;
 }
-let zoomPref = 1;  // kullanıcının seçtiği
+let zoomPref = 1;  // the user's choice
 try { zoomPref = cleanZoom(localStorage.getItem("alice.zoom") || 1); } catch { /* yok */ }
-let zoom = 1;      // uygulanan (pencere dar ise seçilenden küçük)
+let zoom = 1;      // applied (smaller than the choice in a narrow window)
 function applyZoom() {
   const z = Math.min(zoomPref, zoomLimit());
   if (z === zoom) return false;
   zoom = z;
   document.documentElement.style.setProperty("--zoom", zoom);
-  closeMenu();  // açık menü eski ölçeğe göre konumlanmıştı
+  closeMenu();  // an open menu was placed for the old scale
   return true;
 }
 applyZoom();
@@ -3496,19 +3522,19 @@ function uiZoom() { return zoom; }
 
 function setZoom(val) {
   const want = cleanZoom(val), limit = zoomLimit();
-  zoomPref = Math.min(want, Math.max(limit, zoom));  // sınırın üstüne birikmesin: Ctrl - ilk basışta küçültsün
+  zoomPref = Math.min(want, Math.max(limit, zoom));  // don't pile up over the cap: the first Ctrl - press zooms out
   try { localStorage.setItem("alice.zoom", String(zoomPref)); } catch { /* yok */ }
-  if (applyZoom()) window.dispatchEvent(new Event("resize"));  // ölçüye bağlı yerleşimler (site önizlemesi) yenilensin
+  if (applyZoom()) window.dispatchEvent(new Event("resize"));  // size-dependent layouts (site preview) are refreshed
   const pct = _("Zoom {pct}%", { pct: Math.round(zoom * 100) });
   toast(want > zoom && zoom >= limit ? pct + _(" · the most this window width allows")
     : pct + (zoom === 1 ? "" : _(" · Ctrl+0 to reset")));
 }
-// Ctrl+tekerlek: pencerenin kendi yakınlaştırması devreye girip bizimkiyle üst üste binmesin, aynı ayarı değiştirsin.
+// Ctrl+wheel: the window's own zoom must not kick in on top of ours; it changes the same setting.
 let wheelZoomAt = 0;
 window.addEventListener("wheel", (e) => {
   if (!e.ctrlKey) return;
   e.preventDefault();
-  if (e.timeStamp - wheelZoomAt < 140) return;  // dokunmatik yüzeyde sıkıştırma saniyede onlarca olay yollar
+  if (e.timeStamp - wheelZoomAt < 140) return;  // a touchpad pinch sends dozens of events a second
   wheelZoomAt = e.timeStamp;
   setZoom(zoom + (e.deltaY < 0 ? 0.1 : -0.1));
 }, { passive: false });
@@ -3516,9 +3542,9 @@ window.addEventListener("wheel", (e) => {
 document.addEventListener("keydown", (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.shiftKey && e.key.toLowerCase() === "e") { e.preventDefault(); toggleWide(); return; }
-  // Tuşun yerine (e.code) değil ürettiği karaktere bakılır: Türkçe Q klavyede "-" tuşu ABD düzeninin "=" yerinde
-  // durduğu için Ctrl+- büyütüyordu. AltGr (Windows'ta Ctrl+Alt) hariç: yoksa AltGr+0, AltGr+* ve AltGr+- ile
-  // yazılan } \ | karakterleri yakınlaştırmaya gidip yazılamıyordu.
+  // The character the key produces is checked, not the key's position (e.code): on a Turkish Q keyboard the "-" key sits where
+  // the US layout's "=" is, so Ctrl+- zoomed in. AltGr (Ctrl+Alt on Windows) is excluded: otherwise } \ | typed with AltGr+0,
+  // AltGr+* and AltGr+- went to the zoom and couldn't be typed.
   if (mod && !e.altKey) {
     const isPlus = e.key === "+" || e.key === "=" || e.code === "NumpadAdd";
     const isMinus = e.key === "-" || e.key === "_" || e.code === "NumpadSubtract";
@@ -3532,15 +3558,15 @@ document.addEventListener("keydown", (e) => {
   if (mod && e.key.toLowerCase() === "j") { e.preventDefault(); togglePanel(); return; }
   if (mod && e.key.toLowerCase() === "o" && !e.shiftKey) { e.preventDefault(); toggleVerbose(); return; }
   if (mod && e.key === ",") { e.preventDefault(); showSettings("general"); return; }
-  // İzin kartı 1-4 ile cevaplanır; mesaj yazılırken rakamlar metne gider.
+  // The permission card is answered with 1-4; while typing a message the digits go into the text.
   const typing = (document.activeElement === input && input.value) ||
     (document.activeElement && document.activeElement !== input && /INPUT|TEXTAREA/.test(document.activeElement.tagName));
   if (!mod && !e.altKey && !typing && /^[1-6]$/.test(e.key) && $("#overlay").hidden && $("#palette").hidden) {
     const card = pendingPerm();
-    if (card && card._choice) {  // seçenekli soru: rakam o seçeneğe tıklar
+    if (card && card._choice) {  // multiple-choice question: a digit clicks that option
       const btn = card._acts.querySelectorAll("button")[Number(e.key) - 1];
       if (btn) { e.preventDefault(); btn.click(); return; }
-    } else if (card && /^[1234]$/.test(e.key)) {  // kartta görünen sırayla (kalıcı seçenek yoksa 3 = reddet)
+    } else if (card && /^[1234]$/.test(e.key)) {  // in the order shown on the card (without a permanent option, 3 = deny)
       const btn = card._acts.querySelectorAll("button")[Number(e.key) - 1];
       if (btn) { e.preventDefault(); btn.click(); }
       return;
@@ -3590,7 +3616,7 @@ document.addEventListener("pointerdown", (e) => {
   }
 });
 
-// Kopyala butonları ve linkler (model çıktısı uygulamanın içinde gezinmesin).
+// Copy buttons and links (model output must not navigate inside the app).
 list.addEventListener("click", (e) => {
   const cp = e.target.closest("[data-copy='code']");
   if (cp) {
@@ -3602,13 +3628,13 @@ list.addEventListener("click", (e) => {
   if (a) { e.preventDefault(); api("/api/open", { url: a.href }); }
 });
 
-/* ============================================================= yerleşik tarayıcı paneli
-   ALICE'in kendi tarayıcısı (alice/app/builtin_browser.py): ajan sayfayı sürerken burada canlı görünür. Görüntüye
-   tıklamak, yazmak, kaydırmak kontrolü devralır; adres çubuğu, geri/ileri/yenile ve sekmeler. */
+/* ============================================================= built-in browser panel
+   ALICE's own browser (alice/app/builtin_browser.py): it shows live here while the agent drives the page. Clicking,
+   typing or scrolling on the image takes over control; address bar, back/forward/reload and tabs. */
 const BB = { timer: null, busy: false, frame: null, tabs: [], cur: "" };
 function renderBrowserPane() {
   const body = $("#panelBody");
-  if (body.querySelector(".bb")) return;  // zaten çizili: yalnız kare güncellenir
+  if (body.querySelector(".bb")) return;  // already drawn: only the frame is updated
   body.replaceChildren();
   const wrap = el("div", "bb");
   const bar = el("div", "bb-bar");
@@ -3618,6 +3644,7 @@ function renderBrowserPane() {
     mk(IC.reload, _("Reload"), () => bbSend({ type: "reload" })));
   const url = el("input", "bb-url");
   url.placeholder = _("Address or search");
+  url.setAttribute("aria-label", url.placeholder);
   url.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { bbSend({ type: "navigate", url: url.value }); url.blur(); }
   });
@@ -3655,7 +3682,7 @@ function renderBrowserPane() {
   const SPECIAL = new Set(["Enter", "Backspace", "Tab", "Escape", "Delete", "ArrowLeft", "ArrowUp", "ArrowRight",
     "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
   view.addEventListener("keydown", (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;  // kısayollar uygulamada kalsın (yapıştırma paste olayıyla gelir)
+    if (e.ctrlKey || e.metaKey || e.altKey) return;  // shortcuts stay in the app (paste arrives as a paste event)
     if (SPECIAL.has(e.key)) { e.preventDefault(); bbSend({ type: "key", key: e.key }); }
     else if (e.key.length === 1) { e.preventDefault(); bbSend({ type: "text", text: e.key }); }
   });
@@ -3711,7 +3738,7 @@ async function bbTick(force) {
     }
   } finally { BB.busy = false; }
 }
-// Panel açık ve Tarayıcı sekmesindeyken saniyede ~3 kare; değilse durur.
+// About 3 frames a second while the panel is open on the Browser tab; otherwise it stops.
 function browserLoop() {
   clearInterval(BB.timer);
   if (!(PREFS.panel && PREFS.tab === "browser")) return;
@@ -3722,9 +3749,9 @@ function browserLoop() {
   }, 330);
 }
 
-/* ============================================================= PR paneli
-   İzlenen PR'lar (alice/prwatch.py): CI durumu, açık inceleme konuları, çakışma ve davranış düğmeleri. Bulunulan dalın
-   açık PR'ı izlenmiyorsa tek tıkla izlemeye alınır. Sekme açıkken 30 sn'de bir tazelenir. */
+/* ============================================================= PR panel
+   Watched PRs (alice/prwatch.py): CI state, open review threads, conflicts and behavior switches. If the current branch's
+   open PR isn't watched, one click starts watching it. Refreshed every 30 sec while the tab is open. */
 const PRP = { timer: null, busy: false };
 const PR_FLAGS = [
   ["auto_fix", _("Fix when CI is red")],
@@ -3806,7 +3833,7 @@ function prCard(w) {
   if (w.mergeable === false) chip("bad", _("has conflicts"));
   if (chips.childNodes.length) c.appendChild(chips);
   if (w.status) c.appendChild(el("div", "prp-status", w.status));
-  if (w.finished) {  // merged/closed: no behavior switches, only "izlemeyi bırak"
+  if (w.finished) {  // merged/closed: no behavior switches, only "stop watching"
     const bar = el("div", "prp-acts");
     const un = el("button", "act", _("Remove"));
     un.addEventListener("click", () => prAct("unwatch", { repo: w.repo, number: w.number }));
@@ -3850,15 +3877,15 @@ function prCard(w) {
   return c;
 }
 
-/* ============================================================= Ajanlar paneli
-   Bu sohbetin alt ajanları (task aracı, alice/subagents.py): canlı durum, son araç, durdurma ve biten ajana devam
-   mesajı. Altında özel alt ajan tanımları (~/.alice/agents, <proje>/.alice/agents): ekle, düzenle, sil. */
+/* ============================================================= Agents panel
+   This chat's subagents (task tool, alice/subagents.py): live state, last tool, stopping, and a follow-up message to a finished
+   agent. Below them the custom subagent definitions (~/.alice/agents, <project>/.alice/agents): add, edit, delete. */
 const AGP = { busy: false, editing: null, again: false, stale: false };
 const AG_STATUS = { running: [_("Working"), "pending"], done: [_("Done"), "success"], failed: [_("Error"), "failure"],
   stopped: [_("Stopped"), "none"] };
 function onSubagentEvent() {
   if (!(PREFS.panel && PREFS.tab === "agents") || AGP.editing) return;
-  // Devam kutusuna yazılırken yeniden çizme: yazılan metin ve odak kayboluyordu. Kutu boşalınca tazelenir.
+  // Don't redraw while typing in the follow-up box: the typed text and the focus were lost. It refreshes once the box is empty.
   const typing = [...document.querySelectorAll("#panelBody .agp-send")].some((i) => i.value || i === document.activeElement);
   if (typing) { AGP.stale = true; return; }
   renderAgentsPane();
@@ -3922,6 +3949,7 @@ function subCard(s) {
     const inp = el("input", "agp-send");
     inp.type = "text";
     inp.placeholder = _("A follow-up for this agent…");
+    inp.setAttribute("aria-label", inp.placeholder);
     const go = el("button", "act", _("Send"));
     const send = () => {
       const t = inp.value.trim();

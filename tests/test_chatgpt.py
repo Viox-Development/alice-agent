@@ -389,7 +389,7 @@ def test_empty_list_is_an_error_and_manual_add_works(monkeypatch):
     chatgpt._update_active(models_tried=time.time())
     assert chatgpt.models_state() == "loading"
     chatgpt._update_active(models_tried=time.time() - chatgpt.LOADING_MAX - 1)
-    assert chatgpt.models_state() == "error" and chatgpt.models_error() == "sunucu cevap vermedi"
+    assert chatgpt.models_state() == "error" and chatgpt.models_error() == "the server did not answer"
 
     from alice.app.setup_panel import SetupPanel
 

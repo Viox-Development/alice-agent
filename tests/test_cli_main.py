@@ -752,3 +752,12 @@ def test_make_prompt_session_cycles_mode_with_shift_tab(env):
         stab.handler(ev)
         assert agent.permissions.mode == "plan"
         assert "mode: plan" in ps.bottom_toolbar()
+
+
+def test_python_dash_m_alice_runs_the_cli_and_exits_with_its_code(monkeypatch):
+    import runpy
+
+    monkeypatch.setattr(cli, "main", lambda: 3)
+    with pytest.raises(SystemExit) as e:
+        runpy.run_module("alice", run_name="__main__")
+    assert e.value.code == 3

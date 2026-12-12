@@ -25,7 +25,7 @@ def test_add_writes_a_case_and_reports_the_path(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(evals, "add_cases", fake_add)
     assert evals.eval_cmd(["--add", "what time is it"]) == 0
     assert called == {"sayings": ["what time is it"], "note": ""}
-    assert "vaka eklendi" in capsys.readouterr().out
+    assert "cases added" in capsys.readouterr().out
 
 
 def test_from_log_uses_the_log_sayings_and_note(monkeypatch, capsys, tmp_path):
@@ -39,8 +39,8 @@ def test_from_log_uses_the_log_sayings_and_note(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(evals, "sayings_from_log", lambda n: ["first", "second"])
     monkeypatch.setattr(evals, "add_cases", fake_add)
     assert evals.eval_cmd(["--from-log", "3"]) == 0
-    assert called == {"sayings": ["first", "second"], "note": "voice.log'dan"}
-    assert "2 vaka eklendi" in capsys.readouterr().out
+    assert called == {"sayings": ["first", "second"], "note": "from voice.log"}
+    assert "2 cases added" in capsys.readouterr().out
 
 
 def test_only_filters_cases_by_name_or_sentence(monkeypatch, capsys):

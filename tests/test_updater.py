@@ -49,7 +49,7 @@ def push(origin: Path, msg: str, path: str = "alice/new.py") -> str:
 
 @pytest.fixture(autouse=True)
 def main_channel(monkeypatch):
-    """Bu dosyadaki testler dalın ucunu izler; sürüm etiketi kanalı ayrı testlerde."""
+    """Tests in this file follow the branch tip; the release tag channel has its own tests."""
     monkeypatch.setenv("ALICE_UPDATE_CHANNEL", "main")
 
 
@@ -516,7 +516,7 @@ def test_baska_surec_guncellerken_depo_kurulmaz(repos, monkeypatch, tmp_path):
     with updater.update_lock():
         info = updater.check(make_config({"brain": ["a:m"]}))
     assert "another ALICE process" in info.error and not (app / ".git").exists()
-    assert updater.check(make_config({"brain": ["a:m"]})).error == ""  # kilit bırakılınca kurulur
+    assert updater.check(make_config({"brain": ["a:m"]})).error == ""  # installed once the lock is released
 
 
 def test_stable_kanal_yalniz_surum_etiketine_gunceller(repos, monkeypatch, offline):
@@ -525,15 +525,15 @@ def test_stable_kanal_yalniz_surum_etiketine_gunceller(repos, monkeypatch, offli
     monkeypatch.setenv("ALICE_UPDATE_CHANNEL", "stable")
     push(origin, "yayınlanmamış iş")
     info = updater.check(make_config({"brain": ["a:m"]}))
-    assert not info.available and "no release" in info.error  # main'e birleşen commit tek başına gelmez
+    assert not info.available and "no release" in info.error  # a commit merged to main doesn't come on its own
     v1 = push(origin, "sürüm 1")
     git(origin, "tag", "-a", "v0.1.0", "-m", "v0.1.0")
     git(origin, "tag", "v0.0.9", "HEAD~1")
-    git(origin, "tag", "android-v9.9.9")  # başka etiket aileleri sayılmaz
+    git(origin, "tag", "android-v9.9.9")  # other tag families don't count
     push(origin, "sonraki, henüz yayınlanmadı")
     info = updater.check(make_config({"brain": ["a:m"]}))
     assert info.available and info.tag == "v0.1.0" and info.remote == v1
     ok, msg = updater.apply_update(info, make_config({"brain": ["a:m"]}))
     assert ok, msg
-    assert git(clone, "rev-parse", "HEAD") == v1  # açıklamalı etiketin commit'i, main'in ucu değil
+    assert git(clone, "rev-parse", "HEAD") == v1  # the annotated tag's commit, not main's tip
     assert not updater.check(make_config({"brain": ["a:m"]})).available

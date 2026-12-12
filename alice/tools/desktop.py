@@ -26,6 +26,15 @@ INTERACTIVE = {"Button", "Edit", "ComboBox", "CheckBox", "RadioButton", "MenuIte
 
 
 # ------------------------------------------------------------------ windows
+class WindowNotFound(ToolError):
+    """No window has the requested title. Its own type, so callers don't match the message text: the reflex
+    checked for the old Turkish "pencere yok" and, once the message was English, sent keys to the foreground window."""
+
+
+class WindowNotInFront(ToolError):
+    """The window exists but Windows refused to bring it to the front (foreground lock, a fullscreen game)."""
+
+
 def fold(s: str) -> str:
     """Comparison key that ignores case and the Turkish i/ı distinction. "İ".lower() "i̇" (i + combining
     dot), so "indirilenler" could not be found in the title "İndirilenler"; ı and i are also mapped to each other."""
@@ -45,7 +54,7 @@ def pick_window(wins: list[Any], title: str, text_of=lambda w: w.title or "", st
         # and repeating the same error; seeing the real title, it picks the right one in a single step.
         names = list(dict.fromkeys(t.strip() for t in (text_of(w) for w in wins) if t and t.strip()))
         seen = "; ".join(n[:60] for n in names[:12])
-        raise ToolError(f"no window titled '{title}'" + (f". Open windows: {seen}" if seen else ""))
+        raise WindowNotFound(f"no window titled '{title}'" + (f". Open windows: {seen}" if seen else ""))
     for test in (lambda t: t == want, lambda t: t.startswith(want)):
         best = [w for w in hits if test(fold(text_of(w)).strip())]
         if best:
@@ -84,7 +93,7 @@ def focus_window(title: str) -> str:
             if not IS_WIN:
                 raise
         if IS_WIN and not force_foreground(getattr(w, "_hWnd", 0)):
-            raise ToolError(f"could not bring '{w.title}' to the front (Windows didn't allow it; a fullscreen game may be open)")
+            raise WindowNotInFront(f"could not bring '{w.title}' to the front (Windows didn't allow it; a fullscreen game may be open)")
         return w.title
     if not title.strip():
         raise ToolError("the window title can't be empty")
@@ -100,7 +109,7 @@ def _wmctrl(args: list[str], title: str) -> None:
     except subprocess.TimeoutExpired as e:
         raise ToolError("wmctrl did not answer within 10 s") from e
     if r.returncode != 0:  # no matching window: must not silently report "brought to front"
-        raise ToolError(f"no window titled '{title}'")
+        raise WindowNotFound(f"no window titled '{title}'")
 
 
 def force_foreground(hwnd: int) -> bool:
@@ -146,7 +155,7 @@ def window_op(title: str, op: str) -> str:
         elif op == "maximize":
             _wmctrl(["-r", title, "-b", "add,maximized_vert,maximized_horz"], title)
         else:
-            raise ToolError(f"Linux'ta {op} desteklenmiyor")
+            raise ToolError(f"{op} is not supported on Linux")
         return title
     import pygetwindow as gw
 
@@ -778,7 +787,7 @@ def format_ui(title: str, items: list[dict[str, Any]]) -> str:
         if i["value"]:
             bits.append(f"value='{i['value']}'")
         if not i["enabled"]:
-            bits.append("(pasif)")
+            bits.append("(disabled)")
         rows.append(" ".join(bits))
     return "\n".join(rows)
 

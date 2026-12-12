@@ -1,8 +1,8 @@
-# Uygulama ve site tarifleri. Kendi tariflerin için ~/.alice/apps.toml (aynı ad: seninki geçerli).
-# kind: web (tarayıcıda, kullanıcının kendi oturumuyla) | app (kurulu program) | protocol (derin bağlantı)
-# flows.<ad>: reflex için hedef şablonu, {alan} yer tutucuları çağrıda doldurulur.
-# sends: başkasına giden akışlar (mesaj, DM, e-posta); izin sistemi bunları auto modda da sorar.
-# target: browser | desktop (boş: web -> browser, app -> desktop); window: masaüstü pencere başlığından parça.
+# App and site recipes. For your own recipes use ~/.alice/apps.toml (same name: yours wins).
+# kind: web (in the browser, with the user's own session) | app (installed program) | protocol (deep link)
+# flows.<name>: goal template for reflex; {field} placeholders are filled in on the call.
+# sends: flows that reach someone else (message, DM, email); the permission system asks for these even in auto mode.
+# target: browser | desktop (empty: web -> browser, app -> desktop); window: part of the desktop window title.
 
 [whatsapp]
 title = "WhatsApp"
@@ -10,8 +10,8 @@ kind = "web"
 url = "https://web.whatsapp.com"
 keywords = "whatsapp|wp\\b|watsap"
 note = "Kişisel hesap için resmî API yok (Cloud API işletme numarası ister). Tarayıcıdan çalışır; ilk açılışta telefondan QR okutman gerekir, sonra oturum açık kalır."
-desktop = "whatsapp_desktop"   # masaüstü uygulaması kuruluysa o kullanılır (oturumu genelde açık, QR gerekmez)
-sends = ["send"]   # başkasına gidiyor: auto modda da onay sorulur
+desktop = "whatsapp_desktop"   # the desktop app is used if installed (usually signed in, no QR needed)
+sends = ["send"]   # reaches someone else: approval is asked even in auto mode
 [whatsapp.flows]
 send = "Sol taraftaki sohbet listesinde {kime} kişisini bul ve sohbetini aç, mesaj yazma kutusuna tıkla, {mesaj} yaz ve Enter'a basarak gönder"
 read = "Sol listeden {kime} sohbetini aç ve son mesajları göster"
@@ -23,7 +23,7 @@ kind = "app"
 exe = "WhatsApp"
 window = "WhatsApp"
 keywords = "whatsapp masaüstü|whatsapp uygulama"
-sends = ["send"]   # başkasına gidiyor: auto modda da onay sorulur
+sends = ["send"]   # reaches someone else: approval is asked even in auto mode
 [whatsapp_desktop.flows]
 send = "Sol üstteki \"Search or start a new chat\" arama kutusuna tıkla, {kime} yaz, çıkan {kime} sohbetini aç, alttaki mesaj kutusuna {mesaj} yaz ve Enter'a bas"
 read = "Sol üstteki arama kutusuna {kime} yaz, {kime} sohbetini aç ve son mesajları göster"
@@ -35,7 +35,7 @@ kind = "web"
 url = "https://www.instagram.com"
 keywords = "instagram|insta|\\big\\b"
 note = "Resmî API sadece işletme/içerik üretici hesaplarına açık, kişisel hesap için tarayıcı kullanılır."
-sends = ["dm"]   # başkasına gidiyor: auto modda da onay sorulur
+sends = ["dm"]   # reaches someone else: approval is asked even in auto mode
 [instagram.flows]
 dm = "Mesajlar (Direct) bölümüne gir, {kime} ile olan sohbeti aç, mesaj kutusuna {mesaj} yaz ve gönder"
 profile = "Arama kutusuna {kim} yaz ve çıkan ilk profili aç"
@@ -114,7 +114,7 @@ window = "Discord"
 keywords = "discord aç|discord uygulama"
 api = "discord"
 note = "Bot bağlantısı (discord) varsa sunucu mesajları için o daha güvenilir; DM için uygulama akışı gerekir."
-sends = ["send", "dm"]   # başkasına gidiyor: auto modda da onay sorulur
+sends = ["send", "dm"]   # reaches someone else: approval is asked even in auto mode
 [discord.flows]
 send = "Soldaki sunucu listesinden {sunucu} sunucusunu, sonra {kanal} kanalını aç, mesaj kutusuna {mesaj} yaz ve Enter'a bas"
 dm = "Sol üstteki Discord simgesine (Doğrudan Mesajlar) tıkla, {kime} ile olan sohbeti aç, mesaj kutusuna {mesaj} yaz ve Enter'a bas"
@@ -126,7 +126,7 @@ title = "Discord (web)"
 kind = "web"
 url = "https://discord.com/app"
 keywords = "discord web"
-sends = ["send"]   # başkasına gidiyor: auto modda da onay sorulur
+sends = ["send"]   # reaches someone else: approval is asked even in auto mode
 [discord_web.flows]
 send = "Sol taraftan {sunucu} sunucusunu ve {kanal} kanalını aç, mesaj kutusuna {mesaj} yaz ve Enter'a bas"
 
@@ -135,7 +135,7 @@ title = "Gmail"
 kind = "web"
 url = "https://mail.google.com"
 keywords = "gmail|e-?posta|mail kutusu"
-sends = ["compose"]   # başkasına gidiyor: auto modda da onay sorulur
+sends = ["compose"]   # reaches someone else: approval is asked even in auto mode
 [gmail.flows]
 compose = "Oluştur'a tıkla, Kime alanına {kime}, konu alanına {konu}, gövdeye {mesaj} yaz ve gönder"
 inbox = "Gelen kutusunu aç ve okunmamış son e-postaları göster"

@@ -134,7 +134,9 @@ def test_two_starts_arriving_together_start_one_install(monkeypatch):
         def is_alive(self):
             return True
 
-    monkeypatch.setattr(features.threading, "Thread", Thread)
+    # Only features sees the fake: patching threading.Thread itself also caught threads that other code in the same
+    # process started meanwhile (macOS CI counted three made threads instead of one).
+    monkeypatch.setattr(features, "threading", SimpleNamespace(Thread=Thread, Lock=threading.Lock))
     assert inst.start(["computer"])["ok"]
     made[0].helper.join(5)
     assert second == [{"ok": False, "error": "an install is already running"}]

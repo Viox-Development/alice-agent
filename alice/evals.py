@@ -128,6 +128,8 @@ def record_feedback(say: str, reply: str, note: str = "", source: str = "", path
     Returns: whether a new case was added."""
     say, reply, note = (say or "").strip(), (reply or "").strip(), (note or "").strip()
     try:
+        # A first 👎 before anything else created ALICE's folder was dropped silently.
+        feedback_path().parent.mkdir(parents=True, exist_ok=True)
         with feedback_path().open("a", encoding="utf-8") as f:
             f.write(json.dumps({"ts": time.time(), "say": say, "reply": reply, "note": note, "source": source},
                                ensure_ascii=False) + "\n")
@@ -136,7 +138,7 @@ def record_feedback(say: str, reply: str, note: str = "", source: str = "", path
     if not say:
         return False
     one_line = lambda s: " ".join(s.split())[:300]  # noqa: E731
-    comment = _("disliked ({source}): {reply}", source=source or "?", reply=one_line(reply)) + (f" | not: {one_line(note)}" if note else "")
+    comment = _("disliked ({source}): {reply}", source=source or "?", reply=one_line(reply)) + (_(" | note: {note}", note=one_line(note)) if note else "")
     return add_cases([say], note=comment, path=path) > 0
 
 
@@ -182,7 +184,7 @@ def sayings_from_log(n: int = 20) -> list[str]:
 def check(case: Case, reply: str, tools: list[str]) -> list[str]:
     reasons = []
     if case.expect and not re.search(case.expect, reply, re.I):
-        reasons.append(f"cevapta yok: {case.expect}")
+        reasons.append(_("not in the answer: {expect}", expect=case.expect))
     if case.forbid and re.search(case.forbid, reply, re.I):
         reasons.append(_("must not be in the answer: {forbid}", forbid=case.forbid))
     if case.expect_tools and not any(t in tools for t in case.expect_tools):
@@ -226,7 +228,7 @@ def run_case(case: Case, make_agent) -> Outcome:
     try:
         reply = agent.run_turn(case.say, max_steps=12) or ""
     except Exception as e:  # noqa: BLE001 - even if one case crashes, let the set continue
-        reply = f"HATA {type(e).__name__}: {e}"
+        reply = _("ERROR {kind}: {error}", kind=type(e).__name__, error=e)
     reasons = check(case, reply, ui.tools)
     return Outcome(case, not reasons, reply, ui.tools, reasons, time.monotonic() - t0, ui.models[-1] if ui.models else "")
 
@@ -300,15 +302,15 @@ def eval_cmd(argv: list[str]) -> int:
         for r in rows:
             when = time.strftime("%d.%m %H:%M", time.localtime(r.get("ts", 0)))
             console.print(f"[dim]{when} {escape(r.get('source', ''))}[/]  [bold]{escape(r.get('say', '') or '?')}[/]")
-            console.print(f"   cevap: {escape(r.get('reply', '')[:200])}")
+            console.print("   " + _("answer: {reply}", reply=escape(r.get("reply", "")[:200])))
             if r.get("note"):
-                console.print(f"   not: {escape(r['note'])}")
-        console.print(f"\nvakalar: {evals_path()} (expect/forbid'i doldur, sonra: alice eval)")
+                console.print("   " + _("note: {note}", note=escape(r["note"])))
+        console.print("\n" + _("cases: {path} (fill in expect/forbid, then: alice eval)", path=evals_path()))
         return 0
     if a.add or a.from_log:
         sayings = list(a.add or []) + (sayings_from_log(a.from_log) if a.from_log else [])
-        n = add_cases(sayings, "voice.log'dan" if a.from_log else "")
-        console.print(f"{n} vaka eklendi: {evals_path()} (beklentileri doldur, sonra: alice eval)")
+        n = add_cases(sayings, _("from voice.log") if a.from_log else "")
+        console.print(_("{n} cases added: {path} (fill in the expectations, then: alice eval)", n=n, path=evals_path()))
         return 0
     cases = load_cases()
     if a.only:
@@ -324,7 +326,7 @@ def eval_cmd(argv: list[str]) -> int:
         for r in o.reasons:
             console.print(f"     [yellow]{escape(r)}[/]")
         if not o.passed:
-            console.print(f"     [dim]cevap: {escape(o.reply[:200])}[/]")
+            console.print("     [dim]" + _("answer: {reply}", reply=escape(o.reply[:200])) + "[/]")
 
     outcomes = run_all(cases, on_case=show)
     cmp = save_results(outcomes)

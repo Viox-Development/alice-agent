@@ -22,13 +22,13 @@ const handlers = {
   stream_end: (ev) => { onStreamEnd(ev.text, ev.source); if (S.busy) showWorking(_("Working")); },
   tool_start: (ev) => {
     toolRow(ev.id, ev.name, ev.summary, true);
-    // Ajan web'de iş yaparken yerleşik tarayıcı paneli kendiliğinden açılır (Ayarlar'dan kapatılabilir).
+    // While the agent works on the web, the built-in browser panel opens by itself (can be turned off in Settings).
     if ((ev.name === "browser" || ev.name === "preview") && PREFS.autoBrowser !== false
         && !(PREFS.panel && PREFS.tab === "browser")) openPanel("browser");
   },
   tool_end: (ev) => {
     const t = S.tools.get(ev.id) || toolRow(ev.id, ev.name, "", true);
-    // Sonuç (diff, plan kartı) eklenmeden önce alttaysak, eklendikten sonra da altta kal.
+    // If we were at the bottom before the result (diff, plan card) was added, stay at the bottom after it too.
     const stick = nearBottom();
     finishTool(t, ev, true);
     if (S.busy) showWorking(_("Working"));
@@ -44,26 +44,26 @@ const handlers = {
   route: (ev) => {
     const m = ev.text.match(/^brain -> (.+)$/);
     if (m) { applyStatus({ model: m[1] }); return; }
-    // Model geçişleri ve sağlayıcı hataları: hangi modelin neden atlandığı görünsün.
+    // Model switches and provider errors: show which model was skipped and why.
     if (!/^(fast|vision) -> /.test(ev.text)) addNote(ev.text, /hata|geçildi|meşgul|atlandı|error|switched|busy|skipped/i.test(ev.text) ? "warn" : "");
   },
 };
-// Çalışıyor göstergesini her zaman en altta tut.
+// Always keep the working indicator at the bottom.
 const keepWorkingLast = () => { if (S.working && S.working !== list.lastElementChild) list.appendChild(S.working); };
 new MutationObserver(() => { keepWorkingLast(); updateJump(); }).observe(list, { childList: true });
 
-// Yukarı kaydırılmışken yeni içerik gelirse "en alta in" düğmesi çıkar.
+// When new content arrives while scrolled up, the "scroll to bottom" button appears.
 function updateJump() { $("#jump").hidden = app.classList.contains("empty") || nearBottom(); }
 scroller.addEventListener("scroll", updateJump, { passive: true });
 $("#jump").addEventListener("click", () => { scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" }); });
 
-// Sunucu kapanınca (çekirdek yeniden başlarken) sessizce donmak yerine bunu söyle.
+// When the server closes (while the core restarts), say so instead of silently freezing.
 function setOnline(v) {
   if (S.online === v) return;
   S.online = v;
   clearTimeout(setOnline._t);
   if (v) { $("#conn").hidden = true; return; }
-  // Kısa kopmalarda (uyku, ağ) yanıp sönmesin.
+  // Don't blink on short drops (sleep, network).
   setOnline._t = setTimeout(() => { if (!S.online) $("#conn").hidden = false; }, 1500);
 }
 
@@ -82,13 +82,13 @@ function connect() {
   };
   es.onerror = () => {
     setOnline(false);
-    // Tarayıcı kendisi yeniden dener; bağlantı tamamen kapandıysa biz deneriz.
+    // The browser retries by itself; if the connection closed for good, we retry.
     if (es.readyState === EventSource.CLOSED) { es.close(); setTimeout(connect, 3000); }
   };
   es.onmessage = (m) => {
     let ev;
     try { ev = JSON.parse(m.data); } catch { return; }
-    // Arkada çalışan sohbetin olayları öndeki sohbete çizilmez; sadece haber verilir.
+    // Events of a chat running in the background aren't drawn into the chat in front; it is only notified.
     if (ev.sid && S.status.session && ev.sid !== S.status.session) return onBackground(ev);
     const h = handlers[ev.type];
     if (h) h(ev);

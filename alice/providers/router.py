@@ -1206,7 +1206,7 @@ class Router:
                 wait = max(e.retry_after, base * 2 ** min(n - 2, 5)) if n > 1 else e.retry_after
             elif e.retry_after:
                 # 503 + Retry-After: the server says when it reopens. It used to be ignored and retried after 30 s, again
-                # aynı modele gidiliyor, her seferinde boşuna bir istek ve bekleme harcanıyordu.
+                # on the same model, wasting a request and a wait every time.
                 wait = max(wait, e.retry_after)
             self.cooldown_until[ref] = now + min(max(wait, 1.0), 6 * 3600)
             self.cooldown_kind[ref] = e.kind

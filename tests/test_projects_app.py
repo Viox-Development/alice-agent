@@ -15,7 +15,7 @@ def reply(model, messages, tools, **kw):
     if me == "backend":
         return [tool_call("write_file", {"path": "src/a.py", "content": "x = 1\n"}), "rapor: tamam"][
             min(steps(messages), 1)]
-    return "tamam"  # yönetici ve diğerleri
+    return "tamam"  # the lead and the others
 
 
 @pytest.fixture

@@ -225,8 +225,8 @@ def run_tests(name: str, source: str, test: str, ctx: Any, timeout: float = TEST
         old.unlink()
     (d / f"{name}.py").write_text(source, encoding="utf-8")
     (d / f"test_{name}.py").write_text(test, encoding="utf-8")
-    # The temp folder sits in the test's own folder with its real path resolved: when the user folder showed under
-    # two names, pytest's tmp_path crashed with "not a normalized and relative path".
+    # The temp folder sits in the test's own folder with its real path resolved: when the user folder showed up under
+    # two names, pytest's tmp_path crashed saying the path was not normalized and relative.
     basetemp = (d / "tmp").resolve()
     argv = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--basetemp={basetemp}",
             f"test_{name}.py"]

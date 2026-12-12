@@ -192,7 +192,15 @@ def load_profile(path: Path | None = None) -> dict[str, Any] | None:
         data = json.loads((path or profile_path()).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return data if isinstance(data, dict) and data.get("vector") else None
+    if not isinstance(data, dict):
+        return None
+    vec = data.get("vector")
+    # A vector that is not a list of numbers (hand-edited, half-written) made every comparison fail; such a profile
+    # counts as missing, so ALICE answers everyone instead of erroring on every wake-up.
+    if not isinstance(vec, list) or not vec or not all(isinstance(x, (int, float)) and not isinstance(x, bool)
+                                                       for x in vec):
+        return None
+    return data
 
 
 class SpeakerGate:
@@ -227,7 +235,12 @@ class SpeakerGate:
         self._profile = profile
         self.vector = list(profile["vector"]) if profile and profile.get("vector") else None
         thr = self.fixed_threshold if self.fixed_threshold is not None else (profile or {}).get("threshold")
-        self.threshold = float(thr if thr is not None else THRESHOLD_RANGE[0])
+        try:
+            self.threshold = float(thr if thr is not None else THRESHOLD_RANGE[0])
+        except (TypeError, ValueError):
+            # A threshold that is not a number raised ValueError here: the voice assistant failed to start, and a
+            # running core stopped checking when it re-read the profile.
+            self.threshold = THRESHOLD_RANGE[0]
 
     @property
     def active(self) -> bool:
@@ -276,7 +289,7 @@ class SpeakerGate:
                 return True
             except Exception as e:  # noqa: BLE001 - broken model or incompatible package: the assistant still runs
                 why = f"could not start voice recognition: {e}"
-        self.last_note = why + ", kontrol edilmedi"
+        self.last_note = why + ", not checked"
         if why != self._warned:
             self._warned = why
             self.log("voice recognition: " + why)

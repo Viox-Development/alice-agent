@@ -1,11 +1,11 @@
 "use strict";
-/* ALICE telefon uygulaması: Sohbet, Projeler, Bilgisayar, Bildirim, Daha fazla.
-   Masaüstüyle aynı sunucu ve API'ler; anahtar sayfaya gömülü (alice phone). Android uygulaması bu sayfayı açar ve
-   window.AliceNative ile telefonun konuşma tanımasını, titreşimi ve bildirimleri verir; yoksa tarayıcıda da çalışır. */
+/* ALICE phone app: Chat, Projects, Computer, Notifications, More.
+   The same server and APIs as the desktop; the key is embedded in the page (alice phone). The Android app opens this page and
+   provides the phone's speech recognition, vibration and notifications through window.AliceNative; it also works in a browser without it. */
 
 const TOKEN = document.querySelector('meta[name="alice-token"]').content;
 const NATIVE = window.AliceNative || null;
-/* Sayfa hataları bilgisayara yazılır (~/.alice/phone-errors.log): telefonda görünmeyen hataları bulmak için. */
+/* Page errors are written on the computer (~/.alice/phone-errors.log), to find errors that don't show on the phone. */
 function reportError(text) {
   try {
     fetch("/api/client_error", { method: "POST", headers: { "X-Alice-Token": TOKEN, "Content-Type": "application/json" },
@@ -24,7 +24,7 @@ const S = {
   taskAsks: [],
 };
 
-/* ================================================================== yardımcılar */
+/* ================================================================== helpers */
 async function api(path, body) {
   const opts = { headers: { "X-Alice-Token": TOKEN } };
   if (body !== undefined) {
@@ -164,7 +164,7 @@ function pickSheet(title, sub, options, current) {
   });
 }
 
-/* ================================================================== sekmeler ve sayfa yığını */
+/* ================================================================== tabs and the page stack */
 const STACK = { chat: [], proj: [], pc: [], bell: [], more: [] };
 function show(tab) {
   if (!Object.prototype.hasOwnProperty.call(RENDER, tab)) tab = "chat"; // unknown or stored tab name: never call arbitrary keys
@@ -172,11 +172,11 @@ function show(tab) {
   S.tab = tab;
   $$("#views .view").forEach((v) => { v.hidden = v.dataset.tab !== tab; });
   $$("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
-  try { localStorage.setItem("alice-tab", tab); } catch (e) { /* özel pencere */ }
+  try { localStorage.setItem("alice-tab", tab); } catch (e) { /* private window */ }
   RENDER[tab]();
 }
 $$("#tabs button").forEach((b) => b.addEventListener("click", () => { haptic(); show(b.dataset.tab); }));
-// Bir sekmenin üstüne ayrıntı sayfası açar (proje, ajan, otomasyonlar...). Android geri tuşu ve "‹" kapatır.
+// Opens a detail page over a tab (project, agent, automations...). The Android back key and "‹" close it.
 function push(tab, title, build, backLabel) {
   const v = $("#v-" + tab);
   const pg = el("div", "page push");
@@ -211,9 +211,9 @@ window.addEventListener("popstate", () => {
   if (!$("#viewer").hidden) { closeViewer(); return; }
   if (STACK[S.tab].length) pop(S.tab);
 });
-// Android uygulaması geri tuşunu buraya yollar: true dönerse uygulama kapanmaz.
+// The Android app sends the back key here: if this returns true, the app doesn't close.
 window.aliceBack = () => {
-  if (CALL) {  // görüşmede geri tuşu görüşmeden çıkmasın
+  if (CALL) {  // during a call the back key doesn't leave the call
     if (!$("#sheet").hidden) closeSheet(null); else toast(_("Press Hang up to end the call"));
     return true;
   }
@@ -272,7 +272,7 @@ const handlers = {
 const CHAT_EVENTS = new Set(["user", "busy", "stream_start", "delta", "stream_reset", "stream_end", "tool_start", "tool_end"]);
 let es = null;
 function connect() {
-  // Anahtar adreste değil: sayfa açılırken kurulan HttpOnly çerezle doğrulanır (alice/app/phone.py phone_handler).
+  // The key is not in the address: requests are verified with the HttpOnly cookie set when the page opens (alice/app/phone.py phone_handler).
   es = new EventSource("/api/events");
   es.onopen = () => { setOnline(true); loadWorkflows(); };
   es.onerror = () => {
@@ -282,14 +282,14 @@ function connect() {
   es.onmessage = (m) => {
     let ev;
     try { ev = JSON.parse(m.data); } catch (e) { return; }
-    // Başka bir sohbetin (arkadaki sohbet, telefon görüşmesi) akışı açık sohbete yazılmasın.
+    // Another chat's stream (a background chat, a phone call) must not be written into the open chat.
     if (CHAT_EVENTS.has(ev.type) && ev.sid && S.sid && ev.sid !== S.sid) return;
     const h = handlers[ev.type];
     if (h) h(ev);
   };
 }
-/* Telefon kendi açık sohbetini tutar (S.sid). Eskiden bilgisayarın öndeki sohbetini izliyordu: telefonda yeni sohbet
-   açınca bilgisayar da ona geçiyor, bilgisayarda başka sohbete geçince telefonun mesajı oraya gidiyordu. */
+/* The phone keeps its own open chat (S.sid). It used to follow the computer's front chat: starting a new chat on the phone
+   switched the computer to it too, and switching chats on the computer sent the phone's message there. */
 function setSid(sid) {
   const changed = S.sid !== (sid || "");
   S.sid = sid || "";
@@ -299,7 +299,7 @@ function setSid(sid) {
 function applyStatus(st) {
   if (!st) return;
   Object.assign(S.status, st);
-  if (!S.sid && st.session) setSid(st.session);  // ilk açılış: bilgisayarda açık olan sohbetle başla
+  if (!S.sid && st.session) setSid(st.session);  // first opening: start with the chat open on the computer
   if (st.busy !== undefined || st.running) {
     S.busy = S.sid === st.session ? !!st.busy : (st.running || []).includes(S.sid);
     updateComposer();
@@ -326,7 +326,7 @@ const THINK = { off: [_("Off"), _("Answers right away without thinking")], low: 
   default: [_("Auto"), _("The model's own setting")] };
 const THINK_BINARY = { off: [_("Off"), _("Answers right away without thinking")], high: [_("On"), _("Thinks before answering")],
   default: [_("Auto"), _("The model's own setting")] };
-// Seçili modelin desteklediği seviyeler (sunucu modele göre verir).
+// Levels the selected model supports (the server gives them per model).
 function thinkOpts() {
   const table = S.status.thinking_kind === "binary" ? THINK_BINARY : THINK;
   return (S.status.thinking_levels || Object.keys(THINK)).filter((k) => table[k]).map((k) => [k, ...table[k]]);
@@ -514,7 +514,7 @@ function addUser(text, images) {
   addNode(b);
   stick(true);
 }
-// Art arda araçlar tek "adımlar" kartında; başlık özet, dokununca liste açılır.
+// Tools in a row share one "steps" card; the header is a summary, a tap opens the list.
 function makeSteps() {
   const box = el("div", "steps run");
   const h = el("button", "steps-h");
@@ -609,7 +609,7 @@ async function send() {
   if (!text && !S.images.length) return;
   if (S.busy && text.startsWith("/")) return toast(_("A command starts new work; send it when ALICE finishes, or stop it"));
   const images = S.images.slice();
-  // Çalışırken gönderilen mesaj işe iletilir (ALICE bir sonraki adımda görür), bitmesi beklenmez.
+  // A message sent while working is passed to the work (ALICE sees it at the next step); it doesn't wait for the end.
   const r = await api("/api/send", { text, images, sid: S.sid });
   if (!r.ok) { toast(r.error || _("could not send")); return; }
   ta.value = "";
@@ -641,7 +641,7 @@ $("#imgPick").addEventListener("change", (e) => {
   if (!f) return;
   const img = new Image();
   img.onload = () => {
-    // Büyük fotoğraflar küçültülür: model için 1600 px yeter, yükleme hızlanır.
+    // Large photos are scaled down: 1600 px is enough for the model, and the upload is faster.
     const k = Math.min(1, 1600 / Math.max(img.width, img.height));
     const c = document.createElement("canvas");
     c.width = Math.round(img.width * k);
@@ -655,7 +655,7 @@ $("#imgPick").addEventListener("change", (e) => {
   img.src = URL.createObjectURL(f);
 });
 
-// Geçmiş sohbetler: sabitlenenler üstte; dokun aç, uzun bas adlandır/sabitle/sil.
+// Past chats: pinned ones on top; tap to open, long press to rename/pin/delete.
 async function loadSessions() {
   const r = await api("/api/sessions");
   S.sessions = Array.isArray(r) ? r : [];
@@ -724,9 +724,9 @@ function renameSession(s) {
   });
 }
 
-/* ================================================================== SESLE YAZ */
-/* Üç yol: Android uygulamasında telefonun konuşma tanıma (canlı yazı), güvenli bağlantıda tarayıcı mikrofonu,
-   ikisi de yoksa telefonun ses kaydedicisi (dosya) — kayıt bilgisayarda yazıya çevrilir (/api/transcribe). */
+/* ================================================================== VOICE TYPING */
+/* Three ways: the phone's speech recognition in the Android app (live text), the browser microphone on a secure connection,
+   and when neither is there, the phone's voice recorder (a file), transcribed on the computer (/api/transcribe). */
 let voice = null;
 function voiceSheet() {
   if (!NATIVE && !(navigator.mediaDevices && window.isSecureContext && window.MediaRecorder)) { $("#audioPick").click(); return; }
@@ -784,10 +784,10 @@ function voiceSheet() {
         requestAnimationFrame(tick);
       };
       tick();
-    } catch (e) { /* görselleştirme yok */ }
+    } catch (e) { /* no visualization */ }
   }).catch(() => { stopVoice(false); closeSheet(); toast(_("Microphone permission wasn't given")); });
 }
-// Android uygulaması konuşma tanıma olaylarını buraya yollar.
+// The Android app sends speech recognition events here.
 window.aliceVoice = (ev) => {
   if (CALL && CALL.listening) return callVoice(ev);
   if (!voice) return;
@@ -878,7 +878,7 @@ async function drawProjects() {
     body.appendChild(el("div", "empty", _("No projects yet. Give a big job to an agent team led by ALICE: it splits the work, reviews what's finished and writes you a summary at the end.")));
     return;
   }
-  // Soru soran projelerin sorusu kartta görünsün diye ayrıntısı çekilir.
+  // The details of projects that ask a question are fetched so the question shows on the card.
   const asking = S.projects.filter((p) => p.questions).slice(0, 4);
   const details = Object.fromEntries(await Promise.all(asking.map(async (p) => [p.id, await api("/api/project?id=" + encodeURIComponent(p.id))])));
   body.replaceChildren();
@@ -1055,7 +1055,7 @@ function openMember(p, m) {
   }, p.title && p.title.length < 18 ? p.title : _("Project"));
 }
 
-/* ================================================================== BİLGİSAYAR */
+/* ================================================================== COMPUTER */
 let shotUrl = null, shotTimer = null, viewerTimer = null, apps = null;
 function renderPc() {
   const v = $("#v-pc");
@@ -1110,8 +1110,8 @@ function renderPc() {
   inp.addEventListener("input", drawCmdActs);
   inp.addEventListener("focus", () => { document.body.classList.add("kb"); if (!apps) api("/api/remote/apps").then((r) => { apps = r.apps || []; drawCmdActs(); }); });
   inp.addEventListener("blur", () => setTimeout(() => document.body.classList.remove("kb"), 150));
-  // Enter her zaman _("Type on the computer") (eskiden ilk düğmeye basıyordu: kelime bir uygulama adına benzeyince yazmak yerine
-  // "Aç: …" çalışıyordu).
+  // Enter is always _("Type on the computer") (it used to press the first button: when the word looked like an app name,
+  // "Open: …" ran instead of typing).
   inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); const f = $("#cmdType"); if (f) f.click(); } });
   const banner = el("div", "banner");
   banner.id = "shutBanner";
@@ -1273,9 +1273,9 @@ function openViewer() {
   viewerTimer = setInterval(tick, 1000);
 }
 function closeViewer() { $("#viewer").hidden = true; clearInterval(viewerTimer); }
-/* Canlı ekranda dokunarak kontrol: dokun = tıkla, basılı tut = sağ tık, iki parmakla kaydır = tekerlek. Eskiden ekran
-   sadece izlenebiliyordu, dokunmak hiçbir şey yapmıyordu. Görüntü kutuya sığdırıldığı (object-fit: contain) için
-   dokunulan nokta kenar boşlukları çıkarılıp görüntünün 0-1 kesrine çevrilir. */
+/* Touch control on the live screen: tap = click, long press = right click, two-finger scroll = wheel. The screen used to
+   be view-only and touching did nothing. Since the image is fitted into its box (object-fit: contain), the touched
+   point is converted to a 0-1 fraction of the image after removing the margins. */
 function viewerPoint(img, cx, cy) {
   const r = img.getBoundingClientRect(), nw = img.naturalWidth, nh = img.naturalHeight;
   if (!nw || !nh) return null;
@@ -1293,7 +1293,7 @@ function viewerPoint(img, cx, cy) {
     t0 = Date.now(); sx = t.clientX; sy = t.clientY; moved = false; longDone = false; acc = 0;
     lastY = two ? (e.touches[0].clientY + e.touches[1].clientY) / 2 : t.clientY;
     clearTimeout(timer);
-    if (!two) timer = setTimeout(async () => {  // basılı tut: sağ tık
+    if (!two) timer = setTimeout(async () => {  // long press: right click
       if (moved) return;
       const p = viewerPoint(img, sx, sy);
       if (!p) return;
@@ -1328,8 +1328,8 @@ function viewerPoint(img, cx, cy) {
 })();
 $("#viewerClose").addEventListener("click", () => { closeViewer(); });
 
-/* ================================================================== BİLDİRİM */
-// Onay bekleyenler: ALICE'in izin istediği işlemler, seçenekli soruları ve projelerin soruları. Sekme rozeti toplam.
+/* ================================================================== NOTIFICATIONS */
+// Waiting for approval: actions ALICE asks permission for, its multiple-choice questions and the projects' questions. The tab badge is the total.
 const PERM_TEXT = {
   run_command: _("I want to run this command:"), write_file: _("I want to write to a file:"), edit_file: _("I want to edit a file:"),
   multi_edit: _("I want to edit a file:"), file_ops: _("I want to do this with files:"), apply_patch: _("I want to apply a patch to files:"),
@@ -1352,8 +1352,8 @@ function dropPending(id) {
   if (CALL) drawCall();
   if (S.tab === "bell") renderBell();
 }
-/* Görev onayları (alice/core/tasks.py): arka plandaki bir görev karar istediğinde. Bilgisayarda da aynı kutu var;
-   hangisinden cevaplanırsa diğerinden düşer. Uygulama kapalıyken bildirimi Android servisi uyarı olayından atar. */
+/* Task approvals (alice/core/tasks.py): when a background task needs a decision. The computer has the same box;
+   answered on one, it drops from the other. While the app is closed the Android service posts the notification from the alert event. */
 async function loadTaskAsks() {
   const r = await api("/api/tasks/approvals");
   if (!r || !Array.isArray(r.approvals)) return;
@@ -1550,7 +1550,7 @@ function drawMoreTop() {
     today.appendChild(d);
   }
   body.appendChild(today);
-  // Hızlı anahtarlar
+  // Quick switches
   const quiet = (r.forced || "") === "quiet";
   body.appendChild(toggleRow("moon", _("Do not disturb"), quiet, async (on) => {
     const res = await api("/api/system/action", { action: "mode", mode: on ? "quiet" : "auto" });
@@ -1584,7 +1584,7 @@ function drawMoreTop() {
   appRow(body);
   body.appendChild(el("div", "foot2", "ALICE " + (S.status.version || "") + (NATIVE && NATIVE.version ? _(" · app {version}", { version: NATIVE.version() }) : "")));
 }
-/* Android uygulaması: uygulamanın içindeyken sürüm ve güncelleme, telefonun tarayıcısındayken kurulum. */
+/* Android app: version and updates inside the app, installation in the phone's browser. */
 function appRow(body) {
   const app = S.app || {};
   if (NATIVE && NATIVE.versionCode) {
@@ -1598,7 +1598,7 @@ function appRow(body) {
     }, newer ? "w" : ""));
   } else if (/Android/i.test(navigator.userAgent) && app.available) {
     body.appendChild(navRow("dl", _("Install the Android app"), app.version_name, () => {
-      location.href = "/api/phone/app.apk";  // çerezle doğrulanır: anahtar indirme geçmişine düşmez
+      location.href = "/api/phone/app.apk";  // verified by cookie: the key doesn't end up in the download history
       toast(_("When it downloads, open and install it. Then scan the QR code again in the app."));
     }));
   }
@@ -1755,10 +1755,10 @@ function openHealth() {
   }, _("More"));
 }
 
-/* ================================================================== ARAMA */
-/* Telefonla ALICE arasında sesli görüşme. Telefon konuşma tanımayla dinler (Android uygulaması), söylenen bilgisayara
-   gider; ALICE'in cevabı bilgisayarda cümle cümle sese çevrilip burada çalınır (ses yoksa telefon kendi sesiyle okur).
-   ALICE konuşurken ortadaki yuvarlağa dokunmak onu susturur ve dinlemeye geçer. */
+/* ================================================================== CALL */
+/* A voice call between the phone and ALICE. The phone listens with speech recognition (Android app), what is said goes to the
+   computer; ALICE's answer is turned into speech on the computer sentence by sentence and played here (without audio the phone reads it in its own voice).
+   Tapping the circle in the middle while ALICE speaks silences it and switches to listening. */
 let CALL = null;
 const CALL_END_TEXT = { missed: _("Missed call"), declined: _("Call declined"), hangup: _("Call ended"), silence: _("You were silent; the call ended") };
 function callUI() {
@@ -1841,7 +1841,7 @@ async function startCall() {
   const canLive = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
   if (!canLive && (!NATIVE || !NATIVE.listen)) return toast(_("A voice call needs microphone permission"));
   newCall("", { state: "ringing", outbound: false });
-  liveAudio(CALL);  // ses çalıcı dokunuşla açılsın (tarayıcı sonradan açılan sesi engelliyor)
+  liveAudio(CALL);  // the audio player is unlocked by a tap (the browser blocks audio started later)
   const r = await api("/api/call/start", {});
   if (!r || !r.ok) { endCall(); return toast((r && r.error) || _("Could not call")); }
   CALL.id = r.id;
@@ -1852,7 +1852,7 @@ async function startCall() {
   CALL.live = !!r.live;
   if (CALL.live) { CALL.mode = "thinking"; startLiveMic(CALL); }
   drawCall();
-  // Selam, "arama başladı" cevabından önce gelmiş olabilir: kimlik belli olunca bekleyen olayları işle.
+  // The greeting may have arrived before the "call started" answer: handle the waiting events once the id is known.
   const early = CALL.early || [];
   CALL.early = [];
   for (const ev of early) if (ev.id === r.id) (handlers[ev.type] || (() => {}))(ev);
@@ -1862,7 +1862,7 @@ function incomingCall(ev) {
   if (CALL) return;
   newCall(ev.id, { state: "ringing", outbound: true, reason: ev.reason || "", caption: ev.text || "" });
   CALL.mode = "idle";
-  // Uygulama arkadaysa zili bildirim çalar; burada da çalarsa iki kez çalardı.
+  // If the app is in the background the notification rings; ringing here too would ring twice.
   if (!document.hidden) { try { if (NATIVE && NATIVE.ring) NATIVE.ring(true); else haptic(400); } catch (e) { /* yok */ } }
   drawCall();
 }
@@ -1877,7 +1877,7 @@ async function answerCall() {
   c.t0 = Date.now();
   if (r.live) { c.live = true; c.mode = "thinking"; startLiveMic(c); return drawCall(); }
   if (!NATIVE || !NATIVE.listen) toast(_("Listening needs the Android app; you'll still hear ALICE"));
-  // İlk cümle bu cevaptan önce gelip çalmaya başlamış (hatta bitmiş) olabilir.
+  // The first sentence may have arrived before this answer and started playing (or even finished).
   if (c.mode === "speaking") return drawCall();
   if (c.queue.length) return playNext();
   if (c.played) return startCallListening();
@@ -1887,7 +1887,7 @@ async function answerCall() {
 function callState(ev) {
   if (earlyEvent(ev)) return;
   if (!CALL || ev.id !== CALL.id) {
-    if (!CALL && ev.state === "active" && ev.outbound === false) return;  // başka cihazdan açılan görüşme
+    if (!CALL && ev.state === "active" && ev.outbound === false) return;  // a call opened from another device
     return;
   }
   if (ev.state === "ended") return endCall(ev.end_reason);
@@ -1937,11 +1937,11 @@ function playNext() {
   if (seg.audio) {
     c.audio.onended = next;
     c.audio.onerror = () => speakText(seg.text, next);
-    c.audio.src = `/api/call/audio?id=${encodeURIComponent(c.id)}&n=${seg.n}`;  // çerezle doğrulanır
+    c.audio.src = `/api/call/audio?id=${encodeURIComponent(c.id)}&n=${seg.n}`;  // verified by cookie
     c.audio.play().catch(() => speakText(seg.text, next));
   } else speakText(seg.text, next);
 }
-// Bilgisayar sesi üretemediyse telefonun kendi sesi; o da yoksa yazı ekranda kalır, okuma süresi kadar beklenir.
+// If the computer couldn't make the audio, the phone's own voice; without that the text stays on screen for its reading time.
 function speakText(text, done) {
   if (NATIVE && NATIVE.speak) {
     window.aliceSpoke = () => { window.aliceSpoke = null; done(); };
@@ -2011,7 +2011,7 @@ async function sayInCall(text) {
   c.mode = "thinking";
   c.heard = text;
   c.queue = [];
-  c.turn += 1;  // eski turun gecikmiş cümleleri okunmasın
+  c.turn += 1;  // delayed sentences of an old turn aren't read out
   drawCall();
   const r = await api("/api/call/say", { id: c.id, text });
   if (CALL !== c) return;
@@ -2038,7 +2038,7 @@ function toggleMute() {
   const c = CALL;
   if (!c) return;
   c.muted = !c.muted;
-  if (c.live) return drawCall();  // mikrofon akışı sessizdeyken parça göndermez
+  if (c.live) return drawCall();  // the microphone stream sends no chunks while silent
   if (c.muted) stopCallListening();
   if (!c.muted && c.mode === "listening") startCallListening();
   else drawCall();
@@ -2083,7 +2083,7 @@ function endCall(reason) {
   else if (c.state === "active") toast(_("Call ended · ") + fmtDur((Date.now() - c.t0) / 1000));
   loadSessions();
 }
-// Android uygulaması bildirimden _("Open") ya da _("Deny") ile açılınca buraya yollar.
+// The Android app sends it here when opened from a notification with _("Open") or _("Deny").
 window.aliceCallIntent = async (it) => {
   const cur = await api("/api/call");
   if (!cur || !cur.id || (it.id && cur.id !== it.id) || cur.state === "ended") return toast(_("The call is gone"));
@@ -2093,7 +2093,7 @@ window.aliceCallIntent = async (it) => {
     if (it.action === "answer") answerCall();
   } else if (!CALL) resumeCall();
 };
-// Sayfa yenilenirse süren görüşmeye dön.
+// If the page reloads, go back to the running call.
 async function resumeCall() {
   const cur = await api("/api/call");
   if (!cur || !cur.id || cur.state === "ended" || CALL) return;
@@ -2111,9 +2111,9 @@ async function resumeCall() {
   }
 }
 
-/* Canlı arama (bilgisayardaki sesli asistanla aynı yol): mikrofon 16 kHz PCM olarak ~120 ms'lik parçalarla bilgisayara
-   akar, ChatGPT Realtime dinler ve konuşur; ALICE'in sesi call_pcm parçalarıyla gelir, WebAudio ile kesintisiz çalınır.
-   Yankıyı telefonun yankı engelleyicisi siler, bu yüzden ALICE konuşurken araya girilebilir. */
+/* Live call (the same path as the voice assistant on the computer): the microphone streams to the computer as 16 kHz PCM
+   in ~120 ms chunks, ChatGPT Realtime listens and speaks; ALICE's voice comes in call_pcm chunks and plays without gaps through WebAudio.
+   The phone's echo canceller removes the echo, so the user can interrupt while ALICE speaks. */
 function liveAudio(c) {
   if (c.out) return c.out;
   const AC = window.AudioContext || window.webkitAudioContext;
@@ -2144,14 +2144,14 @@ function callPcm(ev) {
   src.buffer = buf;
   src.connect(ctx.destination);
   const fresh = !c.next || c.next < ctx.currentTime;
-  const t = fresh ? ctx.currentTime + 0.25 : c.next;  // yeni konuşma: ağ titremesine karşı kısa tampon
+  const t = fresh ? ctx.currentTime + 0.25 : c.next;  // new speech: a short buffer against network jitter
   src.start(t);
   c.next = t + buf.duration;
   c.srcs.push(src);
   src.onended = () => {
     c.srcs = c.srcs.filter((x) => x !== src);
     if (c.srcs.length || CALL !== c) return;
-    clearTimeout(c.quietT);  // cümle arası kısa boşlukta sıra kullanıcıya geçmesin
+    clearTimeout(c.quietT);  // a short pause between sentences doesn't hand the turn to the user
     c.quietT = setTimeout(() => { if (CALL === c && !(c.srcs && c.srcs.length)) liveMode(c); }, 700);
   };
   c.played = true;
@@ -2167,8 +2167,8 @@ function liveMode(c) {
   if (c.nativeMic && m === "listening") { if (!c.listening) startCallListening(); return; }
   if (c.mode !== m) { c.mode = m; drawCall(); }
 }
-/* Canlı mikrofon çalışmıyorsa (WebView ses vermiyor): telefonun konuşma tanıması dinler, yazı canlı oturuma gider,
-   ALICE yine canlı sesle cevap verir. */
+/* If the live microphone doesn't work (the WebView gives no audio): the phone's speech recognition listens, the text goes to the
+   live session, and ALICE still answers with live voice. */
 function liveNativeMic(c, msg) {
   if (!c || c.nativeMic || CALL !== c) return;
   stopLiveMic(c);
@@ -2189,7 +2189,7 @@ function callText(ev) {
 function micSender(c) {
   let inflight = 0;
   return (b64) => {
-    if (inflight > 6) return;  // ağ tıkandı: eski sesi biriktirmek gecikmeyi büyütür
+    if (inflight > 6) return;  // the network is clogged: piling up old audio grows the delay
     inflight++;
     api("/api/call/mic", { id: c.id, pcm: b64 }).then((r) => {
       inflight--;
@@ -2219,7 +2219,7 @@ async function startLiveMic(c) {
     return;
   }
   if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
-    // Eski uygulama + ev ağı (http): canlı mikrofon yok. İzin bekleniyorsa (micStart false) bir şey yapma.
+    // Old app + home network (http): no live microphone. If permission is pending (micStart false), do nothing.
     if (NATIVE && NATIVE.micStart) return;
     return liveNativeMic(c, _("Update the phone app for the live microphone; using speech recognition for now"));
   }
@@ -2231,12 +2231,12 @@ async function startLiveMic(c) {
     toast(_("Couldn't open the microphone; going on with the phone's speech recognition"));
     c.mode = "listening";
     drawCall();
-    return startCallListening();  // söylenen yazıya döner, yine canlı oturuma gider
+    return startCallListening();  // what is said turns into text and still goes to the live session
   }
   if (CALL !== c) { stream.getTracks().forEach((t) => t.stop()); return; }
   const AC = window.AudioContext || window.webkitAudioContext;
   let ctx;
-  // Cihazın kendi örnekleme hızı: bazı WebView'larda 16 kHz bağlam mikrofondan sessizlik veriyor. 16 kHz'e burada inilir.
+  // The device's own sample rate: in some WebViews a 16 kHz context gets silence from the microphone. Resampled to 16 kHz here.
   ctx = new AC();
   if (ctx.state === "suspended") ctx.resume().catch(() => {});
   const src = ctx.createMediaStreamSource(stream);
@@ -2249,7 +2249,7 @@ async function startLiveMic(c) {
     let bin = "";
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
     len = 0;
-    if (inflight > 6) return;  // ağ tıkandı: eski sesi biriktirmek gecikmeyi büyütür
+    if (inflight > 6) return;  // the network is clogged: piling up old audio grows the delay
     inflight++;
     api("/api/call/mic", { id: c.id, pcm: btoa(bin) }).then((r) => {
       inflight--;
@@ -2272,7 +2272,7 @@ async function startLiveMic(c) {
     if (len >= 1920) flush();  // 120 ms
   };
   src.connect(proc);
-  proc.connect(ctx.destination);  // ScriptProcessor bağlı değilse çalışmıyor; çıkışı sessiz
+  proc.connect(ctx.destination);  // ScriptProcessor doesn't run unless connected; its output is silent
   c.mic = { stream, ctx, proc };
   setTimeout(() => { if (CALL === c && c.mic && !c.micFrames) liveNativeMic(c, _("Couldn't get the microphone audio; going on with the phone's speech recognition")); }, 4000);
   if (c.mode === "thinking" && !c.played) drawCall();
@@ -2480,7 +2480,7 @@ setInterval(() => {
   if (performance.now() - WFM.at > 20000) loadWorkflows();  // an event may have been lost with the connection
 }, 1000);
 
-/* ================================================================== açılış */
+/* ================================================================== startup */
 const RENDER = {
   chat: () => { if (!S.chatBuilt) buildChat(); else { drawChatHead(); drawChips(); } },
   proj: renderProjects,
@@ -2508,8 +2508,8 @@ connect();
   if (st && st.session !== undefined) applyStatus(st);
   await Promise.all([loadSessions(), loadProjects(), api("/api/remote/status").then((r) => { if (r.ok !== false) S.remote = r; })]);
   let saved = "chat";
-  try { saved = localStorage.getItem("alice-tab") || "chat"; } catch (e) { /* özel pencere */ }
-  // Bildirimden açıldıysa (#bell gibi) o sekme.
+  try { saved = localStorage.getItem("alice-tab") || "chat"; } catch (e) { /* private window */ }
+  // If opened from a notification (like #bell), that tab.
   const hash = location.hash.replace("#", "");
   show(RENDER[hash] ? hash : RENDER[saved] ? saved : "chat");
   drawChatHead();
