@@ -20,8 +20,11 @@ import re
 from dataclasses import dataclass
 
 _WORKFLOW_RX = re.compile(r"(^|/)\.github/workflows/[^/]+\.ya?ml$", re.I)
-_PRIVILEGED_RX = re.compile(r"^\s*-?\s*['\"]?(pull_request_target|workflow_run)['\"]?\s*(:|$|,|\])|"
-                            r"\[\s*[^\]]*\b(pull_request_target|workflow_run)\b")
+# A trigger as a list item or key, inside a [flow list], or as the single trigger on the `on:` line itself
+# (`on: pull_request_target`, a common short form).
+_PRIVILEGED_RX = re.compile(r"^\s*-?\s*['\"]?(pull_request_target|workflow_run)['\"]?\s*(:|$|,|\]|#)|"
+                            r"\[\s*[^\]]*\b(pull_request_target|workflow_run)\b|"
+                            r"^\s*['\"]?on['\"]?\s*:\s*['\"]?(pull_request_target|workflow_run)['\"]?\s*(#|$)")
 # Context fields that the attacker can write to (GitHub's "untrusted input" list).
 _UNTRUSTED = (r"github\.event\.(?:issue\.(?:title|body)|pull_request\.(?:title|body|head\.ref|head\.label|"
               r"head\.repo\.default_branch)|comment\.body|review\.body|review_comment\.body|"
