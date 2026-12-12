@@ -42,6 +42,15 @@ def isolated_home(tmp_path, monkeypatch):
     from alice.providers import arena
 
     monkeypatch.setattr(arena, "_cache", None)  # no LMArena data: tests use the hand-written table
+    real_fetch = arena.fetch
+
+    def offline_fetch(get=None, workers=8):
+        # A test that turns on real clients would otherwise download the leaderboard from Hugging Face.
+        if get is None:
+            raise RuntimeError("tests do not download the LMArena leaderboard")
+        return real_fetch(get, workers)
+
+    monkeypatch.setattr(arena, "fetch", offline_fetch)
     monkeypatch.setattr(ranking, "_offset", (0.0, 0))
     from alice import plugins
 

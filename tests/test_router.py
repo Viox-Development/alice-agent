@@ -405,6 +405,9 @@ def test_real_calls_are_recorded_for_reliability():
     r = router_with(cfg, {"a": FakeProvider("a", [ProviderError("network", "zaman aşımı (ReadTimeout)")]),
                           "b": FakeProvider("b", ["tamam"])})
     r._real_clients = True  # as if running with real providers (off by default in tests)
+    # With real clients the first chat starts the background model measurement, which downloads the LMArena
+    # leaderboard from Hugging Face: mark it as already checked so the test stays offline.
+    r._probe_checked = True
     assert r.chat("brain", [{"role": "user", "content": "hi"}]).text == "tamam"
     assert round(ranking.reliability("a:m1")[1], 3) == 1 and ranking.reliability("b:m2")[1] == 0
     assert ranking.load_health()["b:m2"]["ok"] == 1
