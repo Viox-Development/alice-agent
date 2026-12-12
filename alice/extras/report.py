@@ -43,7 +43,9 @@ def build(store: Store, days: int = 7, now: float | None = None) -> dict:
         if s.count >= 3:
             procs.append((key[len("pc.proc."):-len(".mem_mb")], s.avg, s.max, s.count))
     out["procs"] = sorted(procs, key=lambda p: p[1] * p[3], reverse=True)[:6]
-    alerts = Counter(e.body or e.title for e in store.events(since=since, limit=1000) if e.kind == "alert")
+    # Filter by kind in the query: with the kind check after the limit, a busy week's 1000 newest notifications
+    # pushed every alert out and the report said "No alerts".
+    alerts = Counter(e.body or e.title for e in store.events(since=since, kind="alert", limit=1000))
     out["alerts"] = alerts.most_common(8)
     flights = alice_home() / "flights"
     out["flights"] = len([p for p in flights.glob("*.json") if p.stat().st_mtime >= since]) if flights.is_dir() else 0
@@ -77,7 +79,7 @@ def save_html(r: dict, out: Path | None = None) -> Path:
     page = out / f"hafta-{datetime.fromtimestamp(r['until']):%Y-%m-%d}.html"
     rows = "".join(f"<tr><th>{h.escape(k)}</th><td>{h.escape(v)}</td></tr>" for k, v in r["rows"])
     disks = "".join(f"<tr><th>{h.escape(n)}</th><td><div class=bar><i style='width:{b:.0f}%'></i></div>"
-                    f"%{b:.0f} ({b - a:+.1f})</td></tr>" for n, a, b in r["disks"])
+                    + h.escape(_("{pct}%", pct=f"{b:.0f}")) + f" ({b - a:+.1f})</td></tr>" for n, a, b in r["disks"])
     procs = "".join(f"<tr><th>{h.escape(n)}</th><td>"
                     + h.escape(_("avg {avg} GB, at most {max} GB", avg=f"{a / 1024:.1f}", max=f"{m / 1024:.1f}"))
                     + "</td></tr>" for n, a, m, _count in r["procs"])
