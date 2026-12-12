@@ -149,6 +149,7 @@ def test_chatterbox_synth_raises_on_error_status(monkeypatch, tmp_path):
 # No real process starts: subprocess.Popen and the clock are faked.
 import subprocess  # noqa: E402
 import sys  # noqa: E402
+import threading  # noqa: E402
 
 import httpx  # noqa: E402
 
@@ -168,9 +169,12 @@ class FakeProc:
 @pytest.fixture
 def popen(monkeypatch):
     """Records Popen calls; the process it returns is set with popen.proc."""
-    calls = []
+    calls, owner, real = [], threading.get_ident(), subprocess.Popen
 
     def fake(argv, **kw):
+        # Only the test's own calls count: a thread left over from another test can start a process meanwhile.
+        if threading.get_ident() != owner:
+            return real(argv, **kw)
         calls.append((argv, kw))
         assert not kw["stdout"].closed  # the log is open while the child starts
         return fake.proc

@@ -118,8 +118,12 @@ def test_missing_optional_extra_prints_install_hint(monkeypatch, capsys):
     monkeypatch.setattr(cli, "_dispatch", boom)
     assert cli.main(["voice"]) == 1
     out = capsys.readouterr().out
-    assert "Eksik paket: sounddevice" in out and 'alice-harness[voice]' in out
+    assert "Missing package: sounddevice" in out and 'alice-harness[voice]' in out
     assert "Traceback" not in out
+    monkeypatch.setenv("ALICE_LANG", "tr")
+    assert cli.main(["voice"]) == 1
+    out = capsys.readouterr().out
+    assert "Eksik paket: sounddevice" in out and 'alice-harness[voice]' in out
 
 
 def test_unknown_missing_module_is_not_hidden(monkeypatch):

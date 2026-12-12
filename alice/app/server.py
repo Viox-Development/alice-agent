@@ -61,7 +61,7 @@ def _page(name: str, token: str) -> str:
 
     lang = ui_language()
     data = json.dumps({"lang": lang, "locale": locale(lang), "catalog": catalog(lang),
-                       "languages": [[c, m["name"]] for c, m in languages().items()]},
+                       "languages": [[c, m["name"], bool(m["voice"])] for c, m in languages().items()]},
                       ensure_ascii=False).replace("</", "<\\/")
     return ((STATIC / name).read_text(encoding="utf-8").replace("{{TOKEN}}", token).replace("{{LANG}}", lang)
             .replace("{{I18N}}", data))
