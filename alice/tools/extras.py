@@ -168,7 +168,8 @@ YT_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebK
                             "Chrome/130.0 Safari/537.36", "Accept-Language": "tr-TR,tr;q=0.9"}
 
 
-_YT_CACHE: dict[str, tuple[float, list[tuple[str, str]]]] = {}
+_YT_CACHE: dict[str, tuple[float, list[tuple[str, str]], bool]] = {}  # query -> (when, results, capped)
+YT_KEEP = 10  # results kept per search, so a later call that asks for more than the first one still gets them
 
 
 def youtube_search(query: str, limit: int = 5, client: httpx.Client | None = None) -> list[tuple[str, str]]:
@@ -178,8 +179,10 @@ def youtube_search(query: str, limit: int = 5, client: httpx.Client | None = Non
 
     key = query.strip().lower()
     hit = _YT_CACHE.get(key)
-    if hit and time.monotonic() - hit[0] < 600 and client is None:
+    # A capped entry holds only the first results: serve it only when it has as many as asked for.
+    if hit and time.monotonic() - hit[0] < 600 and client is None and (len(hit[1]) >= limit or not hit[2]):
         return hit[1][:limit]
+    keep = max(limit, YT_KEEP)
     c = client or httpx.Client(timeout=8, follow_redirects=True, cookies={"CONSENT": "YES+1", "SOCS": "CAI"})
     try:
         r = c.get("https://www.youtube.com/results", params={"search_query": query, "hl": "tr", "gl": "TR"},
@@ -195,11 +198,11 @@ def youtube_search(query: str, limit: int = 5, client: httpx.Client | None = Non
             except ValueError:
                 pass  # not an escaped JSON string: keep the raw title
             out.append((title, vid))
-        if len(out) >= limit:
+        if len(out) >= keep:
             break
     if out:
-        _YT_CACHE[key] = (time.monotonic(), out)
-    return out
+        _YT_CACHE[key] = (time.monotonic(), out, len(out) >= keep)
+    return out[:limit]
 
 
 def with_time(url: str, seconds: int) -> str:

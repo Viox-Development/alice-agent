@@ -169,8 +169,12 @@ class AtspiElement:
         self._click_at(button="right")
 
     def set_focus(self) -> None:
-        comp = self.acc.get_component_iface()
-        if comp is None or not comp.grab_focus():
+        try:
+            comp = self.acc.get_component_iface()
+            focused = comp is not None and bool(comp.grab_focus())
+        except Exception:  # noqa: BLE001 - a busy or closing app; clicking still focuses the element
+            focused = False
+        if not focused:
             self._click_at()
 
     def toggle(self) -> None:
