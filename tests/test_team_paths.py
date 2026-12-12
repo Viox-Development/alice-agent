@@ -512,3 +512,300 @@ def test_finish_opens_the_pull_request_and_adds_it_to_the_summary(team, monkeypa
     team.finish("Added the API.")
     assert team.summary == "Added the API.\n\nPR opened: #12"
     assert team.finished and any(e["kind"] == "pr" for e in team.timeline)
+
+
+# ------------------------------------------------------------------ command tracking and the check command
+def test_git_dirty_is_none_outside_a_repo_and_when_git_cannot_run(team, monkeypatch):
+    monkeypatch.setattr(team_mod, "_git", _Git({("rev-parse",): (128, "", "not a git repository")}))
+    assert team._git_dirty() is None
+    monkeypatch.setattr(team_mod, "_git", _Git({("rev-parse",): (OSError("git missing"), "", "")}))
+    assert team._git_dirty() is None
+
+
+def test_track_command_skips_a_folder_that_is_not_a_repo_and_one_with_no_changes(team, monkeypatch):
+    m = _member(team, "a", status="running")
+    team._dirty0 = None
+    team._track_command(m)  # not a git repository at start: nothing to track
+    team._dirty0 = set()
+    monkeypatch.setattr(team, "_git_dirty", lambda cwd=None: set())
+    team._track_command(m)
+    assert m.originals == {} and m.files == []
+
+
+def test_track_command_counts_a_file_a_command_changed_and_skips_the_rest(team, monkeypatch):
+    m = _member(team, "a", status="running")
+    other = _member(team, "b", status="running")
+    new, old, theirs, early = (str(team.cwd / n) for n in ("new.py", "old.py", "theirs.py", "early.py"))
+    other.originals[theirs] = "x"
+    team._dirty0 = {early}
+    monkeypatch.setattr(team, "_git_dirty", lambda cwd=None: {new, old, theirs, early})
+    git = _Git({("rev-parse",): (0, str(team.cwd), ""), ("show", "HEAD:old.py"): (0, "print('old')\n", ""),
+                ("show", "HEAD:new.py"): (128, "", "exists on disk, but not in HEAD")})
+    monkeypatch.setattr(team_mod, "_git", git)
+    team._track_command(m)
+    assert m.originals == {new: None, old: "print('old')\n"}
+    assert sorted(m.files) == ["new.py", "old.py"]
+
+
+def test_run_check_is_skipped_without_a_check_command(team):
+    team.check = ""
+    assert team.run_check() is None
+
+
+def test_run_check_reports_a_command_that_cannot_start(team, monkeypatch):
+    def no_shell(*a, **k):
+        raise OSError("no shell here")
+
+    team.check = "pytest -q"
+    monkeypatch.setattr(team_mod.subprocess, "Popen", no_shell)
+    res = team.run_check()
+    assert res["code"] == -1 and res["out"] == "no shell here"
+    assert team.timeline[-1]["text"] == "check command failed (exit -1)"
+
+
+def test_run_check_gives_up_on_a_process_that_survives_the_kill(team, monkeypatch):
+    class Stuck:
+        pid = 4321
+        returncode = None
+
+        def communicate(self, timeout=None):
+            raise subprocess.TimeoutExpired("pytest", timeout)
+
+    killed: list = []
+    from alice.tools import shell
+
+    team.check = "pytest -q"
+    monkeypatch.setattr(team_mod.subprocess, "Popen", lambda *a, **k: Stuck())
+    monkeypatch.setattr(shell, "kill_tree", killed.append)
+    res = team.run_check()
+    assert killed == [4321] and res["code"] == -1 and res["out"] == "timed out"
+
+
+def test_review_rules_skip_a_rules_file_that_cannot_be_read(team, monkeypatch):
+    (team.cwd / "REVIEW.md").write_text("first", encoding="utf-8")
+    (team.cwd / ".alice").mkdir()
+    (team.cwd / ".alice" / "REVIEW.md").write_text("Never touch the schema.", encoding="utf-8")
+    real = Path.read_text
+
+    def read_text(self, *a, **k):
+        if self.parent == team.cwd and self.name == "REVIEW.md":
+            raise OSError("locked")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert team.review_rules() == "Never touch the schema."
+
+
+def test_design_brief_is_empty_when_the_design_file_cannot_be_read(team, monkeypatch):
+    m = _member(team, "a")
+    (team.cwd / team_mod.DESIGN_FILE).write_text("Blue and white.", encoding="utf-8")
+    assert "Blue and white." in team.design_brief(m)
+
+    def broken(self, *a, **k):
+        raise OSError("locked")
+
+    monkeypatch.setattr(Path, "read_text", broken)
+    assert team.design_brief(m) == ""
+
+
+# ------------------------------------------------------------------ the lead's loop and stall recovery
+def test_ensure_lead_does_not_start_in_a_stopped_project(team, monkeypatch):
+    team.stopped = True
+    monkeypatch.setattr(team_mod.threading, "Thread", lambda *a, **k: pytest.fail("no lead thread expected"))
+    team._ensure_lead()
+    assert team.lead_thread is None
+
+
+def test_lead_exit_waits_while_an_event_is_in_the_inbox(team):
+    team.stopped = True
+    team.inbox[team_mod.LEAD] = [team_mod.Message(team_mod.SYSTEM, team_mod.LEAD, "new event")]
+    team.lead_thread = object()
+    assert team._lead_exit() is False and team.lead_thread is not None
+    team.inbox[team_mod.LEAD] = []
+    assert team._lead_exit() is True and team.lead_thread is None
+
+
+def test_watch_stalls_leaves_an_agent_stuck_after_two_restarts_to_the_user(team, monkeypatch):
+    stops: list = []
+    m = _member(team, "a", status="running")
+    m.last_at, m.stall_warned, m.recoveries = 1.0, True, 2
+    m.agent = types.SimpleNamespace(stop=lambda: stops.append(1))
+    emitted: list = []
+    monkeypatch.setattr(team, "_emit", lambda text, kind="info": emitted.append((text, kind)))
+    team._watch_stalls()
+    team._watch_stalls()  # the second look says nothing more
+    assert m.recoveries == 3 and not m.recovering and stops == []
+    assert emitted == [(f"{team.title} / a got stuck again; you may need to take a look", "stall")]
+    assert sum("after two automatic restarts" in t for t in _lead_texts(team)) == 1
+
+
+def test_watch_stalls_stops_a_stuck_agent_to_restart_it(team):
+    stops: list = []
+    m = _member(team, "a", status="running")
+    m.last_at, m.stall_warned = 1.0, True
+    m.agent = types.SimpleNamespace(stop=lambda: stops.append(1))
+    team._watch_stalls()
+    assert m.recovering and stops == [1]
+    assert team.timeline[-1]["text"] == "a got stuck; it will be stopped and continued with another model"
+
+
+def test_rotate_model_moves_the_stalled_model_to_the_end(team):
+    m = _member(team, "a")
+    assert team._rotate_model(m) == ""  # no chain of its own
+    team.parent_ctx.router.role_overrides[f"team:{team.id}:a"] = ["x:one", "y:two"]
+    assert team._rotate_model(m) == "y:two"
+    assert team.parent_ctx.router.role_overrides[f"team:{team.id}:a"] == ["y:two", "x:one"]
+
+
+def test_nudge_stops_reminding_about_reviews_after_two(team):
+    _member(team, "a", status="review")
+    assert team._nudge().startswith("Agents are waiting for review: a.")
+    assert team._nudge().startswith("Agents are waiting for review: a.")
+    assert team._nudge() == ""
+
+
+def test_nudge_waits_while_an_agent_is_still_working(team):
+    _member(team, "a", status="running")
+    assert team._nudge() == ""
+
+
+def test_plan_nudge_gives_the_goal_to_one_agent_after_two_reminders(team):
+    team._lead_turns = 1
+    assert team._plan_nudge().startswith("You haven't set up any agents yet.")
+    assert team._plan_nudge().startswith("You haven't set up any agents yet.")
+    assert team._plan_nudge() == ""
+    assert "worker" in team.members and team.goal in team.members["worker"].task
+    assert any(e["text"] == "the lead presented no plan; the job was given to one agent" for e in team.timeline)
+    assert team._plan_nudge() == ""
+
+
+# ------------------------------------------------------------------ stop, resume and the live screen
+def test_stop_of_the_whole_project_stops_the_lead_councils_and_queued_agents(team):
+    stopped: list = []
+    team.lead_agent = types.SimpleNamespace(stop=lambda: stopped.append("lead"), messages=[])
+    class Council:
+        def stop(self):
+            stopped.append("council")
+
+    team._live_councils.add(Council())
+    queued = _member(team, "q", status="queued")
+    running = _member(team, "r", status="running")
+    running.agent = types.SimpleNamespace(stop=lambda: stopped.append("r"), messages=[])
+    team.stop()
+    assert team.stopped and stopped == ["lead", "council", "r"]
+    assert queued.status == "stopped" and running.stop_requested and not running.recovering
+
+
+def test_resume_starts_stopped_agents_and_reconvenes_a_cut_off_council(team, monkeypatch):
+    spawned: list = []
+    monkeypatch.setattr(team, "_spawn", lambda fn, *a: spawned.append((fn.__name__, a)))
+    monkeypatch.setattr(team, "_maybe_final", lambda: None)
+    team.council = True
+    fresh = _member(team, "fresh", status="stopped")
+    _member(team, "halfway", status="stopped", saved_messages=[{"role": "user", "content": "go"}])
+    rev = _member(team, "rev", status="review")
+    rev.councils = [{"state": "stopped"}]
+    team.stopped = True
+    team.resume()
+    assert not team.stopped and fresh.status == "queued"
+    assert ("fresh", False) in team.launched and ("halfway", True) in team.launched
+    assert spawned == [("_member_council", (rev,))]
+
+
+def test_changed_survives_a_publisher_that_raises(team, monkeypatch):
+    def broken(event):
+        raise RuntimeError("screen gone")
+
+    team.publish = broken
+    saved: list = []
+    monkeypatch.setattr(team, "save", lambda: saved.append(1))
+    team._changed(save=True)
+    assert saved == [1]
+
+
+def test_emit_survives_a_publisher_that_raises(team):
+    def broken(event):
+        raise RuntimeError("screen gone")
+
+    team.publish = broken
+    team._live_ui = True
+    team._emit("hello")  # must not raise
+
+
+def test_member_ui_streams_text_thinking_and_tool_progress(team, monkeypatch):
+    events: list = []
+    team.publish = events.append
+    m = _member(team, "a", status="running")
+    ui = team_mod.MemberUI(team, m)
+    ui.stream_start()
+    ui.stream_delta("Hel")
+    ui._last = 0.0
+    ui.stream_delta("lo")
+    ui.thinking_delta("hmm")
+    ui.tool_delta("write_file", 2500)
+    assert ui.tool == "write_file is preparing · 2 KB"
+    ui.tool_delta("write_file", 10)
+    assert ui.tool == "write_file is preparing"
+    ui.stream_reset()
+    assert ui.text == "" and events[-1]["text"] == ""
+    ui.stream_end("Hello", "model")
+    assert (ui.text, ui.think, ui.tool) == ("", "", "")
+    assert all(e["type"] == "team_live" and e["name"] == "a" for e in events)
+    assert any(e["text"] == "Hello" for e in events)
+
+
+def test_member_ui_live_survives_a_publisher_that_raises(team):
+    def broken(event):
+        raise RuntimeError("screen gone")
+
+    team.publish = broken
+    ui = team_mod.MemberUI(team, _member(team, "a", status="running"))
+    ui.stream_start()  # must not raise
+
+
+def test_usage_total_adds_up_the_cost_of_every_agent(team):
+    team._use("a", {"prompt_tokens": 10, "completion_tokens": 1, "cost": 0.5})
+    team._use("b", {"prompt_tokens": 5, "completion_tokens": 2, "cost": 0.25})
+    team._use("c", {"prompt_tokens": 1})
+    assert team.usage_total() == {"in": 16, "out": 3, "cost": 0.75}
+
+
+def test_nudge_and_plan_nudge_stay_quiet_in_a_finished_project_or_with_an_open_question(team):
+    team.finished = True
+    assert team._nudge() == ""
+    team.finished = False
+    team.questions.append({"text": "Which database?"})
+    _member(team, "a", status="review")
+    assert team._nudge() == ""
+    team.members.clear()
+    team._lead_turns = 1
+    assert team._plan_nudge() == "" and team._plan_nudges == 0
+
+
+def test_status_text_lists_the_open_questions_to_the_user(team):
+    _member(team, "a", status="queued", after=["b"], branch="alice-team/a", last="read_file")
+    team.questions.append({"text": "Which database?"})
+    team.questions.append({"text": "Old one", "answer": "yes"})
+    text = team.status_text()
+    assert "a [queued, auto, 0 steps" in text and " after: b branch=alice-team/a last: read_file" in text
+    assert text.endswith("Open questions to the user: Which database?")
+
+
+def test_screens_are_off_when_the_setting_says_so(team):
+    team.parent_ctx.config.agent["team_screenshots"] = False
+    assert team._screens("final", "", None) == {}
+
+
+def test_diff_skips_a_file_that_is_back_to_its_original(team):
+    f = team.cwd / "same.py"
+    f.write_text("print(1)\n", encoding="utf-8")
+    _member(team, "a", originals={str(f): "print(1)\n"})
+    assert "same.py" not in team.diff("a")
+
+
+@pytest.mark.parametrize("msg", ["I reached the step limit (40) and the job is half done.", "step limit reached",
+                                 "Adım sınırına (40) ulaştım, iş yarıda kaldı.", "adım limiti doldu"])
+def test_member_ui_notes_when_the_agent_hit_its_step_limit(team, msg):
+    m = _member(team, "a", status="running")
+    team_mod.MemberUI(team, m).info(msg)
+    assert m.limit_hit
