@@ -165,7 +165,7 @@ def test_correction_undoes_the_last_voice_print_update(quiet_voice_log):
     va, corrections = _woke_va(speaker_gate=gate)
     va._corrected("sana demedim")
     assert gate.forgot == 1 and corrections == ["sana demedim"]
-    assert any("geri alındı" in line for line in quiet_voice_log)
+    assert any("voice sample was undone" in line for line in quiet_voice_log)
 
 
 def test_correction_hook_error_does_not_break_listening(quiet_voice_log):
@@ -314,7 +314,7 @@ def test_another_speakers_voice_is_dropped_before_transcription(quiet_voice_log)
     assert stt.calls == 0 and stt.wake_gate.calls == 0 and agent.turns == []
     d = va.decision
     assert d["reason"] == "ses_izi" and d["spk"] == 0.1 and d["thr"] == 0.45
-    assert any("başka biri" in line for line in quiet_voice_log)
+    assert any("someone else spoke" in line for line in quiet_voice_log)
 
 
 def test_stt_failure_is_recorded():
@@ -439,3 +439,13 @@ def test_voice_agent_builds_its_own_speaker_when_none_is_given(tmp_path, monkeyp
     monkeypatch.setattr(A, "Speaker", MadeSpeaker)
     _agent, speaker, _ctx = build_voice_agent(_cfg(), None, cwd=tmp_path)
     assert made == [speaker] and speaker.tts is tts and tts.warmed
+
+
+def test_wake_gate_time_is_written_in_english():
+    # #480: "woke [base 1.20s, 0.80 wait]: ..." is what the night report and mood readers see now.
+    from types import SimpleNamespace
+
+    from alice.voice.assistant import _gate_time
+
+    assert _gate_time(SimpleNamespace(model_name="base", last_seconds=1.2, last_wait=0.8)) == "base 1.20s, 0.80 wait"
+    assert _gate_time(SimpleNamespace(model_name="base", last_seconds=0.5, last_wait=None)) == "base 0.50s"

@@ -503,7 +503,7 @@ def test_assistant_retries_mic_open_and_reports_clearly(monkeypatch):
     t.join(5)
     assert not t.is_alive() and tries[0] == 3 and mic.exited
     assert sum("could not open the microphone" in e for e in emitted) == 1  # announced once, retried silently
-    assert any("mikrofon açıldı" in m for m in logs)
+    assert any("microphone opened" in m for m in logs)
 
 
 def test_assistant_reports_missing_sounddevice(monkeypatch):
