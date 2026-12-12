@@ -32,6 +32,12 @@ def test_the_lesson_file_keeps_the_best_scored_newest_lessons(tmp_path, monkeypa
     assert [r["do"] for r in sess.lessons()] == ["Old rule.", "Newest rule."]
 
 
+def test_lessons_added_in_the_same_clock_tick_still_keep_the_newest(tmp_path, monkeypatch):
+    # Windows' clock moves in ~16 ms steps: every lesson below gets the same ts.
+    monkeypatch.setattr(game_mod.time, "time", lambda: 1_700_000_000.0)
+    test_the_lesson_file_keeps_the_best_scored_newest_lessons(tmp_path, monkeypatch)
+
+
 def test_malformed_new_lessons_are_skipped(tmp_path):
     sess = GameSession.open(tmp_path, "Klondike")
     done = sess.apply({"add": ["Click Draw", {"trigger": "Draw"}, {"do": "   "}, {"do": "Click Draw."}]},
