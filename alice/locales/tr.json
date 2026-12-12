@@ -3363,6 +3363,7 @@
  "{label}: the session ended; connect again: alice connect {name}": "{label}: oturum bitti, tekrar bağlan: alice connect {name}",
  "{match} is using {value:.0f} MB of memory and it isn't going down.": "{match} {value:.0f} MB bellek kullanıyor ve düşmüyor.",
  "{message} — restarting ALICE": "{message} — ALICE yeniden başlatılıyor",
+ "{method} did not answer": "{method} cevap vermedi",
  "{model} (not tested)": "{model} (test edilmedi)",
  "{model} not working: {error}; falling back to keyword search": "{model} çalışmıyor: {error}; kelime aramasına düşülüyor",
  "{model} │ mode: {mode} │ context {used}/{window} │ today {req} requests │ decider: {dec} │ {cwd}": "{model} │ izin: {mode} │ context {used}/{window} │ bugün {req} istek │ karar: {dec} │ {cwd}",
