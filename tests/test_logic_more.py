@@ -949,6 +949,27 @@ def test_cli_capture_runs_headless_browser(monkeypatch):
     assert not any(a.startswith("--proxy-server") for a in cmds[0])  # no proxy server is used for a local site
 
 
+def test_cli_capture_keeps_an_image_written_just_before_the_browser_exits(monkeypatch):
+    # The browser writes the image and exits between two checks: the shot must not be dropped (macOS CI, Dec 12).
+    png = b"\x89PNG" + b"0" * 2000
+
+    class Proc:  # the image appears only at the moment the exit is noticed
+        def __init__(self, cmd, **kw):
+            self.shot = Path(next(a for a in cmd if a.startswith("--screenshot=")).split("=", 1)[1])
+
+        def poll(self):
+            self.shot.write_bytes(png)
+            return 0
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(site, "browser_exe", lambda: "chrome")
+    monkeypatch.setattr(site.subprocess, "Popen", Proc)
+    out = site._cli_capture("http://127.0.0.1:5000/", timeout=5)
+    assert set(out) == {"masaüstü", "telefon"}
+
+
 def test_cli_capture_timeout_and_no_browser(monkeypatch):
     monkeypatch.setattr(site, "browser_exe", lambda: "")
     assert site._cli_capture("https://x") == {}

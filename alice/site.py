@@ -255,8 +255,11 @@ def _cli_capture(url: str, timeout: float = 20.0, settle: int = 600,
         sizes: dict[str, int] = {}
         while jobs and time.monotonic() < deadline:
             for name, png, proc in list(jobs):
+                # Ask whether it exited before looking at the file: a browser that writes the image and exits between
+                # the two checks would otherwise count as finished with no image (seen on slow macOS runners).
+                exited = proc.poll() is not None
                 size = png.stat().st_size if png.is_file() else 0
-                done = proc.poll() is not None or (size > 1000 and sizes.get(name) == size)  # size stopped changing
+                done = exited or (size > 1000 and sizes.get(name) == size)  # size stopped changing
                 sizes[name] = size
                 if done:
                     jobs.remove((name, png, proc))
