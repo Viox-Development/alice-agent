@@ -24,7 +24,7 @@ IS_WIN = sys.platform == "win32"
 SCREEN_W = 1280          # screen width sent to the phone
 SCREEN_QUALITY = 62
 SCREEN_MIN_GAP = 0.35    # s: the screen is captured at most this often (if several phones ask at once)
-_screen_cache: dict[str, Any] = {"at": 0.0, "jpg": b""}
+_screen_cache: dict[str, Any] = {"at": 0.0, "jpg": b"", "monitor": None}
 PHONE_SKIP_KINDS = ("mode", "flight", "sam")  # events not sent to the phone (mode changes, in-game warnings)
 NOW_CACHE = 30.0         # s: the "şu an" (now) state computed from flight history (~1 s to compute) is at most this old
 _now_cache: dict[str, Any] = {"at": -1e9, "now": {}}
@@ -170,7 +170,8 @@ def windows() -> list[dict[str, Any]]:
 def screen_jpeg(monitor: int = 1) -> bytes:
     """Downscaled screen. The HUD and ALICE's own windows stay out of the image (excluded from the screenshot)."""
     now = time.monotonic()
-    if now - _screen_cache["at"] < SCREEN_MIN_GAP and _screen_cache["jpg"]:
+    # The cached image is reused only for the same monitor: two phones watching different screens get their own.
+    if now - _screen_cache["at"] < SCREEN_MIN_GAP and _screen_cache["jpg"] and _screen_cache["monitor"] == monitor:
         return _screen_cache["jpg"]
     from alice.tools.imaging import screen_capture
     from PIL import Image
@@ -183,7 +184,7 @@ def screen_jpeg(monitor: int = 1) -> bytes:
         img = img.resize((SCREEN_W, round(img.height * SCREEN_W / img.width)), Image.BILINEAR)
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=SCREEN_QUALITY, optimize=False)
-    _screen_cache.update(at=now, jpg=buf.getvalue())
+    _screen_cache.update(at=now, jpg=buf.getvalue(), monitor=monitor)
     return _screen_cache["jpg"]
 
 
@@ -201,9 +202,10 @@ def apps(limit: int = 400) -> list[str]:
 
 
 def _linux_pc(fn) -> str:
-    """Lock/sleep on Linux through alice.home.pc (loginctl, systemctl); other systems are not supported."""
-    if not sys.platform.startswith("linux"):
-        raise ValueError("sadece Windows ve Linux")
+    """Lock/sleep on Linux and macOS through alice.home.pc (loginctl/systemctl, pmset); other systems are not
+    supported."""
+    if not sys.platform.startswith(("linux", "darwin")):
+        raise ValueError("lock and sleep work only on Windows, macOS and Linux")
     try:
         return fn()
     except (RuntimeError, OSError) as e:
@@ -228,7 +230,9 @@ def _sleep() -> str:
         return _linux_pc(pc.suspend)
     import ctypes
 
-    ctypes.windll.powrprof.SetSuspendState(0, 0, 0)
+    # Returns 0 when Windows refuses (e.g. a policy or a driver blocks sleep); the phone must not say it worked.
+    if not ctypes.windll.powrprof.SetSuspendState(0, 0, 0):
+        raise ValueError(_("Windows refused the sleep request"))
     return _("going to sleep")
 
 

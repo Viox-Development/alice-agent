@@ -54,11 +54,15 @@ def settings() -> dict[str, str] | None:
 def save_settings(url: str, key: str) -> None:
     p = settings_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"url": url.rstrip("/"), "key": key}, indent=2), encoding="utf-8")
+    # The key is written into a file that is private from the start: writing first and chmod-ing after left it
+    # readable by every local user (umask 022 gives 0644) for that moment, or for good when chmod failed.
     try:
-        p.chmod(0o600)
+        p.chmod(0o600)  # an existing file from an older version may be 0644: tighten it before the key goes in
     except OSError:
-        pass  # Windows: chmod is not supported; the file is in the user's folder
+        pass  # missing yet, or Windows (no chmod); the file is in the user's folder
+    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(json.dumps({"url": url.rstrip("/"), "key": key}, indent=2))
     _hide(p)
 
 
@@ -184,13 +188,22 @@ class RelayClient:
             m = json.loads(raw)
         except ValueError:
             return
+        if not isinstance(m, dict):  # a stray message must not drop the link and every pending request with it
+            return
         kind, rid = m.get("t"), str(m.get("rid") or "")
         if kind == "req":
             self._reqs[rid] = _Req(rid, str(m.get("m") or "GET"), str(m.get("p") or "/"), dict(m.get("h") or {}))
         elif kind == "body":
             r = self._reqs.get(rid)
             if r is not None:
-                r.body += base64.b64decode(str(m.get("b") or ""))
+                try:
+                    r.body += base64.b64decode(str(m.get("b") or ""), validate=True)
+                except ValueError:  # broken chunk: this request can't be forwarded as sent
+                    self._reqs.pop(rid, None)
+                    self._send({"t": "head", "rid": rid, "s": 400, "h": {"Content-Type": "application/json"}})
+                    self._send({"t": "data", "rid": rid, "b": base64.b64encode(
+                        json.dumps({"ok": False, "error": "bad request body"}).encode()).decode()})
+                    self._send({"t": "end", "rid": rid})
         elif kind == "bend":
             r = self._reqs.get(rid)
             if r is not None:
@@ -214,20 +227,24 @@ class RelayClient:
         stream = r.path.split("?", 1)[0] in STREAM_PATHS
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=None if stream else 120)
         r.conn = conn
+        head_sent = False
         try:
             headers = {k: v for k, v in r.headers.items() if k.lower() not in ("content-length",)}
             conn.request(r.method, r.path, body=bytes(r.body) if r.body else None, headers=headers)
             resp = conn.getresponse()
             self._send({"t": "head", "rid": r.rid, "s": resp.status,
                         "h": {k: v for k, v in resp.getheaders() if k.lower() not in ("content-length", "connection")}})
+            head_sent = True
             while not r.cancelled:
                 data = resp.read1(CHUNK) if stream else resp.read(CHUNK)
                 if not data:
                     break
                 if not self._send({"t": "data", "rid": r.rid, "b": base64.b64encode(data).decode()}):
                     break
-        except Exception as e:  # noqa: BLE001 - local server did not respond
-            if not r.cancelled:
+        except Exception as e:  # noqa: BLE001 - local server did not respond, or stopped mid-answer
+            # Once the head is out the status can't change: a 502 head is ignored by the relay and its JSON would
+            # be appended to the body that already started (an image or event stream ending in an error text).
+            if not r.cancelled and not head_sent:
                 self._send({"t": "head", "rid": r.rid, "s": 502, "h": {"Content-Type": "application/json"}})
                 self._send({"t": "data", "rid": r.rid, "b": base64.b64encode(
                     json.dumps({"ok": False, "error": f"bilgisayar: {e}"}).encode()).decode()})
