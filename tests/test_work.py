@@ -61,3 +61,60 @@ def test_list_tasks_reads_state_steps_and_answer(tmp_path):
     assert rows[0]["summary"] == "Done: the note is on the desktop." and rows[0]["parent"] == "main"
     assert work.list_tasks(meta, {"t1"}, sessions)[0]["state"] == "running"
     assert {r["id"] for r in work.list_tasks(meta, set(), sessions, include_archived=True)} == {"t1", "t2"}
+
+
+def test_day_cards_are_due_once_a_day(monkeypatch):
+    import time as _t
+
+    morning = _t.mktime((2026, 12, 13, 8, 30, 0, 0, 0, -1))
+    afternoon = _t.mktime((2026, 12, 13, 14, 0, 0, 0, 0, -1))
+    night = _t.mktime((2026, 12, 13, 3, 0, 0, 0, 0, -1))
+    assert work.due_cards(night) == []
+    assert work.due_cards(morning) == ["brief"]
+    assert work.due_cards(afternoon) == ["brief", "tool"]
+    monkeypatch.setattr(work, "_day", lambda ts=None: "2026-12-13")
+    work.add_card("s1", 3, "brief", {"title": "Hey"})
+    assert work.due_cards(afternoon) == ["tool"]
+    work.add_card("s1", 5, "tool", {"key": "task"})
+    assert work.due_cards(afternoon) == []
+
+
+def test_tool_of_the_day_goes_round_and_answers_stick():
+    i, t = work.next_tool()
+    assert i == 0 and t["key"] == work.TOOLS_OF_DAY[0]["key"]
+    card = work.add_card("s1", 2, "tool", {"key": t["key"]})
+    assert work.next_tool()[0] == 1
+    assert work.answer_card(card["id"], "  Not   now ")["answer"] == "Not now"
+    assert work.feed_for("s1")[0]["answer"] == "Not now"
+    assert work.feed_for("other") == []
+    assert work.answer_card("nope", "x") is None
+
+
+def test_greeting_follows_the_hour():
+    import time as _t
+
+    assert work.greeting("Hayat", _t.mktime((2026, 12, 13, 8, 0, 0, 0, 0, -1))).endswith(" Hayat")
+    assert work.greeting("", _t.mktime((2026, 12, 13, 20, 0, 0, 0, 0, -1))) != work.greeting(
+        "", _t.mktime((2026, 12, 13, 8, 0, 0, 0, 0, -1)))
+
+
+def test_cards_sit_after_the_messages_they_followed():
+    from alice.app.server import display_history
+
+    msgs = [{"role": "system", "content": ""}, {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "hello"}, {"role": "user", "content": "more"},
+            {"role": "assistant", "content": "ok"}]
+    cards = [{"id": "b", "kind": "brief", "after": 3, "ts": 1}, {"id": "t", "kind": "tool", "after": 99, "ts": 2}]
+    items = display_history(msgs, cards=cards)
+    kinds = [(it["type"], it.get("card", {}).get("id")) for it in items]
+    assert kinds == [("user", None), ("assistant", None), ("card", "b"), ("user", None), ("assistant", None),
+                     ("card", "t")]
+
+
+def test_everything_is_one_main_chat():
+    assert work.main_sid() == ""
+    meta = {"c1": {"channel": {"purpose": "x"}}, "t1": {"task": {"parent": "m"}}}
+    assert work.pick_main(["c1", "t1", "s9", "s1"], meta) == "s9"  # newest plain chat
+    assert work.pick_main(["c1"], meta) == ""
+    work.set_main("s9")
+    assert work.main_sid() == "s9"

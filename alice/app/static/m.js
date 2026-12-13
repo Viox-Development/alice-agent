@@ -562,6 +562,9 @@ function finishSteps() { showTyping(false); closeSteps(); }
 let allHistoryItems = [];
 let historyRenderCount = 80;
 
+// Everything's day cards (morning brief, tool of the day) and suggestion cards: dm.js draws them
+// eslint-disable-next-line no-unused-vars
+function cardNode(card) { return null; }
 function renderHistoryBatch(items) {
   const msgs = $("#msgs");
   if (!msgs) return;
@@ -590,6 +593,7 @@ function renderHistoryBatch(items) {
     else if (it.type === "assistant") { closeSteps(); if (it.text) addNode(el("div", "a")).innerHTML = md(it.text); }
     else if (it.type === "tool") { stepStart(null, it.name, it.summary); stepEnd(null, it.name, it.is_error); }
     else if (it.type === "info" && /hata|başarısız/i.test(it.text || "")) addNode(el("div", "note err", it.text));
+    else if (it.type === "card") { closeSteps(); const n = cardNode(it.card); if (n) addNode(n); }
   }
   if (S.steps) { S.steps._t1 = 0; updateSteps(S.steps); S.steps = null; }
   $$(".steps", msgs).forEach((b) => { b._t1 = 0; updateSteps(b); });

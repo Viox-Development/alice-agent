@@ -182,3 +182,147 @@ def list_tasks(meta: dict[str, dict[str, Any]], running: set[str], sessions_dir:
                      "summary": " ".join(last.split())[:400], "archived": t.get("archived") or 0})
     rows.sort(key=lambda r: r["updated"], reverse=True)
     return rows
+
+
+# ----------------------------------------------------------------------- Everything: Duet's day cards
+# The main chat gets two cards a day, like Duet's: in the morning a brief (greeting, what is waiting today), in the
+# afternoon "Tool of the day" (one thing ALICE can do, with a card to try it). A card belongs to the chat that was in
+# front when it was made and sits after the messages that chat had then ("after"), so it keeps its place on reload.
+# Kept in ~/.alice/feed.json; the model never sees them.
+MAX_FEED = 200
+BRIEF_HOUR, TOOL_HOUR = 5, 13
+
+# One a day, in this order. "go" opens a page of the app; "send" sends the sentence to ALICE in the main chat.
+TOOLS_OF_DAY: list[dict[str, str]] = [
+    {"key": "task", "icon": "tasks",
+     "line": "Hand ALICE a long job and let her finish it in the background",
+     "title": "Give ALICE your first task",
+     "body": "Write a job that takes several steps on Create. ALICE starts it in Tasks and tells you when it is ready.",
+     "go": "create"},
+    {"key": "create", "icon": "create",
+     "line": "Have ALICE make documents and files for you",
+     "title": "Get a ready-to-use file",
+     "body": "Ask for a note, a table or a document: ALICE makes the file and keeps it on Create for you.",
+     "send": "Make me a one-page Markdown study plan for this week and send me the file"},
+    {"key": "schedule", "icon": "clock",
+     "line": "Let the jobs that repeat run on their own",
+     "title": "Get a summary every morning",
+     "body": "ALICE can do a job at the time you choose, every day or once, without you asking again.",
+     "send": "Every weekday at 08:00, prepare my morning summary"},
+    {"key": "channel", "icon": "channel",
+     "line": "Keep each topic in its own room",
+     "title": "Open a channel for a topic",
+     "body": "A channel is a chat for one topic with its own purpose; your main chat stays as it is.",
+     "go": "channels"},
+    {"key": "research", "icon": "globe",
+     "line": "Have ALICE research the web and sum it up",
+     "title": "Get today's news in three lines",
+     "body": "ALICE reads the pages herself and brings you only what matters, with the sources.",
+     "send": "Summarize the three most important technology news of today, with their sources"},
+    {"key": "memory", "icon": "memory",
+     "line": "ALICE remembers what matters to you",
+     "title": "See what ALICE knows about you",
+     "body": "ALICE keeps the people, projects and preferences you tell her. Ask what she remembers and fix what is wrong.",
+     "send": "What do you remember about me? Show it as a short list"},
+    {"key": "phone", "icon": "phone",
+     "line": "Talk to ALICE from your phone too",
+     "title": "Open ALICE on your phone",
+     "body": "The same chats, tasks and files are on your phone; connecting takes one QR code.",
+     "go": "phone"},
+    {"key": "voice", "icon": "mic",
+     "line": "Talk to ALICE by voice when your hands are busy",
+     "title": "Say it instead of typing",
+     "body": "Hold the microphone in the message box and speak; ALICE writes it and answers.",
+     "go": "voice"},
+]
+
+
+def _day(ts: float | None = None) -> str:
+    return time.strftime("%Y-%m-%d", time.localtime(ts or time.time()))
+
+
+def feed_for(sid: str) -> list[dict[str, Any]]:
+    return [r for r in _load("feed.json") if r.get("sid") == sid]
+
+
+def add_card(sid: str, after: int, kind: str, data: dict[str, Any]) -> dict[str, Any]:
+    with _lock:
+        rows = _load("feed.json")
+        row = {"id": secrets.token_hex(4), "sid": sid, "after": int(after), "ts": time.time(), "day": _day(),
+               "kind": kind, **data}
+        rows.append(row)
+        _save("feed.json", rows[-MAX_FEED:])
+        return row
+
+
+def answer_card(cid: str, choice: str) -> dict[str, Any] | None:
+    with _lock:
+        rows = _load("feed.json")
+        row = next((r for r in rows if r.get("id") == cid), None)
+        if row is None:
+            return None
+        row["answer"] = " ".join(choice.split())[:80]
+        row["answered"] = time.time()
+        _save("feed.json", rows)
+        return row
+
+
+def due_cards(now: float | None = None) -> list[str]:
+    """The day cards that should be made now: the brief from early morning, the tool of the day from the afternoon."""
+    now = now or time.time()
+    hour = time.localtime(now).tm_hour
+    today = {r.get("kind") for r in _load("feed.json") if r.get("day") == _day(now)}
+    out = []
+    if hour >= BRIEF_HOUR and "brief" not in today:
+        out.append("brief")
+    if hour >= TOOL_HOUR and "tool" not in today:
+        out.append("tool")
+    return out
+
+
+def next_tool() -> tuple[int, dict[str, str]]:
+    """Today's tool: the next one in the list after the ones already shown (it starts again after the last)."""
+    shown = sum(1 for r in _load("feed.json") if r.get("kind") == "tool")
+    i = shown % len(TOOLS_OF_DAY)
+    return i, TOOLS_OF_DAY[i]
+
+
+def greeting(name: str, now: float | None = None) -> str:
+    from alice.i18n import _
+
+    hour = time.localtime(now or time.time()).tm_hour
+    if 5 <= hour < 12:
+        g = _("Hey, good morning")
+    elif 12 <= hour < 18:
+        g = _("Hey, good afternoon")
+    elif 18 <= hour < 23:
+        g = _("Hey, good evening")
+    else:
+        g = _("Hey, good night")
+    return f"{g} {name}".strip()
+
+
+# ----------------------------------------------------------------------- Everything: the one main chat
+# Duet's Everything is a single chat that never ends: ALICE opens it at every start (not a new chat), it is not listed
+# under Sessions, and the day cards go there. Its id is kept in ~/.alice/main.json.
+def main_sid() -> str:
+    try:
+        data = json.loads((alice_home() / "main.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return str(data.get("sid") or "") if isinstance(data, dict) else ""
+
+
+def set_main(sid: str) -> None:
+    path = alice_home() / "main.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"sid": sid, "ts": time.time()}), encoding="utf-8")
+
+
+def pick_main(sessions: list[str], meta: dict[str, dict[str, Any]]) -> str:
+    """The first time: the newest chat that is neither a channel nor a task (the one the user was writing in)."""
+    for sid in sessions:
+        m = meta.get(sid) or {}
+        if not m.get("channel") and not m.get("task"):
+            return sid
+    return ""

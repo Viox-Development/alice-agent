@@ -684,7 +684,8 @@ class SuggestTask(Tool):
         publish = ctx.state.get("publish")
         if callable(publish):
             publish({"type": "work"})
-        return ToolResult(f"Suggested (the user sees it in Tasks > Suggested): {row['title']}")
+        return ToolResult(f"Suggested (the user sees it in Tasks > Suggested): {row['title']}",
+                          card={"kind": "suggestion", "id": row["id"], "title": row["title"], "why": row.get("why", "")})
 
 
 class NextStep(Tool):

@@ -638,3 +638,72 @@ html:root, html:root[data-theme] { --accent: var(--d-fill-primary); --accent-ink
 .d-file-btn:hover { background: var(--d-ghost-hover, rgba(0, 0, 0, .05)); }
 .d-file-icon { display: grid; place-items: center; width: 30px; padding: 0; }
 .d-file-icon svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.7; }
+
+/* ================================================================== Everything: Duet's day cards */
+.d-card-row.d-card-tight { padding-top: calc(var(--spacing) * 2); }
+.d-card-cells { max-width: var(--messages-card-max-w, var(--container-md)); }
+.d-brief {
+  padding: var(--messages-bubble-pad-x, calc(var(--spacing) * 3.5));
+  border-radius: var(--messages-bubble-radius, 1.125rem);
+  max-width: min(100%, 40rem);
+}
+.d-brief-pic { width: 56px; height: 56px; display: flex; align-items: center; justify-content: flex-start; color: var(--cds-text-primary); }
+.d-brief-pic svg { width: 34px; height: 34px; stroke-width: 1.4; }
+.d-brief-prose > :first-child { margin-top: 0; }
+.d-brief-prose > :last-child { margin-bottom: 0; }
+.d-brief-prose :is(p, ul, ol) + :is(p, ul, ol) { margin-top: 1rem; }
+.d-tod {
+  align-self: flex-start;
+  max-width: min(89%, 26rem);
+  border-radius: var(--messages-bubble-radius, 1.125rem);
+}
+.d-tod-track { display: flex; align-items: center; margin-top: 1rem; height: 33px; }
+.d-tod-line { flex: 1; height: 3px; border-radius: 9px; background: var(--cds-fill-control); min-width: 6px; }
+.d-tod-line.on { background: var(--cds-chart-sequential-3, var(--cds-fill-accent)); }
+.d-tod-dot { flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; }
+.d-tod-dot.later { width: 10px; height: 10px; background: var(--cds-fill-control); }
+.d-tod-dot.past {
+  width: 26px; height: 26px;
+  background: color-mix(in srgb, var(--cds-chart-sequential-3, var(--cds-fill-accent)) 22%, transparent);
+  color: var(--cds-text-primary);
+}
+.d-tod-dot.today { width: 33px; height: 33px; background: var(--cds-text-primary); color: var(--cds-page-bg, #fff); }
+.d-tod-dot svg { width: 14px; height: 14px; }
+.d-tod-dot.today svg { width: 17px; height: 17px; }
+.d-try {
+  align-self: flex-start;
+  display: flex; flex-direction: column; gap: calc(var(--spacing) * 1);
+  padding: calc(var(--spacing) * 4);
+  max-width: min(100%, 28rem);
+  box-shadow: inset 0 0 0 1px var(--cds-border, var(--cds-fill-control));
+}
+.d-try-title { font-weight: 500; }
+.d-card-acts { display: flex; gap: calc(var(--spacing) * 2); margin-top: calc(var(--spacing) * 2); flex-wrap: wrap; }
+.d-choice { padding-top: calc(var(--spacing) * 3); }
+.d-pills { padding-top: calc(var(--spacing) * 3); }
+.d-pills-row { overflow-x: auto; scrollbar-width: none; padding: 2px; }
+.d-pill .btn { border-radius: 999px; }
+#micBtn.d-pulse { animation: d-pulse 1s ease-in-out 4; border-radius: 999px; }
+@keyframes d-pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--cds-fill-accent) 35%, transparent); } }
+
+/* ================================================================== quota: Duet's limit line over the message box */
+.d-quota { display: flex; align-items: center; gap: 6px; padding: 4px 6px 6px; min-width: 0; }
+.d-quota-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.d-quota-x { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px;
+  border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+.d-quota-x:hover { background: var(--cds-fill-control); }
+.d-quota-x svg { width: 14px; height: 14px; }
+.pv-office { grid-column: 1 / -1; display: block; box-sizing: border-box; width: 100%; max-width: 46rem; margin: 0 auto; padding: 12px 8px 24px;
+  color: var(--cds-text-primary); font-size: 15px; line-height: 1.6; }
+.pv-office :is(h1, h2, h3, h4, h5, h6) { color: var(--cds-text-primary); font-weight: 600; line-height: 1.3; margin: 1.4em 0 0.5em; }
+.pv-office h1 { font-size: 1.6em; }
+.pv-office h2 { font-size: 1.3em; }
+.pv-office h3 { font-size: 1.12em; }
+.pv-office > :first-child { margin-top: 0; }
+.pv-office p { margin: 0 0 0.75em; color: var(--cds-text-primary); }
+.pv-office ul { list-style: disc; padding-left: 1.5em; margin: 0 0 0.9em; }
+.pv-office li { margin: 0.2em 0; color: var(--cds-text-primary); }
+.pv-office strong { font-weight: 600; }
+.pv-office table { border-collapse: collapse; margin: 0.75rem 0; }
+.pv-office td { border: 1px solid var(--cds-border, var(--cds-fill-control)); padding: 4px 8px; vertical-align: top; }
+.pv-office section.slide { padding: 0.5rem 0 1rem; border-bottom: 1px solid var(--cds-fill-control); }

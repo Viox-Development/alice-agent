@@ -29,6 +29,7 @@ from urllib.parse import parse_qs, urlparse
 from alice import __version__
 from alice import session as sess
 from alice.agent import Agent, parse_args
+from alice.app.office_preview import OFFICE_EXT, OfficeError, office_html
 from alice.config import Config, alice_home
 from alice.decider import Decider
 from alice.i18n import _, pick
@@ -244,13 +245,17 @@ def _user_text(m: dict[str, Any]) -> str:
 
 
 def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None = None,
-                    archive: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+                    archive: list[dict[str, Any]] | None = None,
+                    cards: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Convert message history into items that the UI can render. User messages carry their indices
     in the agent history (mi) for rewinding.
 
     archive: old messages evicted from context by summarization (see session.archive). Prepended to the front;
-    they have no index because they are not in agent history (cannot be rewound)."""
+    they have no index because they are not in agent history (cannot be rewound).
+
+    cards: Everything's day cards (work.feed_for), each placed after the first `after` messages."""
     items: list[dict[str, Any]] = []
+    waiting = sorted(cards or [], key=lambda c: (int(c.get("after") or 0), c.get("ts") or 0))
     if archive:
         items = [{k: v for k, v in it.items() if k != "mi"} for it in display_history([{"role": "system"}, *archive], tools)]
     results = {m.get("tool_call_id"): m.get("content", "") for m in messages if m.get("role") == "tool"}
@@ -261,6 +266,8 @@ def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None
         for m in extras.values():
             SENT_FILES.update(str(f.get("path")) for f in m.get("_files") or [] if f.get("path"))
     for i, m in enumerate(messages):
+        while waiting and int(waiting[0].get("after") or 0) <= i:
+            items.append({"type": "card", "card": waiting.pop(0)})
         role = m.get("role")
         content = m.get("content")
         if role == "user":
@@ -286,6 +293,7 @@ def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None
                               "text": res, "is_error": res.startswith(("ERROR:", "HATA:")),
                               "files": (extras.get(tc["id"]) or {}).get("_files") or [],
                               "card": (extras.get(tc["id"]) or {}).get("_card") or {}})
+    items.extend({"type": "card", "card": c} for c in waiting)
     return items
 
 
@@ -339,6 +347,32 @@ PREVIEW_IMAGE = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg
 PREVIEW_MAX = 400_000  # bytes: the head of larger text files is displayed
 
 
+def has_app(path: str) -> bool:
+    """Whether Windows has a program for this file type (no Office: .docx has none, and "Open" would end in a
+    text editor or a "how do you want to open this" box). Elsewhere the desktop always has an opener."""
+    if sys.platform != "win32":
+        return True
+    import winreg
+
+    ext = Path(path).suffix.lower()
+    if not ext:
+        return False
+    for root, key in ((winreg.HKEY_CURRENT_USER, rf"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\UserChoice"),
+                      (winreg.HKEY_CLASSES_ROOT, ext)):
+        try:
+            with winreg.OpenKey(root, key) as k:
+                prog = winreg.QueryValueEx(k, "ProgId" if "UserChoice" in key else "")[0]
+        except OSError:
+            continue
+        if prog:
+            try:
+                with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, rf"{prog}\shell"):
+                    return True
+            except OSError:
+                continue
+    return False
+
+
 def file_preview(path: str, allowed: set[str]) -> dict[str, Any]:
     """Preview of a file displayed to the user: text (markdown/code/csv/html) or image/PDF (base64)."""
     import base64
@@ -350,6 +384,11 @@ def file_preview(path: str, allowed: set[str]) -> dict[str, Any]:
         return {"ok": False, "error": _("file not found")}
     ext = p.suffix.lower()
     size = p.stat().st_size
+    if ext in OFFICE_EXT:  # Word / Excel / PowerPoint: read from the file's XML, shown as a page
+        try:
+            return {"ok": True, "kind": "office", "name": p.name, "html": office_html(p, _("Slide"))}
+        except OfficeError:
+            return {"ok": False, "error": _("this file could not be read; use Open")}
     if ext in PREVIEW_IMAGE or ext == ".pdf":
         if size > 15_000_000:
             return {"ok": False, "error": _("file is too large to preview")}
@@ -751,6 +790,26 @@ class AppState:
         # a closing chat should not terminate them; their tools should pass to subsequent chats as well.
         self.run_in_worker(self._attach_mcp)
         self._start_cliproxy()
+        self._open_main()
+
+    def _open_main(self) -> None:
+        """Everything is one chat: at start ALICE opens it instead of a new one (work.main_sid)."""
+        from alice import work
+
+        try:
+            sid = work.main_sid()
+            if not sid:  # the first time: the chat the user was writing in becomes Everything
+                files = sorted(sess.sessions_dir().glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True)
+                sid = work.pick_main([f.stem for f in files[:60]], sess.load_meta()) or self.chat.sid
+                work.set_main(sid)
+            if sid == self.chat.sid:
+                return
+            if (sess.sessions_dir() / f"{sid}.json").exists():
+                self.resume(sid)
+            else:  # Everything has no message yet (or its file was deleted): an empty chat under the same id
+                self.chat.switch_to(sid)
+        except Exception:  # noqa: BLE001 - a new chat is better than no app
+            log_error()
 
     def _watch_quota(self) -> None:
         """Notify once if subscription quota is about to run out (alice/quota_watch.py). [cliproxy] quota_warn = false
@@ -761,7 +820,9 @@ class AppState:
             if getattr(self, "_quota_watch", None) is None:
                 from alice.quota_watch import QuotaWatch
 
-                self._quota_watch = QuotaWatch(lambda s: self.bus.publish({"type": "info", "text": s}))
+                # its own event, not "info": the app shows it as one quiet line over the message box (Duet's
+                # limit notice), not as a note in the chat
+                self._quota_watch = QuotaWatch(lambda s: self.bus.publish({"type": "quota", "text": s}))
             self._quota_watch.maybe_check()
         except Exception:  # noqa: BLE001 - warning should not break turn completion
             pass
@@ -858,16 +919,20 @@ class AppState:
 
     def history_for(self, sid: str = "") -> list[dict[str, Any]]:
         """History to display: sid's live chat or record from disk; foreground chat if sid is not provided."""
+        from alice import work
+
         if not sid or sid == self.chat.sid:
-            return display_history(self.agent.messages, self.agent.tools, sess.load_archive(self.chat.sid))
+            return display_history(self.agent.messages, self.agent.tools, sess.load_archive(self.chat.sid),
+                                   work.feed_for(self.chat.sid))
         live = self.find_chat(sid)
         if live is not None:
-            return display_history(live.agent.messages, live.agent.tools, sess.load_archive(live.sid))
+            return display_history(live.agent.messages, live.agent.tools, sess.load_archive(live.sid),
+                                   work.feed_for(live.sid))
         loaded = sess.load(sid) if self._SID_RX.fullmatch(sid) else None
         if not loaded:
             return []
         return display_history([{"role": "system", "content": ""}, *loaded[1]], self.agent.tools,
-                               sess.load_archive(loaded[0]))
+                               sess.load_archive(loaded[0]), work.feed_for(loaded[0]))
 
     # ------------------------------------------------------------------ chat switching
     def _make_room(self) -> str | None:
@@ -1093,7 +1158,10 @@ class AppState:
 
     def status(self) -> dict[str, Any]:
         a = self.agent
+        from alice import work
+
         return {
+            "main": work.main_sid(),
             "version": __version__,
             # Selected model button (pinned model immediately); bottom bar shows model that actually served response.
             # Previously both were the serving model: newly selected model was not visible until the next response.
@@ -2309,6 +2377,123 @@ class AppState:
         self._recap_cache = (key, text)
         return {"text": text}
 
+    _feed_busy = False
+
+    def feed_tick(self) -> list[str]:
+        """Everything's day cards (Duet's morning brief and "Tool of the day"): the app asks when it shows the main
+        chat; whatever is due today is made in the background and arrives as a "card" event. Not while the chat in
+        front is working: the card would land in the middle of a turn."""
+        from alice import work
+
+        due = work.due_cards()
+        if not due or AppState._feed_busy or self.chat.busy or self.chat.working:
+            return []
+        if self.chat.sid != work.main_sid():  # the day cards belong to Everything, not a session, channel or task
+            return []
+        AppState._feed_busy = True
+        chat = self.chat
+
+        def run() -> None:
+            try:
+                for kind in due:
+                    data = self._brief_card() if kind == "brief" else self._tool_card()
+                    card = work.add_card(chat.sid, len(chat.agent.messages), kind, data)
+                    self.bus.publish({"type": "card", "card": card, "sid": chat.sid})
+            except Exception:  # noqa: BLE001 - no card today is better than a broken app
+                log_error()
+            finally:
+                AppState._feed_busy = False
+
+        threading.Thread(target=run, name="alice-day-cards", daemon=True).start()
+        return due
+
+    def _tool_card(self) -> dict[str, Any]:
+        from alice import work
+
+        i, t = work.next_tool()
+        return {"index": i, "total": len(work.TOOLS_OF_DAY), "key": t["key"], "icon": t["icon"],
+                "line": _(t["line"]), "title": _(t["title"]), "body": _(t["body"]),
+                "go": t.get("go", ""), "send": _(t["send"]) if t.get("send") else "",
+                "past": [x["icon"] for x in work.TOOLS_OF_DAY[:i]]}
+
+    def _brief_facts(self) -> dict[str, Any]:
+        """What is waiting today: tasks to review, running ones, suggestions, scheduled jobs, approvals."""
+        from alice import work
+
+        tasks = work.list_tasks(sess.load_meta(), set(self.running()), sess.sessions_dir())
+        facts: dict[str, Any] = {
+            "ready_for_review": [t["title"] for t in tasks if t["state"] == "ready"][:4],
+            "running": [t["title"] for t in tasks if t["state"] == "running"][:4],
+            "suggested": [g["title"] for g in work.list_suggestions()][:3],
+        }
+        try:  # agent teams: running ones, and finished ones from the last week that wait for a look
+            week = time.time() - 7 * 86400
+            for p in self.projects():
+                st, upd = p.get("status"), float(p.get("updated") or 0)
+                if st == "running":
+                    facts["running"].append(str(p.get("title") or ""))
+                elif st == "done" and upd >= week:
+                    facts["ready_for_review"].append(str(p.get("title") or ""))
+        except Exception:  # noqa: BLE001 - the brief goes on without the teams
+            pass
+        try:
+            view = self.tasks.view()
+            facts["scheduled"] = [f"{t.get('name')} ({t.get('when')})" for t in view.get("tasks") or []
+                                  if t.get("enabled", True)][:4]
+            facts["approvals_waiting"] = len(view.get("approvals") or [])
+        except Exception:  # noqa: BLE001 - the brief goes on without the scheduled jobs
+            pass
+        bcfg = (self.cfg.data.get("brief") or {}) if self.cfg else {}
+        day = (bcfg.get("days") or {}).get(["pazartesi", "salı", "çarşamba", "perşembe", "cuma", "cumartesi",
+                                            "pazar"][time.localtime().tm_wday])
+        if day:
+            facts["today"] = day
+        if bcfg.get("city"):
+            from alice.extras.brief import weather
+
+            facts["weather"] = weather(str(bcfg["city"]))
+        return facts
+
+    def _brief_card(self) -> dict[str, Any]:
+        """Duet's brief: a greeting, one or two warm sentences about the day, the things waiting as a short list."""
+        from alice import work
+
+        name = _profile_name() or _user_name()
+        facts = self._brief_facts()
+        lead, items, foot = "", [], ""
+        if any(facts.values()):
+            from alice import i18n
+
+            lang = i18n.LANGUAGE_NAMES.get(i18n.language(), i18n.language())
+            prompt = (f"Write the user's short morning card in {lang} (the app's language; the card's title and "
+                      "buttons are in it too), warm and plain, like a friend who keeps their day. JSON only: {\"lead\": \"one or two "
+                      "sentences: the main thing today\", \"items\": [{\"title\": \"short action\", \"body\": \"one or "
+                      "two sentences: where it stands, what to do\"}], \"foot\": \"optional one sentence\"}. At most 3 "
+                      "items, only from the facts, never invent. No greeting (it is shown above).\n\nFacts:\n"
+                      + json.dumps(facts, ensure_ascii=False))
+            try:
+                res = self.agent.router.chat("fast", [{"role": "user", "content": prompt}], max_tokens=500,
+                                             response_format={"type": "json_object"})
+                raw = res.text or ""
+                data = json.loads(raw[raw.find("{"): raw.rfind("}") + 1] or "{}")
+                lead = " ".join(str(data.get("lead") or "").split())[:400]
+                items = [{"title": " ".join(str(x.get("title") or "").split())[:100],
+                          "body": " ".join(str(x.get("body") or "").split())[:400]}
+                         for x in data.get("items") or [] if isinstance(x, dict) and x.get("title")][:3]
+                foot = " ".join(str(data.get("foot") or "").split())[:300]
+            except Exception:  # noqa: BLE001 - the plain card below
+                pass
+        if not lead:
+            ready, running = facts.get("ready_for_review") or [], facts.get("running") or []
+            if ready:
+                lead = _("{n} tasks are waiting for you to look at.", n=len(ready))
+                items = items or [{"title": t, "body": _("Ready for review in Tasks.")} for t in ready[:3]]
+            elif running:
+                lead = _("ALICE is still working on {n} tasks.", n=len(running))
+            else:
+                lead = _("Nothing is waiting for you today. Write what you want to get done and ALICE starts on it.")
+        return {"title": work.greeting(name), "lead": lead, "items": items, "foot": foot}
+
     def _side_question(self, chat: Any, question: str) -> None:
         """/btw: side question while work is ongoing. Answered with current conversation state (no tools);
         not saved to chat or memory, doesn't interrupt turn. Mostly read from cache due to shared prefix."""
@@ -2447,6 +2632,16 @@ class AppState:
         except OSError:
             pass  # saved again on the next turn
         return {"text": text, "restored": restored}
+
+
+def _profile_name() -> str:
+    """The user's name from ALICE's memory (profile.md: "- Name: ...")."""
+    try:
+        text = (alice_home() / "memory" / "profile.md").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    m = re.search(r"^\s*[-*]\s*(?:Name|İsim|Ad)\s*:\s*(.+)$", text, re.M | re.I)  # a list line, not the front matter
+    return m.group(1).strip().split()[0][:40] if m else ""
 
 
 def _user_name() -> str:
@@ -2722,6 +2917,9 @@ def make_handler(state: AppState):
                         updated = 0
                     rows.append({"id": i, "cwd": c, "title": t, "updated": updated})
                 meta = sess.load_meta()
+                from alice import work
+
+                main = work.main_sid()
                 listed = {r["id"] for r in rows}
                 for sid, m in meta.items():  # a channel stays in the rail however old it is
                     if isinstance(m, dict) and m.get("channel") and sid not in listed \
@@ -2736,6 +2934,8 @@ def make_handler(state: AppState):
                     if m.get("title"):
                         r["auto_title"], r["title"] = r["title"], m["title"]
                     r["pinned"] = bool(m.get("pinned"))
+                    if r["id"] == main:  # Everything: shown as Everything, not again under Sessions
+                        r["main"] = True
                     if isinstance(m.get("task"), dict):  # ALICE's task chat: listed in Tasks, not in Sessions
                         r["task"] = True
                 return self._json(rows)
@@ -2951,6 +3151,16 @@ def make_handler(state: AppState):
                 return self._json({"ok": False, "error": str(e)}, e.code)
             p = u.path
             try:
+                if p == "/api/feed/tick":
+                    return self._json({"ok": True, "making": state.feed_tick()})
+                if p == "/api/feed/answer":
+                    from alice import work
+
+                    row = work.answer_card(str(d.get("id") or ""), str(d.get("choice") or ""))
+                    if row is None:
+                        return self._json({"ok": False, "error": _("no such card")}, 404)
+                    state.bus.publish({"type": "card", "card": row, "sid": row.get("sid", "")})
+                    return self._json({"ok": True})
                 if p == "/api/work/action":
                     from alice import work
 
@@ -3160,6 +3370,9 @@ def make_handler(state: AppState):
                             else:
                                 subprocess.Popen(["xdg-open" if sys.platform != "darwin" else "open",
                                                   str(Path(path).parent)])
+                        elif not has_app(path):
+                            # no program for it on this computer: the app shows it itself (Preview)
+                            return self._json({"ok": False, "no_app": True, "error": _("no program on this computer opens this file")})
                         elif sys.platform == "win32":
                             os.startfile(path)  # type: ignore[attr-defined]
                         else:
@@ -3213,6 +3426,15 @@ def make_handler(state: AppState):
                         return self._json({"ok": True, "sid": sess.new_session_id(), **state.status()})
                     err = state.new_session()
                     return self._json({"ok": not err, "error": err, **state.status()}, 409 if err else 200)
+                if p == "/api/main":
+                    # Everything: make this chat the main one (the app's own choice when the old one is gone)
+                    from alice import work
+
+                    sid = str(d.get("id") or "").strip()
+                    if not sid:
+                        return self._json({"ok": False, "error": _("a chat ID is required")}, 400)
+                    work.set_main(sid)
+                    return self._json({"ok": True, **state.status()})
                 if p == "/api/resume":
                     sid = str(d.get("id") or "").strip()
                     if not sid:  # empty ID opened the latest chat (sess.load("")): not the requested chat

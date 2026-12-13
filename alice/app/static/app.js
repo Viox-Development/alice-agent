@@ -753,6 +753,7 @@ function finishTool(t, ev, live) {
   // the card disappeared with them.
   if (ev.files && ev.files.length) placeAfter(t, fileCards(ev.files));
   if (ev.card && ev.card.kind === "next_step") placeAfter(t, nextStepCard(ev.card, live));
+  if (ev.card && ev.card.kind === "suggestion") { const n = cardNode(ev.card); if (n) placeAfter(t, n); }
   if (ev.card && ev.card.kind === "usage") {
     const card = el("div", "usage-card");
     card.appendChild(renderUsage(ev.card));
@@ -776,7 +777,13 @@ const FILE_KIND = [
   [/\.(html?|css)$/i, "web", "#f97316"], [/\.(py|js|ts|json|toml|ya?ml|sh|ps1|sql|xml|ini|cfg)$/i, _("code"), "#60a5fa"],
   [/\.(zip|7z|rar|tar|gz)$/i, _("archive"), "#eab308"], [/\.(exe|msi|apk)$/i, "program", "#a78bfa"],
   [/\.(mp3|wav|ogg|flac|mp4|mkv|webm)$/i, _("media"), "#ec4899"]];
-const PREVIEWABLE = /\.(png|jpe?g|gif|webp|svg|bmp|pdf|md|markdown|txt|log|csv|tsv|json|py|js|ts|html?|css|toml|ya?ml|xml|sh|ps1|sql|ini|cfg)$/i;
+const PREVIEWABLE = /\.(png|jpe?g|gif|webp|svg|bmp|pdf|md|markdown|txt|log|csv|tsv|json|py|js|ts|html?|css|toml|ya?ml|xml|sh|ps1|sql|ini|cfg|docx|xlsx|pptx)$/i;
+// "Open": the computer's own program; when it has none for this type (no Office for a .docx), ALICE shows the file
+async function openFile(f) {
+  const r = await api("/api/reveal", { path: f.path });
+  if (r && r.no_app && PREVIEWABLE.test(f.name)) return previewFile(f);
+  if (r && !r.ok) toast(r.error || _("could not open"));
+}
 function fileKind(name) {
   for (const [rx, label, color] of FILE_KIND) if (rx.test(name)) return [label, color];
   return [_("file"), "var(--faint)"];
@@ -798,7 +805,7 @@ function fileCards(files) {
       acts.appendChild(pv);
     }
     const open = el("button", "btn ghost", _("Open"));
-    open.addEventListener("click", () => api("/api/reveal", { path: f.path }).then((r) => r && !r.ok && toast(r.error || _("could not open"))));
+    open.addEventListener("click", () => openFile(f));
     const folder = iconAct(IC.folder, _("Show in folder"), () => api("/api/reveal", { path: f.path, folder: true }));
     acts.append(open, folder);
     card.title = f.path;
@@ -816,7 +823,7 @@ async function previewFile(f) {
     d.classList.add("preview");
     const head = el("div", "pv-head");
     const open = el("button", "btn ghost", _("Open"));
-    open.addEventListener("click", () => api("/api/reveal", { path: f.path }));
+    open.addEventListener("click", () => api("/api/reveal", { path: f.path }).then((x) => x && !x.ok && toast(x.error || _("could not open"))));
     head.append(el("b", "", r.name), open);
     const body = el("div", "pv-body");
     if (r.kind === "image") {
@@ -834,6 +841,11 @@ async function previewFile(f) {
       const md = el("div", "md");
       md.replaceChildren(renderMd(r.text));
       body.appendChild(md);
+    } else if (r.kind === "office") {
+      // Word / Excel / PowerPoint read on the core (office_preview.py), sanitized again here
+      const doc = el("div", "md pv-office");
+      doc.innerHTML = DOMPurify.sanitize(r.html || "", { ALLOWED_TAGS: ["h1", "h2", "h3", "h4", "h5", "h6", "p", "br", "strong", "em", "u", "s", "ul", "li", "table", "tr", "td", "section"], ALLOWED_ATTR: ["style", "class"] });
+      body.appendChild(doc);
     } else if (r.kind === "html") {
       const fr = el("iframe");
       fr.setAttribute("sandbox", "");  // no scripts run, and it can't reach ALICE
@@ -864,6 +876,9 @@ async function previewFile(f) {
 
 /* End-of-turn box (next_step tool): a short summary, a single question if there is one, and buttons. A button sends
    its text as the answer. Only the last box is clickable; once a new message is written the older ones fade. */
+// Everything's day cards and suggestion cards (the Duet look draws them: duet.js replaces this)
+// eslint-disable-next-line no-unused-vars
+function cardNode(card) { return null; }
 function nextStepCard(card, live) {
   $$(".next-step").forEach((n) => n.classList.add("stale"));
   const box = el("div", "next-step" + (live ? "" : " stale"));
@@ -1210,6 +1225,7 @@ function renderHistory(items) {
     else if (it.type === "info") addNote(it.text);
     else if (it.type === "tool") finishTool(toolRow(null, it.name, it.summary, false), { is_error: it.is_error, text: it.text,
       files: it.files, card: it.card });
+    else if (it.type === "card") { const n = cardNode(it.card); if (n) add(n, true); }
   }
   if (!items || !items.length) setEmpty(true);
   markFinals();

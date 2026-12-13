@@ -6,8 +6,12 @@
    the disc = sessions and the computer, the drawer = Everything and the channels, the avatar = account and settings. */
 
 const DM = { main: "", drawer: false, tasks: null, tasksTab: "all", allSess: false };
-try { DM.main = localStorage.getItem("alice.duetMain") || ""; } catch (e) { /* private window */ }
-function dmSetMain(id) { DM.main = id || ""; try { localStorage.setItem("alice.duetMain", DM.main); } catch (e) { /* private */ } }
+// Everything's chat comes from the core (status.main): the same one on the computer and the phone
+DM.main = "";
+function dmSetMain(id, tell) {
+  DM.main = id || "";
+  if (tell && DM.main) api("/api/main", { id: DM.main });
+}
 function dmClone(id) {
   const t = document.getElementById(id);
   return t.content.firstElementChild.cloneNode(true);
@@ -489,7 +493,7 @@ function dmDrawSessions() {
   nw.addEventListener("click", async () => { haptic(); await newChat(); show("chat"); });
   box.appendChild(nw);
   // Sessions = the chats you opened yourself; ALICE's task chats are in Tasks
-  const rows = (S.sessions || []).filter((s) => !s.channel && !s.task && s.id !== DM.main);
+  const rows = (S.sessions || []).filter((s) => !s.channel && !s.task && !s.main && s.id !== DM.main);
   if (rows.length) box.appendChild(el("h3", "dm-sub", _("Earlier")));
   const shown = DM.allSess ? rows : rows.slice(0, 6);
   for (const s of shown) {
@@ -527,7 +531,7 @@ const _dmLoadSessions = loadSessions;
 // eslint-disable-next-line no-func-assign
 loadSessions = async function () {
   await _dmLoadSessions();
-  if (!DM.main && S.sid) dmSetMain(S.sid);
+  if (!DM.main && S.sid && !S.status.main) dmSetMain(S.sid, true);
   dmDrawSessions();
   dmDrawChannels();
 };
@@ -588,7 +592,7 @@ async function dmEverything() {
     const r = await api("/api/resume", { id: DM.main, detached: true });
     if (r && r.ok !== false && r.sid) { setSid(r.sid); applyStatus(r); show("chat"); loadHistory(); dmDrawChannels(); return; }
   }
-  if (!DM.main || DM.main !== S.sid) { await _dmNewChat(); dmSetMain(S.sid); }
+  if (!DM.main || DM.main !== S.sid) { await _dmNewChat(); dmSetMain(S.sid, true); }
   show("chat");
   dmDrawChannels();
 }
@@ -891,5 +895,206 @@ function dmFileCards(files) {
         if (blocks[bi]) blocks[bi].after(cards); else $("#msgs").appendChild(cards);
       }
     }
+  };
+}
+
+/* ================================================================== Everything: Duet's day cards (phone) */
+// The same cards as the desktop (duet.js): the morning brief, "Tool of the day" with its try card, ALICE's suggestion
+// cards, and the one-tap answers under her last message. The core keeps them (work.py) and places them in the history.
+const DM_TOOL_IC = {
+  tasks: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
+  create: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+  clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
+  channel: P.chat, globe: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4a12 12 0 0 1 0 16M12 4a12 12 0 0 0 0 16"/>',
+  memory: P.brain, phone: P.phone, mic: P.mic,
+};
+const DM_CHOICE = {};
+function dmWhenLine(ts) {
+  const d = new Date(ts * 1000);
+  const today = new Date();
+  const day = d.toDateString() === today.toDateString() ? _("Today") : d.toLocaleDateString(ALICE_LOCALE);
+  return day + " " + d.toLocaleTimeString(ALICE_LOCALE, { hour: "2-digit", minute: "2-digit" });
+}
+function dmCardRow(ts) {
+  const row = el("div", "dm-card-row");
+  if (ts) row.appendChild(el("div", "dm-time-line", dmWhenLine(ts)));
+  return row;
+}
+function dmChoiceLine(text) {
+  const p = el("div", "dm-choice");
+  p.append(_("Your choice:") + " ", el("bdi", "", text));
+  return p;
+}
+function dmCardBtns(opts) {
+  const row = el("div", "dm-card-acts");
+  opts.forEach(([label, fn, primary]) => {
+    row.appendChild(btn(primary ? "dm-btn dm-btn-p" : "dm-btn", label, () => {
+      row.querySelectorAll("button").forEach((x) => { x.disabled = true; });
+      fn();
+    }));
+  });
+  return row;
+}
+function dmBrief(card) {
+  const row = dmCardRow(card.ts);
+  row.dataset.card = card.id;
+  const box = el("div", "dm-brief");
+  const pic = el("div", "dm-brief-pic");
+  pic.appendChild(svg(new Date(card.ts * 1000).getHours() >= 18 ? P.moon : '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'));
+  let text = card.lead || "";
+  if ((card.items || []).length) text += "\n\n" + card.items.map((x) => "- **" + x.title + "**  \n" + (x.body || "")).join("\n");
+  if (card.foot) text += "\n\n" + card.foot;
+  const prose = el("div", "dm-brief-prose");
+  prose.innerHTML = md(text);
+  box.append(pic, el("h3", "", card.title || ""), prose);
+  row.appendChild(box);
+  return row;
+}
+function dmToolGo(card) {
+  if (card.send) { $("#q").value = card.send; send(); return; }
+  if (card.go === "create") show("proj");
+  else if (card.go === "channels") show("chat");
+  else if (card.go === "voice") { const q = $("#q"); if (q) q.focus(); }
+  else show("more");
+}
+function dmTool(card) {
+  const wrap = el("div", "dm-card-group");
+  wrap.dataset.card = card.id;
+  const row = dmCardRow(card.ts);
+  const box = el("div", "dm-tod");
+  box.append(el("p", "dm-foot", _("Tool of the day")), el("h3", "", card.line || ""));
+  const total = card.total || 8, i = card.index || 0;
+  const track = el("div", "dm-tod-track");
+  track.setAttribute("role", "img");
+  track.setAttribute("aria-label", _("{n} of {total} tools so far", { n: i + 1, total }));
+  for (let k = 0; k < total; k++) {
+    if (k) track.appendChild(el("span", "dm-tod-line" + (k <= i ? " on" : "")));
+    if (k < i) { const c = el("span", "dm-tod-dot past"); c.appendChild(svg(DM_TOOL_IC[(card.past || [])[k]] || P.bolt)); track.appendChild(c); }
+    else if (k === i) { const c = el("span", "dm-tod-dot today"); c.appendChild(svg(DM_TOOL_IC[card.icon] || P.bolt)); track.appendChild(c); }
+    else track.appendChild(el("span", "dm-tod-dot later"));
+  }
+  box.appendChild(track);
+  row.appendChild(box);
+  wrap.appendChild(row);
+  const row2 = dmCardRow(0);
+  const c = el("div", "dm-try");
+  c.append(el("b", "", card.title || ""), el("p", "", card.body || ""));
+  row2.appendChild(c);
+  const answer = card.answer || DM_CHOICE[card.id];
+  if (answer) row2.appendChild(dmChoiceLine(answer));
+  else {
+    const answerIt = (choice) => { DM_CHOICE[card.id] = choice; api("/api/feed/answer", { id: card.id, choice }); };
+    const go = card.send ? _("Try it") : _("Show me");
+    c.appendChild(dmCardBtns([
+      [go, () => { answerIt(go); dmToolGo(card); }, true],
+      [_("Not now"), () => answerIt(_("Not now"))],
+    ]));
+  }
+  wrap.appendChild(row2);
+  return wrap;
+}
+function dmSuggest(card) {
+  const row = dmCardRow(0);
+  row.dataset.card = card.id;
+  const c = el("div", "dm-try");
+  c.append(el("p", "dm-foot", _("Suggested task")), el("b", "", card.title || ""));
+  if (card.why) c.appendChild(el("p", "", card.why));
+  row.appendChild(c);
+  row._fill = () => {
+    row.querySelectorAll(".dm-card-acts, .dm-choice").forEach((n) => n.remove());
+    if (!DM.workSeen) return;
+    const open = (DM.work.suggested || []).some((g) => g.id === card.id);
+    if (DM_CHOICE[card.id]) row.appendChild(dmChoiceLine(DM_CHOICE[card.id]));
+    else if (!open) row.appendChild(el("div", "dm-choice", _("Answered")));
+    else {
+      c.appendChild(dmCardBtns([
+        [_("Start"), async () => {
+          DM_CHOICE[card.id] = _("Start");
+          if (!(await dmWorkAct("accept", { id: card.id }, _("Started as a task")))) delete DM_CHOICE[card.id];
+          row._fill();
+        }, true],
+        [_("Not now"), async () => { DM_CHOICE[card.id] = _("Not now"); await dmWorkAct("dismiss", { id: card.id }); row._fill(); }],
+      ]));
+    }
+  };
+  if (DM.workSeen) row._fill(); else dmLoadTasks();
+  return row;
+}
+// eslint-disable-next-line no-func-assign
+cardNode = function (card) {
+  if (!card || !card.kind) return null;
+  if (card.kind === "brief") return dmBrief(card);
+  if (card.kind === "tool") return dmTool(card);
+  if (card.kind === "suggestion") return dmSuggest(card);
+  return null;
+};
+{
+  const _lt = dmLoadTasks;
+  // eslint-disable-next-line no-func-assign
+  dmLoadTasks = async function (...a) {
+    const r = await _lt(...a);
+    DM.workSeen = true;
+    $$("#msgs [data-card]").forEach((n) => n._fill && n._fill());
+    return r;
+  };
+  // a suggestion made during the turn: its card goes under the steps, like a file card
+  const _te2 = handlers.tool_end;
+  handlers.tool_end = (ev) => {
+    _te2(ev);
+    if (S.chatBuilt && ev.card && ev.card.kind === "suggestion") { closeSteps(); addNode(cardNode(ev.card)); if (S.busy) showTyping(true); }
+  };
+  const _rh2 = renderHistoryBatch;
+  // eslint-disable-next-line no-func-assign
+  renderHistoryBatch = function (items) {
+    _rh2(items);
+    const shown = (items || []).slice(-historyRenderCount);
+    if (!shown.some((it) => it.type === "tool" && it.card && it.card.kind === "suggestion")) return;
+    const blocks = $$("#msgs .steps");
+    let bi = -1, prevTool = false;
+    for (const it of shown) {
+      const isTool = it.type === "tool";
+      if (isTool && !prevTool) bi++;
+      prevTool = isTool;
+      if (isTool && it.card && it.card.kind === "suggestion") {
+        const n = cardNode(it.card);
+        if (blocks[bi]) blocks[bi].after(n); else $("#msgs").appendChild(n);
+      }
+    }
+  };
+  // a card made or answered while the chat is open
+  handlers.card = (ev) => {
+    const card = ev.card;
+    if (!card || !S.chatBuilt || card.sid !== S.sid) return;
+    const old = $(`#msgs [data-card="${card.id}"]`);
+    const n = cardNode(card);
+    if (!n) return;
+    if (old) old.replaceWith(n); else addNode(n);
+  };
+  // Duet's one-tap answers under ALICE's last message
+  const dropPills = () => $$("#msgs .dm-pills").forEach((n) => n.remove());
+  handlers.suggest = (ev) => {
+    dropPills();
+    if (!S.chatBuilt || !(ev.items || []).length || (ev.sid && S.sid && ev.sid !== S.sid)) return;
+    const row = el("div", "dm-pills");
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", _("Answer with one tap: {items}", { items: ev.items.join(", ") }));
+    for (const t of ev.items) row.appendChild(btn("dm-pill", t, () => { dropPills(); $("#q").value = t; send(); }));
+    addNode(row);
+  };
+  const _au = handlers.user;
+  handlers.user = (ev) => { dropPills(); _au(ev); };
+  // the day's cards are made for the main chat when it is open
+  const tick = () => { if (!document.hidden && !S.busy) api("/api/feed/tick", {}); };
+  setTimeout(tick, 5000);
+  setInterval(tick, 10 * 60 * 1000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(tick, 1500); });
+}
+
+{
+  const _as = applyStatus;
+  // eslint-disable-next-line no-func-assign
+  applyStatus = function (st) {
+    _as(st);
+    if (st && st.main && st.main !== DM.main) { DM.main = st.main; try { dmDrawSessions(); dmDrawChannels(); } catch (e) { /* not built yet */ } }
   };
 }

@@ -873,12 +873,12 @@ async function loadCreated() {
 }
 function dCreatedOpen(f) {
   if (PREVIEWABLE.test(f.name)) return previewFile(f);
-  return api("/api/reveal", { path: f.path }).then((r) => r && !r.ok && toast(r.error || _("could not open")));
+  return openFile(f);
 }
 function dCreatedMenu(anchor, f) {
   openMenu(anchor, (m) => {
     if (PREVIEWABLE.test(f.name)) menuItem(m, IC.eye || IC.expand, _("Preview"), "", () => previewFile(f));
-    menuItem(m, IC.expand, _("Open"), "", () => api("/api/reveal", { path: f.path }).then((r) => r && !r.ok && toast(r.error || _("could not open"))));
+    menuItem(m, IC.expand, _("Open"), "", () => openFile(f));
     menuItem(m, IC.folder, _("Show in folder"), "", () => api("/api/reveal", { path: f.path, folder: true }));
     if (f.sid) menuItem(m, IC.chat, _("Open the chat"), _("Where ALICE made it"), () => resume(f.sid));
     menuItem(m, IC.trash, _("Archive"), _("Leaves Create; the file stays on disk"), async () => {
@@ -1920,10 +1920,23 @@ new MutationObserver(() => dEmptyDuet($("#panel"))).observe($("#panel"), { child
 /* ================================================================== Everything = one main chat */
 // Duet's "Everything" is one thread, apart from the sessions. ALICE keeps which chat that is (the chat open when ALICE
 // first ran this, or a new one); a session opened from the rail is that session, and Everything goes back to the main.
-DUET.main = localStorage.getItem("alice.duetMain") || "";
-function dSetMain(id) { DUET.main = id || ""; localStorage.setItem("alice.duetMain", DUET.main); }
+// The core keeps which chat it is (status.main, ~/.alice/main.json) and opens it at every start; this window follows.
+DUET.main = "";
+function dSetMain(id, tell) {
+  DUET.main = id || "";
+  if (tell && DUET.main) api("/api/main", { id: DUET.main });
+}
+const _dApplyStatusMain = applyStatus;
+// eslint-disable-next-line no-func-assign
+applyStatus = function (s) {
+  _dApplyStatusMain(s);
+  if (s && s.main && s.main !== DUET.main) {
+    DUET.main = s.main;
+    try { dMarkEverything(); drawSessions(); } catch { /* not built yet */ }
+  }
+};
 function dOnMain() {
-  if (!DUET.main && S.status.session) dSetMain(S.status.session);
+  if (!DUET.main && S.status.session && !S.status.main) dSetMain(S.status.session, true);
   return app.dataset.sec === "chat" && !S.proj && !dCurChannel() && S.status.session === DUET.main;
 }
 function dMarkEverything() {
@@ -1946,7 +1959,7 @@ async function dGoEverything() {
   if (DUET.main && S.status.session !== DUET.main) {
     const r = await api("/api/resume", { id: DUET.main });
     if (r.ok) { leaveChat(); renderHistory(r.history); applyStatus(r); refreshChanges(); }
-    else { await newChat(); dSetMain(S.status.session); }
+    else { await newChat(); dSetMain(S.status.session, true); }
   }
   showChat();
   dMarkEverything();
@@ -1965,7 +1978,7 @@ const _dDrawSessionsMain = drawSessions;
 // eslint-disable-next-line no-func-assign
 drawSessions = function () {
   const all = S.sessions;
-  if (DUET.main) S.sessions = (all || []).filter((x) => x.id !== DUET.main);
+  S.sessions = (all || []).filter((x) => !x.main && x.id !== DUET.main);
   try { _dDrawSessionsMain(); } finally { S.sessions = all; }
   dMarkEverything();
 };
@@ -2445,7 +2458,7 @@ fileCards = function (files) {
       meta.classList.add("can-open");
     }
     const open = el("button", "d-file-btn", _("Open"));
-    open.addEventListener("click", () => api("/api/reveal", { path: f.path }).then((r) => r && !r.ok && toast(r.error || _("could not open"))));
+    open.addEventListener("click", () => openFile(f));
     const folder = el("button", "d-file-btn d-file-icon");
     folder.title = _("Show in folder");
     folder.setAttribute("aria-label", folder.title);
@@ -2769,3 +2782,263 @@ dQuickTask = async function (text) {
     inp.placeholder = ph;
   }
 };
+
+/* ================================================================== Everything: Duet's day cards */
+// The morning brief ("Hey, good morning Hayat" + what is waiting), "Tool of the day" with its try card, and the
+// suggestion cards ALICE's suggest_task leaves in the chat. Drawn with Duet's own classes (captured from Duet's thread);
+// the core places them after the messages the chat had when they were made (work.py / display_history).
+const D_TOOL_IC = {
+  tasks: IC.list, create: IC.file, clock: IC.clock, channel: IC.chat, globe: IC.globe, memory: IC.brain,
+  phone: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>', mic: IC.sound,
+};
+const D_CHOICE = {};  // card id -> what was chosen in this window (suggestions keep no answer on the core)
+let dWorkSeen = false;  // the suggestion cards wait for the first /api/work: until then nobody knows if one is open
+const _dLoadWorkCards = loadWork;
+// eslint-disable-next-line no-func-assign
+loadWork = async function () {
+  const r = await _dLoadWorkCards();
+  dWorkSeen = true;
+  $$("#messages [data-card]").forEach((n) => n._fill && n._fill());
+  return r;
+};
+
+function dCardRow(ts, cls) {
+  const row = el("div", "flex flex-col pt-xl d-card-row" + (cls ? " " + cls : ""));
+  row.setAttribute("role", "article");
+  if (ts) {
+    const t = el("div", "self-center pt-md pb-md text-caption font-normal text-secondary", dWhen(ts).replace(/^./, (c) => c.toUpperCase()));
+    t.dataset.part = "time-line";
+    row.appendChild(t);
+  }
+  return row;
+}
+// Duet's "Your choice: Not now": the answer stands as a quiet line on the user's side
+function dChoiceLine(text) {
+  const p = el("div", "self-center px-sm text-body text-secondary d-choice");
+  p.append(_("Your choice:") + " ", el("bdi", "", text));
+  return p;
+}
+function dCardBtns(opts) {
+  const row = el("div", "d-card-acts");
+  opts.forEach(([label, fn, primary]) => {
+    const b = el("button", primary ? "btn accent" : "btn", label);
+    b.addEventListener("click", () => { row.querySelectorAll("button").forEach((x) => { x.disabled = true; }); fn(b); });
+    dDuetBtn(b);
+    row.appendChild(b);
+  });
+  return row;
+}
+async function dAnswerCard(card, choice) {
+  const r = await api("/api/feed/answer", { id: card.id, choice });
+  if (!r || r.ok === false) toast((r && r.error) || _("Didn't work"));
+}
+
+function dBriefCard(card) {
+  const row = dCardRow(card.ts);
+  row.dataset.card = card.id;
+  const cells = el("div", "flex flex-col d-card-cells");
+  const box = el("div", "flex w-full flex-col gap-xs bg-neutral d-brief");
+  box.dataset.part = "brief-card";
+  const pic = el("div", "d-brief-pic");
+  pic.dataset.part = "brief-drawing";
+  pic.appendChild(svg(new Date(card.ts * 1000).getHours() >= 18 ? IC.moon : IC.sun));
+  const h = el("h3", "m-0 text-body font-semibold text-primary", card.title || "");
+  h.dataset.part = "brief-title";
+  const prose = el("div", "min-w-0 text-prose text-primary break-words d-brief-prose");
+  let text = card.lead || "";
+  if ((card.items || []).length) text += "\n\n" + card.items.map((x) => "- **" + x.title + "**  \n" + (x.body || "")).join("\n");
+  if (card.foot) text += "\n\n" + card.foot;
+  setMd(prose, text);
+  box.append(pic, h, prose);
+  cells.appendChild(box);
+  row.appendChild(cells);
+  return row;
+}
+
+function dToolTrack(card) {
+  const total = card.total || 8, i = card.index || 0;
+  const track = el("div", "d-tod-track");
+  track.setAttribute("role", "img");
+  track.setAttribute("aria-label", _("{n} of {total} tools so far", { n: i + 1, total }));
+  for (let k = 0; k < total; k++) {
+    if (k) track.appendChild(el("span", "d-tod-line" + (k <= i ? " on" : "")));
+    if (k < i) { const c = el("span", "d-tod-dot past"); c.appendChild(svg(D_TOOL_IC[(card.past || [])[k]] || IC.check)); track.appendChild(c); }
+    else if (k === i) { const c = el("span", "d-tod-dot today"); c.appendChild(svg(D_TOOL_IC[card.icon] || IC.spark)); track.appendChild(c); }
+    else track.appendChild(el("span", "d-tod-dot later"));
+  }
+  return track;
+}
+function dToolGo(card) {
+  if (card.send) { submit(card.send); return; }
+  if (card.go === "create") goSection("projects");
+  else if (card.go === "channels") dChannelDialog(null);
+  else if (card.go === "phone") showSettings("connect");
+  else if (card.go === "voice") {
+    const m = $("#micBtn");
+    if (m) { m.classList.add("d-pulse"); setTimeout(() => m.classList.remove("d-pulse"), 4000); }
+    $("#input").focus();
+  }
+}
+function dToolCard(card) {
+  const wrap = el("div", "d-card-group");
+  wrap.dataset.card = card.id;
+  const row = dCardRow(card.ts);
+  const box = el("div", "flex flex-col p-4 text-primary bg-neutral d-tod");
+  box.append(el("p", "m-0 text-footnote text-secondary", _("Tool of the day")), el("h3", "m-0 text-body font-semibold", card.line || ""), dToolTrack(card));
+  row.appendChild(box);
+  wrap.appendChild(row);
+  // the try card under it: Duet's small Card, with its two answers until one is chosen
+  const row2 = dCardRow(0, "d-card-tight");
+  const c = el("div", "d-try rounded-card bg-fill-card");
+  c.dataset.cds = "Card";
+  c.append(el("p", "m-0 text-footnote text-primary d-try-title", card.title || ""), el("p", "m-0 text-footnote text-secondary", card.body || ""));
+  row2.appendChild(c);
+  const answer = card.answer || D_CHOICE[card.id];
+  if (answer) row2.appendChild(dChoiceLine(answer));
+  else {
+    const go = card.send ? _("Try it") : _("Show me");
+    c.appendChild(dCardBtns([
+      [go, () => { D_CHOICE[card.id] = go; dAnswerCard(card, go); dToolGo(card); }, true],
+      [_("Not now"), () => { D_CHOICE[card.id] = _("Not now"); dAnswerCard(card, _("Not now")); }],
+    ]));
+  }
+  wrap.appendChild(row2);
+  return wrap;
+}
+
+// suggest_task in the chat: the proposal with Start / Not now (the same as Tasks > Suggested)
+function dSuggestCard(card) {
+  const row = dCardRow(0, "d-card-tight");
+  row.dataset.card = card.id;
+  const c = el("div", "d-try rounded-card bg-fill-card");
+  c.dataset.cds = "Card";
+  c.append(el("p", "m-0 text-footnote text-secondary", _("Suggested task")), el("p", "m-0 text-footnote text-primary d-try-title", card.title || ""));
+  if (card.why) c.appendChild(el("p", "m-0 text-footnote text-secondary", card.why));
+  row.appendChild(c);
+  const fill = () => {
+    row.querySelectorAll(".d-card-acts, .d-choice").forEach((n) => n.remove());
+    if (!dWorkSeen) return;
+    const open = (WORK.suggested || []).some((g) => g.id === card.id);
+    if (D_CHOICE[card.id]) row.appendChild(dChoiceLine(D_CHOICE[card.id]));
+    else if (!open) row.appendChild(el("div", "self-center px-sm text-footnote text-secondary d-choice", _("Answered")));
+    else {
+      c.appendChild(dCardBtns([
+        [_("Start"), async () => {
+          D_CHOICE[card.id] = _("Start");
+          const r = await dWorkAct("accept", { id: card.id }, _("Started as a task"));
+          if (!r) delete D_CHOICE[card.id];
+          fill();
+        }, true],
+        [_("Not now"), async () => { D_CHOICE[card.id] = _("Not now"); await dWorkAct("dismiss", { id: card.id }); fill(); }],
+      ]));
+    }
+  };
+  row._fill = fill;
+  if (dWorkSeen) fill(); else loadWork();
+  return row;
+}
+
+// eslint-disable-next-line no-func-assign
+cardNode = function (card) {
+  if (!card || !card.kind) return null;
+  if (card.kind === "brief") return dBriefCard(card);
+  if (card.kind === "tool") return dToolCard(card);
+  if (card.kind === "suggestion") return dSuggestCard(card);
+  return null;
+};
+
+// Duet's one-tap answers ("Sends as your reply"): ALICE's next-message suggestions as pills at the end of the thread
+function dDropPills() { $$("#messages .d-pills").forEach((n) => n.remove()); }
+function dShowPills(items) {
+  dDropPills();
+  if (!items || !items.length) return;
+  const row = el("div", "flex flex-col d-pills");
+  row.dataset.part = "stock-answer-pills";
+  const line = el("div", "flex items-center gap-sm d-pills-row");
+  line.setAttribute("role", "group");
+  line.setAttribute("aria-label", _("Answer with one tap: {items}", { items: items.join(", ") }));
+  for (const t of items) {
+    const wrap = el("span", "flex shrink-0 rounded-full bg-surface-2 shadow-field-ring d-pill");
+    const b = el("button", "btn ghost", t);
+    b.addEventListener("click", () => { dDropPills(); submit(t); });
+    dDuetBtn(b);
+    b.classList.add("rounded-full");
+    wrap.appendChild(b);
+    line.appendChild(wrap);
+  }
+  row.appendChild(line);
+  add(row);
+}
+const _dAddUserPills = addUser;
+// eslint-disable-next-line no-func-assign
+addUser = function (...a) { dDropPills(); return _dAddUserPills(...a); };
+
+// A card that arrives while the chat is open (made by the core in the background, or an answer from another window)
+function dOnCard(ev) {
+  const card = ev.card;
+  if (!card || card.sid !== (S.status && S.status.session)) return;
+  const old = $(`#messages [data-card="${card.id}"]`);
+  const n = cardNode(card);
+  if (!n) return;
+  if (old) old.replaceWith(n); else add(n);
+}
+// The core makes the day's cards when the main chat is in front (not a channel, not a task): ask when it shows
+function dFeedTick() {
+  if (document.hidden || app.dataset.sec !== "chat" || S.busy) return;
+  api("/api/feed/tick", {});
+}
+document.addEventListener("DOMContentLoaded", () => {
+  const prevCard = handlers.card;
+  handlers.card = (ev) => { if (prevCard) prevCard(ev); dOnCard(ev); };
+  // main.js defines showSuggest after this file ran: the Duet pills replace it here
+  showSuggest = dShowPills;  // eslint-disable-line no-func-assign
+  setTimeout(dFeedTick, 4000);
+  setInterval(dFeedTick, 10 * 60 * 1000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(dFeedTick, 1500); });
+});
+
+/* ================================================================== quota: Duet's limit line over the message box */
+// "Claude Pro · 5-hour limit reached · resets 18:30" stands as one quiet line in the composer's notice slot (Duet's
+// ChatComposerNotices), not as notes in the chat. The newest one shows; the others are in its tooltip; × hides it.
+const D_QUOTA = [];
+function dQuotaShort(text) {
+  // "Quota warning: the Claude (Pro / Max) account x@y used 100% of its 5 hours quota, resets 13.12 18:30. Another…"
+  const m = /the (.+?) account \S+ used (\d+)% of its (.+?) quota(?:, resets ([^.]+(?:\.\d+)?[^.]*))?\./i.exec(text || "");
+  if (!m) return (text || "").split(". ")[0];
+  const parts = [m[1].replace(/\s*\(.*?\)/, ""), _("{pct}% of the {window} limit used", { pct: m[2], window: m[3] })];
+  if (m[4]) parts.push(_("resets {when}", { when: m[4].trim() }));
+  if (/Another .* account is ready/i.test(text)) parts.push(_("switched to another account"));
+  return parts.join(" · ");
+}
+function dQuotaDraw() {
+  // right above the message box (the dock slot in the captured markup belongs to the task page)
+  const slot = $("#composerWrap");
+  if (!slot) return;
+  let line = slot.querySelector(".d-quota");
+  if (!D_QUOTA.length) { if (line) line.remove(); return; }
+  if (!line) {
+    line = el("div", "d-quota text-footnote text-secondary");
+    const txt = el("span", "d-quota-text");
+    const x = el("button", "d-quota-x");
+    x.type = "button";
+    x.setAttribute("aria-label", _("Hide"));
+    x.appendChild(svg(IC.x));
+    x.addEventListener("click", () => { D_QUOTA.length = 0; dQuotaDraw(); });
+    line.append(txt, x);
+    slot.insertBefore(line, $("#composer"));
+  }
+  const last = D_QUOTA[D_QUOTA.length - 1];
+  const txt = line.querySelector(".d-quota-text");
+  txt.textContent = dQuotaShort(last) + (D_QUOTA.length > 1 ? " (+" + (D_QUOTA.length - 1) + ")" : "");
+  line.title = D_QUOTA.join("\n\n");
+}
+document.addEventListener("DOMContentLoaded", () => {
+  handlers.quota = (ev) => {
+    if (!ev.text) return;
+    const i = D_QUOTA.indexOf(ev.text);
+    if (i >= 0) D_QUOTA.splice(i, 1);
+    D_QUOTA.push(ev.text);
+    if (D_QUOTA.length > 4) D_QUOTA.shift();
+    dQuotaDraw();
+  };
+});

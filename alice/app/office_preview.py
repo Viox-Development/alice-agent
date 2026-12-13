@@ -1,0 +1,242 @@
+"""Word, Excel and PowerPoint files as HTML for the in-app preview, with the standard library only.
+
+An .docx/.xlsx/.pptx file is a zip of XML parts: the text, its headings, bold/italic, lists and tables are read from
+them and written as plain HTML (every piece of text escaped). Pictures, charts and layout are left out: this is for
+reading a file ALICE made on a computer that has no Office, not for editing it. The client sanitizes the HTML again.
+"""
+
+from __future__ import annotations
+
+import html
+import re
+import zipfile
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+OFFICE_EXT = {".docx", ".xlsx", ".pptx"}
+MAX_PART = 30_000_000  # uncompressed bytes of one XML part: a zip bomb stops here
+MAX_ROWS, MAX_COLS = 300, 40  # per sheet
+MAX_HTML = 2_000_000
+
+W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+PR = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+
+
+class OfficeError(Exception):
+    """The file is not a readable Office file (damaged, encrypted or an old binary .doc)."""
+
+
+def _part(z: zipfile.ZipFile, name: str) -> ET.Element | None:
+    try:
+        info = z.getinfo(name)
+    except KeyError:
+        return None
+    if info.file_size > MAX_PART:
+        raise OfficeError("part too large")
+    try:
+        return ET.fromstring(z.read(info))
+    except ET.ParseError as e:
+        raise OfficeError(str(e)) from None
+
+
+def _esc(text: str) -> str:
+    return html.escape(text, quote=False)
+
+
+# ----------------------------------------------------------------------- Word
+def _run_html(r: ET.Element) -> str:
+    out = []
+    for c in r:
+        if c.tag == W + "t":
+            out.append(_esc(c.text or ""))
+        elif c.tag == W + "tab":
+            out.append("&emsp;")
+        elif c.tag in (W + "br", W + "cr"):
+            out.append("<br>")
+    text = "".join(out)
+    if not text:
+        return ""
+    rpr = r.find(W + "rPr")
+    if rpr is not None:
+        def on(tag: str) -> bool:
+            e = rpr.find(W + tag)
+            return e is not None and e.get(W + "val", "true") not in ("0", "false", "none")
+        if on("b"):
+            text = f"<strong>{text}</strong>"
+        if on("i"):
+            text = f"<em>{text}</em>"
+        if on("u"):
+            text = f"<u>{text}</u>"
+        if on("strike"):
+            text = f"<s>{text}</s>"
+    return text
+
+
+def _para_html(p: ET.Element) -> str:
+    parts = []
+    for c in p:
+        if c.tag == W + "r":
+            parts.append(_run_html(c))
+        elif c.tag in (W + "hyperlink", W + "ins", W + "smartTag", W + "fldSimple"):
+            parts.extend(_run_html(r) for r in c.iter(W + "r"))
+    return "".join(parts)
+
+
+def _para_kind(p: ET.Element) -> tuple[str, int]:
+    """("h1".."h6" | "li" | "p", list level)."""
+    ppr = p.find(W + "pPr")
+    if ppr is None:
+        return "p", 0
+    style = ppr.find(W + "pStyle")
+    val = (style.get(W + "val") or "") if style is not None else ""
+    m = re.match(r"(?i)(?:heading|başlık|baslik)\s*(\d)", val)
+    if m:
+        return f"h{min(6, max(1, int(m.group(1))))}", 0
+    if val.lower() == "title":
+        return "h1", 0
+    if val.lower() == "subtitle":
+        return "h2", 0
+    num = ppr.find(W + "numPr")
+    if num is not None or val.lower().startswith(("list", "liste")):
+        lvl = num.find(W + "ilvl") if num is not None else None
+        return "li", int(lvl.get(W + "val") or 0) if lvl is not None else 0
+    return "p", 0
+
+
+def _table_html(t: ET.Element) -> str:
+    rows = []
+    for tr in t.findall(W + "tr"):
+        cells = []
+        for tc in tr.findall(W + "tc"):
+            inner = "<br>".join(x for x in (_para_html(p) for p in tc.iter(W + "p")) if x)
+            cells.append(f"<td>{inner}</td>")
+        rows.append("<tr>" + "".join(cells) + "</tr>")
+    return "<table>" + "".join(rows) + "</table>"
+
+
+def docx_html(z: zipfile.ZipFile) -> str:
+    doc = _part(z, "word/document.xml")
+    body = doc.find(W + "body") if doc is not None else None
+    if body is None:
+        raise OfficeError("no document body")
+    out: list[str] = []
+    in_list = False
+    for block in body:
+        if block.tag == W + "p":
+            kind, level = _para_kind(block)
+            inner = _para_html(block)
+            if kind == "li":
+                if not in_list:
+                    out.append("<ul>")
+                    in_list = True
+                pad = f' style="margin-left:{level * 1.5}em"' if level else ""
+                out.append(f"<li{pad}>{inner}</li>")
+                continue
+            if in_list:
+                out.append("</ul>")
+                in_list = False
+            if inner:
+                out.append(f"<{kind}>{inner}</{kind}>")
+        elif block.tag == W + "tbl":
+            if in_list:
+                out.append("</ul>")
+                in_list = False
+            out.append(_table_html(block))
+    if in_list:
+        out.append("</ul>")
+    return "\n".join(out)
+
+
+# ----------------------------------------------------------------------- Excel
+def _col_index(ref: str) -> int:
+    n = 0
+    for ch in re.match(r"[A-Z]*", ref).group(0):  # type: ignore[union-attr]
+        n = n * 26 + ord(ch) - 64
+    return max(n - 1, 0)
+
+
+def xlsx_html(z: zipfile.ZipFile) -> str:
+    shared: list[str] = []
+    sst = _part(z, "xl/sharedStrings.xml")
+    if sst is not None:
+        shared = ["".join(t.text or "" for t in si.iter(S + "t")) for si in sst.findall(S + "si")]
+    wb = _part(z, "xl/workbook.xml")
+    rels = _part(z, "xl/_rels/workbook.xml.rels")
+    targets = {r.get("Id"): r.get("Target", "") for r in (rels if rels is not None else [])}
+    sheets = []
+    for sh in (wb.iter(S + "sheet") if wb is not None else []):
+        target = targets.get(sh.get(R + "id"), "")
+        path = target.lstrip("/") if target.startswith("/") else "xl/" + target
+        sheets.append((sh.get("name") or "", path))
+    out = []
+    for name, path in sheets:
+        root = _part(z, path)
+        if root is None:
+            continue
+        rows = []
+        for row in root.iter(S + "row"):
+            if len(rows) >= MAX_ROWS:
+                break
+            cells: dict[int, str] = {}
+            for c in row.findall(S + "c"):
+                col = _col_index(c.get("r") or "")
+                if col >= MAX_COLS:
+                    continue
+                t, v = c.get("t"), c.find(S + "v")
+                if t == "s" and v is not None and (v.text or "").isdigit() and int(v.text) < len(shared):
+                    val = shared[int(v.text)]
+                elif t == "inlineStr":
+                    val = "".join(x.text or "" for x in c.iter(S + "t"))
+                else:
+                    val = (v.text or "") if v is not None else ""
+                cells[col] = val
+            if cells:
+                width = max(cells) + 1
+                rows.append("<tr>" + "".join(f"<td>{_esc(cells.get(i, ''))}</td>" for i in range(width)) + "</tr>")
+        out.append(f"<h3>{_esc(name)}</h3>" + ("<table>" + "".join(rows) + "</table>" if rows else "<p>—</p>"))
+    if not out:
+        raise OfficeError("no sheets")
+    return "\n".join(out)
+
+
+# ----------------------------------------------------------------------- PowerPoint
+def pptx_html(z: zipfile.ZipFile, slide_label: str = "Slide") -> str:
+    names = sorted((n for n in z.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
+                   key=lambda n: int(re.search(r"(\d+)", n.rsplit("/", 1)[1]).group(1)))  # type: ignore[union-attr]
+    out = []
+    for i, n in enumerate(names, 1):
+        root = _part(z, n)
+        if root is None:
+            continue
+        paras = []
+        for p in root.iter(A + "p"):
+            text = "".join(t.text or "" for t in p.iter(A + "t")).strip()
+            if text:
+                paras.append(_esc(text))
+        body = "".join(f"<p>{x}</p>" for x in paras[1:])
+        title = paras[0] if paras else ""
+        out.append(f'<section class="slide"><h3>{_esc(slide_label)} {i}' + (f" · {title}" if title else "")
+                   + f"</h3>{body}</section>")
+    if not out:
+        raise OfficeError("no slides")
+    return "\n".join(out)
+
+
+def office_html(path: Path, slide_label: str = "Slide") -> str:
+    ext = path.suffix.lower()
+    try:
+        with zipfile.ZipFile(path) as z:
+            if ext == ".docx":
+                out = docx_html(z)
+            elif ext == ".xlsx":
+                out = xlsx_html(z)
+            elif ext == ".pptx":
+                out = pptx_html(z, slide_label)
+            else:
+                raise OfficeError("not an Office file")
+    except (zipfile.BadZipFile, OSError, KeyError, ValueError) as e:
+        raise OfficeError(str(e)) from None
+    return out[:MAX_HTML]

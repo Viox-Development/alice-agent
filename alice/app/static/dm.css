@@ -494,3 +494,32 @@ body.dm .dm-task-ans > :last-child { margin-bottom: 0; }
 body.dm .dm-task-replyrow { display: flex; gap: 8px; align-items: flex-end; margin-top: 16px; }
 body.dm .dm-task-reply { flex: 1; min-width: 0; resize: none; font: inherit; font-size: 15px; padding: 10px 12px; border-radius: 14px;
   border: 1px solid var(--dm-line); background: transparent; color: inherit; }
+
+/* ================================================================== Everything: Duet's day cards (phone) */
+body.dm .dm-card-row { display: flex; flex-direction: column; padding-top: 14px; }
+body.dm .dm-time-line { align-self: center; padding: 8px 0 10px; font-size: 12px; color: var(--dm-text-2); }
+body.dm .dm-brief { display: flex; flex-direction: column; gap: 6px; padding: 14px; border-radius: 18px; background: color-mix(in srgb, var(--dm-text) 6%, transparent); }
+body.dm .dm-brief-pic svg { width: 32px; height: 32px; stroke-width: 1.4; }
+body.dm .dm-brief h3, body.dm .dm-tod h3 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.35; }
+body.dm .dm-brief-prose { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+body.dm .dm-brief-prose > :first-child { margin-top: 0; }
+body.dm .dm-brief-prose > :last-child { margin-bottom: 0; }
+body.dm .dm-tod { align-self: flex-start; max-width: 92%; padding: 14px; border-radius: 18px; background: color-mix(in srgb, var(--dm-text) 6%, transparent); }
+body.dm .dm-foot { margin: 0 0 2px; font-size: 12px; color: var(--dm-text-2); }
+body.dm .dm-tod-track { display: flex; align-items: center; margin-top: 14px; height: 30px; }
+body.dm .dm-tod-line { flex: 1; min-width: 4px; height: 3px; border-radius: 9px; background: var(--dm-line); }
+body.dm .dm-tod-line.on { background: var(--dm-blue); }
+body.dm .dm-tod-dot { flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; }
+body.dm .dm-tod-dot.later { width: 9px; height: 9px; background: var(--dm-line); }
+body.dm .dm-tod-dot.past { width: 24px; height: 24px; background: color-mix(in srgb, var(--dm-blue) 22%, transparent); }
+body.dm .dm-tod-dot.today { width: 30px; height: 30px; background: var(--dm-text); color: var(--dm-surface); }
+body.dm .dm-tod-dot svg { width: 13px; height: 13px; }
+body.dm .dm-tod-dot.today svg { width: 16px; height: 16px; }
+body.dm .dm-try { align-self: flex-start; max-width: 92%; display: flex; flex-direction: column; gap: 4px; padding: 14px; border-radius: 14px;
+  border: 1px solid var(--dm-line); background: var(--dm-surface); font-size: 14px; }
+body.dm .dm-try p { margin: 0; color: var(--dm-text-2); line-height: 1.45; }
+body.dm .dm-card-acts { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+body.dm .dm-choice { align-self: center; padding-top: 10px; font-size: 14px; color: var(--dm-text-2); }
+body.dm .dm-pills { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 12px 2px 2px; }
+body.dm .dm-pill { flex: none; height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--dm-line); background: var(--dm-surface);
+  color: var(--dm-text); font: inherit; font-size: 14px; }
