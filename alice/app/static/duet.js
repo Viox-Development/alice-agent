@@ -2103,3 +2103,90 @@ if (PREFS.panel) { PREFS.tab = "plan"; renderPanel(); }
   new ResizeObserver(set).observe(trail);
   set();
 })();
+
+/* ================================================================== streaming the Duet way: each new word fades in
+   Duet wraps a reply's new words in .fade-in-text__word (opacity 0 -> 1 in .4s, its own keyframes), lifts a new reply row
+   in with message-fade-up and lets the user's bubble grow in (code-user-bubble-enter). The reply is drawn again from its
+   markdown every frame, so each word keeps the time it first appeared and its animation goes on from there (a negative
+   delay); a word older than the fade is plain text again. */
+const D_FADE_MS = 400;
+function dRevealWords(node, born) {
+  const now = performance.now();
+  const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {
+    acceptNode: (t) => (t.parentElement && t.parentElement.closest("pre, code, .katex, svg") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  const texts = [];
+  for (let t = walk.nextNode(); t; t = walk.nextNode()) texts.push(t);
+  let off = 0;
+  for (const t of texts) {
+    const s = t.data, start = off;
+    off += s.length;
+    const re = /\S+/g;
+    let m, young = false;
+    const words = [];
+    while ((m = re.exec(s))) {
+      const key = start + m.index;
+      if (!born.has(key)) born.set(key, now);
+      const age = now - born.get(key);
+      words.push([m.index, m[0], age]);
+      if (age < D_FADE_MS) young = true;
+    }
+    if (!young) continue;
+    const frag = document.createDocumentFragment();
+    let at = 0;
+    for (const [i, w, age] of words) {
+      if (age >= D_FADE_MS) continue;
+      if (i > at) frag.appendChild(document.createTextNode(s.slice(at, i)));
+      const sp = document.createElement("span");
+      sp.className = "fade-in-text__word";
+      sp.style.animationDelay = -Math.round(age) + "ms";
+      sp.textContent = w;
+      frag.appendChild(sp);
+      at = i + w.length;
+    }
+    if (at < s.length) frag.appendChild(document.createTextNode(s.slice(at)));
+    t.replaceWith(frag);
+  }
+}
+// eslint-disable-next-line no-func-assign
+onDelta = function (t) {
+  const c = ensureAi();
+  closeThought(c);
+  c.text += t;
+  if (!c.born) { c.born = new Map(); c.root.classList.add("message-fade-up"); }
+  if (c.raf) return;
+  c.raf = true;
+  requestAnimationFrame(() => {
+    c.raf = false;
+    if (S.cur !== c) return;
+    const stick = nearBottom();
+    setMd(c.prose, c.text);
+    dRevealWords(c.prose, c.born);
+    c.prose.classList.add("cursor");
+    if (stick) scroller.scrollTop = scroller.scrollHeight;
+    else updateJump();
+  });
+};
+const _dOnStreamEnd = onStreamEnd;
+// eslint-disable-next-line no-func-assign
+onStreamEnd = function (text, source) {
+  const c = S.cur;
+  _dOnStreamEnd(text, source);
+  if (c && c.born && text) {
+    dRevealWords(c.prose, c.born);
+  }
+};
+// the user's bubble grows in when it is sent now (not when the history is drawn)
+document.addEventListener("DOMContentLoaded", () => {
+  if (typeof handlers !== "object" || !handlers.user) return;
+  const _user = handlers.user;
+  handlers.user = (ev) => {
+    const before = list.lastElementChild;
+    _user(ev);
+    const row = list.lastElementChild;
+    if (row && row !== before && row.classList.contains("turn-user")) {
+      const b = row.querySelector("[aria-keyshortcuts]") || row;
+      b.classList.add("d-bubble-in");
+    }
+  };
+});

@@ -568,3 +568,6 @@ html:root, html:root[data-theme] { --accent: var(--d-fill-primary); --accent-ink
 /* the shimmer paints with currentColor; app.css's older .shimmer set color: transparent, so "Thinking" and "Working"
    were drawn in a transparent colour: the line showed only its chevron while the model thought */
 .shimmer { color: inherit !important; }
+/* Duet's entrances for a message sent or answered now */
+.d-bubble-in { transform-origin: 100% 100%; animation: code-user-bubble-enter var(--cds-dur-slow, .35s) var(--cds-ease-overshoot, cubic-bezier(.34, 1.56, .64, 1)); }
+@media (prefers-reduced-motion: reduce) { .d-bubble-in, .message-fade-up { animation: none; } }

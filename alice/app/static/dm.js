@@ -553,3 +553,71 @@ handlers.thinking = () => {
   showTyping(true);
   if (typingEl && typingEl.textContent !== _("Thinking")) typingEl.textContent = _("Thinking");
 };
+
+/* ================================================================== streaming the Duet way (same as the desktop's duet.js):
+   each new word fades in (.fade-in-text__word, a word keeps its first-seen time across redraws), the reply row rises in
+   (message-fade-up), the user's bubble grows in */
+const DM_FADE_MS = 400;
+function dmRevealWords(node, born) {
+  const now = performance.now();
+  const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {
+    acceptNode: (t) => (t.parentElement && t.parentElement.closest("pre, code, svg") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  const texts = [];
+  for (let t = walk.nextNode(); t; t = walk.nextNode()) texts.push(t);
+  let off = 0;
+  for (const t of texts) {
+    const s = t.data, start = off;
+    off += s.length;
+    const re = /\S+/g;
+    let m, young = false;
+    const words = [];
+    while ((m = re.exec(s))) {
+      const key = start + m.index;
+      if (!born.has(key)) born.set(key, now);
+      const age = now - born.get(key);
+      words.push([m.index, m[0], age]);
+      if (age < DM_FADE_MS) young = true;
+    }
+    if (!young) continue;
+    const frag = document.createDocumentFragment();
+    let at = 0;
+    for (const [i, w, age] of words) {
+      if (age >= DM_FADE_MS) continue;
+      if (i > at) frag.appendChild(document.createTextNode(s.slice(at, i)));
+      const sp = document.createElement("span");
+      sp.className = "fade-in-text__word";
+      sp.style.animationDelay = -Math.round(age) + "ms";
+      sp.textContent = w;
+      frag.appendChild(sp);
+      at = i + w.length;
+    }
+    if (at < s.length) frag.appendChild(document.createTextNode(s.slice(at)));
+    t.replaceWith(frag);
+  }
+}
+const _dmDelta = handlers.delta;
+handlers.delta = (ev) => {
+  const had = S.cur;
+  _dmDelta(ev);
+  const c = S.cur;
+  if (!c) return;
+  if (!c.born) {
+    c.born = new Map();
+    if (!had) { const row = c.el.closest(".turn-ai"); if (row) row.classList.add("message-fade-up"); }
+  }
+  dmRevealWords(c.el, c.born);
+};
+const _dmStreamEnd = handlers.stream_end;
+handlers.stream_end = (ev) => {
+  const c = S.cur;
+  _dmStreamEnd(ev);
+  if (c && c.born && c.el.isConnected) dmRevealWords(c.el, c.born);
+};
+const _dmUser = handlers.user;
+handlers.user = (ev) => {
+  const before = $("#msgs").lastElementChild;
+  _dmUser(ev);
+  const row = $("#msgs").lastElementChild;
+  if (row && row !== before && row.classList.contains("turn-user")) (row.querySelector("[aria-keyshortcuts]") || row).classList.add("dm-bubble-in");
+};
