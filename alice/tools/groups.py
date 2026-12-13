@@ -85,6 +85,10 @@ GROUPS: dict[str, tuple[set[str], str, str]] = {
                    r"kural|uyar|hatırlat|zamanla|her gün|her sabah|her akşam|haftada|alarm|schedule|rule|cron|"
                    r"saat \d|otomatik|haber ver|söyle bana|gelirse|girince|olunca|bildir|takip et|izle|"
                    r"ne gönderdin|kime yazdın|ne yazdın|benim adıma|gönderdiklerin"),
+    "images": ({"generate_image"}, "making a picture from a description (illustration, logo idea, wallpaper), changing a "
+                                   "picture",
+               r"görsel|resim|çiz|fotoğraf (yap|oluştur|üret)|logo|duvar kağıdı|wallpaper|illüstrasyon|ill[uü]strasyon|"
+               r"\bimage|picture|draw|illustrat|generate an? |poster|kapak (görseli|resmi)|ikon (yap|tasarla)"),
     "blender": ({"blender"}, "3D scenes in Blender (bpy script)",
                 r"blender|3d|3b|üç boyut|modelle|sahne|render|mesh"),
     "selftools": ({"make_tool"}, "write a new tool for a job you can't do (tested in a sandbox, added on approval), list the tools you "

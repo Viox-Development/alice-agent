@@ -207,6 +207,15 @@ deny = []     # e.g. ["run_command(*rm -rf*)", "write_file(*.env)"]
 [memory]
 enabled = true
 
+# Pictures (generate_image tool): providers are tried in this order. cloudflare = FLUX.2 [klein] on Workers AI, free
+# within Cloudflare's daily allowance (CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN), any aspect ratio, can change
+# given pictures; gemini = Gemini's image models (needs a key with billing on). Pictures go to folder.
+[images]
+providers = ["cloudflare", "gemini"]
+cloudflare_model = "@cf/black-forest-labs/flux-2-klein-4b"
+gemini_model = "gemini-3.1-flash-image"
+folder = "~/Pictures/ALICE"
+
 # Plugins: ~/.alice/plugins/*.py and the paths here add new tools (see docs/PLUGINS.md, `alice plugins`).
 [plugins]
 enabled = true
