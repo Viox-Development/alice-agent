@@ -455,6 +455,8 @@ class Agent:
         tools = visible_tools(self.tools, self.ctx.state.setdefault("tool_groups", set()))
         if self.role == "voice":  # a spoken conversation has no use for a script, and its definition is a long one
             tools = [t for t in tools if t.name != "workflow"]
+        if self.permissions.mode == "plan" and "session" not in self.ctx.state.get("tool_groups", set()):
+            tools = [t for t in tools if t.name != "session"]  # planning starts no task; load_tools still opens it
         # The order is fixed: tools sent earlier stay in place, tools of a newly opened group are appended at the end.
         # The tool list is at the start of the request; when a tool entered the middle, the prompt cache was wasted
         # for everything after that point in the list.

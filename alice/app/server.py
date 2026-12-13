@@ -679,7 +679,10 @@ class SessionsAPI:
             chat.ctx.state["report_title"] = title
             app.background[sid] = chat
         try:
-            sess.set_meta(sid, title=title)
+            from alice import work
+
+            # a job ALICE runs in its own chat is a task (Duet's Tasks): it is listed there until marked done
+            sess.set_meta(sid, title=title, task=work.task_meta(parent.sid))
         except OSError:
             pass  # the title is set again on the next save
         parent.ctx.state.setdefault("linked_sessions", []).append(sid)
@@ -2733,6 +2736,24 @@ def make_handler(state: AppState):
                     if m.get("title"):
                         r["auto_title"], r["title"] = r["title"], m["title"]
                     r["pinned"] = bool(m.get("pinned"))
+                    if isinstance(m.get("task"), dict):  # ALICE's task chat: listed in Tasks, not in Sessions
+                        r["task"] = True
+                return self._json(rows)
+            if u.path == "/api/work":
+                # Duet's Tasks: ALICE's work chats (state, steps, last answer) and her suggestions
+                from alice import work
+
+                archived = (q.get("archived") or [""])[0] == "1"
+                return self._json({"tasks": work.list_tasks(sess.load_meta(), set(state.running()), sess.sessions_dir(),
+                                                            archived),
+                                   "suggested": work.list_suggestions()})
+            if u.path == "/api/created":
+                # Duet's Create: the files ALICE made and sent; Open/Preview/Download work on them as on the chat cards
+                from alice import work
+                from alice.tools.meta import SENT_FILES
+
+                rows = work.list_created()
+                SENT_FILES.update(r["path"] for r in rows)
                 return self._json(rows)
             if u.path == "/api/changes":
                 return self._json(session_changes(state.agent.checkpoints, state.ctx.cwd))
@@ -2930,6 +2951,49 @@ def make_handler(state: AppState):
                 return self._json({"ok": False, "error": str(e)}, e.code)
             p = u.path
             try:
+                if p == "/api/work/action":
+                    from alice import work
+
+                    act, wid = str(d.get("action") or ""), str(d.get("id") or "")
+                    if act in ("archive", "unarchive"):
+                        m = (sess.load_meta().get(wid) or {}).get("task")
+                        if not isinstance(m, dict):
+                            return self._json({"ok": False, "error": _("no such task")}, 404)
+                        m = dict(m)
+                        if act == "archive":
+                            m["archived"] = time.time()
+                        else:
+                            m.pop("archived", None)
+                        sess.set_meta(wid, task=m)
+                    elif act in ("accept", "dismiss"):
+                        row = work.take_suggestion(wid)
+                        if row is None:
+                            return self._json({"ok": False, "error": _("no such suggestion")}, 404)
+                        if act == "accept":
+                            new, err = SessionsAPI(state, state.chat).start(row["prompt"], row["title"], False)
+                            if err:
+                                work.add_suggestion(row["title"], row["prompt"], row.get("why", ""), row.get("source", ""))
+                                return self._json({"ok": False, "error": err}, 409)
+                            state.bus.publish({"type": "work"})
+                            return self._json({"ok": True, "id": new})
+                    elif act == "start":
+                        # Duet's "Add a task": the sentence starts a task from the main chat
+                        text = str(d.get("text") or "").strip()
+                        if not text:
+                            return self._json({"ok": False, "error": _("empty message")}, 400)
+                        title = str(d.get("title") or "").strip() or text.splitlines()[0][:80]
+                        new, err = SessionsAPI(state, state.chat).start(text, title, False)
+                        if err:
+                            return self._json({"ok": False, "error": err}, 409)
+                        state.bus.publish({"type": "work"})
+                        return self._json({"ok": True, "id": new})
+                    elif act == "archive_file":
+                        if not work.archive_created(str(d.get("path") or "")):
+                            return self._json({"ok": False, "error": _("file not found")}, 404)
+                    else:
+                        return self._json({"ok": False, "error": _("unknown action: {action}", action=act)}, 400)
+                    state.bus.publish({"type": "work"})
+                    return self._json({"ok": True})
                 if p == "/api/send":
                     text = str(d.get("text", "")).strip()
                     images = [str(i) for i in (d.get("images") or [])][:6]

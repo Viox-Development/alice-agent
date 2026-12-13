@@ -643,10 +643,48 @@ class SendFile(Tool):
                     pass
         if not files:
             raise ToolError("no files to show: " + ", ".join(missing))
+        try:
+            from alice import work
+
+            work.record_created(files, str(ctx.state.get("session_id") or ""))  # Create lists what ALICE made
+        except OSError:
+            pass  # the card is shown even if the list can't be written
         text = (f"{caption}\n" if caption else "") + "Shown to the user: " + ", ".join(f["name"] for f in files)
         if missing:
             text += "\nNot found: " + ", ".join(missing)
         return ToolResult(text, images=images, files=files)
+
+
+class SuggestTask(Tool):
+    """Duet's Suggested tasks: a proposal the user accepts or dismisses in Tasks."""
+
+    name = "suggest_task"
+    parallel_safe = True
+    description = ("Puts a proposal in the user's Tasks > Suggested: something useful they did not ask for (a "
+                   "follow-up you noticed, something from a report or mail, unfinished work). Nothing runs until they "
+                   "accept it. Not for what they asked (do it), small things (say them) or repeats.")
+    parameters = obj({
+        "title": {"type": "string", "description": "Short title the user sees, e.g. 'Update the F16 document'."},
+        "prompt": {"type": "string", "description": "The complete task for when it is accepted: what, where, what "
+                                                   "should be true when done."},
+        "why": {"type": "string", "description": "One sentence: why this is worth doing now."},
+    }, ["title", "prompt"])
+    risk = READ
+
+    def summary(self, args: dict[str, Any]) -> str:
+        return str(args.get("title") or "")
+
+    def run(self, ctx: ToolContext, title: str, prompt: str, why: str = "") -> ToolResult:
+        from alice import work
+
+        try:
+            row = work.add_suggestion(title, prompt, why, str(ctx.state.get("session_id") or ""))
+        except ValueError as e:
+            raise ToolError(str(e)) from None
+        publish = ctx.state.get("publish")
+        if callable(publish):
+            publish({"type": "work"})
+        return ToolResult(f"Suggested (the user sees it in Tasks > Suggested): {row['title']}")
 
 
 class NextStep(Tool):
@@ -724,4 +762,4 @@ class ExitPlanMode(Tool):
 
 
 TOOLS = [TodoWrite(), Memory(), Task(), SubagentsTool(), AgentDefs(), Reflex(), Projects(), SkillTool(), AskUser(),
-         Feedback(), SendFile(), NextStep(), ExitPlanMode()]
+         Feedback(), SendFile(), SuggestTask(), NextStep(), ExitPlanMode()]

@@ -80,7 +80,9 @@ def test_summary_after_a_long_tool_chain_keeps_the_running_request(workdir):
     calls = {"n": 0}
 
     def script(model, messages, tools, **kw):
-        if messages[0]["content"].startswith("Summarize"):
+        # the summary is asked either as its own transcript (system "Summarize…") or on top of the conversation (the
+        # cache-sharing path: the request is the last message); neither is a step of the tool chain
+        if messages[0]["content"].startswith("Summarize") or str(messages[-1].get("content") or "").startswith("Summarize"):
             return "ÖZET: dosya okunuyor"
         calls["n"] += 1
         return tool_call("read_file", {"path": "big.txt"}, cid=f"c{calls['n']}") if calls["n"] <= 8 else "bitti"

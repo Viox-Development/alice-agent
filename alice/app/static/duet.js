@@ -306,14 +306,22 @@ function drawPane() {
     else { t.removeAttribute("data-active"); t.removeAttribute("data-composite-item-active"); }
   }
   list.replaceChildren();
+  // Duet's tabs: All = the work ALICE does for you (and what waits for your answer), Suggested = her proposals,
+  // Scheduled = the jobs that run on a schedule (with the ones not running in their own group).
   let rows = paneRows();
-  if (PANE.tab === "needs") rows = rows.filter((r) => r.kind === "needs" || r.kind === "err");
-  if (PANE.tab === "scheduled") rows = rows.filter((r) => r.scheduled);
+  let groups = [["now", _("Important")], ["later", _("Can wait")]];
+  if (PANE.tab === "needs") { rows = rows.filter((r) => r.suggestion); groups = [["later", _("Suggested")]]; }
+  else if (PANE.tab === "scheduled") {
+    rows = rows.filter((r) => r.task).map((r) => Object.assign({}, r, { group: r.task.enabled ? "on" : "off" }));
+    groups = [["on", _("Scheduled")], ["off", _("Not running")]];
+  } else rows = rows.filter((r) => !r.task && !r.suggestion);
   if (!rows.length) {
-    list.appendChild(el("li", "d-empty text-footnote text-secondary", TASKS ? (PANE.tab === "all"
-      ? _("No tasks yet. Write one above and ALICE keeps doing it in the background.") : _("Nothing here.")) : "…"));
+    list.appendChild(el("li", "d-empty text-footnote text-secondary", PANE.tab === "needs"
+      ? _("No suggestions. ALICE adds jobs she could do for you here as she finds them.")
+      : PANE.tab === "scheduled" ? _("No scheduled tasks.")
+        : _("No tasks yet. Give ALICE a job; work that takes more than one answer shows up here.")));
   }
-  for (const [gid, title] of [["now", _("Important")], ["later", _("Can wait")]]) {
+  for (const [gid, title] of groups) {
     const part = rows.filter((r) => r.group === gid);
     if (!part.length) continue;
     const sec = dClone("tplTaskSec");
@@ -380,8 +388,9 @@ function taskPage(r) {
   const pg = $("#taskPage");
   pg.hidden = false;
   app.classList.add("task-page-open");
+  // the narrow pane: the page covers the list, which must not take clicks; the full Tasks page has them side by side
   const under = $("#tasksPaneWrap [data-under-page]");
-  if (under) under.inert = true;
+  if (under) under.inert = !app.classList.contains("tasks-max");
   $("#tpPageTitle").textContent = r.title || _("(untitled)");
   $("#tpOvTitle").textContent = r.title || _("(untitled)");
   const x = r.task || {}, a = r.approval || {};
@@ -796,6 +805,8 @@ markSection = function (sec) {  // eslint-disable-line no-func-assign
   if (lay) lay.dataset.pane = on ? "maximized" : "open";
   if (on) {
     app.classList.add("tasks-open");
+    const under = $("#tasksPaneWrap [data-under-page]");
+    if (under) under.inert = false;  // full page: the list sits beside the open task and keeps its clicks
     app.classList.remove("in-page");
     $("#pageView").hidden = true;
   } else if (was) {
@@ -824,7 +835,7 @@ function dTaskEmpty() {
   $("#taskPage").after(box);
 }
 /* ================================================================== Create page = Duet's maximized pages tab */
-// "Create" in the rail: Duet's hero compose box starts a new project; ALICE's projects are Duet's tiles below it.
+// "Create" in the rail: Duet's hero compose box asks ALICE to make something; the files she made are the tiles below.
 const _markSectionCreate = markSection;
 markSection = function (sec) {  // eslint-disable-line no-func-assign
   _markSectionCreate(sec);
@@ -849,41 +860,67 @@ showProjects = function () {  // eslint-disable-line no-func-assign
   if (S.proj) closeProject();
   markSection("projects");
   drawCreate();
-  if (typeof loadProjects === "function") Promise.resolve(loadProjects()).then(drawCreate).catch(() => {});
+  loadCreated();
 };
+// Duet's Create: the tiles under the compose box are the files Claude made. ALICE's are the files she made and sent
+// you (send_file), newest first (alice/work.py keeps the list); a tile previews or opens the file, its ⋯ menu has
+// Preview / Open / Show in folder / Open the chat / Archive.
+DUET.created = null;
+async function loadCreated() {
+  const r = await api("/api/created");
+  if (Array.isArray(r)) { DUET.created = r; drawCreate(); }
+  return DUET.created;
+}
+function dCreatedOpen(f) {
+  if (PREVIEWABLE.test(f.name)) return previewFile(f);
+  return api("/api/reveal", { path: f.path }).then((r) => r && !r.ok && toast(r.error || _("could not open")));
+}
+function dCreatedMenu(anchor, f) {
+  openMenu(anchor, (m) => {
+    if (PREVIEWABLE.test(f.name)) menuItem(m, IC.eye || IC.expand, _("Preview"), "", () => previewFile(f));
+    menuItem(m, IC.expand, _("Open"), "", () => api("/api/reveal", { path: f.path }).then((r) => r && !r.ok && toast(r.error || _("could not open"))));
+    menuItem(m, IC.folder, _("Show in folder"), "", () => api("/api/reveal", { path: f.path, folder: true }));
+    if (f.sid) menuItem(m, IC.chat, _("Open the chat"), _("Where ALICE made it"), () => resume(f.sid));
+    menuItem(m, IC.trash, _("Archive"), _("Leaves Create; the file stays on disk"), async () => {
+      const r = await api("/api/work/action", { action: "archive_file", path: f.path });
+      if (!r || r.ok === false) return toast((r && r.error) || _("Didn't work"));
+      loadCreated();
+    });
+  }, "right", true);
+}
 function drawCreate() {
   if (!app.classList.contains("create-max")) return;
   const grid = $("#createGrid");
-  const rows = (S.projects || []).slice().sort((a, b) => (b.updated || b.created || 0) - (a.updated || a.created || 0));
-  const shown = DUET.allProjects ? rows : rows.slice(0, 10);
+  const rows = DUET.created || [];
+  const shown = DUET.allProjects ? rows : rows.slice(0, 12);
   // the same tiles: leave them be (a redraw under the mouse cancels the click it is in the middle of)
-  const key = JSON.stringify([ALICE_LOCALE, !!DUET.allProjects, shown.map((p) => [p.id, p.title, p.status, p.updated, (p.members || []).length])]);
+  const key = JSON.stringify([ALICE_LOCALE, !!DUET.allProjects, shown.map((f) => [f.path, f.size, f.ts])]);
   if (key === DUET.createKey && grid.childElementCount) return;
   DUET.createKey = key;
-  grid.dataset.empty = _("No projects yet. Describe one above; ALICE's agent team builds it.");
+  grid.dataset.empty = DUET.created ? _("Nothing here yet. The documents, pages and files ALICE makes for you show up here.") : "…";
   grid.replaceChildren();
-  for (const p of shown) {
+  for (const f of shown) {
     const tile = dClone("tplTile");
     const title = tile.querySelector('[data-part="tile-title"]');
-    title.textContent = p.title || _("(untitled)");
+    title.textContent = f.name;
     title.tabIndex = 0;
+    tile.title = f.path;
     const meta = tile.querySelector('[data-part="tile-meta"]');
-    meta.textContent = [PROJ_ST[p.status] || p.status, _("{n} agents", { n: (p.members || []).length }), dAgo(p.updated || p.created)]
-      .filter(Boolean).join(" · ");
+    meta.textContent = [fileKind(f.name)[0], fmtSize(f.size || 0), dAgo(f.ts)].filter(Boolean).join(" · ");
     const said = tile.querySelector('[data-part="tile-said"]');
-    if (said) said.textContent = _("Opens the project.");
+    if (said) said.textContent = (f.path || "").replace(/[\\/][^\\/]*$/, "");
     const more = tile.querySelector('[data-part="more"]');
     if (more) {
-      more.setAttribute("aria-label", _("More options for {name}", { name: p.title || "" }));
-      more.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); dProjectMenu(more, p); });
+      more.setAttribute("aria-label", _("More options for {name}", { name: f.name }));
+      more.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); dCreatedMenu(more, f); });
     }
-    const go = () => openProject(p.id);
+    const go = () => dCreatedOpen(f);
     tile.querySelector('[data-cds="PictureTile"]').addEventListener("click", go);
     title.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
     grid.appendChild(tile);
   }
   const all = $("#createAll");
-  all.hidden = rows.length <= 10;
+  all.hidden = rows.length <= 12;
   const lab = all.querySelector(".cds-btn-label");
   if (lab) lab.textContent = DUET.allProjects ? _("Show less") : _("Show all");
 }
@@ -920,8 +957,14 @@ function dCreateGo() {
   inp.value = "";
   $("#createTab").classList.remove("has-text");
   dCreateKind("");
-  showChat();
-  submit(text);
+  // Duet: what you ask for in Create starts as a task; you land on its page in Tasks and follow it there
+  dWorkAct("start", { text, title: text.split("\n")[0].slice(0, 80) }, _("Started as a task")).then((r) => {
+    if (!r || !r.id) return;
+    goSection("tasks");
+    PANE.tab = "all";
+    DUET.pageTask = "w:" + r.id;
+    drawPane();
+  });
 }
 (() => {
   const inp = $("#createInput");
@@ -1394,9 +1437,50 @@ paneRows = function () {
 const dTaskPageBase = taskPage;
 // eslint-disable-next-line no-func-assign
 taskPage = function (r) {
-  if (r && r.project) { closeTaskPage(); openProject(r.project.id); return; }
-  return dTaskPageBase(r);
+  const out = dTaskPageBase(r);
+  if (r && r.project) dTeamPage(r);
+  return out;
 };
+// A big job ALICE runs with a team of agents is just a task: its page shows the goal, one row per agent
+// ("Coder · working · writes the parser"), the team's answer when there is one, and a link to the team's own view.
+function dTeamPage(r) {
+  const p = r.project;
+  const row = $("#tpOvMetaRow");
+  row.replaceChildren(dMeta(r.meta[0], D_RING[r.kind]));
+  const n = (p.members || []).length;
+  if (n) row.appendChild(dMeta(_("{n} agents", { n })));
+  if (p.updated) row.appendChild(dMeta(_("updated {ago}", { ago: dAgo(p.updated) })));
+  $("#tpOvBody").textContent = p.goal || "";
+  const steps = $("#tpSteps");
+  steps.replaceChildren();
+  const box = $("#tpStepsBox");
+  for (const b of box.querySelectorAll(".d-steps-more")) b.remove();
+  for (const m of p.members || []) {
+    const li = dClone("tplStepLi");
+    const t = li.querySelector(".text-footnote");
+    const st = { done: _("Done"), stopped: _("Stopped"), running: _("Working"), failed: _("Failed"), review: _("Ready for review") }[m.status]
+      || PROJ_ST[m.status] || m.status;
+    if (t) t.textContent = [m.name || m.role || _("Agent"), st, m.task || ""].filter(Boolean).join(" · ");
+    const res = li.querySelector('[data-part="step-result"]');
+    if (res) res.remove();
+    for (const sr of li.querySelectorAll(".sr-only")) sr.textContent = t ? t.textContent : "";
+    steps.appendChild(li);
+  }
+  box.hidden = !n;
+  const extra = $("#tpExtra");
+  extra.replaceChildren();
+  if (p.summary || p.result) {
+    const sheet = el("div", "d-task-answer");
+    sheet.appendChild(renderMd(String(p.summary || p.result)));
+    extra.appendChild(sheet);
+  }
+  const acts = el("div", "d-task-acts");
+  const open = el("button", "btn", _("Open the team"));
+  open.addEventListener("click", () => { closeTaskPage(); openProject(p.id); });
+  acts.appendChild(open);
+  dDuetBtn(open);
+  extra.appendChild(acts);
+}
 const dPaneRowBase = paneRow;
 // eslint-disable-next-line no-func-assign
 paneRow = function (r) {
@@ -1635,7 +1719,8 @@ const _dDrawSessions = drawSessions;
 drawSessions = function () {
   // channels are listed under Channels; Sessions keeps the other chats
   const all = S.sessions;
-  S.sessions = (all || []).filter((x) => !x.channel);
+  // ... and ALICE's task chats are in Tasks: Sessions are the chats you opened yourself
+  S.sessions = (all || []).filter((x) => !x.channel && !x.task);
   try { _dDrawSessions(); } finally { S.sessions = all; }
   dDrawChannels();
 };
@@ -2371,4 +2456,316 @@ fileCards = function (files) {
     box.appendChild(card);
   }
   return box;
+};
+
+/* ================================================================== Duet's Tasks for ALICE (work chats, Suggested)
+   A job that takes more than one answer runs in its own chat (the session tool): that chat is a task. The list shows
+   it with its state ring (blue = working, green = ready for review); its page shows the request, the steps folded
+   behind "N previous steps", the last answer, the files it sent, "Mark done" (archives it) and a reply box that
+   talks to the task's chat. Suggested holds ALICE's proposals; nothing runs until one is started. */
+let WORK = { tasks: [], suggested: [] };
+const WORK_HIST = {};
+let dWorkTimer = 0;
+async function loadWork() {
+  const r = await api("/api/work");
+  if (r && Array.isArray(r.tasks)) {
+    // redraw only when something changed: a redraw under the mouse cancels the click it is in the middle of
+    const same = JSON.stringify(r) === JSON.stringify(WORK);
+    WORK = r;
+    if (!same) try { drawPane(); } catch { /* the pane is not built yet */ }
+  }
+  return WORK;
+}
+function dWorkSoon() {
+  clearTimeout(dWorkTimer);
+  dWorkTimer = setTimeout(() => { loadWork(); if (app.classList.contains("create-max")) loadCreated(); }, 400);
+}
+// main.js (handlers, onBackground) loads after this file: wire them once every script has run
+document.addEventListener("DOMContentLoaded", () => {
+  if (typeof handlers !== "object") return;
+  handlers.work = dWorkSoon;
+  const _busy = handlers.busy;
+  handlers.busy = (ev) => { if (_busy) _busy(ev); dWorkSoon(); };
+  // a task chat starting or finishing in the background
+  const _bg = onBackground;
+  // eslint-disable-next-line no-func-assign
+  onBackground = function (ev) { const out = _bg(ev); if (ev.type === "busy" || ev.type === "stream_end") dWorkSoon(); return out; };
+});
+setTimeout(loadWork, 1200);
+setInterval(() => { if (!document.hidden && (app.classList.contains("tasks-open") || app.dataset.sec === "tasks")) loadWork(); }, 15000);
+
+// The tabs read as Duet's: All, Suggested, Scheduled tasks
+for (const t of document.querySelectorAll("#tasksPane [data-tp=needs]")) {
+  const host = dTextHost(t) || t;
+  host.textContent = _("Suggested");
+}
+
+const dPaneRowsWork = paneRows;
+// eslint-disable-next-line no-func-assign
+paneRows = function () {
+  const rows = dPaneRowsWork();
+  for (const w of WORK.tasks || []) {
+    const run = w.state === "running";
+    rows.push({ key: "w:" + w.id, kind: run ? "run" : "ready", title: w.title || _("(untitled)"), ago: w.updated,
+      group: run ? "now" : "later", meta: [run ? _("Working") : _("Ready for review"), w.summary || ""], work: w });
+  }
+  for (const g of WORK.suggested || []) {
+    rows.push({ key: "s:" + g.id, kind: "idle", title: g.title, ago: g.ts, group: "later",
+      meta: [_("Suggested"), g.why || ""], suggestion: g });
+  }
+  rows.sort((a, b) => (b.ago || 0) - (a.ago || 0));
+  return rows;
+};
+
+// Row: the ring marks a task done (Duet's tick), starts a suggestion; a scheduled job opens its card (Duet's popover)
+const dPaneRowWork = paneRow;
+// eslint-disable-next-line no-func-assign
+paneRow = function (r) {
+  const li = dPaneRowWork(r);
+  const tick = li.querySelector('[data-part="task-state-tick"]');
+  if (tick && (r.work || r.suggestion)) {
+    const fresh = tick.cloneNode(true);
+    tick.replaceWith(fresh);
+    fresh.setAttribute("aria-label", r.work ? _("Mark as done, {title}", { title: r.title }) : _("Start, {title}", { title: r.title }));
+    fresh.addEventListener("click", (e) => { e.stopPropagation(); if (r.work) dWorkDone(r.work); else dSuggestion(r.suggestion, "accept"); });
+  }
+  if (r.task) {
+    const open = li.querySelector('[data-part="line-open"]');
+    if (open) {
+      const fresh = open.cloneNode(true);
+      open.replaceWith(fresh);
+      const go = () => dScheduleCard(fresh, r.task);
+      fresh.addEventListener("click", go);
+      fresh.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+    }
+  }
+  return li;
+};
+// Duet's scheduled task card: when it runs, next and last run, then Run now / History / Pause
+function dScheduleCard(anchor, x) {
+  openMenu(anchor, (m) => {
+    m.appendChild(el("div", "d-sched-head", x.name));
+    if (x.when) m.appendChild(el("div", "d-sched-line", x.when));
+    if (x.next_run) m.appendChild(el("div", "d-sched-line", _("Next run: {when}", { when: dWhen(x.next_run) })));
+    if (x.last_run) m.appendChild(el("div", "d-sched-line", _("Last run: {when}", { when: dWhen(x.last_run) })));
+    menuItem(m, IC.reload, _("Run now"), "", () => taskCall("run", { id: x.id }).then(taskAfter(_("started"))));
+    menuItem(m, IC.list, _("View history"), "", () => taskLog(x.id));
+    menuItem(m, x.enabled ? IC.clock : IC.bolt, x.enabled ? _("Pause") : _("Resume"), "",
+      () => taskCall("enable", { id: x.id, enabled: !x.enabled }).then(taskAfter(x.enabled ? _("paused") : _("running again"))));
+    menuItem(m, IC.edit, _("Edit"), "", () => taskDialog(x));
+    menuItem(m, IC.trash, _("Delete"), "", async () => {
+      if (await confirmDialog(_("Delete the task?"), _("The \"{name}\" task, its log and its memory will be deleted.", { name: x.name }), _("Delete")))
+        taskCall("remove", { id: x.id }).then(taskAfter(_("task deleted")));
+    });
+  }, "left", true);
+}
+function dWhen(ts) {
+  const d = new Date((ts > 1e12 ? ts : ts * 1000));
+  if (isNaN(d)) return String(ts);
+  const today = new Date();
+  const day = d.toDateString() === today.toDateString() ? _("today")
+    : d.toDateString() === new Date(today.getTime() + 864e5).toDateString() ? _("tomorrow") : d.toLocaleDateString(ALICE_LOCALE);
+  return day + " " + d.toLocaleTimeString(ALICE_LOCALE, { hour: "2-digit", minute: "2-digit" });
+}
+
+async function dWorkAct(action, body, ok) {
+  const r = await api("/api/work/action", Object.assign({ action }, body));
+  if (!r || r.ok === false) { toast((r && r.error) || _("Didn't work")); return null; }
+  if (ok) toast(ok);
+  await loadWork();
+  return r;
+}
+function dWorkDone(w) { return dWorkAct("archive", { id: w.id }, _("Marked as done")); }
+async function dSuggestion(g, action) {
+  const r = await dWorkAct(action, { id: g.id }, action === "accept" ? _("Started as a task") : "");
+  if (r && action === "accept" && r.id) { DUET.pageTask = "w:" + r.id; drawPane(); }
+}
+
+// The task menu for a task and a suggestion
+const dTaskMenuBase = dTaskMenu;
+// eslint-disable-next-line no-func-assign
+dTaskMenu = function (anchor, r) {
+  if (r.work) {
+    const w = r.work;
+    return openMenu(anchor, (m) => {
+      menuItem(m, IC.expand, _("Open the task"), "", () => taskPage(r));
+      menuItem(m, IC.chat, _("Open the chat"), _("The task's own conversation"), () => { closeTaskPage(); resume(w.id); });
+      if (w.state === "running") menuItem(m, IC.x, _("Stop"), "", () => api("/api/stop", { sid: w.id }).then(dWorkSoon));
+      menuItem(m, IC.check, _("Mark as done"), _("Goes to the archive"), () => dWorkDone(w));
+      menuItem(m, IC.trash, _("Delete"), "", async () => {
+        if (!(await confirmDialog(_("Delete the task?"), _("\"{title}\" and its chat will be deleted.", { title: r.title }), _("Delete")))) return;
+        const x = await api("/api/session/delete", { id: w.id });
+        if (x && x.ok === false) return toast(x.error || _("Could not delete"));
+        if (DUET.pageTask === r.key) closeTaskPage();
+        loadWork();
+      });
+    }, "right", true);
+  }
+  if (r.suggestion) {
+    return openMenu(anchor, (m) => {
+      menuItem(m, IC.bolt, _("Start"), _("ALICE starts it as a task"), () => dSuggestion(r.suggestion, "accept"));
+      menuItem(m, IC.x, _("Not now"), _("Removes the suggestion"), () => dSuggestion(r.suggestion, "dismiss"));
+    }, "right", true);
+  }
+  return dTaskMenuBase(anchor, r);
+};
+
+// The task page
+const dTaskPageWork = taskPage;
+// eslint-disable-next-line no-func-assign
+taskPage = function (r) {
+  const out = dTaskPageWork(r);
+  if (r && r.work) dWorkPage(r);
+  else if (r && r.suggestion) dSuggestPage(r);
+  return out;
+};
+function dWorkMetaRow(r, w) {
+  const row = $("#tpOvMetaRow");
+  row.replaceChildren(dMeta(r.meta[0], D_RING[r.kind]));
+  if (w.updated) row.appendChild(dMeta(_("updated {ago}", { ago: dAgo(w.updated) })));
+  const link = el("button", "d-link text-footnote", _("Open the chat"));
+  link.addEventListener("click", () => { closeTaskPage(); resume(w.id); });
+  const m = dMeta("");
+  m.lastElementChild.replaceWith(link);
+  row.appendChild(m);
+}
+function dWorkPage(r) {
+  const w = r.work;
+  dWorkMetaRow(r, w);
+  const h = WORK_HIST[w.id];
+  if (h && h.updated === w.updated) return dWorkFill(r, h.items);
+  $("#tpOvBody").textContent = w.summary || "";
+  api("/api/history?sid=" + encodeURIComponent(w.id)).then((x) => {
+    const items = Array.isArray(x) ? x : (x && x.messages) || [];
+    WORK_HIST[w.id] = { updated: w.updated, items };
+    if (DUET.pageTask === r.key) dWorkFill(r, items);
+  });
+}
+function dWorkFill(r, items) {
+  const w = r.work;
+  const ask = items.find((it) => it.type === "user");
+  $("#tpOvBody").textContent = ask ? String(ask.text || "").split("\n")[0].slice(0, 400) : w.summary || "";
+  // steps: what the task did, the last one open, the others behind "N previous steps"
+  const tools = items.filter((it) => it.type === "tool");
+  const steps = $("#tpSteps");
+  steps.replaceChildren();
+  const box = $("#tpStepsBox");
+  for (const b of box.querySelectorAll(".d-steps-more")) b.remove();
+  const folded = Math.max(0, tools.length - 1);
+  if (folded) {
+    const btn = dClone("tplStepsBtn");
+    btn.classList.add("d-steps-more");
+    const lab = btn.querySelector(".text-footnote");
+    if (lab) lab.lastChild.textContent = _("{n} previous steps", { n: folded });
+    btn.setAttribute("aria-expanded", String(!!DUET.workStepsOpen));
+    const ic = btn.querySelector('[data-cds="Icon"]');
+    if (ic && DUET.workStepsOpen) ic.style.transform = "rotate(90deg)";
+    btn.addEventListener("click", () => { DUET.workStepsOpen = !DUET.workStepsOpen; dWorkFill(r, items); });
+    steps.before(btn);
+  }
+  tools.forEach((it, i) => {
+    if (i < folded && !DUET.workStepsOpen) return;
+    const li = dClone("tplStepLi");
+    const t = li.querySelector(".text-footnote");
+    if (t) t.textContent = verbFor(it.name)[0] + (it.summary ? " · " + String(it.summary).slice(0, 140) : "");
+    const res = li.querySelector('[data-part="step-result"]');
+    if (res) res.remove();
+    const sr = li.querySelector(".sr-only");
+    if (sr) sr.textContent = (it.is_error ? _("Failed") : _("Done")) + ": " + (t ? t.textContent : "");
+    steps.appendChild(li);
+  });
+  box.hidden = !tools.length;
+  // the answer, the files it sent, then "Mark as done"
+  const extra = $("#tpExtra");
+  extra.replaceChildren();
+  const answers = items.filter((it) => it.type === "assistant" && it.text);
+  const last = answers[answers.length - 1];
+  if (last) {
+    const sheet = el("div", "d-task-answer");
+    sheet.appendChild(renderMd(last.text));
+    extra.appendChild(sheet);
+  }
+  const files = tools.flatMap((it) => it.files || []);
+  if (files.length) extra.appendChild(fileCards(files));
+  if (r.kind !== "run") {
+    const done = el("button", "btn primary", _("Mark as done"));
+    done.prepend(svg(IC.check));
+    done.addEventListener("click", () => dWorkDone(w).then(() => closeTaskPage()));
+    extra.appendChild(done);
+    dDuetBtn(done);
+  }
+}
+function dSuggestPage(r) {
+  const g = r.suggestion;
+  $("#tpOvBody").textContent = g.why || "";
+  $("#tpOvMetaRow").replaceChildren(dMeta(_("Suggested")), dMeta(_("added {ago}", { ago: dAgo(g.ts) })));
+  $("#tpStepsBox").hidden = true;
+  const extra = $("#tpExtra");
+  extra.replaceChildren();
+  const plan = el("div", "d-task-answer");
+  plan.appendChild(renderMd(g.prompt));
+  extra.appendChild(plan);
+  const row = el("div", "d-task-acts");
+  const go = el("button", "btn primary", _("Start"));
+  go.addEventListener("click", () => dSuggestion(g, "accept"));
+  const no = el("button", "btn", _("Not now"));
+  no.addEventListener("click", () => dSuggestion(g, "dismiss").then(() => closeTaskPage()));
+  row.append(go, no);
+  extra.appendChild(row);
+  dDuetBtn(go);
+  dDuetBtn(no);
+}
+// The page's top bar: the check marks the task done, the chat icon opens its chat; the reply goes to the task's chat
+{
+  const top = (id, fn) => { const b = $(id); if (b) b.addEventListener("click", (e) => { const r = paneRows().find((x) => x.key === DUET.pageTask); if (r && (r.work || r.suggestion)) { e.stopImmediatePropagation(); fn(r); } }, true); };
+  top("#tpDone", (r) => (r.work ? dWorkDone(r.work).then(() => closeTaskPage()) : dSuggestion(r.suggestion, "accept")));
+  top("#tpChat", (r) => { if (r.work) { closeTaskPage(); resume(r.work.id); } });
+  const reply = $("#tpReply");
+  reply.addEventListener("keydown", async (e) => {
+    if (e.key !== "Enter" || e.shiftKey) return;
+    const r = paneRows().find((x) => x.key === DUET.pageTask);
+    if (!r || !(r.work || r.suggestion)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const v = reply.value.trim();
+    if (!v) return;
+    reply.value = "";
+    if (r.suggestion) { // a note on a suggestion starts it with the note added
+      const g = r.suggestion;
+      await dWorkAct("dismiss", { id: g.id });
+      const s = await dWorkAct("start", { text: g.prompt + "\n\n" + v, title: g.title }, _("Started as a task"));
+      if (s && s.id) { DUET.pageTask = "w:" + s.id; drawPane(); }
+      return;
+    }
+    const x = await api("/api/send", { text: v, sid: r.work.id });
+    if (!x || !x.ok) return toast((x && x.error) || _("Could not send"));
+    toast(_("Sent to the task"));
+    dWorkSoon();
+  }, true);
+}
+
+// Duet's "Add a task, Claude starts working on it": a sentence that names a schedule ("every morning…") becomes a
+// scheduled task; anything else starts at once as a task.
+// eslint-disable-next-line no-func-assign
+dQuickTask = async function (text) {
+  const inp = $("#tpAdd");
+  const ph = inp.placeholder;
+  inp.disabled = true;
+  inp.placeholder = _("ALICE is setting up the task…");
+  try {
+    const timed = /\b(her|every)\b|\bsaat\s*\d|\d{1,2}[:.]\d{2}|\b(sabah|akşam|gece|hafta|günde|daily|weekly|hourly)\b/i.test(text);
+    if (timed) {
+      const r = await taskCall("parse", { text });
+      if (r && r.ok && r.draft && r.draft.trigger && r.draft.trigger.type && r.draft.trigger.type !== "manual") {
+        const c = await taskCall("create", Object.assign({}, r.draft, { notify: true }));
+        if (taskAfter(_("scheduled"))(c)) { PANE.tab = "scheduled"; await loadTasks(); drawPane(); }
+        return;
+      }
+    }
+    const s = await dWorkAct("start", { text }, _("Started as a task"));
+    if (s && s.id) { PANE.tab = "all"; DUET.pageTask = "w:" + s.id; drawPane(); }
+  } finally {
+    inp.disabled = false;
+    inp.placeholder = ph;
+  }
 };

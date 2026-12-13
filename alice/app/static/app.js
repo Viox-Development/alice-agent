@@ -399,6 +399,7 @@ function addNote(text, kind) {
 
 /* =================================================================== tools */
 const VERBS = {
+  send_file: [_("Sent a file"), IC.file], suggest_task: [_("Suggested a task"), IC.bolt], session: [_("Started a task"), IC.bolt],
   read_file: [_("Read"), IC.file], write_file: [_("Written"), IC.pen], edit_file: [_("Edited"), IC.pen],
   multi_edit: [_("Edited"), IC.pen],
   list_dir: [_("Folder"), IC.folder], glob: [_("Files searched"), IC.search], grep: [_("Searched"), IC.search],

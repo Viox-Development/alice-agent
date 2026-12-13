@@ -486,3 +486,11 @@ body.dm .d-file-meta { flex: 1; min-width: 0; display: flex; flex-direction: col
 body.dm .d-file-meta b { font-weight: normal; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.dm .d-file-meta small { font-size: 13px; opacity: .6; }
 body.dm .d-file-dl svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; opacity: .7; }
+
+/* Tasks: a task's answer, its reply box (Duet's "Reply to the task"); Create's compose box */
+body.dm .dm-task-ans { font-size: 15px; line-height: 1.5; margin: 0 0 14px; padding: 10px 12px; border-radius: 14px; background: var(--dm-fill, rgba(127,127,127,.08)); overflow-wrap: anywhere; }
+body.dm .dm-task-ans > :first-child { margin-top: 0; }
+body.dm .dm-task-ans > :last-child { margin-bottom: 0; }
+body.dm .dm-task-replyrow { display: flex; gap: 8px; align-items: flex-end; margin-top: 16px; }
+body.dm .dm-task-reply { flex: 1; min-width: 0; resize: none; font: inherit; font-size: 15px; padding: 10px 12px; border-radius: 14px;
+  border: 1px solid var(--dm-line); background: transparent; color: inherit; }

@@ -218,11 +218,30 @@ function dmSec(title, n) {
   return sec;
 }
 
-/* ================================================================== Tasks: what waits for you, and the background tasks */
+/* ================================================================== Tasks: Duet's Tasks (same as the desktop)
+   All = what waits for your reply and the work ALICE runs for you (each job of more than one answer runs in its own
+   chat: that chat is a task), Suggested = ALICE's proposals (nothing starts until you start one), Scheduled = the
+   jobs that run on a schedule. A big job ALICE runs with an agent team is a task too; its agents are rows in it. */
+DM.tasksTab = DM.tasksTab || "all";
+DM.work = { tasks: [], suggested: [] };
 async function dmLoadTasks() {
-  const d = await api("/api/tasks");
+  const [d, w] = await Promise.all([api("/api/tasks"), api("/api/work")]);
   if (d && d.tasks) DM.tasks = d;
-  if (S.tab === "bell" && !STACK.bell.length && DM.tasksTab === "all") renderBell();
+  if (w && Array.isArray(w.tasks)) DM.work = w;
+  if (S.tab === "bell" && !STACK.bell.length) renderBell();
+}
+let dmWorkTimer = 0;
+handlers.work = () => { clearTimeout(dmWorkTimer); dmWorkTimer = setTimeout(() => { dmLoadTasks(); if (S.tab === "proj" && !STACK.proj.length) dmLoadCreated(); }, 400); };
+{
+  const _busy = handlers.busy;
+  handlers.busy = (ev) => { if (_busy) _busy(ev); handlers.work(); };
+}
+async function dmWorkAct(action, body, ok) {
+  const r = await api("/api/work/action", Object.assign({ action }, body));
+  if (!r || r.ok === false) { toast((r && r.error) || _("didn't work")); return null; }
+  if (ok) toast(ok);
+  await dmLoadTasks();
+  return r;
 }
 // eslint-disable-next-line no-func-assign
 renderBell = function () {
@@ -230,37 +249,58 @@ renderBell = function () {
   if (STACK.bell.length) return;
   v.replaceChildren();
   dmHead(v, _("Tasks"));
-  const waiting = S.pending.size + S.taskAsks.length + S.projects.filter((p) => p.questions).length;
-  v.appendChild(dmSeg([["all", _("All")], ["pending", _("Waiting"), waiting], ["events", _("Activity")]], DM.tasksTab,
-    (k) => { DM.tasksTab = k; renderBell(); }));
+  const waiting = S.pending.size + S.taskAsks.length;
+  const sugg = (DM.work.suggested || []).length;
+  v.appendChild(dmSeg([["all", _("All")], ["suggested", _("Suggested"), sugg], ["scheduled", _("Scheduled")], ["pending", _("Waiting"), waiting]],
+    DM.tasksTab, (k) => { DM.tasksTab = k; renderBell(); }));
   const body = el("div", "scroll dm-scroll");
   v.appendChild(body);
   if (DM.tasksTab === "pending") { S.notifTab = "pending"; drawPending(body); return; }
-  if (DM.tasksTab === "events") { S.notifTab = "all"; drawEvents(body, false); return; }
   const ul = el("ul", "dm-list m-0 list-none flex flex-col gap-0.5 p-0");
   body.appendChild(ul);
-  const needs = [];
-  for (const p of S.pending.values()) {
-    needs.push([p.kind === "choice" ? p.question : (PERM_TEXT[p.name] || _("Asks for permission")) + " " + (p.summary || ""), p.at, ""]);
+  const none = (t) => body.appendChild(el("p", "dm-none", t));
+  if (DM.tasksTab === "suggested") {
+    const rows = DM.work.suggested || [];
+    if (!rows.length) return none(_("No suggestions. ALICE adds jobs she could do for you here as she finds them."));
+    ul.appendChild(dmSec(_("Suggested"), rows.length));
+    for (const g of rows) ul.appendChild(dmRow(g.title, dmAgo(g.ts), _("Suggested"), "idle", g.why || "", () => dmSuggestPage(g)));
+    return;
   }
-  for (const a of S.taskAsks) needs.push([a.title, a.ts, a.task || ""]);
-  for (const p of S.projects.filter((x) => x.questions)) needs.push([p.title, p.updated, _("Project")]);
-  const tasks = (DM.tasks && DM.tasks.tasks) || [];
-  if (needs.length) {
-    ul.appendChild(dmSec(_("Important"), needs.length));
-    for (const [t, ts, line] of needs) ul.appendChild(dmRow(t, dmAgo(ts), _("Needs your reply"), "needs", line, () => { DM.tasksTab = "pending"; renderBell(); }));
-  }
-  if (tasks.length) {
-    ul.appendChild(dmSec(_("Tasks"), tasks.length));
-    for (const x of tasks) {
-      const kind = x.running ? "run" : x.last_error ? "err" : x.enabled === false ? "idle" : x.last_result ? "ready" : "idle";
-      const lead = x.running ? _("Working") : x.last_error ? _("Error") : x.enabled === false ? _("Off") : x.when || "";
-      ul.appendChild(dmRow(x.name, dmAgo(x.last_run || x.updated), lead, kind, x.last_error || x.last_result || x.responsibility || "", () => dmTaskPage(x)));
+  if (DM.tasksTab === "scheduled") {
+    const tasks = (DM.tasks && DM.tasks.tasks) || [];
+    if (!tasks.length) return none(DM.tasks ? _("No scheduled tasks.") : "…");
+    const on = tasks.filter((x) => x.enabled !== false), off = tasks.filter((x) => x.enabled === false);
+    for (const [title, part] of [[_("Scheduled"), on], [_("Not running"), off]]) {
+      if (!part.length) continue;
+      ul.appendChild(dmSec(title, part.length));
+      for (const x of part) {
+        const kind = x.running ? "run" : x.last_error ? "err" : x.enabled === false ? "idle" : x.last_result ? "ready" : "idle";
+        const lead = x.running ? _("Working") : x.last_error ? _("Error") : x.enabled === false ? _("Off") : x.when || "";
+        ul.appendChild(dmRow(x.name, dmAgo(x.last_run || x.updated), lead, kind, x.last_error || x.last_result || x.responsibility || "", () => dmTaskPage(x)));
+      }
     }
+    return;
   }
-  if (!needs.length && !tasks.length) {
-    body.appendChild(el("p", "dm-none", DM.tasks ? _("No tasks yet. Tell ALICE a lasting job in the chat and it keeps doing it in the background.") : "…"));
+  // All: what waits for your reply, then the work ALICE runs for you
+  const now = [], later = [];
+  for (const p of S.pending.values()) {
+    now.push(dmRow(p.kind === "choice" ? p.question : (PERM_TEXT[p.name] || _("Asks for permission")) + " " + (p.summary || ""), dmAgo(p.at),
+      _("Needs your reply"), "needs", "", () => { DM.tasksTab = "pending"; renderBell(); }));
   }
+  for (const a of S.taskAsks) now.push(dmRow(a.title, dmAgo(a.ts), _("Needs your reply"), "needs", a.task || "", () => { DM.tasksTab = "pending"; renderBell(); }));
+  for (const w of DM.work.tasks || []) {
+    const run = w.state === "running";
+    (run ? now : later).push(dmRow(w.title, dmAgo(w.updated), run ? _("Working") : _("Ready for review"), run ? "run" : "ready", w.summary || "", () => dmWorkPage(w)));
+  }
+  for (const p of S.projects || []) {
+    const kind = p.questions ? "needs" : p.status === "failed" ? "err" : p.status === "done" ? "ready" : p.active ? "run" : "idle";
+    const lead = { needs: _("Needs your reply"), err: _("Error"), ready: _("Ready for review"), run: _("Working"), idle: _("Stopped") }[kind];
+    (kind === "needs" || kind === "run" ? now : later).push(dmRow(p.title, dmAgo(p.updated), lead, kind,
+      _("{n} agents", { n: (p.members || []).length }), () => dmTeamPage(p)));
+  }
+  if (now.length) { ul.appendChild(dmSec(_("Important"), now.length)); now.forEach((li) => ul.appendChild(li)); }
+  if (later.length) { ul.appendChild(dmSec(_("Can wait"), later.length)); later.forEach((li) => ul.appendChild(li)); }
+  if (!now.length && !later.length) none(DM.tasks ? _("No tasks yet. Give ALICE a job; work that takes more than one answer shows up here.") : "…");
 };
 function dmTaskPage(x) {
   push("bell", x.name || _("Task"), (body) => {
@@ -275,38 +315,140 @@ function dmTaskPage(x) {
       toast(r && r.ok !== false ? _("started") : (r && r.error) || _("didn't work"));
       dmLoadTasks();
     }));
+    acts.appendChild(btn("dm-btn", x.enabled === false ? _("Resume") : _("Pause"), async () => {
+      const r = await api("/api/tasks/action", { action: "enable", id: x.id, enabled: x.enabled === false });
+      toast(r && r.ok !== false ? (x.enabled === false ? _("running again") : _("paused")) : (r && r.error) || _("didn't work"));
+      pop("bell");
+      dmLoadTasks();
+    }));
+    p.appendChild(acts);
+    body.appendChild(p);
+  }, _("Tasks"));
+}
+// a task's page: the request, "N steps", the last answer, the files it sent, Mark as done, Open the chat, a reply box
+function dmWorkPage(w) {
+  push("bell", w.title || _("Task"), async (body) => {
+    const p = el("div", "dm-task");
+    body.appendChild(p);
+    const run = w.state === "running";
+    p.appendChild(el("p", "dm-task-meta", [run ? _("Working") : _("Ready for review"), w.updated ? _("updated {ago}", { ago: rel(w.updated) }) : ""].filter(Boolean).join(" · ")));
+    const x = await api("/api/history?sid=" + encodeURIComponent(w.id));
+    const items = Array.isArray(x) ? x : (x && x.messages) || [];
+    const ask = items.find((it) => it.type === "user");
+    if (ask) p.appendChild(el("p", "dm-task-body", String(ask.text || "").split("\n")[0].slice(0, 400)));
+    const tools = items.filter((it) => it.type === "tool");
+    if (tools.length) p.appendChild(el("p", "dm-task-meta", _("{n} steps", { n: tools.length })));
+    const answers = items.filter((it) => it.type === "assistant" && it.text);
+    const last = answers[answers.length - 1];
+    if (last) { const a = el("div", "dm-task-ans"); a.innerHTML = md(last.text); p.appendChild(a); }
+    const files = tools.flatMap((it) => it.files || []);
+    if (files.length) p.appendChild(dmFileCards(files));
+    const acts = el("div", "dm-acts");
+    if (!run) acts.appendChild(btn("dm-btn dm-btn-p", _("Mark as done"), async () => { if (await dmWorkAct("archive", { id: w.id }, _("Marked as done"))) pop("bell"); }));
+    acts.appendChild(btn("dm-btn", _("Open the chat"), () => { pop("bell"); dmResume(w.id); }));
+    p.appendChild(acts);
+    const reply = el("textarea", "dm-task-reply");
+    reply.rows = 1;
+    reply.placeholder = _("Reply to the task");
+    const send = btn("dm-btn", _("Send"), async () => {
+      const v = reply.value.trim();
+      if (!v) return;
+      const r = await api("/api/send", { text: v, sid: w.id });
+      if (!r || !r.ok) return toast((r && r.error) || _("Could not send"));
+      reply.value = "";
+      toast(_("Sent to the task"));
+    });
+    const row = el("div", "dm-task-replyrow");
+    row.append(reply, send);
+    p.appendChild(row);
+  }, _("Tasks"));
+}
+function dmSuggestPage(g) {
+  push("bell", g.title, (body) => {
+    const p = el("div", "dm-task");
+    p.appendChild(el("p", "dm-task-meta", [_("Suggested"), g.ts ? _("added {ago}", { ago: rel(g.ts) }) : ""].filter(Boolean).join(" · ")));
+    if (g.why) p.appendChild(el("p", "dm-task-body", g.why));
+    const a = el("div", "dm-task-ans");
+    a.innerHTML = md(g.prompt || "");
+    p.appendChild(a);
+    const acts = el("div", "dm-acts");
+    acts.appendChild(btn("dm-btn dm-btn-p", _("Start"), async () => { if (await dmWorkAct("accept", { id: g.id }, _("Started as a task"))) { pop("bell"); DM.tasksTab = "all"; renderBell(); } }));
+    acts.appendChild(btn("dm-btn", _("Not now"), async () => { if (await dmWorkAct("dismiss", { id: g.id })) pop("bell"); }));
+    p.appendChild(acts);
+    body.appendChild(p);
+  }, _("Tasks"));
+}
+// a job ALICE runs with an agent team: the goal, one row per agent, then the team's own view
+function dmTeamPage(pr) {
+  push("bell", pr.title || _("Task"), (body) => {
+    const p = el("div", "dm-task");
+    if (pr.goal) p.appendChild(el("p", "dm-task-body", pr.goal));
+    p.appendChild(el("p", "dm-task-meta", [_("{n} agents", { n: (pr.members || []).length }), pr.updated ? _("updated {ago}", { ago: rel(pr.updated) }) : ""].filter(Boolean).join(" · ")));
+    const ul = el("ul", "dm-list m-0 list-none flex flex-col gap-0.5 p-0");
+    for (const m of pr.members || []) {
+      const kind = m.status === "running" ? "run" : m.status === "failed" ? "err" : m.status === "done" ? "ready" : m.status === "review" ? "needs" : "idle";
+      const st = { done: _("Done"), stopped: _("Stopped"), running: _("Working"), failed: _("Failed"), review: _("Ready for review") }[m.status] || m.status;
+      ul.appendChild(dmRow(m.name, "", st, kind, "", () => {}));
+    }
+    p.appendChild(ul);
+    const acts = el("div", "dm-acts");
+    acts.appendChild(btn("dm-btn", _("Open the team"), () => { pop("bell"); show("proj"); openProject(pr); }));
     p.appendChild(acts);
     body.appendChild(p);
   }, _("Tasks"));
 }
 
-/* ================================================================== Create: the projects */
-const _dmRenderProjects = renderProjects;
+/* ================================================================== Create: the files ALICE made (Duet's Create)
+   The compose box asks ALICE to make something (it goes to the chat); below it, the files she made and sent you,
+   newest first. A tap downloads one (the server only gives the files ALICE sent). */
+DM.created = null;
+async function dmLoadCreated() {
+  const r = await api("/api/created");
+  if (Array.isArray(r)) { DM.created = r; if (S.tab === "proj" && !STACK.proj.length) renderProjects(); }
+}
 // eslint-disable-next-line no-func-assign
 renderProjects = function () {
   if (STACK.proj.length) return;
-  _dmRenderProjects();
   const v = $("#v-proj");
-  const old = v.querySelector(":scope > .hd");
-  const hd = el("div", "dm-hd");
-  hd.appendChild(el("h2", "dm-title", _("Create")));
-  if (old) old.replaceWith(hd);
+  v.replaceChildren();
+  dmHead(v, _("Create"));
+  const body = el("div", "scroll dm-scroll");
+  v.appendChild(body);
   const hero = el("div", "dm-hero");
-  hero.append(el("h3", "dm-hero-t", _("Build something that works for you")),
-    el("p", "dm-hero-p", _("Give a big job to an agent team led by ALICE: it splits the work, reviews what's finished and writes you a summary at the end.")));
-  hero.appendChild(btn("dm-btn dm-btn-p", _("New project"), newProject));
-  DM.hero = hero;
-  const list = $("#projList");
-  if (list) list.prepend(hero);
+  hero.append(el("h3", "dm-hero-t", _("What shall ALICE make?")));
+  const inp = el("textarea", "dm-task-reply");
+  inp.rows = 2;
+  inp.placeholder = _("A document, a web page, a spreadsheet…");
+  const go = btn("dm-btn dm-btn-p", _("Make it"), () => {
+    const t = inp.value.trim();
+    if (!t) return inp.focus();
+    inp.value = "";
+    // Duet: what you ask for in Create starts as a task, followed in Tasks
+    dmWorkAct("start", { text: t, title: t.split("\n")[0].slice(0, 80) }, _("Started as a task")).then((r) => {
+      if (!r || !r.id) return;
+      DM.tasksTab = "all";
+      show("bell");
+      const w = (DM.work.tasks || []).find((x) => x.id === r.id);
+      if (w) dmWorkPage(w);
+    });
+  });
+  const row = el("div", "dm-task-replyrow");
+  row.append(inp, go);
+  hero.appendChild(row);
+  body.appendChild(hero);
+  const files = DM.created || [];
+  if (!DM.created) dmLoadCreated();
+  if (!files.length) {
+    body.appendChild(el("p", "dm-none", DM.created ? _("Nothing here yet. The documents, pages and files ALICE makes for you show up here.") : "…"));
+    return;
+  }
+  body.appendChild(el("h3", "dm-sub", _("Recent")));
+  body.appendChild(dmFileCards(files));
 };
-const _dmDrawProjects = drawProjects;
 // eslint-disable-next-line no-func-assign
-drawProjects = async function () {
-  await _dmDrawProjects();
-  const list = $("#projList"), hero = DM.hero;
-  if (list && hero && hero.parentElement !== list) list.prepend(hero);
-  const empty = list && list.querySelector(":scope > .empty");
-  if (empty && hero) empty.remove();
+drawProjects = function () {
+  if (S.tab === "proj" && !STACK.proj.length) renderProjects();
+  if (S.tab === "bell" && !STACK.bell.length) renderBell();
 };
 
 /* ================================================================== the disc: sessions, then the computer */
@@ -346,7 +488,8 @@ function dmDrawSessions() {
   nw.append(svg("plus"), el("span", "", _("New session")));
   nw.addEventListener("click", async () => { haptic(); await newChat(); show("chat"); });
   box.appendChild(nw);
-  const rows = (S.sessions || []).filter((s) => !s.channel && s.id !== DM.main);
+  // Sessions = the chats you opened yourself; ALICE's task chats are in Tasks
+  const rows = (S.sessions || []).filter((s) => !s.channel && !s.task && s.id !== DM.main);
   if (rows.length) box.appendChild(el("h3", "dm-sub", _("Earlier")));
   const shown = DM.allSess ? rows : rows.slice(0, 6);
   for (const s of shown) {

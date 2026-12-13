@@ -16,15 +16,16 @@ from alice.tools.base import READ, WRITE, Tool, ToolContext, ToolError, ToolResu
 class Session(Tool):
     name = "session"
     description = (
-        "Starts a job in a SEPARATE conversation; it runs on its own and reports its result to this one when done. "
-        "Use it when the user says 'do this separately / in the background / start it in parallel', or to hand off "
-        "unfinished work when the conversation moves on to another topic (action=handoff). Not for small jobs whose "
-        "result you need this turn (use task for those).\n"
-        "action=start: prompt (the complete task: what, where, what should be true when done), title. fork=true: the "
-        "new conversation also gets this conversation's history (if the job builds on what was learned here). "
-        "action=handoff: hand off the ongoing work with the remaining plan (forked), then go back to the user's new "
-        "request. action=list: the sessions you started and their status. action=message: send extra instructions to "
-        "the session with id.")
+        "Starts a job as a TASK: it runs in its own conversation, the user follows it in Tasks, and its result comes "
+        "back here when done.\n"
+        "- Use it for jobs of several steps or that take a while (research, a document or site, code changes, going "
+        "through files or mails) and whenever the user says 'hallet', 'arkada yap', 'do it in the background'. Start "
+        "it, say in one line that it runs as a task, stay free for the user.\n"
+        "- Not for questions and quick things you answer now, nor a small job whose result you need this turn (task).\n"
+        "action=start: prompt (the complete task: what, where, what is true when done), title; fork=true also gives "
+        "it this conversation's history. action=handoff: hand off unfinished work with the remaining plan when the "
+        "talk moves to another topic. action=list: your sessions and their status. action=message: send extra "
+        "instructions to the session with id.")
     parameters = obj({
         "action": {"type": "string", "enum": ["start", "handoff", "list", "message"], "description": "What to do."},
         "prompt": {"type": "string", "description": "start/handoff/message: the task or instruction text."},
@@ -62,6 +63,8 @@ class Session(Tool):
             raise ToolError(f"unknown action: {action}")
         if not prompt.strip():
             raise ToolError("prompt is required: the new session's complete task")
+        if ctx.state.get("report_to") and action == "start":
+            raise ToolError("you are already running as a task: do this work here, step by step")
         handoff = action == "handoff"
         prompt = prompt.strip()
         title = (title.strip() or prompt.splitlines()[0].strip())[:80]  # a blank title would leave the sidebar empty
