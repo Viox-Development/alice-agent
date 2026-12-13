@@ -12,6 +12,7 @@ import pytest
 # The fixture below gives every test its own home, but a thread that outlives its test finds the environment restored:
 # chats, workflow runs and a model measurement of tests ended up in the real ~/.alice. Now they find this one.
 os.environ["ALICE_HOME"] = tempfile.mkdtemp(prefix="alice-tests-")
+os.environ["ALICE_KASA"] = "0"  # no memory vault install per test (tests/test_kasa.py turns it on)
 
 from alice.config import Config, default_config_dict  # noqa: E402
 from alice.providers.openai_compat import ChatResult, ProviderError, normalize_message  # noqa: E402

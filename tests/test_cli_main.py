@@ -230,14 +230,13 @@ def test_slash_tools_mcp_usage_memory(env, out):
     cli.handle_slash("/mcp", agent, router, ctx, cfg)
     router.usage.record("a:m1", {"prompt_tokens": 7, "completion_tokens": 3}, True)
     cli.handle_slash("/usage", agent, router, ctx, cfg)
-    agent.memory = SimpleNamespace(export_markdown=lambda: "# Hafıza [x]")
-    cli.handle_slash("/memory", agent, router, ctx, cfg)
+    cli.handle_slash("/memory", agent, router, ctx, cfg)  # the vault is off in tests
     cli.handle_slash("/olmayan", agent, router, ctx, cfg)
     text = out()
     assert "read_file (read) Dosya okur" in text and "ayrıntı" not in text
     assert "mcp__gh__issues (write) Issue" in text
     assert "a:m1" in text and "Usage today" in text
-    assert "# Hafıza [x]" in text
+    assert "(memory is off)" in text
     assert "Unknown command /olmayan" in text
 
 

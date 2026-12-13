@@ -489,14 +489,7 @@ def night_cmd(argv: list[str]) -> int:
     from alice.core.store import Store
 
     with Store() as st:
-        try:
-            from alice.config import load_config
-            from alice.memory import shared_memory
-
-            mem = shared_memory(load_config(), None)
-        except Exception:  # noqa: BLE001
-            mem = None
-        r = run(st, mem)
+        r = run(st, None)  # the old memory engine is retired (alice.kasa): no follow-ups for "tomorrow"
     print(render(r))
     print(f"(rapor: {r['path']})")
     return 0

@@ -33,6 +33,10 @@ from alice.tools.base import COMPUTER, DANGER, SEND, Tool, ToolContext, ToolErro
 ERROR_PREFIX = "ERROR:"
 ERROR_PREFIXES = ("ERROR:", "HATA:")
 log = logging.getLogger(__name__)
+# The memory vault's Stop reminder may send the agent back this many times per turn (beyin itself reminds once).
+KASA_STOPS = 2
+# File tools whose writes inside the vault count as vault edits for beyin (its PostToolUse matcher: Edit|Write|...).
+KASA_EDIT_TOOLS = frozenset({"write_file", "edit_file", "multi_edit", "apply_patch", "notebook_edit"})
 
 
 class UI(Protocol):
@@ -439,6 +443,10 @@ class Agent:
         self.memory: Any = None
         self._memory_surfaced: set[str] = set()  # notes already added to a message in this chat (so they are not added again)
         self.memory_channel = ""
+        # The memory vault (alice.kasa, beyin): True once kasa.attach() put its protocol in the system prompt; ALICE
+        # then delivers beyin's lifecycle hooks for this chat. False in tests, subagents and unattended tasks.
+        self.kasa = False
+        self._kasa_started = False
         self._memory_version: Any = -1
         # For rewind: index of the user message -> the old state of the files first changed in that turn.
         self.checkpoints: dict[int, dict[str, bytes | None]] = {}
@@ -577,8 +585,73 @@ class Agent:
         return Agent(self.config, self.router, list(self.tools.values()), self.ctx, self.permissions, self.ui,
                      self.decider, system_prompt=self.messages[0]["content"], is_child=True)
 
+    def _kasa_sid(self) -> str:
+        return str(self.ctx.state.get("session_id") or "")
+
+    def _kasa_context(self, user_text: str) -> str:
+        """beyin's SessionStart (first turn of this chat in this process) and UserPromptSubmit context."""
+        from alice import kasa
+
+        sid = self._kasa_sid()
+        if not sid:
+            return ""
+        parts = []
+        try:
+            if not self._kasa_started:
+                self._kasa_started = True
+                source = "startup" if len(self.messages) <= 1 else "resume"
+                parts.append(kasa.hook_context(kasa.hook("SessionStart", sid, source=source)))
+            parts.append(kasa.hook_context(kasa.hook("UserPromptSubmit", sid, prompt=user_text)))
+        except Exception:  # noqa: BLE001 - memory must never stop the conversation
+            log.debug("memory vault context failed", exc_info=True)
+        return "\n\n".join(p for p in parts if p)
+
+    def _kasa_stop(self, continued: bool) -> str:
+        """beyin's Stop: work changed the vault but no receipt was written -> the reminder text (the turn goes on)."""
+        from alice import kasa
+
+        sid = self._kasa_sid()
+        if not sid:
+            return ""
+        try:
+            back, note = kasa.stop_reminder(kasa.hook("Stop", sid, stop_hook_active=continued))
+        except Exception:  # noqa: BLE001
+            log.debug("memory vault stop hook failed", exc_info=True)
+            return ""
+        if back and note:
+            self.ui.info(note)
+        return back
+
+    def _kasa_edit(self, tool_name: str, args: dict[str, Any]) -> None:
+        """A file tool changed a file in the vault: beyin's PostToolUse (opens the session's receipt window)."""
+        if tool_name not in KASA_EDIT_TOOLS:
+            return
+        from alice import kasa
+
+        path = args.get("path") or args.get("file_path") or ""
+        if not path:
+            return
+        full = Path(path) if Path(path).is_absolute() else Path(self.ctx.cwd) / path
+        if not kasa.inside(full):
+            return
+        try:
+            kasa.hook("PostToolUse", self._kasa_sid(), tool_name="Write" if tool_name == "write_file" else "Edit",
+                      tool_input={"file_path": str(full)})
+        except Exception:  # noqa: BLE001
+            log.debug("memory vault edit hook failed", exc_info=True)
+
     def refresh_memory(self, force: bool = False) -> None:
         """If there is new/changed information in memory, update the profile section of the system prompt."""
+        if self.kasa and not self.is_child:
+            # The vault's protocol is the memory section. It only changes with a new beyin version, so it is put back
+            # only when missing (a rebuilt system prompt) or forced: rewriting it would throw away the prompt cache.
+            from alice.prompts import MEMORY_OPEN, with_memory
+
+            if force or MEMORY_OPEN not in self.messages[0]["content"]:
+                from alice import kasa
+
+                self.messages[0]["content"] = with_memory(self.messages[0]["content"], kasa.protocol())
+            return
         mem = self.memory
         if mem is None or self.is_child:
             return
@@ -832,6 +905,10 @@ class Agent:
         content_text = expand_mentions(user_text, self.ctx.cwd)
         if recall:
             content_text += "\n\n" + recall
+        if self.kasa and not self.is_child:
+            vault_context = self._kasa_context(user_text)
+            if vault_context:
+                content_text += "\n\n" + vault_context
         if self.hooks.hooks and not self.is_child:
             from alice.hooks import context, feedback
 
@@ -909,6 +986,7 @@ class Agent:
         self._turn_start = len(self.messages) - 1
         self.stats["turns"] += 1
         stop_hooks = 3  # the Stop hook can send the agent back at most this many times (no endless loop)
+        kasa_stops = KASA_STOPS  # the memory vault's "write the receipt" reminder, likewise bounded
         cutoffs, cut_text = 0, ""  # earlier parts of an answer cut off at the output limit
         self._denials = [0, 0]  # refused calls (in a row, total)
         self._turn_tokens = 0  # tokens spent this turn (input not from cache + output): for the turn budget
@@ -974,6 +1052,12 @@ class Agent:
                 if not msg.get("tool_calls"):
                     if self._drain_inbox():
                         continue  # the user said something new while the answer was being written: handle it before the turn ends
+                    if kasa_stops and self.kasa and not self.is_child:
+                        back = self._kasa_stop(kasa_stops < KASA_STOPS)
+                        if back:
+                            kasa_stops -= 1
+                            self.messages.append({"role": "user", "content": NUDGE_PREFIX + back, "_nudge": True})
+                            continue
                     if stop_hooks and self.hooks.has("Stop") and not self.is_child:
                         from alice.hooks import feedback
 
@@ -1681,6 +1765,8 @@ class Agent:
             seen = watch.note()
             if seen:  # what really happened on screen: a new window, an error box, UAC, a program that didn't open
                 result = replace(result, text=result.text + seen)
+        if self.kasa and not self.is_child and not result.is_error:
+            self._kasa_edit(tool.name, args)
         if self.hooks.has("PostToolUse"):
             from dataclasses import replace
 

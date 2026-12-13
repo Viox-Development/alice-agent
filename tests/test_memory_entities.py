@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import json
 
 from alice.memdir import NoteBook, linked_notes
 from alice.memory import LongMemory
-from alice.tools import ToolContext
-from alice.tools.meta import Memory
 
 
 def _people(m: LongMemory) -> None:
@@ -74,19 +71,3 @@ def test_model_answers_with_category_and_no_type_are_saved():
     n = m.notes.get("mitsuki")
     assert n.category == "people" and "mitsu" in n.aliases
 
-
-def test_memory_tool_saves_category_and_reads_by_nickname(workdir):
-    from alice.memory import attach_memory
-    from tests.test_agent import make_agent
-
-    agent, _, _ = make_agent([], workdir)
-    attach_memory(agent, "yazı")
-    ctx: ToolContext = agent.ctx
-    tool = Memory()
-    r = tool.run(ctx, "save", name="efe", category="people", aliases="gravity, efo",
-                 description='Efe ("gravity") — arkadaş', content="Grup: [[nehir]].")
-    assert "people/efe.md" in r.text
-    r = tool.run(ctx, "read", name="gravity")
-    assert "Grup:" in r.text and "[[nehir]]" in r.text
-    m = agent.memory
-    assert json.dumps(list(m.notes.get("efe").alias_list), ensure_ascii=False) == '["gravity", "efo"]'

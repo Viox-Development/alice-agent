@@ -1327,9 +1327,9 @@ def build_voice_agent(cfg, inner_ui=None, speaker: Speaker | None = None, cwd=No
     ui = VoiceUI(speaker, inner_ui)
     agent = Agent(cfg, router, all_tools(cfg, ctx.emit), ctx, Permissions(cfg.agent.get("permission_mode", "auto")), ui, decider)
     agent.messages[0]["content"] += "\n\n" + voice_prompt()
-    from alice.memory import attach_memory
+    from alice import kasa
 
-    attach_memory(agent, "ses")
+    kasa.attach(agent, "ses")
     if "voice" in cfg.roles:
         agent.role = "voice"
     return agent, speaker, ctx

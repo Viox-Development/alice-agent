@@ -5,8 +5,6 @@ import time
 
 from alice.memory import LongMemory, attach_memory, clean_user_text, explicit_note, has_signal, terms
 from alice.prompts import MEMORY_OPEN, with_memory
-from alice.tools import ToolContext
-from alice.tools.meta import Memory
 from tests.test_agent import make_agent
 
 
@@ -232,26 +230,6 @@ def test_agent_injects_recall_records_turns_and_refreshes_profile(workdir):
     assert ep.user == "en sevdiğim film interstellar mıydı?" and ep.reply == "Tamam." and ep.channel == "yazı"
 
 
-def test_memory_tool_save_read_search_delete(workdir):
-    agent, _, _ = make_agent([], workdir)
-    attach_memory(agent, "yazı")
-    ctx: ToolContext = agent.ctx
-    tool = Memory()
-    out = tool.run(ctx, "save", name="user-takim", type="user", description="Tuttuğu takım: Galatasaray",
-                   content="Kullanıcı Galatasaray tutar.").text
-    assert out.startswith("saved: genel:user-takim") and ctx.state["memory_wrote"]
-    assert "Galatasaray" in tool.run(ctx, "read", name="user-takim").text
-    assert "user-takim" in tool.run(ctx, "search", query="galatasaray").text
-    assert "user-takim" in tool.run(ctx, "list").text
-    assert tool.risk_for({"action": "delete"}) == "write" and tool.risk_for({"action": "save"}) == "read"
-    assert tool.run(ctx, "delete", name="user-takim").text.startswith("deleted")
-    assert agent.memory.notes.scan() == [] and "user-takim" not in agent.memory.notes.index_raw()
-    assert any((agent.memory.notes.root / ".trash").glob("*user-takim.md"))  # in the trash, can be restored
-    # old names still work
-    assert "saved" in tool.run(ctx, "add", note="Kullanıcı Galatasaray tutar.", kind="preference").text
-    assert tool.run(ctx, "forget", query="Galatasaray").text.startswith("deleted")
-
-
 def _chat(m, ts, user, reply=""):
     with m._lock:
         m.db.execute("INSERT INTO episodes(ts, channel, user, reply, terms) VALUES (?, '', ?, ?, '')", (ts, user, reply))
@@ -280,22 +258,6 @@ def test_gecmis_sohbet_arama_ve_son_sohbetler():
     assert "nothing about" in m.search_chats("uzay gemisi")
     # Old turns are no longer added to every message automatically; the model finds them with search_chats.
     assert "Raycast" not in m.recall("unity silah sistemi")
-
-
-def test_hafiza_araci_gecmis_sohbet_eylemleri(workdir):
-    m = mem()
-    _chat(m, time.time() - 60, "dün kek yaptım", "Afiyet olsun")
-    from tests.conftest import make_config
-
-    ctx = ToolContext(cwd=workdir, config=make_config({"brain": ["a:m"]}))
-    ctx.state["memory"] = m
-    assert "kek" in Memory().run(ctx, "recent_chats", n=3).text
-    import pytest
-
-    from alice.tools.base import ToolError
-
-    with pytest.raises(ToolError):
-        Memory().run(ctx, "search_chats")
 
 
 def test_vektorler_parti_parti_kaydedilir_kota_dolunca_kalan_beklenir():

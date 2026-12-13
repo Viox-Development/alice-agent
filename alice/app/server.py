@@ -519,7 +519,7 @@ class Chat:
 
     def __init__(self, app: "AppState", cwd: Path, mode: str, sid: str = "",
                  messages: list[dict[str, Any]] | None = None):
-        from alice.memory import attach_memory
+        from alice import kasa
 
         self.app = app
         self.sid = sid or sess.new_session_id()
@@ -540,7 +540,7 @@ class Chat:
         self.ctx.state["procs_idle"] = lambda: app._drop_if_idle(self)  # its last background command ended unannounced
         self.ctx.state["sessions"] = SessionsAPI(app, self)
         self.ctx.state["builtin_browser"] = app.builtin_browser  # used by browser tool and preview
-        attach_memory(self.agent, "uygulama")
+        kasa.attach(self.agent, "uygulama")
         self.started = time.time()  # session duration (status bar); first launch time in saved chat
         self._ckpt_sig = (0, 0)
         if messages is not None:

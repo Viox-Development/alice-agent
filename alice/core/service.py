@@ -383,12 +383,9 @@ class Core:
         return self._router
 
     def _memory(self):
-        try:
-            from alice.memory import shared_memory
-
-            return shared_memory(self.cfg, self.router())
-        except Exception:  # noqa: BLE001
-            return None
+        """The old memory engine (alice.memory) is retired: ALICE's memory is the beyin vault (alice.kasa), which
+        keeps itself; its follow-ups, digests and Dream no longer run."""
+        return None
 
     def memory_job(self) -> None:
         """Conversations are summarized even while the app is closed; "remind" follow-ups become notifications when
@@ -397,18 +394,25 @@ class Core:
         The steps are independent: because the calendar returned a 404, no reminder or e-mail notification had gone
         out for two weeks. The same error is not written to the log every hour; it is written once a day."""
         mem = self._memory()
-        if mem is None:
-            return
-        steps: list[tuple[str, Callable[[], Any]]] = [
-            (_("reminders"), lambda: self._send_reminders(mem)),  # the most important first
-            (_("conversation digest"), mem.digest),
-            (_("memory Dream"), mem.maybe_dream),  # daily, once enough conversation has built up: notes get consolidated
-            (_("calendar follow-ups"), lambda: calendar_followups(mem, self.cfg)),
+        steps: list[tuple[str, Callable[[], Any]]] = []
+        if mem is not None:
+            steps += [
+                (_("reminders"), lambda: self._send_reminders(mem)),  # the most important first
+                (_("conversation digest"), mem.digest),
+                (_("memory Dream"), mem.maybe_dream),  # daily, once enough conversation has built up
+                (_("calendar follow-ups"), lambda: calendar_followups(mem, self.cfg)),
+            ]
+        steps += [
             (_("voice mode latency report"), self._latency_report),
             (_("important e-mails"), self._important_mail),
             (_("health report"), self._health_report),
-            (_("weekly summary"), lambda: self._weekly(mem)),
-            (_("e-mail dates"), lambda: self._mail_dates(mem)),
+        ]
+        if mem is not None:
+            steps += [
+                (_("weekly summary"), lambda: self._weekly(mem)),
+                (_("e-mail dates"), lambda: self._mail_dates(mem)),
+            ]
+        steps += [
             (_("night cycle"), lambda: self._night(mem)),
             (_("anticipation"), lambda: self.anticipator.check()),
             (_("morning prep"), self._morning),
