@@ -45,11 +45,13 @@ Rules, all of them hard:
   the same thing; merging a near-duplicate note into the older one when they say the same thing (keep the other note,
   with a one-line pointer to the merged one); a stale task or thread line that the vault itself shows is done.
 - Not your decision: two notes that disagree, a fact that may have changed, anything about the user's life you would
-  have to guess. Ask instead (below), in the user's language ({lang}), one short question each, at most {questions}.
+  have to guess. Ask instead (below), one short question each, at most {questions}.
+- Write the summary and the questions in the language the user writes their own notes in (their Core and session
+  notes show it), not the app's language; only if the notes do not show one, use {lang}.
 - Write no receipt and no session card: this run is logged by the app.
 
 When done, answer with JSON only:
-{{"summary": "one or two plain sentences in {lang}: what you fixed", "questions": ["..."]}}
+{{"summary": "one or two plain sentences in the user's notes' language: what you fixed", "questions": ["..."]}}
 
 Findings:
 {findings}

@@ -234,13 +234,13 @@ function kasaDrawTree() {
   if (!list) return;
   list.replaceChildren();
   const cnt = $("#kasaCount");
-  if (cnt) cnt.textContent = KASA.loaded && !KASA.error ? _("{n} notes", { n: KASA.notes.length }) : "";
+  if (cnt) cnt.textContent = KASA.loaded && !KASA.error ? (KASA.notes.length === 1 ? _("1 note") : _("{n} notes", { n: KASA.notes.length })) : "";
   if (KASA.error) { list.append(el("p", "kasa-empty", KASA.error)); return; }
   if (!KASA.loaded) { list.append(el("p", "kasa-empty", _("Loading…"))); return; }
   const cur = kasaTab() && kasaTab().path;
   if (KASA.hits) {
     const words = KASA.query.replace(/^(tag|path):/i, "").split(/\s+/).filter(Boolean);
-    list.append(el("div", "kasa-hits-count", _("{n} results", { n: KASA.hits.length })));
+    list.append(el("div", "kasa-hits-count", (KASA.hits.length === 1 ? _("1 result") : _("{n} results", { n: KASA.hits.length }))));
     if (!KASA.hits.length) list.append(el("p", "kasa-empty", _("Nothing found")));
     for (const h of KASA.hits) {
       const b = el("button", "kasa-hit" + (h.path === cur ? " on" : ""));
