@@ -613,3 +613,6 @@ html:root, html:root[data-theme] { --accent: var(--d-fill-primary); --accent-ink
 /* the running tool and the steps group: the loader instead of a spinning ring */
 .tstat .spin, .sh-ic .spin, .d-steps .tool.running .tstat .spin { border: 0 !important; border-radius: 0 !important; animation: none !important;
   background: var(--d-loader) center / contain no-repeat !important; width: 15px !important; height: 15px !important; }
+/* Duet's top bar takes no clicks (pointer-events: none) and lays its backdrop over its own row: "Show the sidebar" took
+   neither, so once the sidebar was hidden it could not come back */
+#app.side-hidden #openSide { pointer-events: auto; position: relative; z-index: 2; }
