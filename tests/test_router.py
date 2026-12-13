@@ -1009,3 +1009,43 @@ def test_catalog_view_chatgpt_sign_in_shows_cached_models_or_the_loading_state(m
     state.update(models=[], state="loading")
     view = {p["name"]: p for p in r.catalog_view()}
     assert view["chatgpt"]["models"] == [] and view["chatgpt"]["loading"]
+
+
+def test_a_hand_picked_model_the_accounts_do_not_have_goes_on_with_automatic():
+    # 13 Dec: gpt-6.1-terra picked from the menu, the proxy answered "unknown provider for model" and ALICE stopped with
+    # "pick another model". A model that does not exist is not a quality choice to respect: forget it, carry on.
+    cfg = make_config({"brain": ["a:m1", "b:m2"]})
+    cfg.agent["pinned_brain"] = "a:gone"
+    a = FakeProvider("a", [ProviderError("not_found", "unknown provider for model gone", 400), "from the chain"])
+    b = FakeProvider("b", ["from b"])
+    r = router_with(cfg, {"a": a, "b": b}, max_wait=0)
+    notes = []
+    r.on_event = notes.append
+    r.role_overrides["brain"] = ["a:gone"]
+    assert r.chat("brain", [{"role": "user", "content": "hi"}]).text == "from the chain"
+    assert [c["model"] for c in a.calls] == ["gone", "m1"]
+    assert "brain" not in r.role_overrides and cfg.agent["pinned_brain"] == ""
+    assert any("switched to Automatic" in n for n in notes)
+
+
+def test_a_pinned_model_that_only_failed_still_stops():
+    cfg = make_config({"brain": ["a:m1", "b:m2"]})
+    r = router_with(cfg, {"a": FakeProvider("a", [ProviderError("server", "503", 503)]), "b": FakeProvider("b", ["b"])},
+                    max_wait=0)
+    r.role_overrides["brain"] = ["a:m1"]
+    with pytest.raises(AllProvidersFailed):
+        r.chat("brain", [{"role": "user", "content": "hi"}])
+    assert r.role_overrides["brain"] == ["a:m1"]
+
+
+def test_proxy_account_errors_are_classified():
+    banned = ('{"error":{"code":403,"message":"This service has been disabled in this account for violation of Terms of '
+              'Service. Please submit an appeal to continue using this product.","status":"PERMISSION_DENIED"}}')
+    e = classify_error(403, banned)
+    assert e.kind == "auth" and "Terms of Service" in str(e)
+    busy = '{"error":{"message":"auth_unavailable: no auth available (providers=claude; last upstream error: rate_limit_error"}}'
+    assert classify_error(503, busy).kind == "quota"
+    off = '{"error":{"message":"auth_unavailable: no auth available (providers=antigravity, model=x; last upstream error: 401"}}'
+    assert classify_error(503, off).kind == "auth"
+    gone = '{"error":{"message":"unknown provider for model gpt-6.1-terra","code":"model_not_found"}}'
+    assert classify_error(400, gone).kind == "not_found"

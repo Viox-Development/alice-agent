@@ -702,7 +702,19 @@ class Router:
         for name, pc in self.providers_cfg.items():
             # Paid/manual models (Claude API) and user-added custom providers (e.g. 'evren') with an explicit models list
             if (not pc.auto or pc.custom) and pc.enabled and pc.models:
-                refs.update(f"{name}:{m}" for m in pc.models)
+                models = list(pc.models)
+                if (name == "cliproxy" or name.startswith("cliproxy-")) and getattr(self, "_real_clients", False):
+                    # config lists a few proxy models by name; an account may not have them (gpt-6.1-terra on a plan
+                    # without it): offering them ended in "unknown provider for model". The proxy's list decides.
+                    try:
+                        from alice.app.cliproxy import live_models
+
+                        served = set(live_models())
+                    except Exception:  # noqa: BLE001 - proxy off: keep the configured list
+                        served = set()
+                    if served:
+                        models = [m for m in models if m in served]
+                refs.update(f"{name}:{m}" for m in models)
         if getattr(self, "_real_clients", False):
             # Every provider without a fixed model list contributes its live catalog: the menu must not stay tied
             # to the measurement cache, and models added to the API later must show up too. The results are cached
@@ -1133,8 +1145,39 @@ class Router:
                 self.on_event(_("all models are busy, waiting {s} s", s=f"{w:.0f}"))
                 self.sleep(w)
                 continue
+            gone = [r for r in chosen if r in self.dead_models]
+            if is_pinned and chosen and len(gone) == len(chosen) and self.role_overrides.get(role):
+                # The hand-picked model does not exist for these accounts (CLIProxy: "unknown provider for model",
+                # model_not_found): stopping with "pick another model" helped nobody. The choice is dropped and the
+                # turn goes on with the automatic order; the note says why.
+                self.role_overrides.pop(role, None)
+                self._forget_pin(role, gone[0])
+                msg = _("{ref} is not offered by your accounts; switched to Automatic", ref=gone[0])
+                self.on_event(msg)
+                self._log(msg)
+                chain = [r for r in self.chain(role) if r not in gone]
+                chosen = set()
+                attempts = 0
+                if chain:
+                    continue
             self._log(f"{role} ALL MODELS FAILED: " + " | ".join(errors))
             raise AllProvidersFailed(role, errors, pinned=role in self.role_overrides and role in self.config.roles)
+
+    def _forget_pin(self, role: str, ref: str) -> None:
+        """A hand-picked model that the accounts don't have is forgotten everywhere: the shared router (new chats copy
+        it) and [agent] pinned_brain (the next start would pick it again)."""
+        base = self.__dict__.get("_base")
+        if base is not None and (base.role_overrides.get(role) or [None])[0] == ref:
+            base.role_overrides.pop(role, None)
+        if role == "brain" and str(self.config.agent.get("pinned_brain") or "") == ref:
+            self.config.agent["pinned_brain"] = ""
+            if self._real_clients:
+                try:
+                    from alice.config import set_config_value
+
+                    set_config_value("agent", "pinned_brain", "")
+                except OSError:
+                    pass
 
     def _penalize(self, ref: str, provider: str, e: ProviderError, had_tools: bool, had_format: bool,
                   est: int = 0, images: bool = False) -> None:

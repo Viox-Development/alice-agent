@@ -19,6 +19,7 @@ from typing import Any, Callable
 import httpx
 
 from alice.config import ProviderConfig
+from alice.i18n import _
 
 
 # Key patterns that may appear in error texts (provider-echoed body, httpx exception). These are
@@ -163,6 +164,12 @@ def summarize_body(body: str, limit: int = 400) -> str:
     return " ".join(body.split())[:limit] if body.strip() else "(empty body)"
 
 
+# The account itself was shut by the service (Google closes Antigravity accounts for "violation of Terms of Service"):
+# no retry or wait fixes it, the user has to know.
+_ACCOUNT_BANNED_HINTS = ("violation of terms of service", "disabled in this account", "account has been disabled",
+                         "account is disabled", "account suspended", "submit an appeal")
+
+
 def classify_error(status: int, body: str, headers: dict[str, str] | None = None) -> ProviderError:
     body = body or ""
     low = body.lower()
@@ -170,6 +177,15 @@ def classify_error(status: int, body: str, headers: dict[str, str] | None = None
     if headers:
         retry_after = parse_retry_after(headers.get("retry-after") or headers.get("Retry-After"))
     short = summarize_body(body)
+    if any(h in low for h in _ACCOUNT_BANNED_HINTS):
+        return ProviderError("auth", _("the service has disabled this account (Terms of Service); sign in with "
+                                       "another account or remove it in Connections") + f" - {short}", status)
+    if "auth_unavailable" in low or "no auth available" in low:
+        # CLIProxyAPI (503): none of the service's accounts can take the request right now. The reason is in
+        # "last upstream error": a rate limit is a wait, anything else (logged out, banned) is the accounts.
+        if any(h in low for h in ("rate_limit", "rate limit", "quota", "resource_exhausted", "429")):
+            return ProviderError("quota", short, status, retry_after or 60.0)
+        return ProviderError("auth", short, status)
     if status in (401, 403):
         # OpenRouter also returns 403 for some moderation/quota errors.
         if any(h in low for h in _MODEL_DENIED_HINTS):
