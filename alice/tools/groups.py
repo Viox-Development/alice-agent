@@ -19,8 +19,10 @@ from alice.tools.base import READ, Tool, ToolContext, ToolError, ToolResult, obj
 # are only listed by name in the system prompt; they are loaded automatically based on the user's words or when
 # the model calls load_tools. Previously, 27 tools took ~9K tokens on every request: narrow-context/fast free models
 # (Groq, Cerebras) could not be the main model.
+# send_file is here because a file ALICE makes for the user (a document, a picture, a sheet) has to reach them: with it
+# opening only on "send me the file", "make a document: X" wrote the .docx to the Desktop and could only describe it.
 CORE = {"read_file", "write_file", "edit_file", "list_dir", "glob", "grep", "run_command", "web_fetch", "web_search",
-        "memory", "load_tools", "ask_user"}
+        "memory", "load_tools", "ask_user", "send_file"}
 
 # group -> (tools, short description, keyword regex)
 GROUPS: dict[str, tuple[set[str], str, str]] = {

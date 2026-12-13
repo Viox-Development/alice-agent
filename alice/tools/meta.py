@@ -606,7 +606,9 @@ class SendFile(Tool):
     description = ("Shows files you produced or found to the user as cards in the chat (name, size, Open and Show in "
                    "folder buttons); images are previewed in the chat.\n"
                    "- Use it when you produce a result the user will want to see: a report, a chart, an exported "
-                   "document, a screenshot, a built program.\n"
+                   "document, a screenshot, a built program. When the user asked you to make a file (a document, a "
+                   "picture, a spreadsheet, a presentation...), send it with this when it is ready: telling where it "
+                   "is saved is not enough.\n"
                    "- Don't send intermediate files, temporary output or every version of a file you are still "
                    "working on; don't send the same file again unless it changed meaningfully.\n"
                    "- The file must already be on disk; this tool doesn't create files (write_file etc. first).")

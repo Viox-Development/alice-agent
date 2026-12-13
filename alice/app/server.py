@@ -2796,6 +2796,23 @@ def make_handler(state: AppState):
                 from alice.tools.meta import SENT_FILES
 
                 return self._json(file_preview(str((q.get("path") or [""])[0]), SENT_FILES))
+            if u.path == "/api/file_get":
+                # The bytes of a file ALICE sent with send_file (the phone saves or shows it: it can't open the
+                # computer's folder). Only that list, as for Preview and Open.
+                import mimetypes
+                from urllib.parse import quote
+
+                from alice.tools.meta import SENT_FILES
+
+                want = str((q.get("path") or [""])[0])
+                f = Path(want)
+                if want not in SENT_FILES or not f.is_file():
+                    return self._json({"ok": False, "error": _("file not found")}, 404)
+                if f.stat().st_size > 50 * 1024 * 1024:
+                    return self._json({"ok": False, "error": _("the file is too big")}, 413)
+                mime = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+                return self._send(200, f.read_bytes(), mime,
+                                  {"Content-Disposition": "attachment; filename*=UTF-8''" + quote(f.name)})
             if u.path == "/api/files":
                 from alice.mentions import complete_paths
 

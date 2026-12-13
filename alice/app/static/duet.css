@@ -616,3 +616,25 @@ html:root, html:root[data-theme] { --accent: var(--d-fill-primary); --accent-ink
 /* Duet's top bar takes no clicks (pointer-events: none) and lays its backdrop over its own row: "Show the sidebar" took
    neither, so once the sidebar was hidden it could not come back */
 #app.side-hidden #openSide { pointer-events: auto; position: relative; z-index: 2; }
+/* send_file: Duet's file card */
+.d-files { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 10px 0 6px; max-width: 460px; }
+.d-file-pic { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: 14px; overflow: hidden; }
+.d-file-pic img { display: block; max-width: 460px; max-height: 320px; border-radius: 14px; border: .5px solid var(--d-border-2, rgba(0, 0, 0, .1)); }
+.d-file { display: flex; align-items: center; gap: 12px; width: 100%; box-sizing: border-box; padding: 10px 10px 10px 12px;
+  border-radius: 12px; border: .5px solid var(--d-border-2, rgba(0, 0, 0, .12)); background: var(--d-surface, transparent); }
+.d-file-tile { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 8px; font-size: 10.5px;
+  letter-spacing: .02em; font-variation-settings: var(--cds-font-wght-medium, "wght" 500); color: #fff; background: #8a8a8a; }
+.d-file-tile[data-tint=blue] { background: #2c7be5; } .d-file-tile[data-tint=red] { background: #d9534f; }
+.d-file-tile[data-tint=green] { background: #1d9a5b; } .d-file-tile[data-tint=orange] { background: #e0793e; }
+.d-file-tile[data-tint=aqua] { background: #1a9c8c; } .d-file-tile[data-tint=violet] { background: #7c5cd6; }
+.d-file-tile[data-tint=yellow] { background: #c99a17; } .d-file-tile[data-tint=pink] { background: #d64f8f; }
+.d-file-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.d-file-meta.can-open { cursor: pointer; }
+.d-file-meta b { font-size: 15px; font-weight: normal; font-variation-settings: var(--cds-font-wght-body, "wght" 380); color: var(--d-text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.d-file-meta small { font-size: 13px; color: var(--d-text-2); }
+.d-file-acts { flex: none; display: flex; align-items: center; gap: 4px; }
+.d-file-btn { height: 30px; padding: 0 10px; border-radius: 8px; border: 0; background: transparent; color: var(--d-text); font-size: 13px; cursor: pointer; }
+.d-file-btn:hover { background: var(--d-ghost-hover, rgba(0, 0, 0, .05)); }
+.d-file-icon { display: grid; place-items: center; width: 30px; padding: 0; }
+.d-file-icon svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.7; }

@@ -668,3 +668,85 @@ handlers.stream_end = (ev) => {
   }
   _dmWaitEnd(ev);
 };
+
+/* ================================================================== files ALICE sends (send_file), as Duet's cards
+   The phone can't open the computer's folder: a tap fetches the file (/api/file_get, only files ALICE sent) and the
+   phone saves it or shows it; a picture shows itself above its card. */
+const DM_FILE_KIND = [
+  [/\.(png|jpe?g|gif|webp|bmp|svg)$/i, () => _("image"), "green"], [/\.pdf$/i, () => "PDF", "red"],
+  [/\.(docx?|odt|rtf)$/i, () => _("Word document"), "blue"], [/\.(pptx?|odp|key)$/i, () => _("Presentation"), "orange"],
+  [/\.(xlsx?|csv|tsv|ods)$/i, () => _("Spreadsheets"), "aqua"], [/\.(md|markdown|txt|log)$/i, () => _("text"), "gray"],
+  [/\.(zip|7z|rar|tar|gz)$/i, () => _("archive"), "yellow"], [/\.(mp3|wav|ogg|flac|mp4|mkv|webm)$/i, () => _("media"), "pink"]];
+function dmSize(n) { return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`; }
+async function dmFileBlob(f) {
+  const r = await fetch("/api/file_get?path=" + encodeURIComponent(f.path), { headers: { "X-Alice-Token": TOKEN } });
+  if (!r.ok) throw new Error(String(r.status));
+  return r.blob();
+}
+async function dmFileSave(f) {
+  try {
+    const url = URL.createObjectURL(await dmFileBlob(f));
+    const a = el("a");
+    a.href = url;
+    a.download = f.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) { toast(_("could not get the file")); }
+}
+function dmFileCards(files) {
+  const box = el("div", "d-files");
+  for (const f of files || []) {
+    let kind = _("file"), tint = "gray";
+    for (const [rx, label, t] of DM_FILE_KIND) if (rx.test(f.name)) { kind = label(); tint = t; break; }
+    if (/\.(png|jpe?g|gif|webp|bmp)$/i.test(f.name)) {
+      const pic = el("button", "d-file-pic");
+      pic.setAttribute("aria-label", f.name);
+      const img = el("img");
+      img.alt = f.name;
+      pic.appendChild(img);
+      dmFileBlob(f).then((b) => { img.src = URL.createObjectURL(b); }, () => pic.remove());
+      pic.addEventListener("click", () => img.src && window.open(img.src, "_blank"));
+      box.appendChild(pic);
+    }
+    const card = el("button", "d-file");
+    card.setAttribute("aria-label", _("Download") + ": " + f.name);
+    const tile = el("span", "d-file-tile", (f.name.split(".").pop() || "").slice(0, 4).toUpperCase());
+    tile.dataset.tint = tint;
+    const meta = el("span", "d-file-meta");
+    meta.append(el("b", "", f.name), el("small", "", kind + " · " + dmSize(f.size || 0)));
+    const dl = el("span", "d-file-dl");
+    dl.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m0 0-4-4m4 4 4-4M4 16h12"/></svg>';
+    card.append(tile, meta, dl);
+    card.addEventListener("click", () => dmFileSave(f));
+    box.appendChild(card);
+  }
+  return box;
+}
+{
+  const _te = handlers.tool_end;
+  handlers.tool_end = (ev) => {
+    _te(ev);
+    if (S.chatBuilt && ev.files && ev.files.length) { closeSteps(); addNode(dmFileCards(ev.files)); if (S.busy) showTyping(true); }
+  };
+  // History: each card goes after the steps block its tool sits in (one block per run of tools, in order).
+  const _rh = renderHistoryBatch;
+  // eslint-disable-next-line no-func-assign
+  renderHistoryBatch = function (items) {
+    _rh(items);
+    const shown = (items || []).slice(-historyRenderCount);
+    if (!shown.some((it) => it.type === "tool" && it.files && it.files.length)) return;
+    const blocks = $$("#msgs .steps");
+    let bi = -1, prevTool = false;
+    for (const it of shown) {
+      const isTool = it.type === "tool";
+      if (isTool && !prevTool) bi++;
+      prevTool = isTool;
+      if (isTool && it.files && it.files.length) {
+        const cards = dmFileCards(it.files);
+        if (blocks[bi]) blocks[bi].after(cards); else $("#msgs").appendChild(cards);
+      }
+    }
+  };
+}

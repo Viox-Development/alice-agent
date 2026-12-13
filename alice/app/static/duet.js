@@ -364,7 +364,7 @@ function paneRow(r) {
   if (menu) {
     menu.removeAttribute("id");
     menu.setAttribute("aria-label", _("More"));
-    menu.addEventListener("click", (e) => { e.stopPropagation(); if (r.task) taskLog(r.task.id); else taskPage(r); });
+    menu.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); dTaskMenu(menu, r); });
   }
   return li;
 }
@@ -715,9 +715,9 @@ markSection = function (sec) {  // eslint-disable-line no-func-assign
     const r = paneRows().find((x) => x.key === DUET.pageTask);
     if (r && r.task) taskCall("run", { id: r.task.id }).then(taskAfter(_("started")));
   });
-  $("#tpMenu") && $("#tpMenu").addEventListener("click", () => {
+  $("#tpMenu") && $("#tpMenu").addEventListener("click", (e) => {
     const r = paneRows().find((x) => x.key === DUET.pageTask);
-    if (r && r.task) taskLog(r.task.id);
+    if (r) { e.stopPropagation(); dTaskMenu($("#tpMenu"), r); }
   });
   const reply = $("#tpReply");
   reply.addEventListener("keydown", (e) => {
@@ -875,7 +875,7 @@ function drawCreate() {
     const more = tile.querySelector('[data-part="more"]');
     if (more) {
       more.setAttribute("aria-label", _("More options for {name}", { name: p.title || "" }));
-      more.addEventListener("click", (e) => { e.stopPropagation(); openProject(p.id); });
+      more.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); dProjectMenu(more, p); });
     }
     const go = () => openProject(p.id);
     tile.querySelector('[data-cds="PictureTile"]').addEventListener("click", go);
@@ -2261,4 +2261,114 @@ onStreamEnd = function (text, source) {
   const last = list.lastElementChild;
   const c = fresh && last && last.classList.contains("turn-ai") ? last : null;
   if (c && c._landRect) DWait.land(c.querySelector("[data-reply-sheet-opens]"), c.querySelector('[data-slot="text"]'), c._landRect);
+};
+
+/* ================================================================== the "⋯" menus of Tasks and Create (Duet's lists)
+   Duet's task menu: Reply, Open the task, Show in the main channel, Move, Mark done, Rename, Archive, Delete; its Create
+   tile menu: Ask about this, Archive, Delete. ALICE's tasks are its scheduled jobs and its Create tiles its projects,
+   so the menus carry what those can do. */
+function dTaskMenu(anchor, r) {
+  const x = r.task;
+  if (r.project) return dProjectMenu(anchor, r.project);
+  openMenu(anchor, (m) => {
+    if (r.approval) { menuItem(m, IC.chat, _("Reply"), "", () => taskPage(r)); return; }
+    menuItem(m, IC.expand, _("Open the task"), "", () => taskPage(r));
+    if (!x) return;
+    menuItem(m, IC.reload, _("Run now"), "", () => taskCall("run", { id: x.id }).then(taskAfter(_("started"))));
+    menuItem(m, IC.list, _("Log"), _("What it did and what it remembers"), () => taskLog(x.id));
+    menuItem(m, x.enabled ? IC.clock : IC.bolt, x.enabled ? _("Pause") : _("Resume"), "",
+      () => taskCall("enable", { id: x.id, enabled: !x.enabled }).then(taskAfter(x.enabled ? _("paused") : _("running again"))));
+    menuItem(m, IC.edit, _("Edit"), _("Name, schedule, what it does"), () => taskDialog(x));
+    menuItem(m, IC.trash, _("Delete"), "", async () => {
+      if (await confirmDialog(_("Delete the task?"), _("The \"{name}\" task, its log and its memory will be deleted.", { name: x.name }), _("Delete")))
+        taskCall("remove", { id: x.id }).then(taskAfter(_("task deleted")));
+    });
+  }, "right", true);
+}
+async function dProjectAct(p, action, text) {
+  const r = await api("/api/project/action", { id: p.id, action, text: text || "" });
+  if (!r || r.ok === false) { toast((r && r.error) || _("Didn't work")); return false; }
+  if (r.note) toast(r.note);
+  if (typeof loadProjects === "function") loadProjects();
+  return true;
+}
+function dProjectMenu(anchor, p) {
+  openMenu(anchor, (m) => {
+    menuItem(m, IC.chat, _("Ask about this"), "", () => {
+      if (typeof goSection === "function") goSection("chat");
+      const inp = $("#input");
+      if (!inp) return;
+      inp.value = _("About the \"{name}\" project: ", { name: p.title || "" });
+      inp.dispatchEvent(new Event("input"));
+      inp.focus();
+      inp.setSelectionRange(inp.value.length, inp.value.length);
+    });
+    menuItem(m, IC.expand, _("Open"), "", () => openProject(p.id));
+    if (p.active) menuItem(m, IC.x, _("Stop"), _("The running agents stop; you can resume"), () => dProjectAct(p, "stop"));
+    else menuItem(m, IC.bolt, _("Resume"), "", () => dProjectAct(p, "resume"));
+    menuItem(m, IC.file, _("Save as a template"), "", () => dProjectAct(p, "save_template", p.title || ""));
+    menuItem(m, IC.trash, _("Delete"), p.active ? _("Stops it first") : "", async () => {
+      if (!(await confirmDialog(_("Delete the project?"), _("\"{name}\" will be deleted.", { name: p.title || "" }), _("Delete")))) return;
+      if (p.active && !(await dProjectAct(p, "stop"))) return;
+      dProjectAct(p, "delete");
+    });
+  }, "right", true);
+}
+
+/* ================================================================== files ALICE sends (send_file), as Duet's cards
+   A card under the reply: the file's type tile, its name, "type · size", Preview / Open / Show in folder; a picture shows
+   itself above its card. (The pictures also sat in the step's body, which folds away when the turn ends.) */
+const D_FILE_KIND = [
+  [/\.(png|jpe?g|gif|webp|bmp|svg)$/i, () => _("image"), "green"], [/\.pdf$/i, () => "PDF", "red"],
+  [/\.(docx?|odt|rtf)$/i, () => _("Word document"), "blue"], [/\.(pptx?|odp|key)$/i, () => _("Presentation"), "orange"],
+  [/\.(xlsx?|csv|tsv|ods)$/i, () => _("Spreadsheets"), "aqua"], [/\.(md|markdown|txt|log)$/i, () => _("text"), "gray"],
+  [/\.(html?|css)$/i, () => "web", "orange"], [/\.(py|js|ts|json|toml|ya?ml|sh|ps1|sql|xml|ini|cfg)$/i, () => _("code"), "violet"],
+  [/\.(zip|7z|rar|tar|gz)$/i, () => _("archive"), "yellow"], [/\.(mp3|wav|ogg|flac|mp4|mkv|webm)$/i, () => _("media"), "pink"]];
+function dFileKind(name) {
+  for (const [rx, label, tint] of D_FILE_KIND) if (rx.test(name)) return [label(), tint];
+  return [_("file"), "gray"];
+}
+// eslint-disable-next-line no-func-assign
+fileCards = function (files) {
+  const box = el("div", "d-files");
+  for (const f of files) {
+    const [kind, tint] = dFileKind(f.name);
+    if (/\.(png|jpe?g|gif|webp|bmp)$/i.test(f.name)) {
+      const pic = el("button", "d-file-pic");
+      pic.setAttribute("aria-label", _("Preview") + ": " + f.name);
+      const img = el("img");
+      img.alt = f.name;
+      pic.appendChild(img);
+      api("/api/file_preview?path=" + encodeURIComponent(f.path)).then((r) => {
+        if (r && r.ok && r.kind === "image") img.src = `data:${r.mime};base64,${r.b64}`; else pic.remove();
+      });
+      pic.addEventListener("click", () => img.src && showImage(img.src));
+      box.appendChild(pic);
+    }
+    const card = el("div", "d-file");
+    card.title = f.path;
+    const tile = el("span", "d-file-tile", (f.name.split(".").pop() || "").slice(0, 4).toUpperCase());
+    tile.dataset.tint = tint;
+    const meta = el("span", "d-file-meta");
+    meta.append(el("b", "", f.name), el("small", "", kind + " · " + fmtSize(f.size || 0)));
+    const acts = el("span", "d-file-acts");
+    if (PREVIEWABLE.test(f.name)) {
+      const pv = el("button", "d-file-btn", _("Preview"));
+      pv.addEventListener("click", () => previewFile(f));
+      acts.appendChild(pv);
+      meta.addEventListener("click", () => previewFile(f));
+      meta.classList.add("can-open");
+    }
+    const open = el("button", "d-file-btn", _("Open"));
+    open.addEventListener("click", () => api("/api/reveal", { path: f.path }).then((r) => r && !r.ok && toast(r.error || _("could not open"))));
+    const folder = el("button", "d-file-btn d-file-icon");
+    folder.title = _("Show in folder");
+    folder.setAttribute("aria-label", folder.title);
+    folder.appendChild(svg(IC.folder));
+    folder.addEventListener("click", () => api("/api/reveal", { path: f.path, folder: true }));
+    acts.append(open, folder);
+    card.append(tile, meta, acts);
+    box.appendChild(card);
+  }
+  return box;
 };
