@@ -221,6 +221,10 @@ or `py -3 beyin.py X ...`, call `memory` with args ["X", ...] (JSON for note-cre
 note-edit (they check that nobody changed the note in between). For the full recipes, load the `beyin` skill.
 The protocol is written in Turkish; follow it, and talk to the user in their own language. The vault is yours to
 keep: nobody else writes the companion notes for you.
+To show numbers as a chart in a note, write a ```chartsview block (Charts View's format, AntV G2Plot types such as
+Pie, Column, Bar, Line, Area, WordCloud, Treemap, Radar, DualAxes): `type:`, then `data:` as a YAML list of rows or
+a data file in the vault (`data: "file.csv"`) or `"wordcount:NoteName"`, then `options:` (xField, yField, angleField,
+colorField, ...). The user's Memory page draws it.
 """
 
 
@@ -596,3 +600,26 @@ def delete_note(rel: str) -> dict[str, Any]:
     path.rename(dest)
     cli(["sync"])
     return {"path": me, "trash": str(dest)}
+
+
+DATA_SUFFIXES = (".csv", ".tsv", ".json", ".txt")
+DATA_LIMIT = 5_000_000
+
+
+def read_data(name: str) -> dict[str, Any]:
+    """A data file for a chart (Charts View's `data: file.csv`): by vault path, else the first file with that name."""
+    name = (name or "").strip().replace("\\", "/").lstrip("/")
+    if not name.lower().endswith(DATA_SUFFIXES):
+        raise ValueError("only .csv, .tsv, .json or .txt data files")
+    path = note_path(name)
+    if not path.is_file():
+        vault = vault_dir()
+        want = name.rsplit("/", 1)[-1].lower()
+        found = sorted(p for p in vault.rglob("*") if p.is_file() and p.name.lower() == want
+                       and _visible(p.relative_to(vault)) and not p.is_symlink())
+        if not found:
+            raise FileNotFoundError(name)
+        path = found[0]
+    if path.stat().st_size > DATA_LIMIT:
+        raise ValueError("the data file is over 5 MB")
+    return {"path": _rel(path), "text": path.read_bytes().decode("utf-8-sig", errors="replace")}

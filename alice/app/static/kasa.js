@@ -528,6 +528,8 @@ function kasaDrawMain() {
   const main = $("#kasaMain");
   if (!main) return;
   if (KASA.view) { KASA.view.stop(); KASA.view = null; }
+  for (const c of KASA.charts || []) { try { c.destroy(); } catch { /* already gone */ } }
+  KASA.charts = [];
   main.replaceChildren();
   const tabs = el("div", "kasa-tabs"); tabs.id = "kasaTabs";
   main.append(tabs);
@@ -710,6 +712,12 @@ function kasaRender(text, path) {
   }
   let hi = 0;
   for (const h of box.querySelectorAll("h1,h2,h3,h4,h5,h6")) h.id = "kasa-h-" + (hi++);
+  for (const code of box.querySelectorAll("code.language-chartsview")) {  // Charts View blocks become charts
+    const block = code.closest(".codeblock") || code.closest("pre");
+    const holder = el("div", "kasa-chart");
+    block.replaceWith(holder);
+    kasaChart(holder, code.textContent, path || "");
+  }
   for (const e of box.querySelectorAll(".kasa-embed")) {
     const p = decodeURIComponent(e.dataset.embed);
     const head = el("button", "kasa-embed-title", kasaLabel(kasaStem(p)));
@@ -946,6 +954,170 @@ function kasaScore(path, q) {  // fuzzy: every letter in order; name hits and ea
   return Math.max(0.5, score);
 }
 
+
+/* ================================================================== charts (Charts View blocks)
+   The ```chartsview block format of caronchen/obsidian-chartsview-plugin (MIT): YAML with `type` (an AntV G2Plot
+   chart), `data` (rows, a data file in the vault, or "wordcount:Note,Folder/") and `options`; Mix/MultiView take
+   `data.<view>` / `options.<view>` pairs. Drawn by AntV G2Plot, loaded on first use. Unlike the plugin, option
+   strings that look like functions are not run: a note is data, and ALICE or an import may have written it. */
+const KASA_LIBS = {};
+function kasaScript(src) {
+  if (!KASA_LIBS[src]) KASA_LIBS[src] = new Promise((ok, fail) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = ok;
+    s.onerror = () => { delete KASA_LIBS[src]; fail(new Error("could not load " + src)); };
+    document.head.append(s);
+  });
+  return KASA_LIBS[src];
+}
+
+const KASA_FN = /^\s*function\s*.*\(.*\)\s*\{[\w\W]*\}\s*$/i;
+function kasaNoFunctions(v, dropped) {  // option strings that look like JS functions are dropped, never evaluated
+  if (typeof v === "string") { if (KASA_FN.test(v)) { dropped.push(v.slice(0, 40)); return undefined; } return v; }
+  if (Array.isArray(v)) return v.map((x) => kasaNoFunctions(x, dropped));
+  if (v && typeof v === "object") { const o = {}; for (const k in v) { const x = kasaNoFunctions(v[k], dropped); if (x !== undefined) o[k] = x; } return o; }
+  return v;
+}
+
+const KASA_WORDS = /(?:[0-9]+(?:[.,][0-9]+)*|[-\p{L}\p{M}])+/gu;
+function kasaWordCount(text, min) {
+  const words = {};
+  const body = String(text).replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").replace(/```[\s\S]*?```/g, " ")
+    .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, t, a) => a || t).replace(/https?:\/\/\S+/g, " ");
+  for (const m of body.match(KASA_WORDS) || []) {
+    const w = m.toLowerCase().replace(/^-+|-+$/g, "");
+    if (w.length < 2 || /^\d/.test(w)) continue;
+    words[w] = (words[w] || 0) + 1;
+  }
+  return Object.entries(words).map(([word, count]) => ({ word, count })).filter((x) => x.count >= (min || 1))
+    .sort((a, b) => b.count - a.count).slice(0, 400);
+}
+
+async function kasaChartData(data, path, options) {
+  if (typeof data !== "string") return data;
+  if (data.startsWith("wordcount:")) {
+    const want = data.slice(10).split(",").map((x) => x.trim()).filter(Boolean);
+    const paths = !want.length ? [path] : KASA.notes.map((n) => n.path).filter((p) => want.some((w) =>
+      (w.endsWith("/") && (p.startsWith(w) || p.includes("/" + w))) || kasaStem(p).toLowerCase() === w.toLowerCase()));
+    if (!paths.length) throw new Error(_("No notes found for {what}", { what: data }));
+    const texts = await Promise.all(paths.slice(0, 300).map((p) => kasaFetch(p).then((r) => (r && r.ok ? r.content : ""))));
+    const min = typeof options.minWordCount === "number" ? options.minWordCount : 1;
+    delete options.minWordCount;
+    return kasaWordCount(texts.join("\n"), min);
+  }
+  if (data.startsWith("dataviewjs:")) throw new Error(_("Dataview queries are not supported here; put the rows or a CSV file in data."));
+  const files = data.split(",").map((x) => x.trim()).filter(Boolean);
+  const out = [];
+  for (const f of files) {
+    const r = await api("/api/kasa/data?path=" + encodeURIComponent(f));
+    if (!r || !r.ok) throw new Error((r && r.error) || _("Could not read {file}", { file: f }));
+    if (/\.json$/i.test(r.path)) out.push(JSON.parse(r.text));
+    else out.push(Papa.parse(r.text, { header: true, skipEmptyLines: true, comments: false, dynamicTyping: true }).data);
+  }
+  return out.length === 1 ? out[0] : out;
+}
+
+function kasaDark() {
+  const c = getComputedStyle(document.body).backgroundColor.match(/\d+/g);
+  return !!c && (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) < 128;
+}
+
+async function kasaChart(holder, text, path) {
+  holder.append(el("div", "kasa-chart-wait", _("Drawing the chart…")));
+  const fail = (msg) => { holder.replaceChildren(el("div", "kasa-chart-error", _("Chart: {error}", { error: msg }))); };
+  try {
+    await Promise.all([kasaScript("/static/js-yaml.min.js"), kasaScript("/static/papaparse.min.js"), kasaScript("/static/g2plot.min.js")]);
+    const spec = jsyaml.load(text) || {};
+    const type = String(spec.type || "").trim();
+    const Plot = window.G2Plot && G2Plot[type];
+    if (!type || typeof Plot !== "function" || /^[a-z]/.test(type)) {
+      throw new Error(_("Unsupported chart type {type}", { type: type || "?" }));
+    }
+    const dropped = [];
+    let options = kasaNoFunctions(spec.options || {}, dropped);
+    let config;
+    if (type === "Mix" || type === "MultiView") {
+      const views = {};
+      for (const key of Object.keys(spec)) {
+        const m = key.match(/^(data|options)\.(.+)$/);
+        if (m) (views[m[2]] = views[m[2]] || {})[m[1]] = spec[key];
+      }
+      const list = [];
+      for (const v of Object.values(views)) {
+        const vo = kasaNoFunctions(v.options || {}, dropped);
+        list.push({ data: v.data !== undefined ? await kasaChartData(v.data, path, vo) : spec.data, ...vo });
+      }
+      config = { views: list, ...options };
+    } else {
+      config = { data: await kasaChartData(spec.data, path, options), ...options };
+    }
+    if (type === "Stock" && config.xField && Array.isArray(config.data)
+        && config.data.some((r) => typeof r[config.xField] === "string" && /T|\d{1,2}:\d{2}/.test(r[config.xField]))) {
+      config.meta = config.meta || {};
+      config.meta[config.xField] = Object.assign({ mask: "YYYY-MM-DD HH:mm" }, config.meta[config.xField]);
+    }
+    const dark = kasaDark();
+    config.theme = config.theme || (dark ? "dark" : "default");
+    if (typeof config.theme === "string" && typeof G2Plot.getTheme === "function") config.theme = { ...G2Plot.getTheme(config.theme), background: "transparent" };
+    config.autoFit = config.autoFit !== false;
+    config.appendPadding = config.appendPadding || [10, 10, 10, 10];
+    holder.replaceChildren();
+    const box = el("div", "kasa-chart-box");
+    if (config.height) box.style.height = config.height + "px";
+    holder.append(box);
+    const plot = new Plot(box, config);
+    plot.render();
+    (KASA.charts = KASA.charts || []).push(plot);
+    const bar = el("div", "kasa-chart-bar");
+    if (dropped.length) bar.append(el("span", "kasa-chart-note", _("Functions in the options are not run here.")));
+    const save = el("button", "kasa-mini", _("Save as PNG"));
+    save.addEventListener("click", () => {
+      const canvas = box.querySelector("canvas");
+      if (!canvas) return;
+      // Like the other downloads in the app: a blob: URL on a link that is in the page. A data: URL on a
+      // detached link did nothing in the desktop window.
+      canvas.toBlob((blob) => {
+        if (!blob) return;
+        const url = URL.createObjectURL(blob);
+        const a = el("a");
+        a.href = url;
+        a.download = (kasaStem(path) || "chart") + "-" + type + ".png";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      }, "image/png");
+    });
+    bar.append(save);
+    holder.append(bar);
+  } catch (e) {
+    fail(String((e && e.message) || e).slice(0, 300));
+  }
+}
+
+const KASA_CHART_TEMPLATES = {
+  Pie: "type: Pie\n\ndata:\n  - type: \"A\"\n    value: 27\n  - type: \"B\"\n    value: 25\n  - type: \"C\"\n    value: 18\n\noptions:\n  angleField: \"value\"\n  colorField: \"type\"\n  radius: 0.8\n",
+  Column: "type: Column\n\ndata:\n  - month: \"Jan\"\n    value: 12\n  - month: \"Feb\"\n    value: 18\n  - month: \"Mar\"\n    value: 9\n\noptions:\n  xField: \"month\"\n  yField: \"value\"\n",
+  Line: "type: Line\n\ndata:\n  - day: \"Mon\"\n    value: 3\n  - day: \"Tue\"\n    value: 5\n  - day: \"Wed\"\n    value: 4\n\noptions:\n  xField: \"day\"\n  yField: \"value\"\n  smooth: true\n",
+  WordCloud: "type: WordCloud\n\ndata: \"wordcount:\"\n\noptions:\n  wordField: \"word\"\n  weightField: \"count\"\n  colorField: \"count\"\n  minWordCount: 2\n",
+  Radar: "type: Radar\n\ndata:\n  - item: \"Speed\"\n    score: 70\n  - item: \"Range\"\n    score: 60\n  - item: \"Agility\"\n    score: 85\n\noptions:\n  xField: \"item\"\n  yField: \"score\"\n  area: {}\n",
+};
+
+function kasaInsertChart(type) {
+  const tab = kasaTab();
+  if (!tab || tab.kind !== "note") return;
+  const go = () => {
+    const ta = $("#kasaEditor");
+    if (!ta) return;
+    const block = "\n```chartsview\n" + KASA_CHART_TEMPLATES[type] + "```\n";
+    ta.focus();
+    ta.setRangeText(block, ta.selectionStart, ta.selectionEnd, "end");
+    ta.dispatchEvent(new Event("input"));
+  };
+  if (tab.mode !== "edit") { tab.mode = "edit"; kasaDrawMain(); setTimeout(go, 30); } else go();
+}
+
 /* ================================================================== quick switcher + commands */
 function kasaModal(placeholder, source, onPick, footer) {
   document.querySelectorAll(".kasa-modal-bg").forEach((m) => m.remove());
@@ -1031,7 +1203,8 @@ function kasaCommands() {
     [_("Copy link to this note"), "", () => { copyText("[[" + kasaStem(tab.path) + "]]"); toast(_("Link copied")); }],
     [_("Rename this note"), "", () => { const t = $("#kasaTitle"); if (t) { t.focus(); document.getSelection().selectAllChildren(t); } }],
     [_("Delete this note"), "", () => kasaDelete(tab.path)],
-    [_("Close this tab"), "Ctrl+W", () => kasaCloseTab(KASA.active)]);
+    [_("Close this tab"), "Ctrl+W", () => kasaCloseTab(KASA.active)],
+    ...Object.keys(KASA_CHART_TEMPLATES).map((t) => [_("Insert chart: {type}", { type: t }), "", () => kasaInsertChart(t)]));
   return c;
 }
 

@@ -222,6 +222,26 @@ def test_rename_rewrites_links_and_delete_goes_to_the_trash(vault):
     assert Path(gone["trash"]).is_file()
 
 
+def test_chart_data_is_read_by_path_or_by_name_within_limits(vault, monkeypatch):
+    (vault / "notes" / "veri").mkdir(parents=True, exist_ok=True)
+    (vault / "notes" / "veri" / "saat.csv").write_bytes("﻿ay,saat\nOcak,12\n".encode("utf-8"))
+    by_path = kasa.read_data("notes/veri/saat.csv")
+    assert by_path == {"path": "notes/veri/saat.csv", "text": "ay,saat\nOcak,12\n"}  # the BOM is dropped
+    # Charts View writes only the file name: the first file with that name in the vault is used.
+    assert kasa.read_data("saat.csv")["path"] == "notes/veri/saat.csv"
+    assert kasa.read_data("baska/klasor/SAAT.csv")["path"] == "notes/veri/saat.csv"
+    with pytest.raises(FileNotFoundError):
+        kasa.read_data("olmayan.csv")
+    for bad in ("notes/a.md", "notes/a.exe", "notes/veri/saat"):
+        with pytest.raises(ValueError):
+            kasa.read_data(bad)
+    with pytest.raises(ValueError):
+        kasa.read_data("../../disarida.csv")
+    monkeypatch.setattr(kasa, "DATA_LIMIT", 10)
+    with pytest.raises(ValueError, match="5 MB"):
+        kasa.read_data("notes/veri/saat.csv")
+
+
 def test_an_empty_note_can_be_filled_and_crlf_is_not_added(vault):
     assert kasa.save_note("notes/bos.md", "", None)["status"]
     first = kasa.read_note("notes/bos.md")

@@ -41,7 +41,7 @@ from alice.tools import ToolContext, all_tools, attach_mcp, cleanup, shell
 from alice.tools.base import DesktopLock, ToolResult
 
 STATIC = Path(__file__).parent / "static"
-STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa.css": "text/css", "projects.js": "text/javascript", "tasks.js": "text/javascript", "procs.js": "text/javascript", "ui.js": "text/javascript", "wizard.js": "text/javascript", "buddy.js": "text/javascript",
+STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa.css": "text/css", "g2plot.min.js": "text/javascript", "js-yaml.min.js": "text/javascript", "papaparse.min.js": "text/javascript", "projects.js": "text/javascript", "tasks.js": "text/javascript", "procs.js": "text/javascript", "ui.js": "text/javascript", "wizard.js": "text/javascript", "buddy.js": "text/javascript",
                 "main.js": "text/javascript", "app.css": "text/css", "duet.css": "text/css", "pane.js": "text/javascript", "duet-mode.js": "text/javascript", "duet.js": "text/javascript",
                 "marked.min.js": "text/javascript",
                 "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript",
@@ -53,9 +53,11 @@ STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
        "media-src 'self' data: blob:; "
        "connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
-       "frame-src 'self' blob:")
+       "frame-src 'self' blob:; worker-src 'self' blob:")
 # frame-src blob: In file preview, a PDF opens in an iframe from a blob: URL; 'self' does not cover blob:, so the PDF
 # preview stayed blank. Only the page itself can generate blob: URLs.
+# worker-src blob: G2Plot (Memory charts) starts its label-layout worker from a blob: URL; without it the
+# browser blocked the worker on load.
 
 
 def _page(name: str, token: str) -> str:
@@ -2986,6 +2988,8 @@ def make_handler(state: AppState):
                         return self._json({"ok": True, "hits": kasa.search(arg)})
                     if u.path == "/api/kasa/graph":
                         return self._json({"ok": True, **kasa.graph()})
+                    if u.path == "/api/kasa/data":
+                        return self._json({"ok": True, **kasa.read_data(arg)})
                     if u.path == "/api/kasa/care":
                         from alice import kasa_care
 
