@@ -2153,7 +2153,7 @@ onDelta = function (t) {
   const c = ensureAi();
   closeThought(c);
   c.text += t;
-  if (!c.born) { c.born = new Map(); c.root.classList.add("message-fade-up"); }
+  if (!c.born) c.born = new Map();
   if (c.raf) return;
   c.raf = true;
   requestAnimationFrame(() => {
@@ -2163,6 +2163,7 @@ onDelta = function (t) {
     setMd(c.prose, c.text);
     dRevealWords(c.prose, c.born);
     c.prose.classList.add("cursor");
+    if (c.landRect && !c.landed) { c.landed = true; DWait.land(c.sheet, c.prose, c.landRect); }
     if (stick) scroller.scrollTop = scroller.scrollHeight;
     else updateJump();
   });
@@ -2185,8 +2186,75 @@ document.addEventListener("DOMContentLoaded", () => {
     _user(ev);
     const row = list.lastElementChild;
     if (row && row !== before && row.classList.contains("turn-user")) {
-      const b = row.querySelector("[aria-keyshortcuts]") || row;
-      b.classList.add("d-bubble-in");
+      const b = row.querySelector("[aria-keyshortcuts]");
+      const inp = $("#input");
+      DWait.fly(b, inp && inp.closest("[data-cds-part]"));
     }
   };
 });
+
+/* ================================================================== Duet's wait bubble while a turn runs
+   (DWait in duet-mode.js): the pill says what ALICE is doing; the model's thinking is kept until the first words come, so
+   the pill stays on screen (the folded "thought for N s" line still appears over the reply); the first words turn the
+   pill into dots and the reply grows out of it. */
+// eslint-disable-next-line no-func-assign
+showWorking = function (label) {
+  label = label || _("Working");
+  const w = S.working;
+  if (w && w.classList.contains("d-wait") && !w.classList.contains("is-dots")) {
+    DWait.label(w, label);
+    if (w !== list.lastElementChild) list.appendChild(w);
+    return;
+  }
+  if (w) hideWorking();
+  S.working = add(DWait.create(label));
+};
+const _dWaitThinking = onThinking;
+// eslint-disable-next-line no-func-assign
+onThinking = function (t) {
+  if (S.cur) return _dWaitThinking(t);
+  if (!DUET.th) DUET.th = { text: "", t0: performance.now() };
+  DUET.th.text += t;
+  showWorking(_("Thinking"));
+};
+const _dWaitEnsureAi = ensureAi;
+// eslint-disable-next-line no-func-assign
+ensureAi = function () {
+  if (S.cur) return S.cur;
+  const w = S.working;
+  const rect = w && w.classList.contains("d-wait") ? w.querySelector(".d-wait-shape").getBoundingClientRect() : null;
+  const c = _dWaitEnsureAi();
+  c.landRect = rect;
+  c.root._landRect = rect;
+  if (DUET.th) {
+    const th = DUET.th;
+    DUET.th = null;
+    _dWaitThinking(th.text);
+    c.tStart = th.t0;
+  }
+  return c;
+};
+const _dWaitDelta = onDelta;
+// eslint-disable-next-line no-func-assign
+onDelta = function (t) {
+  const w = S.working;
+  if (S.cur || !w || !w.classList.contains("d-wait")) return _dWaitDelta(t);
+  DUET.pre = (DUET.pre || "") + t;
+  if (DUET.landing) return;
+  DUET.landing = DWait.dots(w).then(() => {
+    const pre = DUET.pre || "";
+    DUET.pre = "";
+    DUET.landing = null;
+    if (pre) _dWaitDelta(pre);
+  });
+};
+const _dWaitEnd = onStreamEnd;
+// eslint-disable-next-line no-func-assign
+onStreamEnd = function (text, source) {
+  if (DUET.landing) DUET.pre = "";   // the whole text is here: it lands now, the dots' timer finds nothing left
+  const fresh = !S.cur && text;
+  _dWaitEnd(text, source);
+  const last = list.lastElementChild;
+  const c = fresh && last && last.classList.contains("turn-ai") ? last : null;
+  if (c && c._landRect) DWait.land(c.querySelector("[data-reply-sheet-opens]"), c.querySelector('[data-slot="text"]'), c._landRect);
+};

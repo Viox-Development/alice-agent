@@ -604,7 +604,6 @@ handlers.delta = (ev) => {
   if (!c) return;
   if (!c.born) {
     c.born = new Map();
-    if (!had) { const row = c.el.closest(".turn-ai"); if (row) row.classList.add("message-fade-up"); }
   }
   dmRevealWords(c.el, c.born);
 };
@@ -619,5 +618,53 @@ handlers.user = (ev) => {
   const before = $("#msgs").lastElementChild;
   _dmUser(ev);
   const row = $("#msgs").lastElementChild;
-  if (row && row !== before && row.classList.contains("turn-user")) (row.querySelector("[aria-keyshortcuts]") || row).classList.add("dm-bubble-in");
+  if (row && row !== before && row.classList.contains("turn-user")) DWait.fly(row.querySelector("[aria-keyshortcuts]"), $("#composer"));
+};
+
+/* ================================================================== Duet's wait bubble (DWait in duet-mode.js)
+   instead of the "Working" line: the pill says Working / Thinking; the first words turn it into dots and the reply grows
+   out of its place */
+// eslint-disable-next-line no-func-assign
+showTyping = function (on) {
+  if (on && S.chatBuilt) {
+    if (typingEl && typingEl.classList.contains("is-dots")) return;
+    if (!typingEl) { typingEl = DWait.create(_("Working")); _dmAddNode(typingEl); }
+    if (typingEl !== $("#msgs").lastElementChild) $("#msgs").appendChild(typingEl);
+    return;
+  }
+  if (!on && typingEl) { typingEl.remove(); typingEl = null; }
+};
+handlers.thinking = () => { if (S.chatBuilt && !S.cur) { showTyping(true); DWait.label(typingEl, _("Thinking")); } };
+const DMW = { pre: "", landing: null, rect: null };
+function dmLand(rect) {
+  const c = S.cur;
+  const sheet = c && c.el.closest("[data-reply-sheet]");
+  if (sheet && rect) DWait.land(sheet, c.el, rect);
+}
+const _dmWaitDelta = handlers.delta;
+handlers.delta = (ev) => {
+  if (S.cur || !typingEl || !typingEl.classList.contains("d-wait")) return _dmWaitDelta(ev);
+  DMW.pre += ev.text || "";
+  if (DMW.landing) return;
+  DMW.rect = typingEl.querySelector(".d-wait-shape").getBoundingClientRect();
+  DMW.landing = DWait.dots(typingEl).then(() => {
+    const pre = DMW.pre;
+    DMW.pre = "";
+    DMW.landing = null;
+    if (!pre || S.cur) return;
+    _dmWaitDelta({ text: pre });
+    dmLand(DMW.rect);
+  });
+};
+const _dmWaitEnd = handlers.stream_end;
+handlers.stream_end = (ev) => {
+  const rect = typingEl && typingEl.classList.contains("d-wait") ? typingEl.querySelector(".d-wait-shape").getBoundingClientRect() : DMW.rect;
+  const fresh = !S.cur && DMW.landing;
+  DMW.pre = "";
+  if (fresh && ev && ev.text) {
+    // the whole text came before the dots settled: write it into a fresh reply and grow that out of the bubble
+    _dmWaitDelta({ text: ev.text });
+    dmLand(rect);
+  }
+  _dmWaitEnd(ev);
 };
