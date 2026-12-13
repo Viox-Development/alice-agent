@@ -156,6 +156,37 @@ def test_import_brings_only_the_persons_notes(vault, tmp_path):
         kasa.import_vault(vault)
 
 
+def test_memory_page_reads_links_searches_and_saves(vault):
+    (vault / "notes").mkdir(exist_ok=True)
+    a = vault / "notes" / "sayfa-a.md"
+    b = vault / "notes" / "sayfa-b.md"
+    a.write_text("# A\n\nBkz. [[sayfa-b|B notu]] ve [[yok-boyle]]. #deneme\n", encoding="utf-8")
+    b.write_text("# B\n\nB'nin metni: kiraz.\n", encoding="utf-8")
+    paths = [n["path"] for n in kasa.tree()]
+    assert "notes/sayfa-a.md" in paths and not any(p.startswith(".") for p in paths)
+    na = kasa.read_note("notes/sayfa-a.md")
+    assert [link["path"] for link in na["links"]] == ["notes/sayfa-b.md", ""]
+    assert na["tags"] == ["deneme"]
+    nb = kasa.read_note("notes/sayfa-b.md")
+    assert nb["backlinks"][0]["path"] == "notes/sayfa-a.md"
+    assert kasa.search("kiraz")[0]["path"] == "notes/sayfa-b.md"
+    g = kasa.graph()
+    assert {"from": "notes/sayfa-a.md", "to": "notes/sayfa-b.md"} in g["edges"]
+    # saving goes through beyin's note-edit; a stale sha is a conflict and writes nothing
+    r = kasa.save_note("notes/sayfa-b.md", "# B\n\nYeni metin.\n", nb["sha256"])
+    assert r["status"] == "written", r
+    assert b.read_text(encoding="utf-8").endswith("Yeni metin.\n")
+    stale = kasa.save_note("notes/sayfa-b.md", "# B\n\nEzme.\n", nb["sha256"])
+    assert stale["status"] == "conflict"
+    assert "Ezme" not in b.read_text(encoding="utf-8")
+    new = kasa.save_note("notes/yeni-not.md", "# Yeni\n", None)
+    assert new["status"] in ("written", "created", "succeeded"), new
+    assert (vault / "notes" / "yeni-not.md").is_file()
+    for bad in ("../disari.md", ".claude/x.md", ""):
+        with pytest.raises(ValueError):
+            kasa.note_path(bad)
+
+
 def test_kasa_is_off_in_the_rest_of_the_suite(monkeypatch):
     monkeypatch.setenv("ALICE_KASA", "0")
     assert not kasa.enabled()

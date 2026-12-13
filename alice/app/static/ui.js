@@ -606,7 +606,7 @@ function githubPicker(err) {
 }
 const showModels = () => showSettings("models");
 const showTools = () => showSettings("tools");
-const showMemory = () => showSettings("memory");
+const showMemory = () => goSection("kasa");  // the memory is the beyin vault now: the Memory page (kasa.js)
 const showUsage = () => showSettings("usage");
 const showHelp = () => showSettings("keys");
 
@@ -2917,7 +2917,7 @@ function connectPane(pane, data) {
 const SETTINGS_TABS = [
   ["health", _("Health"), IC.gauge], ["general", _("General"), IC.gear], ["apikeys", _("Keys"), IC.key], ["voice", _("Voice"), IC.sound], ["models", _("Models"), IC.spark], ["tools", _("Tools"), IC.bolt],
   ["assistant", _("Assistant"), IC.shield], ["system", _("Core"), IC.term], ["auto", _("Rules and tasks"), IC.list], ["notes", _("Notes"), IC.sun], ["logs", _("Logs"), IC.check], ["setup", _("Setup"), IC.update],
-  ["connect", _("Connections"), IC.plug], ["memory", _("Memory"), IC.brain], ["usage", _("Usage"), IC.gauge],
+  ["connect", _("Connections"), IC.plug], ["usage", _("Usage"), IC.gauge],
   ["keys", _("Shortcuts"), IC.keyboard],
 ];
 /* Sections on the left rail. They all used to be in one Settings window; features (automation, core,
@@ -2926,14 +2926,15 @@ const SECTIONS = {
   auto: [_("Automations"), ["auto", "notes", "logs"]],
   system: [_("System"), ["health", "system", "assistant", "voice", "setup", "usage"]],
   connect: [_("Connections"), ["connect", "apikeys"]],
-  settings: [_("Settings"), ["general", "models", "tools", "memory", "keys"]],
+  settings: [_("Settings"), ["general", "models", "tools", "keys"]],
 };
 const secOf = (tab) => Object.keys(SECTIONS).find((k) => SECTIONS[k][1].includes(tab)) || "settings";
 function markSection(sec) {
   app.dataset.sec = sec;
   for (const b of document.querySelectorAll("#sidebar [data-sec]")) b.classList.toggle("on", b.dataset.sec === sec && b.classList.contains("rbtn"));
-  $("#sideTitle").textContent = sec === "chat" ? _("Chats") : sec === "projects" ? _("Projects") : sec === "tasks" ? _("Tasks") : SECTIONS[sec][0];
-  const inPage = sec in SECTIONS || sec === "tasks" || (sec === "projects" && !S.proj);
+  $("#sideTitle").textContent = sec === "chat" ? _("Chats") : sec === "projects" ? _("Projects") : sec === "tasks" ? _("Tasks")
+    : sec === "kasa" ? _("Memory") : SECTIONS[sec][0];
+  const inPage = sec in SECTIONS || sec === "tasks" || sec === "kasa" || (sec === "projects" && !S.proj);
   if (!(sec in SECTIONS)) $("#sideNav").replaceChildren();
   app.classList.toggle("in-page", inPage);
   $("#pageView").hidden = !inPage;
@@ -3024,6 +3025,7 @@ function goSection(sec) {
   if (sec === "chat") showChat();
   else if (sec === "projects") showProjects();
   else if (sec === "tasks") showTasks();
+  else if (sec === "kasa") showKasa();
   else showSettings(SECTIONS[sec][1][0]);
   closeSideOnMobile();
 }
@@ -3032,6 +3034,7 @@ markSection("chat");
 
 async function showSettings(tab) {
   tab = tab || "general";
+  if (tab === "memory") { goSection("kasa"); return; }  // the old memory tab: its place is the Memory page
   const data = {
     models: tab === "models" ? await api("/api/models") : null,
     all: tab === "models" ? await api("/api/models/all") : null,

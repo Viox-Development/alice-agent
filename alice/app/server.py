@@ -41,7 +41,7 @@ from alice.tools import ToolContext, all_tools, attach_mcp, cleanup, shell
 from alice.tools.base import DesktopLock, ToolResult
 
 STATIC = Path(__file__).parent / "static"
-STATIC_FILES = {"app.js": "text/javascript", "projects.js": "text/javascript", "tasks.js": "text/javascript", "procs.js": "text/javascript", "ui.js": "text/javascript", "wizard.js": "text/javascript", "buddy.js": "text/javascript",
+STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa.css": "text/css", "projects.js": "text/javascript", "tasks.js": "text/javascript", "procs.js": "text/javascript", "ui.js": "text/javascript", "wizard.js": "text/javascript", "buddy.js": "text/javascript",
                 "main.js": "text/javascript", "app.css": "text/css", "duet.css": "text/css", "pane.js": "text/javascript", "duet-mode.js": "text/javascript", "duet.js": "text/javascript",
                 "marked.min.js": "text/javascript",
                 "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript",
@@ -2960,6 +2960,28 @@ def make_handler(state: AppState):
                 return self._json({"tasks": work.list_tasks(sess.load_meta(), set(state.running()), sess.sessions_dir(),
                                                             archived),
                                    "suggested": work.list_suggestions()})
+            if u.path.startswith("/api/kasa/"):
+                # The Memory page: ALICE's beyin vault (alice/kasa.py)
+                from alice import kasa
+
+                qq = parse_qs(u.query)
+                arg = (qq.get("path") or qq.get("q") or [""])[0]
+                if not kasa.enabled(state.cfg) or not kasa.ensure():
+                    return self._json({"ok": False, "error": _("Memory is off")}, 409)
+                try:
+                    if u.path == "/api/kasa/tree":
+                        return self._json({"ok": True, "vault": str(kasa.vault_dir()), "notes": kasa.tree()})
+                    if u.path == "/api/kasa/note":
+                        return self._json({"ok": True, **kasa.read_note(arg)})
+                    if u.path == "/api/kasa/search":
+                        return self._json({"ok": True, "hits": kasa.search(arg)})
+                    if u.path == "/api/kasa/graph":
+                        return self._json({"ok": True, **kasa.graph()})
+                except FileNotFoundError:
+                    return self._json({"ok": False, "error": _("No such note")}, 404)
+                except ValueError as e:
+                    return self._json({"ok": False, "error": str(e)}, 400)
+                return self._json({"ok": False, "error": "not found"}, 404)
             if u.path == "/api/created":
                 # Duet's Create: the files ALICE made and sent; Open/Preview/Download work on them as on the chat cards
                 from alice import work
@@ -3439,6 +3461,22 @@ def make_handler(state: AppState):
                         return self._json({"ok": True, "sid": sess.new_session_id(), **state.status()})
                     err = state.new_session()
                     return self._json({"ok": not err, "error": err, **state.status()}, 409 if err else 200)
+                if p == "/api/kasa/save":
+                    from alice import kasa
+
+                    if not kasa.enabled(state.cfg):
+                        return self._json({"ok": False, "error": _("Memory is off")}, 409)
+                    sha = d.get("sha256")
+                    try:
+                        r = kasa.save_note(str(d.get("path") or ""), str(d.get("content") or ""),
+                                           None if sha is None else str(sha))
+                    except (ValueError, RuntimeError) as e:
+                        return self._json({"ok": False, "error": str(e)[:400]}, 400)
+                    if r.get("status") == "conflict":
+                        return self._json({"ok": False, "conflict": True,
+                                           "error": _("The note changed since you opened it")}, 409)
+                    state.bus.publish({"type": "kasa"})
+                    return self._json({"ok": True, **r})
                 if p == "/api/main":
                     # Everything: make this chat the main one (the app's own choice when the old one is gone)
                     from alice import work

@@ -15,9 +15,11 @@ judging and writing, exactly like Claude Code does.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -327,3 +329,184 @@ def import_vault(src: str | Path) -> dict[str, Any]:
     code, out = cli(["sync"])
     return {"source": str(src), "copied": copied, "replaced": replaced, "unchanged": same,
             "backup": str(backup) if replaced else "", "sync_ok": code == 0, "sync": out[-2000:]}
+
+
+# ------------------------------------------------------------------------------------------- the Memory page
+# Read-side helpers for the app's Obsidian-like Memory page. Reading goes straight to the Markdown files; writing goes
+# through beyin's note-edit (its writer lock, the sha256 check against a parallel edit, the index update).
+
+WIKILINK = re.compile(r"\[\[([^\]\|#\n]+)(?:#[^\]\|\n]*)?(?:\|([^\]\n]*))?\]\]")
+TAG = re.compile(r"(?<![\w/#])#([\wçğıöşüÇĞİÖŞÜ][\w\-/çğıöşüÇĞİÖŞÜ]*)")
+NOTE_LIMIT = 2_000_000
+
+
+def _visible(rel: Path) -> bool:
+    return bool(rel.parts) and not any(p.startswith(".") for p in rel.parts)
+
+
+def note_path(rel: str) -> Path:
+    """The vault file for a vault-relative path; refuses anything outside the vault or in its hidden folders."""
+    rel = (rel or "").replace("\\", "/").strip().lstrip("/")
+    if not rel:
+        raise ValueError("no path")
+    vault = vault_dir().resolve()
+    path = (vault / rel).resolve()
+    if not path.is_relative_to(vault) or path == vault or not _visible(path.relative_to(vault)):
+        raise ValueError("not a vault note")
+    return path
+
+
+def _notes() -> list[Path]:
+    vault = vault_dir()
+    if not vault.is_dir():
+        return []
+    out = []
+    for p in vault.rglob("*.md"):
+        rel = p.relative_to(vault)
+        if _visible(rel) and p.is_file() and not p.is_symlink():
+            out.append(p)
+    return sorted(out, key=lambda p: p.relative_to(vault).as_posix().lower())
+
+
+def _rel(p: Path) -> str:
+    return p.relative_to(vault_dir()).as_posix()
+
+
+def tree() -> list[dict[str, Any]]:
+    """Every note: path, size, modified time (the page builds the folder tree from the paths)."""
+    rows = []
+    for p in _notes():
+        st = p.stat()
+        rows.append({"path": _rel(p), "size": st.st_size, "mtime": st.st_mtime})
+    return rows
+
+
+def _read(p: Path) -> str:
+    return p.read_bytes()[:NOTE_LIMIT].decode("utf-8", errors="replace")
+
+
+def _resolver() -> dict[str, str]:
+    """[[link]] target -> note path: by vault path without .md and by file name, case-insensitive."""
+    names: dict[str, str] = {}
+    for p in _notes():
+        rel = _rel(p)
+        names.setdefault(rel[:-3].lower(), rel)
+        names.setdefault(p.stem.lower(), rel)
+    return names
+
+
+def resolve_link(target: str, names: dict[str, str] | None = None) -> str:
+    names = names if names is not None else _resolver()
+    key = target.strip().replace("\\", "/").lower()
+    if key.endswith(".md"):
+        key = key[:-3]
+    return names.get(key) or names.get(key.rsplit("/", 1)[-1], "")
+
+
+def tags_of(text: str) -> list[str]:
+    found = set(TAG.findall(re.sub(r"`[^`]*`", "", text)))
+    m = re.match(r"---\r?\n(.*?)\r?\n---", text, re.S)
+    if m:
+        for line in m.group(1).splitlines():
+            if line.lower().startswith("tags:"):
+                found.update(t.strip(" '\"#") for t in re.split(r"[,\[\]]", line[5:]) if t.strip(" '\"#"))
+    return sorted(found)
+
+
+def graph() -> dict[str, Any]:
+    """Notes and the [[links]] between them (each edge once, from -> to)."""
+    names = _resolver()
+    nodes, edges = [], set()
+    for p in _notes():
+        rel = _rel(p)
+        nodes.append({"id": rel, "name": p.stem, "folder": rel.split("/", 1)[0] if "/" in rel else ""})
+        for target, _alias in WIKILINK.findall(_read(p)):
+            to = resolve_link(target, names)
+            if to and to != rel:
+                edges.add((rel, to))
+    return {"nodes": nodes, "edges": [{"from": a, "to": b} for a, b in sorted(edges)]}
+
+
+def read_note(rel: str) -> dict[str, Any]:
+    """One note: content, sha256 (for saving), its links out, the notes linking to it, its tags."""
+    path = note_path(rel)
+    if not path.is_file():
+        raise FileNotFoundError(rel)
+    raw = path.read_bytes()
+    text = raw[:NOTE_LIMIT].decode("utf-8", errors="replace")
+    names = _resolver()
+    me = _rel(path)
+    links = []
+    for target, alias in WIKILINK.findall(text):
+        to = resolve_link(target, names)
+        links.append({"target": target.strip(), "alias": alias.strip(), "path": to})
+    backlinks = []
+    for p in _notes():
+        other = _rel(p)
+        if other == me:
+            continue
+        body = _read(p)
+        for target, _alias in WIKILINK.findall(body):
+            if resolve_link(target, names) == me:
+                i = body.find("[[" + target)
+                line = body[max(0, body.rfind("\n", 0, i) + 1): body.find("\n", i) if body.find("\n", i) > 0 else None]
+                backlinks.append({"path": other, "line": line.strip()[:240]})
+                break
+    st = path.stat()
+    return {"path": me, "content": text, "sha256": hashlib.sha256(raw).hexdigest(), "size": st.st_size,
+            "mtime": st.st_mtime, "links": links, "backlinks": backlinks, "tags": tags_of(text),
+            "truncated": len(raw) > NOTE_LIMIT}
+
+
+def save_note(rel: str, content: str, expected_sha256: str | None) -> dict[str, Any]:
+    """Save a note from the Memory page through beyin's note-edit. expected_sha256=None creates a new note.
+
+    A note changed by someone else (ALICE, Obsidian) since it was opened is a conflict: nothing is written."""
+    path = note_path(rel)
+    if path.suffix.lower() != ".md":
+        raise ValueError("only Markdown notes")
+    me = path.relative_to(vault_dir().resolve()).as_posix()
+    if expected_sha256 is None:
+        if path.exists():
+            raise ValueError("a note with this name already exists")
+        req: dict[str, Any] = {"source": me, "expected_sha256": None, "content": content}
+    else:
+        old = path.read_bytes().decode("utf-8", errors="replace")
+        if old == content:
+            return {"status": "unchanged", "sha256": expected_sha256}
+        req = {"source": me, "expected_sha256": expected_sha256, "edits": [{"old": old, "new": content}]} if old \
+            else {"source": me, "expected_sha256": expected_sha256, "content": content}
+    code, out = cli(["note-edit", "--file", "-"], stdin=json.dumps(req, ensure_ascii=False))
+    data = _last_json(out)
+    if code == 2 or data.get("status") == "conflict":
+        return {"status": "conflict", "message": data.get("message") or out[-300:]}
+    if code != 0:
+        raise RuntimeError(data.get("message") or out[-400:])
+    return {"status": data.get("status", "written"), "sha256": data.get("sha256", "")}
+
+
+def search(query: str, limit: int = 60) -> list[dict[str, Any]]:
+    """Plain text search over the notes: names first, then lines that contain every word."""
+    words = [w for w in query.lower().split() if w]
+    if not words:
+        return []
+    hits: list[tuple[int, dict[str, Any]]] = []
+    for p in _notes():
+        rel = _rel(p)
+        name = rel.lower()
+        text = _read(p)
+        low = text.lower()
+        if not all(w in name or w in low for w in words):
+            continue
+        line = ""
+        body = re.sub(r"^---\r?\n.*?\r?\n---\r?\n", "", text, count=1, flags=re.S)
+        for ln in body.splitlines():
+            if ln.lstrip().startswith(('"', "{", "}", "[", "]")):  # JSON blocks: not a readable line to show
+                continue
+            if any(w in ln.lower() for w in words):
+                line = ln.strip()[:200]
+                break
+        score = sum(3 for w in words if w in p.stem.lower()) + sum(low.count(w) for w in words)
+        hits.append((score, {"path": rel, "line": line}))
+    hits.sort(key=lambda h: -h[0])
+    return [h for _s, h in hits[:limit]]

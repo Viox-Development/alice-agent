@@ -392,14 +392,6 @@ def test_panels_are_made_once_and_the_core_restart_needs_a_hook(state, monkeypat
     assert state._restart_core() is True and started.wait(5)
 
 
-def test_memory_view_and_actions_when_memory_is_off_or_the_action_is_unknown(state, monkeypatch):
-    mem = state.agent.memory
-    assert state.memory_action("no-such-action", {}) == {"ok": False, "error": "unknown action: no-such-action"}
-    monkeypatch.setattr(state.chat.agent, "memory", None)
-    assert state.memory_view()["enabled"] is False
-    assert mem is not None
-
-
 def test_call_actions_answer_and_unknown(state):
     class Mgr:
         def answer(self, cid):

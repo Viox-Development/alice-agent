@@ -1,0 +1,78 @@
+/* The Memory page (kasa.js): three columns like Obsidian, in the app's own colours. */
+#pageView:has(> #kasaPage) { padding-top: 0 !important; overflow: hidden; }
+.kasa {
+  display: grid; grid-template-columns: 260px minmax(0, 1fr) 260px; height: 100%; min-height: 0;
+  color: var(--cds-text-primary); font-size: var(--cds-font-size-body, 14px);
+}
+.kasa button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; text-align: start; }
+.kasa.kasa-wide { grid-template-columns: 260px minmax(0, 1fr); }
+.kasa.kasa-wide .kasa-right { display: none; }
+.kasa-side, .kasa-right {
+  display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+  background: color-mix(in srgb, var(--cds-text-primary) 2.5%, var(--cds-surface-1));
+}
+.kasa-side { border-inline-end: 1px solid var(--cds-border-subtle, rgba(127, 127, 127, .18)); }
+.kasa-right { border-inline-start: 1px solid var(--cds-border-subtle, rgba(127, 127, 127, .18)); overflow-y: auto; padding: 92px 12px 16px; }
+/* the app's top bar (title, avatar) covers the first 84px of the page and takes the clicks there */
+.kasa-side-head { display: flex; align-items: center; gap: 6px; padding: 88px 12px 8px 14px; }
+.kasa-side-head h2 { margin: 0; flex: 1; font-size: 15px; font-weight: 600; }
+.kasa-icon-btn { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; }
+.kasa-icon-btn:hover, .kasa-btn:hover, .kasa-dir:hover, .kasa-file:hover, .kasa-hit:hover, .kasa-ref:hover {
+  background: color-mix(in srgb, var(--cds-text-primary) 7%, transparent);
+}
+.kasa-icon-btn svg, .kasa-btn svg, .kasa-search svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.kasa-search {
+  display: flex; align-items: center; gap: 6px; margin: 0 10px 8px; padding: 0 10px; height: 32px; border-radius: 9px;
+  background: var(--cds-surface-1); border: 1px solid var(--cds-border-subtle, rgba(127, 127, 127, .25)); color: var(--cds-text-secondary);
+}
+.kasa-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--cds-text-primary); font: inherit; }
+.kasa-tree { flex: 1; overflow-y: auto; padding: 0 6px 16px; }
+.kasa-dir, .kasa-file, .kasa-hit {
+  display: flex; width: 100%; align-items: center; gap: 4px; min-height: 28px; padding: 3px 8px; border-radius: 7px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.kasa-dir { color: var(--cds-text-secondary); font-weight: 500; }
+.kasa-caret { width: 12px; flex: none; font-size: 10px; opacity: .7; }
+.kasa-dir-name { overflow: hidden; text-overflow: ellipsis; }
+.kasa-file { display: block; }
+.kasa-file.on, .kasa-hit.on { background: color-mix(in srgb, var(--cds-text-primary) 10%, transparent); font-weight: 500; }
+.kasa-hit { flex-direction: column; align-items: flex-start; white-space: normal; padding: 6px 8px; }
+.kasa-hit-name { font-weight: 500; }
+.kasa-hit-path, .kasa-hit-line, .kasa-ref-line, .kasa-meta { color: var(--cds-text-secondary); font-size: 12px; }
+.kasa-hit-line, .kasa-ref-line { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.kasa-empty { color: var(--cds-text-secondary); font-size: 13px; padding: 8px 10px; margin: 0; }
+.kasa-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.kasa-bar { display: flex; align-items: center; gap: 4px; padding: 88px 20px 8px; min-height: 40px; }
+.kasa-bar .grow { flex: 1; }
+.kasa-crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--cds-text-secondary); }
+.kasa-crumb-last { color: var(--cds-text-primary); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.kasa-sep { opacity: .5; }
+.kasa-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 8px; white-space: nowrap; }
+.kasa-btn.primary { background: var(--cds-text-primary); color: var(--cds-surface-1); }
+.kasa-btn.primary:hover { opacity: .88; background: var(--cds-text-primary); }
+.kasa-btn:disabled { opacity: .5; }
+.kasa-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+.kasa-doc { max-width: 760px; width: 100%; margin: 0 auto; padding: 8px 32px 64px; line-height: 1.65; }
+.kasa-doc h1 { font-size: 1.7em; margin: .3em 0 .6em; }
+.kasa-doc h2 { font-size: 1.3em; margin: 1.4em 0 .5em; }
+.kasa-doc h3 { font-size: 1.1em; }
+.kasa-doc a.kasa-link { color: var(--cds-text-tint-orange, #c96a2b); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, currentColor 35%, transparent); }
+.kasa-doc a.kasa-link:hover { border-bottom-color: currentColor; }
+.kasa-missing { color: var(--cds-text-secondary); opacity: .75; border-bottom: 1px dashed currentColor; }
+.kasa-editor {
+  flex: 1; width: min(860px, calc(100% - 40px)); margin: 0 auto 20px; padding: 16px 18px; resize: none; border-radius: 12px;
+  border: 1px solid var(--cds-border-subtle, rgba(127, 127, 127, .3)); background: var(--cds-surface-1); color: var(--cds-text-primary);
+  font: 13.5px/1.6 var(--font-mono, ui-monospace, Consolas, monospace); outline: none; tab-size: 2;
+}
+.kasa-editor:focus { border-color: var(--cds-text-secondary); }
+.kasa-panel { margin-bottom: 18px; }
+.kasa-panel h3 { margin: 0 0 6px 4px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--cds-text-secondary); }
+.kasa-ref { display: flex; flex-direction: column; width: 100%; padding: 6px 8px; border-radius: 8px; gap: 2px; }
+.kasa-ref-name { font-weight: 500; }
+.kasa-ref.missing { opacity: .6; cursor: default; }
+.kasa-tag { display: inline-block; margin: 2px; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: color-mix(in srgb, var(--cds-text-primary) 7%, transparent) !important; }
+.kasa-meta { margin: 8px 4px 0; }
+.kasa-graph { flex: 1; min-height: 360px; position: relative; margin: 0 16px 16px; border-radius: 12px; background: color-mix(in srgb, var(--cds-text-primary) 2.5%, var(--cds-surface-1)); }
+.kasa-graph canvas { position: absolute; inset: 0; }
+.kasa-rail-ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+@media (max-width: 1100px) { .kasa { grid-template-columns: 230px minmax(0, 1fr); } .kasa-right { display: none; } }
