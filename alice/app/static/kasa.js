@@ -1024,8 +1024,9 @@ function kasaDark() {
 }
 
 async function kasaChart(holder, text, path) {
-  holder.append(el("div", "kasa-chart-wait", _("Drawing the chart…")));
+  holder.replaceChildren(el("div", "kasa-chart-wait", _("Drawing the chart…")));
   const fail = (msg) => { holder.replaceChildren(el("div", "kasa-chart-error", _("Chart: {error}", { error: msg }))); };
+  holder._kasaChart = { text, path };
   try {
     await Promise.all([kasaScript("/static/js-yaml.min.js"), kasaScript("/static/papaparse.min.js"), kasaScript("/static/g2plot.min.js")]);
     const spec = jsyaml.load(text) || {};
@@ -1059,7 +1060,9 @@ async function kasaChart(holder, text, path) {
     }
     const dark = kasaDark();
     config.theme = config.theme || (dark ? "dark" : "default");
-    if (typeof config.theme === "string" && typeof G2Plot.getTheme === "function") config.theme = { ...G2Plot.getTheme(config.theme), background: "transparent" };
+    // The theme's own background would sit as a box on the note: keep the note's. (The UMD build has getTheme on G2.)
+    const getTheme = G2Plot.getTheme || (G2Plot.G2 && G2Plot.G2.getTheme);
+    if (typeof config.theme === "string" && typeof getTheme === "function") config.theme = { ...getTheme(config.theme), background: "transparent" };
     config.autoFit = config.autoFit !== false;
     config.appendPadding = config.appendPadding || [10, 10, 10, 10];
     holder.replaceChildren();
@@ -1069,6 +1072,7 @@ async function kasaChart(holder, text, path) {
     const plot = new Plot(box, config);
     plot.render();
     (KASA.charts = KASA.charts || []).push(plot);
+    holder._kasaChart.plot = plot;
     const bar = el("div", "kasa-chart-bar");
     if (dropped.length) bar.append(el("span", "kasa-chart-note", _("Functions in the options are not run here.")));
     const save = el("button", "kasa-mini", _("Save as PNG"));
@@ -1095,6 +1099,19 @@ async function kasaChart(holder, text, path) {
     fail(String((e && e.message) || e).slice(0, 300));
   }
 }
+
+// Light/dark switched (duet-mode.js sets <html data-mode>): draw the charts on screen again in the new colours.
+new MutationObserver(() => {
+  for (const holder of document.querySelectorAll(".kasa-chart")) {
+    const c = holder._kasaChart;
+    if (!c) continue;
+    if (c.plot) {
+      try { c.plot.destroy(); } catch { /* already gone */ }
+      KASA.charts = (KASA.charts || []).filter((p) => p !== c.plot);
+    }
+    kasaChart(holder, c.text, c.path);
+  }
+}).observe(document.documentElement, { attributes: true, attributeFilter: ["data-mode"] });
 
 const KASA_CHART_TEMPLATES = {
   Pie: "type: Pie\n\ndata:\n  - type: \"A\"\n    value: 27\n  - type: \"B\"\n    value: 25\n  - type: \"C\"\n    value: 18\n\noptions:\n  angleField: \"value\"\n  colorField: \"type\"\n  radius: 0.8\n",
