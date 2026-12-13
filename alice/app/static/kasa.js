@@ -12,14 +12,14 @@
 const KASA = {
   notes: [], loaded: false, error: "", tabs: [], active: -1, query: "", hits: null, folded: new Set(),
   right: "links", rightOpen: true, leftOpen: true, cache: new Map(), graphData: null, care: null,
-  gset: { filter: "", tags: false, orphans: true, groups: false, arrows: false, labels: 1.1, size: 1, line: 1,
+  gset: { filter: "", tags: false, orphans: true, groups: true, arrows: false, labels: 1.1, size: 1, line: 1,
           center: 0.5, repel: 1, link: 1, dist: 60, depth: 1 },
 };
 try {
   const saved = JSON.parse(localStorage.getItem("kasa.graph") || "{}");
-  // v2: Duet's look, grey notes by default; folder colours were on for everyone before, so that one is not carried over
-  if (saved.v !== 2) delete saved.groups;
-  Object.assign(KASA.gset, saved, { v: 2 });
+  // v3: folder colours are on by default (v2 had turned them off for everyone; Hayat wanted them back)
+  if (saved.v !== 3) delete saved.groups;
+  Object.assign(KASA.gset, saved, { v: 3 });
 } catch { /* defaults */ }
 try { (JSON.parse(localStorage.getItem("kasa.folded") || "[]")).forEach((f) => KASA.folded.add(f)); } catch { /* none */ }
 
