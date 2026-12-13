@@ -707,3 +707,57 @@ html:root, html:root[data-theme] { --accent: var(--d-fill-primary); --accent-ink
 .pv-office table { border-collapse: collapse; margin: 0.75rem 0; }
 .pv-office td { border: 1px solid var(--cds-border, var(--cds-fill-control)); padding: 4px 8px; vertical-align: top; }
 .pv-office section.slide { padding: 0.5rem 0 1rem; border-bottom: 1px solid var(--cds-fill-control); }
+
+/* ------------------------------------------------------------------ the file window (Open) */
+.dialog.preview { width: min(1040px, 94vw); height: 88vh; max-height: 88vh; padding: 0; overflow: hidden;
+  display: flex; flex-direction: column; border-radius: 16px; }
+.dialog.preview .pv-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 16px;
+  border-bottom: 1px solid var(--cds-border-line, var(--line)); }
+.pv-ext { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; font-size: 9.5px;
+  letter-spacing: .02em; font-weight: 600; color: #fff; background: #8a8a8a; }
+.pv-ext[data-tint=blue] { background: #2c7be5; } .pv-ext[data-tint=red] { background: #d9534f; }
+.pv-ext[data-tint=green] { background: #1d9a5b; } .pv-ext[data-tint=orange] { background: #e0793e; }
+.pv-ext[data-tint=aqua] { background: #1a9c8c; } .pv-ext[data-tint=violet] { background: #7c5cd6; }
+.pv-ext[data-tint=yellow] { background: #c99a17; } .pv-ext[data-tint=pink] { background: #d64f8f; }
+.pv-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.pv-title b { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-title small { color: var(--cds-text-secondary, var(--faint)); font-size: 12px; }
+.pv-acts { flex: none; display: flex; align-items: center; gap: 2px; }
+.pv-acts .pv-app { margin-right: 6px; }
+/* the body is the window's page: one column, it scrolls (not the project view's two-column grid) */
+.dialog.preview .pv-body.pv-file { flex: 1; min-height: 0; display: block; overflow: auto; padding: 0;
+  background: color-mix(in srgb, var(--cds-text-primary) 5%, var(--cds-surface-panel, var(--bg))); }
+.pv-file > .md:not(.pv-office), .pv-file > .pv-code, .pv-file > .pv-table, .pv-file > .pv-note { margin: 24px; }
+.pv-file > .md:not(.pv-office) { max-width: 46rem; margin: 24px auto; padding: 0 24px; }
+.pv-file > img { margin: 24px auto; max-width: calc(100% - 48px); }
+.pv-file > iframe { display: block; width: 100%; height: 100%; border-radius: 0; }
+/* Word / Excel / PowerPoint: a sheet of paper on a grey desk */
+.pv-file > .pv-office { max-width: 52rem; margin: 24px auto; padding: 48px 56px; background: var(--cds-surface-panel, #fff);
+  border-radius: 6px; box-shadow: 0 1px 3px rgba(0,0,0,.08), 0 0 0 1px rgba(0,0,0,.04); }
+@media (max-width: 700px) {
+  .pv-file > .pv-office { margin: 0; padding: 20px; border-radius: 0; box-shadow: none; }
+  .dialog.preview { width: 100vw; height: 100vh; max-height: 100vh; border-radius: 0; }
+}
+
+/* Create: a tile shows the file (a small sheet with its first lines, the picture, or the type's badge) */
+.d-thumb { position: absolute; inset: 0; z-index: 1; overflow: hidden; display: flex; justify-content: center;
+  background: color-mix(in srgb, var(--cds-text-primary) 5%, var(--cds-surface-panel, #fff)); }
+.d-thumb.d-thumb-plain { align-items: center; }
+.d-thumb > img { width: 100%; height: 100%; object-fit: cover; }
+.d-thumb-sheet { box-sizing: border-box; width: 78%; margin-top: 14px; height: 140%; padding: 12px 14px; overflow: hidden;
+  background: var(--cds-surface-panel, #fff); border-radius: 4px 4px 0 0; box-shadow: 0 0 0 1px rgba(0,0,0,.06), 0 1px 3px rgba(0,0,0,.06);
+  color: var(--cds-text-primary); font-size: 6.5px; line-height: 1.45; pointer-events: none; }
+.d-thumb-sheet :is(h1, h2, h3, h4) { font-size: 1.5em; font-weight: 600; margin: .6em 0 .3em; line-height: 1.2; }
+.d-thumb-sheet h1 { font-size: 2em; }
+.d-thumb-sheet > :first-child { margin-top: 0; }
+.d-thumb-sheet p, .d-thumb-sheet li { margin: 0 0 .35em; }
+.d-thumb-sheet ul { padding-left: 1.2em; list-style: disc; margin: 0 0 .4em; }
+.d-thumb-sheet table { border-collapse: collapse; } .d-thumb-sheet td { border: 1px solid var(--cds-border-line, #ddd); padding: 1px 3px; }
+.d-thumb-sheet.d-thumb-code { font-family: var(--mono, monospace); white-space: pre; font-size: 6px; }
+.d-thumb-badge { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 10px; font-size: 11px; font-weight: 600;
+  letter-spacing: .02em; color: #fff; background: #8a8a8a; }
+.d-thumb-badge.d-thumb-corner { position: absolute; left: 10px; bottom: 10px; width: 28px; height: 28px; border-radius: 7px; font-size: 8px; }
+.d-thumb-badge[data-tint=blue] { background: #2c7be5; } .d-thumb-badge[data-tint=red] { background: #d9534f; }
+.d-thumb-badge[data-tint=green] { background: #1d9a5b; } .d-thumb-badge[data-tint=orange] { background: #e0793e; }
+.d-thumb-badge[data-tint=aqua] { background: #1a9c8c; } .d-thumb-badge[data-tint=violet] { background: #7c5cd6; }
+.d-thumb-badge[data-tint=yellow] { background: #c99a17; } .d-thumb-badge[data-tint=pink] { background: #d64f8f; }

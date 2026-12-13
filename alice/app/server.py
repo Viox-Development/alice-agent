@@ -374,6 +374,19 @@ def has_app(path: str) -> bool:
 
 
 def file_preview(path: str, allowed: set[str]) -> dict[str, Any]:
+    """The in-app viewer: the file's content plus its size and whether a program on this computer opens it (the
+    viewer then offers "Open in app"; with none, ALICE's viewer is the only way to read it)."""
+    out = _file_content(path, allowed)
+    if out.get("ok"):
+        try:
+            out["size"] = Path(path).stat().st_size
+        except OSError:
+            out["size"] = 0
+        out["app"] = has_app(path)
+    return out
+
+
+def _file_content(path: str, allowed: set[str]) -> dict[str, Any]:
     """Preview of a file displayed to the user: text (markdown/code/csv/html) or image/PDF (base64)."""
     import base64
 

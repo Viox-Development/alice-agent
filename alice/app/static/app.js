@@ -778,10 +778,14 @@ const FILE_KIND = [
   [/\.(zip|7z|rar|tar|gz)$/i, _("archive"), "#eab308"], [/\.(exe|msi|apk)$/i, "program", "#a78bfa"],
   [/\.(mp3|wav|ogg|flac|mp4|mkv|webm)$/i, _("media"), "#ec4899"]];
 const PREVIEWABLE = /\.(png|jpe?g|gif|webp|svg|bmp|pdf|md|markdown|txt|log|csv|tsv|json|py|js|ts|html?|css|toml|ya?ml|xml|sh|ps1|sql|ini|cfg|docx|xlsx|pptx)$/i;
-// "Open": the computer's own program; when it has none for this type (no Office for a .docx), ALICE shows the file
+// "Open" has one meaning everywhere: ALICE's own viewer when it can show the file (the viewer then offers the
+// computer's program, if there is one), the computer's program for anything else.
 async function openFile(f) {
+  if (PREVIEWABLE.test(f.name)) return previewFile(f);
+  return openInApp(f);
+}
+async function openInApp(f) {
   const r = await api("/api/reveal", { path: f.path });
-  if (r && r.no_app && PREVIEWABLE.test(f.name)) return previewFile(f);
   if (r && !r.ok) toast(r.error || _("could not open"));
 }
 function fileKind(name) {
@@ -799,18 +803,13 @@ function fileCards(files) {
     const dir = (f.path || "").replace(/[\\/][^\\/]*$/, "");
     meta.append(el("b", "", f.name), el("small", "", `${kind} · ${fmtSize(f.size || 0)}` + (dir ? ` · ${dir}` : "")));
     const acts = el("span", "fc-acts");
-    if (PREVIEWABLE.test(f.name)) {
-      const pv = el("button", "btn", _("Preview"));
-      pv.addEventListener("click", () => previewFile(f));
-      acts.appendChild(pv);
-    }
     const open = el("button", "btn ghost", _("Open"));
     open.addEventListener("click", () => openFile(f));
     const folder = iconAct(IC.folder, _("Show in folder"), () => api("/api/reveal", { path: f.path, folder: true }));
     acts.append(open, folder);
     card.title = f.path;
     card.append(ext, meta, acts);
-    if (PREVIEWABLE.test(f.name)) meta.addEventListener("click", () => previewFile(f));
+    meta.addEventListener("click", () => openFile(f));
     box.appendChild(card);
   }
   return box;
@@ -821,11 +820,26 @@ async function previewFile(f) {
   if (!r || !r.ok) return toast((r && r.error) || _("could not preview"));
   showDialog((d) => {
     d.classList.add("preview");
+    // a file window: what it is on the left; the computer's program (only when there is one), its folder, close
     const head = el("div", "pv-head");
-    const open = el("button", "btn ghost", _("Open"));
-    open.addEventListener("click", () => api("/api/reveal", { path: f.path }).then((x) => x && !x.ok && toast(x.error || _("could not open"))));
-    head.append(el("b", "", r.name), open);
-    const body = el("div", "pv-body");
+    const ext = el("span", "pv-ext", (r.name.split(".").pop() || "").slice(0, 4).toUpperCase());
+    if (typeof dFileKind === "function") ext.dataset.tint = dFileKind(r.name)[1];
+    const title = el("span", "pv-title");
+    const kind = typeof dFileKind === "function" ? dFileKind(r.name)[0] : fileKind(r.name)[0];
+    title.append(el("b", "", r.name), el("small", "", kind + (r.size ? " · " + fmtSize(r.size) : "")));
+    const acts = el("span", "pv-acts");
+    if (r.app) {
+      const inApp = el("button", "btn ghost pv-app", _("Open in app"));
+      inApp.title = _("Opens with the program this computer uses for this file type");
+      inApp.addEventListener("click", () => { closeDialog(); openInApp(f); });
+      acts.appendChild(inApp);
+    }
+    acts.append(iconAct(IC.folder, _("Show in folder"), () => api("/api/reveal", { path: f.path, folder: true })),
+                iconAct(IC.x, _("Close"), closeDialog));
+    head.append(ext, title, acts);
+    const esc = (e) => { if (e.key === "Escape") { e.preventDefault(); closeDialog(); } };
+    document.addEventListener("keydown", esc);
+    const body = el("div", "pv-body pv-file");
     if (r.kind === "image") {
       const img = el("img");
       img.src = `data:${r.mime};base64,${r.b64}`;
@@ -870,7 +884,8 @@ async function previewFile(f) {
     }
     if (r.truncated) body.appendChild(el("small", "pv-note", _("The file is large: only the start is shown.")));
     d.append(head, body);
-    dialogClose(d);
+    const prev = onDialogClose;
+    onDialogClose = () => { document.removeEventListener("keydown", esc); if (prev) prev(); };
   });
 }
 

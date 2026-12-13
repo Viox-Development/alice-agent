@@ -871,13 +871,9 @@ async function loadCreated() {
   if (Array.isArray(r)) { DUET.created = r; drawCreate(); }
   return DUET.created;
 }
-function dCreatedOpen(f) {
-  if (PREVIEWABLE.test(f.name)) return previewFile(f);
-  return openFile(f);
-}
+function dCreatedOpen(f) { return openFile(f); }
 function dCreatedMenu(anchor, f) {
   openMenu(anchor, (m) => {
-    if (PREVIEWABLE.test(f.name)) menuItem(m, IC.eye || IC.expand, _("Preview"), "", () => previewFile(f));
     menuItem(m, IC.expand, _("Open"), "", () => openFile(f));
     menuItem(m, IC.folder, _("Show in folder"), "", () => api("/api/reveal", { path: f.path, folder: true }));
     if (f.sid) menuItem(m, IC.chat, _("Open the chat"), _("Where ALICE made it"), () => resume(f.sid));
@@ -887,6 +883,51 @@ function dCreatedMenu(anchor, f) {
       loadCreated();
     });
   }, "right", true);
+}
+// A tile shows the file itself, like Duet: a small sheet with the document's first lines, the picture, or the type's
+// coloured badge. Read once per file version (path + time).
+DUET.thumbs = DUET.thumbs || {};
+function dThumbSheet(r) {
+  const sheet = el("div", "d-thumb-sheet");
+  if (r.kind === "office") {
+    sheet.innerHTML = DOMPurify.sanitize(r.html || "", { ALLOWED_TAGS: ["h1", "h2", "h3", "h4", "p", "strong", "em", "ul", "li", "table", "tr", "td", "section"], ALLOWED_ATTR: [] });
+  } else if (r.kind === "markdown") {
+    sheet.replaceChildren(renderMd((r.text || "").slice(0, 1500)));
+  } else {
+    sheet.classList.add("d-thumb-code");
+    sheet.textContent = (r.text || "").slice(0, 900);
+  }
+  return sheet;
+}
+function dTileThumb(box, f) {
+  if (!box) return;
+  const [, tint] = dFileKind(f.name);
+  const wrap = el("div", "d-thumb");
+  box.appendChild(wrap);
+  const badge = () => {
+    const b = el("span", "d-thumb-badge", (f.name.split(".").pop() || "").slice(0, 4).toUpperCase());
+    b.dataset.tint = tint;
+    wrap.replaceChildren(b);
+    wrap.classList.add("d-thumb-plain");
+  };
+  if (!PREVIEWABLE.test(f.name) || /\.pdf$/i.test(f.name)) return badge();
+  const key = f.path + "|" + f.ts;
+  const fill = (r) => {
+    if (!r || !r.ok) return badge();
+    wrap.classList.remove("d-thumb-plain");
+    if (r.kind === "image") { const i = el("img"); i.alt = ""; i.src = `data:${r.mime};base64,${r.b64}`; wrap.replaceChildren(i); return; }
+    if (r.kind === "html") return badge();
+    const b = el("span", "d-thumb-badge d-thumb-corner", (f.name.split(".").pop() || "").slice(0, 4).toUpperCase());
+    b.dataset.tint = tint;
+    wrap.replaceChildren(dThumbSheet(r), b);
+  };
+  if (DUET.thumbs[key]) return fill(DUET.thumbs[key]);
+  badge();
+  api("/api/file_preview?path=" + encodeURIComponent(f.path)).then((r) => {
+    if (r && r.ok && r.kind !== "image") delete r.b64;
+    DUET.thumbs[key] = r;
+    fill(r);
+  });
 }
 function drawCreate() {
   if (!app.classList.contains("create-max")) return;
@@ -906,7 +947,8 @@ function drawCreate() {
     title.tabIndex = 0;
     tile.title = f.path;
     const meta = tile.querySelector('[data-part="tile-meta"]');
-    meta.textContent = [fileKind(f.name)[0], fmtSize(f.size || 0), dAgo(f.ts)].filter(Boolean).join(" · ");
+    meta.textContent = [dFileKind(f.name)[0], fmtSize(f.size || 0), dAgo(f.ts)].filter(Boolean).join(" · ");
+    dTileThumb(tile.querySelector('[data-cds="CardMedia"] > span'), f);
     const said = tile.querySelector('[data-part="tile-said"]');
     if (said) said.textContent = (f.path || "").replace(/[\\/][^\\/]*$/, "");
     const more = tile.querySelector('[data-part="more"]');
@@ -2450,13 +2492,8 @@ fileCards = function (files) {
     const meta = el("span", "d-file-meta");
     meta.append(el("b", "", f.name), el("small", "", kind + " · " + fmtSize(f.size || 0)));
     const acts = el("span", "d-file-acts");
-    if (PREVIEWABLE.test(f.name)) {
-      const pv = el("button", "d-file-btn", _("Preview"));
-      pv.addEventListener("click", () => previewFile(f));
-      acts.appendChild(pv);
-      meta.addEventListener("click", () => previewFile(f));
-      meta.classList.add("can-open");
-    }
+    meta.addEventListener("click", () => openFile(f));
+    meta.classList.add("can-open");
     const open = el("button", "d-file-btn", _("Open"));
     open.addEventListener("click", () => openFile(f));
     const folder = el("button", "d-file-btn d-file-icon");
