@@ -107,7 +107,7 @@ def test_starting_pictures_go_to_flux2_as_files_but_not_to_flux1(account, tmp_pa
     ref = tmp_path / "cat.png"
     ref.write_bytes(PNG)
     old = Cfg({"cloudflare": ["t"]}, {"cloudflare_model": "@cf/black-forest-labs/flux-1-schnell"})
-    with pytest.raises(imagegen.ImageError, match="needs FLUX.2"):
+    with pytest.raises(imagegen.ImageError, match="needs Antigravity, ChatGPT, FLUX.2"):
         imagegen.generate(old, "make it blue", refs=[ref], client=client(lambda r: None))
     seen = []
 
@@ -177,3 +177,64 @@ def test_the_tool_reads_a_list_sent_as_json_text(tmp_path, monkeypatch):
     GenerateImage().run(ctx, "night", images=json.dumps([str(ref)]))
     GenerateImage().run(ctx, "night", images=str(ref))
     assert got == [[ref], [ref]]
+
+
+def test_antigravity_comes_first_through_the_proxy_and_takes_pictures(tmp_path):
+    import base64
+    import json
+
+    ref = tmp_path / "boat.png"
+    ref.write_bytes(PNG)
+    seen = []
+
+    def handler(req):
+        seen.append((str(req.url), req.headers.get("authorization"), json.loads(req.content)))
+        url = "data:image/png;base64," + base64.b64encode(PNG).decode()
+        return httpx.Response(200, json={"choices": [{"message": {"content": None,
+                                                                   "images": [{"image_url": {"url": url}}]}}]})
+
+    cfg = Cfg({"cliproxy": ["local"], "cloudflare": ["t"]})
+    pic = imagegen.generate(cfg, "make it green", aspect="16:9", refs=[ref], client=client(handler))
+    assert (pic.provider, pic.model, pic.data, pic.ext) == ("antigravity", "gemini-3.1-flash-image", PNG, ".png")
+    url, auth, body = seen[0]
+    assert url == "http://127.0.0.1:8317/v1/chat/completions" and auth == "Bearer local"
+    assert body["modalities"] == ["image", "text"] and body["image_config"] == {"aspect_ratio": "16:9"}
+    assert body["messages"][0]["content"][1]["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+def test_without_a_paid_chatgpt_the_next_provider_makes_the_picture(account):
+    import base64
+
+    calls = []
+
+    def handler(req):
+        calls.append(req.url.path)
+        if req.url.path.endswith("/chat/completions"):
+            return httpx.Response(429, json={"error": {"message": "quota"}})
+        if req.url.path.endswith("/images/generations"):
+            return httpx.Response(503, json={"error": {"message": "auth_not_found: no auth available"}})
+        return httpx.Response(200, json={"result": {"image": base64.b64encode(PNG).decode()}})
+
+    cfg = Cfg({"cliproxy": ["local"], "cloudflare": ["t"]})
+    pic = imagegen.generate(cfg, "boat", client=client(handler))
+    assert pic.provider == "cloudflare" and len(calls) == 3
+    with pytest.raises(imagegen.ImageError, match="no ChatGPT login that can make pictures"):
+        imagegen.generate(Cfg({"cliproxy": ["local"]}, {"providers": ["chatgpt"]}), "boat", client=client(handler))
+
+
+def test_chatgpt_gets_its_own_sizes_and_edits_given_pictures(tmp_path):
+    import base64
+
+    ref = tmp_path / "boat.png"
+    ref.write_bytes(PNG)
+    seen = []
+
+    def handler(req):
+        seen.append((req.url.path, req.content))
+        return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(PNG).decode()}]})
+
+    cfg = Cfg({"cliproxy": ["local"]}, {"providers": ["chatgpt"]})
+    assert imagegen.generate(cfg, "boat", aspect="9:16", client=client(handler)).provider == "chatgpt"
+    assert seen[0][0].endswith("/images/generations") and b'"1024x1536"' in seen[0][1]
+    imagegen.generate(cfg, "make it green", refs=[ref], client=client(handler))
+    assert seen[1][0].endswith("/images/edits") and b'name="image[]"' in seen[1][1]

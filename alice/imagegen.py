@@ -2,6 +2,10 @@
 
 Providers are tried in the order of [images] providers; one without a key is skipped, and one that refuses (no quota,
 a filter, a network error) hands over to the next:
+- antigravity: Gemini's image model through the Claude Code proxy (CLIProxyAPI) and the user's Antigravity
+  login: no API key or billing, the subscription's quota. Follows the aspect ratio, changes given pictures.
+- chatgpt: gpt-image through the same proxy and a ChatGPT (Codex) login. Image making needs a paid ChatGPT plan: a free
+  account is refused ("auth_not_found") and the next provider takes over.
 - cloudflare: Workers AI, FLUX.2 [klein] 4B by default. Free within Cloudflare's daily allowance; needs
   CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN (the same as the chat provider). Follows the aspect ratio and can
   change up to 4 pictures it is given (FLUX.2 takes them as input_image_0..3). An older model (flux-1-schnell,
@@ -23,7 +27,9 @@ from typing import Any
 import httpx
 
 DEFAULTS: dict[str, Any] = {
-    "providers": ["cloudflare", "gemini"],
+    "providers": ["antigravity", "chatgpt", "cloudflare", "gemini"],
+    "antigravity_model": "gemini-3.1-flash-image",
+    "chatgpt_model": "gpt-image-2",
     "cloudflare_model": "@cf/black-forest-labs/flux-2-klein-4b",
     "gemini_model": "gemini-3.1-flash-image",
     "folder": "~/Pictures/ALICE",
@@ -67,6 +73,18 @@ def _account() -> str:
     return os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
 
 
+def _proxy(cfg: Any) -> tuple[str, str] | None:
+    """The Claude Code proxy's address and local key, when it is set up."""
+    try:
+        pc = cfg.providers().get("cliproxy")
+    except Exception:  # noqa: BLE001
+        return None
+    keys = list(getattr(pc, "api_keys", None) or []) if pc is not None else []
+    if not keys:
+        return None
+    return str(getattr(pc, "base_url", "") or "http://127.0.0.1:8317/v1").rstrip("/"), keys[0]
+
+
 def available(cfg: Any) -> list[str]:
     """The providers in the configured order that have what they need (keys, Cloudflare's account id)."""
     out = []
@@ -74,6 +92,8 @@ def available(cfg: Any) -> list[str]:
         if name == "cloudflare" and _keys(cfg, "cloudflare") and _account():
             out.append(name)
         elif name == "gemini" and _keys(cfg, "gemini"):
+            out.append(name)
+        elif name in ("antigravity", "chatgpt") and _proxy(cfg):
             out.append(name)
     return out
 
@@ -118,8 +138,81 @@ def _cloudflare(cfg: Any, prompt: str, aspect: str, refs: list[Path], client: ht
     raise ImageError(f"cloudflare: {last}")
 
 
+def _data_url(p: Path) -> str:
+    mime = mimetypes.guess_type(p.name)[0] or "image/png"
+    return f"data:{mime};base64,{base64.b64encode(p.read_bytes()).decode('ascii')}"
+
+
+def _decode_url(url: str) -> tuple[bytes, str]:
+    head, _, data = url.partition(",")
+    return base64.b64decode(data), ".jpg" if "jpeg" in head or "jpg" in head else ".png"
+
+
+def _antigravity(cfg: Any, prompt: str, aspect: str, refs: list[Path], client: httpx.Client) -> Picture:
+    """Gemini's image model through the proxy's chat endpoint: the picture comes back in message.images."""
+    base, key = _proxy(cfg) or ("", "")
+    model = str(settings(cfg)["antigravity_model"])
+    content: Any = prompt
+    if refs:
+        content = [{"type": "text", "text": prompt}] + [{"type": "image_url", "image_url": {"url": _data_url(p)}}
+                                                         for p in refs[:4]]
+    body: dict[str, Any] = {"model": model, "messages": [{"role": "user", "content": content}],
+                            "modalities": ["image", "text"]}
+    if aspect in ASPECTS:
+        body["image_config"] = {"aspect_ratio": aspect}
+    r = client.post(f"{base}/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"})
+    if r.status_code != 200:
+        raise ImageError(f"antigravity: {_short(r)}")
+    choices = (r.json() or {}).get("choices") or []
+    msg = (choices[0].get("message") or {}) if choices else {}
+    for img in msg.get("images") or []:
+        url = str(((img or {}).get("image_url") or {}).get("url") or "")
+        if url.startswith("data:"):
+            data, ext = _decode_url(url)
+            return Picture(data, ext, "antigravity", model)
+    said = " ".join(str(msg.get("content") or "").split())[:160]
+    raise ImageError(f"antigravity: no picture in the answer{': ' + said if said else ''}")
+
+
+CHATGPT_SIZES = {"1:1": "1024x1024", "16:9": "1536x1024", "4:3": "1536x1024", "3:2": "1536x1024",
+                 "9:16": "1024x1536", "3:4": "1024x1536", "2:3": "1024x1536"}
+
+
+def _chatgpt(cfg: Any, prompt: str, aspect: str, refs: list[Path], client: httpx.Client) -> Picture:
+    """gpt-image through the proxy's OpenAI images endpoints (edits when there are pictures to start from)."""
+    base, key = _proxy(cfg) or ("", "")
+    model = str(settings(cfg)["chatgpt_model"])
+    size = CHATGPT_SIZES.get(aspect, "1024x1024")
+    auth = {"Authorization": f"Bearer {key}"}
+    if refs:
+        files = [("image[]", (p.name, p.read_bytes(), mimetypes.guess_type(p.name)[0] or "image/png"))
+                 for p in refs[:4]]
+        r = client.post(f"{base}/images/edits", data={"model": model, "prompt": prompt, "size": size, "n": "1"},
+                        files=files, headers=auth)
+    else:
+        r = client.post(f"{base}/images/generations", json={"model": model, "prompt": prompt, "size": size, "n": 1},
+                        headers=auth)
+    if r.status_code != 200:
+        msg = _short(r)
+        if "auth_not_found" in msg:
+            msg = "no ChatGPT login that can make pictures (it needs a paid plan)"
+        raise ImageError(f"chatgpt: {msg}")
+    for it in (r.json() or {}).get("data") or []:
+        if it.get("b64_json"):
+            return Picture(base64.b64decode(it["b64_json"]), ".png", "chatgpt", model)
+        if str(it.get("url") or "").startswith("data:"):
+            data, ext = _decode_url(it["url"])
+            return Picture(data, ext, "chatgpt", model)
+        if it.get("url"):
+            got = client.get(str(it["url"]))
+            if got.status_code == 200:
+                return Picture(got.content, ".png" if "png" in got.headers.get("content-type", "png") else ".jpg",
+                               "chatgpt", model)
+    raise ImageError("chatgpt: no picture in the answer")
+
+
 def _takes_pictures(cfg: Any, name: str) -> bool:
-    return name == "gemini" or "flux-2" in str(settings(cfg)["cloudflare_model"])
+    return name != "cloudflare" or "flux-2" in str(settings(cfg)["cloudflare_model"])
 
 
 def _gemini(cfg: Any, prompt: str, aspect: str, refs: list[Path], client: httpx.Client) -> Picture:
@@ -167,16 +260,21 @@ def generate(cfg: Any, prompt: str, aspect: str = "1:1", refs: list[Path] | None
     if refs:  # FLUX.1 and the like take no pictures
         order = [n for n in order if _takes_pictures(cfg, n)]
         if not order:
-            raise ImageError("changing a picture needs FLUX.2 on Cloudflare or Gemini's image model")
+            raise ImageError("changing a picture needs Antigravity, ChatGPT, FLUX.2 on Cloudflare or Gemini")
     if not order:
-        raise ImageError("no image provider set up: add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN (free) or a "
-                         "GEMINI_API_KEY with billing on, in Settings > Keys")
+        raise ImageError("no image provider set up: sign in to Antigravity or ChatGPT in the Claude Code proxy, or add "
+                         "CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN (free) or a GEMINI_API_KEY with billing on, "
+                         "in Settings > Keys")
     own = client is None
     client = client or httpx.Client(timeout=httpx.Timeout(120.0, connect=15.0))
     errors = []
     try:
         for name in order:
             try:
+                if name == "antigravity":
+                    return _antigravity(cfg, prompt, aspect, refs, client)
+                if name == "chatgpt":
+                    return _chatgpt(cfg, prompt, aspect, refs, client)
                 if name == "cloudflare":
                     return _cloudflare(cfg, prompt, aspect, refs, client)
                 return _gemini(cfg, prompt, aspect, refs, client)
