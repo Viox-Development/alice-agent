@@ -1075,7 +1075,7 @@ function renderPc() {
   const img = el("img");
   img.alt = "";
   img.hidden = true;
-  const none = el("div", "none", _("Loading the screen…"));
+  const none = el("div", "none d-loading", _("Loading the screen…"));
   const ov = el("div", "ov");
   const g = el("div", "grow");
   g.append(el("b", "", ""), el("small", "stale", _("connecting")));
@@ -1254,7 +1254,7 @@ async function grabShot(target) {
     return true;
   } catch (e) {
     const none = $("#hero .none");
-    if (none) { none.hidden = false; none.textContent = _("Could not get the screen. The computer may be locked or asleep."); }
+    if (none) { none.hidden = false; none.classList.remove("d-loading"); none.textContent = _("Could not get the screen. The computer may be locked or asleep."); }
     const hi = $("#hero img");
     if (hi && !hi.getAttribute("src")) hi.hidden = true;
     const sm = $("#hero small");

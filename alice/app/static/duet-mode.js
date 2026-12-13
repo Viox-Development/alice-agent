@@ -14,6 +14,7 @@
 })();
 
 /* ================================================================== Duet's wait bubble and send flight (desktop + phone)
+   ALICE's own loader (Hayat's dots animation, static/loader*.webp) takes the place of Duet's orange dot and its grey dots.
    Measured on Duet itself: an orange 9px dot pops in (scale .4 -> 1, a soft overshoot), the pill opens to its words, each
    word rises 7px and fades in a little after the one before, the dot breathes (1 -> .7, 1.1s). When the answer comes the
    dot turns grey, the words go, the pill fills grey and shrinks to three bouncing dots (1s, .16s apart); then the bubble
@@ -48,6 +49,7 @@ window.DWait = (function () {
     const shape = mk("div", "d-wait-shape");
     shape.appendChild(mk("span", "d-wait-flood"));
     for (let i = 0; i < 3; i++) shape.appendChild(mk("span", "d-wait-dot"));
+    shape.appendChild(mk("span", "d-wait-gif d-loader"));
     words(shape, label);
     w.appendChild(shape);
     w._label = label;
@@ -75,16 +77,16 @@ window.DWait = (function () {
     const shape = w.querySelector(".d-wait-shape");
     const from = shape.getBoundingClientRect().width;
     w.classList.add("is-dots");
-    shape.style.width = "61px";
+    shape.style.width = "44px";
     if (reduced()) return Promise.resolve();
-    shape.animate([{ width: from + "px" }, { width: "61px" }], { duration: 380, easing: OUT });
+    shape.animate([{ width: from + "px" }, { width: "44px" }], { duration: 380, easing: OUT });
     return new Promise((r) => setTimeout(r, 300));
   }
   // the reply's bubble grows out of the wait bubble's place, then its text opens from the top
   function land(sheet, text, rect) {
     if (!sheet || reduced()) return;
     const r = sheet.getBoundingClientRect();
-    const w0 = rect ? rect.width : 61, h0 = rect ? rect.height : 44;
+    const w0 = rect ? rect.width : 44, h0 = rect ? rect.height : 44;
     const right = Math.max(0, r.width - w0), bottom = Math.max(0, r.height - h0);
     sheet.animate([{ clipPath: `inset(0 ${right}px ${bottom}px 0 round 24px)` }, { clipPath: "inset(0 0 0 0 round 24px)" }],
       { duration: 700, easing: SPRING });

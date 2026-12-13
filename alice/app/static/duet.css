@@ -598,3 +598,18 @@ html:root, html:root[data-theme] { --accent: var(--d-fill-primary); --accent-ink
 @media (prefers-reduced-motion: reduce) { .d-wait-dot, .d-wait-word { animation: none !important; } }
 .d-wait { --w-line: var(--d-border-2, rgba(0, 0, 0, .1)); --w-fill: var(--d-reply); --w-ink: var(--d-text-2); }
 :root[data-mode=dark] .d-wait { --w-line: rgba(255, 255, 255, .12); }
+
+/* ALICE's loader (Hayat's dots animation): black dots on light, white dots on dark, in every place something loads */
+:root { --d-loader: url(/static/loader.webp); }
+:root[data-mode=dark] { --d-loader: url(/static/loader-light.webp); }
+.d-loader { display: inline-block; flex: none; width: 16px; height: 16px; vertical-align: -3px; background: var(--d-loader) center / contain no-repeat; }
+.d-loader-inline { width: 13px; height: 13px; margin-inline-end: 5px; vertical-align: -2px; }
+.d-loading:not(:empty)::before { content: ""; display: inline-block; width: 18px; height: 18px; margin-inline-end: 8px; vertical-align: -4px;
+  background: var(--d-loader) center / contain no-repeat; }
+/* the wait bubble: the loader in place of the dot; when the answer comes the bubble closes round it */
+.d-wait .d-wait-dot { display: none !important; }
+.d-wait .d-wait-gif { position: absolute; left: 11px; top: 11px; width: 20px; height: 20px; transition: left .3s cubic-bezier(.165, .84, .44, 1), top .3s cubic-bezier(.165, .84, .44, 1); }
+.d-wait.is-dots .d-wait-gif { left: 11px; top: 11px; }
+/* the running tool and the steps group: the loader instead of a spinning ring */
+.tstat .spin, .sh-ic .spin, .d-steps .tool.running .tstat .spin { border: 0 !important; border-radius: 0 !important; animation: none !important;
+  background: var(--d-loader) center / contain no-repeat !important; width: 15px !important; height: 15px !important; }

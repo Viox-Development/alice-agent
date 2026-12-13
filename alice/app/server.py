@@ -45,7 +45,8 @@ STATIC_FILES = {"app.js": "text/javascript", "projects.js": "text/javascript", "
                 "marked.min.js": "text/javascript",
                 "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript",
                 "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "dm.css": "text/css", "dm.js": "text/javascript", "i18n.js": "text/javascript",
-                "Geist.woff2": "font/woff2", "GeistMono.woff2": "font/woff2"}
+                "Geist.woff2": "font/woff2", "GeistMono.woff2": "font/woff2",
+                "loader.webp": "image/webp", "loader-light.webp": "image/webp"}
 # media-src: "Listen" sample in System → Voice is played from a data: URL. Missing; default-src 'none' caused
 # the browser was silently blocking audio.
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "

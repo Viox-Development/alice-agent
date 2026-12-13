@@ -566,7 +566,7 @@ function githubPicker(err) {
   const q = el("input"); q.type = "text"; q.placeholder = _("Search GitHub repositories…");
   q.setAttribute("aria-label", q.placeholder);
   const list = el("div", "gh-list");
-  const note = el("div", "note", _("Loading repositories…"));
+  const note = el("div", "note d-loading", _("Loading repositories…"));
   box.append(el("h3", "", _("Open from GitHub")), q, note, list);
   let repos = [];
   const draw = () => {
@@ -579,6 +579,7 @@ function githubPicker(err) {
       b.append(l, el("span", "r" + (r.local ? " ok" : ""), r.local ? _("on this computer") : r.private ? _("private") : ""));
       b.addEventListener("click", async () => {
         list.querySelectorAll("button").forEach((x) => (x.disabled = true));
+        note.classList.add("d-loading");
         note.textContent = r.local ? _("Updating {repo}…", { repo: r.full_name }) : _("Cloning {repo}…", { repo: r.full_name });
         const res = await api("/api/github/open", { repo: r.full_name });
         if (!res.ok) {
@@ -590,10 +591,12 @@ function githubPicker(err) {
       });
       return b;
     }));
+    if (repos.length) note.classList.remove("d-loading");
     note.textContent = rows.length ? "" : (repos.length ? _("No matching repositories") : note.textContent);
   };
   q.addEventListener("input", draw);
   api("/api/github/repos").then((r) => {
+    note.classList.remove("d-loading");
     if (!r.ok) { note.textContent = r.error; note.classList.add("warn"); return; }
     repos = r.repos || [];
     note.textContent = repos.length ? "" : _("No repositories");

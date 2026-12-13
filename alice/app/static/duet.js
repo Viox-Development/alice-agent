@@ -203,6 +203,9 @@ function updateSteps(box) {
   box.classList.toggle("has-err", errs > 0);
   box._t.textContent = tools.length === 1 ? _("1 step") : _("{n} steps", { n: tools.length });
   box._t.classList.toggle("shimmer", running > 0);
+  // ALICE's loader in front of the label while a step runs
+  if (!box._ld) { box._ld = el("span", "d-loader d-loader-inline"); box._t.before(box._ld); }
+  box._ld.hidden = !running;
   const parts = [];
   if (errs) parts.push(_("{n} errors", { n: errs }));
   if (!running && box._t1 && box._t1 > box._t0) parts.push(fmtDur((box._t1 - box._t0) / 1000));
@@ -251,6 +254,7 @@ function drawSessions() {
     const sub = tips[1].firstElementChild;
     sub.replaceChildren();
     const state = el("span", running.has(s.id) ? "text-tint-blue" : "", running.has(s.id) ? _("Working") : dAgo(s.updated));
+    if (running.has(s.id)) state.prepend(el("span", "d-loader d-loader-inline"));
     sub.append(state, document.createTextNode(folder ? " · " + folder : ""));
     const dot = a.querySelector('[data-part="new-dot"]');
     if (dot) dot.hidden = !s.unread;
