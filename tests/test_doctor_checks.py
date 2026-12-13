@@ -83,41 +83,6 @@ def test_grounding_value_error_is_a_warning(monkeypatch, web):
 # ---------------------------------------------------------------- semantic search
 
 
-class FakeEmbedder:
-    model = "text-embedding-x"
-
-    def __init__(self, fail: bool = False):
-        self.fail = fail
-
-    def embed(self, texts):
-        if self.fail:
-            raise RuntimeError("401 bad key")
-        return [[0.0] * 768 for _ in texts]
-
-
-@pytest.fixture
-def embedder(monkeypatch):
-    from alice.memvec import Embedder
-
-    box: dict[str, Any] = {"emb": FakeEmbedder()}
-    monkeypatch.setattr(Embedder, "from_config", classmethod(lambda c, config, o: box["emb"]))
-    return box
-
-
-def test_embedding_off(embedder):
-    embedder["emb"] = None
-    row = doctor.check_embedding(cfg(data={"memory": {"embed_provider": "ollama"}}))
-    assert row.status == "off" and "provider: ollama" in row.detail
-
-
-def test_embedding_untested_working_and_broken(embedder):
-    assert doctor.check_embedding(cfg(), network=False).detail == "text-embedding-x (not tested)"
-    row = doctor.check_embedding(cfg())
-    assert row.status == "ok" and "768 dimensions" in row.detail
-    embedder["emb"] = FakeEmbedder(fail=True)
-    row = doctor.check_embedding(cfg())
-    assert row.status == "warn" and "401 bad key" in row.detail
-
 
 # ---------------------------------------------------------------- memory
 
@@ -349,16 +314,16 @@ def test_ocr_missing_without_a_package_hint(monkeypatch):
 
 
 def test_run_all_returns_one_row_per_check_even_when_they_crash(monkeypatch):
-    for name in ("check_grounding", "check_embedding", "check_calendar", "check_gmail"):
+    for name in ("check_grounding", "check_calendar", "check_gmail"):
         monkeypatch.setattr(doctor, name, lambda c, network=True: (_ for _ in ()).throw(RuntimeError("down")))
     for name in ("check_memory", "check_projects", "check_sandbox", "check_greeting", "check_ocr",
                  "check_update_health"):
         monkeypatch.setattr(doctor, name, lambda c: Check("x", "ok", ""))
     monkeypatch.setattr(doctor, "check_rules", lambda c, cwd: Check("x", "ok", ""))
     rows = doctor.run_all(cfg(), network=True)
-    assert len(rows) == 11
-    assert [r.status for r in rows].count("fail") == 4
-    assert rows[5].name == "Gmail" and rows[5].detail == "RuntimeError: down"
+    assert len(rows) == 10
+    assert [r.status for r in rows].count("fail") == 3
+    assert rows[4].name == "Gmail" and rows[4].detail == "RuntimeError: down"
 
 
 # ---------------------------------------------------------------- test_ref / test_refs

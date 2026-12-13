@@ -10,7 +10,6 @@ from types import SimpleNamespace
 
 
 from alice import projects
-from alice.memvec import Embedder, normalize, pack, top, unpack
 from alice.tools.meta import Projects
 from alice.voice.assistant import needs_thinking
 from alice.voice.live import THINK_DECL, LiveSession
@@ -19,65 +18,6 @@ from tests.test_agent import make_agent
 
 
 # ----------------------------------------------------------------------------------------- vectors
-class FakeEmbedder:
-    """Fixed direction per word: 'proje/unity/oyun' point the same way, 'kahve/çay' point elsewhere."""
-
-    available = True
-
-    def __init__(self):
-        self.calls = 0
-
-    def _vec(self, text: str) -> list[float]:
-        low = text.lower()
-        if any(w in low for w in ("unity", "oyun", "proje", "geliştir")):
-            return normalize([1.0, 0.05, 0.0])
-        if any(w in low for w in ("kahve", "çay", "içecek")):
-            return normalize([0.0, 1.0, 0.05])
-        return normalize([0.0, 0.05, 1.0])
-
-    def embed(self, texts):
-        self.calls += 1
-        return [self._vec(t) for t in texts]
-
-    def query(self, text):
-        return self._vec(text)
-
-
-def test_pack_and_top():
-    a, b = normalize([1, 0]), normalize([0.6, 0.8])
-    assert unpack(pack(a)) == [1.0, 0.0]
-    hits = top(a, [("a", pack(a)), ("b", pack(b)), ("x", pack([1.0, 0.0, 0.0]))], k=5, min_score=0.5)
-    assert [h[0] for h in hits] == ["a", "b"]  # a vector with a mismatched size is skipped
-
-
-def test_embedder_posts_and_backs_off():
-    class Resp:
-        def __init__(self, code, data=None):
-            self.status_code, self._data, self.text = code, data, "boom"
-
-        def json(self):
-            return self._data
-
-    class Client:
-        def __init__(self):
-            self.n = 0
-
-        def post(self, url, json, headers, timeout):
-            self.n += 1
-            if self.n == 1:
-                return Resp(200, {"data": [{"index": 1, "embedding": [0, 2]}, {"index": 0, "embedding": [3, 0]}]})
-            return Resp(500)
-
-    c = Client()
-    e = Embedder("https://x/v1/", "k", "m", client=c)
-    assert e.embed(["a", "b"]) == [[1.0, 0.0], [0.0, 1.0]]
-    try:
-        e.embed(["c"])
-    except RuntimeError:
-        pass
-    assert not e.available  # after an error nothing is tried for a while, so conversation turns don't wait
-
-
 
 # ----------------------------------------------------------------------------------------- summary and follow-ups
 

@@ -58,27 +58,6 @@ def check_grounding(cfg, network: bool = True) -> Check:
                                 n=len(res["sources"])))
 
 
-def check_embedding(cfg, network: bool = True) -> Check:
-    name = _("Semantic search (memory)")
-    from alice.memvec import Embedder
-
-    o = dict(cfg.data.get("memory") or {})
-    emb = Embedder.from_config(cfg, o)
-    if emb is None:
-        return Check(name, "off", _("no embeddings (provider: {provider}, no key or off); memory uses keyword search",
-                                    provider=o.get("embed_provider", "gemini")))
-    if not network:
-        return Check(name, "ok", _("{model} (not tested)", model=emb.model))
-    t0 = time.monotonic()
-    try:
-        vec = emb.embed(["deneme"])[0]
-    except Exception as e:  # noqa: BLE001
-        return Check(name, "warn", _("{model} not working: {error}; falling back to keyword search", model=emb.model,
-                                      error=str(e)[:120]))
-    return Check(name, "ok", _("{model}, {dims} dimensions, {secs} s", model=emb.model, dims=len(vec),
-                                secs=f"{time.monotonic() - t0:.1f}"))
-
-
 def check_memory(cfg) -> Check:
     """Memory is the beyin vault (alice.kasa, ~/.alice/kasa): on or off, and how many notes it holds."""
     name = _("Memory")
@@ -254,7 +233,6 @@ def check_ocr(cfg) -> Check:
 def run_all(cfg, cwd=None, network: bool = True) -> list[Check]:
     return [
         _safe(_("Google search"), lambda: check_grounding(cfg, network)),
-        _safe(_("Semantic search (memory)"), lambda: check_embedding(cfg, network)),
         _safe(_("Memory"), lambda: check_memory(cfg)),
         _safe(_("Projects"), lambda: check_projects(cfg)),
         _safe(_("Google Calendar"), lambda: check_calendar(cfg, network)),
