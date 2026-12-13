@@ -80,24 +80,18 @@ def check_embedding(cfg, network: bool = True) -> Check:
 
 
 def check_memory(cfg) -> Check:
+    """Memory is the beyin vault (alice.kasa, ~/.alice/kasa): on or off, and how many notes it holds."""
     name = _("Memory")
-    from alice.config import alice_home
+    from alice import kasa
 
     if not (cfg.data.get("memory") or {}).get("enabled", True):
         return Check(name, "off", _("off ([memory] enabled = false)"))
-    if not (alice_home() / "memory.db").is_file():
+    if not kasa.supported():
+        return Check(name, "warn", _("needs Python 3.11 or newer"))
+    notes = len(kasa.tree())
+    if not notes:
         return Check(name, "ok", _("empty so far (it fills up with the first conversations)"))
-    from alice.memory import shared_memory
-
-    mem = shared_memory(cfg)
-    if mem is None:
-        return Check(name, "off", _("off"))
-    with mem._lock:
-        vecs = mem.db.execute("SELECT COUNT(*) FROM vectors").fetchone()[0]
-    sums = len(mem.summaries(1000))
-    notes = sum(len(b.scan()) for b in mem.all_books())
-    return Check(name, "ok", _("{notes} notes, {sums} conversation summaries, {followups} open follow-ups, {vecs} vectors",
-                               notes=notes, sums=sums, followups=len(mem.followups()), vecs=vecs))
+    return Check(name, "ok", _("{notes} notes in the vault", notes=notes))
 
 
 def check_projects(cfg) -> Check:

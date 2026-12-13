@@ -104,18 +104,14 @@ def isolated_home(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def close_sqlite_stores(monkeypatch):
     """Close the SQLite stores a test opened when it ends (ResourceWarning: unclosed database)."""
-    from alice import memory
     from alice.core.store import Store
 
     opened: list[Any] = []
-    for cls in (Store, memory.LongMemory):
-        def init(self, *a, _orig=cls.__init__, **kw):
-            _orig(self, *a, **kw)
-            opened.append(self)
-        monkeypatch.setattr(cls, "__init__", init)
+    def init(self, *a, _orig=Store.__init__, **kw):
+        _orig(self, *a, **kw)
+        opened.append(self)
+    monkeypatch.setattr(Store, "__init__", init)
     yield
-    for k in [k for k, m in memory._shared.items() if m in opened]:
-        memory._shared.pop(k, None)
     for s in opened:
         try:
             s.close()

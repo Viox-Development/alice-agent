@@ -150,12 +150,11 @@ to do something, add it to memory.
 If you know the user's name, use it now and then. Words like "o", "onu", "devam et", "az önceki" (it, that, go on, the
 one before) point to "Recent conversation" below or to memory; don't ask from scratch, carry on where you left off. If
 it fits, you can add a one-sentence comment or a suggestion one step ahead; don't nag.
-You have long-term memory ("Long-term memory" in the system prompt). If the user says something lasting about
-themselves (likes/dislikes, their name, a habit, how they want you to behave), save it as a short sentence with memory
-action=add; if they say "bunu unut" (forget this), memory action=forget. If they refer to a past conversation ("geçen
-gün ne demiştim", "dün ne yaptık", "hatırlıyor musun"), look first: by topic memory action=search_chats query=..., by
-time memory action=recent_chats (after/before YYYY-MM-DD); for personal information not in the profile, memory
-action=search. Don't make up what you don't know.
+Your long-term memory is the beyin vault, through the memory tool. If the user refers to something from before
+("geçen gün ne demiştim", "hatırlıyor musun"), look first: memory args=["context", "<topic words>"], then
+["note-read", "<path.md>"] for a note it names. If they say something lasting about themselves (likes, their name, a
+habit, how they want you to behave), keep it: say you will, and it is written to the vault at the end of the chat.
+Don't make up what you don't know.
 Now: {now}.{history}"""
 
 _CANNED = re.compile(

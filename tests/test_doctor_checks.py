@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import threading
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -129,42 +128,12 @@ def test_memory_off_and_empty():
     assert row.status == "ok" and "empty so far" in row.detail
 
 
-class FakeMem:
-    def __init__(self):
-        self._lock = threading.Lock()
-        self.db = SimpleNamespace(execute=lambda sql: SimpleNamespace(fetchone=lambda: (7,)))
+def test_memory_counts_the_vault_notes(monkeypatch):
+    from alice import kasa
 
-    def summaries(self, n):
-        return [1, 2]
-
-    def all_books(self):
-        return [SimpleNamespace(scan=lambda: [1, 2, 3]), SimpleNamespace(scan=lambda: [1])]
-
-    def followups(self):
-        return [1]
-
-
-@pytest.fixture
-def memory_db():
-    from alice.config import alice_home
-
-    alice_home().mkdir(parents=True, exist_ok=True)
-    (alice_home() / "memory.db").write_bytes(b"")
-
-
-def test_memory_counts(monkeypatch, memory_db):
-    import alice.memory
-
-    monkeypatch.setattr(alice.memory, "shared_memory", lambda c: FakeMem())
+    monkeypatch.setattr(kasa, "tree", lambda: [{"path": "a.md"}, {"path": "b.md"}])
     row = doctor.check_memory(cfg())
-    assert row.detail == "4 notes, 2 conversation summaries, 1 open follow-ups, 7 vectors"
-
-
-def test_memory_that_cannot_open(monkeypatch, memory_db):
-    import alice.memory
-
-    monkeypatch.setattr(alice.memory, "shared_memory", lambda c: None)
-    assert doctor.check_memory(cfg()).status == "off"
+    assert row.status == "ok" and row.detail == "2 notes in the vault"
 
 
 # ---------------------------------------------------------------- projects

@@ -13,7 +13,6 @@ from types import SimpleNamespace
 import pytest
 
 from alice import presence
-from alice.memory import LongMemory
 from alice.presence import Greeter
 
 
@@ -337,16 +336,6 @@ def test_greet_counts_even_if_state_file_cannot_be_written(tmp_path):
     assert g.greet(7200)
     assert g.last_day == "2026-10-22" and g.last_greet > 0
 
-
-def test_after_marks_asked_followups_but_keeps_unfinished_work():
-    mem = LongMemory(":memory:", {})
-    now = datetime(2026, 10, 22, 15)
-    ask = mem.add_followup("Sınavı sor.", now.timestamp() - 60, "ask")
-    work = mem.add_followup("Raporu bitir.", now.timestamp() - 60, "open")
-    g = Greeter(cfg(), lambda n: True, memory=lambda: mem, idle=lambda: 0.0, clock=lambda: now)
-    assert g.greet(7200)
-    left = {f.id for f in mem.followups()}
-    assert ask not in left and work in left
 
 
 def test_after_swallows_memory_and_voice_errors():

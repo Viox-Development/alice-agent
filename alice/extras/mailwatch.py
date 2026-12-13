@@ -51,7 +51,7 @@ def state_path() -> Path:
 
 
 def extract(router, sender: str, subject: str, body: str, today: datetime) -> dict[str, Any] | None:
-    from alice.memory import parse_json
+    from alice.textkit import parse_json
 
     res = router.chat("fast", [{"role": "user", "content": PROMPT.format(
         today=today.strftime("%Y-%m-%d %A"), sender=sender, subject=subject, body=body[:3000])}],

@@ -76,7 +76,7 @@ DEFAULTS: dict[str, Any] = {
     "startup_check": True,
 }
 # extra name -> a module that can be imported if that extra is installed
-SMOKE_MODULES = ("alice.cli", "alice.agent", "alice.memory", "alice.app.server", "alice.core.service",
+SMOKE_MODULES = ("alice.cli", "alice.agent", "alice.kasa", "alice.app.server", "alice.core.service",
                  "alice.voice.live", "alice.tools")
 HEALTHY_AFTER = 90.0  # seconds: the new version counts as healthy once it stays up this long
 MAX_BAD_BOOTS = 2     # if this many boots end without counting as healthy, roll back

@@ -439,15 +439,11 @@ class Agent:
         self.on_step: Any = None
         self.on_compact: Any = None  # messages dropped from the context during summarization are passed here (the app writes them to the archive)
         self.on_usage: Any = None  # usage info of every model reply (tokens, cost if any) is also reported here
-        # Long-term memory (alice.memory.LongMemory): whoever sets up the session attaches it; None in tests and unattended tasks.
-        self.memory: Any = None
-        self._memory_surfaced: set[str] = set()  # notes already added to a message in this chat (so they are not added again)
         self.memory_channel = ""
         # The memory vault (alice.kasa, beyin): True once kasa.attach() put its protocol in the system prompt; ALICE
         # then delivers beyin's lifecycle hooks for this chat. False in tests, subagents and unattended tasks.
         self.kasa = False
         self._kasa_started = False
-        self._memory_version: Any = -1
         # For rewind: index of the user message -> the old state of the files first changed in that turn.
         self.checkpoints: dict[int, dict[str, bytes | None]] = {}
         if not is_child:
@@ -652,81 +648,12 @@ class Agent:
 
                 self.messages[0]["content"] = with_memory(self.messages[0]["content"], kasa.protocol())
             return
-        mem = self.memory
-        if mem is None or self.is_child:
-            return
-        try:
-            from alice import projects
-
-            # The system prompt is at the very start of the request: if it changes, the prompt cache is rebuilt from
-            # scratch. Previously the profile was rewritten every time a turn was saved (mem.version), resetting the
-            # cache on every new message. It is refreshed when notes and projects change before the chat starts. After
-            # the chat has started, only when the user edits memory by hand (deleting/editing a note), or the folder or
-            # the day changes: the end-of-turn automatic note extraction and project scan changed the system prompt in
-            # the middle of the chat and made the whole conversation get rewritten into the cache. Notes newly created
-            # in this chat are already inside the conversation, and a relevant missing note is added to the message
-            # by recall.
-            key = (str(self.ctx.cwd), getattr(mem, "user_edits", 0), time.strftime("%Y-%m-%d"))
-            if len(self.messages) > 1 and isinstance(self._memory_version, tuple) and not force:
-                if self._memory_version[0] == key:
-                    return
-                version: Any = (key, None, None)
-            else:
-                scanned = projects.load()[0] if projects.enabled(self.config) else 0.0
-                version = (key, scanned, mem.notes_stamp(self.ctx.cwd))
-            if force or version != self._memory_version:
-                from alice.prompts import with_memory
-
-                profile = "\n\n".join(b for b in (mem.profile(cwd=self.ctx.cwd), projects.brief(self.config))
-                                       if b)
-                new = with_memory(self.messages[0]["content"], profile)
-                if new != self.messages[0]["content"]:
-                    self.cache_breaks.expect("memory section refreshed")
-                self.messages[0]["content"] = new
-                self._memory_version = version
-        except Exception:  # noqa: BLE001 - a memory error must not stop the conversation
-            log.debug("could not refresh the memory profile", exc_info=True)
-
-    def _recall(self, user_text: str) -> str:
-        if self.memory is None or self.is_child:
-            return ""
-        try:
-            voice = str(getattr(self, "memory_channel", "") or "").startswith(("ses", "voice", "live"))
-            return self.memory.recall(user_text, cwd=self.ctx.cwd, surfaced=self._memory_surfaced,
-                                      use_model=False if voice or self.role == "voice" else None,
-                                      context=self._recent_chat_text())
-        except Exception:  # noqa: BLE001
-            log.debug("recall from memory failed", exc_info=True)
-            return ""
-
-    def _recent_chat_text(self, turns: int = 3, chars: int = 1500) -> str:
-        """The last few user/assistant texts of THIS chat, for recall: "o" or "bizimki" two messages after a person
-        was named still points to that person's note. Tool results, nudges and images are skipped."""
-        out: list[str] = []
-        users = 0
-        for m in reversed(self.messages[1:]):
-            if m.get("_nudge") or m.get("_image"):
-                continue
-            role, content = m.get("role"), m.get("content")
-            if role not in ("user", "assistant") or not isinstance(content, str) or not content.strip():
-                continue
-            out.append(f"{'User' if role == 'user' else 'ALICE'}: {' '.join(content.split())[:500]}")
-            if role == "user":
-                users += 1
-                if users >= turns:
-                    break
-        return "\n".join(reversed(out))[-chars:]
 
     def _remember_turn(self, user_text: str, reply: str) -> None:
-        if self.memory is None or self.is_child:
+        """After a turn: BUDDY and the magic docs follow the conversation. (The memory itself is the beyin vault, which
+        the model writes through its hooks and the memory tool; nothing is recorded here.)"""
+        if self.is_child:
             return
-        try:
-            wrote = bool(self.ctx.state.pop("memory_wrote", False))
-            self.memory.record(user_text, reply, self.memory_channel,
-                               sid=str(self.ctx.state.get("session_id") or ""))
-            self.memory.learn(user_text, reply, cwd=self.ctx.cwd, wrote=wrote)
-        except Exception:  # noqa: BLE001
-            log.debug("could not write the turn to memory", exc_info=True)
         self._feed_buddy(user_text, reply)
         self._update_magic_docs()
 
@@ -784,7 +711,7 @@ class Agent:
             self.cancel.set()
         self.refresh_memory()
         self.sync_catalog()
-        recall = self._recall(user_text)
+        recall = ""
         old_role = self.role
         routed = self._route_role(user_text)
         if routed:

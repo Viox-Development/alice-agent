@@ -10,7 +10,6 @@ import pytest
 from alice.agent import parse_args
 from alice.council import Council
 from alice.decider import Choice, Decider, Decision, Noul
-from alice.memory import LongMemory
 from alice.mentions import expand_mentions
 from alice.multistep import parse_plan
 from alice.permissions import Permissions
@@ -183,15 +182,6 @@ def test_invalid_question_does_not_mark_engines_broken():
 
 
 # ----------------------------------------------------------------- memory
-def test_recall_and_profile_are_bounded_with_huge_fact():
-    m = LongMemory(":memory:", {})
-    m.remember("Kullanıcının kahve notları: " + "kahve " * 5000)
-    m.remember("Kullanıcı kahveyi şekersiz içer.", kind="preference")
-    out = m.recall("kahve")
-    assert out and len(out) < 3000
-    prof = m.profile(chars=500)
-    assert "şekersiz" in prof  # a single huge fact must not push the rest out of the profile
-
 
 # --------------------------------------------------------------- mentions
 def test_mention_of_unreadable_folder_does_not_crash(workdir, monkeypatch):

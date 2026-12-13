@@ -169,11 +169,9 @@ def test_maybe_tell_without_report_or_text(tmp_path):
     assert night._state()["told"] == day
 
 
-def test_night_cmd_without_memory(monkeypatch, capsys):
-    def broken(*a):
-        raise RuntimeError("bozuk db")
 
-    monkeypatch.setattr("alice.memory.shared_memory", broken)
+
+def test_night_cmd_runs_without_the_old_memory(monkeypatch, capsys):
     seen = []
     monkeypatch.setattr(night, "run", lambda st, mem: seen.append(mem) or {"date": "2026-10-01", "findings": [],
                                                                             "insights": [], "tomorrow": [], "path": "r"})

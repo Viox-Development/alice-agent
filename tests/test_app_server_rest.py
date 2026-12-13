@@ -197,21 +197,13 @@ def test_a_running_chat_is_moved_to_the_background_even_if_it_cant_be_saved(stat
     state.chat.queued = False
 
 
-def test_deleting_a_chat_reads_messages_made_of_parts(state, monkeypatch):
+def test_deleting_a_chat_removes_its_file(state):
     sid = "parts-chat-1"
     sess.sessions_dir().mkdir(parents=True, exist_ok=True)
     msgs = [{"role": "user", "content": [{"type": "text", "text": "remember the blue car"}, "junk"]}]
     (sess.sessions_dir() / f"{sid}.json").write_text(json.dumps({"messages": msgs}), encoding="utf-8")
-    seen = {}
-
-    class Mem:
-        def forget_session(self, sid, users, start, end):
-            seen["users"] = users
-            return 1
-
-    monkeypatch.setattr(state.chat.agent, "memory", Mem())
-    assert state.delete_session(sid)["ok"]
-    assert seen["users"] == ["remember the blue car"]
+    assert state.delete_session(sid) == {"ok": True}
+    assert not (sess.sessions_dir() / f"{sid}.json").exists()
 
 
 def test_returning_to_a_background_chat_waits_when_there_is_no_room(state):

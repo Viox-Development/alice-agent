@@ -129,21 +129,30 @@ def _inner_words(text: str):
 
 
 def memory_names(limit: int = 25) -> list[str]:
-    """Proper names in memory (people, games, applications): capitalized words that are not at the start of a sentence."""
-    from alice.config import alice_home
+    """Proper names in memory (people, games, applications): capitalized words that are not at the start of a sentence.
+    Memory is the beyin vault (alice.kasa): its people notes first, then the other notes under notes/, newest first."""
+    from alice import kasa
 
-    if not (alice_home() / "memory.db").is_file():
+    vault = kasa.vault_dir()
+    if not (vault / "notes").is_dir():
         return []
-    from alice.memory import shared_memory
-
-    mem = shared_memory()
-    if mem is None:
-        return []
+    files = [p for p in (vault / "notes").rglob("*.md") if p.is_file() and not p.is_symlink()]
+    files.sort(key=lambda p: (p.parent.name != "kisiler", -p.stat().st_mtime))
     out: list[str] = []
-    for f in mem.notes.scan():
-        # The description and the body are read apart: the body's first word starts a sentence too.
-        for raw in (*_inner_words(f.description), *_inner_words(f.body[:300])):
-            w = raw.strip(".,;:!?()\"'").split("'")[0].split("’")[0]
+    for f in files:
+        try:
+            text = f.read_bytes()[:4000].decode("utf-8", errors="replace")
+        except OSError:
+            continue
+        text = re.sub(r"\A---\r?\n.*?\r?\n---\r?\n", "", text, flags=re.S)
+        if f.parent.name == "kisiler":  # a person note's title is the person's name
+            head = re.search(r"^#\s+(.+)$", text, re.M)
+            name = (head.group(1) if head else f.stem).strip()
+            if name and name not in out:
+                out.append(name)
+        body = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(("#", "- **Kaynak", ">")))
+        for raw in _inner_words(body[:300]):
+            w = raw.strip(".,;:!?()\"'[]*").split("'")[0].split("’")[0]
             if len(w) > 2 and w[0].isupper() and w not in out and w.lower() not in ("kullanıcı", "kullanıcının"):
                 out.append(w)
         if len(out) >= limit:

@@ -254,7 +254,7 @@ def inside(path: str | Path) -> bool:
 def attach(agent: Any, channel: str) -> bool:
     """Make the vault the memory of an interactive agent: its protocol goes into the system prompt and ALICE delivers
     beyin's lifecycle hooks for the chat (agent._kasa_*). Replaces the retired alice.memory engine."""
-    agent.memory, agent.memory_channel = None, channel
+    agent.memory_channel = channel
     if getattr(agent, "is_child", False) or not enabled(getattr(agent, "config", None)):
         return False
     try:

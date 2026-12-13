@@ -863,7 +863,7 @@ def _select_more(query: str, notes: list[Note], chooser: Callable[[str], str] | 
         t.start()
         t.join(timeout)
         if "raw" in box:
-            from alice.memory import parse_json
+            from alice.textkit import parse_json
 
             data = parse_json(box["raw"])
             picked = data.get("selected") if isinstance(data.get("selected"), list) else None
@@ -880,7 +880,7 @@ def _select_more(query: str, notes: list[Note], chooser: Callable[[str], str] | 
 
 
 def keyword_relevant(query: str, notes: list[Note], limit: int = 3, min_score: float = 0.34) -> list[Note]:
-    from alice.memory import terms
+    from alice.textkit import terms
 
     q = set(terms(query))
     if not q:

@@ -1221,95 +1221,86 @@ def test_vocab_names_from_bookmarks_and_start_menu(tmp_path):
     assert vocab.whisper_prompt(["GitHub", "Steam"]) == "Hey Alice. GitHub, Steam."
 
 
-def _fake_memory(monkeypatch, notes):
-    """memory_names reads notes through shared_memory(); give it fake notes and the memory.db it checks for."""
-    from types import SimpleNamespace
+def _vault_notes(notes):
+    """memory_names reads the beyin vault's notes/ folder (alice.kasa.vault_dir()), newest first: write (relative path,
+    text) there, each one a minute older than the one before."""
+    import os
+    import time
 
-    from alice import memory
-    from alice.config import alice_home
+    from alice import kasa
 
-    alice_home().mkdir(parents=True, exist_ok=True)
-    (alice_home() / "memory.db").write_bytes(b"")
-    fakes = [SimpleNamespace(description=d, body=b) for d, b in notes]
-    mem = SimpleNamespace(notes=SimpleNamespace(scan=lambda: fakes))
-    monkeypatch.setattr(memory, "shared_memory", lambda *a, **k: mem)
+    now = time.time()
+    for k, (rel, text) in enumerate(notes):
+        p = kasa.vault_dir() / "notes" / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        os.utime(p, (now - k * 60, now - k * 60))
 
 
-def test_vocab_memory_names_without_memory_file():
+def test_vocab_memory_names_without_a_vault():
     from alice.voice import vocab
 
     assert vocab.memory_names() == []
 
 
-def test_vocab_memory_names_when_memory_cannot_open(monkeypatch):
-    from alice import memory
-    from alice.config import alice_home
+def test_vocab_memory_names_picks_people_and_names_in_the_middle_of_sentences():
     from alice.voice import vocab
 
-    alice_home().mkdir(parents=True, exist_ok=True)
-    (alice_home() / "memory.db").write_bytes(b"")
-    monkeypatch.setattr(memory, "shared_memory", lambda *a, **k: None)
-    assert vocab.memory_names() == []
-
-
-def test_vocab_memory_names_picks_names_in_the_middle_of_sentences(monkeypatch):
-    from alice.voice import vocab
-
-    _fake_memory(monkeypatch, [
-        ("Efe is a close friend", "plays War Thunder with Efe'nin brother on Discord."),
-        ("Kullanıcı likes flight sims", "flies DCS and Kullanıcının favourite is the F-16 in Caucasus."),
+    _vault_notes([
+        ("kisiler/efe.md", "---\ntype: person\n---\n# Efe\n\nplays War Thunder with Efe'nin brother on Discord.\n"),
+        ("hobi.md", "# Uçuş\n\nflies DCS and Kullanıcının favourite is the F-16 in Caucasus.\n"),
     ])
-    # The first word of each note starts a sentence, so "Efe" and "Kullanıcı" there are not counted for it; the
+    # A person note's title is a name; the first word of a line starts a sentence, so it is not counted; the
     # Turkish suffix in "Efe'nin" is cut, and "Kullanıcı(nın)" (the user) is never a name.
-    assert vocab.memory_names() == ["War", "Thunder", "Efe", "Discord", "DCS", "F-16", "Caucasus"]
+    assert vocab.memory_names() == ["Efe", "War", "Thunder", "Discord", "DCS", "F-16", "Caucasus"]
 
 
-def test_vocab_memory_names_skips_every_sentence_start(monkeypatch):
+def test_vocab_memory_names_skips_every_sentence_start():
     from alice.voice import vocab
 
-    _fake_memory(monkeypatch, [
+    _vault_notes([(f"n{k}.md", d + "\n" + b) for k, (d, b) in enumerate([
         ("Efe is a close friend", "Plays War Thunder. Uses Discord every day! Likes DCS"),
         ("Games", "Owns a joystick.\n- Flies the F-16 with Efe\n2. Prefers Caucasus maps"),
-    ])
+    ])])
     # "Plays", "Uses" and "Likes" open sentences in the body, "Flies" and "Prefers" open lines after a bullet or a
     # number: none of them is a name. The names inside the sentences are kept.
     assert vocab.memory_names() == ["War", "Thunder", "Discord", "DCS", "F-16", "Efe", "Caucasus"]
 
 
-def test_vocab_memory_names_sentence_end_inside_quotes(monkeypatch):
+def test_vocab_memory_names_sentence_end_inside_quotes():
     from alice.voice import vocab
 
-    _fake_memory(monkeypatch, [("Notes", 'he said "it works." Then asked about Steam?) Maybe on Discord')])
+    _vault_notes([(f"n{k}.md", d + "\n" + b) for k, (d, b) in enumerate([("Notes", 'he said "it works." Then asked about Steam?) Maybe on Discord')])])
     # A sentence can end inside quotes or brackets: "Then" and "Maybe" start sentences, so they are not names.
     assert vocab.memory_names() == ["Steam", "Discord"]
 
 
-def test_vocab_memory_names_counts_duplicates_once(monkeypatch):
+def test_vocab_memory_names_counts_duplicates_once():
     from alice.voice import vocab
 
-    _fake_memory(monkeypatch, [("Notes about Steam", "uses Steam and Steam, Discord."),
-                               ("Friend from Discord", "met on Discord: Steam group.")])
+    _vault_notes([(f"n{k}.md", d + "\n" + b) for k, (d, b) in enumerate([("Notes about Steam", "uses Steam and Steam, Discord."),
+                               ("Friend from Discord", "met on Discord: Steam group.")])])
     assert vocab.memory_names() == ["Steam", "Discord"]
 
 
-def test_vocab_memory_names_skips_short_words_and_kullanici(monkeypatch):
+def test_vocab_memory_names_skips_short_words_and_kullanici():
     from alice.voice import vocab
 
-    _fake_memory(monkeypatch, [("Notes", "about Kullanıcı, AI, Go and Ok games on Steam.")])
+    _vault_notes([("oyun.md", "Notes about Kullanıcı, AI, Go and Ok games on Steam.\n")])
     assert vocab.memory_names() == ["Steam"]
 
 
-def test_vocab_memory_names_reads_only_the_start_of_the_body(monkeypatch):
+def test_vocab_memory_names_reads_only_the_start_of_the_body():
     from alice.voice import vocab
 
-    _fake_memory(monkeypatch, [("Notes about Discord", "x " * 150 + "Steam is mentioned too late.")])
+    _vault_notes([("a.md", "Notes about Discord " + "x " * 150 + "Steam is mentioned too late.\n")])
     assert vocab.memory_names() == ["Discord"]
 
 
-def test_vocab_memory_names_limit(monkeypatch):
+def test_vocab_memory_names_limit():
     from alice.voice import vocab
 
-    _fake_memory(monkeypatch, [("Games", "plays Aaa Bbb Ccc"), ("Apps", "uses Ddd Eee"), ("More", "Fff Ggg")])
+    _vault_notes([("a.md", "plays Aaa Bbb Ccc\n"), ("b.md", "uses Ddd Eee\n"), ("c.md", "and Fff Ggg\n")])
     assert vocab.memory_names(limit=2) == ["Aaa", "Bbb"]
     # The limit is checked after each note, so later notes are not read once it is reached.
     assert vocab.memory_names(limit=4) == ["Aaa", "Bbb", "Ccc", "Ddd"]

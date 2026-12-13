@@ -161,17 +161,6 @@ def test_struggles_find_loops_repeated_keys_interrupts_and_frustration(tmp_path)
     assert not any("takılmaca" in t for t in titles)
 
 
-def test_tomorrow_does_not_close_followups_that_are_still_current():
-    from alice.memory import LongMemory
-
-    m = LongMemory(":memory:")
-    now = datetime(2026, 10, 20, 4, 0).timestamp()
-    # It was due 3.5 days ago: still valid today (4-day rule); looking 36 hours ahead makes it look "eski" (old).
-    fid = m.add_followup("Sınavın nasıl geçtiğini sor.", now - 3.5 * 86400, "ask")
-    m.add_followup("Dişçi randevusunu hatırlat.", now + 20 * 3600, "remind")
-    assert night.tomorrow(m, now) == ["Dişçi randevusunu hatırlat."]
-    assert fid in [f.id for f in m.due_followups(now)]  # the night report did not close the follow-up
-
 
 def test_state_is_written_atomically_and_retries_locked_target(monkeypatch):
     import os

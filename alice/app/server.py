@@ -973,30 +973,11 @@ class AppState:
             old.close()
 
     def delete_session(self, sid: str) -> dict[str, Any]:
-        """Delete chat from history: file, archive, rewind checkpoints, title, and traces in memory (turns,
-        summaries). If memory is not cleared, ALICE continued to remember the deleted chat from "Recent chats"."""
+        """Delete chat from history: file, archive, rewind checkpoints and title. (The memory is the beyin vault: what
+        the chat wrote there are notes, which stay; they are deleted on the Memory page.)"""
         f = sess.sessions_dir() / f"{sid}.json"
         if not sid or f.parent != sess.sessions_dir() or not f.exists():
             return {"ok": True}
-        users: list[str] = []
-        start = end = None
-        try:
-            raw = json.loads(f.read_text(encoding="utf-8"))
-            msgs = sess.load_archive(sid) + list(raw.get("messages") or [])
-            for m in msgs:
-                if m.get("role") != "user" or m.get("_image") or m.get("_steer"):
-                    continue
-                c = m.get("content")
-                if isinstance(c, list):
-                    c = " ".join(str(x.get("text") or "") for x in c if isinstance(x, dict))
-                if isinstance(c, str) and c.strip():
-                    users.append(c)
-            start = float((raw.get("extra") or {}).get("started") or 0) or None
-            end = f.stat().st_mtime
-            if start is None:
-                start = end - 7 * 86400
-        except (OSError, ValueError, TypeError, AttributeError):
-            pass  # unreadable file: keep the defaults
         from alice.tools import workflow
 
         workflow.stop_session(sid)
@@ -1005,14 +986,7 @@ class AppState:
         sess.archive_path(sid).unlink(missing_ok=True)
         sess.checkpoints_path(sid).unlink(missing_ok=True)
         sess.set_meta(sid, title="", pinned=False, auto_title="")
-        forgot = {"episodes": 0, "summaries": 0}
-        mem = getattr(self.agent, "memory", None)
-        if mem is not None:
-            try:
-                forgot = mem.forget_session(sid, users, start, end)
-            except Exception:  # noqa: BLE001 - chat deleted even if memory could not be deleted
-                log_error()
-        return {"ok": True, "forgot": forgot}
+        return {"ok": True}
 
     def new_session(self) -> str | None:
         """New chat. Returns error text if any."""
@@ -1428,7 +1402,6 @@ class AppState:
         ("agent", "turn_token_budget"): (0, 200_000, 500_000, 1_000_000, 2_000_000),
         ("greeting", "enabled"): (True, False),
         ("greeting", "away_minutes"): (60, 90, 120, 180),
-        ("memory", "digest"): (True, False),
         ("gmail", "notify"): (True, False),
         ("buddy", "enabled"): (True, False),
         ("buddy", "chatter"): (True, False),
@@ -1691,124 +1664,6 @@ class AppState:
         return fn() if fn else {"ok": False, "error": _("unknown action: {action}", action=action)}
 
     # ------------------------------------------------------------------ Memory tab
-    def memory_view(self) -> dict[str, Any]:
-        """Notes in memory (by scope; can be opened, edited, deleted), open follow-ups, last Dream, and traces
-        remaining from former role."""
-        from alice.memdir import TYPE_TR, age_text
-        from alice.memory import OLD_ROLE_RX
-
-        mem = self.agent.memory
-        if mem is None:
-            return {"enabled": False, "books": [], "followups": [], "old_role": {}, "text": ""}
-        old = mem.old_role()
-        cwd = getattr(self.agent.ctx, "cwd", None)
-        roots = {b.root for b in mem.books(cwd)}
-        books = mem.all_books() + [b for b in mem.books(cwd) if b.root not in {x.root for x in mem.all_books()}]
-        out = []
-        for b in books:
-            notes = b.scan()
-            out.append({
-                "scope": b.scope, "root": str(b.root), "current": b.root in roots,
-                "label": "Genel" if b.scope == "genel" else b.root.parent.name,
-                "notes": [{"key": n.key, "name": n.name, "title": n.title, "type": n.type,
-                           "category": getattr(n, "category", "general"),
-                           "type_tr": TYPE_TR.get(n.type, n.type or ""), "description": n.description,
-                           "aliases": list(getattr(n, "alias_list", ()) or ()), "links": list(n.links),
-                           "body": n.body, "age": age_text(n.modified), "source": n.source,
-                           "old": bool(OLD_ROLE_RX.search(f"{n.description}\n{n.body}"))} for n in notes],
-                "backups": b.backups()[:5], "last_dream": b.last_dream(),
-            })
-        return {
-            "enabled": True,
-            "books": out,
-            "followups": [{"id": f.id, "text": f.line()} for f in mem.followups()],
-            # Past chats are no longer listed turn by turn on the Memory page (it is for notes, like Claude's): only the
-            # "search past chats" switch and a count with a clear button.
-            "chat_history": mem.chat_history, "history": mem.history_counts(),
-            "dream": {"summary": mem._meta("dream_summary") or "", "at": float(mem._meta("dream_at") or 0),
-                      "enabled": mem.dream_enabled, "hours": mem.dream_hours, "sessions": mem.dream_sessions},
-            "old_role": {"facts": len(old["facts"]), "summaries": len(old["summaries"]),
-                         "episodes": len(old["episodes"]),
-                         "examples": [e.reply[:140] for e in old["episodes"][-3:]] + [s.text[:140] for s in old["summaries"][-2:]]},
-            "text": mem.export_markdown(),
-            "instructions": (alice_home() / "instructions.md").read_text(encoding="utf-8") if (alice_home() / "instructions.md").exists() else "",
-        }
-
-    def memory_action(self, action: str, d: dict[str, Any]) -> dict[str, Any]:
-        mem = self.agent.memory
-        if mem is None:
-            return {"ok": False, "error": _("memory is off")}
-        cwd = getattr(self.agent.ctx, "cwd", None)
-        if action in ("tidy", "dream", "forget", "save", "restore", "forget_summary", "forget_episode",
-                      "forget_history", "purge_old_role", "chat_history"):
-            mem.mark_user_edit()  # refresh system prompts of open chats on the next turn
-        if action in ("tidy", "dream"):  # Settings → Memory → Dream: run consolidation now
-            try:
-                done = mem.dream(force=True, cwd=cwd)
-            except Exception as e:  # noqa: BLE001 - no model / quota error
-                return {"ok": False, "error": _("could not tidy up: {error}", error=e)}
-            return {"ok": True, "done": done}
-        if action == "save_instructions":
-            from alice.config import alice_home
-            p = alice_home() / "instructions.md"
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(str(d.get("text") or ""), encoding="utf-8")
-            return {"ok": True}
-        if action == "forget":
-            gone = mem.delete_note(str(d.get("key") or d.get("id") or ""), cwd)
-            return {"ok": gone is not None}
-        if action == "save":
-            from alice.memdir import MemoryFull
-
-            key = str(d.get("key") or "")
-            b, n = mem.find_note(key, cwd) if key else (None, None)
-            if n is None:
-                return {"ok": False, "error": _("note not found")}
-            # Only sent fields are modified: body-less save (e.g. description only) should not erase note body.
-            body = str(d.get("body") or "") if "body" in d else n.body
-            try:
-                b.save(n.name, str(d.get("description") or n.description), str(d.get("type") or n.type),
-                       body, title=n.title, source="kullanıcı")
-            except (MemoryFull, ValueError) as e:
-                return {"ok": False, "error": str(e)}
-            mem._bump()
-            return {"ok": True}
-        if action == "restore":
-            b, _unused = (mem.notes, None)
-            for x in mem.all_books():
-                if str(x.root) == str(d.get("root") or ""):
-                    b = x
-            try:
-                return {"ok": True, "count": b.restore(str(d.get("backup") or ""))}
-            except ValueError as e:
-                return {"ok": False, "error": str(e)}
-        if action == "done":
-            try:
-                return {"ok": mem.done_followup(int(d.get("id", -1))) is not None}
-            except (TypeError, ValueError):
-                return {"ok": False}
-        if action == "forget_summary":
-            try:
-                return {"ok": mem.forget_summary(int(d.get("id", -1)))}
-            except (TypeError, ValueError):
-                return {"ok": False}
-        if action == "forget_episode":
-            try:
-                return {"ok": mem.forget_episode(int(d.get("id", -1)))}
-            except (TypeError, ValueError):
-                return {"ok": False}
-        if action == "forget_history":
-            return {"ok": True, **mem.forget_history()}
-        if action == "chat_history":
-            from alice.config import set_config_value
-
-            mem.chat_history = bool(d.get("on"))
-            set_config_value("memory", "chat_history", mem.chat_history)
-            return {"ok": True, "on": mem.chat_history}
-        if action == "purge_old_role":
-            return {"ok": True, "removed": mem.purge_old_role()}
-        return {"ok": False, "error": _("unknown action: {action}", action=action)}
-
     @property
     def calls(self) -> Any:
         """Voice call with phone (alice/app/call.py); initialized on first use."""
@@ -3151,8 +3006,6 @@ def make_handler(state: AppState):
             if u.path == "/api/tools":
                 return self._json([{"name": t.name, "risk": t.risk, "description": t.description.split("\n")[0][:160]}
                                    for t in state.agent.tools.values()])
-            if u.path == "/api/memory":
-                return self._json(state.memory_view())
             if u.path == "/api/recap":
                 return self._json(state.recap())
             if u.path == "/api/buddy":
@@ -3341,9 +3194,6 @@ def make_handler(state: AppState):
                     return self._json(state.buddy_action(str(d.get("action", "")), str(d.get("value", ""))))
                 if p == "/api/kairos":
                     return self._json(state.kairos_action(str(d.get("action", ""))))
-                if p == "/api/memory/action":
-                    r = state.memory_action(str(d.get("action", "")), d)
-                    return self._json(r, 200 if r.get("ok") else 400)
                 if p == "/api/feedback":
                     from alice.evals import record_feedback
 

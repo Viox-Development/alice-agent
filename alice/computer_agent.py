@@ -324,7 +324,7 @@ def load_recipes() -> list[dict[str, Any]]:
 
 
 def save_recipe(goal: str, status: str, summary: str, steps: list[str], title: str = "") -> None:
-    from alice.memory import terms
+    from alice.textkit import terms
 
     mine = set(terms(goal))
     rows = [r for r in load_recipes() if not (set(terms(r.get("goal", ""))) == mine and r.get("status") == status)]
@@ -340,7 +340,7 @@ def save_recipe(goal: str, status: str, summary: str, steps: list[str], title: s
 
 def similar_recipes(goal: str, min_score: float = 0.5) -> list[dict[str, Any]]:
     """Past success and failure that best match the goal (at most one of each)."""
-    from alice.memory import terms
+    from alice.textkit import terms
 
     mine = set(terms(goal))
     if not mine:

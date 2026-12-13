@@ -5,17 +5,13 @@ from __future__ import annotations
 import json
 import os
 import time
-from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 
 from alice import projects
-from alice.memory import LongMemory
 from alice.memvec import Embedder, normalize, pack, top, unpack
-from alice.tools.base import ToolError
-from alice.tools.meta import Memory, Projects
+from alice.tools.meta import Projects
 from alice.voice.assistant import needs_thinking
 from alice.voice.live import THINK_DECL, LiveSession
 from tests.conftest import tool_call
@@ -82,143 +78,8 @@ def test_embedder_posts_and_backs_off():
     assert not e.available  # after an error nothing is tried for a while, so conversation turns don't wait
 
 
-def test_semantic_search_finds_without_common_words():
-    m = LongMemory(":memory:", {}, embedder=FakeEmbedder())
-    now = time.time()
-    m.add_summary(now - 600, now - 500, "Kullanıcı Unity'de bir FPS yapıyor.")
-    m.add_summary(now - 400, now - 300, "Kullanıcı kahveyi şekersiz içer.")
-    m.index_pending()
-    assert m.db.execute("SELECT COUNT(*) FROM vectors").fetchone()[0] == 2
-    hits = m.search("geliştirdiğim şey neydi")
-    assert hits and "FPS" in hits[0].item.text
-    plain = LongMemory(":memory:", {})
-    plain.add_summary(now - 600, now - 500, "Kullanıcı Unity'de bir FPS yapıyor.")
-    assert plain.search("geliştirdiğim şey neydi") == []  # keyword search could not find it before
-
-
-def test_vectors_follow_deletes():
-    m = LongMemory(":memory:", {}, embedder=FakeEmbedder())
-    now = time.time()
-    sid = m.add_summary(now - 600, now - 500, "Kullanıcı Unity projesiyle uğraşıyor.")
-    m.index_pending()
-    assert "Unity" in m.search("geliştirdiğim proje")[0].item.text
-    m.forget_summary(sid)
-    assert m.db.execute("SELECT COUNT(*) FROM vectors").fetchone()[0] == 0
-
 
 # ----------------------------------------------------------------------------------------- summary and follow-ups
-def _old(m: LongMemory, hours: float) -> None:
-    m.db.execute("UPDATE episodes SET ts = ts - ?", (hours * 3600,))
-    m.db.commit()
-
-
-def test_digest_summarizes_and_creates_followups():
-    seen = []
-    tomorrow = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
-
-    def extractor(prompt):
-        seen.append(prompt)
-        return json.dumps({
-            "summary": "Matematik sınavına çalışma planı yapıldı; Unity FPS projesinde silah sistemi yarım kaldı.",
-            "add": [{"text": "Kullanıcı Unity'de bir FPS oyunu geliştiriyor.", "kind": "fact"}],
-            "followups": [{"text": "Matematik sınavının nasıl geçtiğini sor.", "kind": "ask", "due": tomorrow},
-                          {"text": "Silah sistemine devam etmeyi teklif et.", "kind": "open"}],
-            "done": []})
-
-    m = LongMemory(":memory:", {}, extractor)
-    m.record("yarın matematik sınavım var, plan yapalım", "Tamam, üç başlık çıkardım.", "ses")
-    m.record("bu arada Unity'deki FPS'te silah sistemini yazıyordum, yarım kaldı", "Kaldığın yeri not ettim.", "yazı")
-    _old(m, 2)
-    assert m.digest() == 1
-    assert "matematik" in seen[0] and "FPS" in seen[0]
-    assert m.summaries()[0].text.startswith("Matematik sınavına")
-    assert m.notes.scan() == []  # a summary writes no note: permanent notes come from end-of-turn extraction and Dream
-    prof = m.profile()
-    assert "Earlier conversations" in prof and "Silah sistemine" in prof
-    assert "Matematik sınavının" not in prof  # its day has not come yet
-    later = time.time() + 2 * 86400
-    assert any("Matematik" in f.text for f in m.due_followups(later))
-    assert m.digest() == 0  # the same conversation is not summarized twice
-
-
-def test_digest_waits_for_conversation_to_end_and_skips_trivial():
-    calls = []
-    m = LongMemory(":memory:", {}, lambda p: calls.append(p) or "{}")
-    m.record("saat kaç", "Üç.")
-    assert m.pending_sessions() == []  # conversation still ongoing
-    _old(m, 1)
-    assert len(m.pending_sessions()) == 1
-    assert m.digest() == 0 and calls == []  # single short turn: not sent to the model, but marked
-    assert m.pending_sessions() == []
-
-
-def test_digest_failure_backs_off_and_retries_later():
-    def boom(prompt):
-        raise RuntimeError("kota")
-
-    m = LongMemory(":memory:", {}, boom)
-    m.record("bugün uzun bir konuşma yaptık, projeyi baştan planladık ve bir sürü karar verdik", "Evet.")
-    _old(m, 1)
-    assert m.digest() == 0
-    assert float(m._meta("digest_fail_until")) > time.time()
-    assert len(m.pending_sessions()) == 1  # not lost, it will be retried later
-    for _ in range(5):  # network/quota errors never cause the conversation to be skipped
-        m.digest()
-    assert len(m.pending_sessions()) == 1
-
-
-def test_digest_skips_a_conversation_the_model_never_answers_usably():
-    calls = []
-
-    def extractor(prompt):
-        calls.append(prompt)
-        if "Unity" in prompt:
-            return "{}"  # the model always gives an empty/broken answer for this conversation
-        return json.dumps({"summary": "Matematik sınavı planlandı.", "followups": [], "done": []})
-
-    m = LongMemory(":memory:", {}, extractor)
-    m.record("Unity projesinde silah sistemini yazıyorduk, uzun uzun konuştuk", "Evet.")
-    _old(m, 3)
-    m.record("matematik sınavına nasıl çalışacağımızı planlayalım bugün", "Tamam.")
-    _old(m, 1)
-    for _ in range(3):
-        m._meta("digest_fail_until", "0")
-        m.digest()
-    # A conversation that keeps giving unusable answers is skipped after a few attempts; the next conversation
-    # gets summarized (it used to hang forever).
-    assert [s.text for s in m.summaries()] == ["Matematik sınavı planlandı."]
-    assert m.pending_sessions() == []
-
-
-def test_followup_lifecycle_and_expiry():
-    m = LongMemory(":memory:", {})
-    yesterday = time.time() - 86400
-    a = m.add_followup("Maçın nasıl geçtiğini sor.", yesterday, "ask")
-    assert m.add_followup("Maçın nasıl geçtiğini sor.", yesterday, "ask") == a  # the same item is not added twice
-    old = m.add_followup("Eski sınavı sor.", time.time() - 10 * 86400, "ask")
-    due = m.due_followups()
-    assert [f.id for f in due] == [a]
-    assert old not in [f.id for f in m.followups()]  # one that is too old dropped off by itself
-    assert "Follow-ups due" in m.profile()
-    assert m.done_followup(a).text.startswith("Maçın")
-    assert m.due_followups() == []
-
-
-def test_memory_tool_followups(workdir):
-    from alice.memory import attach_memory
-
-    agent, _, _ = make_agent([], workdir)
-    attach_memory(agent, "yazı")
-    tool = Memory()
-    day = (datetime.now() + timedelta(days=2)).strftime("%Y-%m-%d")
-    out = tool.run(agent.ctx, "followup", note="Mülakatın nasıl geçtiğini sor.", due=day)
-    assert out.text.startswith("takip eklendi #")
-    fid = int(out.text.rsplit("#", 1)[1])
-    assert "Mülakat" in tool.run(agent.ctx, "followups").text
-    assert "closed" in tool.run(agent.ctx, "done", id=fid).text
-    with pytest.raises(ToolError):
-        tool.run(agent.ctx, "followup", note="Sınavı sor.", followup_kind="ask")  # an "ask" without a date is not allowed
-
 
 # ----------------------------------------------------------------------------------------- projects
 def _make_projects(home: Path) -> None:

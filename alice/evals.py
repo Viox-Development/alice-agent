@@ -260,7 +260,6 @@ def run_all(cases: list[Case], on_case=lambda i, o: None, stop=lambda: False, cf
     from alice.tools import cleanup
 
     agent, _ui, ctx = build(cfg or load_config(), _P.home(), "ask")
-    agent.memory = None  # test conversations are not saved to memory (the profile stays in the system prompt)
     base_role = agent.role
 
     def make_agent():

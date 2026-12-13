@@ -397,31 +397,9 @@ def test_allowed_call_resets_denial_streak(workdir):
     assert agent.run_turn("dene") == "tamam"
 
 
-def test_request_prefix_stays_identical_for_prompt_cache(workdir):
-    """The cache matches from the start of the request: the system prompt and tool list must stay the same across
-    turns."""
-    from alice.memory import LongMemory
-
-    agent, provs, _ = make_agent(["bir", tool_call("windows", {"action": "list"}), "iki", "üç"], workdir)
-    agent.memory = LongMemory(":memory:", {})
-    agent.run_turn("selam")
-    system1 = agent.messages[0]["content"]
-    names1 = [s["function"]["name"] for s in provs["a"].calls[-1]["tools"]]
-    agent.run_turn("pencereleri listele")  # the desktop group opens: new tools must go at the end
-    agent.run_turn("teşekkürler")
-    assert agent.messages[0]["content"] == system1  # saving the conversation doesn't change the system prompt
-    names3 = [s["function"]["name"] for s in provs["a"].calls[-1]["tools"]]
-    assert names3[:len(names1)] == names1 and len(names3) > len(names1)
-    agent.memory.remember("Kullanıcı uzun açıklama sever.", "preference", source="otomatik")
-    agent.refresh_memory()
-    assert agent.messages[0]["content"] == system1  # an automatic note mid-chat doesn't change the system prompt
-    agent.memory.remember("Kullanıcı kısa cevap sever.", "preference", source="kullanıcı")
-    agent.refresh_memory()
-    assert agent.messages[0]["content"] != system1  # refreshed when the user changes memory
-
 
 def test_stop_during_turn_setup_is_not_lost(workdir):
-    # If Stop is pressed during recall/setup, the turn must stop before reaching the model (the flag must not be
+    # If Stop is pressed during setup, the turn must stop before reaching the model (the flag must not be
     # cleared afterwards).
     calls = []
 
@@ -431,15 +409,12 @@ def test_stop_during_turn_setup_is_not_lost(workdir):
 
     agent, _, ui = make_agent(model, workdir, stream=False)
 
-    def recall(text):
-        agent.stop()
-        return ""
-
-    agent._recall = recall
+    real_sync = agent.sync_catalog
+    agent.sync_catalog = agent.stop  # Stop pressed while the turn is being set up
     agent.run_turn("merhaba")
     assert calls == []
     assert ("info", "stopped") in ui.events
-    agent._recall = lambda text: ""
+    agent.sync_catalog = real_sync
     assert agent.run_turn("tekrar") == "cevap"  # the next turn starts clean
 
 
