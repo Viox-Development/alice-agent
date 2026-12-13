@@ -158,7 +158,14 @@ def estimate_tokens(messages: list[dict[str, Any]], tools: list[dict[str, Any]] 
     return int(chars / 3.5) + images * 1100
 
 
-def strip_images(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+NO_VISION_IMAGE = "[image: this model does not support images, skipped]"
+# Saved chats (session files, archives, subagents, teams) leave images out to stay small. The model reads this when the
+# chat is opened again: it once read the line above and said the pictures "never reached it" (2026-12-14).
+SAVED_IMAGE = "[image: not kept when the chat was saved; open its file again (read_file) to look at it]"
+
+
+def strip_images(messages: list[dict[str, Any]], note: str = NO_VISION_IMAGE) -> list[dict[str, Any]]:
+    """Messages with their images turned into a text note: `note` says why (no vision, or a saved chat)."""
     out = []
     for m in messages:
         c = m.get("content")
@@ -168,7 +175,7 @@ def strip_images(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 if p.get("type") == "text":
                     texts.append(p.get("text", ""))
                 elif p.get("type") == "image_url":
-                    texts.append("[image: this model does not support images, skipped]")
+                    texts.append(note)
             m = {**m, "content": "\n".join(texts)}
         out.append(m)
     return out

@@ -2103,7 +2103,7 @@ class Agent:
         summary = "" if limit else self._shared_summary(cut, summary_tokens)
         if not summary:
             transcript = []
-            for m in strip_images(old):
+            for m in strip_images(old, "[image]"):
                 if m.get("_error"):
                     continue  # provider error text is not part of the conversation
                 c = m.get("content") or ""

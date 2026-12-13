@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from alice.config import alice_home
-from alice.providers.router import strip_images
+from alice.providers.router import NO_VISION_IMAGE, SAVED_IMAGE, strip_images
 
 
 def sessions_dir() -> Path:
@@ -44,7 +44,7 @@ def save(session_id: str, messages: list[dict[str, Any]], cwd: Path, extra: dict
     with _save_lock:
         # Images aren't written to disk, so session files stay small.
         body = {"cwd": str(cwd), "saved": datetime.now().isoformat(timespec="seconds"),
-                "messages": strip_images(messages[1:])}
+                "messages": strip_images(messages[1:], SAVED_IMAGE)}
         if extra:
             body["extra"] = extra
         # Write to a temp file first, so a write interrupted mid-save doesn't corrupt the session.
@@ -85,7 +85,7 @@ def archive(session_id: str, messages: list[dict[str, Any]]) -> None:
     if not messages:
         return
     lines = []
-    for m in strip_images(messages):
+    for m in strip_images(messages, SAVED_IMAGE):
         m = {k: v for k, v in m.items() if k not in ("reasoning_content", "_claude_thinking")}
         if m.get("role") == "tool" and isinstance(m.get("content"), str) and len(m["content"]) > ARCHIVE_TOOL_CHARS:
             m["content"] = m["content"][:ARCHIVE_TOOL_CHARS] + "\n…(shortened)"
@@ -261,6 +261,14 @@ def list_sessions(limit: int = 15) -> list[tuple[str, str, str]]:
     return out
 
 
+def _saved_note(m: dict[str, Any]) -> dict[str, Any]:
+    """Chats saved before SAVED_IMAGE carry the no-vision note where their images were: read it as what it was."""
+    c = m.get("content")
+    if isinstance(c, str) and NO_VISION_IMAGE in c:
+        return {**m, "content": c.replace(NO_VISION_IMAGE, SAVED_IMAGE)}
+    return m
+
+
 def load(session_id: str | None = None) -> tuple[str, list[dict[str, Any]]] | None:
     files = sorted(sessions_dir().glob("*.json"), reverse=True)
     if session_id:
@@ -274,7 +282,7 @@ def load(session_id: str | None = None) -> tuple[str, list[dict[str, Any]]] | No
         messages = data.get("messages") if isinstance(data, dict) else None
         if not isinstance(messages, list):
             continue  # valid JSON but not in session format (e.g. a list or number): skip it like a corrupt file
-        return f.stem, [m for m in messages if isinstance(m, dict)]
+        return f.stem, [_saved_note(m) for m in messages if isinstance(m, dict)]
     return None
 
 
