@@ -12,10 +12,15 @@
 const KASA = {
   notes: [], loaded: false, error: "", tabs: [], active: -1, query: "", hits: null, folded: new Set(),
   right: "links", rightOpen: true, leftOpen: true, cache: new Map(), graphData: null, care: null,
-  gset: { filter: "", tags: false, orphans: true, groups: true, arrows: false, labels: 1.1, size: 1, line: 1,
+  gset: { filter: "", tags: false, orphans: true, groups: false, arrows: false, labels: 1.1, size: 1, line: 1,
           center: 0.5, repel: 1, link: 1, dist: 60, depth: 1 },
 };
-try { Object.assign(KASA.gset, JSON.parse(localStorage.getItem("kasa.graph") || "{}")); } catch { /* defaults */ }
+try {
+  const saved = JSON.parse(localStorage.getItem("kasa.graph") || "{}");
+  // v2: Duet's look, grey notes by default; folder colours were on for everyone before, so that one is not carried over
+  if (saved.v !== 2) delete saved.groups;
+  Object.assign(KASA.gset, saved, { v: 2 });
+} catch { /* defaults */ }
 try { (JSON.parse(localStorage.getItem("kasa.folded") || "[]")).forEach((f) => KASA.folded.add(f)); } catch { /* none */ }
 
 const KI = {  // icons, Lucide-like (Obsidian's set)
@@ -37,6 +42,7 @@ const KI = {  // icons, Lucide-like (Obsidian's set)
   sideR: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
   fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  expand: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
   zoomIn: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5M11 8v6M8 11h6"/>',
   zoomOut: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5M8 11h6"/>',
   play: '<path d="M7 5l12 7-12 7z"/>', chat: '<path d="M4 5h16v11H9l-5 4z"/>',
@@ -1358,14 +1364,25 @@ function kasaDrawRight() {
   if (KASA.right === "local") {
     const head = el("div", "kasa-rhead");
     head.append(el("h3", "kasa-rtitle", _("Local graph")));
-    const depth = el("select", "kasa-select");
-    depth.title = _("Depth");
-    for (const d of [1, 2, 3]) { const o = el("option", "", _("Depth {n}", { n: d })); o.value = d; o.selected = KASA.gset.depth === d; depth.append(o); }
-    depth.addEventListener("change", () => { KASA.gset.depth = +depth.value; kasaSaveGset(); kasaDrawRight(); });
-    head.append(depth);
+    const seg = el("div", "kasa-seg");
+    seg.setAttribute("role", "group");
+    seg.setAttribute("aria-label", _("Depth"));
+    for (const d of [1, 2, 3]) {
+      const b = el("button", "kasa-seg-btn" + (KASA.gset.depth === d ? " on" : ""), String(d));
+      b.title = _("Depth {n}", { n: d });
+      b.setAttribute("aria-pressed", String(KASA.gset.depth === d));
+      b.addEventListener("click", () => { KASA.gset.depth = d; kasaSaveGset(); kasaDrawRight(); });
+      seg.append(b);
+    }
+    head.append(seg);
     body.append(head);
     const box = el("div", "kasa-local");
     body.append(box);
+    const tools = el("div", "kasa-local-tools");
+    const tool = (icon, label, fn, id) => { const b = el("button", "kasa-icon-btn"); b.title = label; b.setAttribute("aria-label", label); b.id = id; b.append(kic(icon)); b.addEventListener("click", fn); tools.append(b); };
+    tool("fit", _("Fit to screen"), () => KASA.local && KASA.local.fit(true), "kasaLocalFit");
+    tool("expand", _("Open in graph view"), () => kasaOpenGraph(n.path), "kasaLocalExpand");
+    box.append(tools);
     kasaGraphData().then((g) => { if (box.isConnected) KASA.local = kasaGraphView(box, g, { local: n.path, depth: KASA.gset.depth, compact: true }); });
   }
 }
@@ -1476,7 +1493,8 @@ async function kasaCareRun() {
 /* ================================================================== graph */
 function kasaSaveGset() { try { localStorage.setItem("kasa.graph", JSON.stringify(KASA.gset)); } catch { /* private mode */ } }
 
-const KASA_PALETTE = ["#7c6cf2", "#e0864a", "#3fa37a", "#d0567a", "#4a90d9", "#c9a13b", "#8a5fbf", "#3aa6b0", "#b0654a", "#6b8e23"];
+// Folder colours in Duet's quiet register: its orange, blue, green and yellow first, then softer neighbours.
+const KASA_PALETTE = ["#d97757", "#257de0", "#3a9a5b", "#c08a1e", "#8b6fcb", "#c4566d", "#2e9aa6", "#7d8794", "#a9744f", "#5f8f3a"];
 
 function kasaGraphTab(main, tab) {
   const wrap = el("div", "kasa-graph");
@@ -1565,15 +1583,30 @@ function kasaGraphView(box, data, opts) {
   box.append(cv);
   const ctx = cv.getContext("2d");
   const tip = el("div", "kasa-gtip");
+  tip.hidden = true;  // shown on hover only (it used to sit as an empty dark bar in the corner)
   box.append(tip);
   let W = 1, H = 1, dpr = 1;
   let nodes = [], edges = [], byId = {}, folders = [];
   const T = { k: 1, x: 0, y: 0 };
   let alpha = 1, alphaTarget = 0, raf = 0, hover = null, drag = null, pan = null, dirty = true, stopped = false, fitted = false;
+  let userView = false;  // until the user zooms or pans, the view keeps following the layout as it settles
+  let byDeg = [];
   const posMemo = KASA.posMemo || (KASA.posMemo = new Map());
 
+  // Duet's own tokens (duet.css), so the graph reads like the rest of the app in light and dark.
   const css = (v, d) => (getComputedStyle(box).getPropertyValue(v).trim() || d);
-  const colors = () => ({ ink: css("--cds-text-secondary", "#888"), text: css("--cds-text-primary", "#222"), bg: css("--cds-surface-1", "#fff"), accent: "#7c6cf2" });
+  const colors = () => {
+    const dark = kasaDark();
+    return {
+      ink: css("--d-text-2", dark ? "rgba(255,255,255,.57)" : "rgba(0,0,0,.6)"),
+      node: dark ? "#8a8a8a" : "#9b9b9b",
+      line: dark ? "rgba(255,255,255,.16)" : "rgba(0,0,0,.14)",
+      text: css("--d-text", dark ? "rgba(255,255,255,.93)" : "rgba(0,0,0,.9)"),
+      bg: css("--d-surface-1", dark ? "#191919" : "#fff"),
+      accent: css("--d-fill-primary", dark ? "#efefef" : "#191919"),
+      font: getComputedStyle(document.body).fontFamily || "system-ui, sans-serif",
+    };
+  };
   let C = colors();
 
   function build() {
@@ -1620,6 +1653,8 @@ function kasaGraphView(box, data, opts) {
     const count = {};
     for (const [a, b] of edges) { count[a.id] = (count[a.id] || 0) + 1; count[b.id] = (count[b.id] || 0) + 1; }
     for (const e of edges) { e.bias = count[e[0].id] / (count[e[0].id] + count[e[1].id]); e.str = 1 / Math.min(count[e[0].id], count[e[1].id]); }
+    byDeg = nodes.slice().sort((a, b) => b.deg - a.deg);  // labels are placed hubs first
+    byDeg.forEach((n, i) => { n.rank = i; });
   }
 
   // nodes grow slower than the zoom, as in Obsidian: zoomed in they do not swallow the screen
@@ -1627,7 +1662,7 @@ function kasaGraphView(box, data, opts) {
   const color = (n) => {
     if (n.kind === "tag") return "#9aa0a6";
     if (opts.local && n.id === opts.local) return C.accent;
-    if (!S.groups) return C.ink;
+    if (!S.groups) return C.node;
     return KASA_PALETTE[folders.indexOf(n.folder) % KASA_PALETTE.length];
   };
 
@@ -1652,21 +1687,51 @@ function kasaGraphView(box, data, opts) {
       for (let j = i + 1; j < nodes.length; j++) {
         const q = nodes[j];
         let x = q.x - p.x, y = q.y - p.y, l = x * x + y * y;
-        if (l > 250000) continue;  // distanceMax 500
+        if (l > 122500) continue;  // distanceMax 350: far islands are not pushed further out
         if (l < 1) { x = (Math.random() - 0.5) * 1e-3; y = (Math.random() - 0.5) * 1e-3; l = 1; }
         const w = str * a / l;
         p.vx += x * w; p.vy += y * w; q.vx -= x * w; q.vy -= y * w;
       }
     }
-    // centering: a soft pull to the middle, so islands do not drift away
+    // centering: a soft pull to the middle, so islands do not drift away; loose notes (few links) are pulled harder,
+    // otherwise they float off to the edges and the graph looks scattered
     const cs = 0.02 + S.center * 0.12;
-    for (const n of nodes) { n.vx -= n.x * cs * a; n.vy -= n.y * cs * a; }
+    for (const n of nodes) { const w = cs * a * (n.deg <= 1 ? 2.2 : 1); n.vx -= n.x * w; n.vy -= n.y * w; }
+    // collision, as d3's forceCollide: two notes never sit on top of each other
+    const gap = 3 / Math.max(T.k, 0.2);
+    for (let i = 0; i < nodes.length; i++) {
+      const p = nodes[i], rp = radius(p) + gap;
+      for (let j = i + 1; j < nodes.length; j++) {
+        const q = nodes[j], min = rp + radius(q);
+        let x = (q.x + q.vx) - (p.x + p.vx), y = (q.y + q.vy) - (p.y + p.vy), l = x * x + y * y;
+        if (l >= min * min) continue;
+        l = Math.sqrt(l) || 1e-3;
+        if (l < 1e-3) { x = Math.random() - 0.5; y = Math.random() - 0.5; }
+        const push = (min - l) / l * 0.7, rq = radius(q) ** 2, rr = rp * rp, wq = rr / (rr + rq);
+        x *= push; y *= push;
+        if (q.fx == null) { q.vx += x * wq; q.vy += y * wq; }
+        if (p.fx == null) { p.vx -= x * (1 - wq); p.vy -= y * (1 - wq); }
+      }
+    }
     for (const n of nodes) {
       if (n.fx != null) { n.x = n.fx; n.y = n.fy; n.vx = n.vy = 0; continue; }
       n.vx *= 0.6; n.vy *= 0.6;
       n.x += n.vx; n.y += n.vy;
     }
     dirty = true;
+  }
+
+  // after a zoom the drawn sizes change; check now and then that no two notes ended up on each other
+  let lastCheck = 0;
+  function overlapping() {
+    const now = performance.now();
+    if (now - lastCheck < 400 || nodes.length > 1500) return false;
+    lastCheck = now;
+    for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
+      const p = nodes[i], q = nodes[j], m = radius(p) + radius(q);
+      if ((p.x - q.x) ** 2 + (p.y - q.y) ** 2 < m * m * 0.8) return true;
+    }
+    return false;
   }
 
   function draw() {
@@ -1679,8 +1744,8 @@ function kasaGraphView(box, data, opts) {
     ctx.lineWidth = Math.max(0.3, S.line) / T.k;
     for (const e of edges) {
       const on = lit && (e[0] === lit || e[1] === lit);
-      ctx.strokeStyle = on ? C.accent : C.ink;
-      ctx.globalAlpha = lit ? (on ? 0.9 : 0.06) : 0.28;
+      ctx.strokeStyle = on ? C.accent : C.line;
+      ctx.globalAlpha = lit ? (on ? 0.7 : 0.25) : 1;
       ctx.beginPath(); ctx.moveTo(e[0].x, e[0].y); ctx.lineTo(e[1].x, e[1].y); ctx.stroke();
       if (S.arrows && !opts.compact) {
         const dx = e[1].x - e[0].x, dy = e[1].y - e[0].y, l = Math.sqrt(dx * dx + dy * dy) || 1, r = radius(e[1]) + 1;
@@ -1695,25 +1760,43 @@ function kasaGraphView(box, data, opts) {
     const open = (kasaTab() && kasaTab().path) || "";
     for (const n of nodes) {
       const on = !lit || n === lit || near.has(n);
-      ctx.globalAlpha = on ? 1 : 0.15;
+      ctx.globalAlpha = on ? 1 : 0.18;
       ctx.fillStyle = n === lit ? C.accent : color(n);
       const r = radius(n);
       ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2); ctx.fill();
       if (n.id === open && !opts.local) { ctx.strokeStyle = C.accent; ctx.lineWidth = 2 / T.k; ctx.beginPath(); ctx.arc(n.x, n.y, r + 3 / T.k, 0, Math.PI * 2); ctx.stroke(); ctx.lineWidth = Math.max(0.3, S.line) / T.k; }
     }
     // labels fade in as you zoom (Obsidian's "text fade threshold"); a lit note and its neighbours are always named
+    // Labels never sit on top of each other: hubs are named first and a label that would overlap one already
+    // placed is left out (it shows on hover or when zoomed in further).
     const fade = Math.max(0, Math.min(1, (T.k - S.labels) / 0.4 + (opts.compact ? 1 : 0)));
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    const fs = 12 / T.k;
-    ctx.font = `${fs}px system-ui, -apple-system, Segoe UI, sans-serif`;
-    for (const n of nodes) {
-      const show = lit ? (n === lit || near.has(n)) : true;
-      const al = lit ? (show ? 1 : 0) : fade * (n.deg > 8 ? 1 : 0.85);
-      if (al <= 0.02) continue;
-      ctx.globalAlpha = al;
-      ctx.fillStyle = C.text;
-      ctx.fillText(n.kind === "tag" ? n.name : kasaLabel(n.name), n.x, n.y + radius(n) + 3 / T.k);
+    const fs = (opts.compact ? 11.5 : 12) / T.k;
+    ctx.font = `${fs}px ${C.font}`;
+    const placed = [];
+    const free = (x0, y0, x1, y1) => placed.every((b) => x1 < b[0] || x0 > b[2] || y1 < b[1] || y0 > b[3]);
+    const dots = nodes.map((n) => { const r = radius(n); return [n.x - r, n.y - r, n.x + r, n.y + r, n]; });
+    const clear = (b, own) => dots.every((d) => d[4] === own || b[2] < d[0] || b[0] > d[2] || b[3] < d[1] || b[1] > d[3]);
+    // the visible world rectangle: a label that would be cut by the edge is not drawn
+    const vx0 = -T.x / T.k, vy0 = -T.y / T.k, vx1 = (W - T.x) / T.k, vy1 = (H - T.y) / T.k;
+    const order = lit ? [lit, ...byDeg.filter((n) => n !== lit && near.has(n))] : byDeg;
+    const hubs = opts.compact ? 8 : 14;  // zoomed out, only the main notes are named (Obsidian names none)
+    for (const n of order) {
+      const own = opts.local && n.id === opts.local;
+      const big = n.rank < hubs || own;
+      const al = lit ? 1 : fade * (big ? 1 : 0.8);
+      if (al <= 0.02 && !(big && !lit && T.k > 0.3)) continue;
+      const name = n.kind === "tag" ? n.name : kasaLabel(n.name);
+      const ty = n.y + radius(n) + 4 / T.k;
+      const w = ctx.measureText(name).width, pad = 3 / T.k;
+      const box_ = [n.x - w / 2 - pad, ty - pad, n.x + w / 2 + pad, ty + fs + pad];
+      if (box_[0] < vx0 || box_[2] > vx1 || box_[1] < vy0 || box_[3] > vy1) { if (n !== lit) continue; }
+      if (n !== lit && !own && (!free(...box_) || !clear(box_, n))) continue;
+      placed.push(box_);
+      ctx.globalAlpha = Math.max(al, big && !lit ? 0.9 : 0);
+      ctx.fillStyle = n === lit || (opts.local && n.id === opts.local) ? C.text : C.ink;
+      ctx.fillText(name, n.x, ty);
     }
     ctx.globalAlpha = 1;
     dirty = false;
@@ -1722,7 +1805,9 @@ function kasaGraphView(box, data, opts) {
   function loop() {
     if (stopped) return;
     if (alpha > 0.002 || alphaTarget > 0) tick();
+    else if (overlapping()) { alpha = 0.05; tick(); }
     if (!fitted && (alpha < 0.3 || opts.compact) && nodes.length) { fit(false); fitted = true; }
+    else if (!userView && !drag && alpha > 0.01 && nodes.length) follow();
     if (dirty) draw();
     raf = requestAnimationFrame(loop);
   }
@@ -1738,13 +1823,21 @@ function kasaGraphView(box, data, opts) {
     dirty = true;
   }
 
-  function fit(animated) {
-    if (!nodes.length) return;
+  function target() {
+    if (!nodes.length) return null;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const n of nodes) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x); y1 = Math.max(y1, n.y); }
-    const pad = opts.compact ? 24 : 60;
-    const k = Math.max(0.1, Math.min(opts.compact ? 2 : 3, Math.min((W - pad * 2) / Math.max(1, x1 - x0), (H - pad * 2) / Math.max(1, y1 - y0))));
-    const to = { k, x: W / 2 - (x0 + x1) / 2 * k, y: H / 2 - (y0 + y1) / 2 * k };
+    const pad = opts.compact ? 36 : 70;
+    // one lone note is not blown up to fill the panel
+    const cap = nodes.length <= 2 ? 1.4 : nodes.length < 8 ? 2.5 : 6;
+    const k = Math.max(0.1, Math.min(cap, Math.min((W - pad * 2) / Math.max(1, x1 - x0), (H - pad * 2) / Math.max(1, y1 - y0))));
+    return { k, x: W / 2 - (x0 + x1) / 2 * k, y: H / 2 - (y0 + y1) / 2 * k };
+  }
+
+  function fit(animated) {
+    const to = target();
+    if (!to) return;
+    if (animated) userView = false;
     if (!animated) { Object.assign(T, to); dirty = true; return; }
     const from = { ...T }, t0 = performance.now();
     const step = (now) => {
@@ -1756,7 +1849,16 @@ function kasaGraphView(box, data, opts) {
     requestAnimationFrame(step);
   }
 
+  // ease the view toward the fitted one while the layout is still moving (it drifted off-centre before)
+  function follow() {
+    const to = target();
+    if (!to) return;
+    T.k += (to.k - T.k) * 0.12; T.x += (to.x - T.x) * 0.12; T.y += (to.y - T.y) * 0.12;
+    dirty = true;
+  }
+
   function zoomAt(f, sx, sy) {
+    userView = true;
     const k = Math.max(0.05, Math.min(8, T.k * f));
     const wx = (sx - T.x) / T.k, wy = (sy - T.y) / T.k;
     T.k = k; T.x = sx - wx * k; T.y = sy - wy * k;
@@ -1783,7 +1885,7 @@ function kasaGraphView(box, data, opts) {
     const p = world(e);
     const n = pick(p);
     if (n) { drag = { node: n, moved: false, sx: p.sx, sy: p.sy }; n.fx = n.x; n.fy = n.y; alphaTarget = 0.3; }
-    else pan = { sx: p.sx, sy: p.sy, x: T.x, y: T.y, moved: false };
+    else { pan = { sx: p.sx, sy: p.sy, x: T.x, y: T.y, moved: false }; userView = true; }
     tip.hidden = true;
   });
   cv.addEventListener("pointermove", (e) => {
@@ -1835,6 +1937,7 @@ function kasaGraphView(box, data, opts) {
     if (e.key === "+" || e.key === "=") zoomAt(1.2, W / 2, H / 2);
     if (e.key === "-") zoomAt(1 / 1.2, W / 2, H / 2);
     if (e.key === "0") fit(true);
+    if (e.key.startsWith("Arrow")) userView = true;
     const step = 40;
     if (e.key === "ArrowLeft") T.x += step; if (e.key === "ArrowRight") T.x -= step;
     if (e.key === "ArrowUp") T.y += step; if (e.key === "ArrowDown") T.y -= step;
@@ -1843,7 +1946,7 @@ function kasaGraphView(box, data, opts) {
   const ro = new ResizeObserver(() => resize());
   ro.observe(box);
   const themeObs = new MutationObserver(() => { C = colors(); dirty = true; });
-  themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme", "style"] });
+  themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme", "data-mode", "style"] });
   themeObs.observe(document.body, { attributes: true, attributeFilter: ["class", "data-theme"] });
 
   build();
