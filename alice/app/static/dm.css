@@ -416,3 +416,7 @@ body.dm .toast { top: calc(env(safe-area-inset-top, 0px) + 84px); bottom: auto; 
 /* Duet kept the height of its promo card above the box inline (172px); ALICE has only the chips there */
 body.dm #composer ~ *, body.dm .pb-md div.flex.shrink-0.flex-col.justify-end { min-height: 0 !important; }
 body.dm.kb .dm-empty { min-height: 0; padding: 48px 0 24px; }
+/* the typing cursor sits at the end of the last line, not under the paragraph */
+body.dm .dm-a.cursor::after { content: none !important; }
+body.dm .dm-a.cursor > :last-child::after, body.dm .dm-a.cursor:not(:has(> *))::after { content: "" !important; display: inline-block; width: 7px; height: 15px;
+  margin-left: 3px; vertical-align: -2px; border-radius: 2px; background: var(--dm-text-2); animation: blink 1s infinite; }

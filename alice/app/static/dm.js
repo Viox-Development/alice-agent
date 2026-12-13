@@ -544,3 +544,12 @@ renderMore = function () {
   hd.replaceWith(head);
 };
 RENDER.more = () => renderMore();
+
+/* ================================================================== the model's thinking: Duet's "Thinking" line
+   m.js never listened to thinking events, so a long think showed "Working" for its whole length; say "Thinking" while
+   the model thinks, then the reply takes the line's place as before */
+handlers.thinking = () => {
+  if (!S.chatBuilt || S.cur) return;
+  showTyping(true);
+  if (typingEl && typingEl.textContent !== _("Thinking")) typingEl.textContent = _("Thinking");
+};

@@ -565,3 +565,6 @@ html:root, html:root[data-theme] { --accent: var(--d-fill-primary); --accent-ink
 .wz-form input { border: 0 !important; border-radius: 10px !important; background: var(--d-fill-control) !important; }
 /* usage bars and the health count in Duet's colours */
 #setRows .bar i, #setRows .u-bar i, #setRows .meter i { background: var(--d-blue) !important; }
+/* the shimmer paints with currentColor; app.css's older .shimmer set color: transparent, so "Thinking" and "Working"
+   were drawn in a transparent colour: the line showed only its chevron while the model thought */
+.shimmer { color: inherit !important; }
