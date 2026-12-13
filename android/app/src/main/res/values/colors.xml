@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#F6F6F7</color>
+    <color name="bg">#FAFAFA</color>
     <color name="text">#18181B</color>
     <color name="muted">#63636B</color>
     <color name="line">#E4E4E8</color>

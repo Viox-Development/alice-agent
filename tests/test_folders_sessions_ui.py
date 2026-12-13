@@ -86,3 +86,34 @@ def test_session_rename_and_pin_over_api(client):
     assert c.post("/api/session/rename", json={"id": "../../etc", "title": "x"}).status_code == 404
     assert c.post("/api/session/delete", json={"id": sid}).json()["ok"]
     assert sid not in sess.load_meta()
+
+
+@pytest.fixture
+def channel_client(workdir):
+    state = AppState(make_config({"brain": ["a:m"], "fast": ["a:m"], "vision": ["a:m"]}, stream=False), workdir, "auto",
+                     provider_factory=lambda pc: FakeProvider("a", lambda *a, **k: "tamam"))
+    srv = AppServer(state).start()
+    c = httpx.Client(base_url=srv.url.split("/?")[0], headers={"X-Alice-Token": state.token}, timeout=10)
+    yield c, state
+    srv.stop()
+
+
+def test_channel_is_a_named_chat_with_its_purpose_in_the_prompt(channel_client):
+    c, state = channel_client
+    r = c.post("/api/channel", json={"name": "#Uçaklar", "purpose": "Rafale ve uçuş modeli", "tint": "blue"}).json()
+    assert r["ok"] and r["id"] == state.chat.sid
+    sid = r["id"]
+    system = state.chat.agent.messages[0]["content"]
+    assert "#Uçaklar" in system and "Rafale ve uçuş modeli" in system
+    row = next(x for x in c.get("/api/sessions").json() if x["id"] == sid)
+    assert row["title"] == "Uçaklar" and row["channel"] == {"purpose": "Rafale ve uçuş modeli", "tint": "blue"}
+    # editing replaces the block instead of adding a second one
+    assert c.post("/api/channel", json={"id": sid, "name": "Uçaklar", "purpose": "Sadece Rafale"}).json()["ok"]
+    system = state.chat.agent.messages[0]["content"]
+    assert system.count("<channel>") == 1 and "Sadece Rafale" in system
+    assert c.post("/api/channel", json={"id": sid, "name": " "}).status_code == 400
+    # back to a plain chat: the block goes
+    assert c.post("/api/channel", json={"id": sid, "remove": True}).json()["ok"]
+    assert "<channel>" not in state.chat.agent.messages[0]["content"]
+    assert "channel" not in next(x for x in c.get("/api/sessions").json() if x["id"] == sid)
+    assert c.post("/api/channel", json={"id": "../../etc", "name": "x"}).status_code == 404

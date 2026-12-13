@@ -1,0 +1,2105 @@
+"use strict";
+
+/* ALICE's renderers on Duet's own markup. index.html carries Duet's interface as captured (rail, conversation, tasks
+   pane, task page) plus <template>s of its rows: a user bubble, an agent reply, a session row, a task row, a task
+   section, a meta chip, the "N steps" button and a step line. The functions below replace app.js / projects.js /
+   pane.js renderers of the same name, so every message, chat, project and task the app draws is a clone of Duet's own
+   row with ALICE's data in it. Loaded after those files and before main.js starts the app. */
+
+const DUET = { pageTask: null };
+
+function dClone(id) {
+  const t = document.getElementById(id);
+  return t ? t.content.firstElementChild.cloneNode(true) : null;
+}
+// The deepest element holding the given text node (Duet wraps labels in several spans).
+function dTextHost(root) {
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => (n.data.trim() && !n.parentElement.closest('[data-cds="Icon"], .sr-only') ? 1 : 2),
+  });
+  const n = w.nextNode();
+  return n ? n.parentElement : null;
+}
+function dAgo(ts) {
+  if (!ts) return "";
+  const s = Date.now() / 1000 - ts;
+  if (s < 60) return _("now");
+  if (s < 3600) return _("{n} min ago", { n: Math.floor(s / 60) });
+  if (s < 86400) return _("{n} h ago", { n: Math.floor(s / 3600) });
+  if (s < 7 * 86400) return _("{n} days ago", { n: Math.floor(s / 86400) });
+  if (s < 14 * 86400) return _("last week");
+  return new Date(ts * 1000).toLocaleDateString(ALICE_LOCALE, { day: "numeric", month: "short" });
+}
+function dShort(ts) {
+  if (!ts) return "";
+  const s = Date.now() / 1000 - ts;
+  if (s < 3600) return _("{n} m", { n: Math.max(1, Math.floor(s / 60)) });
+  if (s < 86400) return _("{n} h", { n: Math.floor(s / 3600) });
+  return _("{n} d", { n: Math.floor(s / 86400) });
+}
+// A ghost icon button as Duet draws them (the rail's "more" button is the model), with one of ALICE's icons.
+function dIconBtn(icon, label, onClick) {
+  const b = $("#railMore").cloneNode(true);
+  b.removeAttribute("id");
+  b.removeAttribute("data-i18n-attr");
+  b.title = label;
+  b.setAttribute("aria-label", label);
+  const ic = b.querySelector('[data-cds="Icon"]');
+  if (ic) ic.replaceWith(svg(icon, "d-svg"));
+  b.addEventListener("click", (e) => { e.stopPropagation(); onClick(e); });
+  return b;
+}
+function dActions(root, buttons) {
+  const strip = el("div", "d-acts");
+  for (const [icon, label, fn] of buttons) strip.appendChild(dIconBtn(icon, label, fn));
+  root.appendChild(strip);
+  return strip;
+}
+
+/* ================================================================== messages */
+function addUser(text, mi, images) {
+  const root = dClone("tplUser");
+  root.classList.add("turn-user", "d-turn");
+  for (const a of ["aria-posinset", "aria-setsize", "data-message-count", "data-message-position"]) root.removeAttribute(a);
+  root.dataset.say = text;
+  const bubble = root.querySelector("[aria-keyshortcuts]");
+  if (bubble) bubble.setAttribute("aria-label", _("You") + ": " + text);
+  const prose = root.querySelector('[data-slot="text"]');
+  prose.classList.add("d-user-text");
+  if (images && images.length) {
+    const th = el("div", "thumbs d-thumbs");
+    for (const src of images) {
+      const img = el("img");
+      img.src = src.startsWith("data:") ? src : "data:image/png;base64," + src;
+      img.addEventListener("click", () => showImage(img.src));
+      th.appendChild(img);
+    }
+    prose.appendChild(th);
+  }
+  prose.appendChild(document.createTextNode(text));
+  const time = root.querySelector('[data-slot="time"]');
+  if (time) time.textContent = new Date().toLocaleTimeString(ALICE_LOCALE, { hour: "2-digit", minute: "2-digit" });
+  const acts = [[IC.copy, _("Copy"), () => copyText(text)]];
+  if (mi !== undefined && mi !== null) {
+    acts.push([IC.edit, _("Edit"), () => editInline(root, text, mi)]);
+    acts.push([IC.rewind, _("Rewind"), () => rewindTo(mi, false)]);
+    (bubble || prose).addEventListener("dblclick", () => editInline(root, text, mi));
+  }
+  dActions(root, acts).classList.add("d-acts-user");
+  return add(root, true);
+}
+
+function dAgent() {
+  const root = dClone("tplAgent");
+  root.classList.add("turn-ai", "d-turn");
+  for (const a of ["aria-posinset", "aria-setsize", "data-message-count", "data-message-position"]) root.removeAttribute(a);
+  const sheet = root.querySelector("[data-reply-sheet]");
+  if (sheet) {
+    sheet.style.removeProperty("width");
+    sheet.removeAttribute("data-fits-words");
+    // one reply = one sheet: rounded at both ends, as Duet draws a lone reply
+    sheet.setAttribute("data-reply-sheet-opens", "");
+    sheet.setAttribute("data-reply-sheet-ends", "");
+  }
+  const prose = root.querySelector('[data-slot="text"]');
+  return { root, prose, sheet };
+}
+function ensureAi() {
+  if (S.cur) return S.cur;
+  hideWorking();
+  const { root, prose, sheet } = dAgent();
+  add(root);
+  S.cur = { root, prose, sheet, text: "", thought: null, tStart: 0, raf: false };
+  return S.cur;
+}
+function addAiStatic(text) {
+  const { root, prose } = dAgent();
+  setMd(prose, text);
+  aiActions(root, text, "");
+  add(root);
+}
+function aiActions(root, text, source) {
+  const strip = dActions(root, [
+    [IC.copy, _("Copy"), () => copyText(text)],
+    [IC.down, _("Didn't like it"), () => dDislike(root, strip, text)],
+  ]);
+  if (source) strip.appendChild(el("span", "d-source text-caption text-secondary", source));
+}
+function dDislike(root, strip, text) {
+  if (strip.querySelector(".fb-note")) return;
+  let say = "";
+  for (let n = root.previousElementSibling; n; n = n.previousElementSibling) {
+    if (n.classList.contains("turn-user")) { say = n.dataset.say || ""; break; }
+  }
+  const note = el("input", "fb-note");
+  note.type = "text";
+  note.placeholder = _("What didn't you like? (optional) Enter");
+  const send = () => api("/api/feedback", { say, reply: text, note: note.value.trim() }).then((r) => {
+    note.remove();
+    toast(r && r.ok ? _("Saved, we'll work on it") : _("could not save"));
+  });
+  note.addEventListener("keydown", (e) => { if (e.key === "Enter") send(); if (e.key === "Escape") note.remove(); });
+  strip.appendChild(note);
+  note.focus();
+}
+function onThinking(t) {
+  const c = ensureAi();
+  if (!c.thought) {
+    const d = el("details", "thought d-thought");
+    const sum = el("summary", "text-footnote text-secondary");
+    sum.append(svg(IC.chev), el("span", "shimmer", _("Thinking")));
+    const body = el("div", "tbody text-footnote text-secondary");
+    d.append(sum, body);
+    const at = c.sheet || c.prose;
+    at.parentNode.insertBefore(d, at);
+    c.thought = { d, sum, body, text: "" };
+    c.tStart = performance.now();
+  }
+  c.thought.text += t;
+  c.thought.body.textContent = c.thought.text;
+  toBottom();
+}
+
+// While a turn runs: Duet's quiet status line instead of a card.
+function showWorking(label) {
+  if (S.working) { S.working.querySelector(".lbl").textContent = label; return; }
+  const w = el("div", "working d-working text-footnote text-secondary");
+  w.appendChild(el("span", "lbl shimmer", label));
+  const secs = el("span", "secs");
+  w.appendChild(secs);
+  const t0 = S.turnStart || performance.now();
+  w._timer = setInterval(() => {
+    const s = Math.round((performance.now() - t0) / 1000);
+    secs.textContent = s >= 3 ? " · " + fmtSecs(s) : "";
+  }, 1000);
+  S.working = add(w);
+}
+
+// Tool calls: Duet folds the work into one quiet "N steps" line; the rows open under it.
+function makeSteps() {
+  const box = el("div", "steps d-steps collapsed");
+  const head = dClone("tplStepsBtn");
+  head.classList.add("steps-head");
+  const label = dTextHost(head);
+  label.textContent = _("Working");
+  const meta = el("span", "d-steps-meta");
+  label.after(meta);
+  head.setAttribute("aria-expanded", "false");
+  head.addEventListener("click", () => {
+    box.classList.toggle("collapsed");
+    head.setAttribute("aria-expanded", String(!box.classList.contains("collapsed")));
+  });
+  const body = el("div", "steps-body");
+  box.append(head, body);
+  box._t = label; box._meta = meta; box._body = body; box._t0 = performance.now();
+  return box;
+}
+function updateSteps(box) {
+  if (!box || !box._body) return;
+  const tools = Array.from(box._body.querySelectorAll(".tool"));
+  const running = tools.filter((x) => x.classList.contains("running")).length;
+  const errs = tools.filter((x) => x.classList.contains("err")).length;
+  box.classList.toggle("running", running > 0);
+  box.classList.toggle("has-err", errs > 0);
+  box._t.textContent = tools.length === 1 ? _("1 step") : _("{n} steps", { n: tools.length });
+  box._t.classList.toggle("shimmer", running > 0);
+  const parts = [];
+  if (errs) parts.push(_("{n} errors", { n: errs }));
+  if (!running && box._t1 && box._t1 > box._t0) parts.push(fmtDur((box._t1 - box._t0) / 1000));
+  box._meta.textContent = parts.length ? " · " + parts.join(" · ") : "";
+}
+function collapseSteps() {
+  for (const b of $$(".steps")) {
+    if (b._done) continue;
+    b._done = true;
+    if (!PREFS.verbose) b.classList.add("collapsed");
+  }
+}
+
+/* ================================================================== rail: sessions and channels */
+function drawSessions() {
+  const nav = $("#sessions");
+  nav.replaceChildren();
+  const q = ($("#sessSearch").value || "").trim().toLocaleLowerCase(ALICE_LOCALE);
+  const f = DUET.filter || "all";
+  const runningNow = new Set(S.status.running || []);
+  const rows = (S.sessions || []).filter((s) => !q || (s.title + " " + s.cwd).toLocaleLowerCase(ALICE_LOCALE).includes(q))
+    .filter((s) => f === "all" || (f === "running" && (runningNow.has(s.id) || (s.id === S.sid && S.busy)))
+      || (f === "pinned" && s.pinned) || (f === "here" && s.cwd === S.status.cwd));
+  if (!rows.length) {
+    nav.appendChild(el("li", "side-empty text-footnote text-secondary", q ? _("No matching chats") : _("No chats yet")));
+    drawChatTitle();
+    return;
+  }
+  const ordered = [...rows.filter((s) => s.pinned), ...rows.filter((s) => !s.pinned)];
+  const shown = DUET.allSessions || q ? ordered : ordered.slice(0, 12);
+  const running = new Set(S.status.running || []);
+  for (const s of shown) {
+    const li = dClone("tplSess");
+    const a = li.querySelector('[data-part="rail-session-row"]');
+    a.classList.add("sess");
+    a.dataset.id = s.id;
+    a.tabIndex = 0;
+    a.setAttribute("role", "button");
+    a.setAttribute("aria-label", s.title || _("(empty)"));
+    a.title = `${s.title}\n${s.cwd}`;
+    const tips = a.querySelectorAll('[data-cds="OverflowTooltip"]');
+    const title = tips[0].querySelector("span");
+    title.textContent = s.title || _("(empty)");
+    title.classList.add("st");
+    const folder = (s.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "";
+    const sub = tips[1].firstElementChild;
+    sub.replaceChildren();
+    const state = el("span", running.has(s.id) ? "text-tint-blue" : "", running.has(s.id) ? _("Working") : dAgo(s.updated));
+    sub.append(state, document.createTextNode(folder ? " · " + folder : ""));
+    const dot = a.querySelector('[data-part="new-dot"]');
+    if (dot) dot.hidden = !s.unread;
+    const more = dIconBtn(IC.more, _("Chat actions"), () => sessionMenu(more, s));
+    more.classList.add("d-row-more");
+    a.appendChild(more);
+    a.addEventListener("click", () => resume(s.id));
+    a.addEventListener("keydown", (e) => { if (e.key === "Enter") resume(s.id); if (e.key === "F2") renameSession(s); });
+    a.addEventListener("dblclick", (e) => { e.preventDefault(); renameSession(s); });
+    nav.appendChild(li);
+  }
+  const all = $("#sessAll");
+  if (all) all.hidden = rows.length <= 12 || !!q;
+  markSessions();
+  drawChatTitle();
+}
+function markSessions() {
+  const running = new Set(S.status.running || []);
+  $$(".sess").forEach((b) => {
+    const on = b.dataset.id === S.status.session;
+    b.classList.toggle("active", on);
+    if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    b.classList.toggle("running", running.has(b.dataset.id));
+  });
+}
+
+// Duet's channels: chats kept for one topic (name, purpose, colour). ALICE's projects are work, so they are in Tasks
+// and Create; the rail lists the channel chats (dDrawChannels, below).
+function drawProjects() {
+  const rows = S.projects || [];
+  const dot = $("#projDot");
+  if (dot) dot.hidden = !rows.some((p) => p.questions || (p.members || []).some((m) => m.status === "review"));
+  // only redraw Create's tiles here: showProjects() would load the projects again, whose arrival calls this again
+  if (app.classList.contains("create-max")) drawCreate();
+  dDrawChannels();
+}
+
+/* ================================================================== tasks pane and task page */
+const D_RING = { needs: "text-tint-yellow", err: "text-tint-red", run: "text-tint-blue", ready: "text-tint-green",
+  idle: "text-secondary", off: "text-secondary" };
+function drawPane() {
+  const list = $("#tpList");
+  if (!list) return;
+  const box = $("#tasksPane");
+  for (const t of box.querySelectorAll("[data-tp]")) {
+    const on = t.dataset.tp === PANE.tab;
+    t.setAttribute("aria-selected", String(on));
+    if (on) { t.setAttribute("data-active", ""); t.setAttribute("data-composite-item-active", ""); }
+    else { t.removeAttribute("data-active"); t.removeAttribute("data-composite-item-active"); }
+  }
+  list.replaceChildren();
+  let rows = paneRows();
+  if (PANE.tab === "needs") rows = rows.filter((r) => r.kind === "needs" || r.kind === "err");
+  if (PANE.tab === "scheduled") rows = rows.filter((r) => r.scheduled);
+  if (!rows.length) {
+    list.appendChild(el("li", "d-empty text-footnote text-secondary", TASKS ? (PANE.tab === "all"
+      ? _("No tasks yet. Write one above and ALICE keeps doing it in the background.") : _("Nothing here.")) : "…"));
+  }
+  for (const [gid, title] of [["now", _("Important")], ["later", _("Can wait")]]) {
+    const part = rows.filter((r) => r.group === gid);
+    if (!part.length) continue;
+    const sec = dClone("tplTaskSec");
+    const btn = sec.querySelector('[data-part="tasks-pane-section"]');
+    const spans = btn.querySelector("span").children;
+    spans[0].textContent = title;
+    spans[1].textContent = "· " + part.length;
+    if (spans[2]) spans[2].textContent = _("{n} tasks", { n: part.length });
+    const open = !PANE.closed[gid];
+    btn.setAttribute("aria-expanded", String(open));
+    const chev = btn.querySelector('[data-cds="Icon"]');
+    if (chev) { if (open) chev.setAttribute("data-open", ""); else chev.removeAttribute("data-open"); }
+    btn.addEventListener("click", () => { PANE.closed[gid] = !PANE.closed[gid]; drawPane(); });
+    list.appendChild(sec);
+    if (open) for (const r of part) list.appendChild(paneRow(r));
+  }
+  if (DUET.pageTask) {
+    const r = paneRows().find((x) => x.key === DUET.pageTask);
+    if (r) taskPage(r); else closeTaskPage();
+  }
+}
+function paneRow(r) {
+  const li = dClone("tplTaskRow");
+  li.querySelector('[data-part="task-title"]').textContent = r.title || _("(untitled)");
+  li.querySelector('[data-part="task-ago"]').textContent = r.ago ? dShort(r.ago) : "";
+  const meta = li.querySelector('[data-part="line-meta"]');
+  const lead = meta.querySelector('[data-part="needs-you"]');
+  lead.textContent = r.meta[0] + (r.meta[1] ? " ·" : "");
+  lead.className = "shrink-0 " + (D_RING[r.kind] === "text-secondary" ? "text-secondary" : D_RING[r.kind]);
+  meta.querySelector('[data-cuts="line"]').textContent = r.meta[1] || "";
+  const ring = li.querySelector('svg[data-part="task-state-icon"]');
+  if (ring) {
+    ring.setAttribute("class", "size-5 shrink-0 " + D_RING[r.kind]);
+    const arc = ring.querySelectorAll("circle")[1];
+    if (arc) arc.setAttribute("stroke-dasharray", r.kind === "run" ? "0.3 1" : r.kind === "idle" || r.kind === "off" ? "0 1" : "1 1");
+  }
+  const tick = li.querySelector('[data-part="task-state-tick"]');
+  if (tick) { tick.setAttribute("aria-label", _("Run now")); tick.addEventListener("click", (e) => { e.stopPropagation(); if (r.task) taskCall("run", { id: r.task.id }).then(taskAfter(_("started"))); }); }
+  const open = li.querySelector('[data-part="line-open"]');
+  open.setAttribute("aria-label", [r.title, r.meta[0], r.meta[1]].filter(Boolean).join(", "));
+  open.setAttribute("role", "button");
+  open.tabIndex = 0;
+  if (DUET.pageTask === r.key) open.setAttribute("aria-current", "page");
+  const go = () => taskPage(r);
+  open.addEventListener("click", go);
+  open.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+  const menu = li.querySelector('[data-part="task-menu"]');
+  if (menu) {
+    menu.removeAttribute("id");
+    menu.setAttribute("aria-label", _("More"));
+    menu.addEventListener("click", (e) => { e.stopPropagation(); if (r.task) taskLog(r.task.id); else taskPage(r); });
+  }
+  return li;
+}
+function dMeta(text, cls) {
+  const m = dClone("tplMeta");
+  const last = m.lastElementChild;
+  last.textContent = text;
+  last.className = cls || "";
+  return m;
+}
+function taskPage(r) {
+  DUET.pageTask = r.key;
+  const pg = $("#taskPage");
+  pg.hidden = false;
+  app.classList.add("task-page-open");
+  const under = $("#tasksPaneWrap [data-under-page]");
+  if (under) under.inert = true;
+  $("#tpPageTitle").textContent = r.title || _("(untitled)");
+  $("#tpOvTitle").textContent = r.title || _("(untitled)");
+  const x = r.task || {}, a = r.approval || {};
+  $("#tpOvBody").textContent = a.body || x.responsibility || x.description || x.last_result || "";
+  const metaRow = $("#tpOvMetaRow");
+  metaRow.replaceChildren(dMeta(r.meta[0], D_RING[r.kind] === "text-secondary" ? "" : D_RING[r.kind]));
+  if (r.ago) metaRow.appendChild(dMeta(_("updated {ago}", { ago: dAgo(r.ago) })));
+  if (x.when) metaRow.appendChild(dMeta(x.when));
+  const steps = $("#tpSteps");
+  steps.replaceChildren();
+  const lines = [];
+  if (x.last_result) lines.push([x.name || r.title, x.last_result]);
+  if (a.action) lines.push([_("Done if you approve"), a.action]);
+  for (const [head, res] of lines) {
+    const li = dClone("tplStepLi");
+    const t = dTextHost(li);
+    if (t) t.textContent = head;
+    const p = li.querySelector('[data-part="step-result"] p');
+    if (p) p.textContent = res;
+    for (const sr of li.querySelectorAll(".sr-only")) sr.remove();
+    steps.appendChild(li);
+  }
+  $("#tpStepsBox").hidden = !lines.length;
+  const extra = $("#tpExtra");
+  extra.replaceChildren();
+  if (r.approval) extra.appendChild(decisionCard(r.approval));
+  drawPaneMarks();
+}
+function drawPaneMarks() {
+  for (const o of $$('#tpList [data-part="line-open"]')) o.removeAttribute("aria-current");
+}
+function closeTaskPage() {
+  DUET.pageTask = null;
+  $("#taskPage").hidden = true;
+  app.classList.remove("task-page-open");
+  const under = $("#tasksPaneWrap [data-under-page]");
+  if (under) under.inert = false;
+}
+
+// ALICE's thinking / permission menus anchor on their own (hidden) composer buttons; open them at the chevron.
+function dMenuFrom(sel, fn) {
+  const b = $(sel);
+  if (!b) return fn();
+  b.getBoundingClientRect = () => $("#composerMore").getBoundingClientRect();
+  try { fn(); } finally { delete b.getBoundingClientRect; }
+}
+
+/* ================================================================== settings: Duet's settings window */
+// Rows, segmented controls and switches are clones of the ones in Duet's settings; ui.js builds every settings page
+// with setRow() and segmented(), so overriding those two puts each page into Duet's own rows.
+function dSegThumb(seg) {
+  const on = seg.querySelector('[role="radio"][aria-checked="true"]');
+  const thumb = seg.querySelector("[data-flip-at]");
+  if (!thumb) return;
+  if (!on || !on.offsetWidth) { thumb.style.visibility = "hidden"; return; }
+  thumb.style.width = on.offsetWidth + "px";
+  thumb.style.transform = `translateX(${on.offsetLeft}px)`;
+  thumb.style.visibility = "inherit";
+}
+function dSwitch(on, onPick) {
+  const sw = dClone("tplSetSw");
+  const set = (v) => {
+    sw.setAttribute("aria-checked", String(v));
+    for (const x of [sw, ...sw.querySelectorAll("span")]) { if (v) x.setAttribute("data-checked", ""); else x.removeAttribute("data-checked"); }
+  };
+  set(on);
+  sw.tabIndex = 0;
+  const flip = () => { const v = sw.getAttribute("aria-checked") !== "true"; set(v); onPick(v); };
+  sw.addEventListener("click", flip);
+  sw.addEventListener("keydown", (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); flip(); } });
+  return sw;
+}
+function segmented(options, value, onPick) {
+  const keys = options.map(([k]) => String(k)).sort().join(",");
+  if (options.length === 2 && keys === "0,1") return dSwitch(String(value) === "1", (v) => onPick(v ? "1" : "0"));
+  const seg = dClone("tplSeg");
+  const box = seg.querySelector(".contents .contents") || seg;
+  for (const [k, label] of options) {
+    const o = dClone("tplSegOpt");
+    o.textContent = label;
+    const on = k === value;
+    o.setAttribute("aria-checked", String(on));
+    if (on) { o.setAttribute("data-checked", ""); o.removeAttribute("data-unchecked"); }
+    else { o.setAttribute("data-unchecked", ""); o.removeAttribute("data-checked"); }
+    o.tabIndex = on ? 0 : -1;
+    o.addEventListener("click", () => {
+      onPick(k);
+      for (const x of box.querySelectorAll('[role="radio"]')) {
+        const me = x === o;
+        x.setAttribute("aria-checked", String(me));
+        if (me) { x.setAttribute("data-checked", ""); x.removeAttribute("data-unchecked"); }
+        else { x.setAttribute("data-unchecked", ""); x.removeAttribute("data-checked"); }
+      }
+      dSegThumb(seg);
+    });
+    box.appendChild(o);
+  }
+  requestAnimationFrame(() => dSegThumb(seg));
+  return seg;
+}
+function setRow(title, sub, control) {
+  const r = dClone("tplSetRow");
+  r.querySelector(".settings-row-title").textContent = title;
+  const desc = r.querySelector("[data-settings-desc]");
+  if (sub) desc.textContent = sub; else desc.remove();
+  const ctl = r.querySelector("[data-settings-control]");
+  if (control) ctl.appendChild(control);
+  return r;
+}
+// ALICE's own text buttons inside a settings page become Duet's settings button; the click goes to the original.
+function dSetButtons(root) {
+  for (const b of root.querySelectorAll("button.btn")) {
+    if (b.closest("[data-cds]") || b.dataset.dDone) continue;
+    b.dataset.dDone = "1";
+    const d = dClone("tplSetBtn");
+    const label = dTextHost(d) || d.lastElementChild;
+    if (label) label.textContent = b.textContent.trim();
+    d.disabled = b.disabled;
+    d.addEventListener("click", (e) => { e.stopPropagation(); b.click(); });
+    b.hidden = true;
+    b.after(d);
+  }
+}
+const SET_ORDER = ["general", "models", "voice", "tools", "memory", "assistant", "auto", "notes", "logs", "connect", "apikeys",
+  "health", "system", "setup", "usage", "keys"];
+const _showSettings = showSettings;
+showSettings = async function (tab) {  // eslint-disable-line no-func-assign
+  tab = tab || "general";
+  const back = DUET.lastSec || "chat";
+  await _showSettings(tab);
+  const pane = $("#pageView .set-pane");
+  const rows = $("#setRows");
+  rows.replaceChildren();
+  if (pane) {
+    const tabs = pane.querySelector(".page-tabs");
+    if (tabs) tabs.remove();
+    const h2 = pane.querySelector(":scope > h2");
+    $("#setTitle").textContent = h2 ? h2.textContent : "";
+    if (h2) h2.remove();
+    rows.appendChild(pane);
+    dSetButtons(pane);
+  }
+  // the page under the window stays what it was
+  goSection(back);
+  const labels = Object.fromEntries(SETTINGS_TABS.map(([k, l, i]) => [k, [l, i]]));
+  const nav = $("#setNav");
+  nav.replaceChildren();
+  for (const k of SET_ORDER) {
+    if (!labels[k]) continue;
+    const li = dClone(k === tab ? "tplSetOn" : "tplSetOff");
+    const b = li.querySelector("button");
+    const ic = b.querySelector('[data-cds="Icon"]');
+    if (ic) { ic.textContent = ""; ic.appendChild(svg(labels[k][1], "d-svg")); }
+    const t = b.querySelector(".truncate") || dTextHost(b);
+    if (t) t.textContent = labels[k][0];
+    b.dataset.tab = k;
+    b.addEventListener("click", () => showSettings(k));
+    nav.appendChild(li);
+  }
+  dFilterSet();
+  $("#setLayer").hidden = false;
+  requestAnimationFrame(() => rows.querySelectorAll('[data-cds="SegmentedControl"]').forEach(dSegThumb));
+};
+function dFilterSet() {
+  const q = ($("#setSearch").value || "").trim().toLocaleLowerCase(ALICE_LOCALE);
+  for (const li of $("#setNav").children) li.hidden = !!q && !li.textContent.toLocaleLowerCase(ALICE_LOCALE).includes(q);
+  for (const r of $("#setRows").querySelectorAll("[data-settings-row]")) r.hidden = !!q && !r.textContent.toLocaleLowerCase(ALICE_LOCALE).includes(q);
+}
+function closeSettingsWindow() { $("#setLayer").hidden = true; }
+
+/* ================================================================== search window (the rail's search button) */
+const FIND = { items: [], shown: [], sel: 0 };
+const FIND_GLYPH = { chat: "", chan: "#", task: "", page: "" };
+function findItems() {
+  // Duet's "Go to a channel, task or page": channels, tasks (ALICE's projects among them), sessions, pages. ALICE's
+  // commands (theme, model, mode, compact...) are found here too once you type: Ctrl+K is this window, nothing is lost.
+  const items = [];
+  for (const c of dChannels()) items.push({ kind: "chan", tint: c.channel.tint, label: c.title || _("(untitled)"), go: () => resume(c.id) });
+  for (const r of (typeof paneRows === "function" ? paneRows() : [])) {
+    items.push({ kind: "task", label: r.title || _("(untitled)"), note: r.kind === "needs" ? r.meta[0] : "", go: () => { paneOpen(true); taskPage(r); } });
+  }
+  for (const s of (S.sessions || []).filter((x) => !x.channel)) items.push({ kind: "chat", label: s.title || _("(empty)"), go: () => resume(s.id) });
+  items.push({ kind: "page", label: _("Everything"), go: () => goSection("chat") });
+  items.push({ kind: "page", label: _("Tasks"), go: () => goSection("tasks") });
+  items.push({ kind: "page", label: _("Create"), go: () => goSection("projects") });
+  items.push({ kind: "page", label: _("New channel"), go: () => dChannelDialog(null) });
+  for (const [k, l] of SETTINGS_TABS) items.push({ kind: "page", label: l, go: () => showSettings(k) });
+  for (const a of paletteItems()) {
+    if (a.group === _("Chats") || a.group === _("Go to")) continue;
+    items.push({ kind: "action", group: a.group, label: a.label, hint: a.hint || "", key: a.key || "", go: a.run, onlyAsked: true });
+  }
+  return items;
+}
+const FIND_KIND = () => ({ chat: _("Session"), chan: _("Channel"), task: _("Task"), page: _("Page"), action: _("Command") });
+function drawFind() {
+  const q = $("#findInput").value.trim().toLocaleLowerCase(ALICE_LOCALE);
+  const hit = (it) => (it.label + " " + (it.group || "") + " " + (it.hint || "")).toLocaleLowerCase(ALICE_LOCALE).includes(q);
+  FIND.shown = FIND.items.filter((it) => (q ? hit(it) : !it.onlyAsked)).slice(0, 50);
+  FIND.sel = Math.min(FIND.sel, Math.max(0, FIND.shown.length - 1));
+  const ul = $("#findList");
+  ul.replaceChildren();
+  const kinds = FIND_KIND();
+  FIND.shown.forEach((it, i) => {
+    const li = dClone("tplFind");
+    const on = i === FIND.sel;
+    li.setAttribute("aria-selected", String(on));
+    if (on) { li.setAttribute("data-highlighted", ""); li.classList.add("bg-fill-ghost-selected", "text-primary"); li.classList.remove("text-secondary"); }
+    else { li.removeAttribute("data-highlighted"); li.classList.remove("bg-fill-ghost-selected", "text-primary"); li.classList.add("text-secondary"); }
+    const ic = li.querySelector('[data-cds="Icon"]');
+    if (ic && it.kind === "chan") ic.replaceWith(dChanToken(it.tint));
+    else if (ic) ic.textContent = FIND_GLYPH[it.kind] || FIND_GLYPH.page;
+    const t = li.querySelector(".truncate");
+    t.title = it.label;
+    t.firstElementChild.textContent = it.label;
+    const kind = li.querySelector('[data-part="thread-picker-kind"]');
+    if (kind) kind.lastChild.textContent = it.kind === "action" ? (it.key ? it.group + " · " + it.key : it.group) : kinds[it.kind];
+    if (it.note) {
+      const n = el("span", "shrink-0 text-tint-yellow");
+      n.append(el("span", "text-secondary", "· "), document.createTextNode(it.note));
+      t.after(n);
+    }
+    li.setAttribute("aria-label", [it.label, it.note, kinds[it.kind]].filter(Boolean).join(", "));
+    li.addEventListener("mousemove", () => { if (FIND.sel !== i) { FIND.sel = i; drawFind(); } });
+    li.addEventListener("click", () => pickFind(i));
+    ul.appendChild(li);
+  });
+  if (!FIND.shown.length) ul.appendChild(el("li", "px-3 py-2 text-body text-secondary", _("No results")));
+}
+function openFind() {
+  FIND.items = findItems();
+  FIND.sel = 0;
+  $("#findInput").value = "";
+  $("#findLayer").hidden = false;
+  drawFind();
+  setTimeout(() => $("#findInput").focus(), 0);
+}
+function closeFind() { $("#findLayer").hidden = true; }
+function pickFind(i) {
+  const it = FIND.shown[i];
+  closeFind();
+  if (it) it.go();
+}
+
+/* ================================================================== dictation */
+const DICT = { rec: null, chunks: [] };
+async function dDictate() {
+  const mic = $("#micBtn");
+  if (DICT.rec) { DICT.rec.stop(); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) { toast(_("The microphone can't be used: {error}", { error: e.message || e.name })); return; }
+  DICT.chunks = [];
+  const rec = new MediaRecorder(stream);
+  DICT.rec = rec;
+  mic.classList.add("d-recording");
+  rec.ondataavailable = (e) => { if (e.data.size) DICT.chunks.push(e.data); };
+  rec.onstop = async () => {
+    stream.getTracks().forEach((t) => t.stop());
+    DICT.rec = null;
+    mic.classList.remove("d-recording");
+    const blob = new Blob(DICT.chunks, { type: rec.mimeType || "audio/webm" });
+    if (!blob.size) return;
+    toast(_("Transcribing…"));
+    const b64 = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.readAsDataURL(blob); });
+    const r = await api("/api/transcribe", { audio: b64, mime: blob.type });
+    if (!r || !r.ok || !r.text) { toast((r && r.error) || _("Couldn't make out the audio")); return; }
+    input.value = (input.value ? input.value.replace(/\s*$/, " ") : "") + r.text;
+    autosize();
+    input.focus();
+  };
+  rec.start();
+  toast(_("Listening… press the microphone again to stop"));
+}
+
+/* ================================================================== wiring */
+// The rail's list title stays "Channels" whichever section is open (Duet's rail doesn't change).
+const _markSection = markSection;
+markSection = function (sec) {  // eslint-disable-line no-func-assign
+  _markSection(sec);
+  if (!(sec in SECTIONS)) DUET.lastSec = sec;
+  // Duet's rail marks the open page with aria-current and its selected-row look
+  for (const b of document.querySelectorAll("[data-sec].df-link-card")) {
+    const on = b.dataset.sec === sec;
+    if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    const li = b.closest("li");
+    if (li) li.className = "group/row relative rounded-lg hover:layers-1-fill-ghost-hover forced-colors:after:hidden"
+      + (on ? " current-nav-row bg-fill-ghost-selected" : "");
+  }
+  $("#sideTitle").textContent = _("Channels");
+};
+
+(() => {
+  $("#sideTitle").textContent = _("Channels");
+  const box = $("#tasksPane");
+  for (const t of box.querySelectorAll("[data-tp]")) {
+    t.addEventListener("click", () => { PANE.tab = t.dataset.tp; drawPane(); });
+  }
+  const form = $("#tpAdd").closest("form");
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const v = $("#tpAdd").value.trim();
+    if (!v) return;
+    $("#tpAdd").value = "";
+    dQuickTask(v);
+  });
+  // Settings window: ✕, Escape and a click outside close it; its search filters the list and the rows.
+  $("#setClose").addEventListener("click", closeSettingsWindow);
+  $("#setSearch").addEventListener("input", dFilterSet);
+  $("#setLayer").addEventListener("mousedown", (e) => { if (!e.target.closest("#setDlg")) closeSettingsWindow(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("#setLayer").hidden && $("#overlay").hidden && $("#menu").hidden) { e.stopPropagation(); closeSettingsWindow(); }
+  }, true);
+  // Duet's pane toggle (the ✕ at the pane's top, Ctrl+Alt+.) closes ALICE's tasks pane
+  for (const tg of document.querySelectorAll('[aria-keyshortcuts="Control+Alt+."]')) {
+    tg.setAttribute("aria-label", _("Close the pane"));
+    tg.title = _("Close the pane");
+    tg.addEventListener("click", () => dPaneClose());
+  }
+  // its "Add" button is enabled only while there is text, as in Duet
+  const addBtn = form.querySelector('button[aria-label="Add"], button[type="submit"]');
+  if (addBtn) {
+    const sync = () => { addBtn.disabled = !$("#tpAdd").value.trim(); };
+    $("#tpAdd").addEventListener("input", sync);
+    form.addEventListener("submit", () => setTimeout(sync));
+  }
+  const close = $("#tasksPaneWrap").querySelector('[aria-label="Kapat"], [aria-label="Close"]');
+  if (close) { close.setAttribute("aria-label", _("Close")); close.addEventListener("click", () => paneOpen(false)); }
+  $("#tpBack").addEventListener("click", closeTaskPage);
+  $("#tpChat").addEventListener("click", () => { closeTaskPage(); goSection("chat"); });
+  $("#tpDone").addEventListener("click", () => {
+    const r = paneRows().find((x) => x.key === DUET.pageTask);
+    if (r && r.task) taskCall("run", { id: r.task.id }).then(taskAfter(_("started")));
+  });
+  $("#tpMenu") && $("#tpMenu").addEventListener("click", () => {
+    const r = paneRows().find((x) => x.key === DUET.pageTask);
+    if (r && r.task) taskLog(r.task.id);
+  });
+  const reply = $("#tpReply");
+  reply.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.shiftKey) return;
+    e.preventDefault();
+    const v = reply.value.trim();
+    const r = paneRows().find((x) => x.key === DUET.pageTask);
+    if (!v || !r) return;
+    reply.value = "";
+    if (r.approval) taskCall("answer", { id: r.approval.id, decision: "reply", reply: v }).then(taskAfter(_("answer sent")));
+    else if (r.task) taskDialog(Object.assign({}, r.task, { responsibility: (r.task.responsibility || "") + "\n" + v }));
+  });
+
+  // Rail: "New channel" = new project, the filter button opens the search, "Show all" lists every session.
+  $("#newProjectRow").addEventListener("click", () => dChannelDialog(null));
+  // Filter: Duet's "Status" menu; ALICE filters the session list by what the chat is doing.
+  $("#railFilter").addEventListener("click", (e) => {
+    e.stopPropagation();
+    openMenu($("#railFilter"), (m) => {
+      const pick = (v) => { DUET.filter = v; $("#railFilter").toggleAttribute("aria-pressed", v !== "all"); drawSessions(); };
+      const cur = DUET.filter || "all";
+      menuItem(m, cur === "all" ? IC.check : IC.list, _("All chats"), "", () => pick("all"));
+      menuItem(m, cur === "running" ? IC.check : IC.bolt, _("Working now"), "", () => pick("running"));
+      menuItem(m, cur === "pinned" ? IC.check : IC.pin, _("Pinned"), "", () => pick("pinned"));
+      menuItem(m, cur === "here" ? IC.check : IC.folder, _("This folder"), "", () => pick("here"));
+    }, "left", true);
+  });
+  $("#sessAll").addEventListener("click", () => {
+    DUET.allSessions = !DUET.allSessions;
+    const t = dTextHost($("#sessAll"));
+    if (t) t.textContent = DUET.allSessions ? _("Show less") : _("Show all");
+    drawSessions();
+  });
+  // The rail's search button opens Duet's search window: chats, channels, tasks and pages in one list.
+  $("#sessSearchBtn").addEventListener("click", openFind);
+  $("#findInput").addEventListener("input", () => { FIND.sel = 0; drawFind(); });
+  $("#findInput").addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); FIND.sel = Math.min(FIND.sel + 1, FIND.shown.length - 1); drawFind(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); FIND.sel = Math.max(FIND.sel - 1, 0); drawFind(); }
+    else if (e.key === "Enter") { e.preventDefault(); pickFind(FIND.sel); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeFind(); }
+  });
+  $("#findLayer").addEventListener("mousedown", (e) => { if (!e.target.closest("#findDlg")) closeFind(); });
+  // Duet's microphone: record, the computer transcribes (/api/transcribe), the text goes into the composer.
+  const mic = $("#micBtn").querySelector("button:not(#composerMore)");
+  if (mic) mic.addEventListener("click", dDictate);
+  $("#railMore").addEventListener("click", (e) => {
+    e.stopPropagation();
+    openMenu($("#railMore"), (m) => {
+      menuItem(m, IC.bolt, _("Automations"), _("Rules, notes, logs"), () => goSection("auto"));
+      menuItem(m, IC.term, _("System"), _("Core, assistant, voice"), () => goSection("system"));
+      menuItem(m, IC.plug, _("Connections"), _("Services and keys"), () => goSection("connect"));
+    }, "left", true);
+  });
+  // The microphone's chevron: model, thinking and permission mode, which Duet keeps out of the composer.
+  $("#composerMore").addEventListener("click", (e) => {
+    e.stopPropagation();
+    openMenu($("#composerMore"), (m) => {
+      menuItem(m, IC.spark, _("Model"), $("#modelBtn") ? $("#modelBtn").textContent.trim() : "", () => modelMenu($("#composerMore")));
+      menuItem(m, IC.brain, _("Thinking"), $("#thinkBtn") ? $("#thinkBtn").textContent.trim() : "", () => dMenuFrom("#thinkBtn", thinkMenu));
+      menuItem(m, IC.shield, _("Permissions"), $("#modeBtn") ? $("#modeBtn").textContent.trim() : "", () => dMenuFrom("#modeBtn", modeMenu));
+    }, "right", false);
+  });
+})();
+
+/* ================================================================== Tasks page = Duet's maximized tasks pane */
+// Duet has no separate Tasks page: "Tasks" in the rail maximizes the tasks pane, with the open task beside the list.
+const _markSectionTasks = markSection;
+markSection = function (sec) {  // eslint-disable-line no-func-assign
+  const was = app.classList.contains("tasks-max");
+  _markSectionTasks(sec);
+  const on = sec === "tasks";
+  if (on && !was) DUET.paneWas = app.classList.contains("tasks-open");
+  app.classList.toggle("tasks-max", on);
+  const lay = $('[data-part="tabs-column"]');
+  if (lay) lay.dataset.pane = on ? "maximized" : "open";
+  if (on) {
+    app.classList.add("tasks-open");
+    app.classList.remove("in-page");
+    $("#pageView").hidden = true;
+  } else if (was) {
+    app.classList.toggle("tasks-open", !!DUET.paneWas);
+    closeTaskPage();
+    drawPaneMarks();
+  }
+};
+showTasks = async function () {  // eslint-disable-line no-func-assign
+  if (S.proj) closeProject();
+  markSection("tasks");
+  dTaskEmpty();
+  await loadTasks();
+  drawPane();
+  if (!DUET.pageTask) { const first = paneRows().find((x) => !x.project); if (first) taskPage(first); }
+};
+drawTasks = function () {  // eslint-disable-line no-func-assign
+  if (app.classList.contains("tasks-open")) drawPane();
+};
+function dTaskEmpty() {
+  if ($("#tpEmpty")) return;
+  const box = el("div", "");
+  box.id = "tpEmpty";
+  box.append(el("p", "text-body font-medium text-primary", _("No task open")),
+    el("p", "text-footnote text-secondary", _("Pick a task on the left, or write a new one above the list.")));
+  $("#taskPage").after(box);
+}
+/* ================================================================== Create page = Duet's maximized pages tab */
+// "Create" in the rail: Duet's hero compose box starts a new project; ALICE's projects are Duet's tiles below it.
+const _markSectionCreate = markSection;
+markSection = function (sec) {  // eslint-disable-line no-func-assign
+  _markSectionCreate(sec);
+  const on = sec === "projects" && !S.proj;
+  app.classList.toggle("create-max", on);
+  $("#createTab").hidden = !on;
+  // an open project is a channel: its row in the rail is the current one, not "Create"
+  if (sec === "projects" && S.proj) {
+    for (const b of document.querySelectorAll('[data-sec="projects"].df-link-card')) {
+      b.removeAttribute("aria-current");
+      const li = b.closest("li");
+      if (li) li.classList.remove("current-nav-row", "bg-fill-ghost-selected");
+    }
+  }
+  if (on) {
+    app.classList.remove("in-page");
+    $("#pageView").hidden = true;
+  }
+};
+showProjects = function () {  // eslint-disable-line no-func-assign
+  // a channel (open project) and Create share the "projects" section: going to Create leaves the channel
+  if (S.proj) closeProject();
+  markSection("projects");
+  drawCreate();
+  if (typeof loadProjects === "function") Promise.resolve(loadProjects()).then(drawCreate).catch(() => {});
+};
+function drawCreate() {
+  if (!app.classList.contains("create-max")) return;
+  const grid = $("#createGrid");
+  const rows = (S.projects || []).slice().sort((a, b) => (b.updated || b.created || 0) - (a.updated || a.created || 0));
+  const shown = DUET.allProjects ? rows : rows.slice(0, 10);
+  // the same tiles: leave them be (a redraw under the mouse cancels the click it is in the middle of)
+  const key = JSON.stringify([ALICE_LOCALE, !!DUET.allProjects, shown.map((p) => [p.id, p.title, p.status, p.updated, (p.members || []).length])]);
+  if (key === DUET.createKey && grid.childElementCount) return;
+  DUET.createKey = key;
+  grid.dataset.empty = _("No projects yet. Describe one above; ALICE's agent team builds it.");
+  grid.replaceChildren();
+  for (const p of shown) {
+    const tile = dClone("tplTile");
+    const title = tile.querySelector('[data-part="tile-title"]');
+    title.textContent = p.title || _("(untitled)");
+    title.tabIndex = 0;
+    const meta = tile.querySelector('[data-part="tile-meta"]');
+    meta.textContent = [PROJ_ST[p.status] || p.status, _("{n} agents", { n: (p.members || []).length }), dAgo(p.updated || p.created)]
+      .filter(Boolean).join(" · ");
+    const said = tile.querySelector('[data-part="tile-said"]');
+    if (said) said.textContent = _("Opens the project.");
+    const more = tile.querySelector('[data-part="more"]');
+    if (more) {
+      more.setAttribute("aria-label", _("More options for {name}", { name: p.title || "" }));
+      more.addEventListener("click", (e) => { e.stopPropagation(); openProject(p.id); });
+    }
+    const go = () => openProject(p.id);
+    tile.querySelector('[data-cds="PictureTile"]').addEventListener("click", go);
+    title.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+    grid.appendChild(tile);
+  }
+  const all = $("#createAll");
+  all.hidden = rows.length <= 10;
+  const lab = all.querySelector(".cds-btn-label");
+  if (lab) lab.textContent = DUET.allProjects ? _("Show less") : _("Show all");
+}
+// Duet's Create: a kind card puts its coloured chip in front of the text ("Web page ×"); Enter hands the request to
+// the conversation, where ALICE makes it (and starts an agent team for big jobs, as she does for any message).
+const D_KINDS = {
+  doc: { label: _("Document"), icon: "\ue06c", tint: "blue", ask: _("Make a document") },
+  site: { label: _("Web page"), icon: "\ue082", tint: "orange", ask: _("Make a web page") },
+  sheet: { label: _("Spreadsheets"), icon: "\ue0e6", tint: "aqua", ask: _("Make a spreadsheet") },
+  deck: { label: _("Presentation"), icon: "\ue0e2", tint: "yellow", ask: _("Make a presentation") },
+  data: { label: _("Data"), icon: "\ue030", tint: "violet", ask: _("Make a data analysis") },
+  design: { label: _("Design"), icon: "\ue0b8", tint: "violet", ask: _("Make a design") },
+};
+function dCreateKind(kind) {
+  DUET.createKind = D_KINDS[kind] ? kind : "";
+  const k = D_KINDS[DUET.createKind];
+  const pill = $("#createPill");
+  pill.hidden = !k;
+  for (const b of document.querySelectorAll("#createTab [data-kind]")) b.toggleAttribute("aria-current", b.dataset.kind === DUET.createKind);
+  const inp = $("#createInput");
+  if (!k) { inp.style.removeProperty("--skill-mark-w"); return; }
+  const badge = $("#createBadge");
+  badge.className = badge.className.replace(/\b(bg|text)-tint-[a-z]+\b/g, "").trim() + ` bg-tint-${k.tint} text-tint-${k.tint}`;
+  $("#createKindIcon").textContent = k.icon;
+  $("#createKindLabel").textContent = k.label;
+  inp.style.setProperty("--skill-mark-w", pill.offsetWidth + "px");
+}
+function dCreateGo() {
+  const inp = $("#createInput");
+  const v = inp.value.trim();
+  const k = D_KINDS[DUET.createKind];
+  if (!v && !k) { inp.focus(); return; }
+  const text = k ? (v ? `${k.ask}: ${v}` : k.ask) : v;
+  inp.value = "";
+  $("#createTab").classList.remove("has-text");
+  dCreateKind("");
+  showChat();
+  submit(text);
+}
+(() => {
+  const inp = $("#createInput");
+  const sync = () => $("#createTab").classList.toggle("has-text", !!inp.value);
+  inp.addEventListener("input", sync);
+  inp.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); dCreateGo(); }
+    else if (e.key === "Backspace" && !inp.value && DUET.createKind) dCreateKind("");
+  });
+  $("#createSend").addEventListener("click", dCreateGo);
+  $("#createKindX").addEventListener("click", () => { dCreateKind(""); inp.focus(); });
+  for (const b of document.querySelectorAll("#createTab [data-kind]")) {
+    b.addEventListener("click", () => { dCreateKind(DUET.createKind === b.dataset.kind ? "" : b.dataset.kind); inp.focus(); });
+  }
+  $("#createAll").addEventListener("click", () => { DUET.allProjects = !DUET.allProjects; drawCreate(); });
+})();
+
+/* ================================================================== projects = Duet channels */
+// A Duet channel is the normal conversation: the channel's name and options in the thread bar, its messages in the
+// thread, Duet's composer under it and the side pane beside it. An ALICE project opens the same way: the selected
+// agent's conversation is the thread, the composer writes to it, the team is listed in the pane with Duet's task rows.
+// ALICE's own project renderer still builds everything (answers, review, council, diff); only its frame is swapped.
+chatBubble = function (text) {  // eslint-disable-line no-func-assign
+  const root = dClone("tplUser");
+  root.classList.add("turn-user", "d-turn");
+  for (const a of ["aria-posinset", "aria-setsize", "data-message-count", "data-message-position"]) root.removeAttribute(a);
+  const prose = root.querySelector('[data-slot="text"]');
+  prose.classList.add("d-user-text");
+  prose.appendChild(document.createTextNode(text));
+  const time = root.querySelector('[data-slot="time"]');
+  if (time) time.textContent = "";
+  dActions(root, [[IC.copy, _("Copy"), () => copyText(text)]]).classList.add("d-acts-user");
+  return root;
+};
+chatAi = function (text) {  // eslint-disable-line no-func-assign
+  const { root, prose } = dAgent();
+  setMd(prose, text);
+  aiActions(root, text, "");
+  return root;
+};
+// a team message is a reply in the thread, its sender named above it (system notes stay a quiet line)
+const _msgCard = msgCard;
+msgCard = function (from, to, text) {  // eslint-disable-line no-func-assign
+  if (from === "sistem" || from === "kullanıcı") return _msgCard(from, to, text);
+  const { root, prose, sheet } = dAgent();
+  const who = el("div", "text-footnote font-medium text-secondary d-from",
+    (from === "alice" ? "Alice" : from) + (to && to !== "alice" ? " → " + to : ""));
+  (sheet || prose).before(who);
+  if (from === "kullanıcı") text = text.replace(/^Sorduğun soruya cevap \([\s\S]*?\): /, "");
+  setMd(prose, text);
+  aiActions(root, text, "");
+  return root;
+};
+// an agent's tool calls fold into Duet's "N steps" line, as in a chat
+const _buildFeed = buildFeed;
+buildFeed = function (history, isLead) {  // eslint-disable-line no-func-assign
+  const out = _buildFeed(history, isLead);
+  if (rawView()) return out;
+  const res = [];
+  let box = null;
+  const isTool = (n) => n.classList && ["tool", "tool-group", "todo"].some((c) => n.classList.contains(c));
+  for (const n of out) {
+    if (isTool(n)) {
+      if (!box) { box = makeSteps(); box._done = true; res.push(box); }
+      box._body.appendChild(n);
+    } else { box = null; res.push(n); }
+  }
+  for (const b of res) if (b._body) updateSteps(b);
+  return res;
+};
+const D_TEAM_RING = { running: "run", waiting: "run", asking: "needs", review: "needs", failed: "err", stopped: "err",
+  done: "ready", queued: "idle", idle: "idle" };
+function dChanHead() {
+  let h = $("#chanHead");
+  if (h) return h;
+  h = dClone("tplChanHead");
+  h.id = "chanHead";
+  document.querySelector('[data-testid="messages-thread-title"]').appendChild(h);
+  const more = h.querySelector('[data-part="chan-more"]');
+  more.addEventListener("click", (e) => { e.stopPropagation(); if (S.proj) dChanMenu(more); else dChanChatMenu(more); });
+  h.querySelector('[data-details-door="door"]').addEventListener("click", () => {
+    DUET.chanPaneHidden = !DUET.chanPaneHidden;
+    app.classList.toggle("chan-pane-off", DUET.chanPaneHidden);
+  });
+  return h;
+}
+// "Channel options": the project's buttons (add an agent, resume / stop) and the rest of its ⋯ menu
+function dChanMenu(anchor) {
+  const acts = [...document.querySelectorAll("#projectView .pv-actions > .btn")];
+  const pvMore = $("#projectView .pv-more");
+  const agentActs = [...document.querySelectorAll("#projectView .pv-detail .pd-head .btn")];
+  const who = ($("#projectView .pv-detail .pd-name b") || {}).textContent || "";
+  openMenu(anchor, (m) => {
+    const ICON = { [_("Add an agent")]: IC.plus, [_("Resume")]: IC.play || IC.bolt, [_("Stop")]: IC.stop || IC.x };
+    if (agentActs.length) {
+      m.appendChild(el("div", "d-menu-head", who));
+      for (const b of agentActs) menuItem(m, b.classList.contains("on") ? IC.check : null, b.textContent.trim(), b.title || "", () => b.click());
+      m.appendChild(el("div", "d-menu-sep"));
+      m.appendChild(el("div", "d-menu-head", _("Channel")));
+    }
+    for (const b of acts) menuItem(m, ICON[b.textContent.trim()] || IC.bolt, b.textContent.trim(), b.title || "", () => b.click());
+    if (pvMore) {
+      menuItem(m, IC.list, _("Project details"), _("Lead, settings, council, delete"), () => {
+        pvMore.getBoundingClientRect = () => anchor.getBoundingClientRect();
+        pvMore.click();
+      });
+    }
+  }, "left", true);
+}
+function dChanRow(th) {
+  const li = dClone("tplTaskRow");
+  const name = (th.querySelector(".th-top b") || th).textContent.trim();
+  const stEl = th.querySelector(".th-top small");
+  const st = stEl ? ([...stEl.classList].find((c) => c.startsWith("st-")) || "").slice(3) : "";
+  const nav = th.classList.contains("nav");
+  const kind = nav ? "idle" : D_TEAM_RING[st] || "idle";
+  const lead = stEl && !nav ? stEl.textContent.trim() : "";
+  const line = (th.querySelector(".th-last") || {}).textContent || "";
+  li.querySelector('[data-part="task-title"]').textContent = name;
+  li.querySelector('[data-part="task-ago"]').textContent = nav && stEl ? stEl.textContent.trim() : "";
+  const meta = li.querySelector('[data-part="line-meta"]');
+  const ld = meta.querySelector('[data-part="needs-you"]');
+  ld.textContent = lead ? lead + " ·" : "";
+  ld.className = "shrink-0 " + (D_RING[kind] || "text-secondary");
+  meta.querySelector('[data-cuts="line"]').textContent = line;
+  const ring = li.querySelector('svg[data-part="task-state-icon"]');
+  if (ring) {
+    ring.setAttribute("class", "size-5 shrink-0 " + D_RING[kind]);
+    const arc = ring.querySelectorAll("circle")[1];
+    if (arc) arc.setAttribute("stroke-dasharray", kind === "run" ? "0.3 1" : kind === "idle" ? "0 1" : "1 1");
+  }
+  const tick = li.querySelector('[data-part="task-state-tick"]');
+  if (tick) { tick.setAttribute("aria-label", lead || name); tick.addEventListener("click", (e) => { e.stopPropagation(); th.click(); }); }
+  const open = li.querySelector('[data-part="line-open"]');
+  open.setAttribute("aria-label", [name, lead, line].filter(Boolean).join(", "));
+  open.setAttribute("role", "button");
+  open.tabIndex = 0;
+  if (th.classList.contains("sel")) open.setAttribute("aria-current", "page");
+  open.addEventListener("click", () => th.click());
+  open.addEventListener("keydown", (e) => { if (e.key === "Enter") th.click(); });
+  const menu = li.querySelector('[data-part="task-menu"]');
+  if (menu) menu.remove();
+  return li;
+}
+function dChanPane() {
+  let box = $("#chanPane");
+  if (!box) {
+    box = el("div", "relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-y-contain");
+    box.id = "chanPane";
+    const ul = el("ul", $("#tpList") ? $("#tpList").className : "m-0 list-none flex flex-col gap-0.5 p-0");
+    ul.id = "chanList";
+    box.appendChild(ul);
+    $("#tasksPaneWrap").after(box);
+  }
+  const ul = $("#chanList");
+  ul.replaceChildren();
+  for (const node of document.querySelectorAll("#projectView .pv-threads > *")) {
+    if (node.classList.contains("th-sec")) {
+      const sec = dClone("tplTaskSec");
+      const btn = sec.querySelector('[data-part="tasks-pane-section"]');
+      const spans = btn.querySelector("span").children;
+      spans[0].textContent = (node.querySelector("span") || node).textContent;
+      spans[1].textContent = "· " + ((node.querySelector("small") || {}).textContent || "");
+      if (spans[2]) spans[2].textContent = "";
+      const open = !node.classList.contains("closed");
+      btn.setAttribute("aria-expanded", String(open));
+      const chev = btn.querySelector('[data-cds="Icon"]');
+      if (chev) { if (open) chev.setAttribute("data-open", ""); else chev.removeAttribute("data-open"); }
+      btn.addEventListener("click", () => node.click());
+      ul.appendChild(sec);
+    } else if (node.classList.contains("th-group")) {
+      for (const th of node.children) ul.appendChild(dChanRow(th));
+    }
+  }
+}
+const _renderProject = renderProject;
+renderProject = function () {  // eslint-disable-line no-func-assign
+  _renderProject();
+  const d = S.proj && S.proj.data;
+  if (!d) return;
+  app.classList.add("chan");
+  dChanHead().querySelector('[data-part="chan-name"]').textContent = d.title;
+  dChanSub();
+  dChanTabs();
+  dChanPane();
+  if (DUET.ph === undefined) DUET.ph = input.placeholder;
+  const m = d.member;
+  input.placeholder = m && m.name !== "alice" ? _("Write to {name}…", { name: m.name }) : _("Message #{name}", { name: d.title });
+  dPaneTitle();
+};
+// Duet's session header: the name, and under it one quiet line with its state. The open agent (or team page) goes
+// there; ALICE's own head row for it is not drawn, its buttons are in "Channel options".
+function dChanSub() {
+  const head = $("#chanHead");
+  let sub = $("#chanSub");
+  if (!sub) {
+    sub = el("span", "d-chan-sub text-footnote text-secondary truncate");
+    sub.id = "chanSub";
+    const nm = head.querySelector('[data-part="chan-name"]');
+    nm.after(sub);
+  }
+  const nm = $("#projectView .pv-detail .pd-name");
+  const b = nm && nm.querySelector("b"), small = nm && nm.querySelector("small");
+  const chips = [...document.querySelectorAll("#projectView .pv-detail .pd-head .chip")].map((c) => c.textContent.trim());
+  // name and state only (the bar is half the width); tokens, model and the task are in the tooltip
+  const state = small ? small.textContent.split(" · ")[0] : "";
+  sub.textContent = [b && b.textContent, state, ...chips].filter(Boolean).join(" · ");
+  // the agent's task (and its limits) on hover, as the full line was in ALICE's head row
+  const task = $("#projectView .pv-detail .pd-task");
+  sub.title = [small && small.textContent, task && task.innerText.trim(), nm && nm.title].filter(Boolean).join("\n");
+}
+// Conversation / Changes / Council: Duet's pill tabs, the same as over the task list
+function dChanTabs() {
+  const tabs = $("#projectView .pd-tabs");
+  const model = document.querySelector('[role="tablist"][aria-label="Tasks to show"]');
+  if (!tabs || !model) return;
+  const tab = model.querySelector('[role="tab"]');
+  tabs.className = model.className + " pd-tabs";
+  tabs.setAttribute("role", "tablist");
+  for (const b of tabs.querySelectorAll(".pd-tab")) {
+    const on = b.classList.contains("on");
+    b.className = tab.className + " pd-tab" + (on ? " on" : "");
+    b.setAttribute("role", "tab");
+    b.dataset.cdsTabVariant = "pill";
+    b.setAttribute("aria-selected", String(on));
+    b.toggleAttribute("data-active", on);
+  }
+}
+const _closeProject = closeProject;
+closeProject = function () {  // eslint-disable-line no-func-assign
+  _closeProject();
+  app.classList.remove("chan");
+  if ($("#chanSub")) $("#chanSub").textContent = "";
+  if (DUET.ph !== undefined) input.placeholder = DUET.ph;
+  dPaneTitle();
+};
+// The composer writes to the open project's selected agent (Alice when a team page is open).
+const _submit = submit;
+submit = async function (textArg) {  // eslint-disable-line no-func-assign
+  if (!(S.proj && S.proj.data && app.classList.contains("chan"))) return _submit(textArg);
+  const text = (textArg ?? input.value).trim();
+  if (!text) return;
+  if (textArg === undefined) { input.value = ""; autosize(); }
+  const sel = S.proj.sel && !S.proj.sel.startsWith("__") ? S.proj.sel : "alice";
+  await projectAction("send", sel, text);
+};
+
+/* ================================================================== one pane, two tabs */
+// Duet has one pane beside the conversation. ALICE had two things wanting that spot: the tasks and the session panel
+// (plan, changes, context, browser...). They are now two tabs of the same pane: one shows at a time, the top-right
+// button opens and closes the pane, the ✕ closes it, and the tabs in its header switch between them.
+function dPaneTab() { return app.classList.contains("panel-open") && !app.classList.contains("tasks-open") ? "chat" : "tasks"; }
+function dPaneClose() {
+  if (app.classList.contains("panel-open")) closePanel();
+  if (app.classList.contains("tasks-open")) paneOpen(false);
+}
+function dPaneShow(tab) {
+  DUET.paneTab = tab;
+  try { localStorage.setItem("alice.paneTab", tab); } catch { /* storage is off */ }
+  if (tab === "chat") openPanel(); else paneOpen(true);
+}
+function dPaneToggle() {
+  if (app.classList.contains("panel-open") || app.classList.contains("tasks-open")) dPaneClose();
+  else dPaneShow(DUET.paneTab || "tasks");
+}
+try { DUET.paneTab = localStorage.getItem("alice.paneTab") || "tasks"; } catch { DUET.paneTab = "tasks"; }
+{
+  const _openPanel = openPanel;
+  openPanel = function (...a) {  // eslint-disable-line no-func-assign
+    if (app.classList.contains("tasks-open")) app.classList.remove("tasks-open");
+    return _openPanel.apply(this, a);
+  };
+  const _paneOpen = paneOpen;
+  paneOpen = function (open) {  // eslint-disable-line no-func-assign
+    if (open && app.classList.contains("panel-open")) { PREFS.panel = false; savePrefs(); app.classList.remove("panel-open"); }
+    return _paneOpen(open);
+  };
+  togglePanel = dPaneToggle;  // eslint-disable-line no-func-assign
+  // ui.js bound the old function to the button: this listener runs first and stops it
+  $("#panelBtn").addEventListener("click", (e) => { e.stopImmediatePropagation(); dPaneToggle(); }, true);
+  // both open from an earlier version: keep the session panel
+  if (app.classList.contains("panel-open") && app.classList.contains("tasks-open")) app.classList.remove("tasks-open");
+}
+function dPaneTabs() {
+  let tl = $("#paneTabs");
+  if (tl) return tl;
+  const src = document.querySelector('[role="tablist"][aria-label="Tasks to show"]');
+  const head = document.querySelector('[data-testid="messages-pane-tabs"]');
+  if (!src || !head) return null;
+  tl = src.cloneNode(true);
+  tl.id = "paneTabs";
+  tl.setAttribute("aria-label", _("Pane"));
+  const btns = [...tl.querySelectorAll('[role="tab"]')];
+  for (const b of btns.slice(2)) b.remove();
+  [["tasks", _("Tasks")], ["chat", _("This chat")]].forEach(([k, label], i) => {
+    const b = btns[i];
+    for (const a of ["data-tp", "data-messages-shows", "data-messages-opens", "data-active", "data-composite-item-active"]) b.removeAttribute(a);
+    b.dataset.pt = k;
+    b.querySelector("span").textContent = label;
+    b.querySelector("span").removeAttribute("data-i18n");
+    b.addEventListener("click", () => dPaneShow(k));
+  });
+  head.firstElementChild.after(tl);
+  return tl;
+}
+// The header: the two tabs in a chat; just a title on the tasks page and in a project (the team).
+function dPaneTitle() {
+  const t = document.querySelector('[data-testid="messages-pane-tabs"] > span > span');
+  if (!t) return;
+  const chan = app.classList.contains("chan");
+  const max = app.classList.contains("tasks-max");
+  t.textContent = chan ? _("Team") : _("Tasks");
+  t.parentElement.hidden = !(chan || max);
+  const tl = dPaneTabs();
+  if (!tl) return;
+  tl.hidden = chan || max;
+  const cur = dPaneTab();
+  for (const b of tl.querySelectorAll('[role="tab"]')) {
+    const on = b.dataset.pt === cur;
+    b.setAttribute("aria-selected", String(on));
+    b.tabIndex = on ? 0 : -1;
+    b.toggleAttribute("data-active", on);
+  }
+}
+for (const name of ["openPanel", "closePanel", "paneOpen", "markSection"]) {
+  const orig = window[name];
+  if (typeof orig !== "function") continue;
+  window[name] = function (...args) { const r = orig.apply(this, args); dPaneTitle(); return r; };
+}
+dPaneTitle();
+
+// the row whose task is open is marked in the list
+drawPaneMarks = function () {  // eslint-disable-line no-func-assign
+  const rows = document.querySelectorAll('#tpList [data-part="line-open"]');
+  for (const o of rows) o.removeAttribute("aria-current");
+  const row = DUET.pageTask && paneRows().find((x) => x.key === DUET.pageTask);
+  if (!row) return;
+  const label = [row.title, row.meta[0], row.meta[1]].filter(Boolean).join(", ");
+  for (const o of rows) if (o.getAttribute("aria-label") === label) o.setAttribute("aria-current", "page");
+};
+
+/* ================================================================== quick task */
+// Duet adds a task straight from the line over the list: "Add a task, Claude starts working on it". ALICE does the
+// same: her own reading of the sentence (the form's "Fill in") names the task and picks its trigger and tools, the
+// task is created read-only (it asks before changing anything) and, if it runs by hand, it starts at once. The long
+// form only opens if the sentence could not be read.
+async function dQuickTask(text) {
+  const inp = $("#tpAdd");
+  const ph = inp.placeholder;
+  inp.disabled = true;
+  inp.placeholder = _("ALICE is setting up the task…");
+  try {
+    const r = await taskCall("parse", { text });
+    if (!r || !r.ok || !r.draft) { taskDialog({ responsibility: text }); return; }
+    const c = await taskCall("create", Object.assign({}, r.draft, { notify: true }));
+    if (!taskAfter("")(c) || !c.task) return;
+    const manual = !r.draft.trigger || r.draft.trigger.type === "manual";
+    if (manual) await taskCall("run", { id: c.task.id });
+    toast(manual ? _("Task added; ALICE is working on it") : _("Task added: {when}", { when: r.when || "" }));
+    await loadTasks();
+    drawPane();
+    const row = paneRows().find((x) => x.key === "t:" + c.task.id);
+    if (row) taskPage(row);
+  } finally {
+    inp.disabled = false;
+    inp.placeholder = ph;
+    inp.focus();
+  }
+}
+
+/* ================================================================== session panel tabs */
+// The session panel's tabs (Plan, Changes, Context...) take Duet's pill tabs, the ones over the task list.
+(() => {
+  const model = document.querySelector('[role="tablist"][aria-label="Tasks to show"] [role="tab"]');
+  const row = $("#panel .tabs");
+  if (!model || !row) return;
+  row.className = (document.querySelector('[role="tablist"][aria-label="Tasks to show"]').className || "") + " tabs";
+  for (const b of row.querySelectorAll(".tab")) {
+    b.className = model.className + " tab";
+    b.dataset.cdsTabVariant = "pill";
+    b.type = "button";
+  }
+  const sync = () => {
+    for (const b of row.querySelectorAll(".tab")) b.toggleAttribute("data-active", b.getAttribute("aria-selected") === "true");
+  };
+  new MutationObserver(sync).observe(row, { subtree: true, attributes: true, attributeFilter: ["aria-selected"] });
+  sync();
+})();
+
+/* ================================================================== ALICE's buttons as Duet buttons */
+// The buttons ALICE's renderers still make (.btn, .btn.primary / .accent, .btn.ghost, .btn.danger) in panels, dialogs
+// and the project view become Duet's: its classes and its paint layer, from the captured buttons. They keep the .btn
+// class and every listener, so ALICE's code still finds and drives them.
+function dDuetBtn(b) {
+  if (b.dataset.cds) return;
+  const kind = b.classList.contains("primary") || b.classList.contains("accent") ? "tplBtnP" : b.classList.contains("ghost") ? "tplBtnG" : "tplBtn";
+  const model = $("#" + kind).content.firstElementChild;
+  const keep = [...b.classList];
+  b.className = model.className;
+  for (const c of keep) b.classList.add(c);
+  b.dataset.cds = "Button";
+  if (model.hasAttribute("data-cds-ghost")) b.setAttribute("data-cds-ghost", "");
+  if (b.classList.contains("danger")) b.classList.add("text-danger");
+  if (b.classList.contains("on")) b.setAttribute("aria-pressed", "true");
+  const label = model.querySelector(".cds-btn-label").cloneNode(false);
+  label.append(...b.childNodes);
+  b.append(model.firstElementChild.cloneNode(true), label);
+}
+function dDuetBtns(root) {
+  if (root.matches && root.matches(".btn")) dDuetBtn(root);
+  if (root.querySelectorAll) for (const b of root.querySelectorAll(".btn:not([data-cds])")) dDuetBtn(b);
+}
+dDuetBtns(document.body);
+new MutationObserver((recs) => {
+  for (const r of recs) {
+    for (const n of r.addedNodes) if (n.nodeType === 1) dDuetBtns(n);
+    // ALICE rewrote a converted button's text (b.textContent = "…"): its paint went with it, put it back
+    const t = r.target;
+    if (t.nodeType === 1 && t.matches(".btn[data-cds]") && !t.querySelector(':scope > [aria-hidden] > [data-cds-part="paint"], :scope > [aria-hidden]')) {
+      delete t.dataset.cds;
+      dDuetBtn(t);
+    }
+  }
+}).observe(document.body, { childList: true, subtree: true });
+
+/* ================================================================== ALICE's dialogs in Duet's dialog look */
+// Duet's "New channel" dialog (captured from Duet): its fields, labels and title. ALICE's dialogs (new task, new
+// project, confirmations...) take these classes as they open; their markup and code stay ALICE's.
+const D_FIELD = "cds-input cds-reset h-control ps-md pe-md rounded bg-fill-field shadow-field-ring field-fill field-fill-hover font-sans " +
+  "text-body font-normal text-primary transition duration-fast w-full placeholder:text-placeholder outline-none focus-visible:outline-hidden " +
+  "enabled:[&:hover:not(:focus):not([data-invalid])]:shadow-field-hover focus-visible:shadow-focus";
+const D_AREA = "cds-reset w-full cds-input font-normal rounded bg-fill-field shadow-field-ring field-fill field-fill-hover px-md py-sm " +
+  "transition duration-fast enabled:[&:hover:not(:focus):not([data-invalid])]:shadow-field-hover focus-visible:shadow-focus font-sans " +
+  "text-body text-primary placeholder:text-placeholder outline-none focus-visible:outline-hidden";
+function dDialogDress(d) {
+  d.classList.add("bg-surface-popover", "rounded-dialog", "shadow-panel-lg", "text-body");
+  const h = d.querySelector("h2");
+  if (h) h.classList.add("text-primary", "font-semibold");
+  for (const i of d.querySelectorAll('input[type="text"], input:not([type]), input[type="number"], select')) {
+    if (!i.dataset.dDressed) { i.dataset.dDressed = "1"; for (const c of D_FIELD.split(" ")) i.classList.add(c); }
+  }
+  for (const t of d.querySelectorAll("textarea")) {
+    if (!t.dataset.dDressed) { t.dataset.dDressed = "1"; for (const c of D_AREA.split(" ")) t.classList.add(c); }
+  }
+  for (const l of d.querySelectorAll(".fl")) l.classList.add("text-body", "font-medium", "text-primary");
+}
+new MutationObserver(() => { const d = $("#dialog"); if (d && !$("#overlay").hidden) dDialogDress(d); })
+  .observe($("#dialog"), { childList: true, subtree: true });
+
+/* ================================================================== projects in the Tasks list (Duet's workflow) */
+// In Duet, work Claude carries on in the background is a task: it sits in the Tasks list with its state ring and
+// "Ready for review" when it is done. ALICE's projects are that kind of work (a team of agents working on a goal),
+// so they join the list next to the scheduled tasks; a row opens the project's channel.
+const dPaneRowsBase = paneRows;
+// eslint-disable-next-line no-func-assign
+paneRows = function () {
+  const rows = dPaneRowsBase();
+  for (const p of S.projects || []) {
+    const rev = (p.members || []).filter((m) => m.status === "review").length;
+    const kind = p.questions || rev ? "needs" : p.status === "failed" ? "err" : p.status === "done" ? "ready"
+      : p.status === "stopped" || p.status === "paused" ? "off" : "run";
+    const label = { needs: _("Needs your answer"), err: _("Failed"), ready: _("Ready for review"), off: _("Stopped"), run: _("Working") }[kind];
+    const busy = (p.members || []).find((m) => m.status === "running");
+    rows.push({ key: "p:" + p.id, kind, title: p.title, ago: p.updated, group: kind === "ready" || kind === "off" ? "later" : "now",
+      meta: [label, (busy && busy.task) || (p.goal && !p.goal.startsWith((p.title || "").replace(/…$/, "")) ? p.goal : "")], project: p, scheduled: false });
+  }
+  rows.sort((a, b) => (b.ago || 0) - (a.ago || 0));
+  return rows;
+};
+const dTaskPageBase = taskPage;
+// eslint-disable-next-line no-func-assign
+taskPage = function (r) {
+  if (r && r.project) { closeTaskPage(); openProject(r.project.id); return; }
+  return dTaskPageBase(r);
+};
+const dPaneRowBase = paneRow;
+// eslint-disable-next-line no-func-assign
+paneRow = function (r) {
+  const li = dPaneRowBase(r);
+  if (r.project) { const tick = li.querySelector('[data-part="task-state-tick"]'); if (tick) tick.remove(); }
+  // Duet colours its "needs-you" label as a warning; other states keep their own tint (green "Ready for review")
+  const lead = li.querySelector('[data-part="needs-you"]');
+  if (lead && r.kind !== "needs") lead.dataset.part = "task-state-label";
+  return li;
+};
+// a project changed (polled list): the Tasks list shows it too
+const dDrawProjectsBase = drawProjects;
+// eslint-disable-next-line no-func-assign
+drawProjects = function (...a) { const out = dDrawProjectsBase.apply(this, a); try { drawPane(); } catch { /* pane not built yet */ } return out; };
+
+/* ================================================================== Everything: work reports under the work's label */
+// Duet's main thread is where the work comes back: Claude hands jobs to background tasks and each reply about one carries
+// that task's label on top (title · state, tied to the bubble by a curve); the label opens the task. ALICE works the same
+// way: from the main chat she starts sessions, subagents, workflows and commands, and their results come back to the
+// chat as "[Session finished] 'title' (id): …", "[Subagent id · label finished]", "[Workflow id · name finished]",
+// "[Command pid=… finished: …]". Such a report is not the user's message: it becomes the label over ALICE's answer
+// to it, and the report itself opens from the label.
+const D_ROUTES = [
+  [/^\[Session finished\] '([\s\S]*?)' \(([^)]*)\):\n?([\s\S]*)$/, (m) => ({ kind: "session", id: m[2], title: m[1], ok: true, body: m[3] })],
+  [/^\[Subagent (\S+) · ([^\n]*?) (finished|failed)\]\n?([\s\S]*)$/, (m) => ({ kind: "subagent", id: m[1], title: m[2], ok: m[3] === "finished", body: m[4] })],
+  [/^\[Workflow (\S+) · ([^\n]*?) (\w+)\]\n?([\s\S]*)$/, (m) => ({ kind: "workflow", id: m[1], title: m[2], ok: m[3] === "finished", body: m[4] })],
+  [/^\[Command pid=(\d+) finished: ([^\]]*)\]\n?([\s\S]*)$/, (m) => ({ kind: "command", id: m[1], title: (m[3].split("\n")[0] || _("Command")).slice(0, 80), ok: /exit code 0\b/.test(m[2]), body: m[3].split("\n").slice(1).join("\n") })],
+];
+const dEmptyAnswer = (t) => !t || !t.trim() || /^(—|-|\(no answer\))$/.test(t.trim());
+function dRoute(text) {
+  if (typeof text !== "string" || text[0] !== "[") return null;
+  const t = text.replace(/\n*\[saat [^\]]*\]\s*$/, "");
+  for (const [re, make] of D_ROUTES) {
+    const m = re.exec(t);
+    if (m) { const r = make(m); r.empty = dEmptyAnswer(r.body); return r; }
+  }
+  return null;
+}
+function dRouteState(r) {
+  if (r.empty) return _("Finished without an answer");
+  return r.ok ? _("Finished") : _("Failed");
+}
+function dRouteOpen(r) {
+  if (r.kind === "session") { resume(r.id); return; }
+  if (r.kind === "subagent") { dPaneShow("chat"); openPanel("agents"); return; }
+  // a workflow or a command: its report is the whole story
+  showDialog((d) => {
+    d.classList.add("d-report");
+    d.append(el("h2", "", r.title), el("p", "text-footnote text-secondary", dRouteState(r)));
+    const body = el("div", "d-report-body");
+    setMd(body, r.body || _("(no answer)"));
+    const row = el("div", "dlg-actions");
+    const ok = el("button", "btn primary", _("Close"));
+    ok.addEventListener("click", closeDialog);
+    row.appendChild(ok);
+    d.append(body, row);
+  });
+}
+// the label(s) over a reply row
+function dRouteLabel(root, routes) {
+  const cells = root.querySelector("[data-row-cells]");
+  if (!cells || !routes.length) return;
+  const refs = dClone("tplTaskRef");
+  const model = refs.querySelector('[data-part="task-reference"]');
+  model.remove();
+  for (const r of routes) {
+    const one = model.cloneNode(true);
+    one.querySelector('[data-part="task-label-title"]').textContent = r.title;
+    const aside = one.querySelector('[data-part="task-label-aside"] [data-cds="ShimmerText"]');
+    aside.textContent = dRouteState(r) + (r.n > 1 ? " ×" + r.n : "");
+    const a = one.querySelector("a");
+    a.setAttribute("aria-label", r.title + ", " + dRouteState(r));
+    a.title = r.kind === "session" ? _("Open the chat") : _("Show the report");
+    a.addEventListener("click", (e) => { e.preventDefault(); dRouteOpen(r); });
+    refs.appendChild(one);
+  }
+  // ALICE's reply sheet is the row's cells too: the label goes over the sheet, outside its fill
+  cells.dataset.part = "referenced-bubble";
+  cells.before(refs);
+  cells.parentElement.classList.add("d-ref-host");
+  const head = root.querySelector("[data-message-head]");
+  if (head) head.dataset.rowGap = "labels";
+}
+// a report waits for ALICE's answer; an empty answer leaves the label on its own (with the report's own text if any)
+const _dAddUser = addUser;
+// eslint-disable-next-line no-func-assign
+addUser = function (text, mi, images) {
+  const r = dRoute(text);
+  if (!r) { DUET.routes = null; return _dAddUser(text, mi, images); }
+  // the same work reporting again with nothing to say: count it on the label already shown
+  const last = DUET.routeLone;
+  if (r.empty && last && last.r.title === r.title && last.r.empty && last.root.isConnected && last.root === list.lastElementChild) {
+    last.r.n = (last.r.n || 1) + 1;
+    last.root.querySelector('[data-part="task-label-aside"] [data-cds="ShimmerText"]').textContent = dRouteState(last.r) + " ×" + last.r.n;
+    return last.root;
+  }
+  (DUET.routes = DUET.routes || []).push(r);
+  return null;
+};
+function dTakeRoutes(root) {
+  if (!DUET.routes) return;
+  dRouteLabel(root, DUET.routes);
+  DUET.routes = null;
+}
+const _dEnsureAi = ensureAi;
+// eslint-disable-next-line no-func-assign
+ensureAi = function () {
+  const had = S.cur;
+  const cur = _dEnsureAi();
+  if (!had) dTakeRoutes(cur.root);
+  return cur;
+};
+const _dAddAiStatic = addAiStatic;
+// eslint-disable-next-line no-func-assign
+addAiStatic = function (text) {
+  const routes = DUET.routes;
+  if (routes && dEmptyAnswer(text)) {
+    // nothing said back: the label stands alone, over the report's own text (or nothing when that is empty too)
+    DUET.routes = null;
+    const r = routes[routes.length - 1];
+    const { root, prose } = dAgent();
+    setMd(prose, r.empty ? "" : r.body);
+    if (r.empty) root.classList.add("d-route-lone");
+    dRouteLabel(root, routes);
+    add(root);
+    DUET.routeLone = { r, root };
+    return;
+  }
+  if (dEmptyAnswer(text)) return;
+  _dAddAiStatic(text);
+  const rows = list.children;
+  dTakeRoutes(rows[rows.length - 1]);
+};
+const _dRenderHistory = renderHistory;
+// eslint-disable-next-line no-func-assign
+renderHistory = function (items) {
+  DUET.routes = null;
+  DUET.routeLone = null;
+  // a report nobody answered (the last item, or followed by another message): its label still shows
+  const out = [];
+  const list = items || [];
+  for (let i = 0; i < list.length; i++) {
+    out.push(list[i]);
+    const it = list[i], nx = list[i + 1];
+    if (it.type === "user" && dRoute(it.text) && !(nx && nx.type === "assistant")) out.push({ type: "assistant", text: "" });
+  }
+  return _dRenderHistory(out);
+};
+
+/* ================================================================== channels: chats for one topic */
+// Duet's "New channel": "a place to talk about one topic; your main chat stays as it is". An ALICE channel is a chat
+// with a name, a purpose and a colour (the core keeps them with the chat and puts the purpose in its prompt); it is
+// listed under Channels, not under Sessions, and opens with Duet's channel bar (# name · purpose · ⋯).
+const D_TINTS = {
+  rose: ["var(--cds-magenta-300)", "magenta", _("Deep pink")], clover: ["rgb(235, 204, 204)", "red", _("Coral")],
+  jade: ["rgb(235, 201, 183)", "orange", _("Peach")], clay: ["var(--cds-orange-300)", "orange", _("Terracotta")],
+  ochre: ["var(--cds-yellow-300)", "yellow", _("Pencil yellow")], cactus: ["var(--cds-green-300)", "green", _("Matcha green")],
+  mineral: ["var(--cds-aqua-300)", "aqua", _("Mineral green")], plum: ["rgb(197, 211, 224)", "blue", _("Cloud")],
+  cornflower: ["var(--cds-blue-300)", "blue", _("Sky blue")], heather: ["var(--cds-violet-300)", "violet", _("Lavender gray")],
+};
+function dChanToken(tint) {
+  const t = dClone("tplChanToken");
+  const [fill, ink] = D_TINTS[tint] || D_TINTS.heather;
+  t.dataset.tint = D_TINTS[tint] ? tint : "heather";
+  const g = t.querySelectorAll("g");
+  if (g[0]) g[0].setAttribute("fill", fill);
+  if (g[1]) { g[1].setAttribute("fill", `var(--cds-text-tint-${ink})`); g[1].setAttribute("stroke", `var(--cds-text-tint-${ink})`); }
+  return t;
+}
+function dChannels() { return (S.sessions || []).filter((x) => x.channel); }
+function dCurChannel() { return S.proj ? null : dChannels().find((x) => x.id === S.status.session) || null; }
+function dDrawChannels() {
+  const nav = $("#projects");
+  if (!nav) return;
+  nav.replaceChildren();
+  for (const c of dChannels().sort((a, b) => (b.updated || 0) - (a.updated || 0))) {
+    const b = $("#newProjectRow").cloneNode(true);
+    b.removeAttribute("id");
+    b.classList.add("d-chan");
+    b.dataset.chan = c.id;
+    b.setAttribute("aria-label", _("{name} channel", { name: c.title }));
+    b.title = c.channel.purpose || c.title;
+    const ic = b.querySelector('[data-cds="Icon"]');
+    if (ic) ic.replaceWith(dChanToken(c.channel.tint));
+    const txt = b.querySelector("[data-i18n]") || dTextHost(b);
+    txt.removeAttribute("data-i18n");
+    txt.textContent = c.title || _("(untitled)");
+    txt.classList.add("d-chan-name");
+    for (let e = txt.parentElement; e && e !== b; e = e.parentElement) e.classList.add("d-chan-fit");
+    if (c.unread) b.appendChild(el("span", "d-chan-dot"));
+    b.addEventListener("click", () => resume(c.id));
+    nav.appendChild(b);
+  }
+  dMarkChannel();
+}
+// the open chat is a channel: Duet's channel bar over it, its row current in the rail, "Everything" not
+function dMarkChannel() {
+  const c = dCurChannel();
+  const on = !!c && app.dataset.sec === "chat";
+  app.classList.toggle("chan-chat", on);
+  for (const r of $$("#projects [data-chan]")) {
+    if (on && r.dataset.chan === c.id) r.setAttribute("aria-current", "page"); else r.removeAttribute("aria-current");
+  }
+  for (const b of document.querySelectorAll('[data-sec="chat"].df-link-card')) {
+    const li = b.closest("li");
+    if (on) { b.removeAttribute("aria-current"); if (li) li.classList.remove("current-nav-row", "bg-fill-ghost-selected"); }
+    else if (app.dataset.sec === "chat") { b.setAttribute("aria-current", "page"); if (li) li.classList.add("current-nav-row", "bg-fill-ghost-selected"); }
+  }
+  if (DUET.ph === undefined) DUET.ph = input.placeholder;
+  if (on) {
+    const h = dChanHead();
+    h.querySelector('[data-part="chan-name"]').textContent = c.title;
+    const sub = dChanSubEl(h);
+    sub.textContent = c.channel.purpose || "";
+    sub.title = c.channel.purpose || "";
+    const door = h.querySelector('[data-details-door="door"]');
+    const ic = door && door.querySelector('[data-cds="Icon"], [data-part="channel-token"]');
+    if (ic) ic.replaceWith(dChanToken(c.channel.tint));
+    input.placeholder = _("Message #{name}", { name: c.title });
+  } else if (!S.proj) {
+    input.placeholder = DUET.ph;
+  }
+}
+function dChanSubEl(h) {
+  let sub = $("#chanSub");
+  if (!sub) {
+    sub = el("span", "d-chan-sub text-footnote text-secondary");
+    sub.id = "chanSub";
+    const nm = h.querySelector('[data-part="chan-name"]');
+    nm.after(sub);
+  }
+  return sub;
+}
+const _dDrawSessions = drawSessions;
+// eslint-disable-next-line no-func-assign
+drawSessions = function () {
+  // channels are listed under Channels; Sessions keeps the other chats
+  const all = S.sessions;
+  S.sessions = (all || []).filter((x) => !x.channel);
+  try { _dDrawSessions(); } finally { S.sessions = all; }
+  dDrawChannels();
+};
+const _dDrawChatTitle = drawChatTitle;
+// eslint-disable-next-line no-func-assign
+drawChatTitle = function () { _dDrawChatTitle(); dMarkChannel(); };
+const _dMarkSectionChan = markSection;
+// eslint-disable-next-line no-func-assign
+markSection = function (sec) { _dMarkSectionChan(sec); dMarkChannel(); };
+
+// Duet's "New channel" dialog: name, purpose (optional), colour; Create is on once there is a name.
+function dChannelDialog(c) {
+  const v = { name: c ? c.title : "", purpose: c ? c.channel.purpose || "" : "", tint: c ? c.channel.tint || "heather" : "heather" };
+  showDialog((d) => {
+    d.classList.add("d-chan-dlg");
+    const head = el("div", "d-dlg-head");
+    head.appendChild(el("h2", "", c ? _("Edit channel") : _("New channel")));
+    const x = dIconBtn(IC.x, _("Close"), closeDialog);
+    head.appendChild(x);
+    d.appendChild(head);
+    d.appendChild(el("p", "text-body text-secondary d-dlg-said", _("A place to talk about one topic. Your main chat stays as it is.")));
+    const tok = el("div", "d-chan-dlg-token");
+    const drawTok = () => { tok.replaceChildren(dChanToken(v.tint)); };
+    drawTok();
+    d.appendChild(tok);
+    const name = el("input");
+    name.type = "text";
+    name.placeholder = _("Q4 planning");
+    name.value = v.name;
+    const purpose = el("textarea");
+    purpose.rows = 3;
+    purpose.placeholder = _("Goals, budget and who does what");
+    purpose.value = v.purpose;
+    d.appendChild(field(_("Name"), name));
+    d.appendChild(field(_("Purpose (optional)"), purpose));
+    const sw = el("div", "d-swatches");
+    sw.setAttribute("role", "radiogroup");
+    sw.setAttribute("aria-label", _("Colour"));
+    for (const [k, [fill, , label]] of Object.entries(D_TINTS)) {
+      const b = el("button", "d-swatch");
+      b.type = "button";
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-label", label);
+      b.title = label;
+      b.style.backgroundColor = fill;
+      b.setAttribute("aria-checked", String(k === v.tint));
+      b.addEventListener("click", () => {
+        v.tint = k;
+        for (const o of sw.children) o.setAttribute("aria-checked", String(o === b));
+        drawTok();
+      });
+      sw.appendChild(b);
+    }
+    const colour = el("div", "fld");
+    colour.append(el("span", "fl", _("Colour")), sw);
+    d.appendChild(colour);
+    const row = el("div", "dlg-actions");
+    const cancel = el("button", "btn", _("Cancel"));
+    cancel.addEventListener("click", closeDialog);
+    const ok = el("button", "btn primary", c ? _("Save") : _("Create"));
+    const sync = () => { ok.disabled = !name.value.trim(); };
+    name.addEventListener("input", sync);
+    sync();
+    const go = async () => {
+      if (ok.disabled) return;
+      ok.disabled = true;
+      const body = { name: name.value.trim(), purpose: purpose.value.trim(), tint: v.tint };
+      if (c) body.id = c.id;
+      if (!c && S.proj) closeProject();
+      const r = await api("/api/channel", body);
+      if (!r || !r.ok) { ok.disabled = false; return toast((r && r.error) || _("Could not save the channel")); }
+      closeDialog();
+      if (!c) { leaveChat(); clearChat(); applyStatus(r); markSection("chat"); }
+      await loadSessions();
+      dMarkChannel();
+      if (!c) input.focus();
+    };
+    ok.addEventListener("click", go);
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+    row.append(cancel, ok);
+    d.appendChild(row);
+    setTimeout(() => name.focus(), 30);
+  });
+}
+// "Channel options" for a channel chat
+function dChanChatMenu(anchor) {
+  const c = dCurChannel();
+  if (!c) return;
+  openMenu(anchor, (m) => {
+    menuItem(m, IC.edit, _("Edit channel"), _("Name, purpose, colour"), () => dChannelDialog(c));
+    menuItem(m, IC.chat || IC.list, _("Make it a plain chat"), _("It moves to Sessions; the chat stays"), async () => {
+      const r = await api("/api/channel", { id: c.id, remove: true });
+      if (!r || !r.ok) return toast((r && r.error) || _("Could not save the channel"));
+      await loadSessions();
+      dMarkChannel();
+    });
+    m.appendChild(el("div", "d-menu-sep"));
+    menuItem(m, IC.more, _("Chat actions"), _("Pin, export, delete"), () => sessionMenu(anchor, c));
+  }, "left", true);
+}
+
+/* ================================================================== Ctrl+K = Duet's "Go to" window */
+// ALICE's own palette gave way to Duet's search window (findItems lists the palette's commands too).
+window.addEventListener("keydown", (e) => {
+  const mod = e.ctrlKey || e.metaKey;
+  if (!mod || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if ((k === "k" && !e.shiftKey) || (k === "p" && e.shiftKey)) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if ($("#findLayer").hidden) openFind(); else closeFind();
+  }
+}, true);
+$("#paletteBtn").addEventListener("click", (e) => { e.stopImmediatePropagation(); openFind(); }, true);
+
+/* ================================================================== "This chat" = Duet's task detail */
+// Duet's pane shows a piece of work as its task page: the title big, what it is about, a state line, then the steps
+// (done ones folded behind "N previous steps", each with its tick or its ring). "This chat" is the work of this chat,
+// so its Plan tab is drawn that way; every empty state in the pane is Duet's plain two lines, and the files ALICE
+// changed are Duet's cards.
+DUET.planOpen = false;
+function dRing(kind) {
+  const ring = dClone("tplTaskRow").querySelector('svg[data-part="task-state-icon"]').cloneNode(true);
+  ring.setAttribute("class", "size-4 shrink-0 " + (D_RING[kind] || "text-secondary"));
+  const arc = ring.querySelectorAll("circle")[1];
+  if (arc) arc.setAttribute("stroke-dasharray", kind === "run" ? "0.3 1" : "0 1");
+  return ring;
+}
+function dPlanSteps() {
+  const body = $("#panelBody");
+  const items = parseTodo(S.todo);
+  if (!body || !items.length) return;
+  const done = items.filter((i) => i.state === "done").length;
+  const s = (S.sessions || []).find((x) => x.id === S.status.session);
+  const page = el("div", "d-plan flex flex-col gap-md");
+  page.appendChild(el("p", "m-0 text-title text-primary d-plan-title", (s && s.title) || _("This chat")));
+  const meta = el("span", "flex flex-wrap d-plan-meta");
+  const working = S.busy && done < items.length;
+  meta.appendChild(dMeta(working ? _("Working") : done === items.length ? _("Done") : _("Waiting"),
+    working ? "text-tint-blue" : done === items.length ? "text-tint-green" : ""));
+  meta.appendChild(dMeta(_("{done} of {n} steps", { done, n: items.length })));
+  page.appendChild(meta);
+  const box = el("div", "flex flex-col");
+  const ul = el("ul", "flex flex-col text-body text-secondary d-plan-steps");
+  // the steps already done, but the last one, fold behind Duet's "N previous steps"
+  const lastDone = items.map((i) => i.state).lastIndexOf("done");
+  const folded = Math.max(0, lastDone);
+  if (folded > 0) {
+    const btn = dClone("tplStepsBtn");
+    const lab = btn.querySelector(".text-footnote");
+    if (lab) lab.lastChild.textContent = _("{n} previous steps", { n: folded });
+    btn.setAttribute("aria-expanded", String(DUET.planOpen));
+    const ic = btn.querySelector('[data-cds="Icon"]');
+    if (ic && DUET.planOpen) ic.style.transform = "rotate(90deg)";
+    btn.addEventListener("click", () => { DUET.planOpen = !DUET.planOpen; dPlanSteps(); });
+    box.appendChild(btn);
+  }
+  items.forEach((it, i) => {
+    if (i < folded && !DUET.planOpen) return;
+    const li = dClone("tplStepLi");
+    const t = li.querySelector(".text-footnote");
+    if (t) t.textContent = it.text;
+    const res = li.querySelector('[data-part="step-result"]');
+    if (res) res.remove();
+    const sr = li.querySelector(".sr-only");
+    if (sr) sr.textContent = (it.state === "done" ? _("Done") : it.state === "doing" ? _("Working") : _("Waiting")) + ": " + it.text;
+    if (it.state !== "done") {
+      const ic = li.querySelector('[data-cds="Icon"]');
+      if (ic) ic.replaceWith(dRing(it.state === "doing" ? "run" : "idle"));
+      if (t) t.classList.add(it.state === "doing" ? "text-primary" : "text-secondary");
+    }
+    ul.appendChild(li);
+  });
+  box.appendChild(ul);
+  page.appendChild(box);
+  body.replaceChildren(page);
+}
+// ALICE's empty states (icon, bold line, text) become Duet's two plain lines
+function dEmptyDuet(root) {
+  for (const e of root.querySelectorAll(".p-empty:not(.d-empty-duet)")) {
+    const b = e.querySelector("b"), p = e.querySelector("p");
+    e.classList.add("d-empty-duet");
+    e.replaceChildren(el("p", "m-0 text-body font-medium text-primary", b ? b.textContent : ""),
+      el("p", "m-0 text-footnote text-secondary", p ? p.textContent : ""));
+  }
+}
+const _dRenderPanel = renderPanel;
+// eslint-disable-next-line no-func-assign
+renderPanel = function () {
+  _dRenderPanel();
+  if (!PREFS.panel) return;
+  if (PREFS.tab === "plan") dPlanSteps();
+  dEmptyDuet($("#panel"));
+};
+new MutationObserver(() => dEmptyDuet($("#panel"))).observe($("#panel"), { childList: true, subtree: true });
+
+/* ================================================================== Everything = one main chat */
+// Duet's "Everything" is one thread, apart from the sessions. ALICE keeps which chat that is (the chat open when ALICE
+// first ran this, or a new one); a session opened from the rail is that session, and Everything goes back to the main.
+DUET.main = localStorage.getItem("alice.duetMain") || "";
+function dSetMain(id) { DUET.main = id || ""; localStorage.setItem("alice.duetMain", DUET.main); }
+function dOnMain() {
+  if (!DUET.main && S.status.session) dSetMain(S.status.session);
+  return app.dataset.sec === "chat" && !S.proj && !dCurChannel() && S.status.session === DUET.main;
+}
+function dMarkEverything() {
+  const main = dOnMain();
+  for (const b of document.querySelectorAll('[data-sec="chat"].df-link-card')) {
+    const li = b.closest("li");
+    if (main) { b.setAttribute("aria-current", "page"); if (li) li.classList.add("current-nav-row", "bg-fill-ghost-selected"); }
+    else { b.removeAttribute("aria-current"); if (li) li.classList.remove("current-nav-row", "bg-fill-ghost-selected"); }
+  }
+  const inChat = app.dataset.sec === "chat" && !S.proj;
+  for (const r of document.querySelectorAll("#sessions .sess")) {
+    const on = inChat && !main && r.dataset.id === S.status.session;
+    r.classList.toggle("d-sess-on", on);
+    if (on) r.setAttribute("aria-current", "page"); else r.removeAttribute("aria-current");
+  }
+}
+async function dGoEverything() {
+  if (S.proj) closeProject();
+  markSection("chat");
+  if (DUET.main && S.status.session !== DUET.main) {
+    const r = await api("/api/resume", { id: DUET.main });
+    if (r.ok) { leaveChat(); renderHistory(r.history); applyStatus(r); refreshChanges(); }
+    else { await newChat(); dSetMain(S.status.session); }
+  }
+  showChat();
+  dMarkEverything();
+}
+for (const b of document.querySelectorAll('#sidebar [data-sec="chat"]')) {
+  b.addEventListener("click", (e) => { e.stopImmediatePropagation(); e.preventDefault(); dGoEverything(); closeSideOnMobile(); }, true);
+}
+const _dMarkChannelMain = dMarkChannel;
+// eslint-disable-next-line no-func-assign
+dMarkChannel = function () { _dMarkChannelMain(); dMarkEverything(); };
+const _dMarkSessionsMain = markSessions;
+// eslint-disable-next-line no-func-assign
+markSessions = function () { _dMarkSessionsMain(); dMarkEverything(); };
+// the main chat is Everything, so it is not listed again under Sessions
+const _dDrawSessionsMain = drawSessions;
+// eslint-disable-next-line no-func-assign
+drawSessions = function () {
+  const all = S.sessions;
+  if (DUET.main) S.sessions = (all || []).filter((x) => x.id !== DUET.main);
+  try { _dDrawSessionsMain(); } finally { S.sessions = all; }
+  dMarkEverything();
+};
+
+// /clear and /new on Everything clear Everything: the new chat becomes the main one (else Everything would bring the old back)
+const _dRunCommandMain = runCommand;
+// eslint-disable-next-line no-func-assign
+runCommand = async function (text) {
+  const c = String(text).slice(1).split(" ")[0].toLowerCase();
+  if ((c === "clear" || c === "new") && dOnMain()) {
+    await newChat();
+    dSetMain(S.status.session);
+    drawSessions();
+    return true;
+  }
+  return _dRunCommandMain(text);
+};
+
+/* ================================================================== composer: model, thinking, permissions */
+// Three small ghost buttons beside the microphone, like the model picker in Claude's composer: each shows its value
+// and opens its own menu at once (the microphone's chevron, a menu behind a menu, is gone).
+function dPill(id, icon, label, open) {
+  const b = dClone("tplBtnG");
+  b.id = id;
+  b.classList.add("d-pill");
+  b.setAttribute("aria-label", label);
+  b.title = label;
+  const lab = b.querySelector(".cds-btn-label") || b;
+  lab.replaceChildren(svg(icon, "d-pill-ic"), el("span", "d-pill-text"), svg(IC.chev, "d-pill-caret"));
+  b.addEventListener("click", (e) => { e.stopPropagation(); open(b); });
+  return b;
+}
+function dMenuAt(sel, fn, anchor) {
+  const b = $(sel);
+  if (!b) return fn();
+  b.getBoundingClientRect = () => anchor.getBoundingClientRect();
+  try { fn(); } finally { delete b.getBoundingClientRect; }
+}
+(() => {
+  const mic = $("#micBtn");
+  const host = mic && mic.closest(".justify-end");
+  if (!host) return;
+  const box = el("div", "d-pills flex items-center");
+  const pills = [
+    [dPill("pillModel", IC.spark, _("Model"), (b) => modelMenu(b)), () => ($("#modelBtn") ? $("#modelBtn").textContent.trim() : "")],
+    [dPill("pillThink", IC.brain, _("Thinking"), (b) => dMenuAt("#thinkBtn", thinkMenu, b)), () => ($("#thinkLabel") ? $("#thinkLabel").textContent.trim() : "")],
+    [dPill("pillMode", IC.shield, _("Permissions"), (b) => dMenuAt("#modeBtn", modeMenu, b)), () => ($("#modeLabel") ? $("#modeLabel").textContent.trim() : "")],
+  ];
+  for (const [b] of pills) box.appendChild(b);
+  host.insertBefore(box, host.firstChild);
+  const sync = () => {
+    for (const [b, get] of pills) {
+      const t = get();
+      const span = b.querySelector(".d-pill-text");
+      if (span.textContent !== t) span.textContent = t;
+      b.title = b.getAttribute("aria-label") + (t ? ": " + t : "");
+    }
+  };
+  sync();
+  for (const s of ["#modelBtn", "#thinkLabel", "#modeLabel"]) {
+    const n = $(s);
+    if (n) new MutationObserver(sync).observe(n, { childList: true, characterData: true, subtree: true });
+  }
+  const more = $("#composerMore");
+  if (more) more.hidden = true;
+  // the model list is read once at start, so the first open of the menu does not wait for it
+  setTimeout(() => api("/api/models/all").then((d) => { if (d) _modelsMenuCache = d; }), 1500);
+})();
+
+/* ================================================================== chat while talking: Duet's quiet thread */
+// A reply that only thought (its text went to a later reply) left an empty grey bubble; the error said twice (a red
+// note, then the reply saying the same); a footer under every turn ("13 s · 4 tools"); thoughts left open. Duet shows
+// none of these: the bubble only with text, the error once, no footers, "Thought for N s" folded.
+function dTidyChat() {
+  DUET.tidyRaf = 0;
+  for (const sheet of list.querySelectorAll(".turn-ai [data-reply-sheet-opens]")) {
+    const empty = !sheet.textContent.trim() && !sheet.querySelector("img, pre, table, .todo, .steps");
+    if (sheet.hidden !== empty) sheet.hidden = empty;
+  }
+  for (const n of list.querySelectorAll(":scope > .note.err")) {
+    const next = n.nextElementSibling;
+    const said = next && next.classList.contains("turn-ai") && next.textContent.trim().length > 0;
+    n.classList.toggle("d-said-again", !!said);
+  }
+}
+new MutationObserver(() => { if (!DUET.tidyRaf) DUET.tidyRaf = requestAnimationFrame(dTidyChat); })
+  .observe(list, { childList: true, subtree: true, characterData: true });
+const _dCloseThought = closeThought;
+// eslint-disable-next-line no-func-assign
+closeThought = function (c) {
+  const was = c && c.thought && !c.thought.closed;
+  _dCloseThought(c);
+  if (was) c.thought.d.open = false;
+};
+const _dShowWorking = showWorking;
+// eslint-disable-next-line no-func-assign
+showWorking = function (label) { _dShowWorking(label || _("Working")); };
+
+/* ================================================================== "This chat" = one Duet task page */
+// Duet's pane has no tab row: a piece of work is one page (title, what it is about, the state line, the steps, then
+// cards). ALICE's extra views of a chat (changed files, context, browser, pull requests, subagents) are the page's
+// cards; a card opens its page under Duet's "‹" row, and "‹" comes back to the chat's page.
+const D_CHAT_PARTS = ["changes", "context", "browser", "prs", "agents"];
+function dChatTitle() {
+  const s = (S.sessions || []).find((x) => x.id === S.status.session);
+  return (s && s.title) || _("This chat");
+}
+function dChatAbout() {
+  const turns = $$("#messages .turn-ai");
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i].textContent.replace(/\s+/g, " ").trim();
+    if (t) return t.length > 260 ? t.slice(0, 257).trimEnd() + "…" : t;
+  }
+  return "";
+}
+function dChatCard(part, title, sub, extra) {
+  const b = el("button", "d-chat-card");
+  b.type = "button";
+  b.dataset.part = part;
+  const txt = el("span", "d-chat-card-t");
+  txt.append(el("span", "text-body text-primary", title), el("span", "text-footnote text-secondary", sub));
+  b.appendChild(txt);
+  if (extra) b.appendChild(extra);
+  b.appendChild(svg(IC.fwd, "d-svg d-chat-card-go"));
+  b.addEventListener("click", () => openPanel(part));
+  return b;
+}
+function dChatPage() {
+  const body = $("#panelBody");
+  const page = el("div", "d-plan d-chat-page flex flex-col gap-md");
+  page.appendChild(el("p", "m-0 text-title text-primary d-plan-title", dChatTitle()));
+  const about = dChatAbout();
+  if (about) page.appendChild(el("p", "m-0 text-body text-primary d-chat-about", about));
+  const items = parseTodo(S.todo);
+  const done = items.filter((i) => i.state === "done").length;
+  const meta = el("span", "flex flex-wrap d-plan-meta");
+  meta.appendChild(dMeta(S.busy ? _("Working") : items.length && done < items.length ? _("Waiting") : _("Done"),
+    S.busy ? "text-tint-blue" : items.length && done < items.length ? "" : "text-tint-green"));
+  if (items.length) meta.appendChild(dMeta(_("{done} of {n} steps", { done, n: items.length })));
+  page.appendChild(meta);
+  body.replaceChildren(page);
+  if (items.length) {
+    // dPlanSteps draws the steps into the pane's body: draw them, then keep them under this page's head
+    dPlanSteps();
+    const steps = body.querySelector(".d-plan:not(.d-chat-page) .d-plan-steps");
+    const box = steps && steps.parentElement;
+    body.replaceChildren(page);
+    if (box) page.appendChild(box);
+  }
+  const cards = el("div", "d-chat-cards flex flex-col gap-sm");
+  const { a, d, n } = changeTotals();
+  const nums = el("span", "d-chat-card-n text-footnote");
+  if (n) nums.append(el("span", "a", `+${a}`), el("span", "d", `−${d}`));
+  cards.appendChild(dChatCard("changes", n ? _("{n} files changed", { n }) : _("Changes"),
+    n ? _("Undo them file by file") : _("No file changed in this chat yet"), n ? nums : null));
+  const st = S.status;
+  const win = st.ctx_window || st.ctx_limit || 0;
+  const pct = win ? Math.min(100, Math.round((100 * (st.ctx_tokens || 0)) / win)) : 0;
+  cards.appendChild(dChatCard("context", _("Context"), win ? _("{pct}% used · {used} / {all} tokens", { pct, used: fmtTok(st.ctx_tokens || 0), all: fmtTok(win) }) : _("How much of the model's memory this chat uses")));
+  cards.appendChild(dChatCard("browser", _("Browser"), _("What ALICE's browser shows, live")));
+  cards.appendChild(dChatCard("prs", _("Pull requests"), _("The working folder's open pull requests")));
+  cards.appendChild(dChatCard("agents", _("Subagents"), _("The agents this chat started, and your custom agents")));
+  page.appendChild(cards);
+}
+const D_PART_TITLE = () => ({ changes: _("Changes"), context: _("Context"), browser: _("Browser"), prs: _("Pull requests"), agents: _("Subagents") });
+function dChatBack(part) {
+  let row = $("#dChatBack");
+  if (!row) {
+    row = el("div", "d-chat-back");
+    row.id = "dChatBack";
+    row.appendChild(dIconBtn(IC.back, _("Back"), () => openPanel("plan")));
+    row.appendChild(el("span", "text-body font-medium text-primary d-chat-back-t"));
+    $("#panelBody").before(row);
+  }
+  row.hidden = !part;
+  if (part) row.querySelector(".d-chat-back-t").textContent = D_PART_TITLE()[part] || "";
+}
+{
+  const _dRenderPanel2 = renderPanel;
+  // eslint-disable-next-line no-func-assign
+  renderPanel = function () {
+    if (!PREFS.panel) return;
+    // the old "Plan" tab is the chat's page
+    if (!D_CHAT_PARTS.includes(PREFS.tab)) PREFS.tab = "plan";
+    app.classList.toggle("d-chat-detail", PREFS.tab !== "plan");
+    dChatBack(PREFS.tab === "plan" ? null : PREFS.tab);
+    if (PREFS.tab === "plan") {
+      app.classList.remove("panel-browser");
+      dChatPage();
+      return;
+    }
+    _dRenderPanel2();
+  };
+}
+// a new reply, a plan change or a new title redraws the chat's page while it is open
+{
+  let t = 0;
+  const redraw = () => { t = 0; if (PREFS.panel && PREFS.tab === "plan" && app.classList.contains("panel-open")) dChatPage(); };
+  new MutationObserver(() => { if (!t) t = setTimeout(redraw, 400); }).observe($("#messages"), { childList: true });
+}
+{
+  // the "This chat" tab always opens the chat's page, not the card page that was open last
+  const _dPaneShow = dPaneShow;
+  // eslint-disable-next-line no-func-assign
+  dPaneShow = function (tab) {
+    if (tab === "chat") PREFS.tab = "plan";
+    return _dPaneShow(tab);
+  };
+}
+// opened with the pane already on (ui.js drew its old tab before this file ran): start on the chat's page
+if (PREFS.panel) { PREFS.tab = "plan"; renderPanel(); }
+
+/* ================================================================== the composer's trailing buttons take their room
+   Duet's own script writes --cmp-trail-w (the width of the model / effort / mode / mic buttons at the end of the box) so
+   the text stops before them. Without it a long placeholder ("Message #<a long channel name>") ran under the buttons. */
+(function dTrailWidth() {
+  const inp = $("#input"), mic = $("#micBtn");
+  if (!inp || !mic || typeof ResizeObserver !== "function") return;
+  let trail = mic;
+  while (trail && trail.parentElement && getComputedStyle(trail).position !== "absolute") trail = trail.parentElement;
+  const host = inp.closest('[class*="cmp-trail-w"]');
+  if (!trail || !host) return;
+  const set = () => host.style.setProperty("--cmp-trail-w", Math.ceil(trail.getBoundingClientRect().width) + "px");
+  new ResizeObserver(set).observe(trail);
+  set();
+})();

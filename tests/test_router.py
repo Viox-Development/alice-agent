@@ -334,8 +334,8 @@ def test_catalog_view_fetches_catalogs_in_parallel(monkeypatch):
 
 def test_catalog_view_survives_unreadable_catalog(monkeypatch):
     """A provider whose catalog cannot be read (timeout, auth) must not break the menu: it opens with the
-    measured models and the failure is logged instead of swallowed silently. The failure is not cached,
-    so the catalog is tried again on the next open."""
+    measured models and the failure is logged instead of swallowed silently. The failure is remembered for
+    CATALOG_RETRY (a local server that is off took ~2 s on every menu open on Windows), then tried again."""
     cfg = make_config({"brain": ["groq:old"]}, auto_models=False,
                       providers={"groq": {"base_url": "https://api.groq.com/openai/v1", "api_key_env": ""}})
     logs = []
@@ -354,7 +354,11 @@ def test_catalog_view_survives_unreadable_catalog(monkeypatch):
     calls = []
     monkeypatch.setattr(Router, "_fetch_catalog", lambda self, name: calls.append(name) or (_ for _ in ()).throw(TimeoutError("timed out")))
     assert {m["ref"] for m in r.catalog_view()[0]["models"]} == {"groq:old"}
-    assert calls == ["groq"]  # a failed read is not cached, so the next open retries it
+    assert calls == []  # the next open does not wait on the failed provider again
+    at, got = r._catalog_cache["groq"]
+    r._catalog_cache["groq"] = (at - r.CATALOG_RETRY - 1, got)
+    assert {m["ref"] for m in r.catalog_view()[0]["models"]} == {"groq:old"}
+    assert calls == ["groq"]  # after CATALOG_RETRY it is read again
 
 
 def test_catalog_view_explains_provider_with_no_working_model():

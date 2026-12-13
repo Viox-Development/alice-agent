@@ -228,7 +228,7 @@ function taskDialog(x) {
       resp.value = v.responsibility;
       resp.placeholder = _("What should it do? What should it watch, and when should it ask you?");
       resp.addEventListener("input", () => { v.responsibility = resp.value; });
-      form.append(field("Ad", name), field(_("Duty"), resp, _("In plain words; ALICE reads this on every run.")));
+      form.append(field(_("Name"), name), field(_("Duty"), resp, _("In plain words; ALICE reads this on every run.")));
       // Tetik
       const kind = sel(Object.entries(TASK_TRIG), v.trigger.type || "manual");
       const tf = el("div", "task-trig");
@@ -271,6 +271,13 @@ function taskDialog(x) {
         if (tg.type === "manual") tf.appendChild(el("small", "enroll-note", _("Runs only with \"Run now\".")));
       };
       drawTrig();
+      // Permission, tools, model and the report fold under "Settings" (closed by default, as in the project dialog):
+      // name, duty and when are what a task needs; the rest has safe defaults.
+      const opts = el("details", "np-opts");
+      opts.open = !!v._optsOpen;
+      opts.addEventListener("toggle", () => { v._optsOpen = opts.open; });
+      opts.appendChild(el("summary", "", _("Settings")));
+      form.appendChild(opts);
       // Permission level
       const perm = el("div", "task-perm");
       for (const [k, [label, hint]] of Object.entries(TASK_PERM)) {
@@ -279,7 +286,7 @@ function taskDialog(x) {
         b.addEventListener("click", () => { v.permission = k; draw(); });
         perm.appendChild(b);
       }
-      form.appendChild(field(_("Permission"), perm, v.permission === "full" ? _("Careful: it also does things that can't be undone without asking.") : _("Approval requests come to the desktop and the phone.")));
+      opts.appendChild(field(_("Permission"), perm, v.permission === "full" ? _("Careful: it also does things that can't be undone without asking.") : _("Approval requests come to the desktop and the phone.")));
       // Tools
       const tools = el("div", "task-tools");
       for (const g of (TASKS && TASKS.groups) || []) {
@@ -288,11 +295,11 @@ function taskDialog(x) {
         c.addEventListener("click", () => { v.tools = on ? v.tools.filter((x2) => x2 !== g) : (v.tools || []).concat([g]); draw(); });
         tools.appendChild(c);
       }
-      form.appendChild(field(_("Tools"), tools, _("The basic tools (reading files, web, memory) are always there; add the ones it needs.")));
+      opts.appendChild(field(_("Tools"), tools, _("The basic tools (reading files, web, memory) are always there; add the ones it needs.")));
       const role = sel(Object.entries(TASK_ROLE), v.role || "brain");
       role.addEventListener("change", () => { v.role = role.value; });
-      form.appendChild(field("Model", role));
-      form.appendChild(setRow(_("Report the result"), _("Send a summary of each run as a notification"), switchEl(v.notify, "", (on) => { v.notify = on; draw(); })));
+      opts.appendChild(field("Model", role));
+      opts.appendChild(setRow(_("Report the result"), _("Send a summary of each run as a notification"), switchEl(v.notify, "", (on) => { v.notify = on; draw(); })));
     }
     draw();
   });

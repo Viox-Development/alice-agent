@@ -413,7 +413,7 @@ public class MainActivity extends Activity {
                 boolean nightSys = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
                 boolean dark = "dark".equals(t) || (!"light".equals(t) && nightSys);
                 Window w = getWindow();
-                int bg = dark ? Color.parseColor("#0A0A0B") : Color.parseColor("#F6F6F7");
+                int bg = dark ? Color.parseColor("#191919") : Color.parseColor("#FAFAFA");
                 w.setStatusBarColor(bg);
                 w.setNavigationBarColor(bg);
                 if (web != null) web.setBackgroundColor(bg);

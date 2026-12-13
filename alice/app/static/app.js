@@ -115,6 +115,7 @@ const IC = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>',
   chat: '<path d="M4 5h16v11H8l-4 4z"/>',
+  code: '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/>',
   diff: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 14h6M12 11v6"/>',
   gauge: '<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/>',
   keyboard: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
@@ -1264,8 +1265,13 @@ function drawSessions() {
     b.dataset.id = s.id;
     b.tabIndex = 0;
     b.title = `${s.title}\n${s.cwd}`;
-    b.appendChild(el("span", "st", s.title || _("(empty)")));
-    b.appendChild(el("small", "when", relTime(s.updated)));
+    // Two lines: the title, and under it when it was last used and in which folder.
+    const ic = el("i", "sess-ic");
+    ic.appendChild(svg(IC.code));
+    const txt = el("div", "sess-txt");
+    const folder = (s.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "";
+    txt.append(el("span", "st", s.title || _("(empty)")), el("small", "sess-sub", [relTime(s.updated), folder].filter(Boolean).join(" · ")));
+    b.append(ic, txt);
     const more = el("button", "more");
     more.title = _("More");
     more.setAttribute("aria-label", _("Chat actions"));

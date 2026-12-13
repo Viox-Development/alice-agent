@@ -611,6 +611,7 @@ class Router:
         return cur
 
     CATALOG_TTL = 600.0  # live catalog cache: opening the menu must not hit every provider
+    CATALOG_RETRY = 60.0  # an unreadable catalog is tried again after this long, not on every menu open
     CATALOG_TIMEOUT = 8.0  # a stuck provider must not hold the menu for minutes
 
     def _fetch_catalog(self, name: str) -> list[dict[str, Any]]:
@@ -669,15 +670,20 @@ class Router:
             done, not_done = concurrent.futures.wait(futs, timeout=self.CATALOG_TIMEOUT + 2)
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
+        # An unreadable catalog is remembered for a minute: a local server that is off (llama.cpp) is refused only
+        # after ~2 s on Windows, and the model menu waited that long on every open.
+        miss_until = now - self.CATALOG_TTL + self.CATALOG_RETRY
         for fut in not_done:
             name = futs[fut]
             self._log(f"catalog unreadable ({name}): timeout")
+            self._catalog_cache[name] = (miss_until, set())
         for fut in done:
             name = futs[fut]
             try:
                 models = fut.result()
             except Exception as e:  # noqa: BLE001 - an unreadable catalog leaves the menu on the measured models
                 self._log(f"catalog unreadable ({name}): {e}")
+                self._catalog_cache[name] = (miss_until, set())
                 continue
             found = _openrouter(models) if name == "openrouter" else _generic(name, models)
             if name == "openrouter":

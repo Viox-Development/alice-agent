@@ -605,3 +605,24 @@ def test_next_message_suggestions(app):
     t.join()
     sug = [e for e in events if e["type"] == "suggest"]
     assert sug and sug[-1]["items"] == ["Evet, testleri koş", "Önce diff göster"]
+
+
+def test_a_chat_switched_away_from_a_detached_session_does_not_report_to_itself(app, monkeypatch):
+    """The front chat was a detached session (it reports to its parent); switching it to the parent's chat must drop
+    that link, or the parent sends "[Session finished]" to itself after every turn and each one starts a new turn."""
+    state, srv, client, prov = app
+    sent = []
+    monkeypatch.setattr(state, "deliver", lambda sid, text, tries=30: sent.append((sid, text)) or "")
+    chat = state.chat
+    parent = chat.sid
+    chat.ctx.state["report_to"] = parent
+    chat.ctx.state["report_title"] = "child"
+    chat.switch_to("20990101-000000", [])
+    assert "report_to" not in chat.ctx.state and "report_title" not in chat.ctx.state
+    # even if the link points at the chat itself, nothing is sent
+    chat.set_sid(parent)
+    chat.ctx.state["report_to"] = parent
+    state._report_to_parent(chat)
+    import time
+    time.sleep(0.2)
+    assert sent == []

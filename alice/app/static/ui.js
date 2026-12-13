@@ -2928,7 +2928,7 @@ const SECTIONS = {
 const secOf = (tab) => Object.keys(SECTIONS).find((k) => SECTIONS[k][1].includes(tab)) || "settings";
 function markSection(sec) {
   app.dataset.sec = sec;
-  for (const b of document.querySelectorAll("#rail [data-sec]")) b.classList.toggle("on", b.dataset.sec === sec && b.classList.contains("rbtn"));
+  for (const b of document.querySelectorAll("#sidebar [data-sec]")) b.classList.toggle("on", b.dataset.sec === sec && b.classList.contains("rbtn"));
   $("#sideTitle").textContent = sec === "chat" ? _("Chats") : sec === "projects" ? _("Projects") : sec === "tasks" ? _("Tasks") : SECTIONS[sec][0];
   const inPage = sec in SECTIONS || sec === "tasks" || (sec === "projects" && !S.proj);
   if (!(sec in SECTIONS)) $("#sideNav").replaceChildren();
@@ -3024,7 +3024,7 @@ function goSection(sec) {
   else showSettings(SECTIONS[sec][1][0]);
   closeSideOnMobile();
 }
-for (const b of document.querySelectorAll("#rail [data-sec]")) b.addEventListener("click", () => goSection(b.dataset.sec));
+for (const b of document.querySelectorAll("#sidebar [data-sec]")) b.addEventListener("click", () => goSection(b.dataset.sec));
 markSection("chat");
 
 async function showSettings(tab) {

@@ -41,9 +41,10 @@ from alice.tools.base import DesktopLock, ToolResult
 
 STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {"app.js": "text/javascript", "projects.js": "text/javascript", "tasks.js": "text/javascript", "procs.js": "text/javascript", "ui.js": "text/javascript", "wizard.js": "text/javascript", "buddy.js": "text/javascript",
-                "main.js": "text/javascript", "app.css": "text/css", "marked.min.js": "text/javascript",
+                "main.js": "text/javascript", "app.css": "text/css", "duet.css": "text/css", "pane.js": "text/javascript", "duet-mode.js": "text/javascript", "duet.js": "text/javascript",
+                "marked.min.js": "text/javascript",
                 "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript",
-                "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "i18n.js": "text/javascript",
+                "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "dm.css": "text/css", "dm.js": "text/javascript", "i18n.js": "text/javascript",
                 "Geist.woff2": "font/woff2", "GeistMono.woff2": "font/woff2"}
 # media-src: "Listen" sample in System → Voice is played from a data: URL. Missing; default-src 'none' caused
 # the browser was silently blocking audio.
@@ -453,6 +454,8 @@ def revert_change(checkpoints: dict[int, dict[str, bytes | None]], path: str) ->
 
 
 # ------------------------------------------------------------------------ state
+_CHANNEL_BLOCK = re.compile(r"\n\n<channel>\n[\s\S]*?\n</channel>")
+
 class Chat:
     """A chat: its own agent, tool context, and worker thread. Enables switching to another chat and assigning work
     there while one chat is running: the remaining chat continues in the background, is saved and closed when done.
@@ -540,7 +543,9 @@ class Chat:
         self.agent.stats = {k: 0 for k in self.agent.stats}
         self.agent.usage_models, self.agent.usage_tools = {}, {}
         self.agent.checkpoints = {}
-        for k in ("subagents", "subagent_ids", "workflows", "workflow_budget"):
+        # "report_to"/"report_title" belong to the detached session that was open: carried over, the chat switched to
+        # would send its own "[Session finished]" to itself (or to its parent), and each one starts a new turn: a loop.
+        for k in ("subagents", "subagent_ids", "workflows", "workflow_budget", "report_to", "report_title"):
             self.ctx.state.pop(k, None)
         self.set_sid(sid)
         getattr(self.app, "deleted_sids", set()).discard(sid)
@@ -552,6 +557,24 @@ class Chat:
             cwd = sess.saved_cwd(sid)
             if cwd is not None and cwd != self.ctx.cwd:
                 self.app.set_cwd(cwd, self)
+        self.apply_channel()
+
+    def apply_channel(self) -> None:
+        """A channel is a chat with a name and a purpose (Duet's channels): the purpose goes at the end of this chat's
+        system prompt, in a marked block that is replaced when it changes and dropped when the chat is no channel."""
+        msgs = self.agent.messages
+        if not msgs or msgs[0].get("role") != "system" or not isinstance(msgs[0].get("content"), str):
+            return
+        base = _CHANNEL_BLOCK.sub("", msgs[0]["content"])
+        ch = (sess.load_meta().get(self.sid) or {}).get("channel")
+        if isinstance(ch, dict):
+            name = (sess.load_meta().get(self.sid) or {}).get("title") or ""
+            purpose = str(ch.get("purpose") or "").strip()
+            block = (f"\n\n<channel>\nThis chat is the user's channel #{name}: a place for one topic, kept apart from the "
+                     "main chat. Keep to that topic here." + (f"\nThe channel's purpose, in the user's words: {purpose}" if purpose else "")
+                     + "\n</channel>")
+            base += block
+        msgs[0]["content"] = base
 
     def _restore_extra(self) -> None:
         """When opening a saved chat: statistics, usage breakdown, subagents, workflows, rewind checkpoints, and start time."""
@@ -946,6 +969,7 @@ class AppState:
                 return True
             self._swap_in(Chat(self, sess.saved_cwd(sid) or self.ctx.cwd, self.agent.permissions.mode, sid=sid,
                                messages=msgs), old_busy=True)
+            self.chat.apply_channel()
             return True
 
     def _finished(self, chat: Chat) -> None:
@@ -2316,8 +2340,8 @@ class AppState:
     def _report_to_parent(self, chat: Chat) -> None:
         """If detached session finished its turn, report result to parent chat (do not report if user stopped)."""
         parent = chat.ctx.state.get("report_to")
-        if not parent or chat.agent.cancel.is_set() or chat.abandoned:
-            return
+        if not parent or parent == chat.sid or chat.agent.cancel.is_set() or chat.abandoned:
+            return  # never to itself: its own report would start a turn whose end reports again
         final = next((m.get("content") for m in reversed(chat.agent.messages)
                       if m.get("role") == "assistant" and isinstance(m.get("content"), str) and m["content"].strip()), "")
         title = chat.ctx.state.get("report_title") or chat.sid
@@ -2383,6 +2407,7 @@ class AppState:
         msgs = chat.agent.messages
         if msgs and msgs[0].get("role") == "system":
             msgs[0]["content"] = build_system_prompt(path)
+            chat.apply_channel()
         try:
             alice_home().mkdir(parents=True, exist_ok=True)
             (alice_home() / "last_cwd").write_text(str(path), encoding="utf-8")
@@ -2597,6 +2622,14 @@ def make_handler(state: AppState):
                 return self._preview(u.path)
             if u.path.startswith("/static/"):
                 name = u.path[len("/static/"):]
+                # Interface skin files dropped into static/duet/ (styles, fonts, icons): one flat folder, by name only.
+                if name.startswith("duet/") and "/" not in name[5:] and not name[5:].startswith("."):
+                    kind = {".css": "text/css", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png",
+                            ".webp": "image/webp"}.get(Path(name).suffix)
+                    f = STATIC / name
+                    if kind and f.is_file():
+                        return self._send(200, f.read_bytes(), kind)
+                    return self._send(404, b"not found", "text/plain")
                 if name not in STATIC_FILES:
                     return self._send(404, b"not found", "text/plain")
                 return self._send(200, (STATIC / name).read_bytes(), STATIC_FILES[name])
@@ -2685,8 +2718,15 @@ def make_handler(state: AppState):
                         updated = 0
                     rows.append({"id": i, "cwd": c, "title": t, "updated": updated})
                 meta = sess.load_meta()
+                listed = {r["id"] for r in rows}
+                for sid, m in meta.items():  # a channel stays in the rail however old it is
+                    if isinstance(m, dict) and m.get("channel") and sid not in listed \
+                            and (sess.sessions_dir() / f"{sid}.json").exists():
+                        rows.append({"id": sid, "cwd": "", "title": "", "updated": (sess.sessions_dir() / f"{sid}.json").stat().st_mtime})
                 for r in rows:
                     m = meta.get(r["id"]) or {}
+                    if isinstance(m.get("channel"), dict):
+                        r["channel"] = m["channel"]
                     if m.get("auto_title"):  # title generated from the first prompt; otherwise start of prompt
                         r["title"] = m["auto_title"]
                     if m.get("title"):
@@ -3239,6 +3279,31 @@ def make_handler(state: AppState):
                     if live is not None and live.busy:
                         return self._json({"ok": False, "error": _("this chat is running in the background; let it finish first")}, 409)
                     return self._json(state.delete_session(sid))
+                if p == "/api/channel":
+                    # Duet's channels: a chat with a name, a purpose and a colour. No id: a new chat becomes the channel
+                    # (and the foreground chat); "remove": the channel turns back into a plain chat.
+                    sid = str(d.get("id") or "")
+                    if not sid:
+                        err = state.new_session()
+                        if err:
+                            return self._json({"ok": False, "error": err}, 409)
+                        sid = state.chat.sid
+                    elif not (sess.sessions_dir() / f"{os.path.basename(sid)}.json").exists() and sid != state.chat.sid:
+                        return self._json({"ok": False, "error": _("no such chat")}, 404)
+                    if d.get("remove"):
+                        row = sess.set_meta(sid, channel=None)
+                    else:
+                        name = str(d.get("name", "")).strip().lstrip("#").strip()[:80]
+                        if not name:
+                            return self._json({"ok": False, "error": _("a channel needs a name")}, 400)
+                        tint = str(d.get("tint") or "")
+                        row = sess.set_meta(sid, title=name, channel={"purpose": str(d.get("purpose") or "").strip()[:2000],
+                                                                     "tint": tint if tint.isalpha() and len(tint) < 16 else ""})
+                    for c in [state.chat, *state.background.values()]:
+                        if c.sid == sid:
+                            c.apply_channel()
+                            c.save()  # a new channel is listed before its first message
+                    return self._json({"ok": True, "id": sid, **row, **state.status()})
                 if p in ("/api/session/rename", "/api/session/pin"):
                     sid = str(d.get("id", ""))
                     root = os.path.normpath(sess.sessions_dir())
