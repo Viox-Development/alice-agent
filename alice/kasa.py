@@ -336,7 +336,7 @@ def import_vault(src: str | Path) -> dict[str, Any]:
 # through beyin's note-edit (its writer lock, the sha256 check against a parallel edit, the index update).
 
 WIKILINK = re.compile(r"\[\[([^\]\|#\n]+)(?:#[^\]\|\n]*)?(?:\|([^\]\n]*))?\]\]")
-TAG = re.compile(r"(?<![\w/#])#([\wçğıöşüÇĞİÖŞÜ][\w\-/çğıöşüÇĞİÖŞÜ]*)")
+TAG = re.compile(r"(?<![\w/#&])#([^\W\d_][\w\-/]*)")  # a tag starts with a letter: #32 is a PR number, not a tag
 NOTE_LIMIT = 2_000_000
 
 
@@ -419,12 +419,20 @@ def graph() -> dict[str, Any]:
     nodes, edges = [], set()
     for p in _notes():
         rel = _rel(p)
-        nodes.append({"id": rel, "name": p.stem, "folder": rel.split("/", 1)[0] if "/" in rel else ""})
-        for target, _alias in WIKILINK.findall(_read(p)):
+        text = _read(p)
+        nodes.append({"id": rel, "name": p.stem, "folder": rel.split("/", 1)[0] if "/" in rel else "",
+                      "tags": tags_of(text), "mtime": p.stat().st_mtime})
+        for target, _alias in WIKILINK.findall(text):
             to = resolve_link(target, names)
             if to and to != rel:
                 edges.add((rel, to))
     return {"nodes": nodes, "edges": [{"from": a, "to": b} for a, b in sorted(edges)]}
+
+
+def _line_at(text: str, i: int) -> str:
+    start = text.rfind("\n", 0, max(0, i)) + 1
+    end = text.find("\n", i)
+    return text[start: end if end >= 0 else None].strip()[:240]
 
 
 def read_note(rel: str) -> dict[str, Any]:
@@ -440,21 +448,29 @@ def read_note(rel: str) -> dict[str, Any]:
     for target, alias in WIKILINK.findall(text):
         to = resolve_link(target, names)
         links.append({"target": target.strip(), "alias": alias.strip(), "path": to})
-    backlinks = []
+    backlinks, mentions = [], []
+    stem = path.stem
+    mention = re.compile(r"(?<![\w\[|/])" + re.escape(stem) + r"(?![\w\]])", re.I) if len(stem) >= 4 else None
     for p in _notes():
         other = _rel(p)
         if other == me:
             continue
         body = _read(p)
+        linked = False
         for target, _alias in WIKILINK.findall(body):
             if resolve_link(target, names) == me:
                 i = body.find("[[" + target)
-                line = body[max(0, body.rfind("\n", 0, i) + 1): body.find("\n", i) if body.find("\n", i) > 0 else None]
-                backlinks.append({"path": other, "line": line.strip()[:240]})
+                backlinks.append({"path": other, "line": _line_at(body, i)})
+                linked = True
                 break
+        if not linked and mention is not None and len(mentions) < 30:
+            m = mention.search(WIKILINK.sub(" ", body))
+            if m:  # Obsidian's "unlinked mentions": the name in plain text, not yet a link
+                plain = WIKILINK.sub(" ", body)
+                mentions.append({"path": other, "line": _line_at(plain, m.start())})
     st = path.stat()
     return {"path": me, "content": text, "sha256": hashlib.sha256(raw).hexdigest(), "size": st.st_size,
-            "mtime": st.st_mtime, "links": links, "backlinks": backlinks, "tags": tags_of(text),
+            "mtime": st.st_mtime, "links": links, "backlinks": backlinks, "mentions": mentions, "tags": tags_of(text),
             "truncated": len(raw) > NOTE_LIMIT}
 
 
@@ -474,8 +490,13 @@ def save_note(rel: str, content: str, expected_sha256: str | None) -> dict[str, 
         old = path.read_bytes().decode("utf-8", errors="replace")
         if old == content:
             return {"status": "unchanged", "sha256": expected_sha256}
-        req = {"source": me, "expected_sha256": expected_sha256, "edits": [{"old": old, "new": content}]} if old \
-            else {"source": me, "expected_sha256": expected_sha256, "content": content}
+        if not old:  # beyin edits need a non-empty old text: an empty note is written here, with the same sha check
+            if hashlib.sha256(path.read_bytes()).hexdigest() != expected_sha256:
+                return {"status": "conflict", "message": "the note changed"}
+            path.write_bytes(content.encode("utf-8"))  # as typed: no \r\n added on Windows
+            cli(["sync"])
+            return {"status": "written", "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+        req = {"source": me, "expected_sha256": expected_sha256, "edits": [{"old": old, "new": content}]}
     code, out = cli(["note-edit", "--file", "-"], stdin=json.dumps(req, ensure_ascii=False))
     data = _last_json(out)
     if code == 2 or data.get("status") == "conflict":
@@ -510,3 +531,68 @@ def search(query: str, limit: int = 60) -> list[dict[str, Any]]:
         hits.append((score, {"path": rel, "line": line}))
     hits.sort(key=lambda h: -h[0])
     return [h for _s, h in hits[:limit]]
+
+
+def _link_text(rel: str, names: dict[str, str]) -> str:
+    """How a [[link]] to this note is written: the bare name when it is unique, else the path without .md."""
+    stem = rel.rsplit("/", 1)[-1][:-3]
+    return stem if names.get(stem.lower()) == rel else rel[:-3]
+
+
+def rename_note(old: str, new: str) -> dict[str, Any]:
+    """Rename or move a note and rewrite the [[links]] that pointed to it (as Obsidian does). Refuses to overwrite."""
+    src, dst = note_path(old), note_path(new if new.lower().endswith(".md") else new + ".md")
+    if not src.is_file():
+        raise FileNotFoundError(old)
+    if dst.exists():
+        raise ValueError("a note with this name already exists")
+    names = _resolver()
+    me = _rel(src)
+    linked = []
+    for p in _notes():
+        if p == src:
+            continue
+        body = _read(p)
+        if any(resolve_link(t, names) == me for t, _a in WIKILINK.findall(body)):
+            linked.append(p)
+    names_before = names
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    src.rename(dst)
+    to = _link_text(_rel(dst), _resolver())
+
+    def fix(m: re.Match) -> str:
+        target, alias = m.group(1), m.group(2)
+        if resolve_link(target, names_before) != me:
+            return m.group(0)
+        head = m.group(0)[2 + len(target):-2]  # keeps a #heading and the |alias as written
+        return "[[" + to + head + "]]" if alias is not None or "#" in head else "[[" + to + "]]"
+
+    changed = []
+    for p in linked:
+        body = p.read_bytes().decode("utf-8", errors="replace")
+        new_body = WIKILINK.sub(fix, body)
+        if new_body != body:
+            p.write_bytes(new_body.encode("utf-8"))
+            changed.append(_rel(p))
+    cli(["sync"])
+    return {"path": _rel(dst), "updated_links": changed}
+
+
+def trash_dir() -> Path:
+    return alice_home() / "backups" / "kasa-trash"
+
+
+def delete_note(rel: str) -> dict[str, Any]:
+    """Not deleted: moved out of the vault to ~/.alice/backups/kasa-trash/<time>/ (Obsidian's .trash, kept apart so
+    beyin does not index it)."""
+    import time
+
+    path = note_path(rel)
+    if not path.is_file():
+        raise FileNotFoundError(rel)
+    me = _rel(path)
+    dest = trash_dir() / time.strftime("%Y%m%d-%H%M%S") / me
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    path.rename(dest)
+    cli(["sync"])
+    return {"path": me, "trash": str(dest)}

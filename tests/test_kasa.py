@@ -196,3 +196,75 @@ def test_kasa_is_off_in_the_rest_of_the_suite(monkeypatch):
 def test_inside_only_matches_the_vault(vault):
     assert kasa.inside(vault / "x.md")
     assert not kasa.inside(vault.parent / "elsewhere.md")
+
+
+def test_tags_start_with_a_letter_and_mentions_are_found(vault):
+    assert kasa.tags_of("PR #32 merged, #34 closed. #rafale and #proje/alt") == ["proje/alt", "rafale"]
+    (vault / "notes").mkdir(exist_ok=True)
+    (vault / "notes" / "anma-hedef.md").write_text("# Hedef\n", encoding="utf-8")
+    (vault / "notes" / "anma-kaynak.md").write_text("Bugun anma-hedef notunu dusundum.\n", encoding="utf-8")
+    n = kasa.read_note("notes/anma-hedef.md")
+    assert [m["path"] for m in n["mentions"]] == ["notes/anma-kaynak.md"]
+    assert n["backlinks"] == []
+
+
+def test_rename_rewrites_links_and_delete_goes_to_the_trash(vault):
+    (vault / "notes").mkdir(exist_ok=True)
+    (vault / "notes" / "eski-ad.md").write_text("# Eski\n", encoding="utf-8")
+    (vault / "notes" / "baglayan.md").write_text("Bkz. [[eski-ad]] ve [[eski-ad#Baslik|takma]].\n", encoding="utf-8")
+    r = kasa.rename_note("notes/eski-ad.md", "notes/yeni-ad")
+    assert r["path"] == "notes/yeni-ad.md" and r["updated_links"] == ["notes/baglayan.md"]
+    assert (vault / "notes" / "baglayan.md").read_text(encoding="utf-8") == "Bkz. [[yeni-ad]] ve [[yeni-ad#Baslik|takma]].\n"
+    with pytest.raises(ValueError):
+        kasa.rename_note("notes/yeni-ad.md", "notes/baglayan.md")  # never overwrites
+    gone = kasa.delete_note("notes/yeni-ad.md")
+    assert not (vault / "notes" / "yeni-ad.md").exists()
+    assert Path(gone["trash"]).is_file()
+
+
+def test_an_empty_note_can_be_filled_and_crlf_is_not_added(vault):
+    assert kasa.save_note("notes/bos.md", "", None)["status"]
+    first = kasa.read_note("notes/bos.md")
+    assert kasa.save_note("notes/bos.md", "satir 1\nsatir 2\n", first["sha256"])["status"] == "written"
+    assert (vault / "notes" / "bos.md").read_bytes() == b"satir 1\nsatir 2\n"
+    assert kasa.save_note("notes/bos.md", "x", first["sha256"])["status"] == "conflict"
+
+
+def test_night_care_snapshots_limits_and_undoes(vault, monkeypatch):
+    from alice import kasa_care
+
+    (vault / "notes").mkdir(exist_ok=True)
+    (vault / "notes" / "bakim-a.md").write_text("# A\n\n[[olmayan-not]]\n", encoding="utf-8")
+    monkeypatch.setattr(kasa_care, "findings", lambda: {"broken_links": [{"source": "notes/bakim-a.md"}]})
+
+    def careful(prompt):  # an agent that fixes one note and asks one question
+        assert "at most 2 notes" in prompt
+        (vault / "notes" / "bakim-a.md").write_text("# A\n\nduzeltildi\n", encoding="utf-8")
+        return '```json\n{"summary": "Kirik baglanti duzeltildi.", "questions": ["Hangisi dogru?"]}\n```'
+
+    cfg = type("C", (), {"data": {"memory": {"care_limit": 2}}})()
+    rec = kasa_care.run(cfg, agent=careful, force=True)
+    assert rec["status"] == "changed" and [c["path"] for c in rec["changes"]] == ["notes/bakim-a.md"]
+    assert rec["questions"] == ["Hangisi dogru?"] and rec["summary"]
+    assert kasa_care.for_brief()["questions"] == ["Hangisi dogru?"]
+    assert kasa_care.undo(rec["id"])["restored"] == ["notes/bakim-a.md"]
+    assert "olmayan-not" in (vault / "notes" / "bakim-a.md").read_text(encoding="utf-8")
+
+    def wild(prompt):  # changes too much and deletes: the whole run is rolled back
+        for i in range(4):
+            (vault / "notes" / f"bakim-yeni-{i}.md").write_text("x", encoding="utf-8")
+        (vault / "notes" / "bakim-a.md").unlink()
+        return "{}"
+
+    rec = kasa_care.run(cfg, agent=wild, force=True)
+    assert rec["status"] == "rolled_back"
+    assert (vault / "notes" / "bakim-a.md").is_file()
+    assert not any((vault / "notes").glob("bakim-yeni-*.md"))
+
+
+def test_night_care_with_nothing_to_fix_makes_no_model_call(vault, monkeypatch):
+    from alice import kasa_care
+
+    monkeypatch.setattr(kasa_care, "findings", lambda: {})
+    rec = kasa_care.run(None, agent=lambda p: pytest.fail("no model call"), force=True)
+    assert rec["status"] == "clean"

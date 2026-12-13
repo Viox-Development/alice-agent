@@ -2456,6 +2456,14 @@ class AppState:
             facts["approvals_waiting"] = len(view.get("approvals") or [])
         except Exception:  # noqa: BLE001 - the brief goes on without the scheduled jobs
             pass
+        try:  # last night's memory care: what was tidied, and the questions only the user can answer
+            from alice import kasa_care
+
+            care = kasa_care.for_brief()
+            if care:
+                facts["memory_care"] = care
+        except Exception:  # noqa: BLE001 - the brief goes on without it
+            pass
         bcfg = (self.cfg.data.get("brief") or {}) if self.cfg else {}
         day = (bcfg.get("days") or {}).get(["pazartesi", "salı", "çarşamba", "perşembe", "cuma", "cumartesi",
                                             "pazar"][time.localtime().tm_wday])
@@ -2482,7 +2490,8 @@ class AppState:
                       "buttons are in it too), warm and plain, like a friend who keeps their day. JSON only: {\"lead\": \"one or two "
                       "sentences: the main thing today\", \"items\": [{\"title\": \"short action\", \"body\": \"one or "
                       "two sentences: where it stands, what to do\"}], \"foot\": \"optional one sentence\"}. At most 3 "
-                      "items, only from the facts, never invent. No greeting (it is shown above).\n\nFacts:\n"
+                      "items, only from the facts, never invent. If memory_care has questions, one item asks them plainly (the user "
+                      "answers in the chat). No greeting (it is shown above).\n\nFacts:\n"
                       + json.dumps(facts, ensure_ascii=False))
             try:
                 res = self.agent.router.chat("fast", [{"role": "user", "content": prompt}], max_tokens=500,
@@ -2977,6 +2986,10 @@ def make_handler(state: AppState):
                         return self._json({"ok": True, "hits": kasa.search(arg)})
                     if u.path == "/api/kasa/graph":
                         return self._json({"ok": True, **kasa.graph()})
+                    if u.path == "/api/kasa/care":
+                        from alice import kasa_care
+
+                        return self._json({"ok": True, "runs": kasa_care.runs()})
                 except FileNotFoundError:
                     return self._json({"ok": False, "error": _("No such note")}, 404)
                 except ValueError as e:
@@ -3461,6 +3474,41 @@ def make_handler(state: AppState):
                         return self._json({"ok": True, "sid": sess.new_session_id(), **state.status()})
                     err = state.new_session()
                     return self._json({"ok": not err, "error": err, **state.status()}, 409 if err else 200)
+                if p in ("/api/kasa/care/undo", "/api/kasa/care/run"):
+                    from alice import kasa, kasa_care
+
+                    if not kasa.enabled(state.cfg):
+                        return self._json({"ok": False, "error": _("Memory is off")}, 409)
+                    if p.endswith("/undo"):
+                        r = kasa_care.undo(str(d.get("id") or ""))
+                    else:  # "Tidy now": in the background, the page is told when it ends
+                        def care() -> None:
+                            try:
+                                kasa_care.run(state.cfg, force=True)
+                            finally:
+                                state.bus.publish({"type": "kasa"})
+
+                        threading.Thread(target=care, name="kasa-care-now", daemon=True).start()
+                        r = {"ok": True, "started": True}
+                    if r.get("ok") and p.endswith("/undo"):  # a run tells the page itself when it ends
+                        state.bus.publish({"type": "kasa"})
+                    return self._json(r, 200 if r.get("ok") else 400)
+                if p in ("/api/kasa/rename", "/api/kasa/delete"):
+                    from alice import kasa
+
+                    if not kasa.enabled(state.cfg):
+                        return self._json({"ok": False, "error": _("Memory is off")}, 409)
+                    try:
+                        if p.endswith("/rename"):
+                            r = kasa.rename_note(str(d.get("path") or ""), str(d.get("to") or ""))
+                        else:
+                            r = kasa.delete_note(str(d.get("path") or ""))
+                    except FileNotFoundError:
+                        return self._json({"ok": False, "error": _("No such note")}, 404)
+                    except (ValueError, OSError) as e:
+                        return self._json({"ok": False, "error": str(e)[:400]}, 400)
+                    state.bus.publish({"type": "kasa"})
+                    return self._json({"ok": True, **r})
                 if p == "/api/kasa/save":
                     from alice import kasa
 

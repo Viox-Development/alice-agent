@@ -414,6 +414,7 @@ class Core:
             ]
         steps += [
             (_("night cycle"), lambda: self._night(mem)),
+            (_("memory care"), self._kasa_care),
             (_("anticipation"), lambda: self.anticipator.check()),
             (_("morning prep"), self._morning),
         ]
@@ -524,6 +525,30 @@ class Core:
 
         weekly.maybe_send(self.store, mem, self.router(), lambda t, b: self.notifier.send(
             Notification(t, b, "info", "memory", kind="info", emotion="cheerful")))
+
+    def _kasa_care(self) -> None:
+        """Once a day after 03:00, ALICE tidies its memory vault (alice/kasa_care.py). In a thread: it is a model run
+        and the hourly steps must not wait for it."""
+        from alice import kasa, kasa_care
+
+        if time.localtime().tm_hour < 3 or not kasa.enabled(self.cfg) or not kasa_care.due():
+            return
+        t = getattr(self, "_care_thread", None)
+        if t is not None and t.is_alive():
+            return
+
+        def go() -> None:
+            try:
+                rec = kasa_care.run(self.cfg)
+            except Exception as e:  # noqa: BLE001 - logged like the other steps
+                self._step_error(_("memory care"), e)
+                return
+            if rec and rec.get("questions"):
+                self.store.add_event("info", _("Memory care: a question for you"), " ".join(rec["questions"]),
+                                     "info", "now")
+
+        self._care_thread = threading.Thread(target=go, name="kasa-care", daemon=True)
+        self._care_thread.start()
 
     def _night(self, mem) -> None:
         """At night, read its own records, find problems and connections, and ask in the morning (alice/night.py)."""
