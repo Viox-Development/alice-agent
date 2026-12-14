@@ -138,7 +138,7 @@
   --cds-font-size-prose: 0.9375rem;
   --cds-leading-prose: 1.3125rem;
   --cds-font-size-title: calc(1.375rem * var(--cds-rem-scale));
-  --cds-font-size-text-entry-floor: 1rem;
+  --cds-font-size-text-entry-floor: 0px;
   --cds-leading-caption: calc(1.0625rem * var(--cds-rem-scale));
   --cds-leading-body: calc(1.25rem * var(--cds-rem-scale));
   --cds-leading-heading: calc(1.25rem * var(--cds-rem-scale));
@@ -305,7 +305,7 @@
 }
 /* touch screens: taller controls, toolbars without the hairline under them */
 @media (pointer: coarse) {
-  :root { --cds-h-control: calc(2rem * var(--cds-rem-scale)); --cds-toolbar-strip: 0px; }
+  :root { --cds-h-control: calc(2rem * var(--cds-rem-scale)); --cds-toolbar-strip: 0px; --cds-font-size-text-entry-floor: 1rem; }
 }
 /* the focus ring separates from whatever it sits on: an inner line in the ground colour, then the accent */
 :root, .cds-root {
@@ -329,7 +329,7 @@
 
 /* ------------------------------------------------------------------------------------------------ components */
 @layer components {
-  .cds-reset { appearance: none; background: none; border: 0; margin: 0; padding: 0; font: inherit; color: inherit; text-align: inherit; }
+  .cds-reset { appearance: none; background: none; border-width: 0; margin: 0; padding: 0; font: inherit; color: inherit; text-align: inherit; }
   /* an icon: a square the size of its font-size, the SVG fills it */
   [data-cds=Icon] { display: flex; flex-shrink: 0; align-items: center; justify-content: center;
                     width: 1em; height: 1em; line-height: 1; font-style: normal; user-select: none; }
@@ -560,16 +560,13 @@
 /* ------------------------------------------------------------------------------------------------ component overrides */
 /* in the utilities layer, after the utilities: these win over a single utility class on the same element */
 @layer utilities {
-  [data-cds=Button] { text-align: center; line-height: 1.1875rem; font-weight: 435; }
+  [data-cds=Button] { text-align: center; font-weight: 435; }
   [data-cds=Button][data-size=xs] { font-size: var(--text-footnote); }
-  [data-cds=ChatComposerEditor] { font-size: 0.9375rem; line-height: 1.3125rem; }
   [data-cds-tab-variant] { font-weight: 435; padding-inline: 0.625rem; text-align: center; }
-  [data-cds=Button][data-cds-icon-only] { line-height: 1.25rem; }
   [data-row-bubble] [data-cds=Prose] { line-height: inherit; }
   /* a filled reply card */
   [data-reply-sheet=filled] { border: 1px solid transparent; border-radius: 1.5rem; padding: 0.4375rem 0.9375rem 0.5rem; }
   @media (pointer: coarse) {
-    [data-cds=ChatComposerEditor] { font-size: 1rem; line-height: 1.375rem; padding-block: 0.8125rem; margin-block: -0.5rem; }
     [data-reply-sheet=filled] { border-radius: 1.125rem; padding-inline: 0.8125rem; }
     [data-cds=Prose] { line-height: 1.45; }
     [data-cds=Prose] :is(ul, ol) + p { margin-top: 0.75rem; }
