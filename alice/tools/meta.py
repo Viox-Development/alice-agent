@@ -56,6 +56,42 @@ class Memory(Tool):
     risk = READ  # the vault is ALICE's own memory: writing it is its normal job (beyin checks every edit itself)
     parallel_safe = False
 
+    def risk_for(self, args: dict[str, Any]) -> str:
+        """Notes, tasks, receipts and searches are ALICE's own job (READ). Changing beyin's settings (its secret
+        filter, the model it sends context to), forgetting or undoing records, and reading a file from outside the
+        vault are not: they always ask, so a web page read in the same turn can't make them happen."""
+        from alice.tools.base import DANGER
+
+        argv = args.get("args") or []
+        if isinstance(argv, str):
+            import shlex
+
+            try:
+                argv = shlex.split(argv)
+            except ValueError:
+                return DANGER
+        argv = [str(a) for a in argv if str(a) != ""]
+        if argv and argv[0] in ("beyin.py", "beyin"):
+            argv = argv[1:]
+        if not argv:
+            return READ
+        cmd, rest = argv[0], argv[1:]
+        if cmd == "preferences":
+            return DANGER if rest else READ
+        if cmd == "jev":
+            return READ if not rest or rest in (["status"], ["--check"], ["status", "--check"]) else DANGER
+        if cmd in ("receipt-forget", "session-undo"):
+            return DANGER if "--apply" in rest or any(a.startswith("--apply=") for a in rest) else READ
+        if cmd == "project-scope":
+            return READ if not rest or rest[0] == "list" else DANGER
+        if cmd in ("ingest", "homepage-create", "note-create", "note-edit", "task-create", "task-update", "receipt"):
+            for k, a in enumerate(rest):  # a file path in the arguments: only stdin ("-")
+                if a in ("--file", "--summary-file") and k + 1 < len(rest) and rest[k + 1] != "-":
+                    return DANGER
+                if a.startswith(("--file=", "--summary-file=")) and a.split("=", 1)[1] != "-":
+                    return DANGER
+        return READ
+
     def summary(self, args: dict[str, Any]) -> str:
         argv = args.get("args") or []
         return " ".join(str(a) for a in argv[:3]) if isinstance(argv, list) else str(argv)

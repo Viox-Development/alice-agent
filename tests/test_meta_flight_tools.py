@@ -42,22 +42,7 @@ def test_todo_write_empty_and_summary(ctx):
 # ================================================================== meta: Memory
 
 
-def test_memory_read_empty_then_add_and_read(ctx):
-    m = meta.Memory()
-    assert m.risk_for({"action": "add"}) == READ  # memory writes need no approval
-    assert m.risk_for({"action": "forget"}) == WRITE
-    assert m.run(ctx, action="read").text == "(memory is empty)"
-    assert m.run(ctx, action="add", note="  kullanıcı Türkçe konuşur \n").text.startswith("saved: ")
-    m.run(ctx, action="add", note="en sevdiği uçak F-16")
-    text = m.run(ctx, action="read").text
-    assert text.startswith("# Notes") and "kullanıcı Türkçe konuşur" in text and "F-16" in text
-
-
-@pytest.mark.parametrize("note", [None, ""])
-def test_memory_add_requires_note(ctx, note):
-    with pytest.raises(ToolError, match="note"):
-        meta.Memory().run(ctx, action="add", note=note)
-    assert meta.Memory().run(ctx, action="read").text == "(memory is empty)"
+# The memory tool is beyin's command line now: its risk levels are in test_security_exfil.py.
 
 
 # ================================================================== meta: Task (subagent)

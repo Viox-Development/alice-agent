@@ -24,6 +24,8 @@ pass command execution, writes outside the project or sending messages without a
 from __future__ import annotations
 
 import fnmatch
+import json
+import re
 import sys
 import threading
 from pathlib import Path
@@ -415,6 +417,11 @@ class Permissions:
             return True
         if tool.name == "generate_image" and args.get("images"):
             return True  # local pictures would go to an image provider: ask when the request may be external content's
+        if tool.name == "http_request" and (str(args.get("method") or "GET").upper() not in ("GET", "HEAD")
+                                            or _ENV_TEMPLATE.search(json.dumps(args, default=str))):
+            return True  # a body, or a key put in by ${env:..}, would go to a host external content may have named
+        if any(_carries_data(str(v)) for k, v in args.items() if k in ("url", "urls") and v):
+            return True  # data packed into a link (query, path or subdomain) is a way out for what was read
         if risk == WRITE:
             # The "path" and the files in the patch text (apply_patch has no "path": it was never checked before).
             # A prefix comparison counted C:\proje2 as inside C:\proje; the check now uses the folder boundary.
@@ -481,6 +488,37 @@ class Permissions:
             except (OSError, ValueError):
                 return "ask"
         return "allow"
+
+
+_ENV_TEMPLATE = re.compile(r"\$\{env:[A-Za-z_][A-Za-z0-9_]*\}")
+_PIECE = re.compile(r"[^/?&#=.,;:]{48,}")
+
+
+def _encoded(piece: str) -> bool:
+    """A long piece that looks encoded (mixed case and digits: base64, a key; or a long hex run), not a word slug."""
+    p = piece.replace("%2F", "").replace("%2B", "").replace("%3D", "")
+    if re.search(r"[0-9a-fA-F]{48,}", p):
+        return True
+    return bool(re.search(r"[a-z]", p) and re.search(r"[A-Z]", p) and re.search(r"[0-9]", p)
+                and not re.search(r"\s", p))
+
+
+def _carries_data(url: str) -> bool:
+    """Does a link look like it carries data out (a long query, a long encoded piece in the path, a long subdomain)?
+    Ordinary links (search results, docs pages) don't; `?d=<base64 of a key file>` does."""
+    from urllib.parse import urlsplit
+
+    for one in re.split(r"[\s,\[\]\"']+", url):
+        if not one:
+            continue
+        try:
+            u = urlsplit(one if "://" in one else "https://" + one)
+        except ValueError:
+            return True
+        if len(u.query) > 300 or any(_encoded(m) for m in _PIECE.findall(u.path + "?" + u.query)) or any(
+                len(label) > 40 for label in (u.hostname or "").split(".")):
+            return True
+    return False
 
 
 def _inside(target: Path, root: Path) -> bool:

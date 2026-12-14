@@ -201,11 +201,27 @@ _SECRET_ENV_RX = re.compile(r"(?i)(?:_API_?KEY|_KEY|_TOKEN|_SECRET|_PASSWORD|_PA
                             r"^(?:CLIPROXY_|GH_TOKEN$|GITHUB_TOKEN$|ALICE_.*(?:TOKEN|KEY|SECRET))")
 
 
+# Other programs' keys and sessions in the home folder: SSH keys, cloud and package registry logins, GitHub CLI, other
+# AI tools' sign-ins. Hidden the same way: a sandboxed command tricked by a web page could read them and, with the
+# network open, send them out without asking (2026-12-14 review).
+HOME_SECRET_NAMES = (".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker/config.json", ".git-credentials",
+                     ".netrc", "_netrc", ".npmrc", ".pypirc", ".config/gh", ".config/gcloud",
+                     "AppData/Roaming/GitHub CLI", ".claude/.credentials.json", ".codex/auth.json",
+                     ".gemini/oauth_creds.json")
+
+
+def user_home() -> Path:
+    """The user's home folder, where other programs keep their keys (tests point it at a temp folder)."""
+    return Path.home()
+
+
 def secret_paths() -> list[Path]:
     from alice.config import alice_home
 
     home = alice_home()
-    return [p for p in (home / n for n in SECRET_NAMES) if p.exists()]
+    user = user_home()
+    found = [home / n for n in SECRET_NAMES] + [user / n for n in HOME_SECRET_NAMES]
+    return [p for p in found if p.exists()]
 
 
 def hide_secrets() -> None:

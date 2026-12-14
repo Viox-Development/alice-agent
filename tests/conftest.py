@@ -37,6 +37,9 @@ def no_real_browser(monkeypatch):
 def isolated_home(tmp_path, monkeypatch):
     home = tmp_path / "alice-home"
     monkeypatch.setenv("ALICE_HOME", str(home))
+    from alice import sandbox
+
+    monkeypatch.setattr(sandbox, "user_home", lambda: tmp_path / "user-home")  # no real ~/.ssh in the secret list
     from alice.providers import ranking
 
     monkeypatch.setattr(ranking, "_health", None)  # every test starts with an empty usage record
