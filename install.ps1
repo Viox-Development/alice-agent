@@ -43,6 +43,24 @@ function Find-Python {
     return (Test-Py "python" @())
 }
 
+# ALICE-Setup.exe brings its own Python and every package (installer/bundle.ps1): only the venv's pointer to that
+# Python needs this folder's path. No winget, git, pip or internet.
+if ((Test-Path ".\python\python.exe") -and (Test-Path ".\.venv\pyvenv.cfg") -and (Test-Path ".\.alice-packaged")) {
+    $cfg = ".\.venv\pyvenv.cfg"
+    $lines = [IO.File]::ReadAllLines((Resolve-Path $cfg)) | ForEach-Object {
+        if ($_ -match '^home\s*=') { "home = " + (Join-Path $PSScriptRoot "python") } else { $_ } }
+    [IO.File]::WriteAllLines((Resolve-Path $cfg), [string[]]$lines, (New-Object Text.UTF8Encoding $false))
+    & .\.venv\Scripts\python.exe -c "import alice.cli"
+    if ($LASTEXITCODE -ne 0) { throw "The bundled ALICE does not start." }
+    & .\.venv\Scripts\python.exe -m alice init
+    & .\.venv\Scripts\python.exe -m alice shortcut
+    & .\.venv\Scripts\python.exe -c "from alice.features import wizard_state, set_wizard_state; set_wizard_state(wizard='pending') if wizard_state().get('wizard') != 'done' else None"
+    Write-Host ""
+    Write-Host "ALICE is installed." -ForegroundColor Green
+    if ($FromInstaller) { Start-Sleep -Seconds 1 }
+    exit 0
+}
+
 $py = Find-Python
 if (-not $py -and (Get-Command winget -ErrorAction SilentlyContinue)) {
     Write-Host "Python not found, installing Python 3.11 (winget)..." -ForegroundColor Yellow

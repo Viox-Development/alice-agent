@@ -306,3 +306,25 @@ def test_open_window_when_listing_screens_fails(monkeypatch):
             raise RuntimeError("no display before start")
 
     assert window._screens(Mod()) == []  # noqa: SLF001
+
+
+def test_minimizing_tells_the_window_to_give_back_memory():
+    from alice.app.window import WindowTracker
+
+    seen = []
+    t = WindowTracker({"width": 1, "height": 1, "x": None, "y": None, "maximized": False}, on_minimized=seen.append)
+    t.minimized_()
+    t.restored()
+    t.restored()  # un-maximizing is not a restore from the taskbar
+    assert seen == [True, False]
+
+
+def test_a_failing_memory_hint_never_breaks_the_window():
+    from alice.app.window import WindowTracker
+
+    def boom(_):
+        raise RuntimeError("no WebView2")
+
+    t = WindowTracker({"width": 1, "height": 1, "x": None, "y": None, "maximized": False}, on_minimized=boom)
+    t.minimized_()
+    assert t.minimized

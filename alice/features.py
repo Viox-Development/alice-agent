@@ -130,6 +130,10 @@ def pip_command(extras: list[str]) -> list[str]:
     spec = ",".join(sorted(set(extras)))
     target = f"{ROOT}[{spec}]" if (ROOT / "pyproject.toml").exists() else f"alice-harness[{spec}]"
     cmd = [_python(), "-m", "pip", "install", "--disable-pip-version-check"]
+    # An install from ALICE-Setup.exe carries the versions it was tested with (uv.lock): features added later get
+    # those too, not whatever is newest that day.
+    if (ROOT / "constraints.txt").is_file():
+        cmd += ["-c", str(ROOT / "constraints.txt")]
     return cmd + (["-e", target] if (ROOT / "pyproject.toml").exists() else [target])
 
 
