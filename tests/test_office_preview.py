@@ -48,6 +48,21 @@ def test_xlsx_sheets_shared_strings_and_numbers(tmp_path):
     assert "<tr><td>Name</td><td></td><td>42</td></tr>" in out and "<td>F-16</td>" in out
 
 
+def test_xlsx_cells_without_reference_follow_the_previous_cell(tmp_path):
+    # "r" is optional in a cell: some writers leave it out, and each cell is then the one after the previous
+    s = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    r = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+    parts = {
+        "xl/workbook.xml": f'<workbook {s} {r}><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                                      '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+        "xl/worksheets/sheet1.xml": f'<worksheet {s}><sheetData><row><c><v>1</v></c><c><v>2</v></c>'
+                                    '<c r="E1"><v>5</v></c><c><v>6</v></c></row></sheetData></worksheet>',
+    }
+    out = office_html(_zip(tmp_path / "c.xlsx", parts))
+    assert "<tr><td>1</td><td>2</td><td></td><td></td><td>5</td><td>6</td></tr>" in out
+
+
 def test_pptx_slides_in_order(tmp_path):
     a = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
 

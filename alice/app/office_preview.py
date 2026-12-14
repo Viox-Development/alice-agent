@@ -181,8 +181,11 @@ def xlsx_html(z: zipfile.ZipFile) -> str:
             if len(rows) >= MAX_ROWS:
                 break
             cells: dict[int, str] = {}
+            col = -1
             for c in row.findall(S + "c"):
-                col = _col_index(c.get("r") or "")
+                # "r" (e.g. "C7") is optional: a cell without it is the one after the previous cell
+                ref = c.get("r")
+                col = _col_index(ref) if ref else col + 1
                 if col >= MAX_COLS:
                     continue
                 t, v = c.get("t"), c.find(S + "v")
