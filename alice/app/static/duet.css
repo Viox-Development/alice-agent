@@ -1,5 +1,5 @@
-/* Bridge between Duet's interface (its markup in index.html, its stylesheets in static/duet/) and ALICE.
-   Duet draws the shell, the messages, the session / task rows and the composer. This file only maps ALICE's own
+/* Bridge between the Duet-style interface (its markup in index.html, its styles in alice-ui.css) and ALICE.
+   alice-ui.css draws the shell, the messages, the session / task rows and the composer. This file only maps ALICE's own
    components (menus, dialogs, settings pages, tool rows, the decision card) onto the same tokens, hides ALICE's extra
    controls that Duet keeps elsewhere, and handles the states ALICE toggles (rail hidden, tasks pane closed, task page). */
 /* ------------------------------------------------------------------ tokens */
@@ -236,8 +236,6 @@ body { color: var(--d-text); }
 /* ALICE's full pages start under Duet's thread bar */
 #pageView, #projectView { padding-top: 56px; }
 #pageView .btn { white-space: nowrap; flex: none; }
-#sendBtn .i-send::before { content: "\e013"; }
-#sendBtn .i-stop::before { content: "\e0ec"; }
 /* ALICE's side panel lives in Duet's right column: it fills the column when open, and is gone otherwise */
 #app:not(.panel-open) #panel { display: none !important; }
 #app.panel-open #panel { flex: 1 1 auto; width: auto !important; min-height: 0; border-left: 0; position: static; box-shadow: none; }

@@ -1,0 +1,9 @@
+{
+  "name": "alice-ui-build",
+  "private": true,
+  "description": "Builds alice/app/static/alice-ui.css (python tools/alice-ui/build.py)",
+  "devDependencies": {
+    "@tailwindcss/cli": "4.3.5",
+    "tailwindcss": "4.3.5"
+  }
+}

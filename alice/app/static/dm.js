@@ -16,7 +16,7 @@ function dmClone(id) {
   const t = document.getElementById(id);
   return t.content.firstElementChild.cloneNode(true);
 }
-const DM_GLYPH = { mic: "", send: "", stop: "" };
+const DM_ICON = { mic: "mic", send: "arrow-up", stop: "square-solid" };
 function dmAgo(ts) { return ts ? rel(ts) : ""; }
 
 /* ================================================================== chat: Duet's conversation and composer */
@@ -52,7 +52,7 @@ updateComposer = function () {
   if (go.dataset.kind === kind) return;
   go.dataset.kind = kind;
   const ic = go.querySelector('[data-cds="Icon"]');
-  if (ic) ic.textContent = DM_GLYPH[kind];
+  setCdsIcon(ic, DM_ICON[kind]);
   const name = kind === "stop" ? _("Stop") : kind === "send" ? _("Send") : _("Dictate");
   go.setAttribute("aria-label", name);
   go.title = name;

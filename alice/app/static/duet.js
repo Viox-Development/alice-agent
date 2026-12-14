@@ -563,7 +563,7 @@ function closeSettingsWindow() { $("#setLayer").hidden = true; }
 
 /* ================================================================== search window (the rail's search button) */
 const FIND = { items: [], shown: [], sel: 0 };
-const FIND_GLYPH = { chat: "", chan: "#", task: "", page: "" };
+const FIND_ICON = { chat: "message-circle-solid", task: "circle-check", page: "settings" };
 function findItems() {
   // Duet's "Go to a channel, task or page": channels, tasks (ALICE's projects among them), sessions, pages. ALICE's
   // commands (theme, model, mode, compact...) are found here too once you type: Ctrl+K is this window, nothing is lost.
@@ -601,7 +601,7 @@ function drawFind() {
     else { li.removeAttribute("data-highlighted"); li.classList.remove("bg-fill-ghost-selected", "text-primary"); li.classList.add("text-secondary"); }
     const ic = li.querySelector('[data-cds="Icon"]');
     if (ic && it.kind === "chan") ic.replaceWith(dChanToken(it.tint));
-    else if (ic) ic.textContent = FIND_GLYPH[it.kind] || FIND_GLYPH.page;
+    else if (ic) setCdsIcon(ic, FIND_ICON[it.kind] || FIND_ICON.page);
     const t = li.querySelector(".truncate");
     t.title = it.label;
     t.firstElementChild.textContent = it.label;
@@ -969,12 +969,12 @@ function drawCreate() {
 // Duet's Create: a kind card puts its coloured chip in front of the text ("Web page ×"); Enter hands the request to
 // the conversation, where ALICE makes it (and starts an agent team for big jobs, as she does for any message).
 const D_KINDS = {
-  doc: { label: _("Document"), icon: "\ue06c", tint: "blue", ask: _("Make a document") },
-  site: { label: _("Web page"), icon: "\ue082", tint: "orange", ask: _("Make a web page") },
-  sheet: { label: _("Spreadsheets"), icon: "\ue0e6", tint: "aqua", ask: _("Make a spreadsheet") },
-  deck: { label: _("Presentation"), icon: "\ue0e2", tint: "yellow", ask: _("Make a presentation") },
-  data: { label: _("Data"), icon: "\ue030", tint: "violet", ask: _("Make a data analysis") },
-  design: { label: _("Design"), icon: "\ue0b8", tint: "violet", ask: _("Make a design") },
+  doc: { label: _("Document"), icon: "file", tint: "blue", ask: _("Make a document") },
+  site: { label: _("Web page"), icon: "globe", tint: "orange", ask: _("Make a web page") },
+  sheet: { label: _("Spreadsheets"), icon: "table", tint: "aqua", ask: _("Make a spreadsheet") },
+  deck: { label: _("Presentation"), icon: "presentation", tint: "yellow", ask: _("Make a presentation") },
+  data: { label: _("Data"), icon: "chart-line", tint: "violet", ask: _("Make a data analysis") },
+  design: { label: _("Design"), icon: "palette", tint: "violet", ask: _("Make a design") },
 };
 function dCreateKind(kind) {
   DUET.createKind = D_KINDS[kind] ? kind : "";
@@ -986,7 +986,7 @@ function dCreateKind(kind) {
   if (!k) { inp.style.removeProperty("--skill-mark-w"); return; }
   const badge = $("#createBadge");
   badge.className = badge.className.replace(/\b(bg|text)-tint-[a-z]+\b/g, "").trim() + ` bg-tint-${k.tint} text-tint-${k.tint}`;
-  $("#createKindIcon").textContent = k.icon;
+  setCdsIcon($("#createKindIcon"), k.icon);
   $("#createKindLabel").textContent = k.label;
   inp.style.setProperty("--skill-mark-w", pill.offsetWidth + "px");
 }
