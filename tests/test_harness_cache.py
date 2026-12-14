@@ -187,7 +187,7 @@ def test_provider_error_is_shown_but_not_sent_or_remembered(workdir):
     assert "half done" in out  # the user sees it
     err = agent.messages[-1]
     assert err["role"] == "assistant" and err.get("_error") and err.get("_notice")
-    assert recorded == [("bir şey yap", "")]  # memory: not saved as ALICE's answer
+    assert recorded == []  # memory: nothing recorded by the turn itself (beyin vault), least of all as an answer
     state["fail"] = False
     agent.router.cooldown_until.clear()
     agent.router.strikes.clear()
