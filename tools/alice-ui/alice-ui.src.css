@@ -67,6 +67,7 @@
   --radius: var(--cds-radius);
   --font-weight-medium: var(--alice-fw-role, var(--alice-fw-os, 435));
   --font-weight-semibold: var(--alice-fw-role, 580);
+  --font-weight-normal: var(--alice-fw-role, 400);
   --shadow-sm: 0 1px 2px 0 rgb(11 11 11 / 0.06), 0 2px 8px 0 var(--cds-shadow-color);
   --radius-chip: 0.34375rem;
   --radius-card: 0.75rem;
@@ -83,7 +84,7 @@
   --text-heading--line-height: 1.25rem;
   --text-prose: var(--cds-font-size-prose);
   --text-prose--line-height: var(--cds-leading-prose);
-  --text-title: 1.375rem;
+  --text-title: var(--cds-font-size-title);
   --text-title--line-height: 1.75rem;
 
   --ease-snap: cubic-bezier(0.32, 0.72, 0, 1);
@@ -372,9 +373,6 @@
   :where(.cds-root) :where(button, [role=button], [role=tab], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio],
     [role=option], [role=switch], [role=checkbox], [role=radio]) { cursor: var(--cds-cursor-interactive); }
   :where(.cds-root) :is(b, strong) { font-weight: var(--cds-font-weight-bold); }
-  /* items stacked in the composer dock keep a small gap under each */
-  .cds-root [data-cds=ChatComposerDock]:where([data-cds-dock-group]) > :not([data-cds-dock-item], [data-cds=ChatComposerNotices],
-    [data-cds=ChatComposerQueuedMessages], [data-cds-dock-group], [data-cds-dock-static], [hidden], :last-child) { margin-bottom: var(--cds-gap-xs); }
   /* chat bubbles and reply cards set text a step smaller than standalone prose (the morning brief) */
   [data-reply-sheet], [data-row-bubble] { --cds-font-size-prose: 0.875rem; --cds-leading-prose: 1.25rem; }
 
@@ -456,7 +454,7 @@
 @utility layers-1-neutral-hover { background-image: linear-gradient(var(--cds-neutral-hover), var(--cds-neutral-hover)); }
 @utility layers-1-accent-layer { background-image: linear-gradient(var(--cds-accent-layer), var(--cds-accent-layer)); }
 @utility field-fill { background-color: var(--cds-fill-field); }
-@utility field-fill-hover { background-color: var(--cds-neutral-hover); }
+@utility field-fill-hover { &:hover { background-color: var(--cds-neutral-hover); } }
 /* a region that paints its own ground: children read --cds-ground for focus rings and fades */
 @utility ground-* { --cds-ground: --value([color], [*]); background-color: var(--cds-ground); }
 @utility ground-fill-none { background-color: transparent; }
@@ -485,8 +483,9 @@
 @utility text-tint-aqua { color: var(--cds-text-tint-aqua); }
 @utility text-body-semibold { font-size: var(--text-body); line-height: var(--text-body--line-height); font-weight: 580; }
 @utility text-heading-semibold { font-size: var(--text-heading); line-height: var(--text-heading--line-height); font-weight: 580; }
-@utility text-title-semibold { font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 580; letter-spacing: -0.01em; }
-@utility font-control { --alice-fw-role: 435; font-weight: 435; }
+@utility text-title-semibold { font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 580; }
+/* a control's weight: whatever font-normal / medium / semibold says, a control draws at 435 */
+@utility font-control { --alice-fw-role: 435; }
 @utility rounded { border-radius: var(--cds-radius); }
 /* outsets pull a row out to the edge of its padded container (the container sets --cds-outset-x) */
 @utility mx-outset { margin-inline: calc(var(--cds-outset-x) * -1); }
@@ -576,5 +575,11 @@
     [data-cds=Prose] pre { margin-top: 1.5rem; }
   }
   [data-cds=Prose] li { margin-block: 0; }
+  /* items stacked in the composer dock keep a small gap under each (wins over .sr-only's margin) */
+  .cds-root [data-cds=ChatComposerDock]:where([data-cds-dock-group]) > :not([data-cds-dock-item], [data-cds=ChatComposerNotices],
+    [data-cds=ChatComposerQueuedMessages], [data-cds-dock-group], [data-cds-dock-static], [hidden], :last-child) { margin-bottom: var(--cds-gap-xs); }
+  /* code blocks in a reply: a little more room above, and after them */
+  :is([data-cds=Prose], .prose) > .codeblock { margin-top: 0.7em; }
+  :is([data-cds=Prose], .prose) > .codeblock + * { margin-top: 0.75em; }
   [data-cds=Prose] li + li { margin-top: 0.125rem; }
 }
