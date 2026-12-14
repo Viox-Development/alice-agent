@@ -621,6 +621,27 @@ def sent(monkeypatch, tmp_path):
     return f, opened
 
 
+def test_file_get_and_preview_only_give_files_alice_sent(app, sent, tmp_path):
+    f, _ = sent
+    state, client = app
+    other = tmp_path / "other.pdf"
+    other.write_bytes(b"%PDF secret")
+    r = client.get("/api/file_get", params={"path": str(f)})
+    assert r.status_code == 200 and r.content == b"%PDF"
+    pv = client.get("/api/file_preview", params={"path": str(f)}).json()
+    assert pv["ok"] and pv["size"] == 4
+    for bad in (str(other), str(f.parent / "x" / ".." / "other.pdf"), str(f) + "/../other.pdf", ""):
+        assert client.get("/api/file_get", params={"path": bad}).status_code == 404, bad
+        assert client.get("/api/file_preview", params={"path": bad}).json()["ok"] is False, bad
+
+
+def test_channel_for_an_unknown_or_path_like_chat_id_is_refused(app):
+    state, client = app
+    for sid in ("../../etc/passwd", "..\\x", "no-such-chat"):
+        r = client.post("/api/channel", json={"id": sid, "name": "x"})
+        assert r.status_code == 404, sid
+
+
 @pytest.mark.parametrize("platform", ["win32", "linux", "darwin"])
 def test_reveal_opens_only_files_alice_sent(app, sent, monkeypatch, platform):
     f, opened = sent
@@ -949,37 +970,13 @@ def test_unknown_thinking_level_is_400(app):
 # -- chats on disk --------------------------------------------------------------------------------------------------
 
 
-def test_deleting_a_chat_reads_list_content_and_forgets_it_in_memory(state, monkeypatch):
-    from alice import session as sess
-
-    msgs = [{"role": "system", "content": ""},
-            {"role": "user", "content": [{"type": "text", "text": "find the bug"}]},
-            {"role": "user", "content": "look", "_steer": True},
-            {"role": "user", "content": "   "}]
-    sess.save("del-me-1", msgs, state.ctx.cwd)
-    asked = []
-    monkeypatch.setattr(state.agent, "memory",
-                        SimpleNamespace(forget_session=lambda *a: asked.append(a) or {"episodes": 1, "summaries": 0}),
-                        raising=False)
-    assert state.delete_session("del-me-1") == {"ok": True, "forgot": {"episodes": 1, "summaries": 0}}
-    sid, users, start, end = asked[0]
-    assert sid == "del-me-1" and users == ["find the bug"]
-    assert end - start == pytest.approx(7 * 86400)  # no start time saved: a week back
-    assert not (sess.sessions_dir() / "del-me-1.json").exists()
-
-
-def test_deleting_an_unreadable_chat_still_deletes_it_when_memory_fails(state, monkeypatch):
+def test_deleting_an_unreadable_chat_still_deletes_it(state):
     from alice import session as sess
 
     f = sess.sessions_dir() / "del-me-2.json"
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text("{not json", encoding="utf-8")
-
-    def boom(*a):
-        raise RuntimeError("db locked")
-
-    monkeypatch.setattr(state.agent, "memory", SimpleNamespace(forget_session=boom), raising=False)
-    assert state.delete_session("del-me-2") == {"ok": True, "forgot": {"episodes": 0, "summaries": 0}}
+    assert state.delete_session("del-me-2") == {"ok": True}
     assert not f.exists()
     assert state.delete_session("") == {"ok": True}
     assert state.delete_session("../x") == {"ok": True}
@@ -1001,110 +998,6 @@ def test_resume_needs_an_id_and_a_saved_chat(state):
     assert state.resume("") is False
     assert state.resume(state.chat.sid) is True
     assert state.resume("never-saved-1") is False
-
-
-# -- memory panel actions -------------------------------------------------------------------------------------------
-
-
-class FakeBook:
-    def __init__(self, root, full=False):
-        self.root, self.full, self.saved, self.restored = root, full, [], []
-
-    def save(self, name, description, type_, body, title="", source=""):
-        from alice.memdir import MemoryFull
-
-        if self.full:
-            raise MemoryFull("memory is full")
-        self.saved.append((name, description, type_, body))
-
-    def restore(self, backup):
-        if backup == "bad":
-            raise ValueError("no such backup")
-        self.restored.append(backup)
-        return 3
-
-
-class FakeMemory:
-    def __init__(self, full=False):
-        self.notes, self.other = FakeBook("/notes", full), FakeBook("/project")
-        self.edits = self.bumps = 0
-
-    def mark_user_edit(self):
-        self.edits += 1
-
-    def _bump(self):
-        self.bumps += 1
-
-    def dream(self, force, cwd):
-        raise RuntimeError("no model")
-
-    def find_note(self, key, cwd):
-        if key != "k1":
-            return None, None
-        return self.notes, SimpleNamespace(name="k1", description="d", type="fact", body="old body", title="T")
-
-    def all_books(self):
-        return [self.notes, self.other]
-
-    def done_followup(self, i):
-        return {"id": i} if i == 1 else None
-
-    def forget_summary(self, i):
-        return i == 2
-
-    def forget_episode(self, i):
-        return i == 3
-
-
-@pytest.fixture
-def mem(state, monkeypatch):
-    m = FakeMemory()
-    monkeypatch.setattr(state.agent, "memory", m, raising=False)
-    return m
-
-
-def test_memory_actions_when_memory_is_off(state, monkeypatch):
-    monkeypatch.setattr(state.agent, "memory", None, raising=False)
-    assert state.memory_action("tidy", {})["ok"] is False
-
-
-def test_memory_tidy_without_a_model_says_why(state, mem):
-    r = state.memory_action("dream", {})
-    assert r["ok"] is False and "no model" in r["error"] and mem.edits == 1
-
-
-def test_memory_saves_the_instructions_file(state, mem):
-    from alice.config import alice_home
-
-    assert state.memory_action("save_instructions", {"text": "Answer briefly."}) == {"ok": True}
-    assert (alice_home() / "instructions.md").read_text(encoding="utf-8") == "Answer briefly."
-
-
-def test_memory_note_save_keeps_the_body_when_none_is_sent(state, mem):
-    assert state.memory_action("save", {"key": "missing"})["ok"] is False
-    assert state.memory_action("save", {})["ok"] is False
-    assert state.memory_action("save", {"key": "k1", "description": "new"}) == {"ok": True}
-    assert mem.notes.saved == [("k1", "new", "fact", "old body")] and mem.bumps == 1
-
-
-def test_memory_note_save_when_memory_is_full(state, monkeypatch):
-    m = FakeMemory(full=True)
-    monkeypatch.setattr(state.agent, "memory", m, raising=False)
-    assert state.memory_action("save", {"key": "k1", "body": "x"}) == {"ok": False, "error": "memory is full"}
-
-
-def test_memory_restore_picks_the_book_by_its_folder(state, mem):
-    assert state.memory_action("restore", {"root": "/project", "backup": "b1"}) == {"ok": True, "count": 3}
-    assert mem.other.restored == ["b1"] and mem.notes.restored == []
-    assert state.memory_action("restore", {"backup": "bad"}) == {"ok": False, "error": "no such backup"}
-
-
-@pytest.mark.parametrize("action, good", [("done", 1), ("forget_summary", 2), ("forget_episode", 3)])
-def test_memory_id_actions(state, mem, action, good):
-    assert state.memory_action(action, {"id": good}) == {"ok": True}
-    assert state.memory_action(action, {"id": 99}) == {"ok": False}
-    assert state.memory_action(action, {"id": "abc"}) == {"ok": False}
-    assert state.memory_action(action, {"id": None}) == {"ok": False}
 
 
 # -- project actions ------------------------------------------------------------------------------------------------

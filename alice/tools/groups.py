@@ -19,8 +19,12 @@ from alice.tools.base import READ, Tool, ToolContext, ToolError, ToolResult, obj
 # are only listed by name in the system prompt; they are loaded automatically based on the user's words or when
 # the model calls load_tools. Previously, 27 tools took ~9K tokens on every request: narrow-context/fast free models
 # (Groq, Cerebras) could not be the main model.
+# session and suggest_task: a job of more than one answer goes to its own task chat (Duet's Tasks), and ALICE's proposals
+# go to Suggested; both have to be at hand in every chat, not only after "in the background".
+# send_file is here because a file ALICE makes for the user (a document, a picture, a sheet) has to reach them: with it
+# opening only on "send me the file", "make a document: X" wrote the .docx to the Desktop and could only describe it.
 CORE = {"read_file", "write_file", "edit_file", "list_dir", "glob", "grep", "run_command", "web_fetch", "web_search",
-        "memory", "load_tools", "ask_user"}
+        "memory", "load_tools", "ask_user", "send_file", "session", "suggest_task"}
 
 # group -> (tools, short description, keyword regex)
 GROUPS: dict[str, tuple[set[str], str, str]] = {
@@ -81,6 +85,10 @@ GROUPS: dict[str, tuple[set[str], str, str]] = {
                    r"kural|uyar|hatırlat|zamanla|her gün|her sabah|her akşam|haftada|alarm|schedule|rule|cron|"
                    r"saat \d|otomatik|haber ver|söyle bana|gelirse|girince|olunca|bildir|takip et|izle|"
                    r"ne gönderdin|kime yazdın|ne yazdın|benim adıma|gönderdiklerin"),
+    "images": ({"generate_image"}, "making a picture from a description (illustration, logo idea, wallpaper), changing a "
+                                   "picture",
+               r"görsel|resim|çiz|fotoğraf (yap|oluştur|üret)|logo|duvar kağıdı|wallpaper|illüstrasyon|ill[uü]strasyon|"
+               r"\bimage|picture|draw|illustrat|generate an? |poster|kapak (görseli|resmi)|ikon (yap|tasarla)"),
     "blender": ({"blender"}, "3D scenes in Blender (bpy script)",
                 r"blender|3d|3b|üç boyut|modelle|sahne|render|mesh"),
     "selftools": ({"make_tool"}, "write a new tool for a job you can't do (tested in a sandbox, added on approval), list the tools you "

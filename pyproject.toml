@@ -64,6 +64,7 @@ include = ["alice*"]
 "alice.sims" = ["*.lua", "checklists/*.md", "checklists/en/*.md"]
 "alice.connect" = ["builtin/*.toml"]
 "alice" = ["apps.toml", "locales/*.json"]
+"alice.beyin" = ["upstream/**/*", "upstream/**/.*", "upstream/**/.*/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -74,7 +75,8 @@ faulthandler_timeout = 120
 line-length = 120
 target-version = "py310"
 # Eval fixtures contain deliberate bugs for the agent to fix (evals/README.md).
-extend-exclude = ["evals/tasks/*/repo"]
+# alice/beyin/upstream: the beyin memory engine, copied unchanged from its release (alice/beyin/README.md).
+extend-exclude = ["evals/tasks/*/repo", "alice/beyin/upstream"]
 
 [tool.ruff.lint]
 # Only rules that catch real bugs: syntax, undefined name, unused import/variable,

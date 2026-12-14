@@ -566,7 +566,7 @@ function githubPicker(err) {
   const q = el("input"); q.type = "text"; q.placeholder = _("Search GitHub repositories…");
   q.setAttribute("aria-label", q.placeholder);
   const list = el("div", "gh-list");
-  const note = el("div", "note", _("Loading repositories…"));
+  const note = el("div", "note d-loading", _("Loading repositories…"));
   box.append(el("h3", "", _("Open from GitHub")), q, note, list);
   let repos = [];
   const draw = () => {
@@ -579,6 +579,7 @@ function githubPicker(err) {
       b.append(l, el("span", "r" + (r.local ? " ok" : ""), r.local ? _("on this computer") : r.private ? _("private") : ""));
       b.addEventListener("click", async () => {
         list.querySelectorAll("button").forEach((x) => (x.disabled = true));
+        note.classList.add("d-loading");
         note.textContent = r.local ? _("Updating {repo}…", { repo: r.full_name }) : _("Cloning {repo}…", { repo: r.full_name });
         const res = await api("/api/github/open", { repo: r.full_name });
         if (!res.ok) {
@@ -590,10 +591,12 @@ function githubPicker(err) {
       });
       return b;
     }));
+    if (repos.length) note.classList.remove("d-loading");
     note.textContent = rows.length ? "" : (repos.length ? _("No matching repositories") : note.textContent);
   };
   q.addEventListener("input", draw);
   api("/api/github/repos").then((r) => {
+    note.classList.remove("d-loading");
     if (!r.ok) { note.textContent = r.error; note.classList.add("warn"); return; }
     repos = r.repos || [];
     note.textContent = repos.length ? "" : _("No repositories");
@@ -603,7 +606,7 @@ function githubPicker(err) {
 }
 const showModels = () => showSettings("models");
 const showTools = () => showSettings("tools");
-const showMemory = () => showSettings("memory");
+const showMemory = () => goSection("kasa");  // the memory is the beyin vault now: the Memory page (kasa.js)
 const showUsage = () => showSettings("usage");
 const showHelp = () => showSettings("keys");
 
@@ -1156,8 +1159,6 @@ function assistantPane(pane, data) {
     setRow(_("Time away"), _("Coming back after this many minutes away counts as a return"),
       segmented([["60", "60"], ["90", "90"], ["120", "120"], ["180", "180"]], String(v["greeting.away_minutes"] || 90),
         (x) => set("greeting", "away_minutes", Number(x), _("Time away")))),
-    setRow(_("Conversation summaries"), _("A finished conversation is summarized and follow-ups are extracted"),
-      onOff("memory", "digest", _("Summaries"))),
     setRow(_("Email notifications"), _("Tell me when an important new email arrives"), onOff("gmail", "notify", _("Email notifications"))),
     setRow("BUDDY", _("The little companion next to the chat box; talking feeds it, petting cheers it up"),
       segmented([["1", _("On")], ["0", _("Off")]], v["buddy.enabled"] === false ? "0" : "1", (x) => {
@@ -2265,219 +2266,6 @@ function scorePane() {
   return box;
 }
 /* Settings > Memory: notes (general and project), Dream, follow-ups and traces left from the old role ("sevgili", partner). */
-function memoryPane(pane, data) {
-  const d = data || {};
-  pane.append(el("h2", "", _("Memory")),
-    el("p", "", _("ALICE's notes about you and your work. Each note is a separate file; the index (MEMORY.md) goes into every chat, and relevant notes are added to the message in full. Fix or delete what's wrong; you can also say \"forget this\".")));
-  if (!d.enabled) { pane.appendChild(el("p", "", _("Memory is off (config.toml [memory] enabled = false)."))); return; }
-  const old = d.old_role || {};
-  const oldTotal = (old.facts || 0) + (old.summaries || 0) + (old.episodes || 0);
-  if (oldTotal) {
-    const box = el("div", "list-row warn mem-old");
-    const l = el("span", "l");
-    l.append(el("b", "", _("Traces of the old role")),
-      el("small", "", _("{notes} notes, {summaries} summaries, {episodes} old answers (like \"bebeğim\", \"aşkım\"). ", { notes: old.facts || 0, summaries: old.summaries || 0, episodes: old.episodes || 0 })
-        + _("While these remain, ALICE can slip back into its old manner. Example: ") + (old.examples || []).join(" / ")));
-    const b = el("button", "btn primary", _("Clean up"));
-    b.addEventListener("click", () => api("/api/memory/action", { action: "purge_old_role" }).then((r) => {
-      toast(r && r.ok ? _("Traces of the old role cleaned up") : "temizlenemedi");
-      showSettings("memory");
-    }));
-    box.append(l, b);
-    pane.appendChild(box);
-  }
-  // Instructions (custom user instructions, Claude style: text injected directly into every conversation)
-  const instBox = el("div", "list-row");
-  instBox.style.cssText = "flex-direction: column; align-items: stretch; gap: 8px; margin-bottom: 16px;";
-  const instHead = el("div", "l");
-  instHead.append(el("b", "", _("Custom instructions & identity")),
-    el("small", "", _("Given to the model directly at the start of every conversation (your name, role, preferred language). Stored only on your own device, never in the git repository.")));
-  const instArea = el("textarea", "input");
-  instArea.setAttribute("aria-label", _("Custom instructions & identity"));
-  instArea.style.cssText = "width: 100%; min-height: 80px; font-family: monospace; font-size: 13px; resize: vertical;";
-  instArea.value = d.instructions || "";
-  const instSaveBtn = el("button", "btn primary", _("Save the instructions"));
-  instSaveBtn.style.alignSelf = "flex-end";
-  instSaveBtn.addEventListener("click", () => {
-    instSaveBtn.disabled = true;
-    api("/api/memory/action", { action: "save_instructions", text: instArea.value }).then((r) => {
-      instSaveBtn.disabled = false;
-      toast(r && r.ok ? _("Instructions saved") : "kaydedilemedi");
-    });
-  });
-  instBox.append(instHead, instArea, instSaveBtn);
-  pane.appendChild(instBox);
-
-  // Dream: once a day by itself (when enough conversation has piled up); it can also be run now from here.
-  const dr = d.dream || {};
-  const dbox = el("div", "list-row");
-  const dl = el("span", "l");
-  const when = dr.at ? new Date(dr.at * 1000).toLocaleString(ALICE_LOCALE) : _("never yet");
-  dl.append(el("b", "", _("Dream (tidy the memory)")),
-    el("small", "", _("Merges duplicates, fixes what is outdated, adds what lasts from recent conversations and tidies the index. It makes a backup first. ")
-      + (dr.enabled ? _("On its own: every {hours} hours, once at least {sessions} conversations have piled up. ", { hours: dr.hours, sessions: dr.sessions }) : _("Running on its own is off. "))
-      + `Son: ${when}.` + (dr.summary ? " " + dr.summary : "")));
-  const db = el("button", "btn", _("Tidy now"));
-  db.addEventListener("click", () => {
-    db.disabled = true; db.textContent = _("Tidying…");
-    api("/api/memory/action", { action: "dream" }).then((r) => {
-      toast(r && r.ok ? ((r.done || []).length ? _("{n} changes", { n: r.done.length }) : _("Already tidy")) : (r && r.error) || _("could not tidy"));
-      showSettings("memory");
-    });
-  });
-  dbox.append(dl, db);
-  pane.appendChild(dbox);
-
-  const f = el("input"); f.type = "text"; f.placeholder = _("Search notes"); f.className = "set-filter";
-  f.setAttribute("aria-label", f.placeholder);
-  pane.appendChild(f);
-
-  // Claude memory categories tabs/sections
-  const CAT_TITLES = {
-    you: _("👤 You (user & preferences)"),
-    people: _("👥 People (people & links)"),
-    areas: _("🌐 Areas (projects & areas of life)"),
-    topics: _("💡 Topics (hardware & interests)"),
-    general: _("📝 General notes")
-  };
-
-  const lists = [];
-  for (const book of d.books || []) {
-    const notes = book.notes || [];
-    if (!notes.length && book.scope !== "genel") continue;
-    pane.appendChild(el("div", "sec", `${book.label} (${notes.length})` + (book.scope === "proje" && book.current ? _(" · this chat's project") : "")));
-    
-    // Group notes by category (Claude style)
-    const byCat = { you: [], people: [], areas: [], topics: [], general: [] };
-    for (const n of notes) {
-      const c = (n.category || "general").toLowerCase();
-      if (byCat[c]) byCat[c].push(n);
-      else byCat.general.push(n);
-    }
-
-    const list = el("div");
-    pane.appendChild(list);
-    lists.push([list, notes, byCat]);
-    if ((book.backups || []).length) {
-      const row = el("div", "list-row");
-      const sel = el("select");
-      sel.setAttribute("aria-label", _("Restore a backup"));
-      for (const s of book.backups) { const o = el("option", "", s); o.value = s; sel.appendChild(o); }
-      const rb = el("button", "btn", _("Restore a backup"));
-      rb.addEventListener("click", () => {
-        if (!confirm(_("Restore the {book} memory to the {backup} backup? The current state is backed up too.", { book: book.label, backup: sel.value }))) return;
-        api("/api/memory/action", { action: "restore", root: book.root, backup: sel.value }).then((r) => {
-          toast(r && r.ok ? `${r.count} not geri geldi` : (r && r.error) || _("could not restore"));
-          showSettings("memory");
-        });
-      });
-      const l = el("span", "l"); l.append(el("small", "", _("Backups from before Dream")));
-      row.append(l, sel, rb);
-      pane.appendChild(row);
-    }
-  }
-  const draw = () => {
-    const q = f.value.toLocaleLowerCase(ALICE_LOCALE);
-    for (const [list, notes, byCat] of lists) {
-      list.replaceChildren();
-      if (q) {
-        // Flat search filtered view
-        const shown = notes.filter((x) => (x.title + " " + x.description + " " + x.body).toLocaleLowerCase(ALICE_LOCALE).includes(q));
-        if (!shown.length) list.appendChild(el("p", "", _("No matches.")));
-        for (const x of shown) list.appendChild(noteRow(x, notes, draw));
-      } else {
-        // Categorized view (You, People, Areas, Topics, General)
-        let totalShown = 0;
-        for (const [cat, catNotes] of Object.entries(byCat)) {
-          if (!catNotes.length) continue;
-          totalShown += catNotes.length;
-          const catHeader = el("h3", "mem-cat-head", CAT_TITLES[cat] || cat);
-          catHeader.style.cssText = "margin: 14px 0 6px 0; font-size: 13px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.5px;";
-          list.appendChild(catHeader);
-          for (const x of catNotes) {
-            list.appendChild(noteRow(x, notes, draw));
-          }
-        }
-        if (!totalShown) list.appendChild(el("p", "", _("No notes yet.")));
-      }
-    }
-  };
-  f.addEventListener("input", draw);
-  draw();
-  historyBlock(pane, d);
-  if ((d.followups || []).length) {
-    pane.appendChild(el("div", "sec", _("Follow-ups (to ask or remind about later)")));
-    for (const x of d.followups) {
-      const row = el("div", "list-row");
-      const b = el("button", "btn", _("Close"));
-      b.addEventListener("click", () => api("/api/memory/action", { action: "done", id: x.id }).then((r) => { if (r && r.ok) row.remove(); }));
-      row.append(el("span", "l", x.text), b);
-      pane.appendChild(row);
-    }
-  }
-}
-/* Past chats: a single switch like "Search and reference chats" in Claude. Turns aren't listed one by one here
-   (the Memory page is for notes); ALICE searches old chats itself when needed. When off, turns aren't kept at all. */
-function historyBlock(pane, d) {
-  const on = d.chat_history !== false, h = d.history || {};
-  pane.appendChild(el("div", "sec", _("Past chats")));
-  const row = el("div", "list-row");
-  const l = el("span", "l");
-  l.append(el("b", "", _("Search past chats")),
-    el("small", "", on
-      ? _("When you refer to the past (\"what we talked about yesterday…\"), ALICE can search your old chats. Old conversations are not added to messages by themselves.")
-      : _("Off: conversations aren't kept and ALICE doesn't know old chats. Your notes are not affected.")));
-  const sw = switchEl(on, on ? _("Close") : _("Open"), (v) => api("/api/memory/action", { action: "chat_history", on: v }).then((r) => {
-    toast(r && r.ok ? (v ? _("Past chat search turned on") : _("Past chat search turned off")) : "kaydedilemedi");
-    showSettings("memory");
-  }));
-  row.append(l, sw);
-  pane.appendChild(row);
-  const n = (h.episodes || 0) + (h.summaries || 0);
-  if (!n) return;
-  const row2 = el("div", "list-row");
-  const l2 = el("span", "l");
-  l2.append(el("small", "", _("Kept: {turns} turns, {summaries} conversation summaries. Deleting a chat from the sidebar removes its traces too.", { turns: h.episodes || 0, summaries: h.summaries || 0 })));
-  const all = el("button", "btn", _("Clear the history"));
-  all.addEventListener("click", async () => {
-    if (!confirm(_("Delete all saved chat history (turns and summaries)? Notes and follow-ups stay. This can't be undone."))) return;
-    const r = await api("/api/memory/action", { action: "forget_history" });
-    toast(r && r.ok ? _("{turns} turns and {summaries} summaries deleted", { turns: r.episodes, summaries: r.summaries }) : "silinemedi");
-    showSettings("memory");
-  });
-  row2.append(l2, all);
-  pane.appendChild(row2);
-}
-function noteRow(x, notes, redraw) {
-  const row = el("div", "list-row mem-note" + (x.old ? " warn" : ""));
-  const l = el("span", "l");
-  const al = (x.aliases || []).filter((a) => a.toLocaleLowerCase(ALICE_LOCALE) !== String(x.name).toLocaleLowerCase(ALICE_LOCALE));
-  const meta = [al.length ? _("other names: ") + al.join(", ") : "", (x.links || []).length ? _("linked: ") + x.links.join(", ") : "",
-    _("updated ") + x.age, x.source === "kullanıcı" ? _("your request") : "", x.old ? _("from the old role") : ""].filter(Boolean).join(" · ");
-  l.append(el("b", "", x.title || x.name), el("small", "", String(x.description || "").replace(/\[\[([^\]]+)\]\]/g, "$1")), el("small", "mem-meta", meta));
-  const body = el("div", "mem-body");
-  body.hidden = true;
-  const ta = el("textarea"); ta.value = x.body; ta.setAttribute("aria-label", x.title || x.name); ta.rows = Math.min(14, Math.max(3, x.body.split("\n").length + 1));
-  const save = el("button", "btn primary", _("Save"));
-  save.addEventListener("click", () => {
-    save.disabled = true;
-    api("/api/memory/action", { action: "save", key: x.key, body: ta.value }).then((r) => {
-      save.disabled = false;
-      if (r && r.ok) { x.body = ta.value; toast(_("Note saved")); } else toast((r && r.error) || "kaydedilemedi");
-    });
-  });
-  body.append(ta, save);
-  l.appendChild(body);
-  const open = el("button", "btn", _("Open"));
-  open.addEventListener("click", () => { body.hidden = !body.hidden; open.textContent = body.hidden ? _("Open") : _("Close"); });
-  const del = el("button", "btn", _("Delete"));
-  del.addEventListener("click", () => api("/api/memory/action", { action: "forget", key: x.key }).then((r) => {
-    if (r && r.ok) { notes.splice(notes.indexOf(x), 1); redraw(); }
-  }));
-  row.append(l, open, del);
-  return row;
-}
-/* Connections > Keys: enter API keys inside the app. The full value never comes from the server; only the last 4 characters. */
 function keysPane(pane, data) {
   const d = data || {};
   pane.append(el("h2", "", _("Keys")),
@@ -2914,7 +2702,7 @@ function connectPane(pane, data) {
 const SETTINGS_TABS = [
   ["health", _("Health"), IC.gauge], ["general", _("General"), IC.gear], ["apikeys", _("Keys"), IC.key], ["voice", _("Voice"), IC.sound], ["models", _("Models"), IC.spark], ["tools", _("Tools"), IC.bolt],
   ["assistant", _("Assistant"), IC.shield], ["system", _("Core"), IC.term], ["auto", _("Rules and tasks"), IC.list], ["notes", _("Notes"), IC.sun], ["logs", _("Logs"), IC.check], ["setup", _("Setup"), IC.update],
-  ["connect", _("Connections"), IC.plug], ["memory", _("Memory"), IC.brain], ["usage", _("Usage"), IC.gauge],
+  ["connect", _("Connections"), IC.plug], ["usage", _("Usage"), IC.gauge],
   ["keys", _("Shortcuts"), IC.keyboard],
 ];
 /* Sections on the left rail. They all used to be in one Settings window; features (automation, core,
@@ -2923,14 +2711,15 @@ const SECTIONS = {
   auto: [_("Automations"), ["auto", "notes", "logs"]],
   system: [_("System"), ["health", "system", "assistant", "voice", "setup", "usage"]],
   connect: [_("Connections"), ["connect", "apikeys"]],
-  settings: [_("Settings"), ["general", "models", "tools", "memory", "keys"]],
+  settings: [_("Settings"), ["general", "models", "tools", "keys"]],
 };
 const secOf = (tab) => Object.keys(SECTIONS).find((k) => SECTIONS[k][1].includes(tab)) || "settings";
 function markSection(sec) {
   app.dataset.sec = sec;
-  for (const b of document.querySelectorAll("#rail [data-sec]")) b.classList.toggle("on", b.dataset.sec === sec && b.classList.contains("rbtn"));
-  $("#sideTitle").textContent = sec === "chat" ? _("Chats") : sec === "projects" ? _("Projects") : sec === "tasks" ? _("Tasks") : SECTIONS[sec][0];
-  const inPage = sec in SECTIONS || sec === "tasks" || (sec === "projects" && !S.proj);
+  for (const b of document.querySelectorAll("#sidebar [data-sec]")) b.classList.toggle("on", b.dataset.sec === sec && b.classList.contains("rbtn"));
+  $("#sideTitle").textContent = sec === "chat" ? _("Chats") : sec === "projects" ? _("Projects") : sec === "tasks" ? _("Tasks")
+    : sec === "kasa" ? _("Memory") : SECTIONS[sec][0];
+  const inPage = sec in SECTIONS || sec === "tasks" || sec === "kasa" || (sec === "projects" && !S.proj);
   if (!(sec in SECTIONS)) $("#sideNav").replaceChildren();
   app.classList.toggle("in-page", inPage);
   $("#pageView").hidden = !inPage;
@@ -3021,19 +2810,20 @@ function goSection(sec) {
   if (sec === "chat") showChat();
   else if (sec === "projects") showProjects();
   else if (sec === "tasks") showTasks();
+  else if (sec === "kasa") showKasa();
   else showSettings(SECTIONS[sec][1][0]);
   closeSideOnMobile();
 }
-for (const b of document.querySelectorAll("#rail [data-sec]")) b.addEventListener("click", () => goSection(b.dataset.sec));
+for (const b of document.querySelectorAll("#sidebar [data-sec]")) b.addEventListener("click", () => goSection(b.dataset.sec));
 markSection("chat");
 
 async function showSettings(tab) {
   tab = tab || "general";
+  if (tab === "memory") { goSection("kasa"); return; }  // the old memory tab: its place is the Memory page
   const data = {
     models: tab === "models" ? await api("/api/models") : null,
     all: tab === "models" ? await api("/api/models/all") : null,
     tools: tab === "tools" ? await api("/api/tools") : null,
-    memory: tab === "memory" ? await api("/api/memory") : null,
     usage: tab === "usage" ? await api("/api/usage") : null,
     connect: tab === "connect" ? await api("/api/connect") : null,
     assistant: tab === "assistant" || tab === "health" ? await api("/api/assistant") : null,
@@ -3114,8 +2904,6 @@ async function showSettings(tab) {
       keysPane(pane, data.apikeys);
     } else if (tab === "connect") {
       connectPane(pane, data.connect);
-    } else if (tab === "memory") {
-      memoryPane(pane, data.memory);
     } else if (tab === "usage") {
       pane.append(el("h2", "", _("Usage today")));
       const entries = Object.entries((data.usage && data.usage.today) || {});

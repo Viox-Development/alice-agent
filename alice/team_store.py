@@ -34,10 +34,10 @@ def _read_saved(f: Path, tries: int = 10) -> str:
 
 def _slim(messages: list[dict[str, Any]], limit: int = 6000) -> list[dict[str, Any]]:
     """Conversation to be written to disk: images are dropped and very long tool outputs are truncated."""
-    from alice.providers.router import strip_images
+    from alice.providers.router import SAVED_IMAGE, strip_images
 
     out = []
-    for m in strip_images(messages):
+    for m in strip_images(messages, SAVED_IMAGE):
         m = dict(m)
         if isinstance(m.get("content"), str) and len(m["content"]) > limit:
             m["content"] = m["content"][:limit] + f"\n... [{len(m['content']) - limit} karakter kaydedilmedi]"

@@ -1,0 +1,120 @@
+"""Duet's Tasks and Create for ALICE (alice/work.py): suggestions, the files ALICE made, task chats."""
+
+import json
+
+import pytest
+
+from alice import work
+from alice.config import alice_home
+
+
+def test_suggestion_is_listed_once_and_taken():
+    a = work.add_suggestion("Update the F16 document", "Update F16.docx with the latest numbers.", "it is a week old")
+    b = work.add_suggestion("update the f16 document", "New prompt.")  # same title: refreshed, not listed twice
+    assert a["id"] == b["id"]
+    rows = work.list_suggestions()
+    assert len(rows) == 1 and rows[0]["prompt"] == "New prompt."
+    assert work.take_suggestion(a["id"])["title"] == "Update the F16 document"
+    assert work.list_suggestions() == []
+    assert work.take_suggestion(a["id"]) is None
+
+
+def test_suggestion_needs_title_and_prompt():
+    with pytest.raises(ValueError):
+        work.add_suggestion("  ", "do it")
+    with pytest.raises(ValueError):
+        work.add_suggestion("A title", "")
+
+
+def test_created_backfills_earlier_sent_files_then_records_new_ones(tmp_path):
+    old = tmp_path / "old.docx"
+    old.write_bytes(b"x" * 10)
+    sessions = alice_home() / "sessions"
+    sessions.mkdir(parents=True)
+    (sessions / "20260101-000000.json").write_text(json.dumps({"messages": [
+        {"role": "tool", "tool_call_id": "1", "content": "ok", "_files": [{"path": str(old), "name": "old.docx", "size": 10}]},
+    ]}), encoding="utf-8")
+    new = tmp_path / "new.md"
+    new.write_text("hi", encoding="utf-8")
+    work.record_created([{"path": str(new), "name": "new.md", "size": 2}], "sid1")
+    rows = work.list_created()
+    assert [r["name"] for r in rows] == ["new.md", "old.docx"]  # the earlier file was gathered, the new one is on top
+    assert rows[1]["sid"] == "20260101-000000"
+    assert work.archive_created(str(old))
+    assert [r["name"] for r in work.list_created()] == ["new.md"]
+    new.unlink()
+    assert work.list_created() == []  # a file deleted since has nothing to open
+
+
+def test_list_tasks_reads_state_steps_and_answer(tmp_path):
+    sessions = tmp_path / "sessions"
+    sessions.mkdir()
+    (sessions / "t1.json").write_text(json.dumps({"messages": [
+        {"role": "user", "content": "make a note"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "a"}, {"id": "b"}]},
+        {"role": "assistant", "content": "Done: the note is on the desktop."},
+    ]}), encoding="utf-8")
+    meta = {"t1": {"title": "Note", "task": work.task_meta("main")}, "t2": {"title": "Archived", "task": {"archived": 1}},
+            "c": {"title": "a plain chat"}}
+    rows = work.list_tasks(meta, set(), sessions)
+    assert [(r["id"], r["state"], r["steps"]) for r in rows] == [("t1", "ready", 2)]
+    assert rows[0]["summary"] == "Done: the note is on the desktop." and rows[0]["parent"] == "main"
+    assert work.list_tasks(meta, {"t1"}, sessions)[0]["state"] == "running"
+    assert {r["id"] for r in work.list_tasks(meta, set(), sessions, include_archived=True)} == {"t1", "t2"}
+
+
+def test_day_cards_are_due_once_a_day(monkeypatch):
+    import time as _t
+
+    morning = _t.mktime((2026, 12, 13, 8, 30, 0, 0, 0, -1))
+    afternoon = _t.mktime((2026, 12, 13, 14, 0, 0, 0, 0, -1))
+    night = _t.mktime((2026, 12, 13, 3, 0, 0, 0, 0, -1))
+    assert work.due_cards(night) == []
+    assert work.due_cards(morning) == ["brief"]
+    assert work.due_cards(afternoon) == ["brief", "tool"]
+    monkeypatch.setattr(work, "_day", lambda ts=None: "2026-12-13")
+    work.add_card("s1", 3, "brief", {"title": "Hey"})
+    assert work.due_cards(afternoon) == ["tool"]
+    work.add_card("s1", 5, "tool", {"key": "task"})
+    assert work.due_cards(afternoon) == []
+
+
+def test_tool_of_the_day_goes_round_and_answers_stick():
+    i, t = work.next_tool()
+    assert i == 0 and t["key"] == work.TOOLS_OF_DAY[0]["key"]
+    card = work.add_card("s1", 2, "tool", {"key": t["key"]})
+    assert work.next_tool()[0] == 1
+    assert work.answer_card(card["id"], "  Not   now ")["answer"] == "Not now"
+    assert work.feed_for("s1")[0]["answer"] == "Not now"
+    assert work.feed_for("other") == []
+    assert work.answer_card("nope", "x") is None
+
+
+def test_greeting_follows_the_hour():
+    import time as _t
+
+    assert work.greeting("Hayat", _t.mktime((2026, 12, 13, 8, 0, 0, 0, 0, -1))).endswith(" Hayat")
+    assert work.greeting("", _t.mktime((2026, 12, 13, 20, 0, 0, 0, 0, -1))) != work.greeting(
+        "", _t.mktime((2026, 12, 13, 8, 0, 0, 0, 0, -1)))
+
+
+def test_cards_sit_after_the_messages_they_followed():
+    from alice.app.server import display_history
+
+    msgs = [{"role": "system", "content": ""}, {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "hello"}, {"role": "user", "content": "more"},
+            {"role": "assistant", "content": "ok"}]
+    cards = [{"id": "b", "kind": "brief", "after": 3, "ts": 1}, {"id": "t", "kind": "tool", "after": 99, "ts": 2}]
+    items = display_history(msgs, cards=cards)
+    kinds = [(it["type"], it.get("card", {}).get("id")) for it in items]
+    assert kinds == [("user", None), ("assistant", None), ("card", "b"), ("user", None), ("assistant", None),
+                     ("card", "t")]
+
+
+def test_everything_is_one_main_chat():
+    assert work.main_sid() == ""
+    meta = {"c1": {"channel": {"purpose": "x"}}, "t1": {"task": {"parent": "m"}}}
+    assert work.pick_main(["c1", "t1", "s9", "s1"], meta) == "s9"  # newest plain chat
+    assert work.pick_main(["c1"], meta) == ""
+    work.set_main("s9")
+    assert work.main_sid() == "s9"

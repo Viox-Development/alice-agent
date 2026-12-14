@@ -12,6 +12,7 @@ import pytest
 # The fixture below gives every test its own home, but a thread that outlives its test finds the environment restored:
 # chats, workflow runs and a model measurement of tests ended up in the real ~/.alice. Now they find this one.
 os.environ["ALICE_HOME"] = tempfile.mkdtemp(prefix="alice-tests-")
+os.environ["ALICE_KASA"] = "0"  # no memory vault install per test (tests/test_kasa.py turns it on)
 
 from alice.config import Config, default_config_dict  # noqa: E402
 from alice.providers.openai_compat import ChatResult, ProviderError, normalize_message  # noqa: E402
@@ -36,6 +37,9 @@ def no_real_browser(monkeypatch):
 def isolated_home(tmp_path, monkeypatch):
     home = tmp_path / "alice-home"
     monkeypatch.setenv("ALICE_HOME", str(home))
+    from alice import sandbox
+
+    monkeypatch.setattr(sandbox, "user_home", lambda: tmp_path / "user-home")  # no real ~/.ssh in the secret list
     from alice.providers import ranking
 
     monkeypatch.setattr(ranking, "_health", None)  # every test starts with an empty usage record
@@ -103,18 +107,14 @@ def isolated_home(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def close_sqlite_stores(monkeypatch):
     """Close the SQLite stores a test opened when it ends (ResourceWarning: unclosed database)."""
-    from alice import memory
     from alice.core.store import Store
 
     opened: list[Any] = []
-    for cls in (Store, memory.LongMemory):
-        def init(self, *a, _orig=cls.__init__, **kw):
-            _orig(self, *a, **kw)
-            opened.append(self)
-        monkeypatch.setattr(cls, "__init__", init)
+    def init(self, *a, _orig=Store.__init__, **kw):
+        _orig(self, *a, **kw)
+        opened.append(self)
+    monkeypatch.setattr(Store, "__init__", init)
     yield
-    for k in [k for k, m in memory._shared.items() if m in opened]:
-        memory._shared.pop(k, None)
     for s in opened:
         try:
             s.close()

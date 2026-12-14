@@ -259,14 +259,14 @@ MAX_SAVED_MESSAGES = 200
 
 def export(ctx: ToolContext) -> list[dict[str, Any]]:
     """Subagents to write to the session file: status, result and conversation (so they can resume after reopening)."""
-    from alice.providers.router import strip_images
+    from alice.providers.router import SAVED_IMAGE, strip_images
 
     out = []
     for s in list(registry(ctx).values()):
         msgs = list(s.child.messages[1:]) if s.child is not None else s.history_messages
         out.append({**s.snapshot(), "prompt": s.prompt, "result": s.result, "max_steps": s.max_steps,
                     "started": s.started, "ended": s.ended, "history": s.history[-10:],
-                    "messages": strip_images(msgs[-MAX_SAVED_MESSAGES:])})
+                    "messages": strip_images(msgs[-MAX_SAVED_MESSAGES:], SAVED_IMAGE)})
     return out
 
 

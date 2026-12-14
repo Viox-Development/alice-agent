@@ -1,0 +1,625 @@
+"""ALICE's memory: a beyin vault (alice/beyin/upstream, MIT, copied unchanged from its release).
+
+The vault is plain Markdown in ~/.alice/kasa (state outside it, in ~/.alice/kasa-state). ALICE installs the engine
+there with beyin's own installer and then plays the part Claude Code's hooks play for it:
+
+  chat start      SessionStart hook       -> the companion notes (Core, Kurallar, Last-Session, Threads, Journal)
+  every message   UserPromptSubmit hook   -> context the hook adds (corrections, goals, reminders)
+  vault edit      PostToolUse hook        -> the edit opens the session's "write a receipt" window
+  end of turn     Stop hook               -> no receipt for the edits yet: the agent is reminded and goes on
+
+The agent itself runs beyin's commands (note-read, note-edit, receipt, context, ...) with the `memory` tool, following
+the vault's AGENTS.md protocol, which goes into the system prompt. Beyin never calls a model; ALICE's models do the
+judging and writing, exactly like Claude Code does.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import re
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from typing import Any
+
+from alice.config import alice_home
+
+log = logging.getLogger(__name__)
+
+UPSTREAM = Path(__file__).resolve().parent / "beyin" / "upstream"
+# Adapters for other coding clients (Codex, OpenCode, Pi, Antigravity...) and the user-wide `beyin` launcher are
+# not ALICE's business: only the engine, the skills and the companion protocol are installed.
+EXCLUDE = ("adapters", "harnesses/antigravity", "launchers")
+# Beyin knows its clients by name. ALICE delivers Claude Code's hook events with Claude Code's payloads, so it is
+# the "claude" client to beyin (receipts carry --harness claude).
+HARNESS = "claude"
+# Commands the agent may run. Left out: installer/update plumbing ALICE does itself, network servers, other
+# clients' bridges, and commands that pull in other programs' data.
+DENIED = frozenset({"init", "skill-sync", "skill-import", "hook-reconcile", "ingest-server", "bridge", "devices",
+                    "workspace", "selftest", "recover-views", "chat-trace", "mutation-queue"})
+HOOK_TIMEOUT = 60.0
+CLI_TIMEOUT = 180.0
+OUTPUT_LIMIT = 60_000
+
+_install_lock = threading.Lock()
+
+
+def vault_dir() -> Path:
+    return alice_home() / "kasa"
+
+
+def state_dir() -> Path:
+    return alice_home() / "kasa-state"
+
+
+def supported() -> bool:
+    """Beyin needs Python 3.11 or newer."""
+    return sys.version_info >= (3, 11) and (UPSTREAM / "scripts" / "install_v3.py").is_file()
+
+
+def enabled(config: Any = None) -> bool:
+    if os.environ.get("ALICE_KASA") == "0":  # the test suite: only tests/test_kasa.py installs a vault
+        return False
+    mem = getattr(config, "memory", None) if config is not None else None
+    on = True
+    if isinstance(mem, dict):
+        on = bool(mem.get("enabled", True))
+    return on and supported()
+
+
+def upstream_version() -> str:
+    try:
+        return (UPSTREAM / "VERSION").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def installed_version() -> str:
+    try:
+        return (vault_dir() / ".beyin-version").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _python() -> str:
+    """The interpreter for beyin's scripts: python.exe next to pythonw.exe, so the pipes behave the same."""
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe" and (exe.parent / "python.exe").is_file():
+        return str(exe.parent / "python.exe")
+    return str(exe)
+
+
+def _env(session_id: str = "") -> dict[str, str]:
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
+    # Beyin can read Claude Code's own transcripts (chat backfill) from CLAUDE_CONFIG_DIR. ALICE's vault must not
+    # pick up the user's Claude Code chats, so it points at an empty folder of its own.
+    env["CLAUDE_CONFIG_DIR"] = str(state_dir() / "no-claude-config")
+    for key in ("CLAUDE_PROJECT_DIR", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ATTENDED"):
+        env.pop(key, None)
+    if session_id:
+        env["CLAUDE_CODE_SESSION_ID"] = session_id  # ties a note written with beyin.py to this chat (receipt window)
+    else:
+        env.pop("CLAUDE_CODE_SESSION_ID", None)
+    return env
+
+
+def _run(argv: list[str], *, stdin: str = "", timeout: float, session_id: str = "",
+         cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(argv, input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=timeout, cwd=str(cwd or vault_dir()), env=_env(session_id),
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def ensure() -> bool:
+    """Install (or update) the engine in ALICE's vault when its version differs from the bundled one.
+
+    Beyin's installer is idempotent and keeps the user's notes; it only writes its own managed files."""
+    if not supported():
+        return False
+    if installed_version() == upstream_version() and (vault_dir() / "beyin.py").is_file():
+        return True
+    with _install_lock:
+        if installed_version() == upstream_version() and (vault_dir() / "beyin.py").is_file():
+            return True
+        vault, state = vault_dir(), state_dir()
+        vault.mkdir(parents=True, exist_ok=True)
+        argv = [_python(), str(UPSTREAM / "scripts" / "install_v3.py"), "--vault", str(vault), "--state", str(state)]
+        for item in EXCLUDE:
+            argv += ["--exclude-component", item]
+        try:
+            res = _run(argv, timeout=300, cwd=UPSTREAM)
+        except (OSError, subprocess.SubprocessError):
+            log.warning("could not install the memory vault", exc_info=True)
+            return False
+        if res.returncode != 0:
+            log.warning("memory vault install failed (%s): %s", res.returncode, (res.stderr or res.stdout)[-2000:])
+            return False
+        log.info("memory vault ready: beyin %s in %s", upstream_version(), vault)
+        return True
+
+
+def _last_json(text: str) -> dict[str, Any]:
+    for line in reversed((text or "").strip().splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                data = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(data, dict):
+                return data
+    try:
+        data = json.loads(text)
+        return data if isinstance(data, dict) else {}
+    except ValueError:
+        return {}
+
+
+def hook(event: str, session_id: str, **fields: Any) -> dict[str, Any]:
+    """Deliver one lifecycle event to beyin's hook, with Claude Code's payload shape. {} when there is nothing."""
+    if not session_id or not ensure():
+        return {}
+    vault = vault_dir()
+    payload = {"session_id": session_id, "hook_event_name": event, "cwd": str(vault), **fields}
+    argv = [_python(), str(vault / ".claude" / "scripts" / "beyin_v3_hook.py"), "--vault", str(vault),
+            "--state", str(state_dir()), "--harness", HARNESS]
+    try:
+        res = _run(argv, stdin=json.dumps(payload, ensure_ascii=False), timeout=HOOK_TIMEOUT, session_id=session_id)
+    except (OSError, subprocess.SubprocessError):
+        log.debug("memory hook %s failed", event, exc_info=True)
+        return {}
+    return _last_json(res.stdout)
+
+
+def hook_context(out: dict[str, Any]) -> str:
+    spec = out.get("hookSpecificOutput")
+    if isinstance(spec, dict):
+        return str(spec.get("additionalContext") or "")
+    return str(out.get("additionalContext") or "")
+
+
+def stop_reminder(out: dict[str, Any]) -> tuple[str, str]:
+    """(text for the agent, note for the user) from a Stop answer; empty when the turn may end."""
+    if out.get("decision") == "block" and out.get("reason"):
+        return str(out["reason"]), str(out.get("systemMessage") or "")
+    return "", ""
+
+
+def cli(args: list[str], stdin: str = "", session_id: str = "") -> tuple[int, str]:
+    """Run the vault's beyin.py with these arguments; (exit code, output)."""
+    if not args:
+        raise ValueError("no command")
+    if args[0] in DENIED:
+        raise ValueError(f"`{args[0]}` is not available to ALICE")
+    if not ensure():
+        raise RuntimeError("the memory vault is not available (beyin needs Python 3.11+)")
+    try:
+        res = _run([_python(), str(vault_dir() / "beyin.py"), *args], stdin=stdin, timeout=CLI_TIMEOUT,
+                   session_id=session_id)
+    except subprocess.TimeoutExpired:
+        return 124, f"beyin {args[0]} timed out after {int(CLI_TIMEOUT)} s"
+    out = (res.stdout or "") + (("\n" + res.stderr) if res.stderr and res.stderr.strip() else "")
+    if len(out) > OUTPUT_LIMIT:
+        out = out[:OUTPUT_LIMIT] + f"\n... ({len(out) - OUTPUT_LIMIT} more characters)"
+    return res.returncode, out.strip()
+
+
+PREFACE = """# Your memory: the beyin vault
+Your long-term memory is a beyin vault: plain Markdown files in {vault}. Paths in the protocol below are relative to
+that folder. ALICE runs beyin's lifecycle hooks for you: at the start of a chat (the companion notes arrive with the
+first message as "V3 source-backed context"), on every message, after you edit a file in the vault, and at the end
+of each turn (if you changed the vault and wrote no receipt, you are reminded and must write it before you finish).
+Run beyin's commands with the `memory` tool: where the protocol or the beyin skill says `python3 beyin.py X ...`
+or `py -3 beyin.py X ...`, call `memory` with args ["X", ...] (JSON for note-create/note-edit/task-create goes in
+`input`). Your receipt client is `--harness claude`. Read and change existing notes only with note-read and
+note-edit (they check that nobody changed the note in between). For the full recipes, load the `beyin` skill.
+The protocol is written in Turkish; follow it, and talk to the user in their own language. The vault is yours to
+keep: nobody else writes the companion notes for you.
+To show numbers as a chart in a note, write a ```chartsview block (Charts View's format, AntV G2Plot types such as
+Pie, Column, Bar, Line, Area, WordCloud, Treemap, Radar, DualAxes): `type:`, then `data:` as a YAML list of rows or
+a data file in the vault (`data: "file.csv"`) or `"wordcount:NoteName"`, then `options:` (xField, yField, angleField,
+colorField, ...). The user's Memory page draws it.
+"""
+
+
+def protocol() -> str:
+    """The system prompt section: how ALICE uses its vault, then the vault's own AGENTS.md protocol."""
+    if not ensure():
+        return ""
+    vault = vault_dir()
+    try:
+        agents = (vault / "AGENTS.md").read_text(encoding="utf-8").strip()
+    except OSError:
+        agents = ""
+    return PREFACE.format(vault=vault) + ("\n" + agents if agents else "")
+
+
+def skills_dir() -> Path:
+    return vault_dir() / ".agents" / "skills"
+
+
+def inside(path: str | Path) -> bool:
+    try:
+        return Path(path).resolve().is_relative_to(vault_dir().resolve())
+    except (OSError, ValueError):
+        return False
+
+
+def attach(agent: Any, channel: str) -> bool:
+    """Make the vault the memory of an interactive agent: its protocol goes into the system prompt and ALICE delivers
+    beyin's lifecycle hooks for the chat (agent._kasa_*). Replaces the retired alice.memory engine."""
+    agent.memory_channel = channel
+    if getattr(agent, "is_child", False) or not enabled(getattr(agent, "config", None)):
+        return False
+    try:
+        text = protocol()
+    except Exception:  # noqa: BLE001 - a broken vault must not stop ALICE from starting
+        log.warning("memory vault unavailable", exc_info=True)
+        return False
+    if not text:
+        return False
+    agent.kasa = True
+    agent.refresh_memory(force=True)
+    return True
+
+
+def prepare_soon() -> None:
+    """Install or update the vault in the background (the first install takes a few seconds)."""
+    if supported():
+        threading.Thread(target=ensure, name="kasa-install", daemon=True).start()
+
+
+# Beyin's own files and the generated views it rebuilds from its state: an import never copies these.
+IMPORT_SKIP_ROOT = frozenset({"AGENTS.md", "CLAUDE.md", "beyin.py", "Beyni Guncelle.cmd", "receipts"})
+IMPORT_SKIP_PATHS = ("daily/v3/", "knowledge/v3/", "📋 Templates/")
+
+
+def _importable(rel: Path) -> bool:
+    parts = rel.parts
+    if not parts or any(p.startswith(".") for p in parts):  # .claude, .agents, .obsidian, .beyin-*, lock files
+        return False
+    if parts[0] in IMPORT_SKIP_ROOT:
+        return False
+    text = rel.as_posix()
+    return not any(text.startswith(p) for p in IMPORT_SKIP_PATHS)
+
+
+def import_vault(src: str | Path) -> dict[str, Any]:
+    """Copy the user's notes from another beyin (or Obsidian) vault into ALICE's, once.
+
+    Only the person's notes come over: beyin's managed files, other clients' folders and the generated receipt views
+    stay behind (ALICE's vault has its own). A note that already exists here and differs is backed up first, under
+    ~/.alice/backups/kasa-import-<time>/, then replaced. Nothing is deleted. Then the vault is synced."""
+    import shutil
+    import time
+
+    src = Path(src).expanduser().resolve()
+    vault = vault_dir().resolve()
+    if not src.is_dir():
+        raise ValueError(f"not a folder: {src}")
+    if src == vault or src.is_relative_to(vault) or vault.is_relative_to(src):
+        raise ValueError("the source must be a separate vault")
+    if not ensure():
+        raise RuntimeError("the memory vault is not available")
+    backup = alice_home() / "backups" / time.strftime("kasa-import-%Y%m%d-%H%M%S")
+    copied: list[str] = []
+    replaced: list[str] = []
+    same = 0
+    for path in sorted(src.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        rel = path.relative_to(src)
+        if not _importable(rel):
+            continue
+        dest = vault / rel
+        if dest.is_file():
+            if dest.read_bytes() == path.read_bytes():
+                same += 1
+                continue
+            keep = backup / rel
+            keep.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(dest, keep)
+            replaced.append(rel.as_posix())
+        else:
+            copied.append(rel.as_posix())
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, dest)
+    code, out = cli(["sync"])
+    return {"source": str(src), "copied": copied, "replaced": replaced, "unchanged": same,
+            "backup": str(backup) if replaced else "", "sync_ok": code == 0, "sync": out[-2000:]}
+
+
+# ------------------------------------------------------------------------------------------- the Memory page
+# Read-side helpers for the app's Obsidian-like Memory page. Reading goes straight to the Markdown files; writing goes
+# through beyin's note-edit (its writer lock, the sha256 check against a parallel edit, the index update).
+
+WIKILINK = re.compile(r"\[\[([^\]\|#\n]+)(?:#[^\]\|\n]*)?(?:\|([^\]\n]*))?\]\]")
+TAG = re.compile(r"(?<![\w/#&])#([^\W\d_][\w\-/]*)")  # a tag starts with a letter: #32 is a PR number, not a tag
+NOTE_LIMIT = 2_000_000
+
+
+def _visible(rel: Path) -> bool:
+    return bool(rel.parts) and not any(p.startswith(".") for p in rel.parts)
+
+
+def note_path(rel: str) -> Path:
+    """The vault file for a vault-relative path; refuses anything outside the vault or in its hidden folders."""
+    rel = (rel or "").replace("\\", "/").strip().lstrip("/")
+    if not rel:
+        raise ValueError("no path")
+    vault = vault_dir().resolve()
+    path = (vault / rel).resolve()
+    if not path.is_relative_to(vault) or path == vault or not _visible(path.relative_to(vault)):
+        raise ValueError("not a vault note")
+    return path
+
+
+def _notes() -> list[Path]:
+    vault = vault_dir()
+    if not vault.is_dir():
+        return []
+    out = []
+    for p in vault.rglob("*.md"):
+        rel = p.relative_to(vault)
+        if _visible(rel) and p.is_file() and not p.is_symlink():
+            out.append(p)
+    return sorted(out, key=lambda p: p.relative_to(vault).as_posix().lower())
+
+
+def _rel(p: Path) -> str:
+    return p.relative_to(vault_dir()).as_posix()
+
+
+def tree() -> list[dict[str, Any]]:
+    """Every note: path, size, modified time (the page builds the folder tree from the paths)."""
+    rows = []
+    for p in _notes():
+        st = p.stat()
+        rows.append({"path": _rel(p), "size": st.st_size, "mtime": st.st_mtime})
+    return rows
+
+
+def _read(p: Path) -> str:
+    return p.read_bytes()[:NOTE_LIMIT].decode("utf-8", errors="replace")
+
+
+def _resolver() -> dict[str, str]:
+    """[[link]] target -> note path: by vault path without .md and by file name, case-insensitive."""
+    names: dict[str, str] = {}
+    for p in _notes():
+        rel = _rel(p)
+        names.setdefault(rel[:-3].lower(), rel)
+        names.setdefault(p.stem.lower(), rel)
+    return names
+
+
+def resolve_link(target: str, names: dict[str, str] | None = None) -> str:
+    names = names if names is not None else _resolver()
+    key = target.strip().replace("\\", "/").lower()
+    if key.endswith(".md"):
+        key = key[:-3]
+    return names.get(key) or names.get(key.rsplit("/", 1)[-1], "")
+
+
+def tags_of(text: str) -> list[str]:
+    found = set(TAG.findall(re.sub(r"`[^`]*`", "", text)))
+    m = re.match(r"---\r?\n(.*?)\r?\n---", text, re.S)
+    if m:
+        for line in m.group(1).splitlines():
+            if line.lower().startswith("tags:"):
+                found.update(t.strip(" '\"#") for t in re.split(r"[,\[\]]", line[5:]) if t.strip(" '\"#"))
+    return sorted(found)
+
+
+def graph() -> dict[str, Any]:
+    """Notes and the [[links]] between them (each edge once, from -> to)."""
+    names = _resolver()
+    nodes, edges = [], set()
+    for p in _notes():
+        rel = _rel(p)
+        text = _read(p)
+        nodes.append({"id": rel, "name": p.stem, "folder": rel.split("/", 1)[0] if "/" in rel else "",
+                      "tags": tags_of(text), "mtime": p.stat().st_mtime})
+        for target, _alias in WIKILINK.findall(text):
+            to = resolve_link(target, names)
+            if to and to != rel:
+                edges.add((rel, to))
+    return {"nodes": nodes, "edges": [{"from": a, "to": b} for a, b in sorted(edges)]}
+
+
+def _line_at(text: str, i: int) -> str:
+    start = text.rfind("\n", 0, max(0, i)) + 1
+    end = text.find("\n", i)
+    return text[start: end if end >= 0 else None].strip()[:240]
+
+
+def read_note(rel: str) -> dict[str, Any]:
+    """One note: content, sha256 (for saving), its links out, the notes linking to it, its tags."""
+    path = note_path(rel)
+    if not path.is_file():
+        raise FileNotFoundError(rel)
+    raw = path.read_bytes()
+    text = raw[:NOTE_LIMIT].decode("utf-8", errors="replace")
+    names = _resolver()
+    me = _rel(path)
+    links = []
+    for target, alias in WIKILINK.findall(text):
+        to = resolve_link(target, names)
+        links.append({"target": target.strip(), "alias": alias.strip(), "path": to})
+    backlinks, mentions = [], []
+    stem = path.stem
+    mention = re.compile(r"(?<![\w\[|/])" + re.escape(stem) + r"(?![\w\]])", re.I) if len(stem) >= 4 else None
+    for p in _notes():
+        other = _rel(p)
+        if other == me:
+            continue
+        body = _read(p)
+        linked = False
+        for target, _alias in WIKILINK.findall(body):
+            if resolve_link(target, names) == me:
+                i = body.find("[[" + target)
+                backlinks.append({"path": other, "line": _line_at(body, i)})
+                linked = True
+                break
+        if not linked and mention is not None and len(mentions) < 30:
+            m = mention.search(WIKILINK.sub(" ", body))
+            if m:  # Obsidian's "unlinked mentions": the name in plain text, not yet a link
+                plain = WIKILINK.sub(" ", body)
+                mentions.append({"path": other, "line": _line_at(plain, m.start())})
+    st = path.stat()
+    return {"path": me, "content": text, "sha256": hashlib.sha256(raw).hexdigest(), "size": st.st_size,
+            "mtime": st.st_mtime, "links": links, "backlinks": backlinks, "mentions": mentions, "tags": tags_of(text),
+            "truncated": len(raw) > NOTE_LIMIT}
+
+
+def save_note(rel: str, content: str, expected_sha256: str | None) -> dict[str, Any]:
+    """Save a note from the Memory page through beyin's note-edit. expected_sha256=None creates a new note.
+
+    A note changed by someone else (ALICE, Obsidian) since it was opened is a conflict: nothing is written."""
+    path = note_path(rel)
+    if path.suffix.lower() != ".md":
+        raise ValueError("only Markdown notes")
+    me = path.relative_to(vault_dir().resolve()).as_posix()
+    if expected_sha256 is None:
+        if path.exists():
+            raise ValueError("a note with this name already exists")
+        req: dict[str, Any] = {"source": me, "expected_sha256": None, "content": content}
+    else:
+        old = path.read_bytes().decode("utf-8", errors="replace")
+        if old == content:
+            return {"status": "unchanged", "sha256": expected_sha256}
+        if not old:  # beyin edits need a non-empty old text: an empty note is written here, with the same sha check
+            if hashlib.sha256(path.read_bytes()).hexdigest() != expected_sha256:
+                return {"status": "conflict", "message": "the note changed"}
+            path.write_bytes(content.encode("utf-8"))  # as typed: no \r\n added on Windows
+            cli(["sync"])
+            return {"status": "written", "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+        req = {"source": me, "expected_sha256": expected_sha256, "edits": [{"old": old, "new": content}]}
+    code, out = cli(["note-edit", "--file", "-"], stdin=json.dumps(req, ensure_ascii=False))
+    data = _last_json(out)
+    if code == 2 or data.get("status") == "conflict":
+        return {"status": "conflict", "message": data.get("message") or out[-300:]}
+    if code != 0:
+        raise RuntimeError(data.get("message") or out[-400:])
+    return {"status": data.get("status", "written"), "sha256": data.get("sha256", "")}
+
+
+def search(query: str, limit: int = 60) -> list[dict[str, Any]]:
+    """Plain text search over the notes: names first, then lines that contain every word."""
+    words = [w for w in query.lower().split() if w]
+    if not words:
+        return []
+    hits: list[tuple[int, dict[str, Any]]] = []
+    for p in _notes():
+        rel = _rel(p)
+        name = rel.lower()
+        text = _read(p)
+        low = text.lower()
+        if not all(w in name or w in low for w in words):
+            continue
+        line = ""
+        body = re.sub(r"^---\r?\n.*?\r?\n---\r?\n", "", text, count=1, flags=re.S)
+        for ln in body.splitlines():
+            if ln.lstrip().startswith(('"', "{", "}", "[", "]")):  # JSON blocks: not a readable line to show
+                continue
+            if any(w in ln.lower() for w in words):
+                line = ln.strip()[:200]
+                break
+        score = sum(3 for w in words if w in p.stem.lower()) + sum(low.count(w) for w in words)
+        hits.append((score, {"path": rel, "line": line}))
+    hits.sort(key=lambda h: -h[0])
+    return [h for _s, h in hits[:limit]]
+
+
+def _link_text(rel: str, names: dict[str, str]) -> str:
+    """How a [[link]] to this note is written: the bare name when it is unique, else the path without .md."""
+    stem = rel.rsplit("/", 1)[-1][:-3]
+    return stem if names.get(stem.lower()) == rel else rel[:-3]
+
+
+def rename_note(old: str, new: str) -> dict[str, Any]:
+    """Rename or move a note and rewrite the [[links]] that pointed to it (as Obsidian does). Refuses to overwrite."""
+    src, dst = note_path(old), note_path(new if new.lower().endswith(".md") else new + ".md")
+    if not src.is_file():
+        raise FileNotFoundError(old)
+    if dst.exists():
+        raise ValueError("a note with this name already exists")
+    names = _resolver()
+    me = _rel(src)
+    linked = []
+    for p in _notes():
+        if p == src:
+            continue
+        body = _read(p)
+        if any(resolve_link(t, names) == me for t, _a in WIKILINK.findall(body)):
+            linked.append(p)
+    names_before = names
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    src.rename(dst)
+    to = _link_text(_rel(dst), _resolver())
+
+    def fix(m: re.Match) -> str:
+        target, alias = m.group(1), m.group(2)
+        if resolve_link(target, names_before) != me:
+            return m.group(0)
+        head = m.group(0)[2 + len(target):-2]  # keeps a #heading and the |alias as written
+        return "[[" + to + head + "]]" if alias is not None or "#" in head else "[[" + to + "]]"
+
+    changed = []
+    for p in linked:
+        body = p.read_bytes().decode("utf-8", errors="replace")
+        new_body = WIKILINK.sub(fix, body)
+        if new_body != body:
+            p.write_bytes(new_body.encode("utf-8"))
+            changed.append(_rel(p))
+    cli(["sync"])
+    return {"path": _rel(dst), "updated_links": changed}
+
+
+def trash_dir() -> Path:
+    return alice_home() / "backups" / "kasa-trash"
+
+
+def delete_note(rel: str) -> dict[str, Any]:
+    """Not deleted: moved out of the vault to ~/.alice/backups/kasa-trash/<time>/ (Obsidian's .trash, kept apart so
+    beyin does not index it)."""
+    import time
+
+    path = note_path(rel)
+    if not path.is_file():
+        raise FileNotFoundError(rel)
+    me = _rel(path)
+    dest = trash_dir() / time.strftime("%Y%m%d-%H%M%S") / me
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    path.rename(dest)
+    cli(["sync"])
+    return {"path": me, "trash": str(dest)}
+
+
+DATA_SUFFIXES = (".csv", ".tsv", ".json", ".txt")
+DATA_LIMIT = 5_000_000
+
+
+def read_data(name: str) -> dict[str, Any]:
+    """A data file for a chart (Charts View's `data: file.csv`): by vault path, else the first file with that name."""
+    name = (name or "").strip().replace("\\", "/").lstrip("/")
+    if not name.lower().endswith(DATA_SUFFIXES):
+        raise ValueError("only .csv, .tsv, .json or .txt data files")
+    path = note_path(name)
+    if not path.is_file():
+        vault = vault_dir()
+        want = name.rsplit("/", 1)[-1].lower()
+        found = sorted(p for p in vault.rglob("*") if p.is_file() and p.name.lower() == want
+                       and _visible(p.relative_to(vault)) and not p.is_symlink())
+        if not found:
+            raise FileNotFoundError(name)
+        path = found[0]
+    if path.stat().st_size > DATA_LIMIT:
+        raise ValueError("the data file is over 5 MB")
+    return {"path": _rel(path), "text": path.read_bytes().decode("utf-8-sig", errors="replace")}

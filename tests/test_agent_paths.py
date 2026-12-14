@@ -82,13 +82,8 @@ def test_requests_written_as_text_and_image_parts_count():
     assert _last_request(msgs) == "what is this?"
 
 
-def test_last_request_is_empty_without_a_user_request_and_recall_context_stops_at_three_turns(workdir):
+def test_last_request_is_empty_without_a_user_request():
     assert _last_request([{"role": "system", "content": "sys"}, {"role": "assistant", "content": "hi"}]) == ""
-    agent, _, _ = make_agent(workdir)
-    for i in range(5):
-        agent.messages += [{"role": "user", "content": f"q{i}"}, {"role": "assistant", "content": f"a{i}"}]
-    assert agent._recent_chat_text().splitlines() == ["User: q2", "ALICE: a2", "User: q3", "ALICE: a3", "User: q4",
-                                                      "ALICE: a4"]
 
 
 def test_last_request_carries_on_the_request_an_earlier_summary_kept():
@@ -128,14 +123,12 @@ def test_hint_groups_adds_a_note_to_image_messages_and_skips_non_user_tails(work
 
 
 # ------------------------------------------------------------------------------------------ memory side jobs
-def test_memory_errors_never_stop_the_conversation(workdir):
+def test_after_a_turn_nothing_is_recorded_and_errors_never_stop_the_conversation(workdir):
+    # the memory is the beyin vault, written by the model through its hooks and tool: a turn records nothing itself
     agent, _, _ = make_agent(workdir)
     agent.memory = Boom()
-    agent.refresh_memory()  # logged, not raised
-    assert agent._recall("hello") == ""
-    agent.ctx.state["memory_wrote"] = True
-    agent._remember_turn("hello", "hi")  # logged, not raised; the buddy and magic docs still run
-    assert "memory_wrote" not in agent.ctx.state
+    agent.refresh_memory()  # no vault in tests: nothing to do, nothing raised
+    agent._remember_turn("hello", "hi")  # the buddy and magic docs still run
 
 
 def test_magic_docs_update_in_the_background_with_the_chat_so_far(workdir, monkeypatch):

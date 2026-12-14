@@ -153,24 +153,12 @@ def test_maybe_memory_starts_one_job_at_a_time(tmp_path, monkeypatch):
     assert ran == [1]
 
 
-def test_router_is_made_once_and_memory_falls_back_to_none(tmp_path, monkeypatch):
-    import alice.memory as memory
-    from alice.providers import router
-
-    made = []
-    monkeypatch.setattr(router, "Router", lambda cfg, background=False: made.append(background) or object())
-    core, _ = make_core(tmp_path)
-    assert core.router() is core.router() and made == [True]
-    monkeypatch.setattr(memory, "shared_memory", lambda cfg, r: ("mem", r))
-    assert core._memory() == ("mem", core.router())
-    monkeypatch.setattr(memory, "shared_memory", boom)
-    assert core._memory() is None
-
 
 def test_memory_job_without_memory_does_nothing(tmp_path):
     core, _ = make_core(tmp_path)
     core._memory = lambda: None
     core._send_reminders = boom
+    core._health_report = lambda: None  # runs the real doctor: its result depends on the machine, not on memory
     core.memory_job()
     assert titles(core) == []
 

@@ -178,12 +178,8 @@ def build_system_prompt(cwd: Path, personality: bool = True) -> str:
     note = agents_note(cwd)
     if sk or note:
         extras.append("\n".join(x for x in (sk, note) if x))
-    from alice.memory import profile_text
-
+    # The memory section (the vault's protocol) is added by alice.kasa.attach() for chats that have memory.
     dynamic = [DYNAMIC_HEADING, env]
-    profile = profile_text(cwd=cwd)
-    if profile:
-        dynamic.append(memory_section(profile))
     return text + ("\n\n" + "\n\n".join(extras) if extras else "") + "\n\n" + "\n\n".join(dynamic)
 
 

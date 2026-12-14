@@ -80,7 +80,9 @@ def test_summary_after_a_long_tool_chain_keeps_the_running_request(workdir):
     calls = {"n": 0}
 
     def script(model, messages, tools, **kw):
-        if messages[0]["content"].startswith("Summarize"):
+        # the summary is asked either as its own transcript (system "Summarize…") or on top of the conversation (the
+        # cache-sharing path: the request is the last message); neither is a step of the tool chain
+        if messages[0]["content"].startswith("Summarize") or str(messages[-1].get("content") or "").startswith("Summarize"):
             return "ÖZET: dosya okunuyor"
         calls["n"] += 1
         return tool_call("read_file", {"path": "big.txt"}, cid=f"c{calls['n']}") if calls["n"] <= 8 else "bitti"
@@ -185,7 +187,7 @@ def test_provider_error_is_shown_but_not_sent_or_remembered(workdir):
     assert "half done" in out  # the user sees it
     err = agent.messages[-1]
     assert err["role"] == "assistant" and err.get("_error") and err.get("_notice")
-    assert recorded == [("bir şey yap", "")]  # memory: not saved as ALICE's answer
+    assert recorded == []  # memory: nothing recorded by the turn itself (beyin vault), least of all as an answer
     state["fail"] = False
     agent.router.cooldown_until.clear()
     agent.router.strikes.clear()

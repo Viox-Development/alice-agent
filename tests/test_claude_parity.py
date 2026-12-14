@@ -7,7 +7,6 @@ import io
 import json
 import sys
 import time
-from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -158,58 +157,6 @@ def test_hooks_from_config_and_prompt_block(workdir):
 
 
 # ----------------------------------------------------------------------------------------- calendar
-def test_calendar_events_become_followups(monkeypatch):
-    from alice.connect import runner
-    from alice.core.service import calendar_followups
-    from alice.memory import LongMemory
-
-    monkeypatch.setattr(runner, "ready", lambda m: (True, "bağlı"))
-    seen = {}
-
-    def call(m, act, args, client=None, cache=True, **k):
-        seen.update(args)
-        tomorrow = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
-        return {"items": [{"summary": "Matematik sınavı", "start": {"dateTime": f"{tomorrow}T10:00:00+03:00"}},
-                          {"summary": "Haftalık toplantı", "start": {"dateTime": f"{tomorrow}T11:00:00+03:00"}},
-                          {"summary": "Maç", "start": {"date": tomorrow}}]}
-
-    monkeypatch.setattr(runner, "call", call)
-    mem = LongMemory(":memory:", {})
-    assert calendar_followups(mem, None) == 2
-    texts = [f.text for f in mem.followups()]
-    assert any("Matematik sınavı" in t for t in texts) and not any("toplantı" in t for t in texts)
-    assert "timeMin" in seen and "timeMax" in seen
-    assert calendar_followups(mem, None) == 2 and len(mem.followups()) == 2  # not added again
-
-
-def test_memory_job_steps_survive_calendar_error(monkeypatch):
-    # when the calendar failed, reminders had not gone out for two weeks, and the error was logged every hour
-    import time as _t
-
-    from alice.core import service
-    from alice.memory import LongMemory
-
-    mem = LongMemory(":memory:", {})
-    mem.add_followup("ilacını al", _t.time() - 5, "remind")
-    sent, events = [], []
-    core = object.__new__(service.Core)
-    core.cfg = None
-    core.notifier = type("N", (), {"send": lambda self, n: sent.append(n.body)})()
-    core.store = type("S", (), {"add_event": lambda self, *a, **k: events.append(a[1])})()
-    monkeypatch.setattr(core, "_memory", lambda: mem, raising=False)
-    monkeypatch.setattr(service, "calendar_followups", lambda m, c: (_ for _ in ()).throw(RuntimeError("404")))
-    monkeypatch.setattr(core, "_latency_report", lambda: None, raising=False)
-    monkeypatch.setattr(core, "_important_mail", lambda: None, raising=False)
-    monkeypatch.setattr(core, "_health_report", lambda: None, raising=False)
-    monkeypatch.setattr(core, "_weekly", lambda m: None, raising=False)
-    monkeypatch.setattr(core, "_mail_dates", lambda m: None, raising=False)
-    monkeypatch.setattr(core, "_night", lambda m: None, raising=False)
-    core.anticipator = type("A", (), {"check": lambda self: False})()
-    core.memory_job()
-    core.memory_job()
-    assert sent == ["ilacını al"]  # sent once; a calendar error does not stop it
-    assert events == ["calendar follow-ups failed"]  # the same error is logged once a day
-
 
 def test_calendar_manifest_loads():
     from alice.connect.manifest import discover

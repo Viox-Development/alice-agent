@@ -39,7 +39,13 @@ from typing import Any
 
 IS_WIN = sys.platform == "win32"
 # Personal folders in the home folder that can't be the sandbox's writable area (their subfolders included).
-PERSONAL_DIRS = ("Downloads", "Desktop", "Documents", "Pictures", "Music", "Videos", "OneDrive", ".ssh", ".config")
+PERSONAL_DIRS = ("Downloads", "Desktop", "Documents", "Pictures", "Music", "Videos", "OneDrive", ".ssh", ".config",
+                 # Programs and autostart live here: a writable Startup folder (AppData/Roaming/.../Startup),
+                 # Python's own files (AppData/Local/Programs/Python) or a launch agent would run a dropped file with
+                 # full rights later, outside the sandbox (2026-12-14 review). Caches (Library/Caches) stay usable.
+                 # Temp (AppData/Local/Temp) stays usable.
+                 "AppData/Roaming", "AppData/Local/Programs", "AppData/Local/Microsoft", ".local/bin", ".local/lib",
+                 ".local/share/applications", ".config/autostart", "Library/LaunchAgents")
 MODES = ("off", "auto", "on")
 _probe: dict[str, Any] = {}
 _warned: set[str] = set()
@@ -88,6 +94,14 @@ def backend() -> tuple[str, str]:
     return res
 
 
+def _own_code() -> list[Path]:
+    """ALICE's own code and the Python running it: a sandboxed command able to write there would rewrite what runs
+    next outside the sandbox."""
+    import alice
+
+    return [Path(alice.__file__).resolve().parents[1], Path(sys.prefix), Path(sys.base_prefix)]
+
+
 def boxable(folder: Path) -> str:
     """Can this folder be the sandbox's writable area? If there is no problem, "". A home folder, drive root or
     system folder cannot be: making the whole home folder writable would defeat the sandbox (on Windows it would
@@ -106,7 +120,7 @@ def boxable(folder: Path) -> str:
     # With Downloads labeled, installers opened from there also ran with low integrity.
     from alice.config import alice_home
 
-    personal = [home / n for n in PERSONAL_DIRS] + [alice_home()]
+    personal = [home / n for n in PERSONAL_DIRS] + [alice_home()] + _own_code()
     for d in personal:
         try:
             d = d.resolve()
@@ -201,11 +215,27 @@ _SECRET_ENV_RX = re.compile(r"(?i)(?:_API_?KEY|_KEY|_TOKEN|_SECRET|_PASSWORD|_PA
                             r"^(?:CLIPROXY_|GH_TOKEN$|GITHUB_TOKEN$|ALICE_.*(?:TOKEN|KEY|SECRET))")
 
 
+# Other programs' keys and sessions in the home folder: SSH keys, cloud and package registry logins, GitHub CLI, other
+# AI tools' sign-ins. Hidden the same way: a sandboxed command tricked by a web page could read them and, with the
+# network open, send them out without asking (2026-12-14 review).
+HOME_SECRET_NAMES = (".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker/config.json", ".git-credentials",
+                     ".netrc", "_netrc", ".npmrc", ".pypirc", ".config/gh", ".config/gcloud",
+                     "AppData/Roaming/GitHub CLI", ".claude/.credentials.json", ".codex/auth.json",
+                     ".gemini/oauth_creds.json")
+
+
+def user_home() -> Path:
+    """The user's home folder, where other programs keep their keys (tests point it at a temp folder)."""
+    return Path.home()
+
+
 def secret_paths() -> list[Path]:
     from alice.config import alice_home
 
     home = alice_home()
-    return [p for p in (home / n for n in SECRET_NAMES) if p.exists()]
+    user = user_home()
+    found = [home / n for n in SECRET_NAMES] + [user / n for n in HOME_SECRET_NAMES]
+    return [p for p in found if p.exists()]
 
 
 def hide_secrets() -> None:

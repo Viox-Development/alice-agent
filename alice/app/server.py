@@ -29,6 +29,7 @@ from urllib.parse import parse_qs, urlparse
 from alice import __version__
 from alice import session as sess
 from alice.agent import Agent, parse_args
+from alice.app.office_preview import OFFICE_EXT, OfficeError, office_html
 from alice.config import Config, alice_home
 from alice.decider import Decider
 from alice.i18n import _, pick
@@ -40,19 +41,25 @@ from alice.tools import ToolContext, all_tools, attach_mcp, cleanup, shell
 from alice.tools.base import DesktopLock, ToolResult
 
 STATIC = Path(__file__).parent / "static"
-STATIC_FILES = {"app.js": "text/javascript", "projects.js": "text/javascript", "tasks.js": "text/javascript", "procs.js": "text/javascript", "ui.js": "text/javascript", "wizard.js": "text/javascript", "buddy.js": "text/javascript",
-                "main.js": "text/javascript", "app.css": "text/css", "marked.min.js": "text/javascript",
+STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa.css": "text/css", "g2plot.min.js": "text/javascript", "js-yaml.min.js": "text/javascript", "papaparse.min.js": "text/javascript", "projects.js": "text/javascript", "tasks.js": "text/javascript", "procs.js": "text/javascript", "ui.js": "text/javascript", "wizard.js": "text/javascript", "buddy.js": "text/javascript",
+                "main.js": "text/javascript", "app.css": "text/css", "duet.css": "text/css", "pane.js": "text/javascript", "duet-mode.js": "text/javascript", "duet.js": "text/javascript",
+                "marked.min.js": "text/javascript",
                 "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript",
-                "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "i18n.js": "text/javascript",
-                "Geist.woff2": "font/woff2", "GeistMono.woff2": "font/woff2"}
+                "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "dm.css": "text/css", "dm.js": "text/javascript", "m-kasa.js": "text/javascript", "i18n.js": "text/javascript",
+                "Geist.woff2": "font/woff2", "GeistMono.woff2": "font/woff2",
+                "alice-ui.css": "text/css", "icons.js": "text/javascript",
+                "SourceSerif4-latin.woff2": "font/woff2", "SourceSerif4-latin-ext.woff2": "font/woff2",
+                "loader.webp": "image/webp", "loader-light.webp": "image/webp"}
 # media-src: "Listen" sample in System → Voice is played from a data: URL. Missing; default-src 'none' caused
 # the browser was silently blocking audio.
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
        "media-src 'self' data: blob:; "
        "connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
-       "frame-src 'self' blob:")
+       "frame-src 'self' blob:; worker-src 'self' blob:")
 # frame-src blob: In file preview, a PDF opens in an iframe from a blob: URL; 'self' does not cover blob:, so the PDF
 # preview stayed blank. Only the page itself can generate blob: URLs.
+# worker-src blob: G2Plot (Memory charts) starts its label-layout worker from a blob: URL; without it the
+# browser blocked the worker on load.
 
 
 def _page(name: str, token: str) -> str:
@@ -242,13 +249,17 @@ def _user_text(m: dict[str, Any]) -> str:
 
 
 def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None = None,
-                    archive: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+                    archive: list[dict[str, Any]] | None = None,
+                    cards: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Convert message history into items that the UI can render. User messages carry their indices
     in the agent history (mi) for rewinding.
 
     archive: old messages evicted from context by summarization (see session.archive). Prepended to the front;
-    they have no index because they are not in agent history (cannot be rewound)."""
+    they have no index because they are not in agent history (cannot be rewound).
+
+    cards: Everything's day cards (work.feed_for), each placed after the first `after` messages."""
     items: list[dict[str, Any]] = []
+    waiting = sorted(cards or [], key=lambda c: (int(c.get("after") or 0), c.get("ts") or 0))
     if archive:
         items = [{k: v for k, v in it.items() if k != "mi"} for it in display_history([{"role": "system"}, *archive], tools)]
     results = {m.get("tool_call_id"): m.get("content", "") for m in messages if m.get("role") == "tool"}
@@ -259,6 +270,8 @@ def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None
         for m in extras.values():
             SENT_FILES.update(str(f.get("path")) for f in m.get("_files") or [] if f.get("path"))
     for i, m in enumerate(messages):
+        while waiting and int(waiting[0].get("after") or 0) <= i:
+            items.append({"type": "card", "card": waiting.pop(0)})
         role = m.get("role")
         content = m.get("content")
         if role == "user":
@@ -284,6 +297,7 @@ def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None
                               "text": res, "is_error": res.startswith(("ERROR:", "HATA:")),
                               "files": (extras.get(tc["id"]) or {}).get("_files") or [],
                               "card": (extras.get(tc["id"]) or {}).get("_card") or {}})
+    items.extend({"type": "card", "card": c} for c in waiting)
     return items
 
 
@@ -337,17 +351,79 @@ PREVIEW_IMAGE = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg
 PREVIEW_MAX = 400_000  # bytes: the head of larger text files is displayed
 
 
+def has_app(path: str) -> bool:
+    """Whether Windows has a program for this file type (no Office: .docx has none, and "Open" would end in a
+    text editor or a "how do you want to open this" box). Elsewhere the desktop always has an opener."""
+    if sys.platform != "win32":
+        return True
+    try:
+        import winreg
+    except ImportError:  # not really Windows (a test, or an odd Python build): don't hide "Open"
+        return True
+
+    ext = Path(path).suffix.lower()
+    if not ext:
+        return False
+    for root, key in ((winreg.HKEY_CURRENT_USER, rf"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\UserChoice"),
+                      (winreg.HKEY_CLASSES_ROOT, ext)):
+        try:
+            with winreg.OpenKey(root, key) as k:
+                prog = winreg.QueryValueEx(k, "ProgId" if "UserChoice" in key else "")[0]
+        except OSError:
+            continue
+        if prog:
+            try:
+                with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, rf"{prog}\shell"):
+                    return True
+            except OSError:
+                continue
+    return False
+
+
 def file_preview(path: str, allowed: set[str]) -> dict[str, Any]:
+    """The in-app viewer: the file's content plus its size and whether a program on this computer opens it (the
+    viewer then offers "Open in app"; with none, ALICE's viewer is the only way to read it)."""
+    out = _file_content(path, allowed)
+    known = sent_path(path, allowed)
+    if out.get("ok") and known is not None:
+        try:
+            out["size"] = known.stat().st_size
+        except OSError:
+            out["size"] = 0
+        out["app"] = has_app(str(known))
+    return out
+
+
+def sent_path(path: str, allowed: set[str]) -> Path | None:
+    """The file for a path the page asked about, only if it is on the allow-list (files ALICE showed). The value used
+    is the list's own entry, never the request's text."""
+    known = next((a for a in allowed if a == path), None)
+    return Path(known) if known is not None else None
+
+
+def _duet_files() -> dict[str, Path]:
+    """Files in the optional local static/duet/ folder, by name (one flat folder; nothing below it)."""
+    folder = STATIC / "duet"
+    try:
+        return {f.name: f for f in folder.iterdir() if f.is_file() and not f.name.startswith(".")}
+    except OSError:
+        return {}
+
+
+def _file_content(path: str, allowed: set[str]) -> dict[str, Any]:
     """Preview of a file displayed to the user: text (markdown/code/csv/html) or image/PDF (base64)."""
     import base64
 
-    # Only a path from the allow-list (files ALICE showed): the value used is the list's own entry.
-    known = next((a for a in allowed if a == path), None)
-    p = Path(known) if known is not None else None
+    p = sent_path(path, allowed)
     if p is None or not p.is_file():
         return {"ok": False, "error": _("file not found")}
     ext = p.suffix.lower()
     size = p.stat().st_size
+    if ext in OFFICE_EXT:  # Word / Excel / PowerPoint: read from the file's XML, shown as a page
+        try:
+            return {"ok": True, "kind": "office", "name": p.name, "html": office_html(p, _("Slide"))}
+        except OfficeError:
+            return {"ok": False, "error": _("this file could not be read; use Open")}
     if ext in PREVIEW_IMAGE or ext == ".pdf":
         if size > 15_000_000:
             return {"ok": False, "error": _("file is too large to preview")}
@@ -453,6 +529,8 @@ def revert_change(checkpoints: dict[int, dict[str, bytes | None]], path: str) ->
 
 
 # ------------------------------------------------------------------------ state
+_CHANNEL_BLOCK = re.compile(r"\n\n<channel>\n[\s\S]*?\n</channel>")
+
 class Chat:
     """A chat: its own agent, tool context, and worker thread. Enables switching to another chat and assigning work
     there while one chat is running: the remaining chat continues in the background, is saved and closed when done.
@@ -463,7 +541,7 @@ class Chat:
 
     def __init__(self, app: "AppState", cwd: Path, mode: str, sid: str = "",
                  messages: list[dict[str, Any]] | None = None):
-        from alice.memory import attach_memory
+        from alice import kasa
 
         self.app = app
         self.sid = sid or sess.new_session_id()
@@ -484,7 +562,7 @@ class Chat:
         self.ctx.state["procs_idle"] = lambda: app._drop_if_idle(self)  # its last background command ended unannounced
         self.ctx.state["sessions"] = SessionsAPI(app, self)
         self.ctx.state["builtin_browser"] = app.builtin_browser  # used by browser tool and preview
-        attach_memory(self.agent, "uygulama")
+        kasa.attach(self.agent, "uygulama")
         self.started = time.time()  # session duration (status bar); first launch time in saved chat
         self._ckpt_sig = (0, 0)
         if messages is not None:
@@ -540,7 +618,9 @@ class Chat:
         self.agent.stats = {k: 0 for k in self.agent.stats}
         self.agent.usage_models, self.agent.usage_tools = {}, {}
         self.agent.checkpoints = {}
-        for k in ("subagents", "subagent_ids", "workflows", "workflow_budget"):
+        # "report_to"/"report_title" belong to the detached session that was open: carried over, the chat switched to
+        # would send its own "[Session finished]" to itself (or to its parent), and each one starts a new turn: a loop.
+        for k in ("subagents", "subagent_ids", "workflows", "workflow_budget", "report_to", "report_title"):
             self.ctx.state.pop(k, None)
         self.set_sid(sid)
         getattr(self.app, "deleted_sids", set()).discard(sid)
@@ -552,6 +632,24 @@ class Chat:
             cwd = sess.saved_cwd(sid)
             if cwd is not None and cwd != self.ctx.cwd:
                 self.app.set_cwd(cwd, self)
+        self.apply_channel()
+
+    def apply_channel(self) -> None:
+        """A channel is a chat with a name and a purpose (Duet's channels): the purpose goes at the end of this chat's
+        system prompt, in a marked block that is replaced when it changes and dropped when the chat is no channel."""
+        msgs = self.agent.messages
+        if not msgs or msgs[0].get("role") != "system" or not isinstance(msgs[0].get("content"), str):
+            return
+        base = _CHANNEL_BLOCK.sub("", msgs[0]["content"])
+        ch = (sess.load_meta().get(self.sid) or {}).get("channel")
+        if isinstance(ch, dict):
+            name = (sess.load_meta().get(self.sid) or {}).get("title") or ""
+            purpose = str(ch.get("purpose") or "").strip()
+            block = (f"\n\n<channel>\nThis chat is the user's channel #{name}: a place for one topic, kept apart from the "
+                     "main chat. Keep to that topic here." + (f"\nThe channel's purpose, in the user's words: {purpose}" if purpose else "")
+                     + "\n</channel>")
+            base += block
+        msgs[0]["content"] = base
 
     def _restore_extra(self) -> None:
         """When opening a saved chat: statistics, usage breakdown, subagents, workflows, rewind checkpoints, and start time."""
@@ -655,7 +753,10 @@ class SessionsAPI:
             chat.ctx.state["report_title"] = title
             app.background[sid] = chat
         try:
-            sess.set_meta(sid, title=title)
+            from alice import work
+
+            # a job ALICE runs in its own chat is a task (Duet's Tasks): it is listed there until marked done
+            sess.set_meta(sid, title=title, task=work.task_meta(parent.sid))
         except OSError:
             pass  # the title is set again on the next save
         parent.ctx.state.setdefault("linked_sessions", []).append(sid)
@@ -724,6 +825,26 @@ class AppState:
         # a closing chat should not terminate them; their tools should pass to subsequent chats as well.
         self.run_in_worker(self._attach_mcp)
         self._start_cliproxy()
+        self._open_main()
+
+    def _open_main(self) -> None:
+        """Everything is one chat: at start ALICE opens it instead of a new one (work.main_sid)."""
+        from alice import work
+
+        try:
+            sid = work.main_sid()
+            if not sid:  # the first time: the chat the user was writing in becomes Everything
+                files = sorted(sess.sessions_dir().glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True)
+                sid = work.pick_main([f.stem for f in files[:60]], sess.load_meta()) or self.chat.sid
+                work.set_main(sid)
+            if sid == self.chat.sid:
+                return
+            if (sess.sessions_dir() / f"{sid}.json").exists():
+                self.resume(sid)
+            else:  # Everything has no message yet (or its file was deleted): an empty chat under the same id
+                self.chat.switch_to(sid)
+        except Exception:  # noqa: BLE001 - a new chat is better than no app
+            log_error()
 
     def _watch_quota(self) -> None:
         """Notify once if subscription quota is about to run out (alice/quota_watch.py). [cliproxy] quota_warn = false
@@ -734,7 +855,9 @@ class AppState:
             if getattr(self, "_quota_watch", None) is None:
                 from alice.quota_watch import QuotaWatch
 
-                self._quota_watch = QuotaWatch(lambda s: self.bus.publish({"type": "info", "text": s}))
+                # its own event, not "info": the app shows it as one quiet line over the message box (Duet's
+                # limit notice), not as a note in the chat
+                self._quota_watch = QuotaWatch(lambda s: self.bus.publish({"type": "quota", "text": s}))
             self._quota_watch.maybe_check()
         except Exception:  # noqa: BLE001 - warning should not break turn completion
             pass
@@ -831,16 +954,20 @@ class AppState:
 
     def history_for(self, sid: str = "") -> list[dict[str, Any]]:
         """History to display: sid's live chat or record from disk; foreground chat if sid is not provided."""
+        from alice import work
+
         if not sid or sid == self.chat.sid:
-            return display_history(self.agent.messages, self.agent.tools, sess.load_archive(self.chat.sid))
+            return display_history(self.agent.messages, self.agent.tools, sess.load_archive(self.chat.sid),
+                                   work.feed_for(self.chat.sid))
         live = self.find_chat(sid)
         if live is not None:
-            return display_history(live.agent.messages, live.agent.tools, sess.load_archive(live.sid))
+            return display_history(live.agent.messages, live.agent.tools, sess.load_archive(live.sid),
+                                   work.feed_for(live.sid))
         loaded = sess.load(sid) if self._SID_RX.fullmatch(sid) else None
         if not loaded:
             return []
         return display_history([{"role": "system", "content": ""}, *loaded[1]], self.agent.tools,
-                               sess.load_archive(loaded[0]))
+                               sess.load_archive(loaded[0]), work.feed_for(loaded[0]))
 
     # ------------------------------------------------------------------ chat switching
     def _make_room(self) -> str | None:
@@ -866,30 +993,11 @@ class AppState:
             old.close()
 
     def delete_session(self, sid: str) -> dict[str, Any]:
-        """Delete chat from history: file, archive, rewind checkpoints, title, and traces in memory (turns,
-        summaries). If memory is not cleared, ALICE continued to remember the deleted chat from "Recent chats"."""
+        """Delete chat from history: file, archive, rewind checkpoints and title. (The memory is the beyin vault: what
+        the chat wrote there are notes, which stay; they are deleted on the Memory page.)"""
         f = sess.sessions_dir() / f"{sid}.json"
         if not sid or f.parent != sess.sessions_dir() or not f.exists():
             return {"ok": True}
-        users: list[str] = []
-        start = end = None
-        try:
-            raw = json.loads(f.read_text(encoding="utf-8"))
-            msgs = sess.load_archive(sid) + list(raw.get("messages") or [])
-            for m in msgs:
-                if m.get("role") != "user" or m.get("_image") or m.get("_steer"):
-                    continue
-                c = m.get("content")
-                if isinstance(c, list):
-                    c = " ".join(str(x.get("text") or "") for x in c if isinstance(x, dict))
-                if isinstance(c, str) and c.strip():
-                    users.append(c)
-            start = float((raw.get("extra") or {}).get("started") or 0) or None
-            end = f.stat().st_mtime
-            if start is None:
-                start = end - 7 * 86400
-        except (OSError, ValueError, TypeError, AttributeError):
-            pass  # unreadable file: keep the defaults
         from alice.tools import workflow
 
         workflow.stop_session(sid)
@@ -898,14 +1006,7 @@ class AppState:
         sess.archive_path(sid).unlink(missing_ok=True)
         sess.checkpoints_path(sid).unlink(missing_ok=True)
         sess.set_meta(sid, title="", pinned=False, auto_title="")
-        forgot = {"episodes": 0, "summaries": 0}
-        mem = getattr(self.agent, "memory", None)
-        if mem is not None:
-            try:
-                forgot = mem.forget_session(sid, users, start, end)
-            except Exception:  # noqa: BLE001 - chat deleted even if memory could not be deleted
-                log_error()
-        return {"ok": True, "forgot": forgot}
+        return {"ok": True}
 
     def new_session(self) -> str | None:
         """New chat. Returns error text if any."""
@@ -946,6 +1047,7 @@ class AppState:
                 return True
             self._swap_in(Chat(self, sess.saved_cwd(sid) or self.ctx.cwd, self.agent.permissions.mode, sid=sid,
                                messages=msgs), old_busy=True)
+            self.chat.apply_channel()
             return True
 
     def _finished(self, chat: Chat) -> None:
@@ -1065,7 +1167,10 @@ class AppState:
 
     def status(self) -> dict[str, Any]:
         a = self.agent
+        from alice import work
+
         return {
+            "main": work.main_sid(),
             "version": __version__,
             # Selected model button (pinned model immediately); bottom bar shows model that actually served response.
             # Previously both were the serving model: newly selected model was not visible until the next response.
@@ -1317,7 +1422,6 @@ class AppState:
         ("agent", "turn_token_budget"): (0, 200_000, 500_000, 1_000_000, 2_000_000),
         ("greeting", "enabled"): (True, False),
         ("greeting", "away_minutes"): (60, 90, 120, 180),
-        ("memory", "digest"): (True, False),
         ("gmail", "notify"): (True, False),
         ("buddy", "enabled"): (True, False),
         ("buddy", "chatter"): (True, False),
@@ -1580,124 +1684,6 @@ class AppState:
         return fn() if fn else {"ok": False, "error": _("unknown action: {action}", action=action)}
 
     # ------------------------------------------------------------------ Memory tab
-    def memory_view(self) -> dict[str, Any]:
-        """Notes in memory (by scope; can be opened, edited, deleted), open follow-ups, last Dream, and traces
-        remaining from former role."""
-        from alice.memdir import TYPE_TR, age_text
-        from alice.memory import OLD_ROLE_RX
-
-        mem = self.agent.memory
-        if mem is None:
-            return {"enabled": False, "books": [], "followups": [], "old_role": {}, "text": ""}
-        old = mem.old_role()
-        cwd = getattr(self.agent.ctx, "cwd", None)
-        roots = {b.root for b in mem.books(cwd)}
-        books = mem.all_books() + [b for b in mem.books(cwd) if b.root not in {x.root for x in mem.all_books()}]
-        out = []
-        for b in books:
-            notes = b.scan()
-            out.append({
-                "scope": b.scope, "root": str(b.root), "current": b.root in roots,
-                "label": "Genel" if b.scope == "genel" else b.root.parent.name,
-                "notes": [{"key": n.key, "name": n.name, "title": n.title, "type": n.type,
-                           "category": getattr(n, "category", "general"),
-                           "type_tr": TYPE_TR.get(n.type, n.type or ""), "description": n.description,
-                           "aliases": list(getattr(n, "alias_list", ()) or ()), "links": list(n.links),
-                           "body": n.body, "age": age_text(n.modified), "source": n.source,
-                           "old": bool(OLD_ROLE_RX.search(f"{n.description}\n{n.body}"))} for n in notes],
-                "backups": b.backups()[:5], "last_dream": b.last_dream(),
-            })
-        return {
-            "enabled": True,
-            "books": out,
-            "followups": [{"id": f.id, "text": f.line()} for f in mem.followups()],
-            # Past chats are no longer listed turn by turn on the Memory page (it is for notes, like Claude's): only the
-            # "search past chats" switch and a count with a clear button.
-            "chat_history": mem.chat_history, "history": mem.history_counts(),
-            "dream": {"summary": mem._meta("dream_summary") or "", "at": float(mem._meta("dream_at") or 0),
-                      "enabled": mem.dream_enabled, "hours": mem.dream_hours, "sessions": mem.dream_sessions},
-            "old_role": {"facts": len(old["facts"]), "summaries": len(old["summaries"]),
-                         "episodes": len(old["episodes"]),
-                         "examples": [e.reply[:140] for e in old["episodes"][-3:]] + [s.text[:140] for s in old["summaries"][-2:]]},
-            "text": mem.export_markdown(),
-            "instructions": (alice_home() / "instructions.md").read_text(encoding="utf-8") if (alice_home() / "instructions.md").exists() else "",
-        }
-
-    def memory_action(self, action: str, d: dict[str, Any]) -> dict[str, Any]:
-        mem = self.agent.memory
-        if mem is None:
-            return {"ok": False, "error": _("memory is off")}
-        cwd = getattr(self.agent.ctx, "cwd", None)
-        if action in ("tidy", "dream", "forget", "save", "restore", "forget_summary", "forget_episode",
-                      "forget_history", "purge_old_role", "chat_history"):
-            mem.mark_user_edit()  # refresh system prompts of open chats on the next turn
-        if action in ("tidy", "dream"):  # Settings → Memory → Dream: run consolidation now
-            try:
-                done = mem.dream(force=True, cwd=cwd)
-            except Exception as e:  # noqa: BLE001 - no model / quota error
-                return {"ok": False, "error": _("could not tidy up: {error}", error=e)}
-            return {"ok": True, "done": done}
-        if action == "save_instructions":
-            from alice.config import alice_home
-            p = alice_home() / "instructions.md"
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(str(d.get("text") or ""), encoding="utf-8")
-            return {"ok": True}
-        if action == "forget":
-            gone = mem.delete_note(str(d.get("key") or d.get("id") or ""), cwd)
-            return {"ok": gone is not None}
-        if action == "save":
-            from alice.memdir import MemoryFull
-
-            key = str(d.get("key") or "")
-            b, n = mem.find_note(key, cwd) if key else (None, None)
-            if n is None:
-                return {"ok": False, "error": _("note not found")}
-            # Only sent fields are modified: body-less save (e.g. description only) should not erase note body.
-            body = str(d.get("body") or "") if "body" in d else n.body
-            try:
-                b.save(n.name, str(d.get("description") or n.description), str(d.get("type") or n.type),
-                       body, title=n.title, source="kullanıcı")
-            except (MemoryFull, ValueError) as e:
-                return {"ok": False, "error": str(e)}
-            mem._bump()
-            return {"ok": True}
-        if action == "restore":
-            b, _unused = (mem.notes, None)
-            for x in mem.all_books():
-                if str(x.root) == str(d.get("root") or ""):
-                    b = x
-            try:
-                return {"ok": True, "count": b.restore(str(d.get("backup") or ""))}
-            except ValueError as e:
-                return {"ok": False, "error": str(e)}
-        if action == "done":
-            try:
-                return {"ok": mem.done_followup(int(d.get("id", -1))) is not None}
-            except (TypeError, ValueError):
-                return {"ok": False}
-        if action == "forget_summary":
-            try:
-                return {"ok": mem.forget_summary(int(d.get("id", -1)))}
-            except (TypeError, ValueError):
-                return {"ok": False}
-        if action == "forget_episode":
-            try:
-                return {"ok": mem.forget_episode(int(d.get("id", -1)))}
-            except (TypeError, ValueError):
-                return {"ok": False}
-        if action == "forget_history":
-            return {"ok": True, **mem.forget_history()}
-        if action == "chat_history":
-            from alice.config import set_config_value
-
-            mem.chat_history = bool(d.get("on"))
-            set_config_value("memory", "chat_history", mem.chat_history)
-            return {"ok": True, "on": mem.chat_history}
-        if action == "purge_old_role":
-            return {"ok": True, "removed": mem.purge_old_role()}
-        return {"ok": False, "error": _("unknown action: {action}", action=action)}
-
     @property
     def calls(self) -> Any:
         """Voice call with phone (alice/app/call.py); initialized on first use."""
@@ -2281,6 +2267,132 @@ class AppState:
         self._recap_cache = (key, text)
         return {"text": text}
 
+    _feed_busy = False
+
+    def feed_tick(self) -> list[str]:
+        """Everything's day cards (Duet's morning brief and "Tool of the day"): the app asks when it shows the main
+        chat; whatever is due today is made in the background and arrives as a "card" event. Not while the chat in
+        front is working: the card would land in the middle of a turn."""
+        from alice import work
+
+        due = work.due_cards()
+        if not due or AppState._feed_busy or self.chat.busy or self.chat.working:
+            return []
+        if self.chat.sid != work.main_sid():  # the day cards belong to Everything, not a session, channel or task
+            return []
+        AppState._feed_busy = True
+        chat = self.chat
+
+        def run() -> None:
+            try:
+                for kind in due:
+                    data = self._brief_card() if kind == "brief" else self._tool_card()
+                    card = work.add_card(chat.sid, len(chat.agent.messages), kind, data)
+                    self.bus.publish({"type": "card", "card": card, "sid": chat.sid})
+            except Exception:  # noqa: BLE001 - no card today is better than a broken app
+                log_error()
+            finally:
+                AppState._feed_busy = False
+
+        threading.Thread(target=run, name="alice-day-cards", daemon=True).start()
+        return due
+
+    def _tool_card(self) -> dict[str, Any]:
+        from alice import work
+
+        i, t = work.next_tool()
+        return {"index": i, "total": len(work.TOOLS_OF_DAY), "key": t["key"], "icon": t["icon"],
+                "line": _(t["line"]), "title": _(t["title"]), "body": _(t["body"]),
+                "go": t.get("go", ""), "send": _(t["send"]) if t.get("send") else "",
+                "past": [x["icon"] for x in work.TOOLS_OF_DAY[:i]]}
+
+    def _brief_facts(self) -> dict[str, Any]:
+        """What is waiting today: tasks to review, running ones, suggestions, scheduled jobs, approvals."""
+        from alice import work
+
+        tasks = work.list_tasks(sess.load_meta(), set(self.running()), sess.sessions_dir())
+        facts: dict[str, Any] = {
+            "ready_for_review": [t["title"] for t in tasks if t["state"] == "ready"][:4],
+            "running": [t["title"] for t in tasks if t["state"] == "running"][:4],
+            "suggested": [g["title"] for g in work.list_suggestions()][:3],
+        }
+        try:  # agent teams: running ones, and finished ones from the last week that wait for a look
+            week = time.time() - 7 * 86400
+            for p in self.projects():
+                st, upd = p.get("status"), float(p.get("updated") or 0)
+                if st == "running":
+                    facts["running"].append(str(p.get("title") or ""))
+                elif st == "done" and upd >= week:
+                    facts["ready_for_review"].append(str(p.get("title") or ""))
+        except Exception:  # noqa: BLE001 - the brief goes on without the teams
+            pass
+        try:
+            view = self.tasks.view()
+            facts["scheduled"] = [f"{t.get('name')} ({t.get('when')})" for t in view.get("tasks") or []
+                                  if t.get("enabled", True)][:4]
+            facts["approvals_waiting"] = len(view.get("approvals") or [])
+        except Exception:  # noqa: BLE001 - the brief goes on without the scheduled jobs
+            pass
+        try:  # last night's memory care: what was tidied, and the questions only the user can answer
+            from alice import kasa_care
+
+            care = kasa_care.for_brief()
+            if care:
+                facts["memory_care"] = care
+        except Exception:  # noqa: BLE001 - the brief goes on without it
+            pass
+        bcfg = (self.cfg.data.get("brief") or {}) if self.cfg else {}
+        day = (bcfg.get("days") or {}).get(["pazartesi", "salı", "çarşamba", "perşembe", "cuma", "cumartesi",
+                                            "pazar"][time.localtime().tm_wday])
+        if day:
+            facts["today"] = day
+        if bcfg.get("city"):
+            from alice.extras.brief import weather
+
+            facts["weather"] = weather(str(bcfg["city"]))
+        return facts
+
+    def _brief_card(self) -> dict[str, Any]:
+        """Duet's brief: a greeting, one or two warm sentences about the day, the things waiting as a short list."""
+        from alice import work
+
+        name = _profile_name() or _user_name()
+        facts = self._brief_facts()
+        lead, items, foot = "", [], ""
+        if any(facts.values()):
+            from alice import i18n
+
+            lang = i18n.LANGUAGE_NAMES.get(i18n.language(), i18n.language())
+            prompt = (f"Write the user's short morning card in {lang} (the app's language; the card's title and "
+                      "buttons are in it too), warm and plain, like a friend who keeps their day. JSON only: {\"lead\": \"one or two "
+                      "sentences: the main thing today\", \"items\": [{\"title\": \"short action\", \"body\": \"one or "
+                      "two sentences: where it stands, what to do\"}], \"foot\": \"optional one sentence\"}. At most 3 "
+                      "items, only from the facts, never invent. If memory_care has questions, one item asks them plainly (the user "
+                      "answers in the chat). No greeting (it is shown above).\n\nFacts:\n"
+                      + json.dumps(facts, ensure_ascii=False))
+            try:
+                res = self.agent.router.chat("fast", [{"role": "user", "content": prompt}], max_tokens=500,
+                                             response_format={"type": "json_object"})
+                raw = res.text or ""
+                data = json.loads(raw[raw.find("{"): raw.rfind("}") + 1] or "{}")
+                lead = " ".join(str(data.get("lead") or "").split())[:400]
+                items = [{"title": " ".join(str(x.get("title") or "").split())[:100],
+                          "body": " ".join(str(x.get("body") or "").split())[:400]}
+                         for x in data.get("items") or [] if isinstance(x, dict) and x.get("title")][:3]
+                foot = " ".join(str(data.get("foot") or "").split())[:300]
+            except Exception:  # noqa: BLE001 - the plain card below
+                pass
+        if not lead:
+            ready, running = facts.get("ready_for_review") or [], facts.get("running") or []
+            if ready:
+                lead = _("{n} tasks are waiting for you to look at.", n=len(ready))
+                items = items or [{"title": t, "body": _("Ready for review in Tasks.")} for t in ready[:3]]
+            elif running:
+                lead = _("ALICE is still working on {n} tasks.", n=len(running))
+            else:
+                lead = _("Nothing is waiting for you today. Write what you want to get done and ALICE starts on it.")
+        return {"title": work.greeting(name), "lead": lead, "items": items, "foot": foot}
+
     def _side_question(self, chat: Any, question: str) -> None:
         """/btw: side question while work is ongoing. Answered with current conversation state (no tools);
         not saved to chat or memory, doesn't interrupt turn. Mostly read from cache due to shared prefix."""
@@ -2316,8 +2428,8 @@ class AppState:
     def _report_to_parent(self, chat: Chat) -> None:
         """If detached session finished its turn, report result to parent chat (do not report if user stopped)."""
         parent = chat.ctx.state.get("report_to")
-        if not parent or chat.agent.cancel.is_set() or chat.abandoned:
-            return
+        if not parent or parent == chat.sid or chat.agent.cancel.is_set() or chat.abandoned:
+            return  # never to itself: its own report would start a turn whose end reports again
         final = next((m.get("content") for m in reversed(chat.agent.messages)
                       if m.get("role") == "assistant" and isinstance(m.get("content"), str) and m["content"].strip()), "")
         title = chat.ctx.state.get("report_title") or chat.sid
@@ -2383,6 +2495,7 @@ class AppState:
         msgs = chat.agent.messages
         if msgs and msgs[0].get("role") == "system":
             msgs[0]["content"] = build_system_prompt(path)
+            chat.apply_channel()
         try:
             alice_home().mkdir(parents=True, exist_ok=True)
             (alice_home() / "last_cwd").write_text(str(path), encoding="utf-8")
@@ -2418,6 +2531,16 @@ class AppState:
         except OSError:
             pass  # saved again on the next turn
         return {"text": text, "restored": restored}
+
+
+def _profile_name() -> str:
+    """The user's name from ALICE's memory (profile.md: "- Name: ...")."""
+    try:
+        text = (alice_home() / "memory" / "profile.md").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    m = re.search(r"^\s*[-*]\s*(?:Name|İsim|Ad)\s*:\s*(.+)$", text, re.M | re.I)  # a list line, not the front matter
+    return m.group(1).strip().split()[0][:40] if m else ""
 
 
 def _user_name() -> str:
@@ -2597,6 +2720,17 @@ def make_handler(state: AppState):
                 return self._preview(u.path)
             if u.path.startswith("/static/"):
                 name = u.path[len("/static/"):]
+                # Interface skin files dropped into static/duet/ (styles, fonts, icons): one flat folder, by name only.
+                # Served before the token check, so the name is a plain file name (no "\" either: on Windows that
+                # is a separator) and the file must sit directly in that folder.
+                if name.startswith("duet/"):
+                    # the file comes from the folder's own listing: the request only picks a name in it
+                    f = _duet_files().get(name[5:])
+                    kind = {".css": "text/css", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png",
+                            ".webp": "image/webp"}.get(f.suffix.lower()) if f is not None else None
+                    if f is not None and kind:
+                        return self._send(200, f.read_bytes(), kind)
+                    return self._send(404, b"not found", "text/plain")
                 if name not in STATIC_FILES:
                     return self._send(404, b"not found", "text/plain")
                 return self._send(200, (STATIC / name).read_bytes(), STATIC_FILES[name])
@@ -2685,13 +2819,71 @@ def make_handler(state: AppState):
                         updated = 0
                     rows.append({"id": i, "cwd": c, "title": t, "updated": updated})
                 meta = sess.load_meta()
+                from alice import work
+
+                main = work.main_sid()
+                listed = {r["id"] for r in rows}
+                for sid, m in meta.items():  # a channel stays in the rail however old it is
+                    if isinstance(m, dict) and m.get("channel") and sid not in listed \
+                            and (sess.sessions_dir() / f"{sid}.json").exists():
+                        rows.append({"id": sid, "cwd": "", "title": "", "updated": (sess.sessions_dir() / f"{sid}.json").stat().st_mtime})
                 for r in rows:
                     m = meta.get(r["id"]) or {}
+                    if isinstance(m.get("channel"), dict):
+                        r["channel"] = m["channel"]
                     if m.get("auto_title"):  # title generated from the first prompt; otherwise start of prompt
                         r["title"] = m["auto_title"]
                     if m.get("title"):
                         r["auto_title"], r["title"] = r["title"], m["title"]
                     r["pinned"] = bool(m.get("pinned"))
+                    if r["id"] == main:  # Everything: shown as Everything, not again under Sessions
+                        r["main"] = True
+                    if isinstance(m.get("task"), dict):  # ALICE's task chat: listed in Tasks, not in Sessions
+                        r["task"] = True
+                return self._json(rows)
+            if u.path == "/api/work":
+                # Duet's Tasks: ALICE's work chats (state, steps, last answer) and her suggestions
+                from alice import work
+
+                archived = (q.get("archived") or [""])[0] == "1"
+                return self._json({"tasks": work.list_tasks(sess.load_meta(), set(state.running()), sess.sessions_dir(),
+                                                            archived),
+                                   "suggested": work.list_suggestions()})
+            if u.path.startswith("/api/kasa/"):
+                # The Memory page: ALICE's beyin vault (alice/kasa.py)
+                from alice import kasa
+
+                qq = parse_qs(u.query)
+                arg = (qq.get("path") or qq.get("q") or [""])[0]
+                if not kasa.enabled(state.cfg) or not kasa.ensure():
+                    return self._json({"ok": False, "error": _("Memory is off")}, 409)
+                try:
+                    if u.path == "/api/kasa/tree":
+                        return self._json({"ok": True, "vault": str(kasa.vault_dir()), "notes": kasa.tree()})
+                    if u.path == "/api/kasa/note":
+                        return self._json({"ok": True, **kasa.read_note(arg)})
+                    if u.path == "/api/kasa/search":
+                        return self._json({"ok": True, "hits": kasa.search(arg)})
+                    if u.path == "/api/kasa/graph":
+                        return self._json({"ok": True, **kasa.graph()})
+                    if u.path == "/api/kasa/data":
+                        return self._json({"ok": True, **kasa.read_data(arg)})
+                    if u.path == "/api/kasa/care":
+                        from alice import kasa_care
+
+                        return self._json({"ok": True, "runs": kasa_care.runs()})
+                except FileNotFoundError:
+                    return self._json({"ok": False, "error": _("No such note")}, 404)
+                except ValueError as e:
+                    return self._json({"ok": False, "error": str(e)}, 400)
+                return self._json({"ok": False, "error": "not found"}, 404)
+            if u.path == "/api/created":
+                # Duet's Create: the files ALICE made and sent; Open/Preview/Download work on them as on the chat cards
+                from alice import work
+                from alice.tools.meta import SENT_FILES
+
+                rows = work.list_created()
+                SENT_FILES.update(r["path"] for r in rows)
                 return self._json(rows)
             if u.path == "/api/changes":
                 return self._json(session_changes(state.agent.checkpoints, state.ctx.cwd))
@@ -2755,6 +2947,22 @@ def make_handler(state: AppState):
                 from alice.tools.meta import SENT_FILES
 
                 return self._json(file_preview(str((q.get("path") or [""])[0]), SENT_FILES))
+            if u.path == "/api/file_get":
+                # The bytes of a file ALICE sent with send_file (the phone saves or shows it: it can't open the
+                # computer's folder). Only that list, as for Preview and Open.
+                import mimetypes
+                from urllib.parse import quote
+
+                from alice.tools.meta import SENT_FILES
+
+                f = sent_path(str((q.get("path") or [""])[0]), SENT_FILES)
+                if f is None or not f.is_file():
+                    return self._json({"ok": False, "error": _("file not found")}, 404)
+                if f.stat().st_size > 50 * 1024 * 1024:
+                    return self._json({"ok": False, "error": _("the file is too big")}, 413)
+                mime = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+                return self._send(200, f.read_bytes(), mime,
+                                  {"Content-Disposition": "attachment; filename*=UTF-8''" + quote(f.name)})
             if u.path == "/api/files":
                 from alice.mentions import complete_paths
 
@@ -2820,8 +3028,6 @@ def make_handler(state: AppState):
             if u.path == "/api/tools":
                 return self._json([{"name": t.name, "risk": t.risk, "description": t.description.split("\n")[0][:160]}
                                    for t in state.agent.tools.values()])
-            if u.path == "/api/memory":
-                return self._json(state.memory_view())
             if u.path == "/api/recap":
                 return self._json(state.recap())
             if u.path == "/api/buddy":
@@ -2872,6 +3078,59 @@ def make_handler(state: AppState):
                 return self._json({"ok": False, "error": str(e)}, e.code)
             p = u.path
             try:
+                if p == "/api/feed/tick":
+                    return self._json({"ok": True, "making": state.feed_tick()})
+                if p == "/api/feed/answer":
+                    from alice import work
+
+                    row = work.answer_card(str(d.get("id") or ""), str(d.get("choice") or ""))
+                    if row is None:
+                        return self._json({"ok": False, "error": _("no such card")}, 404)
+                    state.bus.publish({"type": "card", "card": row, "sid": row.get("sid", "")})
+                    return self._json({"ok": True})
+                if p == "/api/work/action":
+                    from alice import work
+
+                    act, wid = str(d.get("action") or ""), str(d.get("id") or "")
+                    if act in ("archive", "unarchive"):
+                        m = (sess.load_meta().get(wid) or {}).get("task")
+                        if not isinstance(m, dict):
+                            return self._json({"ok": False, "error": _("no such task")}, 404)
+                        m = dict(m)
+                        if act == "archive":
+                            m["archived"] = time.time()
+                        else:
+                            m.pop("archived", None)
+                        sess.set_meta(wid, task=m)
+                    elif act in ("accept", "dismiss"):
+                        row = work.take_suggestion(wid)
+                        if row is None:
+                            return self._json({"ok": False, "error": _("no such suggestion")}, 404)
+                        if act == "accept":
+                            new, err = SessionsAPI(state, state.chat).start(row["prompt"], row["title"], False)
+                            if err:
+                                work.add_suggestion(row["title"], row["prompt"], row.get("why", ""), row.get("source", ""))
+                                return self._json({"ok": False, "error": err}, 409)
+                            state.bus.publish({"type": "work"})
+                            return self._json({"ok": True, "id": new})
+                    elif act == "start":
+                        # Duet's "Add a task": the sentence starts a task from the main chat
+                        text = str(d.get("text") or "").strip()
+                        if not text:
+                            return self._json({"ok": False, "error": _("empty message")}, 400)
+                        title = str(d.get("title") or "").strip() or text.splitlines()[0][:80]
+                        new, err = SessionsAPI(state, state.chat).start(text, title, False)
+                        if err:
+                            return self._json({"ok": False, "error": err}, 409)
+                        state.bus.publish({"type": "work"})
+                        return self._json({"ok": True, "id": new})
+                    elif act == "archive_file":
+                        if not work.archive_created(str(d.get("path") or "")):
+                            return self._json({"ok": False, "error": _("file not found")}, 404)
+                    else:
+                        return self._json({"ok": False, "error": _("unknown action: {action}", action=act)}, 400)
+                    state.bus.publish({"type": "work"})
+                    return self._json({"ok": True})
                 if p == "/api/send":
                     text = str(d.get("text", "")).strip()
                     images = [str(i) for i in (d.get("images") or [])][:6]
@@ -2957,9 +3216,6 @@ def make_handler(state: AppState):
                     return self._json(state.buddy_action(str(d.get("action", "")), str(d.get("value", ""))))
                 if p == "/api/kairos":
                     return self._json(state.kairos_action(str(d.get("action", ""))))
-                if p == "/api/memory/action":
-                    r = state.memory_action(str(d.get("action", "")), d)
-                    return self._json(r, 200 if r.get("ok") else 400)
                 if p == "/api/feedback":
                     from alice.evals import record_feedback
 
@@ -3038,6 +3294,9 @@ def make_handler(state: AppState):
                             else:
                                 subprocess.Popen(["xdg-open" if sys.platform != "darwin" else "open",
                                                   str(Path(path).parent)])
+                        elif not has_app(path):
+                            # no program for it on this computer: the app shows it itself (Preview)
+                            return self._json({"ok": False, "no_app": True, "error": _("no program on this computer opens this file")})
                         elif sys.platform == "win32":
                             os.startfile(path)  # type: ignore[attr-defined]
                         else:
@@ -3091,6 +3350,66 @@ def make_handler(state: AppState):
                         return self._json({"ok": True, "sid": sess.new_session_id(), **state.status()})
                     err = state.new_session()
                     return self._json({"ok": not err, "error": err, **state.status()}, 409 if err else 200)
+                if p in ("/api/kasa/care/undo", "/api/kasa/care/run"):
+                    from alice import kasa, kasa_care
+
+                    if not kasa.enabled(state.cfg):
+                        return self._json({"ok": False, "error": _("Memory is off")}, 409)
+                    if p.endswith("/undo"):
+                        r = kasa_care.undo(str(d.get("id") or ""))
+                    else:  # "Tidy now": in the background, the page is told when it ends
+                        def care() -> None:
+                            try:
+                                kasa_care.run(state.cfg, force=True)
+                            finally:
+                                state.bus.publish({"type": "kasa"})
+
+                        threading.Thread(target=care, name="kasa-care-now", daemon=True).start()
+                        r = {"ok": True, "started": True}
+                    if r.get("ok") and p.endswith("/undo"):  # a run tells the page itself when it ends
+                        state.bus.publish({"type": "kasa"})
+                    return self._json(r, 200 if r.get("ok") else 400)
+                if p in ("/api/kasa/rename", "/api/kasa/delete"):
+                    from alice import kasa
+
+                    if not kasa.enabled(state.cfg):
+                        return self._json({"ok": False, "error": _("Memory is off")}, 409)
+                    try:
+                        if p.endswith("/rename"):
+                            r = kasa.rename_note(str(d.get("path") or ""), str(d.get("to") or ""))
+                        else:
+                            r = kasa.delete_note(str(d.get("path") or ""))
+                    except FileNotFoundError:
+                        return self._json({"ok": False, "error": _("No such note")}, 404)
+                    except (ValueError, OSError) as e:
+                        return self._json({"ok": False, "error": str(e)[:400]}, 400)
+                    state.bus.publish({"type": "kasa"})
+                    return self._json({"ok": True, **r})
+                if p == "/api/kasa/save":
+                    from alice import kasa
+
+                    if not kasa.enabled(state.cfg):
+                        return self._json({"ok": False, "error": _("Memory is off")}, 409)
+                    sha = d.get("sha256")
+                    try:
+                        r = kasa.save_note(str(d.get("path") or ""), str(d.get("content") or ""),
+                                           None if sha is None else str(sha))
+                    except (ValueError, RuntimeError) as e:
+                        return self._json({"ok": False, "error": str(e)[:400]}, 400)
+                    if r.get("status") == "conflict":
+                        return self._json({"ok": False, "conflict": True,
+                                           "error": _("The note changed since you opened it")}, 409)
+                    state.bus.publish({"type": "kasa"})
+                    return self._json({"ok": True, **r})
+                if p == "/api/main":
+                    # Everything: make this chat the main one (the app's own choice when the old one is gone)
+                    from alice import work
+
+                    sid = str(d.get("id") or "").strip()
+                    if not sid:
+                        return self._json({"ok": False, "error": _("a chat ID is required")}, 400)
+                    work.set_main(sid)
+                    return self._json({"ok": True, **state.status()})
                 if p == "/api/resume":
                     sid = str(d.get("id") or "").strip()
                     if not sid:  # empty ID opened the latest chat (sess.load("")): not the requested chat
@@ -3239,6 +3558,31 @@ def make_handler(state: AppState):
                     if live is not None and live.busy:
                         return self._json({"ok": False, "error": _("this chat is running in the background; let it finish first")}, 409)
                     return self._json(state.delete_session(sid))
+                if p == "/api/channel":
+                    # Duet's channels: a chat with a name, a purpose and a colour. No id: a new chat becomes the channel
+                    # (and the foreground chat); "remove": the channel turns back into a plain chat.
+                    sid = str(d.get("id") or "")
+                    if not sid:
+                        err = state.new_session()
+                        if err:
+                            return self._json({"ok": False, "error": err}, 409)
+                        sid = state.chat.sid
+                    elif sid != state.chat.sid and not any(f.stem == sid for f in sess.sessions_dir().glob("*.json")):
+                        return self._json({"ok": False, "error": _("no such chat")}, 404)
+                    if d.get("remove"):
+                        row = sess.set_meta(sid, channel=None)
+                    else:
+                        name = str(d.get("name", "")).strip().lstrip("#").strip()[:80]
+                        if not name:
+                            return self._json({"ok": False, "error": _("a channel needs a name")}, 400)
+                        tint = str(d.get("tint") or "")
+                        row = sess.set_meta(sid, title=name, channel={"purpose": str(d.get("purpose") or "").strip()[:2000],
+                                                                     "tint": tint if tint.isalpha() and len(tint) < 16 else ""})
+                    for c in [state.chat, *state.background.values()]:
+                        if c.sid == sid:
+                            c.apply_channel()
+                            c.save()  # a new channel is listed before its first message
+                    return self._json({"ok": True, "id": sid, **row, **state.status()})
                 if p in ("/api/session/rename", "/api/session/pin"):
                     sid = str(d.get("id", ""))
                     root = os.path.normpath(sess.sessions_dir())

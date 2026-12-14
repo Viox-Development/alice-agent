@@ -115,6 +115,7 @@ const IC = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>',
   chat: '<path d="M4 5h16v11H8l-4 4z"/>',
+  code: '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/>',
   diff: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 14h6M12 11v6"/>',
   gauge: '<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/>',
   keyboard: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
@@ -398,6 +399,7 @@ function addNote(text, kind) {
 
 /* =================================================================== tools */
 const VERBS = {
+  send_file: [_("Sent a file"), IC.file], generate_image: [_("Made a picture"), IC.spark], suggest_task: [_("Suggested a task"), IC.bolt], session: [_("Started a task"), IC.bolt],
   read_file: [_("Read"), IC.file], write_file: [_("Written"), IC.pen], edit_file: [_("Edited"), IC.pen],
   multi_edit: [_("Edited"), IC.pen],
   list_dir: [_("Folder"), IC.folder], glob: [_("Files searched"), IC.search], grep: [_("Searched"), IC.search],
@@ -751,6 +753,7 @@ function finishTool(t, ev, live) {
   // the card disappeared with them.
   if (ev.files && ev.files.length) placeAfter(t, fileCards(ev.files));
   if (ev.card && ev.card.kind === "next_step") placeAfter(t, nextStepCard(ev.card, live));
+  if (ev.card && ev.card.kind === "suggestion") { const n = cardNode(ev.card); if (n) placeAfter(t, n); }
   if (ev.card && ev.card.kind === "usage") {
     const card = el("div", "usage-card");
     card.appendChild(renderUsage(ev.card));
@@ -774,7 +777,17 @@ const FILE_KIND = [
   [/\.(html?|css)$/i, "web", "#f97316"], [/\.(py|js|ts|json|toml|ya?ml|sh|ps1|sql|xml|ini|cfg)$/i, _("code"), "#60a5fa"],
   [/\.(zip|7z|rar|tar|gz)$/i, _("archive"), "#eab308"], [/\.(exe|msi|apk)$/i, "program", "#a78bfa"],
   [/\.(mp3|wav|ogg|flac|mp4|mkv|webm)$/i, _("media"), "#ec4899"]];
-const PREVIEWABLE = /\.(png|jpe?g|gif|webp|svg|bmp|pdf|md|markdown|txt|log|csv|tsv|json|py|js|ts|html?|css|toml|ya?ml|xml|sh|ps1|sql|ini|cfg)$/i;
+const PREVIEWABLE = /\.(png|jpe?g|gif|webp|svg|bmp|pdf|md|markdown|txt|log|csv|tsv|json|py|js|ts|html?|css|toml|ya?ml|xml|sh|ps1|sql|ini|cfg|docx|xlsx|pptx)$/i;
+// "Open" has one meaning everywhere: ALICE's own viewer when it can show the file (the viewer then offers the
+// computer's program, if there is one), the computer's program for anything else.
+async function openFile(f) {
+  if (PREVIEWABLE.test(f.name)) return previewFile(f);
+  return openInApp(f);
+}
+async function openInApp(f) {
+  const r = await api("/api/reveal", { path: f.path });
+  if (r && !r.ok) toast(r.error || _("could not open"));
+}
 function fileKind(name) {
   for (const [rx, label, color] of FILE_KIND) if (rx.test(name)) return [label, color];
   return [_("file"), "var(--faint)"];
@@ -790,18 +803,13 @@ function fileCards(files) {
     const dir = (f.path || "").replace(/[\\/][^\\/]*$/, "");
     meta.append(el("b", "", f.name), el("small", "", `${kind} · ${fmtSize(f.size || 0)}` + (dir ? ` · ${dir}` : "")));
     const acts = el("span", "fc-acts");
-    if (PREVIEWABLE.test(f.name)) {
-      const pv = el("button", "btn", _("Preview"));
-      pv.addEventListener("click", () => previewFile(f));
-      acts.appendChild(pv);
-    }
     const open = el("button", "btn ghost", _("Open"));
-    open.addEventListener("click", () => api("/api/reveal", { path: f.path }).then((r) => r && !r.ok && toast(r.error || _("could not open"))));
+    open.addEventListener("click", () => openFile(f));
     const folder = iconAct(IC.folder, _("Show in folder"), () => api("/api/reveal", { path: f.path, folder: true }));
     acts.append(open, folder);
     card.title = f.path;
     card.append(ext, meta, acts);
-    if (PREVIEWABLE.test(f.name)) meta.addEventListener("click", () => previewFile(f));
+    meta.addEventListener("click", () => openFile(f));
     box.appendChild(card);
   }
   return box;
@@ -812,11 +820,26 @@ async function previewFile(f) {
   if (!r || !r.ok) return toast((r && r.error) || _("could not preview"));
   showDialog((d) => {
     d.classList.add("preview");
+    // a file window: what it is on the left; the computer's program (only when there is one), its folder, close
     const head = el("div", "pv-head");
-    const open = el("button", "btn ghost", _("Open"));
-    open.addEventListener("click", () => api("/api/reveal", { path: f.path }));
-    head.append(el("b", "", r.name), open);
-    const body = el("div", "pv-body");
+    const ext = el("span", "pv-ext", (r.name.split(".").pop() || "").slice(0, 4).toUpperCase());
+    if (typeof dFileKind === "function") ext.dataset.tint = dFileKind(r.name)[1];
+    const title = el("span", "pv-title");
+    const kind = typeof dFileKind === "function" ? dFileKind(r.name)[0] : fileKind(r.name)[0];
+    title.append(el("b", "", r.name), el("small", "", kind + (r.size ? " · " + fmtSize(r.size) : "")));
+    const acts = el("span", "pv-acts");
+    if (r.app) {
+      const inApp = el("button", "btn ghost pv-app", _("Open in app"));
+      inApp.title = _("Opens with the program this computer uses for this file type");
+      inApp.addEventListener("click", () => { closeDialog(); openInApp(f); });
+      acts.appendChild(inApp);
+    }
+    acts.append(iconAct(IC.folder, _("Show in folder"), () => api("/api/reveal", { path: f.path, folder: true })),
+                iconAct(IC.x, _("Close"), closeDialog));
+    head.append(ext, title, acts);
+    const esc = (e) => { if (e.key === "Escape") { e.preventDefault(); closeDialog(); } };
+    document.addEventListener("keydown", esc);
+    const body = el("div", "pv-body pv-file");
     if (r.kind === "image") {
       const img = el("img");
       img.src = `data:${r.mime};base64,${r.b64}`;
@@ -832,6 +855,11 @@ async function previewFile(f) {
       const md = el("div", "md");
       md.replaceChildren(renderMd(r.text));
       body.appendChild(md);
+    } else if (r.kind === "office") {
+      // Word / Excel / PowerPoint read on the core (office_preview.py), sanitized again here
+      const doc = el("div", "md pv-office");
+      doc.innerHTML = DOMPurify.sanitize(r.html || "", { ALLOWED_TAGS: ["h1", "h2", "h3", "h4", "h5", "h6", "p", "br", "strong", "em", "u", "s", "ul", "li", "table", "tr", "td", "section"], ALLOWED_ATTR: ["style", "class"] });
+      body.appendChild(doc);
     } else if (r.kind === "html") {
       const fr = el("iframe");
       fr.setAttribute("sandbox", "");  // no scripts run, and it can't reach ALICE
@@ -856,12 +884,16 @@ async function previewFile(f) {
     }
     if (r.truncated) body.appendChild(el("small", "pv-note", _("The file is large: only the start is shown.")));
     d.append(head, body);
-    dialogClose(d);
+    const prev = onDialogClose;
+    onDialogClose = () => { document.removeEventListener("keydown", esc); if (prev) prev(); };
   });
 }
 
 /* End-of-turn box (next_step tool): a short summary, a single question if there is one, and buttons. A button sends
    its text as the answer. Only the last box is clickable; once a new message is written the older ones fade. */
+// Everything's day cards and suggestion cards (the Duet look draws them: duet.js replaces this)
+// eslint-disable-next-line no-unused-vars
+function cardNode(card) { return null; }
 function nextStepCard(card, live) {
   $$(".next-step").forEach((n) => n.classList.add("stale"));
   const box = el("div", "next-step" + (live ? "" : " stale"));
@@ -1208,6 +1240,7 @@ function renderHistory(items) {
     else if (it.type === "info") addNote(it.text);
     else if (it.type === "tool") finishTool(toolRow(null, it.name, it.summary, false), { is_error: it.is_error, text: it.text,
       files: it.files, card: it.card });
+    else if (it.type === "card") { const n = cardNode(it.card); if (n) add(n, true); }
   }
   if (!items || !items.length) setEmpty(true);
   markFinals();
@@ -1264,8 +1297,13 @@ function drawSessions() {
     b.dataset.id = s.id;
     b.tabIndex = 0;
     b.title = `${s.title}\n${s.cwd}`;
-    b.appendChild(el("span", "st", s.title || _("(empty)")));
-    b.appendChild(el("small", "when", relTime(s.updated)));
+    // Two lines: the title, and under it when it was last used and in which folder.
+    const ic = el("i", "sess-ic");
+    ic.appendChild(svg(IC.code));
+    const txt = el("div", "sess-txt");
+    const folder = (s.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "";
+    txt.append(el("span", "st", s.title || _("(empty)")), el("small", "sess-sub", [relTime(s.updated), folder].filter(Boolean).join(" · ")));
+    b.append(ic, txt);
     const more = el("button", "more");
     more.title = _("More");
     more.setAttribute("aria-label", _("Chat actions"));

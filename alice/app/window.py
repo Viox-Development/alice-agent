@@ -129,6 +129,25 @@ def save_window_state(state: dict[str, Any], path: Path | None = None) -> bool:
         return False
 
 
+def webview2_memory(win: Any, low: bool) -> None:
+    """While the window sits minimized, ask WebView2 to give back memory (MemoryUsageTargetLevel.Low: caches dropped,
+    pages paged out, ~half of its RAM); back to Normal when it is restored. Windows (Edge WebView2) only."""
+    if sys.platform != "win32":
+        return
+    wv = getattr(getattr(getattr(win, "native", None), "browser", None), "webview", None)
+    if wv is None:
+        return
+    from Microsoft.Web.WebView2.Core import CoreWebView2MemoryUsageTargetLevel as Level  # type: ignore
+    from System import Action  # type: ignore
+
+    def apply() -> None:
+        core = wv.CoreWebView2
+        if core is not None:
+            core.MemoryUsageTargetLevel = Level.Low if low else Level.Normal
+
+    wv.Invoke(Action(apply))
+
+
 class WindowTracker:
     """Follows a pywebview window's resized/moved/maximized/minimized/restored events.
 
@@ -139,9 +158,11 @@ class WindowTracker:
     # it is undone, so the next launch doesn't remember the maximized size as the normal one.
     SETTLE = 1.0
 
-    def __init__(self, state: dict[str, Any], clock: Callable[[], float] = time.monotonic):
+    def __init__(self, state: dict[str, Any], clock: Callable[[], float] = time.monotonic,
+                 on_minimized: Callable[[bool], None] | None = None):
         self.state = dict(state)
         self.minimized = False
+        self._on_minimized = on_minimized
         self._clock = clock
         self._undo: list[tuple[float, dict[str, Any]]] = []
 
@@ -173,12 +194,21 @@ class WindowTracker:
 
     def minimized_(self) -> None:
         self.minimized = True
+        self._tell(True)
+
+    def _tell(self, down: bool) -> None:
+        if self._on_minimized is not None:
+            try:
+                self._on_minimized(down)
+            except Exception:  # noqa: BLE001 - saving memory is a nicety, never a reason for the window to fail
+                pass
 
     def restored(self) -> None:
         # "restored" follows both un-maximizing and un-minimizing; a window restored from the taskbar to its
         # maximized size fires "maximized" again on the backends that report it.
         if self.minimized:
             self.minimized = False
+            self._tell(False)
         else:
             self.state["maximized"] = False
 
@@ -243,7 +273,7 @@ def open_window(url: str, title: str = "ALICE", prefer: str = "auto",
                 place["maximized"] = True
             win = webview.create_window(title, url, width=saved["width"], height=saved["height"], min_size=WINDOW_MIN,
                                         background_color="#16161a", minimized=quiet, **place)
-            tracker = WindowTracker(saved)
+            tracker = WindowTracker(saved, on_minimized=lambda down: webview2_memory(win, down))
             tracker.attach(win)
             if watch is not None:
                 _watch(watch, win.destroy, win.load_url)

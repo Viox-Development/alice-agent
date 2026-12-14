@@ -1,0 +1,292 @@
+"""The memory vault (alice.kasa): beyin installed in ALICE's home, its hooks and commands driven like Claude Code does.
+
+One vault is installed for the module (the installer takes a few seconds) and the tests run against it."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+from alice import kasa
+
+pytestmark = pytest.mark.skipif(not kasa.supported(), reason="beyin needs Python 3.11+")
+
+
+@pytest.fixture(scope="module")
+def installed(tmp_path_factory):
+    home = tmp_path_factory.mktemp("kasa-home")
+    mp = pytest.MonkeyPatch()
+    mp.setenv("ALICE_HOME", str(home))
+    mp.setenv("ALICE_KASA", "1")
+    assert kasa.ensure(), "the bundled beyin installer failed"
+    yield home
+    mp.undo()
+
+
+@pytest.fixture
+def vault(installed, monkeypatch):
+    monkeypatch.setenv("ALICE_HOME", str(installed))
+    monkeypatch.setenv("ALICE_KASA", "1")
+    return kasa.vault_dir()
+
+
+def test_the_bundled_engine_is_the_release_with_its_license():
+    assert (kasa.UPSTREAM / "LICENSE").read_text(encoding="utf-8").startswith("MIT License")
+    assert kasa.upstream_version().count(".") == 2
+
+
+def test_install_writes_the_companion_notes_and_no_other_clients(vault):
+    assert kasa.installed_version() == kasa.upstream_version()
+    companion = vault / "🔮 850-Companion"
+    for name in ("Core.md", "Kurallar.md", "Last-Session.md", "Threads.md", "Journal.md"):
+        assert (companion / name).is_file(), name
+    assert (vault / "AGENTS.md").is_file()
+    assert (kasa.skills_dir() / "beyin" / "SKILL.md").is_file()
+    # Other coding clients' adapters and the user-wide launcher are not ALICE's business.
+    assert not (vault / ".opencode").exists() and not (vault / ".pi").exists()
+    # The state lives outside the vault.
+    assert not kasa.state_dir().resolve().is_relative_to(vault.resolve())
+
+
+def test_ensure_does_not_reinstall_a_current_vault(vault, monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("installer ran again")
+
+    monkeypatch.setattr(kasa, "_run", boom)
+    assert kasa.ensure()
+
+
+def test_session_start_brings_the_companion_notes(vault):
+    # the first hook may come before beyin's own index sync has finished ("sync is still running"): sync first
+    kasa.cli(["sync"])
+    ctx = kasa.hook_context(kasa.hook("SessionStart", "20261213-200000", source="startup"))
+    assert "850-Companion/Core.md" in ctx
+    assert "Receipt session=" in ctx
+
+
+def test_protocol_tells_the_agent_how_to_use_the_vault(vault):
+    text = kasa.protocol()
+    assert str(vault) in text and "`memory` tool" in text
+    assert "companion" in text.lower()  # the vault's own AGENTS.md follows
+
+
+def test_note_read_and_create_through_the_cli(vault):
+    code, out = kasa.cli(["note-read", "🔮 850-Companion/Threads.md"])
+    assert code == 0, out
+    assert "sha256" in out.lower()
+    note = {"source": "knowledge/alice-test.md", "text": "Bir deneme notu.", "metadata": {"kind": "fact"}}
+    code, out = kasa.cli(["note-create"], stdin=json.dumps(note, ensure_ascii=False), session_id="20261213-200001")
+    assert code == 0, out
+    assert (vault / "knowledge" / "alice-test.md").is_file()
+
+
+def test_denied_commands_are_refused(vault):
+    with pytest.raises(ValueError):
+        kasa.cli(["bridge", "--help"])
+    with pytest.raises(ValueError):
+        kasa.cli([])
+
+
+def test_an_edit_without_a_receipt_is_reminded_once(vault):
+    sid = "20261213-200002"
+    kasa.hook("UserPromptSubmit", sid, prompt="Threads'e bir satır ekle")
+    target = vault / "🔮 850-Companion" / "Threads.md"
+    target.write_text(target.read_text(encoding="utf-8") + "\n- deneme\n", encoding="utf-8")
+    kasa.hook("PostToolUse", sid, tool_name="Edit", tool_input={"file_path": str(target)})
+    back, _note = kasa.stop_reminder(kasa.hook("Stop", sid, stop_hook_active=False))
+    assert "receipt" in back
+    # beyin reminds once per edit window: the continued Stop lets the turn end.
+    again, _ = kasa.stop_reminder(kasa.hook("Stop", sid, stop_hook_active=True))
+    assert again == ""
+
+
+def test_the_agent_gets_context_and_is_reminded_to_write_the_receipt(vault, tmp_path):
+    from alice.agent import Agent, NullUI
+    from alice.permissions import Permissions
+    from alice.providers.router import Router
+    from alice.tools import ToolContext, all_tools
+    from tests.conftest import FakeProvider, make_config, tool_call
+
+    new_note = vault / "knowledge" / "ajan-denemesi.md"
+    seen: list[str] = []
+
+    def script(model, messages, tools, **kw):
+        last = str(messages[-1].get("content") or "")
+        seen.append(last)
+        if len(seen) == 1:  # the first answer edits a vault note with the file tool
+            return tool_call("write_file", {"path": str(new_note), "content": "# Deneme\n\nAjanın yazdığı not.\n"})
+        return "tamam"
+
+    cfg = make_config({"brain": ["a:m"], "fast": ["a:m"]})
+    prov = FakeProvider("a", script)
+    router = Router(cfg, provider_factory=lambda pc: prov, sleep=lambda s: None)
+    ctx = ToolContext(cwd=tmp_path, config=cfg, router=router)
+    ctx.state["session_id"] = "20261213-200003"
+    agent = Agent(cfg, router, all_tools(), ctx, Permissions("auto"), NullUI("y"), system_prompt="sys")
+    assert kasa.attach(agent, "test")
+    assert "Your memory: the beyin vault" in agent.messages[0]["content"]
+    agent.run_turn("Bir not yaz")
+    assert "850-Companion/Core.md" in seen[0]  # the companion notes came with the first message
+    assert any("receipt" in s for s in seen[2:]), seen  # no receipt after the edit: beyin's reminder sent it back
+
+
+def test_import_brings_only_the_persons_notes(vault, tmp_path):
+    src = tmp_path / "eski-kasa"
+    (src / "notes" / "kisiler").mkdir(parents=True)
+    (src / "notes" / "kisiler" / "efe.md").write_text("# Efe\n", encoding="utf-8")
+    (src / "🔮 850-Companion").mkdir()
+    (src / "🔮 850-Companion" / "Core.md").write_text("# Benim Core\n", encoding="utf-8")
+    for junk in (".claude/scripts/x.py", ".obsidian/app.json", "receipts/r.md", "daily/v3/2026.md", "AGENTS.md"):
+        (src / junk).parent.mkdir(parents=True, exist_ok=True)
+        (src / junk).write_text("x", encoding="utf-8")
+    old_core = (vault / "🔮 850-Companion" / "Core.md").read_text(encoding="utf-8")
+    r = kasa.import_vault(src)
+    assert "notes/kisiler/efe.md" in r["copied"]
+    assert r["replaced"] == ["🔮 850-Companion/Core.md"]
+    assert (vault / "🔮 850-Companion" / "Core.md").read_text(encoding="utf-8") == "# Benim Core\n"
+    assert (Path(r["backup"]) / "🔮 850-Companion" / "Core.md").read_text(encoding="utf-8") == old_core
+    assert not (vault / "receipts" / "r.md").exists() and not (vault / "daily" / "v3" / "2026.md").exists()
+    assert (vault / "AGENTS.md").read_text(encoding="utf-8") != "x"
+    assert r["sync_ok"], r["sync"]
+    again = kasa.import_vault(src)  # a second import changes nothing
+    assert again["copied"] == [] and again["replaced"] == []
+    with pytest.raises(ValueError):
+        kasa.import_vault(vault)
+
+
+def test_memory_page_reads_links_searches_and_saves(vault):
+    (vault / "notes").mkdir(exist_ok=True)
+    a = vault / "notes" / "sayfa-a.md"
+    b = vault / "notes" / "sayfa-b.md"
+    a.write_text("# A\n\nBkz. [[sayfa-b|B notu]] ve [[yok-boyle]]. #deneme\n", encoding="utf-8")
+    b.write_text("# B\n\nB'nin metni: kiraz.\n", encoding="utf-8")
+    paths = [n["path"] for n in kasa.tree()]
+    assert "notes/sayfa-a.md" in paths and not any(p.startswith(".") for p in paths)
+    na = kasa.read_note("notes/sayfa-a.md")
+    assert [link["path"] for link in na["links"]] == ["notes/sayfa-b.md", ""]
+    assert na["tags"] == ["deneme"]
+    nb = kasa.read_note("notes/sayfa-b.md")
+    assert nb["backlinks"][0]["path"] == "notes/sayfa-a.md"
+    assert kasa.search("kiraz")[0]["path"] == "notes/sayfa-b.md"
+    g = kasa.graph()
+    assert {"from": "notes/sayfa-a.md", "to": "notes/sayfa-b.md"} in g["edges"]
+    # saving goes through beyin's note-edit; a stale sha is a conflict and writes nothing
+    r = kasa.save_note("notes/sayfa-b.md", "# B\n\nYeni metin.\n", nb["sha256"])
+    assert r["status"] == "written", r
+    assert b.read_text(encoding="utf-8").endswith("Yeni metin.\n")
+    stale = kasa.save_note("notes/sayfa-b.md", "# B\n\nEzme.\n", nb["sha256"])
+    assert stale["status"] == "conflict"
+    assert "Ezme" not in b.read_text(encoding="utf-8")
+    new = kasa.save_note("notes/yeni-not.md", "# Yeni\n", None)
+    assert new["status"] in ("written", "created", "succeeded"), new
+    assert (vault / "notes" / "yeni-not.md").is_file()
+    for bad in ("../disari.md", ".claude/x.md", ""):
+        with pytest.raises(ValueError):
+            kasa.note_path(bad)
+
+
+def test_kasa_is_off_in_the_rest_of_the_suite(monkeypatch):
+    monkeypatch.setenv("ALICE_KASA", "0")
+    assert not kasa.enabled()
+
+
+@pytest.mark.skipif(shutil.which("git") is None or sys.platform != "win32", reason="windows only path check")
+def test_inside_only_matches_the_vault(vault):
+    assert kasa.inside(vault / "x.md")
+    assert not kasa.inside(vault.parent / "elsewhere.md")
+
+
+def test_tags_start_with_a_letter_and_mentions_are_found(vault):
+    assert kasa.tags_of("PR #32 merged, #34 closed. #rafale and #proje/alt") == ["proje/alt", "rafale"]
+    (vault / "notes").mkdir(exist_ok=True)
+    (vault / "notes" / "anma-hedef.md").write_text("# Hedef\n", encoding="utf-8")
+    (vault / "notes" / "anma-kaynak.md").write_text("Bugun anma-hedef notunu dusundum.\n", encoding="utf-8")
+    n = kasa.read_note("notes/anma-hedef.md")
+    assert [m["path"] for m in n["mentions"]] == ["notes/anma-kaynak.md"]
+    assert n["backlinks"] == []
+
+
+def test_rename_rewrites_links_and_delete_goes_to_the_trash(vault):
+    (vault / "notes").mkdir(exist_ok=True)
+    (vault / "notes" / "eski-ad.md").write_text("# Eski\n", encoding="utf-8")
+    (vault / "notes" / "baglayan.md").write_text("Bkz. [[eski-ad]] ve [[eski-ad#Baslik|takma]].\n", encoding="utf-8")
+    r = kasa.rename_note("notes/eski-ad.md", "notes/yeni-ad")
+    assert r["path"] == "notes/yeni-ad.md" and r["updated_links"] == ["notes/baglayan.md"]
+    assert (vault / "notes" / "baglayan.md").read_text(encoding="utf-8") == "Bkz. [[yeni-ad]] ve [[yeni-ad#Baslik|takma]].\n"
+    with pytest.raises(ValueError):
+        kasa.rename_note("notes/yeni-ad.md", "notes/baglayan.md")  # never overwrites
+    gone = kasa.delete_note("notes/yeni-ad.md")
+    assert not (vault / "notes" / "yeni-ad.md").exists()
+    assert Path(gone["trash"]).is_file()
+
+
+def test_chart_data_is_read_by_path_or_by_name_within_limits(vault, monkeypatch):
+    (vault / "notes" / "veri").mkdir(parents=True, exist_ok=True)
+    (vault / "notes" / "veri" / "saat.csv").write_bytes("﻿ay,saat\nOcak,12\n".encode("utf-8"))
+    by_path = kasa.read_data("notes/veri/saat.csv")
+    assert by_path == {"path": "notes/veri/saat.csv", "text": "ay,saat\nOcak,12\n"}  # the BOM is dropped
+    # Charts View writes only the file name: the first file with that name in the vault is used.
+    assert kasa.read_data("saat.csv")["path"] == "notes/veri/saat.csv"
+    assert kasa.read_data("baska/klasor/SAAT.csv")["path"] == "notes/veri/saat.csv"
+    with pytest.raises(FileNotFoundError):
+        kasa.read_data("olmayan.csv")
+    for bad in ("notes/a.md", "notes/a.exe", "notes/veri/saat"):
+        with pytest.raises(ValueError):
+            kasa.read_data(bad)
+    with pytest.raises(ValueError):
+        kasa.read_data("../../disarida.csv")
+    monkeypatch.setattr(kasa, "DATA_LIMIT", 10)
+    with pytest.raises(ValueError, match="5 MB"):
+        kasa.read_data("notes/veri/saat.csv")
+
+
+def test_an_empty_note_can_be_filled_and_crlf_is_not_added(vault):
+    assert kasa.save_note("notes/bos.md", "", None)["status"]
+    first = kasa.read_note("notes/bos.md")
+    assert kasa.save_note("notes/bos.md", "satir 1\nsatir 2\n", first["sha256"])["status"] == "written"
+    assert (vault / "notes" / "bos.md").read_bytes() == b"satir 1\nsatir 2\n"
+    assert kasa.save_note("notes/bos.md", "x", first["sha256"])["status"] == "conflict"
+
+
+def test_night_care_snapshots_limits_and_undoes(vault, monkeypatch):
+    from alice import kasa_care
+
+    (vault / "notes").mkdir(exist_ok=True)
+    (vault / "notes" / "bakim-a.md").write_text("# A\n\n[[olmayan-not]]\n", encoding="utf-8")
+    monkeypatch.setattr(kasa_care, "findings", lambda: {"broken_links": [{"source": "notes/bakim-a.md"}]})
+
+    def careful(prompt):  # an agent that fixes one note and asks one question
+        assert "at most 2 notes" in prompt
+        (vault / "notes" / "bakim-a.md").write_text("# A\n\nduzeltildi\n", encoding="utf-8")
+        return '```json\n{"summary": "Kirik baglanti duzeltildi.", "questions": ["Hangisi dogru?"]}\n```'
+
+    cfg = type("C", (), {"data": {"memory": {"care_limit": 2}}})()
+    rec = kasa_care.run(cfg, agent=careful, force=True)
+    assert rec["status"] == "changed" and [c["path"] for c in rec["changes"]] == ["notes/bakim-a.md"]
+    assert rec["questions"] == ["Hangisi dogru?"] and rec["summary"]
+    assert kasa_care.for_brief()["questions"] == ["Hangisi dogru?"]
+    assert kasa_care.undo(rec["id"])["restored"] == ["notes/bakim-a.md"]
+    assert "olmayan-not" in (vault / "notes" / "bakim-a.md").read_text(encoding="utf-8")
+
+    def wild(prompt):  # changes too much and deletes: the whole run is rolled back
+        for i in range(4):
+            (vault / "notes" / f"bakim-yeni-{i}.md").write_text("x", encoding="utf-8")
+        (vault / "notes" / "bakim-a.md").unlink()
+        return "{}"
+
+    rec = kasa_care.run(cfg, agent=wild, force=True)
+    assert rec["status"] == "rolled_back"
+    assert (vault / "notes" / "bakim-a.md").is_file()
+    assert not any((vault / "notes").glob("bakim-yeni-*.md"))
+
+
+def test_night_care_with_nothing_to_fix_makes_no_model_call(vault, monkeypatch):
+    from alice import kasa_care
+
+    monkeypatch.setattr(kasa_care, "findings", lambda: {})
+    rec = kasa_care.run(None, agent=lambda p: pytest.fail("no model call"), force=True)
+    assert rec["status"] == "clean"

@@ -202,33 +202,26 @@ deny = []     # e.g. ["run_command(*rm -rf*)", "write_file(*.env)"]
 # Events: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop. Exit code 2 = block / give feedback to the
 # model (stderr). You can also use a separate file: ~/.alice/hooks.toml
 
-# Long-term memory (~/.alice/memory.db, fully local): preferences, facts and past conversations.
-# The most important facts go into the system prompt of every conversation; old facts/conversations similar to what
-# you say are added to the message.
+# Long-term memory: the beyin vault in ~/.alice/kasa (Markdown notes, fully local; the Memory page shows it). ALICE
+# reads and writes it through its memory tool and beyin's hooks. false: no vault, no memory tool.
 [memory]
 enabled = true
-# When the user talks about themselves (I love, my, always...), the conversation is given to the free model of the
-# "fast" role and lasting facts are extracted and saved. false: saved only with "remember this: ..." and the memory tool.
-auto_extract = true
-extract_role = "fast"
-# The most related memories added to each message.
-recall_limit = 4
-# The longest length (characters) of the fact profile that goes into the system prompt.
-profile_chars = 2500
-# How many days conversation records are kept (facts are not deleted). 0 = forever.
-keep_days = 365
-# After this many minutes of silence a conversation counts as "finished" and is summarised: a short summary, lasting
-# facts and follow-ups (asking how the exam went, unfinished work). false: summarising is off.
-digest = true
-session_gap_minutes = 20
-# Search past chats (Settings > Memory): ALICE searches old chats when needed (search_chats / recent_chats).
-# false: conversation turns are never stored, nothing from old chats is added to messages.
-chat_history = true
-# Meaning search (embedding): this provider's OpenAI-compatible /embeddings endpoint is used. Without a key, or with
-# "off", only word search. embed_min: below this similarity (cosine) counts as unrelated.
-embed_provider = "gemini"
-embed_model = "gemini-embedding-001"
-embed_min = 0.68
+
+# Pictures (generate_image tool): providers are tried in this order, the next one taking over when one refuses.
+# antigravity = Gemini's image model through the Claude Code proxy and your Antigravity login (subscription quota);
+# chatgpt = gpt-image through the proxy and a ChatGPT login (needs a paid plan: free accounts get no image tool);
+# grok = Grok Imagine through the proxy (used when a Grok model answers); cloudflare = FLUX.2 [klein] on Workers
+# AI, free within Cloudflare's daily allowance (CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN); gemini = Gemini's image
+# models with your own key (needs billing on). All follow the aspect ratio and can change given pictures. The model
+# answering goes first with its own family's maker (GPT -> chatgpt, Gemini -> antigravity, Grok -> grok).
+[images]
+providers = ["antigravity", "chatgpt", "cloudflare", "gemini"]
+antigravity_model = "gemini-3.1-flash-image"
+chatgpt_model = "gpt-image-2.6"
+grok_model = "grok-imagine-image"
+cloudflare_model = "@cf/black-forest-labs/flux-2-klein-4b"
+gemini_model = "gemini-3.1-flash-image"
+folder = "~/Pictures/ALICE"
 
 # Plugins: ~/.alice/plugins/*.py and the paths here add new tools (see docs/PLUGINS.md, `alice plugins`).
 [plugins]

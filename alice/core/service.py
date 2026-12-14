@@ -383,12 +383,9 @@ class Core:
         return self._router
 
     def _memory(self):
-        try:
-            from alice.memory import shared_memory
-
-            return shared_memory(self.cfg, self.router())
-        except Exception:  # noqa: BLE001
-            return None
+        """The old memory engine (alice.memory) is retired: ALICE's memory is the beyin vault (alice.kasa), which
+        keeps itself; its follow-ups, digests and Dream no longer run."""
+        return None
 
     def memory_job(self) -> None:
         """Conversations are summarized even while the app is closed; "remind" follow-ups become notifications when
@@ -397,19 +394,27 @@ class Core:
         The steps are independent: because the calendar returned a 404, no reminder or e-mail notification had gone
         out for two weeks. The same error is not written to the log every hour; it is written once a day."""
         mem = self._memory()
-        if mem is None:
-            return
-        steps: list[tuple[str, Callable[[], Any]]] = [
-            (_("reminders"), lambda: self._send_reminders(mem)),  # the most important first
-            (_("conversation digest"), mem.digest),
-            (_("memory Dream"), mem.maybe_dream),  # daily, once enough conversation has built up: notes get consolidated
-            (_("calendar follow-ups"), lambda: calendar_followups(mem, self.cfg)),
+        steps: list[tuple[str, Callable[[], Any]]] = []
+        if mem is not None:
+            steps += [
+                (_("reminders"), lambda: self._send_reminders(mem)),  # the most important first
+                (_("conversation digest"), mem.digest),
+                (_("memory Dream"), mem.maybe_dream),  # daily, once enough conversation has built up
+                (_("calendar follow-ups"), lambda: calendar_followups(mem, self.cfg)),
+            ]
+        steps += [
             (_("voice mode latency report"), self._latency_report),
             (_("important e-mails"), self._important_mail),
             (_("health report"), self._health_report),
-            (_("weekly summary"), lambda: self._weekly(mem)),
-            (_("e-mail dates"), lambda: self._mail_dates(mem)),
+        ]
+        if mem is not None:
+            steps += [
+                (_("weekly summary"), lambda: self._weekly(mem)),
+                (_("e-mail dates"), lambda: self._mail_dates(mem)),
+            ]
+        steps += [
             (_("night cycle"), lambda: self._night(mem)),
+            (_("memory care"), self._kasa_care),
             (_("anticipation"), lambda: self.anticipator.check()),
             (_("morning prep"), self._morning),
         ]
@@ -520,6 +525,30 @@ class Core:
 
         weekly.maybe_send(self.store, mem, self.router(), lambda t, b: self.notifier.send(
             Notification(t, b, "info", "memory", kind="info", emotion="cheerful")))
+
+    def _kasa_care(self) -> None:
+        """Once a day after 03:00, ALICE tidies its memory vault (alice/kasa_care.py). In a thread: it is a model run
+        and the hourly steps must not wait for it."""
+        from alice import kasa, kasa_care
+
+        if time.localtime().tm_hour < 3 or not kasa.enabled(self.cfg) or not kasa_care.due():
+            return
+        t = getattr(self, "_care_thread", None)
+        if t is not None and t.is_alive():
+            return
+
+        def go() -> None:
+            try:
+                rec = kasa_care.run(self.cfg)
+            except Exception as e:  # noqa: BLE001 - logged like the other steps
+                self._step_error(_("memory care"), e)
+                return
+            if rec and rec.get("questions"):
+                self.store.add_event("info", _("Memory care: a question for you"), " ".join(rec["questions"]),
+                                     "info", "now")
+
+        self._care_thread = threading.Thread(target=go, name="kasa-care", daemon=True)
+        self._care_thread.start()
 
     def _night(self, mem) -> None:
         """At night, read its own records, find problems and connections, and ask in the morning (alice/night.py)."""

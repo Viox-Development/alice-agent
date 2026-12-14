@@ -37,194 +37,95 @@ class TodoWrite(Tool):
 
 
 class Memory(Tool):
+    """The memory vault's command line (beyin, alice/kasa.py): notes, tasks, search and receipts."""
+
     name = "memory"
-    description = ("Long-term memory: NOTES about the user and the people, areas and topics in their life (one file "
-                   "each; the index is in the system prompt) and past conversations.\n"
-                   "- save: write a note or update the one with that name. category: you (profile/preferences), "
-                   "people (one note per person, by name), areas (ongoing project/internship/community), topics "
-                   "(interests, hardware, tools). Put a person's nicknames in aliases; link related notes with "
-                   "[[name]]. Update a similar note instead of adding one. 'Remember' -> save now; 'forget' -> "
-                   "delete.\n"
-                   "- read: a whole note by name or nickname ('gravity' -> efe); no name: all.\n"
-                   "- When the user refers to the past ('last time', 'yesterday'), look first: search_chats (topic), "
-                   "recent_chats (time, after/before). Don't make it up.\n"
-                   "- log: add to today's journal. dream: tidy up memory now. restore: back to a Dream backup.\n"
-                   "- followup: something to ask/remind of later (due); done once asked.")
+    description = ("Your long-term memory: runs the beyin vault's `beyin.py` with these arguments (see 'Your memory' "
+                   "in the system prompt and the `beyin` skill). Common: [\"context\", \"query words\"] search; "
+                   "[\"note-read\", \"path.md\"] read a note and its sha256; [\"note-edit\"] / [\"note-create\"] / "
+                   "[\"task-create\"] with the JSON in `input`; [\"receipt\", \"--harness\", \"claude\", "
+                   "\"--session\", \"<Receipt session>\", ...] at the end of a piece of work; [\"recap\"], "
+                   "[\"triage\"], [\"audit\"], [\"lint\"], [\"doctor\"], [\"history\", \"path.md\"]. "
+                   "Paths are relative to the vault.")
     parameters = obj({
-        "action": {"type": "string", "enum": ["save", "read", "delete", "list", "search", "log", "dream", "restore",
-                                              "search_chats", "recent_chats", "followup", "followups", "done",
-                                              "add", "update", "forget"],
-                   "description": "save | read | delete | list (notes) | search (search notes) | log (add to the "
-                                  "journal) | dream (tidy up) | restore (go back to a backup; lists the backups if "
-                                  "backup is empty) | search_chats | recent_chats | followup | followups | done. "
-                                  "add/update/forget are old names (save/delete)."},
-        "name": {"type": "string", "description": "Short name of the note (kebab-case; a person's name: 'efe', an "
-                                                  "area: 'staj'); for read/delete/save. read also accepts a nickname. "
-                                                  "A note in another scope: 'project:name'."},
-        "category": {"type": "string", "description": "save: you | people | areas | topics (or another suitable "
-                                                      "folder name). An existing note stays where it is; a different "
-                                                      "category moves it there."},
-        "aliases": {"type": "array", "items": {"type": "string"}, "description": "save: nicknames, user names, other "
-                                                                                 "spellings (important for people: "
-                                                                                 "['gravity'])."},
-        "type": {"type": "string", "enum": ["user", "feedback", "project", "reference"],
-                 "description": "Old field, optional; use category."},
-        "description": {"type": "string", "description": "save: one line. For a person: 'Name (\"nickname\") — who "
-                                                         "they are to the user, where from, related people; read when "
-                                                         "Name or nickname comes up'. Recall looks at this."},
-        "content": {"type": "string", "description": "save: the whole note (markdown, short bullets). Link related "
-                                                     "notes with [[name]]. Write relative dates as absolute ones. "
-                                                     "When updating, merge the old content and write it in full."},
-        "title": {"type": "string", "description": "save: short title shown in the index (empty: the name)."},
-        "scope": {"type": "string", "enum": ["genel", "proje"], "description": "save: global (default) or project "
-                                                                               "(only valid in the current git "
-                                                                               "repository)."},
-        "note": {"type": "string", "description": "Text for log/followup; one sentence for add."},
-        "kind": {"type": "string", "description": "Old kind name for add (preference, fact, person...)."},
-        "id": {"type": "integer", "description": "Number of the follow-up, for done."},
-        "query": {"type": "string", "description": "Search phrase for search, search_chats or forget."},
-        "backup": {"type": "string", "description": "restore: the backup to go back to (YYYYMMDD-HHMMSS)."},
-        "due": {"type": "string", "description": "Day for followup, YYYY-MM-DD. Empty if kind=open."},
-        "followup_kind": {"type": "string", "enum": ["ask", "remind", "open"],
-                          "description": "Follow-up type: ask ask later | remind remind on that day | open unfinished "
-                                         "work."},
-        "n": {"type": "integer", "description": "How many conversations for recent_chats (default 5, at most 20)."},
-        "after": {"type": "string", "description": "search_chats/recent_chats: from this day on (YYYY-MM-DD, "
-                                                   "inclusive)."},
-        "before": {"type": "string", "description": "search_chats/recent_chats: before this day (YYYY-MM-DD)."},
-    }, ["action"])
-    risk = WRITE
+        "args": {"type": "array", "items": {"type": "string"},
+                 "description": "beyin.py arguments, one per item, e.g. [\"note-read\", \"🔮 850-Companion/Threads.md\"]."},
+        "input": {"type": "string", "description": "Text given on stdin (the JSON for note-create, note-edit, "
+                                                   "task-create, task-update, receipt --file -)."},
+    }, ["args"])
+    risk = READ  # the vault is ALICE's own memory: writing it is its normal job (beyin checks every edit itself)
+    parallel_safe = False
 
     def risk_for(self, args: dict[str, Any]) -> str:
-        # Writing a note is memory's normal job (Claude Code doesn't ask either); deleting or restoring a backup
-        # can be undone, but the user's information may be lost, so it asks.
-        return WRITE if args.get("action") in ("delete", "forget", "restore") else READ
+        """Notes, tasks, receipts and searches are ALICE's own job (READ). Changing beyin's settings (its secret
+        filter, the model it sends context to), forgetting or undoing records, and reading a file from outside the
+        vault are not: they always ask, so a web page read in the same turn can't make them happen."""
+        from alice.tools.base import DANGER
+
+        argv = args.get("args") or []
+        if isinstance(argv, str):
+            import shlex
+
+            try:
+                argv = shlex.split(argv)
+            except ValueError:
+                return DANGER
+        argv = [str(a) for a in argv if str(a) != ""]
+        if argv and argv[0] in ("beyin.py", "beyin"):
+            argv = argv[1:]
+        if not argv:
+            return READ
+        cmd, rest = argv[0], argv[1:]
+        if cmd == "preferences":
+            return DANGER if rest else READ
+        if cmd == "jev":
+            return READ if not rest or rest in (["status"], ["--check"], ["status", "--check"]) else DANGER
+        if cmd in ("receipt-forget", "session-undo"):
+            return DANGER if "--apply" in rest or any(a.startswith("--apply=") for a in rest) else READ
+        if cmd == "project-scope":
+            return READ if not rest or rest[0] == "list" else DANGER
+        if cmd in ("ingest", "homepage-create", "note-create", "note-edit", "task-create", "task-update", "receipt"):
+            for k, a in enumerate(rest):  # a file path in the arguments: only stdin ("-")
+                if a in ("--file", "--summary-file") and k + 1 < len(rest) and rest[k + 1] != "-":
+                    return DANGER
+                if a.startswith(("--file=", "--summary-file=")) and a.split("=", 1)[1] != "-":
+                    return DANGER
+        return READ
 
     def summary(self, args: dict[str, Any]) -> str:
-        return f"{args.get('action')} {args.get('name') or args.get('note') or args.get('query') or args.get('id') or ''}".strip()
+        argv = args.get("args") or []
+        return " ".join(str(a) for a in argv[:3]) if isinstance(argv, list) else str(argv)
 
-    def run(self, ctx: ToolContext, action: str, name: str | None = None, type: str | None = None,  # noqa: A002
-            description: str | None = None, content: str | None = None, title: str | None = None,
-            scope: str | None = None, note: str | None = None, kind: str | None = None, id: int | str | None = None,  # noqa: A002
-            query: str | None = None, backup: str | None = None, text: str | None = None, due: str | None = None,
-            followup_kind: str | None = None, n: int | None = None, after: str | None = None,
-            before: str | None = None, category: str | None = None,
-            aliases: list[str] | str | None = None) -> ToolResult:
-        from alice.memdir import MemoryFull
-        from alice.memory import _day_start, _parse_day, shared_memory
+    def run(self, ctx: ToolContext, args: list[str] | str, input: str = "") -> ToolResult:  # noqa: A002
+        import shlex
 
-        mem = ctx.state.get("memory") or shared_memory(ctx.config, ctx.router)
-        if mem is None:
-            raise ToolError("memory is off (config.toml [memory] enabled = false)")
-        note = note or text
-        cwd = ctx.cwd
-        if action in ("save", "add", "update"):
+        from alice import kasa
+
+        if isinstance(args, str):
+            args = shlex.split(args)
+        argv = [str(a) for a in args if str(a) != ""]
+        if argv and argv[0] in ("beyin.py", "beyin"):
+            argv = argv[1:]
+        try:
+            code, out = kasa.cli(argv, stdin=input or "", session_id=str(ctx.state.get("session_id") or ""))
+        except (ValueError, RuntimeError) as e:
+            raise ToolError(str(e)) from None
+        if argv and argv[0] in ("note-create", "note-edit", "task-create", "task-update", "receipt", "feedback",
+                                "learn", "companion-compact"):
             ctx.state["memory_wrote"] = True
-            try:
-                if action == "save" or content:
-                    if not (content or description):
-                        raise ToolError("save needs content (and description)")
-                    cat = category or {"user": "", "feedback": "you", "project": "areas",
-                                       "reference": "topics"}.get(type or "", "")
-                    if (name or "").strip().lower() in ("profile", "preferences"):
-                        cat = "you"
-                    al = [a.strip() for a in (aliases.split(",") if isinstance(aliases, str) else aliases or [])
-                          if str(a).strip()]
-                    rec, new = mem.save_note(name or title or description or "", description or "", type or "",
-                                             content or description or "", title=title or "", source="araç",
-                                             scope=scope or "genel", cwd=cwd, category=cat, aliases=al)
-                    where = rec.rel if hasattr(rec, "rel") else rec.path
-                    return ToolResult(f"{'saved' if new else 'updated'}: {rec.key} ({where})")
-                if action == "update" and (name or id is not None):
-                    return ToolResult("updated" if mem.update(str(name or id), note or "", cwd) else "no such note")
-                if not note:
-                    raise ToolError("add needs note")
-                key, new = mem.remember(note, kind or "fact", source="araç", cwd=cwd, scope=scope or "genel")
-                return ToolResult(f"saved: {key}" if new else f"similar note updated: {key}")
-            except MemoryFull as e:
-                raise ToolError(str(e)) from None
-            except ValueError as e:
-                raise ToolError(str(e)) from None
-        if action in ("delete", "forget"):
-            ctx.state["memory_wrote"] = True
-            if name or (id is not None and not str(id).isdigit()):
-                gone = mem.delete_note(str(name or id), cwd)
-                return ToolResult(f"deleted (to the trash): {gone.key}" if gone else f"no such note: {name or id}")
-            if not (query or note):
-                raise ToolError("delete needs name or query")
-            gone, hits = mem.forget_matching(query or note or "", cwd)
-            if gone:
-                return ToolResult(f"deleted (to the trash): {gone[0].key}")
-            return ToolResult("not sure which one, deleted none. Candidates (delete by name):\n"
-                              + "\n".join(h.manifest_line() for h in hits) if hits else "no matching note")
-        if action == "read":
-            if name:
-                _book, rec = mem.find_note(name, cwd)
-                if rec is None:
-                    for b in mem.books(cwd):  # a nickname ("gravity") reads the person's note
-                        rec = b.resolve_alias(name)
-                        if rec is not None:
-                            break
-                if rec is None:
-                    raise ToolError(f"no such note: {name} (look with memory action=list)")
-                links = ", ".join(f"[[{x}]]" for x in rec.links)
-                return ToolResult(f"{rec.render(limit=8000)}\n\n(file: {rec.path}"
-                                  + (f"; linked notes: {links}" if links else "") + ")")
-            return ToolResult(mem.export_markdown(cwd))
-        if action == "list":
-            lines = []
-            for b in mem.books(cwd):
-                notes = b.scan()
-                lines.append(f"## {b.scope} ({b.root}) — {len(notes)} notes")
-                lines += [x.manifest_line() for x in notes] or ["(empty)"]
-            return ToolResult("\n".join(lines))
-        if action == "search":
-            if not (query or note):
-                raise ToolError("search needs query")
-            hits = mem.search_notes(query or note or "", cwd)
-            return ToolResult("\n".join(h.manifest_line() for h in hits) or "nothing related in the notes "
-                              "(search_chats for past conversations)")
-        if action == "log":
-            if not note:
-                raise ToolError("log needs note")
-            p = mem.book(scope or "genel", cwd).append_log(note)
-            return ToolResult(f"added to the daily log: {p}")
-        if action == "dream":
-            done = mem.dream(force=True, cwd=cwd)
-            ctx.state["memory_wrote"] = True
-            return ToolResult("Dream bitti:\n" + ("\n".join(f"- {x}" for x in done) or "- no changes"))
-        if action == "restore":
-            b = mem.book(scope or "genel", cwd)
-            if not backup:
-                return ToolResult("backups (newest first): " + (", ".join(b.backups()) or "none"))
-            try:
-                count = b.restore(backup)
-            except ValueError as e:
-                raise ToolError(str(e)) from None
-            mem._bump()
-            return ToolResult(f"restored backup {backup} ({count} notes); the state before restoring was backed up too")
-        if action == "search_chats":
-            if not (query or note):
-                raise ToolError("search_chats needs query")
-            return ToolResult(mem.search_chats(query or note or "", after=_day_start(after), before=_day_start(before)))
-        if action == "recent_chats":
-            return ToolResult(mem.recent_chats(n or 5, after=_day_start(after), before=_day_start(before)))
-        if action == "followup":
-            if not note:
-                raise ToolError("followup needs note")
-            fk = followup_kind or ("open" if not due else "ask")
-            day = _parse_day(due)
-            if fk != "open" and day is None:
-                raise ToolError("followup needs due (YYYY-MM-DD); for unfinished work use followup_kind=open")
-            return ToolResult(f"takip eklendi #{mem.add_followup(note, day, fk)}")
-        if action == "followups":
-            return ToolResult("\n".join(f.line() for f in mem.followups()) or "no open follow-ups")
-        if action == "done":
-            if id is None:
-                raise ToolError("done needs id")
-            f = mem.done_followup(int(id))
-            return ToolResult(f"closed: {f.text}" if f else f"#{id} not found")
-        raise ToolError(f"unknown action: {action}")
+            publish = ctx.state.get("publish")
+            if callable(publish):
+                publish({"type": "kasa"})
+        text = out or "(no output)"
+        if text[:1] in "{[":
+            import json
+
+            try:  # beyin prints JSON with \\u escapes: Turkish text costs several times the tokens that way
+                text = json.dumps(json.loads(text), ensure_ascii=False, indent=1)
+            except ValueError:
+                pass
+        return ToolResult(text if code == 0 else f"beyin {argv[0] if argv else ''} exit {code}:\n{text}",
+                          is_error=code != 0)
 
 
 class Task(Tool):
@@ -606,7 +507,9 @@ class SendFile(Tool):
     description = ("Shows files you produced or found to the user as cards in the chat (name, size, Open and Show in "
                    "folder buttons); images are previewed in the chat.\n"
                    "- Use it when you produce a result the user will want to see: a report, a chart, an exported "
-                   "document, a screenshot, a built program.\n"
+                   "document, a screenshot, a built program. When the user asked you to make a file (a document, a "
+                   "picture, a spreadsheet, a presentation...), send it with this when it is ready: telling where it "
+                   "is saved is not enough.\n"
                    "- Don't send intermediate files, temporary output or every version of a file you are still "
                    "working on; don't send the same file again unless it changed meaningfully.\n"
                    "- The file must already be on disk; this tool doesn't create files (write_file etc. first).")
@@ -641,10 +544,49 @@ class SendFile(Tool):
                     pass
         if not files:
             raise ToolError("no files to show: " + ", ".join(missing))
+        try:
+            from alice import work
+
+            work.record_created(files, str(ctx.state.get("session_id") or ""))  # Create lists what ALICE made
+        except OSError:
+            pass  # the card is shown even if the list can't be written
         text = (f"{caption}\n" if caption else "") + "Shown to the user: " + ", ".join(f["name"] for f in files)
         if missing:
             text += "\nNot found: " + ", ".join(missing)
         return ToolResult(text, images=images, files=files)
+
+
+class SuggestTask(Tool):
+    """Duet's Suggested tasks: a proposal the user accepts or dismisses in Tasks."""
+
+    name = "suggest_task"
+    parallel_safe = True
+    description = ("Puts a proposal in the user's Tasks > Suggested: something useful they did not ask for (a "
+                   "follow-up you noticed, something from a report or mail, unfinished work). Nothing runs until they "
+                   "accept it. Not for what they asked (do it), small things (say them) or repeats.")
+    parameters = obj({
+        "title": {"type": "string", "description": "Short title the user sees, e.g. 'Update the F16 document'."},
+        "prompt": {"type": "string", "description": "The complete task for when it is accepted: what, where, what "
+                                                   "should be true when done."},
+        "why": {"type": "string", "description": "One sentence: why this is worth doing now."},
+    }, ["title", "prompt"])
+    risk = READ
+
+    def summary(self, args: dict[str, Any]) -> str:
+        return str(args.get("title") or "")
+
+    def run(self, ctx: ToolContext, title: str, prompt: str, why: str = "") -> ToolResult:
+        from alice import work
+
+        try:
+            row = work.add_suggestion(title, prompt, why, str(ctx.state.get("session_id") or ""))
+        except ValueError as e:
+            raise ToolError(str(e)) from None
+        publish = ctx.state.get("publish")
+        if callable(publish):
+            publish({"type": "work"})
+        return ToolResult(f"Suggested (the user sees it in Tasks > Suggested): {row['title']}",
+                          card={"kind": "suggestion", "id": row["id"], "title": row["title"], "why": row.get("why", "")})
 
 
 class NextStep(Tool):
@@ -722,4 +664,4 @@ class ExitPlanMode(Tool):
 
 
 TOOLS = [TodoWrite(), Memory(), Task(), SubagentsTool(), AgentDefs(), Reflex(), Projects(), SkillTool(), AskUser(),
-         Feedback(), SendFile(), NextStep(), ExitPlanMode()]
+         Feedback(), SendFile(), SuggestTask(), NextStep(), ExitPlanMode()]

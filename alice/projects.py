@@ -63,7 +63,7 @@ class Project:
     readme: str = ""
 
     def line(self, now: float | None = None) -> str:
-        from alice.memory import _ago
+        from alice.textkit import ago as _ago
 
         langs = "/".join(self.languages[:3])
         bits = [self.kind if self.kind != "other" else "", langs]
@@ -319,7 +319,7 @@ def get(cfg=None, background: bool = True) -> list[Project]:
 
 
 def find(query: str, projects: list[Project]) -> list[Project]:
-    from alice.memory import fold
+    from alice.textkit import fold
 
     q = fold(query).strip()
     if not q:

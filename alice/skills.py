@@ -72,6 +72,11 @@ def front_matter(text: str) -> tuple[dict[str, str], str]:
 
 def _dirs(cwd: Path | None, kind: str) -> list[Path]:
     out = [alice_home() / kind]
+    if kind == "skills":
+        from alice import kasa
+
+        if kasa.supported() and kasa.skills_dir().is_dir():
+            out.insert(0, kasa.skills_dir())  # the memory vault's skills (beyin, beyin-doktor...); the user's override them
     if cwd is not None:
         out += [Path(cwd) / ".claude" / kind, Path(cwd) / ".alice" / kind]
     return out

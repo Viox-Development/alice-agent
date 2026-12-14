@@ -1,43 +1,48 @@
-/* ALICE phone app. The same Graphite palette as the desktop (app.css :root) and Geist; the layout is Android's bottom tab
-   layout. Mostly rows separated by lines instead of cards: content first, decoration second. */
+/* ALICE phone app. The same Duet palette as the desktop (app.css :root: warm charcoal surfaces, clay accent) and Geist;
+   the layout is a bottom tab layout with a floating tab bar. Mostly rows separated by lines instead of cards: content first, decoration second. */
 @font-face { font-family: "Geist"; src: url("/static/Geist.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "Geist Mono"; src: url("/static/GeistMono.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 :root {
   color-scheme: light;
-  --bg: #f6f6f7;
+  --bg: #ffffff;
   --card: #ffffff;
-  --sunken: #efeff1;
-  --text: #18181b;
-  --muted: #63636b;
-  --faint: #9b9ba3;
-  --line: #e4e4e8;
-  --accent: #2f6bff;
+  --sunken: #f0f0f0;
+  --text: #1a1a1a;
+  --muted: #5e5e5e;
+  --faint: #8f8f8f;
+  --line: #e8e8e8;
+  --accent: #c4603c;
   --accent-ink: #ffffff;
-  --accent-soft: #e8efff;
+  --accent-soft: #faece6;
+  --user: #fdceba;
+  --user-ink: #1a1a1a;
+  --ai-card: rgba(11, 11, 11, .05);
   --ok: #1f9d55;
   --warn: #c27c0e;
   --err: #d93a3a;
-  --bar: rgba(250, 250, 251, .9);
+  --bar: rgba(255, 255, 255, .85);
   --shadow: 0 10px 40px rgba(0, 0, 0, .14);
   --font: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: "Geist Mono", ui-monospace, monospace;
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
-  --tabs-h: 62px;
+  --tabs-h: 72px;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #0a0a0b; --card: #151518; --sunken: #1c1c20; --text: #ededef; --muted: #a0a0a8; --faint: #6b6b73;
-    --line: #232329; --accent: #5b8cff; --accent-soft: #1a2442; --ok: #3ccf7a; --warn: #e6a23c; --err: #f06464;
-    --bar: rgba(12, 12, 14, .9); --shadow: 0 10px 40px rgba(0, 0, 0, .5);
+    --bg: #191919; --card: #303030; --sunken: #2a2a2a; --text: #ececec; --muted: #a3a3a3; --faint: #7a7a7a;
+    --line: #2c2c2c; --accent: #d97757; --accent-soft: #3a2219; --ok: #3ccf7a; --warn: #e6a23c; --err: #f06464;
+    --user: #562412; --user-ink: #f4e6df; --ai-card: rgba(255, 255, 255, .1);
+    --bar: rgba(31, 31, 31, .85); --shadow: 0 10px 40px rgba(0, 0, 0, .5);
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0a0a0b; --card: #151518; --sunken: #1c1c20; --text: #ededef; --muted: #a0a0a8; --faint: #6b6b73;
-  --line: #232329; --accent: #5b8cff; --accent-soft: #1a2442; --ok: #3ccf7a; --warn: #e6a23c; --err: #f06464;
-  --bar: rgba(12, 12, 14, .9); --shadow: 0 10px 40px rgba(0, 0, 0, .5);
+  --bg: #191919; --card: #303030; --sunken: #2a2a2a; --text: #ececec; --muted: #a3a3a3; --faint: #7a7a7a;
+  --line: #2c2c2c; --accent: #d97757; --accent-soft: #3a2219; --ok: #3ccf7a; --warn: #e6a23c; --err: #f06464;
+  --user: #562412; --user-ink: #f4e6df; --ai-card: rgba(255, 255, 255, .1);
+  --bar: rgba(31, 31, 31, .85); --shadow: 0 10px 40px rgba(0, 0, 0, .5);
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -79,6 +84,7 @@ a { color: var(--accent); }
 .hd .back svg { width: 22px; height: 22px; }
 .ib { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: var(--text); flex: none; }
 .ib:active { background: var(--sunken); }
+.hd .ib { width: 44px; height: 44px; background: var(--bg); border: 1px solid var(--line); }
 .ib:disabled { opacity: .35; }
 .ib.dark { color: #fff; background: rgba(255, 255, 255, .14); }
 .pill-btn { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; border: 1px solid var(--line); border-radius: 999px;
@@ -92,13 +98,16 @@ a { color: var(--accent); }
 /* alt sekmeler */
 #tabs {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(5, 1fr);
-  height: calc(var(--tabs-h) + var(--safe-b)); padding: 6px 4px calc(6px + var(--safe-b)); background: var(--bar);
-  border-top: 1px solid var(--line); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  height: calc(var(--tabs-h) + var(--safe-b)); padding: 0 20px calc(12px + var(--safe-b)); background: transparent;
 }
-#tabs button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: var(--faint);
-  font-size: 11px; font-weight: 500; }
-#tabs button svg { width: 24px; height: 24px; }
-#tabs button.on { color: var(--accent); }
+/* Duet: the bar floats as a frosted pill above the content instead of a full-width strip. */
+#tabs::before { content: ""; position: absolute; left: 16px; right: 16px; top: 0; bottom: calc(12px + var(--safe-b)); z-index: -1;
+  border-radius: 999px; background: var(--bar); border: 1px solid var(--line); box-shadow: 0 4px 20px rgba(0, 0, 0, .08);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+#tabs button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--muted);
+  font-size: 10px; font-weight: 400; border-radius: 999px; margin: 5px 0; }
+#tabs button svg { width: 22px; height: 22px; }
+#tabs button.on { color: var(--text); background: var(--sunken); }
 .badge { position: absolute; top: 0; left: calc(50% + 5px); min-width: 17px; height: 17px; border-radius: 9px; padding: 0 5px;
   background: var(--err); color: #fff; font: 600 10.5px/17px var(--font); font-style: normal; text-align: center; }
 body.kb #tabs { display: none; }
@@ -106,10 +115,10 @@ body.kb #views { bottom: 0; }
 
 /* ------------------------------------------------------------------ sohbet */
 #msgs { display: flex; flex-direction: column; gap: 12px; padding-top: 6px; }
-.u { align-self: flex-end; max-width: 84%; background: var(--accent); color: var(--accent-ink); padding: 10px 14px;
-  border-radius: 20px 20px 6px 20px; white-space: pre-wrap; word-wrap: break-word; }
+.u { align-self: flex-end; max-width: 84%; background: var(--user); color: var(--user-ink); padding: 12px 16px;
+  border-radius: 24px; font-size: 14.5px; white-space: pre-wrap; word-wrap: break-word; }
 .u img { display: block; max-width: 100%; border-radius: 12px; margin-bottom: 6px; }
-.a { max-width: 100%; word-wrap: break-word; line-height: 1.55; }
+.a { max-width: 100%; word-wrap: break-word; line-height: 1.55; font-size: 15px; background: var(--ai-card); border-radius: 18px; padding: 10px 14px; }
 .a > :first-child { margin-top: 0; } .a > :last-child { margin-bottom: 0; }
 .a p { margin: 0 0 .7em; }
 .a pre { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; overflow-x: auto; font-size: 12.5px; }
@@ -153,7 +162,8 @@ body.kb #views { bottom: 0; }
 .chip svg { width: 14px; height: 14px; }
 .chip.warn { color: var(--err); border-color: color-mix(in srgb, var(--err) 40%, var(--line)); }
 .comp { flex: none; display: flex; align-items: flex-end; gap: 8px; padding: 8px 12px 10px; }
-.comp .in { flex: 1; min-width: 0; display: flex; flex-direction: column; border-radius: 22px; background: var(--card); border: 1px solid var(--line); }
+.comp .in { flex: 1; min-width: 0; display: flex; flex-direction: column; border-radius: 14px; background: var(--card); border: 1px solid var(--line);
+  box-shadow: 0 .25rem 1.25rem rgba(0, 0, 0, .06); }
 .comp textarea { width: 100%; border: 0; outline: 0; resize: none; background: none; padding: 11px 16px; max-height: 140px; line-height: 1.4; font-size: 15.5px; display: block; }
 .comp .att { display: flex; gap: 6px; padding: 8px 10px 0; }
 .comp .att span { position: relative; }
@@ -474,3 +484,23 @@ body.in-call .toast { bottom: calc(var(--safe-b) + 150px); }
   animation: spin .8s linear infinite; }
 .wf-line b { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wf-line small { color: var(--faint); font-size: 12.5px; font-variant-numeric: tabular-nums; flex: none; }
+
+/* ------------------------------------------------- Duet phone layout */
+/* Tab bar: the first four tabs share a frosted pill; "More" is a separate round button next to it, like Duet's sessions button. */
+#tabs { display: flex; align-items: center; gap: 10px; padding: 0 16px calc(12px + var(--safe-b)); }
+#tabs::before { right: 74px; }
+#tabs button { flex: 1; height: 50px; margin: 5px 0; }
+#tabs button[data-tab="more"] {
+  flex: none; width: 48px; height: 48px; margin: 0 0 0 6px; border-radius: 50%; background: var(--bg); border: 1px solid var(--line);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, .08);
+}
+#tabs button[data-tab="more"] span { display: none; }
+#tabs button[data-tab="more"].on { background: var(--sunken); }
+/* Composer: one card; the "+" sits inside it on the left. */
+.comp { position: relative; margin: 0 12px 8px; padding: 4px; gap: 4px; align-items: flex-end; border-radius: 14px; background: var(--card);
+  border: 1px solid var(--line); box-shadow: 0 .25rem 1.25rem rgba(0, 0, 0, .06); }
+.comp .in { background: none; border: 0; box-shadow: none; border-radius: 10px; }
+.comp .plus { width: 36px; height: 36px; border: 0; background: none; }
+.comp .round { width: 36px; height: 36px; border-radius: 10px; }
+.comp .round svg { width: 18px; height: 18px; }
+.comp textarea { padding: 8px 4px; }

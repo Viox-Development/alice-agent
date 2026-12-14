@@ -58,46 +58,19 @@ def check_grounding(cfg, network: bool = True) -> Check:
                                 n=len(res["sources"])))
 
 
-def check_embedding(cfg, network: bool = True) -> Check:
-    name = _("Semantic search (memory)")
-    from alice.memvec import Embedder
-
-    o = dict(cfg.data.get("memory") or {})
-    emb = Embedder.from_config(cfg, o)
-    if emb is None:
-        return Check(name, "off", _("no embeddings (provider: {provider}, no key or off); memory uses keyword search",
-                                    provider=o.get("embed_provider", "gemini")))
-    if not network:
-        return Check(name, "ok", _("{model} (not tested)", model=emb.model))
-    t0 = time.monotonic()
-    try:
-        vec = emb.embed(["deneme"])[0]
-    except Exception as e:  # noqa: BLE001
-        return Check(name, "warn", _("{model} not working: {error}; falling back to keyword search", model=emb.model,
-                                      error=str(e)[:120]))
-    return Check(name, "ok", _("{model}, {dims} dimensions, {secs} s", model=emb.model, dims=len(vec),
-                                secs=f"{time.monotonic() - t0:.1f}"))
-
-
 def check_memory(cfg) -> Check:
+    """Memory is the beyin vault (alice.kasa, ~/.alice/kasa): on or off, and how many notes it holds."""
     name = _("Memory")
-    from alice.config import alice_home
+    from alice import kasa
 
     if not (cfg.data.get("memory") or {}).get("enabled", True):
         return Check(name, "off", _("off ([memory] enabled = false)"))
-    if not (alice_home() / "memory.db").is_file():
+    if not kasa.supported():
+        return Check(name, "warn", _("needs Python 3.11 or newer"))
+    notes = len(kasa.tree())
+    if not notes:
         return Check(name, "ok", _("empty so far (it fills up with the first conversations)"))
-    from alice.memory import shared_memory
-
-    mem = shared_memory(cfg)
-    if mem is None:
-        return Check(name, "off", _("off"))
-    with mem._lock:
-        vecs = mem.db.execute("SELECT COUNT(*) FROM vectors").fetchone()[0]
-    sums = len(mem.summaries(1000))
-    notes = sum(len(b.scan()) for b in mem.all_books())
-    return Check(name, "ok", _("{notes} notes, {sums} conversation summaries, {followups} open follow-ups, {vecs} vectors",
-                               notes=notes, sums=sums, followups=len(mem.followups()), vecs=vecs))
+    return Check(name, "ok", _("{notes} notes in the vault", notes=notes))
 
 
 def check_projects(cfg) -> Check:
@@ -260,7 +233,6 @@ def check_ocr(cfg) -> Check:
 def run_all(cfg, cwd=None, network: bool = True) -> list[Check]:
     return [
         _safe(_("Google search"), lambda: check_grounding(cfg, network)),
-        _safe(_("Semantic search (memory)"), lambda: check_embedding(cfg, network)),
         _safe(_("Memory"), lambda: check_memory(cfg)),
         _safe(_("Projects"), lambda: check_projects(cfg)),
         _safe(_("Google Calendar"), lambda: check_calendar(cfg, network)),

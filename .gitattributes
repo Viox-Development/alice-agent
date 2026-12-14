@@ -1,3 +1,9 @@
 # Shell scripts must keep LF endings even when committed from Windows (core.autocrlf=true): with CRLF, bash fails
 # on Linux with "$'\r': command not found" and the one-line curl install breaks.
 *.sh text eol=lf
+# beyin checks the bytes of its own files: keep them exactly as released (no CRLF on Windows checkouts).
+alice/beyin/upstream/** -text
+# The chart libraries are the unmodified npm builds: keep their bytes as published.
+alice/app/static/g2plot.min.js -text
+alice/app/static/js-yaml.min.js -text
+alice/app/static/papaparse.min.js -text

@@ -1,0 +1,328 @@
+"""Duet's Tasks and Create, for ALICE.
+
+- Tasks: a job the user gives ALICE that takes more than one answer runs in its own chat (the session tool); that chat
+  is a task. Its session meta carries {"task": {"parent": <chat that started it>, "started": ts, "archived": ts}}:
+  "Mark done" archives it, the list hides archived ones.
+- Suggested: ALICE's proposals ("shall I do this?"). Nothing runs until the user accepts one; accepting starts it as a
+  task from the main chat. Kept in ~/.alice/suggested.json.
+- Create: the files ALICE made and sent to the user (send_file), newest first. Kept in ~/.alice/created.json;
+  "Archive" hides one from the page, the file stays on disk.
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from alice.config import alice_home
+
+_lock = threading.Lock()
+MAX_CREATED = 300
+MAX_SUGGESTED = 30
+
+
+def _load(name: str) -> list[dict[str, Any]]:
+    try:
+        data = json.loads((alice_home() / name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [x for x in data if isinstance(x, dict)] if isinstance(data, list) else []
+
+
+def _save(name: str, rows: list[dict[str, Any]]) -> None:
+    path = alice_home() / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(path)
+
+
+# ----------------------------------------------------------------------- Create: files ALICE made
+def record_created(files: list[dict[str, Any]], sid: str = "") -> None:
+    """send_file showed these files to the user: they go to the top of Create (a file sent again moves up)."""
+    if not files:
+        return
+    now = time.time()
+    list_created()  # the first file: gather the earlier ones before this one goes on top
+    with _lock:
+        rows = _load("created.json")
+        paths = {str(f.get("path")) for f in files}
+        rows = [r for r in rows if str(r.get("path")) not in paths]
+        for f in files:
+            rows.insert(0, {"path": str(f.get("path")), "name": str(f.get("name") or Path(str(f.get("path"))).name),
+                            "size": int(f.get("size") or 0), "ts": now, "sid": sid})
+        _save("created.json", rows[:MAX_CREATED])
+
+
+def _backfill() -> None:
+    """The first time: the files ALICE already sent in earlier chats (send_file kept them on the tool message)."""
+    from alice.session import sessions_dir
+
+    found: dict[str, dict[str, Any]] = {}
+    for f in sessions_dir().glob("*.json"):
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+            ts = f.stat().st_mtime
+        except (OSError, ValueError):
+            continue
+        msgs = data.get("messages") if isinstance(data, dict) else data
+        for m in msgs or []:
+            for x in (m.get("_files") or []) if isinstance(m, dict) else []:
+                p = str(x.get("path") or "")
+                if p and (p not in found or found[p]["ts"] < ts):
+                    found[p] = {"path": p, "name": str(x.get("name") or Path(p).name), "size": int(x.get("size") or 0),
+                                "ts": ts, "sid": f.stem}
+    _save("created.json", sorted(found.values(), key=lambda r: r["ts"], reverse=True)[:MAX_CREATED])
+
+
+def list_created(include_archived: bool = False) -> list[dict[str, Any]]:
+    if not (alice_home() / "created.json").exists():
+        with _lock:
+            if not (alice_home() / "created.json").exists():
+                try:
+                    _backfill()
+                except OSError:
+                    pass
+    out = []
+    for r in _load("created.json"):
+        if r.get("archived") and not include_archived:
+            continue
+        p = Path(str(r.get("path") or ""))
+        if not p.is_file():
+            continue  # moved or deleted since: nothing to open
+        out.append({**r, "size": p.stat().st_size})
+    return out
+
+
+def archive_created(path: str) -> bool:
+    with _lock:
+        rows = _load("created.json")
+        hit = False
+        for r in rows:
+            if str(r.get("path")) == path:
+                r["archived"] = time.time()
+                hit = True
+        if hit:
+            _save("created.json", rows)
+        return hit
+
+
+# ----------------------------------------------------------------------- Suggested
+def add_suggestion(title: str, prompt: str, why: str = "", source: str = "") -> dict[str, Any]:
+    title = " ".join(title.split())[:120]
+    prompt = prompt.strip()[:4000]
+    if not title or not prompt:
+        raise ValueError("a suggestion needs a title and a prompt")
+    with _lock:
+        rows = _load("suggested.json")
+        same = next((r for r in rows if r.get("title", "").lower() == title.lower()), None)
+        if same:  # the same proposal again: refresh it, don't list it twice
+            same.update({"prompt": prompt, "why": why.strip()[:600], "ts": time.time()})
+            _save("suggested.json", rows)
+            return same
+        row = {"id": secrets.token_hex(4), "title": title, "prompt": prompt, "why": why.strip()[:600],
+               "source": source[:60], "ts": time.time()}
+        rows.insert(0, row)
+        _save("suggested.json", rows[:MAX_SUGGESTED])
+        return row
+
+
+def list_suggestions() -> list[dict[str, Any]]:
+    return _load("suggested.json")
+
+
+def take_suggestion(sid: str) -> dict[str, Any] | None:
+    """Remove the suggestion and return it (accepted or dismissed)."""
+    with _lock:
+        rows = _load("suggested.json")
+        row = next((r for r in rows if r.get("id") == sid), None)
+        if row is not None:
+            _save("suggested.json", [r for r in rows if r is not row])
+        return row
+
+
+# ----------------------------------------------------------------------- Tasks: ALICE's work chats
+def task_meta(parent: str) -> dict[str, Any]:
+    return {"parent": parent, "started": time.time()}
+
+
+def list_tasks(meta: dict[str, dict[str, Any]], running: set[str], sessions_dir: Path,
+               include_archived: bool = False) -> list[dict[str, Any]]:
+    """The task chats with their state: running (working now), ready (finished, waiting for review) or done."""
+    rows = []
+    for sid, m in meta.items():
+        t = m.get("task") if isinstance(m, dict) else None
+        if not isinstance(t, dict):
+            continue
+        if t.get("archived") and not include_archived:
+            continue
+        f = sessions_dir / f"{sid}.json"
+        try:
+            updated = f.stat().st_mtime
+        except OSError:
+            updated = float(t.get("started") or 0)
+        state = "done" if t.get("archived") else "running" if sid in running else "ready"
+        last, steps = "", 0
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+            msgs = data.get("messages") if isinstance(data, dict) else data
+            for msg in msgs or []:
+                if msg.get("role") == "assistant":
+                    steps += len(msg.get("tool_calls") or [])
+                    if isinstance(msg.get("content"), str) and msg["content"].strip():
+                        last = msg["content"].strip()
+        except (OSError, ValueError, AttributeError):
+            pass
+        rows.append({"id": sid, "title": str(m.get("title") or m.get("auto_title") or ""), "parent": t.get("parent", ""),
+                     "started": t.get("started") or 0, "updated": updated, "state": state, "steps": steps,
+                     "summary": " ".join(last.split())[:400], "archived": t.get("archived") or 0})
+    rows.sort(key=lambda r: r["updated"], reverse=True)
+    return rows
+
+
+# ----------------------------------------------------------------------- Everything: Duet's day cards
+# The main chat gets two cards a day, like Duet's: in the morning a brief (greeting, what is waiting today), in the
+# afternoon "Tool of the day" (one thing ALICE can do, with a card to try it). A card belongs to the chat that was in
+# front when it was made and sits after the messages that chat had then ("after"), so it keeps its place on reload.
+# Kept in ~/.alice/feed.json; the model never sees them.
+MAX_FEED = 200
+BRIEF_HOUR, TOOL_HOUR = 5, 13
+
+# One a day, in this order. "go" opens a page of the app; "send" sends the sentence to ALICE in the main chat.
+TOOLS_OF_DAY: list[dict[str, str]] = [
+    {"key": "task", "icon": "tasks",
+     "line": "Hand ALICE a long job and let her finish it in the background",
+     "title": "Give ALICE your first task",
+     "body": "Write a job that takes several steps on Create. ALICE starts it in Tasks and tells you when it is ready.",
+     "go": "create"},
+    {"key": "create", "icon": "create",
+     "line": "Have ALICE make documents and files for you",
+     "title": "Get a ready-to-use file",
+     "body": "Ask for a note, a table or a document: ALICE makes the file and keeps it on Create for you.",
+     "send": "Make me a one-page Markdown study plan for this week and send me the file"},
+    {"key": "schedule", "icon": "clock",
+     "line": "Let the jobs that repeat run on their own",
+     "title": "Get a summary every morning",
+     "body": "ALICE can do a job at the time you choose, every day or once, without you asking again.",
+     "send": "Every weekday at 08:00, prepare my morning summary"},
+    {"key": "channel", "icon": "channel",
+     "line": "Keep each topic in its own room",
+     "title": "Open a channel for a topic",
+     "body": "A channel is a chat for one topic with its own purpose; your main chat stays as it is.",
+     "go": "channels"},
+    {"key": "research", "icon": "globe",
+     "line": "Have ALICE research the web and sum it up",
+     "title": "Get today's news in three lines",
+     "body": "ALICE reads the pages herself and brings you only what matters, with the sources.",
+     "send": "Summarize the three most important technology news of today, with their sources"},
+    {"key": "memory", "icon": "memory",
+     "line": "ALICE remembers what matters to you",
+     "title": "See what ALICE knows about you",
+     "body": "ALICE keeps the people, projects and preferences you tell her. Ask what she remembers and fix what is wrong.",
+     "send": "What do you remember about me? Show it as a short list"},
+    {"key": "phone", "icon": "phone",
+     "line": "Talk to ALICE from your phone too",
+     "title": "Open ALICE on your phone",
+     "body": "The same chats, tasks and files are on your phone; connecting takes one QR code.",
+     "go": "phone"},
+    {"key": "voice", "icon": "mic",
+     "line": "Talk to ALICE by voice when your hands are busy",
+     "title": "Say it instead of typing",
+     "body": "Hold the microphone in the message box and speak; ALICE writes it and answers.",
+     "go": "voice"},
+]
+
+
+def _day(ts: float | None = None) -> str:
+    return time.strftime("%Y-%m-%d", time.localtime(ts or time.time()))
+
+
+def feed_for(sid: str) -> list[dict[str, Any]]:
+    return [r for r in _load("feed.json") if r.get("sid") == sid]
+
+
+def add_card(sid: str, after: int, kind: str, data: dict[str, Any]) -> dict[str, Any]:
+    with _lock:
+        rows = _load("feed.json")
+        row = {"id": secrets.token_hex(4), "sid": sid, "after": int(after), "ts": time.time(), "day": _day(),
+               "kind": kind, **data}
+        rows.append(row)
+        _save("feed.json", rows[-MAX_FEED:])
+        return row
+
+
+def answer_card(cid: str, choice: str) -> dict[str, Any] | None:
+    with _lock:
+        rows = _load("feed.json")
+        row = next((r for r in rows if r.get("id") == cid), None)
+        if row is None:
+            return None
+        row["answer"] = " ".join(choice.split())[:80]
+        row["answered"] = time.time()
+        _save("feed.json", rows)
+        return row
+
+
+def due_cards(now: float | None = None) -> list[str]:
+    """The day cards that should be made now: the brief from early morning, the tool of the day from the afternoon."""
+    now = now or time.time()
+    hour = time.localtime(now).tm_hour
+    today = {r.get("kind") for r in _load("feed.json") if r.get("day") == _day(now)}
+    out = []
+    if hour >= BRIEF_HOUR and "brief" not in today:
+        out.append("brief")
+    if hour >= TOOL_HOUR and "tool" not in today:
+        out.append("tool")
+    return out
+
+
+def next_tool() -> tuple[int, dict[str, str]]:
+    """Today's tool: the next one in the list after the ones already shown (it starts again after the last)."""
+    shown = sum(1 for r in _load("feed.json") if r.get("kind") == "tool")
+    i = shown % len(TOOLS_OF_DAY)
+    return i, TOOLS_OF_DAY[i]
+
+
+def greeting(name: str, now: float | None = None) -> str:
+    from alice.i18n import _
+
+    hour = time.localtime(now or time.time()).tm_hour
+    if 5 <= hour < 12:
+        g = _("Hey, good morning")
+    elif 12 <= hour < 18:
+        g = _("Hey, good afternoon")
+    elif 18 <= hour < 23:
+        g = _("Hey, good evening")
+    else:
+        g = _("Hey, good night")
+    return f"{g} {name}".strip()
+
+
+# ----------------------------------------------------------------------- Everything: the one main chat
+# Duet's Everything is a single chat that never ends: ALICE opens it at every start (not a new chat), it is not listed
+# under Sessions, and the day cards go there. Its id is kept in ~/.alice/main.json.
+def main_sid() -> str:
+    try:
+        data = json.loads((alice_home() / "main.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return str(data.get("sid") or "") if isinstance(data, dict) else ""
+
+
+def set_main(sid: str) -> None:
+    path = alice_home() / "main.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"sid": sid, "ts": time.time()}), encoding="utf-8")
+
+
+def pick_main(sessions: list[str], meta: dict[str, dict[str, Any]]) -> str:
+    """The first time: the newest chat that is neither a channel nor a task (the one the user was writing in)."""
+    for sid in sessions:
+        m = meta.get(sid) or {}
+        if not m.get("channel") and not m.get("task"):
+            return sid
+    return ""

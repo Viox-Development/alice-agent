@@ -43,6 +43,12 @@ jobs:
           languages: ${{ matrix.language }}
           # Security queries only; code-quality findings are tracked as issues instead of flooding the Security tab.
           queries: security-extended
+          # alice/beyin/upstream is beyin (MIT), copied unchanged from its own repository and updated only by copying a
+          # new release over it; it is scanned and fixed upstream. Its findings here (a CLI printing its own JSON
+          # result, an HTML tag regex in a text compactor) are not ALICE's code and can't be fixed in place.
+          config: |
+            paths-ignore:
+              - alice/beyin/upstream
       - uses: github/codeql-action/analyze@v4
         with:
           category: /language:${{ matrix.language }}

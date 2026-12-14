@@ -52,6 +52,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from alice import pkgupdate
 from alice.config import alice_home
 from alice.i18n import _
 
@@ -76,7 +77,7 @@ DEFAULTS: dict[str, Any] = {
     "startup_check": True,
 }
 # extra name -> a module that can be imported if that extra is installed
-SMOKE_MODULES = ("alice.cli", "alice.agent", "alice.memory", "alice.app.server", "alice.core.service",
+SMOKE_MODULES = ("alice.cli", "alice.agent", "alice.kasa", "alice.app.server", "alice.core.service",
                  "alice.voice.live", "alice.tools")
 HEALTHY_AFTER = 90.0  # seconds: the new version counts as healthy once it stays up this long
 MAX_BAD_BOOTS = 2     # if this many boots end without counting as healthy, roll back
@@ -243,12 +244,18 @@ def ensure_git(wait: bool = False) -> str | None:
 
 def _git_run(args: list[str], cwd: Path, timeout: float, env: dict[str, str]) -> tuple[int, str]:
     try:
+        from alice.gitsafe import harden
+
+        # Hooks, fsmonitor and program-running repo settings off, as in ALICE's other git calls: a sandboxed command
+        # that could write into this checkout's .git must not get a program run here with full rights.
+        name = args[0] if args else "git"
+        args = harden(args, cwd if (Path(cwd) / ".git").exists() else None)
         r = subprocess.run([git_exe() or "git", *args], cwd=str(cwd), capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=timeout, env=env, creationflags=NO_WINDOW)
     except FileNotFoundError:
         return 127, _("git not found")
     except subprocess.TimeoutExpired:
-        return 124, _("git {cmd} timed out", cmd=args[0])
+        return 124, _("git {cmd} timed out", cmd=name)
     except OSError as e:  # noqa: BLE001
         return 1, str(e)
     return r.returncode, (r.stdout or "") + (r.stderr or "")
@@ -328,17 +335,31 @@ def _find_repo(branch: str = "main") -> tuple[Path | None, str]:
                    "(git clone https://github.com/{repo}) or install the latest ALICE-Setup.exe", repo=REPO)
 
 
+def packaged_root() -> Path | None:
+    """The install folder when ALICE came from ALICE-Setup.exe with its own Python and packages (no git): it updates
+    from release packages (alice/pkgupdate.py)."""
+    root = install_root()
+    return root if pkgupdate.packaged(root) else None
+
+
 def local_commit(repo: Path) -> str:
+    """The commit checked out, or for a packaged install the release tag it is on."""
+    if pkgupdate.packaged(repo):
+        return str(pkgupdate.stamp(repo).get("tag") or "")
     code, out = _git(["rev-parse", "HEAD"], repo, timeout=10)
     return out.strip() if code == 0 else ""
 
 
 def current_branch(repo: Path) -> str:
+    if pkgupdate.packaged(repo):
+        return ""
     code, out = _git(["rev-parse", "--abbrev-ref", "HEAD"], repo, timeout=10)
     return out.strip() if code == 0 else ""
 
 
 def is_dirty(repo: Path) -> bool:
+    if pkgupdate.packaged(repo):
+        return False
     code, out = _git(["status", "--porcelain", "--untracked-files=no"], repo, timeout=20)
     return code == 0 and bool(out.strip())
 
@@ -456,6 +477,7 @@ class UpdateInfo:
     ahead: bool = False     # the remote commit is already here (the local branch is ahead): nothing to pull
     on: str = ""            # the branch checked out here; not pulled automatically if it differs from the configured one
     tag: str = ""           # target release tag on the stable channel (vX.Y.Z)
+    handoff: bool = False   # a packaged install's full installer is running: exit, it reopens ALICE itself
 
     @property
     def available(self) -> bool:
@@ -557,7 +579,7 @@ def mark_running() -> str:
     """Remember which commit this process started with (the app and the core call this at startup)."""
     global _RUNNING
     if _RUNNING is None:
-        repo = repo_dir()
+        repo = packaged_root() or repo_dir()
         _RUNNING = local_commit(repo) if repo else ""
     return _RUNNING
 
@@ -674,6 +696,9 @@ def consume_announcement(who: str) -> dict[str, Any] | None:
 def check(cfg: Any = None, timeout: float | None = None, details: bool = True) -> UpdateInfo:
     """Is there a new commit? Network round trips: 1 (ls-remote), plus 2 keyless API calls if details are requested."""
     s = settings(cfg)
+    root = packaged_root()
+    if root is not None:
+        return _check_packaged(root, float(timeout or s.get("startup_timeout") or 12), details)
     branch = str(s.get("branch") or "main")
     repo, why = _find_repo(branch)
     if repo is None:
@@ -696,6 +721,50 @@ def check(cfg: Any = None, timeout: float | None = None, details: bool = True) -
             info.ci = ci_state(info.remote) if s.get("require_green_ci", True) else "unknown"
     write_state(last_check=time.time(), remote=info.remote, local=info.local)
     return info
+
+
+_RELEASES: dict[str, dict[str, Any]] = {}
+
+
+def _check_packaged(root: Path, timeout: float, details: bool) -> UpdateInfo:
+    """A packaged install follows published releases (the stable channel); one keyless GitHub API call."""
+    info = UpdateInfo(repo=root, branch="release", local=local_commit(root), running=_RUNNING or "")
+    release, info.error = pkgupdate.latest(REPO, timeout)
+    if release:
+        info.remote = info.tag = release["tag"]
+        _RELEASES[info.tag] = release
+        info.ahead = pkgupdate.version(info.remote) <= pkgupdate.version(info.local)
+        info.bad = info.remote in (read_state().get("bad") or [])
+        if details and info.available:
+            info.commits = [ln.strip("-* ").strip() for ln in release["notes"].splitlines() if ln.strip("-* #")][:20]
+    write_state(last_check=time.time(), remote=info.remote, local=info.local)
+    return info
+
+
+def _apply_packaged(info: UpdateInfo, root: Path, say: Callable[[str], None]) -> tuple[bool, str]:
+    if local_commit(root) != info.local:
+        return True, _("already updated: {sha}", sha=local_commit(root))
+    release = _RELEASES.get(info.tag)
+    if release is None:
+        release, err = pkgupdate.latest(REPO)
+        if err or release.get("tag") != info.tag:
+            return False, err or _("the release changed while updating; try again")
+    work = alice_home() / "tmp" / "update"
+    outcome, msg = pkgupdate.apply(root, release, work, smoke_test, say)
+    if outcome == "setup":
+        info.handoff = True
+        write_state(update_from=info.local, update_to=info.tag, last_update=time.time())
+        return True, msg
+    if outcome == "rolled":
+        bads = [b for b in (read_state().get("bad") or []) if b != info.tag][-20:] + [info.tag]
+        write_state(bad=bads)
+        return False, _("the new version could not start; went back to the previous version") + f": {msg}"
+    if outcome != "updated":
+        return False, msg
+    changes = info.commits
+    write_state(last_update=time.time(), local=info.tag, remote=info.tag, update_from=info.local, update_to=info.tag,
+                changes=changes, announced_app=False, announced_core=False, pending_health=info.tag, bad_boots=0)
+    return True, _("updated: {old} → {new}", old=info.local, new=info.tag)
 
 
 # --------------------------------------------------------------------------------- application
@@ -754,6 +823,8 @@ def apply_update(info: UpdateInfo | None = None, cfg: Any = None, force: bool = 
     assert repo is not None
     try:
         with update_lock():
+            if pkgupdate.packaged(repo):
+                return _apply_packaged(info, repo, say)
             return _apply_locked(info, repo, say)
     except UpdateBusy as e:
         return False, str(e)
@@ -814,10 +885,17 @@ def rollback(repo: Path, good: str, bad: str, reason: str) -> bool:
     """Reset the working tree to the good commit, and mark the bad one so it is not pulled again automatically.
 
     --keep: when `alice update --force` pulled into a dirty tree and the smoke test failed, --hard deleted the user's
-    unsaved changes. --keep preserves them (the fast-forward had not touched conflicting files anyway)."""
-    code, _out = _git(["reset", "--keep", good], repo, timeout=60)
-    if code != 0 and not is_dirty(repo):
-        code, _out = _git(["reset", "--hard", good], repo, timeout=60)
+    unsaved changes. --keep preserves them (the fast-forward had not touched conflicting files anyway).
+
+    A packaged install puts back the source kept from before the update (pkgupdate.OLD_DIR)."""
+    if pkgupdate.packaged(repo):
+        code = 0 if pkgupdate.restore(repo) else 1
+        if code == 0:
+            pkgupdate._write_stamp(repo, tag=good)
+    else:
+        code, _out = _git(["reset", "--keep", good], repo, timeout=60)
+        if code != 0 and not is_dirty(repo):
+            code, _out = _git(["reset", "--hard", good], repo, timeout=60)
     st = read_state()
     bads = [b for b in (st.get("bad") or []) if b != bad][-20:] + [bad]
     write_state(bad=bads, local=good, pending_health="", bad_boots=0,
@@ -831,7 +909,7 @@ def boot_check(repo: Path | None = None) -> str:
     back to the previous commit and returns "rolled" (the caller must restart); otherwise ""."""
     st = read_state()
     pending = st.get("pending_health") or ""
-    repo = repo or repo_dir()
+    repo = repo or packaged_root() or repo_dir()
     if not pending or repo is None or local_commit(repo) != pending:
         return ""
     boots = int(_number(st.get("bad_boots"), 0.0))
@@ -936,6 +1014,9 @@ def startup_update(cfg: Any = None, emit: Callable[[str], None] | None = None,
     say(msg)
     if not ok:
         return info
+    if info.handoff:  # the full installer is running; it stops ALICE and opens the new version itself
+        _before_exit()
+        os._exit(0)
     say(_("restarting with the latest version…"))
     args = restart_argv if restart_argv is not None else [sys.executable, "-m", "alice", *sys.argv[1:]]
     # The new process must not check again at startup and loop: the flag is set only in the child's environment.
