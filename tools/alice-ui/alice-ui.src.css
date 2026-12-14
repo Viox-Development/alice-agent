@@ -69,8 +69,6 @@
   --font-weight-semibold: var(--alice-fw-role, 580);
   --font-weight-normal: var(--alice-fw-role, 400);
   --shadow-sm: 0 1px 2px 0 rgb(11 11 11 / 0.06), 0 2px 8px 0 var(--cds-shadow-color);
-  --radius-chip: 0.34375rem;
-  --radius-card: 0.75rem;
   --radius-composer: 0.875rem;
   --radius-dialog: 1rem;
 
@@ -214,7 +212,7 @@
   --cds-border-line: rgb(0 0 0 / 0.12);
   --cds-border-line-muted: rgb(0 0 0 / 0.1);
   --cds-border-strong: rgb(11 11 11 / 0.2);
-  --cds-divider: rgb(0 0 0 / 0.12);
+  --alice-divider: rgb(0 0 0 / 0.12); --alice-field-ring: rgb(11 11 11 / 0);
   --cds-solid-primary: #0b0b0b;
   --cds-solid-secondary: #515151;
   --cds-composer-ring: rgb(0 0 0 / 0.12);
@@ -279,7 +277,7 @@
   --cds-font-wght-medium: "wght" 460;
   --cds-font-axis-wght-bold: "wght" 560,;
   --cds-border-strong: rgb(255 255 255 / 0.2);
-  --cds-divider: rgb(255 255 255 / 0.12);
+  --alice-divider: rgb(255 255 255 / 0.12); --alice-field-ring: rgb(255 255 255 / 0);
   --cds-solid-primary: #efefef;
   --cds-solid-secondary: #c2c2c2;
   --cds-composer-ring: rgb(255 255 255 / 0.08);
@@ -305,7 +303,8 @@
 }
 /* touch screens: taller controls, toolbars without the hairline under them */
 @media (pointer: coarse) {
-  :root { --cds-h-control: calc(2rem * var(--cds-rem-scale)); --cds-toolbar-strip: 0px; --cds-font-size-text-entry-floor: 1rem; }
+  :root { --cds-h-control: calc(2rem * var(--cds-rem-scale)); --cds-toolbar-strip: 0px; --cds-font-size-text-entry-floor: 1rem;
+    --frame-row-line: initial; }
 }
 /* the focus ring separates from whatever it sits on: an inner line in the ground colour, then the accent */
 :root, .cds-root {
@@ -337,7 +336,7 @@
   svg.cds-icon { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }
   svg.cds-icon.is-solid { fill: currentColor; stroke: none; }
   [data-cds=Icon][data-open] { transform: rotate(180deg); }
-  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border-width: 0; }
   .cds-btn-label { flex-shrink: 0; min-height: 1lh; width: max-content; white-space: normal; }
   .cds-btn-wraps { overflow-wrap: anywhere; text-align: center; text-wrap: balance; }
   .cds-btn-cap { max-width: 100%; }
@@ -399,9 +398,9 @@
   [data-cds=Prose] :where(pre) { margin-top: 0.65625rem; padding: 0.875rem; border: 1px solid var(--cds-border-strong); border-radius: 0.75rem;
     background: var(--cds-alpha-1); font-size: 0.875em; line-height: 1.625; overflow-x: auto; }
   [data-cds=Prose] :where(blockquote) { padding-inline-start: 0.875em; border-inline-start: 3px solid var(--cds-border-strong); color: var(--cds-text-secondary); }
-  [data-cds=Prose] :where(hr) { border: 0; border-top: 1px solid var(--cds-divider); margin-block: 1em; }
+  [data-cds=Prose] :where(hr) { border: 0; border-top: 1px solid var(--alice-divider); margin-block: 1em; }
   [data-cds=Prose] :where(table) { border-collapse: collapse; font-size: 0.93em; }
-  [data-cds=Prose] :where(th, td) { border: 1px solid var(--cds-divider); padding: 0.35em 0.7em; text-align: start; vertical-align: top; }
+  [data-cds=Prose] :where(th, td) { border: 1px solid var(--alice-divider); padding: 0.35em 0.7em; text-align: start; vertical-align: top; }
   [data-cds=Prose] :where(th) { font-weight: 600; background: var(--cds-alpha-1); }
   [data-cds=Prose] :where(img) { max-width: 100%; border-radius: 0.5rem; }
 
@@ -497,8 +496,13 @@
 @utility numbers-equations { font-variant-numeric: tabular-nums; }
 
 /* borders, rings, shadows */
+/* radii that follow the size step: a card is the control radius plus a quarter rem, a chip a quarter of a nested control */
+@utility rounded-card { border-radius: calc(var(--cds-radius) + 0.25rem * var(--cds-rem-scale)); }
+@utility rounded-t-card { border-top-left-radius: calc(var(--cds-radius) + 0.25rem * var(--cds-rem-scale)); border-top-right-radius: calc(var(--cds-radius) + 0.25rem * var(--cds-rem-scale)); }
+@utility rounded-b-card { border-bottom-left-radius: calc(var(--cds-radius) + 0.25rem * var(--cds-rem-scale)); border-bottom-right-radius: calc(var(--cds-radius) + 0.25rem * var(--cds-rem-scale)); }
+@utility rounded-chip { border-radius: calc(var(--cds-h-control-nested) / 4); }
 @utility border-alpha-1 { border-color: var(--cds-alpha-1); }
-@utility border-divider { border-color: var(--cds-divider); }
+@utility border-divider { border-color: var(--alice-divider); }
 @utility border-strong { border-color: var(--cds-border-strong); }
 @utility border-solid-secondary { border-color: var(--cds-solid-secondary); }
 @utility ring-fill-accent { --tw-ring-color: var(--cds-fill-accent); }
@@ -509,7 +513,7 @@
 @utility shadow-panel-lg { box-shadow: inset 0 0 0 var(--cds-ring-inner) var(--cds-ring-color), 0 0 0 var(--cds-ring-outer) var(--cds-ring-color), 0 4px 8px 0 rgb(11 11 11 / 0.08), 0 12px 28px -2px var(--cds-shadow-color); }
 @utility shadow-composer { box-shadow: 0 0.25rem 1.25rem rgb(0 0 0 / 0.035), inset 0 0 0 var(--cds-ring-inner) var(--cds-composer-ring), 0 0 0 var(--cds-ring-outer) var(--cds-composer-ring); }
 @utility shadow-composer-focus { box-shadow: 0 0.25rem 1.25rem rgb(0 0 0 / 0.075), inset 0 0 0 var(--cds-ring-inner) var(--cds-composer-ring), 0 0 0 var(--cds-ring-outer) var(--cds-composer-ring); }
-@utility shadow-field-ring { box-shadow: none; }
+@utility shadow-field-ring { box-shadow: inset 0 0 0 1px var(--alice-field-ring); }
 @utility shadow-field-hover { box-shadow: none; }
 @utility shadow-field-invalid { box-shadow: inset 0 0 0 1px var(--cds-fill-danger); }
 @utility opacity-disabled { opacity: var(--cds-opacity-disabled); }
@@ -573,6 +577,8 @@
     [data-cds=Prose] pre { margin-top: 1.5rem; }
   }
   [data-cds=Prose] li { margin-block: 0; }
+  /* code inside a code block: no box of its own */
+  pre code { border: 0; padding: 0; }
   /* items stacked in the composer dock keep a small gap under each (wins over .sr-only's margin) */
   .cds-root [data-cds=ChatComposerDock]:where([data-cds-dock-group]) > :not([data-cds-dock-item], [data-cds=ChatComposerNotices],
     [data-cds=ChatComposerQueuedMessages], [data-cds-dock-group], [data-cds-dock-static], [hidden], :last-child) { margin-bottom: var(--cds-gap-xs); }
@@ -580,4 +586,6 @@
   :is([data-cds=Prose], .prose) > .codeblock { margin-top: 0.7em; }
   :is([data-cds=Prose], .prose) > .codeblock + * { margin-top: 0.75em; }
   [data-cds=Prose] li + li { margin-top: 0.125rem; }
+  /* sans prose in chat rows: words a hair apart */
+  [data-chat-bare] [data-side] [data-prose-font=sans] { word-spacing: 0.03em; }
 }
