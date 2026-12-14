@@ -6,6 +6,9 @@
    (duet-mode.js keeps it in step with ALICE's theme setting). Fonts: Geist / Geist Mono (OFL) and Source Serif 4
    (OFL); icons are inline SVGs (Lucide, ISC) drawn by icons.js. */
 
+/* layer order, stated first: otherwise the order the layers first appear in decides, and the component block below
+   (written after the utilities) would win over every utility on pages that don't state it (m.html) */
+@layer properties, theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/preflight.css" layer(base);
 @import "tailwindcss/utilities.css" layer(utilities);
@@ -63,6 +66,8 @@
 
   --radius: var(--cds-radius);
   --font-weight-medium: 435;
+  --font-weight-semibold: 580;
+  --shadow-sm: 0 1px 2px 0 rgb(11 11 11 / 0.06), 0 2px 8px 0 var(--cds-shadow-color);
   --radius-chip: 0.34375rem;
   --radius-card: 0.75rem;
   --radius-composer: 0.875rem;
@@ -114,6 +119,7 @@
   --cds-button-pad-max: calc(0.5625rem * var(--cds-rem-scale));
   --cds-toolbar-pad-block: calc(0.5rem * var(--cds-rem-scale));
   --cds-toolbar-strip: 1px;
+  --toolbar-lined-h: calc(var(--cds-h-control) + 2 * var(--cds-toolbar-pad-block) + var(--cds-toolbar-strip));
   --cds-switch-h: calc(1.25rem * var(--cds-rem-scale));
   --cds-switch-knob: #fff;
   --cds-checkbox: calc(1.25rem * var(--cds-rem-scale));
@@ -133,9 +139,10 @@
   --cds-leading-body: calc(1.25rem * var(--cds-rem-scale));
   --cds-leading-heading: calc(1.25rem * var(--cds-rem-scale));
   --cds-font-weight-bold: 600;
-  --cds-font-wght-body: normal;
+  --cds-font-wght-body: "wght" 360;
   --cds-font-wght-medium: normal;
   --cds-font-axis-wght-bold: ;
+  --cds-badge-x-wght: 577.8;
   --cds-font-grad: 0;
   --cds-opacity-disabled: 0.4;
   --cds-row-dimmed-opacity: 0.6;
@@ -202,7 +209,6 @@
   --cds-border: rgb(0 0 0 / 0.08);
   --cds-border-line: rgb(0 0 0 / 0.12);
   --cds-border-line-muted: rgb(0 0 0 / 0.1);
-  --cds-border-subtle: rgb(0 0 0 / 0.06);
   --cds-border-strong: rgb(11 11 11 / 0.2);
   --cds-divider: rgb(0 0 0 / 0.12);
   --cds-solid-primary: #0b0b0b;
@@ -266,7 +272,8 @@
   --cds-border: rgb(255 255 255 / 0.04);
   --cds-border-line: rgb(255 255 255 / 0.12);
   --cds-border-line-muted: rgb(255 255 255 / 0.1);
-  --cds-border-subtle: rgb(255 255 255 / 0.06);
+  --cds-font-wght-medium: "wght" 460;
+  --cds-font-axis-wght-bold: "wght" 560,;
   --cds-border-strong: rgb(255 255 255 / 0.2);
   --cds-divider: rgb(255 255 255 / 0.12);
   --cds-solid-primary: #efefef;
@@ -292,6 +299,10 @@
   --cds-focus-halo-danger: 0 0 0 4px rgb(164 37 40 / 0.12);
   color-scheme: dark;
 }
+/* touch screens: taller controls, toolbars without the hairline under them */
+@media (pointer: coarse) {
+  :root { --cds-h-control: calc(2rem * var(--cds-rem-scale)); --cds-toolbar-strip: 0px; }
+}
 /* the focus ring separates from whatever it sits on: an inner line in the ground colour, then the accent */
 :root, .cds-root {
   --cds-focus-shadow: inset 0 0 0 1px var(--cds-ground), 0 0 0 1px var(--cds-focus-ring), var(--cds-focus-halo);
@@ -304,8 +315,8 @@
   *, ::before, ::after { border-color: var(--cds-border-line); }
   html.cds-root { --cds-page-bg: var(--cds-surface-1); font-family: var(--font-sans); }
   html { font-family: var(--font-sans); -webkit-tap-highlight-color: transparent; }
-  body { font-size: var(--cds-font-size-body); line-height: var(--cds-leading-body); color: var(--cds-text-primary);
-         background: var(--cds-page-bg); }
+  /* the page's own stylesheet (app.css, m.css) sets the body's type size: the phone's text is 15.5px */
+  body { color: var(--cds-text-primary); background: var(--cds-page-bg); }
   button, input, textarea, select { font: inherit; color: inherit; letter-spacing: inherit; }
   code, kbd, pre, samp { font-family: var(--font-mono); }
   [hidden]:where(:not([hidden="until-found"])) { display: none !important; }
