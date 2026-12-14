@@ -243,12 +243,18 @@ def ensure_git(wait: bool = False) -> str | None:
 
 def _git_run(args: list[str], cwd: Path, timeout: float, env: dict[str, str]) -> tuple[int, str]:
     try:
+        from alice.gitsafe import harden
+
+        # Hooks, fsmonitor and program-running repo settings off, as in ALICE's other git calls: a sandboxed command
+        # that could write into this checkout's .git must not get a program run here with full rights.
+        name = args[0] if args else "git"
+        args = harden(args, cwd if (Path(cwd) / ".git").exists() else None)
         r = subprocess.run([git_exe() or "git", *args], cwd=str(cwd), capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=timeout, env=env, creationflags=NO_WINDOW)
     except FileNotFoundError:
         return 127, _("git not found")
     except subprocess.TimeoutExpired:
-        return 124, _("git {cmd} timed out", cmd=args[0])
+        return 124, _("git {cmd} timed out", cmd=name)
     except OSError as e:  # noqa: BLE001
         return 1, str(e)
     return r.returncode, (r.stdout or "") + (r.stderr or "")

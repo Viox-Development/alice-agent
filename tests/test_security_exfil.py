@@ -81,3 +81,83 @@ def test_the_sandbox_hides_other_programs_key_files_too(tmp_path, monkeypatch):
     hidden = set(sandbox.secret_paths())
     assert {tmp_path / ".ssh", tmp_path / ".config" / "gh", tmp_path / ".git-credentials"} <= hidden
     assert tmp_path / ".aws" not in hidden  # only what exists
+
+
+class Fake:
+    def __init__(self, name, risk):
+        self.name, self.risk = name, risk
+
+    def risk_for(self, args):
+        return self.risk
+
+
+@pytest.mark.parametrize(("name", "risk", "args"), [
+    ("make_tool", "exec", {"action": "create", "code": "import os"}),
+    ("blender", "exec", {"action": "run", "code": "import os"}),
+    ("workflow", "exec", {"script": "export const meta = {}"}),
+    ("browser", "computer", {"action": "eval", "js": "document.cookie"}),
+    ("browser", "computer", {"action": "download", "url": "https://x.example/a.exe"}),
+    ("git", "write", {"action": "push"}),
+    ("github", "write", {"action": "issue_create", "body": "x"}),
+    ("mcp__gh__create_issue", "exec", {"title": "x"}),
+    ("mcp__fs__write", "write", {"content": "x"})])
+def test_code_and_outside_services_ask_after_external_content(workdir, name, risk, args):
+    p = perm.Permissions("auto", rules={"allow": [], "ask": [], "deny": []})
+    ctx = ctx_for(workdir)
+    assert p.decide(Fake(name, risk), args, ctx) == "allow"
+    guard.mark(ctx, "web_fetch")
+    assert p.decide(Fake(name, risk), args, ctx) == "ask"
+
+
+@pytest.mark.parametrize(("name", "risk", "args"), [
+    ("browser", "computer", {"action": "click", "element_id": 3}), ("git", "write", {"action": "commit", "message": "m"}),
+    ("github", "read", {"action": "prs"}), ("mcp__gh__get_issue", "read", {"n": 1})])
+def test_ordinary_steps_still_run_after_external_content(workdir, name, risk, args):
+    p = perm.Permissions("auto", rules={"allow": [], "ask": [], "deny": []})
+    ctx = ctx_for(workdir)
+    guard.mark(ctx, "web_fetch")
+    assert p.decide(Fake(name, risk), args, ctx) == "allow"
+
+
+def test_reading_a_key_file_asks_after_external_content(workdir, tmp_path, monkeypatch):
+    home = tmp_path / "user"
+    (home / ".ssh").mkdir(parents=True)
+    (home / ".ssh" / "id_ed25519").write_text("key", encoding="utf-8")
+    monkeypatch.setattr(sandbox, "user_home", lambda: home)
+    p = perm.Permissions("auto", rules={"allow": [], "ask": [], "deny": []})
+    ctx = ctx_for(workdir)
+    key = {"path": str(home / ".ssh" / "id_ed25519")}
+    assert p.decide(Fake("read_file", READ), key, ctx) == "allow"
+    guard.mark(ctx, "web_fetch")
+    assert p.decide(Fake("read_file", READ), key, ctx) == "ask"
+    assert p.decide(Fake("read_file", READ), {"path": "notes.md"}, ctx) == "allow"
+
+
+def test_startup_python_and_alices_own_code_are_never_sandbox_areas(tmp_path, monkeypatch):
+    import sys
+    from pathlib import Path
+
+    import alice
+
+    monkeypatch.setattr(sandbox.Path, "home", classmethod(lambda cls: tmp_path))
+    startup = tmp_path / "AppData" / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+    startup.mkdir(parents=True)
+    assert "personal folder" in sandbox.boxable(startup)
+    assert sandbox.boxable(Path(alice.__file__).resolve().parent)
+    assert sandbox.boxable(Path(sys.prefix))
+    temp = tmp_path / "AppData" / "Local" / "Temp" / "proj"
+    temp.mkdir(parents=True)
+    assert sandbox.boxable(temp) == ""  # temp stays a usable work area
+
+
+def test_the_updaters_git_runs_with_hooks_off(monkeypatch, tmp_path):
+    import types
+
+    from alice import updater
+
+    (tmp_path / ".git").mkdir()
+    seen = []
+    monkeypatch.setattr(updater.subprocess, "run",
+                        lambda argv, **k: seen.append(argv) or types.SimpleNamespace(returncode=0, stdout="", stderr=""))
+    updater._git_run(["pull", "--ff-only"], tmp_path, 5, {})
+    assert "core.fsmonitor=false" in seen[0] and any(str(a).startswith("core.hooksPath=") for a in seen[0])

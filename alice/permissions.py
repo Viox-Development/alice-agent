@@ -31,7 +31,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from alice.tools.base import DANGER, NETWORK, READ, SEND, WRITE, Tool, ToolContext
+from alice.tools.base import DANGER, EXEC, NETWORK, READ, SEND, WRITE, Tool, ToolContext
 
 MODES = ("plan", "ask", "auto", "yolo")
 
@@ -415,6 +415,15 @@ class Permissions:
             return not sandbox.usable(ctx, args)  # sandboxed: cannot write outside the project
         if risk == SEND or tool.name == "process_kill" or "command" in args:
             return True
+        if risk != READ and any(args.get(k) for k in ("code", "script", "script_path", "js")):
+            return True  # code it writes runs outside the sandbox (make_tool, blender, workflow)
+        if tool.name == "browser" and args.get("action") in ("eval", "download"):
+            return True  # script in the user's own browser (their sign-ins), or a file from the web onto the disk
+        if (tool.name == "git" and args.get("action") == "push") or (tool.name == "github" and risk != READ):
+            return True  # the code, comments and issues go out to GitHub
+        if (tool.name.startswith("mcp__") and risk in (WRITE, EXEC)) or (
+                type(tool).__name__ == "ConnectTool" and risk == WRITE):
+            return True  # acts on an outside service (an issue, a message, a file there)
         if tool.name == "generate_image" and args.get("images"):
             return True  # local pictures would go to an image provider: ask when the request may be external content's
         if tool.name == "http_request" and (str(args.get("method") or "GET").upper() not in ("GET", "HEAD")
@@ -445,6 +454,8 @@ class Permissions:
 
     def decide(self, tool: Tool, args: dict[str, Any], ctx: ToolContext) -> str:
         """Returns 'allow', 'ask' or 'deny'."""
+        from alice import guard
+
         if self.matching_rule(tool, args, ctx, "deny"):
             return "deny"
         if self.mode == "yolo":
@@ -452,11 +463,12 @@ class Permissions:
         if self.matching_rule(tool, args, ctx, "ask"):
             return "ask"
         risk = tool.risk_for(args)
+        if risk == READ and guard.tainted(ctx) and _reads_secret(args, ctx):
+            return "ask"  # a key file read after external content is the first half of sending it away
         if risk == READ:
             return "allow"
         if self.mode == "plan":
             return "allow" if risk == NETWORK else "deny"
-        from alice import guard
 
         allowed = self.matching_rule(tool, args, ctx, "allow")
         if allowed and (risk != DANGER or parse_rule(allowed)[1] is not None):
@@ -499,8 +511,27 @@ def _encoded(piece: str) -> bool:
     p = piece.replace("%2F", "").replace("%2B", "").replace("%3D", "")
     if re.search(r"[0-9a-fA-F]{48,}", p):
         return True
-    return bool(re.search(r"[a-z]", p) and re.search(r"[A-Z]", p) and re.search(r"[0-9]", p)
-                and not re.search(r"\s", p))
+    return (not re.search(r"\s", p) and len(re.findall(r"[a-z]", p)) >= 4 and len(re.findall(r"[A-Z]", p)) >= 4
+            and len(re.findall(r"[0-9]", p)) >= 4)
+
+
+def _reads_secret(args: dict[str, Any], ctx: ToolContext) -> bool:
+    """Does a read touch a key file (ALICE's .env and logins, ~/.ssh, ~/.aws, other tools' sign-ins)?"""
+    from alice import sandbox
+
+    paths = [args.get(k) for k in ("path", "file") if isinstance(args.get(k), str)]
+    paths += [p for p in (args.get("paths") or []) if isinstance(p, str)] if isinstance(args.get("paths"), list) else []
+    if not paths:
+        return False
+    try:
+        secrets = [p.resolve() for p in sandbox.secret_paths()]
+        for raw in paths:
+            t = ctx.resolve(raw)
+            if any(t == s or _inside(t, s) for s in secrets):
+                return True
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
+    return False
 
 
 def _carries_data(url: str) -> bool:
@@ -515,7 +546,9 @@ def _carries_data(url: str) -> bool:
             u = urlsplit(one if "://" in one else "https://" + one)
         except ValueError:
             return True
+        values = [v for part in re.split(r"[&;#]", u.query) for v in part.split("=", 1)]
         if len(u.query) > 300 or any(_encoded(m) for m in _PIECE.findall(u.path + "?" + u.query)) or any(
+                len(v) >= 48 and _encoded(v) for v in values) or any(
                 len(label) > 40 for label in (u.hostname or "").split(".")):
             return True
     return False
