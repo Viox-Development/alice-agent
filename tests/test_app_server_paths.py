@@ -621,6 +621,27 @@ def sent(monkeypatch, tmp_path):
     return f, opened
 
 
+def test_file_get_and_preview_only_give_files_alice_sent(app, sent, tmp_path):
+    f, _ = sent
+    state, client = app
+    other = tmp_path / "other.pdf"
+    other.write_bytes(b"%PDF secret")
+    r = client.get("/api/file_get", params={"path": str(f)})
+    assert r.status_code == 200 and r.content == b"%PDF"
+    pv = client.get("/api/file_preview", params={"path": str(f)}).json()
+    assert pv["ok"] and pv["size"] == 4
+    for bad in (str(other), str(f.parent / "x" / ".." / "other.pdf"), str(f) + "/../other.pdf", ""):
+        assert client.get("/api/file_get", params={"path": bad}).status_code == 404, bad
+        assert client.get("/api/file_preview", params={"path": bad}).json()["ok"] is False, bad
+
+
+def test_channel_for_an_unknown_or_path_like_chat_id_is_refused(app):
+    state, client = app
+    for sid in ("../../etc/passwd", "..\\x", "no-such-chat"):
+        r = client.post("/api/channel", json={"id": sid, "name": "x"})
+        assert r.status_code == 404, sid
+
+
 @pytest.mark.parametrize("platform", ["win32", "linux", "darwin"])
 def test_reveal_opens_only_files_alice_sent(app, sent, monkeypatch, platform):
     f, opened = sent

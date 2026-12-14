@@ -59,6 +59,36 @@ def test_requires_token_and_local_host(app):
     assert client.get("/static/../server.py").status_code == 404
 
 
+def test_pages_load_our_own_styles_and_icons_and_nothing_from_static_duet(app):
+    # The interface must look right from a GitHub install: its stylesheet, icons and fonts are in the repo.
+    state, srv, client, _ = app
+    for page in (srv.url, srv.url.replace("/?", "/m?")):
+        html = httpx.get(page).text
+        assert "/static/alice-ui.css" in html and "/static/icons.js" in html and "/static/duet/" not in html
+    for f in ("alice-ui.css", "icons.js", "SourceSerif4-latin.woff2", "SourceSerif4-latin-ext.woff2"):
+        assert client.get(f"/static/{f}").status_code == 200, f
+
+
+def test_static_duet_only_serves_files_that_are_in_that_folder(app, monkeypatch, tmp_path):
+    # static/duet/ is an optional local folder, served before the token check: a name picks a file from its
+    # listing; anything else (other folders, separators, dot files, unknown types) is not found
+    from alice.app import server
+
+    (tmp_path / "duet").mkdir()
+    (tmp_path / "duet" / "skin.css").write_text("a{}", encoding="utf-8")
+    (tmp_path / "duet" / ".hidden.css").write_text("a{}", encoding="utf-8")
+    (tmp_path / "duet" / "notes.txt").write_text("x", encoding="utf-8")
+    (tmp_path / "secret.css").write_text("a{}", encoding="utf-8")
+    monkeypatch.setattr(server, "STATIC", tmp_path)
+    state, srv, client, _ = app
+    base = str(client.base_url)
+    r = httpx.get(base + "/static/duet/skin.css")
+    assert r.status_code == 200 and r.headers["content-type"] == "text/css"
+    for bad in ("/static/duet/../secret.css", "/static/duet/..%2Fsecret.css", "/static/duet/..%5Csecret.css",
+                "/static/duet/.hidden.css", "/static/duet/notes.txt", "/static/duet/", "/static/duet/sub/skin.css"):
+        assert httpx.get(base + bad).status_code == 404, bad
+
+
 def test_send_streams_events_and_saves_session(app):
     state, srv, client, prov = app
     prov.script.extend([tool_call("write_file", {"path": "a.txt", "content": "selam\n"}), "tamamdır"])

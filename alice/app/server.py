@@ -384,22 +384,37 @@ def file_preview(path: str, allowed: set[str]) -> dict[str, Any]:
     """The in-app viewer: the file's content plus its size and whether a program on this computer opens it (the
     viewer then offers "Open in app"; with none, ALICE's viewer is the only way to read it)."""
     out = _file_content(path, allowed)
-    if out.get("ok"):
+    known = sent_path(path, allowed)
+    if out.get("ok") and known is not None:
         try:
-            out["size"] = Path(path).stat().st_size
+            out["size"] = known.stat().st_size
         except OSError:
             out["size"] = 0
-        out["app"] = has_app(path)
+        out["app"] = has_app(str(known))
     return out
+
+
+def sent_path(path: str, allowed: set[str]) -> Path | None:
+    """The file for a path the page asked about, only if it is on the allow-list (files ALICE showed). The value used
+    is the list's own entry, never the request's text."""
+    known = next((a for a in allowed if a == path), None)
+    return Path(known) if known is not None else None
+
+
+def _duet_files() -> dict[str, Path]:
+    """Files in the optional local static/duet/ folder, by name (one flat folder; nothing below it)."""
+    folder = STATIC / "duet"
+    try:
+        return {f.name: f for f in folder.iterdir() if f.is_file() and not f.name.startswith(".")}
+    except OSError:
+        return {}
 
 
 def _file_content(path: str, allowed: set[str]) -> dict[str, Any]:
     """Preview of a file displayed to the user: text (markdown/code/csv/html) or image/PDF (base64)."""
     import base64
 
-    # Only a path from the allow-list (files ALICE showed): the value used is the list's own entry.
-    known = next((a for a in allowed if a == path), None)
-    p = Path(known) if known is not None else None
+    p = sent_path(path, allowed)
     if p is None or not p.is_file():
         return {"ok": False, "error": _("file not found")}
     ext = p.suffix.lower()
@@ -2706,11 +2721,14 @@ def make_handler(state: AppState):
             if u.path.startswith("/static/"):
                 name = u.path[len("/static/"):]
                 # Interface skin files dropped into static/duet/ (styles, fonts, icons): one flat folder, by name only.
-                if name.startswith("duet/") and "/" not in name[5:] and not name[5:].startswith("."):
+                # Served before the token check, so the name is a plain file name (no "\" either: on Windows that
+                # is a separator) and the file must sit directly in that folder.
+                if name.startswith("duet/"):
+                    # the file comes from the folder's own listing: the request only picks a name in it
+                    f = _duet_files().get(name[5:])
                     kind = {".css": "text/css", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png",
-                            ".webp": "image/webp"}.get(Path(name).suffix)
-                    f = STATIC / name
-                    if kind and f.is_file():
+                            ".webp": "image/webp"}.get(f.suffix.lower()) if f is not None else None
+                    if f is not None and kind:
                         return self._send(200, f.read_bytes(), kind)
                     return self._send(404, b"not found", "text/plain")
                 if name not in STATIC_FILES:
@@ -2937,9 +2955,8 @@ def make_handler(state: AppState):
 
                 from alice.tools.meta import SENT_FILES
 
-                want = str((q.get("path") or [""])[0])
-                f = Path(want)
-                if want not in SENT_FILES or not f.is_file():
+                f = sent_path(str((q.get("path") or [""])[0]), SENT_FILES)
+                if f is None or not f.is_file():
                     return self._json({"ok": False, "error": _("file not found")}, 404)
                 if f.stat().st_size > 50 * 1024 * 1024:
                     return self._json({"ok": False, "error": _("the file is too big")}, 413)
@@ -3550,7 +3567,7 @@ def make_handler(state: AppState):
                         if err:
                             return self._json({"ok": False, "error": err}, 409)
                         sid = state.chat.sid
-                    elif not (sess.sessions_dir() / f"{os.path.basename(sid)}.json").exists() and sid != state.chat.sid:
+                    elif sid != state.chat.sid and not any(f.stem == sid for f in sess.sessions_dir().glob("*.json")):
                         return self._json({"ok": False, "error": _("no such chat")}, 404)
                     if d.get("remove"):
                         row = sess.set_meta(sid, channel=None)
