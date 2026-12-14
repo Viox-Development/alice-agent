@@ -35,12 +35,13 @@ window.DWait = (function () {
     if (old) old.replaceWith(box); else shape.appendChild(box);
   }
   function fit(shape) {
-    // the pill's width follows its words, animated
+    // the pill's width follows its words, animated. The width stays "auto" (only the animation runs in px): a width
+    // frozen in px was measured 0 when the pill was out of the page for a moment (a step card drawn over it, a hidden
+    // window), so the next label ("Thinking") sat clipped to "Th" in a 44px pill.
     const from = shape.getBoundingClientRect().width;
     shape.style.width = "auto";
     const to = shape.getBoundingClientRect().width;
-    shape.style.width = to + "px";
-    if (from && Math.abs(from - to) > 1 && !reduced()) shape.animate([{ width: from + "px" }, { width: to + "px" }], { duration: 520, easing: SPRING });
+    if (from && to && Math.abs(from - to) > 1 && !reduced()) shape.animate([{ width: from + "px" }, { width: to + "px" }], { duration: 520, easing: SPRING });
   }
   function create(label) {
     const w = mk("div", "d-wait");
@@ -56,8 +57,7 @@ window.DWait = (function () {
     requestAnimationFrame(() => {
       shape.style.width = "auto";
       const to = shape.getBoundingClientRect().width;
-      shape.style.width = to + "px";
-      if (reduced()) return;
+      if (reduced() || !to) return;
       shape.animate([{ width: "44px" }, { width: to + "px" }], { duration: 640, easing: SPRING, delay: 60, fill: "backwards" });
       w.animate([{ transform: "scale(.4)", opacity: 0 }, { transform: "scale(1)", opacity: 1 }], { duration: 560, easing: SPRING });
     });
