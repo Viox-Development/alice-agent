@@ -22,13 +22,12 @@ $Out = (Resolve-Path $Out).Path
 
 if (-not $SkipSource) {
     # The committed source only (no local files, history, tests or build leftovers): what git archive gives.
-    $tar = Join-Path ([IO.Path]::GetTempPath()) ("alice-src-" + [guid]::NewGuid() + ".tar")
-    git archive --format=tar -o $tar HEAD -- . ":!tests" ":!android" ":!evals" ":!relay" ":!.github" ":!.claude"
+    $zip = Join-Path ([IO.Path]::GetTempPath()) ("alice-src-" + [guid]::NewGuid() + ".zip")
+    git archive --format=zip -o $zip HEAD -- . ":!tests" ":!android" ":!evals" ":!relay" ":!.github" ":!.claude"
     if ($LASTEXITCODE -ne 0) { throw "git archive failed" }
-    tar -xf $tar -C $Out
-    $code = $LASTEXITCODE
-    Remove-Item -Force $tar
-    if ($code -ne 0) { throw "tar failed" }
+    # Zip, not tar: Windows' bsdtar skips git's long-name tar entries, and a GNU tar from Git reads "C:\" as a host.
+    Expand-Archive -LiteralPath $zip -DestinationPath $Out -Force
+    Remove-Item -Force $zip
 }
 
 # 1. Python: a uv-managed standalone build, copied into the install.
@@ -72,8 +71,12 @@ $version = if ($Tag) { $Tag } else { "v" + ((Select-String -Path pyproject.toml 
 [IO.File]::WriteAllText("$Out\.alice-packaged",
     (@{ tag = $version; lock = $lock; python = $Python; extras = $extras } | ConvertTo-Json -Compress))
 
-# 5. Does it start? The same imports the updater's smoke test checks.
+# 5. Does it start? The same imports the updater's smoke test checks, run from inside the bundle (from the repo,
+# python -c would import the repo's own alice).
+Push-Location $Out
 & "$Out\.venv\Scripts\python.exe" -c "import alice, sys; assert alice.__file__.startswith(sys.argv[1]), alice.__file__; import alice.cli, alice.agent, alice.app.server, alice.core.service, webview, mss, playwright, pystray, sounddevice, sherpa_onnx; print('bundle ok')" $Out
-if ($LASTEXITCODE -ne 0) { throw "the bundled ALICE does not start" }
+$code = $LASTEXITCODE
+Pop-Location
+if ($code -ne 0) { throw "the bundled ALICE does not start" }
 $mb = [math]::Round(((Get-ChildItem $Out -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB)
 Write-Host "Bundle: $Out ($mb MB, $version)"
