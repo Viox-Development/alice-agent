@@ -343,7 +343,7 @@
   :where(.cds-root) .cds-reset:focus { outline: none; }
   :where(.cds-root) .cds-reset:focus-visible { outline: 2px solid transparent; outline-offset: 2px; }
   /* text fields drop their frame entirely (the colour goes back to the text colour) */
-  :where(.cds-root) :where(input, textarea, select).cds-input { border: 0; }
+  :where(.cds-root) :where(input, textarea, select).cds-input { border: 0; outline: none; }
   /* an icon: a square the size of its font-size, the SVG fills it */
   [data-cds=Icon] { display: flex; flex-shrink: 0; align-items: center; justify-content: center;
                     width: 1em; height: 1em; line-height: 1; font-style: normal; user-select: none; }
@@ -361,6 +361,8 @@
   /* link-marked text: room for the marks drawn around it */
   [data-link-marks] { pointer-events: none; margin: -4px; padding: 4px; display: flow-root; overflow: clip; }
   [data-link-marks] > * { pointer-events: auto; }
+  /* a code block's header fades in and out */
+  .cb-head, .cb-pinned { transition: opacity var(--cds-dur-base) var(--cds-ease-out); }
   /* pressable rows: a ghost layer per state, stacked over the selected tint (hover one layer, press two) */
   :where(.cds-root) .press-states { --_alice-sel: none; cursor: var(--cds-cursor-interactive); user-select: none; }
   :where(.cds-root) .press-states:is([aria-pressed=true], [aria-selected=true], [aria-checked=true],
