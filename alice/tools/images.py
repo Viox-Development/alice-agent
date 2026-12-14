@@ -7,6 +7,17 @@ from typing import Any
 from alice.tools.base import NETWORK, Tool, ToolContext, ToolError, ToolResult, obj
 
 
+def _answering_model(ctx: ToolContext) -> str:
+    """The model answering this chat ("cliproxy:gpt-6-luna"): its family's picture maker goes first."""
+    agent = ctx.state.get("agent")
+    if ctx.router is None:
+        return ""
+    try:
+        return str(ctx.router.first_available(getattr(agent, "role", None) or "brain") or "")
+    except Exception:  # noqa: BLE001 - an unknown role or broken router: the usual order
+        return ""
+
+
 class GenerateImage(Tool):
     name = "generate_image"
     parallel_safe = True
@@ -45,7 +56,7 @@ class GenerateImage(Tool):
             images = parsed if isinstance(parsed, list) else [images]
         refs = [ctx.resolve(str(p)) for p in (images or []) if str(p).strip()][:4]
         try:
-            pic = imagegen.generate(ctx.config, prompt, aspect or "1:1", refs)
+            pic = imagegen.generate(ctx.config, prompt, aspect or "1:1", refs, model_ref=_answering_model(ctx))
             path = imagegen.save(ctx.config, pic, prompt)
         except imagegen.ImageError as e:
             raise ToolError(str(e)) from e

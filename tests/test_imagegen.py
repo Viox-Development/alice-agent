@@ -149,13 +149,13 @@ def test_the_tool_shows_the_picture_and_lists_it_in_create(account, tmp_path, mo
     recorded = []
     monkeypatch.setattr(work, "record_created", lambda files, sid="": recorded.extend(files))
     model = "@cf/black-forest-labs/flux-1-schnell"
-    monkeypatch.setattr(imagegen, "generate", lambda cfg, p, a, refs: imagegen.Picture(PNG, ".png", "cloudflare", model))
+    monkeypatch.setattr(imagegen, "generate", lambda cfg, p, a, refs, **k: imagegen.Picture(PNG, ".png", "cloudflare", model))
     cfg = Cfg({}, {"folder": str(tmp_path)})
     cfg.agent = {}
     ctx = ToolContext(cwd=tmp_path, config=cfg)
     r = GenerateImage().run(ctx, "a boat", "16:9")
     assert r.files and r.files == recorded and r.images and "square" in r.text
-    monkeypatch.setattr(imagegen, "generate", lambda *a: (_ for _ in ()).throw(imagegen.ImageError("no quota")))
+    monkeypatch.setattr(imagegen, "generate", lambda *a, **k: (_ for _ in ()).throw(imagegen.ImageError("no quota")))
     with pytest.raises(ToolError, match="no quota"):
         GenerateImage().run(ctx, "a boat")
 
@@ -170,7 +170,7 @@ def test_the_tool_reads_a_list_sent_as_json_text(tmp_path, monkeypatch):
     got = []
     monkeypatch.setattr(work, "record_created", lambda files, sid="": None)
     monkeypatch.setattr(imagegen, "generate",
-                        lambda cfg, p, a, refs: got.append(refs) or imagegen.Picture(PNG, ".png", "cloudflare", "m"))
+                        lambda cfg, p, a, refs, **k: got.append(refs) or imagegen.Picture(PNG, ".png", "cloudflare", "m"))
     cfg = Cfg({}, {"folder": str(tmp_path / "out")})
     cfg.agent = {}
     ctx = ToolContext(cwd=tmp_path, config=cfg)
@@ -238,3 +238,37 @@ def test_chatgpt_gets_its_own_sizes_and_edits_given_pictures(tmp_path):
     assert seen[0][0].endswith("/images/generations") and b'"1024x1536"' in seen[0][1]
     imagegen.generate(cfg, "make it green", refs=[ref], client=client(handler))
     assert seen[1][0].endswith("/images/edits") and b'name="image[]"' in seen[1][1]
+
+
+@pytest.mark.parametrize(("ref", "want"), [
+    ("cliproxy:gpt-6-luna", ["chatgpt"]), ("chatgpt:gpt-5.6-luna", ["chatgpt"]), ("cliproxy:o4-mini", ["chatgpt"]),
+    ("cliproxy:gemini-3-flash", ["antigravity", "gemini"]), ("gemini:gemini-3.5-flash-lite", ["antigravity", "gemini"]),
+    ("cliproxy:grok-4.7", ["grok"]), ("cliproxy-claude:claude-opus-5-5", []), ("cliproxy:kimi-k3", []), ("", [])])
+def test_each_model_family_has_its_own_picture_maker(ref, want):
+    assert imagegen.family(ref) == want
+
+
+def test_the_answering_models_family_goes_first(account):
+    import base64
+
+    calls = []
+
+    def handler(req):
+        calls.append(req.url.path.rsplit("/", 1)[-1])
+        return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(PNG).decode()}]})
+
+    cfg = Cfg({"cliproxy": ["local"], "cloudflare": ["t"]})
+    assert imagegen.generate(cfg, "boat", client=client(handler), model_ref="cliproxy:gpt-6-luna").provider == "chatgpt"
+    pic = imagegen.generate(cfg, "boat", client=client(handler), model_ref="cliproxy:grok-4.7")
+    assert (pic.provider, pic.model) == ("grok", "grok-imagine-image")
+    assert calls == ["generations", "generations"]
+    # Claude has no picture maker of its own: the usual order, Antigravity first
+    calls.clear()
+
+    def refuse(req):
+        calls.append(req.url.path.rsplit("/", 1)[-1])
+        return httpx.Response(500)
+
+    with pytest.raises(imagegen.ImageError):
+        imagegen.generate(cfg, "boat", client=client(refuse), model_ref="cliproxy-claude:claude-opus-5-5")
+    assert calls[:2] == ["completions", "generations"] and len(calls) == 3  # antigravity, chatgpt, cloudflare

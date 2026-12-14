@@ -4,8 +4,13 @@ Providers are tried in the order of [images] providers; one without a key is ski
 a filter, a network error) hands over to the next:
 - antigravity: Gemini's image model through the Claude Code proxy (CLIProxyAPI) and the user's Antigravity
   login: no API key or billing, the subscription's quota. Follows the aspect ratio, changes given pictures.
-- chatgpt: gpt-image through the same proxy and a ChatGPT (Codex) login. Image making needs a paid ChatGPT plan: a free
-  account is refused ("auth_not_found") and the next provider takes over.
+- chatgpt: gpt-image through the same proxy and a ChatGPT (Codex) login. Image making needs a paid ChatGPT plan: on a
+  free account Codex's server drops the image tool from the request (tried 2026-12-14, Codex's own headers too) and the
+  proxy answers "auth_not_found"; the next provider takes over.
+- grok: Grok Imagine through the proxy and an xAI login; used only when a Grok model is chosen (or listed here).
+
+The model chosen to answer goes first with its own family's maker (GPT -> chatgpt, Gemini -> antigravity then gemini,
+Grok -> grok); a model with no picture maker of its own (Claude, Kimi...) keeps the order above.
 - cloudflare: Workers AI, FLUX.2 [klein] 4B by default. Free within Cloudflare's daily allowance; needs
   CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN (the same as the chat provider). Follows the aspect ratio and can
   change up to 4 pictures it is given (FLUX.2 takes them as input_image_0..3). An older model (flux-1-schnell,
@@ -29,7 +34,8 @@ import httpx
 DEFAULTS: dict[str, Any] = {
     "providers": ["antigravity", "chatgpt", "cloudflare", "gemini"],
     "antigravity_model": "gemini-3.1-flash-image",
-    "chatgpt_model": "gpt-image-2",
+    "chatgpt_model": "gpt-image-2.6",
+    "grok_model": "grok-imagine-image",
     "cloudflare_model": "@cf/black-forest-labs/flux-2-klein-4b",
     "gemini_model": "gemini-3.1-flash-image",
     "folder": "~/Pictures/ALICE",
@@ -93,7 +99,7 @@ def available(cfg: Any) -> list[str]:
             out.append(name)
         elif name == "gemini" and _keys(cfg, "gemini"):
             out.append(name)
-        elif name in ("antigravity", "chatgpt") and _proxy(cfg):
+        elif name in ("antigravity", "chatgpt", "grok") and _proxy(cfg):
             out.append(name)
     return out
 
@@ -178,10 +184,11 @@ CHATGPT_SIZES = {"1:1": "1024x1024", "16:9": "1536x1024", "4:3": "1536x1024", "3
                  "9:16": "1024x1536", "3:4": "1024x1536", "2:3": "1024x1536"}
 
 
-def _chatgpt(cfg: Any, prompt: str, aspect: str, refs: list[Path], client: httpx.Client) -> Picture:
-    """gpt-image through the proxy's OpenAI images endpoints (edits when there are pictures to start from)."""
+def _chatgpt(cfg: Any, prompt: str, aspect: str, refs: list[Path], client: httpx.Client,
+             name: str = "chatgpt") -> Picture:
+    """gpt-image (or Grok Imagine) through the proxy's OpenAI images endpoints (edits when there are pictures)."""
     base, key = _proxy(cfg) or ("", "")
-    model = str(settings(cfg)["chatgpt_model"])
+    model = str(settings(cfg)[f"{name}_model"])
     size = CHATGPT_SIZES.get(aspect, "1024x1024")
     auth = {"Authorization": f"Bearer {key}"}
     if refs:
@@ -195,20 +202,21 @@ def _chatgpt(cfg: Any, prompt: str, aspect: str, refs: list[Path], client: httpx
     if r.status_code != 200:
         msg = _short(r)
         if "auth_not_found" in msg:
-            msg = "no ChatGPT login that can make pictures (it needs a paid plan)"
-        raise ImageError(f"chatgpt: {msg}")
+            msg = ("no ChatGPT login that can make pictures (it needs a paid plan)" if name == "chatgpt"
+                   else "no login that can make pictures")
+        raise ImageError(f"{name}: {msg}")
     for it in (r.json() or {}).get("data") or []:
         if it.get("b64_json"):
-            return Picture(base64.b64decode(it["b64_json"]), ".png", "chatgpt", model)
+            return Picture(base64.b64decode(it["b64_json"]), ".png", name, model)
         if str(it.get("url") or "").startswith("data:"):
             data, ext = _decode_url(it["url"])
-            return Picture(data, ext, "chatgpt", model)
+            return Picture(data, ext, name, model)
         if it.get("url"):
             got = client.get(str(it["url"]))
             if got.status_code == 200:
                 return Picture(got.content, ".png" if "png" in got.headers.get("content-type", "png") else ".jpg",
-                               "chatgpt", model)
-    raise ImageError("chatgpt: no picture in the answer")
+                               name, model)
+    raise ImageError(f"{name}: no picture in the answer")
 
 
 def _takes_pictures(cfg: Any, name: str) -> bool:
@@ -245,8 +253,22 @@ def _gemini(cfg: Any, prompt: str, aspect: str, refs: list[Path], client: httpx.
     raise ImageError(f"gemini: {last}")
 
 
+def family(ref: str) -> list[str]:
+    """The picture makers of the answering model's own family, best first ("cliproxy:gpt-6-luna" -> ["chatgpt"])."""
+    provider, _sep, model = str(ref or "").partition(":")
+    name = f"{provider} {model}".lower()
+    if re.search(r"\b(gpt|o\d|codex|chatgpt)", name):
+        return ["chatgpt"]
+    if re.search(r"gemini|antigravity", name):
+        return ["antigravity", "gemini"]
+    if "grok" in name or "xai" in name:
+        return ["grok"]
+    return []
+
+
 def generate(cfg: Any, prompt: str, aspect: str = "1:1", refs: list[Path] | None = None,
-             client: httpx.Client | None = None) -> Picture:
+             client: httpx.Client | None = None, model_ref: str = "") -> Picture:
+    """Make a picture. model_ref is the model answering now: its own family's maker is tried first."""
     prompt = " ".join(str(prompt or "").split())
     if not prompt:
         raise ImageError("describe the picture")
@@ -257,6 +279,8 @@ def generate(cfg: Any, prompt: str, aspect: str = "1:1", refs: list[Path] | None
         if p.stat().st_size > MAX_REF_BYTES:
             raise ImageError(f"picture too large (8 MB at most): {p.name}")
     order = available(cfg)
+    first = [n for n in family(model_ref) if n in order or (n == "grok" and _proxy(cfg))]
+    order = first + [n for n in order if n not in first]
     if refs:  # FLUX.1 and the like take no pictures
         order = [n for n in order if _takes_pictures(cfg, n)]
         if not order:
@@ -273,8 +297,8 @@ def generate(cfg: Any, prompt: str, aspect: str = "1:1", refs: list[Path] | None
             try:
                 if name == "antigravity":
                     return _antigravity(cfg, prompt, aspect, refs, client)
-                if name == "chatgpt":
-                    return _chatgpt(cfg, prompt, aspect, refs, client)
+                if name in ("chatgpt", "grok"):
+                    return _chatgpt(cfg, prompt, aspect, refs, client, name)
                 if name == "cloudflare":
                     return _cloudflare(cfg, prompt, aspect, refs, client)
                 return _gemini(cfg, prompt, aspect, refs, client)

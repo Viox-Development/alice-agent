@@ -209,13 +209,16 @@ enabled = true
 
 # Pictures (generate_image tool): providers are tried in this order, the next one taking over when one refuses.
 # antigravity = Gemini's image model through the Claude Code proxy and your Antigravity login (subscription quota);
-# chatgpt = gpt-image through the proxy and a ChatGPT login (needs a paid plan); cloudflare = FLUX.2 [klein] on Workers
+# chatgpt = gpt-image through the proxy and a ChatGPT login (needs a paid plan: free accounts get no image tool);
+# grok = Grok Imagine through the proxy (used when a Grok model answers); cloudflare = FLUX.2 [klein] on Workers
 # AI, free within Cloudflare's daily allowance (CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN); gemini = Gemini's image
-# models with your own key (needs billing on). All follow the aspect ratio and can change given pictures.
+# models with your own key (needs billing on). All follow the aspect ratio and can change given pictures. The model
+# answering goes first with its own family's maker (GPT -> chatgpt, Gemini -> antigravity, Grok -> grok).
 [images]
 providers = ["antigravity", "chatgpt", "cloudflare", "gemini"]
 antigravity_model = "gemini-3.1-flash-image"
-chatgpt_model = "gpt-image-2"
+chatgpt_model = "gpt-image-2.6"
+grok_model = "grok-imagine-image"
 cloudflare_model = "@cf/black-forest-labs/flux-2-klein-4b"
 gemini_model = "gemini-3.1-flash-image"
 folder = "~/Pictures/ALICE"
