@@ -202,7 +202,7 @@
   --cds-fill-primary: #191919;
   --cds-fill-primary-hover: #3c3c3c;
   --cds-fill-secondary: rgb(0 0 0 / 0.05);
-  --cds-fill-disabled: rgb(11 11 11 / 0.1);
+  --cds-fill-disabled: rgb(0 0 0 / 0.024);
   --cds-fill-danger: #c83839;
   --cds-neutral: rgb(11 11 11 / 0.05);
   --cds-neutral-hover: rgb(0 0 0 / 0.075);
@@ -267,7 +267,7 @@
   --cds-fill-primary: #efefef;
   --cds-fill-primary-hover: #d7d7d7;
   --cds-fill-secondary: rgb(255 255 255 / 0.15);
-  --cds-fill-disabled: rgb(255 255 255 / 0.1);
+  --cds-fill-disabled: rgb(255 255 255 / 0.05);
   --cds-fill-danger: #dc3c3d;
   --cds-neutral: rgb(255 255 255 / 0.05);
   --cds-neutral-hover: rgb(255 255 255 / 0.075);
@@ -316,7 +316,8 @@
 
 /* ------------------------------------------------------------------------------------------------ base */
 @layer base {
-  *, ::before, ::after { border-color: var(--cds-border-line); }
+  /* a bare border draws in the soft border colour; lines that must stand out name theirs (border-divider ...) */
+  *, ::before, ::after { border-color: var(--cds-border); }
   html.cds-root { --cds-page-bg: var(--cds-surface-1); font-family: var(--font-sans); }
   html { font-family: var(--font-sans); -webkit-tap-highlight-color: transparent; }
   /* the page's own stylesheet (app.css, m.css) sets the body's type size: the phone's text is 15.5px */
@@ -341,7 +342,7 @@
   .cds-btn-wraps { overflow-wrap: anywhere; text-align: center; text-wrap: balance; }
   .cds-btn-cap { max-width: 100%; }
   /* a wrapping button's label children sit on the text line, not the control's height */
-  .cds-btn-wraps .cds-btn-label > :is(span[class], span[data-cds], div):not(.absolute, .self-start, .self-end, .self-stretch) {
+  .cds-btn-wraps .cds-btn-label > :is(span[class], span[data-cds], div, svg):not(.absolute, .self-start, .self-end, .self-stretch) {
     margin-block: calc((var(--cds-leading-body) - var(--cds-h-control)) / 2); }
   /* link-marked text: room for the marks drawn around it */
   [data-link-marks] { pointer-events: none; margin: -4px; padding: 4px; display: flow-root; overflow: clip; }
@@ -481,9 +482,9 @@
 @utility text-tint-yellow { color: var(--cds-text-tint-yellow); }
 @utility text-tint-violet { color: var(--cds-text-tint-violet); }
 @utility text-tint-aqua { color: var(--cds-text-tint-aqua); }
-@utility text-body-semibold { font-size: var(--text-body); line-height: var(--text-body--line-height); font-weight: 580; }
+@utility text-body-semibold { font-size: var(--cds-font-size-body); line-height: var(--cds-leading-body); font-weight: 580; }
 @utility text-heading-semibold { font-size: var(--text-heading); line-height: var(--text-heading--line-height); font-weight: 580; }
-@utility text-title-semibold { font-size: var(--text-title); line-height: var(--text-title--line-height); font-weight: 580; }
+@utility text-title-semibold { font-size: var(--cds-font-size-title); line-height: var(--text-title--line-height); font-weight: 580; }
 /* a control's weight: whatever font-normal / medium / semibold says, a control draws at 435 */
 @utility font-control { --alice-fw-role: 435; }
 @utility rounded { border-radius: var(--cds-radius); }
@@ -507,9 +508,9 @@
 @utility shadow-panel-sm { box-shadow: inset 0 0 0 var(--cds-ring-inner) var(--cds-ring-color), 0 0 0 var(--cds-ring-outer) var(--cds-ring-color), 0 1px 2px 0 rgb(11 11 11 / 0.06), 0 2px 8px 0 var(--cds-shadow-color); }
 @utility shadow-panel-lg { box-shadow: inset 0 0 0 var(--cds-ring-inner) var(--cds-ring-color), 0 0 0 var(--cds-ring-outer) var(--cds-ring-color), 0 4px 8px 0 rgb(11 11 11 / 0.08), 0 12px 28px -2px var(--cds-shadow-color); }
 @utility shadow-composer { box-shadow: 0 0.25rem 1.25rem rgb(0 0 0 / 0.035), inset 0 0 0 var(--cds-ring-inner) var(--cds-composer-ring), 0 0 0 var(--cds-ring-outer) var(--cds-composer-ring); }
-@utility shadow-composer-focus { box-shadow: 0 0.25rem 1.25rem rgb(0 0 0 / 0.035), inset 0 0 0 var(--cds-ring-inner) var(--cds-border-strong), 0 0 0 var(--cds-ring-outer) var(--cds-border-strong); }
-@utility shadow-field-ring { box-shadow: inset 0 0 0 1px transparent; }
-@utility shadow-field-hover { box-shadow: inset 0 0 0 1px transparent; }
+@utility shadow-composer-focus { box-shadow: 0 0.25rem 1.25rem rgb(0 0 0 / 0.075), inset 0 0 0 var(--cds-ring-inner) var(--cds-composer-ring), 0 0 0 var(--cds-ring-outer) var(--cds-composer-ring); }
+@utility shadow-field-ring { box-shadow: none; }
+@utility shadow-field-hover { box-shadow: none; }
 @utility shadow-field-invalid { box-shadow: inset 0 0 0 1px var(--cds-fill-danger); }
 @utility opacity-disabled { opacity: var(--cds-opacity-disabled); }
 
@@ -562,7 +563,7 @@
   [data-cds=Button] { text-align: center; line-height: 1.1875rem; font-weight: 435; }
   [data-cds=Button][data-size=xs] { font-size: var(--text-footnote); }
   [data-cds=ChatComposerEditor] { font-size: 0.9375rem; line-height: 1.3125rem; }
-  [data-cds-tab-variant] { font-weight: 435; padding-inline: 0.625rem; }
+  [data-cds-tab-variant] { font-weight: 435; padding-inline: 0.625rem; text-align: center; }
   [data-cds=Button][data-cds-icon-only] { line-height: 1.25rem; }
   [data-row-bubble] [data-cds=Prose] { line-height: inherit; }
   /* a filled reply card */
