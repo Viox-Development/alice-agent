@@ -69,6 +69,8 @@
   --font-weight-semibold: var(--alice-fw-role, 580);
   --font-weight-normal: var(--alice-fw-role, 400);
   --shadow-sm: 0 1px 2px 0 rgb(11 11 11 / 0.06), 0 2px 8px 0 var(--cds-shadow-color);
+  --shadow-md: 0 2px 4px 0 rgb(11 11 11 / 0.07), 0 6px 16px 0 var(--cds-shadow-color);
+  --shadow-lg: 0 4px 8px 0 rgb(11 11 11 / 0.08), 0 12px 28px -2px var(--cds-shadow-color);
   --radius-composer: 0.875rem;
   --radius-dialog: 1rem;
 
@@ -212,7 +214,7 @@
   --cds-border-line: rgb(0 0 0 / 0.12);
   --cds-border-line-muted: rgb(0 0 0 / 0.1);
   --cds-border-strong: rgb(11 11 11 / 0.2);
-  --alice-divider: rgb(0 0 0 / 0.12); --alice-field-ring: rgb(11 11 11 / 0);
+  --alice-divider: rgb(0 0 0 / 0.12); --alice-field-ring: rgb(11 11 11 / 0); --alice-scroll-thumb: rgb(11 11 11 / 0.35);
   --cds-solid-primary: #0b0b0b;
   --cds-solid-secondary: #515151;
   --cds-composer-ring: rgb(0 0 0 / 0.12);
@@ -277,7 +279,7 @@
   --cds-font-wght-medium: "wght" 460;
   --cds-font-axis-wght-bold: "wght" 560,;
   --cds-border-strong: rgb(255 255 255 / 0.2);
-  --alice-divider: rgb(255 255 255 / 0.12); --alice-field-ring: rgb(255 255 255 / 0);
+  --alice-divider: rgb(255 255 255 / 0.12); --alice-field-ring: rgb(255 255 255 / 0); --alice-scroll-thumb: rgb(255 255 255 / 0.35);
   --cds-solid-primary: #efefef;
   --cds-solid-secondary: #c2c2c2;
   --cds-composer-ring: rgb(255 255 255 / 0.08);
@@ -317,6 +319,15 @@
 @layer base {
   /* a bare border draws in the soft border colour; lines that must stand out name theirs (border-divider ...) */
   *, ::before, ::after { border-color: var(--cds-border); }
+  /* focus outlines draw in the accent; controls keep theirs clear until focused from the keyboard */
+  * { outline-color: var(--cds-fill-accent, Highlight); }
+  /* thin scroll bars: a soft thumb on a clear track */
+  * { scrollbar-width: thin; }
+  html, .cds-root { scrollbar-color: var(--alice-scroll-thumb) transparent; }
+  :where(.cds-root) :where(a:not([role=menuitem]), button:not([role=menuitem]), input, textarea, select, summary,
+    [tabindex]:not([tabindex="-1"], [role^=menuitem])):focus-visible { outline: 2px solid var(--cds-fill-accent, Highlight); outline-offset: 2px; }
+  :where(.overflow-auto, .overflow-x-auto, .overflow-y-auto):focus-visible { outline-offset: -2px; }
+  :is(a, button, input, textarea):not(:focus-visible) { outline-color: transparent; }
   html.cds-root { --cds-page-bg: var(--cds-surface-1); font-family: var(--font-sans); }
   html { font-family: var(--font-sans); -webkit-tap-highlight-color: transparent; }
   /* the page's own stylesheet (app.css, m.css) sets the body's type size: the phone's text is 15.5px */
@@ -329,6 +340,10 @@
 /* ------------------------------------------------------------------------------------------------ components */
 @layer components {
   .cds-reset { appearance: none; background: none; border-width: 0; margin: 0; padding: 0; font: inherit; color: inherit; text-align: inherit; }
+  :where(.cds-root) .cds-reset:focus { outline: none; }
+  :where(.cds-root) .cds-reset:focus-visible { outline: 2px solid transparent; outline-offset: 2px; }
+  /* text fields drop their frame entirely (the colour goes back to the text colour) */
+  :where(.cds-root) :where(input, textarea, select).cds-input { border: 0; }
   /* an icon: a square the size of its font-size, the SVG fills it */
   [data-cds=Icon] { display: flex; flex-shrink: 0; align-items: center; justify-content: center;
                     width: 1em; height: 1em; line-height: 1; font-style: normal; user-select: none; }
@@ -345,8 +360,29 @@
     margin-block: calc((var(--cds-leading-body) - var(--cds-h-control)) / 2); }
   /* link-marked text: room for the marks drawn around it */
   [data-link-marks] { pointer-events: none; margin: -4px; padding: 4px; display: flow-root; overflow: clip; }
-  .press-states { cursor: var(--cds-cursor-interactive); user-select: none; }
-  .hit-row { position: relative; isolation: isolate; }
+  [data-link-marks] > * { pointer-events: auto; }
+  /* pressable rows: a ghost layer per state, stacked over the selected tint (hover one layer, press two) */
+  :where(.cds-root) .press-states { --_alice-sel: none; cursor: var(--cds-cursor-interactive); user-select: none; }
+  :where(.cds-root) .press-states:is([aria-pressed=true], [aria-selected=true], [aria-checked=true],
+      [aria-current]:not([aria-current=false], [aria-current=""]), [aria-haspopup]:not([aria-haspopup=false])[aria-expanded=true]) {
+    --_alice-sel: linear-gradient(var(--cds-fill-ghost-selected), var(--cds-fill-ghost-selected)); background-image: var(--_alice-sel); }
+  :where(.cds-root) .press-states:hover:not(:disabled, [aria-disabled=true]) {
+    background-image: linear-gradient(var(--cds-fill-ghost-hover), var(--cds-fill-ghost-hover)), var(--_alice-sel); }
+  :where(.cds-root) .press-states:active:not(:disabled, [aria-disabled=true]) {
+    background-image: linear-gradient(var(--cds-fill-ghost-hover), var(--cds-fill-ghost-hover)),
+      linear-gradient(var(--cds-fill-ghost-hover), var(--cds-fill-ghost-hover)), var(--_alice-sel); }
+  :where(.cds-root) .press-states:focus-visible { box-shadow: var(--cds-focus-shadow); outline: 2px solid transparent; outline-offset: 2px; }
+  :where(.cds-root) .press-states:is(:disabled, [aria-disabled=true]) { cursor: default; }
+  :where(.cds-root) .press-states:is(:disabled, [aria-disabled=true]):not([aria-busy=true]) { opacity: var(--cds-opacity-disabled); }
+  /* a row's hit area reaches over the gap under it (the list sets the gap), so the pointer never falls between rows */
+  .hit-row { position: relative; isolation: isolate; --cds-hit-row-reach-top: 0px; --cds-hit-row-reach-x: 0px;
+    --cds-hit-row-reach-bottom: calc(var(--cds-hit-gap-y, 0px) + var(--cds-hit-row-reach-top)); }
+  .hit-row-main::before { content: ""; position: absolute; z-index: -1;
+    inset: calc(-1 * var(--cds-hit-row-reach-top)) calc(-1 * var(--cds-hit-row-reach-x)) calc(-1 * var(--cds-hit-row-reach-bottom)); }
+  :where(.hit-gap-y-px) > :where(:not(:last-child)) { --cds-hit-gap-y: 1px; }
+  /* icons in a button's indicator slot let the pointer through to the button */
+  [data-cds-indicator-slot][data-cds-icon-only] > span > :not([data-cds-part=paint]), [data-cds-indicator-slot] > span > :is([data-cds=Icon], .grid),
+    [data-cds=SegmentedControl] [role=radio] > :is([data-cds=Icon], .grid) { pointer-events: none; }
   .root { isolation: isolate; }
   .draggable { app-region: drag; user-select: none; }
   .draggable-none { app-region: no-drag; }
@@ -502,7 +538,7 @@
 @utility rounded-b-card { border-bottom-left-radius: calc(var(--cds-radius) + 0.25rem * var(--cds-rem-scale)); border-bottom-right-radius: calc(var(--cds-radius) + 0.25rem * var(--cds-rem-scale)); }
 @utility rounded-chip { border-radius: calc(var(--cds-h-control-nested) / 4); }
 @utility border-alpha-1 { border-color: var(--cds-alpha-1); }
-@utility border-divider { border-color: var(--alice-divider); }
+@utility border-divider { border-block-color: var(--cds-border-line); border-inline-color: var(--cds-border-line-muted); }
 @utility border-strong { border-color: var(--cds-border-strong); }
 @utility border-solid-secondary { border-color: var(--cds-solid-secondary); }
 @utility ring-fill-accent { --tw-ring-color: var(--cds-fill-accent); }
