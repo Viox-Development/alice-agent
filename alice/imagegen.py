@@ -22,7 +22,6 @@ Every key of a provider is tried (GEMINI_API_KEY, GEMINI_API_KEY_2...): one with
 from __future__ import annotations
 
 import base64
-import mimetypes
 import re
 import time
 from dataclasses import dataclass
@@ -46,6 +45,64 @@ SIZES = {"1:1": (1024, 1024), "16:9": (1360, 768), "9:16": (768, 1360), "4:3": (
          "3:2": (1248, 832), "2:3": (832, 1248)}
 MAX_PROMPT = 2000  # Cloudflare's FLUX takes at most 2048 characters
 MAX_REF_BYTES = 8 * 1024 * 1024
+MAX_OUT_BYTES = 40 * 1024 * 1024  # a picture coming back; more is not a picture
+MAX_PIXELS = 40_000_000  # past this a "picture" is a decompression bomb
+PICTURE_FORMATS = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp", "GIF": ".gif", "BMP": ".bmp"}
+
+
+@dataclass
+class Ref:
+    """A picture to start from, checked and re-encoded: only real pixels leave the computer, not the file."""
+    name: str
+    data: bytes  # PNG
+    mime: str = "image/png"
+
+
+def _open_picture(data: bytes, what: str) -> Any:
+    """The bytes as a checked PIL image (a real picture of a known kind and a sane size), or ImageError."""
+    import io
+
+    from PIL import Image, UnidentifiedImageError
+
+    try:
+        im = Image.open(io.BytesIO(data))
+        if im.format not in PICTURE_FORMATS:
+            raise ImageError(f"{what} is not a PNG, JPEG, WebP, GIF or BMP picture")
+        if im.width * im.height > MAX_PIXELS:
+            raise ImageError(f"{what} is too large ({im.width}x{im.height})")
+        im.verify()  # a broken or crafted file stops here
+        im = Image.open(io.BytesIO(data))
+        im.load()
+        return im
+    except ImageError:
+        raise
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError, Image.DecompressionBombError) as e:
+        raise ImageError(f"{what} is not a picture") from e
+
+
+def load_ref(p: Path) -> Ref:
+    """A picture the user wants changed. Anything else (a key file, a document) is refused before it can be sent to an
+    image provider; the picture is sent re-encoded as PNG, so its metadata (GPS, camera, comments) stays home."""
+    import io
+
+    if not p.is_file():
+        raise ImageError(f"no such picture: {p}")
+    if p.stat().st_size > MAX_REF_BYTES:
+        raise ImageError(f"picture too large (8 MB at most): {p.name}")
+    im = _open_picture(p.read_bytes(), p.name)
+    im = im.convert("RGBA" if "A" in im.getbands() or im.mode == "P" else "RGB")
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    return Ref(p.stem + ".png", buf.getvalue())
+
+
+def checked(pic: "Picture") -> "Picture":
+    """A provider's answer is saved only when it is a real picture; its file type comes from its bytes."""
+    if len(pic.data) > MAX_OUT_BYTES:
+        raise ImageError(f"{pic.provider}: the answer is too large to be a picture")
+    im = _open_picture(pic.data, f"{pic.provider}'s answer")
+    pic.ext = PICTURE_FORMATS[str(im.format)]
+    return pic
 
 
 class ImageError(RuntimeError):
@@ -114,7 +171,7 @@ def _short(r: httpx.Response) -> str:
     return f"HTTP {r.status_code}: {' '.join(str(msg or '').split())[:200]}"
 
 
-def _cloudflare(cfg: Any, prompt: str, aspect: str, refs: list[Path], client: httpx.Client) -> Picture:
+def _cloudflare(cfg: Any, prompt: str, aspect: str, refs: list[Ref], client: httpx.Client) -> Picture:
     model = str(settings(cfg)["cloudflare_model"])
     url = f"https://api.cloudflare.com/client/v4/accounts/{_account()}/ai/run/{model}"
     w, h = SIZES.get(aspect, SIZES["1:1"])
@@ -126,7 +183,7 @@ def _cloudflare(cfg: Any, prompt: str, aspect: str, refs: list[Path], client: ht
             form: dict[str, Any] = {"prompt": (None, prompt[:MAX_PROMPT]), "width": (None, str(w)),
                                     "height": (None, str(h))}
             for k, p in enumerate(refs[:4]):
-                form[f"input_image_{k}"] = (p.name, p.read_bytes(), mimetypes.guess_type(p.name)[0] or "image/png")
+                form[f"input_image_{k}"] = (p.name, p.data, p.mime)
             r = client.post(url, files=form, headers=auth)
         else:
             r = client.post(url, json={"prompt": prompt[:MAX_PROMPT], "width": w, "height": h, "steps": 4},
@@ -144,9 +201,8 @@ def _cloudflare(cfg: Any, prompt: str, aspect: str, refs: list[Path], client: ht
     raise ImageError(f"cloudflare: {last}")
 
 
-def _data_url(p: Path) -> str:
-    mime = mimetypes.guess_type(p.name)[0] or "image/png"
-    return f"data:{mime};base64,{base64.b64encode(p.read_bytes()).decode('ascii')}"
+def _data_url(p: Ref) -> str:
+    return f"data:{p.mime};base64,{base64.b64encode(p.data).decode('ascii')}"
 
 
 def _decode_url(url: str) -> tuple[bytes, str]:
@@ -154,7 +210,7 @@ def _decode_url(url: str) -> tuple[bytes, str]:
     return base64.b64decode(data), ".jpg" if "jpeg" in head or "jpg" in head else ".png"
 
 
-def _antigravity(cfg: Any, prompt: str, aspect: str, refs: list[Path], client: httpx.Client) -> Picture:
+def _antigravity(cfg: Any, prompt: str, aspect: str, refs: list[Ref], client: httpx.Client) -> Picture:
     """Gemini's image model through the proxy's chat endpoint: the picture comes back in message.images."""
     base, key = _proxy(cfg) or ("", "")
     model = str(settings(cfg)["antigravity_model"])
@@ -184,7 +240,7 @@ CHATGPT_SIZES = {"1:1": "1024x1024", "16:9": "1536x1024", "4:3": "1536x1024", "3
                  "9:16": "1024x1536", "3:4": "1024x1536", "2:3": "1024x1536"}
 
 
-def _chatgpt(cfg: Any, prompt: str, aspect: str, refs: list[Path], client: httpx.Client,
+def _chatgpt(cfg: Any, prompt: str, aspect: str, refs: list[Ref], client: httpx.Client,
              name: str = "chatgpt") -> Picture:
     """gpt-image (or Grok Imagine) through the proxy's OpenAI images endpoints (edits when there are pictures)."""
     base, key = _proxy(cfg) or ("", "")
@@ -192,13 +248,12 @@ def _chatgpt(cfg: Any, prompt: str, aspect: str, refs: list[Path], client: httpx
     size = CHATGPT_SIZES.get(aspect, "1024x1024")
     auth = {"Authorization": f"Bearer {key}"}
     if refs:
-        files = [("image[]", (p.name, p.read_bytes(), mimetypes.guess_type(p.name)[0] or "image/png"))
-                 for p in refs[:4]]
+        files = [("image[]", (p.name, p.data, p.mime)) for p in refs[:4]]
         r = client.post(f"{base}/images/edits", data={"model": model, "prompt": prompt, "size": size, "n": "1"},
                         files=files, headers=auth)
     else:
-        r = client.post(f"{base}/images/generations", json={"model": model, "prompt": prompt, "size": size, "n": 1},
-                        headers=auth)
+        r = client.post(f"{base}/images/generations", json={"model": model, "prompt": prompt, "size": size, "n": 1,
+                                                             "response_format": "b64_json"}, headers=auth)
     if r.status_code != 200:
         msg = _short(r)
         if "auth_not_found" in msg:
@@ -211,11 +266,16 @@ def _chatgpt(cfg: Any, prompt: str, aspect: str, refs: list[Path], client: httpx
         if str(it.get("url") or "").startswith("data:"):
             data, ext = _decode_url(it["url"])
             return Picture(data, ext, name, model)
-        if it.get("url"):
-            got = client.get(str(it["url"]))
-            if got.status_code == 200:
-                return Picture(got.content, ".png" if "png" in got.headers.get("content-type", "png") else ".jpg",
-                               name, model)
+        if str(it.get("url") or "").startswith("https://"):  # a link only over https, and only a picture's size
+            data = b""
+            with client.stream("GET", str(it["url"])) as got:
+                if got.status_code != 200:
+                    continue
+                for chunk in got.iter_bytes():
+                    data += chunk
+                    if len(data) > MAX_OUT_BYTES:
+                        raise ImageError(f"{name}: the picture behind the link is too large")
+            return Picture(data, ".png", name, model)
     raise ImageError(f"{name}: no picture in the answer")
 
 
@@ -223,12 +283,11 @@ def _takes_pictures(cfg: Any, name: str) -> bool:
     return name != "cloudflare" or "flux-2" in str(settings(cfg)["cloudflare_model"])
 
 
-def _gemini(cfg: Any, prompt: str, aspect: str, refs: list[Path], client: httpx.Client) -> Picture:
+def _gemini(cfg: Any, prompt: str, aspect: str, refs: list[Ref], client: httpx.Client) -> Picture:
     model = str(settings(cfg)["gemini_model"])
     parts: list[dict[str, Any]] = [{"text": prompt}]
     for p in refs:
-        mime = mimetypes.guess_type(p.name)[0] or "image/png"
-        parts.append({"inlineData": {"mimeType": mime, "data": base64.b64encode(p.read_bytes()).decode("ascii")}})
+        parts.append({"inlineData": {"mimeType": p.mime, "data": base64.b64encode(p.data).decode("ascii")}})
     gen: dict[str, Any] = {"responseModalities": ["IMAGE"]}
     if aspect in ASPECTS:
         gen["imageConfig"] = {"aspectRatio": aspect}
@@ -269,15 +328,10 @@ def family(ref: str) -> list[str]:
 def generate(cfg: Any, prompt: str, aspect: str = "1:1", refs: list[Path] | None = None,
              client: httpx.Client | None = None, model_ref: str = "") -> Picture:
     """Make a picture. model_ref is the model answering now: its own family's maker is tried first."""
-    prompt = " ".join(str(prompt or "").split())
+    prompt = " ".join(str(prompt or "").split())[:MAX_PROMPT]
     if not prompt:
         raise ImageError("describe the picture")
-    refs = list(refs or [])
-    for p in refs:
-        if not p.is_file():
-            raise ImageError(f"no such picture: {p}")
-        if p.stat().st_size > MAX_REF_BYTES:
-            raise ImageError(f"picture too large (8 MB at most): {p.name}")
+    refs = [load_ref(p) for p in (refs or [])[:4]]
     order = available(cfg)
     first = [n for n in family(model_ref) if n in order or (n == "grok" and _proxy(cfg))]
     order = first + [n for n in order if n not in first]
@@ -296,12 +350,12 @@ def generate(cfg: Any, prompt: str, aspect: str = "1:1", refs: list[Path] | None
         for name in order:
             try:
                 if name == "antigravity":
-                    return _antigravity(cfg, prompt, aspect, refs, client)
+                    return checked(_antigravity(cfg, prompt, aspect, refs, client))
                 if name in ("chatgpt", "grok"):
-                    return _chatgpt(cfg, prompt, aspect, refs, client, name)
+                    return checked(_chatgpt(cfg, prompt, aspect, refs, client, name))
                 if name == "cloudflare":
-                    return _cloudflare(cfg, prompt, aspect, refs, client)
-                return _gemini(cfg, prompt, aspect, refs, client)
+                    return checked(_cloudflare(cfg, prompt, aspect, refs, client))
+                return checked(_gemini(cfg, prompt, aspect, refs, client))
             except ImageError as e:
                 errors.append(str(e))
             except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:

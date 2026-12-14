@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 from types import SimpleNamespace
 
 import httpx
 import pytest
+from PIL import Image
 
 from alice import imagegen
 
@@ -22,6 +24,15 @@ def _png() -> bytes:
 
 
 PNG = _png()
+
+
+def _jpg() -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (4, 4), "blue").save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+JPG = _jpg()
 
 
 class Cfg:
@@ -126,11 +137,11 @@ def test_gemini_gets_the_picture_inline(tmp_path):
     def handler(req):
         parts = json.loads(req.content)["contents"][0]["parts"]
         assert parts[1]["inlineData"]["mimeType"] == "image/png"
-        part = {"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(b"jpg").decode()}}
+        part = {"inlineData": {"mimeType": "image/png", "data": base64.b64encode(JPG).decode()}}
         return httpx.Response(200, json={"candidates": [{"content": {"parts": [part]}}]})
 
     pic = imagegen.generate(Cfg({"gemini": ["g"]}), "make it blue", refs=[ref], client=client(handler))
-    assert pic.ext == ".jpg" and pic.provider == "gemini"
+    assert pic.ext == ".jpg" and pic.provider == "gemini"  # the type comes from the bytes, not what it says
 
 
 def test_save_names_the_file_after_the_prompt_and_never_overwrites(tmp_path):
@@ -272,3 +283,59 @@ def test_the_answering_models_family_goes_first(account):
     with pytest.raises(imagegen.ImageError):
         imagegen.generate(cfg, "boat", client=client(refuse), model_ref="cliproxy-claude:claude-opus-5-5")
     assert calls[:2] == ["completions", "generations"] and len(calls) == 3  # antigravity, chatgpt, cloudflare
+
+
+def test_only_real_pictures_leave_the_computer_and_without_their_metadata(tmp_path):
+    from PIL.PngImagePlugin import PngInfo
+
+    key = tmp_path / "id_rsa.png"  # a secret dressed up as a picture
+    key.write_text("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n", encoding="utf-8")
+    sent = []
+    cfg = Cfg({"cliproxy": ["local"]})
+    with pytest.raises(imagegen.ImageError, match="id_rsa.png is not a picture"):
+        imagegen.generate(cfg, "make it blue", refs=[key], client=client(lambda r: sent.append(r) or None))
+    assert sent == []
+    info = PngInfo()
+    info.add_text("Comment", "home address 12 Secret St")
+    tagged = tmp_path / "boat.png"
+    Image.new("RGB", (4, 4), "red").save(tagged, format="PNG", pnginfo=info)
+    ref = imagegen.load_ref(tagged)
+    assert b"Secret" not in ref.data and Image.open(io.BytesIO(ref.data)).format == "PNG"
+
+
+def test_an_answer_that_is_not_a_picture_is_not_saved_and_the_next_provider_tries(account):
+    def handler(req):
+        if req.url.path.endswith("/chat/completions"):
+            url = "data:image/png;base64," + base64.b64encode(b"<script>alert(1)</script>").decode()
+            return httpx.Response(200, json={"choices": [{"message": {"images": [{"image_url": {"url": url}}]}}]})
+        return httpx.Response(200, json={"result": {"image": base64.b64encode(PNG).decode()}})
+
+    cfg = Cfg({"cliproxy": ["local"], "cloudflare": ["t"]}, {"providers": ["antigravity", "cloudflare"]})
+    pic = imagegen.generate(cfg, "boat", client=client(handler))
+    assert (pic.provider, pic.ext) == ("cloudflare", ".png")  # Cloudflare said nothing of the type: the bytes did
+
+
+def test_a_link_in_the_answer_is_fetched_only_over_https():
+    seen = []
+
+    def handler(req):
+        seen.append(str(req.url))
+        if req.url.path.endswith("/generations"):
+            return httpx.Response(200, json={"data": [{"url": "http://169.254.169.254/latest/meta-data"}]})
+        return httpx.Response(200)
+
+    cfg = Cfg({"cliproxy": ["local"]}, {"providers": ["chatgpt"]})
+    with pytest.raises(imagegen.ImageError, match="no picture in the answer"):
+        imagegen.generate(cfg, "boat", client=client(handler))
+    assert len(seen) == 1
+
+
+def test_pictures_to_send_make_the_tool_ask_after_external_content(tmp_path):
+    from types import SimpleNamespace
+
+    from alice.permissions import Permissions
+    from alice.tools.images import GenerateImage
+
+    ctx = SimpleNamespace(cwd=tmp_path, state={}, resolve=lambda p: tmp_path / p)
+    assert Permissions._risky_after_untrusted(GenerateImage(), {"prompt": "x", "images": ["a.png"]}, "network", ctx)
+    assert not Permissions._risky_after_untrusted(GenerateImage(), {"prompt": "x"}, "network", ctx)

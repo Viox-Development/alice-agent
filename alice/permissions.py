@@ -413,6 +413,8 @@ class Permissions:
             return not sandbox.usable(ctx, args)  # sandboxed: cannot write outside the project
         if risk == SEND or tool.name == "process_kill" or "command" in args:
             return True
+        if tool.name == "generate_image" and args.get("images"):
+            return True  # local pictures would go to an image provider: ask when the request may be external content's
         if risk == WRITE:
             # The "path" and the files in the patch text (apply_patch has no "path": it was never checked before).
             # A prefix comparison counted C:\proje2 as inside C:\proje; the check now uses the folder boundary.
