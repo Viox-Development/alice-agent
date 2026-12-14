@@ -87,8 +87,12 @@ def test_grounding_value_error_is_a_warning(monkeypatch, web):
 # ---------------------------------------------------------------- memory
 
 
-def test_memory_off_and_empty():
+def test_memory_off_and_empty(monkeypatch):
+    from alice import kasa
+
     assert doctor.check_memory(cfg(data={"memory": {"enabled": False}})).status == "off"
+    monkeypatch.setattr(kasa, "supported", lambda: True)  # beyin needs Python 3.11+; CI also runs 3.10
+    monkeypatch.setattr(kasa, "tree", lambda: [])
     row = doctor.check_memory(cfg())
     assert row.status == "ok" and "empty so far" in row.detail
 
@@ -96,9 +100,18 @@ def test_memory_off_and_empty():
 def test_memory_counts_the_vault_notes(monkeypatch):
     from alice import kasa
 
+    monkeypatch.setattr(kasa, "supported", lambda: True)
     monkeypatch.setattr(kasa, "tree", lambda: [{"path": "a.md"}, {"path": "b.md"}])
     row = doctor.check_memory(cfg())
     assert row.status == "ok" and row.detail == "2 notes in the vault"
+
+
+def test_memory_on_an_old_python_says_so(monkeypatch):
+    from alice import kasa
+
+    monkeypatch.setattr(kasa, "supported", lambda: False)
+    row = doctor.check_memory(cfg())
+    assert row.status == "warn" and "3.11" in row.detail
 
 
 # ---------------------------------------------------------------- projects

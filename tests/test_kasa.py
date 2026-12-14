@@ -61,6 +61,8 @@ def test_ensure_does_not_reinstall_a_current_vault(vault, monkeypatch):
 
 
 def test_session_start_brings_the_companion_notes(vault):
+    # the first hook may come before beyin's own index sync has finished ("sync is still running"): sync first
+    kasa.cli(["sync"])
     ctx = kasa.hook_context(kasa.hook("SessionStart", "20261213-200000", source="startup"))
     assert "850-Companion/Core.md" in ctx
     assert "Receipt session=" in ctx

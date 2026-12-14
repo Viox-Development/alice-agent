@@ -356,7 +356,10 @@ def has_app(path: str) -> bool:
     text editor or a "how do you want to open this" box). Elsewhere the desktop always has an opener."""
     if sys.platform != "win32":
         return True
-    import winreg
+    try:
+        import winreg
+    except ImportError:  # not really Windows (a test, or an odd Python build): don't hide "Open"
+        return True
 
     ext = Path(path).suffix.lower()
     if not ext:
