@@ -233,7 +233,7 @@ def test_reflex_browser_observer_runs_on_extension(ext):
     fh, ctx = ext
     obs = BrowserObserver(ctx)
     ob = obs.observe()
-    assert ob.location.startswith("https://www.youtube.com") and [e.label for e in ob.elements] == ["Install", "Ara"]
+    assert ob.location == "https://www.youtube.com/watch?v=x" and [e.label for e in ob.elements] == ["Install", "Ara"]
     obs.type(2, "merhaba", submit=False)
     assert ("run", {"tabId": 1, "fn": "fill", "args": [2, "merhaba"]}) in fh.calls
 

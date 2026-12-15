@@ -49,7 +49,7 @@ ruff check alice tests
 python -m pytest -q
 ```
 
-CI runs the same lint and tests on Windows, Linux and macOS with Python 3.10, 3.12, and 3.13.
+CI runs the same lint and tests on Windows, Linux and macOS with Python 3.11, 3.12, and 3.13.
 
 The tests use a fake model. To see how well ALICE actually solves tasks with real models, and whether the review
 council helps, run the agent evals: `python -m evals --models <provider:model,...>`. They need API keys, use model

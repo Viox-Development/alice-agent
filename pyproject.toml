@@ -7,7 +7,7 @@ name = "alice-harness"
 version = "0.6.0"
 description = "ALICE: Artificial Logic and Intelligence Computation Engine. An agent harness that runs on free API models and can manage your computer."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "AGPL-3.0-only" }
 dependencies = [
     "httpx>=0.27",
@@ -16,7 +16,6 @@ dependencies = [
     "psutil>=5.9",
     "pypdf>=4",
     "pillow>=10",
-    "tomli>=2; python_version < '3.11'",
     # Windows screen reading (OCR): always ships with ALICE (reflex and screen tasks read the text on screen)
     "winrt-Windows.Media.Ocr>=2; sys_platform == 'win32'",
     "winrt-Windows.Graphics.Imaging>=2; sys_platform == 'win32'",
@@ -71,7 +70,7 @@ faulthandler_timeout = 120
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py311"
 # Eval fixtures contain deliberate bugs for the agent to fix (evals/README.md).
 # alice/beyin/upstream: the beyin memory engine, copied unchanged from its release (alice/beyin/README.md).
 extend-exclude = ["evals/tasks/*/repo", "alice/beyin/upstream"]
@@ -91,4 +90,4 @@ ignore = ["B905"]
 # Type checking, one package at a time (#229). CI runs `pyright`; add a package here once it passes.
 include = ["alice/core"]
 typeCheckingMode = "basic"
-pythonVersion = "3.10"
+pythonVersion = "3.11"

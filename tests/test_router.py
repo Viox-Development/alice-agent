@@ -190,6 +190,26 @@ def test_seconds_until_reset_uses_pacific_midnight_for_gemini():
     assert abs(seconds_until_reset("groq", now=now) - (18 * 3600 + 60)) < 1
 
 
+
+def test_gemini_is_recognised_by_its_host_not_by_a_mention_in_the_url():
+    """Code scanning (py/incomplete-url-substring-sanitization): Google's host anywhere in the address, such as in a
+    proxy's path or query, made a provider count as Gemini (its quota clock and its thought signature)."""
+    from datetime import datetime, timezone
+
+    from alice.config import ProviderConfig
+    from alice.providers.router import is_gemini, seconds_until_reset
+
+    google = "https://generativelanguage.googleapis.com/v1beta/openai"
+    lookalikes = ["https://proxy.example/generativelanguage.googleapis.com/v1",
+                  "https://proxy.example/v1?upstream=generativelanguage.googleapis.com",
+                  "https://generativelanguage.googleapis.com.evil.example/v1"]
+    assert is_gemini(ProviderConfig("custom", google)) and is_gemini(ProviderConfig("gemini", "https://x.example/v1"))
+    assert not any(is_gemini(ProviderConfig("custom", url)) for url in lookalikes)
+    now = datetime(2026, 10, 10, 6, 0, tzinfo=timezone.utc)
+    assert seconds_until_reset("custom", google, now=now) == seconds_until_reset("gemini", now=now)
+    for url in lookalikes:
+        assert seconds_until_reset("custom", url, now=now) == seconds_until_reset("groq", now=now)
+
 def test_daily_quota_survives_restart(tmp_path, monkeypatch):
     from alice.providers import router as router_mod
 

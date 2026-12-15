@@ -62,7 +62,7 @@ def test_share_publishes_secret_gist_and_refuses_secrets(workdir):
     out = Share().run(ctx, ["rapor.html"], title="Haftalık")
     assert api.body["public"] is False and "rapor.html" in api.body["files"]
     hosts = {urlparse(u).hostname for u in re.findall(r"https://\S+", out.text)}
-    assert "gistcdn.githack.com" in hosts and "secret" in out.text
+    assert any(host == "gistcdn.githack.com" for host in hosts) and "secret" in out.text
     (workdir / ".env").write_text("OPENAI_API_KEY=sk-abcdefabcdefabcdefabcdefabcdef", encoding="utf-8")
     with pytest.raises(ToolError, match="not shared"):
         Share().run(ctx, [".env"])

@@ -16,7 +16,7 @@ def test_devcontainer_uses_an_official_python_image():
     image = _config()["image"]
     assert image.startswith("mcr.microsoft.com/devcontainers/python:3.")
     minor = int(image.split(":3.", 1)[1].split("-", 1)[0])
-    assert minor >= 10  # pyproject.toml: requires-python >= 3.10
+    assert minor >= 11  # pyproject.toml: requires-python >= 3.11
 
 
 def test_devcontainer_installs_the_dev_dependencies_and_ripgrep():
