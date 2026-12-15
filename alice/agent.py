@@ -364,6 +364,39 @@ def _fallback_summary(old: list[dict[str, Any]]) -> str:
 # The model's answer after the evidence check when its tools confirmed the answer: nothing is shown (#966: a
 # "checked it" bubble after almost every answer).
 CHECK_OK = "NO_CHANGE"
+# The marker of a real mistake in the answer: only the line after it reaches the chat, under the answer (#1074: a
+# "Correction:" message that only repeated the answer it had just confirmed came after almost every turn).
+CHECK_FIX = "WRONG:"
+CHECK_FIX_LIMIT = 240
+
+
+def _check_fix(text: str) -> str:
+    """The one short line the evidence check adds under the answer, or "" when it found nothing wrong. Only a reply
+    marked with CHECK_FIX counts: any other reply (NO_CHANGE, "I checked these, they're right: ...") stays hidden."""
+    for line in text.splitlines():
+        head = line.strip().lstrip("*-_#> ").strip()
+        if head.upper().startswith(CHECK_FIX):
+            fix = " ".join(head[len(CHECK_FIX):].replace("*", " ").split())
+            if len(fix) > CHECK_FIX_LIMIT:
+                fix = fix[:CHECK_FIX_LIMIT].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+            return fix
+    return ""
+
+
+class _HiddenUI:
+    """The UI while the turn runs a follow-up the user didn't ask for (the evidence check, the memory vault's receipt
+    reminder): its tool steps and text don't reach the chat (#1074); permission questions and the rest still do."""
+
+    _SILENT = frozenset({"stream_start", "stream_delta", "stream_reset", "stream_end", "thinking_delta",
+                         "tool_start", "tool_end"})
+
+    def __init__(self, base: Any):
+        self.base = base
+
+    def __getattr__(self, name: str) -> Any:
+        if name in self._SILENT:
+            return lambda *a, **k: None
+        return getattr(self.base, name)
 
 # Reply that reports a result: the evidence check runs only on these (so there is no extra model call on every reply)
 _CLAIM_RX = re.compile(
@@ -993,6 +1026,7 @@ class Agent:
         checking = False  # after the evidence-check note: the model's work is not streamed, only a real correction shows
         check_from = 0
         answered = ""  # the answer given before the evidence-check reminder
+        kasa_from = 0  # where the memory vault's reminder went: its round is hidden and leaves the history (#1074)
         self._turn_start = len(self.messages) - 1
         self.stats["turns"] += 1
         stop_hooks = 3  # the Stop hook can send the agent back at most this many times (no endless loop)
@@ -1007,13 +1041,16 @@ class Agent:
             for _step in range(steps):
                 if self.cancel.is_set():
                     raise Cancelled
-                self._drain_inbox()
+                if self._drain_inbox() and (checking or kasa_from):
+                    # The user wrote while a hidden follow-up ran: the reply to them is a normal answer.
+                    checking, kasa_from = False, 0
                 self._early_clear()
                 self._maybe_compact()
                 self._prune_images()
                 self._shrink_old_outputs()
                 sink.parts.clear()
-                if not checking:
+                hidden = checking or bool(kasa_from)
+                if not hidden:
                     self.ui.stream_start()
                 sent = len(self.messages)
                 sink.first_at = 0.0
@@ -1022,7 +1059,7 @@ class Agent:
                 self._cache_before(specs)
                 try:
                     res = self._interruptible(self.router.chat, self.role, list(self.messages), tools=specs,
-                                              stream=sink if self.stream and not checking else None,
+                                              stream=sink if self.stream and not hidden else None,
                                               cache=self._cache_hint())
                 except AllProvidersFailed as e:
                     # If the remaining models' context is too small for the conversation: compact enough to fit that model and try once more.
@@ -1031,13 +1068,13 @@ class Agent:
                         self._lean = True  # even the tool definitions fill the narrow model: send short definitions
                     if not room or not self._maybe_compact(force=True, limit=room):
                         raise
-                    if not checking:
+                    if not hidden:
                         self.ui.stream_start()
                     sent = len(self.messages)
                     specs = self._specs()
                     self._cache_before(specs)
                     res = self._interruptible(self.router.chat, self.role, list(self.messages), tools=specs,
-                                              stream=sink if self.stream and not checking else None,
+                                              stream=sink if self.stream and not hidden else None,
                                               cache=self._cache_hint())
                 self._count_call(res, t_call, sink.first_at)
                 self._cache_after(res)
@@ -1053,32 +1090,43 @@ class Agent:
                 pt = int((res.usage or {}).get("prompt_tokens") or 0)
                 self._last_prompt = (pt, sent, self.messages[sent - 1]) if pt else None
                 confirmed = False
-                if checking and not msg.get("tool_calls"):
-                    # The answer after the evidence check: shown only when it really corrects something (#966).
-                    text = str(msg.get("content") or "").strip()
+                if kasa_from and not msg.get("tool_calls"):
+                    # The reply to the vault's receipt or knowledge reminder ("no separate knowledge note is needed",
+                    # "I wrote the receipt") is bookkeeping (#1074): it, the note and its steps leave the history, and
+                    # the turn ends on the answer the user saw. The vault itself keeps what was written.
+                    del self.messages[kasa_from:]
+                    kasa_from = 0
+                    sink.parts.clear()
+                    msg = {"role": "assistant", "content": final}
+                    confirmed = True
+                elif checking and not msg.get("tool_calls"):
+                    # The answer after the evidence check: shown only when it found a real mistake (#966, #1074), as
+                    # one short line under the answer, never as a message that repeats the answer.
                     checking = False
-                    if text.strip(" .`*\"'").upper() == CHECK_OK or not text:
-                        # Confirmed (or nothing to add): the check's note, its tool steps and this reply leave the
-                        # history, so the turn ends on the answer the user saw.
+                    fix = _check_fix(str(msg.get("content") or ""))
+                    if not fix:
+                        # Confirmed (or nothing marked wrong): the check's note, its tool steps and this reply leave
+                        # the history, so the turn ends on the answer the user saw.
                         del self.messages[check_from:]
+                        sink.parts.clear()
+                        final = answered
+                        answered = ""
+                        msg = {"role": "assistant", "content": final}  # what the end-of-turn steps below look at
                         confirmed = True
-                    else:  # a real correction: shown as the addition to the answer
+                    else:  # a real mistake: one line added to the answer
+                        msg = {**msg, "content": _("Correction: {fix}", fix=fix)}
                         self.ui.stream_start()
                         if self.stream:
-                            self.ui.stream_delta(text)
-                if confirmed:
-                    sink.parts.clear()
-                    final = answered
-                    answered = ""
-                    msg = {"role": "assistant", "content": final}  # what the end-of-turn steps below look at
-                else:
-                    if not self.stream and msg.get("content") and not checking:
+                            self.ui.stream_delta(msg["content"])
+                        hidden = False
+                if not confirmed:
+                    if not self.stream and msg.get("content") and not hidden:
                         self.ui.stream_delta(msg["content"])
                     self.messages.append(msg)
                     sink.parts.clear()  # the text is in the history now: if interrupted, don't add it again as "[durduruldu]" (stopped)
-                    if not checking:
+                    if not hidden:
                         self.ui.stream_end(msg.get("content") or "", f"{res.provider}:{res.model}")
-                    if msg.get("content") and not checking:  # the check's own steps never become the answer
+                    if msg.get("content") and not hidden:  # a hidden round's own steps never become the answer
                         final = cut_text + msg["content"]
                 if (not confirmed and not msg.get("tool_calls") and getattr(res, "finish", "") == "length"
                         and cutoffs < MAX_CUTOFFS):
@@ -1094,6 +1142,7 @@ class Agent:
                         back = self._kasa_stop(kasa_stops < KASA_STOPS)
                         if back:
                             kasa_stops -= 1
+                            kasa_from = len(self.messages)
                             self.messages.append({"role": "user", "content": NUDGE_PREFIX + back, "_nudge": True})
                             continue
                     if stop_hooks and self.hooks.has("Stop") and not self.is_child:
@@ -1124,7 +1173,14 @@ class Agent:
                     continue
                 self._turn_tools.update(c["function"]["name"] for c in msg["tool_calls"])
                 t_tools = time.monotonic()
-                self._run_tools(msg["tool_calls"])
+                if hidden:  # a hidden round's steps don't show in the chat; permission questions still do
+                    shown, self.ui = self.ui, _HiddenUI(self.ui)
+                    try:
+                        self._run_tools(msg["tool_calls"])
+                    finally:
+                        self.ui = shown
+                else:
+                    self._run_tools(msg["tool_calls"])
                 self.stats["tool_s"] += time.monotonic() - t_tools
                 if self.end_turn:
                     return final
@@ -1529,9 +1585,11 @@ class Agent:
                 + "; ".join(bad[:5]) + ". Verify them with a tool now if you can.\n"
                 "The user does NOT see this note and didn't write it; your previous answer is still on screen. "
                 f"If your tools confirm the answer, reply with exactly {CHECK_OK} and nothing else: nothing is shown "
-                "to the user. Only if something in the answer was wrong or cannot be confirmed, write a short "
-                "correction in the user's language, starting with the word for 'Correction:', saying which part is "
-                "wrong or not certain. Don't answer the note, don't mention this check, don't repeat the answer.")
+                "to the user. Only if something in the answer is actually wrong (a step that didn't happen, a file "
+                f"that isn't there, a different number or state), reply with ONE line: {CHECK_FIX} followed by one "
+                "short sentence in the user's language saying what is wrong and what is right. Only that sentence "
+                "is shown, under your answer. Don't answer the note, don't mention this check, don't repeat the "
+                "answer, don't list what you confirmed.")
 
     def stop(self) -> None:
         """Stop the current turn from another thread (e.g. the Durdur (Stop) button in the app). Does not wait

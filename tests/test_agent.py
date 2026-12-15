@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from alice.agent import Agent, NullUI, parse_args
+from alice.i18n import _
 from alice.permissions import Permissions
 from alice.providers.router import Router
 from alice.tools import ToolContext, all_tools
@@ -295,13 +296,13 @@ def test_claim_without_evidence_is_sent_back_once(workdir):
     script = [tool_call("list_dir", {"path": "."}),
               "Sonora-Setup.exe indirildi, kurulum hazır.",  # the tool result is an empty folder: nothing backs this
               '{"unsupported": ["Sonora-Setup.exe indirildi"]}',  # the fast model's verdict
-              "Düzeltme: klasörde Sonora-Setup.exe yok; indirmeyi doğrulayamadım."]
+              "WRONG: klasörde Sonora-Setup.exe yok; indirmeyi doğrulayamadım."]
     agent, provs, ui = make_agent(script, workdir, verify_claims=True)
     out = agent.run_turn("sonorayı indir")
     # The correction is added after the original answer instead of replacing it: turns with no real answer, like
     # "selam" -> "Haklısın, doğrulayamadım" (you're right, I couldn't verify it), were being saved to memory.
     assert out == ("Sonora-Setup.exe indirildi, kurulum hazır.\n\n"
-                   "Düzeltme: klasörde Sonora-Setup.exe yok; indirmeyi doğrulayamadım.")
+                   + _("Correction: {fix}", fix="klasörde Sonora-Setup.exe yok; indirmeyi doğrulayamadım."))
     nudge = [m for m in agent.messages if m.get("_nudge")]
     assert len(nudge) == 1 and "no basis" in nudge[0]["content"] and "Sonora-Setup.exe indirildi" in nudge[0]["content"]
     assert "does NOT see this note" in nudge[0]["content"]  # no "Haklısın" (you're right) reply to it
@@ -346,12 +347,25 @@ def test_a_check_that_confirms_the_answer_shows_nothing(workdir, stream):
     assert all("NO_CHANGE" not in e[1] for e in ui.events)
 
 
-@pytest.mark.parametrize("reply", ["NO_CHANGE, but the file is 1.2 MB, not 2.1", "Correction: it is 1.2 MB."])
-def test_a_check_reply_that_is_not_exactly_no_change_is_shown(workdir, reply):
+@pytest.mark.parametrize("reply", ["WRONG: it is 1.2 MB, not 2.1.", "**WRONG:** it is 1.2 MB, not 2.1.",
+                                   "wrong: it is 1.2 MB, not 2.1.\nI looked at the listing again."])
+def test_a_check_reply_marked_wrong_adds_one_line(workdir, reply):
+    """#1074: a real mistake is one short line under the answer, whatever the model writes after it."""
     script = [tool_call("list_dir", {"path": "."}), "Dosya 2.1 MB, kuruldu.", '{"unsupported": ["2.1 MB"]}', reply]
     agent, provs, ui = _check_agent(script, workdir)
-    assert agent.run_turn("kur") == "Dosya 2.1 MB, kuruldu.\n\n" + reply
-    assert ("end", reply) in ui.events
+    line = _("Correction: {fix}", fix="it is 1.2 MB, not 2.1.")
+    assert agent.run_turn("kur") == "Dosya 2.1 MB, kuruldu.\n\n" + line
+    assert ("end", line) in ui.events
+
+
+@pytest.mark.parametrize("reply", ["NO_CHANGE, all confirmed", "Correction: I checked these and they are right.",
+                                   "Düzeltme: Bunları kendim kontrol ettim, doğrular."])
+def test_a_check_reply_without_the_mistake_marker_is_not_shown(workdir, reply):
+    """#1074: the model confirmed the answer but wrote a whole "Correction:" message that repeated it."""
+    script = [tool_call("list_dir", {"path": "."}), "Dosya 2.1 MB, kuruldu.", '{"unsupported": ["2.1 MB"]}', reply]
+    agent, provs, ui = _check_agent(script, workdir)
+    assert agent.run_turn("kur") == "Dosya 2.1 MB, kuruldu."
+    assert all(reply not in str(e[1]) for e in ui.events)
 
 
 def test_the_checks_own_tool_steps_never_become_the_answer(workdir):
