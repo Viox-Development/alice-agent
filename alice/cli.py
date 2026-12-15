@@ -6,7 +6,9 @@
   alice init [--force]       create config.toml, .env, and personality.md under ~/.alice
   alice eval [--add|--from-log N]   test set from real conversations: fixed or broken
   alice setup google         Google Calendar + Gmail setup wizard (step-by-step, opens pages on its own)
-  alice doctor               test keys, models, and optional dependencies
+  alice doctor [--json]      test keys, models, and optional dependencies (--json: for bug reports, no keys)
+  alice config get|set|list  read and change settings in config.toml (secrets are shown as ***)
+  alice completion bash|zsh|powershell   shell completion script for the alice command
   alice models [--refresh] [--write]  benchmark/rank free models live; --write sets roles to auto
   alice reflex "goal"        run Jev/System One reflex loop standalone
   alice app                  open desktop application
@@ -629,6 +631,24 @@ def _doctor_update(cfg: Config) -> None:
                         version=__version__, local=info.local[:7], mode=mode))
 
 
+def _optional_components() -> tuple[tuple[str, str], ...]:
+    return (("mss", _("screenshots")), ("pyautogui", _("mouse/keyboard")),
+            ("pyperclip", _("clipboard, typing non-ASCII text")),
+            ("pygetwindow", _("window management (Windows/macOS)")), ("pywinauto", _("UI Automation (Windows)")),
+            ("playwright", _("browser")), ("webview", _("app window")), ("pystray", _("tray icon")),
+            ("sounddevice", _("microphone and audio playback")),
+            ("pynput", _("push-to-talk and quick bar shortcuts")))
+
+
+def doctor_json(cfg: Config) -> int:
+    """`alice doctor --json`: one JSON object on stdout for a bug report; keys masked, the home folder as ~."""
+    from alice.doctor import report
+
+    data = report(cfg, package_version(), Path.cwd(), optional=[m for m, _why in _optional_components()])
+    sys.stdout.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    return 0
+
+
 def doctor(cfg: Config) -> int:
     router = Router(cfg, max_wait=0)
     console.print(_("[bold]ALICE home:[/] {home}  config: {path}", home=alice_home(), path=cfg.path or _("(default)")))
@@ -671,12 +691,7 @@ def doctor(cfg: Config) -> int:
                       + (f"  [dim]→ {escape(c.fix)}[/]" if c.fix and c.status != "ok" else ""))
 
     console.print(_("[bold]Optional components:[/]"))
-    for mod, why in (("mss", _("screenshots")), ("pyautogui", _("mouse/keyboard")),
-                     ("pyperclip", _("clipboard, typing non-ASCII text")),
-                     ("pygetwindow", _("window management (Windows/macOS)")), ("pywinauto", _("UI Automation (Windows)")),
-                     ("playwright", _("browser")), ("webview", _("app window")), ("pystray", _("tray icon")),
-                     ("sounddevice", _("microphone and audio playback")),
-                     ("pynput", _("push-to-talk and quick bar shortcuts"))):
+    for mod, why in _optional_components():
         ok = importlib.util.find_spec(mod) is not None
         hint = "" if ok else f"  [dim]{escape(install_hint(mod))}[/]"
         console.print(f"  {'[green]✓[/]' if ok else '[red]✗[/]'} {mod:<12} {why}{hint}")
@@ -995,7 +1010,7 @@ def package_version() -> str:
 # -------------------------------------------------------------- subcommands
 SUBCOMMANDS = ("init", "doctor", "models", "reflex", "app", "shortcut", "core", "rules", "tasks", "voice", "quick",
                "dcs", "watch", "phone", "notes", "brief", "report", "plugins", "update", "connect", "feeds",
-               "log", "setup", "eval", "hud", "vision", "night", "timeline", "relay")
+               "log", "setup", "eval", "hud", "vision", "night", "timeline", "relay", "config", "completion")
 
 # Subcommands without own argparse: shows this text instead of running `alice <command> --help`
 # (e.g. prevent `alice phone --help` from opening bridge and waiting, `alice notes --help` listing notes).
@@ -1006,6 +1021,7 @@ _SUB_DOCS: dict[str, tuple[str, str | None]] = {
     "watch": ("alice.app.phone", "watch_cmd"), "phone": ("alice.app.phone", "phone_cmd"),
     "dcs": ("alice.sims.dcs", "dcs_cmd"), "relay": ("alice.app.relay", "relay_cmd"), "vision": ("alice.sims.vision", None),
     "night": ("alice.night", None), "timeline": ("alice.timeline", None), "plugins": ("alice.plugins", "plugins_cmd"), "quick": ("", None),
+    "config": ("alice.config_cli", None), "completion": ("alice.completion", None),
 }
 
 _HELP_ARGS = ("-h", "--help", "help")
@@ -1080,6 +1096,23 @@ def _main_parser() -> TrArgumentParser:
     ap.add_argument("--version", action="version", version=f"alice {package_version()}",
                     help=_("show the version and exit"))
     return ap
+
+
+def completion_cmd(argv: list[str]) -> int:
+    """`alice completion <bash|zsh|powershell>`: print the completion script, built from SUBCOMMANDS."""
+    from alice import completion
+    from alice.config_cli import ACTIONS
+
+    shell = argv[0].lower() if len(argv) == 1 else ""
+    if shell not in completion.SHELLS:
+        print(_("usage: alice completion <{shells}>", shells="|".join(completion.SHELLS)), file=sys.stderr)
+        if argv:
+            print(_("unknown shell: {shell}", shell=" ".join(argv)), file=sys.stderr)
+        return 2
+    options = [o for a in _main_parser()._actions for o in a.option_strings if o.startswith("--")]
+    second = {"completion": completion.SHELLS, "config": ACTIONS}
+    sys.stdout.write(completion.script(shell, SUBCOMMANDS, options, second))
+    return 0
 
 
 def _reflex_parser() -> TrArgumentParser:
@@ -1174,9 +1207,17 @@ def _dispatch(argv: list[str]) -> int:
     if cmd == "update":
         return update_cmd(argv[1:])
     if cmd == "doctor":
-        TrArgumentParser(prog="alice doctor", description=_("Sends a test request to each provider, tries the decision engine and shows the missing "
-                                       "optional packages.")).parse_args(argv[1:])
-        return doctor(load_config())
+        dp = TrArgumentParser(prog="alice doctor", description=_("Sends a test request to each provider, tries the decision engine and shows the missing "
+                                       "optional packages."))
+        dp.add_argument("--json", action="store_true",
+                        help=_("print one JSON object for a bug report (no keys, the home folder as ~)"))
+        return doctor_json(load_config()) if dp.parse_args(argv[1:]).json else doctor(load_config())
+    if cmd == "config":
+        from alice.config_cli import config_cmd
+
+        return config_cmd(argv[1:])
+    if cmd == "completion":
+        return completion_cmd(argv[1:])
     if cmd == "models":
         mp = TrArgumentParser(prog="alice models", description=_("Measure and rank the free models live "
                                                                       "(the result goes to ~/.alice/models.json)."))

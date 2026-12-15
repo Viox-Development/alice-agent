@@ -264,6 +264,7 @@ skip it and use only API keys, or any provider you like.
 
 ```bash
 alice doctor          # test every provider, the decision engine, and missing packages
+alice doctor --json   # the same as one JSON object, for a bug report (no keys in it)
 alice app             # open the desktop app
 alice                 # or start the terminal REPL
 ```
@@ -285,6 +286,14 @@ Other commands: `alice voice`, `alice phone`, `alice watch`, `alice connect`, `a
 `alice brief`, `alice report`, `alice log`, `alice hud`, `alice timeline`, `alice night`, `alice relay`,
 `alice plugins`, `alice reflex`, `alice dcs`, `alice eval`. Every command accepts `--help`. More in
 [docs/guide/terminal.md](docs/guide/terminal.md).
+
+Shell completion for the `alice` command:
+
+```bash
+eval "$(alice completion bash)"                          # bash: add it to ~/.bashrc
+source <(alice completion zsh)                           # zsh: add it to ~/.zshrc, after compinit
+alice completion powershell | Out-String | Invoke-Expression   # PowerShell: add it to $PROFILE
+```
 
 In the REPL: `/help`, `/plan`, `/mode plan|ask|auto|yolo` (or Shift+Tab), `/model`, `/think`, `/memory`, `/mcp`,
 `/tools`, `/usage`, `/sessions`, `/resume`, `/rewind`, `/compact`, `/update`.
@@ -323,6 +332,8 @@ require_green_ci = true
 ## Configuration
 
 Everything lives in `~/.alice/` (`config.toml`, `.env`, sessions, memory, projects); set `ALICE_HOME` to move it.
+`alice config get agent.permission_mode`, `alice config set core.interval 30` and `alice config list [section]`
+read and change `config.toml` from the command line (values whose key looks secret are shown as `***`).
 A project's `ALICE.md` (or `CLAUDE.md` / `AGENTS.md`) is read as project instructions.
 
 ```toml

@@ -76,6 +76,71 @@ def _direct(stmt):
     return {n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
 
 
+_JUMPS = (ast.Return, ast.Raise, ast.Continue, ast.Break)
+_EVERYTHING = None  # a block that never falls through to the next statement: it does not limit what is set after it
+
+
+def _certain_block(block):
+    """Names certainly set when execution falls through the end of the block, or _EVERYTHING when it never does."""
+    names = set()
+    for stmt in block:
+        if isinstance(stmt, _JUMPS):
+            return _EVERYTHING
+        if isinstance(stmt, _SIMPLE):
+            names |= _direct(stmt)
+        else:
+            more = _certain_compound(stmt)
+            if more is _EVERYTHING:
+                return _EVERYTHING
+            names |= more
+    return names
+
+
+def _all_of(*blocks):
+    """What every one of these ways through sets."""
+    found = _EVERYTHING
+    for block in blocks:
+        names = _certain_block(block)
+        if names is not _EVERYTHING:
+            found = set(names) if found is _EVERYTHING else found & names
+    return found
+
+
+def _irrefutable(case):
+    """`case _:` or `case name:` with no guard: it matches whatever is left."""
+    pattern = case.pattern
+    while isinstance(pattern, ast.MatchAs) and pattern.pattern is not None:
+        pattern = pattern.pattern
+    return case.guard is None and isinstance(pattern, ast.MatchAs) and pattern.pattern is None
+
+
+def _certain_compound(stmt):
+    """Names a compound statement certainly sets when execution goes on after it. Only when every way through sets a
+    name does it count; a loop's body may not run at all, so loops count for nothing. Being too sure would make a name
+    a keyword default while it is still unset, and making the function would then raise NameError."""
+    found = set()
+    if isinstance(stmt, ast.If) and stmt.orelse:
+        found = _all_of(stmt.body, stmt.orelse)
+    elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+        found = _certain_block(stmt.body)
+        if found is not _EVERYTHING:
+            found = found | {n.id for item in stmt.items if item.optional_vars is not None
+                             for n in ast.walk(item.optional_vars) if isinstance(n, ast.Name)}
+    elif isinstance(stmt, (ast.Try, getattr(ast, "TryStar", ast.Try))):
+        # Without handlers an exception leaves the statement, so only the body (and else) running to the end goes on.
+        # A handler starts after any part of the body, so it has to set the name itself; its `as` name is deleted.
+        found = _all_of(stmt.body + stmt.orelse, *(h.body for h in stmt.handlers))
+        if found is not _EVERYTHING:
+            found = found - {h.name for h in stmt.handlers if h.name}
+        final = _certain_block(stmt.finalbody)
+        if final is _EVERYTHING:
+            return _EVERYTHING
+        found = final if found is _EVERYTHING else found | final
+    elif isinstance(stmt, ast.Match) and stmt.cases and _irrefutable(stmt.cases[-1]):
+        found = _all_of(*(c.body for c in stmt.cases))
+    return found
+
+
 class _Body:
     """What a loop body sets, worked out once: asking the whole body again for every function in it took minutes for a
     script of 40 KB."""
@@ -91,6 +156,10 @@ class _Body:
                 gone |= {n.id for n in ast.walk(stmt) if isinstance(n, ast.Name)}
             elif isinstance(stmt, _SIMPLE):
                 for name in _direct(stmt):
+                    self.first.setdefault(name, end)
+            elif not isinstance(stmt, _JUMPS):
+                # Every way through it sets these (all branches of an if/else, ...): set once it is over.
+                for name in _certain_compound(stmt) or ():
                     self.first.setdefault(name, end)
             blocks = [] if isinstance(stmt, _FUNCS) else [_Body(b) for b in _blocks(stmt)]
             if blocks:

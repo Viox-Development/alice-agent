@@ -110,7 +110,7 @@ def test_list_branches_merges_local_and_remote_and_survives_a_slow_fetch(work, m
 
     def slow(args, *a, **k):
         if args[0] == "fetch":
-            raise ToolError("git fetch 20 sn'de bitmedi")
+            raise ToolError("git fetch did not finish in 20 s")
         return real(args, *a, **k)
 
     monkeypatch.setattr(gh, "run_git", slow)

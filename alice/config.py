@@ -180,6 +180,11 @@ desktop_notifications = true
 # Permission mode of unattended ALICE in scheduled tasks and research rules.
 # Steps that need approval (dangerous commands in auto) are refused while unattended.
 task_permission_mode = "auto"
+# When one of these modes ends, one notification lists the notifications it muted (highest severity first).
+# [] = never.
+muted_summary_modes = ["flight"]
+# Sessions shorter than this many minutes get no summary.
+muted_summary_min_minutes = 5
 
 # Program lists of the modes (lowercase, process name). Policy fields can also be overridden:
 # min_severity (info|warn|critical), topics, voice, local_gpu.

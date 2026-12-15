@@ -260,11 +260,15 @@ class Store:
         rows = self._q("SELECT COALESCE(MAX(id), 0) FROM events", ())
         return int(rows[0][0]) if rows else 0
 
-    def events(self, since: float | None = None, kind: str | None = None, limit: int = 50) -> list[Event]:
+    def events(self, since: float | None = None, kind: str | None = None, limit: int = 50,
+               delivered: bool | None = None) -> list[Event]:
         sql = "SELECT id, ts, kind, title, body, severity, topic, delivered FROM events WHERE ts >= ?"
         args: list = [since or 0]
         if kind:
             sql += " AND kind = ?"
             args.append(kind)
+        if delivered is not None:  # False: only the muted ones
+            sql += " AND delivered = ?"
+            args.append(int(delivered))
         rows = self._q(sql + " ORDER BY ts DESC LIMIT ?", (*args, limit))
         return [Event(r[0], r[1], r[2], r[3], r[4], r[5], r[6], bool(r[7])) for r in rows]
