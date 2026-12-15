@@ -115,6 +115,28 @@ def test_composer_pill_rules_do_not_reach_the_one_tap_answers_in_the_chat():
     assert re.search(r'\[data-part="stock-answer-pills"\] \{[^}]*padding-top', css)
 
 
+def test_phone_archived_opens_the_tasks_marked_done_not_the_computer_screen():
+    """#986: the drawer's Archived opened Sessions and the computer (show("pc")) and listed nothing archived."""
+    import re
+
+    from alice.app.server import STATIC
+
+    js = (STATIC / "dm.js").read_text(encoding="utf-8")
+    page = (STATIC / "m.html").read_text(encoding="utf-8")
+    assert 'id="chArchived"' in page and 'id="chFilter"' in page
+    arch = re.search(r'\$\("#chArchived"\)\.addEventListener\("click", \(\) => \{([^}]*)\}', js)
+    assert arch and "dmArchived()" in arch.group(1) and 'show("pc")' not in arch.group(1)
+    # the filter button had nothing to filter and also opened the computer screen: it is hidden now
+    assert '$("#chFilter").hidden = true' in js and '$("#chFilter").addEventListener' not in js
+    # the page reads the archived tasks and keeps only the done ones, newest first
+    fn = js[js.index("function dmArchived()"):js.index("function dmSuggestPage(")]
+    assert 'api("/api/work?archived=1")' in fn and 't.state === "done"' in fn and "b.archived" in fn
+    assert "dmWorkPage(t)" in fn and "entry.refresh = draw" in fn
+    # a done task's page offers to bring it back
+    page_fn = js[js.index("function dmWorkPage(w)"):js.index("function dmArchived()")]
+    assert 'dmWorkAct("unarchive"' in page_fn and '_("Mark as not done")' in page_fn
+
+
 def test_a_local_skin_in_static_duet_replaces_our_stylesheet_and_icons(monkeypatch, tmp_path):
     # static/duet/head-<page>.html takes the place of alice-ui.css; skin-icons.json gives each icon span its glyph
     from alice.app import server
