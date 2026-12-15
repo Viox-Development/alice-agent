@@ -18,11 +18,14 @@ otherwise (or when no model answers) they go to the main chat's interface with t
 from __future__ import annotations
 
 import itertools
+import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 
+from alice.permissions import Permissions
 from alice.tools.base import ToolContext
 
 KEEP = 30  # subagents remembered per chat
@@ -50,6 +53,9 @@ class Sub:
     thread: threading.Thread | None = None
     history: list[dict[str, str]] = field(default_factory=list)  # [{"q": request, "a": result}]
     history_messages: list[dict[str, Any]] = field(default_factory=list)  # from disk: conversation (excluding system)
+    setup: list[str] = field(default_factory=list)  # what start() chose for it (model, mode, folder), for the result
+    options: dict[str, Any] = field(default_factory=dict)  # the picked options, to rebuild it the same way
+    workdir: str = ""  # its own working folder (cwd or worktree); empty: the parent's
 
     def snapshot(self) -> dict[str, Any]:
         now = self.ended or time.time()
@@ -96,8 +102,10 @@ class SubUI:
     def ask_permission(self, name: str, summary: str, risk: str) -> str:
         from alice import child_permissions
 
+        own = getattr(getattr(self.sub.child, "permissions", None), "mode", "")
         return child_permissions.answer(self.parent, self, f"subagent {self.sub.id} · {self.sub.label}",
-                                        self.sub.prompt, name, summary, risk, lambda: self._ask_user(name, summary, risk))
+                                        self.sub.prompt, name, summary, risk, lambda: self._ask_user(name, summary, risk),
+                                        child_mode=own if isinstance(own, str) else "")
 
     def _ask_user(self, name: str, summary: str, risk: str) -> str:
         ask = getattr(self.parent_ui, "ask_permission", None)
@@ -172,12 +180,27 @@ def _make_ui(sub: Sub, parent: Any, ctx: ToolContext) -> SubUI:
 
 
 def start(parent: Any, ctx: ToolContext, prompt: str, kind: str = "", label: str = "", background: bool = False,
-          max_steps: int | None = None) -> Sub:
+          max_steps: int | None = None, options: "Options | None" = None) -> Sub:
+    opts = options or Options()
+    opts.check()
     with _state_lock:
         sub_id = _next_id(ctx)
     sub = Sub(id=sub_id, label=(label or kind or prompt.split("\n")[0])[:48].strip() or "alt ajan",
               prompt=prompt, kind=kind, background=background)
-    sub.child, steps = build_child(parent, kind, _make_ui(sub, parent, ctx), child_context(ctx))
+    cctx = child_context(ctx)
+    sub.child, steps = build_child(parent, kind, _make_ui(sub, parent, ctx), cctx)  # an unknown kind opens no worktree
+    where = place(parent, ctx, sub_id, opts)
+    if where is not None:
+        cctx.cwd = where  # the child's own context: the parent's folder stays as it is
+    sub.setup = configure(parent, sub.child, sub_id, prompt, opts) + sub.setup
+    sub.options = {k: v for k, v in vars(opts).items() if k in ("model", "permission_mode", "thinking") and v}
+    if where is not None:
+        sub.workdir = str(where)
+        sub.setup.insert(0, f"works in {where}" + (f" (git worktree, branch {opts.branch})" if opts.branch else ""))
+        prompt = (f"(Your working folder is {where}"
+                  + (f", a git worktree on branch {opts.branch}: commit your changes there before you finish"
+                     if opts.branch else "")
+                  + "; it replaces the working directory named in your instructions.)\n\n" + prompt)
     sub.max_steps = int(max_steps or steps)
     with _state_lock:
         subs = registry(ctx)
@@ -186,6 +209,161 @@ def start(parent: Any, ctx: ToolContext, prompt: str, kind: str = "", label: str
             subs.pop(old, None)
     _go(ctx, sub, prompt)
     return sub
+
+
+MODE_ORDER = {"plan": 0, "ask": 1, "auto": 2, "yolo": 3}
+
+
+def capped(mode: str, ceiling: str) -> str:
+    """`mode`, but never more permissive than `ceiling` (a child of an auto parent can't run in yolo)."""
+    if ceiling not in MODE_ORDER:
+        return mode
+    return mode if MODE_ORDER.get(mode, 3) <= MODE_ORDER[ceiling] else ceiling
+
+
+class ChildPermissions(Permissions):
+    """A child's own permission mode, capped by its parent's mode as it is now: when the user lowers the parent's mode
+    the child follows. Rules and session-long "always" answers stay the parent's."""
+
+    def __init__(self, parent: Permissions, mode: str):
+        super().__init__(mode, parent.rules)
+        self.parent = parent
+        self.always_allow = parent.always_allow
+
+    @property
+    def mode(self) -> str:
+        return capped(self._mode, self.parent.mode)
+
+    @mode.setter
+    def mode(self, value: str) -> None:
+        Permissions.mode.fset(self, value)  # type: ignore[attr-defined]
+
+
+@dataclass
+class Options:
+    """What the parent picks for a new subagent (#1005, #1006). Empty fields keep the parent's choice."""
+
+    model: str = ""  # "", small | medium | large (parent's family), auto (best for the job), a role or provider:model
+    permission_mode: str = ""  # plan | ask | auto | yolo, capped by the parent's mode
+    thinking: str = ""  # off ... max, default
+    cwd: str = ""  # a folder inside the parent's working folder
+    worktree: bool = False  # a new git worktree on its own branch
+    branch: str = ""  # set by place(): the worktree's branch
+
+    def check(self) -> None:
+        from alice.providers import thinking
+        from alice.tools.base import ToolError
+
+        if self.permission_mode and self.permission_mode not in MODE_ORDER:
+            raise ToolError(f"permission_mode must be one of {', '.join(MODE_ORDER)}")
+        if self.thinking and self.thinking not in thinking.LEVELS:
+            raise ToolError(f"thinking must be one of {', '.join(thinking.LEVELS)}")
+
+
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def place(parent: Any, ctx: ToolContext, sub_id: str, opts: Options) -> Path | None:
+    """The child's working folder, or None for the parent's. `cwd` must stay inside the parent's working folder unless
+    the parent runs in yolo: the permission checks count everything under the working folder as the project, so a
+    child started in the home folder would get to write anywhere in it. `worktree` opens a new git worktree (outside
+    the repository, under ~/.alice/worktrees) on its own branch, at the same subfolder."""
+    from alice.tools.base import ToolError
+
+    if not opts.cwd and not opts.worktree:
+        return None
+    root = Path(ctx.cwd).resolve()
+    where = ctx.resolve(opts.cwd) if opts.cwd else root
+    if not where.is_dir():
+        raise ToolError(f"cwd is not a folder: {where}")
+    mode = getattr(getattr(parent, "permissions", None), "mode", "")
+    if not _inside(where, root) and mode != "yolo":
+        raise ToolError(f"cwd must be inside the working folder ({root}); the user can widen this only by running "
+                        "ALICE in yolo")
+    if not opts.worktree:
+        return where
+    from alice.config import alice_home
+    from alice.team import _git
+
+    try:
+        r = _git(where, "rev-parse", "--show-toplevel", timeout=20)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise ToolError(f"worktree needs git: {e}") from e
+    if r.returncode != 0:
+        raise ToolError(f"worktree needs the folder to be in a git repository ({where})")
+    top = Path(r.stdout.strip()).resolve()
+    stamp = time.strftime("%m%d-%H%M%S")
+    opts.branch = f"alice/sub-{sub_id}-{stamp}"
+    tree = alice_home() / "worktrees" / f"{top.name}-{sub_id}-{stamp}"
+    tree.parent.mkdir(parents=True, exist_ok=True)
+    r = _git(top, "worktree", "add", "-b", opts.branch, str(tree), "HEAD")
+    if r.returncode != 0:
+        raise ToolError(f"could not open the worktree: {(r.stderr or r.stdout).strip()[:300]}")
+    return tree / where.relative_to(top)
+
+
+def _first(parent: Any) -> str:
+    """The first model of the parent's order: the one it uses when nothing served it yet in this chat."""
+    try:
+        return (list(parent.router.chain(parent.role)) or [""])[0]
+    except KeyError:
+        return ""
+
+
+def configure(parent: Any, child: Any, sub_id: str, prompt: str, opts: Options) -> list[str]:
+    """Give the child the picked permission mode, model and thinking level; returns lines for the task result."""
+    from alice.providers import picker
+    from alice.tools.base import ToolError
+
+    notes: list[str] = []
+    if opts.permission_mode:
+        ceiling = parent.permissions.mode
+        mode = capped(opts.permission_mode, ceiling)
+        child.permissions = ChildPermissions(parent.permissions, opts.permission_mode)
+        notes.append(f"permission mode {mode}" + (f" (asked for {opts.permission_mode}, capped at the parent's "
+                                                  f"{ceiling})" if mode != opts.permission_mode else ""))
+    if not opts.model and not opts.thinking:
+        return notes
+    router, role = child.router, f"sub:{sub_id}"
+    try:
+        own = list(router.chain(child.role))
+    except KeyError:
+        own = []
+    if opts.model:
+        want = opts.model.strip()
+        current = (getattr(parent.router, "last_ref", {}) or {}).get(parent.role) or _first(parent)
+        if want.lower() in picker.SIZES and current:
+            chain = picker.family_chain(router, current, want.lower(), prompt, fallback=own)
+        elif want.lower() == "auto":
+            domain = picker.classify(prompt)
+            chain = picker.chain_for(router, domain, fallback="fast" if domain == "light" else "brain")
+        else:
+            try:
+                chain = list(router.chain(want))
+            except KeyError:
+                raise ToolError(f"no model '{want}': use small, medium or large (the parent's family), auto, a role "
+                                "name (brain, fast...) or provider:model") from None
+        if not chain:
+            raise ToolError(f"no model available for '{want}'")
+        notes.append(f"model {chain[0]}" + (f" ({want})" if want != chain[0] else ""))
+    else:
+        chain = own
+    import copy
+
+    # Shallow copy (as custom agents do): clients, health and quota stay shared; the role mapping and thinking level
+    # are this child's alone, so they don't leak into the chat's model menu.
+    router = copy.copy(router)
+    router.role_overrides = {**router.role_overrides, role: chain}
+    if opts.thinking:
+        router.thinking_overrides = {**router.thinking_overrides, role: opts.thinking}
+        notes.append(f"thinking {opts.thinking}")
+    child.router, child.role = router, role
+    return notes
 
 
 def resume(ctx: ToolContext, sub_id: str, text: str, background: bool = False) -> Sub:
@@ -204,7 +382,12 @@ def resume(ctx: ToolContext, sub_id: str, text: str, background: bool = False) -
         try:
             if parent is None:
                 raise ToolError("the subagent can't be continued in this context")
-            sub.child, _ = build_child(parent, sub.kind, _make_ui(sub, parent, ctx), child_context(ctx))
+            cctx = child_context(ctx)
+            if sub.workdir and Path(sub.workdir).is_dir():
+                cctx.cwd = Path(sub.workdir)
+            sub.child, _ = build_child(parent, sub.kind, _make_ui(sub, parent, ctx), cctx)
+            if sub.options:  # the same model, mode and thinking level it started with
+                configure(parent, sub.child, sub.id, sub.prompt, Options(**sub.options))
         except Exception:
             sub.status = prev_status
             raise
@@ -275,6 +458,7 @@ def export(ctx: ToolContext) -> list[dict[str, Any]]:
     for s in list(registry(ctx).values()):
         msgs = list(s.child.messages[1:]) if s.child is not None else s.history_messages
         out.append({**s.snapshot(), "prompt": s.prompt, "result": s.result, "max_steps": s.max_steps,
+                    "options": s.options, "workdir": s.workdir,
                     "started": s.started, "ended": s.ended, "history": s.history[-10:],
                     "messages": strip_images(msgs[-MAX_SAVED_MESSAGES:], SAVED_IMAGE)})
     return out
@@ -300,6 +484,9 @@ def restore(ctx: ToolContext, rows: list[dict[str, Any]]) -> None:
                       history=[{"q": str(h.get("q", "")), "a": str(h.get("a", ""))}
                                for h in d.get("history") or [] if isinstance(h, dict)])
             sub.history_messages = [m for m in d.get("messages") or [] if isinstance(m, dict)]
+            opts = d.get("options") if isinstance(d.get("options"), dict) else {}
+            sub.options = {k: str(v) for k, v in opts.items() if k in ("model", "permission_mode", "thinking") and v}
+            sub.workdir = str(d.get("workdir") or "")
         except (TypeError, ValueError):
             continue
         subs[sub.id] = sub

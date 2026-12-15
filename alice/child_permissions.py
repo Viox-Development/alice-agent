@@ -12,6 +12,9 @@ Now the parent's current permission mode decides where the question goes:
   outward and that the user's request did not cover. If no model can answer, the user is asked as before.
 * ask and plan: the user chose to approve steps themselves, so the question goes to the user.
 
+A child the parent started in ask mode on purpose (``task permission_mode=ask``) gets its steps judged by the parent's
+model even when the parent runs in yolo.
+
 ``[agent] child_permissions = "user"`` keeps the old behaviour: every question goes to the user.
 """
 
@@ -55,14 +58,17 @@ def _setting(parent: Any) -> str:
     return str(value or "parent").strip().lower()
 
 
-def route(parent: Any) -> str:
-    """Where a child's question goes: ALLOW (no question), "model" (the parent's model decides) or USER."""
+def route(parent: Any, child_mode: str = "") -> str:
+    """Where a child's question goes: ALLOW (no question), "model" (the parent's model decides) or USER. A child the
+    parent started in ask mode on purpose (task permission_mode=ask) is not waved through by a yolo parent: its steps
+    go to the parent's model."""
     if parent is None or _setting(parent) == USER:
         return USER
     mode = _mode(parent)
+    has_model = getattr(parent, "router", None) is not None
     if mode == "yolo":
-        return ALLOW
-    if mode == "auto" and getattr(parent, "router", None) is not None:
+        return "model" if child_mode == "ask" and has_model else ALLOW
+    if mode == "auto" and has_model:
         return "model"
     return USER
 
@@ -102,12 +108,12 @@ def ask_model(parent: Any, who: str, task: str, tool: str, summary: str, risk: s
 
 
 def answer(parent: Any, ui: Any, who: str, task: str, tool: str, summary: str, risk: str,
-           ask_user: Callable[[], str]) -> str:
+           ask_user: Callable[[], str], child_mode: str = "") -> str:
     """The answer to a child's permission question ("y", "n" or the user's own answer). When the parent answered, the
     reason is left on `ui.parent_note` so the child's denial says who denied it and why (the agent reads and clears
     it)."""
     ui.parent_note = ""
-    where = route(parent)
+    where = route(parent, child_mode)
     if where == ALLOW:
         ui.parent_note = "the parent agent runs in yolo"
         return "y"

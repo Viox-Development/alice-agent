@@ -34,6 +34,21 @@ leaves your computer.
 Answering `a` to an approval question allows that tool for the rest of the session (except dangerous patterns). The
 desktop app's approval card also offers "always in this project", which writes a rule to `.alice/permissions.toml`.
 
+## Agents ALICE starts ask ALICE first
+
+Subagents (`task`), project agents (`team`) and workflow agents bring their permission questions to ALICE before they
+come to you, so background work doesn't stop while you are away:
+
+| ALICE's mode | A child's question |
+|---|---|
+| `yolo` | passes (deny rules still apply); a child ALICE started in `ask` on purpose goes to ALICE's model |
+| `auto` | ALICE's model answers allow or deny with a reason, and shows it in the chat; a step that can't be undone or goes outward and that you didn't ask for comes to you |
+| `ask`, `plan` | comes to you |
+
+If no model can answer, the question comes to you. `child_permissions = "user"` under `[agent]` sends every question to
+you, as before. A child's own `permission_mode` (see the `task` tool) is never more permissive than ALICE's current mode,
+and follows it when you lower it.
+
 ## Why auto is the default
 
 Full access is convenient, but a free model that misunderstands and deletes the wrong folder can't be undone; `auto`
