@@ -518,7 +518,7 @@ class RealtimeSession:
                  # Discord/game (single_turn): after the first answer the server no longer answers on its own; every
                  # later sentence in the session goes through the same Jev check. On 30 Nov friends' "Stay blessed"
                  # and "DoorDash" reached the open session, were answered and DoorDash was opened.
-                 "gating": check_addressed, "answered_items": set(), "barge_wait": False}
+                 "gating": check_addressed, "answered_items": set(), "barge_wait": False, "was_playing": False}
         self.declined = False
         # think routes on what the user said, not on the live model's retelling (see _think).
         self._user_words = lambda: str(state["heard"]).strip()
@@ -620,7 +620,14 @@ class RealtimeSession:
                         # time, so the last chunk arrives long before; the session used to close as soon as the audio
                         # arrived, and the user's reply went to a new (context-free, slow) session.
                         touch()
+                        state["was_playing"] = True
                         continue
+                    if state["was_playing"]:
+                        # Playback ended since the last poll: start the window now. The last touch was at the poll
+                        # before, and a poll that came back late (a busy machine) counted the end of ALICE's own
+                        # speech as silence and closed the session early (#1009).
+                        state["was_playing"] = False
+                        touch()
                     if tool_thread is not None and tool_thread.is_alive():
                         # A tool/think is running: don't count silence. The session used to close after 12 s, and think's
                         # result went to the closed connection and was lost ("eee açacaktın" = well, you were going to open it).

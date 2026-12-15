@@ -276,23 +276,91 @@ def test_single_turn_waits_until_answer_is_played():
     assert out.closed_while_playing is False
 
 
-def test_idle_window_starts_after_assistant_stops_talking():
-    """Audio arrives faster than real time: count silence from when ALICE stops, not the last packet."""
-    ws = FakeWS([
+class FakeClock:
+    """A monotonic clock that only moves when the test says so (#1009: the real one made the idle test flaky)."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+class ClockedWS(FakeWS):
+    """Like FakeWS, but an empty recv(timeout) waits that long on the fake clock. `stalls` maps a recv number to a
+    longer wait: a loaded runner that doesn't get the CPU back for a while."""
+
+    def __init__(self, events, clock, stalls=None):
+        super().__init__(events)
+        self.clock, self.stalls, self.waits = clock, dict(stalls or {}), 0
+
+    def recv(self, timeout=None):
+        if self.events:
+            return super().recv(timeout)
+        self.waits += 1
+        self.clock.now += self.stalls.get(self.waits, timeout or 0)
+        raise TimeoutError()
+
+
+class ClockedOut(RecordingOut):
+    """Plays incoming audio for `secs` on the fake clock after put(); remembers when playback ended."""
+
+    def __init__(self, clock, secs):
+        super().__init__()
+        self.clock, self.secs, self.until = clock, secs, 0.0
+        self.closed_at = None
+        self.closed_while_playing = None
+
+    @property
+    def playing(self):
+        return self.clock() < self.until
+
+    @playing.setter
+    def playing(self, value):
+        pass
+
+    def put(self, pcm):
+        super().put(pcm)
+        self.until = self.clock() + self.secs
+
+    def close(self):
+        self.closed_at = self.clock()
+        self.closed_while_playing = self.playing
+
+
+def _clocked_session(monkeypatch, secs, idle, stalls=None):
+    clock = FakeClock()
+    monkeypatch.setattr(live_chatgpt, "time", NS(monotonic=clock, sleep=time.sleep))
+    ws = ClockedWS([
         {"type": "session.created"},
         {"type": "response.output_audio.delta", "delta": base64.b64encode(b"\x01\x02" * 12).decode()},
         {"type": "response.done", "response": {"status": "completed"}},
-    ])
-    out = TimedOut(0.8)
-    s = make_session(live_idle=0.3)
+    ], clock, stalls)
+    out = ClockedOut(clock, secs)
+    s = make_session(live_idle=idle)
     s._connect = lambda url, secret: ws
     s._secret = lambda: "test-secret"  # noqa: SLF001
     s._out_factory = lambda: out
-    t0 = time.monotonic()
+    return s, out, ws
+
+
+def test_idle_window_starts_after_assistant_stops_talking(monkeypatch):
+    """Audio arrives faster than real time: count silence from when ALICE stops, not the last packet."""
+    s, out, _ = _clocked_session(monkeypatch, secs=0.8, idle=0.3)
     s.converse("selam", queue.Queue(), threading.Event())
-    elapsed = time.monotonic() - t0
-    assert elapsed >= 0.8 + 0.3 - 0.05  # playback + full silence window
     assert out.closed_while_playing is False
+    # The full silence window after playback, give or take one 0.05 s poll.
+    assert out.until + 0.3 < out.closed_at <= out.until + 0.3 + 0.1
+
+
+def test_idle_window_is_not_shortened_by_a_slow_poll(monkeypatch):
+    """A poll that comes back late (a busy runner) must not count the end of ALICE's speech as silence (#1009)."""
+    # Playback ends at +0.8 s; poll number 15 (at +0.7 s) takes 0.35 s, so the next look is at +1.05 s, past the
+    # end of playback and more than live_idle after the last poll that saw ALICE talking.
+    s, out, _ = _clocked_session(monkeypatch, secs=0.8, idle=0.3, stalls={15: 0.35})
+    s.converse("selam", queue.Queue(), threading.Event())
+    assert out.closed_while_playing is False
+    assert out.closed_at > out.until + 0.3  # the window starts when playback ends, not at the last poll before it
 
 
 def test_hush_still_cuts_immediately():
