@@ -11,6 +11,8 @@ CORS preflight; Host header checks also prevent DNS rebinding.
 from __future__ import annotations
 
 import base64
+import gzip
+import hashlib
 import json
 import os
 import re
@@ -61,6 +63,60 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';
 # preview stayed blank. Only the page itself can generate blob: URLs.
 # worker-src blob: G2Plot (Memory charts) starts its label-layout worker from a blob: URL; without it the
 # browser blocked the worker on load.
+
+
+# Static files the server may compress: text formats only (fonts, PNG and WebP are already compressed).
+_COMPRESSIBLE = ("text/", "image/svg+xml", "application/json", "application/manifest+json")
+# Smaller bodies fit in one packet anyway; compressing them costs time and saves nothing.
+_GZIP_MIN = 1400
+# name -> (mtime_ns, size, etag, raw, gzipped or None). Every page load asked for ~1.6 MB of scripts and styles
+# with no-store, so the browser and the phone WebView downloaded all of it again each time. Now each file is read
+# and compressed once per change on disk, and a reload with the same ETag gets an empty 304.
+_STATIC_CACHE: dict[str, tuple[int, int, str, bytes, bytes | None]] = {}
+_STATIC_LOCK = threading.Lock()
+
+
+def _static_entry(name: str, ctype: str) -> tuple[str, bytes, bytes | None]:
+    """ETag, bytes and gzipped bytes (None if not worth it) of static/<name>; re-read only when the file changes,
+    so an edit to a static file still shows on the next load. Only names of STATIC_FILES are served: the path is
+    built from the list's own entry, never from the requested text."""
+    known = next((k for k in STATIC_FILES if k == name), None)
+    if known is None:
+        raise KeyError(name)
+    name = known
+    f = STATIC / known
+    st = f.stat()
+    with _STATIC_LOCK:
+        hit = _STATIC_CACHE.get(name)
+    if hit is not None and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+        return hit[2], hit[3], hit[4]
+    raw = f.read_bytes()
+    etag = '"' + hashlib.blake2b(raw, digest_size=12).hexdigest() + '"'
+    packed = None
+    if ctype.startswith(_COMPRESSIBLE) and len(raw) >= _GZIP_MIN:
+        packed = gzip.compress(raw, 6, mtime=0)
+        if len(packed) >= len(raw):
+            packed = None
+    with _STATIC_LOCK:
+        _STATIC_CACHE[name] = (st.st_mtime_ns, st.st_size, etag, raw, packed)
+    return etag, raw, packed
+
+
+def _accepts_gzip(header: str | None) -> bool:
+    """True if Accept-Encoding allows gzip; "gzip;q=0" is a refusal."""
+    for part in (header or "").split(","):
+        token, *params = [p.strip() for p in part.split(";")]
+        if token.lower() not in ("gzip", "*"):
+            continue
+        for param in params:
+            key, _sep, value = param.partition("=")
+            if key.strip().lower() == "q":
+                try:
+                    return float(value) > 0
+                except ValueError:
+                    return False
+        return True
+    return False
 
 
 def _page(name: str, token: str) -> str:
@@ -2923,11 +2979,12 @@ def make_handler(state: AppState):
             tok = self.headers.get("X-Alice-Token") or (query.get("t") or [""])[0]
             return _same(tok, state.token)
 
-        def _send(self, code: int, body: bytes, ctype: str, extra: dict[str, str] | None = None) -> None:
+        def _send(self, code: int, body: bytes, ctype: str, extra: dict[str, str] | None = None,
+                  cache: str = "no-store") -> None:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", cache)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")  # URL contains key, prevent leaking to external links
             for k, v in (extra or {}).items():
@@ -3002,6 +3059,36 @@ def make_handler(state: AppState):
                        {"Content-Security-Policy": PREVIEW_CSP, "Access-Control-Allow-Origin": "*"})
             return None
 
+        def _send_page(self, name: str, csp: str) -> None:
+            """An app page, gzipped when the client takes it: the pages carry the whole translation catalog
+            (index.html is ~280 KB before it), and the phone loads /m over Wi-Fi each time the app opens. The page
+            echoes nothing from the request, so compressing it next to the token leaks nothing."""
+            body = _page(name, state.token).encode("utf-8")
+            extra = {"Content-Security-Policy": csp, "Vary": "Accept-Encoding"}
+            # On this computer the bytes cost nothing to move, while compressing a page takes ~6 ms: only the
+            # phone and other LAN clients get it gzipped.
+            local = str(self.client_address[0]) in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+            if not local and len(body) >= _GZIP_MIN and _accepts_gzip(self.headers.get("Accept-Encoding")):
+                body = gzip.compress(body, 6, mtime=0)
+                extra["Content-Encoding"] = "gzip"
+            return self._send(200, body, "text/html; charset=utf-8", extra)
+
+        def _static(self, name: str, ctype: str) -> None:
+            """A file of static/: "no-cache" lets the browser keep it but ask each time, so a changed file is never
+            served stale; an unchanged one costs a 304 with no body. Gzipped when the client takes it."""
+            etag, raw, packed = _static_entry(name, ctype)
+            cache = "no-cache"
+            if etag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", cache)
+                self.end_headers()
+                return None
+            if packed is not None and _accepts_gzip(self.headers.get("Accept-Encoding")):
+                return self._send(200, packed, ctype, {"ETag": etag, "Content-Encoding": "gzip",
+                                                       "Vary": "Accept-Encoding"}, cache=cache)
+            return self._send(200, raw, ctype, {"ETag": etag, "Vary": "Accept-Encoding"}, cache=cache)
+
         def _fail(self) -> None:
             """Unexpected error: details logged to app.log, client receives a short message instead of traceback."""
             log_error()
@@ -3029,22 +3116,16 @@ def make_handler(state: AppState):
             if u.path == "/":
                 if not self._token_ok(q):
                     return self._deny()
-                html = _page("index.html", state.token)
-                return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8", {"Content-Security-Policy": CSP})
+                return self._send_page("index.html", CSP)
             if u.path == "/quick":
                 if not self._token_ok(q):
                     return self._deny()
-                html = _page("quick.html", state.token)
-                return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8",
-                                  {"Content-Security-Policy": CSP.replace("img-src 'self' data:",
-                                                                          "img-src 'self' data:; media-src 'self' blob:")})
+                return self._send_page("quick.html", CSP.replace("img-src 'self' data:",
+                                                                 "img-src 'self' data:; media-src 'self' blob:"))
             if u.path == "/m":  # mobile web app
                 if not self._token_ok(q):
                     return self._deny()
-                html = _page("m.html", state.token)
-                return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8",
-                                  {"Content-Security-Policy": CSP.replace("img-src 'self' data:",
-                                                                          "img-src 'self' data: blob:")})
+                return self._send_page("m.html", CSP.replace("img-src 'self' data:", "img-src 'self' data: blob:"))
             if u.path == "/m.webmanifest":  # "Add to Home Screen": launch URL carries the token
                 if not self._token_ok(q):
                     return self._deny()
@@ -3069,7 +3150,7 @@ def make_handler(state: AppState):
                     return self._send(404, b"not found", "text/plain")
                 if name not in STATIC_FILES:
                     return self._send(404, b"not found", "text/plain")
-                return self._send(200, (STATIC / name).read_bytes(), STATIC_FILES[name])
+                return self._static(name, STATIC_FILES[name])
             if not self._token_ok(q):
                 return self._deny()
             if u.path == "/api/events":
