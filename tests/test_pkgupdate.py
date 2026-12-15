@@ -212,3 +212,25 @@ def test_features_added_later_use_the_bundled_pins(tmp_path, monkeypatch):
     (tmp_path / "constraints.txt").write_text("numpy==2.0\n", encoding="utf-8")
     cmd = features.pip_command(["voice-local"])
     assert cmd[cmd.index("-c") + 1] == str(tmp_path / "constraints.txt")
+
+
+def test_version_orders_pre_release_tags():
+    v = pkgupdate.version
+    assert v("v0.5.1-beta.1") < v("v0.5.1-beta.2") < v("v0.5.1-rc.1") < v("v0.5.1") < v("v0.5.2-alpha.1")
+    assert v("v0.5.1-alpha.3") < v("v0.5.1-beta.1")
+    assert v("v1.0.0") > v("v0.99.99")
+    for bad in ("", "0.5.1", "v0.5", "v0.5.1-beta", "v0.5.1-dev.1", "v0.5.1 ", "v0.5.1-beta.1x"):
+        assert v(bad) == (), bad
+
+
+def test_release_workflows_accept_pre_release_tags():
+    import re
+    root = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+    for name in ("windows.yml", "android.yml"):
+        text = (root / name).read_text(encoding="utf-8")
+        rx = re.search(r'=~ (\^v\S+\$) \]\]', text).group(1)
+        rx = rx.replace("[0-9]", "\\d")
+        for tag in ("v0.5.1", "v0.5.1-beta.1", "v0.5.1-rc.12", "v0.5.1-alpha.2"):
+            assert re.fullmatch(rx, tag), (name, tag)
+        for tag in ("0.5.1", "v0.5.1-dev.1", "v0.5.1-beta", "windows"):
+            assert not re.fullmatch(rx, tag), (name, tag)

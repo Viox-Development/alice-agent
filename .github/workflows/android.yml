@@ -1,6 +1,6 @@
 name: Android
 
-# Builds the phone app (android/). Pull requests and manual runs only build it. A published vX.Y.Z release attaches
+# Builds the phone app (android/). Pull requests and manual runs only build it. A published vX.Y.Z (or vX.Y.Z-beta.N / -rc.N) release attaches
 # ALICE.apk to that release and, when it is the latest release, also puts the APK and its version info on the
 # "android-apk" branch (one commit, overwritten each time). Installed phones update from there: the PC's ALICE pulls
 # that branch and serves the APK over the local network (alice/app/phone_apk.py). So phones, like the PC's stable
@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build and attach the APK to (vX.Y.Z); empty = build only"
+        description: "Release tag to build and attach the APK to (vX.Y.Z or vX.Y.Z-beta.N); empty = build only"
         required: false
 
 concurrency:
@@ -41,7 +41,7 @@ jobs:
         if: env.TAG != ''
         working-directory: .
         run: |
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::not a release tag: $TAG"; exit 1; }
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]] || { echo "::error::not a release tag: $TAG"; exit 1; }
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG || github.ref }}

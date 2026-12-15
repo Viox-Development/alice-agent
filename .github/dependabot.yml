@@ -1,7 +1,9 @@
 # Weekly dependency updates, grouped so they arrive as a few pull requests instead of dozens.
 version: 2
 updates:
-  - package-ecosystem: pip
+  # Python packages are pinned by uv.lock, so Dependabot updates them as the "uv" ecosystem (its PRs come as
+  # dependabot/uv/...). A "pip" entry here was never used for them, so its groups and ignores did not apply (#966).
+  - package-ecosystem: uv
     directory: /
     schedule:
       interval: weekly
