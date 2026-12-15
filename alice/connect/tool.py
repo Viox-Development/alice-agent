@@ -8,7 +8,7 @@ from alice.connect import verify
 from alice.connect.manifest import Manifest
 from alice.connect.runner import ConnectError, call, ready, render
 from alice.i18n import _
-from alice.tools.base import NETWORK, READ, SEND, WRITE, Tool, ToolContext, ToolError, ToolResult
+from alice.tools.base import ANYWHERE, NETWORK, READ, SEND, WRITE, Tool, ToolContext, ToolError, ToolResult
 
 TYPES = {"string": "string", "integer": "integer", "number": "number", "boolean": "boolean", "array": "array"}
 
@@ -19,6 +19,7 @@ class ConnectTool(Tool):
     parallel_safe = True
     risk = NETWORK
     untrusted = True  # message/title/description from service may be text written by someone else
+    where = ANYWHERE  # an HTTP call to the service: works in a cloud chat too (#1050)
 
     def __init__(self, m: Manifest):
         self.m = m
