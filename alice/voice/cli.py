@@ -1,9 +1,9 @@
 """Voice commands.
 
   alice voice [--ptt <key>] [--no-wake]   start the voice assistant (push-to-talk + "Hey Alice")
-  alice voice audition [--voices Aoede,Kore] [--local xtts,chatterbox] [--emotions calm,urgent]
+  alice voice audition [--voices Aoede,Kore] [--local chatterbox] [--emotions calm,urgent]
                                       listening test: generates samples and opens the HTML page
-  alice voice use <candidate>         choose the voice: gemini:Aoede, xtts, chatterbox
+  alice voice use <candidate>         choose the voice: gemini:Aoede, chatterbox
   alice voice library                 build the emotion library with the selected cloud voice (for local engines)
   alice voice say "text" [--emotion urgent] [--engine cloud|local]
   alice voice test                    listen to the microphone for 5 sec, show the level and what is heard
@@ -284,7 +284,7 @@ def _audition(cfg, argv) -> int:
     ap = _parser(prog="alice voice audition")
     ap.add_argument("--voices", default="Aoede,Kore,Leda,Sulafat,Despina,Achernar",
                     help=_("Gemini voices, comma-separated. All: {voices}", voices=",".join(GEMINI_VOICES)))
-    ap.add_argument("--local", default="", help=_("xtts,chatterbox (if installed)"))
+    ap.add_argument("--local", default="", help=_("chatterbox (if installed)"))
     ap.add_argument("--ref", help=_("reference WAV for local engines (default: the emotion library or the first Gemini voice)"))
     ap.add_argument("--emotions", default="", help="calm,happy,serious,urgent,playful")
     ap.add_argument("--no-open", action="store_true", help=_("don't open the page in the browser, just print its path"))
@@ -352,14 +352,14 @@ def _single_ref_library(path):
 
 def _use(cfg, argv) -> int:
     if not argv:
-        console.print(_("usage: alice voice use gemini:Aoede | xtts | chatterbox"))
+        console.print(_("usage: alice voice use gemini:Aoede | chatterbox"))
         return 2
     ref = argv[0]
     if ref.startswith("gemini:"):
         p = set_config_value("voice", "tts_cloud", ref)
         console.print(_("[green]cloud voice:[/] {voice}  [dim]({path})[/]", voice=ref, path=p))
         console.print(_("If you'll use a local engine too, now run: [bold]alice voice library[/] (an emotion library with this voice)"))
-    elif ref in ("xtts", "chatterbox", ""):
+    elif ref in ("chatterbox", ""):
         set_config_value("voice", "tts_local", ref)
         console.print(_("[green]local voice:[/] {voice}", voice=ref or _("off")))
     else:

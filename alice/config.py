@@ -292,7 +292,7 @@ wake_local_gpu = "small"
 # Whisper models on the graphics card: int8_float16 halves the memory (same accuracy); float16 = the old way.
 # When DCS opens (flight mode) the models leave the graphics card and come back when it closes.
 gpu_compute = "int8_float16"
-# Cloud voice "gemini:<voice>"; local engine "xtts" or "chatterbox" (empty = none).
+# Cloud voice "gemini:<voice>"; local engine "chatterbox" (empty = none).
 tts_cloud = "gemini:Aoede"
 # ElevenLabs voice (elevenlabs.io/voices/<id>); with ELEVENLABS_API_KEY it is used first everywhere, then the ones above.
 tts_eleven = ""

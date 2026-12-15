@@ -56,22 +56,22 @@ def test_runs_in_the_default_folder_and_notes_the_model():
 @pytest.mark.parametrize("error", [TimeoutError(), RuntimeError("  "), RuntimeError("\n")])
 def test_an_error_with_no_message_is_named_by_its_type(tmp_path, error):
     emitted = []
-    eng = Eng("xtts", error)
+    eng = Eng("chatterbox", error)
     run_audition([eng, Eng("edge", _audio())], ["calm"], out=tmp_path, emit=emitted.append)
     # It used to raise IndexError and stop the run, so the next engine was never tried.
     row = json.loads((tmp_path / "results.json").read_text(encoding="utf-8"))
-    assert row["xtts"] == {"calm": "!" + type(error).__name__} and row["edge"] == {"calm": "edge_calm.wav"}
+    assert row["chatterbox"] == {"calm": "!" + type(error).__name__} and row["edge"] == {"calm": "edge_calm.wav"}
     assert f"  skipped: {type(error).__name__}" in emitted
 
 
 def test_a_long_error_keeps_its_first_line(tmp_path):
-    eng = Eng("xtts", RuntimeError("first " + "x" * 300 + "\nsecond"))
+    eng = Eng("chatterbox", RuntimeError("first " + "x" * 300 + "\nsecond"))
     run_audition([eng], ["calm"], out=tmp_path)
-    err = json.loads((tmp_path / "results.json").read_text(encoding="utf-8"))["xtts"]["calm"]
+    err = json.loads((tmp_path / "results.json").read_text(encoding="utf-8"))["chatterbox"]["calm"]
     assert err.startswith("!first ") and len(err) == 161 and "second" not in err
 
 
-@pytest.mark.parametrize("old", ["[1, 2]", '"text"', '{"xtts": ["calm"]}', '{"xtts": {"calm": 5, "happy": null}}'])
+@pytest.mark.parametrize("old", ["[1, 2]", '"text"', '{"chatterbox": ["calm"]}', '{"chatterbox": {"calm": 5, "happy": null}}'])
 def test_a_broken_results_file_is_skipped(tmp_path, old):
     (tmp_path / "results.json").write_text(old, encoding="utf-8")
     page = run_audition([Eng("edge", _audio())], ["calm"], out=tmp_path)  # used to raise AttributeError
@@ -81,11 +81,11 @@ def test_a_broken_results_file_is_skipped(tmp_path, old):
 
 
 def test_good_rows_of_an_old_results_file_still_merge(tmp_path):
-    old = {"xtts": {"calm": "xtts_calm.wav"}, "edge": {"calm": "!timeout"}, "bad": 3}
+    old = {"chatterbox": {"calm": "chatterbox_calm.wav"}, "edge": {"calm": "!timeout"}, "bad": 3}
     (tmp_path / "results.json").write_text(json.dumps(old), encoding="utf-8")
     run_audition([Eng("edge", _audio())], ["calm"], out=tmp_path)
     results = json.loads((tmp_path / "results.json").read_text(encoding="utf-8"))
-    assert results == {"edge": {"calm": "edge_calm.wav"}, "xtts": {"calm": "xtts_calm.wav"}}
+    assert results == {"edge": {"calm": "edge_calm.wav"}, "chatterbox": {"calm": "chatterbox_calm.wav"}}
 
 
 def test_minute_quota_wait_is_said_in_the_interface_language(tmp_path, tr):

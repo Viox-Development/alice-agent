@@ -138,7 +138,6 @@ Opsiyonel paket grupları (`pip install -e ".[grup]"`, birden fazlası virgülle
 * `core`: arka plan çekirdeğinin tepsi simgesi
 * `voice`: mikrofon, ses çalma, bas-konuş, konuşma algılama, Edge sesi, Gemini Live
 * `voice-local`: bilgisayarda Whisper ve openWakeWord ("Hey Alice")
-* `voice-xtts`: yerel XTTS v2 sesi
 * `all`: `computer`, `browser`, `app`, `core` ve `voice` birlikte
 * `dev`: pytest ve ruff
 
@@ -759,7 +758,7 @@ alice voice status                 # neyin hazır olduğunu gösterir
 
 ```powershell
 alice voice audition                                   # Gemini sesleri (GEMINI_API_KEY gerekir)
-alice voice audition --local xtts,chatterbox           # yerel motorlar da (XTTS: pip install -e ".[voice-xtts]", Chatterbox: alice voice install-local)
+alice voice audition --local chatterbox               # yerel motor da (Chatterbox: alice voice install-local)
 alice voice use gemini:Aoede                           # beğendiğini seç
 alice voice library                                    # bu sesle duygu kütüphanesini oluştur
 alice voice say "Bingo yakıt, eve dön." --emotion urgent

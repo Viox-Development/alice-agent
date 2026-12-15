@@ -229,16 +229,16 @@ def test_audition_builds_engines_and_opens_page(monkeypatch, out, tmp_path):
     monkeypatch.setattr(audition, "audition_dir", lambda: tmp_path)
     monkeypatch.setattr(tts_mod, "make_cloud", lambda cfg, ref: _Gem(ref))
     monkeypatch.setattr(tts_mod, "make_local", lambda cfg, name: SimpleNamespace(name=name, library=None)
-                        if name == "xtts" else None)
+                        if name == "chatterbox" else None)
     monkeypatch.setattr(stt, "make_stt", lambda cfg: SimpleNamespace(engines=["groq"]))
     monkeypatch.setattr(tts_mod, "make_verifier", lambda s: "doğrulayıcı")
     opened = []
     monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url))
-    assert vcli._audition(_cfg(), ["--voices", "Aoede, Kore", "--local", "xtts,bilinmez",
+    assert vcli._audition(_cfg(), ["--voices", "Aoede, Kore", "--local", "chatterbox,bilinmez",
                                    "--emotions", "calm, urgent"]) == 0
     # no reference library: first render the "sakin" (calm) sample of the first cloud voice; the local engine clones it
     assert runs[0] == (["gemini:Aoede"], ["calm"])
-    assert runs[1] == (["gemini:Aoede", "gemini:Kore", "xtts"], ["calm", "urgent"])
+    assert runs[1] == (["gemini:Aoede", "gemini:Kore", "chatterbox"], ["calm", "urgent"])
     assert opened == [page.as_uri()]
     assert "unknown local engine: bilinmez" in out() and "ready:" in out()
 
@@ -281,7 +281,7 @@ def test_attach_verifier_only_on_gemini(monkeypatch, out):
 
     monkeypatch.setattr(stt, "make_stt", lambda cfg: SimpleNamespace(engines=["groq"]))
     monkeypatch.setattr(tts_mod, "make_verifier", lambda s: "V")
-    g, other = _Gem("gemini:Aoede"), SimpleNamespace(name="xtts")
+    g, other = _Gem("gemini:Aoede"), SimpleNamespace(name="chatterbox")
     vcli._attach_verifier(_cfg(), [g, other])
     assert g.verify == "V" and not hasattr(other, "verify")
 
@@ -352,7 +352,7 @@ def test_say_engine_choice_and_playback(monkeypatch, out):
 
     class FakeRouter(_Router):
         def __init__(self, cloud, local):
-            super().__init__(last="xtts")
+            super().__init__(last="chatterbox")
             built.append((cloud, local))
 
     monkeypatch.setattr(tts_mod, "make_tts", lambda cfg: _Router())

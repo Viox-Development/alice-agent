@@ -1,6 +1,6 @@
 """Focused tests for the small helpers around the TTS engines (alice/voice/tts.py).
 
-The heavy engines (XTTS/Chatterbox models, edge-tts) need optional packages, so these tests
+The heavy engines (Chatterbox models, edge-tts) need optional packages, so these tests
 exercise the pure helpers and the HTTP paths with fake clients instead.
 """
 
@@ -72,8 +72,8 @@ def test_emotion_library_clip_and_source(tmp_path):
     (tmp_path / "calm.wav").write_bytes(Audio.silence(0.1).to_wav())
     assert lib.clip("happy") == tmp_path / "calm.wav"  # falls back to calm
     assert lib.exists() is True
-    (tmp_path / "meta.json").write_text(json.dumps({"source": "xtts"}), encoding="utf-8")
-    assert lib.source == "xtts"
+    (tmp_path / "meta.json").write_text(json.dumps({"source": "chatterbox"}), encoding="utf-8")
+    assert lib.source == "chatterbox"
 
 
 class FakeResponse:
@@ -338,14 +338,6 @@ def _cfg(**voice):
 @pytest.mark.parametrize("name", ["", "none", "piper"])
 def test_make_local_returns_nothing_for_other_values(name):
     assert tts.make_local(_cfg(tts_local=name)) is None
-
-
-def test_make_local_xtts_follows_core_gpu_policy(monkeypatch):
-    engine = tts.make_local(_cfg(tts_local="xtts", language="en"))
-    assert isinstance(engine, tts.XTTS) and engine.language == "en" and engine._model is None
-    assert engine.allow_gpu() is True  # core not running: no policy
-    monkeypatch.setattr(tts, "core_policy", lambda: {"local_gpu": False})
-    assert engine.allow_gpu() is False
 
 
 @pytest.fixture
