@@ -14,6 +14,7 @@ from typing import Any, Callable
 CHECK_EVERY = 1.0       # a crashed HUD comes back at the latest after this long + the restart time (target: 5 sec)
 BURST, BURST_WINDOW, BURST_WAIT = 5, 60.0, 30.0   # after 5 crashes within a minute, wait 30 sec (so it doesn't loop)
 CREATE_NO_WINDOW = 0x08000000
+EXIT_UNSUPPORTED = 4    # window.EXIT_UNSUPPORTED: not imported, so the core doesn't load the HUD's drawing code
 
 
 def python_exe() -> str:
@@ -27,8 +28,11 @@ def python_exe() -> str:
 
 
 class HudSupervisor:
-    def __init__(self, port: int, spawn: Callable[[list[str]], Any] | None = None, check_every: float = CHECK_EVERY):
+    def __init__(self, port: int, spawn: Callable[[list[str]], Any] | None = None, check_every: float = CHECK_EVERY,
+                 on_unsupported: Callable[[], None] | None = None):
         self.port = port
+        self.on_unsupported = on_unsupported
+        self.unsupported = False  # the HUD said this desktop can't show it: starting it again would only fail again
         self.spawn = spawn or self._spawn
         self.check_every = check_every
         self.proc: Any = None
@@ -61,7 +65,15 @@ class HudSupervisor:
                 self._check(time.monotonic() if now is None else now)
 
     def _check(self, now: float) -> None:
-        if self.proc is not None and self.proc.poll() is None:
+        if self.unsupported:
+            return
+        code = None if self.proc is None else self.proc.poll()
+        if self.proc is not None and code is None:
+            return
+        if code == EXIT_UNSUPPORTED:
+            self.unsupported, self.proc = True, None
+            if self.on_unsupported is not None:
+                self.on_unsupported()
             return
         if now < self._wait_until:
             return

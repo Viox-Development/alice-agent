@@ -626,6 +626,7 @@ def test_start_hud_replaces_windows_toast_with_card(monkeypatch):
     from alice.hud import supervisor
 
     monkeypatch.setattr(supervisor.HudSupervisor, "start", lambda self: self)
+    monkeypatch.setattr("alice.hud.backend.unsupported_reason", lambda: None)  # a desktop that can show it
     nt = Notifier(store=None, policy=lambda: None)
     core = SimpleNamespace(notifier=nt)
     cfg = SimpleNamespace(data={"hud": {"enabled": True, "port": 41277}})
@@ -713,6 +714,7 @@ def test_start_hud_adds_system_gauge_hook(monkeypatch):
     from alice.hud import supervisor
 
     monkeypatch.setattr(supervisor.HudSupervisor, "start", lambda self: self)
+    monkeypatch.setattr("alice.hud.backend.unsupported_reason", lambda: None)  # a desktop that can show it
     core = SimpleNamespace(notifier=Notifier(store=None, policy=lambda: None), hooks=[], store=GaugeStore({}),
                            interval=10.0)
     try:

@@ -654,6 +654,7 @@ def running(monkeypatch):
     monkeypatch.setattr(window, "HudWindow", FakeWindow)
     monkeypatch.setattr(hotkeys, "WinHotkeys", FakeHotkeys)
     monkeypatch.setattr(window, "IS_WIN", False)
+    monkeypatch.setattr(window.backend, "open_native", lambda monitor=0: None)  # the Windows path: Win32 by itself
     return SimpleNamespace(window=FakeWindow, receiver=FakeReceiver, hotkeys=FakeHotkeys)
 
 

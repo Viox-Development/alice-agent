@@ -236,13 +236,23 @@ def _start_browser_ext(cfg) -> None:
 def _start_hud(cfg, core):
     """Start on-screen HUD in a separate process; supervisor restarts if it crashes. Notifications arrive as ALICE's
     card instead of Windows toast balloon."""
-    from alice.hud import PORT, client, views
+    from alice.hud import PORT, backend, client, views
     from alice.hud.supervisor import HudSupervisor
 
+    def unavailable(reason: str) -> None:
+        store = getattr(core, "store", None)
+        if store is not None:
+            store.add_event("error", _("The HUD is not available"), reason, "warn", "core")
+
+    reason = backend.unsupported_reason()
+    if reason:  # logged once; notifications stay the desktop's own
+        unavailable(reason)
+        return None
     port = int((cfg.data.get("hud", {}) or {}).get("port") or PORT)
     client.configure(port)
     notifier = core.notifier
-    sv = HudSupervisor(port)
+    sv = HudSupervisor(port, on_unsupported=lambda: unavailable(
+        _("it could not open a window on this desktop; `alice hud --demo` shows why")))
     desktop = notifier._desktop if notifier._desktop in notifier.channels else None
     if desktop is not None:
         notifier.channels.remove(desktop)
