@@ -398,16 +398,23 @@ def mac_launcher_script(python: str) -> str:
     return f"do shell script {json.dumps(cmd)}"
 
 
-def _create_mac_shortcut() -> list[Path]:
+def compile_mac_app(app: Path, script: str) -> Path:
+    """Make an AppleScript applet bundle (ALICE.app) that runs `script`. Also used by the .dmg build
+    (installer/macos/build_dmg.py), so the shortcut and the downloadable app are made the same way."""
     exe = shutil.which("osacompile")
     if not exe:
         raise RuntimeError(_("osacompile not found"))
-    app = Path.home() / "Applications" / "ALICE.app"
     app.parent.mkdir(parents=True, exist_ok=True)
-    r = subprocess.run([exe, "-o", str(app), "-e", mac_launcher_script(sys.executable)], capture_output=True, text=True)
+    # One -e per line: osacompile reads each -e as one line of the script.
+    lines = [a for line in script.splitlines() for a in ("-e", line)]
+    r = subprocess.run([exe, "-o", str(app), *lines], capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError((r.stderr or "").strip() or _("could not create the shortcut"))
-    return [app]
+    return app
+
+
+def _create_mac_shortcut() -> list[Path]:
+    return [compile_mac_app(Path.home() / "Applications" / "ALICE.app", mac_launcher_script(sys.executable))]
 
 
 def create_shortcut() -> list[Path]:
