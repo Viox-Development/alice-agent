@@ -157,15 +157,14 @@ def test_phone_chat_settings_live_on_the_sessions_screen_not_over_the_chat_box()
 def test_a_phone_on_the_desktop_address_goes_to_the_phone_app_before_the_page_draws():
     """#983: `/` served the desktop page to every device, so a phone browser got the desktop Create (paper shortcuts,
     sidebar, model / thinking / permissions pills) squeezed onto its screen. The phone app at `/m` is the phone's page."""
-    import re
-
     from alice.app.server import STATIC
 
     page = (STATIC / "index.html").read_text(encoding="utf-8")
     head = page[:page.index("</head>")]
-    tag = next((s for s in re.findall(r"<script\b[^>]*>", head) if 'src="/static/duet-mode.js"' in s), None)
+    at = head.index('src="/static/duet-mode.js"')
+    tag = head[head.rindex("<", 0, at):head.index(">", at) + 1]
     # a plain script in <head>: it runs while the page is parsed, before the deferred page scripts build anything
-    assert tag and "defer" not in tag and "async" not in tag
+    assert tag.startswith("<script ") and "defer" not in tag and "async" not in tag
     assert head.index('name="alice-token"') < head.index('src="/static/duet-mode.js"')
     js = (STATIC / "duet-mode.js").read_text(encoding="utf-8")
     assert js.index("(function toPhone()") < js.index("window.DWait")  # first thing the file does
