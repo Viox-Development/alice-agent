@@ -43,7 +43,10 @@ KEEP = {".venv", "python", PACKAGED_FILE, NEW_DIR, OLD_DIR, "constraints.txt"}
 MAX_ZIP = 200 * 2**20       # bytes, the source zip
 MAX_SETUP = 1200 * 2**20    # bytes, the full installer
 MAX_UNPACKED = 400 * 2**20  # bytes, the source zip once unpacked
-TAG_RX = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+# vX.Y.Z, or a pre-release vX.Y.Z-alpha.N / -beta.N / -rc.N (built by the release workflows for testing).
+TAG_RX = re.compile(r"^v(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?$")
+_PRE_RANK = {"alpha": 0, "beta": 1, "rc": 2}
+_RELEASE_RANK = 3  # a final release sorts after its own pre-releases
 
 
 # --------------------------------------------------------------------------------- the install
@@ -67,8 +70,13 @@ def _write_stamp(root: Path, **changes: Any) -> None:
 
 
 def version(tag: str) -> tuple[int, ...]:
+    """A sortable version for a tag: v0.5.1-beta.1 < v0.5.1-rc.1 < v0.5.1 < v0.5.2. () if it is not a version tag."""
     m = TAG_RX.match(tag or "")
-    return tuple(int(x) for x in m.groups()) if m else ()
+    if not m:
+        return ()
+    major, minor, patch, pre, num = m.groups()
+    rank = _PRE_RANK[pre] if pre else _RELEASE_RANK
+    return int(major), int(minor), int(patch), rank, int(num or 0)
 
 
 # --------------------------------------------------------------------------------- GitHub

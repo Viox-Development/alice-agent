@@ -1,5 +1,5 @@
 ; ALICE Windows installer (Inno Setup 6), built by .github/workflows/windows.yml:
-;   iscc /DAppVersion=X.Y.Z /DSourceDir=..\dist\app installer\alice.iss
+;   iscc /DAppVersion=X.Y.Z[-beta.N] /DNumericVersion=X.Y.Z /DSourceDir=..\dist\app installer\alice.iss
 ;   (SourceDir is made by installer\bundle.ps1: the source, its own Python and every package, pinned by uv.lock)
 ; No admin rights: installs to %LOCALAPPDATA%\ALICE. Nothing is downloaded or installed on the PC: install.ps1 only
 ; points the venv at the bundled Python and makes the shortcut. Updates come as release packages
@@ -9,6 +9,9 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
+#ifndef NumericVersion
+  #define NumericVersion "0.0.0"
+#endif
 #ifndef SourceDir
   #define SourceDir "..\dist\app"
 #endif
@@ -17,6 +20,7 @@
 AppId={{8F1C5E2A-6B7D-4A3E-9C21-5A1CE0000001}
 AppName=ALICE
 AppVersion={#AppVersion}
+VersionInfoVersion={#NumericVersion}
 AppPublisher=Viox Development
 DefaultDirName={localappdata}\ALICE
 DefaultGroupName=ALICE
