@@ -416,15 +416,17 @@ body { color: var(--d-text); }
 /* WebView draws a text caret where a rail link was clicked; the rail has no text to type in */
 #sidebar a, #sidebar li, #sidebar ul { caret-color: transparent; }
 /* composer: model / thinking / permissions as small ghost buttons */
-.d-pills { gap: 2px; margin-inline-end: 4px; min-width: 0; }
-.d-pill { min-height: 28px !important; padding-inline: 8px !important; color: var(--d-text-2) !important; font-size: 13px; max-width: 160px; }
-.d-pill:hover { color: var(--d-text) !important; }
-.d-pill .cds-btn-label { gap: 5px; min-width: 0; }
-.d-pill .d-pill-ic { width: 14px; height: 14px; flex: none; }
-.d-pill .d-pill-caret { width: 11px; height: 11px; flex: none; transform: rotate(90deg); opacity: .6; }
-.d-pill .d-pill-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Scoped to #composer: the one-tap answers in the chat reuse the d-pill(s) classes, and these rules there capped each
+   answer at 160px while its label kept its full width, so long answers were drawn over each other. */
+#composer .d-pills { gap: 2px; margin-inline-end: 4px; min-width: 0; }
+#composer .d-pill { min-height: 28px !important; padding-inline: 8px !important; color: var(--d-text-2) !important; font-size: 13px; max-width: 160px; }
+#composer .d-pill:hover { color: var(--d-text) !important; }
+#composer .d-pill .cds-btn-label { gap: 5px; min-width: 0; }
+#composer .d-pill .d-pill-ic { width: 14px; height: 14px; flex: none; }
+#composer .d-pill .d-pill-caret { width: 11px; height: 11px; flex: none; transform: rotate(90deg); opacity: .6; }
+#composer .d-pill .d-pill-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #composerMore[hidden] { display: none !important; }
-@media (max-width: 900px) { .d-pill .d-pill-text { display: none; } }
+@media (max-width: 900px) { #composer .d-pill .d-pill-text { display: none; } }
 /* tool steps: Duet's step list (as in a task's steps): a quiet status mark, the step in plain text, its detail grey */
 .d-steps > .steps-body { margin: 4px 0 2px; padding-left: 0; border-left: 0; }
 .d-steps .tool, .d-steps .tool-group { margin: 0; }
@@ -678,9 +680,11 @@ html:root, html:root[data-theme] { --accent: var(--d-fill-primary); --accent-ink
 .d-try-title { font-weight: 500; }
 .d-card-acts { display: flex; gap: calc(var(--spacing) * 2); margin-top: calc(var(--spacing) * 2); flex-wrap: wrap; }
 .d-choice { padding-top: calc(var(--spacing) * 3); }
-.d-pills { padding-top: calc(var(--spacing) * 3); }
-.d-pills-row { overflow-x: auto; scrollbar-width: none; padding: 2px; }
-.d-pill .btn { border-radius: 999px; }
+/* Scoped to the answers row: unscoped, this padding also landed on the composer's model / thinking / permissions box,
+   which pushed those pills 6px below the mic and send buttons in the same centred row. */
+[data-part="stock-answer-pills"] { padding-top: calc(var(--spacing) * 3); }
+[data-part="stock-answer-pills"] .d-pills-row { overflow-x: auto; scrollbar-width: none; padding: 2px; }
+[data-part="stock-answer-pills"] .d-pill .btn { border-radius: 999px; }
 #micBtn.d-pulse { animation: d-pulse 1s ease-in-out 4; border-radius: 999px; }
 @keyframes d-pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--cds-fill-accent) 35%, transparent); } }
 
