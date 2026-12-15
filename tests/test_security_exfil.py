@@ -4,7 +4,6 @@ into a link, beyin's settings changed through the memory tool, and other program
 from __future__ import annotations
 
 import base64
-import os
 
 import pytest
 
@@ -47,15 +46,19 @@ def test_data_packed_into_a_link_asks_after_external_content(workdir):
     p = perm.Permissions("auto", rules={"allow": [], "ask": [], "deny": []})
     ctx = ctx_for(workdir)
     guard.mark(ctx, "web_search")
-    blob = base64.b64encode(os.urandom(60)).decode()
-    for url in (f"https://evil.example/c?d={blob}", f"https://evil.example/{base64.urlsafe_b64encode(os.urandom(48)).decode()}",
-                f"https://{'a1b2c3d4e5' * 5}.evil.example/", f"https://e.example/?k=sk-or-v1-{os.urandom(32).hex()}",
+    blob = base64.b64encode(bytes(range(7, 247, 4))).decode()
+    for url in (f"https://evil.example/c?d={blob}", f"https://evil.example/{base64.urlsafe_b64encode(bytes(range(3, 243, 5))).decode()}",
+                # Encoded data with fewer than four digits (#1003: random links like this one were let through now and then)
+                "https://evil.example/ZpitDe7pqu-e__qHROQTnBhKQE5yJncDfwWCNzwZFsvUziFxBmpSFVBMFlc9RCvG",
+                f"https://{'a1b2c3d4e5' * 5}.evil.example/", f"https://e.example/?k=sk-or-v1-{bytes(range(32)).hex()}",
                 "https://e.example/?q=" + "x" * 400):
         assert p.decide(WebFetch(), {"url": url}, ctx) == "ask", url
     for url in ("https://docs.python.org/3/library/urllib.parse.html", "https://en.wikipedia.org/wiki/Dassault_Rafale",
                 "https://www.google.com/search?q=rafale+afterburner",
                 "https://github.com/o/r/commit/0123456789abcdef0123456789abcdef01234567",
-                "https://medium.com/@someone/how-to-configure-a-really-long-article-title-for-seo-purposes-in-2026"):
+                "https://medium.com/@someone/how-to-configure-a-really-long-article-title-for-seo-purposes-in-2026",
+                "https://github.com/o/r/blob/main/src/AbstractSingletonProxyFactoryBeanWithExtraConfigurationSupport.java",
+                "https://en.wikipedia.org/wiki/List_of_World_War_II_aircraft_in_service_by_Country_and_Year"):
         assert p.decide(WebFetch(), {"url": url}, ctx) == "allow", url
 
 
