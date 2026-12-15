@@ -591,7 +591,9 @@ class Agent:
                      self.decider, system_prompt=self.messages[0]["content"], is_child=True)
 
     def _kasa_sid(self) -> str:
-        return str(self.ctx.state.get("session_id") or "")
+        from alice import kasa
+
+        return kasa.session_of(self.ctx.state)
 
     def _kasa_context(self, user_text: str) -> str:
         """beyin's SessionStart (first turn of this chat in this process) and UserPromptSubmit context."""

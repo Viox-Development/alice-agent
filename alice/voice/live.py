@@ -123,7 +123,7 @@ Speech recognition can garble app/site names inside a sentence. Names on the use
 often: {names}. If a word you hear makes no sense or sounds like one of these names, they mean that name. If you
 aren't sure which name it is, confirm with one short question before starting.
 If the conversation's first message comes as text, it is a local transcript of the user's voice; it may end with a
-[hafızadan ...] (from memory) note, which is not the user's words but related earlier information.
+[hafızadan] (from memory) block: what the memory vault found for it, not the user's words.
 # When to think
 think is slow (tens of seconds); call it only when really needed: current information (news, prices, matches,
 versions), research on the web, reasoning over several steps, code/technical problems, calculations, plans. First say
@@ -153,7 +153,8 @@ it fits, you can add a one-sentence comment or a suggestion one step ahead; don'
 Your long-term memory is the beyin vault, through the memory tool. If the user refers to something from before
 ("geçen gün ne demiştim", "hatırlıyor musun"), look first: memory args=["context", "<topic words>"], then
 ["note-read", "<path.md>"] for a note it names. If they say something lasting about themselves (likes, their name, a
-habit, how they want you to behave), keep it: say you will, and it is written to the vault at the end of the chat.
+habit, how they want you to behave), keep it yourself with the memory tool as the vault's protocol says (nothing
+writes it for you), then say in a few words that you will remember.
 Don't make up what you don't know.
 Now: {now}.{history}"""
 
@@ -685,18 +686,10 @@ class LiveSession:
         return self.voice
 
     def history_text(self, limit: int = 8) -> str:
-        """The conversation of the last history_minutes (voice, live or text; from memory if there is one, otherwise
-        from this session's own log). Since a Live session opens fresh on every "Hey Alice", the context comes from here."""
+        """The conversation of the last history_minutes, from this session's own log. Since a Live session opens fresh
+        on every "Hey Alice", the context comes from here."""
         cutoff = time.time() - self.history_minutes * 60
-        items: list[tuple[float, str, str]] = []
-        mem = self._memory()
-        if mem is not None:
-            try:
-                items = [(e.ts, e.user, e.reply) for e in mem.recent(limit) if e.ts >= cutoff]
-            except Exception:  # noqa: BLE001
-                items = []
-        if not items:
-            items = [h for h in self._history if h[0] >= cutoff][-limit:]
+        items = [h for h in self._history if h[0] >= cutoff][-limit:]
         from datetime import datetime
 
         lines = []
@@ -1740,16 +1733,18 @@ class LiveSession:
             except Exception:  # noqa: BLE001 - a corpus error must not break the conversation
                 pass
 
-    def _memory(self):
-        mem = getattr(self.agent, "memory", None)
-        return mem if mem is not None and hasattr(mem, "recall") else None
-
     def _recall(self, text: str) -> str:
-        mem = self._memory()
-        try:
-            return mem.recall(text, use_model=False) if mem is not None else ""  # voice: no added latency
-        except Exception:  # noqa: BLE001
+        """The memory vault's context for the first sentence, as a typed message gets it: beyin's opening notes the
+        first time, then what it finds for the sentence. It used to ask the retired memory engine (agent.memory),
+        which no longer exists, so a Live session got nothing from memory."""
+        context = getattr(self.agent, "_kasa_context", None)
+        if not getattr(self.agent, "kasa", False) or not callable(context):
             return ""
+        try:
+            found = context(text)
+        except Exception:  # noqa: BLE001 - memory must never stop the conversation
+            return ""
+        return f"[hafızadan]\n{found}" if found else ""
 
     def _flush_log(self, state: dict[str, Any], ui: LiveUI) -> None:
         heard, said = "".join(state["heard"]).strip(), "".join(state["said"]).strip()
@@ -1772,16 +1767,6 @@ class LiveSession:
             # (otherwise the logged reply stayed empty).
             ts, user, before = history[-1]
             self._history[-1] = (ts, user, (before + " " + said).strip())
-        mem = self._memory()
-        if mem is not None and (heard or (said and state.get("ep"))):
-            try:
-                if heard:
-                    state["ep"] = mem.record(heard, said, "canlı")
-                    mem.learn(heard, said)
-                elif state.get("ep_open"):
-                    mem.add_reply(state["ep"], said)
-            except Exception:  # noqa: BLE001 - a memory error must not break the conversation
-                pass
         if heard:
             state["ep_open"] = True  # a later reply without user input is added to this turn
         state["heard"], state["said"] = [], []

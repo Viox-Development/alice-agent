@@ -134,6 +134,46 @@ def test_the_agent_gets_context_and_is_reminded_to_write_the_receipt(vault, tmp_
     assert any("receipt" in s for s in seen[2:]), seen  # no receipt after the edit: beyin's reminder sent it back
 
 
+def test_a_chat_without_an_app_chat_id_still_gets_the_hooks(vault, tmp_path):
+    """The terminal and the voice assistant have no app chat id: every beyin hook used to be skipped there, so ALICE
+    got no companion notes, no per-message context and no reminder after writing a note with the memory tool."""
+    from alice.agent import Agent, NullUI
+    from alice.permissions import Permissions
+    from alice.providers.router import Router
+    from alice.tools import ToolContext, all_tools
+    from tests.conftest import FakeProvider, make_config, tool_call
+
+    note = {"source": "knowledge/sesli-not.md", "text": "# Sesli not\n\nKullanıcı kahveyi şekersiz içer.\n"}
+    seen: list[str] = []
+
+    def script(model, messages, tools, **kw):
+        seen.append(str(messages[-1].get("content") or ""))
+        if len(seen) == 1:  # the first answer writes a note with the memory tool, as the protocol says
+            return tool_call("memory", {"args": ["note-create"], "input": json.dumps(note, ensure_ascii=False)})
+        return "tamam"
+
+    cfg = make_config({"brain": ["a:m"], "fast": ["a:m"]})
+    prov = FakeProvider("a", script)
+    router = Router(cfg, provider_factory=lambda pc: prov, sleep=lambda s: None)
+    ctx = ToolContext(cwd=tmp_path, config=cfg, router=router)  # no ctx.state["session_id"], as in alice/cli.py
+    agent = Agent(cfg, router, all_tools(), ctx, Permissions("auto"), NullUI("y"), system_prompt="sys")
+    assert kasa.attach(agent, "ses")
+    assert kasa.session_of(ctx.state)  # attach gave the chat a session of its own
+    agent.run_turn("Kahveyi şekersiz içtiğimi hatırla")
+    assert "850-Companion/Core.md" in seen[0]
+    assert (vault / "knowledge" / "sesli-not.md").is_file()
+    assert any("receipt" in s for s in seen[2:]), seen
+
+
+def test_attach_keeps_the_app_chat_id_as_the_session(vault, tmp_path):
+    from types import SimpleNamespace
+
+    agent = SimpleNamespace(is_child=False, config=None, ctx=SimpleNamespace(state={"session_id": "20261215-090000"}),
+                            kasa=False, refresh_memory=lambda force=False: None)
+    assert kasa.attach(agent, "uygulama")
+    assert kasa.SESSION_KEY not in agent.ctx.state and kasa.session_of(agent.ctx.state) == "20261215-090000"
+
+
 def test_import_brings_only_the_persons_notes(vault, tmp_path):
     src = tmp_path / "eski-kasa"
     (src / "notes" / "kisiler").mkdir(parents=True)

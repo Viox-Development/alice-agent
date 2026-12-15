@@ -397,6 +397,7 @@ def repl(agent: Agent, router: Router, ctx: ToolContext, cfg: Config, resume: st
         else:
             console.print(_("[yellow]No session to load[/]"))
 
+    ctx.state[kasa.SESSION_KEY] = sid  # the memory vault's session is this chat's (a resumed one continues it)
     ps = make_prompt_session(agent, router, ctx)
     console.print(f"[bold magenta]ALICE[/] v{__version__}  [dim]" + _("/help commands · Enter sends · Alt+Enter or \\ at "
                                                                     "the end of a line for a new line · Ctrl+C stops")
