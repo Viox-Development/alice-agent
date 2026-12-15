@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from alice.agent import Agent, NullUI, parse_args
 from alice.permissions import Permissions
 from alice.providers.router import Router
@@ -293,16 +295,90 @@ def test_claim_without_evidence_is_sent_back_once(workdir):
     script = [tool_call("list_dir", {"path": "."}),
               "Sonora-Setup.exe indirildi, kurulum hazır.",  # the tool result is an empty folder: nothing backs this
               '{"unsupported": ["Sonora-Setup.exe indirildi"]}',  # the fast model's verdict
-              "Klasörde Sonora-Setup.exe yok; indirmeyi doğrulayamadım."]
+              "Düzeltme: klasörde Sonora-Setup.exe yok; indirmeyi doğrulayamadım."]
     agent, provs, ui = make_agent(script, workdir, verify_claims=True)
     out = agent.run_turn("sonorayı indir")
     # The correction is added after the original answer instead of replacing it: turns with no real answer, like
     # "selam" -> "Haklısın, doğrulayamadım" (you're right, I couldn't verify it), were being saved to memory.
     assert out == ("Sonora-Setup.exe indirildi, kurulum hazır.\n\n"
-                   "Klasörde Sonora-Setup.exe yok; indirmeyi doğrulayamadım.")
+                   "Düzeltme: klasörde Sonora-Setup.exe yok; indirmeyi doğrulayamadım.")
     nudge = [m for m in agent.messages if m.get("_nudge")]
-    assert len(nudge) == 1 and "have no basis" in nudge[0]["content"] and "Sonora-Setup.exe indirildi" in nudge[0]["content"]
+    assert len(nudge) == 1 and "no basis" in nudge[0]["content"] and "Sonora-Setup.exe indirildi" in nudge[0]["content"]
     assert "does NOT see this note" in nudge[0]["content"]  # no "Haklısın" (you're right) reply to it
+
+
+class _RecUI(NullUI):
+    def __init__(self):
+        super().__init__("y")
+        self.events: list[tuple[str, str]] = []
+
+    def stream_start(self):
+        self.events.append(("start", ""))
+
+    def stream_delta(self, text):
+        self.events.append(("delta", text))
+
+    def stream_end(self, text, source):
+        self.events.append(("end", text))
+
+
+def _check_agent(script, workdir, stream=True):
+    agent, provs, _ = make_agent(script, workdir, verify_claims=True)
+    agent.ui = ui = _RecUI()
+    agent.stream = stream
+    return agent, provs, ui
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_a_check_that_confirms_the_answer_shows_nothing(workdir, stream):
+    """#966: after almost every answer a second "checked it" bubble appeared. When the tools confirm the answer, the
+    model answers NO_CHANGE: nothing more is shown and the check leaves the history."""
+    script = [tool_call("list_dir", {"path": "."}),
+              "Klasör boş, kuruldu.",
+              '{"unsupported": ["kuruldu"]}',
+              tool_call("list_dir", {"path": "."}, cid="c2"),  # the check really looks again (not shown as text)
+              "NO_CHANGE"]
+    agent, provs, ui = _check_agent(script, workdir, stream)
+    assert agent.run_turn("kur") == "Klasör boş, kuruldu."
+    assert agent.messages[-1] == {**agent.messages[-1], "role": "assistant", "content": "Klasör boş, kuruldu."}
+    assert not any(m.get("_nudge") for m in agent.messages)
+    assert sum(1 for e in ui.events if e[0] == "start") == 2  # the answer's two steps, nothing for the check
+    assert all("NO_CHANGE" not in e[1] for e in ui.events)
+
+
+@pytest.mark.parametrize("reply", ["NO_CHANGE, but the file is 1.2 MB, not 2.1", "Correction: it is 1.2 MB."])
+def test_a_check_reply_that_is_not_exactly_no_change_is_shown(workdir, reply):
+    script = [tool_call("list_dir", {"path": "."}), "Dosya 2.1 MB, kuruldu.", '{"unsupported": ["2.1 MB"]}', reply]
+    agent, provs, ui = _check_agent(script, workdir)
+    assert agent.run_turn("kur") == "Dosya 2.1 MB, kuruldu.\n\n" + reply
+    assert ("end", reply) in ui.events
+
+
+def test_the_checks_own_tool_steps_never_become_the_answer(workdir):
+    script = [tool_call("list_dir", {"path": "."}), "Kuruldu.", '{"unsupported": ["Kuruldu"]}',
+              {"role": "assistant", "content": "let me look again",
+               "tool_calls": [{"id": "c9", "type": "function",
+                               "function": {"name": "list_dir", "arguments": "{\"path\": \".\"}"}}]}]
+    agent, provs, ui = _check_agent(script, workdir)
+    out = agent.run_turn("kur", max_steps=3)  # the check uses the last step on a tool call
+    assert "let me look again" not in out and all("let me look again" not in e[1] for e in ui.events)
+
+
+def test_the_check_sees_earlier_turns_and_pictures(workdir):
+    """#966: evidence from earlier turns and pictures the assistant opened counted as 'no basis'."""
+    script = [tool_call("list_dir", {"path": "."}), "Dosya 2.1 MB, tamamlandı.", '{"unsupported": []}']
+    agent, provs, ui = make_agent(script, workdir, verify_claims=True)
+    agent.messages += [{"role": "assistant", "content": "", "tool_calls": [
+        {"id": "old", "type": "function", "function": {"name": "list_dir", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "old", "name": "list_dir", "content": "style.css 2,182,448 bytes"},
+        {"role": "user", "content": [{"type": "text", "text": "[image returned by the read_file tool]"}], "_image": True},
+        {"role": "assistant", "content": "ok"}]
+    agent.run_turn("boyutu ne")
+    sent = [c for p in provs.values() for c in getattr(p, "calls", [])]
+    check = next(str(c["messages"][0]["content"]) for c in sent if "Compare an assistant" in str(c["messages"][0]["content"]))
+    assert "TOOL RESULTS OF EARLIER TURNS" in check and "2,182,448" in check
+    assert "picture returned by a tool was shown" in check
+    assert "hedged" in check and "indirect evidence" in check
 
 
 def test_supported_claim_passes_and_plain_answers_are_not_checked(workdir):
