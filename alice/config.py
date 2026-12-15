@@ -1226,25 +1226,23 @@ def _value_end(body: str, start: int) -> int:
             pos = nl + 1
 
 
-_ON_DISK: dict[str, tuple[float, dict[str, Any]]] = {}
-
-
 def agent_setting(cfg: "Config", key: str, default: Any = None) -> Any:
-    """[agent] key as it is now. When config.toml was edited since it was last looked at (its time stamp changed),
+    """[agent] key as it is now. When config.toml was edited since this Config last looked (its time stamp changed),
     its [agent] values are copied into cfg first, so a hand edit applies without a restart and the rest of the app
-    sees it too. The first look only records the time stamp: the loaded config already has those values."""
+    sees it too. The first look only records the time stamp: the loaded config already has those values. The stamp
+    is kept on each Config, so every Config loaded from the same file sees the edit."""
     path = getattr(cfg, "path", None)
     if path is not None:
         try:
             stamp = path.stat().st_mtime
-            seen = _ON_DISK.get(str(path))
-            if seen is not None and seen[0] != stamp:  # edited since it was last read: its values win
+            seen = getattr(cfg, "_disk_stamp", None)
+            if seen is not None and seen != stamp:  # edited since it was last read: its values win
                 data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
                 agent = data.get("agent") if isinstance(data.get("agent"), dict) else {}
                 for k, v in agent.items():
                     cfg.data.setdefault("agent", {})[k] = v
-            if seen is None or seen[0] != stamp:
-                _ON_DISK[str(path)] = (stamp, {})
+            if seen != stamp:
+                object.__setattr__(cfg, "_disk_stamp", stamp)
         except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
             pass  # a file being written or broken: the loaded value
     return cfg.agent.get(key, default)
@@ -1310,13 +1308,15 @@ def load_config(path: Path | None = None, cwd: Path | None = None) -> Config:
             print(f"WARNING: could not read {cfg_path}, using the default settings: {e}", file=sys.stderr)
             user = {}
         _drop_legacy_defaults(user)
-        try:
-            _ON_DISK[str(cfg_path)] = (cfg_path.stat().st_mtime, {})  # agent_setting: edits after this are picked up
-        except OSError:
-            pass
         # Role lists are not merged; the user's list takes precedence entirely.
         data = _deep_merge(data, user)
-    return Config(data=data, path=cfg_path if cfg_path.is_file() else None)
+    cfg = Config(data=data, path=cfg_path if cfg_path.is_file() else None)
+    if cfg.path is not None:  # agent_setting: an edit after this load is picked up
+        try:
+            object.__setattr__(cfg, "_disk_stamp", cfg.path.stat().st_mtime)
+        except OSError:
+            pass
+    return cfg
 
 
 # `alice init` wrote old defaults into config.toml. If the user never touched them, apply new defaults

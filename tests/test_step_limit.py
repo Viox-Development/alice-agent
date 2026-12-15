@@ -69,3 +69,17 @@ def test_tasks_marked_done_while_running_stay_running(tmp_path):
     assert [(r["id"], r["state"]) for r in rows] == [("t1", "running")]
     rows = work.list_tasks(meta, set(), tmp_path, include_archived=True)
     assert {r["id"]: (r["state"], r["outcome"]) for r in rows} == {"t1": ("done", ""), "t2": ("done", "step_limit")}
+
+
+def test_every_config_loaded_from_the_file_sees_an_edit(tmp_path):
+    import os
+
+    path = tmp_path / "config.toml"
+    path.write_text("[agent]\nmax_steps = 80\n", encoding="utf-8")
+    one = config_mod.load_config(path, cwd=tmp_path)
+    two = config_mod.load_config(path, cwd=tmp_path)
+    path.write_text("[agent]\nmax_steps = 250\n", encoding="utf-8")
+    st = path.stat()
+    os.utime(path, (st.st_atime, st.st_mtime + 5))
+    assert config_mod.agent_setting(one, "max_steps") == 250
+    assert config_mod.agent_setting(two, "max_steps") == 250
