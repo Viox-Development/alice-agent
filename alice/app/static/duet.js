@@ -498,7 +498,12 @@ function setRow(title, sub, control) {
   const desc = r.querySelector("[data-settings-desc]");
   if (sub) desc.textContent = sub; else desc.remove();
   const ctl = r.querySelector("[data-settings-control]");
-  if (control) ctl.appendChild(control);
+  if (control) {
+    // A switch or field whose only label is the row's title: screen readers read it as just "switch" (#548).
+    if (!control.hasAttribute("aria-label") && !control.hasAttribute("aria-labelledby")
+        && control.matches('[role="switch"], [role="radiogroup"], input, select, textarea')) control.setAttribute("aria-label", title);
+    ctl.appendChild(control);
+  }
   return r;
 }
 // ALICE's own text buttons inside a settings page become Duet's settings button; the click goes to the original.
