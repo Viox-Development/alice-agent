@@ -8,6 +8,8 @@ are no items, there is no window at all.
 
 Always shown with SW_SHOWNOACTIVATE: a window that came to the front and grabbed focus in a game had gotten the user
 killed, so this limit is absolute. tkinter is only used as the event loop and a window handle holder.
+
+On Linux the same calls go to X11 (alice/hud/x11.py, chosen in alice/hud/backend.py), with its own windows and loop.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ import threading
 import time
 from typing import Any, Callable
 
-from alice.hud import PORT, style
+from alice.hud import PORT, backend, style
 from alice.hud.model import HudModel, parse
 from alice.i18n import _
 
@@ -44,6 +46,7 @@ HOTKEYS = {"mode_hotkey": "<ctrl>+<alt>+k", "history_hotkey": "<ctrl>+<alt>+j"} 
 TICK_MS = 16            # animation frame and command queue; only the moving item is repainted
 TOPMOST_EVERY = 2.0     # if a borderless game comes to the front, ask again to be on top (without taking focus)
 EXIT_BUSY = 3           # port is used by another HUD: exit code (the supervisor does not count this as a crash)
+EXIT_UNSUPPORTED = 4    # no window backend on this desktop: the supervisor stops restarting the HUD
 ISLAND_KEY = "__ada__"  # the Island's window
 POINTER_KEY = "__imlec__"  # ALICE's cursor window
 BACKDROP_EVERY = 0.12   # sec: the frosted glass backdrop is refreshed this often (in a game, the glass moves when the background does)
@@ -271,7 +274,7 @@ def _tk_slot(root: Any) -> tuple[Any, int]:
 
 class HudWindow:
     def __init__(self, model: HudModel, inbox: "queue.Queue[dict[str, Any]]", monitor: int = 0,
-                 opacity: float = 0.95, win32: Win32 | None = None, alive: Callable[[], bool] = lambda: True,
+                 opacity: float = 0.95, win32: Any = None, alive: Callable[[], bool] = lambda: True,
                  root: Any = None, rect: tuple[int, int, int, int] | None = None,
                  make_slot: Callable[[Any], tuple[Any, int]] = _tk_slot):
         self.model, self.inbox, self.alive = model, inbox, alive
@@ -552,6 +555,12 @@ def hud_cmd(argv: list[str]) -> int:
 def run(port: int, hud: dict[str, Any], alive: Callable[[], bool] = lambda: True,
         seed: list[dict[str, Any]] | None = None, seconds: float = 0.0) -> int:
     _dpi_aware()  # coordinates are physical pixels: boxes must land correctly at 125%/150% scaling too
+    monitor = _setting(hud, "monitor", 0, int)
+    try:
+        native = backend.open_native(monitor)
+    except backend.Unsupported as e:
+        print(_("The HUD can't open on this desktop: {reason}", reason=e), file=sys.stderr)
+        return EXIT_UNSUPPORTED
     sock = bind(port)
     if sock is None:
         return EXIT_BUSY
@@ -563,9 +572,12 @@ def run(port: int, hud: dict[str, Any], alive: Callable[[], bool] = lambda: True
     keys = None
     try:  # if the window or the hotkeys fail to start, the port is still freed for the next HUD
         # 0 is a real opacity (the faintest one, clamped to 0.2): only a missing or broken value means the default
+        extra: dict[str, Any] = {}
+        if native is not None:
+            extra = {"win32": native.ops, "root": native.root, "rect": native.rect, "make_slot": native.make_slot}
         win = HudWindow(HudModel(mode=str(hud.get("mode", "auto") or "auto")), inbox,
-                        monitor=_setting(hud, "monitor", 0, int), opacity=_setting(hud, "opacity", 0.95, float),
-                        alive=lambda: alive() and (not end or time.monotonic() < end))
+                        monitor=monitor, opacity=_setting(hud, "opacity", 0.95, float),
+                        alive=lambda: alive() and (not end or time.monotonic() < end), **extra)
         combo = str(hud.get("hotkey", "<ctrl>+<alt>+h") or "")
         if IS_WIN and combo:
             from alice.hotkeys import WinHotkeys
