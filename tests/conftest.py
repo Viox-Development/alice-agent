@@ -41,7 +41,6 @@ def pytest_runtest_protocol(item, nextitem):
     if HANG_LIMIT <= 0:
         yield
         return
-    import sys
     import threading
 
     ident = threading.get_ident()
