@@ -177,6 +177,12 @@ with `bash -s -- --all`. In a clone, run `bash install.sh` (or `bash install.sh 
 If Python's `venv` module is missing (Debian/Ubuntu), the script stops and prints the exact `apt` command. The app
 window uses Chrome, Chromium or Edge in app mode and falls back to your default browser.
 
+Or download `ALICE-x86_64.AppImage` from the
+[latest release](https://github.com/Viox-Development/alice-agent/releases/latest), make it executable (file
+properties, or `chmod +x ALICE-x86_64.AppImage`) and open it. The first time it runs the same install in a terminal
+window (it needs Python 3.10+ and Git too), then opens ALICE; after that ALICE is in the application menu and the
+AppImage is no longer needed.
+
 ### macOS
 
 The test suite runs on macOS in CI; the desktop-control features are less complete than on Windows (see Platform
