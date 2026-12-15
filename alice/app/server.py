@@ -78,8 +78,13 @@ _STATIC_LOCK = threading.Lock()
 
 def _static_entry(name: str, ctype: str) -> tuple[str, bytes, bytes | None]:
     """ETag, bytes and gzipped bytes (None if not worth it) of static/<name>; re-read only when the file changes,
-    so an edit to a static file still shows on the next load."""
-    f = STATIC / name
+    so an edit to a static file still shows on the next load. Only names of STATIC_FILES are served: the path is
+    built from the list's own entry, never from the requested text."""
+    known = next((k for k in STATIC_FILES if k == name), None)
+    if known is None:
+        raise KeyError(name)
+    name = known
+    f = STATIC / known
     st = f.stat()
     with _STATIC_LOCK:
         hit = _STATIC_CACHE.get(name)

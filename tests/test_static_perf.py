@@ -121,3 +121,8 @@ def test_app_page_on_this_computer_is_sent_plain(served):
     base, token = served
     r, body = _raw_get(base, f"/m?t={token}", **{"Accept-Encoding": "gzip"})
     assert r.status_code == 200 and "Content-Encoding" not in r.headers and token in body.decode("utf-8")
+
+
+def test_static_entry_refuses_a_name_outside_the_list():
+    with pytest.raises(KeyError):
+        server._static_entry("../server.py", "text/plain")
