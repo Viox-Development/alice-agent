@@ -782,15 +782,13 @@ function dmRevealWords(node, born) {
     t.replaceWith(frag);
   }
 }
-const _dmDelta = handlers.delta;
-handlers.delta = (ev) => {
-  const had = S.cur;
-  _dmDelta(ev);
-  const c = S.cur;
-  if (!c) return;
-  if (!c.born) {
-    c.born = new Map();
-  }
+// m.js draws the streaming reply at most once a frame (renderCur): fade in the new words after each draw
+const _dmRenderCur = renderCur;
+// eslint-disable-next-line no-func-assign
+renderCur = function (c) {
+  _dmRenderCur(c);
+  if (S.cur !== c) return;
+  if (!c.born) c.born = new Map();
   dmRevealWords(c.el, c.born);
 };
 const _dmStreamEnd = handlers.stream_end;
