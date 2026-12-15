@@ -53,9 +53,15 @@ jobs:
         with:
           category: /language:${{ matrix.language }}
           output: sarif-results
-      # TEMPORARY: export the full result list so the open alerts can be triaged; removed before merge.
-      - uses: actions/upload-artifact@v7
-        with:
-          name: sarif-${{ matrix.language }}
-          path: sarif-results
-          retention-days: 1
+      # TEMPORARY: list every result in the log so the open alerts can be triaged; removed before merge.
+      - name: List results
+        run: |
+          python3 - <<'PY'
+          import glob, json
+          for f in glob.glob("sarif-results/*.sarif"):
+              for run in json.load(open(f))["runs"]:
+                  for r in run.get("results", []):
+                      loc = r["locations"][0]["physicalLocation"]
+                      msg = r["message"]["text"].replace("\n", " ")[:160]
+                      print("RESULT", r["ruleId"], loc["artifactLocation"]["uri"], loc.get("region", {}).get("startLine"), msg, sep="\t")
+          PY
