@@ -69,9 +69,15 @@ class Task:
     enabled: bool = True
     template: str = ""
     created: float = field(default_factory=time.time)
+    host: str = ""                                    # host that runs it, "pc:<id>" or "cloud" (#1050); empty: the
+    account: str = ""                                 # one holding it. account: the account it belongs to
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
 
     def __post_init__(self) -> None:
+        from alice.hosts import check_account, check_host
+
+        check_host(self.host)
+        check_account(self.account)
         self.name = str(self.name or "").strip()
         self.responsibility = str(self.responsibility or "").strip()
         if not self.name or not self.responsibility:
@@ -224,6 +230,10 @@ class TaskBook:
             return None
 
     def save(self, task: Task) -> Task:
+        from alice.hosts import account_id, this_host
+
+        task.host = task.host or this_host()
+        task.account = task.account or account_id()
         Task.from_dict(asdict(task))  # validate again (fields may have been changed after construction)
         data = json.dumps(asdict(task), ensure_ascii=False)
         with self._lock:

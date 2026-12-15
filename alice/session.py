@@ -33,9 +33,16 @@ def new_session_id() -> str:
     return sid
 
 
-def save(session_id: str, messages: list[dict[str, Any]], cwd: Path, extra: dict[str, Any] | None = None) -> Path:
+def save(session_id: str, messages: list[dict[str, Any]], cwd: Path, extra: dict[str, Any] | None = None,
+         account: str | None = None) -> Path:
     """extra: chat info restored on reopen, besides the messages (statistics, usage breakdown, sub-agents, session
-    start). These used to be reset when the app was closed and reopened."""
+    start). These used to be reset when the app was closed and reopened.
+
+    The file also records the host that runs the chat and the account it belongs to (#1050); account defaults to the
+    one this process runs as."""
+    from alice import hosts
+
+    place = {"host": hosts.this_host(), "account": hosts.check_account(account or "") or hosts.account_id()}
     path = sessions_dir() / f"{session_id}.json"
     # The agent thread saves the session at every step, and UI requests (stop, switch chat, summarize) save it from
     # their own threads. Writing to a shared .json.tmp at once mixed the file (a corrupted session is skipped on
@@ -43,7 +50,7 @@ def save(session_id: str, messages: list[dict[str, Any]], cwd: Path, extra: dict
     # the snapshot is taken under the lock (so a stale state can't overwrite), and the temp file belongs to the writer.
     with _save_lock:
         # Images aren't written to disk, so session files stay small.
-        body = {"cwd": str(cwd), "saved": datetime.now().isoformat(timespec="seconds"),
+        body = {"cwd": str(cwd), "saved": datetime.now().isoformat(timespec="seconds"), **place,
                 "messages": strip_images(messages[1:], SAVED_IMAGE)}
         if extra:
             body["extra"] = extra
@@ -295,6 +302,28 @@ def load_extra(session_id: str) -> dict[str, Any]:
         return {}
     extra = data.get("extra")
     return extra if isinstance(extra, dict) else {}
+
+
+def load_place(session_id: str) -> tuple[str, str]:
+    """(host, account) a chat records (#1050). A chat saved before hosts were recorded, or with a broken record, was
+    made here, by the local account."""
+    from alice import hosts
+
+    try:
+        data = json.loads((sessions_dir() / f"{session_id}.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    try:
+        host = hosts.check_host(data.get("host", ""))
+    except ValueError:
+        host = ""
+    try:
+        account = hosts.check_account(data.get("account", ""))
+    except ValueError:
+        account = ""
+    return host or hosts.this_host(), account or hosts.LOCAL_ACCOUNT
 
 
 # Original versions of files for the Undo and Changes tabs. Kept apart from the session file: they can be large, and

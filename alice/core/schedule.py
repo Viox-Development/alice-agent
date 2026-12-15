@@ -170,9 +170,15 @@ class ScheduledTask:
     pending: bool = False           # "run now" was requested
     project: str = ""               # if set: start this project template as an autonomous project, not the prompt
     cwd: str = ""                   # project: working folder (empty: the template's)
+    host: str = ""                  # host that runs it, "pc:<id>" or "cloud" (#1050); empty: the one holding it
+    account: str = ""               # account it belongs to; empty: the one holding it
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
 
     def __post_init__(self) -> None:
+        from alice.hosts import check_account, check_host
+
+        check_host(self.host)
+        check_account(self.account)
         # Times read back from a hand-edited tasks.json: a word or null here used to raise TypeError in due() on
         # every turn and stop all the other tasks; fall back to "created now" / "never ran" instead.
         if not _is_time(self.created):
@@ -249,6 +255,10 @@ class TaskStore:
         write_json_atomic(self.path, [asdict(t) for t in self.tasks])
 
     def add(self, task: ScheduledTask) -> ScheduledTask:
+        from alice.hosts import account_id, this_host
+
+        task.host = task.host or this_host()
+        task.account = task.account or account_id()
         self.tasks = [t for t in self.tasks if t.id != task.id] + [task]
         self.save()
         return task

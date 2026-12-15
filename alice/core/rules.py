@@ -51,9 +51,15 @@ class Rule:
     prompt: str = ""                  # if action=agent: the task given to ALICE
     description: str = ""             # the user's own words
     enabled: bool = True
+    host: str = ""                    # host that checks it, "pc:<id>" or "cloud" (#1050); empty: the one holding it
+    account: str = ""                 # account it belongs to; empty: the one holding it
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
 
     def __post_init__(self) -> None:
+        from alice.hosts import check_account, check_host
+
+        check_host(self.host)
+        check_account(self.account)
         if self.op not in OPS:
             raise ValueError(_("invalid operator: {op}", op=self.op))
         if self.action not in ("notify", "agent"):
@@ -192,6 +198,10 @@ class RuleSet:
         write_json_atomic(self.path, [asdict(r) for r in self.rules])
 
     def add(self, rule: Rule) -> Rule:
+        from alice.hosts import account_id, this_host
+
+        rule.host = rule.host or this_host()
+        rule.account = rule.account or account_id()
         self.rules = [r for r in self.rules if r.id != rule.id] + [rule]
         self.save()
         return rule
