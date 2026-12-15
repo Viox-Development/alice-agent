@@ -2243,8 +2243,29 @@ if (PREFS.panel) { PREFS.tab = "plan"; renderPanel(); }
   while (trail && trail.parentElement && getComputedStyle(trail).position !== "absolute") trail = trail.parentElement;
   const host = inp.closest('[class*="cmp-trail-w"]');
   if (!trail || !host) return;
-  const set = () => host.style.setProperty("--cmp-trail-w", Math.ceil(trail.getBoundingClientRect().width) + "px");
-  new ResizeObserver(set).observe(trail);
+  const lead = trail.parentElement && [...trail.parentElement.children].find((c) => c !== trail && getComputedStyle(c).position === "absolute");
+  // Text longer than the one row between the + and the buttons: the text takes the whole width and the buttons get a
+  // row of their own under it (as in Duet). Without this a long message wrapped in a narrow column beside the buttons,
+  // with the scroll bar in the middle of the box.
+  const oneRow = () => {
+    host.style.removeProperty("--cmp-lead-w");
+    host.style.setProperty("--cmp-trail-w", Math.ceil(trail.getBoundingClientRect().width) + "px");
+    host.style.paddingBottom = "";
+    return !inp.value.includes("\n") && inp.scrollHeight <= parseFloat(getComputedStyle(inp).minHeight) + 1;
+  };
+  const set = () => {
+    if (oneRow()) { host.removeAttribute("data-stacked"); return; }
+    host.setAttribute("data-stacked", "");
+    host.style.setProperty("--cmp-lead-w", "0px");
+    host.style.setProperty("--cmp-trail-w", "0px");
+    const row = Math.max(trail.getBoundingClientRect().height, lead ? lead.getBoundingClientRect().height : 0);
+    host.style.paddingBottom = Math.ceil(row) + 8 + "px";
+  };
+  // the buttons change width (model name), the text changes height (typed, cleared after send, recalled from history)
+  const ro = new ResizeObserver(() => set());
+  ro.observe(trail);
+  ro.observe(inp);
+  inp.addEventListener("input", set);
   set();
 })();
 
@@ -2346,8 +2367,8 @@ showWorking = function (label) {
   label = label || _("Working");
   const w = S.working;
   if (w && w.classList.contains("d-wait") && !w.classList.contains("is-dots")) {
+    if (w !== list.lastElementChild) list.appendChild(w);  // on the page first, then the pill measures its words
     DWait.label(w, label);
-    if (w !== list.lastElementChild) list.appendChild(w);
     return;
   }
   if (w) hideWorking();
