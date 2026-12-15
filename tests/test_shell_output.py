@@ -56,6 +56,21 @@ def test_windows_argv_puts_command_on_own_line_not_encoded(monkeypatch):
     assert script.split("\n", 1)[1] == "gh api x --jq .content"
 
 
+@pytest.mark.parametrize(("has_console", "hidden"), [(False, True), (True, False)])
+def test_windows_argv_hides_powershell_only_without_a_console(monkeypatch, has_console, hidden):
+    # #1073: from the console-less core, PowerShell hides any window it is given (-WindowStyle Hidden). From a
+    # terminal it shares the user's window, which it must not hide.
+    import alice.tools.shell as sh
+    from alice import winconsole
+    monkeypatch.setattr(sh, "IS_WIN", True)
+    monkeypatch.setattr(sh.shutil, "which", lambda n: None)
+    monkeypatch.setattr(winconsole, "has_console", lambda: has_console)
+    argv = sh.shell_argv("echo hi")
+    assert (argv[argv.index("-NonInteractive") + 1:argv.index("-NonInteractive") + 3] == ["-WindowStyle", "Hidden"]) \
+        is hidden
+    assert ("-WindowStyle" in argv) is hidden and argv[-2] == "-Command"
+
+
 # The timeout has to cover starting the shell, then Python, then the child before it fires. On a busy Windows runner
 # PowerShell plus two interpreter starts took longer than 4 s: the command timed out before the child existed and
 # the test failed reading a pid file that was never written (seen on PR #921, passed on rerun).

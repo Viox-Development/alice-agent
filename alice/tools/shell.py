@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from alice import winconsole
 from alice.tools.base import DANGER, EXEC, Tool, ToolContext, ToolError, ToolResult, obj, smart_truncate, truncate
 
 IS_WIN = sys.platform == "win32"
@@ -230,7 +231,12 @@ def shell_argv(command: str) -> list[str]:
                  "$PSDefaultParameterValues['Out-File:Encoding']='utf8'; "
                  "$PSDefaultParameterValues['Set-Content:Encoding']='utf8'; "
                  "$PSDefaultParameterValues['Add-Content:Encoding']='utf8'")
-        return [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", setup + "\n" + command]
+        # -WindowStyle Hidden (#1073): if Windows gives this PowerShell a window anyway (Windows 11 hands a new console
+        # to Windows Terminal when it is the default terminal), PowerShell hides it. Only when ALICE has no console of
+        # its own: run from a terminal, the child shares that terminal, and this would hide the user's own window.
+        hide = [] if winconsole.has_console() else ["-WindowStyle", "Hidden"]
+        return [exe, "-NoProfile", "-NonInteractive", *hide, "-ExecutionPolicy", "Bypass", "-Command",
+                setup + "\n" + command]
     sh = shutil.which("bash") or "/bin/sh"
     return [sh, "-lc", command]
 
