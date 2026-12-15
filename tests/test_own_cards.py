@@ -39,15 +39,19 @@ def _turn(state, text):
     raise AssertionError("the turn did not end")
 
 
-def _sent(state):
-    return [m for m in state.prov.calls[-1]["messages"] if m.get("role") == "assistant"]
+def _sent(state, text):
+    """The assistant turns of the chat call that carried the user's text (a background call, like a chat title, can
+    come after it)."""
+    call = next(c for c in reversed(state.prov.calls)
+                if any(m.get("role") == "user" and str(m.get("content") or "").startswith(text) for m in c["messages"]))
+    return [m for m in call["messages"] if m.get("role") == "assistant"]
 
 
 def test_the_morning_brief_is_in_what_the_model_reads_before_the_users_reply(state):
     _turn(state, "hi")
     card = work.add_card(state.chat.sid, len(state.agent.messages), "brief", BRIEF)
     _turn(state, "which task?")
-    said = [m["content"] for m in _sent(state)]
+    said = [m["content"] for m in _sent(state, "which task?")]
     brief = next(t for t in said if "morning brief" in t)
     assert "Two tasks wait for a look." in brief and "- Review the report: It is ready in Tasks." in brief
     # her note comes right before the user's reply, and only once
