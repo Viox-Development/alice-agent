@@ -628,7 +628,8 @@ function renderHistoryBatch(items) {
 }
 
 async function loadHistory() {
-  const h = await api("/api/history?sid=" + encodeURIComponent(S.sid || ""));
+  // brief: tool calls come without their results, which the phone never shows
+  const h = await api("/api/history?brief=1&sid=" + encodeURIComponent(S.sid || ""));
   allHistoryItems = Array.isArray(h) ? h : (h.messages || []);
   historyRenderCount = 80;
   renderHistoryBatch(allHistoryItems);

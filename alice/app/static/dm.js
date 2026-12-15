@@ -181,7 +181,20 @@ function dmSeg(items, cur, pick) {
     o.addEventListener("click", () => { haptic(); pick(k); });
     seg.appendChild(o);
   }
+  // picking a tab redraws the row, which starts scrolled to the left: on a narrow phone the picked tab (Waiting) was
+  // off screen, so bring it back into view once the row is on the page
+  requestAnimationFrame(() => {
+    const on = seg.querySelector(".dm-seg-o.on");
+    if (on && seg.scrollWidth > seg.clientWidth) on.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
   return seg;
+}
+// markdown outside the chat (a task's answer, a suggestion, the brief) with the chat's prose look: without it lists
+// lost their bullets, tables their lines, and a long code line pushed the whole page sideways
+function dmProse(cls) {
+  const d = el("div", cls + " dm-prose");
+  d.dataset.cds = "Prose";
+  return d;
 }
 const DM_RING = { needs: "text-tint-yellow", err: "text-tint-red", run: "text-tint-blue", ready: "text-tint-green", idle: "text-secondary" };
 function dmRow(title, ago, lead, kind, line, go) {
@@ -252,6 +265,7 @@ async function dmWorkAct(action, body, ok) {
 renderBell = function () {
   const v = $("#v-bell");
   if (STACK.bell.length) return;
+  if (!["all", "suggested", "scheduled", "pending"].includes(DM.tasksTab)) DM.tasksTab = "all";
   v.replaceChildren();
   dmHead(v, _("Tasks"));
   const waiting = S.pending.size + S.taskAsks.length;
@@ -345,7 +359,7 @@ function dmWorkPage(w) {
     if (tools.length) p.appendChild(el("p", "dm-task-meta", _("{n} steps", { n: tools.length })));
     const answers = items.filter((it) => it.type === "assistant" && it.text);
     const last = answers[answers.length - 1];
-    if (last) { const a = el("div", "dm-task-ans"); a.innerHTML = md(last.text); p.appendChild(a); }
+    if (last) { const a = dmProse("dm-task-ans"); a.innerHTML = md(last.text); p.appendChild(a); }
     const files = tools.flatMap((it) => it.files || []);
     if (files.length) p.appendChild(dmFileCards(files));
     const acts = el("div", "dm-acts");
@@ -389,12 +403,23 @@ function dmArchived() {
     draw();
   }, _("Tasks"));
 }
+// the computer's events (what the core noticed while it ran), newest day first; it used to set a Tasks tab that
+// doesn't exist, so the Tasks list opened with no tab picked and the events never showed
+function dmActivity() {
+  dmDrawer(false);
+  show("bell");
+  popAll("bell");
+  push("bell", _("Activity"), (body, entry) => {
+    entry.refresh = () => drawEvents(body, false);
+    drawEvents(body, false);
+  }, _("Tasks"));
+}
 function dmSuggestPage(g) {
   push("bell", g.title, (body) => {
     const p = el("div", "dm-task");
     p.appendChild(el("p", "dm-task-meta", [_("Suggested"), g.ts ? _("added {ago}", { ago: rel(g.ts) }) : ""].filter(Boolean).join(" · ")));
     if (g.why) p.appendChild(el("p", "dm-task-body", g.why));
-    const a = el("div", "dm-task-ans");
+    const a = dmProse("dm-task-ans");
     a.innerHTML = md(g.prompt || "");
     p.appendChild(a);
     const acts = el("div", "dm-acts");
@@ -424,93 +449,113 @@ function dmTeamPage(pr) {
   }, _("Tasks"));
 }
 
-/* ================================================================== Create: the files ALICE made (Duet's Create)
-   The compose box asks ALICE to make something (it goes to the chat); below it, the files she made and sent you,
-   newest first. A tap downloads one (the server only gives the files ALICE sent). */
-DM.created = null;
-async function dmLoadCreated() {
-  const r = await api("/api/created");
-  if (Array.isArray(r)) { DM.created = r; if (S.tab === "proj" && !STACK.proj.length) renderProjects(); }
-}
-// eslint-disable-next-line no-func-assign
-renderProjects = function () {
-  if (STACK.proj.length) return;
-  const v = $("#v-proj");
-  v.replaceChildren();
-  dmHead(v, _("Create"));
-  const body = el("div", "scroll dm-scroll");
-  v.appendChild(body);
-  const hero = el("div", "dm-hero");
-  hero.append(el("h3", "dm-hero-t", _("What shall ALICE make?")));
-  const inp = el("textarea", "dm-task-reply");
-  inp.rows = 2;
-  inp.placeholder = _("A document, a web page, a spreadsheet…");
-  const go = btn("dm-btn dm-btn-p", _("Make it"), () => {
-    const t = inp.value.trim();
-    if (!t) return inp.focus();
-    inp.value = "";
-    // Duet: what you ask for in Create starts as a task, followed in Tasks
-    dmWorkAct("start", { text: t, title: t.split("\n")[0].slice(0, 80) }, _("Started as a task")).then((r) => {
-      if (!r || !r.id) return;
-      DM.tasksTab = "all";
-      show("bell");
-      const w = (DM.work.tasks || []).find((x) => x.id === r.id);
-      if (w) dmWorkPage(w);
-    });
-  });
-  const row = el("div", "dm-task-replyrow");
-  row.append(inp, go);
-  hero.appendChild(row);
-  body.appendChild(hero);
-  const files = DM.created || [];
-  if (!DM.created) dmLoadCreated();
-  if (!files.length) {
-    body.appendChild(el("p", "dm-none", DM.created ? _("Nothing here yet. The documents, pages and files ALICE makes for you show up here.") : "…"));
-    return;
-  }
-  body.appendChild(el("h3", "dm-sub", _("Recent")));
-  body.appendChild(dmFileCards(files));
-};
-// eslint-disable-next-line no-func-assign
-drawProjects = function () {
-  if (S.tab === "proj" && !STACK.proj.length) renderProjects();
-  if (S.tab === "bell" && !STACK.bell.length) renderBell();
-};
+/* Create (the capsule's third tab) is in dm-create.js. */
 
-/* ================================================================== the disc: sessions, then the computer */
+/* ================================================================== the disc: the computer, then the sessions
+   The disc used to open one long column with everything in it: the sessions, this chat's settings, then the computer's
+   screen, numbers, windows, typing box and power buttons. It has two parts now, picked at the top like Tasks' tabs:
+   Computer (the live screen, quick actions under it, the numbers, typing and the open windows) and Sessions (a new
+   session, this chat's settings as rows, the earlier sessions). m.js still builds and refreshes the computer's pieces
+   by their ids; this only places and styles them. The part last picked opens again. */
+DM.pcSeg = (() => { try { return localStorage.getItem("alice.pcSeg") === "sess" ? "sess" : "pc"; } catch (e) { return "pc"; } })();
+// the quick actions' icons, in m.js's order of the power buttons: lock, sleep, HUD, shut down
+const DM_PC_QUICK = ['<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>', "moon",
+  '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>', '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>'];
+function dmPcSec(title, right) {
+  const h = el("div", "dm-pc-sec");
+  h.appendChild(el("h3", "", title));
+  if (right) h.appendChild(right);
+  return h;
+}
 const _dmRenderPc = renderPc;
 // eslint-disable-next-line no-func-assign
 renderPc = function () {
   if (STACK.pc.length) return;
   _dmRenderPc();
-  const v = $("#v-pc");
+  const v = $("#v-pc"), body = $("#pcBody");
   const hd = v.querySelector(":scope > .hd");
+  if (hd) hd.remove();
+  // the head: the computer's name (refreshPc keeps it current) and the close button, then the two parts
   const head = el("div", "dm-hd");
-  head.appendChild(el("h2", "dm-title", _("Sessions")));
+  const name = el("h2", "dm-title", (S.remote && S.remote.host) || _("Computer"));
+  name.id = "pcName";
   const x = el("button", "dm-x");
   x.setAttribute("aria-label", _("Close"));
   x.appendChild(svg("x"));
   x.addEventListener("click", () => show("chat"));
-  head.appendChild(x);
-  const mode = $("#pcMode");
-  if (hd) hd.replaceWith(head);
-  const body = $("#pcBody");
-  const box = el("div", "dm-sess");
-  box.id = "dmSess";
-  body.prepend(box);
-  dmDrawSessions();
-  const pcHead = el("div", "dm-pc-head");
-  const name = el("h3", "dm-sub", (S.remote && S.remote.host) || _("Your computer"));
-  name.id = "pcName";
-  pcHead.append(name);
-  if (mode) pcHead.appendChild(mode);
+  head.append(name, x);
+  const keys = ["pc", "sess"];
+  const seg = dmSeg([["pc", _("Computer")], ["sess", _("Sessions")]], DM.pcSeg, dmPcPick);
+  seg.id = "dmPcSeg";
+  [...seg.children].forEach((o, i) => { o.dataset.k = keys[i]; });
+  v.prepend(head, seg);
+
+  // Computer: m.js's pieces, in the order they are used
+  const pick = (s) => body.querySelector(s);
+  const power = pick(".power"), cmd = pick(".cmd"), mode = $("#pcMode");
+  // the power buttons become icon tiles right under the screen; shutting down still asks first (m.js)
+  power.className = "dm-pc-quick";
+  [...power.children].forEach((b, i) => {
+    const label = b.textContent;
+    b.replaceChildren(svg(DM_PC_QUICK[i] || "bolt"), el("span", "", label));
+    b.setAttribute("aria-label", label);
+  });
+  const pc = el("div", "dm-pane");
+  pc.id = "dmPanePc";
+  pc.append($("#shutBanner"), $("#hero"), power, dmPcSec(_("Status"), mode), $("#tele"), $("#nowp"), cmd, $("#cmdActs"), $("#wins"));
+
+  // Sessions: a new one, this chat's settings, the earlier ones
+  const sess = el("div", "dm-pane");
+  sess.id = "dmPaneSess";
+  const nw = el("button", "dm-new");
+  nw.append(svg("plus"), el("span", "", _("New session")));
+  nw.addEventListener("click", async () => { haptic(); await newChat(); show("chat"); });
   // the chat's settings (permission mode, model, effort): here, not over the chat box, so the chat stays as lean as
-  // Duet's and the controls for the computer stay on its own screen (#983)
-  const set = el("div", "dm-set");
-  set.append(el("h3", "dm-sub", _("This chat")), Object.assign(el("div", "dm-chips"), { id: "dmChips" }));
-  box.after(set);
-  set.after(pcHead);
+  // Duet's and the controls stay on their own screen (#983)
+  const set = el("div", "dm-group");
+  set.id = "dmChips";
+  const box = el("div");
+  box.id = "dmSess";
+  sess.append(nw, dmPcSec(_("This chat")), set, box);
+
+  body.replaceChildren(pc, sess);
+  dmPcShow(DM.pcSeg);
+  dmDrawSessions();
   drawChips();
+};
+function dmPcPick(k) {
+  if (k === DM.pcSeg) return;
+  DM.pcSeg = k;
+  try { localStorage.setItem("alice.pcSeg", k); } catch (e) { /* yok */ }
+  dmPcShow(k);
+}
+function dmPcShow(k) {
+  for (const o of $$("#dmPcSeg [data-k]")) {
+    const on = o.dataset.k === k;
+    o.classList.toggle("on", on);
+    o.setAttribute("aria-selected", String(on));
+  }
+  const pc = $("#dmPanePc"), sess = $("#dmPaneSess");
+  if (!pc || !sess) return;
+  pc.hidden = k !== "pc";
+  sess.hidden = k !== "sess";
+  // the part that opens rises in, its blocks one after the other (CSS: .dm-pane-in, off for reduced motion)
+  const cur = k === "pc" ? pc : sess;
+  [...cur.children].forEach((c, i) => c.style.setProperty("--i", String(Math.min(i, 8))));
+  cur.classList.remove("dm-pane-in");
+  void cur.offsetWidth;
+  cur.classList.add("dm-pane-in");
+  const body = $("#pcBody");
+  if (body) body.scrollTop = 0;
+  if (k === "pc") grabShot();
+}
+const _dmGrabShot = grabShot;
+// eslint-disable-next-line no-func-assign
+grabShot = function (target) {
+  // m.js fetches the screen every few seconds while the disc is open; not while Sessions hides it (the full-size
+  // viewer passes its own image and keeps going)
+  if (!target && S.tab === "pc" && DM.pcSeg === "sess") return Promise.resolve(false);
+  return _dmGrabShot(target);
 };
 const _dmDrawChips = drawChips;
 // eslint-disable-next-line no-func-assign
@@ -518,20 +563,30 @@ drawChips = function () {
   const chips = $("#chips");
   _dmDrawChips();
   const kept = $("#dmChips");
-  if (kept) kept.replaceChildren(...chips.children);
+  if (kept) {
+    // m.js's pills (permission mode, model, effort) as setting rows: a name, the current value, a chevron. They keep
+    // their own handlers, which open the same sheets as before.
+    const names = [_("Permission mode"), _("Model"), _("Effort")];
+    const rows = [...chips.children].map((c, i) => {
+      const value = c.textContent, icon = c.querySelector("svg");
+      c.className = "dm-set-row" + (c.classList.contains("warn") ? " warn" : "");
+      c.replaceChildren(...[icon, el("span", "dm-set-l", names[i] || ""), el("span", "dm-set-v", value), svg("chev", "chev")].filter(Boolean));
+      c.setAttribute("aria-label", (names[i] ? names[i] + ": " : "") + value);
+      return c;
+    });
+    kept.replaceChildren(...rows);
+  }
   chips.replaceChildren();
 };
 function dmDrawSessions() {
   const box = $("#dmSess");
   if (!box) return;
   box.replaceChildren();
-  const nw = el("button", "dm-new");
-  nw.append(svg("plus"), el("span", "", _("New session")));
-  nw.addEventListener("click", async () => { haptic(); await newChat(); show("chat"); });
-  box.appendChild(nw);
   // Sessions = the chats you opened yourself; ALICE's task chats are in Tasks
   const rows = (S.sessions || []).filter((s) => !s.channel && !s.task && !s.main && s.id !== DM.main);
-  if (rows.length) box.appendChild(el("h3", "dm-sub", _("Earlier")));
+  if (!rows.length) return;
+  box.appendChild(dmPcSec(_("Earlier")));
+  const list = el("div", "dm-group");
   const shown = DM.allSess ? rows : rows.slice(0, 6);
   for (const s of shown) {
     const r = el("button", "dm-srow" + (s.id === S.sid ? " on" : ""));
@@ -545,8 +600,9 @@ function dmDrawSessions() {
     r.addEventListener("touchstart", () => { tm = setTimeout(() => { haptic(20); sessionMenu(s); }, 550); }, { passive: true });
     r.addEventListener("touchend", () => clearTimeout(tm));
     r.addEventListener("touchmove", () => clearTimeout(tm), { passive: true });
-    box.appendChild(r);
+    list.appendChild(r);
   }
+  box.appendChild(list);
   if (rows.length > shown.length) {
     const all = el("button", "dm-all", _("Show all ({n})", { n: rows.length }));
     all.addEventListener("click", () => { DM.allSess = true; dmDrawSessions(); });
@@ -614,7 +670,7 @@ function dmDrawChannels() {
     const round = b.querySelector('[data-part="room-new-round"]');
     if (round) round.replaceChildren(dmToken(c.channel.tint));
     const txt = b.querySelector("[data-i18n]");
-    if (txt) { txt.removeAttribute("data-i18n"); txt.textContent = c.title || _("(untitled)"); }
+    if (txt) { txt.removeAttribute("data-i18n"); txt.classList.add("min-w-0", "truncate"); txt.textContent = c.title || _("(untitled)"); }
     if (cur && cur.id === c.id) b.setAttribute("aria-current", "page");
     b.addEventListener("click", () => { haptic(); dmResume(c.id); });
     li.appendChild(b);
@@ -692,7 +748,7 @@ function dmAccount() {
     };
     item("gear", _("Settings"), () => show("more"));
     item("moon", _("Appearance"), themeSheet);
-    item("hist", _("Activity"), () => { DM.tasksTab = "events"; show("bell"); });
+    item("hist", _("Activity"), dmActivity);
     item("bolt", _("Automations"), () => { show("more"); openAutomations(); });
     item("heart", _("Health"), () => { show("more"); openHealth(); });
     if (S.app && S.app.available && /Android/i.test(navigator.userAgent) && !(NATIVE && NATIVE.versionCode)) {
@@ -981,7 +1037,7 @@ function dmBrief(card) {
   let text = card.lead || "";
   if ((card.items || []).length) text += "\n\n" + card.items.map((x) => "- **" + x.title + "**  \n" + (x.body || "")).join("\n");
   if (card.foot) text += "\n\n" + card.foot;
-  const prose = el("div", "dm-brief-prose");
+  const prose = dmProse("dm-brief-prose");
   prose.innerHTML = md(text);
   box.append(pic, el("h3", "", card.title || ""), prose);
   row.appendChild(box);
