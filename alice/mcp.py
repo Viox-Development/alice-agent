@@ -43,8 +43,20 @@ _DANGER_WORDS = ("merge", "delete", "remove", "drop", "destroy", "close", "archi
 _WORD_BREAK = re.compile(r"[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 
 
+# Words that start like a destructive verb but aren't one: past forms name a state to list or filter by
+# (list_closed_issues, get_deleted_items), a dropdown is a form field (#1017).
+_NOT_DANGER = re.compile(r"^(?:(?:merg|delet|remov|clos|archiv|forc)ed|dropped|destroyed|transferred|dropdowns?|"
+                         r"closest)$")
+# Closing these only ends a view: browser_close, close_tab, closePage.
+_VIEWS = frozenset({"tab", "tabs", "page", "pages", "window", "windows", "browser", "dialog", "popup", "modal", "menu",
+                    "panel", "view", "viewer"})
+
+
 def _is_danger(name: str) -> bool:
-    return any(w.lower().startswith(_DANGER_WORDS) for w in _WORD_BREAK.split(name) if w)
+    words = [w.lower() for w in _WORD_BREAK.split(name) if w]
+    view = any(w in _VIEWS for w in words)
+    return any(w.startswith(_DANGER_WORDS) and not _NOT_DANGER.match(w) and not (view and w in ("close", "closes"))
+               for w in words)
 
 
 class MCPError(Exception):

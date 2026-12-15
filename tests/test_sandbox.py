@@ -64,7 +64,8 @@ def test_permissions_use_sandbox_instead_of_asking(workdir, monkeypatch):
     c = ctx(workdir, sandbox="auto")
     guard.mark(c, "web_search")
     assert Permissions("auto").decide(rc, {"command": "pytest -q"}, c) == "allow"  # will run in the sandbox
-    assert Permissions("auto").decide(rc, {"command": "rm -rf build"}, c) == "ask"  # dangerous: still asks
+    assert Permissions("auto").decide(rc, {"command": "rm -rf src"}, c) == "ask"  # dangerous: still asks
+    assert Permissions("auto").decide(rc, {"command": "rm -rf build"}, c) == "allow"  # a generated folder (#1017)
     assert rc.risk_for({"command": "ls", "unsandboxed": True}) == "danger"
     fake_backend(monkeypatch, problem="bwrap yok")
     assert Permissions("auto").decide(rc, {"command": "pytest -q"}, c) == "ask"
@@ -80,7 +81,8 @@ def test_home_and_root_are_never_sandbox_areas(workdir, monkeypatch):
     home_ctx = ToolContext(cwd=Path.home(), config=make_config({"brain": ["a:m"]}, sandbox="auto"))
     guard.mark(home_ctx, "web_fetch")
     assert not sandbox.usable(home_ctx, {"command": "ls"})  # in the home folder: no sandbox, approval is asked
-    assert Permissions("auto").decide(TOOLS["run_command"], {"command": "ls"}, home_ctx) == "ask"
+    assert Permissions("auto").decide(TOOLS["run_command"], {"command": "npm install"}, home_ctx) == "ask"
+    assert Permissions("auto").decide(TOOLS["run_command"], {"command": "ls"}, home_ctx) == "allow"  # only reads
     assert sandbox.usable(home_ctx, {"command": "ls", "cwd": str(workdir)})
 
 
