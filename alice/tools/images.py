@@ -18,6 +18,33 @@ def _answering_model(ctx: ToolContext) -> str:
         return ""
 
 
+def picture_paths(images: Any) -> list[str]:
+    """The `images` argument as a list of paths. Models send a list, a JSON-encoded list ('["C:/x.png"]'), a single
+    path, or a list whose one item is such JSON text. JSON with raw Windows backslashes ('["C:\\Users\\x.jpg"]' as
+    typed, not escaped) is not valid JSON: it was taken as one path and joined to the working folder (#966)."""
+    import json
+    import re
+
+    if images is None:
+        return []
+    items = images if isinstance(images, (list, tuple)) else [images]
+    out: list[str] = []
+    for item in items:
+        text = str(item).strip()
+        if not text:
+            continue
+        if text.startswith("[") and text.endswith("]"):
+            try:
+                parsed = json.loads(text)
+            except ValueError:
+                parsed = re.findall(r'"([^"]+)"', text) or re.findall(r"'([^']+)'", text) or [
+                    s.strip() for s in text[1:-1].split(",")]
+            out.extend(str(p).strip() for p in (parsed if isinstance(parsed, list) else [parsed]))
+        else:
+            out.append(text.strip("\"'"))
+    return [p for p in out if p]
+
+
 class GenerateImage(Tool):
     name = "generate_image"
     parallel_safe = True
@@ -46,15 +73,7 @@ class GenerateImage(Tool):
     def run(self, ctx: ToolContext, prompt: str, aspect: str = "1:1", images: list[str] | None = None) -> ToolResult:
         from alice import imagegen, work
 
-        if isinstance(images, str):  # some models send the list as JSON text: '["C:/x.png"]'
-            import json
-
-            try:
-                parsed = json.loads(images) if images.strip().startswith("[") else [images]
-            except ValueError:
-                parsed = [images]
-            images = parsed if isinstance(parsed, list) else [images]
-        refs = [ctx.resolve(str(p)) for p in (images or []) if str(p).strip()][:4]
+        refs = [ctx.resolve(p) for p in picture_paths(images)][:4]
         try:
             pic = imagegen.generate(ctx.config, prompt, aspect or "1:1", refs, model_ref=_answering_model(ctx))
             path = imagegen.save(ctx.config, pic, prompt)
@@ -77,8 +96,11 @@ class GenerateImage(Tool):
             preview.append(file_to_png_b64(path, 768))
         except Exception:  # noqa: BLE001 - the card is shown even without a preview
             pass
-        note = " (square: this model makes only squares)" if "flux-1" in pic.model and aspect not in ("", "1:1") else ""
-        return ToolResult(f"Made and shown to the user: {path}{note}\nProvider: {pic.provider} ({pic.model})",
+        size = f"\nSize: {pic.width}x{pic.height}" if pic.width else ""
+        size += f" ({pic.note})" if pic.note else ""
+        if not preview:  # said plainly, so the agent does not describe a picture it never got (#966)
+            size += "\n(No preview could be attached: you have not seen this picture, do not describe it.)"
+        return ToolResult(f"Made and shown to the user: {path}{size}\nProvider: {pic.provider} ({pic.model})",
                           images=preview, files=files)
 
 
