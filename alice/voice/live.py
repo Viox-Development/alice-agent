@@ -675,10 +675,8 @@ class LiveSession:
             return self.voice
         if mtime != getattr(self, "_voice_mtime", None):
             self._voice_mtime = mtime
-            try:
-                import tomllib
-            except ImportError:  # pragma: no cover - Python 3.10
-                import tomli as tomllib
+            import tomllib
+
             try:
                 name = (tomllib.loads(path.read_text(encoding="utf-8")).get("voice") or {}).get("live_voice")
             except (OSError, ValueError):

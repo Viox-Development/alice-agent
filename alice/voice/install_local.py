@@ -2,7 +2,7 @@
 
 Why a separate environment: Chatterbox needs specific PyTorch/numpy versions and installs most smoothly on
 Python 3.11; it must not break ALICE's own environment. Steps:
-  1. Find Python 3.11 (on Windows `py -3.11`); if missing, try 3.12/3.10
+  1. Find Python 3.11 (on Windows `py -3.11`); if missing, try 3.12
   2. virtual environment + pip install chatterbox-tts
   3. If there is an NVIDIA card and the installed PyTorch has no CUDA, install the CUDA build of the same version
   4. import test, write tts_local = "chatterbox" and local_python to the config
@@ -48,17 +48,17 @@ def find_python() -> tuple[list[str], str] | None:
     if sys.platform == "win32" and local_appdata:
         # Without LOCALAPPDATA the old code looked under the current folder (Path("") / "Programs" / "Python").
         base = Path(local_appdata) / "Programs" / "Python"
-        cands += [[str(base / f"Python{v}" / "python.exe")] for v in ("311", "312", "310")
+        cands += [[str(base / f"Python{v}" / "python.exe")] for v in ("311", "312")
                   if (base / f"Python{v}" / "python.exe").exists()]
     if sys.platform == "win32" and shutil.which("py"):
-        cands += [["py", "-3.11"], ["py", "-3.12"], ["py", "-3.10"]]
-    for name in ("python3.11", "python3.12", "python3.10"):
+        cands += [["py", "-3.11"], ["py", "-3.12"]]
+    for name in ("python3.11", "python3.12"):
         if shutil.which(name):
             cands.append([name])
     cands.append([sys.executable])
     for cmd in cands:
         ver = _out(cmd + ["-c", "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')"])
-        if ver in ("3.10", "3.11", "3.12"):
+        if ver in ("3.11", "3.12"):
             return cmd, ver
     return None
 
@@ -80,7 +80,7 @@ def install(emit: Callable[[str], None] = print, run=None) -> Path:
     run = run or default_run
     found = find_python()
     if found is None:
-        raise RuntimeError(_("Python 3.10-3.12 not found. Recommended: winget install Python.Python.3.11 (then close and "
+        raise RuntimeError(_("Python 3.11-3.12 not found. Recommended: winget install Python.Python.3.11 (then close and "
                              "reopen PowerShell and try again)"))
     cmd, ver = found
     if ver != "3.11":

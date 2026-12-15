@@ -26,10 +26,8 @@ def _pyproject() -> dict[str, Any]:
     path = REPO / "pyproject.toml"
     if not path.exists():
         return {}
-    try:
-        import tomllib
-    except ImportError:  # 3.10
-        import tomli as tomllib  # type: ignore[no-redef]
+    import tomllib
+
     return tomllib.loads(path.read_text(encoding="utf-8"))
 
 

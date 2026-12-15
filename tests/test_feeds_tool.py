@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sys
 
 import pytest
 
@@ -13,10 +12,7 @@ from alice.tools.base import ToolContext, ToolError
 from alice.tools.core import Feeds
 from tests.conftest import make_config
 
-if sys.version_info >= (3, 11):
-    import tomllib
-else:  # pragma: no cover
-    import tomli as tomllib
+import tomllib
 
 
 @pytest.fixture

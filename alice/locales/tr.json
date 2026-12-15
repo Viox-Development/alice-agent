@@ -1525,7 +1525,7 @@
  "Put back the {n} notes this run changed? Notes edited since then are left as they are.": "Bu çalışmanın değiştirdiği {n} not eski haline dönsün mü? O zamandan beri düzenlenen notlara dokunulmaz.",
  "Put it back in the automatic chain": "Otomatik zincire geri al",
  "Put it to sleep?": "Uyku moduna geçsin mi?",
- "Python 3.10-3.12 not found. Recommended: winget install Python.Python.3.11 (then close and reopen PowerShell and try again)": "Python 3.10-3.12 bulunamadı. Önerilen: winget install Python.Python.3.11 (sonra PowerShell'i kapatıp aç ve tekrar dene)",
+ "Python 3.11-3.12 not found. Recommended: winget install Python.Python.3.11 (then close and reopen PowerShell and try again)": "Python 3.11-3.12 bulunamadı. Önerilen: winget install Python.Python.3.11 (sonra PowerShell'i kapatıp aç ve tekrar dene)",
  "Q4 planning": "4. çeyrek planlaması",
  "QR code": "QR kod",
  "Quality score": "Kalite puanı",

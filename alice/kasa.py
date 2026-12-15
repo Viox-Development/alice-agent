@@ -60,8 +60,8 @@ def state_dir() -> Path:
 
 
 def supported() -> bool:
-    """Beyin needs Python 3.11 or newer."""
-    return sys.version_info >= (3, 11) and (UPSTREAM / "scripts" / "install_v3.py").is_file()
+    """Beyin ships with its upstream installer; ALICE itself already requires Python 3.11 or newer."""
+    return (UPSTREAM / "scripts" / "install_v3.py").is_file()
 
 
 def enabled(config: Any = None) -> bool:

@@ -64,10 +64,7 @@ def _short(value: Any, limit: int = 80) -> str:
 
 def _cost(pattern: str, length: int) -> float:
     """Rough upper bound of the steps a pattern can take on a text of this length; inf when it may be exponential."""
-    try:
-        from re import _parser as parser  # type: ignore[attr-defined]  # Python 3.11+
-    except ImportError:
-        import sre_parse as parser
+    from re import _parser as parser  # type: ignore[attr-defined]
 
     variable: float = 0
     length = max(length, 2)

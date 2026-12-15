@@ -91,7 +91,7 @@ def test_memory_off_and_empty(monkeypatch):
     from alice import kasa
 
     assert doctor.check_memory(cfg(data={"memory": {"enabled": False}})).status == "off"
-    monkeypatch.setattr(kasa, "supported", lambda: True)  # beyin needs Python 3.11+; CI also runs 3.10
+    monkeypatch.setattr(kasa, "supported", lambda: True)  # needs the beyin upstream installer
     monkeypatch.setattr(kasa, "tree", lambda: [])
     row = doctor.check_memory(cfg())
     assert row.status == "ok" and "empty so far" in row.detail

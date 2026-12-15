@@ -77,10 +77,8 @@ def load_cases(path: Path | None = None) -> list[Case]:
     path = path or evals_path()
     if not path.is_file():
         return []
-    try:
-        import tomllib
-    except ImportError:  # pragma: no cover
-        import tomli as tomllib
+    import tomllib
+
     data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
     out = []
     for raw in data.get("case", []) or []:

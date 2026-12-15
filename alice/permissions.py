@@ -199,10 +199,8 @@ def project_rules(cwd: Path | None, include_untrusted: bool = False) -> dict[str
         rules, trusted = hit[1], hit[2]
     else:
         try:
-            try:
-                import tomllib
-            except ImportError:  # pragma: no cover
-                import tomli as tomllib
+            import tomllib
+
             text = path.read_text(encoding="utf-8-sig")
             data = tomllib.loads(text)
         except Exception:  # noqa: BLE001 - a broken file must not loosen permissions: ignore it
