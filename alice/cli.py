@@ -27,6 +27,7 @@
   alice phone [--new-token]  phone bridge (ALICE from phone, live pulse)
   alice notes | brief | report         notes, morning brief, weekly computer report
   alice plugins [new <name>] list plugins / create new plugin template
+  alice server run|list|add  headless server: one cloud core per account (no PC needed)
 
 For details on each command: alice <command> --help
 """
@@ -1010,7 +1011,8 @@ def package_version() -> str:
 # -------------------------------------------------------------- subcommands
 SUBCOMMANDS = ("init", "doctor", "models", "reflex", "app", "shortcut", "core", "rules", "tasks", "voice", "quick",
                "dcs", "watch", "phone", "notes", "brief", "report", "plugins", "update", "connect", "feeds",
-               "log", "setup", "eval", "hud", "vision", "night", "timeline", "relay", "config", "completion")
+               "log", "setup", "eval", "hud", "vision", "night", "timeline", "relay", "config", "completion",
+               "server")
 
 # Subcommands without own argparse: shows this text instead of running `alice <command> --help`
 # (e.g. prevent `alice phone --help` from opening bridge and waiting, `alice notes --help` listing notes).
@@ -1021,7 +1023,7 @@ _SUB_DOCS: dict[str, tuple[str, str | None]] = {
     "watch": ("alice.app.phone", "watch_cmd"), "phone": ("alice.app.phone", "phone_cmd"),
     "dcs": ("alice.sims.dcs", "dcs_cmd"), "relay": ("alice.app.relay", "relay_cmd"), "vision": ("alice.sims.vision", None),
     "night": ("alice.night", None), "timeline": ("alice.timeline", None), "plugins": ("alice.plugins", "plugins_cmd"), "quick": ("", None),
-    "config": ("alice.config_cli", None), "completion": ("alice.completion", None),
+    "config": ("alice.config_cli", None), "completion": ("alice.completion", None), "server": ("alice.cloud", None),
 }
 
 _HELP_ARGS = ("-h", "--help", "help")
@@ -1287,6 +1289,10 @@ def _dispatch(argv: list[str]) -> int:
         from alice.plugins import plugins_cmd
 
         return plugins_cmd(argv[1:])
+    if cmd == "server":
+        from alice.cloud import server_cmd
+
+        return server_cmd(argv[1:])
     if cmd == "reflex":
         return reflex_cmd(load_config(), _reflex_parser().parse_args(argv[1:]))
 

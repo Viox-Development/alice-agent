@@ -1,0 +1,291 @@
+"""ALICE server (#1050): the headless runtime that keeps the cloud chats of every account.
+
+Usage:
+  alice server run [--scan SECONDS]   start one headless core per account and keep them running
+  alice server list                   accounts on this server
+  alice server add <account>          make the folder of a new account (lower-case letters, digits, - and _)
+  alice server account <account> [--once]   run one account's core (the server starts this itself)
+
+The server's own ALICE_HOME holds accounts/<id>/, each a complete ALICE_HOME. `alice server run` starts one process
+per account folder with that folder as ALICE_HOME, ALICE_ACCOUNT=<id> and ALICE_HOST=cloud, so one account's data
+and caches can never reach another's, and starts or stops processes as folders come and go. A process that dies is
+started again after a wait that doubles each time, up to five minutes, and starts at the shortest wait again once a
+process has stayed up for a while.
+
+A process gets only a small, fixed set of the server's environment variables, never the server's own keys or
+tokens, and its HOME is its account folder. On the server the core watches feeds and runs scheduled jobs, standing
+tasks and rules; nothing that needs a PC is started (no HUD, voice, desktop app, phone bridge or sims).
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from alice import hosts
+from alice.config import alice_home
+from alice.i18n import _
+
+FIRST_WAIT = 2.0  # seconds before the first restart of a core that died
+MAX_WAIT = 300.0  # restarts never wait longer than this
+HEALTHY = 120.0  # a core that stayed up this long counts as healthy again: the next wait is FIRST_WAIT
+SCAN = 10.0  # how often the account folders are looked at
+
+# The only variables a core inherits from the server. Keys, tokens and anything else the server was started with
+# stay with the server.
+PASS_ENV = ("PATH", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT",
+            "WINDIR", "COMSPEC", "PATHEXT", "PYTHONPATH", "VIRTUAL_ENV", "SSL_CERT_FILE", "SSL_CERT_DIR",
+            "REQUESTS_CA_BUNDLE", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy")
+
+
+class Proc(Protocol):
+    def poll(self) -> int | None: ...
+    def terminate(self) -> None: ...
+    def kill(self) -> None: ...
+    def wait(self, timeout: float | None = None) -> Any: ...
+
+
+@dataclass
+class _Core:
+    proc: Proc | None = None
+    started: float = 0.0
+    fails: int = 0
+    next_try: float = 0.0
+
+
+def child_env(account: str, root: Path, base: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Environment of an account's core: the allowed variables of base (os.environ by default), the account's own
+    ALICE_HOME, ALICE_ACCOUNT, ALICE_HOST=cloud, and HOME set to the account folder."""
+    base = os.environ if base is None else base
+    env = {k: base[k] for k in PASS_ENV if k in base}
+    env = hosts.account_env(account, root, base=env)
+    env["HOME"] = env["USERPROFILE"] = env["ALICE_HOME"]
+    env["PYTHONUNBUFFERED"] = "1"
+    return env
+
+
+def spawn(account: str, root: Path) -> Proc:
+    """Start the core of one account; its output goes to core.log in the account folder."""
+    home = hosts.account_home(account, root)
+    log = home / "core.log"
+    try:
+        if log.stat().st_size > 2_000_000:
+            log.replace(log.with_suffix(".log.1"))
+    except OSError:
+        pass
+    with open(log, "a", encoding="utf-8") as out:
+        return subprocess.Popen([sys.executable, "-m", "alice", "server", "account", account], env=child_env(account, root),
+                                cwd=str(home), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                close_fds=True)
+
+
+def add_account(account: str, root: Path | None = None) -> Path:
+    """Make the folder of a new account, readable only by the server's user. Returns it."""
+    if account == hosts.LOCAL_ACCOUNT:
+        raise ValueError(f"invalid account: {account!r}")
+    home = hosts.account_home(account, root)
+    home.parent.mkdir(parents=True, exist_ok=True)
+    home.mkdir(mode=0o700, exist_ok=True)
+    if sys.platform != "win32":
+        os.chmod(home, 0o700)
+    return home
+
+
+class Supervisor:
+    """Keeps one core running for each account folder under root/accounts."""
+
+    def __init__(self, root: Path, spawn: Callable[[str, Path], Proc] = spawn,
+                 clock: Callable[[], float] = time.monotonic, log: Callable[[str], None] | None = None):
+        self.root = root
+        self.spawn = spawn
+        self.clock = clock
+        self.log = log or (lambda line: print(line, flush=True))
+        self.cores: dict[str, _Core] = {}
+        self.stop_event = threading.Event()
+
+    def running(self) -> list[str]:
+        return sorted(a for a, c in self.cores.items() if c.proc is not None and c.proc.poll() is None)
+
+    def sync(self) -> None:
+        """Start cores for new accounts, stop those whose folder is gone, restart the ones that died when their wait
+        is over."""
+        now = self.clock()
+        wanted = set(hosts.accounts(self.root))
+        for account in sorted(set(self.cores) - wanted):
+            self._end(account, self.cores.pop(account))
+            self.log(f"[server] {account}: folder removed, core stopped")
+        for account in sorted(wanted):
+            core = self.cores.setdefault(account, _Core())
+            if core.proc is not None:
+                code = core.proc.poll()
+                if code is None:
+                    continue
+                if now - core.started >= HEALTHY:
+                    core.fails = 0
+                core.fails += 1
+                core.proc = None
+                core.next_try = now + min(MAX_WAIT, FIRST_WAIT * 2 ** (core.fails - 1))
+                self.log(f"[server] {account}: core exited ({code}), starting again in "
+                         f"{core.next_try - now:g} s")
+                continue
+            if now < core.next_try:
+                continue
+            try:
+                core.proc = self.spawn(account, self.root)
+            except (OSError, ValueError) as e:
+                core.fails += 1
+                core.next_try = now + min(MAX_WAIT, FIRST_WAIT * 2 ** (core.fails - 1))
+                self.log(f"[server] {account}: could not start the core: {e}")
+                continue
+            core.started = now
+            self.log(f"[server] {account}: core started")
+
+    def _end(self, account: str, core: _Core) -> None:
+        proc = core.proc
+        core.proc = None
+        if proc is None or proc.poll() is not None:
+            return
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+
+    def stop(self) -> None:
+        self.stop_event.set()
+        for account in sorted(self.cores):
+            self._end(account, self.cores[account])
+
+    def run_forever(self, scan: float = SCAN) -> None:
+        try:
+            while not self.stop_event.is_set():
+                self.sync()
+                self.stop_event.wait(scan)
+        finally:
+            self.stop()
+
+
+# --------------------------------------------------------------------------------------------- one account's core
+def check_account_env(account: str) -> None:
+    """The account runner runs only as that account, in the cloud, with that account's folder as ALICE_HOME;
+    anything else would mix accounts, so it stops."""
+    home = Path(os.environ.get("ALICE_HOME", ""))
+    ok = (os.environ.get("ALICE_HOST") == hosts.CLOUD and os.environ.get("ALICE_ACCOUNT") == account
+          and account != hosts.LOCAL_ACCOUNT and home.name == account and home.parent.name == "accounts")
+    try:
+        hosts.check_account(account)
+    except ValueError:
+        ok = False
+    if not ok:
+        print(_("This runs only as one account on the server; start the server with: alice server run"),
+              file=sys.stderr)
+        raise SystemExit(2)
+
+
+def _make_core(cfg: Any) -> Any:
+    from alice.core import service
+    from alice.decider import Decider
+    from alice.providers.router import Router
+
+    router = Router(cfg, background=True)
+    return service.Core(cfg, decider=Decider.from_config(cfg, router), run_agent=service.make_agent_runner(cfg),
+                        host=hosts.CLOUD)
+
+
+def run_account(account: str, once: bool = False) -> int:
+    check_account_env(account)
+    from alice.config import load_config
+    from alice.core import service
+
+    cfg = load_config()
+    if not service.acquire_lock():
+        print(_("The core of this account is already running."), file=sys.stderr)
+        return 1
+    try:
+        core = _make_core(cfg)
+        if once:
+            core.tick()
+            return 0
+        if threading.current_thread() is threading.main_thread():
+            signal.signal(signal.SIGTERM, lambda *_a: core.stop())
+        core.run_forever()
+        return 0
+    finally:
+        service.release_lock()
+
+
+# --------------------------------------------------------------------------------------------- the server itself
+def _server_lock(root: Path) -> bool:
+    import psutil
+
+    lock = root / "server.pid"
+    root.mkdir(parents=True, exist_ok=True)
+    try:
+        pid = int(lock.read_text().strip())
+        if pid != os.getpid() and psutil.pid_exists(pid):
+            return False
+    except (OSError, ValueError):
+        pass
+    lock.write_text(str(os.getpid()))
+    return True
+
+
+def run_server(scan: float = SCAN) -> int:
+    root = alice_home()
+    if not _server_lock(root):
+        print(_("The server is already running."), file=sys.stderr)
+        return 1
+    sup = Supervisor(root)
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, lambda *_a: sup.stop_event.set())
+    print(_("ALICE server running for {count} account(s). Ctrl+C to stop", count=len(hosts.accounts(root))), flush=True)
+    try:
+        sup.run_forever(scan)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        sup.stop()
+        try:
+            if (root / "server.pid").read_text().strip() == str(os.getpid()):
+                (root / "server.pid").unlink()
+        except OSError:
+            pass
+    return 0
+
+
+def server_cmd(argv: list[str]) -> int:
+    sub = argv[0] if argv else ""
+    if sub == "run":
+        scan = SCAN
+        if "--scan" in argv:
+            try:
+                scan = max(1.0, float(argv[argv.index("--scan") + 1]))
+            except (IndexError, ValueError):
+                print(_("usage: alice server run [--scan SECONDS]"), file=sys.stderr)
+                return 2
+        return run_server(scan)
+    if sub == "account" and len(argv) >= 2:
+        return run_account(argv[1], once="--once" in argv[2:])
+    if sub == "list":
+        for account in hosts.accounts():
+            print(account)
+        return 0
+    if sub == "add" and len(argv) == 2:
+        try:
+            home = add_account(argv[1])
+        except ValueError:
+            print(_("Account names are lower-case letters, digits, - and _ (up to 64)."), file=sys.stderr)
+            return 2
+        print(_("account folder: {path}", path=home))
+        return 0
+    print((__doc__ or "").split("\n\n")[1], file=sys.stderr)
+    return 2
