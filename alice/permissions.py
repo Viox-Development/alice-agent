@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import math
 import re
 import sys
 import threading
@@ -507,12 +508,25 @@ _PIECE = re.compile(r"[^/?&#=.,;:]{48,}")
 
 
 def _encoded(piece: str) -> bool:
-    """A long piece that looks encoded (mixed case and digits: base64, a key; or a long hex run), not a word slug."""
+    """A long piece that looks encoded (base64, a key; or a long hex run), not a word slug: mixed case, and either
+    digits or the spread of characters that random data has. Counting digits alone let a base64 piece with fewer than
+    four of them through (#1003)."""
     p = piece.replace("%2F", "").replace("%2B", "").replace("%3D", "")
     if re.search(r"[0-9a-fA-F]{48,}", p):
         return True
-    return (not re.search(r"\s", p) and len(re.findall(r"[a-z]", p)) >= 4 and len(re.findall(r"[A-Z]", p)) >= 4
-            and len(re.findall(r"[0-9]", p)) >= 4)
+    if re.search(r"\s", p) or len(re.findall(r"[a-z]", p)) < 4 or len(re.findall(r"[A-Z]", p)) < 4:
+        return False
+    return len(re.findall(r"[0-9]", p)) >= 4 or _bits_per_char(p) >= 4.5
+
+
+def _bits_per_char(text: str) -> float:
+    """Shannon entropy of the characters: 48+ characters of base64 carry about 4.7 or more, word slugs and class names
+    about 4.0 to 4.4."""
+    counts: dict[str, int] = {}
+    for ch in text:
+        counts[ch] = counts.get(ch, 0) + 1
+    n = len(text)
+    return -sum(c / n * math.log2(c / n) for c in counts.values())
 
 
 def _reads_secret(args: dict[str, Any], ctx: ToolContext) -> bool:
