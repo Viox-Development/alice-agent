@@ -53,6 +53,8 @@ jobs:
       - name: Build tools
         run: |
           set -euo pipefail
+          # appimagetool stops without desktop-file-validate (it checks the AppImage's desktop entry with it)
+          sudo apt-get install -y -q desktop-file-utils
           mkdir -p "$RUNNER_TEMP/tools" && cd "$RUNNER_TEMP/tools"
           curl -fsSL -o appimagetool "$APPIMAGETOOL_URL"
           curl -fsSL -o runtime-x86_64 "$RUNTIME_URL"
