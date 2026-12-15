@@ -107,7 +107,7 @@ class Memory(Tool):
         if argv and argv[0] in ("beyin.py", "beyin"):
             argv = argv[1:]
         try:
-            code, out = kasa.cli(argv, stdin=input or "", session_id=str(ctx.state.get("session_id") or ""))
+            code, out = kasa.cli(argv, stdin=input or "", session_id=kasa.session_of(ctx.state))
         except (ValueError, RuntimeError) as e:
             raise ToolError(str(e)) from None
         if argv and argv[0] in ("note-create", "note-edit", "task-create", "task-update", "receipt", "feedback",

@@ -429,7 +429,6 @@ def test_canned_replies_are_kept_out_of_history():
     now = time.time()
     s._history = [(now, "Aferin.", "Rica ederim, her zaman buradayım. Başka bir konuda yardımcı olabilir miyim?"),
                   (now, "hızım kaç", "367 knot.")]
-    s._memory = lambda: None
     text = s.history_text()
     assert "Aferin." in text and "Rica ederim" not in text and "367 knot." in text
 

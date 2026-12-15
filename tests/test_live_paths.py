@@ -301,12 +301,8 @@ def test_a_broken_config_file_keeps_the_voice():
     assert s.current_voice() == "Kore"
 
 
-def test_history_falls_back_to_the_session_log_when_memory_fails():
-    def recent(limit):
-        raise RuntimeError("db locked")
-
-    agent = agent_ns(memory=SimpleNamespace(recall=lambda *a, **k: "", recent=recent))
-    s, _logs = session(agent=agent)
+def test_history_comes_from_the_session_log():
+    s, _logs = session()
     s._history = [(time.time(), "saat kaç", "on bir")]
     text = s.history_text()
     assert "User: saat kaç / You: on bir" in text
@@ -810,20 +806,38 @@ def test_correction_recording_errors_do_not_break_the_conversation(monkeypatch):
     assert not any("added to the test set" in line for line in logs)
 
 
-def test_recall_errors_give_no_extra_context():
-    def recall(text, use_model=False):
+def test_recall_brings_the_memory_vaults_context():
+    asked = []
+
+    def context(text):
+        asked.append(text)
+        return "V3 source-backed context: Kullanıcının adı Hayat."
+
+    s, _logs = session(agent=agent_ns(kasa=True, _kasa_context=context))
+    assert s._recall("adımı hatırlıyor musun") == "[hafızadan]\nV3 source-backed context: Kullanıcının adı Hayat."
+    assert asked == ["adımı hatırlıyor musun"]
+
+
+def test_recall_without_a_vault_or_with_a_broken_one_gives_no_extra_context():
+    def broken(text):
         raise RuntimeError("index broken")
 
-    s, _logs = session(agent=agent_ns(memory=SimpleNamespace(recall=recall)))
-    assert s._recall("dün ne konuştuk") == ""
+    assert session()[0]._recall("dün ne konuştuk") == ""  # no vault attached (tests, a subagent)
+    assert session(agent=agent_ns(kasa=False, _kasa_context=lambda t: "x"))[0]._recall("dün") == ""
+    assert session(agent=agent_ns(kasa=True, _kasa_context=broken))[0]._recall("dün ne konuştuk") == ""
+    assert session(agent=agent_ns(kasa=True, _kasa_context=lambda t: ""))[0]._recall("selam") == ""
 
 
-def test_log_marks_an_empty_cut_and_survives_a_memory_error():
-    def record(*a):
-        raise OSError("db locked")
+def test_recall_goes_with_the_first_sentence():
+    ws = ScriptWS([{"serverContent": {"turnComplete": True}}])
+    s, _logs = session(ws, agent=agent_ns(kasa=True, _kasa_context=lambda t: "Kurallar: kısa cevap."))
+    s.converse("selam", queue.Queue(), threading.Event())
+    texts = [m["clientContent"]["turns"][0]["parts"][-1]["text"] for m in ws.sent if "clientContent" in m]
+    assert texts and texts[0] == "selam\n\n[hafızadan]\nKurallar: kısa cevap."
 
-    mem = SimpleNamespace(recall=lambda *a, **k: "", record=record, learn=lambda *a: None)
-    s, logs = session(agent=agent_ns(memory=mem))
+
+def test_log_marks_an_empty_cut():
+    s, logs = session()
     ui = LiveUI()
     s._flush_log({"heard": [], "said": [], "cut": True}, ui)
     assert "live empty cut-off: the answer was cut but no speech came from the user (echo or noise)" in logs

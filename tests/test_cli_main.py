@@ -557,6 +557,7 @@ def test_repl_resume_existing(monkeypatch, env, out):
     cli.repl(agent, router, ctx, cfg, resume="")
     assert agent.messages[1] == {"role": "user", "content": "eski"}
     assert "Session loaded: 20250101-000000 (1 messages)" in out()
+    assert ctx.state["kasa_session"] == "20250101-000000"  # the memory vault's hooks continue the resumed chat
 
 
 # ---------------------------------------------------------------- doctor/models

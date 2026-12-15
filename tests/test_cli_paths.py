@@ -126,7 +126,7 @@ def test_repl_keeps_going_when_the_session_cannot_be_saved(monkeypatch, workdir,
     monkeypatch.setattr(cli, "make_prompt_session", lambda *a: PS())
     cleaned = []
     monkeypatch.setattr(cli, "cleanup", cleaned.append)
-    ctx = SimpleNamespace(cwd=workdir)
+    ctx = SimpleNamespace(cwd=workdir, state={})
     cli.repl(agent, None, ctx, cfg, resume=None)
     assert turns == ["hello"] and cleaned == [ctx]
 

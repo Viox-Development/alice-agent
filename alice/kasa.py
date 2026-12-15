@@ -44,6 +44,8 @@ DENIED = frozenset({"init", "skill-sync", "skill-import", "hook-reconcile", "ing
 HOOK_TIMEOUT = 60.0
 CLI_TIMEOUT = 180.0
 OUTPUT_LIMIT = 60_000
+# ToolContext.state key of the beyin session for a chat that has no app chat id ("session_id"): terminal, voice.
+SESSION_KEY = "kasa_session"
 
 _install_lock = threading.Lock()
 
@@ -251,6 +253,11 @@ def inside(path: str | Path) -> bool:
         return False
 
 
+def session_of(state: dict[str, Any]) -> str:
+    """The beyin session of a chat: the app's chat id, else the one attach() gave a chat that has none."""
+    return str(state.get("session_id") or state.get(SESSION_KEY) or "")
+
+
 def attach(agent: Any, channel: str) -> bool:
     """Make the vault the memory of an interactive agent: its protocol goes into the system prompt and ALICE delivers
     beyin's lifecycle hooks for the chat (agent._kasa_*). Replaces the retired alice.memory engine."""
@@ -264,6 +271,13 @@ def attach(agent: Any, channel: str) -> bool:
         return False
     if not text:
         return False
+    state = getattr(getattr(agent, "ctx", None), "state", None)
+    if isinstance(state, dict) and not session_of(state):
+        # Every hook needs a session. Only the app's chats had one (its chat id), so the terminal and the voice
+        # assistant got no companion notes, no per-message context and no receipt reminder at all.
+        import uuid
+
+        state[SESSION_KEY] = "kasa-" + uuid.uuid4().hex[:16]
     agent.kasa = True
     agent.refresh_memory(force=True)
     return True
