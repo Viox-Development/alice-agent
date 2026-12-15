@@ -226,7 +226,9 @@ def test_fit_aspect_cuts_the_middle_to_the_asked_shape(size, aspect, want):
     pic = imagegen.checked(imagegen.Picture(buf.getvalue(), ".png", "x", "m"))
     out = imagegen.fit_aspect(pic, aspect)
     assert (out.width, out.height) == want
-    assert Image.open(io.BytesIO(out.data)).size == want
+    with Image.open(io.BytesIO(out.data)) as im:
+        real = im.size
+    assert real == want
     assert bool(out.note) == (want != size)
 
 
