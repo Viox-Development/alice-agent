@@ -61,6 +61,11 @@ def _write_private(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
+def too_open(mode: int) -> bool:
+    """True when a key file's mode lets anyone but its owner read or write it."""
+    return bool(mode & (stat.S_IRWXG | stat.S_IRWXO))
+
+
 class KeyFileStore:
     """Private keys in ALICE_HOME/device/, encrypted with a key kept in a separate file."""
 
@@ -84,7 +89,7 @@ class KeyFileStore:
             data = path.read_bytes()
         except OSError as e:
             raise DeviceKeyError(f"ALICE_KEY_FILE can't be read: {e}") from e
-        if sys.platform != "win32" and st.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        if sys.platform != "win32" and too_open(st.st_mode):
             raise DeviceKeyError("ALICE_KEY_FILE must be readable only by its owner (chmod 600)")
         if len(data) != crypto.KEY_SIZE:
             raise DeviceKeyError("ALICE_KEY_FILE must hold exactly 32 random bytes "

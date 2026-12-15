@@ -91,9 +91,15 @@ def test_a_key_file_inside_the_data_folder_is_refused(key_file):
     assert not device.info_file().exists()
 
 
+@pytest.mark.parametrize("mode,bad", [(0o100600, False), (0o100400, False), (0o100640, True), (0o100604, True),
+                                      (0o100660, True), (0o100700, False), (0o100610, True)])
+def test_only_owner_only_modes_pass(mode, bad):
+    assert device.too_open(mode) is bad
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
-def test_a_key_file_its_group_can_read_is_refused(key_file):
-    os.chmod(key_file, 0o640)  # group-readable is already too open for a key
+def test_an_open_key_file_is_refused(key_file, monkeypatch):
+    monkeypatch.setattr(device, "too_open", lambda mode: True)  # instead of really loosening the file
     with pytest.raises(DeviceKeyError, match="600"):
         device.this_device(KeyFileStore(key_file))
 
