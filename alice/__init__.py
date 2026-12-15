@@ -2,7 +2,7 @@
 
 import sys as _sys
 
-__version__ = "0.5.2"
+__version__ = "0.6.0"
 
 if _sys.platform == "win32":
     # Before anything starts a process: console children of the console-less core must not pop up a window (#992).
