@@ -92,8 +92,8 @@ def test_a_key_file_inside_the_data_folder_is_refused(key_file):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
-def test_a_key_file_others_can_read_is_refused(key_file):
-    os.chmod(key_file, 0o644)
+def test_a_key_file_its_group_can_read_is_refused(key_file):
+    os.chmod(key_file, 0o640)  # group-readable is already too open for a key
     with pytest.raises(DeviceKeyError, match="600"):
         device.this_device(KeyFileStore(key_file))
 
