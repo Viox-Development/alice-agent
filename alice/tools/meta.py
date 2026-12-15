@@ -112,7 +112,6 @@ class Memory(Tool):
             raise ToolError(str(e)) from None
         if argv and argv[0] in ("note-create", "note-edit", "task-create", "task-update", "receipt", "feedback",
                                 "learn", "companion-compact"):
-            ctx.state["memory_wrote"] = True
             publish = ctx.state.get("publish")
             if callable(publish):
                 publish({"type": "kasa"})
