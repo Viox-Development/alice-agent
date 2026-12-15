@@ -36,12 +36,20 @@ def hidden_startupinfo() -> subprocess.STARTUPINFO | None:
     si.wShowWindow = 0  # SW_HIDE
     return si
 
+# Where a word is the program being run: the start of the command, after a separator or an opening quote, or after
+# a prefix that runs the next word (sudo, nohup, cmd /c, Start-Process). A path in front ("/sbin/") is allowed.
+_CMD_POS = (r"(?:^|[;&|({\n\"'`]|\b(?:sudo|doas|exec|nohup|nice|env|wsl|start|call)\s|\bcmd(?:\.exe)?\s+/[ck]\s|"
+            r"\bStart-Process\s+(?:-FilePath\s+)?)\s*(?:[^\s;&|]*[/\\])?")
 # Patterns that are hard to undo or could break the system. In "auto" mode these ask for approval.
 DANGEROUS = [
     r"\brm\s+(-\w+\s+)*-\w*[rR]",  # recursive delete
     r"\brm\b[^\n|;&]*\s--recursive\b",  # "rm --force --recursive build"
     r"\bmkfs\b", r"\bdd\s+if=", r"\bfdisk\b", r"\bdiskpart\b", r"\bformat\s+[a-z]:",
-    r"\b(shutdown|reboot|halt|poweroff)\b", r"Stop-Computer", r"Restart-Computer",
+    # Power commands only where they are the command (start of the line, after ; & | ( or a quote, after sudo, cmd /c
+    # or Start-Process): the bare words matched anywhere, so a commit message "fix reboot loop", `grep shutdown` or
+    # `pytest -k shutdown` asked as if they turned the computer off (#1017).
+    _CMD_POS + r"(shutdown|reboot|halt|poweroff)(?:\.exe)?\b", r"\bsystemctl\s+(poweroff|reboot|halt|kexec)\b",
+    r"Stop-Computer", r"Restart-Computer",
     r"Remove-Item\b.*-Recurse",
     # cmd switches in any order: "del /f /s /q x", "rd /q /s C:\x"
     r"\b(del|erase)\b[^\n|;&]*\s/[sq]\b", r"\b(rd|rmdir)\b[^\n|;&]*\s/s\b",
@@ -78,6 +86,133 @@ ACCESS_DENIED = re.compile(r"access (is )?denied|access to the path .* is denied
 
 def is_dangerous(command: str) -> bool:
     return any(rx.search(command) for rx in _DANGER_RX)
+
+
+# Folders a build or a package manager makes again on the next run: deleting one inside a project loses nothing.
+GENERATED_DIRS = frozenset({
+    "node_modules", "build", "dist", "target", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox",
+    ".nox", ".next", ".nuxt", ".turbo", ".parcel-cache", ".svelte-kit", ".angular", ".gradle", ".dart_tool",
+    "coverage", "htmlcov", ".coverage-html"})
+_DELETE_HEAD = re.compile(r"^(?:rm|rmdir|rd|del|erase|ri|Remove-Item)(?:\.exe)?$", re.I)
+_SEGMENTS = re.compile(r"\s*(?:&&|\|\||;|\n)\s*")
+_CMD_FLAG = re.compile(r"^/[a-z?]$", re.I)  # cmd switches: rd /s /q
+
+
+def _generated(target: str) -> bool:
+    t = target.replace("\\", "/")
+    while t.startswith("./"):
+        t = t[2:]
+    t = t.rstrip("/")
+    parts = t.split("/")
+    if not t or t.startswith("/") or ":" in t or any(p in ("", ".", "..") for p in parts):
+        return False
+    return parts[-1].lower() in GENERATED_DIRS or parts[-1].lower().endswith(".egg-info")
+
+
+def cleanup_only(command: str) -> bool:
+    """Is every part of the command that is on the danger list a recursive delete of generated folders (build, dist,
+    node_modules...) named by a plain relative path? `rm -rf build dist` asked every time in auto mode (#1017).
+    Anything unusual (a variable, a glob, a pipe, quotes, an absolute path, "..") keeps the command dangerous; the
+    permission check also requires the folder it runs in to be a project folder."""
+    if not command.strip() or re.search(r"[|`$<>(){}%*?\[\]~'\"]", command.replace("||", "")):
+        return False
+    found = False
+    for seg in _SEGMENTS.split(command.strip()):
+        if not seg or not is_dangerous(seg):
+            continue
+        words = seg.split()
+        if not _DELETE_HEAD.match(words[0]):
+            return False
+        cmd_style = words[0].lower() in ("rd", "rmdir", "del", "erase")
+        targets = [w for w in words[1:] if not w.startswith("-") and not (cmd_style and _CMD_FLAG.match(w))]
+        if not targets or not all(_generated(t) for t in targets):
+            return False
+        found = True
+    return found
+
+
+# Programs that only read or list (no writes, no network, no running other code), for the taint guard: after outside
+# content was read in a turn, `git status` or `Get-Content README.md` asked for approval like any command whenever the
+# sandbox could not be used, which is always in the app's chats (they run in the home folder) (#1017).
+_RO_PROGRAMS = frozenset({
+    "ls", "dir", "pwd", "cat", "type", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "findstr", "find",
+    "where", "which", "echo", "sort", "uniq", "tree", "du", "df", "file", "stat", "more",
+    "get-childitem", "gci", "get-content", "gc", "get-location", "gl", "select-string", "sls", "test-path",
+    "get-item", "gi", "measure-object", "measure", "select-object", "select", "sort-object", "get-command", "gcm",
+    "resolve-path", "split-path", "format-table", "ft", "format-list", "fl", "out-string"})
+# Programs that print what is inside files (the rest list names or reshape their input).
+_CONTENT_READERS = frozenset({"cat", "type", "head", "tail", "grep", "egrep", "fgrep", "rg", "findstr", "more",
+                              "get-content", "gc", "select-string", "sls", "sort", "uniq", "wc"})
+_LISTERS = frozenset({"ls", "dir", "gci", "get-childitem", "find", "tree", "get-item", "gi"})
+# Flags that make a read-only program write a file or run another program.
+_BAD_FLAGS = {
+    "find": ("-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"),
+    "rg": ("--pre", "--pre-glob"),
+    "sort": ("-o", "--output", "/o", "--compress-program"),
+    "tree": ("-o",),
+}
+_GIT_READ = frozenset({"status", "diff", "log", "show", "branch", "rev-parse", "ls-files", "blame", "describe",
+                       "shortlog", "remote", "tag"})
+_GIT_LIST_FLAGS = frozenset({"-a", "-r", "-v", "-vv", "-l", "--all", "--remotes", "--list", "--show-current",
+                             "--verbose", "--merged", "--no-merged", "--contains"})
+_TOKEN = re.compile(r'"[^"]*"|\'[^\']*\'|\S+')
+
+
+@dataclass
+class ReadOnlyParts:
+    paths: list[str]  # every argument that may be a path (patterns too: they are checked the same way, harmlessly)
+    broad: bool  # reads file contents across a whole folder (recursive search, globs, a file list piped to a reader)
+
+
+def read_only_parts(command: str) -> ReadOnlyParts | None:
+    """The command's arguments if it only reads or lists, else None. Separators && || ; | and new lines are allowed;
+    anything that substitutes, redirects, starts a program by path or writes (a $, a backtick, >, (, {, a single &)
+    makes it not read-only."""
+    text = command.replace("&&", "\n").replace("||", "\n")
+    if not text.strip() or re.search(r"[`$<>(){}%&@]", text):
+        return None
+    paths: list[str] = []
+    broad = False
+    lister_before = False
+    for seg in re.split(r"[;\n]", text):
+        for i, piece in enumerate(seg.split("|")):
+            words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "\"'" else w for w in _TOKEN.findall(piece)]
+            if not words:
+                if piece.strip() or i:
+                    return None  # an empty pipe part
+                continue
+            prog = words[0].lower()
+            if "/" in prog or "\\" in prog:
+                return None  # ./ls: a program the turn may have written
+            prog = prog.removesuffix(".exe")
+            args = words[1:]
+            if prog == "git":
+                if not args or args[0].lower() not in _GIT_READ:
+                    return None  # also "git -c ...": an option before the subcommand can run a program
+                sub, args = args[0].lower(), args[1:]
+                if any(a.lower().startswith(("--output", "--ext-diff", "--no-index", "--exec")) for a in args):
+                    return None
+                if sub in ("branch", "tag") and any(a not in _GIT_LIST_FLAGS for a in args):
+                    return None  # "git branch x" creates, "-d" deletes
+                if sub == "remote" and args not in ([], ["-v"], ["--verbose"]):
+                    return None
+            elif prog in _RO_PROGRAMS:
+                bad = _BAD_FLAGS.get(prog, ())
+                if any(a.lower() in bad or (a.lower().startswith("--") and a.lower().startswith(bad)) for a in args):
+                    return None
+                if prog in _CONTENT_READERS:
+                    recursive = prog == "rg" or (prog == "findstr" and any(a.lower() == "/s" for a in args)) or (
+                        prog in ("grep", "egrep", "fgrep") and any(
+                            a == "--recursive" or (re.match(r"^-[a-zA-Z]+$", a) and ("r" in a or "R" in a))
+                            for a in args))
+                    globbed = any(ch in a for a in args for ch in "*?[")
+                    broad = broad or recursive or globbed or (i > 0 and lister_before)
+                lister_before = (lister_before and i > 0) or prog in _LISTERS
+            else:
+                return None
+            paths += [a for a in args if not a.startswith("-") and not _CMD_FLAG.match(a)]
+        lister_before = False
+    return ReadOnlyParts(paths, broad)
 
 
 def shell_argv(command: str) -> list[str]:

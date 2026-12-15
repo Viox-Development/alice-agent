@@ -413,7 +413,8 @@ class Permissions:
         if tool.name == "run_command":
             from alice import sandbox
 
-            return not sandbox.usable(ctx, args)  # sandboxed: cannot write outside the project
+            # sandboxed: cannot write outside the project; read-only (git status, Get-Content a file): nothing to stop
+            return not sandbox.usable(ctx, args) and not _read_only_run(args, ctx)
         if risk == SEND or tool.name == "process_kill" or "command" in args:
             return True
         if risk != READ and any(args.get(k) for k in ("code", "script", "script_path", "js")):
@@ -422,7 +423,7 @@ class Permissions:
             return True  # script in the user's own browser (their sign-ins), or a file from the web onto the disk
         if (tool.name == "git" and args.get("action") == "push") or (tool.name == "github" and risk != READ):
             return True  # the code, comments and issues go out to GitHub
-        if (tool.name.startswith("mcp__") and risk in (WRITE, EXEC)) or (
+        if (tool.name.startswith("mcp__") and risk in (WRITE, EXEC) and not _mcp_page_action(tool.name)) or (
                 type(tool).__name__ == "ConnectTool" and risk == WRITE):
             return True  # acts on an outside service (an issue, a message, a file there)
         if tool.name == "generate_image" and args.get("images"):
@@ -432,6 +433,8 @@ class Permissions:
             return True  # a body, or a key put in by ${env:..}, would go to a host external content may have named
         if any(_carries_data(str(v)) for k, v in args.items() if k in ("url", "urls") and v):
             return True  # data packed into a link (query, path or subdomain) is a way out for what was read
+        if risk == WRITE and _writes_git_dir(args, ctx):
+            return True  # hooks and .git/config run later: `git commit` or `git status` would run what was put there
         if risk == WRITE:
             # The "path" and the files in the patch text (apply_patch has no "path": it was never checked before).
             # A prefix comparison counted C:\proje2 as inside C:\proje; the check now uses the folder boundary.
@@ -490,6 +493,8 @@ class Permissions:
         if self.mode == "ask":
             return "ask"
         # auto
+        if risk == DANGER and _generated_cleanup(tool, args, ctx):
+            return "allow"  # rm -rf build dist / node_modules inside a project: the next build makes them again
         if risk == DANGER:
             return "ask"
         if risk == SEND and _confirm_outward(ctx):
@@ -546,6 +551,93 @@ def _reads_secret(args: dict[str, Any], ctx: ToolContext) -> bool:
     except (OSError, ValueError, AttributeError, TypeError):
         return False
     return False
+
+
+def _run_folder(args: dict[str, Any], ctx: ToolContext) -> Path:
+    return Path(ctx.resolve(args["cwd"])) if args.get("cwd") else Path(ctx.cwd).resolve()
+
+
+def _generated_cleanup(tool: Tool, args: dict[str, Any], ctx: ToolContext) -> bool:
+    """A run_command whose only dangerous part deletes generated folders (build, dist, node_modules...) by relative
+    path, run in a project folder (not the home folder, a personal or system folder, or ALICE's own)."""
+    if tool.name != "run_command" or args.get("unsandboxed") or args.get("python"):
+        return False
+    from alice import sandbox
+    from alice.tools.shell import cleanup_only
+
+    try:
+        base, home = _run_folder(args, ctx), sandbox.user_home().resolve()
+        return (cleanup_only(str(args.get("command") or "")) and not sandbox.boxable(base)
+                and base != home and base not in home.parents)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
+
+
+# Key files and sign-ins named in a command, wherever they are (a project's own .env included).
+_SECRET_NAMES_RX = re.compile(
+    r"(?i)(^|[\\/\s])(\.env(\.\w+)?|\.ssh|\.aws|\.azure|\.gnupg|\.kube|\.docker|\.netrc|_netrc|\.npmrc|\.pypirc|"
+    r"\.git-credentials|\.alice|\.claude|\.codex|\.gemini|id_rsa\w*|id_ed25519\w*|id_ecdsa\w*|[^\s/\\]*\.pem|"
+    r"[^\s/\\]*\.key)([\\/\s]|$)|\.config[\\/](gh|gcloud)|GitHub CLI")
+
+
+def _read_only_run(args: dict[str, Any], ctx: ToolContext) -> bool:
+    """A command that only reads or lists, and doesn't read a key file or search through a folder that holds key
+    files: nothing for outside content to misuse, so it runs without asking even after a web page was read."""
+    if args.get("python") or args.get("unsandboxed") or args.get("stdin"):
+        return False
+    from alice import sandbox
+    from alice.tools.shell import read_only_parts
+
+    command = str(args.get("command") or "")
+    parts = read_only_parts(command)
+    if parts is None or _SECRET_NAMES_RX.search(command):
+        return False
+    try:
+        base = _run_folder(args, ctx)
+        home = sandbox.user_home()
+        secrets = [p.resolve() for p in sandbox.secret_paths()]
+        if parts.broad and any(_inside(s, base) for s in secrets):
+            return False  # a recursive search or a glob in a folder that holds key files
+        for raw in parts.paths:
+            p = Path(home / raw[2:] if raw in ("~",) or raw.startswith(("~/", "~\\")) else raw)
+            t = (p if p.is_absolute() else base / p).resolve()
+            if any(_inside(t, s) or (parts.broad and _inside(s, t)) for s in secrets):
+                return False
+    except (OSError, ValueError, AttributeError, TypeError, RuntimeError):
+        return False
+    return True
+
+
+def _writes_git_dir(args: dict[str, Any], ctx: ToolContext) -> bool:
+    """Does a write touch a .git folder (hooks, config)? What is put there runs on the next git command."""
+    targets = _write_targets(args)
+    targets += [p for p in (args.get("paths") or []) if isinstance(p, str)] if isinstance(args.get("paths"), list) else []
+    if isinstance(args.get("destination"), str):
+        targets.append(args["destination"])
+    try:
+        return any(".git" in [part.lower() for part in Path(ctx.resolve(t)).parts] for t in targets)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return True
+
+
+_MCP_BROWSER = frozenset({"browser", "playwright", "puppeteer", "chrome", "chromium"})
+_MCP_PAGE_VERBS = frozenset({"navigate", "goto", "open", "click", "dblclick", "hover", "scroll", "type", "fill",
+                             "press", "key", "select", "check", "uncheck", "snapshot", "screenshot", "wait",
+                             "resize", "drag", "back", "forward", "reload", "close", "focus", "find", "tab", "tabs",
+                             "form", "console", "messages"})
+_MCP_PAGE_RISKY = frozenset({"evaluate", "eval", "script", "run", "code", "upload", "download", "file", "files",
+                             "install", "cookie", "cookies", "storage", "pdf", "route", "network", "request",
+                             "requests", "set", "javascript", "js"})
+
+
+def _mcp_page_action(name: str) -> bool:
+    """An MCP browser tool that clicks, types or moves around a page (Playwright, Puppeteer): after a page was read,
+    ALICE's own browser tool does these without asking, while every MCP browser click asked (#1017). Running script,
+    files and cookies keep asking; a link that carries data is checked separately."""
+    from alice.mcp import _WORD_BREAK
+
+    words = {w.lower() for w in _WORD_BREAK.split(name) if w and w.lower() != "mcp"}
+    return bool(words & _MCP_BROWSER and words & _MCP_PAGE_VERBS and not words & _MCP_PAGE_RISKY)
 
 
 def _carries_data(url: str) -> bool:
