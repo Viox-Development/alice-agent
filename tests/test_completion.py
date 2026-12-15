@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -68,10 +69,14 @@ def test_zsh_script_parses():
 
 
 @pytest.mark.skipif(not shutil.which("pwsh"), reason="needs PowerShell 7")
-def test_powershell_script_parses():
+def test_powershell_script_parses(tmp_path):
     script = completion.script("powershell", cli.SUBCOMMANDS, ["--yolo"], {"config": ACTIONS})
-    check = ("$e = $null; [System.Management.Automation.Language.Parser]::ParseInput($input | Out-String, "
-             "[ref]$null, [ref]$e) | Out-Null; if ($e) { $e; exit 1 }")
-    r = subprocess.run(["pwsh", "-NoProfile", "-Command", check], input=script, capture_output=True, text=True,
-                       timeout=60)
+    path = tmp_path / "alice.ps1"
+    path.write_text(script, encoding="utf-8")
+    check = ("$e = $null; $t = $null; "
+             "[System.Management.Automation.Language.Parser]::ParseFile($env:ALICE_PS1, [ref]$t, [ref]$e) | Out-Null; "
+             "if ($e.Count) { $e | ForEach-Object { $_.ToString() }; exit 1 }")
+    env = {**os.environ, "ALICE_PS1": str(path), "NO_COLOR": "1"}
+    r = subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", check], capture_output=True, text=True,
+                       timeout=60, env=env)
     assert r.returncode == 0, r.stdout + r.stderr
