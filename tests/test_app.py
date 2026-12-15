@@ -180,19 +180,57 @@ def test_phone_archived_opens_the_tasks_marked_done_not_the_computer_screen():
 
 def test_phone_chat_settings_live_on_the_sessions_screen_not_over_the_chat_box():
     """#983: the phone chat showed the permission mode ("ask before doing something on the computer"), model and effort
-    pills over the box; Duet's chat is lean, so they sit on Sessions and the computer now."""
+    pills over the box; Duet's chat is lean, so they sit on the Sessions part of the disc now, as setting rows."""
     from alice.app.server import STATIC
 
     js = (STATIC / "dm.js").read_text(encoding="utf-8")
     css = (STATIC / "dm.css").read_text(encoding="utf-8")
     pc = js[js.index("renderPc = function ()"):js.index("function dmDrawSessions()")]
-    # the sessions screen gets a "This chat" row of the same pills, before the computer's part
-    assert '_("This chat")' in pc and '"dmChips"' in pc and "set.after(pcHead)" in pc and "drawChips()" in pc
-    # every drawing of the pills moves them there and leaves the chat's row empty (#chips:empty hides it)
+    # Sessions gets a "This chat" group for the settings, and every drawing of the pills fills it
+    assert '_("This chat")' in pc and 'set.id = "dmChips"' in pc and "drawChips()" in pc
     draw = pc[pc.index("drawChips = function ()"):]
-    assert "_dmDrawChips()" in draw and 'kept.replaceChildren(...chips.children)' in draw
+    assert "_dmDrawChips()" in draw and "kept.replaceChildren(...rows)" in draw
+    # each pill becomes a row with its name, its value and a chevron, keeping its own handler (the same sheets)
+    assert '_("Permission mode"), _("Model"), _("Effort")' in draw and '"dm-set-row"' in draw and '"dm-set-v"' in draw
+    assert "addEventListener" not in draw
+    # the chat's own row stays empty (#chips:empty hides it)
     assert "chips.replaceChildren()" in draw
-    assert "body.dm #chips:empty { display: none; }" in css and "body.dm .dm-chips .chip" in css
+    assert "body.dm #chips:empty { display: none; }" in css and "body.dm .dm-set-row {" in css
+
+
+def test_phone_disc_splits_the_computer_and_the_sessions_into_two_parts():
+    """Hayat: the computer screen of the phone app was "very mixed up". The disc stacked the sessions, this chat's
+    settings and then every piece of the computer in one long column, with the live screen at the bottom. It has two
+    parts now, Computer and Sessions, picked at the top; the computer's pieces keep the ids m.js refreshes."""
+    from alice.app.server import STATIC
+
+    js = (STATIC / "dm.js").read_text(encoding="utf-8")
+    css = (STATIC / "dm.css").read_text(encoding="utf-8")
+    pc = js[js.index("renderPc = function ()"):js.index("function dmPcPick(")]
+    # the head: the computer's name (refreshPc writes #pcName) and a close button, then the two tabs
+    assert 'name.id = "pcName"' in pc and 'show("chat")' in pc
+    assert 'dmSeg([["pc", _("Computer")], ["sess", _("Sessions")]], DM.pcSeg, dmPcPick)' in pc
+    # Computer: the screen first, the quick actions right under it, then the numbers, typing and the windows
+    order = pc[pc.index("pc.append("):pc.index("\n", pc.index("pc.append("))]
+    pieces = ['$("#hero")', "power", '_("Status")', '$("#tele")', '$("#nowp")', "cmd", '$("#cmdActs")', '$("#wins")']
+    assert [order.index(p) for p in pieces] == sorted(order.index(p) for p in pieces)
+    assert order.index('$("#shutBanner")') < order.index('$("#hero")')  # the shutdown warning stays on top
+    # the power buttons keep m.js's handlers (shutting down still asks first) and get an icon each
+    assert 'power.className = "dm-pc-quick"' in pc and "b.replaceChildren(svg(DM_PC_QUICK[i]" in pc
+    # Sessions: a new session, this chat's settings, the earlier ones
+    sess = pc[pc.index('sess.append('):]
+    assert sess.index("nw") < sess.index('_("This chat")') < sess.index("box")
+    # the part last picked opens again; the screen is not fetched while Sessions hides it
+    show = js[js.index("function dmPcPick("):js.index("const _dmDrawChips")]
+    assert 'localStorage.setItem("alice.pcSeg", k)' in show and 'localStorage.getItem("alice.pcSeg")' in js
+    assert 'if (!target && S.tab === "pc" && DM.pcSeg === "sess") return' in show
+    assert 'if (k === "pc") grabShot();' in show
+    # light motion: the part rises in block by block, and none of it with reduced motion
+    assert "@keyframes dm-rise" in css and "body.dm .dm-pane-in > * {" in css
+    motion = css[css.index("@media (prefers-reduced-motion: reduce) {\n  body.dm .dm-pane-in"):]
+    assert "animation: none" in motion[:motion.index("\n}")]
+    for rule in ("body.dm .dm-pc-quick {", "body.dm .tele {", "body.dm .dm-group {", "body.dm .dm-pane[hidden] { display: none; }"):
+        assert rule in css, rule
 
 
 def test_a_phone_on_the_desktop_address_goes_to_the_phone_app_before_the_page_draws():
