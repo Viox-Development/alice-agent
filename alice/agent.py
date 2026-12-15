@@ -660,6 +660,12 @@ class Agent:
         except Exception:  # noqa: BLE001
             log.debug("memory vault edit hook failed", exc_info=True)
 
+    def _kasa_turn(self) -> None:
+        """A new turn: its first edit outside the vault opens beyin's receipt window again, and only its own shell
+        commands go to beyin's Stop. Live calls this at the end of each of its turns."""
+        self._kasa_window = False
+        self._kasa_shell = []
+
     def _kasa_command(self, call_id: str, args: dict[str, Any], started: float, finished: float) -> None:
         """A shell command ran: files it names that changed while it ran outside the vault open the receipt window
         (as a file tool's edit does); the command is kept for the Stop, where beyin itself looks for vault notes."""
@@ -968,8 +974,7 @@ class Agent:
         self.stats["turns"] += 1
         stop_hooks = 3  # the Stop hook can send the agent back at most this many times (no endless loop)
         kasa_stops = KASA_STOPS  # the memory vault's "write the receipt" reminder, likewise bounded
-        self._kasa_window = False
-        self._kasa_shell = []
+        self._kasa_turn()
         cutoffs, cut_text = 0, ""  # earlier parts of an answer cut off at the output limit
         self._denials = [0, 0]  # refused calls (in a row, total)
         self._turn_tokens = 0  # tokens spent this turn (input not from cache + output): for the turn budget
