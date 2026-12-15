@@ -1315,7 +1315,7 @@ def load_config(path: Path | None = None, cwd: Path | None = None) -> Config:
         try:
             object.__setattr__(cfg, "_disk_stamp", cfg.path.stat().st_mtime)
         except OSError:
-            pass
+            pass  # no stamp: the first agent_setting call records it
     return cfg
 
 

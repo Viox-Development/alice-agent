@@ -2542,7 +2542,7 @@ class AppState:
             if isinstance(t, dict) and chat.outcome and t.get("outcome") != chat.outcome:
                 sess.set_meta(chat.sid, task={**t, "outcome": chat.outcome})
         except OSError:
-            pass
+            pass  # best effort: the live chat still knows its outcome until it is closed
 
     def _start_turn(self, chat: Chat, text: str, prompt: str, images: list[str]) -> None:
         agent, pub = chat.agent, chat.ui.publish

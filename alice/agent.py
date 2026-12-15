@@ -1088,7 +1088,7 @@ class Agent:
             try:
                 limit = max(limit, int(agent_setting(self.config, "session_max_steps", 400) or 0))
             except (TypeError, ValueError):
-                pass
+                pass  # a broken session_max_steps value: the chat limit applies
         return max(1, limit)
 
     def _turn_budget(self) -> int:
