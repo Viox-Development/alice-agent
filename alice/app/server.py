@@ -3215,7 +3215,13 @@ def make_handler(state: AppState):
 
                 return self._json({"windows": remote.windows()})
             if u.path == "/api/history":  # sid: active chat of that device (phone), otherwise foreground
-                return self._json(state.history_for((q.get("sid") or [""])[0]))
+                items = state.history_for((q.get("sid") or [""])[0])
+                if (q.get("brief") or [""])[0] == "1":
+                    # The phone draws a tool call as its name and summary and never shows the result; results run
+                    # up to tool_output_chars (12,000) each, most of a long chat's history in bytes.
+                    items = [{k: v for k, v in it.items() if k != "text"} if it.get("type") == "tool" else it
+                             for it in items]
+                return self._json(items)
             if u.path == "/api/session/export":  # a chat as Markdown (#573); no id: the foreground chat
                 sid = (q.get("id") or [""])[0]
                 if sid and not state._SID_RX.fullmatch(sid):
