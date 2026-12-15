@@ -72,6 +72,26 @@ def test_pages_load_our_own_styles_and_icons_and_nothing_from_static_duet(app, m
         assert client.get(f"/static/{f}").status_code == 200, f
 
 
+def test_phone_chat_gives_back_the_tab_bar_room_while_typing():
+    # #966: while the keyboard is open the tab bar is hidden, but the chat panel kept its bottom padding for the bar,
+    # so a large empty gap sat between the composer and the keyboard.
+    import re
+
+    from alice.app.server import STATIC
+
+    page = (STATIC / "m.html").read_text(encoding="utf-8")
+    js = (STATIC / "dm.js").read_text(encoding="utf-8")
+    css = (STATIC / "dm.css").read_text(encoding="utf-8")
+    # the chat panel reserves the bar's room, and the room is set inline on the tabs column
+    assert re.search(r'id="v-chat"', page) and "pb-(--messages-phone-bar-room)" in page
+    assert re.search(r'style="--messages-phone-bar-room:[^"]*"\s*>|--messages-phone-bar-room: calc\(', page)
+    # typing in the composer marks the page, and the bar is hidden then
+    assert 'classList.add("kb")' in js and "body.dm.kb #dmTabs" in css
+    # so the room goes too (!important beats the inline value)
+    assert re.search(r'body\.dm\.kb \[data-part="tabs-column"\]\s*\{\s*--messages-phone-bar-room:\s*0px\s*!important',
+                     css)
+
+
 def test_a_local_skin_in_static_duet_replaces_our_stylesheet_and_icons(monkeypatch, tmp_path):
     # static/duet/head-<page>.html takes the place of alice-ui.css; skin-icons.json gives each icon span its glyph
     from alice.app import server

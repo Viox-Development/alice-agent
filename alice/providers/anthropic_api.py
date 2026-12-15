@@ -25,6 +25,7 @@ import time
 from typing import Any, Callable
 
 from alice.config import ProviderConfig
+from alice.mediatype import sniff_b64
 from alice.providers.openai_compat import (ChatResult, ProviderError, StreamCancelled, classify_error, redact,
                                            redact_binary)
 
@@ -57,6 +58,7 @@ def _image_block(url: str) -> dict[str, Any] | None:
         media = head[5:].split(";")[0] or "image/png"
         if ";base64" not in head:
             data = base64.b64encode(data.encode("utf-8")).decode("ascii")
+        media = sniff_b64(data) or media  # the bytes decide: Claude refuses a JPEG labelled image/png (#966)
         return {"type": "image", "source": {"type": "base64", "media_type": media, "data": data}}
     if url.startswith(("http://", "https://")):
         return {"type": "image", "source": {"type": "url", "url": url}}
@@ -92,7 +94,7 @@ def _tool_result_content(content: Any) -> str | list[dict[str, Any]]:
                 continue
             if p.get("type") == "image" and isinstance(p.get("data"), str):  # MCP format
                 blocks.append({"type": "image", "source": {"type": "base64", "data": p["data"],
-                                                           "media_type": p.get("mimeType") or "image/png"}})
+                                                           "media_type": sniff_b64(p["data"]) or p.get("mimeType") or "image/png"}})
             else:
                 blocks.extend(_user_content([p]))
         if blocks:
