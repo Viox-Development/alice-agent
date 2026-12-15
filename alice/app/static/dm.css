@@ -93,6 +93,13 @@ body.dm #chips .chip { display: inline-flex; align-items: center; gap: 5px; heig
   background: var(--dm-ghost); color: var(--dm-text-2); font: inherit; font-size: 12.5px; white-space: nowrap; flex: none; }
 body.dm #chips .chip svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.8; }
 body.dm #chips .chip.warn { color: var(--dm-red); }
+/* the same pills on Sessions and the computer, where they live on the phone (#983): they wrap instead of scrolling */
+body.dm .dm-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 2px 8px; }
+body.dm .dm-chips .chip { display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 12px; border-radius: 999px; border: 0;
+  background: var(--dm-ghost); color: var(--dm-text-2); font: inherit; font-size: 13px; white-space: nowrap; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; }
+body.dm .dm-chips .chip svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.8; flex: none; }
+body.dm .dm-chips .chip.warn { color: var(--dm-red); }
 body.dm #wfLine { display: flex; align-items: center; gap: 8px; width: 100%; margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--dm-line);
   border-radius: 12px; background: var(--dm-surface); font: inherit; font-size: 13px; color: var(--dm-text); text-align: start; }
 body.dm #go.dm-go-on { background: var(--dm-primary); color: var(--dm-on-primary); border-radius: 999px; }
