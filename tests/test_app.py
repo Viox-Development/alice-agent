@@ -59,14 +59,38 @@ def test_requires_token_and_local_host(app):
     assert client.get("/static/../server.py").status_code == 404
 
 
-def test_pages_load_our_own_styles_and_icons_and_nothing_from_static_duet(app):
+def test_pages_load_our_own_styles_and_icons_and_nothing_from_static_duet(app, monkeypatch):
     # The interface must look right from a GitHub install: its stylesheet, icons and fonts are in the repo.
+    from alice.app import server
+
+    monkeypatch.setattr(server, "_duet_files", lambda: {})  # a GitHub install: no local skin folder
     state, srv, client, _ = app
     for page in (srv.url, srv.url.replace("/?", "/m?")):
         html = httpx.get(page).text
         assert "/static/alice-ui.css" in html and "/static/icons.js" in html and "/static/duet/" not in html
     for f in ("alice-ui.css", "icons.js", "SourceSerif4-latin.woff2", "SourceSerif4-latin-ext.woff2"):
         assert client.get(f"/static/{f}").status_code == 200, f
+
+
+def test_a_local_skin_in_static_duet_replaces_our_stylesheet_and_icons(monkeypatch, tmp_path):
+    # static/duet/head-<page>.html takes the place of alice-ui.css; skin-icons.json gives each icon span its glyph
+    from alice.app import server
+
+    (tmp_path / "duet").mkdir()
+    (tmp_path / "duet" / "head-index.html").write_text('<link href="/static/duet/skin.css" rel="stylesheet"/>',
+                                                       encoding="utf-8")
+    (tmp_path / "duet" / "skin-icons.json").write_text('{"index": ["A", "<b>"]}', encoding="utf-8")
+    (tmp_path / "index.html").write_text(
+        '<link href="/static/alice-ui.css" rel="stylesheet"/>{{TOKEN}}'
+        '<span data-cds="Icon"><svg class="cds-icon" viewBox="0 0 24 24"><path/></svg></span>'
+        '<span data-cds="Icon"><svg class="cds-icon" viewBox="0 0 24 24"><path/></svg></span>', encoding="utf-8")
+    monkeypatch.setattr(server, "STATIC", tmp_path)
+    page = server._page("index.html", "tok")
+    assert "/static/duet/skin.css" in page and "alice-ui.css" not in page and "cds-icon" not in page
+    assert '<span data-cds="Icon">A</span><span data-cds="Icon">&lt;b></span>' in page
+    (tmp_path / "duet" / "head-index.html").unlink()  # no skin: our own stylesheet and icons stay
+    page = server._page("index.html", "tok")
+    assert "/static/alice-ui.css" in page and page.count("cds-icon") == 2
 
 
 def test_static_duet_only_serves_files_that_are_in_that_folder(app, monkeypatch, tmp_path):

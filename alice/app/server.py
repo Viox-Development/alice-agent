@@ -70,8 +70,25 @@ def _page(name: str, token: str) -> str:
     data = json.dumps({"lang": lang, "locale": locale(lang), "catalog": catalog(lang),
                        "languages": [[c, m["name"], bool(m["voice"])] for c, m in languages().items()]},
                       ensure_ascii=False).replace("</", "<\\/")
-    return ((STATIC / name).read_text(encoding="utf-8").replace("{{TOKEN}}", token).replace("{{LANG}}", lang)
-            .replace("{{I18N}}", data))
+    page = (STATIC / name).read_text(encoding="utf-8")
+    # A local interface skin: static/duet/head-<page>.html (never in the repo) holds the <link>/<style> tags that
+    # take the place of our own stylesheet, so a skin dropped into that folder draws the page instead of alice-ui.css.
+    duet = _duet_files()
+    skin = duet.get(f"head-{Path(name).stem}.html")
+    if skin is not None:
+        try:
+            page = page.replace('<link href="/static/alice-ui.css" rel="stylesheet"/>',
+                                skin.read_text(encoding="utf-8"), 1)
+            # skin-icons.json: the skin's own icon for each icon span of the page, in page order (a list per page).
+            icons = json.loads(duet["skin-icons.json"].read_text(encoding="utf-8")).get(Path(name).stem, []) \
+                if "skin-icons.json" in duet else []
+            spans = iter(icons)
+            page = re.sub(r'(<span[^>]*data-cds="Icon"[^>]*>)<svg class="cds-icon".*?</svg>(</span>)',
+                          lambda m: m.group(1) + next(spans, "").replace("<", "&lt;") + m.group(2)
+                          if icons else m.group(0), page, flags=re.S)
+        except (OSError, ValueError):
+            pass
+    return page.replace("{{TOKEN}}", token).replace("{{LANG}}", lang).replace("{{I18N}}", data)
 
 
 # The previewed site runs in a sandboxed frame (separate origin): it cannot touch ALICE's page or API.
@@ -2727,7 +2744,7 @@ def make_handler(state: AppState):
                     # the file comes from the folder's own listing: the request only picks a name in it
                     f = _duet_files().get(name[5:])
                     kind = {".css": "text/css", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png",
-                            ".webp": "image/webp"}.get(f.suffix.lower()) if f is not None else None
+                            ".webp": "image/webp", ".js": "text/javascript"}.get(f.suffix.lower()) if f is not None else None
                     if f is not None and kind:
                         return self._send(200, f.read_bytes(), kind)
                     return self._send(404, b"not found", "text/plain")
