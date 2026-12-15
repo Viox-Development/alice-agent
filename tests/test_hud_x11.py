@@ -93,7 +93,8 @@ def xlib(monkeypatch):
     ("win32", {}, set(), None),
     ("linux", {"DISPLAY": ":0"}, {"X11", "Xext"}, None),
     ("linux", {"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}, {"X11", "Xext"}, None),  # XWayland
-    ("darwin", {"DISPLAY": ":0"}, {"X11", "Xext"}, "macOS"),
+    ("darwin", {}, {"objc", "AppKit", "QuartzCore", "CoreGraphics"}, None),  # AppKit (alice/hud/cocoa.py)
+    ("darwin", {"DISPLAY": ":0"}, {"X11", "Xext", "objc"}, "AppKit"),
     ("linux", {"WAYLAND_DISPLAY": "wayland-0"}, {"X11", "Xext"}, "Wayland"),
     ("linux", {}, {"X11", "Xext"}, "DISPLAY"),
     ("linux", {"DISPLAY": ":0"}, {"X11"}, "libXext"),
@@ -480,7 +481,7 @@ def test_core_logs_when_the_hud_process_finds_the_desktop_unsupported(monkeypatc
     assert len(events) == 1 and "alice hud --demo" in events[0][2]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the Windows path never asks for a native backend")
+@pytest.mark.skipif(sys.platform in ("win32", "darwin"), reason="Windows and macOS don't look at DISPLAY")
 def test_unsupported_reason_reads_the_real_environment(monkeypatch):
     monkeypatch.delenv("DISPLAY", raising=False)
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)

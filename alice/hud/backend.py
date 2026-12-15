@@ -1,7 +1,7 @@
 """Which window backend draws the HUD on this computer, and why there is none.
 
-Windows keeps its layered windows (window.Win32). Linux uses X11 (alice/hud/x11.py). Anything else, a Wayland
-session without XWayland or a missing library, gets no HUD: the core logs the reason once and goes on, notifications
+Windows keeps its layered windows (window.Win32). Linux uses X11 (alice/hud/x11.py), macOS uses AppKit
+(alice/hud/cocoa.py). Anything else, a Wayland session without XWayland or a missing library, gets no HUD: the core logs the reason once and goes on, notifications
 then arrive as the desktop's own.
 """
 
@@ -33,13 +33,16 @@ class Native:
 def unsupported_reason(platform: str | None = None, env: Mapping[str, str] | None = None,
                        find: Callable[[str], str | None] = ctypes.util.find_library) -> str | None:
     """Why the HUD can't open here, without opening anything; None when it may. The HUD process makes the full check
-    (display, XShape, compositor) and exits with window.EXIT_UNSUPPORTED if that fails."""
+    (display, XShape, compositor; a screen on macOS) and exits with window.EXIT_UNSUPPORTED if that fails."""
     platform = sys.platform if platform is None else platform
     env = os.environ if env is None else env
     if platform == "win32":
         return None
     if platform == "darwin":
-        return _("the HUD is not available on macOS yet")
+        for lib in ("objc", "AppKit", "QuartzCore", "CoreGraphics"):
+            if not find(lib):
+                return _("{name} is not available", name=lib)
+        return None
     if not env.get("DISPLAY"):
         if env.get("WAYLAND_DISPLAY"):
             return _("this Wayland session has no X11 (XWayland), and the HUD needs it")
@@ -57,6 +60,16 @@ def open_native(monitor: int = 0) -> Native | None:
     reason = unsupported_reason()
     if reason:
         raise Unsupported(reason)
+    if sys.platform == "darwin":
+        from alice.hud.cocoa import Cocoa, CocoaLoop, CocoaSlot
+
+        cocoa = Cocoa(monitor)
+
+        def make_panel(_root: Any) -> tuple[Any, int]:
+            panel = cocoa.new_window()
+            return CocoaSlot(cocoa, panel), panel
+
+        return Native(ops=cocoa, root=CocoaLoop(cocoa), rect=cocoa.monitor_rect(monitor), make_slot=make_panel)
     from alice.hud.x11 import X11, Loop, XSlot
 
     x11 = X11()

@@ -9,7 +9,8 @@ are no items, there is no window at all.
 Always shown with SW_SHOWNOACTIVATE: a window that came to the front and grabbed focus in a game had gotten the user
 killed, so this limit is absolute. tkinter is only used as the event loop and a window handle holder.
 
-On Linux the same calls go to X11 (alice/hud/x11.py, chosen in alice/hud/backend.py), with its own windows and loop.
+On Linux the same calls go to X11 (alice/hud/x11.py), on macOS to AppKit (alice/hud/cocoa.py), both chosen in
+alice/hud/backend.py, each with its own windows and loop.
 """
 
 from __future__ import annotations
