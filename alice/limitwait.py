@@ -27,6 +27,7 @@ from alice.config import alice_home
 
 MARGIN = 60.0  # s after the reset: the provider's clock and ours differ a little
 SHORT_MAX = 6 * 3600.0  # s: a wait longer than this is not a session limit
+TEXT_MIN = 5 * 60.0  # s: a shorter wait named in an error is a per-minute rate limit the router retries itself
 TICK = 20.0  # s between checks of the planned resumes
 RESUME_TEXT = ("[Usage limit reset] The usage limit that stopped your last turn has reset. Continue the work "
                "from where you stopped; don't start over.")
@@ -46,13 +47,29 @@ def _accounts() -> list[dict[str, Any]]:
         return []
 
 
+_ROUTE_RX = re.compile(r"\bcliproxy(?:-([a-z0-9]+))?:(\S+?):")
+
+
+def _failing_services(text: str) -> set[str]:
+    """The cliproxy services whose routes failed: "cliproxy-claude:claude-opus-5-5: ..." -> claude. A plain
+    "cliproxy:<model>" route counts for a service named in the model ("cliproxy:claude-sonnet" -> claude). Other
+    providers' routes (openrouter:anthropic/claude-...) don't: their limits are not the proxy accounts'."""
+    out: set[str] = set()
+    for service, model in _ROUTE_RX.findall(text):
+        out.add(service or next((s for s in ("claude", "codex", "gemini", "antigravity", "grok", "qwen")
+                                 if s in model), ""))
+    out.discard("")
+    return out
+
+
 def _from_accounts(accounts: list[dict[str, Any]], text: str, now: float) -> float | None:
     """The earliest reset of a short window that blocks an account of the failing service; None if an account of
     that service is ready (the failure is something else) or none is blocked by a short window only."""
+    services = _failing_services(text)
     resets: list[float] = []
     for acc in accounts:
         provider = str(acc.get("provider") or "").lower()
-        if not provider or provider not in text or acc.get("disabled") or acc.get("needs_sign_in"):
+        if not provider or provider not in services or acc.get("disabled") or acc.get("needs_sign_in"):
             continue
         windows = (acc.get("quota") or {}).get("windows") or []
         if any(w.get("span") == "long" and int(w.get("percent") or 0) >= 100 for w in windows):
@@ -68,7 +85,7 @@ def _from_accounts(accounts: list[dict[str, Any]], text: str, now: float) -> flo
 
 _WAIT_RX = re.compile(
     r"(?:reset|resets|try again|retry|available again)\D{0,30}?(?=\d)"
-    r"(?:(\d+)\s*h(?:ours?|rs?)?)?\s*(?:(\d+)\s*m(?:in(?:ute)?s?)?)?(?:\s*(\d+)\s*s(?:ec(?:ond)?s?)?)?", re.I)
+    r"(?:(\d+)\s*h(?:ours?|rs?)?)?\s*(?:(\d+)\s*m(?!s)(?:in(?:ute)?s?)?)?(?:\s*(\d+)\s*s(?:ec(?:ond)?s?)?)?", re.I)
 
 
 def _from_text(text: str) -> float | None:
@@ -92,7 +109,7 @@ def short_limit_reset(errors: list[str], now: float | None = None,
     reset = _from_accounts(accounts(), text, now)
     if reset is None:
         secs = _from_text(text)
-        reset = now + secs if secs else None
+        reset = now + secs if secs and secs >= TEXT_MIN else None
     if reset is None or reset - now > SHORT_MAX:
         return None
     return max(reset, now)
@@ -108,8 +125,10 @@ class Resumer:
     send(sid, RESUME_TEXT) when one is due; plans survive a restart (resume.json)."""
 
     def __init__(self, send: Callable[[str, str], bool], busy: Callable[[str], bool] = lambda sid: False,
-                 path: Path | None = None, tick: float = TICK):
-        self.send, self.busy, self.tick = send, busy, tick
+                 path: Path | None = None, tick: float = TICK,
+                 on_done: Callable[[str, str], None] = lambda sid, how: None):
+        """on_done(sid, how): the plan ended ("continued", "cancelled"); the app updates the chat's card."""
+        self.send, self.busy, self.tick, self.on_done = send, busy, tick, on_done
         self.path = path or _path()
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -144,7 +163,7 @@ class Resumer:
         with self._lock:
             return float((self._load().get(sid) or {}).get("at") or 0)
 
-    def cancel(self, sid: str) -> bool:
+    def _drop(self, sid: str) -> bool:
         with self._lock:
             data = self._load()
             gone = data.pop(sid, None) is not None
@@ -152,11 +171,25 @@ class Resumer:
                 self._save(data)
         return gone
 
+    def cancel(self, sid: str) -> bool:
+        gone = self._drop(sid)
+        if gone:
+            self.on_done(sid, "cancelled")
+        return gone
+
+    def _run(self, sid: str) -> bool:
+        """Send the resume; the plan is dropped only when that worked (a full app retries at the next tick)."""
+        try:
+            ok = bool(self.send(sid, RESUME_TEXT))
+        except Exception:  # noqa: BLE001 - kept for the next tick
+            ok = False
+        if ok and self._drop(sid):
+            self.on_done(sid, "continued")
+        return ok
+
     def now(self, sid: str) -> bool:
         """Continue now instead of waiting."""
-        if not self.cancel(sid):
-            return False
-        return bool(self.send(sid, RESUME_TEXT))
+        return bool(self.planned(sid)) and self._run(sid)
 
     def due(self, now: float | None = None) -> list[str]:
         """Send every resume whose time has come (a chat still busy waits for the next tick)."""
@@ -165,12 +198,8 @@ class Resumer:
         for sid, row in list(self._load().items()):
             if float(row.get("at") or 0) > now or self.busy(sid):
                 continue
-            if self.cancel(sid):
-                try:
-                    if self.send(sid, RESUME_TEXT):
-                        sent.append(sid)
-                except Exception:  # noqa: BLE001 - one chat failing must not stop the others
-                    pass
+            if self._run(sid):
+                sent.append(sid)
         return sent
 
     def start(self) -> None:

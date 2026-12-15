@@ -568,6 +568,7 @@ class Chat:
         self.ctx = ToolContext(cwd=cwd, config=app.cfg, router=self.router, decider=app.decider, emit=self.ui.info)
         self.agent = Agent(app.cfg, self.router, list(app.tools), self.ctx, Permissions(mode), self.ui, app.decider)
         self.ui.agent = self.agent
+        self.agent.can_resume = True  # AppState.resumer continues after a short usage limit (alice/limitwait.py)
         self.ctx.state["set_cwd"] = lambda path: app.set_cwd(path, self)  # github clone tool changes the folder
         self.ctx.state["publish"] = app.bus.publish  # live update for team panel
         self.ctx.state["teams"] = app.teams  # projects belong to all chats
@@ -907,7 +908,8 @@ class AppState:
 
         # Chats and tasks stopped by a short (5-hour) usage limit continue by themselves after it resets (#966).
         self.resumer = Resumer(lambda sid, text: self.send(text, sid=sid, background=True)[0],
-                               busy=lambda sid: bool((c := self.find_chat(sid)) is not None and c.busy))
+                               busy=lambda sid: bool((c := self.find_chat(sid)) is not None and c.busy),
+                               on_done=self._resume_done)
         self._update_waits = (10.0, 60.0)  # initial check, subsequent rounds (s)
         self._stt = None
         # MCP servers (npx launched ones can be slow) should not block the UI. Servers belong to the app, not chat:
@@ -2560,12 +2562,27 @@ class AppState:
             pass  # the plan still runs; only the card is missing
 
     def resume_answer(self, sid: str, action: str) -> bool:
-        """The resume card's buttons: "now" continues at once, "cancel" drops the plan."""
+        """The resume card's buttons: "now" continues at once, "cancel" drops the plan. The card shows the result
+        through _resume_done."""
         if action == "now":
             return self.resumer.now(sid)
         if action == "cancel":
             return self.resumer.cancel(sid)
         return False
+
+    def _resume_done(self, sid: str, how: str) -> None:
+        """A planned resume ended (continued / cancelled): its card in the chat says so instead of offering buttons."""
+        from alice import work
+
+        label = _("Continued") if how == "continued" else _("Cancelled")
+        try:
+            open_cards = [c for c in work.feed_for(sid) if c.get("kind") == "resume" and not c.get("answer")]
+            for c in open_cards:
+                row = work.answer_card(str(c["id"]), label)
+                if row is not None:
+                    self.bus.publish({"type": "card", "card": row, "sid": sid})
+        except OSError:
+            pass  # only the card's look; the plan itself is done
 
     def _note_outcome(self, chat: Chat) -> None:
         """A task chat keeps how its last turn ended in its meta, for the session tool after the chat was closed."""
@@ -3232,11 +3249,14 @@ def make_handler(state: AppState):
                 if p == "/api/feed/answer":
                     from alice import work
 
+                    found = work.card(str(d.get("id") or ""))
+                    if found is not None and found.get("kind") == "resume":
+                        # the plan decides what the card shows (_resume_done); a plan already gone changes nothing
+                        ok = state.resume_answer(str(found.get("sid") or ""), str(d.get("action") or ""))
+                        return self._json({"ok": ok, **({} if ok else {"error": _("nothing is waiting any more")})})
                     row = work.answer_card(str(d.get("id") or ""), str(d.get("choice") or ""))
                     if row is None:
                         return self._json({"ok": False, "error": _("no such card")}, 404)
-                    if row.get("kind") == "resume":
-                        state.resume_answer(str(row.get("sid") or ""), str(d.get("action") or ""))
                     state.bus.publish({"type": "card", "card": row, "sid": row.get("sid", "")})
                     return self._json({"ok": True})
                 if p == "/api/work/action":

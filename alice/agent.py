@@ -387,6 +387,7 @@ class Agent:
         self._cfg_steps = self.max_steps  # the setting max_steps came from: a changed setting replaces it (#966)
         self.halt_reason = ""  # why the last turn was cut short: step_limit | budget | denied | error | limit ("" = not)
         self.limit_reset = 0.0  # halt_reason "limit": when the usage limit resets (epoch)
+        self.can_resume = False  # the host continues after a usage limit by itself (the app sets it; CLI does not)
         self._compact_cfg = a.get("compact_at_tokens", "auto")
         # Upper limit (0 = none). Set for project agents and the council: on a 1M-context model every step sent
         # hundreds of thousands of tokens (one project ~100M tokens).
@@ -1060,7 +1061,8 @@ class Agent:
             self._turn_error = True
             self.halt_reason = "error"
             # A short (5-hour) usage limit: the app waits for its reset and continues by itself (alice/limitwait.py).
-            if self.config.agent.get("resume_after_limit", True) and not self.is_child and self.role != "voice":
+            if (self.can_resume and self.config.agent.get("resume_after_limit", True) and not self.is_child
+                    and self.role != "voice"):
                 from alice.limitwait import MARGIN, short_limit_reset
 
                 reset = short_limit_reset(list(e.errors))

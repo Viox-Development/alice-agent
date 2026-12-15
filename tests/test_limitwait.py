@@ -56,10 +56,23 @@ def test_long_quotas_and_other_errors_keep_the_old_behaviour(errors):
 @pytest.mark.parametrize("text,secs", [
     ("[rate_limit] usage limit reached, resets in 2h 13m", 2 * 3600 + 13 * 60),
     ("[quota] 429 try again in 47 minutes", 47 * 60),
-    ("[rate_limit] limit reached; retry after 90 s", 90),
+    ("[rate_limit] limit reached; retry after 600 s", 600),
 ])
 def test_a_wait_named_in_the_error_text(text, secs):
     assert limitwait.short_limit_reset([text], NOW, accounts=lambda: []) == NOW + secs
+
+
+@pytest.mark.parametrize("text", ["[rate_limit] Rate limit reached. Please try again in 250ms.",
+                                  "[rate_limit] limit reached; retry after 90 s"])
+def test_short_waits_are_left_to_the_router(text):
+    assert limitwait.short_limit_reset([text], NOW, accounts=lambda: []) is None
+
+
+def test_only_the_failing_cliproxy_route_counts():
+    other = ["openrouter:anthropic/claude-sonnet-5: [rate_limit] limit reached"]
+    assert limitwait.short_limit_reset(other, NOW, accounts=lambda: [acc()]) is None
+    plain = ["cliproxy:claude-sonnet-5: [quota] usage limit reached"]
+    assert limitwait.short_limit_reset(plain, NOW, accounts=lambda: [acc()]) == NOW + 2 * 3600 + 13 * 60
 
 
 def test_cliproxy_windows_carry_their_span():
@@ -99,6 +112,19 @@ def test_resumer_waits_for_a_busy_chat_and_can_be_cancelled_or_run_now(tmp_path)
     assert r.now("d") and sent[-1] == "d" and not r.now("d")
 
 
+def test_a_failed_send_keeps_the_plan_for_the_next_tick(tmp_path):
+    results = [False, True]
+    done: list[tuple[str, str]] = []
+    r = limitwait.Resumer(lambda sid, text: results.pop(0), path=tmp_path / "r.json",
+                          on_done=lambda sid, how: done.append((sid, how)))
+    r.plan("a", NOW)
+    assert r.due(NOW + 120) == [] and r.planned("a")  # the app was full: kept
+    assert r.due(NOW + 140) == ["a"] and not r.planned("a") and done == [("a", "continued")]
+    r.plan("b", NOW)
+    r.cancel("b")
+    assert done[-1] == ("b", "cancelled")
+
+
 def test_resumer_thread_fires(tmp_path):
     done = threading.Event()
     r = limitwait.Resumer(lambda sid, text: done.set() or True, path=tmp_path / "r.json", tick=0.05)
@@ -123,6 +149,10 @@ def test_the_agent_halts_with_the_resume_time(workdir, monkeypatch):
     router = Router(cfg, provider_factory=lambda pc: prov, sleep=lambda s: None)
     agent = Agent(cfg, router, [], ToolContext(cwd=workdir, config=cfg, router=router), Permissions("auto"),
                   system_prompt="s")
+    monkeypatch.setattr(limitwait, "short_limit_reset", lambda errors: time.time() + 3600)
+    agent.run_turn("no host that resumes")  # the CLI: nothing would continue, so the old message stays
+    assert agent.halt_reason == "error" and "continue by myself" not in agent.messages[-1]["content"]
+    agent.can_resume = True
     reset = time.time() + 3600
     monkeypatch.setattr(limitwait, "short_limit_reset", lambda errors: reset)
     agent.run_turn("do the job")
@@ -164,5 +194,7 @@ def test_the_app_plans_a_resume_and_a_user_message_cancels_it(workdir, monkeypat
             time.sleep(0.05)
         state.send("never mind, do this instead")
         assert state.resumer.planned(sid) == 0
+        card = next(c for c in work.feed_for(sid) if c.get("kind") == "resume")
+        assert card.get("answer") == "Cancelled"  # the card no longer offers its buttons
     finally:
         state.shutdown()

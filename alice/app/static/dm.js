@@ -1027,15 +1027,10 @@ function dmResume(card) {
   const at = new Date((card.at || 0) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   c.append(el("p", "dm-foot", _("Usage limit reached")), el("b", "", _("Continuing by itself at {time}", { time: at })));
   row.appendChild(c);
-  const answer = card.answer || DM_CHOICE[card.id];
-  if (answer) row.appendChild(dmChoiceLine(answer));
-  else if ((card.at || 0) * 1000 < Date.now()) row.appendChild(el("div", "dm-choice", _("Continued")));
+  if (card.answer) row.appendChild(el("div", "dm-choice", card.answer));
   else {
-    const pick = (label, action) => { DM_CHOICE[card.id] = label; api("/api/feed/answer", { id: card.id, choice: label, action }); };
-    c.appendChild(dmCardBtns([
-      [_("Continue now"), () => pick(_("Continue now"), "now"), true],
-      [_("Cancel"), () => pick(_("Cancel"), "cancel")],
-    ]));
+    const act = (action) => api("/api/feed/answer", { id: card.id, action });
+    c.appendChild(dmCardBtns([[_("Continue now"), () => act("now"), true], [_("Cancel"), () => act("cancel")]]));
   }
   return row;
 }

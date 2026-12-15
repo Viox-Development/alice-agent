@@ -3025,15 +3025,14 @@ function dResumeCard(card) {
   c.append(el("p", "m-0 text-footnote text-secondary", _("Usage limit reached")),
     el("p", "m-0 text-footnote text-primary d-try-title", _("Continuing by itself at {time}", { time: at })));
   row.appendChild(c);
-  const answer = card.answer || D_CHOICE[card.id];
-  if (answer) row.appendChild(dChoiceLine(answer));
-  else if ((card.at || 0) * 1000 < Date.now()) row.appendChild(el("div", "self-center px-sm text-footnote text-secondary d-choice", _("Continued")));
+  // the server answers the card when the plan ends (continued / cancelled): then it is a quiet line
+  if (card.answer) row.appendChild(el("div", "self-center px-sm text-footnote text-secondary d-choice", card.answer));
   else {
-    const pick = (label, action) => { D_CHOICE[card.id] = label; api("/api/feed/answer", { id: card.id, choice: label, action }); };
-    c.appendChild(dCardBtns([
-      [_("Continue now"), () => pick(_("Continue now"), "now"), true],
-      [_("Cancel"), () => pick(_("Cancel"), "cancel")],
-    ]));
+    const act = async (action) => {
+      const r = await api("/api/feed/answer", { id: card.id, action });
+      if (!r || r.ok === false) toast((r && r.error) || _("Didn't work"));
+    };
+    c.appendChild(dCardBtns([[_("Continue now"), () => act("now"), true], [_("Cancel"), () => act("cancel")]]));
   }
   return row;
 }

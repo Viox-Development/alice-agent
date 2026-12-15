@@ -257,6 +257,10 @@ def add_card(sid: str, after: int, kind: str, data: dict[str, Any]) -> dict[str,
         return row
 
 
+def card(cid: str) -> dict[str, Any] | None:
+    return next((r for r in _load("feed.json") if r.get("id") == cid), None)
+
+
 def answer_card(cid: str, choice: str) -> dict[str, Any] | None:
     with _lock:
         rows = _load("feed.json")
