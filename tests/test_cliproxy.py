@@ -54,7 +54,7 @@ def test_status_lists_accounts_with_quota_and_cooldown(proxy_home, monkeypatch):
     assert [a["provider"] for a in d["accounts"]] == ["claude", "codex"]
     claude, codex = d["accounts"]
     assert claude["provider_name"] == "Claude (Pro / Max)"
-    assert claude["quota"]["windows"] == [{"label": "5 hours", "percent": 0, "reset": 0, "stale": True}]  # stale
+    assert claude["quota"]["windows"] == [{"label": "5 hours", "percent": 0, "reset": 0, "stale": True, "span": "short"}]  # stale
     assert codex["quota"]["percent"] == 46
     assert codex["cooldown"]  # in cooldown
     assert codex["failed"] == 1
