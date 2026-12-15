@@ -81,7 +81,8 @@ class Presence:
 
 def preview(text: str) -> str:
     """The reply as one short plain line: markdown marks and code blocks out, whitespace folded."""
-    t = re.sub(r"```.*?(```|$)", " ", text or "", flags=re.S)
+    t = re.sub(r"<details>.*?(</details>|$)", " ", text or "", flags=re.S)  # a folded block (#1034): not a preview
+    t = re.sub(r"```.*?(```|$)", " ", t, flags=re.S)
     t = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", t)  # links and images: their text
     t = re.sub(r"[*_`#>|]+", "", t)
     t = " ".join(t.split())

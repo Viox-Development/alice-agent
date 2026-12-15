@@ -21,6 +21,13 @@ from alice.core.schedule import Cron, ScheduledTask, TaskStore, parse_task
 from alice.i18n import _
 
 
+def _failed(e: Exception) -> str:
+    """What the form shows when no model could read the sentence: why in words, not the router's raw lines (#1034)."""
+    from alice.providers.explain import one_line
+
+    return _("No model could read the sentence: {why}", why=one_line(list(getattr(e, "errors", []) or [str(e)])))
+
+
 def _when(ts: float | None) -> str:
     return datetime.fromtimestamp(ts).strftime("%d.%m %H:%M") if ts else ""
 
@@ -126,7 +133,7 @@ class Automations:
             with Store() as st:
                 rule = parse_rule(text, self.router, st)
         except AllProvidersFailed as e:
-            return {"ok": False, "error": f"model cevap vermedi: {e}"}
+            return {"ok": False, "error": _failed(e)}
         return {"ok": True, "rule": rule.__dict__, "view": rule_view(rule)}
 
     def _rule_add(self, d: dict[str, Any]) -> dict[str, Any]:
@@ -150,7 +157,7 @@ class Automations:
         try:
             task = parse_task(text, self.router)
         except AllProvidersFailed as e:
-            return {"ok": False, "error": f"model cevap vermedi: {e}"}
+            return {"ok": False, "error": _failed(e)}
         v = task_view(task)
         v["next"] = _when(task.next_run(datetime.now().timestamp()).timestamp())
         return {"ok": True, "task": task.__dict__, "view": v}

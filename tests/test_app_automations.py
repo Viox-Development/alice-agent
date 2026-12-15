@@ -150,9 +150,10 @@ def test_hook_test_runs_the_saved_hook_with_a_sample_edit(tmp_path, monkeypatch)
 def test_rule_and_task_sentence_when_no_model_answers(tmp_path):
     a = panel(tmp_path, Router(fail=True))
     r = a.action("rule_parse", {"text": "GPU 85'i geçerse haber ver"})
-    assert not r["ok"] and r["error"].startswith("model cevap vermedi:") and "timed out" in r["error"]
+    # a sentence the form can show, not the router's raw lines (#1034)
+    assert r == {"ok": False, "error": "No model could read the sentence: m (a): timed out"}
     r = a.action("task_parse", {"text": "her sabah 9'da özetle"})
-    assert not r["ok"] and r["error"].startswith("model cevap vermedi:")
+    assert not r["ok"] and r["error"].startswith("No model could read the sentence:")
 
 
 def test_task_sentence_empty(tmp_path):
