@@ -1992,6 +1992,7 @@ class MemberUI:
     def __init__(self, team: Team, member: Member):
         self.team, self.member = team, member
         self.text, self.think, self.tool = "", "", ""
+        self.parent_note = ""  # the parent's reason for its last answer (alice/child_permissions.py)
         self._last = 0.0
 
     def __getattr__(self, name: str):
@@ -2050,7 +2051,16 @@ class MemberUI:
             self.team._changed()
 
     def ask_permission(self, name: str, summary: str, risk: str) -> str:
+        """The parent decides first (yolo: yes; auto: the chat's model; alice/child_permissions.py); otherwise, or when
+        no model answers, the user is asked under the project's and agent's names."""
+        from alice import child_permissions
+
         parent = self.team.parent_ctx.state.get("agent")
+        return child_permissions.answer(parent, self, f"{self.team.title[:30]} / {self.member.name}",
+                                        f"{self.member.task}\n{self.member.constraints}".strip(), name, summary, risk,
+                                        lambda: self._ask_user(parent, name, summary, risk))
+
+    def _ask_user(self, parent: Any, name: str, summary: str, risk: str) -> str:
         ask = getattr(getattr(parent, "ui", None), "ask_permission", None)
         if ask is None:
             return "n"

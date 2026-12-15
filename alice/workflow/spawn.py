@@ -191,6 +191,7 @@ class Spawner:
         label = (call.label or call.prompt.split("\n")[0])[:48].strip() or "agent"
         sub = Sub(id=f"{self.run_id or 'wf'}.{call.n}", label=label, prompt=call.prompt, kind=call.agent_type or "")
         ui = _UI(sub, getattr(self.parent, "ui", None), progress)
+        ui.parent = self.parent  # its permission questions go to the parent first (alice/child_permissions.py)
         cctx = child_context(self.ctx)
         if self.tainted:  # what an earlier agent read may be in this one's prompt, put there by the script
             guard.mark(cctx, self.tainted)

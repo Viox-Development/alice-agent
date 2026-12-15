@@ -102,6 +102,20 @@ max_steps: 30
 You are a meticulous code reviewer. Report only real bugs...
 ```
 
+## Choosing a subagent's model, mode and folder
+
+When ALICE starts a subagent with `task` it can pick, for that subagent only:
+
+- `model`: `small`, `medium` or `large` picks a model of the same family as the one ALICE is using (a Claude parent
+  stays with Claude), sized to the job; `auto` picks the best model for the job in any family, and a role or
+  `provider:model` works as before. Empty keeps ALICE's model.
+- `permission_mode`: `plan`, `ask`, `auto` or `yolo`, never more permissive than ALICE's own.
+- `thinking`: the thinking level, `off` to `max`.
+- `cwd`: a folder inside ALICE's working folder; `worktree`: a new git worktree on its own `alice/sub-...` branch under
+  `~/.alice/worktrees`, so its changes stay off your copy until ALICE merges them.
+
+The tool's result says what was picked.
+
 ## Workflows and ultracode
 
 For work that one agent can't hold at once (a review of a whole project, a migration over 200 files, research that has

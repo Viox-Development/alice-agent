@@ -43,6 +43,10 @@ permission_mode = "auto"
 # Ask before messages/posts/emails that go to someone else (Discord, WhatsApp, Gmail...) in auto mode too?
 # A sent message can't be taken back; think twice before setting this to false.
 confirm_outward = true
+# Permission questions of agents ALICE starts (task subagents, project agents, workflow agents):
+# "parent" = ALICE decides first: in yolo they pass, in auto ALICE's model answers (it hands a step that can't be undone
+# or goes outward to you), in ask they come to you. "user" = every question comes to you.
+child_permissions = "parent"
 max_steps = 80
 # Steps for a background task (a chat started with the session tool, listed in Tasks); the turn token budget above
 # stays the real guard. Both are read again at every turn: a change applies without a restart.
