@@ -211,7 +211,6 @@ Optional extras (`pip install -e ".[extra1,extra2]"`):
 | `core` | tray icon for the background core |
 | `voice` | microphone, push-to-talk, voice activity detection, Edge voices, live conversation |
 | `voice-local` | local Whisper and openWakeWord ("Hey Alice") |
-| `voice-xtts` | local XTTS v2 voice |
 | `home` | smart home and TV connections |
 | `timeline` | time machine encryption on Linux/macOS (OS keyring) |
 | `claude` | official Anthropic SDK |

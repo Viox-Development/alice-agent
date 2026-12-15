@@ -1,7 +1,7 @@
 """Voice engines.
 
 Cloud: Gemini TTS. The voice itself (e.g. "Aoede") stays fixed; the tone changes with a style instruction.
-Local: XTTS v2 and Chatterbox. Both clone the voice from a reference recording. The "emotion library"
+Local: Chatterbox. It clones the voice from a reference recording. The "emotion library"
 is used as the reference: one recording per emotion of the chosen cloud voice
 (~/.alice/voice/library/<emotion>.wav). This way the same ALICE is heard whether it speaks from the
 cloud while DCS is open or locally when it is closed.
@@ -426,70 +426,6 @@ def make_verifier(stt) -> Callable[[Audio, str], bool]:
 
 
 # -------------------------------------------------------------- local engines
-def _device(allow_gpu: bool) -> str:
-    if not allow_gpu:
-        return "cpu"
-    try:
-        import torch
-
-        return "cuda" if torch.cuda.is_available() else "cpu"
-    except ImportError:
-        return "cpu"
-
-
-class XTTS:
-    """Coqui XTTS v2 (pip install coqui-tts). Supports Turkish; clones the voice from a reference recording."""
-
-    def __init__(self, library: EmotionLibrary | None = None, allow_gpu: Callable[[], bool] = lambda: True,
-                 language: str = "tr"):
-        self.library = library or EmotionLibrary()
-        self.language = language
-        self.allow_gpu = allow_gpu
-        self.name = "xtts"
-        self._model = None
-        self._device = ""
-        self._lock = threading.Lock()
-
-    def _load(self):
-        dev = _device(self.allow_gpu())
-        if self._model is None or dev != self._device:
-            # The license (CPML) prompt waits for y/n in the console; in a background process that hangs forever.
-            os.environ.setdefault("COQUI_TOS_AGREED", "1")
-            try:
-                from TTS.api import TTS as CoquiTTS
-            except ImportError as e:
-                raise TTSError("XTTS is not installed: pip install coqui-tts") from e
-            self._model = CoquiTTS("tts_models/multilingual/multi-dataset/xtts_v2").to(dev)
-            self._device = dev
-        return self._model
-
-    def synth(self, text: str, emotion: str = "calm") -> Audio:
-        ref = self.library.clip(emotion)
-        if ref is None:
-            raise TTSError("no emotion library: alice voice library")
-        with self._lock:
-            wav = self._load().tts(text=text, speaker_wav=str(ref), language=self.language)
-        return Audio.from_floats(wav, 24000).polish()
-
-    def release_gpu(self) -> None:
-        """In flight, unload the model from the GPU (the next sentence loads it on the CPU)."""
-        if self._device != "cuda" or not self._lock.acquire(blocking=False):
-            return
-        try:
-            self._model, self._device = None, ""
-            import gc
-
-            gc.collect()
-            try:
-                import torch
-
-                torch.cuda.empty_cache()
-            except ImportError:
-                pass  # no torch: no CUDA cache to free
-        finally:
-            self._lock.release()
-
-
 class Chatterbox:
     """Resemble Chatterbox, a multilingual local voice server in a separate virtualenv (tts_server.py).
 
@@ -933,8 +869,6 @@ def make_local(cfg: Config, name: str | None = None) -> TTS | None:
     name = name if name is not None else cfg.data.get("voice", {}).get("tts_local", "")
     allow = lambda: core_policy().get("local_gpu", True) is not False  # noqa: E731
     lang = speech_language(cfg.data.get("voice", {}).get("language", "auto"))
-    if name == "xtts":
-        return XTTS(allow_gpu=allow, language=lang)
     if name == "chatterbox":
         from alice.voice.stt import make_stt
         from alice.voice.trim import make_trimmer

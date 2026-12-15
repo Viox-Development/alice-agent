@@ -229,105 +229,6 @@ def test_make_verifier_flags_a_leak_and_accepts_when_stt_fails():
     assert tts.make_verifier(STT(RuntimeError("no model")))(tone(), "Merhaba") is True
 
 
-# ---------------------------------------------------------------------------------------------- XTTS
-def fake_torch(monkeypatch, cuda=True):
-    emptied = []
-    mod = types.SimpleNamespace(cuda=types.SimpleNamespace(is_available=lambda: cuda,
-                                                           empty_cache=lambda: emptied.append(1)))
-    monkeypatch.setitem(sys.modules, "torch", mod)
-    return emptied
-
-
-def test_device_follows_gpu_permission_and_torch(monkeypatch):
-    assert tts._device(False) == "cpu"
-    fake_torch(monkeypatch, cuda=True)
-    assert tts._device(True) == "cuda"
-    fake_torch(monkeypatch, cuda=False)
-    assert tts._device(True) == "cpu"
-    monkeypatch.setitem(sys.modules, "torch", None)
-    assert tts._device(True) == "cpu"
-
-
-@pytest.fixture
-def coqui(monkeypatch):
-    made = []
-
-    class CoquiTTS:
-        def __init__(self, name):
-            self.name, self.device, self.calls = name, "", []
-            made.append(self)
-
-        def to(self, device):
-            self.device = device
-            return self
-
-        def tts(self, text, speaker_wav, language):
-            self.calls.append((text, speaker_wav, language))
-            return [0.0, 0.5, -0.5] * 2400
-
-    api = types.ModuleType("TTS.api")
-    api.TTS = CoquiTTS
-    pkg = types.ModuleType("TTS")
-    pkg.api = api
-    monkeypatch.setitem(sys.modules, "TTS", pkg)
-    monkeypatch.setitem(sys.modules, "TTS.api", api)
-    monkeypatch.delenv("COQUI_TOS_AGREED", raising=False)
-    return made
-
-
-def _library(tmp_path):
-    tone().save(tmp_path / "calm.wav")
-    return tts.EmotionLibrary(tmp_path)
-
-
-def test_xtts_loads_once_per_device_and_clones_from_the_library(tmp_path, monkeypatch, coqui):
-    fake_torch(monkeypatch, cuda=True)
-    gpu = [True]
-    engine = tts.XTTS(_library(tmp_path), allow_gpu=lambda: gpu[0], language="en")
-    audio = engine.synth("Hello there.", "happy")
-    assert isinstance(audio, Audio) and audio.rate == 24000
-    assert os.environ["COQUI_TOS_AGREED"] == "1"
-    assert len(coqui) == 1 and coqui[0].device == "cuda"
-    assert coqui[0].calls == [("Hello there.", str(tmp_path / "calm.wav"), "en")]
-    engine.synth("Again.")
-    assert len(coqui) == 1  # same device: the model stays loaded
-    gpu[0] = False
-    engine.synth("On the CPU now.")
-    assert len(coqui) == 2 and coqui[1].device == "cpu"
-
-
-def test_xtts_without_a_library_or_the_package(tmp_path, monkeypatch):
-    with pytest.raises(tts.TTSError, match="no emotion library"):
-        tts.XTTS(tts.EmotionLibrary(tmp_path)).synth("Merhaba.")
-    monkeypatch.setitem(sys.modules, "TTS.api", None)
-    with pytest.raises(tts.TTSError, match="pip install coqui-tts"):
-        tts.XTTS(_library(tmp_path), allow_gpu=lambda: False).synth("Merhaba.")
-
-
-def test_xtts_release_gpu_unloads_only_a_cuda_model(tmp_path, monkeypatch, coqui):
-    emptied = fake_torch(monkeypatch, cuda=True)
-    engine = tts.XTTS(_library(tmp_path))
-    engine.release_gpu()  # nothing loaded: nothing to do
-    assert emptied == []
-    engine.synth("Merhaba.")
-    assert engine._device == "cuda"
-    with engine._lock:  # a sentence is being spoken: don't pull the model from under it
-        engine.release_gpu()
-    assert engine._model is not None
-    engine.release_gpu()
-    assert engine._model is None and engine._device == "" and emptied == [1]
-    assert not engine._lock.locked()
-
-
-def test_xtts_release_gpu_without_torch(tmp_path, monkeypatch, coqui):
-    fake_torch(monkeypatch, cuda=True)
-    engine = tts.XTTS(_library(tmp_path))
-    engine.synth("Merhaba.")
-    monkeypatch.setitem(sys.modules, "torch", None)
-    engine.release_gpu()
-    assert engine._model is None and not engine._lock.locked()
-
-
 # ---------------------------------------------------------------------------------------------- Chatterbox
 def chatterbox(tmp_path, client, **kw):
     engine = tts.Chatterbox("", library=tts.EmotionLibrary(tmp_path), client=client, **kw)
@@ -602,7 +503,7 @@ def test_router_warm_up_loads_the_local_model_in_the_background():
     loaded = []
 
     class Local:
-        name = "xtts"
+        name = "chatterbox"
         _lock = threading.Lock()
 
         def _load(self):
@@ -617,7 +518,7 @@ def test_router_warm_up_skips_in_flight_and_without_a_loader_and_swallows_errors
     calls = []
 
     class Local:
-        name = "xtts"
+        name = "chatterbox"
         _lock = threading.Lock()
 
         def _load(self):

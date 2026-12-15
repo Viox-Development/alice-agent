@@ -340,7 +340,7 @@ def test_assistant_yes_no():
 
 # ------------------------------------------------------------------ audition
 def test_audition_page(tmp_path):
-    engines = [FakeTTS("gemini:Aoede"), FakeTTS("xtts", fail=True)]
+    engines = [FakeTTS("gemini:Aoede"), FakeTTS("chatterbox", fail=True)]
     page = run_audition(engines, ["calm", "urgent"], out=tmp_path)
     html = page.read_text(encoding="utf-8")
     assert (tmp_path / "gemini_Aoede_calm.wav").exists()

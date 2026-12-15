@@ -13,7 +13,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $repo
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) { throw "uv is needed to build the bundle (https://docs.astral.sh/uv/)" }
 
-# Features ALICE-Setup.exe ships ready to use. The big optional ones (local Whisper, XTTS) stay in the app's
+# Features ALICE-Setup.exe ships ready to use. The big optional ones (local Whisper, Chatterbox) stay in the app's
 # setup wizard, which installs them with pip against constraints.txt.
 $extras = @("app", "computer", "browser", "core", "voice", "home")
 

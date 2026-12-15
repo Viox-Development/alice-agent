@@ -19,7 +19,7 @@ results open side by side in the browser:
 
 ```powershell
 alice voice audition                                   # Gemini voices (needs GEMINI_API_KEY)
-alice voice audition --local xtts,chatterbox           # local engines too (XTTS: pip install -e ".[voice-xtts]", Chatterbox: alice voice install-local)
+alice voice audition --local chatterbox               # the local engine too (Chatterbox: alice voice install-local)
 alice voice use gemini:Aoede                           # pick the one you like
 alice voice library                                    # build the emotion library with this voice
 alice voice say "Bingo yakıt, eve dön." --emotion urgent

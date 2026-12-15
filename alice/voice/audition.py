@@ -1,7 +1,7 @@
 """Listening test for voice selection.
 
 Each candidate voice reads the same Turkish sentences with different emotions; the results are listened to
-side by side on an HTML page. Local engines (XTTS, Chatterbox) clone from a reference recording, so their
+side by side on an HTML page. Local engines (Chatterbox) clone from a reference recording, so their
 candidacy is also an answer to "how well does it imitate the cloud voice?": the emotion-library idea rests on
 this. Existing files are not regenerated (this preserves the quota).
 """
@@ -131,6 +131,6 @@ audio{{width:190px}} .err{{color:#c55;font-size:12px}} .wrap{{overflow-x:auto}}
 </style></head><body>
 <h1>{html.escape(_("Pick a voice for ALICE"))}</h1>
 <p>{html.escape(_("Each row is a candidate. Listen to the same sentences in different tones and run the command under the one you like."))}
-{html.escape(_("Local engines (xtts, chatterbox) clone the cloud voice: listen to how close they come, too."))}</p>
+{html.escape(_("Local engines (chatterbox) clone the cloud voice: listen to how close they come, too."))}</p>
 <div class=wrap><table><tr><th>{html.escape(_("candidate"))}</th>{head}</tr>{''.join(rows)}</table></div>
 </body></html>"""
