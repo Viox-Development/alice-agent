@@ -836,6 +836,81 @@ def test_recall_goes_with_the_first_sentence():
     assert texts and texts[0] == "selam\n\n[hafızadan]\nKurallar: kısa cevap."
 
 
+def _wait(cond, t=3.0):
+    end = time.monotonic() + t
+    while time.monotonic() < end:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def _texts(ws, complete=None):
+    return [(m["clientContent"]["turns"][0]["parts"][-1]["text"], m["clientContent"].get("turnComplete"))
+            for m in ws.sent if "clientContent" in m and (complete is None or
+                                                          m["clientContent"].get("turnComplete") is complete)]
+
+
+def test_a_spoken_turn_gets_the_memory_vaults_context_for_the_next_answer():
+    asked = []
+
+    def context(text):
+        asked.append(text)
+        return "Kullanıcının adı Hayat."
+
+    ws = ScriptWS([{"serverContent": {"inputTranscription": {"text": "adımı hatırlıyor musun"}}},
+                   {"serverContent": {"turnComplete": True}}])
+    s, _logs = session(ws, agent=agent_ns(kasa=True, _kasa_context=context, _kasa_stop=lambda c: ""))
+    s.converse("", queue.Queue(), threading.Event(), first_audio=b"\0\0" * 1600)
+    assert _wait(lambda: _texts(ws))
+    assert asked == ["adımı hatırlıyor musun"]
+    # Added to the history without asking for a reply: it informs the next answer and doesn't start one.
+    assert _texts(ws) == [("[hafızadan]\nKullanıcının adı Hayat.", False)]
+
+
+def test_a_live_turn_that_ran_tools_gets_beyins_receipt_reminder_once():
+    stops = []
+
+    def stop(continued):
+        stops.append(continued)
+        return "" if continued else "Write the receipt for this work."
+
+    ws = ScriptWS([{"serverContent": {"inputTranscription": {"text": "app.py dosyasını düzelt"}}},
+                   {"toolCall": {"functionCalls": [{"id": "c1", "name": "edit_file", "args": {"path": "app.py"}}]}},
+                   {"serverContent": {"turnComplete": True}}])
+    agent = agent_ns(kasa=True, _kasa_context=lambda t: "", _kasa_stop=stop)
+    s, _logs = session(ws, agent=agent, live_idle=1.0)
+    s.converse("", queue.Queue(), threading.Event(), first_audio=b"\0\0" * 1600)
+    assert _wait(lambda: stops)
+    assert stops == [False]
+    reminders = [t for t, done in _texts(ws) if "receipt" in t]
+    assert reminders == ["[memory vault] Write the receipt for this work."]
+    assert ("[memory vault] Write the receipt for this work.", True) in _texts(ws)  # the model answers it
+
+
+def test_a_live_turn_without_tools_asks_beyin_nothing_at_its_end():
+    stops = []
+    ws = ScriptWS([{"serverContent": {"inputTranscription": {"text": "saat kaç"}}},
+                   {"serverContent": {"turnComplete": True}}])
+    s, _logs = session(ws, agent=agent_ns(kasa=True, _kasa_context=lambda t: "", _kasa_stop=stops.append))
+    s.converse("", queue.Queue(), threading.Event(), first_audio=b"\0\0" * 1600)
+    assert stops == []
+
+
+def test_the_turn_after_a_reminder_is_a_continued_stop_and_a_new_spoken_turn_is_not():
+    from alice.voice.live import LiveSession
+
+    stops = []
+    s, _logs = session(agent=agent_ns(kasa=True, _kasa_context=lambda t: "",
+                                      _kasa_stop=lambda c: stops.append(c) or ("Write it." if not c else "")))
+    sent = Sent()
+    state: dict = {}
+    LiveSession._kasa_turn_end(s, sent, state, "dosyayı düzelt", tooled=True)
+    LiveSession._kasa_turn_end(s, sent, state, "", tooled=True)  # the model's answer to the reminder
+    LiveSession._kasa_turn_end(s, sent, state, "başka bir dosya", tooled=True)  # the user's next request
+    assert stops == [False, True, False]
+
+
 def test_log_marks_an_empty_cut():
     s, logs = session()
     ui = LiveUI()

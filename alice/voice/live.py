@@ -41,6 +41,8 @@ def read_only(name: str, args: dict[str, Any]) -> bool:
         return True
     return name == "run_command" and bool(_READ_COMMAND.match(str(args.get("command", ""))))
 LIVE_GROUPS = {"desktop", "browser", "personal", "system", "automation"}
+# The memory vault's context sent after a spoken turn: bounded, so a long session does not flood the context.
+KASA_CONTEXT_CHARS = 4000
 # Detail on the Island while a tool runs: "Çalışıyorum · ..." (Working...)
 HUD_TOOLS = {"reflex": "ekranda", "computer_task": "ekranda", "computer": "ekranda", "ui_act": "ekranda",
              "browser": "tarayıcıda", "windows": "pencerelerde", "web_search": "arıyorum", "web_fetch": "okuyorum"}
@@ -969,6 +971,11 @@ class LiveSession:
                             break
                         if sc.get("turnComplete"):
                             self._check_claim(ws, state)
+                            if getattr(self.agent, "kasa", False):
+                                # beyin's hooks for this turn, as a typed turn gets them; off the reader, as each
+                                # hook is a short process and the audio must keep flowing.
+                                threading.Thread(target=self._kasa_turn_end, daemon=True, name="alice-live-kasa",
+                                                 args=(ws, state, state["cur"], state.pop("tooled", False))).start()
                         if sc.get("turnComplete") or sc.get("interrupted"):
                             # New turn: the hush check looks at this turn's words ("yeter" (enough) alone is a turn);
                             # it used to look at the text accumulated over the whole session.
@@ -987,6 +994,7 @@ class LiveSession:
                     if msg.get("toolCall"):
                         if not wake_ok(final=True, end=True):
                             break
+                        state["tooled"] = True  # the turn's Stop asks beyin whether the work needs a receipt
                         for fc in msg["toolCall"].get("functionCalls", []):
                             calls.put(fc)
                         touch()
@@ -1745,6 +1753,45 @@ class LiveSession:
         except Exception:  # noqa: BLE001 - memory must never stop the conversation
             return ""
         return f"[hafızadan]\n{found}" if found else ""
+
+    def _kasa_turn_end(self, ws, state: dict[str, Any], text: str, tooled: bool) -> None:
+        """beyin's hooks at the end of a Live turn. Only the first typed sentence used to get the vault's context, and
+        no Stop ever ran, so work done in a Live session was never followed by the receipt reminder.
+
+        A turn with the user's words: what the vault finds for them goes into the history without asking for an
+        answer, so it informs the next one. A turn that ran tools: beyin's Stop; its reminder goes to the model
+        once per window, and the model's turn that answers it is a continued Stop, as in a typed turn."""
+        agent = self.agent
+        lock = self.__dict__.setdefault("_kasa_lock", threading.Lock())
+        with lock:  # one turn's hooks at a time, in order
+            if text.strip():
+                state["kasa_reminded"] = False  # a new request from the user: a fresh Stop
+                found = self._recall(text)
+                if found:
+                    self._kasa_send(ws, found[:KASA_CONTEXT_CHARS], complete=False)
+            if not tooled:
+                return
+            stop = getattr(agent, "_kasa_stop", None)
+            turn = getattr(agent, "_kasa_turn", None)
+            if not callable(stop):
+                return
+            continued = bool(state.get("kasa_reminded"))
+            try:
+                back = stop(continued)
+            except Exception:  # noqa: BLE001 - memory must never stop the conversation
+                back = ""
+            if callable(turn):
+                turn()
+            if back and not continued:
+                state["kasa_reminded"] = True
+                self._kasa_send(ws, "[memory vault] " + back, complete=True)
+
+    def _kasa_send(self, ws, text: str, complete: bool) -> None:
+        try:
+            ws.send(json.dumps({"clientContent": {"turns": [{"role": "user", "parts": [{"text": text}]}],
+                                                  "turnComplete": complete}}))
+        except Exception:  # noqa: BLE001 - the connection closed
+            self.log("live memory note could not be sent")
 
     def _flush_log(self, state: dict[str, Any], ui: LiveUI) -> None:
         heard, said = "".join(state["heard"]).strip(), "".join(state["said"]).strip()
