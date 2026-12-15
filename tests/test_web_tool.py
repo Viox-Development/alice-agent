@@ -178,7 +178,7 @@ def ddg(monkeypatch):
 
 def test_ddg_search_parses_results(ddg):
     res = web.ddg_search("python test")
-    assert ddg["data"] == {"q": "python test"} and ddg["url"].startswith("https://html.duckduckgo.com")
+    assert ddg["data"] == {"q": "python test"} and ddg["url"] == "https://html.duckduckgo.com/html/"
     assert res == [
         {"title": "Gerçek & Sonuç", "url": "https://real.example/a?b=1&c=2", "snippet": 'Bir özet "tırnak"'},
         {"title": "Doğrudan", "url": "https://direct.example/", "snippet": ""},

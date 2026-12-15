@@ -54,8 +54,9 @@ def pick(text: str, severity: str = "", topic: str = "") -> str:
     return "calm"
 
 
-# Emoji and decorations: speech engines read them as "smiling face" or produce crackling noise.
-_EMOJI = re.compile("[\U0001F000-\U0001FAFF\U0001F1E6-\U0001F1FF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D\u20E3]+")
+# Emoji and decorations: speech engines read them as "smiling face" or produce crackling noise. U+1F000-U+1FAFF
+# includes the regional indicator letters that make up flags.
+_EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D\u20E3]+")
 
 
 def drop_emoji(text: str) -> str:

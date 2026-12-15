@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Protocol
+from urllib.parse import urlsplit
 
 from alice.config import Config, ProviderConfig, alice_home
 from alice.i18n import _
@@ -69,13 +70,25 @@ def looks_garbled(text: str) -> bool:
     return sum(n >= SCRIPT_MIN for n in counts.values()) >= 3
 
 
+GEMINI_HOST = "generativelanguage.googleapis.com"
+
+
+def is_gemini_url(url: str) -> bool:
+    """Is this address Google's Gemini API? Decided by the host: a proxy that merely names Google's host in its path or
+    query, or a look-alike host, is not Gemini."""
+    try:
+        return (urlsplit(url).hostname or "") == GEMINI_HOST
+    except ValueError:  # a malformed address (an unclosed IPv6 bracket) is not Gemini either
+        return False
+
+
 def seconds_until_reset(provider: str, base_url: str = "", now: datetime | None = None) -> float:
     """Seconds left until the daily free quota resets. Gemini quotas reset at midnight Pacific time,
     OpenRouter and others at midnight UTC. If timezone data is unavailable (no tzdata on Windows), UTC-8 is used
     for Pacific: at most one extra hour is waited."""
     now = now or datetime.now(timezone.utc)
     tz: Any = timezone.utc
-    if provider == "gemini" or "generativelanguage.googleapis.com" in base_url:
+    if provider == "gemini" or is_gemini_url(base_url):
         try:
             from zoneinfo import ZoneInfo
 
@@ -188,7 +201,7 @@ GEMINI_DUMMY_SIGNATURE = "skip_thought_signature_validator"
 
 
 def is_gemini(pc: ProviderConfig) -> bool:
-    return "generativelanguage.googleapis.com" in pc.base_url or pc.name == "gemini"
+    return is_gemini_url(pc.base_url) or pc.name == "gemini"
 
 
 _ACCEPTS: dict[tuple[Any, str], bool] = {}

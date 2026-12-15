@@ -55,7 +55,7 @@ def test_a_new_url_file_is_private_from_the_start(open_umask):
 def test_an_old_readable_url_file_is_made_private_before_the_token_goes_in(open_umask):
     path = quick.url_file()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("http://127.0.0.1:1/quick?t=OLD", encoding="utf-8")
-    os.chmod(path, 0o644)
+    path.write_text("http://127.0.0.1:1/quick?t=OLD", encoding="utf-8")  # umask 0: an old file others can read
+    assert mode(path) & 0o044
     qb = make_qb()
     assert path.read_text(encoding="utf-8") == qb.url and mode(path) == 0o600
