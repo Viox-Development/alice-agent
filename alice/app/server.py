@@ -2506,7 +2506,7 @@ class AppState:
                     review=d.get("review") is not False, council=d.get("council") is not False, lead_model=lead_model,
                     check=str(d.get("check") or ""), pr=bool(d.get("pr")),
                     lead_thinking=lead_thinking if lead_thinking in THINKING else "default", cwd=cwd)
-        team._check_model(lead_model, "yönetici")
+        team._check_model(lead_model, _("lead"))
         team.plan_council = d.get("plan_council") is not False
         for spec in specs:
             team.add(spec)
