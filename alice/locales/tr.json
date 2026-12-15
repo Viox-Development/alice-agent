@@ -1343,6 +1343,7 @@
  "Note: WoL works reliably over a cable (Ethernet); most Wi-Fi cards don't hear the packet while off. 'Wake on LAN / Power On By PCI-E' must be on in the BIOS, 'Allow a magic packet to wake the computer' must be ticked on the network card's Power Management tab in Windows, and Fast Startup must be off.": "Not: WoL kabloyla (Ethernet) güvenilir çalışır; Wi-Fi kartlarının çoğu kapalıyken paketi duymaz. BIOS'ta 'Wake on LAN / Power On By PCI-E' açık, Windows'ta ağ kartının Güç Yönetimi sekmesinde 'Magic Packet ile uyandır' işaretli, Hızlı Başlatma kapalı olmalı.",
  "Notes": "Notlar",
  "Notes (continued)": "Notlar (devam)",
+ "Nothing archived yet. Tasks you mark as done show up here.": "Henüz arşivlenmiş bir şey yok. Bitti olarak işaretlediğin görevler burada görünür.",
  "Nothing changed": "Değişiklik yok",
  "Nothing found": "Bir şey bulunamadı",
  "Nothing here yet. The documents, pages and files ALICE makes for you show up here.": "Henüz bir şey yok. ALICE'in senin için yaptığı dokümanlar, sayfalar ve dosyalar burada görünür.",

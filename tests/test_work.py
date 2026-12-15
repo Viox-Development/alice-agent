@@ -63,6 +63,20 @@ def test_list_tasks_reads_state_steps_and_answer(tmp_path):
     assert {r["id"] for r in work.list_tasks(meta, set(), sessions, include_archived=True)} == {"t1", "t2"}
 
 
+def test_archived_tasks_come_back_as_done_with_when_they_were_archived(tmp_path):
+    # the phone's Archived page (#986) lists exactly these: state "done", newest "archived" first
+    sessions = tmp_path / "sessions"
+    sessions.mkdir()
+    meta = {"t1": {"title": "Old", "task": {"archived": 100.0}}, "t2": {"title": "Newer", "task": {"archived": 200.0}},
+            "t3": {"title": "Open", "task": work.task_meta("main")}}
+    rows = {r["id"]: r for r in work.list_tasks(meta, set(), sessions, include_archived=True)}
+    assert (rows["t1"]["state"], rows["t1"]["archived"]) == ("done", 100.0)
+    assert (rows["t2"]["state"], rows["t2"]["archived"]) == ("done", 200.0)
+    assert rows["t3"]["state"] == "ready" and not rows["t3"]["archived"]
+    # an archived task that is still running stays "running", so it is not listed as done
+    assert {r["id"]: r["state"] for r in work.list_tasks(meta, {"t1"}, sessions, include_archived=True)}["t1"] == "running"
+
+
 def test_day_cards_are_due_once_a_day(monkeypatch):
     import time as _t
 

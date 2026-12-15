@@ -334,8 +334,8 @@ function dmWorkPage(w) {
   push("bell", w.title || _("Task"), async (body) => {
     const p = el("div", "dm-task");
     body.appendChild(p);
-    const run = w.state === "running";
-    p.appendChild(el("p", "dm-task-meta", [run ? _("Working") : _("Ready for review"), w.updated ? _("updated {ago}", { ago: rel(w.updated) }) : ""].filter(Boolean).join(" · ")));
+    const run = w.state === "running", done = w.state === "done";
+    p.appendChild(el("p", "dm-task-meta", [run ? _("Working") : done ? _("Done") : _("Ready for review"), w.updated ? _("updated {ago}", { ago: rel(w.updated) }) : ""].filter(Boolean).join(" · ")));
     const x = await api("/api/history?sid=" + encodeURIComponent(w.id));
     const items = Array.isArray(x) ? x : (x && x.messages) || [];
     const ask = items.find((it) => it.type === "user");
@@ -348,7 +348,8 @@ function dmWorkPage(w) {
     const files = tools.flatMap((it) => it.files || []);
     if (files.length) p.appendChild(dmFileCards(files));
     const acts = el("div", "dm-acts");
-    if (!run) acts.appendChild(btn("dm-btn dm-btn-p", _("Mark as done"), async () => { if (await dmWorkAct("archive", { id: w.id }, _("Marked as done"))) pop("bell"); }));
+    if (done) acts.appendChild(btn("dm-btn dm-btn-p", _("Mark as not done"), async () => { if (await dmWorkAct("unarchive", { id: w.id }, _("Marked as not done"))) pop("bell"); }));
+    else if (!run) acts.appendChild(btn("dm-btn dm-btn-p", _("Mark as done"), async () => { if (await dmWorkAct("archive", { id: w.id }, _("Marked as done"))) pop("bell"); }));
     acts.appendChild(btn("dm-btn", _("Open the chat"), () => { pop("bell"); dmResume(w.id); }));
     p.appendChild(acts);
     const reply = el("textarea", "dm-task-reply");
@@ -365,6 +366,26 @@ function dmWorkPage(w) {
     const row = el("div", "dm-task-replyrow");
     row.append(reply, send);
     p.appendChild(row);
+  }, _("Tasks"));
+}
+// the tasks marked done, newest first; each opens its page, where "Mark as not done" brings it back
+function dmArchived() {
+  dmDrawer(false);
+  show("bell");
+  popAll("bell");
+  push("bell", _("Archived"), (body, entry) => {
+    const draw = async () => {
+      const w = await api("/api/work?archived=1");
+      const rows = ((w && w.tasks) || []).filter((t) => t.state === "done")
+        .sort((a, b) => (b.archived || b.updated || 0) - (a.archived || a.updated || 0));
+      body.replaceChildren();
+      if (!rows.length) { body.appendChild(el("p", "dm-none", _("Nothing archived yet. Tasks you mark as done show up here."))); return; }
+      const ul = el("ul", "dm-list m-0 list-none flex flex-col gap-0.5 p-0");
+      for (const t of rows) ul.appendChild(dmRow(t.title, dmAgo(t.archived || t.updated), _("Done"), "idle", t.summary || "", () => dmWorkPage(t)));
+      body.appendChild(ul);
+    };
+    entry.refresh = draw;
+    draw();
   }, _("Tasks"));
 }
 function dmSuggestPage(g) {
@@ -598,8 +619,10 @@ async function dmEverything() {
 }
 $("#chMain").addEventListener("click", (e) => { e.preventDefault(); haptic(); dmEverything(); });
 $("#chNew").addEventListener("click", () => { haptic(); dmChannelSheet(); });
-$("#chArchived").addEventListener("click", () => { dmDrawer(false); show("pc"); });
-$("#chFilter").addEventListener("click", () => { dmDrawer(false); show("pc"); });
+// Archived = the tasks marked done, on their own page over Tasks (it opened Sessions and the computer, #986)
+$("#chArchived").addEventListener("click", () => { haptic(); dmArchived(); });
+// the channel list is short and has no filter yet; the button only opened Sessions and the computer (#986)
+$("#chFilter").hidden = true;
 function dmChannelSheet() {
   dmDrawer(false);
   let name, purpose;
