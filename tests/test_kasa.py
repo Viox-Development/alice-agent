@@ -174,6 +174,66 @@ def test_attach_keeps_the_app_chat_id_as_the_session(vault, tmp_path):
     assert kasa.SESSION_KEY not in agent.ctx.state and kasa.session_of(agent.ctx.state) == "20261215-090000"
 
 
+def _receipt_session(sid: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(sid.encode()).hexdigest()[:24]  # the hook's "Receipt session=" value
+
+
+def test_an_edit_outside_the_vault_opens_the_receipt_window_like_beyins_bridge(vault, tmp_path):
+    """In Claude Code, beyin's global bridge reminds about edits in any project folder. ALICE's own work is outside
+    the vault, and the vault hook drops such edits, so ALICE was never sent back for a receipt."""
+    sid = "20261215-090001"
+    kasa.hook("UserPromptSubmit", sid, prompt="projedeki hatayı düzelt")
+    kasa.edit_window(sid, "edit_file", str(tmp_path / "proje" / "app.py"))
+    back, _ = kasa.stop_reminder(kasa.hook("Stop", sid, stop_hook_active=False))
+    assert "receipt" in back and _receipt_session(sid) in back
+    again, _ = kasa.stop_reminder(kasa.hook("Stop", sid, stop_hook_active=True))
+    assert again == ""  # once per edit window, as beyin does
+
+
+def test_a_receipt_closes_the_window_and_a_chat_turn_is_not_reminded(vault, tmp_path):
+    sid = "20261215-090002"
+    kasa.hook("UserPromptSubmit", sid, prompt="selam")
+    assert kasa.stop_reminder(kasa.hook("Stop", sid, stop_hook_active=False))[0] == ""  # no edit, no nagging
+    kasa.edit_window(sid, "write_file", str(tmp_path / "proje" / "yeni.py"))
+    code, out = kasa.cli(["receipt", "--harness", "claude", "--session", _receipt_session(sid), "--event-id", "e1",
+                          "--summary", "Projede hata düzeltildi.\nÖğrenilen: yok (tek satırlık düzeltme)",
+                          "--evidence", "none", "--reason", "kod proje klasöründe"], session_id=sid)
+    assert code == 0, out
+    assert kasa.stop_reminder(kasa.hook("Stop", sid, stop_hook_active=False))[0] == ""
+
+
+def test_the_agent_is_reminded_after_editing_a_project_file(vault, tmp_path):
+    from alice.agent import Agent, NullUI
+    from alice.permissions import Permissions
+    from alice.providers.router import Router
+    from alice.tools import ToolContext, all_tools
+    from tests.conftest import FakeProvider, make_config, tool_call
+
+    project = tmp_path / "proje"
+    project.mkdir()
+    seen: list[str] = []
+
+    def script(model, messages, tools, **kw):
+        seen.append(str(messages[-1].get("content") or ""))
+        if len(seen) == 1:  # ALICE's normal work: a file in the user's project, not in the vault
+            return tool_call("write_file", {"path": str(project / "app.py"), "content": "print('ok')\n"})
+        return "tamam"
+
+    cfg = make_config({"brain": ["a:m"], "fast": ["a:m"]})
+    prov = FakeProvider("a", script)
+    router = Router(cfg, provider_factory=lambda pc: prov, sleep=lambda s: None)
+    ctx = ToolContext(cwd=project, config=cfg, router=router)
+    ctx.state["session_id"] = "20261215-090003"
+    agent = Agent(cfg, router, all_tools(), ctx, Permissions("auto"), NullUI("y"), system_prompt="sys")
+    assert kasa.attach(agent, "uygulama")
+    agent.run_turn("app.py dosyasını yaz")
+    assert (project / "app.py").is_file()
+    reminders = [s for s in seen[2:] if "receipt" in s]
+    assert len(reminders) == 1, seen  # sent back once, then the turn ends
+
+
 def test_import_brings_only_the_persons_notes(vault, tmp_path):
     src = tmp_path / "eski-kasa"
     (src / "notes" / "kisiler").mkdir(parents=True)

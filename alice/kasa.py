@@ -179,6 +179,40 @@ def hook(event: str, session_id: str, **fields: Any) -> dict[str, Any]:
     return _last_json(res.stdout)
 
 
+# Runs beyin's own receipt_reminder for an edit outside the vault, the way its global bridge (beyin_v3_bridge.py) does
+# for a Claude Code session in another project: bridge_cli set means "every edit belongs to the external project", so
+# the edit opens the session's receipt window. The vault's hook drops such edits (_edits_only_outside_vault).
+# The scripts folder goes last on sys.path, so nothing in it can stand in for the standard library.
+_BRIDGE_EDIT = """
+import json, os, sys
+vault, state, cli = sys.argv[1:4]
+sys.path.append(os.path.join(vault, ".claude", "scripts"))
+from beyin_v3_hook import receipt_reminder
+receipt_reminder(json.loads(sys.stdin.read()), state, "claude", "PostToolUse", vault=vault, bridge_cli=cli)
+"""
+
+
+def edit_window(session_id: str, tool_name: str, file_path: str = "") -> None:
+    """An edit outside the vault opens beyin's "write a receipt" window for the session, as in Claude Code with
+    beyin's bridge; the turn's Stop hook then sends the agent back once if no receipt follows. ALICE's own work (code
+    in a project, files the user asked for) is all outside the vault, so without this the reminder never came."""
+    if not session_id or not ensure():
+        return
+    vault = vault_dir()
+    payload = {"session_id": session_id, "hook_event_name": "PostToolUse", "cwd": str(vault),
+               "tool_name": "Write" if tool_name == "write_file" else "Edit",
+               "tool_input": {"file_path": file_path} if file_path else {}}
+    argv = [_python(), "-I", "-c", _BRIDGE_EDIT, str(vault), str(state_dir()),
+            f'"{_python()}" "{vault / "beyin.py"}"']
+    try:
+        res = _run(argv, stdin=json.dumps(payload, ensure_ascii=False), timeout=HOOK_TIMEOUT, session_id=session_id)
+    except (OSError, subprocess.SubprocessError):
+        log.debug("memory edit window failed", exc_info=True)
+        return
+    if res.returncode != 0:
+        log.debug("memory edit window failed (%s): %s", res.returncode, (res.stderr or "")[-2000:])
+
+
 def hook_context(out: dict[str, Any]) -> str:
     spec = out.get("hookSpecificOutput")
     if isinstance(spec, dict):
