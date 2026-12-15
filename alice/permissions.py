@@ -512,14 +512,26 @@ _PIECE = re.compile(r"[^/?&#=.,;:]{48,}")
 
 def _encoded(piece: str) -> bool:
     """A long piece that looks encoded (base64, a key; or a long hex run), not a word slug: mixed case, and either
-    digits or the spread of characters that random data has. Counting digits alone let a base64 piece with fewer than
-    four of them through (#1003)."""
+    digits, the spread of characters that random data has, or no words in it. Counting digits alone let a base64 piece
+    with fewer than four of them through (#1003); digits and spread together still missed about 1 in 80,000 pieces of
+    48 to 52 characters (#1057)."""
     p = piece.replace("%2F", "").replace("%2B", "").replace("%3D", "")
     if re.search(r"[0-9a-fA-F]{48,}", p):
         return True
     if re.search(r"\s", p) or len(re.findall(r"[a-z]", p)) < 4 or len(re.findall(r"[A-Z]", p)) < 4:
         return False
-    return len(re.findall(r"[0-9]", p)) >= 4 or _bits_per_char(p) >= 4.5
+    return len(re.findall(r"[0-9]", p)) >= 4 or _bits_per_char(p) >= 4.5 or _mean_word(p) < 3.75
+
+
+# Words as a slug or a class name splits into them: an acronym, a capitalised or lowercase word, a number.
+_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
+
+
+def _mean_word(text: str) -> float:
+    """Average length of the words in a piece: word slugs and class names average 4 or more letters, while case flips
+    every one or two characters in base64 (about 1.9 on average, at most about 3.4 over millions of random pieces)."""
+    words = _WORD.findall(text)
+    return sum(map(len, words)) / len(words) if words else 0.0
 
 
 def _bits_per_char(text: str) -> float:
