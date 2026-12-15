@@ -363,22 +363,22 @@ def test_catalog_view_lists_live_provider_catalogs(monkeypatch):
 
 def test_catalog_view_fetches_catalogs_in_parallel(monkeypatch):
     """Providers are scanned in parallel with a short timeout: a slow one must not make the menu wait
-    for the others (the old serial scan was 8 s per provider)."""
-    import time as _time
+    for the others (the old serial scan was 8 s per provider). Each fake fetch waits until all three are running at
+    once, so a serial scan breaks the barrier and loses the models; a stopwatch failed on a busy Windows runner (#1085)."""
+    import threading
 
     cfg = make_config({"brain": ["a:m"]}, auto_models=False,
                       providers={n: {"base_url": f"https://{n}.example/v1", "api_key_env": ""} for n in "abc"})
+    together = threading.Barrier(3, timeout=5)
 
     def slow(self, name):
-        _time.sleep(0.3)
+        together.wait()
         return [{"id": "new-model"}]
 
     monkeypatch.setattr(Router, "_fetch_catalog", slow)
     r = router_with(cfg, {n: FakeProvider(n, []) for n in "abc"})
     r._real_clients = True
-    t0 = _time.monotonic()
     view = {p["name"]: p for p in r.catalog_view()}
-    assert _time.monotonic() - t0 < 0.6  # serially this would take 0.9 s
     assert all(f"{n}:new-model" in {m["ref"] for m in view[n]["models"]} for n in "abc")
 
 
