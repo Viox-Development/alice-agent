@@ -244,6 +244,23 @@ DENIAL_HALT = ("I stopped because I kept trying actions that aren't allowed: thi
                "carry on.")
 BUDGET_HALT = ("I stopped because I used up the token budget for this turn ({used:,} / {budget:,}). The job is half done; "
                "if you write \"continue\" I'll carry on from where I was. (Limit: [agent] turn_token_budget)")
+# A message the user writes while a turn works goes into it with this head (steer).
+STEER_HEAD = "[The user wrote this while you were working; take it into account and carry on]"
+# The main chat doing a job step by step: the user can't get its attention meanwhile. Hand the rest to a task.
+HANDOFF_NOTE = ("This job has taken {n} tool steps here in the main chat, and the chat stays busy while you work in it. "
+                "Unless you are one or two steps from done, hand the rest to a background task now: session "
+                "action=handoff with a short title and a prompt that says what is done, what is left and what is true "
+                "when it's finished. Then tell the user in one short, natural line what is running and that you'll "
+                "report when it's done, and end your turn. Its result comes back to this chat.")
+
+
+def _answered_note(reply: str) -> str:
+    """Head of a message the app already answered with a quick reply while the turn worked."""
+    return ("[The user wrote this while you were working, and you already answered them right away: "
+            f"\u00ab{reply}\u00bb. Don't answer it again. If it asks for something more (a change to the job, a "
+            "lookup), do it as part of this work and carry on]")
+
+
 MAX_CUTOFFS = 3  # a reply cut off at the output limit is continued at most this many times
 CUTOFF_NOTE = ("Your answer hit the output limit and was cut off. Continue exactly where you stopped, without "
                "repeating the earlier part and without apologizing.")
@@ -416,6 +433,9 @@ class Agent:
         # run the tests") and going silent, leaving an unfinished step in the todo list), it is reminded to continue at
         # most this many times. 0 = off.
         self.finish_nudges = int(a.get("finish_nudges", 2))
+        # A job done step by step in the main chat keeps the user waiting: after this many tool steps ALICE is told
+        # once to hand the rest to a background task (session action=handoff). 0 = off.
+        self.handoff_after = int(a.get("handoff_after_steps", 8))
         try:
             from alice.hooks import Hooks
 
@@ -435,6 +455,9 @@ class Agent:
         self._inbox: list[tuple[str, list[str]]] = []
         self._inbox_lock = threading.Lock()
         self._steering = False  # is the turn at a point where it can take the inbox (closed in finally)
+        # Quick replies the app gave to such messages right away, by the message's text: the turn's model sees the
+        # reply with the message, so it doesn't answer it again (note_reply).
+        self._replies: dict[str, str] = {}
         self._call_counts: dict[str, int] = {}
         self._fail_counts: dict[str, int] = {}
         self._error_streak = 0
@@ -979,6 +1002,7 @@ class Agent:
         self._denials = [0, 0]  # refused calls (in a row, total)
         self._turn_tokens = 0  # tokens spent this turn (input not from cache + output): for the turn budget
         self._steering = not self.is_child
+        tool_steps = 0  # model steps that called tools: for the hand-off note
         try:
             for _step in range(steps):
                 if self.cancel.is_set():
@@ -1104,6 +1128,10 @@ class Agent:
                 self.stats["tool_s"] += time.monotonic() - t_tools
                 if self.end_turn:
                     return final
+                tool_steps += 1
+                if tool_steps == self.handoff_after and self._may_hand_off():
+                    self.messages.append({"role": "user", "content": NUDGE_PREFIX + HANDOFF_NOTE.format(n=tool_steps),
+                                          "_nudge": True})
                 if self._denials[0] >= DENIAL_LIMITS[0] or self._denials[1] >= DENIAL_LIMITS[1]:
                     self.halt_reason = "denied"
                     return self._halt(_(DENIAL_HALT)) or final
@@ -1279,6 +1307,41 @@ class Agent:
             background_foreground(self.ctx, "message", grace=2.0)
         return True
 
+    def note_reply(self, text: str, reply: str) -> bool:
+        """The app answered a message the user wrote while this turn works (a quick reply, the way a coordinator answers
+        at once while the job runs). The reply joins that message in the conversation: the turn's model is told it was
+        answered, so it doesn't answer again, and the reply stays in the history (shown again when the chat is opened).
+        A message still in the inbox takes it when it goes in; one already in takes it now. False: no such message."""
+        reply = reply.strip()
+        if not reply:
+            return False
+        with self._inbox_lock:
+            if any(t == text for t, _imgs in self._inbox):
+                self._replies[text] = reply
+                return True
+            for m in reversed(self.messages[-40:]):
+                if m.get("role") != "user" or m.get("_reply") or m.get("_nudge"):
+                    continue
+                content = m.get("content")
+                if m.get("_display") == text or (isinstance(content, str) and content.startswith(text)):
+                    m["_reply"] = reply
+                    m.setdefault("_display", text)  # the chat shows what the user wrote, not the note
+                    note = _answered_note(reply)
+                    if isinstance(content, str):
+                        m["content"] = content.replace(STEER_HEAD, note, 1) if STEER_HEAD in content \
+                            else note + "\n" + content
+                    elif isinstance(content, list) and content and isinstance(content[0], dict) \
+                            and isinstance(content[0].get("text"), str):
+                        content[0]["text"] = content[0]["text"].replace(STEER_HEAD, note, 1)
+                    return True
+        return False
+
+    def _may_hand_off(self) -> bool:
+        """The main chat of the app, working on a job step by step, can move it to a background task."""
+        return (self.handoff_after > 0 and not self.is_child and self.role != "voice" and "session" in self.tools
+                and self.ctx.state.get("sessions") is not None and not self.ctx.state.get("report_to")
+                and self.permissions.mode != "plan" and "session" not in self._turn_tools)
+
     def take_inbox(self) -> list[tuple[str, list[str]]]:
         """Messages the turn could not take (the turn ended/was stopped): the caller runs them as a new turn."""
         with self._inbox_lock:
@@ -1287,21 +1350,25 @@ class Agent:
 
     def _drain_inbox(self) -> bool:
         """Add pending user messages to the conversation. Called only after tool results (no message goes between
-        tool_calls and their results). True if anything was added."""
+        tool_calls and their results). True if anything was added. The lock is held until they are in the history:
+        a quick reply arriving meanwhile (note_reply) finds its message either in the inbox or in the history."""
         with self._inbox_lock:
             items, self._inbox = self._inbox, []
-        for text, images in items:
-            self._mark_background(text)
-            body = f"[The user wrote this while you were working; take it into account and carry on]\n{text}"
-            content: Any = body
-            if images:
-                content = [{"type": "text", "text": body}] + [
-                    {"type": "image_url", "image_url": {"url": data_url(b)}} for b in images]
-            msg: dict[str, Any] = {"role": "user", "content": content, "_display": text, "_steer": True}
-            if images:
-                msg["_user_images"] = len(images)
-            self.messages.append(msg)
-            self._enable_groups_for(text)
+            for text, images in items:
+                self._mark_background(text)
+                reply = self._replies.pop(text, "")
+                body = f"{_answered_note(reply) if reply else STEER_HEAD}\n{text}"
+                content: Any = body
+                if images:
+                    content = [{"type": "text", "text": body}] + [
+                        {"type": "image_url", "image_url": {"url": data_url(b)}} for b in images]
+                msg: dict[str, Any] = {"role": "user", "content": content, "_display": text, "_steer": True}
+                if reply:
+                    msg["_reply"] = reply
+                if images:
+                    msg["_user_images"] = len(images)
+                self.messages.append(msg)
+                self._enable_groups_for(text)
         return bool(items)
 
     def _halt(self, text: str, error: bool = False) -> str:

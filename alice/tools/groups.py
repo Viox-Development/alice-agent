@@ -130,6 +130,12 @@ GROUPS: dict[str, tuple[set[str], str, str]] = {
              r"kilitle|uyut|uyku|hazırda|yeniden başlat|restart|parlaklı|monitör|ekranı kapat|güç plan|wi-?fi|"
              r"kablosuz|internet|modem|\bağ(a|da|ı|daki)?\b|ssid|\btv\b|televizyon|android|telefon|bildirim|"
              r"\bpil\b|şarj|wake.?on|uzaktan aç|\bmac\b|netflix|samsung|kanal"),
+    # An emoji on the user's message (👌 got it, 👍 done, 🙏 thanks) answers what needs no words. It opens on the
+    # messages that usually need none; elsewhere it is in the list of loadable tools and can be called by name (👀).
+    "chat": ({"react"}, "emoji reactions on the user's message (👍 👌 👀 🙏 🎉...) instead of a reply when no words are needed",
+             r"teşekkür|tşk|sağ ?ol|eyvallah|eline sağlık|elinize sağlık|\btamam|\btmm|\boke?y?\b|\bok\b|anladım|"
+             r"süper|harika|mükemmel|güzel|helal|bravo|thanks|thank you|\bthx\b|got it|"
+             r"haha|hehe|😂|👍|👌|🙏|❤|🎉|🔥|bilgin olsun|fyi|bilgine"),
 }
 
 TOOL_TO_GROUP = {name: g for g, (names, _, _) in GROUPS.items() for name in names}

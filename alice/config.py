@@ -69,6 +69,12 @@ sandbox_network = true
 # A sandboxed command can't read the key files in ~/.alice and doesn't get environment variables from .env whose names
 # look like keys (*_API_KEY, *_TOKEN, CLIPROXY_*...). If a command really needs one, write its name here.
 # sandbox_env_allow = ["HF_TOKEN"]
+# A message you write while ALICE works is answered at once (from the whole conversation, without tools), and the
+# work goes on and takes it into account. false: it is answered when the work ends.
+quick_replies = true
+# A job done step by step in the main chat keeps the chat busy: after this many tool steps ALICE is told to hand the
+# rest to a background task, say so in one line and report back when it's done. 0 = off.
+handoff_after_steps = 8
 # How many times to nudge ALICE to continue when it stops before the job is done ("now I'll run the tests" and then
 # silence). 0 = off.
 finish_nudges = 2

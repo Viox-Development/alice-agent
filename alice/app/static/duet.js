@@ -62,6 +62,7 @@ function addUser(text, mi, images) {
   root.classList.add("turn-user", "d-turn");
   for (const a of ["aria-posinset", "aria-setsize", "data-message-count", "data-message-position"]) root.removeAttribute(a);
   root.dataset.say = text;
+  root.dataset.mi = mi === undefined || mi === null ? "" : String(mi);  // ALICE's reactions find their bubble by it
   const bubble = root.querySelector("[aria-keyshortcuts]");
   if (bubble) bubble.setAttribute("aria-label", _("You") + ": " + text);
   const prose = root.querySelector('[data-slot="text"]');
@@ -1562,6 +1563,12 @@ function dRoute(text) {
   return null;
 }
 function dRouteState(r) {
+  if (r.live) {
+    // a task ALICE just started: Working while it runs (a moment before the core lists it as running, too)
+    const run = new Set(S.status.running || []).has(r.id);
+    if (run) r.seen = true;
+    return run || (!r.seen && r.at && Date.now() - r.at < D_LIVE_GRACE) ? _("Working") : _("Finished");
+  }
   if (r.empty) return _("Finished without an answer");
   return r.ok ? _("Finished") : _("Failed");
 }
@@ -1593,6 +1600,7 @@ function dRouteLabel(root, routes) {
     one.querySelector('[data-part="task-label-title"]').textContent = r.title;
     const aside = one.querySelector('[data-part="task-label-aside"] [data-cds="ShimmerText"]');
     aside.textContent = dRouteState(r) + (r.n > 1 ? " ×" + r.n : "");
+    if (r.live) DUET.live.push({ r, aside });
     const a = one.querySelector("a");
     a.setAttribute("aria-label", r.title + ", " + dRouteState(r));
     a.title = r.kind === "session" ? _("Open the chat") : _("Show the report");
@@ -1622,6 +1630,44 @@ addUser = function (text, mi, images) {
   (DUET.routes = DUET.routes || []).push(r);
   return null;
 };
+// Duet's coordinator: "Tamam, şimdi yayınlatıyorum, hazır olunca haber vereceğim" under the task's label (title ·
+// Working), and the result later under the same label (Finished). A task started with the session tool gets its label
+// over the line ALICE said with it, or over her next line; the label follows the task's state.
+const D_STARTED = /^Separate session started: (\S+) \('([\s\S]*?)'\)\. It shows in the sidebar\./;
+const D_LIVE_GRACE = 15000;  // ms a just-started task reads Working before the core's status lists it
+DUET.live = [];
+function dLiveRoutes() {
+  DUET.live = DUET.live.filter((x) => x.aside.isConnected);
+  for (const x of DUET.live) {
+    const a = x.aside.closest("a");
+    x.aside.textContent = dRouteState(x.r);
+    if (a) a.setAttribute("aria-label", x.r.title + ", " + x.aside.textContent);
+  }
+}
+function dSessionStarted(ev) {
+  if (ev.name !== "session" || ev.is_error) return;
+  const m = D_STARTED.exec(ev.text || "");
+  if (!m) return;
+  const r = { kind: "session", id: m[1], title: m[2], ok: true, body: "", live: true, at: Date.now() };
+  let said = null;  // ALICE's line in this turn, said with the call
+  for (let n = list.lastElementChild; n; n = n.previousElementSibling) {
+    if (n.classList.contains("turn-user")) break;
+    if (n.classList.contains("turn-ai")) { if (!n.querySelector('[data-part="task-reference"]')) said = n; break; }
+  }
+  if (said) dRouteLabel(said, [r]); else (DUET.routes = DUET.routes || []).push(r);
+  setTimeout(dLiveRoutes, D_LIVE_GRACE + 500);
+}
+const _dApplyStatusLive = applyStatus;
+// eslint-disable-next-line no-func-assign
+applyStatus = function (s) {
+  _dApplyStatusLive(s);
+  dLiveRoutes();
+};
+document.addEventListener("DOMContentLoaded", () => {
+  if (typeof handlers !== "object" || !handlers.tool_end) return;
+  const _te = handlers.tool_end;
+  handlers.tool_end = (ev) => { _te(ev); dSessionStarted(ev); };
+});
 function dTakeRoutes(root) {
   if (!DUET.routes) return;
   dRouteLabel(root, DUET.routes);
@@ -1637,7 +1683,9 @@ ensureAi = function () {
 };
 const _dAddAiStatic = addAiStatic;
 // eslint-disable-next-line no-func-assign
-addAiStatic = function (text) {
+addAiStatic = function (text, it) {
+  // a reopened chat: the line ALICE said when she started a task carries the task's label
+  if (it && it.task) (DUET.routes = DUET.routes || []).push({ kind: "session", id: it.task.id, title: it.task.title, ok: true, body: "", live: true });
   const routes = DUET.routes;
   if (routes && dEmptyAnswer(text)) {
     // nothing said back: the label stands alone, over the report's own text (or nothing when that is empty too)

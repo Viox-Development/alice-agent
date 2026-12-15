@@ -100,6 +100,7 @@ addUser = function (text, images) {
   const root = dmClone("tplUser");
   root.classList.add("turn-user", "dm-turn");
   for (const a of ["aria-posinset", "aria-setsize", "data-message-count", "data-message-position"]) root.removeAttribute(a);
+  root.dataset.say = text || "";  // ALICE's reactions find their bubble by it
   const bubble = root.querySelector("[aria-keyshortcuts]");
   if (bubble) bubble.setAttribute("aria-label", _("You") + ": " + (text || ""));
   const prose = root.querySelector('[data-slot="text"]');

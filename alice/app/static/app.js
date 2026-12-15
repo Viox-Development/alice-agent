@@ -215,6 +215,7 @@ function greet() {
 function addUser(text, mi, images) {
   const wrap = el("div", "turn-user");
   wrap.dataset.say = text;  // when the answer gets a 👎, know which request it answered
+  wrap.dataset.mi = mi === undefined || mi === null ? "" : String(mi);  // ALICE's reactions find their bubble by it
   const b = el("div", "bubble");
   if (images && images.length) {
     const th = el("div", "thumbs");
@@ -367,6 +368,22 @@ function addAiStatic(text) {
   root.appendChild(prose);
   aiActions(root, text, "");
   add(root);
+}
+/* ALICE's emoji reactions on a user message (react tool: 👍 done, 👌 got it, 👀 looking into it...): a small row under
+   the bubble. An empty list takes the row off (👀 comes off when ALICE answers in words). */
+function showReactions(row, emojis) {
+  if (!row) return;
+  let box = row.querySelector(".reacts");
+  if (!emojis || !emojis.length) { if (box) box.remove(); return; }
+  if (!box) { box = el("div", "reacts"); row.appendChild(box); }
+  box.replaceChildren(...emojis.map((e) => el("span", "react", e)));
+}
+// the user bubble a reaction event is about: by its place in the history, else by its text (a message sent while
+// ALICE worked has no place); never a guess
+function userRowFor(ev) {
+  const rows = [...list.querySelectorAll(".turn-user")];
+  const at = ev.mi === undefined || ev.mi === null ? "" : String(ev.mi);
+  return (at && rows.find((r) => r.dataset.mi === at)) || rows.reverse().find((r) => r.dataset.say === ev.text) || null;
 }
 // When the same note comes again and again (model skipped, limit...), count it instead of adding rows.
 /* /btw side question: asked while work runs, not written into the conversation. First a "thinking" card, then the answer fills that card. */
@@ -1235,8 +1252,8 @@ $("#upLater").addEventListener("click", () => {
 function renderHistory(items) {
   clearChat();
   for (const it of items || []) {
-    if (it.type === "user") { addUser(it.text, it.mi); remember(it.text); }
-    else if (it.type === "assistant") addAiStatic(it.text);
+    if (it.type === "user") { const row = addUser(it.text, it.mi); remember(it.text); if (it.reactions) showReactions(row, it.reactions); }
+    else if (it.type === "assistant") addAiStatic(it.text, it);
     else if (it.type === "info") addNote(it.text);
     else if (it.type === "tool") finishTool(toolRow(null, it.name, it.summary, false), { is_error: it.is_error, text: it.text,
       files: it.files, card: it.card });
