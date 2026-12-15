@@ -1,7 +1,7 @@
 name: Windows installer
 
 # Builds ALICE-Setup.exe (installer/alice.iss, Inno Setup) from a release tag and attaches it to that release.
-# Installers only ever come from published vX.Y.Z releases, so a new user never gets an unreleased commit from main.
+# Installers only ever come from published vX.Y.Z releases (or vX.Y.Z-beta.N / -rc.N pre-releases for testing), so a new user never gets an unreleased commit from main.
 # The installer carries ALICE's own Python and every package, pinned by uv.lock (installer/bundle.ps1): nothing is
 # installed on the user's PC. Next to it go the files installed ALICE updates from (alice/pkgupdate.py):
 # alice-src.zip (the source alone) and alice-update.json (tag, lock hash, checksums).
@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build and attach to (vX.Y.Z)"
+        description: "Release tag to build and attach to (vX.Y.Z or vX.Y.Z-beta.N)"
         required: true
 
 concurrency:
@@ -37,7 +37,7 @@ jobs:
         if: env.TAG != ''
         shell: bash
         run: |
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::not a release tag: $TAG"; exit 1; }
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]] || { echo "::error::not a release tag: $TAG"; exit 1; }
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG || github.ref }}
@@ -58,9 +58,11 @@ jobs:
         shell: pwsh
         run: |
           $version = if ($env:TAG) { $env:TAG.Substring(1) } else { "0.0.$env:GITHUB_RUN_NUMBER" }
+          # Windows' file version must be numbers only: 0.5.1-beta.1 -> 0.5.1 (the full tag stays the app version).
+          $numeric = ($version -split '-')[0]
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
-          & $iscc /Q "/DAppVersion=$version" "/DSourceDir=..\dist\app" installer\alice.iss
+          & $iscc /Q "/DAppVersion=$version" "/DNumericVersion=$numeric" "/DSourceDir=..\dist\app" installer\alice.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Item dist\ALICE-Setup.exe | Format-List Name, Length
       - name: Update manifest
