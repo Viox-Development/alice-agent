@@ -633,6 +633,7 @@ function drawAttachments() {
     const img = el("img");
     img.src = "data:image/png;base64," + b64;
     const x = el("button");
+    x.setAttribute("aria-label", _("Remove the image"));
     x.appendChild(svg("x"));
     x.addEventListener("click", () => { S.images.splice(i, 1); drawAttachments(); updateComposer(); });
     w.append(img, x);
@@ -1016,6 +1017,8 @@ function openMember(p, m) {
         inp.value = "";
         await projAct(p.id, "send", m.name, t);
       }, "up");
+      go.setAttribute("aria-label", _("Send"));
+      inp.setAttribute("aria-label", inp.placeholder);
       inp.addEventListener("keydown", (e) => { if (e.key === "Enter") go.click(); });
       say.append(inp, go);
       return say;
@@ -1195,6 +1198,7 @@ async function refreshPc() {
       l.append(el("b", "", pl.title || pl.artist || _("Playing")), el("small", "", pl.title ? pl.artist || pl.app || "" : pl.app || ""));
       const c = el("span", "c");
       const pp = btn("pp", null, () => remote("play_pause").then(() => setTimeout(refreshPc, 600)), pl.status === "playing" ? "pause" : "play");
+      pp.setAttribute("aria-label", pl.status === "playing" ? _("Pause") : _("Resume"));
       c.append(iconBtn("skipb", _("Previous"), () => remote("previous")), pp, iconBtn("skipf", _("Next"), () => remote("next").then(() => setTimeout(refreshPc, 900))));
       np.append(eq, l, c);
     }

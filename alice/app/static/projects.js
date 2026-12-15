@@ -1180,7 +1180,7 @@ function renderTeamLog(det, d) {
   }
   if (!d.log.length) feed.appendChild(el("div", "pd-empty", _("No messages yet")));
   const say = el("div", "pd-say");
-  const sel = el("select"); sel.dataset.k = "logto";
+  const sel = el("select"); sel.dataset.k = "logto"; sel.setAttribute("aria-label", _("Send to"));
   for (const [v, l] of [["alice", _("Alice (lead)")], ["all", _("everyone")], ...d.members.map((m) => [m.name, m.name])]) {
     const o = el("option", "", l); o.value = v; sel.appendChild(o);
   }

@@ -1451,6 +1451,7 @@ function editInline(wrap, text, mi) {
   if (wrap.querySelector(".edit-box")) return;
   const box = el("div", "edit-box");
   const ta = el("textarea");
+  ta.setAttribute("aria-label", _("Edit the message"));
   ta.value = text;
   ta.rows = 1;
   const fit = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 320) + "px"; };

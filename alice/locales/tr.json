@@ -1694,6 +1694,7 @@
  "Send (Enter)": "Gönder (Enter)",
  "Send (queues it while working)": "Gönder (çalışırken sıraya ekler)",
  "Send a summary of each run as a notification": "Her çalıştırmanın özetini bildirim olarak gönder",
+ "Send to": "Kime",
  "Sends a short request to each provider and tries the decision engine (alice doctor).": "Her sağlayıcıya kısa bir istek atar, karar motorunu dener (alice doctor).",
  "Sends a test request to each provider, tries the decision engine and shows the missing optional packages.": "Her sağlayıcıya test isteği atar, karar motorunu dener, eksik opsiyonel paketleri gösterir.",
  "Sends when you stop talking": "Susunca gönderir",
