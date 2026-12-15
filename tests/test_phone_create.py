@@ -140,3 +140,9 @@ def test_every_script_and_stylesheet_of_the_phone_page_is_served():
     wanted |= set(re.findall(r'@import url\("/static/([^"/]+\.css)"\)', PAGE))
     assert {"dm-create.js", "dm-create.css"} <= wanted
     assert not wanted - set(STATIC_FILES), sorted(wanted - set(STATIC_FILES))
+
+
+def test_create_title_is_centred():
+    css = (STATIC / "dm-create.css").read_text(encoding="utf-8")
+    assert ".dmc > .dm-hd { justify-content: center; }" in css
+    assert "text-align: center" in css.split(".dmc > .dm-hd > .dm-title", 1)[1].split("}", 1)[0]

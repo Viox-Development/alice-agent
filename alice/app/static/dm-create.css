@@ -177,3 +177,7 @@ body.dm .dmc-empty-art i:nth-child(3) { --r: 0deg; --x: 0px; animation-delay: .1
   body.dm .dmc *, body.dm .dmc, .dmc-viewer, .dmc-viewer * { animation: none !important; transition: none !important; }
   body.dm .dmc-empty-art i { transform: translateX(var(--x)) rotate(var(--r)); }
 }
+
+/* The page title sits in the middle, as on the other capsule screens' reference. */
+body.dm .dmc > .dm-hd { justify-content: center; }
+body.dm .dmc > .dm-hd > .dm-title { flex: none; text-align: center; }
