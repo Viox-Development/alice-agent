@@ -92,6 +92,47 @@ def test_phone_chat_gives_back_the_tab_bar_room_while_typing():
                      css)
 
 
+@pytest.mark.skipif(__import__("shutil").which("node") is None, reason="node yok")
+def test_phone_tab_bar_comes_back_when_the_keyboard_closes_without_typing():
+    """#1026: Android closes the keyboard with Back or its hide key without blurring the box, so "kb" stayed on the
+    body and the tab bar stayed hidden. When the page grows back to full height, kb.js blurs the box."""
+    import subprocess
+
+    from alice.app.server import STATIC
+
+    js = r"""
+const L = {}, body = { classList: { s: new Set(), contains(c) { return this.s.has(c); } } };
+const ta = { tagName: "TEXTAREA", blurred: 0, blur() { this.blurred++; body.classList.s.delete("kb"); } };
+const doc = { body, activeElement: ta };
+const vv = { height: 800, addEventListener(n, f) { L[n] = f; } };
+const win = { document: doc, visualViewport: vv, innerWidth: 400, innerHeight: 800 };
+global.window = {};
+require(process.argv[1]);
+window.AliceKb.watch(win);
+const out = [];
+// focus without the keyboard having opened yet: nothing happens on a small resize
+body.classList.s.add("kb"); vv.height = 780; L.resize(); out.push(ta.blurred);
+// the keyboard opens, then closes without typing: the box is blurred, so kb goes
+vv.height = 480; L.resize(); out.push(ta.blurred);
+vv.height = 800; L.resize(); out.push(ta.blurred, body.classList.contains("kb"));
+// keyboard closed after the box already lost focus: nothing to blur
+doc.activeElement = null; body.classList.s.add("kb");
+vv.height = 480; L.resize(); vv.height = 800; L.resize(); out.push(ta.blurred);
+// turning the phone is not a keyboard
+doc.activeElement = ta; win.innerWidth = 800; vv.height = 400; L.resize(); win.innerWidth = 400; vv.height = 800;
+L.resize(); out.push(ta.blurred);
+console.log(JSON.stringify(out));
+"""
+    p = subprocess.run(["node", "-e", js, str(STATIC / "kb.js")], capture_output=True, text=True, encoding="utf-8")
+    assert p.returncode == 0, p.stderr[-800:]
+    assert json.loads(p.stdout) == [0, 0, 1, False, 1, 1]
+    # the phone page loads it, and the server serves it
+    assert '<script src="/static/kb.js"' in (STATIC / "m.html").read_text(encoding="utf-8")
+    from alice.app.server import STATIC_FILES
+
+    assert STATIC_FILES.get("kb.js") == "text/javascript"
+
+
 def test_composer_pill_rules_do_not_reach_the_one_tap_answers_in_the_chat():
     """#966: the one-tap answers and the composer's model / thinking / permissions pills share the d-pill(s) classes.
 
