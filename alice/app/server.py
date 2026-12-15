@@ -304,7 +304,7 @@ def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None
                 items.append({"type": "user", "text": text, "mi": None if m.get("_steer") else i,
                               "n_images": m.get("_user_images", 0)})
         elif role == "assistant":
-            if content and content not in (sess.ACK_SUMMARY, sess.OLD_ACK_SUMMARY):
+            if content and content not in (sess.ACK_SUMMARY, sess.OLD_ACK_SUMMARY) and not m.get("_hidden"):
                 items.append({"type": "assistant", "text": content})
             for tc in m.get("tool_calls") or []:
                 res = results.get(tc["id"], "")

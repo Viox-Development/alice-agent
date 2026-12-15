@@ -342,6 +342,11 @@ def _fallback_summary(old: list[dict[str, Any]]) -> str:
     return "\n".join(parts)
 
 
+# The model's answer after the evidence check when its tools confirmed the answer: nothing is shown (#966: a
+# "checked it" bubble after almost every answer).
+CHECK_OK = "NO_CHANGE"
+CHECK_OK_NOTE = "(checked with tools: the answer above stands)"
+
 # Reply that reports a result: the evidence check runs only on these (so there is no extra model call on every reply)
 _CLAIM_RX = re.compile(
     r"(yapt[ıi]m|kurdum|kuruldu|indirdim|indirildi|ba[şs]latt[ıi]m|a[çc]t[ıi]m|a[çc][ıi]ld[ıi]|g[öo]nderdim|"
@@ -909,6 +914,7 @@ class Agent:
         self._turn_tools: set[str] = set()
         nudges = 0
         verified = False
+        checking = False  # after the evidence-check note: the model's work is not streamed, only a real correction shows
         answered = ""  # the answer given before the evidence-check reminder
         self._turn_start = len(self.messages) - 1
         self.stats["turns"] += 1
@@ -928,7 +934,8 @@ class Agent:
                 self._prune_images()
                 self._shrink_old_outputs()
                 sink.parts.clear()
-                self.ui.stream_start()
+                if not checking:
+                    self.ui.stream_start()
                 sent = len(self.messages)
                 sink.first_at = 0.0
                 t_call = time.monotonic()
@@ -936,7 +943,8 @@ class Agent:
                 self._cache_before(specs)
                 try:
                     res = self._interruptible(self.router.chat, self.role, list(self.messages), tools=specs,
-                                              stream=sink if self.stream else None, cache=self._cache_hint())
+                                              stream=sink if self.stream and not checking else None,
+                                              cache=self._cache_hint())
                 except AllProvidersFailed as e:
                     # If the remaining models' context is too small for the conversation: compact enough to fit that model and try once more.
                     room = fits_after_compact(e.errors)
@@ -944,12 +952,14 @@ class Agent:
                         self._lean = True  # even the tool definitions fill the narrow model: send short definitions
                     if not room or not self._maybe_compact(force=True, limit=room):
                         raise
-                    self.ui.stream_start()
+                    if not checking:
+                        self.ui.stream_start()
                     sent = len(self.messages)
                     specs = self._specs()
                     self._cache_before(specs)
                     res = self._interruptible(self.router.chat, self.role, list(self.messages), tools=specs,
-                                              stream=sink if self.stream else None, cache=self._cache_hint())
+                                              stream=sink if self.stream and not checking else None,
+                                              cache=self._cache_hint())
                 self._count_call(res, t_call, sink.first_at)
                 self._cache_after(res)
                 msg = res.message
@@ -963,11 +973,24 @@ class Agent:
                         log.debug("on_usage hata verdi", exc_info=True)
                 pt = int((res.usage or {}).get("prompt_tokens") or 0)
                 self._last_prompt = (pt, sent, self.messages[sent - 1]) if pt else None
-                if not self.stream and msg.get("content"):
+                if checking and not msg.get("tool_calls"):
+                    # The answer after the evidence check: shown only when it really corrects something.
+                    text = str(msg.get("content") or "").strip()
+                    if not text or text.strip(" .`*\"'").upper().startswith(CHECK_OK):
+                        msg = {**msg, "content": CHECK_OK_NOTE, "_hidden": True}
+                    else:
+                        self.ui.stream_start()
+                        self.ui.stream_delta(text)
+                        self.ui.stream_end(text, f"{res.provider}:{res.model}")
+                    self.messages.append(msg)
+                    sink.parts.clear()
+                    return answered if msg.get("_hidden") else (answered + "\n\n" + text if answered else text)
+                if not self.stream and msg.get("content") and not checking:
                     self.ui.stream_delta(msg["content"])
                 self.messages.append(msg)
                 sink.parts.clear()  # the text is in the history now: if interrupted, don't add it again as "[durduruldu]" (stopped)
-                self.ui.stream_end(msg.get("content") or "", f"{res.provider}:{res.model}")
+                if not checking:
+                    self.ui.stream_end(msg.get("content") or "", f"{res.provider}:{res.model}")
                 if msg.get("content"):
                     final = cut_text + msg["content"]
                 if not msg.get("tool_calls") and getattr(res, "finish", "") == "length" and cutoffs < MAX_CUTOFFS:
@@ -1000,6 +1023,7 @@ class Agent:
                         nudge = self._unverified(msg.get("content") or "")
                         if nudge:
                             answered = final  # the original answer stays on screen: the correction does not replace it, it is appended
+                            checking = True
                     if not nudge:
                         # When the correction written after the evidence check was logged on its own, the original answer was lost,
                         # leaving broken turns in memory like "Merhaba" -> "Haklısın, doğrulama başarısız oldu" (you're right, verification failed).
@@ -1234,29 +1258,47 @@ class Agent:
         if (not used or self.role == "voice" or self.permissions.mode == "plan" or self.is_child
                 or not self.config.agent.get("verify_claims", True) or not _CLAIM_RX.search(text)):
             return ""
-        evidence: list[str] = []
-        for m in self.messages[getattr(self, "_turn_start", 0):]:
-            if m.get("role") == "tool":
-                evidence.append(f"[{m.get('name')}] {_clip(str(m.get('content') or ''), 3000)}")
-            elif m.get("role") == "assistant" and m.get("tool_calls"):
-                evidence.append("calls: " + "; ".join(
-                    f"{c['function']['name']}({str(c['function'].get('arguments') or '')[:200]})"
-                    for c in m["tool_calls"]))
-        ask = next((str(m.get("content")) for m in reversed(self.messages[:getattr(self, "_turn_start", 0) + 1])
+        start = getattr(self, "_turn_start", 0)
+
+        def tool_lines(msgs: list[dict[str, Any]], each: int) -> list[str]:
+            out: list[str] = []
+            for m in msgs:
+                if m.get("role") == "tool":
+                    out.append(f"[{m.get('name')}] {_clip(str(m.get('content') or ''), each)}")
+                elif m.get("role") == "user" and m.get("_image"):
+                    # A picture a tool returned (read_file on a screenshot...) was shown to the model: what it says
+                    # about that picture has a basis (#966: descriptions of opened screenshots were flagged).
+                    out.append("[a picture returned by a tool was shown to the assistant here]")
+                elif m.get("role") == "assistant" and m.get("tool_calls"):
+                    out.append("calls: " + "; ".join(
+                        f"{c['function']['name']}({str(c['function'].get('arguments') or '')[:200]})"
+                        for c in m["tool_calls"]))
+            return out
+
+        evidence = tool_lines(self.messages[start:], 3000)
+        # Earlier turns count too (#966: "the old file is 2.1 MB" was flagged although a listing three turns before
+        # showed it): their tool results, shorter, from the most recent back.
+        earlier = "\n".join(tool_lines(self.messages[1:start], 1200))[-12000:]
+        ask = next((str(m.get("content")) for m in reversed(self.messages[:start + 1])
                     if m.get("role") == "user"), "")
         prompt = (
-            "Compare an assistant's answer with the RESULTS of the tools it used in this turn. List only these two kinds "
-            "of claims:\n"
-            "1. Work the assistant says it did THIS TURN but with no tool call behind it (set up, downloaded, sent, "
-            "deleted, saved, opened and the like).\n"
+            "Compare an assistant's answer with the RESULTS of the tools it used. List only CONCRETE, CHECKABLE "
+            "claims of these two kinds:\n"
+            "1. Work the assistant says it did THIS TURN with no tool call behind it (set up, downloaded, sent, pushed, "
+            "merged, deleted, saved, a file that exists, a number, what a picture shows).\n"
             "2. A claim that CLEARLY contradicts the tool results (saying 'it worked' when the result says error, "
             "'it isn't there' when the result has it, giving a different number or state).\n"
-            "Do NOT list: things known from earlier turns or from the conversation, general knowledge, explanations, "
-            "comments, guesses or things presented as 'I haven't verified', intentions, suggestions, questions. Tool "
-            "outputs may be shortened here (with '…'): don't count a detail that may be in the shortened part as "
-            "unsupported. If you're not sure, leave it out of the list.\n"
+            "Count as a basis: the tool results of earlier turns too, and indirect evidence (CI runs listed on a "
+            "branch mean it was pushed; a tool answering 'Sent' or 'started' means that happened; a picture a tool "
+            "showed the assistant backs what it says about that picture).\n"
+            "Do NOT list: anything hedged or presented as unverified ('probably', 'I think', 'I haven't checked'), "
+            "things known from the conversation, general knowledge, explanations, comments, intentions, suggestions, "
+            "questions. Tool outputs may be shortened here (with '…'): don't count a detail that may be in the "
+            "shortened part as unsupported. If you're not sure, leave it out of the list.\n"
             'Write only JSON: {"unsupported": ["short claim", ...]}\n\n'
-            f"USER REQUEST:\n{ask[:1500]}\n\nTOOL RESULTS:\n" + "\n".join(evidence)[-24000:]
+            f"USER REQUEST:\n{ask[:1500]}\n\n"
+            + (f"TOOL RESULTS OF EARLIER TURNS:\n{earlier}\n\n" if earlier else "")
+            + "TOOL RESULTS OF THIS TURN:\n" + "\n".join(evidence)[-24000:]
             + f"\n\nANSWER:\n{text[:4000]}")
         # With the answer already on screen, the turn stayed open until this check finished and the UI showed "Çalışıyor"
         # (working). A stuck model in the fast queue (step-5-preview, 180 s timeout) left a finished ALICE "working" for
@@ -1305,14 +1347,13 @@ class Agent:
             return ""
         if not bad:
             return ""
-        return (NUDGE_PREFIX + "These claims in your answer have no basis in this turn's tool results: "
-                + "; ".join(bad[:5]) + ". Either really verify them with a tool, or tell the user plainly that you did not "
-                "verify them. Don't say 'done/downloaded/not there' without checking.\n"
-                "The user does NOT see this note and didn't write it; your previous answer is still on screen. So: don't "
-                "write as if answering the note (don't start with 'You're right' or 'I checked' or 'this turn', don't "
-                "mention this check) and don't repeat the previous answer from the start. Write only a short addition, "
-                "in the user's language: if you verified, the result in a sentence or two; if you couldn't, start "
-                "with the word for 'Correction:' and say which part is not certain.")
+        return (NUDGE_PREFIX + "These claims in your answer have no basis in the tool results: "
+                + "; ".join(bad[:5]) + ". Verify them with a tool now if you can.\n"
+                "The user does NOT see this note and didn't write it; your previous answer is still on screen. "
+                f"If your tools confirm the answer, reply with exactly {CHECK_OK} and nothing else: nothing is shown "
+                "to the user. Only if something in the answer was wrong or cannot be confirmed, write a short "
+                "correction in the user's language, starting with the word for 'Correction:', saying which part is "
+                "wrong or not certain. Don't answer the note, don't mention this check, don't repeat the answer.")
 
     def stop(self) -> None:
         """Stop the current turn from another thread (e.g. the Durdur (Stop) button in the app). Does not wait
