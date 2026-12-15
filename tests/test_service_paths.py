@@ -159,6 +159,7 @@ def test_memory_job_without_memory_does_nothing(tmp_path):
     core._memory = lambda: None
     core._send_reminders = boom
     core._health_report = lambda: None  # runs the real doctor: its result depends on the machine, not on memory
+    core._night = lambda mem: None  # the night report runs between 03:00 and 07:00: the test failed at those hours
     core.memory_job()
     assert titles(core) == []
 
