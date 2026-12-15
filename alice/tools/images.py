@@ -36,6 +36,10 @@ def picture_paths(images: Any) -> list[str]:
         if text.startswith("[") and text.endswith("]"):
             try:
                 parsed = json.loads(text)
+                # Raw backslashes that happen to be JSON escapes ("D:\new\boat.png") parse into control characters.
+                if any(isinstance(p, str) and re.search(r"[\x00-\x1f]", p) for p in
+                       (parsed if isinstance(parsed, list) else [parsed])):
+                    raise ValueError("raw backslashes")
             except ValueError:
                 parsed = re.findall(r'"([^"]+)"', text) or re.findall(r"'([^']+)'", text) or [
                     s.strip() for s in text[1:-1].split(",")]
@@ -70,12 +74,14 @@ class GenerateImage(Tool):
     def summary(self, args: dict[str, Any]) -> str:
         return str(args.get("prompt") or "")[:80]
 
-    def run(self, ctx: ToolContext, prompt: str, aspect: str = "1:1", images: list[str] | None = None) -> ToolResult:
+    def run(self, ctx: ToolContext, prompt: str, aspect: str = "", images: list[str] | None = None) -> ToolResult:
         from alice import imagegen, work
 
         refs = [ctx.resolve(p) for p in picture_paths(images)][:4]
         try:
-            pic = imagegen.generate(ctx.config, prompt, aspect or "1:1", refs, model_ref=_answering_model(ctx))
+            # Cut to shape only when a shape was asked for: an edit keeps its own picture's shape.
+            pic = imagegen.generate(ctx.config, prompt, aspect or "1:1", refs, model_ref=_answering_model(ctx),
+                                    exact=bool(aspect))
             path = imagegen.save(ctx.config, pic, prompt)
         except imagegen.ImageError as e:
             raise ToolError(str(e)) from e

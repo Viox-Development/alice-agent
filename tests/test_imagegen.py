@@ -206,6 +206,9 @@ def test_picture_paths_takes_every_shape_models_send():
     assert picture_paths(r'["C:\Users\x\night.jpg"]') == [r"C:\Users\x\night.jpg"]
     assert picture_paths(r"['C:\a b.png']") == [r"C:\a b.png"]
     assert picture_paths('"a.png"') == ["a.png"]
+    # every backslash a valid JSON escape: json.loads would turn them into control characters
+    assert picture_paths(r'["D:\new\renders\boat.png"]') == [r"D:\new\renders\boat.png"]
+    assert picture_paths(r'["D:\\pics\\a.png"]') == [r"D:\pics\a.png"]  # properly escaped JSON still works
 
 
 @pytest.mark.parametrize("size,aspect,want", [
@@ -399,3 +402,30 @@ def test_pictures_to_send_make_the_tool_ask_after_external_content(tmp_path):
     ctx = SimpleNamespace(cwd=tmp_path, state={}, resolve=lambda p: tmp_path / p)
     assert Permissions._risky_after_untrusted(GenerateImage(), {"prompt": "x", "images": ["a.png"]}, "network", ctx)
     assert not Permissions._risky_after_untrusted(GenerateImage(), {"prompt": "x"}, "network", ctx)
+
+
+def test_an_edit_without_an_asked_shape_keeps_its_shape(tmp_path, monkeypatch):
+    from alice import work
+    from alice.tools.base import ToolContext
+    from alice.tools.images import GenerateImage
+
+    seen = []
+    monkeypatch.setattr(work, "record_created", lambda files, sid="": None)
+    monkeypatch.setattr(imagegen, "generate", lambda cfg, p, a, refs, **k: seen.append((a, k["exact"])) or
+                        imagegen.Picture(PNG, ".png", "cloudflare", "m", 4, 4))
+    cfg = Cfg({}, {"folder": str(tmp_path)})
+    cfg.agent = {}
+    ctx = ToolContext(cwd=tmp_path, config=cfg)
+    GenerateImage().run(ctx, "make the sky purple")
+    GenerateImage().run(ctx, "a boat", "16:9")
+    assert seen == [("1:1", False), ("16:9", True)]
+
+
+def test_fit_aspect_keeps_the_picture_when_cutting_fails(monkeypatch):
+    buf = io.BytesIO()
+    Image.new("RGB", (100, 50), "green").save(buf, format="PNG")
+    pic = imagegen.checked(imagegen.Picture(buf.getvalue(), ".png", "x", "m"))
+    data = pic.data
+    monkeypatch.setattr(imagegen, "_open_picture", lambda *a: (_ for _ in ()).throw(OSError("cannot write mode")))
+    out = imagegen.fit_aspect(pic, "1:1")
+    assert out.data == data and (out.width, out.height) == (100, 50) and not out.note

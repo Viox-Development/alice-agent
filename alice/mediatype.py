@@ -89,6 +89,7 @@ def fix_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def is_type_mismatch(error: str) -> bool:
     """A provider error that says a picture's label does not match its bytes (not that the model can't see)."""
+    # Only Claude's wording ("specified using the image/png media type, but the image appears to be a image/jpeg
+    # image"): "MIME type does not match the allowed types" means the model refuses that kind of picture.
     low = (error or "").lower()
-    return ("media type" in low or "media_type" in low or "mime" in low) and (
-        "appears to be" in low or "does not match" in low or "mismatch" in low)
+    return ("media type" in low or "media_type" in low) and "appears to be a" in low

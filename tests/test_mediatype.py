@@ -62,3 +62,4 @@ def test_type_mismatch_errors_are_told_apart():
               "but the image appears to be a image/jpeg image")
     assert mediatype.is_type_mismatch(claude)
     assert not mediatype.is_type_mismatch("this model does not support image input")
+    assert not mediatype.is_type_mismatch("MIME type image/heic does not match the allowed types")
