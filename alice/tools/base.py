@@ -16,6 +16,8 @@ READ, WRITE, EXEC, COMPUTER, NETWORK, DANGER = "read", "write", "exec", "compute
 # Outward action: a message, post or e-mail going to someone else. Unlike file edits it cannot be undone;
 # so it is asked about even in auto mode (can be turned off with [agent] confirm_outward = false).
 SEND = "send"
+# Placement of a tool (see Tool.where).
+ANYWHERE, PC = "anywhere", "pc"
 
 
 @dataclass
@@ -107,6 +109,10 @@ class Tool:
     # True: the result is outside content (web page, message, e-mail, MCP). It reaches the model marked
     # "güvenilmeyen veri" (untrusted data); in that turn, commands and outward messages still need approval in auto mode.
     untrusted: bool = False
+    # Whether the tool can run in any ALICE (ANYWHERE: network, ALICE's own data, files and shell in the chat's own
+    # folder) or needs the user's PC (PC: screen, input, apps, devices). A cloud chat leaves PC tools out (#1050).
+    # Empty: the table in alice/tools/placement.py decides. Use placement.place(tool) to read it.
+    where: str = ""
 
     def risk_for(self, args: dict[str, Any]) -> str:
         return self.risk
