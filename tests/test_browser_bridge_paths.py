@@ -133,21 +133,27 @@ def test_pump_logs_a_dropped_browser_and_shuts_down():
 
 # ---------- heartbeat and shutdown ----------
 
-def test_heartbeat_stops_when_the_link_was_replaced_during_the_wait():
+def test_heartbeat_stops_when_the_link_was_replaced_during_the_wait(monkeypatch):
+    real_sleep = asyncio.sleep
+
     async def main():
         b = bb.Bridge(find_upstream=lambda: None, heartbeat=0.01, heartbeat_timeout=0.01)
         old, new = FakeWS(), FakeWS()
         b.up = old
 
-        async def swap():
-            await asyncio.sleep(0.005)
+        async def wait_and_swap(delay):
+            # The link is replaced while the heartbeat waits. Doing it inside the heartbeat's own wait, instead of
+            # in a second task racing it with another sleep, fixes the order on a slow runner (#1008).
             b.up = new
-        await asyncio.gather(b._heartbeat(old), swap())
-        return b, old
+            await real_sleep(0)
+        monkeypatch.setattr(bb.asyncio, "sleep", wait_and_swap)
+        await asyncio.wait_for(b._heartbeat(old), 2)
+        return b, old, new
 
-    b, old = asyncio.run(main())
+    b, old, new = asyncio.run(main())
     assert old.sent == []  # no ping went out on the replaced link
-    assert not b.closed.is_set()
+    assert new.sent == []
+    assert b.up is new and not b.closed.is_set()
 
 
 def test_shutdown_aborts_a_socket_whose_close_hangs_and_skips_a_missing_client():
