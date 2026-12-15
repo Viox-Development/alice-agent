@@ -22,7 +22,7 @@ from alice.i18n import _
 from alice.mediatype import data_url
 from alice.permissions import Permissions
 from alice.prompts import COMPACT_PROMPT, build_system_prompt
-from alice.providers import thinking
+from alice.providers import explain, thinking
 from alice.providers.openai_compat import ChatResult, StreamCancelled
 from alice.session import (ACK_SUMMARY, NUDGE_PREFIX, PLAN_NOTE, SHOT_REMOVED, STOPPED, SUMMARY_HEAD, is_summary,
                            strip_plan_note, summary_body)
@@ -1160,10 +1160,18 @@ class Agent:
         except AllProvidersFailed as e:
             self.ui.stream_end("", "")
             self._repair_after_interrupt()
-            self.ui.info(str(e))
             # The turn used to end here silently: a small info line on screen, nothing in the chat log.
             # The user didn't notice the work had stopped and waited, then had to type "devam et" (continue).
-            why = "; ".join(" ".join(x.split())[:140] for x in e.errors[:4])
+            # The notice below says it now. A subagent's raw info line is read by its owner (team.py takes the reasons
+            # from it); in the main chat the phone showed it as a second, raw red note (#1034), so there it goes to
+            # the log only and the notice keeps the raw text in its details block.
+            if self.is_child:
+                self.ui.info(str(e))
+            else:
+                log.info("turn stopped: %s", e)
+            # Each model's failure as a sentence with what to do, the raw lines whole in a folded block. They used to
+            # be cut at 140 characters each: a CLIProxy error ended mid-word, "no auth available (provide" (#1034).
+            why, raw = explain.reasons_text(list(e.errors)), explain.details(list(e.errors))
             head = (_("The model you chose couldn't answer and the job is half done (I didn't switch to another model "
                       "because you picked it by hand).")
                     if getattr(e, "pinned", False) else _("None of the next models could answer and the job is half done."))
@@ -1183,10 +1191,11 @@ class Agent:
                     return self._halt(_("The usage limit is reached; it resets at {reset}. I'll continue by myself "
                                         "at {at}. Write anything to continue earlier.",
                                         reset=time.strftime("%H:%M", time.localtime(reset)), at=at)
-                                      + "\n\n" + _("Why: {why}", why=why), error=True) or final
-            return self._halt(f"{head}\n\n" + _("Why: {why}", why=why) + "\n\n"
+                                      + "\n\n" + why + "\n\n" + raw, error=True) or final
+            # Three paragraphs, then the details: workflow/spawn.py takes the second one as the reason.
+            return self._halt(f"{head}\n\n{why}\n\n"
                               + _("If you pick another model from the model menu, or wait a bit, and write \"continue\", "
-                                  "I'll carry on from where I was."), error=True) or final
+                                  "I'll carry on from where I was.") + "\n\n" + raw, error=True) or final
         except Exception:
             # Unexpected error: if unanswered tool_calls stay in the history, every later turn gets a 400 from the provider.
             sink.dead = True
@@ -1378,7 +1387,7 @@ class Agent:
         (_error, see router.clean_messages)."""
         self.halted = True
         if self.is_child or self.role == "voice":
-            self.ui.info(text)
+            self.ui.info(explain.strip_details(text))  # a plain line: the folded details block would show as tags
             return ""
         try:
             msg: dict[str, Any] = {"role": "assistant", "content": text, "_notice": True}
@@ -2345,7 +2354,7 @@ class Agent:
                                                                            max(120000, self.compact_at * 2)):]},
                 ], max_tokens=summary_tokens, cache={"mode": "none"})
             except AllProvidersFailed as e:
-                self.ui.info(_("summarizing failed: {error}", error=e))
+                self.ui.info(_("summarizing failed: {error}", error=explain.one_line(list(e.errors))))  # #1034
                 return False
             summary = (res.text or "").strip()
         self.cache_breaks.expect("conversation summarised")
