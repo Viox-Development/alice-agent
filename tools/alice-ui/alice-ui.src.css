@@ -344,10 +344,13 @@
   :where(.cds-root) .cds-reset:focus-visible { outline: 2px solid transparent; outline-offset: 2px; }
   /* text fields drop their frame entirely (the colour goes back to the text colour) */
   :where(.cds-root) :where(input, textarea, select).cds-input { border: 0; outline: none; }
-  /* an icon: a square the size of its font-size, the SVG fills it */
-  [data-cds=Icon] { display: flex; flex-shrink: 0; align-items: center; justify-content: center;
+  /* an icon: a square the size of its font-size, the SVG fills it; an <svg> icon keeps its own size (m.css sizes them) */
+  [data-cds=Icon]:not(svg) { display: flex; flex-shrink: 0; align-items: center; justify-content: center;
                     width: 1em; height: 1em; line-height: 1; font-style: normal; user-select: none; }
   [data-cds=Icon] > svg { display: block; width: 100%; height: 100%; }
+  /* a filled <svg> icon made of several shapes: shapes painted opaque, the icon's colour (and its alpha) applied
+     once over the whole icon, so overlapping shapes do not darken where they meet */
+  svg[data-cds=Icon]:has(> :nth-child(2)) { fill: rgb(from currentColor r g b / 1); mask-image: linear-gradient(currentColor, currentColor); }
   svg.cds-icon { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }
   svg.cds-icon.is-solid { fill: currentColor; stroke: none; }
   [data-cds=Icon][data-open] { transform: rotate(180deg); }
