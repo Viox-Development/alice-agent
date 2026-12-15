@@ -224,27 +224,40 @@ window.aliceBack = () => {
   return false;
 };
 
+/* Draw the streaming reply. Each draw runs marked and DOMPurify over the whole reply so far, so drawing on every delta
+   cost O(length) per word and fell behind on a phone (a 6,000-character answer: 1,500 draws). requestAnimationFrame
+   folds the deltas of one frame into one draw; dm.js wraps this to fade the new words in. */
+function renderCur(c) {
+  c.raf = 0;
+  if (S.cur !== c) return;
+  c.el.innerHTML = md(c.text);
+  stick();
+}
+
 /* ================================================================== olaylar */
 const handlers = {
   status: (ev) => applyStatus(ev),
   user: (ev) => { if (S.chatBuilt) addUser(ev.text, ev.images); },
   busy: (ev) => { S.busy = !!ev.value; updateComposer(); if (!S.busy) { finishSteps(); loadSessions(); } else showTyping(true); },
   stream_start: () => { S.cur = null; },
+  // The reply's first words are drawn at once; after that, many deltas share one draw per frame (renderCur).
   delta: (ev) => {
     if (!S.chatBuilt) return;
     showTyping(false);
     closeSteps();
-    if (!S.cur) S.cur = { el: addNode(el("div", "a cursor")), text: "" };
-    S.cur.text += ev.text;
-    S.cur.el.innerHTML = md(S.cur.text);
-    stick();
+    const fresh = !S.cur;
+    if (fresh) S.cur = { el: addNode(el("div", "a cursor")), text: "", raf: 0 };
+    const c = S.cur;
+    c.text += ev.text;
+    if (fresh) renderCur(c);
+    else if (!c.raf) c.raf = requestAnimationFrame(() => renderCur(c));
   },
-  stream_reset: () => { if (S.cur) { S.cur.el.remove(); S.cur = null; } },
+  stream_reset: () => { if (S.cur) { cancelAnimationFrame(S.cur.raf); S.cur.el.remove(); S.cur = null; } },
   stream_end: (ev) => {
     if (!S.chatBuilt) return;
     showTyping(false);
     if (!S.cur && ev.text) S.cur = { el: addNode(el("div", "a")), text: ev.text };
-    if (S.cur) { S.cur.el.classList.remove("cursor"); S.cur.el.innerHTML = md(ev.text || S.cur.text); }
+    if (S.cur) { cancelAnimationFrame(S.cur.raf); S.cur.el.classList.remove("cursor"); S.cur.el.innerHTML = md(ev.text || S.cur.text); }
     S.cur = null;
     if (S.busy) showTyping(true);
     stick();
