@@ -130,10 +130,11 @@ def account_home(account: str, root: Path | None = None) -> Path:
 
 
 def accounts(root: Path | None = None) -> list[str]:
-    """The accounts that have a folder under root, sorted; folders with names that aren't account ids are left out."""
+    """The accounts that have a folder under root, sorted; folders with names that aren't account ids, and links to
+    folders elsewhere, are left out."""
     base = (root if root is not None else alice_home()) / "accounts"
     try:
-        names = [p.name for p in base.iterdir() if p.is_dir()]
+        names = [p.name for p in base.iterdir() if p.is_dir() and not p.is_symlink()]
     except OSError:
         return []
     return sorted(n for n in names if _ACCOUNT.fullmatch(n) and n != LOCAL_ACCOUNT)
