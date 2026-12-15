@@ -108,7 +108,7 @@ class TasksPanel:
     def _enable(self, d: dict[str, Any]) -> dict[str, Any]:
         on = bool(d.get("enabled", True))
         r = self._update({"id": d["id"], "enabled": on})
-        self.book.log(str(d["id"]), "info", "devam ettirildi" if on else _("paused"))
+        self.book.log(str(d["id"]), "info", _("resumed") if on else _("paused"))
         return r
 
     def _remove(self, d: dict[str, Any]) -> dict[str, Any]:

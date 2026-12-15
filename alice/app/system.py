@@ -201,7 +201,7 @@ class SystemPanel:
     def _background(self, label: str, fn: Callable[[], None]) -> dict[str, Any]:
         with self._lock:
             if self._busy:
-                return {"ok": False, "error": f"{self._busy}, bekle"}
+                return {"ok": False, "error": _("{job}, please wait", job=self._busy)}
             self._busy = label
 
         def run() -> None:
@@ -237,7 +237,7 @@ class SystemPanel:
         if action == "mode":
             mode = str(d.get("mode", ""))
             if mode not in MODES:
-                return {"ok": False, "error": f"bilinmeyen mod: {mode}"}
+                return {"ok": False, "error": _("unknown mode: {mode}", mode=mode)}
             service.force_mode(None if mode == "auto" else mode)
             return {"ok": True}
         if action == "voice":

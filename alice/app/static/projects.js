@@ -419,7 +419,7 @@ function renderProject() {
   section("running", _("Working"), by(["running", "waiting"]));
   section("queued", _("Queued"), by(["queued"]));
   section("done", _("Done"), by(["done"]), "ok");
-  section("failed", "Durdu / hata", by(["stopped", "failed"]), "err");
+  section("failed", _("Stopped / failed"), by(["stopped", "failed"]), "err");
   const grip = el("div", "pv-grip"); grip.title = _("Drag: list width");
   grip.addEventListener("pointerdown", (e) => {
     if (ui.rail) return;
@@ -791,7 +791,7 @@ function findingRow(f) {
   t.append(el("b", "", f.id), el("span", "chip sev-" + f.severity, SEV_TR[f.severity] || f.severity),
     el("span", "cf-title", f.title));
   const meta = el("small", "", [f.area ? f.area + (f.agent && f.agent !== "genel" ? " · " + f.agent : "") : "", ROLE_TR[f.by] || f.by, FST_TR[f.status] || f.status,
-    agree ? _("{n} agree", { n: agree }) : "", against ? `${against} itiraz` : ""].filter(Boolean).join(" · "));
+    agree ? _("{n} agree", { n: agree }) : "", against ? _("{n} disagree", { n: against }) : ""].filter(Boolean).join(" · "));
   t.appendChild(meta);
   fc.appendChild(t);
   const more = el("div", "cf-more");
@@ -856,7 +856,7 @@ function councilCard(c, target, latest) {
     else if (todo.length && res.decision !== "approve") {
       const ul = el("ul", "cc-todo");
       for (const x of todo.slice(0, 4)) ul.appendChild(el("li", "", x));
-      if (todo.length > 4) ul.appendChild(el("li", "more", `ve ${todo.length - 4} madde daha`));
+      if (todo.length > 4) ul.appendChild(el("li", "more", _("and {n} more items", { n: todo.length - 4 })));
       card.appendChild(ul);
     } else if (res.decision === "approve") card.appendChild(el("div", "cc-sum ok", _("No blocking problems.")));
   }
@@ -879,7 +879,7 @@ function councilCard(c, target, latest) {
   const card = more;
   if (c.title) card.appendChild(el("div", "cc-title", c.title));
   if (res.score !== undefined && !running) card.appendChild(el("div", "cc-title", _("Weighted approval {pct}%", { pct: Math.round((res.score || 0) * 100) }) +
-    ((res.veto || []).length ? ` · veto eden bulgular: ${res.veto.join(", ")}` : "") + (c.critical ? _(" · critical work, the strongest models") : "")));
+    ((res.veto || []).length ? _(" · vetoing findings: {list}", { list: res.veto.join(", ") }) : "") + (c.critical ? _(" · critical work, the strongest models") : "")));
   if (res.error) card.appendChild(el("div", "cc-err", res.error));
   if ((c.screens || []).length) card.appendChild(el("div", "cc-title", _("The user's-eye expert also looked at the site's {screens} screenshots.", { screens: c.screens.join(_(" and ")) })));
 
@@ -938,7 +938,7 @@ function councilCard(c, target, latest) {
     dt.appendChild(el("summary", "", _("Debate transcript ({n} turns)", { n: tr.length })));
     let round = null;
     for (const t of tr) {
-      if (t.round !== round) { round = t.round; dt.appendChild(el("div", "cc-tr-round", round === 1 ? _("Round 1 · independent review") : `Tur ${round}`)); }
+      if (t.round !== round) { round = t.round; dt.appendChild(el("div", "cc-tr-round", round === 1 ? _("Round 1 · independent review") : _("Round {n}", { n: round }))); }
       const it = el("details", "cc-tr-it");
       const sm = el("summary");
       sm.append(el("b", "", ROLE_TR[t.role] || t.role), el("span", "", t.text.replace(/[#*_`>]/g, "").split("\n").find((x) => x.trim()) || ""));

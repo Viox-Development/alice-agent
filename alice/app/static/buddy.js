@@ -41,9 +41,9 @@
     art.title = `${d.name} · ${d.rarity_label || d.rarity} ${d.species} ${d.stars}\n${d.persona}\n` + _("Click to pet");
     const info = B.box.querySelector(".bd-info");
     info.replaceChildren(
-      el("div", "bd-name", `${d.name} · sv ${d.level}`),
+      el("div", "bd-name", d.name + " · " + _("level {n}", { n: d.level })),
       el("div", "bd-mood", d.mood),
-      bar("tok", d.food), bar("enerji", d.energy), bar("keyif", d.happy));
+      bar(_("food"), d.food), bar(_("energy"), d.energy), bar(_("fun"), d.happy));
     if (d.say && d.say_ts > B.last) {
       B.last = d.say_ts;
       bubble(d.say);

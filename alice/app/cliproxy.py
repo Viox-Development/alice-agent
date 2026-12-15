@@ -606,7 +606,7 @@ def login_state(state: str) -> dict[str, Any]:
     """Whether sign-in is complete: if status is "ok", account is added; if "wait", it is ongoing."""
     state = str(state or "").strip()
     if not state:
-        return {"ok": False, "error": "eksik state"}
+        return {"ok": False, "error": _("missing state")}
     try:
         d = _req("GET", f"/v8/management/oauth/status?state={quote(state)}")
     except Exception as e:  # noqa: BLE001
@@ -618,7 +618,7 @@ def cancel_login(state: str) -> dict[str, Any]:
     """Cancel an abandoned sign-in."""
     state = str(state or "").strip()
     if not state:
-        return {"ok": False, "error": "eksik state"}
+        return {"ok": False, "error": _("missing state")}
     try:
         _req("DELETE", f"/v8/management/oauth/session?state={quote(state)}")
     except Exception as e:  # noqa: BLE001

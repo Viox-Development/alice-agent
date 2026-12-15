@@ -104,7 +104,7 @@ class SetupPanel:
             "dcs": self._dcs(),
             "plugins": {"dir": str(plugins.plugin_dir()), "errors": plugins.errors(),
                         "items": [{"name": p.name, "version": p.version, "tools": sorted(p.tool_names()),
-                                   "mode": "her zaman" if p.always else "gerekince", "source": p.source}
+                                   "mode": _("always") if p.always else _("when needed"), "source": p.source}
                                   for p in plugins.active()]},
             "windows": os.name == "nt",
         }
@@ -157,7 +157,7 @@ class SetupPanel:
 
         providers = probe_providers(self.cfg, emit=job.say)
         router = Router(self.cfg, max_wait=0)
-        job.say("karar motoru deneniyor…")
+        job.say(_("trying the decider…"))
         decider = Decider.from_config(self.cfg, router)
         try:
             dec = decider.decide("A login form is visible with username, password fields and a 'Sign in' button. "

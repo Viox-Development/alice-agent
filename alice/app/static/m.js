@@ -12,8 +12,8 @@ function reportError(text) {
       body: JSON.stringify({ text: String(text).slice(0, 1500) + " | " + navigator.userAgent.slice(0, 120) }) }).catch(() => {});
   } catch (e) { /* yok */ }
 }
-window.addEventListener("error", (e) => reportError("hata: " + e.message + " @" + e.filename + ":" + e.lineno + ":" + e.colno));
-window.addEventListener("unhandledrejection", (e) => reportError("söz: " + ((e.reason && (e.reason.stack || e.reason.message)) || e.reason)));
+window.addEventListener("error", (e) => reportError("error: " + e.message + " @" + e.filename + ":" + e.lineno + ":" + e.colno));
+window.addEventListener("unhandledrejection", (e) => reportError("promise: " + ((e.reason && (e.reason.stack || e.reason.message)) || e.reason)));
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 
@@ -471,7 +471,7 @@ async function modelSheet(full) {
 async function newChat() {
   const r = await api("/api/new", { detached: true });
   if (!r || r.ok === false || !r.sid) {
-    reportError("yeni sohbet: " + JSON.stringify(r).slice(0, 300));
+    reportError("new chat: " + JSON.stringify(r).slice(0, 300));
     return toast((r && r.error) || _("Could not open a new chat"));
   }
   setSid(r.sid);
@@ -551,7 +551,7 @@ function updateSteps(box) {
   box.classList.toggle("err", err > 0);
   box._t.textContent = run ? _("Working · {n} steps", { n: rows.length }) : _("{n} steps", { n: rows.length });
   const secs = ((box._t1 || Date.now()) - box._t0) / 1000;
-  box._meta.textContent = [err ? `${err} hata` : "", !run && box._t1 && secs >= 0.1 ? `· ${secs.toFixed(1).replace(".", ",")} sn` : ""].filter(Boolean).join(" ");
+  box._meta.textContent = [err ? _("{n} errors", { n: err }) : "", !run && box._t1 && secs >= 0.1 ? "· " + _("{secs} s", { secs: secs.toLocaleString(ALICE_LOCALE, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) }) : ""].filter(Boolean).join(" ");
 }
 function stepStart(id, name, summary) {
   if (name === "todo_write") return;
@@ -720,7 +720,7 @@ async function sessionMenu(s) {
   if (v === "pin") { await api("/api/session/pin", { id: s.id, pinned: !s.pinned }); loadSessions(); }
   if (v === "del" && await confirmSheet(_("Delete the chat?"), _("\"{title}\" will be deleted from history permanently.", { title: s.title || _("(empty)") }), _("Delete"), true)) {
     const r = await api("/api/session/delete", { id: s.id });
-    if (r.ok === false) return toast(r.error || "silinemedi");
+    if (r.ok === false) return toast(r.error || _("could not delete"));
     if (s.id === S.sid) newChat(); else loadSessions();
   }
 }
@@ -1158,13 +1158,13 @@ function renderPc() {
 async function remote(action, extra) {
   const r = await api("/api/remote/action", Object.assign({ action }, extra || {}));
   if (!r.ok) { toast(r.error || _("failed")); return false; }
-  if (r.text && r.text !== "tamam") toast(r.text);
+  if (r.text && r.text !== _("ok")) toast(r.text);  // a plain "ok" needs no toast
   return true;
 }
 async function pcModeSheet() {
   const cur = (S.remote && S.remote.forced) || "auto";
   const v = await pickSheet(_("Mode"), _("Automatic: it switches by itself while a game, flight or code is open."),
-    [["auto", _("Automatic")], ["normal", "Normal"], ["dev", _("Development")], ["flight", _("Flight"), _("Talks only about the flight")], ["quiet", _("Quiet"), _("Notifications are muted")]], cur);
+    [["auto", _("Automatic")], ["normal", _("Normal")], ["dev", _("Development")], ["flight", _("Flight"), _("Talks only about the flight")], ["quiet", _("Quiet"), _("Notifications are muted")]], cur);
   if (!v) return;
   const r = await api("/api/system/action", { action: "mode", mode: v });
   if (r.ok === false) toast(r.error || _("the mode didn't change"));
@@ -1187,7 +1187,7 @@ async function refreshPc() {
   S.remote = s;
   const name = $("#pcName");
   if (name) name.textContent = s.host || _("Computer");
-  const MN = { auto: _("Automatic"), normal: "Normal", dev: _("Development"), flight: _("Flight"), quiet: _("Quiet") };
+  const MN = { auto: _("Automatic"), normal: _("Normal"), dev: _("Development"), flight: _("Flight"), quiet: _("Quiet") };
   const pm = $("#pcMode");
   if (pm) { pm.replaceChildren(svg("bolt"), document.createTextNode(MN[s.forced || "auto"] || _("Automatic"))); }
   for (const c of $$("#tele > div")) {
@@ -1694,13 +1694,13 @@ function openAutomations() {
         });
         if (!ok) return;
         const s = await call(isTask ? "task_add" : "rule_add", isTask ? { task: r.task } : { rule: r.rule });
-        if (!s || !s.ok) return toast((s && s.error) || "kaydedilemedi");
+        if (!s || !s.ok) return toast((s && s.error) || _("could not save"));
         inp.value = "";
         toast(_("Saved"));
         draw();
       });
       body.appendChild(add);
-      body.appendChild(el("div", "lbl", `Kurallar · ${(d.rules || []).length}`));
+      body.appendChild(el("div", "lbl", _("Rules · {n}", { n: (d.rules || []).length })));
       for (const r of d.rules || []) {
         const row = el("div", "rule" + (r.enabled ? "" : " off"));
         const l = el("div", "l");
@@ -1741,13 +1741,13 @@ function openNotes() {
       inp.addEventListener("keydown", async (e) => {
         if (e.key !== "Enter" || !inp.value.trim()) return;
         const r = await api("/api/notes/action", { action: "add", text: inp.value.trim() });
-        if (!r || r.ok === false) return toast((r && r.error) || "kaydedilemedi");
+        if (!r || r.ok === false) return toast((r && r.error) || _("could not save"));
         inp.value = "";
         draw();
       });
       body.appendChild(add);
       if (d.brief) { body.appendChild(el("div", "lbl", _("Morning summary"))); const b = el("div", "a"); b.innerHTML = md(typeof d.brief === "string" ? d.brief : d.brief.text || ""); body.appendChild(b); }
-      body.appendChild(el("div", "lbl", `Notlar · ${d.total || 0}`));
+      body.appendChild(el("div", "lbl", _("Notes · {n}", { n: d.total || 0 })));
       if (!(d.notes || []).length) body.appendChild(el("p", "goal", _("No notes yet. Say “take a note: …” or write here.")));
       for (const n of d.notes || []) {
         const r = el("div", "notep");

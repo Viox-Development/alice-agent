@@ -36,7 +36,7 @@ def watch(sent=None, ok=True, mode="normal", **kw):
 
 
 @pytest.mark.parametrize("pkg, name", [
-    ("com.whatsapp", "WhatsApp"), ("org.telegram.messenger", "Telegram"), ("com.android.mms", "Mesajlar"),
+    ("com.whatsapp", "WhatsApp"), ("org.telegram.messenger", "Telegram"), ("com.android.mms", "Messages"),
     ("com.google.android.gm", "Gmail"), ("com.google.android.youtube", "YouTube"), ("com.facebook.katana", "Facebook"),
     ("com.spotify.music", "Music"), ("com.example.trendyol", "Trendyol"), ("single", "Single"),
 ])
@@ -204,14 +204,14 @@ def test_message_is_spoken_as_a_phone_notification():
     w.handle([], 0)
     assert w.handle([n("org.telegram.messenger", "Ayşe", "geldim")], 1) == ["Telegram, Ayşe: geldim"]
     note = sent[0]
-    assert (note.title, note.severity, note.topic, note.kind) == ("Telefon", "info", "phone", "info")
+    assert (note.title, note.severity, note.topic, note.kind) == ("Phone", "info", "phone", "info")
 
 
 def test_message_without_text_is_spoken_without_trailing_colon():
     w, _ = watch()
     w.handle([], 0)
     assert w.handle([n("com.google.android.dialer", "Cevapsız arama: Annem", "")], 1) == [
-        "Telefon, Cevapsız arama: Annem"]
+        "Phone, Cevapsız arama: Annem"]
 
 
 def test_long_message_is_cut():
@@ -273,7 +273,7 @@ def test_digest_waits_for_an_hour_and_enough_notifications():
     w.handle([n("com.google.android.gm", "a", "1"), n("com.google.android.gm", "b", "2"),
               n("com.google.android.youtube", "c", "3")], pw.DIGEST_EVERY - 1)
     assert sum(w.pending.values()) == 3  # an hour has not passed yet
-    assert w.handle([], pw.DIGEST_EVERY) == ["Telefonda 3 bildirim birikti: Gmail 2, YouTube 1."]
+    assert w.handle([], pw.DIGEST_EVERY) == ["3 notifications waiting on the phone: Gmail 2, YouTube 1."]
     assert w.pending == {}
 
 
@@ -284,7 +284,7 @@ def test_digest_with_too_few_notifications_keeps_them_for_the_next_hour():
     assert w.handle([], pw.DIGEST_EVERY + 10) == []
     assert w.pending == {"com.google.android.gm": 1} and w.last_digest == pw.DIGEST_EVERY + 10
     w.handle([n("com.google.android.gm", "b", "2"), n("com.x.app", "c", "3")], pw.DIGEST_EVERY + 20)
-    assert w.handle([], 2 * pw.DIGEST_EVERY + 10) == ["Telefonda 3 bildirim birikti: Gmail 2, App 1."]
+    assert w.handle([], 2 * pw.DIGEST_EVERY + 10) == ["3 notifications waiting on the phone: Gmail 2, App 1."]
     assert len(sent) == 1
 
 
@@ -293,7 +293,7 @@ def test_digest_names_the_four_busiest_apps():
     w.handle([], 0)
     items = [n(f"com.app{i}.a{i}", str(i), str(k)) for i in range(6) for k in range(i + 1)]
     said = w.handle(items, pw.DIGEST_EVERY)
-    assert said == ["Telefonda 21 bildirim birikti: A5 6, A4 5, A3 4, A2 3."]
+    assert said == ["21 notifications waiting on the phone: A5 6, A4 5, A3 4, A2 3."]
 
 
 def test_refused_digest_keeps_the_count():
@@ -311,10 +311,18 @@ def test_digest_is_held_back_outside_normal_mode_and_comes_after():
     assert w.handle([], 2 * pw.DIGEST_EVERY) == []
     assert w.last_digest == 0  # the hour is not used up while held back
     w.box["mode"] = "normal"
-    assert w.handle([], 2 * pw.DIGEST_EVERY + 20) == ["Telefonda 3 bildirim birikti: Gmail 3."]
+    assert w.handle([], 2 * pw.DIGEST_EVERY + 20) == ["3 notifications waiting on the phone: Gmail 3."]
 
 
 def test_messages_are_spoken_in_game_mode_too():
     w, _ = watch(mode="flight")
     w.handle([], 0)
     assert w.handle([n("com.discord", "Deniz", "gel")], 1) == ["Discord, Deniz: gel"]
+
+
+def test_phone_texts_follow_the_turkish_interface(monkeypatch):
+    monkeypatch.setenv("ALICE_LANG", "tr")
+    w, sent = watch()
+    w.handle([], 0)
+    assert w.handle([n("com.android.mms", "Ayşe", "geldim")], 1) == ["Mesajlar, Ayşe: geldim"]
+    assert sent[0].title == "Telefon"
