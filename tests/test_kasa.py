@@ -234,6 +234,97 @@ def test_the_agent_is_reminded_after_editing_a_project_file(vault, tmp_path):
     assert len(reminders) == 1, seen  # sent back once, then the turn ends
 
 
+def test_a_command_counts_as_an_edit_only_for_files_it_names_that_changed_while_it_ran(tmp_path):
+    import os
+    import time
+
+    project = tmp_path / "proje"
+    (project / "src").mkdir(parents=True)
+    named = project / "app.py"
+    quoted = project / "src" / "çok kelimeli.txt"
+    globbed = project / "src" / "b.py"
+    old = project / "eski.py"
+    for f in (named, quoted, globbed, old):
+        f.write_text("x", encoding="utf-8")
+    since = time.time()
+    os.utime(old, (since - 60, since - 60))  # named but not changed by the command
+    os.utime(project / "src", (since - 60, since - 60))
+    until = time.time()
+
+    def changed(command):
+        return {p.name for p in kasa.shell_changes(command, project, since, until)}
+
+    assert changed("sed -i 's/a/b/' app.py eski.py") == {"app.py"}
+    assert changed('cd src && echo x > "çok kelimeli.txt"') == {"çok kelimeli.txt"}
+    assert changed("black src/*.py") == {"b.py"}
+    assert changed("open('src/b.py', 'w').write('y')") == {"b.py"}  # run_command's python code
+    assert changed("git status") == set()  # nothing named
+    assert changed("cat $HOME/app.py https://x.test/app.py") == set()  # a variable or a URL is not a path
+
+
+def test_a_shell_edit_in_a_project_reminds_the_agent(vault, tmp_path):
+    from alice.agent import Agent, NullUI
+    from alice.permissions import Permissions
+    from alice.providers.router import Router
+    from alice.tools import ToolContext, all_tools
+    from tests.conftest import FakeProvider, make_config, tool_call
+
+    project = tmp_path / "proje"
+    project.mkdir()
+    (project / "app.py").write_text("print('eski')\n", encoding="utf-8")
+    seen: list[str] = []
+
+    def script(model, messages, tools, **kw):
+        seen.append(str(messages[-1].get("content") or ""))
+        if len(seen) == 1:  # the edit goes through the shell, not a file tool
+            return tool_call("run_command", {"python": "open('app.py', 'w').write(\"print('yeni')\\n\")"})
+        return "tamam"
+
+    cfg = make_config({"brain": ["a:m"], "fast": ["a:m"]})
+    prov = FakeProvider("a", script)
+    router = Router(cfg, provider_factory=lambda pc: prov, sleep=lambda s: None)
+    ctx = ToolContext(cwd=project, config=cfg, router=router)
+    ctx.state["session_id"] = "20261215-090004"
+    agent = Agent(cfg, router, all_tools(), ctx, Permissions("auto"), NullUI("y"), system_prompt="sys")
+    assert kasa.attach(agent, "uygulama")
+    agent.run_turn("app.py dosyasını güncelle")
+    assert "yeni" in (project / "app.py").read_text(encoding="utf-8")
+    reminders = [s for s in seen[2:] if "receipt" in s]
+    assert len(reminders) == 1, seen
+
+
+def test_a_vault_note_written_through_the_shell_reminds_like_claude_code(vault, tmp_path):
+    """beyin's own Stop reads the turn's shell commands from the transcript, as it does for Claude Code (#212)."""
+    from alice.agent import Agent, NullUI
+    from alice.permissions import Permissions
+    from alice.providers.router import Router
+    from alice.tools import ToolContext, all_tools
+    from tests.conftest import FakeProvider, make_config, tool_call
+
+    note = vault / "notes" / "kabuktan-not.md"
+    note.parent.mkdir(parents=True, exist_ok=True)
+    seen: list[str] = []
+
+    def script(model, messages, tools, **kw):
+        seen.append(str(messages[-1].get("content") or ""))
+        if len(seen) == 1:
+            return tool_call("run_command", {"python": f"open({str(note)!r}, 'w').write('# Not\\n')"})
+        return "tamam"
+
+    cfg = make_config({"brain": ["a:m"], "fast": ["a:m"]})
+    prov = FakeProvider("a", script)
+    router = Router(cfg, provider_factory=lambda pc: prov, sleep=lambda s: None)
+    ctx = ToolContext(cwd=tmp_path, config=cfg, router=router)
+    ctx.state["session_id"] = "20261215-090005"
+    agent = Agent(cfg, router, all_tools(), ctx, Permissions("auto"), NullUI("y"), system_prompt="sys")
+    assert kasa.attach(agent, "uygulama")
+    agent.run_turn("kasaya not yaz")
+    assert note.is_file()
+    reminders = [s for s in seen[2:] if "receipt" in s]
+    assert len(reminders) == 1, seen
+    assert not list(kasa.state_dir().rglob("*.jsonl")), "the turn's transcript is not kept"
+
+
 def test_import_brings_only_the_persons_notes(vault, tmp_path):
     src = tmp_path / "eski-kasa"
     (src / "notes" / "kisiler").mkdir(parents=True)

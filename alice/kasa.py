@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import re
+import stat
 import subprocess
 import sys
 import threading
@@ -211,6 +212,114 @@ def edit_window(session_id: str, tool_name: str, file_path: str = "") -> None:
         return
     if res.returncode != 0:
         log.debug("memory edit window failed (%s): %s", res.returncode, (res.stderr or "")[-2000:])
+
+
+# A shell command counts as an edit the way beyin counts one in the vault (beyin_v3_shell_edits.py, #212): a file the
+# command names (a plain or quoted word, or a glob in its last part) that was modified while the command ran. The
+# command text alone proves nothing, so `git status` or `pytest` opens no window; a variable or computed path, a
+# background write, a rename or a deletion stays unseen, as in beyin. Bounded, so a huge command costs little.
+_QUOTED = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'([^\'\n]*)\'')
+_WORD = re.compile(r'(?:\\.|[^\s\'"`;|&<>(),=\\])+')
+_CHANGE_DIR = re.compile(r'(?:^|[;&|(\n])[^\S\n]*(?:cd|pushd|Set-Location|sl)\s+("[^"\n]+"|\'[^\'\n]+\'|[^\s;&|()<>]+)',
+                         re.I)
+_GLOB = re.compile(r'[*?\[]')
+SHELL_TOKENS, SHELL_STATS, SHELL_DIRS, SHELL_LISTED = 64, 256, 4, 512
+# File systems with whole or two-second timestamps (HFS+, FAT) date a write slightly off.
+SHELL_SLACK = 2.0
+
+
+def _shell_words(text: str) -> list[str]:
+    words: list[str] = []
+
+    def add(word: str) -> None:
+        word = word.strip()
+        if (word and len(word) <= 4096 and "://" not in word and word not in words
+                and not any(mark in word for mark in ("$", "`", "\0", "\n", "{", "}"))):
+            words.append(word)
+
+    rest, last = [], 0
+    for m in _QUOTED.finditer(text):
+        add(m.group(1) if m.group(1) is not None else m.group(2))
+        rest.append(text[last:m.start()])
+        last = m.end()
+    rest.append(text[last:])
+    for m in _WORD.finditer(" ".join(rest)):
+        add(m.group(0))
+    return words[:SHELL_TOKENS]
+
+
+def shell_changes(command: str, cwd: Path, since: float, until: float) -> list[Path]:
+    """The files a shell command (or run_command's python code) names that were modified while it ran."""
+    bases = [Path(cwd)]
+    for m in _CHANGE_DIR.finditer(command):
+        folder = m.group(1).strip("'\"")
+        if folder and "$" not in folder and "`" not in folder and len(bases) <= SHELL_DIRS:
+            bases.append(Path(os.path.expanduser(folder)) if folder.startswith("~") else bases[0] / folder)
+    found: list[Path] = []
+    seen: set[Path] = set()
+    stats = 0
+    for word in _shell_words(command):
+        path = Path(os.path.expanduser(word)) if word.startswith("~") else Path(word)
+        for base in ([path] if path.is_absolute() else [b / path for b in bases]):
+            candidates = [base]
+            if _GLOB.search(base.name):
+                candidates = []
+                if _GLOB.search(str(base.parent)) or stats >= SHELL_STATS:
+                    continue
+                stats += 1
+                import fnmatch
+
+                try:
+                    with os.scandir(base.parent) as entries:
+                        for n, entry in enumerate(entries):
+                            if n >= SHELL_LISTED:
+                                break
+                            if fnmatch.fnmatchcase(entry.name, base.name):
+                                candidates.append(base.parent / entry.name)
+                except (OSError, ValueError):
+                    continue
+            for cand in candidates:
+                if cand in seen or stats >= SHELL_STATS:
+                    continue
+                seen.add(cand)
+                stats += 1
+                try:
+                    info = cand.stat()
+                except (OSError, ValueError):
+                    continue
+                if stat.S_ISREG(info.st_mode) and since - SHELL_SLACK <= info.st_mtime <= until + SHELL_SLACK:
+                    found.append(cand)
+    return found
+
+
+def turn_transcript(session_id: str, commands: list[tuple[str, str, str, float, float, bool]]) -> Path | None:
+    """This turn's shell commands, (id, command, cwd, started, finished, powershell), as a Claude Code transcript.
+
+    beyin's Stop reads it (transcript_path) to see vault notes written through the shell, as it does for Claude Code.
+    Only the commands go in, not the conversation; the caller deletes the file after the Stop."""
+    if not commands:
+        return None
+    from datetime import datetime, timezone
+
+    def stamp(t: float) -> str:
+        return datetime.fromtimestamp(t, timezone.utc).isoformat()
+
+    lines = [{"type": "user", "message": {"role": "user", "content": "turn"}}]
+    for cid, command, cwd, started, finished, powershell in commands:
+        lines.append({"type": "assistant", "timestamp": stamp(started), "cwd": cwd, "message": {"role": "assistant",
+                      "content": [{"type": "tool_use", "id": cid, "name": "PowerShell" if powershell else "Bash",
+                                   "input": {"command": command}}]}})
+        lines.append({"type": "user", "timestamp": stamp(finished), "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": cid, "content": ""}]}})
+    folder = state_dir() / "alice-turns"
+    path = folder / (hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:24] + ".jsonl")
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(json.dumps(line, ensure_ascii=False) for line in lines) + "\n", encoding="utf-8")
+    except OSError:
+        log.debug("memory turn transcript failed", exc_info=True)
+        return None
+    return path
 
 
 def hook_context(out: dict[str, Any]) -> str:

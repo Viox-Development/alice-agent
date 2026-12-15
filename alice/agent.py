@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -454,6 +455,7 @@ class Agent:
         self.kasa = False
         self._kasa_started = False
         self._kasa_window = False  # an edit outside the vault opened beyin's receipt window in this turn
+        self._kasa_shell: list[tuple[str, str, str, float, float, bool]] = []  # this turn's commands, for beyin's Stop
         # For rewind: index of the user message -> the old state of the files first changed in that turn.
         self.checkpoints: dict[int, dict[str, bytes | None]] = {}
         if not is_child:
@@ -621,11 +623,20 @@ class Agent:
         sid = self._kasa_sid()
         if not sid:
             return ""
+        # The turn's shell commands go to beyin as Claude Code's transcript, so a vault note written through the shell
+        # opens the window there too (beyin_v3_shell_edits); the file holds only the commands and is gone after this.
+        transcript = kasa.turn_transcript(sid, self._kasa_shell) if self._kasa_shell else None
         try:
-            back, note = kasa.stop_reminder(kasa.hook("Stop", sid, stop_hook_active=continued))
+            fields: dict[str, Any] = {"stop_hook_active": continued}
+            if transcript is not None:
+                fields["transcript_path"] = str(transcript)
+            back, note = kasa.stop_reminder(kasa.hook("Stop", sid, **fields))
         except Exception:  # noqa: BLE001
             log.debug("memory vault stop hook failed", exc_info=True)
             return ""
+        finally:
+            if transcript is not None:
+                transcript.unlink(missing_ok=True)
         if back and note:
             self.ui.info(note)
         return back
@@ -648,6 +659,33 @@ class Agent:
                 kasa.edit_window(self._kasa_sid(), tool_name, str(full) if full is not None else "")
         except Exception:  # noqa: BLE001
             log.debug("memory vault edit hook failed", exc_info=True)
+
+    def _kasa_command(self, call_id: str, args: dict[str, Any], started: float, finished: float) -> None:
+        """A shell command ran: files it names that changed while it ran outside the vault open the receipt window
+        (as a file tool's edit does); the command is kept for the Stop, where beyin itself looks for vault notes."""
+        if args.get("background"):
+            return  # its writes come after the call returns, unseen as in beyin
+        from alice import kasa
+
+        text = str(args.get("command") or args.get("python") or "")
+        if not text.strip():
+            return
+        try:
+            cwd = self.ctx.resolve(args["cwd"]) if args.get("cwd") else Path(self.ctx.cwd)
+            if len(self._kasa_shell) < 200:
+                powershell = os.name == "nt" and not args.get("python")
+                self._kasa_shell.append((call_id or f"cmd{len(self._kasa_shell)}", text, str(cwd), started, finished,
+                                         powershell))
+            if self._kasa_window:
+                return
+            state = kasa.state_dir()
+            outside = [p for p in kasa.shell_changes(text, cwd, started, finished)
+                       if not kasa.inside(p) and not p.resolve().is_relative_to(state.resolve())]
+            if outside:
+                self._kasa_window = True
+                kasa.edit_window(self._kasa_sid(), "run_command", str(outside[0]))
+        except Exception:  # noqa: BLE001 - memory must never stop the work
+            log.debug("memory vault shell edit failed", exc_info=True)
 
     def refresh_memory(self, force: bool = False) -> None:
         """If there is new/changed information in memory, update the profile section of the system prompt."""
@@ -931,6 +969,7 @@ class Agent:
         stop_hooks = 3  # the Stop hook can send the agent back at most this many times (no endless loop)
         kasa_stops = KASA_STOPS  # the memory vault's "write the receipt" reminder, likewise bounded
         self._kasa_window = False
+        self._kasa_shell = []
         cutoffs, cut_text = 0, ""  # earlier parts of an answer cut off at the output limit
         self._denials = [0, 0]  # refused calls (in a row, total)
         self._turn_tokens = 0  # tokens spent this turn (input not from cache + output): for the turn budget
@@ -1778,6 +1817,7 @@ class Agent:
     def _execute(self, call: dict[str, Any], tool: Tool, args: dict[str, Any], summary: str) -> ToolResult:
         self.ui.tool_start(call["id"], tool.name, summary)
         watch = self._watch(tool, args)
+        started = time.time()
         result = self._run_tool(tool, args)
         self._note_read(tool, args, result)
         note =self.__dict__.get("_hook_notes", {}).pop(call["id"], "")
@@ -1791,7 +1831,9 @@ class Agent:
             seen = watch.note()
             if seen:  # what really happened on screen: a new window, an error box, UAC, a program that didn't open
                 result = replace(result, text=result.text + seen)
-        if self.kasa and not self.is_child and not result.is_error:
+        if self.kasa and not self.is_child and tool.name == "run_command":
+            self._kasa_command(call["id"], args, started, time.time())  # a failed command may still have written
+        elif self.kasa and not self.is_child and not result.is_error:
             self._kasa_edit(tool.name, args)
         if self.hooks.has("PostToolUse"):
             from dataclasses import replace
