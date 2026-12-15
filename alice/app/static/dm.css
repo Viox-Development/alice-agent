@@ -238,6 +238,16 @@ body.dm .gh { margin: 26px 0 4px !important; font-size: 16px !important; font-we
 body.dm .goal, body.dm .empty, body.dm .note { color: var(--dm-text-2); font-size: 14px; line-height: 1.45; }
 body.dm .empty { padding: 40px 20px; text-align: center; }
 body.dm .foot2 { margin-top: 22px; text-align: center; color: var(--dm-text-2); font-size: 12.5px; }
+/* events timeline (Activity): the legacy rules sit in a lower layer and lose their spacing */
+body.dm .day { margin: 20px 0 2px; font-size: 13px; font-weight: 500; color: var(--dm-text-2); }
+body.dm .tl { position: relative; padding-left: 22px; }
+body.dm .tl::before { background: var(--dm-line); }
+body.dm .tli { padding: 8px 0 12px; }
+body.dm .tli::before { border: 2px solid var(--dm-text-2); background: var(--dm-surface); }
+body.dm .tli.warn::before { border-color: var(--warn); background: var(--warn); }
+body.dm .tli.critical::before { border-color: var(--err); background: var(--err); }
+body.dm .tli b { margin-top: 2px; color: var(--dm-text); }
+body.dm .tli small { margin-top: 2px; color: var(--dm-text-2); line-height: 1.4; }
 
 /* settings rows: no icons, label left, value right, a thin chevron */
 body.dm .pl { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 10px 0; border: 0; border-bottom: 1px solid var(--dm-line);

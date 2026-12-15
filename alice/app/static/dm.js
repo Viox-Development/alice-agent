@@ -265,6 +265,7 @@ async function dmWorkAct(action, body, ok) {
 renderBell = function () {
   const v = $("#v-bell");
   if (STACK.bell.length) return;
+  if (!["all", "suggested", "scheduled", "pending"].includes(DM.tasksTab)) DM.tasksTab = "all";
   v.replaceChildren();
   dmHead(v, _("Tasks"));
   const waiting = S.pending.size + S.taskAsks.length;
@@ -400,6 +401,17 @@ function dmArchived() {
     };
     entry.refresh = draw;
     draw();
+  }, _("Tasks"));
+}
+// the computer's events (what the core noticed while it ran), newest day first; it used to set a Tasks tab that
+// doesn't exist, so the Tasks list opened with no tab picked and the events never showed
+function dmActivity() {
+  dmDrawer(false);
+  show("bell");
+  popAll("bell");
+  push("bell", _("Activity"), (body, entry) => {
+    entry.refresh = () => drawEvents(body, false);
+    drawEvents(body, false);
   }, _("Tasks"));
 }
 function dmSuggestPage(g) {
@@ -787,7 +799,7 @@ function dmAccount() {
     };
     item("gear", _("Settings"), () => show("more"));
     item("moon", _("Appearance"), themeSheet);
-    item("hist", _("Activity"), () => { DM.tasksTab = "events"; show("bell"); });
+    item("hist", _("Activity"), dmActivity);
     item("bolt", _("Automations"), () => { show("more"); openAutomations(); });
     item("heart", _("Health"), () => { show("more"); openHealth(); });
     if (S.app && S.app.available && /Android/i.test(navigator.userAgent) && !(NATIVE && NATIVE.versionCode)) {
