@@ -193,6 +193,19 @@ programs = ["dcs.exe", "dcs_server.exe", "aces.exe"]
 [core.modes.dev]
 programs = ["unity.exe", "unity hub.exe", "code.exe", "devenv.exe", "rider64.exe"]
 
+# A notification when ALICE finishes a reply or a background task finishes, while no ALICE window is in front
+# (alice/app/reply_notify.py). Shown on the computer (the HUD card or the system toast, never read aloud) and, in the
+# Android app, on the phone when you are away from the computer. Game and flight mode mute it; the summary after the
+# game lists it.
+[notify]
+replies = true
+tasks = true
+# A reply that came faster than this many seconds notifies nothing: you were most likely still there.
+reply_min_seconds = 10
+# The phone gets it when you last used ALICE on the phone, or the computer had no keyboard or mouse input for this
+# many minutes. 0 = never on the phone.
+phone_away_minutes = 5
+
 # Gmail (several accounts): alice connect gmail --account <name>. Notification when a new important email arrives
 # (in the core).
 [gmail]

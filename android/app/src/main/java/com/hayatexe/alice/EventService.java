@@ -29,6 +29,7 @@ import java.util.Set;
  *  - when ALICE asks for permission (running a command, sending a message): "Allow" and "Deny" in the notification
  *  - when ALICE asks a question (a multiple-choice question, a question from an agent in a project)
  *  - important alerts on the computer (the GPU got hot, the disk is full...): from the core's event log
+ *  - when ALICE finished a reply or a background task while you were away from the computer (#1018)
  * It stays connected to the computer's event stream (/api/events); if that drops, it retries at growing intervals.
  */
 public class EventService extends Service {
@@ -190,6 +191,12 @@ public class EventService extends Service {
                 String what = getString(send ? R.string.perm_what_send : "run_command".equals(name) ? R.string.perm_what_command : R.string.perm_what_do);
                 notifyAlert(this, getString(send ? R.string.perm_title_send : R.string.perm_title), what + " " + ev.optString("summary"),
                         "perm-" + ev.optString("id"), "bell", ev.optString("id"), send);
+            } else if ("reply_done".equals(type)) {
+                // ALICE finished a reply or a background task (#1018). The computer decides whether the phone should
+                // hear about it (you are away from it, or you last used ALICE here); with the app in front you see it.
+                if (ev.optBoolean("phone") && !MainActivity.visible) {
+                    notifyAlert(this, ev.optString("title"), ev.optString("text"), "reply-" + ev.optString("sid"), null, null);
+                }
             } else if ("ask_choice".equals(type)) {
                 notifyAlert(this, getString(R.string.ask_title), ev.optString("question"), "perm-" + ev.optString("id"), "bell", null);
             } else if ("call".equals(type)) {

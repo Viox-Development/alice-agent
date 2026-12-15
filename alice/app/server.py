@@ -657,6 +657,8 @@ class Chat:
         self.ctx.state["builtin_browser"] = app.builtin_browser  # used by browser tool and preview
         kasa.attach(self.agent, "uygulama")
         self.started = time.time()  # session duration (status bar); first launch time in saved chat
+        self.turn_since: float | None = None  # when the work that is running now started (reply notification)
+        self.turn_background = False  # that work was started by ALICE's own background work, not by you
         self._ckpt_sig = (0, 0)
         if messages is not None:
             self.agent.messages = self.agent.messages[:1] + messages
@@ -966,6 +968,11 @@ class AppState:
     def __init__(self, cfg: Config, cwd: Path, mode: str, provider_factory=None):
         self.cfg = cfg
         self.bus = EventBus()
+        from alice.app.reply_notify import Presence, ReplyNotifier
+
+        # A finished reply or task notifies you when no ALICE page is in front (#1018); pages report via /api/focus.
+        self.presence = Presence()
+        self.reply_notify = ReplyNotifier(cfg.data, self.bus.publish, self.presence)
         self.router = Router(cfg, provider_factory=provider_factory,
                              on_event=lambda s: self.bus.publish({"type": "route", "text": s}))
         # Main model selected from menu persists across restarts: previously reverted to Automatic on every update.
@@ -2402,7 +2409,7 @@ class AppState:
                 if prompt is None:
                     self._drop_if_idle(chat)
                     return False, _("unknown command: {command}", command=text.split()[0])
-        self._start_turn(chat, text, prompt, images or [])
+        self._start_turn(chat, text, prompt, images or [], background=background)
         return True, None
 
     def _drop_if_idle(self, chat: Chat) -> None:
@@ -2730,9 +2737,11 @@ class AppState:
             return  # a broken feed only costs the model the cards' context
         chat.agent.messages.extend(notes)
 
-    def _start_turn(self, chat: Chat, text: str, prompt: str, images: list[str]) -> None:
+    def _start_turn(self, chat: Chat, text: str, prompt: str, images: list[str], background: bool = False) -> None:
         agent, pub = chat.agent, chat.ui.publish
         chat.queued = True
+        if getattr(chat, "turn_since", None) is None:  # a turn that takes the messages left in the inbox keeps the first start
+            chat.turn_since, chat.turn_background = time.monotonic(), background
 
         def run() -> None:
             try:
@@ -2771,6 +2780,7 @@ class AppState:
                     self._start_turn(chat, joined, joined, [img for _ts, imgs in left for img in imgs][:6])
                 else:
                     self._report_to_parent(chat)
+                    self._notify_done(chat)
                     self._finished(chat)
                     chat.ui.publish({"type": "busy", "value": False})
                     self.bus.publish({"type": "status", **self.status()})
@@ -2779,6 +2789,29 @@ class AppState:
                                          name="alice-suggest").start()
 
         chat.run(run)
+
+    def _notify_done(self, chat: Chat) -> None:
+        """The chat's work ended: a notification if you are not looking (alice/app/reply_notify.py, #1018). Not for a
+        Stop you pressed, and not for a turn ALICE's own background work started (a PR watch event, a task's report
+        coming back): the task itself already notified when it finished."""
+        since, background = getattr(chat, "turn_since", None), getattr(chat, "turn_background", False)
+        chat.turn_since, chat.turn_background = None, False
+        if since is None or chat.agent.cancel.is_set() or chat.abandoned or chat.outcome == "stopped":
+            return
+        parent = chat.ctx.state.get("report_to")
+        task_title = str(chat.ctx.state.get("report_title") or chat.sid) if parent and parent != chat.sid else ""
+        if background and not task_title:
+            return
+        args = {"sid": chat.sid, "text": chat.last_final or "", "seconds": time.monotonic() - since,
+                "task_title": task_title, "outcome": chat.outcome or "done"}
+
+        def run() -> None:
+            try:
+                self.reply_notify.finished(**args)
+            except Exception:  # noqa: BLE001 - a notification must never break the end of a turn
+                log_error()
+
+        threading.Thread(target=run, daemon=True, name="alice-reply-notify").start()
 
     def transcribe(self, data: bytes, filename: str) -> str:
         """Transcribe UI microphone recording to text (Whisper)."""
@@ -3441,6 +3474,9 @@ def make_handler(state: AppState):
                     else:
                         return self._json({"ok": False, "error": _("unknown action: {action}", action=act)}, 400)
                     state.bus.publish({"type": "work"})
+                    return self._json({"ok": True})
+                if p == "/api/focus":  # a page went to the front or the back: a reply you watch notifies nothing
+                    state.presence.report(str(d.get("page") or ""), str(d.get("client") or ""), bool(d.get("focused")))
                     return self._json({"ok": True})
                 if p == "/api/send":
                     text = str(d.get("text", "")).strip()

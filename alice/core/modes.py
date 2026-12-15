@@ -30,7 +30,8 @@ DEFAULT_POLICIES: dict[str, dict[str, Any]] = {
     "dev": {"min_severity": "info", "topics": [], "voice": True, "local_gpu": True},
     # also speak phone messages during games (WhatsApp/SMS); bulk notification digest after the game ends
     "flight": {"min_severity": "critical", "topics": ["flight", "phone"], "voice": True, "local_gpu": False},
-    "quiet": {"min_severity": "warn", "topics": [], "voice": False, "local_gpu": True},
+    # a reply you wait for at night still shows (it is silent, #1018); other info notifications wait for the morning
+    "quiet": {"min_severity": "warn", "topics": ["chat"], "voice": False, "local_gpu": True},
 }
 
 PRIORITY = ("flight", "dev", "quiet", "normal")

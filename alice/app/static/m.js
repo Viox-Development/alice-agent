@@ -2537,3 +2537,13 @@ connect();
   drawChatHead();
   resumeCall();
 })();
+
+/* Reply notification (#1018): tell the computer whether the phone page is in front. A reply you are watching here sends
+   no notification, and while you use ALICE on the phone the Android app gets the "answered" notification. */
+(() => {
+  const page = "m" + Math.random().toString(36).slice(2, 10);
+  const tell = () => { api("/api/focus", { page, client: "phone", focused: !document.hidden }); };
+  document.addEventListener("visibilitychange", tell);
+  setInterval(() => { if (!document.hidden) tell(); }, 30000);
+  tell();
+})();
