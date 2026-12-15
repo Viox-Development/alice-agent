@@ -180,7 +180,17 @@ window uses Chrome, Chromium or Edge in app mode and falls back to your default 
 ### macOS
 
 The test suite runs on macOS in CI; the desktop-control features are less complete than on Windows (see Platform
-support). Install Python 3.10+ and Git first (`brew install python git`, or the python.org installer), then run the
+support).
+
+The easy way: download `ALICE-macOS.dmg` from the
+[latest release](https://github.com/Viox-Development/alice-agent/releases/latest), open it and drag ALICE to
+Applications. The app is not signed with an Apple Developer ID, so the first time **right-click (Control-click) ALICE
+and choose Open**, then Open again; on macOS 15 and later, try to open it once, then click **Open Anyway** in System
+Settings > Privacy & Security. On its first start ALICE opens Terminal and installs itself with the same script as the
+line below (it asks for Python 3.10+ and Apple's Command Line Tools if they are missing); after that it opens straight
+away.
+
+Or from the terminal: install Python 3.10+ and Git first (`brew install python git`, or the python.org installer), then run the
 same line as on Linux:
 
 ```bash
