@@ -192,7 +192,7 @@ function dmSeg(items, cur, pick) {
 // markdown outside the chat (a task's answer, a suggestion, the brief) with the chat's prose look: without it lists
 // lost their bullets, tables their lines, and a long code line pushed the whole page sideways
 function dmProse(cls) {
-  const d = el("div", cls + " dm-a dm-prose");
+  const d = el("div", cls + " dm-prose");
   d.dataset.cds = "Prose";
   return d;
 }
