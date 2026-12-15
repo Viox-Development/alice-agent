@@ -608,6 +608,9 @@ def chunks(markdown: str, size: int = 900) -> list[tuple[str, str]]:
     return out
 
 
+LEAD_MAX = 6000  # characters of the page lead bm25_select always keeps
+
+
 def bm25_select(markdown: str, query: str, budget: int = 12000, k1: float = 1.2, b: float = 0.75) -> str:
     """Keep the chunks most relevant to query (BM25 over heading+text, headings boosted), in page order, up to budget
     characters. Falls back to the head of the page when nothing matches."""
@@ -649,9 +652,31 @@ def bm25_select(markdown: str, query: str, budget: int = 12000, k1: float = 1.2,
     best = [i for s, i in sorted(scores, reverse=True) if s > 0]
     if not best:
         return markdown[:budget]
-    keep: list[int] = []
+    # The page's lead (the chunks before its first sub-heading: what the page is, the first sentence, the infobox)
+    # always goes in, up to LEAD_MAX characters: a question about the article as a whole matches no section's words,
+    # and the extract of en.wikipedia.org/wiki/Dassault_Rafale used to start at "Development > Background" (#966).
+    first = re.search(r"^(#{1,6})[ \t]+(.+)$", markdown, re.M)  # the page title, if its first heading is a #
+    lead_heads = {"", first.group(2).strip()} if first and len(first.group(1)) == 1 else {""}
+    cap = min(LEAD_MAX, budget // 2)
+    lead: list[int] = []
     used = 0
+    for i, (head, body) in enumerate(parts):
+        size = len(body) + len(head) + 8
+        if head not in lead_heads:
+            break
+        if used + size > cap:
+            if not lead:  # one huge first chunk (an infobox and the first paragraph): keep its start
+                cut = body[:max(0, cap - len(head) - 16)].rsplit("\n", 1)[0] or body[:max(0, cap - len(head) - 16)]
+                parts[i] = (head, cut + "\n[...]")
+                lead.append(i)
+                used += len(parts[i][1]) + len(head) + 8
+            break
+        lead.append(i)
+        used += size
+    keep: list[int] = list(lead)
     for i in best:
+        if i in lead:
+            continue
         size = len(parts[i][1]) + len(parts[i][0]) + 8
         if used + size > budget and keep:
             continue

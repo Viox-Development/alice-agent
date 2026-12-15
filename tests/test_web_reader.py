@@ -240,3 +240,39 @@ def test_crawl_reports_when_nothing_could_be_read(monkeypatch, workdir):
     ctx = ToolContext(cwd=workdir, config=make_config({"brain": ["a:m"]}))
     with pytest.raises(ToolError, match="no page could be read"):
         crawl.WebCrawl().run(ctx, url="https://d.test/", query="x")
+
+
+def test_bm25_select_always_keeps_the_page_lead():
+    """#966: a question about one part of an article dropped its lead (the extract began at a later section)."""
+    lead = "The **Dassault Rafale** is a French twin-engine, canard delta wing, multirole fighter aircraft."
+    filler = " ".join(["The program went on with more tests and more design work."] * 30)
+    md = "# Dassault Rafale\n\n" + lead + "\n\n" + "\n\n".join(
+        f"## Section {i}\n\n{filler}" for i in range(40)) + "\n\n## Operators\n\nExport customers placed orders: Egypt, India, Qatar."
+    out = reader.bm25_select(md, "export customers orders", budget=6000)
+    assert lead in out and "Egypt, India, Qatar" in out
+    assert out.index(lead) < out.index("Egypt")
+
+
+def test_bm25_select_caps_a_huge_lead():
+    lead = "\n\n".join(f"Intro paragraph {i} " + "word " * 150 for i in range(60))
+    md = "# Title\n\n" + lead + "\n\n## Answer\n\nThe unique zebracorn fact."
+    out = reader.bm25_select(md, "zebracorn", budget=8000)
+    assert "Intro paragraph 0" in out and "zebracorn fact" in out
+    assert out.index("zebracorn") <= 4000 + 200  # the lead took at most half the budget
+    small = reader.bm25_select(md, "zebracorn", budget=3000)
+    assert "zebracorn fact" in small and "Intro paragraph 0" in small
+
+
+def test_bm25_select_keeps_the_start_of_one_huge_first_chunk():
+    md = "# Title\n\n" + "First sentence of the page. " + "x" * 9000 + "\n\n## Other\n\nzebracorn here."
+    out = reader.bm25_select(md, "zebracorn", budget=6000)
+    assert "First sentence of the page." in out and "zebracorn here" in out and "[...]" in out
+
+
+def test_bm25_select_on_a_long_page_without_a_title_is_fast():
+    import time
+
+    md = "\n\n".join(f"Paragraph {i} with some words." for i in range(400)) + "\n\n## Late\n\nzebracorn."
+    t = time.monotonic()
+    out = reader.bm25_select(md, "zebracorn", budget=2000)
+    assert time.monotonic() - t < 2 and "zebracorn." in out
