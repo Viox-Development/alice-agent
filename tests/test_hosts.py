@@ -157,3 +157,36 @@ def test_a_standing_task_keeps_a_host_it_already_has(tmp_path):
 def test_nothing_reads_the_host_at_import():
     # The id is made on first use, inside ALICE_HOME, never while modules load.
     assert not os.path.exists(alice_home() / "host.json")
+
+
+def test_the_local_account_lives_in_alice_home_itself(tmp_path):
+    assert hosts.account_home("local") == alice_home()
+    assert hosts.account_home("local", tmp_path) == tmp_path
+
+
+def test_other_accounts_get_their_own_folder(tmp_path):
+    assert hosts.account_home("hayat", tmp_path) == tmp_path / "accounts" / "hayat"
+    assert hosts.account_home("hayat") == alice_home() / "accounts" / "hayat"
+
+
+@pytest.mark.parametrize("bad", ["", "..", "../x", "a/b", "Hayat", "a" * 65, "-x"])
+def test_an_account_folder_never_leaves_the_accounts_folder(tmp_path, bad):
+    with pytest.raises(ValueError):
+        hosts.account_home(bad, tmp_path)
+
+
+def test_accounts_lists_account_folders(tmp_path):
+    assert hosts.accounts(tmp_path) == []
+    for name in ("zeynep", "hayat", "Not An Id", "local"):
+        (tmp_path / "accounts" / name).mkdir(parents=True)
+    (tmp_path / "accounts" / "file").write_text("x", encoding="utf-8")
+    assert hosts.accounts(tmp_path) == ["hayat", "zeynep"]
+
+
+def test_an_account_process_runs_as_that_account_in_the_cloud(tmp_path, monkeypatch):
+    env = hosts.account_env("hayat", tmp_path, base={"PATH": "/bin", "ALICE_HOST": "x"})
+    assert env == {"PATH": "/bin", "ALICE_HOME": str(tmp_path / "accounts" / "hayat"), "ALICE_ACCOUNT": "hayat",
+                   "ALICE_HOST": "cloud"}
+    for key in ("ALICE_HOME", "ALICE_ACCOUNT", "ALICE_HOST"):
+        monkeypatch.setenv(key, env[key])
+    assert (hosts.this_host(), hosts.account_id(), alice_home()) == ("cloud", "hayat", tmp_path / "accounts" / "hayat")

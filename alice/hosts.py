@@ -7,6 +7,11 @@ accounts, and a chat list that shows PC and cloud chats together, can tell them 
 Local mode (no server) is one PC and the account "local", exactly as before. A PC's id is made on first use and kept
 in ALICE_HOME/host.json; the server says it is the cloud with ALICE_HOST=cloud. ALICE_ACCOUNT names the account a
 single-account process runs as; a server that serves several accounts passes the account explicitly instead.
+
+Layout on the server: the server's own ALICE_HOME holds one folder per account, accounts/<id>/, and each of them is
+a complete ALICE_HOME (sessions, memory, tasks, config). Every account runs in its own process started with
+account_env(), so module-level state and caches can never mix two accounts' data. The local account is ALICE_HOME
+itself, so nothing moves on a PC.
 """
 
 from __future__ import annotations
@@ -111,3 +116,32 @@ def _create(path: Path) -> str:
         return host
     tmp.unlink(missing_ok=True)
     return host
+
+
+def account_home(account: str, root: Path | None = None) -> Path:
+    """The ALICE_HOME of an account under root (the server's own ALICE_HOME by default). The local account is root
+    itself."""
+    root = root if root is not None else alice_home()
+    if account == LOCAL_ACCOUNT:
+        return root
+    if not account or not _ACCOUNT.fullmatch(account):
+        raise ValueError(f"invalid account: {account!r}")
+    return root / "accounts" / account
+
+
+def accounts(root: Path | None = None) -> list[str]:
+    """The accounts that have a folder under root, sorted; folders with names that aren't account ids are left out."""
+    base = (root if root is not None else alice_home()) / "accounts"
+    try:
+        names = [p.name for p in base.iterdir() if p.is_dir()]
+    except OSError:
+        return []
+    return sorted(n for n in names if _ACCOUNT.fullmatch(n) and n != LOCAL_ACCOUNT)
+
+
+def account_env(account: str, root: Path | None = None, base: dict[str, str] | None = None) -> dict[str, str]:
+    """Environment for a process that runs one account on the server: its own ALICE_HOME, its account id, and the
+    cloud as host. base: the environment to start from (os.environ by default)."""
+    env = dict(os.environ if base is None else base)
+    env.update({"ALICE_HOME": str(account_home(account, root)), "ALICE_ACCOUNT": account, "ALICE_HOST": CLOUD})
+    return env
