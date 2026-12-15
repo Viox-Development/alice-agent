@@ -27,6 +27,7 @@ class Notification:
     topic: str = ""         # e.g. "flight", "pc", "task", "health"
     kind: str = "alert"     # alert | task | mode | info | flight
     emotion: str = ""       # if empty, voice chooses the tone itself from severity and topic
+    spoken: bool = True     # False: shown only, never read aloud (a finished reply is already on screen, #1018)
 
 
 def _ps_quote(s: str) -> str:

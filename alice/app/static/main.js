@@ -186,3 +186,16 @@ function showSuggest(items) {
     box.appendChild(b);
   }
 }
+
+/* Reply notification (#1018): tell the computer whether this window is in front, so a reply you are watching sends no
+   notification. Repeated while in front; a window that closes without saying so counts as gone after 75 s. */
+(() => {
+  const page = "d" + Math.random().toString(36).slice(2, 10);
+  const front = () => !document.hidden && document.hasFocus();
+  const tell = () => { api("/api/focus", { page, client: "desktop", focused: front() }); };
+  window.addEventListener("focus", tell);
+  window.addEventListener("blur", tell);
+  document.addEventListener("visibilitychange", tell);
+  setInterval(() => { if (front()) tell(); }, 30000);
+  tell();
+})();
