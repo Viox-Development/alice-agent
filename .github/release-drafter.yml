@@ -45,9 +45,9 @@ categories:
 change-template: "- $TITLE (#$NUMBER, by @$AUTHOR)"
 # Automated commit authors are left out of the thanks line.
 exclude-contributors: [dependabot, "dependabot[bot]", "github-actions[bot]", claude]
-# The hand-run header input (Release notes workflow) loses its trailing newlines and is joined straight to this
-# template, so the first line is an empty HTML comment: it ends the header's last line invisibly and keeps
-# "## Changes" on a line of its own (#1022).
+# The header (.github/release-highlights.md, put in by the Release notes workflow, #1032) loses its trailing newlines
+# and is joined straight to this template, so the first line is an empty HTML comment: it ends the header's last line
+# invisibly and keeps "## Changes" on a line of its own (#1022).
 template: |
   <!-- -->
 
