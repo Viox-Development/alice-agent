@@ -17,6 +17,56 @@ os.environ["ALICE_KASA"] = "0"  # no memory vault install per test (tests/test_k
 from alice.config import Config, default_config_dict  # noqa: E402
 from alice.providers.openai_compat import ChatResult, ProviderError, normalize_message  # noqa: E402
 
+# A hung test must fail with its name instead of holding the CI job until it is cancelled (#966: py3.13 sat at 98%
+# for 16 minutes, and faulthandler's dump stopped at 100 threads, before the test's own thread). After HANG_LIMIT
+# seconds the watchdog prints the test's id and the stack of the thread running it, then ends the worker: xdist then
+# reports "worker crashed while running <test id>" and goes on with the rest. ALICE_TEST_HANG_LIMIT=0 turns it off.
+HANG_LIMIT = float(os.environ.get("ALICE_TEST_HANG_LIMIT", "300"))
+
+
+def _hang_report(nodeid: str, ident: int) -> str:
+    import sys
+    import threading
+    import traceback
+
+    frame = sys._current_frames().get(ident)
+    stack = "".join(traceback.format_stack(frame, limit=-40)) if frame else "(thread gone)\n"
+    others = sorted(t.name for t in threading.enumerate() if t.ident != ident)
+    return (f"\n\n=== HUNG TEST: {nodeid} still running after {HANG_LIMIT:.0f} s ===\n{stack}"
+            f"--- {len(others)} other threads: {', '.join(others[:60])}\n")
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item, nextitem):
+    if HANG_LIMIT <= 0:
+        yield
+        return
+    import sys
+    import threading
+
+    ident = threading.get_ident()
+    # pytest captures fd 2 during a test; faulthandler keeps a copy of the real stderr, so write there.
+    fd = 2
+    with contextlib.suppress(Exception):
+        from _pytest.faulthandler import fault_handler_stderr_fd_key
+
+        fd = item.config.stash[fault_handler_stderr_fd_key]
+
+    def fire():
+        try:
+            os.write(fd, _hang_report(item.nodeid, ident).encode("utf-8", "replace"))
+        finally:
+            os._exit(3)
+
+    timer = threading.Timer(HANG_LIMIT, fire)
+    timer.daemon = True
+    timer.name = "alice-test-watchdog"
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()
+
 
 @pytest.fixture(autouse=True)
 def no_real_browser(monkeypatch):
