@@ -385,7 +385,8 @@ class Agent:
         a = config.agent
         self.max_steps = int(a.get("max_steps", 80))
         self._cfg_steps = self.max_steps  # the setting max_steps came from: a changed setting replaces it (#966)
-        self.halt_reason = ""  # why the last turn was cut short: step_limit | budget | denied | error ("" = it was not)
+        self.halt_reason = ""  # why the last turn was cut short: step_limit | budget | denied | error | limit ("" = not)
+        self.limit_reset = 0.0  # halt_reason "limit": when the usage limit resets (epoch)
         self._compact_cfg = a.get("compact_at_tokens", "auto")
         # Upper limit (0 = none). Set for project agents and the council: on a 1M-context model every step sent
         # hundreds of thousands of tokens (one project ~100M tokens).
@@ -909,7 +910,7 @@ class Agent:
         sink = _Sink(self.ui, self.cancel)
         sink.early, sink.early_reset = self._early_start, self._early_clear
         self.end_turn = self.halted = False
-        self.halt_reason = ""
+        self.halt_reason, self.limit_reset = "", 0.0
         self._turn_tools: set[str] = set()
         nudges = 0
         verified = False
@@ -1058,6 +1059,18 @@ class Agent:
             # (_error). It used to go to the model with every later request, take up space and mislead it into "I errored".
             self._turn_error = True
             self.halt_reason = "error"
+            # A short (5-hour) usage limit: the app waits for its reset and continues by itself (alice/limitwait.py).
+            if self.config.agent.get("resume_after_limit", True) and not self.is_child and self.role != "voice":
+                from alice.limitwait import MARGIN, short_limit_reset
+
+                reset = short_limit_reset(list(e.errors))
+                if reset:
+                    self.halt_reason, self.limit_reset = "limit", reset
+                    at = time.strftime("%H:%M", time.localtime(reset + MARGIN))
+                    return self._halt(_("The usage limit is reached; it resets at {reset}. I'll continue by myself "
+                                        "at {at}. Write anything to continue earlier.",
+                                        reset=time.strftime("%H:%M", time.localtime(reset)), at=at)
+                                      + "\n\n" + _("Why: {why}", why=why), error=True) or final
             return self._halt(f"{head}\n\n" + _("Why: {why}", why=why) + "\n\n"
                               + _("If you pick another model from the model menu, or wait a bit, and write \"continue\", "
                                   "I'll carry on from where I was."), error=True) or final

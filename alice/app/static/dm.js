@@ -1020,9 +1020,29 @@ function dmSuggest(card) {
   if (DM.workSeen) row._fill(); else dmLoadTasks();
   return row;
 }
+function dmResume(card) {
+  const row = dmCardRow(0);
+  row.dataset.card = card.id;
+  const c = el("div", "dm-try");
+  const at = new Date((card.at || 0) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  c.append(el("p", "dm-foot", _("Usage limit reached")), el("b", "", _("Continuing by itself at {time}", { time: at })));
+  row.appendChild(c);
+  const answer = card.answer || DM_CHOICE[card.id];
+  if (answer) row.appendChild(dmChoiceLine(answer));
+  else if ((card.at || 0) * 1000 < Date.now()) row.appendChild(el("div", "dm-choice", _("Continued")));
+  else {
+    const pick = (label, action) => { DM_CHOICE[card.id] = label; api("/api/feed/answer", { id: card.id, choice: label, action }); };
+    c.appendChild(dmCardBtns([
+      [_("Continue now"), () => pick(_("Continue now"), "now"), true],
+      [_("Cancel"), () => pick(_("Cancel"), "cancel")],
+    ]));
+  }
+  return row;
+}
 // eslint-disable-next-line no-func-assign
 cardNode = function (card) {
   if (!card || !card.kind) return null;
+  if (card.kind === "resume") return dmResume(card);
   if (card.kind === "brief") return dmBrief(card);
   if (card.kind === "tool") return dmTool(card);
   if (card.kind === "suggestion") return dmSuggest(card);

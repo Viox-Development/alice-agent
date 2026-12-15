@@ -1,0 +1,188 @@
+"""Wait for a short (5-hour) usage limit to reset and carry on by itself (#966).
+
+When a turn stops because every model is at its usage limit and the limit that blocks it is the provider's short,
+session window (Claude's 5-hour window, ChatGPT's primary window), the work is not over: it can go on when the window
+resets. ALICE reads the reset time, waits until one minute after it, and sends the chat or task "continue" itself,
+like Claude Code does. Weekly, daily and monthly quotas keep the old behaviour (stop and tell the user): waiting days
+for them is not what anyone wants.
+
+Where the reset time comes from, in order:
+- the cliproxy accounts' quota windows (alice/app/cliproxy.py: each window has a span, "short" or "long"): the
+  earliest reset of an account whose short window is full and whose long window is not;
+- an explicit wait in the provider's error text ("resets in 2h 13m", "try again in 47 minutes").
+
+The planned resumes are kept in ~/.alice/resume.json, so an app restart does not lose them.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+from alice.config import alice_home
+
+MARGIN = 60.0  # s after the reset: the provider's clock and ours differ a little
+SHORT_MAX = 6 * 3600.0  # s: a wait longer than this is not a session limit
+TICK = 20.0  # s between checks of the planned resumes
+RESUME_TEXT = ("[Usage limit reset] The usage limit that stopped your last turn has reset. Continue the work "
+               "from where you stopped; don't start over.")
+
+_LIMIT_WORDS = ("[quota]", "[rate_limit]", "usage limit", "rate limit", "rate_limit", "auth_unavailable",
+                "resource_exhausted", "429", "limit reached")
+_LONG_WORDS = ("weekly", "per week", "7-day", "7 day", "7d", "daily", "per day", "monthly", "per month",
+               "billing", "credit balance", "insufficient")
+
+
+def _accounts() -> list[dict[str, Any]]:
+    from alice.quota_watch import proxy_accounts
+
+    try:
+        return proxy_accounts()
+    except Exception:  # noqa: BLE001 - proxy off or broken: no reset time from it
+        return []
+
+
+def _from_accounts(accounts: list[dict[str, Any]], text: str, now: float) -> float | None:
+    """The earliest reset of a short window that blocks an account of the failing service; None if an account of
+    that service is ready (the failure is something else) or none is blocked by a short window only."""
+    resets: list[float] = []
+    for acc in accounts:
+        provider = str(acc.get("provider") or "").lower()
+        if not provider or provider not in text or acc.get("disabled") or acc.get("needs_sign_in"):
+            continue
+        windows = (acc.get("quota") or {}).get("windows") or []
+        if any(w.get("span") == "long" and int(w.get("percent") or 0) >= 100 for w in windows):
+            continue  # the weekly window is full too: this account does not come back in hours
+        full = [float(w.get("reset") or 0) for w in windows
+                if w.get("span") == "short" and int(w.get("percent") or 0) >= 100 and float(w.get("reset") or 0) > now]
+        if full:
+            resets.append(min(full))
+        elif acc.get("ready"):
+            return None
+    return min(resets) if resets else None
+
+
+_WAIT_RX = re.compile(
+    r"(?:reset|resets|try again|retry|available again)\D{0,30}?(?=\d)"
+    r"(?:(\d+)\s*h(?:ours?|rs?)?)?\s*(?:(\d+)\s*m(?:in(?:ute)?s?)?)?(?:\s*(\d+)\s*s(?:ec(?:ond)?s?)?)?", re.I)
+
+
+def _from_text(text: str) -> float | None:
+    """Seconds named in the error text ("resets in 2h 13m", "try again in 47 minutes"); None if there is none."""
+    best: float | None = None
+    for m in _WAIT_RX.finditer(text):
+        h, mnt, s = (int(x) if x else 0 for x in m.groups())
+        secs = h * 3600 + mnt * 60 + s
+        if secs > 0:
+            best = secs if best is None else min(best, secs)
+    return best
+
+
+def short_limit_reset(errors: list[str], now: float | None = None,
+                      accounts: Callable[[], list[dict[str, Any]]] = _accounts) -> float | None:
+    """When the failures are a short (session) usage limit: the time (epoch) it resets. None otherwise."""
+    now = time.time() if now is None else now
+    text = "\n".join(str(e) for e in errors).lower()
+    if not text or not any(w in text for w in _LIMIT_WORDS) or any(w in text for w in _LONG_WORDS):
+        return None
+    reset = _from_accounts(accounts(), text, now)
+    if reset is None:
+        secs = _from_text(text)
+        reset = now + secs if secs else None
+    if reset is None or reset - now > SHORT_MAX:
+        return None
+    return max(reset, now)
+
+
+# ------------------------------------------------------------------------------------- planned resumes
+def _path() -> Path:
+    return alice_home() / "resume.json"
+
+
+class Resumer:
+    """Planned resumes: {sid: {"at": epoch, "reset": epoch}}. A thread checks them every TICK seconds and calls
+    send(sid, RESUME_TEXT) when one is due; plans survive a restart (resume.json)."""
+
+    def __init__(self, send: Callable[[str, str], bool], busy: Callable[[str], bool] = lambda sid: False,
+                 path: Path | None = None, tick: float = TICK):
+        self.send, self.busy, self.tick = send, busy, tick
+        self.path = path or _path()
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def _load(self) -> dict[str, dict[str, float]]:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return {str(k): v for k, v in data.items() if isinstance(v, dict) and v.get("at")} if isinstance(data, dict) else {}
+
+    def _save(self, data: dict[str, dict[str, float]]) -> None:
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            tmp.replace(self.path)
+        except OSError:
+            pass  # not kept across a restart; the plan in memory still runs
+
+    def plan(self, sid: str, reset: float) -> float:
+        """Plan a resume one minute after reset; returns the time it will run."""
+        at = float(reset) + MARGIN
+        with self._lock:
+            data = self._load()
+            data[sid] = {"at": at, "reset": float(reset)}
+            self._save(data)
+        return at
+
+    def planned(self, sid: str) -> float:
+        with self._lock:
+            return float((self._load().get(sid) or {}).get("at") or 0)
+
+    def cancel(self, sid: str) -> bool:
+        with self._lock:
+            data = self._load()
+            gone = data.pop(sid, None) is not None
+            if gone:
+                self._save(data)
+        return gone
+
+    def now(self, sid: str) -> bool:
+        """Continue now instead of waiting."""
+        if not self.cancel(sid):
+            return False
+        return bool(self.send(sid, RESUME_TEXT))
+
+    def due(self, now: float | None = None) -> list[str]:
+        """Send every resume whose time has come (a chat still busy waits for the next tick)."""
+        now = time.time() if now is None else now
+        sent: list[str] = []
+        for sid, row in list(self._load().items()):
+            if float(row.get("at") or 0) > now or self.busy(sid):
+                continue
+            if self.cancel(sid):
+                try:
+                    if self.send(sid, RESUME_TEXT):
+                        sent.append(sid)
+                except Exception:  # noqa: BLE001 - one chat failing must not stop the others
+                    pass
+        return sent
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+
+        def loop() -> None:
+            while not self._stop.wait(self.tick):
+                self.due()
+
+        self._thread = threading.Thread(target=loop, daemon=True, name="alice-limit-resume")
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()

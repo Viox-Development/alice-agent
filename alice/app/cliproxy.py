@@ -364,8 +364,9 @@ def _num(value: Any) -> float | None:
 
 # (signal prefix, label). Claude: 5-hour and weekly window; ChatGPT (Codex): primary and secondary window.
 # Window labels: English keys, translated where they are shown (_window_label).
-_WINDOWS = (("Anthropic-Ratelimit-Unified-5h", "5 hours"), ("Anthropic-Ratelimit-Unified-7d", "7 days"),
-            ("X-Codex-Primary", "short term"), ("X-Codex-Secondary", "week"))
+# span: "short" is the session window a wait of hours fixes (alice/limitwait.py), "long" the weekly one.
+_WINDOWS = (("Anthropic-Ratelimit-Unified-5h", "5 hours", "short"), ("Anthropic-Ratelimit-Unified-7d", "7 days", "long"),
+            ("X-Codex-Primary", "short term", "short"), ("X-Codex-Secondary", "week", "long"))
 
 
 def _window_label(sig: dict[str, Any], prefix: str, label: str) -> str:
@@ -399,7 +400,7 @@ def _quota_summary(quota: Any, now: float | None = None) -> dict[str, Any]:
     now = time.time() if now is None else now
     observed = _iso_ts((quota or {}).get("observed_at"))
     windows: list[dict[str, Any]] = []
-    for prefix, label in _WINDOWS:
+    for prefix, label, span in _WINDOWS:
         # Utilization is a fraction (0.42); Used-Percent is already a percentage (42), so "1" there means 1%, not 100%.
         pct = _pct(sig.get(f"{prefix}-Utilization")) if f"{prefix}-Utilization" in sig else _percent(sig.get(f"{prefix}-Used-Percent"))
         if pct is None:
@@ -410,7 +411,7 @@ def _quota_summary(quota: Any, now: float | None = None) -> dict[str, Any]:
             reset = observed + after
         stale = bool(reset and reset <= now)
         windows.append({"label": _window_label(sig, prefix, label), "percent": 0 if stale else pct,
-                        "reset": 0 if stale else int(reset), "stale": stale})
+                        "reset": 0 if stale else int(reset), "stale": stale, "span": span})
     if not windows:
         return {}
     top = max(windows, key=lambda w: w["percent"])

@@ -3015,9 +3015,33 @@ function dSuggestCard(card) {
   return row;
 }
 
+// A short usage limit stopped the work: it goes on by itself at card.at (alice/limitwait.py), or now, or never
+function dResumeCard(card) {
+  const row = dCardRow(0, "d-card-tight");
+  row.dataset.card = card.id;
+  const c = el("div", "d-try rounded-card bg-fill-card");
+  c.dataset.cds = "Card";
+  const at = new Date((card.at || 0) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  c.append(el("p", "m-0 text-footnote text-secondary", _("Usage limit reached")),
+    el("p", "m-0 text-footnote text-primary d-try-title", _("Continuing by itself at {time}", { time: at })));
+  row.appendChild(c);
+  const answer = card.answer || D_CHOICE[card.id];
+  if (answer) row.appendChild(dChoiceLine(answer));
+  else if ((card.at || 0) * 1000 < Date.now()) row.appendChild(el("div", "self-center px-sm text-footnote text-secondary d-choice", _("Continued")));
+  else {
+    const pick = (label, action) => { D_CHOICE[card.id] = label; api("/api/feed/answer", { id: card.id, choice: label, action }); };
+    c.appendChild(dCardBtns([
+      [_("Continue now"), () => pick(_("Continue now"), "now"), true],
+      [_("Cancel"), () => pick(_("Cancel"), "cancel")],
+    ]));
+  }
+  return row;
+}
+
 // eslint-disable-next-line no-func-assign
 cardNode = function (card) {
   if (!card || !card.kind) return null;
+  if (card.kind === "resume") return dResumeCard(card);
   if (card.kind === "brief") return dBriefCard(card);
   if (card.kind === "tool") return dToolCard(card);
   if (card.kind === "suggestion") return dSuggestCard(card);
