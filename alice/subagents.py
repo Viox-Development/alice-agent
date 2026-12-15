@@ -11,7 +11,8 @@ Before, a subagent locked the chat and ran one at a time, wrote to the main chat
 
 Each subagent has its own tool context (a shallow copy of the main chat's state dictionary): pressing Stop in the main
 chat must not stop a background subagent's tools, and a subagent's Stop must not affect the main chat. Permission
-questions go to the main chat's interface with the subagent's name (one at a time).
+questions go to the parent first (alice/child_permissions.py): in yolo they pass, in auto the main chat's model decides,
+otherwise (or when no model answers) they go to the main chat's interface with the subagent's name (one at a time).
 """
 
 from __future__ import annotations
@@ -60,10 +61,13 @@ class Sub:
 
 class SubUI:
     """The subagent's interface: model and tool events are not written to the main screen, only the status is updated.
-    Permission questions go to the main chat's interface under the subagent's name."""
+    Permission questions go to the parent agent (its mode or its model decides), else to the main chat's interface
+    under the subagent's name."""
 
-    def __init__(self, sub: Sub, parent_ui: Any, publish: Callable[[dict[str, Any]], Any] | None):
-        self.sub, self.parent_ui, self.publish = sub, parent_ui, publish
+    def __init__(self, sub: Sub, parent_ui: Any, publish: Callable[[dict[str, Any]], Any] | None,
+                 parent: Any = None):
+        self.sub, self.parent_ui, self.publish, self.parent = sub, parent_ui, publish, parent
+        self.parent_note = ""  # the parent's reason for its last answer (alice/child_permissions.py)
         self._last = 0.0
 
     def __getattr__(self, name: str):
@@ -90,6 +94,12 @@ class SubUI:
             self.changed()
 
     def ask_permission(self, name: str, summary: str, risk: str) -> str:
+        from alice import child_permissions
+
+        return child_permissions.answer(self.parent, self, f"subagent {self.sub.id} · {self.sub.label}",
+                                        self.sub.prompt, name, summary, risk, lambda: self._ask_user(name, summary, risk))
+
+    def _ask_user(self, name: str, summary: str, risk: str) -> str:
         ask = getattr(self.parent_ui, "ask_permission", None)
         if ask is None:
             return "n"
@@ -158,7 +168,7 @@ def _make_ui(sub: Sub, parent: Any, ctx: ToolContext) -> SubUI:
             bus.publish({**ev, "sid": sid})
     else:
         publish = getattr(parent_ui, "publish", None)
-    return SubUI(sub, parent_ui, publish)
+    return SubUI(sub, parent_ui, publish, parent=parent)
 
 
 def start(parent: Any, ctx: ToolContext, prompt: str, kind: str = "", label: str = "", background: bool = False,
