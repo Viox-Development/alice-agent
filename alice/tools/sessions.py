@@ -46,6 +46,22 @@ class Session(Tool):
         "fork": {"type": "boolean", "description": "start: give this conversation's history to the new conversation. "
                                                    "Default false."},
         "id": {"type": "string", "description": "message/stop: session id (from the list output)."},
+        "model": {"type": "string", "description": "start/handoff: the task's model. Prefer small, medium or large: a "
+                                                   "model of your own family, small for mechanical work, medium for "
+                                                   "ordinary code and writing, large for hard design, debugging or "
+                                                   "review. auto (best for the job in any family) or provider:model "
+                                                   "only when another family is clearly better or the user asked. "
+                                                   "Empty: your model."},
+        "permission_mode": {"type": "string", "enum": ["plan", "ask", "auto", "yolo"],
+                            "description": "start/handoff: the task's permission mode, at most as permissive as yours "
+                                           "(plan: read only, e.g. research). Its permission questions come to you "
+                                           "first. Empty: yours."},
+        "thinking": {"type": "string", "enum": ["off", "low", "medium", "high", "xhigh", "max", "default"],
+                     "description": "start/handoff: the task's thinking level. Empty: yours."},
+        "cwd": {"type": "string", "description": "start/handoff: the task's working folder, inside yours (relative or "
+                                                 "absolute). Empty: yours."},
+        "worktree": {"type": "boolean", "description": "start/handoff: run the task in a new git worktree on its own "
+                                                       "branch; the result says the branch."},
     }, ["action"])
     risk = WRITE
 
@@ -56,7 +72,8 @@ class Session(Tool):
         return f"{args.get('action')} {args.get('title') or args.get('id') or ''}".strip()
 
     def run(self, ctx: ToolContext, action: str, prompt: str = "", title: str = "", fork: bool = False,
-            id: str = "") -> ToolResult:  # noqa: A002
+            id: str = "", model: str = "", permission_mode: str = "", thinking: str = "", cwd: str = "",  # noqa: A002
+            worktree: bool = False) -> ToolResult:
         api = ctx.state.get("sessions")
         if api is None:
             raise ToolError("a separate session can only be started in the ALICE app")
@@ -92,16 +109,25 @@ class Session(Tool):
         handoff = action == "handoff"
         prompt = prompt.strip()
         title = (title.strip() or prompt.splitlines()[0].strip())[:80]  # a blank title would leave the sidebar empty
-        sid, err = api.start(prompt, title, fork or handoff)
+        from alice import subagents
+
+        opts = subagents.Options(model=str(model or "").strip(), permission_mode=str(permission_mode or "").strip(),
+                                 thinking=str(thinking or "").strip(), cwd=str(cwd or "").strip(), worktree=bool(worktree))
+        if opts == subagents.Options():
+            sid, err = api.start(prompt, title, fork or handoff)  # an API from before #1059 (tests' fakes) takes no opts
+        else:
+            sid, err = api.start(prompt, title, fork or handoff, opts)
         if err:
             raise ToolError(err)
+        setup = [str(x) for x in getattr(api, "last_setup", None) or []]
         tail = (" Leave this job here; go back to the user's new request." if handoff else
                 " When it's done, its result comes to this chat as a '[Session finished]' message; you can continue without waiting.")
         # The user sees this task's row (title and live state) over your next line: that line only says, naturally,
         # what you are doing now and that you'll tell them when it's ready, like a person who hands work to a colleague.
         tail += (" Now tell the user in one short, natural line what you started and that you'll let them know when "
                  "it's ready (not the task's id); then end your turn, or answer anything else they asked.")
-        return ToolResult(f"{START_HEAD}{sid} ('{title}'). It shows in the sidebar.{tail}")
+        how = f" Set up: {'; '.join(setup)}." if setup else ""
+        return ToolResult(f"{START_HEAD}{sid} ('{title}'). It shows in the sidebar.{how}{tail}")
 
 
 TOOLS: list[Tool] = [Session()]
