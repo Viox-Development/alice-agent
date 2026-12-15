@@ -503,7 +503,22 @@ renderPc = function () {
   name.id = "pcName";
   pcHead.append(name);
   if (mode) pcHead.appendChild(mode);
-  box.after(pcHead);
+  // the chat's settings (permission mode, model, effort): here, not over the chat box, so the chat stays as lean as
+  // Duet's and the controls for the computer stay on its own screen (#983)
+  const set = el("div", "dm-set");
+  set.append(el("h3", "dm-sub", _("This chat")), Object.assign(el("div", "dm-chips"), { id: "dmChips" }));
+  box.after(set);
+  set.after(pcHead);
+  drawChips();
+};
+const _dmDrawChips = drawChips;
+// eslint-disable-next-line no-func-assign
+drawChips = function () {
+  const chips = $("#chips");
+  _dmDrawChips();
+  const kept = $("#dmChips");
+  if (kept) kept.replaceChildren(...chips.children);
+  chips.replaceChildren();
 };
 function dmDrawSessions() {
   const box = $("#dmSess");

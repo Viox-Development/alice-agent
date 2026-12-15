@@ -137,6 +137,23 @@ def test_phone_archived_opens_the_tasks_marked_done_not_the_computer_screen():
     assert 'dmWorkAct("unarchive"' in page_fn and '_("Mark as not done")' in page_fn
 
 
+def test_phone_chat_settings_live_on_the_sessions_screen_not_over_the_chat_box():
+    """#983: the phone chat showed the permission mode ("ask before doing something on the computer"), model and effort
+    pills over the box; Duet's chat is lean, so they sit on Sessions and the computer now."""
+    from alice.app.server import STATIC
+
+    js = (STATIC / "dm.js").read_text(encoding="utf-8")
+    css = (STATIC / "dm.css").read_text(encoding="utf-8")
+    pc = js[js.index("renderPc = function ()"):js.index("function dmDrawSessions()")]
+    # the sessions screen gets a "This chat" row of the same pills, before the computer's part
+    assert '_("This chat")' in pc and '"dmChips"' in pc and "set.after(pcHead)" in pc and "drawChips()" in pc
+    # every drawing of the pills moves them there and leaves the chat's row empty (#chips:empty hides it)
+    draw = pc[pc.index("drawChips = function ()"):]
+    assert "_dmDrawChips()" in draw and 'kept.replaceChildren(...chips.children)' in draw
+    assert "chips.replaceChildren()" in draw
+    assert "body.dm #chips:empty { display: none; }" in css and "body.dm .dm-chips .chip" in css
+
+
 def test_a_local_skin_in_static_duet_replaces_our_stylesheet_and_icons(monkeypatch, tmp_path):
     # static/duet/head-<page>.html takes the place of alice-ui.css; skin-icons.json gives each icon span its glyph
     from alice.app import server
