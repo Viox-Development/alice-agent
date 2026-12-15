@@ -150,11 +150,19 @@ def make_agent_runner(cfg: Config, cwd: Path | None = None) -> Callable[[str], s
 
 
 class Core:
+    cloud = False  # True on the server (set in __init__; tests that skip __init__ get the PC)
+
     def __init__(self, cfg: Config, store: Store | None = None, monitors: list[Monitor] | None = None,
                  notifier: Notifier | None = None, rules: RuleSet | None = None, tasks: TaskStore | None = None,
                  decider=None, run_agent: Callable[[str], str] | None = None,
-                 restart: Callable[[], None] | None = None, standing=None):
+                 restart: Callable[[], None] | None = None, standing=None, host: str | None = None):
         self.cfg = cfg
+        # On the server (host "cloud", #1050) the core runs only what doesn't need a PC: feeds, rules, scheduled jobs,
+        # standing tasks, mail, memory care, PR watch. The PC's monitors, game and voice prep, the welcome back,
+        # KAIROS and the self-update (the server is updated by its deploy) are left out.
+        from alice import hosts
+
+        self.cloud = hosts.is_cloud(host if host is not None else hosts.this_host())
         c = cfg.data.get("core", {})
         self.interval = float(c.get("interval", 15))
         self.voice = "off"  # written to core-state.json: "listening" (microphone is being listened to), "no-mic", "off"
@@ -169,8 +177,8 @@ class Core:
         self.notifier = notifier or Notifier(self.store, lambda: self.modes.policy,
                                              desktop=bool(c.get("desktop_notifications", True)))
         if monitors is None:
-            monitors = [self.pc]
-            export = cfg.data.get("watch", {}).get("export_path", "")
+            monitors = [] if self.cloud else [self.pc]
+            export = "" if self.cloud else cfg.data.get("watch", {}).get("export_path", "")
             if export:
                 from alice.health.watch import WatchMonitor
 
@@ -182,11 +190,11 @@ class Core:
 
             monitors.append(FeedMonitor(self.notifier.send, run_agent, cfg, decider=decider,
                                         emit=lambda s: self.store.add_event("info", s, topic="feed")))
-            if c.get("net_watch", True):
+            if c.get("net_watch", True) and not self.cloud:
                 from alice.core.watchdogs import NetWatch
 
                 monitors.append(NetWatch(self.store, self.notifier.send))
-            if c.get("phone_notifications", True):
+            if c.get("phone_notifications", True) and not self.cloud:
                 from alice.home.phone_watch import PhoneWatch
 
                 monitors.append(PhoneWatch(self.notifier.send, mode=lambda: self.modes.current))
@@ -270,7 +278,8 @@ class Core:
             self.store.add_many(rows, now)
         self._update_mode(now)
         try:
-            self.game_health.check(self.modes.current, now)
+            if not self.cloud:
+                self.game_health.check(self.modes.current, now)
         except Exception as e:  # noqa: BLE001 - the watchdog must not stop the tick
             self.store.add_event("error", _("game health check failed"), repr(e)[:300], topic="core")
         for hook in self.hooks:
@@ -281,26 +290,31 @@ class Core:
         # The steps are independent: when one (a broken rule, a locked file) failed on every tick, the rest
         # (tasks, update, state file) never ran; once the state file got stale, the app thought the core was off.
         # The same error is written once a day.
-        steps: tuple[tuple[str, Callable[[], Any]], ...] = (
+        steps: list[tuple[str, Callable[[], Any]]] = [
             (_("loading the rule/task files"), self._reload_if_changed),
             (_("rule evaluation"), lambda: self.engine.evaluate(now)),
             (_("scheduled tasks"), lambda: self._run_due(now)),
             (_("tasks"), lambda: self.standing.tick(now)),
-            (_("update check"), lambda: self._maybe_update(now)),
+        ]
+        if not self.cloud:
+            steps.append((_("update check"), lambda: self._maybe_update(now)))
+        steps += [
             (_("memory job"), self._maybe_memory),
             (_("PR watch"), lambda: self._maybe_prwatch(now)),
-        )
+        ]
         for name, step in steps:
             try:
                 step()
             except Exception as e:  # noqa: BLE001 - a step must not stop the tick
                 self._step_error(name, e)
         try:
-            self.greeter.tick()
+            if not self.cloud:
+                self.greeter.tick()
         except Exception as e:  # noqa: BLE001 - the greeter must not stop the core
             self.store.add_event("error", _("greeting failed"), repr(e)[:300], topic="core")
         try:
-            self.kairos.tick()
+            if not self.cloud:
+                self.kairos.tick()
         except Exception as e:  # noqa: BLE001 - the watch must not stop the core
             self.store.add_event("error", _("KAIROS failed"), repr(e)[:300], topic="core")
         if now - self._last_prune > 3600:
@@ -323,7 +337,8 @@ class Core:
         except Exception:  # noqa: BLE001 - must not stop the core from starting
             pass
         try:
-            self.pc._procs()  # process names only; temperature/GPU queries wait for the first tick
+            if not self.cloud:
+                self.pc._procs()  # process names only; temperature/GPU queries wait for the first tick
         except Exception:  # noqa: BLE001
             pass
         self._update_mode(now)
@@ -345,6 +360,11 @@ class Core:
         # The mode is written on every tick so the interval calculations stay correct even while the service is off;
         # "off" is written at shutdown, but if that write is lost, the last mode must not last forever.
         self.store.add(MODE_KEY, text=mode, ts=now)
+        if self.cloud:  # no HUD or game on the server
+            if changed:
+                self.store.add_event("mode", _("Mode: {mode}", mode=_(MODE_NAMES.get(mode, mode))), severity="info",
+                                     topic="mode")
+            return
         try:  # every tick, so the HUD knows we are in a game even after a restart (games show only threats/warnings)
             from alice.hud import views
 
@@ -437,8 +457,10 @@ class Core:
                 (_("memory Dream"), mem.maybe_dream),  # daily, once enough conversation has built up
                 (_("calendar follow-ups"), lambda: calendar_followups(mem, self.cfg)),
             ]
+        cloud = self.cloud
+        if not cloud:
+            steps.append((_("voice mode latency report"), self._latency_report))
         steps += [
-            (_("voice mode latency report"), self._latency_report),
             (_("important e-mails"), self._important_mail),
             (_("health report"), self._health_report),
         ]
@@ -447,12 +469,14 @@ class Core:
                 (_("weekly summary"), lambda: self._weekly(mem)),
                 (_("e-mail dates"), lambda: self._mail_dates(mem)),
             ]
-        steps += [
-            (_("night cycle"), lambda: self._night(mem)),
-            (_("memory care"), self._kasa_care),
-            (_("anticipation"), lambda: self.anticipator.check()),
-            (_("morning prep"), self._morning),
-        ]
+        if not cloud:
+            steps.append((_("night cycle"), lambda: self._night(mem)))
+        steps.append((_("memory care"), self._kasa_care))
+        if not cloud:  # game prep and the spoken morning prep are for the PC
+            steps += [
+                (_("anticipation"), lambda: self.anticipator.check()),
+                (_("morning prep"), self._morning),
+            ]
         for name, fn in steps:
             try:
                 fn()
