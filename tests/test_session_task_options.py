@@ -230,3 +230,15 @@ def test_a_chat_that_is_not_a_task_still_asks_the_user(made, monkeypatch):
     asked = _no_user(st.chat, monkeypatch)
     st.chat.ui.ask_permission("edit", "a.py", "write")
     assert asked == ["edit"]
+
+
+def test_the_users_mode_switch_leaves_a_picked_mode_to_follow_its_parent(made):
+    st, _answers, _sent = made
+    st.chat.agent.permissions.mode = "yolo"
+    planned, _api = _start(st, permission_mode="plan")
+    plain, _api = _start(st, title="Other")
+    st.set_mode("ask")
+    assert planned.agent.permissions.mode == "plan"  # ALICE's pick for a read only task stays
+    assert plain.agent.permissions.mode == "ask"
+    st.set_mode("yolo")
+    assert planned.agent.permissions.mode == "plan"

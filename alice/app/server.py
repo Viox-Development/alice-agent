@@ -1623,11 +1623,16 @@ class AppState:
 
     def set_mode(self, mode: str) -> None:
         """The permission mode belongs to the user: every live chat gets it, the phone's chat and a chat left running in
-        the background too (they kept the mode they were opened with)."""
+        the background too (they kept the mode they were opened with). A task whose mode ALICE picked keeps it: it is
+        already capped by its parent's mode as that is now (#1059), so a lower mode reaches it and a higher one doesn't
+        lift it past what ALICE picked."""
+        from alice.subagents import ChildPermissions
+
         with self._chats_lock:
             chats = [self.chat, *self.background.values()]
         for c in chats:
-            c.agent.permissions.mode = mode
+            if not isinstance(c.agent.permissions, ChildPermissions):
+                c.agent.permissions.mode = mode
 
     def adopt_choices(self, chat: Chat) -> None:
         """A chat the user writes to from the other device takes the choices the pills show (the front chat's model,
