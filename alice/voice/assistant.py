@@ -18,6 +18,7 @@ from typing import Any, Callable
 from alice.i18n import _, speech_language, speech_language_name
 from alice.tools.base import ToolResult
 from alice.voice.audio import Audio, Microphone
+from alice.voice.errors import describe
 from alice.voice.lang import correction
 from alice.voice.listen import (FOLLOW_MAX, PushToTalk, WakeWord, is_hush, is_yes, make_vad, strip_wake,
                                utterances)
@@ -695,7 +696,8 @@ class VoiceAssistant:
         try:
             text = self.stt.transcribe(audio)
         except STTError as e:
-            self.emit(_("could not understand: {error}", error=e))
+            voice_log(f"stt error: {e}")
+            self.emit(_("Speech recognition failed: {reason}", reason=describe(e)))
             return self._decide("stt_hata")
         self.emit(_("heard: {text}", text=text))
         self.decision.update(head=text, path="stt")
@@ -894,7 +896,9 @@ class VoiceAssistant:
                 self.emit(_("The Gemini live voice quota is used up; for an hour I'll carry on with the normal voice path (STT + model + TTS)."))
             else:
                 self._live_down = time.monotonic() + 300  # carry on with the normal path for 5 min
-                self.emit(_("Live voice could not open: {error}", error=e))
+                # the raw error is in the voice_log line above; the screen gets what happened and what to do
+                self.emit(_("Live voice could not open: {reason} For 5 minutes I'll use the normal voice path.",
+                            reason=describe(e)))
             return False
         finally:
             self._live_q = None
@@ -1016,7 +1020,8 @@ class VoiceAssistant:
             try:
                 heard = self.stt.transcribe(audio)
             except STTError as e:
-                self.emit(_("could not understand: {error}", error=e))
+                voice_log(f"stt error: {e}")
+                self.emit(_("Speech recognition failed: {reason}", reason=describe(e)))
                 return
             # The sentence was already accepted (woken, follow-up window or push-to-talk): a transcript without
             # "Alice" is the request itself. It used to be dropped, so a follow-up or push-to-talk sentence got no

@@ -317,14 +317,17 @@ def test_another_speakers_voice_is_dropped_before_transcription(quiet_voice_log)
     assert any("someone else spoke" in line for line in quiet_voice_log)
 
 
-def test_stt_failure_is_recorded():
+def test_stt_failure_is_recorded(quiet_voice_log):
     stt = FakeSTT(error=STTError("Groq: 503"))
     va, agent, _sp, _seen = make_va(stt)
     emitted = []
     va.emit = emitted.append
     va.handle_audio(speech(1.0), direct=True)
     assert va.decision["reason"] == "stt_hata" and agent.turns == []
-    assert any("503" in e for e in emitted)
+    # a sentence for the screen (#1047), the engine's own text for voice.log
+    assert emitted == ["Speech recognition failed: the service had an error on its side. This usually passes; try "
+                       "again in a little while."]
+    assert "stt error: Groq: 503" in quiet_voice_log
 
 
 def test_noise_transcript_is_not_answered():
