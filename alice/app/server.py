@@ -568,6 +568,7 @@ class Chat:
         self.ctx = ToolContext(cwd=cwd, config=app.cfg, router=self.router, decider=app.decider, emit=self.ui.info)
         self.agent = Agent(app.cfg, self.router, list(app.tools), self.ctx, Permissions(mode), self.ui, app.decider)
         self.ui.agent = self.agent
+        self.agent.can_resume = True  # AppState.resumer continues after a short usage limit (alice/limitwait.py)
         self.ctx.state["set_cwd"] = lambda path: app.set_cwd(path, self)  # github clone tool changes the folder
         self.ctx.state["publish"] = app.bus.publish  # live update for team panel
         self.ctx.state["teams"] = app.teams  # projects belong to all chats
@@ -596,6 +597,10 @@ class Chat:
         self.agent.on_compact = lambda old: sess.archive(self.sid, old)  # keep summarized messages on screen
         self.queued = False
         self.abandoned = False  # unstoppable job: thread abandoned, no longer saves or writes to the UI
+        # How the last turn ended (done | step_limit | budget | denied | error | stopped) and its answer: a task's end
+        # is reported to the chat that started it with this, not guessed from the history (#966).
+        self.outcome, self.last_final, self.last_error = "", "", ""
+        self.last_step = time.time()  # when it last did something: a "running" task silent for hours is shown as such
         self._jobs: queue.Queue = queue.Queue()
         self._thread = threading.Thread(target=self._work, daemon=True, name=f"alice-chat-{self.sid[-6:]}")
         self._thread.start()
@@ -609,6 +614,7 @@ class Chat:
         self.ctx.state["session_id"] = sid
 
     def save(self) -> None:
+        self.last_step = time.time()
         if not self.abandoned and self.sid not in getattr(self.app, "deleted_sids", ()):
             from alice import subagents
             from alice.tools import workflow
@@ -751,11 +757,33 @@ def fork_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
+def _ago(seconds: float) -> str:
+    seconds = max(0, int(seconds))
+    if seconds < 90:
+        return f"{seconds} s"
+    if seconds < 5400:
+        return f"{seconds // 60} min"
+    return f"{seconds / 3600:.1f} h"
+
+
+OUTCOME_TEXT = {  # how a task's turn ended, as the session tool and the parent chat read it
+    "done": "finished",
+    "step_limit": "stopped at the step limit, the work is not done",
+    "budget": "stopped at the turn token budget, the work is not done",
+    "denied": "stopped after refused actions, the work is not done",
+    "error": "stopped on an error (no model could answer), the work is not done",
+    "stopped": "stopped by hand",
+    "limit": "stopped at a short usage limit; it continues by itself when the limit resets",
+}
+QUIET_AFTER = 15 * 60  # s: a running task with no step for this long is shown as possibly stuck
+
+
 class SessionsAPI:
     """Detached sessions initiated by a chat (session tool)."""
 
     def __init__(self, app: "AppState", chat: "Chat"):
         self.app, self.chat = app, chat
+        self.last_send = ""  # what message() did: the session tool tells the model
 
     def start(self, prompt: str, title: str, fork: bool) -> tuple[str, str]:
         app, parent = self.app, self.chat
@@ -783,20 +811,60 @@ class SessionsAPI:
         app.bus.publish({"type": "sessions"})
         return sid, ""
 
+    def _ids(self) -> list[str]:
+        """Sessions started from this chat: this run's list, and the tasks whose meta names this chat as parent (the
+        list in memory is lost when the app restarts)."""
+        ids = list(self.chat.ctx.state.get("linked_sessions", []))
+        for sid, m in sess.load_meta().items():
+            t = m.get("task") if isinstance(m, dict) else None
+            if isinstance(t, dict) and t.get("parent") == self.chat.sid and sid not in ids:
+                ids.append(sid)
+        return ids
+
+    def state_of(self, sid: str) -> str:
+        """running (with how long it has been quiet), or how it ended."""
+        live = self.app.find_chat(sid)
+        if live is not None and live.busy:
+            quiet = time.time() - live.last_step
+            if quiet >= QUIET_AFTER:
+                return (f"running, but no step for {_ago(quiet)}: it may be stuck or waiting for an answer "
+                        "(action=stop stops it)")
+            return "running"
+        outcome = live.outcome if live is not None and live.outcome else ""
+        if not outcome:
+            t = (sess.load_meta().get(sid) or {}).get("task")
+            outcome = str(t.get("outcome") or "") if isinstance(t, dict) else ""
+        return OUTCOME_TEXT.get(outcome, "finished/idle")
+
     def linked(self) -> list[dict[str, str]]:
         meta = sess.load_meta()
         rows = []
-        for sid in self.chat.ctx.state.get("linked_sessions", []):
-            live = self.app.find_chat(sid)
-            state = "running" if live is not None and live.busy else "finished/idle"
-            rows.append({"id": sid, "title": str((meta.get(sid) or {}).get("title") or ""), "state": state})
+        for sid in self._ids():
+            rows.append({"id": sid, "title": str((meta.get(sid) or {}).get("title") or ""), "state": self.state_of(sid)})
         return rows
 
     def message(self, sid: str, text: str) -> str:
-        if sid not in self.chat.ctx.state.get("linked_sessions", []):
+        if sid not in self._ids():
             return "no such session was started from this chat"
+        live = self.app.find_chat(sid)
+        before = self.state_of(sid)
         ok, err = self.app.send(text, sid=sid)
-        return "" if ok else (err or "could not send")
+        if not ok:
+            return err or "could not send"
+        self.last_send = ("it was running: the message joins its current work" if live is not None and live.busy
+                          else f"it had {before}; it started a new turn with this message and its result comes here "
+                               "when it ends")
+        return ""
+
+    def stop(self, sid: str) -> str:
+        """Stop a session started from this chat (the same as its Stop button). "" if stopped, else why not."""
+        if sid not in self._ids():
+            return "no such session was started from this chat"
+        live = self.app.find_chat(sid)
+        if live is None or not live.busy:
+            return f"it is not running ({self.state_of(sid)})"
+        self.app.stop(sid)
+        return ""
 
 
 class AppState:
@@ -836,6 +904,12 @@ class AppState:
         self.restart_hook: Any = None  # when running inside host (alice/app/host.py), this is the host restart hook
         self._update_lock = threading.Lock()
         self._update_stop = threading.Event()  # stop background update loop on shutdown
+        from alice.limitwait import Resumer
+
+        # Chats and tasks stopped by a short (5-hour) usage limit continue by themselves after it resets (#966).
+        self.resumer = Resumer(lambda sid, text: self.send(text, sid=sid, background=True)[0],
+                               busy=lambda sid: bool((c := self.find_chat(sid)) is not None and c.busy),
+                               on_done=self._resume_done)
         self._update_waits = (10.0, 60.0)  # initial check, subsequent rounds (s)
         self._stt = None
         # MCP servers (npx launched ones can be slow) should not block the UI. Servers belong to the app, not chat:
@@ -966,6 +1040,13 @@ class AppState:
             cwd = (sess.saved_cwd(sid) if loaded else None) or self.ctx.cwd
             chat = Chat(self, cwd, self.agent.permissions.mode, sid=sid,
                         messages=loaded[1] if loaded else [])
+            # A task chat reopened from disk still reports to the chat that started it: after a "message" to a
+            # finished task (or an app restart) its next result used to go nowhere (#966).
+            meta = sess.load_meta().get(sid) or {}
+            task = meta.get("task") if isinstance(meta, dict) else None
+            if isinstance(task, dict) and task.get("parent") and task["parent"] != sid:
+                chat.ctx.state["report_to"] = task["parent"]
+                chat.ctx.state["report_title"] = str(meta.get("title") or sid)
             self.background[sid] = chat
             return chat
 
@@ -1166,6 +1247,7 @@ class AppState:
             return self._builtin
 
     def shutdown(self) -> None:
+        self.resumer.stop()
         if self._builtin is not None:
             try:
                 self._builtin.stop()
@@ -1437,6 +1519,8 @@ class AppState:
         ("agent", "taint_guard"): (True, False),
         ("agent", "search_grounding"): (True, False),
         ("agent", "turn_token_budget"): (0, 200_000, 500_000, 1_000_000, 2_000_000),
+        ("agent", "max_steps"): (80, 150, 300, 500),
+        ("agent", "session_max_steps"): (200, 400, 800, 1500),
         ("greeting", "enabled"): (True, False),
         ("greeting", "away_minutes"): (60, 90, 120, 180),
         ("gmail", "notify"): (True, False),
@@ -1981,9 +2065,11 @@ class AppState:
                         env={"ALICE_RESTARTED": ""})
 
     def watch_updates(self, first: Any = None) -> None:
-        """Periodic background update check; notifies UI when an update is found."""
+        """Periodic background update check; notifies UI when an update is found. Also starts the planned
+        usage-limit resumes (alice/limitwait.py): both run only in the real app, not in tests."""
         from alice import updater
 
+        self.resumer.start()
         if updater.settings(self.cfg).get("mode") == "off":
             return
         self.update = first
@@ -2182,6 +2268,8 @@ class AppState:
              background: bool = False) -> tuple[bool, str | None]:
         """background: a result of ALICE's own background work, not something the user typed."""
         chat = self.chat if not sid or sid == self.chat.sid else self.chat_for(sid)
+        if chat is not None and not background:
+            self.resumer.cancel(chat.sid)  # the user writes to a chat waiting for a usage limit: they take over
         if chat is None:
             return False, _("the limit of {n} background chats is reached; try again when one finishes",
                             n=self.MAX_BACKGROUND)
@@ -2448,10 +2536,62 @@ class AppState:
         if not parent or parent == chat.sid or chat.agent.cancel.is_set() or chat.abandoned:
             return  # never to itself: its own report would start a turn whose end reports again
         final = next((m.get("content") for m in reversed(chat.agent.messages)
-                      if m.get("role") == "assistant" and isinstance(m.get("content"), str) and m["content"].strip()), "")
+                      if m.get("role") == "assistant" and isinstance(m.get("content"), str) and m["content"].strip()),
+                     "") or chat.last_final
         title = chat.ctx.state.get("report_title") or chat.sid
-        text = f"[Session finished] '{title}' ({chat.sid}):\n{(final or '(no answer)')[:3000]}"
+        outcome = chat.outcome or "done"
+        how = "" if outcome == "done" else f" {OUTCOME_TEXT.get(outcome, outcome)}"
+        if chat.last_error:
+            how += f" ({chat.last_error[:300]})"
+        # Every end is reported (done, step limit, budget, refused actions, provider or unexpected error), with how it
+        # ended: a task that stopped half done used to look the same as a finished one, or not report at all.
+        text = f"[Session finished] '{title}' ({chat.sid}){how}:\n{(final or '(no answer)')[:3000]}"
         threading.Thread(target=self.deliver, args=(parent, text), daemon=True, name="alice-report").start()
+
+    def _plan_resume(self, chat: Chat, reset: float) -> None:
+        """Plan the automatic "continue" after a short usage limit and show it in the chat as a card with Continue
+        now / Cancel (alice/limitwait.py)."""
+        from alice import work
+
+        at = self.resumer.plan(chat.sid, reset)
+        try:
+            row = work.add_card(chat.sid, len(chat.agent.messages), "resume",
+                                {"at": int(at), "reset": int(reset)})
+            chat.ui.publish({"type": "card", "card": row})
+        except OSError:
+            pass  # the plan still runs; only the card is missing
+
+    def resume_answer(self, sid: str, action: str) -> bool:
+        """The resume card's buttons: "now" continues at once, "cancel" drops the plan. The card shows the result
+        through _resume_done."""
+        if action == "now":
+            return self.resumer.now(sid)
+        if action == "cancel":
+            return self.resumer.cancel(sid)
+        return False
+
+    def _resume_done(self, sid: str, how: str) -> None:
+        """A planned resume ended (continued / cancelled): its card in the chat says so instead of offering buttons."""
+        from alice import work
+
+        label = _("Continued") if how == "continued" else _("Cancelled")
+        try:
+            open_cards = [c for c in work.feed_for(sid) if c.get("kind") == "resume" and not c.get("answer")]
+            for c in open_cards:
+                row = work.answer_card(str(c["id"]), label)
+                if row is not None:
+                    self.bus.publish({"type": "card", "card": row, "sid": sid})
+        except OSError:
+            pass  # only the card's look; the plan itself is done
+
+    def _note_outcome(self, chat: Chat) -> None:
+        """A task chat keeps how its last turn ended in its meta, for the session tool after the chat was closed."""
+        try:
+            t = (sess.load_meta().get(chat.sid) or {}).get("task")
+            if isinstance(t, dict) and chat.outcome and t.get("outcome") != chat.outcome:
+                sess.set_meta(chat.sid, task={**t, "outcome": chat.outcome})
+        except OSError:
+            pass  # best effort: the live chat still knows its outcome until it is closed
 
     def _start_turn(self, chat: Chat, text: str, prompt: str, images: list[str]) -> None:
         agent, pub = chat.agent, chat.ui.publish
@@ -2462,7 +2602,9 @@ class AppState:
                 pub({"type": "user", "text": text, "mi": len(agent.messages), "images": images[:6]})
                 pub({"type": "busy", "value": True})
                 start = len(agent.messages)
-                agent.run_turn(prompt, images=images or None)
+                chat.outcome, chat.last_final, chat.last_error = "", "", ""
+                chat.last_final = agent.run_turn(prompt, images=images or None) or ""
+                chat.outcome = agent.halt_reason or ("stopped" if agent.cancel.is_set() else "done")
                 if prompt != text:  # for custom commands, display what the user actually typed (not injected text)
                     for m in agent.messages[start:]:
                         if m.get("role") == "user" and not m.get("_image") and not m.get("_steer"):
@@ -2470,12 +2612,16 @@ class AppState:
                             break
             except Exception as e:  # noqa: BLE001 - errors within thread should not crash the app
                 chat.ui.publish({"type": "info", "text": _("unexpected error: {error}", error=e)})
+                chat.outcome, chat.last_error = "error", f"{type(e).__name__}: {e}"
                 log_error()
             finally:
                 try:
                     chat.save()
                 except OSError:
                     pass  # saving is best effort when the turn ends
+                self._note_outcome(chat)
+                if chat.outcome == "limit" and agent.limit_reset and not chat.abandoned:
+                    self._plan_resume(chat, agent.limit_reset)
                 # If turn ended before taking an incoming message (error, step limit), do not lose message: start
                 # a new turn in the same chat. Must decide before chat closes: when background chat closed in _finished,
                 # jobs queued to it never ran. Pending messages are discarded if user clicked Stop.
@@ -2863,9 +3009,12 @@ def make_handler(state: AppState):
                 from alice import work
 
                 archived = (q.get("archived") or [""])[0] == "1"
-                return self._json({"tasks": work.list_tasks(sess.load_meta(), set(state.running()), sess.sessions_dir(),
-                                                            archived),
-                                   "suggested": work.list_suggestions()})
+                meta, running = sess.load_meta(), set(state.running())
+                # Tasks marked done in the last 3 days stay reachable, so a wrong click can be undone (#966).
+                recent = [t for t in work.list_tasks(meta, running, sess.sessions_dir(), True)
+                          if t["state"] == "done" and time.time() - float(t["archived"] or 0) < 3 * 86400][:8]
+                return self._json({"tasks": work.list_tasks(meta, running, sess.sessions_dir(), archived),
+                                   "suggested": work.list_suggestions(), "done": recent})
             if u.path.startswith("/api/kasa/"):
                 # The Memory page: ALICE's beyin vault (alice/kasa.py)
                 from alice import kasa
@@ -3100,6 +3249,11 @@ def make_handler(state: AppState):
                 if p == "/api/feed/answer":
                     from alice import work
 
+                    found = work.card(str(d.get("id") or ""))
+                    if found is not None and found.get("kind") == "resume":
+                        # the plan decides what the card shows (_resume_done); a plan already gone changes nothing
+                        ok = state.resume_answer(str(found.get("sid") or ""), str(d.get("action") or ""))
+                        return self._json({"ok": ok, **({} if ok else {"error": _("nothing is waiting any more")})})
                     row = work.answer_card(str(d.get("id") or ""), str(d.get("choice") or ""))
                     if row is None:
                         return self._json({"ok": False, "error": _("no such card")}, 404)

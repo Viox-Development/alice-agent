@@ -62,7 +62,8 @@ def test_cloudflare_first_flux2_gets_a_form_with_the_size(account):
 
     pic = imagegen.generate(Cfg({"cloudflare": ["t1"], "gemini": ["g1"]}), "  a  red boat ", "16:9",
                             client=client(handler))
-    assert pic.provider == "cloudflare" and pic.data == PNG
+    # the 4x4 answer is cut to the asked 16:9 shape (#966)
+    assert pic.provider == "cloudflare" and (pic.width, pic.height) == (4, 2) and pic.note == "cut from 4x4 to 4x2 for 16:9"
     assert "/accounts/acc1/ai/run/@cf/black-forest-labs/flux-2-klein-4b" in str(seen[0].url)
     body = seen[0].content.decode("latin-1")
     assert seen[0].headers["content-type"].startswith("multipart/form-data")
@@ -160,12 +161,14 @@ def test_the_tool_shows_the_picture_and_lists_it_in_create(account, tmp_path, mo
     recorded = []
     monkeypatch.setattr(work, "record_created", lambda files, sid="": recorded.extend(files))
     model = "@cf/black-forest-labs/flux-1-schnell"
-    monkeypatch.setattr(imagegen, "generate", lambda cfg, p, a, refs, **k: imagegen.Picture(PNG, ".png", "cloudflare", model))
+    monkeypatch.setattr(imagegen, "generate", lambda cfg, p, a, refs, **k: imagegen.Picture(
+        PNG, ".png", "cloudflare", model, 4, 2, "cut from 4x4 to 4x2 for 16:9"))
     cfg = Cfg({}, {"folder": str(tmp_path)})
     cfg.agent = {}
     ctx = ToolContext(cwd=tmp_path, config=cfg)
     r = GenerateImage().run(ctx, "a boat", "16:9")
-    assert r.files and r.files == recorded and r.images and "square" in r.text
+    assert r.files and r.files == recorded and r.images and "Size: 4x2 (cut from 4x4 to 4x2 for 16:9)" in r.text
+    assert "not seen" not in r.text
     monkeypatch.setattr(imagegen, "generate", lambda *a, **k: (_ for _ in ()).throw(imagegen.ImageError("no quota")))
     with pytest.raises(ToolError, match="no quota"):
         GenerateImage().run(ctx, "a boat")
@@ -187,7 +190,68 @@ def test_the_tool_reads_a_list_sent_as_json_text(tmp_path, monkeypatch):
     ctx = ToolContext(cwd=tmp_path, config=cfg)
     GenerateImage().run(ctx, "night", images=json.dumps([str(ref)]))
     GenerateImage().run(ctx, "night", images=str(ref))
-    assert got == [[ref], [ref]]
+    # JSON typed with raw Windows backslashes is not valid JSON: it used to become one path inside the work folder
+    raw = '["' + str(ref) + '"]'
+    GenerateImage().run(ctx, "night", images=raw)
+    GenerateImage().run(ctx, "night", images=[raw])
+    assert got == [[ref], [ref], [ref], [ref]]
+
+
+def test_picture_paths_takes_every_shape_models_send():
+    from alice.tools.images import picture_paths
+
+    assert picture_paths(None) == [] and picture_paths("") == [] and picture_paths([]) == []
+    assert picture_paths(["a.png", "b.jpg"]) == ["a.png", "b.jpg"]
+    assert picture_paths('["a.png", "b.jpg"]') == ["a.png", "b.jpg"]
+    assert picture_paths(r'["C:\Users\x\night.jpg"]') == [r"C:\Users\x\night.jpg"]
+    assert picture_paths(r"['C:\a b.png']") == [r"C:\a b.png"]
+    assert picture_paths('"a.png"') == ["a.png"]
+    # every backslash a valid JSON escape: json.loads would turn them into control characters
+    assert picture_paths(r'["D:\new\renders\boat.png"]') == [r"D:\new\renders\boat.png"]
+    assert picture_paths(r'["D:\\pics\\a.png"]') == [r"D:\pics\a.png"]  # properly escaped JSON still works
+
+
+@pytest.mark.parametrize("size,aspect,want", [
+    ((1024, 1024), "16:9", (1024, 576)),   # FLUX.1 squares
+    ((1344, 768), "16:9", (1344, 756)),
+    ((1366, 768), "16:9", (1366, 768)),    # only rounding off: left alone
+    ((1376, 768), "16:9", (1365, 768)),
+    ((1000, 1000), "9:16", (562, 1000)),
+    ((800, 600), "1:1", (600, 600)),
+    ((800, 600), "4:3", (800, 600)),
+])
+def test_fit_aspect_cuts_the_middle_to_the_asked_shape(size, aspect, want):
+    buf = io.BytesIO()
+    Image.new("RGB", size, "green").save(buf, format="PNG")
+    pic = imagegen.checked(imagegen.Picture(buf.getvalue(), ".png", "x", "m"))
+    out = imagegen.fit_aspect(pic, aspect)
+    assert (out.width, out.height) == want
+    with Image.open(io.BytesIO(out.data)) as im:
+        real = im.size
+    assert real == want
+    assert bool(out.note) == (want != size)
+
+
+def test_fit_aspect_keeps_a_jpeg_a_jpeg():
+    buf = io.BytesIO()
+    Image.new("RGB", (1024, 1024), "green").save(buf, format="JPEG")
+    pic = imagegen.fit_aspect(imagegen.checked(imagegen.Picture(buf.getvalue(), ".png", "x", "m")), "16:9")
+    assert pic.ext == ".jpg" and pic.data[:3] == b"\xff\xd8\xff" and (pic.width, pic.height) == (1024, 576)
+
+
+def test_the_tool_says_so_when_no_preview_could_be_attached(tmp_path, monkeypatch):
+    from alice import work
+    from alice.tools import imaging
+    from alice.tools.base import ToolContext
+    from alice.tools.images import GenerateImage
+
+    monkeypatch.setattr(work, "record_created", lambda files, sid="": None)
+    monkeypatch.setattr(imagegen, "generate", lambda *a, **k: imagegen.Picture(PNG, ".png", "cloudflare", "m", 4, 4))
+    monkeypatch.setattr(imaging, "file_to_png_b64", lambda *a, **k: (_ for _ in ()).throw(OSError("broken")))
+    cfg = Cfg({}, {"folder": str(tmp_path)})
+    cfg.agent = {}
+    r = GenerateImage().run(ToolContext(cwd=tmp_path, config=cfg), "a boat")
+    assert not r.images and "you have not seen this picture" in r.text
 
 
 def test_antigravity_comes_first_through_the_proxy_and_takes_pictures(tmp_path):
@@ -206,7 +270,8 @@ def test_antigravity_comes_first_through_the_proxy_and_takes_pictures(tmp_path):
 
     cfg = Cfg({"cliproxy": ["local"], "cloudflare": ["t"]})
     pic = imagegen.generate(cfg, "make it green", aspect="16:9", refs=[ref], client=client(handler))
-    assert (pic.provider, pic.model, pic.data, pic.ext) == ("antigravity", "gemini-3.1-flash-image", PNG, ".png")
+    assert (pic.provider, pic.model, pic.ext) == ("antigravity", "gemini-3.1-flash-image", ".png")
+    assert (pic.width, pic.height) == (4, 2)  # cut to 16:9
     url, auth, body = seen[0]
     assert url == "http://127.0.0.1:8317/v1/chat/completions" and auth == "Bearer local"
     assert body["modalities"] == ["image", "text"] and body["image_config"] == {"aspect_ratio": "16:9"}
@@ -339,3 +404,30 @@ def test_pictures_to_send_make_the_tool_ask_after_external_content(tmp_path):
     ctx = SimpleNamespace(cwd=tmp_path, state={}, resolve=lambda p: tmp_path / p)
     assert Permissions._risky_after_untrusted(GenerateImage(), {"prompt": "x", "images": ["a.png"]}, "network", ctx)
     assert not Permissions._risky_after_untrusted(GenerateImage(), {"prompt": "x"}, "network", ctx)
+
+
+def test_an_edit_without_an_asked_shape_keeps_its_shape(tmp_path, monkeypatch):
+    from alice import work
+    from alice.tools.base import ToolContext
+    from alice.tools.images import GenerateImage
+
+    seen = []
+    monkeypatch.setattr(work, "record_created", lambda files, sid="": None)
+    monkeypatch.setattr(imagegen, "generate", lambda cfg, p, a, refs, **k: seen.append((a, k["exact"])) or
+                        imagegen.Picture(PNG, ".png", "cloudflare", "m", 4, 4))
+    cfg = Cfg({}, {"folder": str(tmp_path)})
+    cfg.agent = {}
+    ctx = ToolContext(cwd=tmp_path, config=cfg)
+    GenerateImage().run(ctx, "make the sky purple")
+    GenerateImage().run(ctx, "a boat", "16:9")
+    assert seen == [("1:1", False), ("16:9", True)]
+
+
+def test_fit_aspect_keeps_the_picture_when_cutting_fails(monkeypatch):
+    buf = io.BytesIO()
+    Image.new("RGB", (100, 50), "green").save(buf, format="PNG")
+    pic = imagegen.checked(imagegen.Picture(buf.getvalue(), ".png", "x", "m"))
+    data = pic.data
+    monkeypatch.setattr(imagegen, "_open_picture", lambda *a: (_ for _ in ()).throw(OSError("cannot write mode")))
+    out = imagegen.fit_aspect(pic, "1:1")
+    assert out.data == data and (out.width, out.height) == (100, 50) and not out.note

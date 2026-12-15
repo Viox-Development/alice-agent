@@ -2580,6 +2580,11 @@ paneRows = function () {
     rows.push({ key: "w:" + w.id, kind: run ? "run" : "ready", title: w.title || _("(untitled)"), ago: w.updated,
       group: run ? "now" : "later", meta: [run ? _("Working") : _("Ready for review"), w.summary || ""], work: w });
   }
+  // marked done in the last days: still listed, so a wrong click can be undone ("Mark as not done")
+  for (const w of WORK.done || []) {
+    rows.push({ key: "w:" + w.id, kind: "off", title: w.title || _("(untitled)"), ago: w.archived || w.updated,
+      group: "later", meta: [_("Done"), w.summary || ""], work: w, done: true });
+  }
   for (const g of WORK.suggested || []) {
     rows.push({ key: "s:" + g.id, kind: "idle", title: g.title, ago: g.ts, group: "later",
       meta: [_("Suggested"), g.why || ""], suggestion: g });
@@ -2597,8 +2602,12 @@ paneRow = function (r) {
   if (tick && (r.work || r.suggestion)) {
     const fresh = tick.cloneNode(true);
     tick.replaceWith(fresh);
-    fresh.setAttribute("aria-label", r.work ? _("Mark as done, {title}", { title: r.title }) : _("Start, {title}", { title: r.title }));
-    fresh.addEventListener("click", (e) => { e.stopPropagation(); if (r.work) dWorkDone(r.work); else dSuggestion(r.suggestion, "accept"); });
+    fresh.setAttribute("aria-label", r.done ? _("Mark as not done, {title}", { title: r.title })
+      : r.work ? _("Mark as done, {title}", { title: r.title }) : _("Start, {title}", { title: r.title }));
+    fresh.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (r.done) dWorkReopen(r.work); else if (r.work) dWorkDone(r.work); else dSuggestion(r.suggestion, "accept");
+    });
   }
   if (r.task) {
     const open = li.querySelector('[data-part="line-open"]');
@@ -2646,7 +2655,16 @@ async function dWorkAct(action, body, ok) {
   await loadWork();
   return r;
 }
-function dWorkDone(w) { return dWorkAct("archive", { id: w.id }, _("Marked as done")); }
+// A task still working is not quietly shown as finished (#966): ask, and stop it first if the user wants it done.
+async function dWorkDone(w) {
+  if (w.state === "running") {
+    if (!(await confirmDialog(_("The task is still working"), _("Stop \"{title}\" and mark it as done?", { title: w.title || _("(untitled)") }),
+      _("Stop and mark done")))) return null;
+    await api("/api/stop", { sid: w.id });
+  }
+  return dWorkAct("archive", { id: w.id }, _("Marked as done"));
+}
+function dWorkReopen(w) { return dWorkAct("unarchive", { id: w.id }, _("Marked as not done")); }
 async function dSuggestion(g, action) {
   const r = await dWorkAct(action, { id: g.id }, action === "accept" ? _("Started as a task") : "");
   if (r && action === "accept" && r.id) { DUET.pageTask = "w:" + r.id; drawPane(); }
@@ -2662,7 +2680,8 @@ dTaskMenu = function (anchor, r) {
       menuItem(m, IC.expand, _("Open the task"), "", () => taskPage(r));
       menuItem(m, IC.chat, _("Open the chat"), _("The task's own conversation"), () => { closeTaskPage(); resume(w.id); });
       if (w.state === "running") menuItem(m, IC.x, _("Stop"), "", () => api("/api/stop", { sid: w.id }).then(dWorkSoon));
-      menuItem(m, IC.check, _("Mark as done"), _("Goes to the archive"), () => dWorkDone(w));
+      if (r.done) menuItem(m, IC.reload, _("Mark as not done"), _("Back to the task list"), () => dWorkReopen(w));
+      else menuItem(m, IC.check, _("Mark as done"), _("Goes to the archive"), () => dWorkDone(w));
       menuItem(m, IC.trash, _("Delete"), "", async () => {
         if (!(await confirmDialog(_("Delete the task?"), _("\"{title}\" and its chat will be deleted.", { title: r.title }), _("Delete")))) return;
         const x = await api("/api/session/delete", { id: w.id });
@@ -2996,9 +3015,32 @@ function dSuggestCard(card) {
   return row;
 }
 
+// A short usage limit stopped the work: it goes on by itself at card.at (alice/limitwait.py), or now, or never
+function dResumeCard(card) {
+  const row = dCardRow(0, "d-card-tight");
+  row.dataset.card = card.id;
+  const c = el("div", "d-try rounded-card bg-fill-card");
+  c.dataset.cds = "Card";
+  const at = new Date((card.at || 0) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  c.append(el("p", "m-0 text-footnote text-secondary", _("Usage limit reached")),
+    el("p", "m-0 text-footnote text-primary d-try-title", _("Continuing by itself at {time}", { time: at })));
+  row.appendChild(c);
+  // the server answers the card when the plan ends (continued / cancelled): then it is a quiet line
+  if (card.answer) row.appendChild(el("div", "self-center px-sm text-footnote text-secondary d-choice", card.answer));
+  else {
+    const act = async (action) => {
+      const r = await api("/api/feed/answer", { id: card.id, action });
+      if (!r || r.ok === false) toast((r && r.error) || _("Didn't work"));
+    };
+    c.appendChild(dCardBtns([[_("Continue now"), () => act("now"), true], [_("Cancel"), () => act("cancel")]]));
+  }
+  return row;
+}
+
 // eslint-disable-next-line no-func-assign
 cardNode = function (card) {
   if (!card || !card.kind) return null;
+  if (card.kind === "resume") return dResumeCard(card);
   if (card.kind === "brief") return dBriefCard(card);
   if (card.kind === "tool") return dToolCard(card);
   if (card.kind === "suggestion") return dSuggestCard(card);

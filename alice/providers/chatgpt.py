@@ -36,6 +36,7 @@ import httpx
 from alice.i18n import _
 from alice.config import ProviderConfig, alice_home
 from alice.localhttp import LocalHTTPServer
+from alice.mediatype import sniff_b64
 from alice.providers.openai_compat import (_TOO_LARGE_HINTS, _TRANSPORT_ERRORS, ChatResult, OpenAICompatProvider,
                                            ProviderError, StreamCancelled, _transport_error, classify_error,
                                            normalize_message, redact_binary)
@@ -658,7 +659,7 @@ def _tool_output(c: Any) -> tuple[str, list[dict[str, Any]]]:
             if url:
                 imgs.append({"type": "input_image", "image_url": url})
         elif p.get("type") == "image" and isinstance(p.get("data"), str):  # MCP format
-            mime = p.get("mimeType") or "image/png"
+            mime = sniff_b64(p["data"]) or p.get("mimeType") or "image/png"
             imgs.append({"type": "input_image", "image_url": f"data:{mime};base64,{p['data']}"})
     if not texts and not imgs:
         return redact_binary(c), []

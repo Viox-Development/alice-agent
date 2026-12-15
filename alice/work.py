@@ -158,14 +158,15 @@ def list_tasks(meta: dict[str, dict[str, Any]], running: set[str], sessions_dir:
         t = m.get("task") if isinstance(m, dict) else None
         if not isinstance(t, dict):
             continue
-        if t.get("archived") and not include_archived:
+        # Marked done while still running (#966): it stays listed as running, not hidden as finished.
+        if t.get("archived") and not include_archived and sid not in running:
             continue
         f = sessions_dir / f"{sid}.json"
         try:
             updated = f.stat().st_mtime
         except OSError:
             updated = float(t.get("started") or 0)
-        state = "done" if t.get("archived") else "running" if sid in running else "ready"
+        state = "running" if sid in running else "done" if t.get("archived") else "ready"
         last, steps = "", 0
         try:
             data = json.loads(f.read_text(encoding="utf-8"))
@@ -179,7 +180,8 @@ def list_tasks(meta: dict[str, dict[str, Any]], running: set[str], sessions_dir:
             pass
         rows.append({"id": sid, "title": str(m.get("title") or m.get("auto_title") or ""), "parent": t.get("parent", ""),
                      "started": t.get("started") or 0, "updated": updated, "state": state, "steps": steps,
-                     "summary": " ".join(last.split())[:400], "archived": t.get("archived") or 0})
+                     "summary": " ".join(last.split())[:400], "archived": t.get("archived") or 0,
+                     "outcome": str(t.get("outcome") or "")})
     rows.sort(key=lambda r: r["updated"], reverse=True)
     return rows
 
@@ -253,6 +255,10 @@ def add_card(sid: str, after: int, kind: str, data: dict[str, Any]) -> dict[str,
         rows.append(row)
         _save("feed.json", rows[-MAX_FEED:])
         return row
+
+
+def card(cid: str) -> dict[str, Any] | None:
+    return next((r for r in _load("feed.json") if r.get("id") == cid), None)
 
 
 def answer_card(cid: str, choice: str) -> dict[str, Any] | None:

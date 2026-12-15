@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from alice.mediatype import data_url
+
 SKIP_DIRS = {"node_modules", ".git", "__pycache__", ".venv", "venv", ".alice", "dist", "build"}
 MAX_FILES = 200
 MAX_BYTES = 400_000
@@ -263,7 +265,7 @@ def _vision_chat(router, text: str, images: list[str], max_tokens: int = 1500) -
     role = f"design-vision-{id(text) % 100000}"
     router.role_overrides[role] = chain
     parts: list[dict[str, Any]] = [{"type": "text", "text": text}]
-    parts += [{"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b}"}} for b in images]
+    parts += [{"type": "image_url", "image_url": {"url": data_url(b)}} for b in images]
     try:
         res = router.chat(role, [{"role": "user", "content": parts}], temperature=0.3, max_tokens=max_tokens)
     except Exception:  # noqa: BLE001 - no vision model or error

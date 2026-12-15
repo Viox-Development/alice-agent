@@ -34,6 +34,7 @@ from typing import Any, Callable, Protocol
 
 from alice.config import Config, ProviderConfig, alice_home
 from alice.i18n import _
+from alice.mediatype import fix_messages, is_type_mismatch
 from alice.providers import context, menu, ranking, thinking
 from alice.providers.anthropic_api import THINKING_KEY
 from alice.providers.chatgpt import make_client
@@ -158,7 +159,8 @@ def estimate_tokens(messages: list[dict[str, Any]], tools: list[dict[str, Any]] 
     return int(chars / 3.5) + images * 1100
 
 
-NO_VISION_IMAGE = "[image: this model does not support images, skipped]"
+# The agent once described pictures it had never been given (#966): the note says plainly that it did not see one.
+NO_VISION_IMAGE = "[image: not shown to you, this model cannot see pictures; you have not seen it, so do not describe it]"
 # Saved chats (session files, archives, subagents, teams) leave images out to stay small. The model reads this when the
 # chat is opened again: it once read the line above and said the pictures "never reached it" (2026-12-14).
 SAVED_IMAGE = "[image: not kept when the chat was saved; open its file again (read_file) to look at it]"
@@ -1011,7 +1013,7 @@ class Router:
                                   f"~{self.size_limit[ref]}")
                     continue
                 vision = pc.supports_vision(model) and ref not in self.no_vision
-                msgs = clean_messages(messages if vision else strip_images(messages),
+                msgs = clean_messages(fix_messages(messages) if vision else strip_images(messages),
                                       gemini=is_gemini(pc), claude=pc.kind == "anthropic")
                 client = self.client(p)
                 # If the model lacks the selected level, use the nearest supported one (survives a model switch).
@@ -1219,6 +1221,10 @@ class Router:
                 self.cooldown_kind[account_key(provider)] = "quota"
             if daily:
                 self._save_cooldowns()
+            return
+        if e.kind == "bad_request" and images and is_type_mismatch(low):
+            # "specified using the image/png media type, but the image appears to be a image/jpeg image": the model
+            # can see, only the label was wrong (#966). That is no reason to drop every picture of the session.
             return
         if e.kind == "bad_request" and images and any(w in low for w in ("image", "vision", "multimodal", "modality")):
             # A model believed to support images rejected one: don't send it images this session, move to the next.
