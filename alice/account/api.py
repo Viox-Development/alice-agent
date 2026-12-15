@@ -9,7 +9,6 @@ threading HTTP server that only listens on the loopback address unless it is giv
 
 from __future__ import annotations
 
-import hashlib
 import json
 import secrets
 import ssl
@@ -43,8 +42,10 @@ class _Fail(Exception):
 
 def request_message(method: str, path: str, stamp: str, nonce: str, body: bytes) -> bytes:
     """What a device signs ("request") for each call. The nonce makes two identical calls in one second differ,
-    since an Ed25519 signature of the same message is always the same."""
-    return "\n".join([method.upper(), path, stamp, nonce, hashlib.sha256(body).hexdigest()]).encode()
+    since an Ed25519 signature of the same message is always the same. The body is signed as it is, after its
+    length, so nothing in it can pass for the lines before it."""
+    head = "\n".join([method.upper(), path, stamp, nonce, str(len(body))]).encode()
+    return head + b"\n" + body
 
 
 def sign_request(keys: crypto.DeviceKeys, method: str, path: str, body: bytes, now: float | None = None) -> dict:
