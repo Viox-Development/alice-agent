@@ -3075,7 +3075,7 @@ function autosize() {
   updateSend();
 }
 function updateSend() {
-  $("#sendBtn").disabled = !S.busy && !input.value.trim() && !S.attachments.length;
+  $("#sendBtn").disabled = !S.busy && !input.value.trim() && !S.attachments.length && !S.textFiles.length;
 }
 function drawAttachments() {
   const box = $("#attachments");
@@ -3088,11 +3088,24 @@ function drawAttachments() {
     a.append(img, x);
     box.appendChild(a);
   });
-  box.classList.toggle("has", S.attachments.length > 0);
+  S.textFiles.forEach((f, i) => {
+    const a = el("div", "att att-file");
+    a.title = f.name;
+    const x = el("button"); x.title = _("Remove"); x.setAttribute("aria-label", x.title); x.appendChild(svg(IC.x));
+    x.addEventListener("click", () => { S.textFiles.splice(i, 1); drawAttachments(); });
+    a.append(el("span", "att-name", f.name), x);
+    box.appendChild(a);
+  });
+  box.classList.toggle("has", S.attachments.length + S.textFiles.length > 0);
   updateSend();
 }
+// Picked, dropped or pasted files: images and text files both; anything else gets a message, not silence.
+function addFiles(files) {
+  return attachFiles(files, addImageFile, (f) => { S.textFiles.push(f); drawAttachments(); }, (msg) => toast(msg),
+    S.textFiles.length);
+}
 function addImageFile(file) {
-  if (!file || !file.type.startsWith("image/")) return;
+  if (!attachIsImage(file)) return;
   const reader = new FileReader();
   reader.onload = () => {
     const img = new Image();
@@ -3113,9 +3126,10 @@ function addImageFile(file) {
 async function submit(textArg) {
   const text = (textArg ?? input.value).trim();
   const images = textArg === undefined ? S.attachments.slice() : [];
-  if (!text && !images.length) return;
+  const files = textArg === undefined ? S.textFiles.slice() : [];
+  if (!text && !images.length && !files.length) return;
   hidePopup();
-  if (text.startsWith("/") && !images.length && (await runCommand(text))) {
+  if (text.startsWith("/") && !images.length && !files.length && (await runCommand(text))) {
     if (textArg === undefined) { input.value = ""; autosize(); }
     return;
   }
@@ -3127,8 +3141,9 @@ async function submit(textArg) {
     if (!r || !r.ok) toast((r && r.error) || _("could not send the side question"));
     return;
   }
-  if (S.busy && text.startsWith("/")) {
-    S.queue.push({ text, images });  // commands need a new turn: they run when the work is done
+  if (S.busy && (text.startsWith("/") || files.length)) {
+    // commands need a new turn, and files don't go into running work: they run when the work is done
+    S.queue.push({ text, images, files });
     drawQueue();
   } else if (S.busy) {
     // Pass it to the running work (steer): ALICE sees it at the next step, without waiting for the work to end. If the turn ended
@@ -3136,11 +3151,11 @@ async function submit(textArg) {
     const r = await api("/api/send", { text, images });
     if (!r || !r.ok) { S.queue.push({ text, images }); drawQueue(); }
   } else {
-    const r = await api("/api/send", { text, images });
+    const r = await api("/api/send", { text, images, files });
     if (!r.ok) {
       // The voice assistant may have started work at the same moment: don't lose the message, queue it.
-      if (/çalışıyor|busy|already running/i.test(r.error || "")) {
-        S.queue.push({ text, images }); drawQueue();
+      if (/çalışıyor|busy|already running|running right now/i.test(r.error || "")) {
+        S.queue.push({ text, images, files }); drawQueue();
         await refreshStatus();
         if (!S.busy) flushQueue();
       }
@@ -3148,7 +3163,7 @@ async function submit(textArg) {
     }
   }
   if (textArg === undefined) {
-    input.value = ""; S.attachments = []; drawAttachments(); autosize();
+    input.value = ""; S.attachments = []; S.textFiles = []; drawAttachments(); autosize();
   }
 }
 // While the box is empty (or a recalled message is unchanged), the arrows move through earlier messages.
@@ -3173,7 +3188,7 @@ function drawQueue() {
   q.replaceChildren();
   S.queue.forEach((item, i) => {
     const row = el("div", "queued");
-    row.append(el("small", "", _("Queued")), el("span", "", item.text));
+    row.append(el("small", "", _("Queued")), el("span", "", item.text || (item.files || []).map((f) => f.name).join(", ")));
     const x = el("button", "act"); x.title = _("Remove from the queue"); x.setAttribute("aria-label", x.title); x.appendChild(svg(IC.x));
     x.addEventListener("click", () => { S.queue.splice(i, 1); drawQueue(); });
     row.appendChild(x);
@@ -3203,18 +3218,19 @@ input.addEventListener("keydown", (e) => {
   if (e.key === "Tab" && e.shiftKey) { e.preventDefault(); cycleMode(); }
 });
 input.addEventListener("paste", (e) => {
-  const files = Array.from(e.clipboardData?.files || []).filter((f) => f.type.startsWith("image/"));
-  if (files.length) { e.preventDefault(); files.forEach(addImageFile); }
+  // Copied text arrives as text; only copied files (an image, a file from the file manager) are attached.
+  const files = Array.from(e.clipboardData?.files || []);
+  if (files.length) { e.preventDefault(); addFiles(files); }
 });
 $("#attachBtn").addEventListener("click", () => $("#fileInput").click());
-$("#fileInput").addEventListener("change", (e) => { Array.from(e.target.files).forEach(addImageFile); e.target.value = ""; });
+$("#fileInput").addEventListener("change", (e) => { const fs = Array.from(e.target.files); e.target.value = ""; addFiles(fs); });
 let dragDepth = 0;
 window.addEventListener("dragenter", (e) => { if (e.dataTransfer?.types.includes("Files")) { dragDepth++; $("#dropzone").hidden = false; } });
 window.addEventListener("dragleave", () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) $("#dropzone").hidden = true; });
 window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("drop", (e) => {
   e.preventDefault(); dragDepth = 0; $("#dropzone").hidden = true;
-  Array.from(e.dataTransfer?.files || []).forEach(addImageFile);
+  addFiles(Array.from(e.dataTransfer?.files || []));
 });
 
 $("#sendBtn").addEventListener("click", () => (S.busy && !input.value.trim() ? stop() : submit()));

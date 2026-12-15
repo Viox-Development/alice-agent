@@ -17,6 +17,7 @@ const S = {
   tools: new Map(),
   perms: new Map(),
   attachments: [],    // base64 PNG
+  textFiles: [],      // attached text files: {name, text} (attach.js)
   queue: [],          // messages typed while busy
   commands: [],
   popup: null,        // {kind, items, sel, start}

@@ -49,6 +49,7 @@ STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa
                 "marked.min.js": "text/javascript",
                 "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript",
                 "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "dm.css": "text/css", "dm.js": "text/javascript", "dm-create.css": "text/css", "dm-create.js": "text/javascript", "m-kasa.js": "text/javascript", "kb.js": "text/javascript", "i18n.js": "text/javascript",
+                "attach.js": "text/javascript",
                 "Geist.woff2": "font/woff2", "GeistMono.woff2": "font/woff2",
                 "alice-ui.css": "text/css", "icons.js": "text/javascript",
                 "SourceSerif4-latin.woff2": "font/woff2", "SourceSerif4-latin-ext.woff2": "font/woff2",
@@ -2577,8 +2578,9 @@ class AppState:
         return self.router.context_limit(ref) if ref else 0
 
     def send(self, text: str, images: list[str] | None = None, sid: str = "",
-             background: bool = False) -> tuple[bool, str | None]:
-        """background: a result of ALICE's own background work, not something the user typed."""
+             background: bool = False, files: list[dict[str, str]] | None = None) -> tuple[bool, str | None]:
+        """background: a result of ALICE's own background work, not something the user typed.
+        files: text files attached to the message ({name, text}, already checked by attachments.clean_files)."""
         chat = self.chat if not sid or sid == self.chat.sid else self.chat_for(sid)
         if chat is not None and not background:
             self.resumer.cancel(chat.sid)  # the user writes to a chat waiting for a usage limit: they take over
@@ -2593,6 +2595,9 @@ class AppState:
                 return False, _("usage: /btw <question>")
             threading.Thread(target=self._side_question, args=(chat, question), daemon=True, name="alice-btw").start()
             return True, None
+        if chat.busy and files:
+            # A steered message carries no files, and the chat would show their whole content: the page queues it.
+            return False, _("ALICE is running right now; send the file when the work is done")
         if chat.busy:
             # If ALICE is waiting for an answer on a question card, the sent message is the answer to that question.
             # Previously message went to inbox; since agent waited in question tool, inbox unread, message was "lost".
@@ -2623,6 +2628,10 @@ class AppState:
                 if prompt is None:
                     self._drop_if_idle(chat)
                     return False, _("unknown command: {command}", command=text.split()[0])
+        if files:
+            from alice.app.attachments import display_with_files, prompt_with_files
+
+            prompt, text = prompt_with_files(prompt, files), display_with_files(text, files)
         self._start_turn(chat, text, prompt, images or [], background=background)
         return True, None
 
@@ -3724,11 +3733,19 @@ def make_handler(state: AppState):
                     state.presence.report(str(d.get("page") or ""), str(d.get("client") or ""), bool(d.get("focused")))
                     return self._json({"ok": True})
                 if p == "/api/send":
+                    from alice.app.attachments import clean_files
+
                     text = str(d.get("text", "")).strip()
                     images = [str(i) for i in (d.get("images") or [])][:6]
-                    if not text and not images:
+                    files, bad = clean_files(d.get("files"))
+                    if bad:
+                        return self._json({"ok": False, "error": bad}, 400)
+                    if not text and not images and not files:
                         return self._json({"ok": False, "error": _("empty message")}, 400)
-                    ok, err = state.send(text or _("Look at this image."), images, str(d.get("sid") or ""))
+                    if not text and images:
+                        text = _("Look at this image.")
+                    sid = str(d.get("sid") or "")
+                    ok, err = state.send(text, images, sid, files=files) if files else state.send(text, images, sid)
                     return self._json({"ok": ok, "error": err}, 200 if ok else 409)
                 if p == "/api/remote/action":
                     from alice.app import remote

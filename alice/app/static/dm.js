@@ -23,7 +23,7 @@ function dmAgo(ts) { return ts ? rel(ts) : ""; }
 // eslint-disable-next-line no-func-assign
 buildChat = function () {
   const ta = $("#q"), go = $("#go"), plus = $("#plusBtn");
-  plus.addEventListener("click", () => { haptic(); $("#imgPick").click(); });
+  plus.addEventListener("click", () => { haptic(); attachMenu(); });
   ta.addEventListener("input", () => { autosize(ta); updateComposer(); });
   ta.addEventListener("focus", () => document.body.classList.add("kb"));
   ta.addEventListener("blur", () => setTimeout(() => document.body.classList.remove("kb"), 120));
@@ -33,7 +33,7 @@ buildChat = function () {
   go.addEventListener("click", () => {
     haptic();
     if (S.busy && !ta.value.trim()) { api("/api/stop", { sid: S.sid }); return; }
-    if (ta.value.trim() || S.images.length) send();
+    if (ta.value.trim() || S.images.length || S.files.length) send();
     else voiceSheet();
   });
   S.chatBuilt = true;
@@ -47,7 +47,7 @@ buildChat = function () {
 updateComposer = function () {
   const go = $("#go"), ta = $("#q");
   if (!go) return;
-  const has = !!(ta.value.trim() || S.images.length);
+  const has = !!(ta.value.trim() || S.images.length || S.files.length);
   const kind = S.busy && !has ? "stop" : has ? "send" : "mic";
   if (go.dataset.kind === kind) return;
   go.dataset.kind = kind;
