@@ -23,5 +23,5 @@ def test_messages_spoken_others_batched():
     assert w.handle(others, 4000) == []  # in-game, the batched summary waits
     mode[0] = "normal"
     said = w.handle(others + [n("com.android.systemui", "USB", "şarj")], 4100)
-    assert said == ["Telefonda 4 bildirim birikti: X 2, WhatsApp 1, Gmail 1."]
+    assert said == ["4 notifications waiting on the phone: X 2, WhatsApp 1, Gmail 1."]
     assert w.pending == {}

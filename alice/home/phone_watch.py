@@ -5,7 +5,7 @@ is read every 20 s.
   * New notification from a messaging app -> spoken right away ("WhatsApp, Ahmet: akşam geliyor musun?"); the same
     app at most once every 30 s (so group chats don't fire back to back; messages arriving in between are counted)
   * others accumulate; in normal mode they are read out as a batch once an hour
-    ("Telefonda 5 bildirim: Instagram 3, Gmail 2")
+    ("5 notifications waiting on the phone: Instagram 3, Gmail 2.")
 In game/flight mode messages are spoken too (the topic goes through the "phone" flight policy), and the batch
 summary is held back.
 If the phone is not connected it waits silently; the settings file is re-read every 5 min, and no restart is
@@ -19,13 +19,14 @@ import time
 from typing import Any, Callable
 
 from alice.core.notify import Notification
+from alice.i18n import _
 
 MESSAGING = {
     "com.whatsapp": "WhatsApp", "com.whatsapp.w4b": "WhatsApp Business", "org.telegram.messenger": "Telegram",
-    "com.google.android.apps.messaging": "Mesajlar", "com.samsung.android.messaging": "Mesajlar",
-    "com.android.mms": "Mesajlar", "com.discord": "Discord", "com.instagram.android": "Instagram",
-    "com.facebook.orca": "Messenger", "com.google.android.dialer": "Telefon", "com.samsung.android.dialer": "Telefon",
-    "com.android.server.telecom": "Telefon",
+    "com.google.android.apps.messaging": "Messages", "com.samsung.android.messaging": "Messages",
+    "com.android.mms": "Messages", "com.discord": "Discord", "com.instagram.android": "Instagram",
+    "com.facebook.orca": "Messenger", "com.google.android.dialer": "Phone", "com.samsung.android.dialer": "Phone",
+    "com.android.server.telecom": "Phone",
 }
 SKIP = ("android", "com.android.systemui", "com.google.android.gms", "com.android.vending", "com.android.providers")
 APP_GAP = 30.0
@@ -37,7 +38,7 @@ SEEN_MAX = 200   # notifications remembered while the phone's list is cut to REA
 
 def _app_name(pkg: str) -> str:
     if pkg in MESSAGING:
-        return MESSAGING[pkg]
+        return _(MESSAGING[pkg])
     tail = pkg.rsplit(".", 1)[-1]
     return {"gm": "Gmail", "youtube": "YouTube", "katana": "Facebook"}.get(tail, tail.capitalize())
 
@@ -127,8 +128,9 @@ class PhoneWatch:
                 self.app_last[pkg] = now
                 # Sender and text, whichever the notification has (an SMS can come with only a text line).
                 body = ": ".join(p for p in (title.strip(), text.strip()) if p)
-                msg = (f"{MESSAGING[pkg]}, {body}" if body else MESSAGING[pkg])[:220]
-                if self.notify(Notification("Telefon", msg, "info", "phone", kind="info")):
+                name = _app_name(pkg)
+                msg = (f"{name}, {body}" if body else name)[:220]
+                if self.notify(Notification(_("Phone"), msg, "info", "phone", kind="info")):
                     said.append(msg)
             else:
                 self.pending[pkg] = self.pending.get(pkg, 0) + 1
@@ -137,8 +139,8 @@ class PhoneWatch:
             total = sum(self.pending.values())
             if total >= DIGEST_MIN:
                 parts = ", ".join(f"{_app_name(p)} {n}" for p, n in sorted(self.pending.items(), key=lambda x: -x[1])[:4])
-                msg = f"Telefonda {total} bildirim birikti: {parts}."
-                if self.notify(Notification("Telefon", msg, "info", "phone", kind="info")):
+                msg = _("{n} notifications waiting on the phone: {apps}.", n=total, apps=parts)
+                if self.notify(Notification(_("Phone"), msg, "info", "phone", kind="info")):
                     said.append(msg)
                     self.pending.clear()
         return said

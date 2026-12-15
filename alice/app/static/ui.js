@@ -319,7 +319,7 @@ function modelsPage(pane, data) {
         acts.appendChild(add);
       }
       if (p.models.length) {
-        const more = el("button", "btn ghost", card.classList.contains("open") ? _("Hide the models") : `Modeller (${p.models.length})`);
+        const more = el("button", "btn ghost", card.classList.contains("open") ? _("Hide the models") : _("Models ({n})", { n: p.models.length }));
         more.addEventListener("click", () => { openSet.has(p.name) ? openSet.delete(p.name) : openSet.add(p.name); draw(); });
         acts.appendChild(more);
       }
@@ -1255,7 +1255,7 @@ function voicePane(pane, data) {
   pane.appendChild(enrollCard());
   if (!d.can_preview) pane.appendChild(el("p", "", _("Listening to a sample needs a Gemini key (Connections → Keys).")));
   const voices = (d.voices || []).slice().sort((a, b) => (b.name === d.live) - (a.name === d.live));
-  pane.appendChild(el("div", "sec", `Sesler · ${voices.length}`));
+  pane.appendChild(el("div", "sec", _("Voices · {n}", { n: voices.length })));
   const grid = el("div", "voice-grid");
   for (const v of voices) {
     const on = v.name === d.live;
@@ -1285,7 +1285,7 @@ function voicePane(pane, data) {
     else {
       const pick = el("button", "btn ghost", _("Choose"));
       pick.addEventListener("click", () => api("/api/voice/set", { voice: v.name }).then((r) => {
-        toast(r && r.ok ? v.name + _(" chosen; it speaks with this voice from the next conversation") : "kaydedilemedi");
+        toast(r && r.ok ? v.name + _(" chosen; it speaks with this voice from the next conversation") : _("could not save"));
         showSettings("voice");
       }));
       card.appendChild(pick);
@@ -1353,7 +1353,7 @@ function enrollCard() {
         // Always say what is happening: listening or not, hearing or not, for how many seconds, whether it was taken.
         const status = s.got ? s.got
           : s.hearing ? _("● listening… {secs} s. It takes it by itself when the sentence ends; if you're done, press \"Done reading\".", { secs: decimal(Number(s.took || 0).toFixed(1)) })
-          : (s.message === "oku" ? _("listening, read it aloud") : s.message) + (s.left ? ` (${s.left} sn)` : "");
+          : (s.message === "oku" ? _("listening, read it aloud") : s.message) + (s.left ? " (" + _("{secs} s", { secs: s.left }) + ")" : "");
         card.append(meter, el("div", "enroll-status" + (s.got ? " got" : s.hearing ? " on" : ""), status));
       } else {
         card.appendChild(el("div", "enroll-say small", s.message || "…"));
@@ -1424,7 +1424,7 @@ function systemPane(pane) {
     const st = el("div", "list-row sys-state");
     const l = el("span", "l");
     const state = c.busy ? c.busy + "…" : c.running ? _("Working") : _("Not running");
-    const voiceTxt = !c.running ? "" : c.voice === "listening" ? " · \"Hey Alice\" dinliyor"
+    const voiceTxt = !c.running ? "" : c.voice === "listening" ? _(" · listening for \"Hey Alice\"")
       : c.voice === "no-mic" ? _(" · no microphone found, it only reads notifications aloud") : _(" · voice off");
     l.append(el("b", "", state),
       el("small", "", c.running ? _("mode: {mode}", { mode: MODE_LABELS[c.mode] || c.mode || "?" }) + (c.forced ? _(" (set by hand)") : "") + `${voiceTxt} · pid ${c.pid}`
@@ -1499,7 +1499,7 @@ function micTestCard() {
     const head = el("div", "enroll-head");
     const l = el("span", "l");
     l.append(el("b", "", _("Microphone test")), el("small", "", _("Speak for 5 seconds; it shows the level and what ALICE hears.")));
-    const b = el("button", "btn", s.state === "listening" ? `dinliyorum… ${Math.ceil(s.left || 0)}` : s.state === "transcribing" ? _("transcribing…") : _("Test"));
+    const b = el("button", "btn", s.state === "listening" ? _("listening… {n}", { n: Math.ceil(s.left || 0) }) : s.state === "transcribing" ? _("transcribing…") : _("Test"));
     b.disabled = s.state === "listening" || s.state === "transcribing";
     b.addEventListener("click", () => api("/api/system/action", { action: "mic_test" }).then(poll));
     head.append(l, b);
@@ -1599,7 +1599,7 @@ function autoPane(pane) {
         }
         const btns = el("div", "row");
         btns.append(small(_("Cancel"), () => out.replaceChildren()),
-          small(_("Save"), () => save(r).then((x) => { if (x && x.ok) { inp.value = ""; out.replaceChildren(); } after("kaydedildi")(x); }), true));
+          small(_("Save"), () => save(r).then((x) => { if (x && x.ok) { inp.value = ""; out.replaceChildren(); } after(_("saved"))(x); }), true));
         card.appendChild(btns);
         out.appendChild(card);
       });
@@ -1621,7 +1621,7 @@ function autoPane(pane) {
       body.appendChild(w);
     }
     // Kurallar
-    body.appendChild(el("div", "sec", `Kurallar (${d.rules.length})`));
+    body.appendChild(el("div", "sec", _("Rules ({n})", { n: d.rules.length })));
     kept.rule = kept.rule || composer(_("What should I tell you about?"), _("\"tell me if the GPU stays over 85 degrees for 2 minutes\", \"warn me when the disk is 90% full\""),
       (text) => call("rule_parse", { text }),
       (v) => [[_("Condition"), v.condition], [_("Message"), v.message], [_("Severity"), v.severity], [_("Modes"), (v.modes || []).join(", ")],
@@ -1745,7 +1745,7 @@ function autoPane(pane) {
 function scheduleRow(title, sub, info, def, weekdaysOpt, prefix, after) {
   const row = el("div", "list-row sched-row");
   const l = el("span", "l");
-  l.append(el("b", "", title), el("small", "", info ? `kurulu: ${info.when}${info.enabled ? "" : _(" (off)")}` : sub));
+  l.append(el("b", "", title), el("small", "", info ? _("installed: {when}", { when: info.when }) + (info.enabled ? "" : _(" (off)")) : sub));
   const at = el("input");
   at.type = "time";
   at.setAttribute("aria-label", title);
@@ -1791,7 +1791,7 @@ function notesPane(pane) {
   let timer = null;
   const load = () => api("/api/notes?q=" + encodeURIComponent(inp.value.trim())).then((d) => {
     if (!d) return;
-    head.replaceChildren(el("div", "sec", inp.value.trim() ? _("Matching ({n})", { n: d.notes.length }) : `Notlar (${d.total})`));
+    head.replaceChildren(el("div", "sec", inp.value.trim() ? _("Matching ({n})", { n: d.notes.length }) : _("Notes ({n})", { n: d.total })));
     list.replaceChildren();
     if (!d.notes.length) list.appendChild(el("p", "", inp.value.trim() ? _("No matching notes; add one with \"Take a note\".") : _("No notes yet.")));
     for (const n of d.notes) {
@@ -1809,7 +1809,7 @@ function notesPane(pane) {
     const text = inp.value.trim();
     if (!text) return;
     api("/api/notes/action", { action: "add", text }).then((r) => {
-      if (!r || !r.ok) return toast((r && r.error) || "kaydedilemedi");
+      if (!r || !r.ok) return toast((r && r.error) || _("could not save"));
       inp.value = "";
       toast(_("note saved"));
       load();
@@ -1865,7 +1865,7 @@ function logsPane(pane) {
     const head = el("div", "enroll-head");
     const l = el("span", "l");
     const last = d && d.last_run ? _(" · last run {when}: {passed}/{total} passed", { when: d.last_run.when, passed: d.last_run.passed, total: d.last_run.total }) : "";
-    l.append(el("b", "", _("Test set")), el("small", "", `${d ? d.cases : "?"} vaka${last}`));
+    l.append(el("b", "", _("Test set")), el("small", "", _("{n} cases", { n: d ? d.cases : "?" }) + last));
     const ctl = el("span", "enroll-act");
     if (r.state === "running") {
       const stop = el("button", "btn", _("Stop"));
@@ -1874,7 +1874,7 @@ function logsPane(pane) {
     } else {
       const add = el("button", "btn", _("Add from voice.log"));
       add.title = _("Add your last 20 voice requests as cases");
-      add.addEventListener("click", () => act("eval_from_log", { n: 20 }).then((x) => { toast(x && x.ok ? `${x.added} vaka eklendi` : "eklenemedi"); refresh(); }));
+      add.addEventListener("click", () => act("eval_from_log", { n: 20 }).then((x) => { toast(x && x.ok ? _("{n} cases added", { n: x.added }) : _("could not add")); refresh(); }));
       const open = el("button", "btn", _("Open the file"));
       open.addEventListener("click", () => act("eval_open").then((x) => { if (!x || !x.ok) toast((x && x.error) || _("could not open")); }));
       const run = el("button", "btn primary", _("Run the tests"));
@@ -2025,7 +2025,7 @@ function setupPane(pane) {
         _("Models: {models}. Choose one from the model menu under the chat, or leave it on Automatic.", { models: cg.models.join(", ") })));
       else {
         c2b.appendChild(el("div", "enroll-result " + (cg.models_state === "loading" ? "" : "bad"),
-          cg.models_state === "loading" ? _("Reading the model list…") : _("Could not get the model list: ") + (cg.models_error || "bilinmiyor")));
+          cg.models_state === "loading" ? _("Reading the model list…") : _("Could not get the model list: ") + (cg.models_error || _("unknown"))));
         // Usable even when no list comes: add the name by hand
         const row = el("div", "key-edit auto-new");
         const inp = el("input");
@@ -2197,7 +2197,7 @@ function scorePane() {
         sliders.querySelectorAll(".score-wp").forEach((el_, i) => { el_.textContent = Math.round(100 * w[Object.keys(data.metrics)[i]] / t) + "%"; });
         clearTimeout(timer);
         timer = setTimeout(() => api("/api/setup/action", { action: "weights_set", role: scoreRole, weights: w }).then((r) => {
-          if (r && r.ok) { data = r; draw(); } else toast((r && r.error) || "kaydedilemedi");
+          if (r && r.ok) { data = r; draw(); } else toast((r && r.error) || _("could not save"));
         }), 400);
       });
       row.append(name, inp, pct);
@@ -2247,7 +2247,7 @@ function scorePane() {
         if (k === "guven") c.title = _("Answering in real use without getting stuck or talking nonsense");
         row.appendChild(c);
       }
-      row.appendChild(el("span", "score-c total", r.ok ? String(Math.round(r.scores[scoreRole] || 0)) : "yedek"));
+      row.appendChild(el("span", "score-c total", r.ok ? String(Math.round(r.scores[scoreRole] || 0)) : _("fallback")));
       table.appendChild(row);
     }
     box.appendChild(table);
@@ -2296,7 +2296,7 @@ function keysPane(pane, data) {
       const row = el("div", "kc-strategy");
       row.append(el("small", "", _("When a provider has more than one key:")),
         segmented([["round-robin", _("Use them in turn")], ["fill-first", _("Switch when one runs out")]], d.strategy || "round-robin",
-          (v) => api("/api/keys/strategy", { strategy: v }).then((r) => toast(r && r.ok ? "kaydedildi" : (r && r.error) || _("didn't work")))));
+          (v) => api("/api/keys/strategy", { strategy: v }).then((r) => toast(r && r.ok ? _("saved") : (r && r.error) || _("didn't work")))));
       pane.appendChild(row);
     }
     const grid = el("div", "key-grid");
@@ -2337,7 +2337,7 @@ function keyPool(k) {
   go.addEventListener("click", () => {
     if (!inp.value.trim()) return inp.focus();
     api("/api/keys/add", { base: k.key, value: inp.value.trim() }).then((r) => {
-      if (!r || !r.ok) return toast((r && r.error) || "eklenemedi");
+      if (!r || !r.ok) return toast((r && r.error) || _("could not add"));
       toast(_("Key added: requests are now shared between them"));
       showSettings("apikeys");
     });
@@ -2381,9 +2381,9 @@ function serverCard() {
     api("/api/providers/add", { name: name.value.trim(), base_url: url.value.trim(), key: key.value.trim(), models: models.value.trim(), force })
       .then((r) => {
         save.disabled = false;
-        if (r && r.ok) { toast(`${r.name} eklendi` + (r.models && r.models.length ? ` · ${r.models.length} model` : "")); return showSettings("apikeys"); }
+        if (r && r.ok) { toast(_("{name} added", { name: r.name }) + (r.models && r.models.length ? _(" · {n} models", { n: r.models.length }) : "")); return showSettings("apikeys"); }
         if (r && r.can_force) { save.textContent = _("Add anyway"); save.onclick = () => send(true); }
-        toast((r && r.error) || "eklenemedi");
+        toast((r && r.error) || _("could not add"));
       });
   };
   save.addEventListener("click", () => send(false));
@@ -2531,7 +2531,7 @@ function serviceCard(key, name, accs, refresh) {
     who.appendChild(el("b", "", a.email || a.name));
     const state = a.needs_sign_in ? _("sign in again") : a.disabled ? _("off")
       : a.cooldown ? _("quota full · ") + a.cooldown + _(" until it opens") : a.quota_blocked ? _("quota full")
-      : a.error ? "hata" : _("ready");
+      : a.error ? _("error") : _("ready");
     const q = el("div", "cp-quota");
     // Each quota window (Claude: 5 hours and 7 days) is its own bar. A window whose reset time has passed counts as empty.
     const wins = (a.quota && a.quota.windows) || (a.quota && a.quota.percent != null ? [a.quota] : []);
@@ -2542,7 +2542,7 @@ function serviceCard(key, name, accs, refresh) {
       fill.style.width = pct + "%";
       bar.appendChild(fill);
       const when = w.reset ? " · " + cpUntil(w.reset) : w.stale ? _(" · reset") : "";
-      q.append(bar, el("small", "", `${w.label || "kota"} · %${pct}${when}`));
+      q.append(bar, el("small", "", (w.label || _("quota")) + " · " + _("{pct}%", { pct }) + when));
     }
     if (!wins.length) q.appendChild(el("small", "", a.needs_sign_in || a.error ? "" : _("no usage info (no requests sent yet)")));
     if (a.quota && a.quota.observed) q.title = _("Last measured: ") + new Date(a.quota.observed * 1000).toLocaleString(ALICE_LOCALE);
@@ -2602,7 +2602,7 @@ function keyRow(parts) {
   form.hidden = true;
   const label = (p) => many ? `${k.label} ${p.field}` : k.label;
   const send = (p, value, msg) => api("/api/keys/set", { key: p.key, value }).then((r) => {
-    if (!r || !r.ok) return toast((r && r.error) || "kaydedilemedi");
+    if (!r || !r.ok) return toast((r && r.error) || _("could not save"));
     toast(msg);
     showSettings("apikeys");
   });
@@ -2617,7 +2617,7 @@ function keyRow(parts) {
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter") saveAll(); if (e.key === "Escape") { form.hidden = true; } });
     row.appendChild(inp);
     if (p.source === "file") {
-      const del = iconAct(IC.trash, _("Delete"), () => send(p, "", label(p) + " silindi"), "danger");
+      const del = iconAct(IC.trash, _("Delete"), () => send(p, "", _("{name} deleted", { name: label(p) })), "danger");
       row.appendChild(del);
     }
     inputs.push([p, inp]);
@@ -2695,7 +2695,7 @@ function connectPane(pane, data) {
     l.append(el("b", "", f.name), el("small", "", f.describe || `${f.connector}.${f.action}`));
     // The error text may be long; in the right column it would squeeze the name on the left to one letter wide.
     if (f.error) l.appendChild(el("small", "err", f.error));
-    const st = f.error ? "hata" : !f.enabled ? _("off") : f.held ? _("{n} items waiting for the summary", { n: f.held }) : _("on");
+    const st = f.error ? _("error") : !f.enabled ? _("off") : f.held ? _("{n} items waiting for the summary", { n: f.held }) : _("on");
     row.append(l, el("span", "r" + (f.error ? "" : " ok"), st));
     pane.appendChild(row);
   }
@@ -2933,7 +2933,7 @@ async function showSettings(tab) {
         fill.style.width = (100 * r.requests) / max + "%";
         bar.appendChild(fill);
         row.append(el("span", "l", ref), bar,
-          el("span", "r", `${r.requests} istek · ${r.errors} hata · ${(r.prompt_tokens / 1000).toFixed(1)}k girdi` +
+          el("span", "r", _("{requests} requests · {errors} errors · {k}k input", { requests: r.requests, errors: r.errors, k: decimal((r.prompt_tokens / 1000).toFixed(1)) }) +
             (r.cached_tokens ? _(" (cache {pct}%)", { pct: pct(r) }) : "") + _(" · {k}k output", { k: decimal((r.completion_tokens / 1000).toFixed(1)) })));
         pane.appendChild(row);
       }
@@ -2992,10 +2992,10 @@ async function runCommand(text) {
       else if (THINK[arg]) setThinking(arg); else thinkMenu();
       return true;
     case "rewind": {
-      const users = $$(".turn-user");
+      const users = $$(".turn-user").filter((u) => u.dataset.mi !== "");
       const last = users[users.length - 1];
       if (!last) { toast(_("No message to rewind to")); return true; }
-      last.querySelector(".act[title^='Bu mesajdan']")?.click();
+      rewindTo(Number(last.dataset.mi), false);
       return true;
     }
     case "usage": showUsage(); return true;
@@ -3619,7 +3619,7 @@ function prCard(w) {
   const bits = [w.repo];
   if (w.head) bits.push(`${w.head} → ${w.base}`);
   if (w.sha) bits.push(w.sha);
-  if (w.draft) bits.push("taslak");
+  if (w.draft) bits.push(_("draft"));
   meta.textContent = bits.join(" · ");
   c.appendChild(meta);
   const chips = el("div", "prp-chips");
@@ -3792,7 +3792,7 @@ function agentForm(a, box, defs) {
   const f = el("div", "prp-card agp-form");
   const field = (label, node) => { const w = el("label", "agp-field"); w.append(el("span", "", label), node); return w; };
   const input = (v, ph) => { const i = el("input"); i.type = "text"; i.value = v || ""; i.placeholder = ph; return i; };
-  const name = input(a.name, "test-yazici");
+  const name = input(a.name, "test-writer");
   if (a.editing) name.disabled = true;
   const desc = input(a.description, _("Writes unit tests for changed code; doesn't change the application code"));
   const prompt = el("textarea");
@@ -3819,9 +3819,9 @@ function agentForm(a, box, defs) {
       tools: tools.value.split(",").map((t) => t.trim()).filter(Boolean), model: model.value,
       max_steps: Number(steps.value) || 40, where: where.value });
     save.disabled = false;
-    if (!r || !r.ok) { err.textContent = (r && r.error) || "kaydedilemedi"; err.hidden = false; return; }
+    if (!r || !r.ok) { err.textContent = (r && r.error) || _("could not save"); err.hidden = false; return; }
     AGP.editing = null;
-    toast(r.note || "kaydedildi");
+    toast(r.note || _("saved"));
     renderAgentsPane();
   });
   const acts = el("div", "prp-acts");

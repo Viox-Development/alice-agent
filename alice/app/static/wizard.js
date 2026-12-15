@@ -35,7 +35,7 @@ const WZ_T = {
   recommended: _("Recommended"),
   needs: _("needs"),
   install: _("Install"),
-  total: _("Download"),
+  total: _("Download size"),
   installing: _("Applying changes…"),
   installDone: _("All set"),
   installErr: _("Something went wrong"),

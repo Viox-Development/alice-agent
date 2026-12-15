@@ -220,7 +220,7 @@ def _lock() -> str:
     import ctypes
 
     ctypes.windll.user32.LockWorkStation()
-    return "bilgisayar kilitlendi"
+    return _("computer locked")
 
 
 def _sleep() -> str:

@@ -112,7 +112,7 @@ def test_enable_logs_pause_and_resume(book):
     assert p.action("enable", {"id": tid, "enabled": False})["task"]["enabled"] is False
     assert p.action("enable", {"id": tid})["task"]["enabled"] is True
     texts = [e["text"] for e in book.entries(tid, 10)]
-    assert "paused" in texts and "devam ettirildi" in texts
+    assert "paused" in texts and "resumed" in texts
 
 
 def test_forget_clears_memory_and_logs(book):

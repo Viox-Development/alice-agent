@@ -200,7 +200,7 @@ class Journal:
             if cmp.get("fixed"):
                 summary += _(" · fixed: ") + ", ".join(cmp["fixed"])
             if cmp.get("broken"):
-                summary += " · bozulanlar: " + ", ".join(cmp["broken"])
+                summary += _(" · broken: ") + ", ".join(cmp["broken"])
             with self._lock:
                 self._eval.update(state="stopped" if self._eval_stop.is_set() else "done", current="", summary=summary)
         except Exception as e:  # noqa: BLE001 - display on screen

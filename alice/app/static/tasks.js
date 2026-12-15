@@ -73,7 +73,7 @@ function drawTasks() {
   }
   // Onay kutusu
   const inbox = d.approvals || [];
-  page.appendChild(el("div", "sec", inbox.length ? `Onay bekleyenler (${inbox.length})` : _("Approval box")));
+  page.appendChild(el("div", "sec", inbox.length ? _("Waiting for approval ({n})", { n: inbox.length }) : _("Approval box")));
   if (!inbox.length) page.appendChild(el("div", "list-row muted", _("No approvals waiting. When a task needs a decision it shows here and on your phone.")));
   for (const a of inbox) page.appendChild(approvalCard(a));
   // Tasks
@@ -214,7 +214,7 @@ function taskDialog(x) {
       const body = { name: v.name, responsibility: v.responsibility, trigger: v.trigger, tools: v.tools, permission: v.permission, role: v.role, notify: v.notify };
       if (v.template) body.template = v.template;
       const r = await taskCall(editing ? "update" : "create", editing ? Object.assign(body, { id: x.id }) : body);
-      if (taskAfter(editing ? "kaydedildi" : _("task created"))(r)) closeDialog();
+      if (taskAfter(editing ? _("saved") : _("task created"))(r)) closeDialog();
     });
     row.append(cancel, save);
     d.appendChild(row);

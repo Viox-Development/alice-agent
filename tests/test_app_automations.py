@@ -157,7 +157,7 @@ def test_rule_and_task_sentence_when_no_model_answers(tmp_path):
 
 
 def test_task_sentence_empty(tmp_path):
-    assert panel(tmp_path).action("task_parse", {"text": "  "}) == {"ok": False, "error": "boş"}
+    assert panel(tmp_path).action("task_parse", {"text": "  "}) == {"ok": False, "error": "empty"}
 
 
 def test_action_reports_errors_without_a_message(tmp_path, monkeypatch):

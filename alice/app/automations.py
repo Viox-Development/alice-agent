@@ -128,7 +128,7 @@ class Automations:
 
         text = str(d.get("text", "")).strip()
         if not text:
-            return {"ok": False, "error": "boş"}
+            return {"ok": False, "error": _("empty")}
         try:
             with Store() as st:
                 rule = parse_rule(text, self.router, st)
@@ -153,7 +153,7 @@ class Automations:
 
         text = str(d.get("text", "")).strip()
         if not text:
-            return {"ok": False, "error": "boş"}
+            return {"ok": False, "error": _("empty")}
         try:
             task = parse_task(text, self.router)
         except AllProvidersFailed as e:

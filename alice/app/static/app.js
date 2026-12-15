@@ -485,7 +485,7 @@ function updateGroup(g) {
   g._v.textContent = text.charAt(0).toUpperCase() + text.slice(1);
   g._v.classList.toggle("shimmer", running > 0);
   g._meta.replaceChildren();
-  if (errors) g._meta.appendChild(el("span", "d", `${errors} hata`));
+  if (errors) g._meta.appendChild(el("span", "d", _("{n} errors", { n: errors })));
 }
 
 // Steps card: a summary in the header ("4 steps · 2 files · 1.2 s"), click to open or close. When the work ends, cards
@@ -1510,7 +1510,7 @@ async function resendFrom(mi, text) {
   renderHistory(r.history);
   applyStatus(r);
   refreshChanges();
-  if (r.restored && r.restored.length) toast(`${r.restored.length} dosya eski haline getirildi`);
+  if (r.restored && r.restored.length) toast(_("{n} files restored", { n: r.restored.length }));
   await submit(text);
   return true;
 }
