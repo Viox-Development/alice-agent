@@ -424,58 +424,7 @@ function dmTeamPage(pr) {
   }, _("Tasks"));
 }
 
-/* ================================================================== Create: the files ALICE made (Duet's Create)
-   The compose box asks ALICE to make something (it goes to the chat); below it, the files she made and sent you,
-   newest first. A tap downloads one (the server only gives the files ALICE sent). */
-DM.created = null;
-async function dmLoadCreated() {
-  const r = await api("/api/created");
-  if (Array.isArray(r)) { DM.created = r; if (S.tab === "proj" && !STACK.proj.length) renderProjects(); }
-}
-// eslint-disable-next-line no-func-assign
-renderProjects = function () {
-  if (STACK.proj.length) return;
-  const v = $("#v-proj");
-  v.replaceChildren();
-  dmHead(v, _("Create"));
-  const body = el("div", "scroll dm-scroll");
-  v.appendChild(body);
-  const hero = el("div", "dm-hero");
-  hero.append(el("h3", "dm-hero-t", _("What shall ALICE make?")));
-  const inp = el("textarea", "dm-task-reply");
-  inp.rows = 2;
-  inp.placeholder = _("A document, a web page, a spreadsheet…");
-  const go = btn("dm-btn dm-btn-p", _("Make it"), () => {
-    const t = inp.value.trim();
-    if (!t) return inp.focus();
-    inp.value = "";
-    // Duet: what you ask for in Create starts as a task, followed in Tasks
-    dmWorkAct("start", { text: t, title: t.split("\n")[0].slice(0, 80) }, _("Started as a task")).then((r) => {
-      if (!r || !r.id) return;
-      DM.tasksTab = "all";
-      show("bell");
-      const w = (DM.work.tasks || []).find((x) => x.id === r.id);
-      if (w) dmWorkPage(w);
-    });
-  });
-  const row = el("div", "dm-task-replyrow");
-  row.append(inp, go);
-  hero.appendChild(row);
-  body.appendChild(hero);
-  const files = DM.created || [];
-  if (!DM.created) dmLoadCreated();
-  if (!files.length) {
-    body.appendChild(el("p", "dm-none", DM.created ? _("Nothing here yet. The documents, pages and files ALICE makes for you show up here.") : "…"));
-    return;
-  }
-  body.appendChild(el("h3", "dm-sub", _("Recent")));
-  body.appendChild(dmFileCards(files));
-};
-// eslint-disable-next-line no-func-assign
-drawProjects = function () {
-  if (S.tab === "proj" && !STACK.proj.length) renderProjects();
-  if (S.tab === "bell" && !STACK.bell.length) renderBell();
-};
+/* Create (the capsule's third tab) is in dm-create.js. */
 
 /* ================================================================== the disc: sessions, then the computer */
 const _dmRenderPc = renderPc;
