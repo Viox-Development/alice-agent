@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from alice.agent import Agent, NullUI, parse_args
 from alice.permissions import Permissions
 from alice.providers.router import Router
@@ -305,24 +307,61 @@ def test_claim_without_evidence_is_sent_back_once(workdir):
     assert "does NOT see this note" in nudge[0]["content"]  # no "Haklısın" (you're right) reply to it
 
 
-def test_a_check_that_confirms_the_answer_shows_nothing(workdir):
+class _RecUI(NullUI):
+    def __init__(self):
+        super().__init__("y")
+        self.events: list[tuple[str, str]] = []
+
+    def stream_start(self):
+        self.events.append(("start", ""))
+
+    def stream_delta(self, text):
+        self.events.append(("delta", text))
+
+    def stream_end(self, text, source):
+        self.events.append(("end", text))
+
+
+def _check_agent(script, workdir, stream=True):
+    agent, provs, _ = make_agent(script, workdir, verify_claims=True)
+    agent.ui = ui = _RecUI()
+    agent.stream = stream
+    return agent, provs, ui
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_a_check_that_confirms_the_answer_shows_nothing(workdir, stream):
     """#966: after almost every answer a second "checked it" bubble appeared. When the tools confirm the answer, the
-    model answers NO_CHANGE: nothing more is shown, and the history keeps a hidden note, not a second answer."""
+    model answers NO_CHANGE: nothing more is shown and the check leaves the history."""
     script = [tool_call("list_dir", {"path": "."}),
               "Klasör boş, kuruldu.",
               '{"unsupported": ["kuruldu"]}',
-              tool_call("list_dir", {"path": "."}),  # the check really looks again (not streamed)
+              tool_call("list_dir", {"path": "."}, cid="c2"),  # the check really looks again (not shown as text)
               "NO_CHANGE"]
-    agent, provs, ui = make_agent(script, workdir, verify_claims=True)
+    agent, provs, ui = _check_agent(script, workdir, stream)
     assert agent.run_turn("kur") == "Klasör boş, kuruldu."
-    last = agent.messages[-1]
-    assert last["role"] == "assistant" and last.get("_hidden") and "NO_CHANGE" not in last["content"]
-    shown = [e for e in getattr(ui, "events", []) if e[0] == "stream_end"] if hasattr(ui, "events") else []
-    assert all("NO_CHANGE" not in str(e) for e in shown)
-    from alice.app.server import display_history
+    assert agent.messages[-1] == {**agent.messages[-1], "role": "assistant", "content": "Klasör boş, kuruldu."}
+    assert not any(m.get("_nudge") for m in agent.messages)
+    assert sum(1 for e in ui.events if e[0] == "start") == 2  # the answer's two steps, nothing for the check
+    assert all("NO_CHANGE" not in e[1] for e in ui.events)
 
-    texts = [i.get("text") for i in display_history(agent.messages, {}) if i["type"] == "assistant"]
-    assert texts == ["Klasör boş, kuruldu."]
+
+@pytest.mark.parametrize("reply", ["NO_CHANGE, but the file is 1.2 MB, not 2.1", "Correction: it is 1.2 MB."])
+def test_a_check_reply_that_is_not_exactly_no_change_is_shown(workdir, reply):
+    script = [tool_call("list_dir", {"path": "."}), "Dosya 2.1 MB, kuruldu.", '{"unsupported": ["2.1 MB"]}', reply]
+    agent, provs, ui = _check_agent(script, workdir)
+    assert agent.run_turn("kur") == "Dosya 2.1 MB, kuruldu.\n\n" + reply
+    assert ("end", reply) in ui.events
+
+
+def test_the_checks_own_tool_steps_never_become_the_answer(workdir):
+    script = [tool_call("list_dir", {"path": "."}), "Kuruldu.", '{"unsupported": ["Kuruldu"]}',
+              {"role": "assistant", "content": "let me look again",
+               "tool_calls": [{"id": "c9", "type": "function",
+                               "function": {"name": "list_dir", "arguments": "{\"path\": \".\"}"}}]}]
+    agent, provs, ui = _check_agent(script, workdir)
+    out = agent.run_turn("kur", max_steps=3)  # the check uses the last step on a tool call
+    assert "let me look again" not in out and all("let me look again" not in e[1] for e in ui.events)
 
 
 def test_the_check_sees_earlier_turns_and_pictures(workdir):

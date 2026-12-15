@@ -345,7 +345,6 @@ def _fallback_summary(old: list[dict[str, Any]]) -> str:
 # The model's answer after the evidence check when its tools confirmed the answer: nothing is shown (#966: a
 # "checked it" bubble after almost every answer).
 CHECK_OK = "NO_CHANGE"
-CHECK_OK_NOTE = "(checked with tools: the answer above stands)"
 
 # Reply that reports a result: the evidence check runs only on these (so there is no extra model call on every reply)
 _CLAIM_RX = re.compile(
@@ -915,6 +914,7 @@ class Agent:
         nudges = 0
         verified = False
         checking = False  # after the evidence-check note: the model's work is not streamed, only a real correction shows
+        check_from = 0
         answered = ""  # the answer given before the evidence-check reminder
         self._turn_start = len(self.messages) - 1
         self.stats["turns"] += 1
@@ -973,27 +973,36 @@ class Agent:
                         log.debug("on_usage hata verdi", exc_info=True)
                 pt = int((res.usage or {}).get("prompt_tokens") or 0)
                 self._last_prompt = (pt, sent, self.messages[sent - 1]) if pt else None
+                confirmed = False
                 if checking and not msg.get("tool_calls"):
-                    # The answer after the evidence check: shown only when it really corrects something.
+                    # The answer after the evidence check: shown only when it really corrects something (#966).
                     text = str(msg.get("content") or "").strip()
-                    if not text or text.strip(" .`*\"'").upper().startswith(CHECK_OK):
-                        msg = {**msg, "content": CHECK_OK_NOTE, "_hidden": True}
-                    else:
+                    checking = False
+                    if text.strip(" .`*\"'").upper() == CHECK_OK or not text:
+                        # Confirmed (or nothing to add): the check's note, its tool steps and this reply leave the
+                        # history, so the turn ends on the answer the user saw.
+                        del self.messages[check_from:]
+                        confirmed = True
+                    else:  # a real correction: shown as the addition to the answer
                         self.ui.stream_start()
-                        self.ui.stream_delta(text)
-                        self.ui.stream_end(text, f"{res.provider}:{res.model}")
-                    self.messages.append(msg)
+                        if self.stream:
+                            self.ui.stream_delta(text)
+                if confirmed:
                     sink.parts.clear()
-                    return answered if msg.get("_hidden") else (answered + "\n\n" + text if answered else text)
-                if not self.stream and msg.get("content") and not checking:
-                    self.ui.stream_delta(msg["content"])
-                self.messages.append(msg)
-                sink.parts.clear()  # the text is in the history now: if interrupted, don't add it again as "[durduruldu]" (stopped)
-                if not checking:
-                    self.ui.stream_end(msg.get("content") or "", f"{res.provider}:{res.model}")
-                if msg.get("content"):
-                    final = cut_text + msg["content"]
-                if not msg.get("tool_calls") and getattr(res, "finish", "") == "length" and cutoffs < MAX_CUTOFFS:
+                    final = answered
+                    answered = ""
+                    msg = {"role": "assistant", "content": final}  # what the end-of-turn steps below look at
+                else:
+                    if not self.stream and msg.get("content") and not checking:
+                        self.ui.stream_delta(msg["content"])
+                    self.messages.append(msg)
+                    sink.parts.clear()  # the text is in the history now: if interrupted, don't add it again as "[durduruldu]" (stopped)
+                    if not checking:
+                        self.ui.stream_end(msg.get("content") or "", f"{res.provider}:{res.model}")
+                    if msg.get("content") and not checking:  # the check's own steps never become the answer
+                        final = cut_text + msg["content"]
+                if (not confirmed and not msg.get("tool_calls") and getattr(res, "finish", "") == "length"
+                        and cutoffs < MAX_CUTOFFS):
                     # The answer was cut off mid-text: don't count the partial text as the final answer, have it continue from there.
                     cutoffs += 1
                     cut_text = final
@@ -1024,6 +1033,7 @@ class Agent:
                         if nudge:
                             answered = final  # the original answer stays on screen: the correction does not replace it, it is appended
                             checking = True
+                            check_from = len(self.messages)  # the note goes here: removed again if the check confirms
                     if not nudge:
                         # When the correction written after the evidence check was logged on its own, the original answer was lost,
                         # leaving broken turns in memory like "Merhaba" -> "Haklısın, doğrulama başarısız oldu" (you're right, verification failed).
