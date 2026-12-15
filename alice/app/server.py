@@ -25,7 +25,7 @@ import time
 import traceback
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
 from alice import __version__
@@ -220,6 +220,11 @@ class AppUI:
         self._answers: dict[str, str] = {}
         self._events: dict[str, threading.Event] = {}
         self.agent: Agent | None = None
+        # A task ALICE started (session tool): the agent of the chat that started it, looked up when asked, and what
+        # the parent reads about the task. Its permission questions go to that parent first (#1059).
+        self.task_parent: Callable[[], Any] | None = None
+        self.task_who, self.task_job = "", ""
+        self.parent_note = ""  # the parent's reason for its last answer (alice/child_permissions.py)
 
     def publish(self, event: dict[str, Any]) -> None:
         self.bus.publish({**event, "sid": self.sid} if self.sid else event)
@@ -248,7 +253,22 @@ class AppUI:
                       "files": getattr(result, "files", [])[:10], "card": getattr(result, "card", {}) or {}})
 
     def ask_permission(self, name: str, summary: str, risk: str, cancelled: Any = None) -> str:
-        """cancelled: stop callable that dismisses the prompt (sub-agent's own Stop); defaults to this chat's agent."""
+        """cancelled: stop callable that dismisses the prompt (sub-agent's own Stop); defaults to this chat's agent.
+
+        In a task ALICE started, the parent decides first, as for subagents (alice/child_permissions.py): in yolo the
+        step passes, in auto the parent's model answers, in ask and plan the user does. Before, every question of a task
+        waited for the user, so a task stopped while the user was away even with ALICE in yolo (#1059)."""
+        if self.task_parent is not None:
+            from alice import child_permissions
+
+            parent = self.task_parent()
+            own = getattr(getattr(self.agent, "permissions", None), "mode", "")
+            return child_permissions.answer(parent, self, self.task_who or "task", self.task_job, name, summary, risk,
+                                            lambda: self._ask_user(name, summary, risk, cancelled),
+                                            child_mode=own if isinstance(own, str) else "")
+        return self._ask_user(name, summary, risk, cancelled)
+
+    def _ask_user(self, name: str, summary: str, risk: str, cancelled: Any = None) -> str:
         pid = secrets.token_hex(6)
         ev = threading.Event()
         self._events[pid] = ev
@@ -928,22 +948,75 @@ OUTCOME_TEXT = {  # how a task's turn ended, as the session tool and the parent 
 QUIET_AFTER = 15 * 60  # s: a running task with no step for this long is shown as possibly stuck
 
 
+class _ParentPermissions:
+    """The permissions of the chat that started a task, read when asked: that chat may have been closed or brought to
+    the front since, and the user's mode is the one it has now (a closed one falls back to the front chat's)."""
+
+    def __init__(self, agent: Callable[[], Any]):
+        self._agent = agent
+
+    @property
+    def mode(self) -> str:
+        return self._agent().permissions.mode
+
+    @property
+    def rules(self) -> Any:
+        return self._agent().permissions.rules
+
+    @property
+    def always_allow(self) -> set[str]:
+        return self._agent().permissions.always_allow
+
+
+def link_task(app: "AppState", chat: "Chat", parent_sid: str, title: str, job: str = "", mode: str = "") -> None:
+    """Make `chat` a task of the chat `parent_sid` (#1059): its permission questions go to that chat's agent first
+    (alice/child_permissions.py), and a permission mode ALICE picked for it stays capped by that agent's mode as it is
+    now. The parent is looked up when needed; when it is no longer open, the front chat (the user's mode) stands in."""
+    from alice.subagents import ChildPermissions
+
+    def parent_agent() -> Any:
+        live = app.find_chat(parent_sid)
+        return (live or app.chat).agent
+
+    chat.ui.task_parent = parent_agent
+    chat.ui.task_who, chat.ui.task_job = f"task '{title}'", job or title
+    if mode:
+        chat.agent.permissions = ChildPermissions(_ParentPermissions(parent_agent), mode)  # type: ignore[arg-type]
+
+
 class SessionsAPI:
     """Detached sessions initiated by a chat (session tool)."""
 
     def __init__(self, app: "AppState", chat: "Chat"):
         self.app, self.chat = app, chat
         self.last_send = ""  # what message() did: the session tool tells the model
+        self.last_setup: list[str] = []  # what start() set up from the options: the session tool tells the model
 
-    def start(self, prompt: str, title: str, fork: bool) -> tuple[str, str]:
+    def start(self, prompt: str, title: str, fork: bool, opts: Any = None) -> tuple[str, str]:
+        """opts: alice.subagents.Options picked by ALICE for the task (model, permission mode, thinking, folder or
+        worktree; #1059). Empty fields keep the parent chat's choice."""
+        from alice import subagents
+
         app, parent = self.app, self.chat
+        opts = opts or subagents.Options()
+        opts.check()
+        self.last_setup = []
         with app._chats_lock:
             if len(app.running()) >= app.MAX_BACKGROUND:
                 return "", f"the limit of {app.MAX_BACKGROUND} background chats is reached; try again when one finishes"
             sid = sess.new_session_id()
+            where = subagents.place(parent.agent, parent.ctx, sid[-6:], opts)
             msgs = fork_messages(parent.agent.messages) if fork else None
-            chat = Chat(app, parent.ctx.cwd, parent.agent.permissions.mode, sid=sid, messages=msgs)
+            chat = Chat(app, where or parent.ctx.cwd, parent.agent.permissions.mode, sid=sid, messages=msgs)
             chat.router.restore(parent.router.export())  # the same choices as the chat that started it
+            try:
+                self.last_setup = self._configure(chat, prompt, opts)
+            except Exception:
+                chat.close()
+                raise
+            if where is not None:
+                self.last_setup.append(f"folder {where}" + (f" (worktree, branch {opts.branch})" if opts.branch else ""))
+            link_task(app, chat, parent.sid, title, prompt, opts.permission_mode)
             chat.ctx.state["report_to"] = parent.sid
             chat.ctx.state["report_title"] = title
             app.background[sid] = chat
@@ -951,7 +1024,10 @@ class SessionsAPI:
             from alice import work
 
             # a job ALICE runs in its own chat is a task (Duet's Tasks): it is listed there until marked done
-            sess.set_meta(sid, title=title, task=work.task_meta(parent.sid))
+            meta = work.task_meta(parent.sid)
+            if opts.permission_mode:
+                meta["permission_mode"] = opts.permission_mode  # kept when the task is reopened from disk
+            sess.set_meta(sid, title=title, task=meta)
         except OSError:
             pass  # the title is set again on the next save
         parent.ctx.state.setdefault("linked_sessions", []).append(sid)
@@ -960,6 +1036,33 @@ class SessionsAPI:
             return "", err or "could not start the session"
         app.bus.publish({"type": "sessions"})
         return sid, ""
+
+    def _configure(self, chat: "Chat", prompt: str, opts: Any) -> list[str]:
+        """The task's model and thinking level, in its own chat's choices (shown on its pills and saved with it)."""
+        from alice import subagents
+        from alice.subagents import capped
+
+        notes: list[str] = []
+        parent = self.chat.agent
+        if opts.permission_mode:
+            mode = capped(opts.permission_mode, parent.permissions.mode)
+            notes.append(f"permission mode {mode}" + (f" (asked for {opts.permission_mode}, capped at yours: "
+                                                      f"{parent.permissions.mode})" if mode != opts.permission_mode else ""))
+        if opts.model:
+            try:
+                own = list(chat.router.chain("brain"))
+            except KeyError:
+                own = []
+            chain = subagents.pick_chain(parent, chat.router, opts.model, prompt, own)
+            chat.router.role_overrides["brain"] = chain
+            notes.append(f"model {chain[0]}" + (f" ({opts.model})" if opts.model != chain[0] else ""))
+        if opts.thinking == "default":
+            chat.router.thinking_overrides.pop("brain", None)
+            notes.append("thinking default")
+        elif opts.thinking:
+            chat.router.thinking_overrides["brain"] = opts.thinking
+            notes.append(f"thinking {opts.thinking}")
+        return notes
 
     def _ids(self) -> list[str]:
         """Sessions started from this chat: this run's list, and the tasks whose meta names this chat as parent (the
@@ -1202,6 +1305,9 @@ class AppState:
             if isinstance(task, dict) and task.get("parent") and task["parent"] != sid:
                 chat.ctx.state["report_to"] = task["parent"]
                 chat.ctx.state["report_title"] = str(meta.get("title") or sid)
+                picked = str(task.get("permission_mode") or "")
+                link_task(self, chat, str(task["parent"]), str(meta.get("title") or sid),
+                          mode=picked if picked in MODES else "")
             self.background[sid] = chat
             return chat
 
@@ -1517,11 +1623,16 @@ class AppState:
 
     def set_mode(self, mode: str) -> None:
         """The permission mode belongs to the user: every live chat gets it, the phone's chat and a chat left running in
-        the background too (they kept the mode they were opened with)."""
+        the background too (they kept the mode they were opened with). A task whose mode ALICE picked keeps it: it is
+        already capped by its parent's mode as that is now (#1059), so a lower mode reaches it and a higher one doesn't
+        lift it past what ALICE picked."""
+        from alice.subagents import ChildPermissions
+
         with self._chats_lock:
             chats = [self.chat, *self.background.values()]
         for c in chats:
-            c.agent.permissions.mode = mode
+            if not isinstance(c.agent.permissions, ChildPermissions):
+                c.agent.permissions.mode = mode
 
     def adopt_choices(self, chat: Chat) -> None:
         """A chat the user writes to from the other device takes the choices the pills show (the front chat's model,
