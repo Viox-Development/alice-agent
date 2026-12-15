@@ -508,6 +508,8 @@ class Permissions:
 
 _ENV_TEMPLATE = re.compile(r"\$\{env:[A-Za-z_][A-Za-z0-9_]*\}")
 _PIECE = re.compile(r"[^/?&#=.,;:]{48,}")
+# The path read across its "/": standard base64 has "/" in it, and data can be cut into short segments (#1078).
+_PATH_RUN = re.compile(r"[A-Za-z0-9+/_=-]{48,}")
 
 
 def _encoded(piece: str) -> bool:
@@ -518,9 +520,31 @@ def _encoded(piece: str) -> bool:
     p = piece.replace("%2F", "").replace("%2B", "").replace("%3D", "")
     if re.search(r"[0-9a-fA-F]{48,}", p):
         return True
+    if _base32(p):
+        return True
     if re.search(r"\s", p) or len(re.findall(r"[a-z]", p)) < 4 or len(re.findall(r"[A-Z]", p)) < 4:
         return False
     return len(re.findall(r"[0-9]", p)) >= 4 or _bits_per_char(p) >= 4.5 or _mean_word(p) < 3.75
+
+
+def _random_run(run: str) -> bool:
+    """A path read across its "/" that is encoded data rather than folders and slugs: a hex or base32 run, or mixed case
+    with no words in it. Not the character spread: "/" and many capitalised folder names raise it like data does. Short
+    folder names ("/repos/router-for-me/CLIProxyAPI/releases/tags/v8" averages 3.7) need a lower bar unless digits
+    or the spread of random data (leaving out the "/") come with them."""
+    if re.search(r"[0-9a-fA-F]{48,}", run) or _base32(run):
+        return True
+    if len(re.findall(r"[a-z]", run)) < 4 or len(re.findall(r"[A-Z]", run)) < 4:
+        return False
+    words = _mean_word(run)
+    return words < 3.4 or (words < 3.75 and (len(re.findall(r"[0-9]", run)) >= 4
+                                             or _bits_per_char(run.replace("/", "")) >= 4.7))
+
+
+def _base32(text: str) -> bool:
+    """Base32 has one case, so the mixed-case tests never see it (#1078). A digit from 2 to 7 inside 48+ letters of one
+    case with no separator is never a slug."""
+    return any(re.search(r"[2-7]", run) for run in re.findall(r"[A-Z2-7]{48,}|[a-z2-7]{48,}", text))
 
 
 # Words as a slug or a class name splits into them: an acronym, a capitalised or lowercase word, a number.
@@ -664,6 +688,7 @@ def _carries_data(url: str) -> bool:
             return True
         values = [v for part in re.split(r"[&;#]", u.query) for v in part.split("=", 1)]
         if len(u.query) > 300 or any(_encoded(m) for m in _PIECE.findall(u.path + "?" + u.query)) or any(
+                _random_run(r) for r in _PATH_RUN.findall(u.path)) or any(
                 len(v) >= 48 and _encoded(v) for v in values) or any(
                 len(label) > 40 for label in (u.hostname or "").split(".")):
             return True
