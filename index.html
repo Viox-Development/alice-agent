@@ -1,0 +1,11 @@
+<!doctype html><html><head><meta charset="utf-8"><title>ALICE phone harness</title>
+<style>body{margin:0;background:#555;display:flex;gap:12px;padding:8px;align-items:flex-start;font:12px sans-serif;color:#fff}
+iframe{border:0;background:#000;display:block}</style></head><body>
+<script>
+const q=new URLSearchParams(location.search);
+const w=+(q.get("w")||390),h=+(q.get("h")||844);
+const f=document.createElement("iframe");f.width=w;f.height=h;
+const p=new URLSearchParams(q);p.delete("w");p.delete("h");
+f.src="m.html?"+p.toString()+(q.get("tab")?"#"+q.get("tab"):"");
+document.body.appendChild(f);
+</script></body></html>

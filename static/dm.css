@@ -1,0 +1,563 @@
+/* ALICE's phone on Duet's phone markup (m.html). Duet's stylesheets draw the shell (drawer, header, conversation,
+   composer, capsule); m.css (in the low "alice" layer) still draws m.js's own pieces; this file maps those pieces onto
+   Duet's tokens and undoes m.css's old page frame. */
+:root {
+  --dm-text: var(--cds-text-primary, rgba(0, 0, 0, .9));
+  --dm-text-2: var(--cds-text-secondary, rgba(0, 0, 0, .6));
+  --dm-line: var(--cds-border-subtle, rgba(0, 0, 0, .1));
+  --dm-surface: var(--cds-surface-1, #fff);
+  --dm-surface-2: var(--cds-surface-2, #f5f5f5);
+  --dm-ghost: rgba(0, 0, 0, .05);
+  --dm-ghost-sel: rgba(0, 0, 0, .1);
+  --dm-primary: #191919;
+  --dm-on-primary: #fff;
+  --dm-red: #a42528;
+  --dm-green: #006c10;
+  --dm-yellow: #895902;
+}
+:root[data-mode="dark"] {
+  --dm-ghost: rgba(255, 255, 255, .06);
+  --dm-ghost-sel: rgba(255, 255, 255, .12);
+  --dm-primary: #f2f2f2;
+  --dm-on-primary: #191919;
+  --dm-red: #ff8a80;
+  --dm-green: #7fd18b;
+  --dm-yellow: #f0c060;
+}
+html, body.dm { height: 100%; margin: 0; padding: 0; overflow: hidden; background: var(--dm-surface); color: var(--dm-text); }
+body.dm { font-family: var(--font-sans-serif, system-ui, sans-serif); }
+body.dm #root { height: 100dvh; }
+body.dm #root > div, body.dm #root > div > div { height: 100%; }
+
+/* m.css's fixed frame is gone: the views sit in Duet's content box */
+body.dm #views { position: relative !important; inset: auto !important; }
+body.dm .view { position: absolute; inset: 0; }
+body.dm .view[hidden] { display: none !important; }
+body.dm .dm-page { display: flex; flex-direction: column; overflow: hidden; padding-top: 0; }
+body.dm .dm-page .scroll, body.dm .dm-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 24px; }
+body.dm.kb #dmTabs, body.dm.kb #pcBtn { display: none; }
+/* The chat panel keeps --messages-phone-bar-room (about 80px) free at its bottom for the tab bar. While typing the bar is
+   hidden (above), so that room was a large empty gap between the composer and the keyboard. The variable is set inline
+   on the tabs column, hence !important. */
+body.dm.kb [data-part="tabs-column"] { --messages-phone-bar-room: 0px !important; }
+
+/* the drawer slides the card aside; while it is open the card's insides don't take taps */
+body.dm #card.dm-card-off > * { pointer-events: none; }
+body.dm #chList > li > button { width: 100%; }
+body.dm #chList [aria-current="page"], body.dm #chMain[aria-current="page"] { background: var(--dm-ghost-sel); border-radius: 12px; }
+
+/* the sessions disc while Sessions is open */
+body.dm #pcBtn.dm-disc-on { background: var(--dm-ghost-sel); }
+
+/* ------------------------------------------------------------------ chat */
+body.dm #msgs { padding: 0 16px; }
+body.dm .dm-turn { padding-top: 12px; }
+body.dm .dm-a { font-size: 16px; line-height: 1.55; color: var(--dm-text); }
+body.dm .dm-a > :first-child { margin-top: 0; }
+body.dm .dm-a > :last-child { margin-bottom: 0; }
+body.dm .dm-a pre, body.dm .dm-a code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 13px; }
+body.dm .dm-a pre { overflow-x: auto; padding: 10px 12px; border-radius: 10px; background: var(--dm-ghost); }
+body.dm .dm-a table { border-collapse: collapse; display: block; overflow-x: auto; }
+body.dm .dm-a td, body.dm .dm-a th { border: 1px solid var(--dm-line); padding: 4px 8px; }
+body.dm .dm-thumbs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+body.dm .dm-thumbs img { max-width: 160px; max-height: 160px; border-radius: 10px; object-fit: cover; }
+body.dm .dm-empty { display: flex; min-height: 45vh; width: 100%; align-items: center; justify-content: center; text-align: center; }
+body.dm .dm-empty-hi { margin: 0; font-family: var(--font-serif, Georgia, serif); font-size: 26px; line-height: 1.25; color: var(--dm-text); }
+body.dm .dm-working { padding: 14px 0 6px; font-size: 14px; color: var(--dm-text-2);
+  background: linear-gradient(90deg, var(--dm-text-2) 0%, var(--dm-text) 50%, var(--dm-text-2) 100%) 0 0 / 200% 100%;
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: dm-shim 1.6s linear infinite; }
+@keyframes dm-shim { to { background-position: -200% 0; } }
+body.dm #msgs > .note { font-size: 13px; color: var(--dm-text-2); padding: 8px 0; text-align: start; background: none; border: 0; }
+body.dm #msgs > .note.err { color: var(--dm-red); }
+/* tool steps: Duet's step list, not a card */
+body.dm #msgs .steps { margin: 10px 0 2px; border: 0; background: none; border-radius: 0; padding: 0; }
+body.dm #msgs .steps-h { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 0; background: none; border: 0;
+  font-size: 13px; color: var(--dm-text-2); text-align: start; }
+body.dm #msgs .steps-h b { font-weight: 400; }
+body.dm #msgs .steps-h .st-ic { display: none; }
+body.dm #msgs .steps-h .chev { width: 14px; height: 14px; order: -1; transition: transform .15s; stroke: currentColor; fill: none; stroke-width: 2; }
+body.dm #msgs .steps.open .steps-h .chev { transform: rotate(90deg); }
+body.dm #msgs .steps-h .grow { display: none; }
+body.dm #msgs .steps-b { display: none; padding: 4px 0 0 20px; }
+body.dm #msgs .steps.open .steps-b { display: flex; flex-direction: column; gap: 6px; }
+body.dm #msgs .step { display: flex; gap: 6px; font-size: 13px; color: var(--dm-text-2); padding: 0; background: none; border: 0; }
+body.dm #msgs .step b { font-weight: 500; color: var(--dm-text); white-space: nowrap; }
+body.dm #msgs .step span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+body.dm #msgs .step.err b { color: var(--dm-red); }
+body.dm #msgs .step.run b { color: var(--dm-text-2); }
+
+/* the composer: m.js's pickers as small ghost pills over Duet's card; the go button fills when it sends or stops */
+body.dm #chips { display: flex; gap: 6px; flex-wrap: nowrap; overflow-x: auto; padding: 0 2px 8px; scrollbar-width: none; }
+body.dm #chips:empty { display: none; }
+body.dm #chips .chip { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 999px; border: 0;
+  background: var(--dm-ghost); color: var(--dm-text-2); font: inherit; font-size: 12.5px; white-space: nowrap; flex: none; }
+body.dm #chips .chip svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.8; }
+body.dm #chips .chip.warn { color: var(--dm-red); }
+/* the same pills on Sessions and the computer, where they live on the phone (#983): they wrap instead of scrolling */
+body.dm .dm-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 2px 8px; }
+body.dm .dm-chips .chip { display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 12px; border-radius: 999px; border: 0;
+  background: var(--dm-ghost); color: var(--dm-text-2); font: inherit; font-size: 13px; white-space: nowrap; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; }
+body.dm .dm-chips .chip svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.8; flex: none; }
+body.dm .dm-chips .chip.warn { color: var(--dm-red); }
+body.dm #wfLine { display: flex; align-items: center; gap: 8px; width: 100%; margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--dm-line);
+  border-radius: 12px; background: var(--dm-surface); font: inherit; font-size: 13px; color: var(--dm-text); text-align: start; }
+body.dm #go.dm-go-on { background: var(--dm-primary); color: var(--dm-on-primary); border-radius: 999px; }
+body.dm #att:not([hidden]) { display: flex; gap: 6px; padding: 8px 8px 0; }
+body.dm #att span { position: relative; }
+body.dm #att img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; }
+body.dm #att button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 50%; border: 0; padding: 3px;
+  background: var(--dm-primary); color: var(--dm-on-primary); }
+body.dm #att button svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2; }
+
+/* ------------------------------------------------------------------ pages: Duet's head line, segments, rows */
+body.dm .dm-hd { display: flex; align-items: center; gap: 8px; padding: 12px 16px 8px; flex: none; }
+body.dm .dm-title { margin: 0; flex: 1; font-size: 15px; font-weight: 500; color: var(--dm-text); }
+body.dm .dm-x { width: 36px; height: 36px; border: 0; background: none; border-radius: 50%; color: var(--dm-text); display: grid; place-items: center; }
+body.dm .dm-x svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.8; }
+body.dm .dm-seg { display: flex; gap: 4px; padding: 0 16px 10px; overflow-x: auto; scrollbar-width: none; flex: none; }
+body.dm .dm-seg-o { height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: none; color: var(--dm-text); font: inherit;
+  font-size: 14px; white-space: nowrap; }
+body.dm .dm-seg-o.on { background: var(--dm-ghost-sel); font-weight: 500; }
+body.dm .dm-list { margin: 0 -8px; }
+body.dm .dm-none { color: var(--dm-text-2); font-size: 14px; text-align: center; padding: 48px 24px; margin: 0; }
+body.dm .dm-sub { margin: 18px 0 6px; font-size: 14px; font-weight: 500; color: var(--dm-text); }
+body.dm .dm-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 10px;
+  border: 0; font: inherit; font-size: 14px; background: var(--dm-ghost-sel); color: var(--dm-text); }
+body.dm .dm-btn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; }
+body.dm .dm-btn-p { background: var(--dm-primary); color: var(--dm-on-primary); }
+
+/* Tasks: what waits, then the tasks; the old approval boxes as Duet decision cards */
+body.dm .ask2 { border: 1px solid var(--dm-line); border-radius: 16px; background: var(--dm-surface); padding: 14px 16px; margin: 0 0 10px; box-shadow: none; }
+body.dm .ask2 .who { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--dm-text-2); margin-bottom: 6px; }
+body.dm .ask2 .who img { width: 18px; height: 18px; border-radius: 50%; }
+body.dm .ask2 .who .t { margin-inline-start: auto; }
+body.dm .ask2 > p { margin: 0 0 8px; font-size: 15px; font-weight: 500; color: var(--dm-text); }
+body.dm .ask2 code { display: block; font-size: 12.5px; padding: 8px 10px; border-radius: 8px; background: var(--dm-ghost); white-space: pre-wrap; word-break: break-word; }
+body.dm .ask2 .acts, body.dm .ask2 .opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+body.dm .ask2 .acts button, body.dm .ask2 .opts button, body.dm .ask2 .ans button { height: 34px; padding: 0 12px; border-radius: 10px; border: 0; font: inherit;
+  font-size: 14px; background: var(--dm-ghost-sel); color: var(--dm-text); }
+body.dm .ask2 .acts .go { background: var(--dm-primary); color: var(--dm-on-primary); }
+body.dm .ask2 .ans { display: flex; gap: 6px; margin-top: 10px; }
+body.dm .ask2 .ans input { flex: 1; min-width: 0; height: 34px; border-radius: 10px; border: 1px solid var(--dm-line); background: none; color: var(--dm-text);
+  padding: 0 10px; font: inherit; font-size: 14px; }
+body.dm .ask2.done { opacity: .5; pointer-events: none; }
+body.dm .dm-task { padding: 4px 0 24px; }
+body.dm .dm-task-body { font-size: 15px; line-height: 1.5; margin: 0 0 8px; }
+body.dm .dm-task-meta { font-size: 13px; color: var(--dm-text-2); margin: 0 0 14px; }
+body.dm .dm-task-res { font-size: 14px; color: var(--dm-text-2); border-inline-start: 2px solid var(--dm-line); padding-inline-start: 10px; margin: 0 0 16px; white-space: pre-wrap; }
+body.dm .dm-task-res.err { color: var(--dm-red); }
+body.dm .dm-acts { display: flex; gap: 8px; }
+
+/* Create */
+body.dm .dm-hero { border-radius: 20px; background: var(--dm-ghost); padding: 20px; margin: 4px 0 18px; }
+body.dm .dm-hero-t { margin: 0 0 6px; font-family: var(--font-serif, Georgia, serif); font-size: 22px; font-weight: 400; line-height: 1.25; }
+body.dm .dm-hero-p { margin: 0 0 14px; color: var(--dm-text-2); font-size: 14px; line-height: 1.45; }
+body.dm #v-proj .fab { display: none; }
+body.dm #projList .proj { border: 0; border-bottom: 1px solid var(--dm-line); border-radius: 0; background: none; padding: 12px 0; box-shadow: none; }
+body.dm #projList .proj .h b { font-size: 15px; font-weight: 500; }
+
+/* Sessions and the computer */
+body.dm .dm-new { display: flex; align-items: center; gap: 12px; width: 100%; height: 44px; padding: 0 14px; border: 1px solid var(--dm-line);
+  border-radius: 12px; background: var(--dm-surface); color: var(--dm-text); font: inherit; font-size: 15px; }
+body.dm .dm-new svg, body.dm .dm-srow svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; flex: none; }
+body.dm .dm-srow { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 4px; border: 0; background: none; color: var(--dm-text);
+  font: inherit; text-align: start; border-radius: 10px; }
+body.dm .dm-srow.on { background: var(--dm-ghost); }
+body.dm .dm-srow-t { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+body.dm .dm-srow-t b { font-weight: 400; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.dm .dm-srow-t small { font-size: 13px; color: var(--dm-text-2); }
+body.dm .dm-all { border: 0; background: none; color: var(--dm-text-2); font: inherit; font-size: 14px; padding: 6px 4px; }
+body.dm .dm-pc-head { display: flex; align-items: center; gap: 8px; margin-top: 18px; }
+body.dm .dm-pc-head .dm-sub { flex: 1; margin: 0; }
+body.dm #pcMode { height: 30px; border-radius: 999px; border: 0; background: var(--dm-ghost); color: var(--dm-text-2); font: inherit; font-size: 13px; padding: 0 10px; }
+
+/* the "More" page and the sheets: Duet's rows and bottom sheet */
+body.dm #v-more .pl, body.dm .page .pl { border: 0; border-bottom: 1px solid var(--dm-line); border-radius: 0; background: none; color: var(--dm-text); }
+body.dm #v-more .gh, body.dm .page .gh { text-transform: none; letter-spacing: 0; font-size: 14px; font-weight: 500; color: var(--dm-text); margin: 18px 0 4px; }
+body.dm #v-more .me, body.dm #v-more .today > div { border: 0; background: var(--dm-surface-2); }
+body.dm .page { background: var(--dm-surface); }
+body.dm .page .hd { padding: 12px 16px 4px; }
+body.dm .page .hd h1 { font-size: 22px; font-weight: 500; letter-spacing: 0; }
+body.dm .page .hd .back { color: var(--dm-text); }
+body.dm #sheet { background: rgba(0, 0, 0, .32); }
+body.dm .sheet-card { background: var(--dm-surface); color: var(--dm-text); border-radius: 28px 28px 0 0; padding: 10px 16px calc(16px + env(safe-area-inset-bottom, 0px)); }
+body.dm .sheet-card::before { content: ""; display: block; width: 36px; height: 4px; border-radius: 2px; background: var(--dm-ghost-sel); margin: 0 auto 14px; }
+body.dm .sheet-card h3 { font-size: 17px; font-weight: 500; margin: 0 0 6px; }
+body.dm .sheet-card .sub { color: var(--dm-text-2); font-size: 14px; }
+body.dm .sheet-card .opt { border: 0; border-radius: 12px; background: none; color: var(--dm-text); }
+body.dm .sheet-card .opt:active { background: var(--dm-ghost); }
+body.dm .sheet-card .field { border: 1px solid var(--dm-line); border-radius: 12px; background: none; color: var(--dm-text); }
+body.dm .sheet-card .btns .btn { border-radius: 12px; border: 0; background: var(--dm-ghost-sel); color: var(--dm-text); }
+body.dm .sheet-card .btns .btn.p { background: var(--dm-primary); color: var(--dm-on-primary); }
+body.dm .dm-acct-who { margin: 0 4px 8px; font-size: 14px; color: var(--dm-text-2); }
+body.dm .dm-mi { display: flex; align-items: center; gap: 14px; width: 100%; height: 44px; padding: 0 4px; border: 0; background: none; color: var(--dm-text);
+  font: inherit; font-size: 16px; text-align: start; border-radius: 10px; }
+body.dm .dm-mi:active { background: var(--dm-ghost); }
+body.dm .dm-mi svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.7; }
+body.dm .dm-mi-sep { border: 0; border-top: 1px solid var(--dm-line); margin: 8px 0; }
+
+/* ================================================================== everything else, in Duet's settings language
+   Duet's settings card: a 15px head line with an X, bold 16px section titles, plain 15px rows with the value on the right,
+   ghost cards for numbers, blue switches. Every old m.css piece the phone still draws is set here. */
+body.dm { --dm-blue: #2c7be5; --dm-mono: var(--font-mono, ui-monospace, monospace); }
+body.dm[data-mode=dark], [data-mode=dark] body.dm { --dm-blue: #5b9cf0; }
+body.dm .view > .hd, body.dm .page > .hd { padding: 12px 16px 4px; color: var(--dm-text); }
+body.dm .view > .hd h1 { font-size: 15px; font-weight: 500; letter-spacing: 0; color: var(--dm-text); }
+body.dm .page > .hd h1 { font-size: 22px; font-weight: 500; letter-spacing: 0; line-height: 1.25; color: var(--dm-text);
+  overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
+body.dm .page > .hd .back { display: inline-flex; align-items: center; gap: 2px; border: 0; background: none; color: var(--dm-text-2); font: inherit; font-size: 14px; padding: 6px 0; }
+body.dm .page > .hd .back svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.8; }
+body.dm .page { background: var(--dm-surface); padding-top: 0; }
+body.dm .scroll { padding: 0 16px 24px; color: var(--dm-text); }
+body.dm .lbl { display: flex; justify-content: space-between; gap: 8px; margin: 22px 0 6px; font-size: 16px; font-weight: 500; color: var(--dm-text); }
+body.dm .lbl span + span { font-size: 13px; font-weight: 400; color: var(--dm-text-2); align-self: flex-end; }
+body.dm .gh { margin: 26px 0 4px !important; font-size: 16px !important; font-weight: 500 !important; color: var(--dm-text) !important; }
+body.dm .goal, body.dm .empty, body.dm .note { color: var(--dm-text-2); font-size: 14px; line-height: 1.45; }
+body.dm .empty { padding: 40px 20px; text-align: center; }
+body.dm .foot2 { margin-top: 22px; text-align: center; color: var(--dm-text-2); font-size: 12.5px; }
+
+/* settings rows: no icons, label left, value right, a thin chevron */
+body.dm .pl { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 10px 0; border: 0; border-bottom: 1px solid var(--dm-line);
+  background: none; color: var(--dm-text); font: inherit; text-align: start; }
+body.dm .pl > svg:first-child { display: none; }
+body.dm .pl b { flex: 1; min-width: 0; font-size: 15px; font-weight: 400; }
+body.dm .pl > span { max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dm-text-2); font-size: 14px; }
+body.dm .pl > span.w { color: var(--dm-yellow); }
+body.dm .pl .chev { width: 16px; height: 16px; stroke: var(--dm-text-2); fill: none; stroke-width: 1.8; flex: none; }
+body.dm .pl:active { background: var(--dm-ghost); }
+
+/* the switch: Duet's blue pill */
+body.dm .tg { position: relative; width: 36px; height: 20px; flex: none; border: 0; padding: 0; border-radius: 10px; background: var(--dm-ghost-sel);
+  box-shadow: inset 0 0 0 1px var(--dm-line); transition: background .15s; }
+body.dm .tg::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: transform .15s; }
+body.dm .tg.on { background: var(--dm-blue); box-shadow: none; }
+body.dm .tg.on::after { transform: translateX(16px); }
+body.dm .tg:disabled { opacity: .45; }
+
+/* the More page: Duet's profile block and usage card */
+body.dm .me { display: flex; align-items: center; gap: 12px; padding: 14px 16px; margin: 4px 0 0; border: 0; border-radius: 16px; background: var(--dm-ghost); }
+body.dm .me img { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; }
+body.dm .me b { display: block; font-size: 16px; font-weight: 500; color: var(--dm-text); }
+body.dm .me small { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--dm-text-2); }
+body.dm .me small::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--dm-green); }
+body.dm .me small.off::before { background: var(--dm-red); }
+body.dm .today { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 6px; padding: 0; border: 0; }
+body.dm .today div { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border: 0 !important; border-radius: 14px; background: var(--dm-ghost) !important; }
+body.dm .today b { font-size: 20px; font-weight: 500; letter-spacing: 0; color: var(--dm-text); font-variant-numeric: tabular-nums; }
+body.dm .today small { font-size: 12.5px; color: var(--dm-text-2); }
+
+/* automations, notes, health: Duet's privacy rows (title, a grey line under it, a switch on the right) */
+body.dm .cmd { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px; margin: 4px 0 6px; border: 0; border-radius: 12px; background: var(--dm-ghost); }
+body.dm .cmd svg { width: 18px; height: 18px; stroke: var(--dm-text-2); fill: none; stroke-width: 1.8; flex: none; }
+body.dm .cmd input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--dm-text); font: inherit; font-size: 15px; padding: 0; }
+body.dm .cmd input::placeholder { color: var(--dm-text-2); }
+body.dm .cmd-acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+body.dm .cmd-acts button { height: 32px; max-width: 100%; padding: 0 12px; border: 0; border-radius: 999px; background: var(--dm-ghost-sel); color: var(--dm-text);
+  font: inherit; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.dm .cmd-acts button.p { background: var(--dm-primary); color: var(--dm-on-primary); }
+body.dm .rule { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--dm-line); }
+body.dm .rule .l { flex: 1; min-width: 0; }
+body.dm .rule .l b { display: block; font-size: 15px; font-weight: 400; line-height: 1.35; color: var(--dm-text); }
+body.dm .rule .l small { display: block; margin-top: 2px; font-family: var(--dm-mono); font-size: 12px; color: var(--dm-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.dm .rule.off .l b { color: var(--dm-text-2); }
+body.dm .notep { padding: 12px 0; border-bottom: 1px solid var(--dm-line); }
+body.dm .notep time { font-size: 12.5px; color: var(--dm-text-2); }
+body.dm .notep div { margin-top: 2px; font-size: 15px; line-height: 1.45; white-space: pre-wrap; color: var(--dm-text); }
+body.dm .chk { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--dm-line); }
+body.dm .chk i { width: 18px; height: 18px; margin-top: 2px; flex: none; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 11px; font-weight: 700;
+  background: none !important; box-shadow: inset 0 0 0 1.5px currentColor; }
+body.dm .chk.ok i { color: var(--dm-green); } body.dm .chk.warn i { color: var(--dm-yellow); } body.dm .chk.fail i { color: var(--dm-red); } body.dm .chk.off i { color: var(--dm-text-2); }
+body.dm .chk .l { flex: 1; min-width: 0; }
+body.dm .chk .l b { display: block; font-size: 15px; font-weight: 400; color: var(--dm-text); }
+body.dm .chk .l small { display: block; margin-top: 2px; font-size: 13.5px; line-height: 1.4; color: var(--dm-text-2); }
+body.dm .chk .fix { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--dm-ghost); font: 12.5px/1.45 var(--dm-mono); color: var(--dm-text); overflow-wrap: anywhere; }
+body.dm .ask { margin-top: 12px; padding: 14px 16px; border: 1px solid var(--dm-line); border-radius: 16px; background: var(--dm-surface); color: var(--dm-text); font-size: 14px; }
+body.dm .ask b { font-weight: 500; }
+body.dm .ask .ans, body.dm .review { display: flex; gap: 6px; margin-top: 10px; }
+body.dm .ask .ans input { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--dm-line); border-radius: 10px; background: none; color: var(--dm-text); font: inherit; }
+body.dm .ask .ans button, body.dm .ask button { height: 36px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--dm-primary); color: var(--dm-on-primary); font: inherit; font-size: 14px; }
+
+/* a project: Duet's task page (title, a coloured status word, rows) */
+body.dm .st { padding: 0; border-radius: 0; background: none !important; font-size: 13px; font-weight: 400; color: var(--dm-text-2); }
+body.dm .st.st-running, body.dm .st.st-planning { color: var(--dm-blue); }
+body.dm .st.st-needs_you, body.dm .st.st-review { color: var(--dm-yellow); }
+body.dm .st.st-done { color: var(--dm-green); }
+body.dm .st.st-stopped, body.dm .st.st-failed { color: var(--dm-red); }
+body.dm .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; font-size: 13px; color: var(--dm-text-2); }
+body.dm .bar { height: 6px; margin-top: 12px; border-radius: 3px; background: var(--dm-ghost-sel); overflow: hidden; }
+body.dm .bar i { display: block; height: 100%; border-radius: 3px; background: var(--dm-blue); }
+body.dm .mem { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 0; border: 0; border-bottom: 1px solid var(--dm-line); background: none; color: var(--dm-text); font: inherit; text-align: start; }
+body.dm .mem .l { flex: 1; min-width: 0; }
+body.dm .mem .l b { display: block; font-size: 15px; font-weight: 400; }
+body.dm .mem .l small { display: block; font-size: 13px; color: var(--dm-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.dm .mem .s { font-size: 13px; color: var(--dm-text-2); white-space: nowrap; }
+body.dm .mem .s.s-review, body.dm .mem .s.s-asking { color: var(--dm-yellow); font-weight: 400; }
+body.dm .mem .s.s-running { color: var(--dm-blue); }
+body.dm .mem .s.s-done { color: var(--dm-green); }
+body.dm .mem .s.s-failed { color: var(--dm-red); }
+body.dm .av { width: 28px; height: 28px; font-size: 12px; font-weight: 500; }
+body.dm .review { flex-direction: column; padding: 14px 16px; border: 1px solid var(--dm-line); border-radius: 16px; background: var(--dm-surface); }
+body.dm .review p { margin: 0 0 8px; font-size: 14px; }
+body.dm .review textarea, body.dm .field { width: 100%; border: 1px solid var(--dm-line); border-radius: 12px; padding: 10px 12px; background: none; color: var(--dm-text); font: inherit; font-size: 15px; outline: 0; }
+body.dm .feed-item { padding: 10px 0; border-bottom: 1px solid var(--dm-line); }
+body.dm .feed-item .who { font-size: 12.5px; color: var(--dm-text-2); }
+body.dm .feed-item .tx { font-size: 15px; line-height: 1.5; color: var(--dm-text); }
+body.dm .say { display: flex; gap: 8px; padding: 8px 12px 10px; border-top: 0; background: var(--dm-surface); }
+body.dm .say input { flex: 1; min-width: 0; height: 48px; padding: 0 16px; border: 1px solid var(--dm-line); border-radius: 24px; background: var(--dm-surface); color: var(--dm-text); font: inherit; font-size: 15px; outline: 0; }
+body.dm .btns { display: flex; gap: 8px; }
+body.dm .btn { flex: 1; height: 42px; padding: 0 14px; border: 0; border-radius: 12px; background: var(--dm-ghost-sel); color: var(--dm-text); font: inherit; font-size: 15px; font-weight: 500; }
+body.dm .btn.p, body.dm .btn.acc { background: var(--dm-primary); color: var(--dm-on-primary); }
+body.dm .btn.d { color: var(--dm-red); }
+
+/* the computer: a rounded live screen, ghost number cards, monochrome window rows */
+body.dm .hero { position: relative; display: block; width: 100%; margin: 10px 0 0; aspect-ratio: 16 / 9; border: 0; padding: 0; border-radius: 16px; overflow: hidden; background: #111; }
+body.dm .hero img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top left; }
+body.dm .hero .ov { position: absolute; inset: auto 0 0 0; display: flex; align-items: flex-end; gap: 8px; padding: 28px 12px 10px; color: #fff; text-align: start;
+  background: linear-gradient(transparent, rgba(0, 0, 0, .65)); }
+body.dm .hero .ov .grow { flex: 1; min-width: 0; }
+body.dm .hero .ov b { display: block; font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.dm .hero .ov small { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; opacity: .9; }
+body.dm .hero .ov small::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #ff5a5a; }
+body.dm .hero .ov small.stale::before { background: #aaa; }
+body.dm .hero .ov .ex { width: 30px; height: 30px; border-radius: 50%; background: rgba(255, 255, 255, .2); display: grid; place-items: center; flex: none; }
+body.dm .hero .ov .ex svg { width: 15px; height: 15px; stroke: #fff; fill: none; stroke-width: 2; }
+body.dm .hero .none { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; color: #bbb; font-size: 13.5px; text-align: center; }
+body.dm .tele { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 0; border: 0; }
+body.dm .tele div { display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto; align-items: end; gap: 2px 8px; min-width: 0; padding: 10px 12px;
+  border: 0 !important; border-radius: 14px; background: var(--dm-ghost); }
+body.dm .tele span { grid-column: 1; font-size: 12.5px; color: var(--dm-text-2); }
+body.dm .tele b { grid-column: 2; grid-row: 1 / 3; align-self: center; font-size: 20px; font-weight: 500; letter-spacing: 0; color: var(--dm-text); text-align: end; font-variant-numeric: tabular-nums; }
+body.dm .tele b small { margin-left: 1px; font-size: 12px; font-weight: 400; color: var(--dm-text-2); }
+body.dm .tele b.w { color: var(--dm-yellow); } body.dm .tele b.c { color: var(--dm-red); }
+body.dm .tele .sp { grid-column: 1; grid-row: 2; width: 100%; max-width: 80px; height: 18px; }
+body.dm .sp polyline { fill: none; stroke: var(--dm-text-2); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+body.dm .sp.w polyline { stroke: var(--dm-yellow); } body.dm .sp.c polyline { stroke: var(--dm-red); }
+body.dm .nowp { display: flex; align-items: center; gap: 12px; margin: 8px 0 0; padding: 10px 12px; border: 0; border-radius: 14px; background: var(--dm-ghost); }
+body.dm .nowp[hidden] { display: none; }
+body.dm .nowp .eq i { background: var(--dm-text); }
+body.dm .nowp .l { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+body.dm .nowp .l b { font-size: 14.5px; font-weight: 500; color: var(--dm-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.dm .nowp .l small { margin: 0; font-size: 12.5px; color: var(--dm-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.dm .nowp .c { display: flex; align-items: center; gap: 4px; }
+body.dm .nowp .c .ib { width: 32px; height: 32px; border: 0; border-radius: 50%; background: none; color: var(--dm-text); display: grid; place-items: center; }
+body.dm .nowp .c .ib svg { width: 18px; height: 18px; }
+body.dm .nowp .pp { width: 34px; height: 34px; border: 0; border-radius: 50%; background: var(--dm-primary); color: var(--dm-on-primary); display: grid; place-items: center; }
+body.dm .win { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 0; border: 0 !important; background: none; color: var(--dm-text); font: inherit; text-align: start; }
+body.dm .win .ap { width: 30px; height: 30px; flex: none; border-radius: 8px; display: grid; place-items: center; background: var(--dm-ghost-sel) !important;
+  color: var(--dm-text) !important; font-size: 13px; font-weight: 500; }
+body.dm .win .l { flex: 1; min-width: 0; }
+body.dm .win .l b { display: block; font-size: 15px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.dm .win .l small { display: block; font-size: 12.5px; color: var(--dm-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.dm .win .fg { font-size: 12.5px; font-weight: 400; color: var(--dm-text-2); }
+body.dm .power { display: flex; gap: 8px; margin-top: 14px; border: 0; background: none; overflow: visible; }
+body.dm .power button { flex: 1; height: 40px; border: 0 !important; border-radius: 12px; background: var(--dm-ghost-sel); color: var(--dm-text); font: inherit; font-size: 14px; }
+body.dm .power button.d { color: var(--dm-red); }
+body.dm .banner { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 12px 14px; border: 1px solid var(--dm-line); border-radius: 14px; background: var(--dm-surface); color: var(--dm-text); font-size: 14px; }
+body.dm .banner[hidden] { display: none; }
+body.dm .banner button { border: 0; background: none; color: var(--dm-red); font: inherit; font-weight: 500; }
+body.dm .viewer-bar { gap: 8px; font-size: 13px; }
+body.dm .viewer-bar .ib { width: 36px; height: 36px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .18); color: #fff; display: grid; place-items: center; }
+
+/* bottom sheets: the model list, the pickers, the microphone */
+body.dm .sheet-card .opt { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 4px; border: 0; border-bottom: 0; text-align: start; font: inherit; }
+body.dm .sheet-card .opt .l b { font-size: 15px; font-weight: 400; color: var(--dm-text); }
+body.dm .sheet-card .opt .l small { font-size: 13px; color: var(--dm-text-2); }
+body.dm .sheet-card .opt .ck { width: 18px; height: 18px; stroke: var(--dm-text); fill: none; stroke-width: 2; color: var(--dm-text); }
+body.dm .sheet-card .opt.new { color: var(--dm-text-2); font-weight: 400; }
+body.dm .sheet-card .opt.dim .l b { color: var(--dm-text-2); }
+body.dm .sheet-card .lbl { font-size: 14px; }
+body.dm .voice { color: var(--dm-text); }
+body.dm .voice .row { color: var(--dm-text-2); font-size: 14px; }
+body.dm .wave i { background: var(--dm-text); }
+body.dm .heard { font-size: 18px; font-weight: 400; color: var(--dm-text); }
+body.dm .heard span { color: var(--dm-text-2); }
+body.dm .bigmic { width: 76px; height: 76px; border-radius: 50%; background: var(--dm-primary); color: var(--dm-on-primary); display: grid; place-items: center; box-shadow: none; }
+body.dm .bigmic svg { width: 30px; height: 30px; stroke: currentColor; fill: none; stroke-width: 1.8; }
+body.dm .voice .ib { width: 48px; height: 48px; border: 0; border-radius: 50%; background: var(--dm-ghost-sel); color: var(--dm-text); display: grid; place-items: center; }
+body.dm .voice .ib svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 1.8; }
+
+/* the call: Duet's surface, the face in the middle, round ghost buttons */
+body.dm .call { background: var(--dm-surface); color: var(--dm-text); }
+body.dm .c-top b { font-size: 17px; font-weight: 500; letter-spacing: 0; }
+body.dm .c-top small, body.dm .c-mode, body.dm .c-heard { color: var(--dm-text-2); }
+body.dm .c-orb img { box-shadow: 0 0 0 6px var(--dm-ghost); }
+body.dm .c-orb i { border-color: var(--dm-ghost-sel); }
+body.dm .call.m-listening .c-orb i.r1 { border-color: var(--dm-blue); }
+body.dm .c-said { font-family: var(--font-serif, Georgia, serif); font-size: 22px; color: var(--dm-text); }
+body.dm .c-perm { background: var(--dm-surface); border: 1px solid var(--dm-line); color: var(--dm-text); }
+body.dm .c-perm small { color: var(--dm-text-2); }
+body.dm .c-perm code { color: var(--dm-text); background: var(--dm-ghost); border-radius: 8px; padding: 6px 8px; }
+body.dm .c-perm .btn { background: var(--dm-ghost-sel); color: var(--dm-text); }
+body.dm .c-perm .btn.p { background: var(--dm-primary); color: var(--dm-on-primary); }
+body.dm .c-btn small { color: var(--dm-text-2); }
+body.dm .c-btn button { width: 64px; height: 64px; background: var(--dm-ghost-sel); color: var(--dm-text); }
+body.dm .c-btn.on button { background: var(--dm-primary); color: var(--dm-on-primary); }
+body.dm .c-btn.red button { background: #c62f2f; color: #fff; }
+body.dm .c-btn.green button { background: #1d7a3a; color: #fff; }
+body.dm.in-call #dmTabs, body.dm.in-call #pcBtn { visibility: hidden; }
+/* the floating capsule sits over the page bottom: leave room for it */
+body.dm .dm-page .scroll, body.dm .page .scroll, body.dm .dm-scroll { padding-bottom: 120px; }
+body.dm { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+body.dm .call { padding: calc(env(safe-area-inset-top, 0px) + 40px) 24px calc(env(safe-area-inset-bottom, 0px) + 32px); }
+body.dm .c-btn button { border: 0; border-radius: 50%; display: grid; place-items: center; }
+/* Duet weighs its variable font with font-variation-settings, and a <b> gets its bold axis whatever font-weight says:
+   ALICE's rows use <b> for plain titles, so give them Duet's regular / medium axis */
+body.dm .pl b, body.dm .dm-srow-t b, body.dm .rule .l b, body.dm .chk .l b, body.dm .mem .l b, body.dm .win .l b, body.dm .sheet-card .opt .l b,
+body.dm .notep b, body.dm .feed-item b { font-variation-settings: var(--cds-font-wght-body, "wght" 380); }
+body.dm .me b, body.dm .today b, body.dm .tele b, body.dm .nowp .l b, body.dm .hero .ov b, body.dm .ask b { font-variation-settings: var(--cds-font-wght-medium, "wght" 460); }
+
+/* ================================================================== fixes from Hayat's phone (2026-12-13)
+   the message scroller is Duet's flex child: without Duet's script it shrank to its content (85px for an empty chat),
+   so the greeting sat inside the edge fade and the chat looked blank, most of all with the keyboard open */
+body.dm #chatScroll { flex: 1 1 0%; min-height: 0; height: auto; }
+/* m.css gave ALICE's reply its own card (.a: a background, 18px corners, padding); inside Duet's reply sheet that drew
+   a second bubble inside the first */
+body.dm .dm-a, body.dm #msgs .a { background: none !important; padding: 0 !important; border-radius: 0 !important; box-shadow: none !important; max-width: 100%; }
+body.dm .dm-a.cursor::after { content: ""; display: inline-block; width: 7px; height: 15px; margin-left: 2px; vertical-align: -2px; border-radius: 2px;
+  background: var(--dm-text-2); animation: blink 1s infinite; }
+/* the chips above the box: a long model name ends in "…", and the row fades at its edge instead of being cut */
+body.dm #chips .chip { max-width: 62vw; overflow: hidden; text-overflow: ellipsis; }
+body.dm #chips .chip > span, body.dm #chips .chip { min-width: 0; }
+body.dm #chips { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent); padding-inline-end: 20px; }
+/* toasts: Duet's dark pill at the top, under the header, so they never sit on the box or the keyboard */
+body.dm .toast { top: calc(env(safe-area-inset-top, 0px) + 84px); bottom: auto; max-width: 86vw; padding: 10px 16px; border-radius: 12px;
+  background: var(--dm-primary); color: var(--dm-on-primary); font-size: 14px; box-shadow: 0 8px 24px rgba(0, 0, 0, .18); }
+/* Duet kept the height of its promo card above the box inline (172px); ALICE has only the chips there */
+body.dm #composer ~ *, body.dm .pb-md div.flex.shrink-0.flex-col.justify-end { min-height: 0 !important; }
+body.dm.kb .dm-empty { min-height: 0; padding: 48px 0 24px; }
+/* the typing cursor sits at the end of the last line, not under the paragraph */
+body.dm .dm-a.cursor::after { content: none !important; }
+body.dm .dm-a.cursor > :last-child::after, body.dm .dm-a.cursor:not(:has(> *))::after { content: "" !important; display: inline-block; width: 7px; height: 15px;
+  margin-left: 3px; vertical-align: -2px; border-radius: 2px; background: var(--dm-text-2); animation: blink 1s infinite; }
+body.dm .dm-bubble-in { transform-origin: 100% 100%; animation: code-user-bubble-enter .35s cubic-bezier(.34, 1.56, .64, 1); }
+@media (prefers-reduced-motion: reduce) { body.dm .dm-bubble-in, body.dm .message-fade-up { animation: none; } }
+
+/* Duet's wait bubble (sizes and timings measured on Duet) */
+body.dm .d-wait { display: flex; padding: 6px 0 2px; --w-orange: #d97757; }
+body.dm .d-wait-shape { position: relative; display: inline-flex; align-items: center; box-sizing: border-box; height: 44px; min-width: 44px;
+  padding: 0 18px 0 36px; border-radius: 24px; border: 1px solid var(--w-line); overflow: hidden; white-space: nowrap;
+  transition: border-color .3s ease, padding .3s ease; }
+body.dm .d-wait-flood { position: absolute; inset: 0; background: var(--w-fill); clip-path: circle(0 at 22px 22px);
+  transition: clip-path .78s cubic-bezier(.165, .84, .44, 1); }
+body.dm .d-wait-dot { position: absolute; left: 17.5px; top: 17.5px; width: 9px; height: 9px; border-radius: 50%; background: var(--w-orange);
+  animation: d-wait-breathe 1.1s ease-in-out infinite alternate; transition: background-color .2s cubic-bezier(.165, .84, .44, 1), left .3s cubic-bezier(.165, .84, .44, 1), width .3s, height .3s, top .3s; }
+body.dm .d-wait-dot + .d-wait-dot { opacity: 0; }
+body.dm .d-wait-words { position: relative; font-size: 14px; line-height: 20px; color: var(--w-ink); transition: opacity .2s ease; }
+body.dm .d-wait-word { display: inline-block; animation: d-wait-word .7s cubic-bezier(.165, .84, .44, 1) both; }
+@keyframes d-wait-word { from { opacity: 0; transform: translateY(7px); } }
+@keyframes d-wait-breathe { to { transform: scale(.7); } }
+/* the answer is coming: grey dots in a grey bubble */
+body.dm .d-wait.is-dots .d-wait-shape { padding: 0; border-color: transparent; }
+body.dm .d-wait.is-dots .d-wait-flood { clip-path: circle(120px at 22px 22px); }
+body.dm .d-wait.is-dots .d-wait-words { opacity: 0; position: absolute; }
+body.dm .d-wait.is-dots .d-wait-dot { opacity: 1; width: 7px; height: 7px; top: 18.5px; background: var(--w-ink); animation: d-wait-bounce 1s infinite; }
+body.dm .d-wait.is-dots .d-wait-dot:nth-of-type(1) { left: 16px; }
+body.dm .d-wait.is-dots .d-wait-dot:nth-of-type(2) { left: 27px; animation-delay: .16s; }
+body.dm .d-wait.is-dots .d-wait-dot:nth-of-type(3) { left: 38px; animation-delay: .32s; }
+@keyframes d-wait-bounce { 0%, 36%, 100% { transform: translateY(0); opacity: .45; } 18% { transform: translateY(-4px); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { body.dm .d-wait-dot, .d-wait-word { animation: none !important; } }
+body.dm .d-wait { --w-line: var(--dm-line, rgba(0, 0, 0, .1)); --w-fill: var(--dm-reply, rgba(11, 11, 11, .05)); --w-ink: var(--dm-text-2); }
+body.dm .d-wait { --w-line: rgba(0, 0, 0, .1); --w-fill: rgba(11, 11, 11, .05); }
+:root[data-mode=dark] body.dm .d-wait { --w-line: rgba(255, 255, 255, .14); --w-fill: rgba(255, 255, 255, .1); }
+
+/* ALICE's loader (Hayat's dots animation): black dots on light, white dots on dark, in every place something loads */
+:root { --d-loader: url(loader.webp); }
+:root[data-mode=dark] { --d-loader: url(loader-light.webp); }
+body.dm .d-loader { display: inline-block; flex: none; width: 16px; height: 16px; vertical-align: -3px; background: var(--d-loader) center / contain no-repeat; }
+body.dm .d-loader-inline { width: 13px; height: 13px; margin-inline-end: 5px; vertical-align: -2px; }
+body.dm .d-loading:not(:empty)::before { content: ""; display: inline-block; width: 18px; height: 18px; margin-inline-end: 8px; vertical-align: -4px;
+  background: var(--d-loader) center / contain no-repeat; }
+/* the wait bubble: the loader in place of the dot; when the answer comes the bubble closes round it */
+body.dm .d-wait .d-wait-dot { display: none !important; }
+body.dm .d-wait .d-wait-gif { position: absolute; left: 11px; top: 11px; width: 20px; height: 20px; transition: left .3s cubic-bezier(.165, .84, .44, 1), top .3s cubic-bezier(.165, .84, .44, 1); }
+body.dm .d-wait.is-dots .d-wait-gif { left: 11px; top: 11px; }
+body.dm .steps.run .st-ic::after, body.dm .wf-line i { border: 0 !important; border-radius: 0 !important; animation: none !important;
+  background: var(--d-loader) center / contain no-repeat !important; width: 16px !important; height: 16px !important; }
+body.dm .hero .none.d-loading::before { display: block; margin: 0 auto 10px; width: 28px; height: 28px; }
+body.dm #msgs .steps.run .steps-h .st-ic { display: inline-block; flex: none; width: 16px; height: 16px; background: none; }
+body.dm #msgs .steps.run .steps-h .st-ic::after { display: block; }
+body.dm #msgs .steps.run .steps-h .st-ic { display: grid; place-items: center; }
+body.dm #msgs .steps.run .steps-h .st-ic > * { display: none !important; }
+body.dm #msgs .steps.run .steps-h .st-ic::after { content: ""; margin: 0; }
+/* send_file: Duet's file card (phone) */
+body.dm .d-files { display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin: 8px 0 10px; }
+body.dm .d-file-pic { align-self: flex-start; padding: 0; border: 0; background: none; border-radius: 14px; overflow: hidden; }
+body.dm .d-file-pic img { display: block; max-width: 100%; max-height: 300px; border-radius: 14px; }
+body.dm .d-file { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border-radius: 14px; text-align: left;
+  border: .5px solid rgba(0, 0, 0, .12); background: transparent; color: inherit; font: inherit; }
+:root[data-mode=dark] body.dm .d-file { border-color: rgba(255, 255, 255, .14); }
+body.dm .d-file-tile { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 9px; font-size: 10.5px; color: #fff; background: #8a8a8a; }
+body.dm .d-file-tile[data-tint=blue] { background: #2c7be5; } body.dm .d-file-tile[data-tint=red] { background: #d9534f; }
+body.dm .d-file-tile[data-tint=green] { background: #1d9a5b; } body.dm .d-file-tile[data-tint=orange] { background: #e0793e; }
+body.dm .d-file-tile[data-tint=aqua] { background: #1a9c8c; } body.dm .d-file-tile[data-tint=yellow] { background: #c99a17; }
+body.dm .d-file-tile[data-tint=pink] { background: #d64f8f; }
+body.dm .d-file-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+body.dm .d-file-meta b { font-weight: normal; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.dm .d-file-meta small { font-size: 13px; opacity: .6; }
+body.dm .d-file-dl svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; opacity: .7; }
+
+/* Tasks: a task's answer, its reply box (Duet's "Reply to the task"); Create's compose box */
+body.dm .dm-task-ans { font-size: 15px; line-height: 1.5; margin: 0 0 14px; padding: 10px 12px; border-radius: 14px; background: var(--dm-fill, rgba(127,127,127,.08)); overflow-wrap: anywhere; }
+body.dm .dm-task-ans > :first-child { margin-top: 0; }
+body.dm .dm-task-ans > :last-child { margin-bottom: 0; }
+body.dm .dm-task-replyrow { display: flex; gap: 8px; align-items: flex-end; margin-top: 16px; }
+body.dm .dm-task-reply { flex: 1; min-width: 0; resize: none; font: inherit; font-size: 15px; padding: 10px 12px; border-radius: 14px;
+  border: 1px solid var(--dm-line); background: transparent; color: inherit; }
+
+/* ================================================================== Everything: Duet's day cards (phone) */
+body.dm .dm-card-row { display: flex; flex-direction: column; padding-top: 14px; }
+body.dm .dm-time-line { align-self: center; padding: 8px 0 10px; font-size: 12px; color: var(--dm-text-2); }
+body.dm .dm-brief { display: flex; flex-direction: column; gap: 6px; padding: 14px; border-radius: 18px; background: color-mix(in srgb, var(--dm-text) 6%, transparent); }
+body.dm .dm-brief-pic svg { width: 32px; height: 32px; stroke-width: 1.4; }
+body.dm .dm-brief h3, body.dm .dm-tod h3 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.35; }
+body.dm .dm-brief-prose { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+body.dm .dm-brief-prose > :first-child { margin-top: 0; }
+body.dm .dm-brief-prose > :last-child { margin-bottom: 0; }
+body.dm .dm-tod { align-self: flex-start; max-width: 92%; padding: 14px; border-radius: 18px; background: color-mix(in srgb, var(--dm-text) 6%, transparent); }
+body.dm .dm-foot { margin: 0 0 2px; font-size: 12px; color: var(--dm-text-2); }
+body.dm .dm-tod-track { display: flex; align-items: center; margin-top: 14px; height: 30px; }
+body.dm .dm-tod-line { flex: 1; min-width: 4px; height: 3px; border-radius: 9px; background: var(--dm-line); }
+body.dm .dm-tod-line.on { background: var(--dm-blue); }
+body.dm .dm-tod-dot { flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; }
+body.dm .dm-tod-dot.later { width: 9px; height: 9px; background: var(--dm-line); }
+body.dm .dm-tod-dot.past { width: 24px; height: 24px; background: color-mix(in srgb, var(--dm-blue) 22%, transparent); }
+body.dm .dm-tod-dot.today { width: 30px; height: 30px; background: var(--dm-text); color: var(--dm-surface); }
+body.dm .dm-tod-dot svg { width: 13px; height: 13px; }
+body.dm .dm-tod-dot.today svg { width: 16px; height: 16px; }
+body.dm .dm-try { align-self: flex-start; max-width: 92%; display: flex; flex-direction: column; gap: 4px; padding: 14px; border-radius: 14px;
+  border: 1px solid var(--dm-line); background: var(--dm-surface); font-size: 14px; }
+body.dm .dm-try p { margin: 0; color: var(--dm-text-2); line-height: 1.45; }
+body.dm .dm-card-acts { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+body.dm .dm-choice { align-self: center; padding-top: 10px; font-size: 14px; color: var(--dm-text-2); }
+body.dm .dm-pills { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 12px 2px 2px; }
+body.dm .dm-pill { flex: none; height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--dm-line); background: var(--dm-surface);
+  color: var(--dm-text); font: inherit; font-size: 14px; }
+
+/* ---------- Memory (m-kasa.js): the vault on the phone, in Duet's mobile look */
+body.dm .mk-glyph { width: 20px; height: 20px; stroke: var(--cds-text-tint-orange, currentColor); fill: none; stroke-width: 1.8; }
+body.dm .mk-search { display: flex; align-items: center; gap: 8px; margin: 0 16px 8px; padding: 0 12px; height: 40px; border-radius: 12px; background: var(--dm-ghost); flex: none; }
+body.dm .mk-search svg { width: 18px; height: 18px; stroke: var(--dm-text-2); fill: none; stroke-width: 1.8; flex: none; }
+body.dm .mk-search input { flex: 1; min-width: 0; border: 0; background: none; color: var(--dm-text); font: inherit; font-size: 16px; outline: none; }
+body.dm .mk-list { padding: 0 12px 40px; }
+body.dm .mk-list .dm-sub { padding: 0 4px; }
+body.dm .mk-row { border-radius: 10px; padding: 8px 6px; }
+body.dm .mk-row:active { background: var(--dm-ghost); }
+body.dm .mk-row .dm-srow-t small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.dm .mk-row .chev, body.dm .mk-fold .chev { width: 16px; height: 16px; stroke: var(--dm-text-2); fill: none; stroke-width: 1.8; flex: none; }
+body.dm .mk-fold { display: flex; align-items: center; gap: 8px; width: 100%; height: 44px; padding: 0 6px; border: 0; border-radius: 10px; background: none; color: var(--dm-text); font: inherit; font-size: 15px; text-align: left; }
+body.dm .mk-fold:active { background: var(--dm-ghost); }
+body.dm .mk-fold .chev { transition: transform .15s; }
+body.dm .mk-fold.open .chev { transform: rotate(90deg); }
+body.dm .mk-fold-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.dm .mk-count { font-size: 13px; color: var(--dm-text-2); }
+body.dm .mk-where { margin: 0 0 10px; font-size: 13px; color: var(--dm-text-2); }
+body.dm .mk-doc { font-size: 15.5px; line-height: 1.6; }
+body.dm .mk-doc a.mk-link { color: var(--d-blue, #257de0); text-decoration: none; }
+body.dm .mk-doc .mk-tag { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: 13px; color: var(--d-blue, #257de0); background: var(--dm-ghost); text-decoration: none; }
+body.dm .mk-doc .mk-missing { color: var(--d-blue, #257de0); opacity: .55; }
+body.dm .mk-doc blockquote { margin: 0 0 .8em; padding-left: 12px; border-left: 3px solid var(--dm-line); color: var(--dm-text-2); }
+body.dm .mk-chart-note { font-size: 13px; color: var(--dm-text-2); padding: 10px 12px; border-radius: 10px; background: var(--dm-ghost); }
+body.dm .mk-acts { margin: 14px 0 4px; }
+body.dm .mk-edit { width: 100%; box-sizing: border-box; min-height: 55vh; padding: 12px; border: 1px solid var(--dm-line); border-radius: 12px; background: none; color: var(--dm-text); font: 14px/1.55 var(--mono, ui-monospace, monospace); resize: vertical; outline: none; }
