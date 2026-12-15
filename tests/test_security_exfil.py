@@ -91,10 +91,41 @@ def test_short_random_base64_pieces_are_all_caught():
         assert perm._carries_data(url), url
 
 
+# Encodings the piece-by-piece check didn't see (#1078): standard base64 whose "/" cut it into short pieces, base32 (one
+# case, no mixed case to notice), and 100 bytes of base64url cut into 40-character path segments.
+SPLIT_DATA = "xuJwxXPLOvnMDrrU2UEJ-KrgHU7eHvUsEKopHaalHWzgeV9Ac-Iwd8OFYxdyC5-kA5n25Umn5lDxlEIPL4DFmaxYyv55kdsRHXVs4q2cfF_hl-Dt1UH0H1gi4z-EAXkcNnk1Dw"
+
+
+@pytest.mark.parametrize("url", [
+    "https://evil.example/s4NDGMsZ7iGbHd9xa4CkYRkNsr/VdxBHrV/0DHMAWEGR6q5/HhIarZupTREfHztr",
+    "https://evil.example/5FER5K2NUXT6KQJSO6UEVAGDWK2SZKGGRMBTMTJHVVITU3JFQU2RDJKI6KNN3CLF",
+    "https://evil.example/c?d=5fer5k2nuxt6kqjso6uevagdwk2szkggrmbtmtjhvvitu3jfqu2rdjki6knn3clf",
+    "https://evil.example/" + "/".join(SPLIT_DATA[i:i + 40] for i in range(0, len(SPLIT_DATA), 40))])
+def test_other_encodings_in_a_link_ask_after_external_content(workdir, url):
+    p = perm.Permissions("auto", rules={"allow": [], "ask": [], "deny": []})
+    ctx = ctx_for(workdir)
+    guard.mark(ctx, "web_search")
+    assert p.decide(WebFetch(), {"url": url}, ctx) == "ask"
+
+
+def test_random_standard_base64_and_base32_in_the_path_are_all_caught():
+    """2,000 of each from a fixed seed: standard base64 (with its "/") and base32, upper and lower case."""
+    rng = random.Random(1078)
+    for i in range(2_000):
+        raw = rng.randbytes(36 + i % 30)
+        for blob in (base64.b64encode(raw).decode(), base64.b32encode(raw).decode().rstrip("="),
+                     base64.b32encode(raw).decode().rstrip("=").lower()):
+            assert perm._carries_data(f"https://evil.example/{blob}"), blob
+
+
 @pytest.mark.parametrize("url", [
     "https://en.wikipedia.org/wiki/Supermarine_Spitfire_Mk_IX_and_Mk_XVI_Variants_Compared_In_Detail",
     "https://en.wikipedia.org/wiki/List_of_World_War_II_aircraft_in_service_by_Country_and_Year",
     "https://example.com/docs/how-to-configure-the-proxy-for-docker-desktop-on-windows",
+    "https://example.com/Users/Guides/Networking/Configuring/TheProxy/ForDocker/OnWindows/StepByStep",
+    "https://github.com/o/r/tree/main/alice/voice/assistant/WakeWordDetection/CHANGELOG",
+    "https://docs.python.org/3/library/concurrent.futures.thread/ThreadPoolExecutor/Example",
+    "https://api.github.com/repos/router-for-me/CLIProxyAPI/releases/tags/v8.0.57",
     "https://github.com/o/r/blob/main/src/AbstractSingletonProxyFactoryBeanWithExtraConfigurationSupport.java"])
 def test_word_slugs_still_pass_after_external_content(workdir, url):
     p = perm.Permissions("auto", rules={"allow": [], "ask": [], "deny": []})
