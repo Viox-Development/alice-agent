@@ -99,6 +99,8 @@ body.dm #go.dm-go-on { background: var(--dm-primary); color: var(--dm-on-primary
 body.dm #att:not([hidden]) { display: flex; gap: 6px; padding: 8px 8px 0; }
 body.dm #att span { position: relative; }
 body.dm #att img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; }
+body.dm #att .att-file { display: flex; align-items: center; height: 56px; max-width: 170px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--dm-line); }
+body.dm #att .att-file b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.dm #att button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 50%; border: 0; padding: 3px;
   background: var(--dm-primary); color: var(--dm-on-primary); }
 body.dm #att button svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2; }

@@ -20,7 +20,7 @@ const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const S = {
   sid: (() => { try { return localStorage.getItem("alice.sid") || ""; } catch (e) { return ""; } })(),
   tab: "chat", status: {}, sessions: [], busy: false, pending: new Map(), online: true,
-  remote: null, projects: [], images: [], cur: null, steps: null, notifTab: "pending", lastSeenEvent: 0,
+  remote: null, projects: [], images: [], files: [], cur: null, steps: null, notifTab: "pending", lastSeenEvent: 0,
   taskAsks: [],
 };
 
@@ -375,9 +375,9 @@ function buildChat() {
   comp.autocomplete = "off";
   const plus = el("button", "plus");
   plus.type = "button";
-  plus.setAttribute("aria-label", _("Add an image"));
+  plus.setAttribute("aria-label", _("Attach"));
   plus.appendChild(svg("plus"));
-  plus.addEventListener("click", () => { haptic(); $("#imgPick").click(); });
+  plus.addEventListener("click", () => { haptic(); attachMenu(); });
   const box = el("div", "in");
   const att = el("div", "att");
   att.id = "att";
@@ -402,7 +402,7 @@ function buildChat() {
   go.addEventListener("click", () => {
     haptic();
     if (S.busy && !ta.value.trim()) { api("/api/stop", { sid: S.sid }); return; }
-    if (ta.value.trim() || S.images.length) send();
+    if (ta.value.trim() || S.images.length || S.files.length) send();
     else voiceSheet();
   });
   S.chatBuilt = true;
@@ -416,7 +416,7 @@ function autosize(ta) { ta.style.height = "auto"; ta.style.height = Math.min(ta.
 function updateComposer() {
   const go = $("#go"), ta = $("#q");
   if (!go) return;
-  const has = !!(ta.value.trim() || S.images.length);
+  const has = !!(ta.value.trim() || S.images.length || S.files.length);
   go.replaceChildren();
   go.classList.toggle("stop", S.busy && !has);
   if (S.busy && !has) { go.appendChild(svg("stop")); go.setAttribute("aria-label", _("Stop")); }
@@ -638,15 +638,16 @@ async function loadHistory() {
 async function send() {
   const ta = $("#q");
   const text = ta.value.trim();
-  if (!text && !S.images.length) return;
+  if (!text && !S.images.length && !S.files.length) return;
   if (S.busy && text.startsWith("/")) return toast(_("A command starts new work; send it when ALICE finishes, or stop it"));
-  const images = S.images.slice();
+  const images = S.images.slice(), files = S.files.slice();
   // A message sent while working is passed to the work (ALICE sees it at the next step); it doesn't wait for the end.
-  const r = await api("/api/send", { text, images, sid: S.sid });
+  const r = await api("/api/send", { text, images, files, sid: S.sid });
   if (!r.ok) { toast(r.error || _("could not send")); return; }
   ta.value = "";
   autosize(ta);
   S.images = [];
+  S.files = [];
   drawAttachments();
   updateComposer();
   ta.blur();
@@ -655,7 +656,7 @@ function drawAttachments() {
   const a = $("#att");
   if (!a) return;
   a.replaceChildren();
-  a.hidden = !S.images.length;
+  a.hidden = !S.images.length && !S.files.length;
   S.images.forEach((b64, i) => {
     const w = el("span");
     const img = el("img");
@@ -667,11 +668,39 @@ function drawAttachments() {
     w.append(img, x);
     a.appendChild(w);
   });
+  S.files.forEach((f, i) => {
+    const w = el("span", "att-file");
+    w.title = f.name;
+    const x = el("button");
+    x.setAttribute("aria-label", _("Remove the file"));
+    x.appendChild(svg("x"));
+    x.addEventListener("click", () => { S.files.splice(i, 1); drawAttachments(); updateComposer(); });
+    w.append(el("b", "", f.name), x);
+    a.appendChild(w);
+  });
 }
+// The + button: a photo goes through the gallery picker, a text or code file through the file picker (no accept
+// filter: Android's picker hides files it can't match to a MIME type, so the page checks the kind itself).
+async function attachMenu() {
+  const pick = await pickSheet(_("Attach"), "", [
+    ["image", _("Photo or image")],
+    ["file", _("Text or code file"), _(".txt, .md, .json, .csv, .log, source code")],
+  ]);
+  if (pick === "image") $("#imgPick").click();
+  else if (pick === "file") $("#filePick").click();
+}
+function addTextFile(f) { S.files.push(f); drawAttachments(); updateComposer(); }
+$("#filePick").addEventListener("change", (e) => {
+  const fs = Array.from(e.target.files || []);
+  e.target.value = "";
+  attachFiles(fs, (img) => addImageBlob(img), addTextFile, (msg) => toast(msg), S.files.length);
+});
 $("#imgPick").addEventListener("change", (e) => {
   const f = e.target.files && e.target.files[0];
   e.target.value = "";
-  if (!f) return;
+  if (f) addImageBlob(f);
+});
+function addImageBlob(f) {
   const img = new Image();
   img.onload = () => {
     // Large photos are scaled down: 1600 px is enough for the model, and the upload is faster.
@@ -686,7 +715,7 @@ $("#imgPick").addEventListener("change", (e) => {
     updateComposer();
   };
   img.src = URL.createObjectURL(f);
-});
+}
 
 // Past chats: pinned ones on top; tap to open, long press to rename/pin/delete.
 async function loadSessions() {
