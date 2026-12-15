@@ -36,6 +36,10 @@ body.dm .view[hidden] { display: none !important; }
 body.dm .dm-page { display: flex; flex-direction: column; overflow: hidden; padding-top: 0; }
 body.dm .dm-page .scroll, body.dm .dm-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 24px; }
 body.dm.kb #dmTabs, body.dm.kb #pcBtn { display: none; }
+/* The chat panel keeps --messages-phone-bar-room (about 80px) free at its bottom for the tab bar. While typing the bar is
+   hidden (above), so that room was a large empty gap between the composer and the keyboard. The variable is set inline
+   on the tabs column, hence !important. */
+body.dm.kb [data-part="tabs-column"] { --messages-phone-bar-room: 0px !important; }
 
 /* the drawer slides the card aside; while it is open the card's insides don't take taps */
 body.dm #card.dm-card-off > * { pointer-events: none; }
