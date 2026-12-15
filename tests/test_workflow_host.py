@@ -172,6 +172,209 @@ return [g() for g in fs]
     assert call_main(src) == [(0, 0), (1, 10), (2, 20)]
 
 
+
+# #591: a name that every way through a compound statement sets counts as set after it.
+def test_name_set_in_both_branches_of_if_else_is_kept():
+    src = """
+fs = []
+for n in range(3):
+    if n % 2:
+        p = f"odd {n}"
+    elif n == 2:
+        p = f"two {n}"
+    else:
+        p = f"even {n}"
+    fs.append(lambda: p)
+return [g() for g in fs]
+"""
+    assert call_main(src) == ["even 0", "odd 1", "two 2"]
+
+
+def test_name_set_only_in_one_branch_is_left_alone():
+    # p might be unset when the lambda is made (n == 0): it must not become a keyword default, which would raise
+    # NameError right there. Late binding then gives the last value, as plain Python would.
+    src = """
+fs = []
+for n in range(3):
+    if n:
+        p = n
+    fs.append(lambda: p)
+return [g() for g in fs]
+"""
+    assert call_main(src) == [2, 2, 2]
+    src_no_else = """
+fs = []
+for n in range(2):
+    p = -1
+    if n:
+        q = n
+    else:
+        pass
+    fs.append(lambda: (p, q))
+return [g()[0] for g in fs[1:]]
+"""
+    assert call_main(src_no_else) == [-1]
+
+
+def test_branch_that_leaves_the_loop_body_does_not_count_against_the_name():
+    src = """
+fs = []
+for n in range(4):
+    if n % 2:
+        p = n
+    else:
+        continue
+    fs.append(lambda: p)
+return [g() for g in fs]
+"""
+    assert call_main(src) == [1, 3]
+
+
+def test_name_set_in_try_body_or_finally_is_kept():
+    src = """
+fs = []
+for n in range(3):
+    try:
+        p = n * 2
+    finally:
+        q = n * 3
+    fs.append(lambda: (p, q))
+return [g() for g in fs]
+"""
+    assert call_main(src) == [(0, 0), (2, 3), (4, 6)]
+    with_handlers = """
+fs = []
+for n in range(3):
+    try:
+        p = 10 // n
+    except ZeroDivisionError:
+        p = -1
+    fs.append(lambda: p)
+return [g() for g in fs]
+"""
+    assert call_main(with_handlers) == [-1, 10, 5]
+    handler_skips_it = """
+fs = []
+for n in range(3):
+    try:
+        p = 10 // n
+    except ZeroDivisionError:
+        pass
+    fs.append(lambda: p)
+return [g() for g in fs[1:]]
+"""
+    assert call_main(handler_skips_it) == [5, 5]  # left alone: p may be unset after the handler
+
+
+def test_name_set_in_with_body_is_kept():
+    class Ctx:
+        def __enter__(self):
+            return "ctx"
+
+        def __exit__(self, *exc):
+            return False
+
+    src = """
+fs = []
+for n in range(3):
+    with args as c:
+        p = f"{c} {n}"
+    fs.append(lambda: p)
+return [g() for g in fs]
+"""
+    assert call_main(src, args=Ctx()) == ["ctx 0", "ctx 1", "ctx 2"]
+
+
+def test_name_set_in_every_case_of_a_match_with_a_wildcard_is_kept():
+    src = """
+fs = []
+for n in range(3):
+    match n:
+        case 0:
+            p = "zero"
+        case 1:
+            p = "one"
+        case _:
+            p = "many"
+    fs.append(lambda: p)
+return [g() for g in fs]
+"""
+    assert call_main(src) == ["zero", "one", "many"]
+    no_wildcard = """
+fs = []
+for n in range(3):
+    match n:
+        case 0:
+            p = "zero"
+        case _ if n > 5:
+            p = "big"
+    fs.append(lambda: p)
+return [g() for g in fs[:1]]
+"""
+    assert call_main(no_wildcard) == ["zero"]  # left alone: n == 1 and 2 match no case
+
+
+def test_ways_through_that_never_fall_through_are_skipped_at_any_depth():
+    src = """
+fs = []
+for n in range(4):
+    if n % 2:
+        p = n
+    else:
+        if n == 0:
+            continue
+        else:
+            continue
+    fs.append(lambda: p)
+return [g() for g in fs]
+"""
+    assert call_main(src) == [1, 3]
+    finally_raises = """
+fs = []
+for n in range(3):
+    if n == 99:
+        try:
+            p = n
+        finally:
+            raise ValueError("never")
+    else:
+        p = -n
+    fs.append(lambda: p)
+return [g() for g in fs]
+"""
+    assert call_main(finally_raises) == [0, -1, -2]
+
+
+def test_a_capture_case_counts_as_the_wildcard():
+    src = """
+fs = []
+for n in range(3):
+    match n:
+        case 0:
+            p = "zero"
+        case (other as same):
+            p = f"n{same}"
+    fs.append(lambda: p)
+return [g() for g in fs]
+"""
+    assert call_main(src) == ["zero", "n1", "n2"]
+
+def test_name_deleted_in_one_branch_never_counts():
+    src = """
+fs = []
+for n in range(2):
+    p = n
+    if n:
+        p = 5
+    else:
+        p = 6
+        del p
+        p = 7
+    fs.append(lambda: p)
+return [g() for g in fs]
+"""
+    assert call_main(src) == [5, 5]
+
 # Names a script can reach ---------------------------------------------------------------------------------------
 
 def test_names_only_expose_their_functions():

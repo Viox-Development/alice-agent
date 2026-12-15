@@ -7,6 +7,7 @@ Checks that make network requests run with a short timeout; if one fails, the ot
 from __future__ import annotations
 
 import os
+import re
 import time
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -404,3 +405,75 @@ def probe_providers(cfg: Any, emit: Callable[[str], None] = lambda s: None,
         elif row["status"] == "ok" and tried:
             row["detail"] += _(" · the first one tried failed ({why})", why=tried[0][:60])
     return rows
+
+
+# ---------------------------------------------------------------------------------------- --json
+# Keys that slipped into a detail text are masked by their shape too, whatever their name.
+_KEY_SHAPES = re.compile(r"(gh[pousr]_[A-Za-z0-9]{8,}|github_pat_\w{8,}|sk-[\w-]{8,}|xox[abprs]-[\w-]{8,}|"
+                         r"AIza[\w-]{8,}|glpat-[\w-]{8,}|hf_[A-Za-z0-9]{8,})")
+_KEY_STATES = {"gerekmez": "not needed", "var": "set", "yok": "missing"}
+
+
+def secret_values(cfg: Any) -> list[str]:
+    """Values that must never show up in a report: environment variables and config values whose name looks secret,
+    and the providers' keys. Longest first, so a key that contains another one is masked whole."""
+    from alice.config_cli import is_secret_key
+
+    found = {v for k, v in os.environ.items() if is_secret_key(k)}
+
+    def walk(node: Any, key: str = "") -> None:
+        if isinstance(node, dict):
+            for k, v in node.items():
+                walk(v, str(k))
+        elif isinstance(node, list):
+            for v in node:
+                walk(v, key)
+        elif isinstance(node, str) and is_secret_key(key):
+            found.add(os.path.expandvars(node))
+
+    walk(getattr(cfg, "data", {}) or {})
+    try:
+        found |= {pc.api_key for pc in cfg.providers().values() if pc.api_key}
+    except Exception:  # noqa: BLE001 - a broken provider table: the environment and config values still count
+        pass
+    # Very short values ("1", "true") would mask ordinary words all over the report.
+    return sorted((v for v in found if len(v) >= 6), key=len, reverse=True)
+
+
+def redact(value: Any, secrets: list[str], home: str = "") -> Any:
+    """The report with every secret replaced by *** and the home folder by ~, inside lists and dicts too."""
+    if isinstance(value, dict):
+        return {k: redact(v, secrets, home) for k, v in value.items()}
+    if isinstance(value, list):
+        return [redact(v, secrets, home) for v in value]
+    if not isinstance(value, str):
+        return value
+    for s in secrets:
+        value = value.replace(s, "***")
+    value = _KEY_SHAPES.sub("***", value)
+    if home and len(home) > 1:
+        for h in {home, home.replace("\\", "/")}:
+            value = value.replace(h, "~")
+    return value
+
+
+def report(cfg: Any, version: str, cwd: Any = None, network: bool = True, optional: Any = (),
+           probe: Callable[[Any], list[dict[str, Any]]] | None = None) -> dict[str, Any]:
+    """`alice doctor --json`: one object for bug reports, with no keys and with ~ for the home folder."""
+    import importlib.util
+    import platform
+    from dataclasses import asdict
+    from pathlib import Path
+
+    providers = [{"name": r["name"], "key": _KEY_STATES.get(r["key"], r["key"]), "env": r["env"],
+                  "model": r["model"], "status": r["status"], "detail": r["detail"]}
+                 for r in (probe or probe_providers)(cfg)]
+    data = {
+        "version": version,
+        "os": platform.platform(),
+        "python": platform.python_version(),
+        "providers": providers,
+        "checks": [asdict(c) for c in run_all(cfg, cwd, network)],
+        "optional_packages": {m: importlib.util.find_spec(m) is not None for m in optional},
+    }
+    return redact(data, secret_values(cfg), str(Path.home()))

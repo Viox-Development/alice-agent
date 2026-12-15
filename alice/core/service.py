@@ -162,6 +162,10 @@ class Core:
         self.store = store or Store()
         self.pc = PCMonitor()
         self.modes = ModeManager(c)
+        # After a game or flight, one notification lists what its mode muted (#577).
+        self.muted_summary_modes = {str(m) for m in c.get("muted_summary_modes", ["flight"]) or []}
+        self.muted_summary_min = float(c.get("muted_summary_min_minutes", 5) or 0) * 60
+        self._muting_since: float | None = None
         self.notifier = notifier or Notifier(self.store, lambda: self.modes.policy,
                                              desktop=bool(c.get("desktop_notifications", True)))
         if monitors is None:
@@ -355,6 +359,37 @@ class Core:
                     self.store.add_event("info", did, topic="now")
             except Exception:  # noqa: BLE001
                 pass
+            try:
+                self._muted_summary(mode, now)
+            except Exception as e:  # noqa: BLE001 - a locked database must not stop the tick
+                self._step_error(_("muted notifications summary"), e)
+
+    MUTED_SUMMARY_LINES = 3
+
+    def _muted_summary(self, mode: str, now: float) -> None:
+        """When a game or flight ends, send one notification with what its mode muted, highest severity first,
+        instead of leaving them to be found by asking. Nothing for a short session or when nothing was muted."""
+        if mode in self.muted_summary_modes:
+            if self._muting_since is None:
+                self._muting_since = now
+            return
+        start, self._muting_since = self._muting_since, None
+        if start is None or now - start < self.muted_summary_min:
+            return
+        muted = [e for e in self.store.events(since=start, limit=1000, delivered=False)
+                 if e.kind != "mode" and e.ts <= now]
+        if not muted:
+            return
+        rank = {"warn": 1, "critical": 2}
+        muted.sort(key=lambda e: (rank.get(e.severity, 0), e.ts), reverse=True)
+        titles = list(dict.fromkeys(e.title for e in muted))
+        lines = titles[:self.MUTED_SUMMARY_LINES]
+        if len(muted) > len(lines):
+            lines.append(_("and {n} more", n=len(muted) - len(lines)))
+        title = (_("While you were playing: 1 notification") if len(muted) == 1
+                 else _("While you were playing: {n} notifications", n=len(muted)))
+        severity = muted[0].severity if muted[0].severity in rank else "info"
+        self.notifier.send(Notification(title, "\n".join(lines), severity, "mode", kind="info"))
 
     def _reload_if_changed(self) -> None:
         """Reload the rule/task files if another process (the CLI, an agent tool) changed them."""

@@ -581,3 +581,75 @@ def test_maybe_prwatch_records_check_lines_as_info_events(tmp_path, monkeypatch)
     thread.join(timeout=5)
     assert not thread.is_alive()
     assert any(e.body == "line" for e in core.store.events(kind="info"))
+
+
+# ------------------------------------------------- muted notifications summary (#577)
+def _game(tmp_path, **core_cfg):
+    mon = Mon(procs={"DCS.exe"})
+    core, sent = make_core(tmp_path, monitors=[mon], **core_cfg)
+    core.tick(1000)
+    assert core.modes.current == "flight"
+    return core, sent, mon
+
+
+def _summaries(sent):
+    return [n for n in sent if n.title.startswith("While you were playing")]
+
+
+def test_muted_notifications_get_one_summary_when_the_game_ends(tmp_path):
+    core, sent, mon = _game(tmp_path)
+    core.store.add_event("alert", "Weekly summary", severity="info", delivered=False, ts=1100)
+    core.store.add_event("alert", "PR #12 turned red", severity="warn", delivered=False, ts=1200)
+    core.store.add_event("alert", "Delivered on its own", severity="critical", delivered=True, ts=1300)
+    mon.processes = set()
+    core.tick(2000)
+    out = _summaries(sent)
+    assert len(out) == 1
+    assert out[0].title == "While you were playing: 2 notifications"
+    # the highest severity first; the delivered one is not repeated
+    assert out[0].body.splitlines() == ["PR #12 turned red", "Weekly summary"]
+    assert out[0].severity == "warn"
+    core.tick(2015)
+    assert len(_summaries(sent)) == 1  # only on the change back
+
+
+def test_no_summary_without_muted_notifications_or_after_a_short_game(tmp_path):
+    core, sent, mon = _game(tmp_path)
+    mon.processes = set()
+    core.tick(2000)
+    assert _summaries(sent) == []
+    mon.processes = {"DCS.exe"}
+    core.tick(3000)
+    core.store.add_event("alert", "Low disk", severity="warn", delivered=False, ts=3010)
+    mon.processes = set()
+    core.tick(3100)  # under the 5 minute default
+    assert _summaries(sent) == []
+
+
+def test_summary_lists_at_most_three_and_counts_the_rest(tmp_path):
+    core, sent, mon = _game(tmp_path, muted_summary_min_minutes=0)
+    for i, sev in enumerate(["info", "critical", "warn", "info", "warn"]):
+        core.store.add_event("alert", f"n{i}", severity=sev, delivered=False, ts=1100 + i)
+    core.store.add_event("mode", "Mode: Flight", delivered=False, ts=1200)  # mode rows are not notifications
+    mon.processes = set()
+    core.tick(1300)
+    (out,) = _summaries(sent)
+    assert out.title == "While you were playing: 5 notifications"
+    assert out.body.splitlines() == ["n1", "n4", "n2", "and 2 more"]
+    assert out.severity == "critical"
+
+
+def test_summary_can_be_turned_off(tmp_path):
+    core, sent, mon = _game(tmp_path, muted_summary_modes=[])
+    core.store.add_event("alert", "Low disk", severity="warn", delivered=False, ts=1100)
+    mon.processes = set()
+    core.tick(2000)
+    assert _summaries(sent) == []
+
+
+def test_summary_failure_does_not_stop_the_tick(tmp_path, monkeypatch):
+    core, sent, mon = _game(tmp_path)
+    monkeypatch.setattr(core.store, "events", lambda **kw: (_ for _ in ()).throw(RuntimeError("db locked")))
+    mon.processes = set()
+    core.tick(2000)
+    assert core.modes.current == "normal"
