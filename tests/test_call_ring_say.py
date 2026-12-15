@@ -11,6 +11,7 @@ import pytest
 
 from alice.app import call
 from alice.app.server import AppState
+from alice.config import alice_home
 from tests.conftest import FakeProvider, make_config
 from tests.test_call import FakeRealtime, FakeTTS, wait_for
 
@@ -214,12 +215,15 @@ def test_model_error_in_a_turn_keeps_the_call_and_asks_again(setup):
     chat = state.calls.call.chat
 
     def broken(text):
-        raise RuntimeError("bağlantı koptu")
+        raise RuntimeError("[Errno 104] Connection reset by peer")
 
     chat.agent.run_turn = broken
     state.calls.say(cid, "hava nasıl")
     info, seen = wait_for(events, lambda e: e["type"] == "info")
-    assert info["text"] == "call: bağlantı koptu"
+    # what happened and what to do, not the exception text (#1047); that stays in voice.log
+    assert info["text"] == "Call: ALICE could not answer: the connection was lost. Check the internet connection."
+    log = (alice_home() / "voice.log").read_text(encoding="utf-8")
+    assert "call: turn error: RuntimeError: [Errno 104] Connection reset by peer" in log
     done, more = wait_for(events, lambda e: e["type"] == "call_turn_done")
     assert done["turn"] == 1 and not done["end"]
     spoken = [e["text"] for e in seen + more if e["type"] == "call_audio"]
@@ -392,10 +396,11 @@ class FailingRealtime(FakeRealtime):
 
 def test_live_call_reconnects_after_a_dropped_connection(setup, monkeypatch):
     state, prov, tts, events = setup
-    monkeypatch.setattr(FailingRealtime, "errors", ["bağlantı koptu"])
+    monkeypatch.setattr(FailingRealtime, "errors", ["realtime connection dropped: received 1006"])
     cid, c, rt = _live(state, tts, FailingRealtime)
     info, _ = wait_for(events, lambda e: e["type"] == "info")
-    assert info["text"] == "call: bağlantı koptu"
+    assert info["text"] == "Live call voice: the connection was lost. Check the internet connection. Reconnecting…"
+    assert "call: live error: " in (alice_home() / "voice.log").read_text(encoding="utf-8")
     assert _until(lambda: len(rt.firsts) == 2)
     # The dropped session may not have said the greeting yet, so the reconnect sends the opening again.
     assert "greeting" in rt.firsts[0] and rt.firsts[1] == rt.firsts[0]
@@ -414,6 +419,8 @@ def test_live_call_falls_back_to_a_normal_call_when_quota_runs_out(setup, monkey
     assert not done["end"]
     c = state.calls.call
     assert not c.live and c.rt is None and len(made[0].firsts) == 1  # no retry after a quota error
+    assert {"type": "info", "text": "Live call voice stopped: the usage limit or quota is reached; it resets on its own. "
+            "The call goes on with the normal voice."} in seen
     system = c.chat.agent.messages[0]["content"]
     assert call.call_prompt(False) in system and call.call_prompt(True) not in system
     spoken = [e["text"] for e in seen if e["type"] == "call_audio"]

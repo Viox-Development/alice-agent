@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from alice.i18n import _, speech_language
+from alice.voice.errors import describe, limited
 
 RING_SECONDS = 45.0
 END_MARK = "[kapat]"
@@ -358,7 +359,8 @@ class CallManager:
             except Exception as e:  # noqa: BLE001 - keep call from dropping
                 reply = ""
                 self._say(c, _("Something went wrong, could you say that again?"), turn)
-                self.publish({"type": "info", "text": _("call: {error}", error=e)})
+                self._log_error("turn", e)
+                self.publish({"type": "info", "text": _("Call: ALICE could not answer: {reason}", reason=describe(e))})
             finally:
                 chat.queued = False
             sp = box.pop("s", None)
@@ -497,11 +499,15 @@ class CallManager:
                     first, fails = "", 0
                 except Exception as e:  # noqa: BLE001 - connection lost: reconnect, if fails fall back to legacy path
                     fails += 1
-                    self.publish({"type": "info", "text": _("call: {error}", error=e)})
-                    low = str(e).lower()
-                    if fails >= 3 or "quota" in low or "limit" in low:
+                    self._log_error("live", e)
+                    # The phone shows what happened and what comes next; the exception text stays in voice.log.
+                    if fails >= 3 or limited(e):
+                        self.publish({"type": "info", "text": _("Live call voice stopped: {reason} The call goes on "
+                                                                "with the normal voice.", reason=describe(e))})
                         self._fallback(c)
                         return
+                    self.publish({"type": "info", "text": _("Live call voice: {reason} Reconnecting…",
+                                                            reason=describe(e))})
                     time.sleep(0.5)
             try:
                 c.chat.save()
@@ -510,6 +516,12 @@ class CallManager:
 
         threading.Thread(target=run, daemon=True, name="alice-call-live").start()
         threading.Thread(target=self._mic_check, args=(c,), daemon=True, name="alice-call-mic").start()
+
+    def _log_error(self, where: str, e: BaseException) -> None:
+        """The raw error, whole, for voice.log (the phone gets a sentence from describe() instead)."""
+        from alice.voice.assistant import voice_log
+
+        voice_log(f"call: {where} error: {type(e).__name__}: {e}")
 
     def _mic_check(self, c: Call, wait: float = 6.0) -> None:
         """Is microphone audio coming from the phone? If not, ALICE won't hear user: log and notify phone."""

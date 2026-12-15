@@ -490,7 +490,8 @@ def test_a_fallback_transcription_error_is_shown():
     va, agent, _sp = make(stt=FakeSTT(error=STTError("timeout")), live=FakeLive(error=LiveError("down")),
                           emit=shown.append)
     va._handle_job(speech())
-    assert agent.turns == [] and any("timeout" in s for s in shown)
+    assert agent.turns == [] and "Speech recognition failed: the connection was lost. Check the internet connection." in shown
+    assert not any("timeout" in s for s in shown)  # the raw text goes to voice.log, not the screen (#1047)
 
 
 def test_a_live_crash_on_text_carries_on_with_the_agent(log):
