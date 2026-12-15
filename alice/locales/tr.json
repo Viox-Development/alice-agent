@@ -3247,6 +3247,7 @@
  "no mark": "işaret yok",
  "no model": "model yok",
  "no model could answer": "hiçbir model cevap veremedi",
+ "no new data": "yeni veri yok",
  "no one by that name in the project: {names}. Agents: {agents}, lead: {lead}": "projede böyle biri yok: {names}. Ajanlar: {agents}, yönetici: {lead}",
  "no problems": "sorun yok",
  "no program on this computer opens this file": "bu bilgisayarda bu dosyayı açan bir program yok",

@@ -104,7 +104,9 @@ def test_planning_project_and_questions(app):
 def test_create_validation(app):
     _, client, _ = app
     assert client.post("/api/project/create", json={"goal": "", "agents": []}).status_code == 400
-    assert client.post("/api/project/create", json={"goal": "g", "lead_model": "yok"}).status_code == 400
+    bad = client.post("/api/project/create", json={"goal": "g", "lead_model": "yok"})
+    assert bad.status_code == 400
+    assert bad.json()["error"].startswith("lead: no model for 'yok'")  # not the Turkish "yönetici" (#1051)
     assert client.post("/api/project/create", json={"goal": "g", "cwd": "/yok/klasor"}).status_code == 400
     assert client.get("/api/project?id=yok").status_code == 404
 

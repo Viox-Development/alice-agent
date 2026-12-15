@@ -74,7 +74,7 @@ def test_key_presses_are_clamped(adb, times, sent, said):
     assert adb.shells() == ["input keyevent " + " ".join(["KEYCODE_DPAD_UP"] * sent)]
 
 
-@pytest.mark.parametrize("wake, said", [("Awake", "tv: açık"), ("Asleep", "tv: uykuda"), ("", "tv: bilinmiyor")])
+@pytest.mark.parametrize("wake, said", [("Awake", "tv: on"), ("Asleep", "tv: asleep"), ("", "tv: unknown")])
 def test_power_status(adb, wake, said):
     adb.replies = {"mWakefulness": f"mWakefulness={wake}" if wake else ""}
     assert android.Device("192.168.1.50").power("status") == said

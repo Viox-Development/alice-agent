@@ -468,6 +468,9 @@ def test_watch_cmd_import(monkeypatch, capsys, tmp_path):
     assert "imported:" in out and "watch.hr 5" in out and got[0].name == "Gadgetbridge.db"
     monkeypatch.setattr("alice.health.watch.import_gadgetbridge", lambda p, s: {})
     phone.watch_cmd(["import", "x.db"])
+    assert "no new data" in capsys.readouterr().out
+    monkeypatch.setenv("ALICE_LANG", "tr")  # the Turkish words only in Turkish (#1051)
+    phone.watch_cmd(["import", "x.db"])
     assert "yeni veri yok" in capsys.readouterr().out
 
 

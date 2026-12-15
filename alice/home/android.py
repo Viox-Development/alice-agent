@@ -184,7 +184,8 @@ class Device:
     def power(self, state: str) -> str:
         cur = self.awake()
         if state == "status":
-            return f"{self.kind}: {'açık' if cur == 'Awake' else 'uykuda' if cur else 'bilinmiyor'}"
+            # A tool result for the model, which reads English (the agent answers in the user's language).
+            return f"{self.kind}: {'on' if cur == 'Awake' else 'asleep' if cur else 'unknown'}"
         if state == "on" and cur != "Awake":
             self.shell("input keyevent KEYCODE_WAKEUP")
         elif state == "off" and cur == "Awake":
