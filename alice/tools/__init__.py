@@ -13,23 +13,37 @@ def builtin_tools() -> list[Tool]:
             *selftool.TOOLS, *review.TOOLS, *monitor.TOOLS, *sessions.TOOLS, *react.TOOLS, *permshare.TOOLS, *hooks_usage.TOOLS, *preview.TOOLS, *nowtool.TOOLS, *timelinetool.TOOLS, *phonecall.TOOLS, *agentkit.TOOLS, *companions.TOOLS, *workflow.TOOLS, *images.TOOLS]
 
 
-def all_tools(config=None, emit=lambda s: None) -> list[Tool]:
-    """Built-in tools + plugin tools (see alice/plugins.py)."""
-    from alice import plugins
+def all_tools(config=None, emit=lambda s: None, host: str | None = None) -> list[Tool]:
+    """Built-in tools + plugin tools (see alice/plugins.py).
+
+    host: where the chat runs, this machine by default. A cloud chat (#1050) gets only the tools that don't need the
+    PC (alice/tools/placement.py) and the connections; plugins run code on the machine they are installed on, so
+    they stay on the PC."""
+    from alice import hosts, plugins
 
     from alice.connect import connector_tools
 
+    cloud = hosts.is_cloud(host if host is not None else hosts.this_host())
     tools = builtin_tools()
     reserved = {t.name for t in tools} | set(groups.GROUPS) | {"all"}
     # Connections (TOML-defined services) before plugins: reserve their names for plugins too.
     conns = connector_tools(config, emit, reserved=reserved)
+    if cloud:
+        from alice.tools.placement import for_cloud
+
+        return for_cloud(tools + conns)
     reserved |= {t.name for t in conns}
     plugins.load_plugins(config, emit, reserved=reserved)
     return tools + conns + plugins.plugin_tools()
 
 
-def attach_mcp(agent, ctx: ToolContext, emit=lambda s: None) -> int:
-    """Start MCP servers in config and add their tools to the agent."""
+def attach_mcp(agent, ctx: ToolContext, emit=lambda s: None, host: str | None = None) -> int:
+    """Start MCP servers in config and add their tools to the agent. Not in a cloud chat (#1050): an MCP server is a
+    program started on the machine, like a plugin."""
+    from alice import hosts
+
+    if hosts.is_cloud(host if host is not None else hosts.this_host()):
+        return 0
     from alice.mcp import load_mcp
 
     servers, tools = load_mcp(ctx.config, emit)
