@@ -384,6 +384,8 @@ class Agent:
         self.messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt or build_system_prompt(ctx.cwd)}]
         a = config.agent
         self.max_steps = int(a.get("max_steps", 80))
+        self._cfg_steps = self.max_steps  # the setting max_steps came from: a changed setting replaces it (#966)
+        self.halt_reason = ""  # why the last turn was cut short: step_limit | budget | denied | error ("" = it was not)
         self._compact_cfg = a.get("compact_at_tokens", "auto")
         # Upper limit (0 = none). Set for project agents and the council: on a 1M-context model every step sent
         # hundreds of thousands of tokens (one project ~100M tokens).
@@ -899,7 +901,7 @@ class Agent:
         # in it opened the plan tools and the computer tool on every plan-mode turn).
         self._enable_groups_for(guess_text)
         final = ""
-        steps = max_steps or self.max_steps
+        steps = max_steps or self.step_limit()
         self.busy = True
         self._call_counts.clear()
         self._fail_counts.clear()
@@ -907,6 +909,7 @@ class Agent:
         sink = _Sink(self.ui, self.cancel)
         sink.early, sink.early_reset = self._early_start, self._early_clear
         self.end_turn = self.halted = False
+        self.halt_reason = ""
         self._turn_tools: set[str] = set()
         nudges = 0
         verified = False
@@ -1017,16 +1020,19 @@ class Agent:
                 if self.end_turn:
                     return final
                 if self._denials[0] >= DENIAL_LIMITS[0] or self._denials[1] >= DENIAL_LIMITS[1]:
+                    self.halt_reason = "denied"
                     return self._halt(_(DENIAL_HALT)) or final
                 budget = self._turn_budget()
                 if budget and self._turn_tokens >= budget:
                     # Long unattended tool chains (hundreds of calls) must not grow the bill without anyone noticing.
+                    self.halt_reason = "budget"
                     return self._halt(_(BUDGET_HALT, used=self._turn_tokens, budget=budget)) or final
                 if self.on_step is not None:
                     try:
                         self.on_step()
                     except Exception:  # noqa: BLE001 - a logging error must not stop the work
                         log.debug("on_step hata verdi", exc_info=True)
+            self.halt_reason = "step_limit"
             return self._halt(_("I reached the step limit ({steps}) and the job is half done. Write \"continue\" and I'll "
                                "carry on from where I was.", steps=steps)) or final
         except (KeyboardInterrupt, Cancelled, StreamCancelled):
@@ -1051,6 +1057,7 @@ class Agent:
             # This text is only for the user: it does not enter the history sent to the model or memory as an ALICE answer
             # (_error). It used to go to the model with every later request, take up space and mislead it into "I errored".
             self._turn_error = True
+            self.halt_reason = "error"
             return self._halt(f"{head}\n\n" + _("Why: {why}", why=why) + "\n\n"
                               + _("If you pick another model from the model menu, or wait a bit, and write \"continue\", "
                                   "I'll carry on from where I was."), error=True) or final
@@ -1064,6 +1071,26 @@ class Agent:
                 self._steering = False  # a message arriving after this becomes a new turn (the rest are picked up with take_inbox)
             self.busy = False
             self._release_desktop()
+
+    def step_limit(self) -> int:
+        """Tool steps this turn may take. The setting is read again at every turn, from config.toml on disk too: a
+        limit raised while the app ran used to apply only after a restart (#966). A background task (a chat started
+        with the session tool) gets session_max_steps when that is higher: long jobs stopped twice at 80, mid-fix."""
+        from alice.config import agent_setting
+
+        try:
+            configured = int(agent_setting(self.config, "max_steps", self._cfg_steps) or self._cfg_steps)
+        except (TypeError, ValueError):
+            configured = self._cfg_steps
+        if configured != self._cfg_steps:  # the setting changed: it replaces the old one (a value set by code stays)
+            self._cfg_steps = self.max_steps = configured
+        limit = self.max_steps
+        if self.ctx.state.get("report_to") and not self.is_child:
+            try:
+                limit = max(limit, int(agent_setting(self.config, "session_max_steps", 400) or 0))
+            except (TypeError, ValueError):
+                pass  # a broken session_max_steps value: the chat limit applies
+        return max(1, limit)
 
     def _turn_budget(self) -> int:
         """Tokens a turn may spend (0 = unlimited). Subagents take their own limit from [agent] sub_turn_token_budget;

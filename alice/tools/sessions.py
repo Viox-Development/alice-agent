@@ -24,15 +24,16 @@ class Session(Tool):
         "- Not for questions and quick things you answer now, nor a small job whose result you need this turn (task).\n"
         "action=start: prompt (the complete task: what, where, what is true when done), title; fork=true also gives "
         "it this conversation's history. action=handoff: hand off unfinished work with the remaining plan when the "
-        "talk moves to another topic. action=list: your sessions and their status. action=message: send extra "
-        "instructions to the session with id.")
+        "talk moves to another topic. action=list: your sessions and their status (running, or how it ended). "
+        "action=message: send extra instructions to the session with id (a finished one resumes). action=stop: "
+        "stop a stuck session before you take its work over.")
     parameters = obj({
-        "action": {"type": "string", "enum": ["start", "handoff", "list", "message"], "description": "What to do."},
+        "action": {"type": "string", "enum": ["start", "handoff", "list", "message", "stop"], "description": "What to do."},
         "prompt": {"type": "string", "description": "start/handoff/message: the task or instruction text."},
         "title": {"type": "string", "description": "start/handoff: short title (shown in the sidebar)."},
         "fork": {"type": "boolean", "description": "start: give this conversation's history to the new conversation. "
                                                    "Default false."},
-        "id": {"type": "string", "description": "message: session id (from the list output)."},
+        "id": {"type": "string", "description": "message/stop: session id (from the list output)."},
     }, ["action"])
     risk = WRITE
 
@@ -58,7 +59,18 @@ class Session(Tool):
             err = api.message(id, prompt)
             if err:
                 raise ToolError(err)
-            return ToolResult(f"Sent to session {id}.")
+            how = str(getattr(api, "last_send", "") or "")
+            return ToolResult(f"Sent to session {id}" + (f": {how}." if how else "."))
+        if action == "stop":
+            if not id:
+                raise ToolError("stop needs id")
+            stop = getattr(api, "stop", None)
+            if stop is None:
+                raise ToolError("sessions cannot be stopped here")
+            err = stop(id)
+            if err:
+                raise ToolError(err)
+            return ToolResult(f"Session {id} is stopping (its own Stop button). Nothing from it is reported here.")
         if action not in ("start", "handoff"):
             raise ToolError(f"unknown action: {action}")
         if not prompt.strip():

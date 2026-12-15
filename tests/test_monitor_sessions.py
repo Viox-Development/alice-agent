@@ -99,3 +99,123 @@ def test_session_runs_separately_and_reports_back(monkeypatch, workdir):
     assert api.linked()[0]["id"] == sid
     assert "no such session" in api.message("baska", "x")
     state.shutdown()
+
+
+def _app(monkeypatch, workdir, fake_turn):
+    from alice.agent import Agent
+    from alice.app.server import AppState
+
+    monkeypatch.setattr(Agent, "run_turn", fake_turn)
+    return AppState(make_config({"brain": ["a:m"], "fast": ["a:m"]}), workdir, "auto", provider_factory=lambda pc: None)
+
+
+def _wait(cond, secs=10.0):
+    end = time.time() + secs
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_every_end_is_reported_with_how_it_ended(monkeypatch, workdir):
+    """#966: a task that stopped at the step limit or on an error reports that, not just a plain 'finished'."""
+    reports: list[str] = []
+
+    def fake_turn(self, prompt, images=None, max_steps=None):
+        if prompt.startswith("[Session finished]"):
+            reports.append(prompt)
+            return "ok"
+        self.messages.append({"role": "user", "content": prompt})
+        if prompt == "limit":
+            self.halt_reason = "step_limit"
+            self.messages.append({"role": "assistant", "content": "I reached the step limit (80)"})
+            return "I reached the step limit (80)"
+        raise RuntimeError("auth_unavailable")
+
+    state = _app(monkeypatch, workdir, fake_turn)
+    api = state.chat.ctx.state["sessions"]
+    a, _ = api.start("limit", "Long job", fork=False)
+    assert _wait(lambda: len(reports) == 1)
+    assert "stopped at the step limit, the work is not done" in reports[0] and a in reports[0]
+    assert "stopped at the step limit" in api.linked()[0]["state"]
+    b, _ = api.start("boom", "Broken job", fork=False)
+    assert _wait(lambda: len(reports) == 2)
+    assert "stopped on an error" in reports[1] and "auth_unavailable" in reports[1]
+    state.shutdown()
+
+
+def test_a_finished_task_messaged_again_reports_again_and_says_it_resumed(monkeypatch, workdir):
+    reports: list[str] = []
+
+    def fake_turn(self, prompt, images=None, max_steps=None):
+        if prompt.startswith("[Session finished]"):
+            reports.append(prompt)
+            return "ok"
+        self.messages.append({"role": "user", "content": prompt})
+        self.messages.append({"role": "assistant", "content": f"did: {prompt}"})
+        return f"did: {prompt}"
+
+    state = _app(monkeypatch, workdir, fake_turn)
+    api = state.chat.ctx.state["sessions"]
+    sid, _ = api.start("first", "Job", fork=False)
+    assert _wait(lambda: len(reports) == 1)
+    assert _wait(lambda: state.find_chat(sid) is None)  # the finished background chat is closed
+    assert api.message(sid, "second") == ""
+    assert "started a new turn" in api.last_send and "finished" in api.last_send
+    assert _wait(lambda: len(reports) == 2)  # reopened from disk, it still reports to its parent
+    assert "did: second" in reports[1]
+    state.shutdown()
+
+
+def test_list_survives_a_restart_and_stop_stops_a_running_task(monkeypatch, workdir):
+    from alice.app.server import SessionsAPI
+
+    release = threading.Event()
+
+    def fake_turn(self, prompt, images=None, max_steps=None):
+        if prompt.startswith("[Session finished]"):
+            return "ok"
+        self.messages.append({"role": "user", "content": prompt})
+        while not release.is_set() and not self.cancel.is_set():
+            time.sleep(0.02)
+        return "stopped" if self.cancel.is_set() else "done"
+
+    state = _app(monkeypatch, workdir, fake_turn)
+    api = state.chat.ctx.state["sessions"]
+    sid, _ = api.start("work", "Job", fork=False)
+    assert _wait(lambda: (state.find_chat(sid) is not None) and state.find_chat(sid).busy)
+    assert api.linked()[0]["state"] == "running"
+    state.find_chat(sid).last_step -= 3600  # quiet for an hour
+    assert "no step for" in api.linked()[0]["state"]
+    fresh = SessionsAPI(state, state.chat)  # the list in memory is gone (an app restart)
+    state.chat.ctx.state.pop("linked_sessions", None)
+    assert [r["id"] for r in fresh.linked()] == [sid]
+    assert fresh.stop("other") == "no such session was started from this chat"
+    assert fresh.stop(sid) == ""
+    assert _wait(lambda: not state.find_chat(sid) or not state.find_chat(sid).busy)
+    assert "not running" in fresh.stop(sid)
+    release.set()
+    state.shutdown()
+
+
+def test_session_tool_stop_and_message_reply(workdir):
+    from alice.tools.sessions import Session
+
+    class Api:
+        last_send = "it had finished; it started a new turn"
+
+        def message(self, sid, text):
+            return ""
+
+        def stop(self, sid):
+            return "" if sid == "s1" else "no such session was started from this chat"
+
+    ctx = ToolContext(cwd=workdir, config=make_config({"brain": ["a:m"]}))
+    ctx.state["sessions"] = Api()
+    assert "started a new turn" in Session().run(ctx, "message", prompt="go on", id="s1").text
+    assert "is stopping" in Session().run(ctx, "stop", id="s1").text
+    with pytest.raises(ToolError, match="no such session"):
+        Session().run(ctx, "stop", id="s2")
+    with pytest.raises(ToolError, match="needs id"):
+        Session().run(ctx, "stop")
