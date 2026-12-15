@@ -100,7 +100,7 @@ def test_images_stripped_for_non_vision_and_private_keys_removed():
         {"type": "text", "text": "bak"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAA"}}]}]
     r.chat("brain", msgs)
     sent = a.calls[0]["messages"][0]
-    assert isinstance(sent["content"], str) and "skipped" in sent["content"]
+    assert isinstance(sent["content"], str) and "not shown to you" in sent["content"]
     assert "_image" not in sent
 
 
@@ -230,6 +230,36 @@ def test_model_rejecting_images_is_skipped_for_vision():
                                          {"type": "image_url", "image_url": {"url": "data:x"}}]}]
     assert r.chat("vision", img).text == "gördüm"
     assert not r.supports_vision("a:m")
+
+
+def test_a_wrong_picture_label_is_fixed_and_does_not_cost_the_model_its_vision():
+    """#966: a phone JPEG labelled image/png. The router sends it with its real type, and if a provider still
+    complains about the label, the model keeps its vision (it used to lose every picture for the session)."""
+    import base64
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), "red").save(buf, format="JPEG")
+    jpeg = base64.b64encode(buf.getvalue()).decode()
+    cfg = make_config({"vision": ["a:m", "b:m"]}, providers={
+        "a": {"base_url": "http://a", "api_key_env": "", "vision_models": ["*"]},
+        "b": {"base_url": "http://b", "api_key_env": "", "vision_models": ["*"]},
+    })
+    mismatch = ProviderError("bad_request", "The image was specified using the image/png media type, but the image "
+                                            "appears to be a image/jpeg image", 400)
+    a = FakeProvider("a", [mismatch, "saw it"])
+    b = FakeProvider("b", ["b saw it"])
+    r = router_with(cfg, {"a": a, "b": b})
+    img = [{"role": "user", "content": [{"type": "text", "text": "what is this"},
+                                         {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{jpeg}"}}]}]
+    assert r.chat("vision", img).text == "b saw it"
+    sent = a.calls[0]["messages"][-1]["content"][1]["image_url"]["url"]
+    assert sent.startswith("data:image/jpeg;base64,")
+    assert img[0]["content"][1]["image_url"]["url"].startswith("data:image/png")  # the history is not rewritten
+    assert r.supports_vision("a:m") and "a:m" not in r.no_vision
+    assert isinstance(b.calls[0]["messages"][-1]["content"], list)  # b got the picture, not a "skipped" note
 
 
 def test_hidden_models_and_providers_leave_auto_chain_but_pin_still_works():

@@ -102,6 +102,41 @@ def checked(pic: "Picture") -> "Picture":
         raise ImageError(f"{pic.provider}: the answer is too large to be a picture")
     im = _open_picture(pic.data, f"{pic.provider}'s answer")
     pic.ext = PICTURE_FORMATS[str(im.format)]
+    pic.width, pic.height = im.size
+    return pic
+
+
+def fit_aspect(pic: "Picture", aspect: str) -> "Picture":
+    """The picture cut to the exact shape asked for. FLUX.1 makes only squares, and the others' "16:9" is 1344x768 or
+    1376x768 (#966): the middle part with the asked ratio is kept, and pic.note says what was done."""
+    if aspect not in ASPECTS or not pic.width or not pic.height:
+        return pic
+    rw, rh = (int(x) for x in aspect.split(":"))
+    w, h = pic.width, pic.height
+    if abs((w * rh) / (h * rw) - 1) <= 0.005:  # only rounding off: left as it is, not re-encoded
+        return pic
+    if w * rh > h * rw:  # too wide: cut the sides
+        nw, nh = round(h * rw / rh), h
+    else:  # too tall: cut top and bottom
+        nw, nh = w, round(w * rh / rw)
+    import io
+
+    try:
+        im = _open_picture(pic.data, "the picture")
+        left, top = (w - nw) // 2, (h - nh) // 2
+        im = im.crop((left, top, left + nw, top + nh))
+        buf = io.BytesIO()
+        if pic.ext == ".jpg":
+            im.convert("RGB").save(buf, format="JPEG", quality=95)
+            ext = ".jpg"
+        else:
+            im.convert("RGBA" if "A" in im.getbands() else "RGB").save(buf, format="PNG")
+            ext = ".png"
+    except Exception:  # noqa: BLE001 - a picture already made is kept as it came, not thrown away
+        return pic
+    pic.data, pic.ext = buf.getvalue(), ext
+    pic.note = f"cut from {w}x{h} to {nw}x{nh} for {aspect}"
+    pic.width, pic.height = nw, nh
     return pic
 
 
@@ -115,6 +150,9 @@ class Picture:
     ext: str  # ".png" / ".jpg"
     provider: str
     model: str
+    width: int = 0
+    height: int = 0
+    note: str = ""  # what was done to it after it came back (cut to the asked shape)
 
 
 def settings(cfg: Any) -> dict[str, Any]:
@@ -326,8 +364,9 @@ def family(ref: str) -> list[str]:
 
 
 def generate(cfg: Any, prompt: str, aspect: str = "1:1", refs: list[Path] | None = None,
-             client: httpx.Client | None = None, model_ref: str = "") -> Picture:
-    """Make a picture. model_ref is the model answering now: its own family's maker is tried first."""
+             client: httpx.Client | None = None, model_ref: str = "", exact: bool = True) -> Picture:
+    """Make a picture. model_ref is the model answering now: its own family's maker is tried first. exact: cut the
+    answer to the asked shape (fit_aspect)."""
     prompt = " ".join(str(prompt or "").split())[:MAX_PROMPT]
     if not prompt:
         raise ImageError("describe the picture")
@@ -350,12 +389,12 @@ def generate(cfg: Any, prompt: str, aspect: str = "1:1", refs: list[Path] | None
         for name in order:
             try:
                 if name == "antigravity":
-                    return checked(_antigravity(cfg, prompt, aspect, refs, client))
+                    return fit_aspect(checked(_antigravity(cfg, prompt, aspect, refs, client)), aspect if exact else "")
                 if name in ("chatgpt", "grok"):
-                    return checked(_chatgpt(cfg, prompt, aspect, refs, client, name))
+                    return fit_aspect(checked(_chatgpt(cfg, prompt, aspect, refs, client, name)), aspect if exact else "")
                 if name == "cloudflare":
-                    return checked(_cloudflare(cfg, prompt, aspect, refs, client))
-                return checked(_gemini(cfg, prompt, aspect, refs, client))
+                    return fit_aspect(checked(_cloudflare(cfg, prompt, aspect, refs, client)), aspect if exact else "")
+                return fit_aspect(checked(_gemini(cfg, prompt, aspect, refs, client)), aspect if exact else "")
             except ImageError as e:
                 errors.append(str(e))
             except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:

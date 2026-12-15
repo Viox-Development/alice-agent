@@ -18,6 +18,7 @@ from typing import Any, Protocol
 from alice.config import Config, alice_home
 from alice.decider import Decider
 from alice.i18n import _
+from alice.mediatype import data_url
 from alice.permissions import Permissions
 from alice.prompts import COMPACT_PROMPT, build_system_prompt
 from alice.providers import thinking
@@ -883,7 +884,7 @@ class Agent:
         content: Any = content_text
         if images:
             content = [{"type": "text", "text": content_text}] + [
-                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b}"}} for b in images]
+                {"type": "image_url", "image_url": {"url": data_url(b)}} for b in images]
         if not self.is_child:
             self.checkpoints[len(self.messages)] = {}
             self.ctx.state["checkpoint"] = self.checkpoints[len(self.messages)]
@@ -1170,7 +1171,7 @@ class Agent:
             content: Any = body
             if images:
                 content = [{"type": "text", "text": body}] + [
-                    {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b}"}} for b in images]
+                    {"type": "image_url", "image_url": {"url": data_url(b)}} for b in images]
             msg: dict[str, Any] = {"role": "user", "content": content, "_display": text, "_steer": True}
             if images:
                 msg["_user_images"] = len(images)
@@ -1417,7 +1418,7 @@ class Agent:
             self.messages.append(tool_msg)
         for name, images in pending_images:
             parts: list[dict[str, Any]] = [{"type": "text", "text": f"[image returned by the {name} tool]"}]
-            parts += [{"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b}"}} for b in images]
+            parts += [{"type": "image_url", "image_url": {"url": data_url(b)}} for b in images]
             self.messages.append({"role": "user", "content": parts, "_image": True})
 
     def _loop_note(self, call: dict[str, Any], result: ToolResult) -> str:
@@ -1843,13 +1844,15 @@ class Agent:
             "visible windows and their titles, focused element, all buttons/links/fields/menus with their exact text "
             "and approximate pixel coordinates (x,y of center in this image), dialogs, errors, and anything relevant. "
             f"Task: {task[:800]}")}]
-        parts += [{"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b}"}} for b in images]
+        parts += [{"type": "image_url", "image_url": {"url": data_url(b)}} for b in images]
         try:
             res = self.router.chat("vision", [{"role": "user", "content": parts}], max_tokens=1500,
                                    cache={"mode": "none"})  # one-shot: a cache write would never be read
             return res.text
         except (AllProvidersFailed, KeyError) as e:
-            return f"(could not describe the image: {str(e)[:200]})"
+            # Said plainly, so the agent says it did not see the picture instead of guessing what is in it (#966).
+            return (f"(could not describe the image: {str(e)[:200]}. You have NOT seen this picture: do not describe "
+                    "it; say you could not see it.)")
 
     def _cache_cold(self) -> bool:
         return bool(self._last_call_at) and time.monotonic() - self._last_call_at > self._cache_ttl()
