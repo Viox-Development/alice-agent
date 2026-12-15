@@ -504,3 +504,7 @@ body.in-call .toast { bottom: calc(var(--safe-b) + 150px); }
 .comp .round { width: 36px; height: 36px; border-radius: 10px; }
 .comp .round svg { width: 18px; height: 18px; }
 .comp textarea { padding: 8px 4px; }
+
+/* ALICE's emoji reactions on a user message (react tool) */
+.u .reacts, .turn-user .reacts { display: flex; justify-content: flex-end; gap: 4px; margin-top: 4px; }
+.reacts .react { font-size: 14px; line-height: 1; padding: 3px 7px; border-radius: 999px; background: rgba(127, 127, 127, .14); border: 1px solid rgba(127, 127, 127, .25); }

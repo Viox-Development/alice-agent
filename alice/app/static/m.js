@@ -251,6 +251,9 @@ const handlers = {
   },
   tool_start: (ev) => { if (S.chatBuilt) { showTyping(false); stepStart(ev.id, ev.name, ev.summary); } },
   tool_end: (ev) => { if (S.chatBuilt) { stepEnd(ev.id, ev.name, ev.is_error); if (S.busy) showTyping(true); } },
+  // a message written while ALICE works is answered at once; the work goes on
+  reply: (ev) => { if (S.chatBuilt && ev.text) { closeSteps(); addNode(el("div", "a")).innerHTML = md(ev.text); if (S.busy) showTyping(true); stick(); } },
+  reaction: (ev) => { if (S.chatBuilt) showReactions(userRowFor(ev.text), ev.emojis); },
   permission: (ev) => addPending(ev, "permission"),
   permission_done: (ev) => dropPending(ev.id),
   ask_choice: (ev) => addPending(ev, "choice"),
@@ -269,7 +272,8 @@ const handlers = {
   call_mic_missing: (ev) => { if (CALL && ev.id === CALL.id) liveNativeMic(CALL, _("The microphone audio isn't reaching the computer; going on with the phone's speech recognition")); },
   call_text: (ev) => callText(ev),
 };
-const CHAT_EVENTS = new Set(["user", "busy", "stream_start", "delta", "stream_reset", "stream_end", "tool_start", "tool_end"]);
+const CHAT_EVENTS = new Set(["user", "busy", "stream_start", "delta", "stream_reset", "stream_end", "tool_start", "tool_end",
+  "reply", "reaction"]);
 let es = null;
 function connect() {
   // The key is not in the address: requests are verified with the HttpOnly cookie set when the page opens (alice/app/phone.py phone_handler).
@@ -503,8 +507,18 @@ function showTyping(on) {
   if (!on && typingEl) { typingEl.remove(); typingEl = null; }
   if (on && typingEl && typingEl !== $("#msgs").lastElementChild) $("#msgs").appendChild(typingEl);
 }
+/* ALICE's emoji reactions on a user message (👍 done, 👌 got it, 👀 looking into it...), under its bubble */
+function showReactions(row, emojis) {
+  if (!row) return;
+  let box = row.querySelector(".reacts");
+  if (!emojis || !emojis.length) { if (box) box.remove(); return; }
+  if (!box) { box = el("div", "reacts"); row.appendChild(box); }
+  box.replaceChildren(...emojis.map((e) => el("span", "react", e)));
+}
+const userRowFor = (text) => [...$$(".u, .turn-user", $("#msgs"))].reverse().find((r) => r.dataset.say === text) || null;
 function addUser(text, images) {
   const b = el("div", "u");
+  b.dataset.say = text || "";
   for (const src of images || []) {
     const i = el("img");
     i.src = src.startsWith("data:") ? src : "data:image/png;base64," + src;
@@ -589,7 +603,7 @@ function renderHistoryBatch(items) {
 
   const slice = items.slice(-historyRenderCount);
   for (const it of slice) {
-    if (it.type === "user") { closeSteps(); addUser(it.text, it.images); }
+    if (it.type === "user") { closeSteps(); addUser(it.text, it.images); if (it.reactions) showReactions($("#msgs").lastElementChild, it.reactions); }
     else if (it.type === "assistant") { closeSteps(); if (it.text) addNode(el("div", "a")).innerHTML = md(it.text); }
     else if (it.type === "tool") { stepStart(null, it.name, it.summary); stepEnd(null, it.name, it.is_error); }
     else if (it.type === "info" && /hata|başarısız/i.test(it.text || "")) addNode(el("div", "note err", it.text));

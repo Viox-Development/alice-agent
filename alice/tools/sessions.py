@@ -8,9 +8,21 @@ so work based on what was learned here is not researched again. Runs only inside
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from alice.tools.base import READ, WRITE, Tool, ToolContext, ToolError, ToolResult, obj
+
+
+START_HEAD = "Separate session started: "
+_START = re.compile(r"^" + re.escape(START_HEAD) + r"(\S+) \('(.*?)'\)\. It shows in the sidebar\.")
+
+
+def started(result: str) -> tuple[str, str] | None:
+    """(id, title) of the task a start/handoff result says it started, else None. The chat draws the task's label
+    (title · Working/Finished) over ALICE's line about it from this, live and when the chat is opened again."""
+    m = _START.match(result or "")
+    return (m.group(1), m.group(2)) if m else None
 
 
 class Session(Tool):
@@ -85,7 +97,11 @@ class Session(Tool):
             raise ToolError(err)
         tail = (" Leave this job here; go back to the user's new request." if handoff else
                 " When it's done, its result comes to this chat as a '[Session finished]' message; you can continue without waiting.")
-        return ToolResult(f"Separate session started: {sid} ('{title}'). It shows in the sidebar.{tail}")
+        # The user sees this task's row (title and live state) over your next line: that line only says, naturally,
+        # what you are doing now and that you'll tell them when it's ready, like a person who hands work to a colleague.
+        tail += (" Now tell the user in one short, natural line what you started and that you'll let them know when "
+                 "it's ready (not the task's id); then end your turn, or answer anything else they asked.")
+        return ToolResult(f"{START_HEAD}{sid} ('{title}'). It shows in the sidebar.{tail}")
 
 
 TOOLS: list[Tool] = [Session()]

@@ -38,6 +38,7 @@ from alice.localhttp import LocalThreadingHTTPServer
 from alice.permissions import MODES, Permissions
 from alice.providers.router import ChatRouter, Router, parse_ref
 from alice.tools import ToolContext, all_tools, attach_mcp, cleanup, shell
+from alice.tools import sessions as sessions_tool
 from alice.tools.base import DesktopLock, ToolResult
 
 STATIC = Path(__file__).parent / "static"
@@ -341,6 +342,7 @@ def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None
 
         for m in extras.values():
             SENT_FILES.update(str(f.get("path")) for f in m.get("_files") or [] if f.get("path"))
+    task_label: dict[str, str] | None = None  # a task started with no line of its own yet
     for i, m in enumerate(messages):
         while waiting and int(waiting[0].get("after") or 0) <= i:
             items.append({"type": "card", "card": waiting.pop(0)})
@@ -358,13 +360,29 @@ def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None
                 # A message inserted mid-turn while running has no rewind point: no index is assigned.
                 items.append({"type": "user", "text": text, "mi": None if m.get("_steer") else i,
                               "n_images": m.get("_user_images", 0)})
+                if m.get("_reactions"):  # ALICE's emoji reactions on it (react tool)
+                    items[-1]["reactions"] = list(m["_reactions"])
+                if m.get("_reply"):  # answered at once while the work ran (quick reply): shown right under it
+                    items.append({"type": "assistant", "text": m["_reply"]})
         elif role == "assistant":
             if m.get("_card_note") or m.get("_card_answer"):
                 continue  # a day card told to the model (card_notes): the card itself is drawn from the feed
+            said = None
             if content and content not in (sess.ACK_SUMMARY, sess.OLD_ACK_SUMMARY):
-                items.append({"type": "assistant", "text": content})
+                said = {"type": "assistant", "text": content}
+                if task_label:  # a task started in an earlier step of this turn: its label goes over this line
+                    said["task"], task_label = task_label, None
+                items.append(said)
             for tc in m.get("tool_calls") or []:
                 res = results.get(tc["id"], "")
+                if tc["function"]["name"] == "session":
+                    start = sessions_tool.started(res)
+                    if start:  # the line ALICE said with it, or her next line, carries the task's label (title · state)
+                        label = {"id": start[0], "title": start[1]}
+                        if said is not None and "task" not in said:
+                            said["task"] = label
+                        else:
+                            task_label = label
                 args = tc["function"].get("arguments", "")
                 items.append({"type": "tool", "id": tc["id"], "name": tc["function"]["name"],
                               "summary": _summary(tools or {}, tc["function"]["name"], args),
@@ -812,6 +830,23 @@ def fork_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
             rows = rows[:i]
             break
     return rows
+
+
+def side_history(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The conversation for a side call made while the turn works (/btw, a quick reply): the system message and the
+    history up to the step that is running now. Its tool calls have no results yet, and a request holding unanswered
+    tool_calls gets a 400 from the provider."""
+    head = [dict(messages[0])] if messages and messages[0].get("role") == "system" else []
+    return head + [m for m in fork_messages(list(messages)) if not m.get("_image")]
+
+
+# A message the user writes while ALICE works: answered at once, the way Claude Duet's coordinator does.
+QUICK_REPLY_NOTE = (
+    "[Quick reply: the user wrote this while you are still working on the job above, which keeps running and will "
+    "see this message too. Answer them right now, without tools, in their language, briefly and naturally (one to "
+    "three sentences): answer a question from the whole conversation and what the work has found so far; for an "
+    "instruction about the job, say how you'll take it into account; if it needs a lookup, say you'll check it. "
+    "Don't say the job is done unless it is, and don't repeat what you said before.]\n")
 
 
 def _ago(seconds: float) -> str:
@@ -2350,6 +2385,11 @@ class AppState:
                 # the message waited in the UI queue, never reaching ALICE until work finished.
                 chat.ui.publish({"type": "user", "text": text, "mi": None, "images": (images or [])[:6],
                                  "steer": True})
+                # The user also gets an answer now, not when the work ends: a question is answered, an instruction
+                # acknowledged, like a coordinator who keeps talking while the job runs (quick reply).
+                if not background and self.cfg.agent.get("quick_replies", True):
+                    threading.Thread(target=self._quick_reply, args=(chat, text), daemon=True,
+                                     name="alice-quick-reply").start()
                 return True, None
             return False, _("ALICE is running right now")
         prompt = text
@@ -2555,13 +2595,42 @@ class AppState:
                 lead = _("Nothing is waiting for you today. Write what you want to get done and ALICE starts on it.")
         return {"title": work.greeting(name), "lead": lead, "items": items, "foot": foot}
 
+    def _drop_looking(self, chat: Any) -> None:
+        """ALICE answered in words: the 👀 ("looking into it") she put on the user's messages comes off, the way a
+        person swaps the placeholder for the answer."""
+        from alice.tools.react import LOOKING, event, set_reaction
+
+        msgs = chat.agent.messages
+        for i in range(max(0, len(msgs) - 60), len(msgs)):
+            if LOOKING in (msgs[i].get("_reactions") or []):
+                chat.ui.publish(event(msgs, i, set_reaction(msgs, i, LOOKING, remove=True)))
+
+    def _quick_reply(self, chat: Any, text: str) -> str:
+        """Answer a message the user wrote while the chat's turn works, at once and from the whole conversation (no
+        tools): the answer shows in the chat as ALICE's reply and joins the history with the message (Agent.note_reply),
+        so the working turn doesn't answer it again and the chat remembers it. The work goes on and takes the message
+        into account. Nothing is shown if no model answers: the turn still sees the message as before."""
+        msgs = side_history(chat.agent.messages)
+        msgs.append({"role": "user", "content": QUICK_REPLY_NOTE + text})
+        try:
+            res = chat.agent.router.chat(chat.agent.role, msgs, max_tokens=600)
+            reply = (res.text or "").strip()
+        except Exception:  # noqa: BLE001 - the working turn still answers the message
+            log_error()
+            return ""
+        if not reply or chat.abandoned:
+            return ""
+        chat.agent.note_reply(text, reply)
+        chat.ui.publish({"type": "reply", "text": reply})
+        return reply
+
     def _side_question(self, chat: Any, question: str) -> None:
         """/btw: side question while work is ongoing. Answered with current conversation state (no tools);
         not saved to chat or memory, doesn't interrupt turn. Mostly read from cache due to shared prefix."""
         pub = chat.ui.publish
         pub({"type": "btw", "q": question, "a": "", "pending": True})
         try:
-            msgs = [m for m in list(chat.agent.messages) if not m.get("_image")]
+            msgs = side_history(chat.agent.messages)
             msgs.append({"role": "user", "content": (
                 "[Side question: the user asks this without interrupting the ongoing work. Answer briefly from what you "
                 "know, without tools, in the user's language; don't continue the work or change the plan.]\n" + question)})
@@ -2684,6 +2753,8 @@ class AppState:
                 chat.outcome, chat.last_error = "error", f"{type(e).__name__}: {e}"
                 log_error()
             finally:
+                if (chat.last_final or "").strip():
+                    self._drop_looking(chat)
                 try:
                     chat.save()
                 except OSError:

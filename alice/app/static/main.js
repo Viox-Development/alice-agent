@@ -13,6 +13,9 @@ const handlers = {
   subagent: onSubagentEvent,
   user: (ev) => addUser(ev.text, ev.mi, ev.images),
   btw: (ev) => addBtw(ev),
+  // a message written while ALICE works is answered at once; the work goes on
+  reply: (ev) => addAiStatic(ev.text),
+  reaction: (ev) => showReactions(userRowFor(ev), ev.emojis),
   suggest: (ev) => showSuggest(ev.items),
   busy: (ev) => { S.status.busy = ev.value; setBusy(ev.value); if (ev.value) showSuggest([]); else loadSessions(); },
   stream_start: () => { if (!S.cur) showWorking(_("Thinking")); },
