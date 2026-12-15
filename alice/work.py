@@ -190,7 +190,8 @@ def list_tasks(meta: dict[str, dict[str, Any]], running: set[str], sessions_dir:
 # The main chat gets two cards a day, like Duet's: in the morning a brief (greeting, what is waiting today), in the
 # afternoon "Tool of the day" (one thing ALICE can do, with a card to try it). A card belongs to the chat that was in
 # front when it was made and sits after the messages that chat had then ("after"), so it keeps its place on reload.
-# Kept in ~/.alice/feed.json; the model never sees them.
+# Kept in ~/.alice/feed.json for the app; the next turn tells the model about them as its own earlier turns
+# (server.card_notes, #984).
 MAX_FEED = 200
 BRIEF_HOUR, TOOL_HOUR = 5, 13
 
