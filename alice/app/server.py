@@ -265,6 +265,61 @@ def _user_text(m: dict[str, Any]) -> str:
     return c or ""
 
 
+CARD_NOTE_HOURS = 36  # a day card older than this is yesterday's news: the next turn doesn't bring it up any more
+CARD_NAMES = {"brief": "morning brief", "tool": "Tool of the day", "resume": "usage limit"}
+
+
+def _card_text(c: dict[str, Any]) -> str:
+    """A day card as ALICE's own words (model-facing, English): what the user saw in the chat."""
+    kind = str(c.get("kind") or "")
+    if kind == "brief":
+        lines = [str(c.get(k) or "").strip() for k in ("title", "lead")]
+        lines += [f"- {it.get('title', '')}: {it.get('body', '')}".rstrip(": ") for it in c.get("items") or []
+                  if isinstance(it, dict)]
+        lines.append(str(c.get("foot") or "").strip())
+        body = "\n".join(x for x in lines if x)
+        return f"(My morning brief, shown to the user as a card in the app)\n\n{body}" if body else ""
+    if kind == "tool":
+        body = "\n".join(x for x in (str(c.get("title") or "").strip(), str(c.get("body") or "").strip()) if x)
+        return f"(My Tool of the day card, shown to the user in the app)\n\n{body}" if body else ""
+    if kind == "resume" and c.get("at"):
+        at = time.strftime("%H:%M", time.localtime(float(c["at"])))
+        return (f"(A card I showed the user in the app) I reached a usage limit, so I planned to continue on my own at "
+                f"{at}; the card let the user continue now or cancel.")
+    return ""
+
+
+def card_notes(messages: list[dict[str, Any]], cards: list[dict[str, Any]],
+               now: float | None = None) -> list[dict[str, Any]]:
+    """The day cards the model hasn't seen yet, as ALICE's own earlier turns (#984): the brief, the Tool of the day
+    and the limit card live in feed.json for the app, so a reply to one ("which task?", "Not now") used to reach a
+    model that had never written it. A choice pressed on a card comes along, also when it was pressed after the card
+    was told. Each note carries the card's id (_card_note / _card_answer), so it is told once and display_history
+    leaves it out: the card itself is drawn from the feed."""
+    now = now or time.time()
+    told = {m.get("_card_note") for m in messages if m.get("_card_note")}
+    heard = {m.get("_card_answer") for m in messages if m.get("_card_answer")}
+    out: list[dict[str, Any]] = []
+    for c in sorted(cards, key=lambda c: (int(c.get("after") or 0), float(c.get("ts") or 0))):
+        cid, answer = str(c.get("id") or ""), " ".join(str(c.get("answer") or "").split())
+        if not cid or now - float(c.get("ts") or 0) > CARD_NOTE_HOURS * 3600:
+            continue
+        if cid not in told:
+            text = _card_text(c)
+            if not text:
+                continue
+            note: dict[str, Any] = {"role": "assistant", "content": text, "_card_note": cid}
+            if answer:
+                note["content"] += f"\n\n(The user's choice on this card: {answer})"
+                note["_card_answer"] = cid
+            out.append(note)
+        elif answer and cid not in heard:
+            name = CARD_NAMES.get(str(c.get("kind") or ""), "")
+            out.append({"role": "assistant", "content": f"(The user answered my {name} card: {answer})",
+                        "_card_answer": cid})
+    return out
+
+
 def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None = None,
                     archive: list[dict[str, Any]] | None = None,
                     cards: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
@@ -304,6 +359,8 @@ def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None
                 items.append({"type": "user", "text": text, "mi": None if m.get("_steer") else i,
                               "n_images": m.get("_user_images", 0)})
         elif role == "assistant":
+            if m.get("_card_note") or m.get("_card_answer"):
+                continue  # a day card told to the model (card_notes): the card itself is drawn from the feed
             if content and content not in (sess.ACK_SUMMARY, sess.OLD_ACK_SUMMARY):
                 items.append({"type": "assistant", "text": content})
             for tc in m.get("tool_calls") or []:
@@ -2593,12 +2650,24 @@ class AppState:
         except OSError:
             pass  # best effort: the live chat still knows its outcome until it is closed
 
+    def _tell_cards(self, chat: Chat) -> None:
+        """Before the user's message goes in, the day cards shown since the last turn join the model's history as
+        ALICE's own turns (card_notes, #984)."""
+        from alice import work
+
+        try:
+            notes = card_notes(chat.agent.messages, work.feed_for(chat.sid))
+        except (OSError, ValueError, TypeError):
+            return  # a broken feed only costs the model the cards' context
+        chat.agent.messages.extend(notes)
+
     def _start_turn(self, chat: Chat, text: str, prompt: str, images: list[str]) -> None:
         agent, pub = chat.agent, chat.ui.publish
         chat.queued = True
 
         def run() -> None:
             try:
+                self._tell_cards(chat)
                 pub({"type": "user", "text": text, "mi": len(agent.messages), "images": images[:6]})
                 pub({"type": "busy", "value": True})
                 start = len(agent.messages)

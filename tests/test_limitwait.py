@@ -189,6 +189,10 @@ def test_the_app_plans_a_resume_and_a_user_message_cancels_it(workdir, monkeypat
         assert state.resumer.planned(sid) == reset + limitwait.MARGIN
         from alice import work
 
+        # the plan is made first and its card written right after it (_plan_resume): on a slow disk the card can
+        # land a moment after planned() turns true
+        while not any(c.get("kind") == "resume" for c in work.feed_for(sid)) and time.time() < end:
+            time.sleep(0.05)
         assert any(c.get("kind") == "resume" for c in work.feed_for(sid))
         while state.chat.busy and time.time() < end:
             time.sleep(0.05)
