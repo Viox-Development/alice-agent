@@ -272,6 +272,32 @@ def stopping_nowplaying_watchers():
 
 
 @pytest.fixture(autouse=True)
+def stop_voice_assistants(monkeypatch):
+    """Every VoiceAssistant starts two worker threads that wait on its queues until stop(). Most voice tests never
+    call it, so about 100 of them piled up in one xdist worker, and a hang's faulthandler dump stopped at 100 threads
+    before the stuck test's own stack (#1048). Stop each one after its test and wait for its threads; this fixture
+    asks for monkeypatch so it runs before the test's patches are undone and a sentence still being handled ends with
+    the test's fakes."""
+    from alice.voice.assistant import VoiceAssistant
+
+    made: list[Any] = []
+    real_init = VoiceAssistant.__init__
+
+    def init(self, *a, **kw):
+        made.append(self)
+        real_init(self, *a, **kw)
+
+    monkeypatch.setattr(VoiceAssistant, "__init__", init)
+    yield made
+    for va in made:
+        with contextlib.suppress(Exception):  # a test that broke its fake speaker must not hide its own failure
+            va.stop()
+    for va in made:
+        for t in getattr(va, "_threads", ()):
+            t.join(timeout=10)
+
+
+@pytest.fixture(autouse=True)
 def stop_nowplaying_watchers():
     with stopping_nowplaying_watchers():
         yield

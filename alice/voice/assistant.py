@@ -25,6 +25,8 @@ from alice.voice.speaker import Speaker
 from alice.voice.stt import STTError, is_hallucination
 from alice.voice.tone import SentenceSplitter
 
+_STOP = object()  # put on the worker queues by VoiceAssistant.stop()
+
 VOICE_PROMPT = """# Voice mode
 You are speaking out loud through text-to-speech. The user hears you, they may not be looking at the screen.
 - Answer in {language}, in 1-3 short spoken sentences unless asked for detail. No markdown, lists, tables or emojis.
@@ -329,11 +331,19 @@ class VoiceAssistant:
         self._awaiting_answer = False
         self._cut: dict[str, Any] | None = None  # unsaid items when cut in: added to the answer as a note
         self._busy = threading.Event()
-        threading.Thread(target=self._worker, daemon=True, name="alice-voice-turns").start()
         # One sentence at a time: a thread per sentence piled up on the Whisper lock, delaying replies up to 80 sec
         # in a game (1010 sec with the small model), and errors were written nowhere.
         self._utter_q: queue.Queue = queue.Queue()
-        threading.Thread(target=self._utter_worker, daemon=True, name="alice-voice-utter").start()
+        # stop() ends both workers (#1048: tests that never stopped theirs left ~100 threads waiting in one process).
+        # Each worker keeps the queue it was started with, and stop() wakes that one even if the attribute was swapped.
+        self._closed = False
+        self._worker_queues = (self._jobs, self._utter_q)
+        self._threads = [threading.Thread(target=self._worker, args=(self._jobs,), daemon=True,
+                                          name="alice-voice-turns"),
+                         threading.Thread(target=self._utter_worker, args=(self._utter_q,), daemon=True,
+                                          name="alice-voice-utter")]
+        for t in self._threads:
+            t.start()
         self._live_q_at = 0.0
         self._score: tuple[Audio, float] | None = None  # (audio, similarity): so the same audio isn't scored twice
         if live is not None:
@@ -901,15 +911,18 @@ class VoiceAssistant:
     UTTER_MAX_AGE = 8.0  # s: an older sentence is skipped if a newer one is queued behind it; it also no longer counts as a follow-up without "Alice"
     UTTER_HARD_AGE = 20.0  # s: anything older is always skipped (no point answering anymore)
 
-    def _utter_worker(self) -> None:
+    def _utter_worker(self, sentences: queue.Queue) -> None:
         while True:
-            audio, direct, started, ptt, queued = self._utter_q.get()
+            item = sentences.get()
+            if item is _STOP or self._closed:
+                return  # a sentence still queued at stop is dropped: nobody is listening for the answer
+            audio, direct, started, ptt, queued = item
             age = time.monotonic() - queued
             if not ptt and not self._awaiting_answer and age > self.UTTER_MAX_AGE:
                 # In games, when Whisper slowed down, even a single queued sentence was dropped and the "Alice" in it was
                 # never heard (59 sentences in two days, most under 20 s). If no newer one follows, it is processed, but
                 # the follow-up window has expired: it is answered only if "Alice" was said explicitly.
-                if age > self.UTTER_HARD_AGE or not self._utter_q.empty():
+                if age > self.UTTER_HARD_AGE or not sentences.empty():
                     voice_log(f"old sentence skipped (waited {age:.1f} s in the queue, {audio.seconds:.1f} s of audio)")
                     continue
                 direct, started = False, None
@@ -955,9 +968,11 @@ class VoiceAssistant:
         except Exception:  # noqa: BLE001 - a HUD error must not break the conversation
             pass
 
-    def _worker(self) -> None:
+    def _worker(self, jobs: queue.Queue) -> None:
         while True:
-            job = self._jobs.get()
+            job = jobs.get()
+            if job is _STOP or self._closed:
+                return
             try:
                 self._handle_job(job)
             except Exception as e:  # noqa: BLE001 - one job (STT, CUDA, network) must not silence the voice assistant for good
@@ -1251,6 +1266,9 @@ class VoiceAssistant:
 
     def stop(self) -> None:
         self.stop_event.set()
+        self._closed = True
+        for q in getattr(self, "_worker_queues", ()):  # wake the workers waiting on their queues so they end
+            q.put(_STOP)
         self.speaker.stop()
 
 
