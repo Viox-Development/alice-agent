@@ -120,14 +120,47 @@ def _accepts_gzip(header: str | None) -> bool:
     return False
 
 
+# lang -> (the catalog dict it was built from, ETag, script bytes, gzipped bytes or None)
+_CATALOG_CACHE: dict[str, tuple[dict[str, str], str, bytes, bytes | None]] = {}
+
+
+def _catalog_script(lang: str) -> tuple[str, bytes, bytes | None]:
+    """static/i18n/<lang>.js: the language's translations as a script that sets window.ALICE_CATALOG for i18n.js.
+
+    The catalog used to be written into every page (#1045): ~300 KB of the Turkish pages, downloaded again on each
+    load because pages are no-store. As its own file the browser keeps it; the page asks for it by its ETag, so a
+    changed catalog (an update) is a new address. Built once per catalog: i18n.catalog() keeps its dict, so the
+    same dict means the same script."""
+    from alice.i18n import catalog
+
+    cat = catalog(lang)
+    with _STATIC_LOCK:
+        hit = _CATALOG_CACHE.get(lang)
+    if hit is not None and hit[0] is cat:
+        return hit[1], hit[2], hit[3]
+    raw = ("window.ALICE_CATALOG = " + json.dumps(cat, ensure_ascii=False).replace("</", "<\\/") + ";\n").encode("utf-8")
+    etag = '"' + hashlib.blake2b(raw, digest_size=12).hexdigest() + '"'
+    packed = gzip.compress(raw, 6, mtime=0) if len(raw) >= _GZIP_MIN else None
+    if packed is not None and len(packed) >= len(raw):
+        packed = None
+    with _STATIC_LOCK:
+        _CATALOG_CACHE[lang] = (cat, etag, raw, packed)
+    return etag, raw, packed
+
+
 def _page(name: str, token: str) -> str:
-    """An app page with its token, language and translations filled in (static/i18n.js reads the JSON block)."""
-    from alice.i18n import catalog, languages, locale
+    """An app page with its token, language and translations filled in (static/i18n.js reads the JSON block, and
+    the catalog from the script tag that follows it, see _catalog_script)."""
+    from alice.i18n import DEFAULT, languages, locale
 
     lang = ui_language()
-    data = json.dumps({"lang": lang, "locale": locale(lang), "catalog": catalog(lang),
+    data = json.dumps({"lang": lang, "locale": locale(lang), "catalog": {},
                        "languages": [[c, m["name"], bool(m["voice"])] for c, m in languages().items()]},
                       ensure_ascii=False).replace("</", "<\\/")
+    if lang != DEFAULT:
+        # Right after the JSON block, so it runs before i18n.js (the next script in every page) reads it.
+        version = _catalog_script(lang)[0].strip('"')
+        data += f'</script>\n<script src="/static/i18n/{lang}.js?v={version}">'
     page = (STATIC / name).read_text(encoding="utf-8")
     # A local interface skin: static/duet/head-<page>.html (never in the repo) holds the <link>/<style> tags that
     # take the place of our own stylesheet, so a skin dropped into that folder draws the page instead of alice-ui.css.
@@ -3256,6 +3289,28 @@ def make_handler(state: AppState):
                                                        "Vary": "Accept-Encoding"}, cache=cache)
             return self._send(200, raw, ctype, {"ETag": etag, "Vary": "Accept-Encoding"}, cache=cache)
 
+        def _catalog(self, file: str, q: dict[str, list[str]]) -> None:
+            """/static/i18n/<lang>.js (#1045). Asked for with ?v=<its ETag> the address names one exact catalog, so
+            the browser keeps it a year without asking again; any other request revalidates like a static file."""
+            from alice.i18n import DEFAULT, languages
+
+            lang = file.removesuffix(".js")
+            if not file.endswith(".js") or lang == DEFAULT or lang not in languages():
+                return self._send(404, b"not found", "text/plain")
+            etag, raw, packed = _catalog_script(lang)
+            ctype = "text/javascript; charset=utf-8"
+            cache = "max-age=31536000, immutable" if q.get("v") == [etag.strip('"')] else "no-cache"
+            if etag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", cache)
+                self.end_headers()
+                return None
+            if packed is not None and _accepts_gzip(self.headers.get("Accept-Encoding")):
+                return self._send(200, packed, ctype, {"ETag": etag, "Content-Encoding": "gzip",
+                                                       "Vary": "Accept-Encoding"}, cache=cache)
+            return self._send(200, raw, ctype, {"ETag": etag, "Vary": "Accept-Encoding"}, cache=cache)
+
         def _fail(self) -> None:
             """Unexpected error: details logged to app.log, client receives a short message instead of traceback."""
             log_error()
@@ -3315,6 +3370,8 @@ def make_handler(state: AppState):
                     if f is not None and kind:
                         return self._send(200, f.read_bytes(), kind)
                     return self._send(404, b"not found", "text/plain")
+                if name.startswith("i18n/"):
+                    return self._catalog(name[5:], q)
                 if name not in STATIC_FILES:
                     return self._send(404, b"not found", "text/plain")
                 return self._static(name, STATIC_FILES[name])

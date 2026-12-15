@@ -161,12 +161,18 @@ def test_pages_carry_the_language_and_its_catalog(monkeypatch):
     monkeypatch.setattr(i18n, "catalog", lambda lang: {"Projects": "Projeler</script>"} if lang == "tr" else {})
     page = server._page("quick.html", "tok")
     assert '<html lang="en">' in page and '"catalog": {}' in page and "{{" not in page
+    assert "/static/i18n/" not in page  # English needs no catalog
     i18n.set_language("tr")
     page = server._page("quick.html", "tok")
     block = re.search(r'<script type="application/json" id="alice-i18n">(.*?)</script>', page).group(1)
-    assert '<html lang="tr">' in page and {k: v for k, v in json.loads(block).items() if k in ("lang", "catalog")} == {"lang": "tr", "catalog": {"Projects": "Projeler</script>"}}
+    # the catalog is its own cached script now (#1045), not part of the page
+    assert '<html lang="tr">' in page and {k: v for k, v in json.loads(block).items() if k in ("lang", "catalog")} == {"lang": "tr", "catalog": {}}
     assert json.loads(block)["locale"] == "tr-TR" and ["tr", "Türkçe", True] in json.loads(block)["languages"]
-    assert page.index('id="alice-i18n"') < page.index("/static/i18n.js") < page.index("/static/quick.js")
+    etag, script, _gz = server._catalog_script("tr")
+    assert f'<script src="/static/i18n/tr.js?v={etag.strip(chr(34))}"></script>' in page
+    assert script.decode() == 'window.ALICE_CATALOG = {"Projects": "Projeler<\\/script>"};\n'
+    assert (page.index('id="alice-i18n"') < page.index("/static/i18n/tr.js") < page.index("/static/i18n.js")
+            < page.index("/static/quick.js"))
 
 
 def test_model_reasons_stay_english_and_are_shown_in_the_language():

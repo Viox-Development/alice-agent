@@ -2,7 +2,8 @@
 // Text shown in the app, in the user's language (#214). Same rules as alice/i18n.py: source strings are English and
 // wrapped in _(), translations come from alice/locales/<lang>.json, a missing one shows the English text, and
 // placeholders are {name}:  _("{n} files changed", { n: 3 })
-// The server puts {"lang": ..., "catalog": {...}} into the page as <script type="application/json" id="alice-i18n">;
+// The server puts {"lang": ..., "locale": ..., "languages": [...]} into the page as <script type="application/json"
+// id="alice-i18n">, then (for a language other than English) /static/i18n/<lang>.js, which sets window.ALICE_CATALOG;
 // this file is loaded before every other app script so they can all call _().
 (function () {
   let data = { lang: "en", catalog: {} };
@@ -10,6 +11,9 @@
     const el = document.getElementById("alice-i18n");
     if (el) data = Object.assign(data, JSON.parse(el.textContent || "{}"));
   } catch (e) { /* a broken block leaves the app in English rather than not starting */ }
+  // The catalog itself comes from /static/i18n/<lang>.js, loaded just before this file so the browser can keep it
+  // (#1045). If it did not load, the app shows English rather than not starting.
+  if (window.ALICE_CATALOG && typeof window.ALICE_CATALOG === "object") data.catalog = window.ALICE_CATALOG;
   const fill = (text, vars) => text.replace(/\{(\w+)\}/g, (m, k) => (vars && k in vars ? String(vars[k]) : m));
   window.ALICE_LANG = data.lang || "en";
   window.ALICE_LOCALE = data.locale || "en-US";  // dates, numbers, case-insensitive search
