@@ -47,6 +47,9 @@ max_steps = 80
 # Steps for a background task (a chat started with the session tool, listed in Tasks); the turn token budget above
 # stays the real guard. Both are read again at every turn: a change applies without a restart.
 session_max_steps = 400
+# When every model is at a short (5-hour) usage limit: wait until it resets and continue the chat or task by itself.
+# Weekly/daily quotas still stop the work. false: always stop.
+resume_after_limit = true
 # A running command goes on in the background when you press Stop, send a message, move it there yourself or its timeout
 # runs out, and the chat is told when it ends. false: Stop and the timeout kill it.
 background_commands = true

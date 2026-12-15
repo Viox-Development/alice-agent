@@ -291,7 +291,7 @@ def test_quota_reset_after_seconds_counts_from_the_observation():
          "signals": {"X-Codex-Secondary-Used-Percent": "40", "X-Codex-Secondary-Reset-After-Seconds": "3600"}}
     obs = cliproxy._iso_ts("2026-01-01T00:00:00Z")
     s = cliproxy._quota_summary(q, now=obs + 60)
-    assert s["windows"] == [{"label": "week", "percent": 40, "reset": int(obs + 3600), "stale": False}]
+    assert s["windows"] == [{"label": "week", "percent": 40, "reset": int(obs + 3600), "stale": False, "span": "long"}]
     assert s["observed"] == int(obs)
 
 

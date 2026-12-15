@@ -568,6 +568,7 @@ class Chat:
         self.ctx = ToolContext(cwd=cwd, config=app.cfg, router=self.router, decider=app.decider, emit=self.ui.info)
         self.agent = Agent(app.cfg, self.router, list(app.tools), self.ctx, Permissions(mode), self.ui, app.decider)
         self.ui.agent = self.agent
+        self.agent.can_resume = True  # AppState.resumer continues after a short usage limit (alice/limitwait.py)
         self.ctx.state["set_cwd"] = lambda path: app.set_cwd(path, self)  # github clone tool changes the folder
         self.ctx.state["publish"] = app.bus.publish  # live update for team panel
         self.ctx.state["teams"] = app.teams  # projects belong to all chats
@@ -772,6 +773,7 @@ OUTCOME_TEXT = {  # how a task's turn ended, as the session tool and the parent 
     "denied": "stopped after refused actions, the work is not done",
     "error": "stopped on an error (no model could answer), the work is not done",
     "stopped": "stopped by hand",
+    "limit": "stopped at a short usage limit; it continues by itself when the limit resets",
 }
 QUIET_AFTER = 15 * 60  # s: a running task with no step for this long is shown as possibly stuck
 
@@ -902,6 +904,12 @@ class AppState:
         self.restart_hook: Any = None  # when running inside host (alice/app/host.py), this is the host restart hook
         self._update_lock = threading.Lock()
         self._update_stop = threading.Event()  # stop background update loop on shutdown
+        from alice.limitwait import Resumer
+
+        # Chats and tasks stopped by a short (5-hour) usage limit continue by themselves after it resets (#966).
+        self.resumer = Resumer(lambda sid, text: self.send(text, sid=sid, background=True)[0],
+                               busy=lambda sid: bool((c := self.find_chat(sid)) is not None and c.busy),
+                               on_done=self._resume_done)
         self._update_waits = (10.0, 60.0)  # initial check, subsequent rounds (s)
         self._stt = None
         # MCP servers (npx launched ones can be slow) should not block the UI. Servers belong to the app, not chat:
@@ -1239,6 +1247,7 @@ class AppState:
             return self._builtin
 
     def shutdown(self) -> None:
+        self.resumer.stop()
         if self._builtin is not None:
             try:
                 self._builtin.stop()
@@ -2056,9 +2065,11 @@ class AppState:
                         env={"ALICE_RESTARTED": ""})
 
     def watch_updates(self, first: Any = None) -> None:
-        """Periodic background update check; notifies UI when an update is found."""
+        """Periodic background update check; notifies UI when an update is found. Also starts the planned
+        usage-limit resumes (alice/limitwait.py): both run only in the real app, not in tests."""
         from alice import updater
 
+        self.resumer.start()
         if updater.settings(self.cfg).get("mode") == "off":
             return
         self.update = first
@@ -2257,6 +2268,8 @@ class AppState:
              background: bool = False) -> tuple[bool, str | None]:
         """background: a result of ALICE's own background work, not something the user typed."""
         chat = self.chat if not sid or sid == self.chat.sid else self.chat_for(sid)
+        if chat is not None and not background:
+            self.resumer.cancel(chat.sid)  # the user writes to a chat waiting for a usage limit: they take over
         if chat is None:
             return False, _("the limit of {n} background chats is reached; try again when one finishes",
                             n=self.MAX_BACKGROUND)
@@ -2535,6 +2548,42 @@ class AppState:
         text = f"[Session finished] '{title}' ({chat.sid}){how}:\n{(final or '(no answer)')[:3000]}"
         threading.Thread(target=self.deliver, args=(parent, text), daemon=True, name="alice-report").start()
 
+    def _plan_resume(self, chat: Chat, reset: float) -> None:
+        """Plan the automatic "continue" after a short usage limit and show it in the chat as a card with Continue
+        now / Cancel (alice/limitwait.py)."""
+        from alice import work
+
+        at = self.resumer.plan(chat.sid, reset)
+        try:
+            row = work.add_card(chat.sid, len(chat.agent.messages), "resume",
+                                {"at": int(at), "reset": int(reset)})
+            chat.ui.publish({"type": "card", "card": row})
+        except OSError:
+            pass  # the plan still runs; only the card is missing
+
+    def resume_answer(self, sid: str, action: str) -> bool:
+        """The resume card's buttons: "now" continues at once, "cancel" drops the plan. The card shows the result
+        through _resume_done."""
+        if action == "now":
+            return self.resumer.now(sid)
+        if action == "cancel":
+            return self.resumer.cancel(sid)
+        return False
+
+    def _resume_done(self, sid: str, how: str) -> None:
+        """A planned resume ended (continued / cancelled): its card in the chat says so instead of offering buttons."""
+        from alice import work
+
+        label = _("Continued") if how == "continued" else _("Cancelled")
+        try:
+            open_cards = [c for c in work.feed_for(sid) if c.get("kind") == "resume" and not c.get("answer")]
+            for c in open_cards:
+                row = work.answer_card(str(c["id"]), label)
+                if row is not None:
+                    self.bus.publish({"type": "card", "card": row, "sid": sid})
+        except OSError:
+            pass  # only the card's look; the plan itself is done
+
     def _note_outcome(self, chat: Chat) -> None:
         """A task chat keeps how its last turn ended in its meta, for the session tool after the chat was closed."""
         try:
@@ -2571,6 +2620,8 @@ class AppState:
                 except OSError:
                     pass  # saving is best effort when the turn ends
                 self._note_outcome(chat)
+                if chat.outcome == "limit" and agent.limit_reset and not chat.abandoned:
+                    self._plan_resume(chat, agent.limit_reset)
                 # If turn ended before taking an incoming message (error, step limit), do not lose message: start
                 # a new turn in the same chat. Must decide before chat closes: when background chat closed in _finished,
                 # jobs queued to it never ran. Pending messages are discarded if user clicked Stop.
@@ -3198,6 +3249,11 @@ def make_handler(state: AppState):
                 if p == "/api/feed/answer":
                     from alice import work
 
+                    found = work.card(str(d.get("id") or ""))
+                    if found is not None and found.get("kind") == "resume":
+                        # the plan decides what the card shows (_resume_done); a plan already gone changes nothing
+                        ok = state.resume_answer(str(found.get("sid") or ""), str(d.get("action") or ""))
+                        return self._json({"ok": ok, **({} if ok else {"error": _("nothing is waiting any more")})})
                     row = work.answer_card(str(d.get("id") or ""), str(d.get("choice") or ""))
                     if row is None:
                         return self._json({"ok": False, "error": _("no such card")}, 404)
