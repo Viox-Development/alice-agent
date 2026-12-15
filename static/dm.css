@@ -561,3 +561,7 @@ body.dm .mk-doc blockquote { margin: 0 0 .8em; padding-left: 12px; border-left: 
 body.dm .mk-chart-note { font-size: 13px; color: var(--dm-text-2); padding: 10px 12px; border-radius: 10px; background: var(--dm-ghost); }
 body.dm .mk-acts { margin: 14px 0 4px; }
 body.dm .mk-edit { width: 100%; box-sizing: border-box; min-height: 55vh; padding: 12px; border: 1px solid var(--dm-line); border-radius: 12px; background: none; color: var(--dm-text); font: 14px/1.55 var(--mono, ui-monospace, monospace); resize: vertical; outline: none; }
+
+/* markdown outside the chat (task answer, suggestion, brief): stays inside its box, wide code and tables scroll */
+body.dm .dm-prose { min-width: 0; max-width: 100%; }
+body.dm .dm-prose pre, body.dm .dm-prose table { max-width: 100%; }

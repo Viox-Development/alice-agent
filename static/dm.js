@@ -181,7 +181,20 @@ function dmSeg(items, cur, pick) {
     o.addEventListener("click", () => { haptic(); pick(k); });
     seg.appendChild(o);
   }
+  // picking a tab redraws the row, which starts scrolled to the left: on a narrow phone the picked tab (Waiting) was
+  // off screen, so bring it back into view once the row is on the page
+  requestAnimationFrame(() => {
+    const on = seg.querySelector(".dm-seg-o.on");
+    if (on && seg.scrollWidth > seg.clientWidth) on.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
   return seg;
+}
+// markdown outside the chat (a task's answer, a suggestion, the brief) with the chat's prose look: without it lists
+// lost their bullets, tables their lines, and a long code line pushed the whole page sideways
+function dmProse(cls) {
+  const d = el("div", cls + " dm-a dm-prose");
+  d.dataset.cds = "Prose";
+  return d;
 }
 const DM_RING = { needs: "text-tint-yellow", err: "text-tint-red", run: "text-tint-blue", ready: "text-tint-green", idle: "text-secondary" };
 function dmRow(title, ago, lead, kind, line, go) {
@@ -252,6 +265,7 @@ async function dmWorkAct(action, body, ok) {
 renderBell = function () {
   const v = $("#v-bell");
   if (STACK.bell.length) return;
+  if (!["all", "suggested", "scheduled", "pending"].includes(DM.tasksTab)) DM.tasksTab = "all";
   v.replaceChildren();
   dmHead(v, _("Tasks"));
   const waiting = S.pending.size + S.taskAsks.length;
@@ -345,7 +359,7 @@ function dmWorkPage(w) {
     if (tools.length) p.appendChild(el("p", "dm-task-meta", _("{n} steps", { n: tools.length })));
     const answers = items.filter((it) => it.type === "assistant" && it.text);
     const last = answers[answers.length - 1];
-    if (last) { const a = el("div", "dm-task-ans"); a.innerHTML = md(last.text); p.appendChild(a); }
+    if (last) { const a = dmProse("dm-task-ans"); a.innerHTML = md(last.text); p.appendChild(a); }
     const files = tools.flatMap((it) => it.files || []);
     if (files.length) p.appendChild(dmFileCards(files));
     const acts = el("div", "dm-acts");
@@ -389,12 +403,23 @@ function dmArchived() {
     draw();
   }, _("Tasks"));
 }
+// the computer's events (what the core noticed while it ran), newest day first; it used to set a Tasks tab that
+// doesn't exist, so the Tasks list opened with no tab picked and the events never showed
+function dmActivity() {
+  dmDrawer(false);
+  show("bell");
+  popAll("bell");
+  push("bell", _("Activity"), (body, entry) => {
+    entry.refresh = () => drawEvents(body, false);
+    drawEvents(body, false);
+  }, _("Tasks"));
+}
 function dmSuggestPage(g) {
   push("bell", g.title, (body) => {
     const p = el("div", "dm-task");
     p.appendChild(el("p", "dm-task-meta", [_("Suggested"), g.ts ? _("added {ago}", { ago: rel(g.ts) }) : ""].filter(Boolean).join(" · ")));
     if (g.why) p.appendChild(el("p", "dm-task-body", g.why));
-    const a = el("div", "dm-task-ans");
+    const a = dmProse("dm-task-ans");
     a.innerHTML = md(g.prompt || "");
     p.appendChild(a);
     const acts = el("div", "dm-acts");
@@ -614,7 +639,7 @@ function dmDrawChannels() {
     const round = b.querySelector('[data-part="room-new-round"]');
     if (round) round.replaceChildren(dmToken(c.channel.tint));
     const txt = b.querySelector("[data-i18n]");
-    if (txt) { txt.removeAttribute("data-i18n"); txt.textContent = c.title || _("(untitled)"); }
+    if (txt) { txt.removeAttribute("data-i18n"); txt.classList.add("min-w-0", "truncate"); txt.textContent = c.title || _("(untitled)"); }
     if (cur && cur.id === c.id) b.setAttribute("aria-current", "page");
     b.addEventListener("click", () => { haptic(); dmResume(c.id); });
     li.appendChild(b);
@@ -692,7 +717,7 @@ function dmAccount() {
     };
     item("gear", _("Settings"), () => show("more"));
     item("moon", _("Appearance"), themeSheet);
-    item("hist", _("Activity"), () => { DM.tasksTab = "events"; show("bell"); });
+    item("hist", _("Activity"), dmActivity);
     item("bolt", _("Automations"), () => { show("more"); openAutomations(); });
     item("heart", _("Health"), () => { show("more"); openHealth(); });
     if (S.app && S.app.available && /Android/i.test(navigator.userAgent) && !(NATIVE && NATIVE.versionCode)) {
@@ -983,7 +1008,7 @@ function dmBrief(card) {
   let text = card.lead || "";
   if ((card.items || []).length) text += "\n\n" + card.items.map((x) => "- **" + x.title + "**  \n" + (x.body || "")).join("\n");
   if (card.foot) text += "\n\n" + card.foot;
-  const prose = el("div", "dm-brief-prose");
+  const prose = dmProse("dm-brief-prose");
   prose.innerHTML = md(text);
   box.append(pic, el("h3", "", card.title || ""), prose);
   row.appendChild(box);
