@@ -15,7 +15,7 @@ can read [CONTRIBUTING.md](CONTRIBUTING.md); everything here applies to them too
 
 ## Set up and check
 
-Python 3.10+. Linux, macOS and Windows all work for development; nothing needs a GPU, an API key or the network.
+Python 3.11+. Linux, macOS and Windows all work for development; nothing needs a GPU, an API key or the network.
 
 ```bash
 pip install -e ".[dev]" pytest-cov

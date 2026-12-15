@@ -41,12 +41,12 @@ alice_python() {
     return 1
 }
 
-# Python 3.10+ on PATH, the same candidates install.sh looks for.
+# Python 3.11+ on PATH, the same candidates install.sh looks for.
 have_python() {
     local c
-    for c in python3.13 python3.12 python3.11 python3.10 python3 python; do
+    for c in python3.13 python3.12 python3.11 python3 python; do
         if command -v "$c" >/dev/null 2>&1 &&
-            "$c" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
+            "$c" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
             return 0
         fi
     done
@@ -69,9 +69,9 @@ install() {
         printf 'then open ALICE again.\n'
         exit 1
     fi
-    # The Command Line Tools' python3 is 3.9 on many macOS versions; ALICE needs 3.10+.
+    # The Command Line Tools' python3 is 3.9 on many macOS versions; ALICE needs 3.11+.
     if ! have_python; then
-        printf '\nALICE needs Python 3.10 or newer. Install it from %s\n' "$PYTHON_DOWNLOAD"
+        printf '\nALICE needs Python 3.11 or newer. Install it from %s\n' "$PYTHON_DOWNLOAD"
         printf '(or with Homebrew: brew install python), then open ALICE again.\n'
         open "$PYTHON_DOWNLOAD" >/dev/null 2>&1 || true
         exit 1

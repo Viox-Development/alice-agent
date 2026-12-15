@@ -1,6 +1,6 @@
 # ALICE
 
-[![CI](https://github.com/Viox-Development/alice-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Viox-Development/alice-agent/actions/workflows/ci.yml) [![CodeQL](https://github.com/Viox-Development/alice-agent/actions/workflows/codeql.yml/badge.svg)](https://github.com/Viox-Development/alice-agent/actions/workflows/codeql.yml) [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](../LICENSE) ![Python](https://img.shields.io/badge/python-3.10%20%7C%203.12%20%7C%203.13-blue) ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](../CONTRIBUTING.md)
+[![CI](https://github.com/Viox-Development/alice-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Viox-Development/alice-agent/actions/workflows/ci.yml) [![CodeQL](https://github.com/Viox-Development/alice-agent/actions/workflows/codeql.yml/badge.svg)](https://github.com/Viox-Development/alice-agent/actions/workflows/codeql.yml) [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](../LICENSE) ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue) ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](../CONTRIBUTING.md)
 
 **Artificial Logic and Intelligence Computation Engine.** Bilgisayarında çalışan, Claude Code / Codex tarzı bir ajan harness. Fark şu: tek bir ücretli modele bağlı değil, ücretsiz API katmanlarını sırayla kullanıyor ve hızlı arayüz kararları için Jev gibi System One modelleri kullanabiliyor.
 
@@ -101,7 +101,7 @@ Yani reflex modu anahtarsız da çalışıyor, sadece daha yavaş: Jev için bil
 
 > English, and up to date: the [README](../README.md#install-windows) (`ALICE-Setup.exe`, kurulum sihirbazı, Linux ve macOS).
 
-Python 3.10+ lazım (python.org, "Add to PATH" işaretli).
+Python 3.11+ lazım (python.org, "Add to PATH" işaretli).
 
 ```powershell
 git clone https://github.com/Viox-Development/alice-agent
@@ -109,7 +109,7 @@ cd alice-agent
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
-Script Python 3.10+ bulamazsa winget ile Python 3.11 kuruyor, `.venv` açıyor, `computer`, `browser`, `app`, `core` ve `voice` paketlerini ve yerel Whisper'ı (faster-whisper) kuruyor, Chrome/Edge yoksa Playwright Chromium indiriyor, sonra `alice init` ve `alice shortcut` çalıştırıyor. Uygulama penceresi ya da ses paketleri kurulamazsa uyarı verip devam ediyor (yazılı kullanım yine çalışır). Elle yapmak istersen:
+Script Python 3.11+ bulamazsa winget ile Python 3.11 kuruyor, `.venv` açıyor, `computer`, `browser`, `app`, `core` ve `voice` paketlerini ve yerel Whisper'ı (faster-whisper) kuruyor, Chrome/Edge yoksa Playwright Chromium indiriyor, sonra `alice init` ve `alice shortcut` çalıştırıyor. Uygulama penceresi ya da ses paketleri kurulamazsa uyarı verip devam ediyor (yazılı kullanım yine çalışır). Elle yapmak istersen:
 
 ```powershell
 python -m venv .venv
@@ -118,7 +118,7 @@ pip install -e ".[all]"
 alice init
 ```
 
-**Linux'ta** tek satır yeterli (Python 3.10+ ve Git lazım, klonlamaya gerek yok):
+**Linux'ta** tek satır yeterli (Python 3.11+ ve Git lazım, klonlamaya gerek yok):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Viox-Development/alice-agent/main/install.sh | bash

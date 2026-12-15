@@ -1,6 +1,6 @@
 # ALICE
 
-[![CI](https://github.com/Viox-Development/alice-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Viox-Development/alice-agent/actions/workflows/ci.yml) [![CodeQL](https://github.com/Viox-Development/alice-agent/actions/workflows/codeql.yml/badge.svg)](https://github.com/Viox-Development/alice-agent/actions/workflows/codeql.yml) [![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/Viox-Development/alice-agent/coverage-badge/coverage.json)](https://github.com/Viox-Development/alice-agent/actions/workflows/ci.yml?query=branch%3Amain) [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Python](https://img.shields.io/badge/python-3.10%20%7C%203.12%20%7C%203.13-blue) ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+[![CI](https://github.com/Viox-Development/alice-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Viox-Development/alice-agent/actions/workflows/ci.yml) [![CodeQL](https://github.com/Viox-Development/alice-agent/actions/workflows/codeql.yml/badge.svg)](https://github.com/Viox-Development/alice-agent/actions/workflows/codeql.yml) [![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/Viox-Development/alice-agent/coverage-badge/coverage.json)](https://github.com/Viox-Development/alice-agent/actions/workflows/ci.yml?query=branch%3Amain) [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue) ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
 **Artificial Logic and Intelligence Computation Engine.** An AI agent that lives on your computer, in the spirit of
 Claude Code and Codex, but not tied to one paid model. It chains free API tiers (and your own keys or subscriptions)
@@ -163,7 +163,7 @@ window, then runs `alice init` and `alice shortcut`. With `-All` it also install
 
 ### Linux
 
-One line, no clone needed (needs Python 3.10+ and Git):
+One line, no clone needed (needs Python 3.11+ and Git):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Viox-Development/alice-agent/main/install.sh | bash
@@ -180,7 +180,7 @@ window uses Chrome, Chromium or Edge in app mode and falls back to your default 
 Or download `ALICE-x86_64.AppImage` from the
 [latest release](https://github.com/Viox-Development/alice-agent/releases/latest), make it executable (file
 properties, or `chmod +x ALICE-x86_64.AppImage`) and open it. The first time it runs the same install in a terminal
-window (it needs Python 3.10+ and Git too), then opens ALICE; after that ALICE is in the application menu and the
+window (it needs Python 3.11+ and Git too), then opens ALICE; after that ALICE is in the application menu and the
 AppImage is no longer needed.
 
 ### macOS
@@ -193,10 +193,10 @@ The easy way: download `ALICE-macOS.dmg` from the
 Applications. The app is not signed with an Apple Developer ID, so the first time **right-click (Control-click) ALICE
 and choose Open**, then Open again; on macOS 15 and later, try to open it once, then click **Open Anyway** in System
 Settings > Privacy & Security. On its first start ALICE opens Terminal and installs itself with the same script as the
-line below (it asks for Python 3.10+ and Apple's Command Line Tools if they are missing); after that it opens straight
+line below (it asks for Python 3.11+ and Apple's Command Line Tools if they are missing); after that it opens straight
 away.
 
-Or from the terminal: install Python 3.10+ and Git first (`brew install python git`, or the python.org installer), then run the
+Or from the terminal: install Python 3.11+ and Git first (`brew install python git`, or the python.org installer), then run the
 same line as on Linux:
 
 ```bash

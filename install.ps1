@@ -17,7 +17,7 @@ trap {
 # known install folders and the py launcher first.
 function Test-Py([string]$exe, [string[]]$pre) {
     try {
-        $out = & $exe @pre -c "import sys; print(sys.executable if sys.version_info[:2] >= (3, 10) else '')" 2>$null
+        $out = & $exe @pre -c "import sys; print(sys.executable if sys.version_info[:2] >= (3, 11) else '')" 2>$null
         if ($LASTEXITCODE -eq 0 -and $out) {
             $path = ([string]($out | Select-Object -Last 1)).Trim()
             if ($path -and (Test-Path $path)) { return $path }
@@ -30,7 +30,7 @@ function Find-Python {
     $known = @(
         "$env:LOCALAPPDATA\Programs\Python\Python311\python.exe",
         "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe",
-        "$env:LOCALAPPDATA\Programs\Python\Python310\python.exe",
+        "$env:LOCALAPPDATA\Programs\Python\Python313\python.exe",
         "$env:ProgramFiles\Python311\python.exe",
         "$env:ProgramFiles\Python312\python.exe"
     )
@@ -38,7 +38,7 @@ function Find-Python {
         if (Test-Path $k) { $r = Test-Py $k @(); if ($r) { return $r } }
     }
     if (Get-Command py -ErrorAction SilentlyContinue) {
-        foreach ($v in @("-3.11", "-3.12", "-3.10")) { $r = Test-Py "py" @($v); if ($r) { return $r } }
+        foreach ($v in @("-3.11", "-3.12", "-3.13")) { $r = Test-Py "py" @($v); if ($r) { return $r } }
     }
     return (Test-Py "python" @())
 }

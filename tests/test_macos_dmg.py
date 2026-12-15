@@ -279,11 +279,11 @@ def test_install_asks_for_the_command_line_tools_first(tmp_path):
 
 
 @needs_bash
-def test_install_without_python_310_points_to_python_org(tmp_path):
+def test_install_without_python_311_points_to_python_org(tmp_path):
     launch = _app_copy(tmp_path)
     path = _bin(tmp_path, python3="exit 1", open=REC_OPEN, uname="echo Darwin", **{"xcode-select": "exit 0"})
     r = _launch(tmp_path, "install", path, launch)
-    assert r.returncode == 1 and "Python 3.10" in r.stdout
+    assert r.returncode == 1 and "Python 3.11" in r.stdout
     assert (tmp_path / "bin" / ".." / "opened").read_text(encoding="utf-8").strip() == \
         "https://www.python.org/downloads/macos/"
     assert not (tmp_path / "installed").exists()
