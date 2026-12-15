@@ -195,7 +195,9 @@ name = "alice-harness"
 version = "0.6.0"
 source = { editable = "." }
 dependencies = [
+    { name = "cryptography" },
     { name = "httpx" },
+    { name = "keyring", marker = "sys_platform != 'win32'" },
     { name = "pillow" },
     { name = "prompt-toolkit" },
     { name = "psutil" },
@@ -289,11 +291,13 @@ requires-dist = [
     { name = "alice-harness", extras = ["computer", "browser", "app", "core", "voice", "home", "claude", "timeline"], marker = "extra == 'all'" },
     { name = "anthropic", marker = "extra == 'claude'", specifier = ">=2.6" },
     { name = "av", marker = "extra == 'voice'", specifier = ">=12" },
+    { name = "cryptography", specifier = ">=44" },
     { name = "cryptography", marker = "sys_platform != 'win32' and extra == 'timeline'", specifier = ">=42" },
     { name = "cryptography", marker = "extra == 'dev'", specifier = ">=42" },
     { name = "edge-tts", marker = "extra == 'voice'", specifier = ">=7.0" },
     { name = "faster-whisper", marker = "extra == 'voice-local'", specifier = ">=1.0" },
     { name = "httpx", specifier = ">=0.27" },
+    { name = "keyring", marker = "sys_platform != 'win32'", specifier = ">=24" },
     { name = "keyring", marker = "sys_platform != 'win32' and extra == 'timeline'", specifier = ">=24" },
     { name = "keyring", marker = "extra == 'dev'", specifier = ">=24" },
     { name = "mss", marker = "extra == 'computer'", specifier = ">=9" },
