@@ -1,68 +1,70 @@
-"""Every built-in tool says whether it runs on the server or on the PC node (#1050)."""
+"""Every built-in tool says whether a cloud chat can use it or it needs the user's PC (#1050)."""
 
 from __future__ import annotations
 
+import pytest
+
 from alice.tools import builtin_tools, placement
-from alice.tools.base import NODE, SERVER, Tool
+from alice.tools.base import ANYWHERE, PC, Tool
 
 
 def test_every_builtin_tool_has_a_place():
     names = {t.name for t in builtin_tools()}
-    missing = sorted(n for n in names if n not in placement.SERVER_TOOLS and n not in placement.NODE_TOOLS)
+    missing = sorted(n for n in names if n not in placement.ANYWHERE_TOOLS and n not in placement.PC_TOOLS)
     assert missing == [], f"add these tools to alice/tools/placement.py: {missing}"
 
 
-def test_no_tool_is_on_both_sides():
-    assert placement.SERVER_TOOLS & placement.NODE_TOOLS == frozenset()
+def test_no_tool_is_on_both_lists():
+    assert placement.ANYWHERE_TOOLS & placement.PC_TOOLS == frozenset()
 
 
 def test_table_names_only_existing_tools():
     names = {t.name for t in builtin_tools()}
-    stale = sorted((placement.SERVER_TOOLS | placement.NODE_TOOLS) - names)
+    stale = sorted((placement.ANYWHERE_TOOLS | placement.PC_TOOLS) - names)
     assert stale == [], f"remove these names from alice/tools/placement.py: {stale}"
 
 
 def test_place_reads_the_table():
     tools = {t.name: t for t in builtin_tools()}
-    assert placement.place(tools["web_search"]) == SERVER
-    assert placement.place(tools["memory"]) == SERVER
-    assert placement.place(tools["run_command"]) == NODE
-    assert placement.place(tools["computer"]) == NODE
-    assert placement.place(tools["read_file"]) == NODE
+    assert placement.place(tools["web_search"]) == ANYWHERE
+    assert placement.place(tools["memory"]) == ANYWHERE
+    # Files and the shell work in a cloud chat's own workspace.
+    assert placement.place(tools["run_command"]) == ANYWHERE
+    assert placement.place(tools["read_file"]) == ANYWHERE
+    # The screen and the devices around the PC don't.
+    assert placement.place(tools["computer"]) == PC
+    assert placement.place(tools["wifi"]) == PC
 
 
 def test_own_attribute_wins_over_the_table():
-    class Remote(Tool):
-        name = "run_command"
-        where = SERVER
+    class Cloudy(Tool):
+        name = "computer"
+        where = ANYWHERE
 
-    assert placement.place(Remote()) == SERVER
+    assert placement.place(Cloudy()) == ANYWHERE
 
 
-def test_unknown_tool_runs_on_the_node():
-    # Plugins, self-written tools and MCP tools may touch the machine, so the safe default is the PC.
+def test_unknown_tool_needs_the_pc():
+    # Plugins, self-written tools and MCP tools may need the machine, so a cloud chat leaves them out by default.
     class Plugin(Tool):
         name = "someones_plugin"
 
-    assert placement.place(Plugin()) == NODE
+    assert placement.place(Plugin()) == PC
 
 
 def test_bad_attribute_is_refused():
     class Odd(Tool):
         name = "odd"
-        where = "cloud"
+        where = "server"
 
-    try:
+    with pytest.raises(ValueError, match="odd"):
         placement.place(Odd())
-    except ValueError as e:
-        assert "odd" in str(e)
-    else:
-        raise AssertionError("expected ValueError")
 
 
-def test_split_lists_both_sides():
+def test_cloud_chat_gets_no_pc_tools():
     tools = builtin_tools()
-    server, node = placement.split(tools)
-    assert {t.name for t in server} | {t.name for t in node} == {t.name for t in tools}
-    assert all(placement.place(t) == SERVER for t in server)
-    assert all(placement.place(t) == NODE for t in node)
+    cloud = placement.for_cloud(tools)
+    names = [t.name for t in cloud]
+    assert names == [t.name for t in tools if t.name in placement.ANYWHERE_TOOLS]
+    assert "run_command" in names
+    assert not set(names) & placement.PC_TOOLS
