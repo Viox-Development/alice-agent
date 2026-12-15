@@ -66,7 +66,7 @@ def test_an_unwritable_recent_list_is_not_an_error(tmp_path, monkeypatch):
 
 
 def fake_os_name(monkeypatch, name):
-    """Give only the folders module another os.name. Changing the real os.name makes pathlib on Python 3.10/3.11
+    """Give only the folders module another os.name. Changing the real os.name makes pathlib on Python 3.11
     build WindowsPath/PosixPath objects that can't exist on this system, which breaks pytest itself."""
 
     class Os:

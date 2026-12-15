@@ -32,15 +32,11 @@ Built-in definitions live in `alice/connect/builtin/*.toml`; if a user definitio
 from __future__ import annotations
 
 import re
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-if sys.version_info >= (3, 11):
-    import tomllib
-else:  # pragma: no cover
-    import tomli as tomllib
+import tomllib
 
 from alice.i18n import _
 from alice.config import alice_home

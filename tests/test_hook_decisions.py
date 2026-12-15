@@ -86,7 +86,7 @@ def test_failing_hook_ignored_by_default_but_blocks_when_asked(workdir):
 def test_on_failure_round_trips_through_hooks_file(tmp_path, monkeypatch):
     from alice import hooks as hk
 
-    # The module's own reader (falls back to tomli on 3.10): the file is really written and read back.
+    # The module's own reader: the file is really written and read back.
     monkeypatch.setattr("alice.config.alice_home", lambda: tmp_path)
     hk.add_hook("PreToolUse", "denetle", "run_command", 10, on_failure="block")
     hk.add_hook("PostToolUse", "ruff", "")

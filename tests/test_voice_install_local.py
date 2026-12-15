@@ -72,10 +72,10 @@ def test_find_python_prefers_the_first_supported_name(monkeypatch):
 
 def test_find_python_skips_unsupported_versions_and_falls_back_to_this_interpreter(monkeypatch):
     monkeypatch.setattr(il.sys, "platform", "linux")
-    monkeypatch.setattr(il.shutil, "which", lambda n: "/usr/bin/x" if n == "python3.10" else None)
-    asked = _versions(monkeypatch, {"python3.10": None, sys.executable: "3.12"})
+    monkeypatch.setattr(il.shutil, "which", lambda n: "/usr/bin/x" if n == "python3.11" else None)
+    asked = _versions(monkeypatch, {"python3.11": "3.10", sys.executable: "3.12"})
     assert il.find_python() == ([sys.executable], "3.12")
-    assert asked == [["python3.10"], [sys.executable]]
+    assert asked == [["python3.11"], [sys.executable]]
 
 
 def test_find_python_none_when_nothing_supported(monkeypatch):
@@ -169,7 +169,7 @@ def setup(tmp_path, monkeypatch):
 
 def test_install_without_python_explains_how_to_get_one(setup, monkeypatch):
     monkeypatch.setattr(il, "find_python", lambda: None)
-    with pytest.raises(RuntimeError, match="Python 3.10-3.12 not found"):
+    with pytest.raises(RuntimeError, match="Python 3.11-3.12 not found"):
         il.install(emit=lambda s: None, run=lambda c: 0)
 
 

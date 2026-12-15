@@ -301,12 +301,8 @@ def test_describe_okunur_ozet(tmp_path, monkeypatch):
 
 def test_ornek_sablon_gecerli_ve_regex_kelime_siniri():
     """The alice feeds --new template must load; the regex must not be broken by TOML escaping (\\b must not become a backspace)."""
-    import sys
+    import tomllib
 
-    if sys.version_info >= (3, 11):
-        import tomllib
-    else:  # pragma: no cover
-        import tomli as tomllib
     from alice.core.cli import FEED_TEMPLATE
 
     feed = F.parse_feed(tomllib.loads(FEED_TEMPLATE)["feed"][0])

@@ -119,15 +119,6 @@ def test_heal_in_background_starts_the_thread(monkeypatch):
     assert seen == [logs.append]
 
 
-def test_pyproject_falls_back_to_tomli_without_tomllib(monkeypatch, tmp_path):
-    """Python 3.10 has no tomllib: the tomli backport reads the file instead."""
-    monkeypatch.setattr(deps, "REPO", tmp_path)
-    (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
-    monkeypatch.setitem(sys.modules, "tomllib", None)  # import tomllib -> ImportError
-    monkeypatch.setitem(sys.modules, "tomli", SimpleNamespace(loads=lambda text: {"read by": "tomli", "text": text}))
-    assert deps._pyproject()["read by"] == "tomli"
-
-
 def test_applies_uses_pips_packaging_when_packaging_is_missing(monkeypatch):
     pytest = __import__("pytest")
     vendored = pytest.importorskip("pip._vendor.packaging.markers")
