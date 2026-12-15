@@ -1,0 +1,488 @@
+"""The server's account database (#1054 step 2): accounts, devices, tokens, device approvals and the sign-in log.
+
+Only the server uses this. Everything secret is kept so that a copy of the database alone is of no use:
+
+* passwords are Argon2id hashes with a pepper that is not in the database;
+* TOTP secrets are encrypted with a key that is not in the database (both come from the server's secret);
+* access and refresh tokens are stored as SHA-256 hashes; a refresh token is bound to its device's key, so a stolen
+  refresh token can't be used without the device, and a refresh token that is used twice ends its whole family;
+* a device signed in with a password starts as pending: an approved device of the account has to approve it with a
+  short code shown on both screens and a signature over the new device's keys.
+
+Failed sign-ins lock the account for a growing time and are limited per address, and every attempt is logged."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import re
+import secrets
+import sqlite3
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+from alice.account import crypto, passwords
+
+ACCESS_TTL = 15 * 60
+REFRESH_TTL = 30 * 24 * 3600
+APPROVAL_TTL = 5 * 60
+APPROVAL_TRIES = 5
+LOCK_AFTER = 5  # failed sign-ins in a row before the account is locked
+LOCK_FIRST = 60.0
+LOCK_MAX = 3600.0
+ADDRESS_WINDOW = 15 * 60
+ADDRESS_LIMIT = 20  # failed sign-ins from one address in the window
+NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{2,31}")
+KINDS = ("phone", "desktop", "pc", "server")
+APPROVAL_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O or 1/I to misread
+APPROVAL_LENGTH = 8  # 40 bits: five tries in five minutes can't guess it
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS accounts (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    password TEXT NOT NULL,
+    totp BLOB NOT NULL,
+    totp_last INTEGER NOT NULL DEFAULT -1,
+    failures INTEGER NOT NULL DEFAULT 0,
+    locked_until REAL NOT NULL DEFAULT 0,
+    created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS devices (
+    id TEXT PRIMARY KEY,
+    account TEXT NOT NULL REFERENCES accounts(id),
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    sign BLOB NOT NULL,
+    box BLOB NOT NULL,
+    state TEXT NOT NULL,
+    approved_by TEXT,
+    added REAL NOT NULL,
+    last_seen REAL NOT NULL,
+    revoked REAL
+);
+CREATE INDEX IF NOT EXISTS devices_account ON devices(account);
+CREATE TABLE IF NOT EXISTS tokens (
+    hash BLOB PRIMARY KEY,
+    kind TEXT NOT NULL,
+    account TEXT NOT NULL,
+    device TEXT NOT NULL,
+    family TEXT NOT NULL,
+    expires REAL NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS tokens_device ON tokens(device);
+CREATE INDEX IF NOT EXISTS tokens_family ON tokens(family);
+CREATE TABLE IF NOT EXISTS approvals (
+    device TEXT PRIMARY KEY,
+    account TEXT NOT NULL,
+    code BLOB NOT NULL,
+    expires REAL NOT NULL,
+    tries INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS signins (
+    at REAL NOT NULL,
+    account TEXT,
+    device TEXT,
+    method TEXT NOT NULL,
+    ok INTEGER NOT NULL,
+    address TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS signins_account ON signins(account, at);
+CREATE INDEX IF NOT EXISTS signins_address ON signins(address, at);
+"""
+
+
+class _Replayed(Exception):
+    pass
+
+
+class _ForeignDevice(Exception):
+    pass
+
+
+class AccountError(Exception):
+    """A request the store refuses; the message is safe to show to the user."""
+
+
+class SignInError(AccountError):
+    """A failed sign-in. The message is the same whatever was wrong, so it doesn't tell which accounts exist."""
+
+    def __init__(self, message: str = "Sign-in failed. Check the name, password and code, or try again later."):
+        super().__init__(message)
+
+
+@dataclass(frozen=True)
+class Device:
+    id: str
+    account: str
+    name: str
+    kind: str
+    keys: crypto.PublicKeys
+    state: str  # "approved", "pending" or "revoked"
+    approved_by: str | None
+    added: float
+    last_seen: float
+
+
+@dataclass(frozen=True)
+class Tokens:
+    access: str
+    refresh: str
+    access_expires: float
+    refresh_expires: float
+
+
+@dataclass(frozen=True)
+class SignIn:
+    at: float
+    device: str | None
+    method: str
+    ok: bool
+    address: str
+
+
+def _derive(secret: bytes, label: bytes) -> bytes:
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b"ALICE-account-server-v1 " + label).derive(secret)
+
+
+def _hash_token(token: str) -> bytes:
+    return hashlib.sha256(token.encode()).digest()
+
+
+def _hash_code(code: str) -> bytes:
+    return hashlib.sha256(b"device-approval " + code.encode()).digest()
+
+
+def normalize_code(code: str) -> str:
+    """The approval code as typed: case and spaces or dashes don't matter, and 0/1 are read as O/I."""
+    return re.sub(r"[\s-]", "", code).upper().replace("0", "O").replace("1", "I")
+
+
+def approval_message(account: str, keys: crypto.PublicKeys) -> bytes:
+    """What an approving device signs: the account and the new device's exact keys, so the approval can't be moved
+    to other keys or another account."""
+    return account.encode() + b"\0" + keys.sign + keys.box
+
+
+class AccountStore:
+    def __init__(self, path: Path, secret: bytes, clock: Callable[[], float] = time.time):
+        if len(secret) != 32:
+            raise ValueError("the server secret must be 32 bytes")
+        self._pepper = _derive(secret, b"password-pepper")
+        self._totp_key = _derive(secret, b"totp-at-rest")
+        self._clock = clock
+        self._lock = threading.Lock()
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        new = not path.exists()
+        self._db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
+        if new:
+            path.chmod(0o600)
+        self._db.execute("PRAGMA foreign_keys = ON")
+        self._db.execute("PRAGMA journal_mode = WAL")
+        self._db.executescript(_SCHEMA)
+
+    def close(self) -> None:
+        self._db.close()
+
+    def _tx(self):
+        return _Transaction(self._db, self._lock)
+
+    # Accounts ---------------------------------------------------------------------------------------------------
+
+    def create_account(
+        self, name: str, password: str, totp_secret: bytes, totp_code: str, device: crypto.PublicKeys, device_name: str,
+        kind: str, address: str,
+    ) -> tuple[str, Tokens]:
+        """Make an account with its first device, which is approved at once. The TOTP secret must already be in the
+        user's authenticator: the code proves it, so nobody is locked out by a secret they never saved."""
+        name = name.strip().lower()
+        if not NAME_RE.fullmatch(name):
+            raise AccountError("The name needs 3 to 32 characters: letters, digits, dot, dash or underscore.")
+        passwords.check_new(password, user=name)
+        if len(totp_secret) < passwords.TOTP_SECRET_SIZE:
+            raise AccountError("The authenticator secret is too short.")
+        now = self._clock()
+        step = passwords.check_totp(totp_secret, totp_code, now=now)
+        if step is None:
+            raise AccountError("The authenticator code is wrong; check the time on the phone and try again.")
+        stored = passwords.hash_password(password, self._pepper)
+        account = "acc_" + secrets.token_hex(12)
+        totp = crypto.encrypt(self._totp_key, totp_secret, "totp", aad=account.encode())
+        with self._tx() as db:
+            if db.execute("SELECT 1 FROM accounts WHERE name = ?", (name,)).fetchone():
+                raise AccountError("That name is taken.")
+            if db.execute("SELECT 1 FROM devices WHERE id = ?", (device.device_id,)).fetchone():
+                raise AccountError("This device's keys are already in use. Reset the device's keys.")
+            db.execute(
+                "INSERT INTO accounts (id, name, password, totp, totp_last, created) VALUES (?, ?, ?, ?, ?, ?)",
+                (account, name, stored, totp, step, now),
+            )
+            self._insert_device(db, account, device, device_name, kind, "approved", None, now)
+            tokens = self._issue(db, account, device.device_id, secrets.token_hex(16), now)
+            self._log(db, now, account, device.device_id, "sign-up", True, address)
+        return account, tokens
+
+    def account_id(self, name: str) -> str | None:
+        row = self._db.execute("SELECT id FROM accounts WHERE name = ?", (name.strip().lower(),)).fetchone()
+        return row[0] if row else None
+
+    def sign_in(
+        self, name: str, password: str, totp_code: str, device: crypto.PublicKeys, device_name: str, kind: str,
+        address: str,
+    ) -> tuple[str, Device, Tokens]:
+        """Password and TOTP sign-in. A device the account doesn't know is added as pending; it can't read any vault
+        until an approved device approves it. Raises SignInError, the same one whatever was wrong."""
+        now = self._clock()
+        name = name.strip().lower()
+        recent = self._db.execute(
+            "SELECT COUNT(*) FROM signins WHERE address = ? AND ok = 0 AND at > ?", (address, now - ADDRESS_WINDOW)
+        ).fetchone()[0]
+        row = self._db.execute(
+            "SELECT id, password, totp, totp_last, failures, locked_until FROM accounts WHERE name = ?", (name,)
+        ).fetchone()
+        # The hash runs even when the account doesn't exist or is locked, so the time taken doesn't tell either.
+        good = passwords.verify_password(password, row[1] if row else None, self._pepper)
+        if row is None or recent >= ADDRESS_LIMIT or row[5] > now or not good:
+            self._failed(row[0] if row else None, device.device_id, address, now)
+            raise SignInError()
+        account = row[0]
+        secret = crypto.decrypt(self._totp_key, row[2], "totp", aad=account.encode())
+        step = passwords.check_totp(secret, totp_code, last_step=row[3], now=now)
+        if step is None:
+            self._failed(account, device.device_id, address, now)
+            raise SignInError()
+        rehash = passwords.hash_password(password, self._pepper) if passwords.needs_rehash(row[1]) else None
+        try:
+            return self._signed_in(account, step, rehash, device, device_name, kind, address, now)
+        except _Replayed:
+            self._failed(account, device.device_id, address, now)
+            raise SignInError() from None
+        except _ForeignDevice:
+            # A device key belongs to one account for good; a revoked one has to make new keys.
+            with self._tx() as db:
+                self._log(db, now, account, device.device_id, "password", False, address)
+            raise SignInError("This device's keys can't be used for this account. Reset the device's keys.") from None
+
+    def _signed_in(self, account, step, rehash, device: crypto.PublicKeys, device_name, kind, address, now):
+        with self._tx() as db:
+            # The step check runs again inside the transaction, so two sign-ins with one code can't both pass.
+            if db.execute("SELECT totp_last FROM accounts WHERE id = ?", (account,)).fetchone()[0] >= step:
+                raise _Replayed
+            db.execute(
+                "UPDATE accounts SET totp_last = ?, failures = 0, locked_until = 0, password = COALESCE(?, password)"
+                " WHERE id = ?",
+                (step, rehash, account),
+            )
+            known = db.execute("SELECT account, state FROM devices WHERE id = ?", (device.device_id,)).fetchone()
+            if known is None:
+                self._insert_device(db, account, device, device_name, kind, "pending", None, now)
+            elif known[0] != account or known[1] == "revoked":
+                raise _ForeignDevice
+            db.execute("UPDATE devices SET last_seen = ? WHERE id = ?", (now, device.device_id))
+            tokens = self._issue(db, account, device.device_id, secrets.token_hex(16), now)
+            self._log(db, now, account, device.device_id, "password", True, address)
+        return account, self._device(device.device_id), tokens
+
+    def _failed(self, account: str | None, device: str, address: str, now: float) -> None:
+        with self._tx() as db:
+            if account is not None:
+                failures = db.execute("SELECT failures FROM accounts WHERE id = ?", (account,)).fetchone()[0] + 1
+                locked = 0.0
+                if failures >= LOCK_AFTER:
+                    locked = now + min(LOCK_MAX, LOCK_FIRST * 2 ** (failures - LOCK_AFTER))
+                db.execute(
+                    "UPDATE accounts SET failures = ?, locked_until = MAX(locked_until, ?) WHERE id = ?",
+                    (failures, locked, account),
+                )
+            self._log(db, now, account, device, "password", False, address)
+
+    def sign_ins(self, account: str, limit: int = 50) -> list[SignIn]:
+        """The account's sign-ins, newest first, failed ones included: the app shows them."""
+        rows = self._db.execute(
+            "SELECT at, device, method, ok, address FROM signins WHERE account = ? ORDER BY at DESC, rowid DESC LIMIT ?",
+            (account, limit),
+        ).fetchall()
+        return [SignIn(r[0], r[1], r[2], bool(r[3]), r[4]) for r in rows]
+
+    def _log(self, db, now: float, account: str | None, device: str | None, method: str, ok: bool, address: str):
+        db.execute(
+            "INSERT INTO signins (at, account, device, method, ok, address) VALUES (?, ?, ?, ?, ?, ?)",
+            (now, account, device, method, int(ok), address[:64]),
+        )
+
+    # Tokens -----------------------------------------------------------------------------------------------------
+
+    def _issue(self, db, account: str, device: str, family: str, now: float) -> Tokens:
+        access = "alice_at_" + secrets.token_urlsafe(32)
+        refresh = "alice_rt_" + secrets.token_urlsafe(32)
+        rows = [
+            (_hash_token(access), "access", account, device, family, now + ACCESS_TTL),
+            (_hash_token(refresh), "refresh", account, device, family, now + REFRESH_TTL),
+        ]
+        db.executemany("INSERT INTO tokens (hash, kind, account, device, family, expires) VALUES (?, ?, ?, ?, ?, ?)", rows)
+        db.execute("DELETE FROM tokens WHERE expires < ?", (now,))
+        return Tokens(access, refresh, now + ACCESS_TTL, now + REFRESH_TTL)
+
+    def check_access(self, token: str) -> tuple[str, str] | None:
+        """(account, device) for a live access token of a device that isn't revoked, else None."""
+        row = self._db.execute(
+            "SELECT t.account, t.device FROM tokens t JOIN devices d ON d.id = t.device"
+            " WHERE t.hash = ? AND t.kind = 'access' AND t.expires > ? AND d.state != 'revoked'",
+            (_hash_token(token), self._clock()),
+        ).fetchone()
+        return (row[0], row[1]) if row else None
+
+    @staticmethod
+    def refresh_message(token: str) -> bytes:
+        return _hash_token(token)
+
+    def refresh(self, token: str, device: str, proof: bytes) -> Tokens:
+        """New tokens for a refresh token, which is used up. proof is the device's signature ("token-refresh") over
+        refresh_message(token): without the device's key the token is worthless. A refresh token that comes back
+        after it was used means it was copied, so every token of its family ends."""
+        now = self._clock()
+        with self._tx() as db:
+            row = db.execute(
+                "SELECT t.account, t.device, t.family, t.expires, t.used, d.state, d.sign, d.box FROM tokens t"
+                " JOIN devices d ON d.id = t.device WHERE t.hash = ? AND t.kind = 'refresh'",
+                (_hash_token(token),),
+            ).fetchone()
+            if row is None or row[1] != device or row[5] == "revoked" or row[3] <= now:
+                raise AccountError("Sign in again.")
+            try:
+                crypto.verify(crypto.PublicKeys(row[6], row[7]), "token-refresh", _hash_token(token), proof)
+            except crypto.CryptoError:
+                raise AccountError("Sign in again.") from None
+            if row[4]:
+                db.execute("DELETE FROM tokens WHERE family = ?", (row[2],))
+                self._log(db, now, row[0], device, "refresh-reuse", False, "")
+                raise _Refuse(AccountError("Sign in again."))
+            db.execute("UPDATE tokens SET used = 1 WHERE hash = ?", (_hash_token(token),))
+            db.execute("DELETE FROM tokens WHERE family = ? AND kind = 'access'", (row[2],))
+            db.execute("UPDATE devices SET last_seen = ? WHERE id = ?", (now, device))
+            return self._issue(db, row[0], device, row[2], now)
+
+    def sign_out(self, device: str) -> None:
+        with self._tx() as db:
+            db.execute("DELETE FROM tokens WHERE device = ?", (device,))
+
+    # Devices ----------------------------------------------------------------------------------------------------
+
+    def _insert_device(self, db, account, keys: crypto.PublicKeys, name, kind, state, by, now) -> None:
+        if kind not in KINDS:
+            raise AccountError("Unknown kind of device.")
+        name = " ".join(name.split())[:64] or kind
+        db.execute(
+            "INSERT INTO devices (id, account, name, kind, sign, box, state, approved_by, added, last_seen)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (keys.device_id, account, name, kind, keys.sign, keys.box, state, by, now, now),
+        )
+
+    def _device(self, device: str) -> Device:
+        r = self._db.execute(
+            "SELECT id, account, name, kind, sign, box, state, approved_by, added, last_seen FROM devices WHERE id = ?",
+            (device,),
+        ).fetchone()
+        if r is None:
+            raise AccountError("No such device.")
+        return Device(r[0], r[1], r[2], r[3], crypto.PublicKeys(r[4], r[5]), r[6], r[7], r[8], r[9])
+
+    def device(self, account: str, device: str) -> Device | None:
+        try:
+            d = self._device(device)
+        except AccountError:
+            return None
+        return d if d.account == account else None
+
+    def devices(self, account: str) -> list[Device]:
+        ids = self._db.execute("SELECT id FROM devices WHERE account = ? ORDER BY added", (account,)).fetchall()
+        return [self._device(r[0]) for r in ids]
+
+    def request_approval(self, account: str, device: str) -> str:
+        """A new short code for a pending device. The new device shows it, the user types it on an approved device.
+        A new request replaces the old code."""
+        d = self.device(account, device)
+        if d is None or d.state != "pending":
+            raise AccountError("Only a device waiting for approval can ask for a code.")
+        code = "".join(secrets.choice(APPROVAL_ALPHABET) for _ in range(APPROVAL_LENGTH))
+        with self._tx() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO approvals (device, account, code, expires, tries) VALUES (?, ?, ?, ?, 0)",
+                (device, account, _hash_code(code), self._clock() + APPROVAL_TTL),
+            )
+        return code
+
+    def approve(self, account: str, approver: str, device: str, code: str, signature: bytes) -> Device:
+        """An approved device approves a pending one. signature is the approver's ("device-approval") over
+        approval_message(account, the pending device's keys), so the approver vouches for those exact keys."""
+        now = self._clock()
+        with self._tx() as db:
+            by = self.device(account, approver)
+            new = self.device(account, device)
+            if by is None or by.state != "approved" or new is None or new.state != "pending":
+                raise AccountError("This approval isn't possible.")
+            row = db.execute("SELECT code, expires, tries FROM approvals WHERE device = ?", (device,)).fetchone()
+            if row is None or row[1] <= now or row[2] >= APPROVAL_TRIES:
+                db.execute("DELETE FROM approvals WHERE device = ?", (device,))
+                raise _Refuse(AccountError("The code ran out. Ask the new device for a new one."))
+            if not hmac.compare_digest(row[0], _hash_code(normalize_code(code))):
+                db.execute("UPDATE approvals SET tries = tries + 1 WHERE device = ?", (device,))
+                raise _Refuse(AccountError("The code is wrong."))
+            try:
+                crypto.verify(by.keys, "device-approval", approval_message(account, new.keys), signature)
+            except crypto.CryptoError:
+                db.execute("UPDATE approvals SET tries = tries + 1 WHERE device = ?", (device,))
+                raise _Refuse(AccountError("The approval signature is wrong.")) from None
+            db.execute("DELETE FROM approvals WHERE device = ?", (device,))
+            db.execute("UPDATE devices SET state = 'approved', approved_by = ? WHERE id = ?", (approver, device))
+            self._log(db, now, account, device, "approved", True, "")
+        return self._device(device)
+
+    def revoke(self, account: str, by: str, device: str) -> None:
+        """Remove a device for good: its tokens end at once and its keys can't come back. The vaults' keys rotate
+        after this (#1054 step 3) so it can't read what comes next."""
+        now = self._clock()
+        with self._tx() as db:
+            actor = self.device(account, by)
+            target = self.device(account, device)
+            if actor is None or actor.state != "approved" or target is None or target.state == "revoked":
+                raise AccountError("This device can't be removed.")
+            db.execute("UPDATE devices SET state = 'revoked', revoked = ? WHERE id = ?", (now, device))
+            db.execute("DELETE FROM tokens WHERE device = ?", (device,))
+            db.execute("DELETE FROM approvals WHERE device = ?", (device,))
+            self._log(db, now, account, device, "revoked", True, "")
+
+
+class _Transaction:
+    def __init__(self, db: sqlite3.Connection, lock: threading.Lock):
+        self._db, self._lock = db, lock
+
+    def __enter__(self) -> sqlite3.Connection:
+        self._lock.acquire()
+        self._db.execute("BEGIN IMMEDIATE")
+        return self._db
+
+    def __exit__(self, kind, value, tb) -> None:
+        keep = kind is None or isinstance(value, _Refuse)
+        try:
+            self._db.execute("COMMIT" if keep else "ROLLBACK")
+        finally:
+            self._lock.release()
+        if isinstance(value, _Refuse):
+            raise value.error from None
+
+
+class _Refuse(Exception):
+    """Raised inside a transaction to refuse a request but keep what the transaction wrote (a counted try, a token
+    family ended): a plain error would roll those back and let an attacker try again for free."""
+
+    def __init__(self, error: AccountError):
+        super().__init__(str(error))
+        self.error = error

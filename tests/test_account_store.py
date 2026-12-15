@@ -1,0 +1,324 @@
+"""The server's account database (#1054 step 2): sign-up, sign-in, tokens, device approval and revoking."""
+
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from alice.account import crypto
+from alice.account import passwords as pw
+from alice.account import store as st
+
+SECRET = b"s" * 32
+TOTP = b"t" * 20
+PASSWORD = "correct horse battery"
+
+
+class Clock:
+    def __init__(self, now: float = 1_800_000_000.0):
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+    def tick(self, seconds: float = pw.TOTP_STEP) -> None:
+        self.now += seconds
+
+
+@pytest.fixture(autouse=True)
+def fast_argon(monkeypatch):
+    monkeypatch.setattr(pw, "MEMORY_KIB", 64)
+    monkeypatch.setattr(pw, "ITERATIONS", 1)
+    monkeypatch.setattr(pw, "LANES", 1)
+
+
+@pytest.fixture
+def clock():
+    return Clock()
+
+
+@pytest.fixture
+def store(tmp_path, clock):
+    s = st.AccountStore(tmp_path / "server" / "accounts.sqlite3", SECRET, clock=clock)
+    yield s
+    s.close()
+
+
+def code(clock: Clock) -> str:
+    return pw.totp_at(TOTP, int(clock.now // pw.TOTP_STEP))
+
+
+def sign_up(store, clock, keys=None, name="hayat"):
+    keys = keys or crypto.DeviceKeys.generate()
+    account, tokens = store.create_account(name, PASSWORD, TOTP, code(clock), keys.public, "Phone", "phone", "1.2.3.4")
+    clock.tick()
+    return account, keys, tokens
+
+
+def sign_in(store, clock, keys, password=PASSWORD, totp=None, address="5.6.7.8", name="hayat"):
+    result = store.sign_in(name, password, totp or code(clock), keys.public, "Laptop", "desktop", address)
+    clock.tick()
+    return result
+
+
+def test_sign_up_makes_an_approved_first_device_and_working_tokens(store, clock):
+    account, keys, tokens = sign_up(store, clock)
+    assert account.startswith("acc_")
+    [device] = store.devices(account)
+    assert device.id == keys.device_id and device.state == "approved" and device.kind == "phone"
+    assert store.check_access(tokens.access) == (account, keys.device_id)
+    assert store.check_access(tokens.refresh) is None  # a refresh token isn't an access token
+    assert [s.method for s in store.sign_ins(account)] == ["sign-up"]
+
+
+def test_sign_up_needs_a_good_name_password_and_authenticator_code(store, clock):
+    keys = crypto.DeviceKeys.generate()
+    with pytest.raises(st.AccountError, match="name"):
+        store.create_account("x", PASSWORD, TOTP, code(clock), keys.public, "Phone", "phone", "a")
+    with pytest.raises(pw.PasswordError):
+        store.create_account("hayat", "short", TOTP, code(clock), keys.public, "Phone", "phone", "a")
+    with pytest.raises(st.AccountError, match="authenticator code"):
+        store.create_account("hayat", PASSWORD, TOTP, "000000", keys.public, "Phone", "phone", "a")
+    with pytest.raises(st.AccountError, match="kind"):
+        store.create_account("hayat", PASSWORD, TOTP, code(clock), keys.public, "Phone", "toaster", "a")
+    assert store.account_id("hayat") is None
+
+
+def test_names_are_unique_whatever_the_case(store, clock):
+    sign_up(store, clock)
+    with pytest.raises(st.AccountError, match="taken"):
+        sign_up(store, clock, name="HAYAT")
+
+
+def test_one_device_key_cant_start_two_accounts(store, clock):
+    _, keys, _ = sign_up(store, clock)
+    with pytest.raises(st.AccountError, match="already in use"):
+        sign_up(store, clock, keys=keys, name="other")
+
+
+def test_nothing_secret_is_in_the_database_in_the_clear(store, clock, tmp_path):
+    _, _, tokens = sign_up(store, clock)
+    raw = (tmp_path / "server" / "accounts.sqlite3").read_bytes()
+    for wal in (tmp_path / "server").glob("*-wal"):
+        raw += wal.read_bytes()
+    for secret in (PASSWORD.encode(), TOTP, tokens.access.encode(), tokens.refresh.encode()):
+        assert secret not in raw
+
+
+def test_the_database_file_is_for_the_owner_only(store, tmp_path):
+    import os
+    if os.name == "nt":
+        pytest.skip("POSIX modes")
+    assert (tmp_path / "server" / "accounts.sqlite3").stat().st_mode & 0o077 == 0
+
+
+def test_the_server_secret_is_needed_to_sign_in(tmp_path, clock):
+    path = tmp_path / "accounts.sqlite3"
+    first = st.AccountStore(path, SECRET, clock=clock)
+    _, keys, _ = sign_up(first, clock)
+    first.close()
+    other = st.AccountStore(path, b"x" * 32, clock=clock)
+    with pytest.raises(st.SignInError):
+        sign_in(other, clock, keys)
+    other.close()
+    with pytest.raises(ValueError):
+        st.AccountStore(path, b"short", clock=clock)
+
+
+def test_a_new_device_signs_in_as_pending(store, clock):
+    account, _, _ = sign_up(store, clock)
+    laptop = crypto.DeviceKeys.generate()
+    got, device, tokens = sign_in(store, clock, laptop)
+    assert got == account and device.state == "pending" and device.kind == "desktop"
+    assert store.check_access(tokens.access) == (account, laptop.device_id)
+    assert [s.ok for s in store.sign_ins(account)] == [True, True]
+
+
+def test_every_wrong_part_gives_the_same_error(store, clock):
+    sign_up(store, clock)
+    keys = crypto.DeviceKeys.generate()
+    messages = set()
+    for kwargs in ({"password": "wrong password here"}, {"totp": "123456"}, {"name": "nobody"}):
+        with pytest.raises(st.SignInError) as e:
+            sign_in(store, clock, keys, **kwargs)
+        messages.add(str(e.value))
+    assert len(messages) == 1
+
+
+def test_a_totp_code_works_once(store, clock):
+    account, _, _ = sign_up(store, clock)
+    laptop = crypto.DeviceKeys.generate()
+    used = code(clock)
+    store.sign_in("hayat", PASSWORD, used, laptop.public, "Laptop", "desktop", "a")
+    with pytest.raises(st.SignInError):
+        store.sign_in("hayat", PASSWORD, used, laptop.public, "Laptop", "desktop", "a")
+    assert [s.ok for s in store.sign_ins(account)][:2] == [False, True]
+
+
+def test_failed_sign_ins_lock_the_account_for_a_growing_time(store, clock):
+    _, keys, _ = sign_up(store, clock)
+    for _ in range(st.LOCK_AFTER):
+        with pytest.raises(st.SignInError):
+            sign_in(store, clock, keys, password="wrong password here")
+    with pytest.raises(st.SignInError):  # even the right password is refused while locked
+        sign_in(store, clock, keys)
+    clock.tick(st.LOCK_FIRST * 4)
+    sign_in(store, clock, keys)  # the lock ran out, and a good sign-in clears the count
+    for _ in range(st.LOCK_AFTER - 1):
+        with pytest.raises(st.SignInError):
+            sign_in(store, clock, keys, password="wrong password here")
+    sign_in(store, clock, keys)
+
+
+def test_one_address_is_limited_across_accounts(store, clock):
+    sign_up(store, clock)
+    keys = crypto.DeviceKeys.generate()
+    for i in range(st.ADDRESS_LIMIT):
+        with pytest.raises(st.SignInError):
+            sign_in(store, clock, keys, name=f"guess{i}", address="9.9.9.9")
+    with pytest.raises(st.SignInError):
+        sign_in(store, clock, keys, address="9.9.9.9")
+    sign_in(store, clock, keys, address="8.8.8.8")
+
+
+def test_an_old_hash_is_upgraded_at_a_good_sign_in(store, clock, monkeypatch, tmp_path):
+    account, keys, _ = sign_up(store, clock)
+    monkeypatch.setattr(pw, "ITERATIONS", 2)
+    sign_in(store, clock, keys)
+    db = sqlite3.connect(tmp_path / "server" / "accounts.sqlite3")
+    assert ",t=2," in db.execute("SELECT password FROM accounts WHERE id = ?", (account,)).fetchone()[0]
+    db.close()
+    sign_in(store, clock, keys)
+
+
+def refresh(store, keys, tokens):
+    proof = keys.sign("token-refresh", store.refresh_message(tokens.refresh))
+    return store.refresh(tokens.refresh, keys.device_id, proof)
+
+
+def test_refresh_needs_the_device_key_and_rotates(store, clock):
+    account, keys, tokens = sign_up(store, clock)
+    thief = crypto.DeviceKeys.generate()
+    with pytest.raises(st.AccountError):
+        store.refresh(tokens.refresh, keys.device_id, thief.sign("token-refresh", store.refresh_message(tokens.refresh)))
+    with pytest.raises(st.AccountError):
+        store.refresh(tokens.refresh, thief.device_id, thief.sign("token-refresh", store.refresh_message(tokens.refresh)))
+    new = refresh(store, keys, tokens)
+    assert new.refresh != tokens.refresh
+    assert store.check_access(tokens.access) is None  # the old access token ends with the rotation
+    assert store.check_access(new.access) == (account, keys.device_id)
+
+
+def test_a_reused_refresh_token_ends_the_whole_family(store, clock):
+    account, keys, tokens = sign_up(store, clock)
+    new = refresh(store, keys, tokens)
+    with pytest.raises(st.AccountError):
+        refresh(store, keys, tokens)
+    assert store.check_access(new.access) is None
+    with pytest.raises(st.AccountError):
+        refresh(store, keys, new)
+    assert store.sign_ins(account)[0].method == "refresh-reuse"
+
+
+def test_tokens_expire(store, clock):
+    _, keys, tokens = sign_up(store, clock)
+    clock.tick(st.ACCESS_TTL)
+    assert store.check_access(tokens.access) is None
+    tokens = refresh(store, keys, tokens)
+    clock.tick(st.REFRESH_TTL)
+    with pytest.raises(st.AccountError):
+        refresh(store, keys, tokens)
+
+
+def approve(store, account, approver, new, code):
+    signature = approver.sign("device-approval", st.approval_message(account, new.public))
+    return store.approve(account, approver.device_id, new.device_id, code, signature)
+
+
+def test_an_approved_device_approves_a_new_one_with_the_code(store, clock):
+    account, phone, _ = sign_up(store, clock)
+    laptop = crypto.DeviceKeys.generate()
+    sign_in(store, clock, laptop)
+    shown = store.request_approval(account, laptop.device_id)
+    assert len(shown) == st.APPROVAL_LENGTH
+    typed = "-".join([shown[:4], shown[4:]]).lower()
+    device = approve(store, account, phone, laptop, typed)
+    assert device.state == "approved" and device.approved_by == phone.device_id
+    with pytest.raises(st.AccountError):  # the code is used up
+        approve(store, account, phone, laptop, shown)
+
+
+def test_approval_needs_the_right_code_signature_and_approver(store, clock):
+    account, phone, _ = sign_up(store, clock)
+    laptop, other = crypto.DeviceKeys.generate(), crypto.DeviceKeys.generate()
+    sign_in(store, clock, laptop)
+    sign_in(store, clock, other)
+    shown = store.request_approval(account, laptop.device_id)
+    with pytest.raises(st.AccountError, match="wrong"):
+        approve(store, account, phone, laptop, "AAAAAAAA")
+    with pytest.raises(st.AccountError, match="signature"):  # signed for other keys
+        store.approve(account, phone.device_id, laptop.device_id, shown,
+                      phone.sign("device-approval", st.approval_message(account, other.public)))
+    with pytest.raises(st.AccountError, match="isn't possible"):  # a pending device can't approve
+        approve(store, account, other, laptop, shown)
+    assert approve(store, account, phone, laptop, shown).state == "approved"
+
+
+def test_the_code_runs_out_after_five_minutes_or_five_tries(store, clock):
+    account, phone, _ = sign_up(store, clock)
+    laptop = crypto.DeviceKeys.generate()
+    sign_in(store, clock, laptop)
+    shown = store.request_approval(account, laptop.device_id)
+    clock.tick(st.APPROVAL_TTL)
+    with pytest.raises(st.AccountError, match="ran out"):
+        approve(store, account, phone, laptop, shown)
+    shown = store.request_approval(account, laptop.device_id)
+    for _ in range(st.APPROVAL_TRIES):
+        with pytest.raises(st.AccountError, match="wrong"):
+            approve(store, account, phone, laptop, "AAAAAAAA")
+    with pytest.raises(st.AccountError, match="ran out"):
+        approve(store, account, phone, laptop, shown)
+
+
+def test_only_a_pending_device_asks_for_a_code(store, clock):
+    account, phone, _ = sign_up(store, clock)
+    with pytest.raises(st.AccountError):
+        store.request_approval(account, phone.device_id)
+
+
+def test_a_revoked_device_loses_its_tokens_and_cant_come_back(store, clock):
+    account, phone, _ = sign_up(store, clock)
+    laptop = crypto.DeviceKeys.generate()
+    _, _, tokens = sign_in(store, clock, laptop)
+    store.revoke(account, phone.device_id, laptop.device_id)
+    assert store.check_access(tokens.access) is None
+    with pytest.raises(st.AccountError):
+        refresh(store, laptop, tokens)
+    with pytest.raises(st.SignInError, match="keys"):
+        sign_in(store, clock, laptop)
+    assert store.device(account, laptop.device_id).state == "revoked"
+    with pytest.raises(st.AccountError):  # a revoked or pending device can't remove others
+        store.revoke(account, laptop.device_id, phone.device_id)
+
+
+def test_devices_of_another_account_are_out_of_reach(store, clock):
+    account, phone, _ = sign_up(store, clock)
+    other, stranger, _ = sign_up(store, clock, name="other")
+    assert store.device(account, stranger.device_id) is None
+    with pytest.raises(st.AccountError):
+        store.revoke(other, stranger.device_id, phone.device_id)
+    with pytest.raises(st.SignInError, match="keys"):  # one account's device key can't sign in to another
+        sign_in(store, clock, stranger)
+
+
+def test_sign_out_ends_the_device_tokens(store, clock):
+    _, keys, tokens = sign_up(store, clock)
+    store.sign_out(keys.device_id)
+    assert store.check_access(tokens.access) is None
+    with pytest.raises(st.AccountError):
+        refresh(store, keys, tokens)
+
+
+def test_the_approval_code_reads_like_people_type_it():
+    assert st.normalize_code("ab0c-1d2e f") == "ABOCID2EF"
