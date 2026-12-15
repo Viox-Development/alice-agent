@@ -453,6 +453,7 @@ class Agent:
         # then delivers beyin's lifecycle hooks for this chat. False in tests, subagents and unattended tasks.
         self.kasa = False
         self._kasa_started = False
+        self._kasa_window = False  # an edit outside the vault opened beyin's receipt window in this turn
         # For rewind: index of the user message -> the old state of the files first changed in that turn.
         self.checkpoints: dict[int, dict[str, bytes | None]] = {}
         if not is_child:
@@ -630,20 +631,21 @@ class Agent:
         return back
 
     def _kasa_edit(self, tool_name: str, args: dict[str, Any]) -> None:
-        """A file tool changed a file in the vault: beyin's PostToolUse (opens the session's receipt window)."""
+        """A file tool changed a file: beyin's PostToolUse, which opens the session's receipt window. A vault note goes
+        through the vault's hook; any other file (ALICE's work in a project) the way beyin's bridge does in Claude Code."""
         if tool_name not in KASA_EDIT_TOOLS:
             return
         from alice import kasa
 
         path = args.get("path") or args.get("file_path") or ""
-        if not path:
-            return
-        full = Path(path) if Path(path).is_absolute() else Path(self.ctx.cwd) / path
-        if not kasa.inside(full):
-            return
+        full = (Path(path) if Path(path).is_absolute() else Path(self.ctx.cwd) / path) if path else None
         try:
-            kasa.hook("PostToolUse", self._kasa_sid(), tool_name="Write" if tool_name == "write_file" else "Edit",
-                      tool_input={"file_path": str(full)})
+            if full is not None and kasa.inside(full):
+                kasa.hook("PostToolUse", self._kasa_sid(), tool_name="Write" if tool_name == "write_file" else "Edit",
+                          tool_input={"file_path": str(full)})
+            elif not self._kasa_window:  # the window's opening time is its first edit: once a turn is enough
+                self._kasa_window = True
+                kasa.edit_window(self._kasa_sid(), tool_name, str(full) if full is not None else "")
         except Exception:  # noqa: BLE001
             log.debug("memory vault edit hook failed", exc_info=True)
 
@@ -928,6 +930,7 @@ class Agent:
         self.stats["turns"] += 1
         stop_hooks = 3  # the Stop hook can send the agent back at most this many times (no endless loop)
         kasa_stops = KASA_STOPS  # the memory vault's "write the receipt" reminder, likewise bounded
+        self._kasa_window = False
         cutoffs, cut_text = 0, ""  # earlier parts of an answer cut off at the output limit
         self._denials = [0, 0]  # refused calls (in a row, total)
         self._turn_tokens = 0  # tokens spent this turn (input not from cache + output): for the turn budget
