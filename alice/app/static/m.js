@@ -450,7 +450,7 @@ function drawChips() {
 async function modeSheet() {
   const v = await pickSheet(_("Permission mode"), _("When should ALICE ask before doing something on the computer?"),
     Object.entries(MODES).map(([k, [l, h]]) => [k, l, h]), S.status.mode);
-  if (v) applyStatus(await api("/api/mode", { mode: v }));
+  if (v) applyStatus(await api("/api/mode", { mode: v, sid: S.sid }));
 }
 async function thinkSheet() {
   const note = S.status.thinking_kind === "none" ? _("This model has no thinking setting.") : "";
@@ -458,8 +458,8 @@ async function thinkSheet() {
     "Ultracode · " + (S.status.ultracode ? _("On") : _("Off")),
     _("For big jobs ALICE writes workflows: many agents work in parallel and check each other, at any effort. Uses a lot of quota; on until ALICE restarts")]];
   const v = await pickSheet(_("Effort"), note, opts, S.status.thinking_effective || S.status.thinking);
-  if (v === "ultracode") { applyStatus(await api("/api/ultracode", { on: !S.status.ultracode })); return; }
-  if (v) applyStatus(await api("/api/thinking", { level: v }));
+  if (v === "ultracode") { applyStatus(await api("/api/ultracode", { on: !S.status.ultracode, sid: S.sid })); return; }
+  if (v) applyStatus(await api("/api/thinking", { level: v, sid: S.sid }));
 }
 async function modelSheet(full) {
   const all = await api("/api/models/all");
@@ -477,7 +477,7 @@ async function modelSheet(full) {
   const v = await pickSheet("Model", "", opts, all && all.pinned ? all.pinned : "reset");
   if (!v) return;
   if (v === "more") return modelSheet(true);
-  await api("/api/model", { role: "brain", ref: v });
+  await api("/api/model", { role: "brain", ref: v, sid: S.sid });
   applyStatus(await api("/api/state"));
   toast(v === "reset" ? _("Automatic choice") : _("Model: {name}", { name: shortModel(v) }));
 }

@@ -1607,8 +1607,54 @@ class AppState:
             return {"ok": False, "error": str(e)[:300]}, 400
         return {"ok": False, "error": _("unknown action")}, 404
 
-    def set_ultracode(self, on: bool) -> None:
-        """The switch next to the effort: any effort works with it. It belongs to the foreground chat and is saved with it."""
+    # ------------------------------------------------------------------ the user's choices on every device
+    # The computer and the phone each show their own chat, but the pills for the permission mode, the model, the effort
+    # and ultracode are the user's choices: a change on one device shows on the other (#1058). Before, the endpoints
+    # changed only the computer's front chat and told only the caller: a pick on the phone landed on the PC's chat, the
+    # phone's own chat kept answering with the old one, and the other screen kept its old pills.
+    def setting_chats(self, sid: str = "") -> list[Chat]:
+        """The chats a model, effort or ultracode change applies to: the computer's front chat and the chat the request
+        came from (the phone's own chat), if that one is open."""
+        chats = [self.chat]
+        other = self.find_chat(sid) if sid else None
+        if other is not None and other is not self.chat:
+            chats.append(other)
+        return chats
+
+    def set_mode(self, mode: str) -> None:
+        """The permission mode belongs to the user: every live chat gets it, the phone's chat and a chat left running in
+        the background too (they kept the mode they were opened with)."""
+        with self._chats_lock:
+            chats = [self.chat, *self.background.values()]
+        for c in chats:
+            c.agent.permissions.mode = mode
+
+    def adopt_choices(self, chat: Chat) -> None:
+        """A chat the user writes to from the other device takes the choices the pills show (the front chat's model,
+        effort and ultracode), so the model that answers is the one on the phone's pill. A task ALICE started keeps the
+        choices it was started with."""
+        if chat is self.chat or chat.ctx.state.get("report_to"):
+            return
+        src, dst = self.chat.router, chat.router
+        for table in ("role_overrides", "thinking_overrides"):
+            have, want = getattr(dst, table), getattr(src, table)
+            if "brain" in want:
+                have["brain"] = list(want["brain"]) if isinstance(want["brain"], list) else want["brain"]
+            else:
+                have.pop("brain", None)
+        dst.ultracode = bool(src.ultracode)
+        chat.agent.permissions.mode = self.agent.permissions.mode
+
+    def publish_status(self) -> None:
+        """Tell every screen (the computer and the phone) the new status, not only the one that made the change."""
+        self.bus.publish({"type": "status", **self.status()})
+
+    def set_ultracode(self, on: bool, sid: str = "") -> None:
+        """The switch next to the effort: any effort works with it. It belongs to the chat and is saved with it; the
+        computer's front chat and the chat the request came from get it (see setting_chats)."""
+        for c in self.setting_chats(sid)[1:]:
+            c.router.ultracode = on
+            c.save()
         self.chat.router.ultracode = on
         ref = ((self.chat.router.role_overrides.get("brain") or [None])[0] or self.chat.router.last_ref.get("brain") or "")
         if on and ":" in ref and getattr(self.router, "_real_clients", False):
@@ -2531,6 +2577,7 @@ class AppState:
         chat = self.chat if not sid or sid == self.chat.sid else self.chat_for(sid)
         if chat is not None and not background:
             self.resumer.cancel(chat.sid)  # the user writes to a chat waiting for a usage limit: they take over
+            self.adopt_choices(chat)  # from the phone: answer with the model and effort its pills show
         if chat is None:
             return False, _("the limit of {n} background chats is reached; try again when one finishes",
                             n=self.MAX_BACKGROUND)
@@ -3882,7 +3929,8 @@ def make_handler(state: AppState):
                     mode = d.get("mode")
                     if mode not in MODES:
                         return self._json({"ok": False}, 400)
-                    state.agent.permissions.mode = mode
+                    state.set_mode(mode)
+                    state.publish_status()
                     return self._json({"ok": True, **state.status()})
                 # Switching chats does not stop running work: that chat continues in background (see Chat).
                 if p == "/api/new":
@@ -4141,20 +4189,25 @@ def make_handler(state: AppState):
                         state.chat.save()  # prevent archived messages in session file from appearing twice
                     return self._json({"ok": ok, **state.status()})
                 if p == "/api/ultracode":
-                    state.set_ultracode(bool(d.get("on")))
+                    state.set_ultracode(bool(d.get("on")), str(d.get("sid") or ""))
+                    state.publish_status()
                     return self._json({"ok": True, **state.status()})
                 if p == "/api/thinking":
                     from alice.providers.thinking import LEVELS
 
                     level = str(d.get("level", ""))
+                    sid = str(d.get("sid") or "")
                     if level == "ultracode":  # an interface that was loaded before it became a switch
-                        state.set_ultracode(True)
+                        state.set_ultracode(True, sid)
+                        state.publish_status()
                         return self._json({"ok": True, **state.status()})
                     if level not in LEVELS:
                         return self._json({"ok": False, "error": _("level: {levels}", levels=" | ".join(LEVELS))}, 400)
-                    # This chat only: the default for new chats is [thinking] brain in the config.
-                    state.chat.router.thinking_overrides["brain"] = level
-                    state.chat.save()
+                    # The chats the two devices show (not the default for new chats: that is [thinking] brain).
+                    for c in state.setting_chats(sid):
+                        c.router.thinking_overrides["brain"] = level
+                        c.save()
+                    state.publish_status()
                     return self._json({"ok": True, **state.status()})
                 if p == "/api/models/hide":
                     from alice.config import set_config_value
@@ -4166,14 +4219,16 @@ def make_handler(state: AppState):
                     return self._json({"ok": True, **state.status()})
                 if p == "/api/model":
                     role, ref = str(d.get("role", "")), str(d.get("ref", ""))
-                    # This chat, and the default for new chats; other chats keep the model they have.
-                    for r in (state.chat.router, state.router):
+                    # The chats the two devices show, and the default for new chats; other chats keep their model.
+                    chats = state.setting_chats(str(d.get("sid") or ""))
+                    for r in [c.router for c in chats] + [state.router]:
                         if ref == "reset":
                             r.role_overrides.pop(role, None)
                         else:
                             parse_ref(ref)
                             r.role_overrides[role] = [ref]
-                    state.chat.save()
+                    for c in chats:
+                        c.save()
                     if role == "brain":
                         from alice.config import set_config_value
 
@@ -4183,6 +4238,7 @@ def make_handler(state: AppState):
                             set_config_value("agent", "pinned_brain", pin)  # persist across restarts
                         except OSError:
                             pass  # pinned for this run only
+                    state.publish_status()
                     return self._json({"ok": True})
             except BadRequest as e:
                 return self._json({"ok": False, "error": str(e)}, e.code)
