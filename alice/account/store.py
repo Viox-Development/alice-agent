@@ -27,7 +27,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from alice.account import crypto, passwords
+from alice.account import crypto, passwords, vault
 
 ACCESS_TTL = 15 * 60
 REFRESH_TTL = 30 * 24 * 3600
@@ -96,7 +96,37 @@ CREATE TABLE IF NOT EXISTS signins (
 );
 CREATE INDEX IF NOT EXISTS signins_account ON signins(account, at);
 CREATE INDEX IF NOT EXISTS signins_address ON signins(address, at);
+CREATE TABLE IF NOT EXISTS vaults (
+    account TEXT NOT NULL REFERENCES accounts(id),
+    vault TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    rotate INTEGER NOT NULL DEFAULT 0,
+    recovery BLOB,
+    PRIMARY KEY (account, vault)
+);
+CREATE TABLE IF NOT EXISTS vault_keys (
+    account TEXT NOT NULL,
+    vault TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    device TEXT NOT NULL,
+    wrapped BLOB NOT NULL,
+    PRIMARY KEY (account, vault, generation, device)
+);
+CREATE TABLE IF NOT EXISTS vault_items (
+    account TEXT NOT NULL,
+    vault TEXT NOT NULL,
+    name TEXT NOT NULL,
+    data BLOB NOT NULL,
+    updated REAL NOT NULL,
+    by TEXT NOT NULL,
+    PRIMARY KEY (account, vault, name)
+);
+CREATE TABLE IF NOT EXISTS recovery (
+    account TEXT PRIMARY KEY REFERENCES accounts(id),
+    verifier BLOB NOT NULL
+);
 """
+SERVER = "server"  # the server's place in vault_keys: one key pair for every account, so not a row in devices
 
 
 class _Replayed(Exception):
@@ -457,7 +487,193 @@ class AccountStore:
             db.execute("UPDATE devices SET state = 'revoked', revoked = ? WHERE id = ?", (now, device))
             db.execute("DELETE FROM tokens WHERE device = ?", (device,))
             db.execute("DELETE FROM approvals WHERE device = ?", (device,))
+            db.execute("DELETE FROM vault_keys WHERE account = ? AND device = ?", (account, device))
+            if target.state == "approved":
+                # The removed device may have kept the keys it held: they change before anything new is written.
+                db.execute("UPDATE vaults SET rotate = 1 WHERE account = ?", (account,))
             self._log(db, now, account, device, "revoked", True, "")
+
+    # Vaults (#1054 step 3) --------------------------------------------------------------------------------------
+    # The server only stores what devices send: wrapped keys and items it can't open (the devices vault) or opens with
+    # its own key (the cloud vault). It checks who may write what and that everything is on the current generation.
+
+    def _approved(self, account: str, device: str) -> Device:
+        d = self.device(account, device)
+        if d is None or d.state != "approved":
+            raise AccountError("Only an approved device of the account can do this.")
+        return d
+
+    def _holders(self, db, account: str, name: str) -> set[str]:
+        """Who must hold the vault's key: its approved devices, and the server for the cloud vault."""
+        rows = db.execute("SELECT id, kind FROM devices WHERE account = ? AND state = 'approved'", (account,)).fetchall()
+        holders = {r[0] for r in rows if vault.may_hold(name, r[1])}
+        return holders | {SERVER} if name == "cloud" else holders
+
+    def vault_generations(self, account: str) -> dict[str, tuple[int, bool]]:
+        """{vault: (current generation, whether it must rotate before the next write)}."""
+        rows = self._db.execute("SELECT vault, generation, rotate FROM vaults WHERE account = ?", (account,)).fetchall()
+        return {r[0]: (r[1], bool(r[2])) for r in rows}
+
+    def create_vaults(
+        self, account: str, by: str, keys: dict[str, dict[str, bytes]], recovery: dict[str, bytes], verifier: bytes,
+    ) -> None:
+        """The account's first generation of both vaults, made by an approved device: keys[vault][device] is the
+        vault key wrapped for each holder, recovery[vault] wrapped with the recovery key, verifier from
+        vault.recovery_verifier."""
+        self._approved(account, by)
+        with self._tx() as db:
+            if db.execute("SELECT 1 FROM vaults WHERE account = ?", (account,)).fetchone():
+                raise AccountError("The vaults already exist.")
+            for name in vault.VAULTS:
+                self._check_holders(db, account, name, keys.get(name, {}))
+                if not recovery.get(name):
+                    raise AccountError("Every vault needs the recovery key.")
+                db.execute("INSERT INTO vaults (account, vault, generation, recovery) VALUES (?, ?, 1, ?)",
+                           (account, name, recovery[name]))
+                self._put_keys(db, account, name, 1, keys[name])
+            self._set_verifier(db, account, verifier)
+
+    def _check_holders(self, db, account: str, name: str, wrapped: dict[str, bytes]) -> None:
+        if set(wrapped) != self._holders(db, account, name):
+            raise AccountError(f"The {name} vault key must be wrapped for exactly the devices that may hold it.")
+
+    def _put_keys(self, db, account: str, name: str, generation: int, wrapped: dict[str, bytes]) -> None:
+        db.executemany(
+            "INSERT OR REPLACE INTO vault_keys (account, vault, generation, device, wrapped) VALUES (?, ?, ?, ?, ?)",
+            [(account, name, generation, d, w) for d, w in wrapped.items()],
+        )
+
+    def _set_verifier(self, db, account: str, verifier: bytes) -> None:
+        if len(verifier) != 32:
+            raise AccountError("Bad recovery verifier.")
+        db.execute("INSERT OR REPLACE INTO recovery (account, verifier) VALUES (?, ?)",
+                   (account, hashlib.sha256(verifier).digest()))
+
+    def add_vault_keys(self, account: str, by: str, device: str, wrapped: dict[str, bytes]) -> None:
+        """An approved device gives another approved device (usually one it just approved) the current vault keys."""
+        self._approved(account, by)
+        target = self._approved(account, device)
+        with self._tx() as db:
+            current = self.vault_generations(account)
+            for name, blob in wrapped.items():
+                if name not in current or not vault.may_hold(name, target.kind):
+                    raise AccountError("That device can't hold this vault.")
+                self._put_keys(db, account, name, current[name][0], {device: blob})
+
+    def vault_keys(self, account: str, device: str) -> dict[str, tuple[int, bytes]]:
+        """{vault: (generation, wrapped key)} for a device at the current generations; nothing for a pending one."""
+        if device != SERVER:
+            d = self.device(account, device)
+            if d is None or d.state != "approved":
+                return {}
+        rows = self._db.execute(
+            "SELECT k.vault, k.generation, k.wrapped FROM vault_keys k JOIN vaults v"
+            " ON v.account = k.account AND v.vault = k.vault AND v.generation = k.generation"
+            " WHERE k.account = ? AND k.device = ?",
+            (account, device),
+        ).fetchall()
+        return {r[0]: (r[1], r[2]) for r in rows}
+
+    def put_item(self, account: str, by: str, name: str, item: str, data: bytes) -> None:
+        """Store an item sealed by a device (or by the server, in the cloud vault only)."""
+        vault.check_name(item)
+        if by == SERVER:
+            if name != "cloud":
+                raise AccountError("The server never writes the devices vault.")
+        elif not vault.may_hold(name, self._approved(account, by).kind):
+            raise AccountError("That device can't write this vault.")
+        if len(data) > vault.MAX_ITEM + 64:
+            raise AccountError("The item is too large.")
+        with self._tx() as db:
+            row = db.execute("SELECT generation, rotate FROM vaults WHERE account = ? AND vault = ?",
+                             (account, name)).fetchone()
+            if row is None:
+                raise AccountError("The vault doesn't exist yet.")
+            if row[1]:
+                raise AccountError("The vault's key has to change first: a device was removed.")
+            if vault.item_generation(data) != row[0]:
+                raise AccountError("The item is sealed with an old key.")
+            db.execute(
+                "INSERT OR REPLACE INTO vault_items (account, vault, name, data, updated, by) VALUES (?, ?, ?, ?, ?, ?)",
+                (account, name, item, data, self._clock(), by),
+            )
+
+    def items(self, account: str, name: str) -> dict[str, bytes]:
+        rows = self._db.execute("SELECT name, data FROM vault_items WHERE account = ? AND vault = ?",
+                                (account, name)).fetchall()
+        return {r[0]: r[1] for r in rows}
+
+    def delete_item(self, account: str, by: str, name: str, item: str) -> None:
+        if by != SERVER:
+            if not vault.may_hold(name, self._approved(account, by).kind):
+                raise AccountError("That device can't write this vault.")
+        elif name != "cloud":
+            raise AccountError("The server never writes the devices vault.")
+        with self._tx() as db:
+            db.execute("DELETE FROM vault_items WHERE account = ? AND vault = ? AND name = ?", (account, name, item))
+
+    def rotate(
+        self, account: str, by: str, name: str, generation: int, keys: dict[str, bytes], items: dict[str, bytes],
+        recovery: bytes,
+    ) -> None:
+        """Move a vault to its next generation in one step: the new key for every holder, every item sealed again
+        with it, and the new key wrapped with the recovery key. Any approved device that may hold the vault can do
+        it; the server can do it for the cloud vault."""
+        if by != SERVER:
+            if not vault.may_hold(name, self._approved(account, by).kind):
+                raise AccountError("That device can't hold this vault.")
+        elif name != "cloud":
+            raise AccountError("The server never holds the devices vault.")
+        with self._tx() as db:
+            row = db.execute("SELECT generation FROM vaults WHERE account = ? AND vault = ?",
+                             (account, name)).fetchone()
+            if row is None or generation != row[0] + 1:
+                raise AccountError("The vault changed meanwhile; load it again.")
+            self._check_holders(db, account, name, keys)
+            stored = {r[0] for r in db.execute("SELECT name FROM vault_items WHERE account = ? AND vault = ?",
+                                               (account, name))}
+            if set(items) != stored or any(vault.item_generation(d) != generation for d in items.values()):
+                raise AccountError("Every item has to be sealed again with the new key.")
+            self._put_keys(db, account, name, generation, keys)
+            db.execute("DELETE FROM vault_keys WHERE account = ? AND vault = ? AND generation < ?",
+                       (account, name, generation))
+            db.executemany("UPDATE vault_items SET data = ?, updated = ?, by = ? WHERE account = ? AND vault = ?"
+                           " AND name = ?", [(d, self._clock(), by, account, name, i) for i, d in items.items()])
+            db.execute("UPDATE vaults SET generation = ?, rotate = 0, recovery = ? WHERE account = ? AND vault = ?",
+                       (generation, recovery, account, name))
+
+    def recovery_keys(self, account: str, device: str, verifier: bytes) -> dict[str, tuple[int, bytes]]:
+        """For a pending device whose user has the recovery code: the vault keys wrapped with the recovery key, and
+        the device is approved (by "recovery"), so it can wrap the keys for itself with add_vault_keys. A wrong
+        verifier counts like a wrong approval code."""
+        now = self._clock()
+        with self._tx() as db:
+            d = self.device(account, device)
+            if d is None or d.state != "pending":
+                raise AccountError("Only a device waiting for approval can use the recovery key.")
+            row = db.execute("SELECT verifier FROM recovery WHERE account = ?", (account,)).fetchone()
+            tries = db.execute("SELECT COUNT(*) FROM signins WHERE account = ? AND method = 'recovery' AND ok = 0"
+                               " AND at > ?", (account, now - 24 * 3600)).fetchone()[0]
+            if row is None or tries >= APPROVAL_TRIES:
+                raise AccountError("The recovery key can't be used now. Try again tomorrow.")
+            if not hmac.compare_digest(row[0], hashlib.sha256(verifier).digest()):
+                self._log(db, now, account, device, "recovery", False, "")
+                raise _Refuse(AccountError("The recovery key is wrong."))
+            db.execute("UPDATE devices SET state = 'approved', approved_by = 'recovery' WHERE id = ?", (device,))
+            self._log(db, now, account, device, "recovery", True, "")
+            rows = db.execute("SELECT vault, generation, recovery FROM vaults WHERE account = ?", (account,)).fetchall()
+        return {r[0]: (r[1], r[2]) for r in rows if vault.may_hold(r[0], d.kind)}
+
+    def replace_recovery(self, account: str, by: str, recovery: dict[str, bytes], verifier: bytes) -> None:
+        """A new recovery key, made on an approved device: every vault's current key wrapped with it."""
+        self._approved(account, by)
+        with self._tx() as db:
+            current = {r[0] for r in db.execute("SELECT vault FROM vaults WHERE account = ?", (account,))}
+            if set(recovery) != current:
+                raise AccountError("Every vault needs the new recovery key.")
+            db.executemany("UPDATE vaults SET recovery = ? WHERE account = ? AND vault = ?",
+                           [(w, account, n) for n, w in recovery.items()])
+            self._set_verifier(db, account, verifier)
 
 
 class _Transaction:
