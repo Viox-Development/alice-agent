@@ -20,8 +20,20 @@ from alice.providers.openai_compat import ChatResult, ProviderError, normalize_m
 # A hung test must fail with its name instead of holding the CI job until it is cancelled (#966: py3.13 sat at 98%
 # for 16 minutes, and faulthandler's dump stopped at 100 threads, before the test's own thread). After HANG_LIMIT
 # seconds the watchdog prints the test's id and the stack of the thread running it, then ends the worker: xdist then
-# reports "worker crashed while running <test id>" and goes on with the rest. ALICE_TEST_HANG_LIMIT=0 turns it off.
-HANG_LIMIT = float(os.environ.get("ALICE_TEST_HANG_LIMIT", "300"))
+# reports "worker crashed while running <test id>" and goes on with the rest. Only in xdist workers and on CI by
+# default (a plain local run would lose its whole report); ALICE_TEST_HANG_LIMIT=<seconds> sets it, 0 turns it off.
+def _hang_limit(env: dict[str, str] | None = None) -> float:
+    env = dict(os.environ) if env is None else env
+    raw = (env.get("ALICE_TEST_HANG_LIMIT") or "").strip()
+    if raw:
+        try:
+            return max(0.0, float(raw))
+        except ValueError:
+            return 0.0  # "off", "5m": a value that is not a number turns it off instead of breaking collection
+    return 300.0 if (env.get("PYTEST_XDIST_WORKER") or env.get("CI")) else 0.0
+
+
+HANG_LIMIT = _hang_limit()
 
 
 def _hang_report(nodeid: str, ident: int) -> str:
@@ -38,22 +50,32 @@ def _hang_report(nodeid: str, ident: int) -> str:
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_protocol(item, nextitem):
-    if HANG_LIMIT <= 0:
+    import sys
+
+    # Never under a debugger: sitting at a breakpoint for a while is not a hang.
+    if HANG_LIMIT <= 0 or item.config.getoption("usepdb", False) or sys.gettrace() is not None:
         yield
         return
     import threading
 
     ident = threading.get_ident()
-    # pytest captures fd 2 during a test; faulthandler keeps a copy of the real stderr, so write there.
-    fd = 2
+    # pytest captures fd 2 during a test; faulthandler keeps a copy of the real stderr, so write there. Without it
+    # (-p no:faulthandler), suspend the capture and write to fd 2.
+    fd = -1
     with contextlib.suppress(Exception):
         from _pytest.faulthandler import fault_handler_stderr_fd_key
 
         fd = item.config.stash[fault_handler_stderr_fd_key]
+    capman = item.config.pluginmanager.getplugin("capturemanager")
 
     def fire():
         try:
-            os.write(fd, _hang_report(item.nodeid, ident).encode("utf-8", "replace"))
+            out = fd
+            if out < 0:
+                out = 2
+                with contextlib.suppress(Exception):
+                    capman.suspend_global_capture(in_=True)
+            os.write(out, _hang_report(item.nodeid, ident).encode("utf-8", "replace"))
         finally:
             os._exit(3)
 

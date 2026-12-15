@@ -43,3 +43,14 @@ def test_hang_report_names_the_test_and_its_stack():
     assert "stuck_in_this_function" in report
     assert "other threads" in report
     assert "(thread gone)" in conftest._hang_report("t", -1)
+
+
+def test_hang_limit_defaults_and_bad_values():
+    f = conftest._hang_limit
+    assert f({}) == 0  # a plain local run: off
+    assert f({"PYTEST_XDIST_WORKER": "gw0"}) == 300
+    assert f({"CI": "true"}) == 300
+    assert f({"CI": "true", "ALICE_TEST_HANG_LIMIT": "0"}) == 0
+    assert f({"ALICE_TEST_HANG_LIMIT": "12.5"}) == 12.5
+    for bad in ("off", "5m", "-3"):
+        assert f({"CI": "true", "ALICE_TEST_HANG_LIMIT": bad}) == 0
