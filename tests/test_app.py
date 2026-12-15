@@ -154,6 +154,63 @@ def test_phone_chat_settings_live_on_the_sessions_screen_not_over_the_chat_box()
     assert "body.dm #chips:empty { display: none; }" in css and "body.dm .dm-chips .chip" in css
 
 
+def test_a_phone_on_the_desktop_address_goes_to_the_phone_app_before_the_page_draws():
+    """#983: `/` served the desktop page to every device, so a phone browser got the desktop Create (paper shortcuts,
+    sidebar, model / thinking / permissions pills) squeezed onto its screen. The phone app at `/m` is the phone's page."""
+    from alice.app.server import STATIC
+
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    head = page[:page.index("</head>")]
+    at = head.index('src="/static/duet-mode.js"')
+    tag = head[head.rindex("<", 0, at):head.index(">", at) + 1]
+    # a plain script in <head>: it runs while the page is parsed, before the deferred page scripts build anything
+    assert tag.startswith("<script ") and "defer" not in tag and "async" not in tag
+    assert head.index('name="alice-token"') < head.index('src="/static/duet-mode.js"')
+    js = (STATIC / "duet-mode.js").read_text(encoding="utf-8")
+    assert js.index("(function toPhone()") < js.index("window.DWait")  # first thing the file does
+
+
+def _to_phone(path, search, phone):
+    """Run duet-mode.js's toPhone part in node with a fake page and return where it sent the browser (None: it stayed)."""
+    import shutil
+    import subprocess
+
+    from alice.app.server import STATIC
+
+    if shutil.which("node") is None:
+        pytest.skip("node yok")
+    src = (STATIC / "duet-mode.js").read_text(encoding="utf-8")
+    start = src.index("(function toPhone()")
+    part = src[start:src.index("})();", start) + 5]
+    js = (
+        "const went = [];"
+        f"global.location = {{pathname: {json.dumps(path)}, search: {json.dumps(search)}, replace: (u) => went.push(u)}};"
+        f"global.window = {{matchMedia: (q) => ({{matches: {json.dumps(phone)} && /pointer: coarse/.test(q)}})}};"
+        "global.document = {querySelector: (s) => s === 'meta[name=\"alice-token\"]' ? {content: 'tok&en'} : null};"
+        f"{part}"
+        "process.stdout.write(JSON.stringify(went));"
+    )
+    p = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert p.returncode == 0, p.stderr[-800:]
+    went = json.loads(p.stdout)
+    assert len(went) <= 1
+    return went[0] if went else None
+
+
+def test_to_phone_keeps_the_token_and_leaves_computers_and_the_desktop_choice_alone():
+    # a narrow touch screen on the desktop address goes to the phone app with the page's token, encoded
+    assert _to_phone("/", "?t=tok%26en", phone=True) == "/m?t=tok%26en"
+    assert _to_phone("/", "", phone=True) == "/m?t=tok%26en"  # the token comes from the page, not only the address
+    # the phone app runs the same file: it must not send the phone to itself, nor move the quick window
+    assert _to_phone("/m", "?t=tok%26en", phone=True) is None
+    assert _to_phone("/quick", "?t=tok%26en", phone=True) is None
+    # a computer (mouse, or a narrow window) keeps the desktop page
+    assert _to_phone("/", "?t=tok%26en", phone=False) is None
+    # "?desktop" is the way to open the PC layout on a phone on purpose
+    assert _to_phone("/", "?t=tok%26en&desktop", phone=True) is None
+    assert _to_phone("/", "?t=tok%26en&desktop=1", phone=True) is None
+
+
 def test_a_local_skin_in_static_duet_replaces_our_stylesheet_and_icons(monkeypatch, tmp_path):
     # static/duet/head-<page>.html takes the place of alice-ui.css; skin-icons.json gives each icon span its glyph
     from alice.app import server

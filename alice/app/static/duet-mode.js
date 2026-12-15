@@ -1,4 +1,21 @@
 "use strict";
+/* A phone that opens the desktop address goes to the phone app (#983). `/` is the PC page: its Create has the paper
+   shortcuts laid out for a wide screen, the sidebar and the model / thinking / permissions pills, and none of it has a
+   phone layout. `/m` is built for the phone (a lean Create, computer controls on Sessions and the computer), so a
+   narrow touch screen is sent there before this page draws, with the page's token. This file runs in <head> on both
+   pages, so only the desktop address does it. A mouse, or a narrow PC window, keeps the PC page; "?desktop" in the
+   address keeps it on a phone too, for anyone who wants the PC layout there. */
+(function toPhone() {
+  if (location.pathname !== "/") return;
+  const q = new URLSearchParams(location.search);
+  if (q.has("desktop")) return;
+  // a touch screen with no hover, narrow in portrait or short in landscape: a phone, not a tablet or a PC
+  const touch = "(hover: none) and (pointer: coarse)";
+  if (!window.matchMedia(`${touch} and (max-width: 760px), ${touch} and (max-height: 500px)`).matches) return;
+  const meta = document.querySelector('meta[name="alice-token"]');
+  location.replace("/m?t=" + encodeURIComponent(meta ? meta.content : q.get("t") || ""));
+})();
+
 /* The Duet interface styles light/dark from a data-mode attribute; ALICE keeps the user's choice in data-theme
    ("dark" / "light", none = follow the system). Mirror it onto <html data-mode> before the first paint and keep it in step. */
 (function () {
