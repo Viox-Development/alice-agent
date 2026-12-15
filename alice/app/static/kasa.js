@@ -348,6 +348,7 @@ function kasaMove(path, folder) {
 function kasaRenameInline(row, path) {
   const name = row.querySelector(".kasa-row-name");
   const inp = el("input", "kasa-rename");
+  inp.setAttribute("aria-label", _("Rename"));
   inp.value = kasaStem(path);
   name.replaceWith(inp);
   inp.focus(); inp.select();
@@ -475,6 +476,7 @@ function kasaDrawTabs() {
   bar.replaceChildren();
   const toggleL = el("button", "kasa-icon-btn kasa-collapse");
   toggleL.title = KASA.leftOpen ? _("Hide the file list") : _("Show the file list");
+  toggleL.setAttribute("aria-label", toggleL.title);
   toggleL.append(kic("side"));
   toggleL.addEventListener("click", () => { KASA.leftOpen = !KASA.leftOpen; kasaPage().classList.toggle("no-left", !KASA.leftOpen); kasaDrawTabs(); kasaRelayout(); });
   bar.append(toggleL);
@@ -490,6 +492,7 @@ function kasaDrawTabs() {
     if (t.dirty) b.append(el("span", "kasa-dirty", "●"));
     const x = el("button", "kasa-tab-x");
     x.title = _("Close") + " (Ctrl+W)";
+    x.setAttribute("aria-label", _("Close"));
     x.append(kic("close"));
     x.addEventListener("click", (e) => { e.stopPropagation(); kasaCloseTab(i); });
     b.append(x);
@@ -514,12 +517,14 @@ function kasaDrawTabs() {
   });
   const nb = el("button", "kasa-icon-btn kasa-newtab");
   nb.title = _("New tab") + " (Ctrl+O)";
+  nb.setAttribute("aria-label", _("New tab"));
   nb.append(kic("plus"));
   nb.addEventListener("click", () => kasaSwitcher({ newTab: true }));
   strip.append(nb);
   bar.append(strip);
   const toggleR = el("button", "kasa-icon-btn kasa-collapse");
   toggleR.title = KASA.rightOpen ? _("Hide the side panel") : _("Show the side panel");
+  toggleR.setAttribute("aria-label", toggleR.title);
   toggleR.append(kic("sideR"));
   toggleR.addEventListener("click", () => { KASA.rightOpen = !KASA.rightOpen; kasaPage().classList.toggle("no-right", !KASA.rightOpen); kasaDrawTabs(); kasaRelayout(); });
   bar.append(toggleR);

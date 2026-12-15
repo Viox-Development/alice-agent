@@ -197,3 +197,46 @@ def test_the_side_panel_marks_its_open_tab():
     body = body[:body.index("\n}\n")]
     loop = body[body.index('$$("#panel .tab")'):body.index("app.classList.toggle")]
     assert 'classList.toggle("on", on)' in loop and 'setAttribute("aria-selected", String(on))' in loop
+
+
+SCRIPTS = sorted(p.name for p in STATIC.glob("*.js") if ".min." not in p.name)
+_BUTTON = re.compile(r'(?:const|let|var)?\s*([\w.]+)\s*=\s*(?:el\("button"(?:\s*,\s*"[^"]*")?\s*\)|btn\("[^"]*",\s*null\b)')
+# One icon call and nothing else: svg(IC.x), svg("x", "cls"), kic("undo").
+_ICON_ONLY = re.compile(r"^\s*(?:svg|kic|ic)\([^()]*(?:\([^()]*\)[^()]*)*\)\s*$")
+
+
+def _icon_only_buttons(script: str) -> list[str]:
+    """Buttons built in script whose only content is an icon, and that get no aria-label in the lines after.
+
+    m.js's btn(cls, null, onClick, icon) is the same thing: an icon and no text."""
+    lines = (STATIC / script).read_text(encoding="utf-8").split("\n")
+    bad = []
+    for i, line in enumerate(lines):
+        m = _BUTTON.search(line)
+        if not m:
+            continue
+        var, after = m.group(1), "\n".join(lines[i:i + 10])
+        content = re.findall(rf"\b{re.escape(var)}\.(?:append|appendChild)\(([^;]*)\);", after)
+        icon_only = "btn(" in m.group(0) and not content or content and all(_ICON_ONLY.match(c) for c in content)
+        if icon_only and f'{var}.setAttribute("aria-label"' not in after:
+            bad.append(f"{script}:{i + 1} {line.strip()[:100]}")
+    return bad
+
+
+@pytest.mark.parametrize("script", SCRIPTS)
+def test_icon_only_buttons_built_in_script_have_a_name(script):
+    """An icon button without text is read as just "button"; the phone's remove-image, play/pause and team send
+    buttons were (#548)."""
+    bad = _icon_only_buttons(script)
+    assert not bad, "icon-only buttons without an aria-label:\n" + "\n".join(bad)
+
+
+@pytest.mark.parametrize(("script", "marker"), [
+    ("app.js", "function editInline("),       # the message being edited in place
+    ("kasa.js", "function kasaRenameInline("),  # renaming a note in the vault list
+    ("projects.js", 'sel.dataset.k = "logto"'),  # who a team message goes to
+])
+def test_script_built_fields_outside_a_label_have_a_name(script, marker):
+    src = (STATIC / script).read_text(encoding="utf-8")
+    body = src[src.index(marker):][:600]
+    assert '.setAttribute("aria-label"' in body, f"{script}: the field after {marker!r} has no aria-label"
