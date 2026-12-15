@@ -151,7 +151,8 @@ def test_items_written_by_one_device_open_on_another_after_approval(world):
     laptop = world.new_device()
     assert world.store.vault_keys(world.account, laptop.device_id) == {}  # pending: nothing yet
     world.approve(laptop)
-    assert world.open(laptop, "devices", "openai") == b"sk-1"
+    opened = world.open(laptop, "devices", "openai")
+    assert opened == b"sk-1"
 
 
 def test_the_server_holds_only_the_cloud_vault(world):
@@ -164,7 +165,8 @@ def test_the_server_holds_only_the_cloud_vault(world):
                              vt.seal_item(world.keys["devices"], world.account, "x", b"x"))
     world.store.put_item(world.account, st.SERVER, "cloud", "claude",
                          vt.seal_item(world.keys["cloud"], world.account, "claude", b"refreshed"))
-    assert world.open(world.phone, "cloud", "claude") == b"refreshed"
+    opened = world.open(world.phone, "cloud", "claude")
+    assert opened == b"refreshed"
 
 
 def test_the_vaults_need_exactly_their_holders(tmp_path):
@@ -219,7 +221,8 @@ def test_removing_a_device_forces_a_rotation_it_cant_follow(world):
                        items, vt.recovery_wrap(new, world.account, world.recovery))
     world.keys["devices"] = new
     assert world.store.vault_generations(world.account)["devices"] == (2, False)
-    assert world.open(world.phone, "devices", "openai") == b"sk-1"
+    opened = world.open(world.phone, "devices", "openai")
+    assert opened == b"sk-1"
     assert world.store.vault_keys(world.account, laptop.device_id) == {}
     with pytest.raises(st.AccountError, match="old key"):  # an item sealed with the old key is refused now
         world.store.put_item(world.account, world.phone.device_id, "devices", "x",
@@ -254,7 +257,8 @@ def test_the_recovery_key_approves_a_new_device_and_opens_the_vaults(world):
     keys = {n: vt.recovery_unwrap(world.recovery, world.account, n, g, w) for n, (g, w) in held.items()}
     world.store.add_vault_keys(world.account, laptop.device_id, laptop.device_id,
                                {n: world.wrap(n, laptop, "desktop", k) for n, k in keys.items()})
-    assert world.open(laptop, "devices", "openai") == b"sk-1"
+    opened = world.open(laptop, "devices", "openai")
+    assert opened == b"sk-1"
 
 
 def test_wrong_recovery_keys_are_limited(world):
