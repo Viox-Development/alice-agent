@@ -283,7 +283,7 @@ def watch_cmd(argv: list[str]) -> int:
     with Store() as st:
         if sub == "import" and len(argv) > 1:
             added = import_gadgetbridge(Path(argv[1]).expanduser(), st)
-            console.print("[green]" + _("imported:") + "[/] " + (", ".join(f"{k} {v}" for k, v in added.items()) or "yeni veri yok"))
+            console.print("[green]" + _("imported:") + "[/] " + (", ".join(f"{k} {v}" for k, v in added.items()) or _("no new data")))
             sub = "status"
         if sub == "status":
             for key in ("watch.hr", "watch.steps", "watch.stress", "watch.spo2"):
