@@ -55,10 +55,10 @@ body.dm .dm-turn { padding-top: 12px; }
 body.dm .dm-a { font-size: 16px; line-height: 1.55; color: var(--dm-text); }
 body.dm .dm-a > :first-child { margin-top: 0; }
 body.dm .dm-a > :last-child { margin-bottom: 0; }
-body.dm .dm-a pre, body.dm .dm-a code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 13px; }
-body.dm .dm-a pre { overflow-x: auto; padding: 10px 12px; border-radius: 10px; background: var(--dm-ghost); }
-body.dm .dm-a table { border-collapse: collapse; display: block; overflow-x: auto; }
-body.dm .dm-a td, body.dm .dm-a th { border: 1px solid var(--dm-line); padding: 4px 8px; }
+body.dm .dm-a pre, body.dm .dm-a code, body.dm .dm-prose pre, body.dm .dm-prose code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 13px; }
+body.dm .dm-a pre, body.dm .dm-prose pre { overflow-x: auto; padding: 10px 12px; border-radius: 10px; background: var(--dm-ghost); }
+body.dm .dm-a table, body.dm .dm-prose table { border-collapse: collapse; display: block; overflow-x: auto; }
+body.dm .dm-a td, body.dm .dm-a th, body.dm .dm-prose td, body.dm .dm-prose th { border: 1px solid var(--dm-line); padding: 4px 8px; }
 body.dm .dm-thumbs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
 body.dm .dm-thumbs img { max-width: 160px; max-height: 160px; border-radius: 10px; object-fit: cover; }
 body.dm .dm-empty { display: flex; min-height: 45vh; width: 100%; align-items: center; justify-content: center; text-align: center; }
@@ -603,3 +603,7 @@ body.dm .mk-doc blockquote { margin: 0 0 .8em; padding-left: 12px; border-left: 
 body.dm .mk-chart-note { font-size: 13px; color: var(--dm-text-2); padding: 10px 12px; border-radius: 10px; background: var(--dm-ghost); }
 body.dm .mk-acts { margin: 14px 0 4px; }
 body.dm .mk-edit { width: 100%; box-sizing: border-box; min-height: 55vh; padding: 12px; border: 1px solid var(--dm-line); border-radius: 12px; background: none; color: var(--dm-text); font: 14px/1.55 var(--mono, ui-monospace, monospace); resize: vertical; outline: none; }
+
+/* markdown outside the chat (task answer, suggestion, brief): stays inside its box, wide code and tables scroll */
+body.dm .dm-prose { min-width: 0; max-width: 100%; }
+body.dm .dm-prose pre, body.dm .dm-prose table { max-width: 100%; }
