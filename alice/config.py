@@ -44,6 +44,9 @@ permission_mode = "auto"
 # A sent message can't be taken back; think twice before setting this to false.
 confirm_outward = true
 max_steps = 80
+# Steps for a background task (a chat started with the session tool, listed in Tasks); the turn token budget above
+# stays the real guard. Both are read again at every turn: a change applies without a restart.
+session_max_steps = 400
 # A running command goes on in the background when you press Stop, send a message, move it there yourself or its timeout
 # runs out, and the chat is told when it ends. false: Stop and the timeout kill it.
 background_commands = true
@@ -1223,6 +1226,30 @@ def _value_end(body: str, start: int) -> int:
             pos = nl + 1
 
 
+_ON_DISK: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
+def agent_setting(cfg: "Config", key: str, default: Any = None) -> Any:
+    """[agent] key as it is now. When config.toml was edited since it was last looked at (its time stamp changed),
+    its [agent] values are copied into cfg first, so a hand edit applies without a restart and the rest of the app
+    sees it too. The first look only records the time stamp: the loaded config already has those values."""
+    path = getattr(cfg, "path", None)
+    if path is not None:
+        try:
+            stamp = path.stat().st_mtime
+            seen = _ON_DISK.get(str(path))
+            if seen is not None and seen[0] != stamp:  # edited since it was last read: its values win
+                data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+                agent = data.get("agent") if isinstance(data.get("agent"), dict) else {}
+                for k, v in agent.items():
+                    cfg.data.setdefault("agent", {})[k] = v
+            if seen is None or seen[0] != stamp:
+                _ON_DISK[str(path)] = (stamp, {})
+        except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
+            pass  # a file being written or broken: the loaded value
+    return cfg.agent.get(key, default)
+
+
 def set_config_value(section: str, key: str, value: Any) -> Path:
     """Write key under [section] in ~/.alice/config.toml (add if missing). value is converted to TOML."""
     import json
@@ -1283,6 +1310,10 @@ def load_config(path: Path | None = None, cwd: Path | None = None) -> Config:
             print(f"WARNING: could not read {cfg_path}, using the default settings: {e}", file=sys.stderr)
             user = {}
         _drop_legacy_defaults(user)
+        try:
+            _ON_DISK[str(cfg_path)] = (cfg_path.stat().st_mtime, {})  # agent_setting: edits after this are picked up
+        except OSError:
+            pass
         # Role lists are not merged; the user's list takes precedence entirely.
         data = _deep_merge(data, user)
     return Config(data=data, path=cfg_path if cfg_path.is_file() else None)

@@ -101,8 +101,8 @@ def test_session_message_error_from_the_app_reaches_the_model(tmp_path):
 
 def test_session_unknown_action(tmp_path):
     api = FakeSessions()
-    with pytest.raises(ToolError, match="unknown action: stop"):
-        Session().run(_ctx(tmp_path, sessions=api), action="stop", prompt="x")
+    with pytest.raises(ToolError, match="unknown action: pause"):
+        Session().run(_ctx(tmp_path, sessions=api), action="pause", prompt="x")
     assert api.started == []
 
 
