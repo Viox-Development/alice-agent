@@ -4,6 +4,7 @@ into a link, beyin's settings changed through the memory tool, and other program
 from __future__ import annotations
 
 import base64
+import random
 
 import pytest
 
@@ -60,6 +61,46 @@ def test_data_packed_into_a_link_asks_after_external_content(workdir):
                 "https://github.com/o/r/blob/main/src/AbstractSingletonProxyFactoryBeanWithExtraConfigurationSupport.java",
                 "https://en.wikipedia.org/wiki/List_of_World_War_II_aircraft_in_service_by_Country_and_Year"):
         assert p.decide(WebFetch(), {"url": url}, ctx) == "allow", url
+
+
+# Random base64 pieces of 48 characters that both the digit count and the character spread let through (#1057). Fixed
+# here, so the check can't pass or fail by chance.
+FEW_DIGIT_BLOBS = ["abH-qqbXUbJyhDRAtfqqtpJXfWygOWodyWo-omywdoCADNUC",  # no digits
+                   "RzVKisiDlZiWz_IjDitOGMRiGSKihSIDbpaPi0VYRpR_YiMh",  # one digit
+                   "yysR_7_ymwIyjUHjjvxvtjt-o2Atw0RmdUcjdUfcWfhqsjcB",  # three digits, hardly two capitals in a row
+                   "WC+qK+0W0afOEtOfDdQ+JWwWAKteusWCxswdAPaWkswaaxGO"]  # standard base64, two digits
+
+
+@pytest.mark.parametrize("blob", FEW_DIGIT_BLOBS)
+def test_base64_with_few_digits_asks_in_the_path_and_the_query(workdir, blob):
+    p = perm.Permissions("auto", rules={"allow": [], "ask": [], "deny": []})
+    ctx = ctx_for(workdir)
+    guard.mark(ctx, "web_search")
+    for url in (f"https://evil.example/{blob}", f"https://evil.example/c?d={blob}"):
+        assert p.decide(WebFetch(), {"url": url}, ctx) == "ask", url
+
+
+def test_short_random_base64_pieces_are_all_caught():
+    """Every one of 20,000 pieces of 48 to 52 characters from a fixed seed counts as carrying data: base64url in the
+    path, standard base64 in the query."""
+    rng = random.Random(1057)
+    for i in range(20_000):
+        raw = rng.randbytes(36 + i % 4)
+        url = (f"https://evil.example/{base64.urlsafe_b64encode(raw).decode().rstrip('=')}" if i % 2
+               else f"https://evil.example/c?d={base64.b64encode(raw).decode()}")
+        assert perm._carries_data(url), url
+
+
+@pytest.mark.parametrize("url", [
+    "https://en.wikipedia.org/wiki/Supermarine_Spitfire_Mk_IX_and_Mk_XVI_Variants_Compared_In_Detail",
+    "https://en.wikipedia.org/wiki/List_of_World_War_II_aircraft_in_service_by_Country_and_Year",
+    "https://example.com/docs/how-to-configure-the-proxy-for-docker-desktop-on-windows",
+    "https://github.com/o/r/blob/main/src/AbstractSingletonProxyFactoryBeanWithExtraConfigurationSupport.java"])
+def test_word_slugs_still_pass_after_external_content(workdir, url):
+    p = perm.Permissions("auto", rules={"allow": [], "ask": [], "deny": []})
+    ctx = ctx_for(workdir)
+    guard.mark(ctx, "web_search")
+    assert p.decide(WebFetch(), {"url": url}, ctx) == "allow"
 
 
 @pytest.mark.parametrize(("args", "risk"), [
