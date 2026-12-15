@@ -364,7 +364,7 @@ def test_subagent_permission_follows_its_own_stop_and_uses_parents_lock(workdir)
             asked.update(summary=summary, cancelled=cancelled)
             return "y"
 
-    agent, _, _ = make_agent(["x"], workdir)
+    agent, _, _ = make_agent(["x"], workdir, child_permissions="user")  # the question goes to the user, as before
     agent.ctx.state["desktop_lock"] = lock = DesktopLock()
     sub = subagents.start(agent, agent.ctx, "x")
     sub.thread.join(5)

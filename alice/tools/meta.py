@@ -138,7 +138,9 @@ class Task(Tool):
                    "guess its result.\n"
                    "- id: a new message to a subagent that already ran (aN); it remembers what it found. Use it for "
                    "follow-up questions on the same topic instead of a new subagent.\n"
-                   "- Status and stopping: the subagents tool (list/stop); the user follows them in the Agents tab.")
+                   "- Status and stopping: the subagents tool (list/stop); the user follows them in the Agents tab.\n"
+                   "- A new one can get its own model (stay in your family, sized to the job), permission_mode, "
+                   "thinking and folder; its permission questions come to you.")
     parameters = obj({
         "prompt": {"type": "string", "description": "The complete task for the subagent: what to do, where, what to "
                                                     "return. With id: the new message to send it."},
@@ -150,6 +152,22 @@ class Task(Tool):
         "id": {"type": "string", "description": "Subagent to continue (aN). Empty: a new subagent."},
         "max_steps": {"type": "integer", "description": "Maximum steps. Default 40 (a custom agent has its own "
                                                         "limit)."},
+        "model": {"type": "string", "description": "New subagent's model. Prefer small, medium or large: a model of "
+                                                   "your own family, small for mechanical work (search, rename, "
+                                                   "format), medium for ordinary code and writing, large for hard "
+                                                   "design, debugging or review. auto (best for the job in any "
+                                                   "family) or provider:model only when another family is clearly "
+                                                   "better (e.g. vision) or the user asked. Also a role (brain, fast). "
+                                                   "Empty: your model."},
+        "permission_mode": {"type": "string", "enum": ["plan", "ask", "auto", "yolo"],
+                            "description": "New subagent's permission mode, at most as permissive as yours (plan: "
+                                           "read only, e.g. research). Empty: yours."},
+        "thinking": {"type": "string", "enum": ["off", "low", "medium", "high", "xhigh", "max", "default"],
+                     "description": "New subagent's thinking level. Empty: yours."},
+        "cwd": {"type": "string", "description": "New subagent's working folder, inside yours (relative or absolute). "
+                                                 "Empty: yours."},
+        "worktree": {"type": "boolean", "description": "Run the new subagent in a new git worktree on its own branch; "
+                                                       "the result says the branch to merge."},
     }, ["prompt"])
     risk = READ  # each of the sub-agent's own tool calls goes through its own permission check
 
@@ -162,23 +180,32 @@ class Task(Tool):
         return (f"{who}: " if who else "") + str(args.get("prompt", ""))[:110].replace("\n", " ") + bg
 
     def run(self, ctx: ToolContext, prompt: str, max_steps: int | None = None, agent: str = "", name: str = "",
-            background: bool = False, id: str = "") -> ToolResult:  # noqa: A002 - the name the model sees
+            background: bool = False, id: str = "", model: str = "", permission_mode: str = "", thinking: str = "",
+            cwd: str = "", worktree: bool = False) -> ToolResult:  # noqa: A002 - the name the model sees
         from alice import subagents
 
         parent = ctx.state.get("agent")
         if parent is None:
             raise ToolError("subagents can't be used in this context")
+        opts = subagents.Options(model=str(model or "").strip(), permission_mode=str(permission_mode or "").strip(),
+                                 thinking=str(thinking or "").strip(), cwd=str(cwd or "").strip(),
+                                 worktree=bool(worktree))
         if id:
+            if opts.model or opts.permission_mode or opts.thinking or opts.cwd or opts.worktree:
+                raise ToolError("model, permission_mode, thinking, cwd and worktree are set when a subagent starts; a "
+                                "continued one keeps its own")
             sub = subagents.resume(ctx, id, prompt, background=bool(background))
         else:
             sub = subagents.start(parent, ctx, prompt, kind=agent, label=name, background=bool(background),
-                                  max_steps=max_steps)
+                                  max_steps=max_steps, options=opts)
+        setup = f" ({'; '.join(sub.setup)})" if getattr(sub, "setup", None) else ""
         if sub.background:
-            return ToolResult(f"subagent {sub.id} ({sub.label}) is running in the background. Its result will come to this chat as a "
-                              "message when it finishes; don't guess what it will find until then. The user sees the "
-                              "progress in the Agents tab of the side panel.")
+            return ToolResult(f"subagent {sub.id} ({sub.label}) is running in the background{setup}. Its result will come to this "
+                              "chat as a message when it finishes; don't guess what it will find until then. The user "
+                              "sees the progress in the Agents tab of the side panel.")
         subagents.wait(sub, ctx.cancelled)
-        head = f"[subagent {sub.id} · {sub.label}, {sub.steps} steps{'' if sub.status == 'done' else ', ' + sub.status}]"
+        head = (f"[subagent {sub.id} · {sub.label}, {sub.steps} steps{'' if sub.status == 'done' else ', ' + sub.status}]"
+                + setup)
         return ToolResult(f"{head}\n{sub.result}\n\n(A follow-up question to the same subagent: task id={sub.id})",
                           is_error=sub.status == "failed")
 

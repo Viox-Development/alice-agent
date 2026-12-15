@@ -1851,12 +1851,22 @@ class Agent:
             shown = (_("[after reading outside content: {source}]", source=guard.tainted(self.ctx)) + f" {summary}"
                      if guard.tainted(self.ctx) else summary)
             ans = self.ui.ask_permission(name, shown, risk)
+            from alice.child_permissions import take_note
+
+            parent_note = take_note(self.ui)  # a child whose parent answered (alice/child_permissions.py)
             try:  # so a "don't ask again" suggestion can be made for actions that are always approved (permissions action=suggest)
                 from alice.permissions import record_answer
 
-                record_answer(tool, args, self.ctx.cwd, risk, ans)
+                if not parent_note:  # the user's own answers only: the parent's must not turn into the user's habits
+                    record_answer(tool, args, self.ctx.cwd, risk, ans)
             except Exception:  # noqa: BLE001 - failing to write the log must not stop the work
                 log.debug("could not save the permission answer", exc_info=True)
+            if parent_note and ans not in ("y", "p", "a"):
+                self._log_outward(tool, args, summary, "rejected")
+                self._note_denial()
+                return ToolResult(f"The parent agent that started you denied this call: {parent_note}. Don't try the "
+                                  "same thing in another form; find another way or say in your result what you "
+                                  "needed and why.", is_error=True)
             if ans == "a":
                 self.permissions.always_allow.add(name)
             elif ans == "p" and risk in (DANGER, SEND):
