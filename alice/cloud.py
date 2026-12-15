@@ -5,6 +5,8 @@ Usage:
   alice server list                   accounts on this server
   alice server add <account>          make the folder of a new account (lower-case letters, digits, - and _)
   alice server account <account> [--once]   run one account's core (the server starts this itself)
+  alice server api [--host H] [--port P] [--cert FILE --key FILE] [--trust-proxy]
+                                      the account server: sign-in, devices and vaults (#1054)
 
 The server's own ALICE_HOME holds accounts/<id>/, each a complete ALICE_HOME. `alice server run` starts one process
 per account folder with that folder as ALICE_HOME, ALICE_ACCOUNT=<id> and ALICE_HOST=cloud, so one account's data
@@ -273,6 +275,10 @@ def server_cmd(argv: list[str]) -> int:
                 print(_("usage: alice server run [--scan SECONDS]"), file=sys.stderr)
                 return 2
         return run_server(scan)
+    if sub == "api":
+        from alice.account import serve
+
+        return serve.api_cmd(argv[1:])
     if sub == "account" and len(argv) >= 2:
         return run_account(argv[1], once="--once" in argv[2:])
     if sub == "list":

@@ -1,0 +1,101 @@
+"""`alice server api`: the account server (#1054) on the ALICE server, next to `alice server run`.
+
+The server is a device of every account (it holds the cloud vault's key), so it has device keys like any other
+device, kept with ALICE_KEY_FILE. Its account secret (the password pepper and the key of the TOTP secrets) is kept
+the same way, never in the database: a copy of the server's data folder alone opens nothing.
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+import signal
+import sys
+import threading
+from pathlib import Path
+
+from alice import cloud
+from alice.account import api, device, store
+from alice.config import alice_home
+from alice.i18n import _
+
+SECRET_ID = "account-server-secret"
+
+
+def database(root: Path) -> Path:
+    return root / "server" / "accounts.sqlite3"
+
+
+def _marker() -> Path:
+    return device.folder() / "server-secret.json"
+
+
+def server_secret(keys: device.Store | None = None) -> bytes:
+    """The account server's 32-byte secret, made on first use and kept in the device key store. Once made it must
+    be there: a missing secret would silently turn every password and authenticator into a wrong one."""
+    keys = keys or device.default_store()
+    marker = _marker()
+    if marker.exists():
+        secret = keys.load(SECRET_ID)
+        if len(secret) != 32:
+            raise device.DeviceKeyError("the account server's secret is damaged")
+        return secret
+    secret = secrets.token_bytes(32)
+    keys.save(SECRET_ID, secret)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps({"store": keys.name}) + "\n", encoding="utf-8")
+    return secret
+
+
+def build(root: Path, keys: device.Store | None = None) -> api.AccountAPI:
+    keys = keys or device.default_store()
+    accounts = store.AccountStore(database(root), server_secret(keys))
+    # A new account gets its folder at once; `alice server run` starts its core at its next look.
+    return api.AccountAPI(accounts, device.this_device(keys).public,
+                          on_signup=lambda account: cloud.add_account(account, root))
+
+
+def run_api(host: str, port: int, cert: str, key: str, trust_proxy: bool) -> int:
+    root = alice_home()
+    account_api = None
+    try:
+        account_api = build(root)
+        httpd = api.make_server(account_api, host, port, cert, key, trust_proxy)
+    except (device.DeviceKeyError, ValueError, OSError) as e:
+        if account_api is not None:
+            account_api.store.close()
+        print(_("The account server can't start: {error}", error=e), file=sys.stderr)
+        return 1
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, lambda *_a: threading.Thread(target=httpd.shutdown, daemon=True).start())
+    print(_("Account server listening on {host}:{port}. Ctrl+C to stop", host=host, port=httpd.server_address[1]),
+          flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+        account_api.store.close()
+    return 0
+
+
+def api_cmd(argv: list[str]) -> int:
+    """alice server api [--host H] [--port P] [--cert FILE --key FILE] [--trust-proxy]"""
+    opts = {"--host": "127.0.0.1", "--port": "8445", "--cert": "", "--key": ""}
+    trust = False
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--trust-proxy":
+            trust, i = True, i + 1
+        elif argv[i] in opts and i + 1 < len(argv):
+            opts[argv[i]], i = argv[i + 1], i + 2
+        else:
+            print(_("usage: alice server api [--host HOST] [--port PORT] [--cert FILE --key FILE] [--trust-proxy]"),
+                  file=sys.stderr)
+            return 2
+    if not opts["--port"].isdigit():
+        print(_("usage: alice server api [--host HOST] [--port PORT] [--cert FILE --key FILE] [--trust-proxy]"),
+              file=sys.stderr)
+        return 2
+    return run_api(opts["--host"], int(opts["--port"]), opts["--cert"], opts["--key"], trust)
