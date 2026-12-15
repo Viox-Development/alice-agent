@@ -96,9 +96,10 @@ def _keys(body: dict) -> crypto.PublicKeys:
 
 class AccountAPI:
     def __init__(self, accounts: store.AccountStore, server_keys: crypto.PublicKeys,
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time, on_signup: Callable[[str], Any] | None = None):
         self.store = accounts
         self.server_keys = server_keys
+        self._on_signup = on_signup
         self._clock = clock
         self._seen: dict[bytes, float] = {}  # proofs already used, until they are too old to be accepted anyway
         self._signups: dict[str, list[float]] = {}
@@ -204,6 +205,8 @@ class AccountAPI:
         account, tokens = self.store.create_account(
             _text(data, "name", 64), _text(data, "password"), _blob(data.get("totp_secret")),
             _text(data, "totp_code", 16), keys, _text(data, "device_name", 128), _text(data, "kind", 16), address)
+        if self._on_signup:
+            self._on_signup(account)
         return {"account": account, "tokens": _tokens(tokens)}
 
     def _signin(self, method, path, headers, body, data, address) -> dict[str, Any]:
