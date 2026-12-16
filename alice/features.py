@@ -220,8 +220,9 @@ def voice_models(cfg: Any, gpu: bool | None = None, groq_key: bool | None = None
 
 def download_command(model: str) -> list[str]:
     """Fetch one Whisper model into the cache WhisperModel(name) reads (Hugging Face), in ALICE's own Python."""
-    return [_python(), "-c", "import sys; from faster_whisper import download_model; download_model(sys.argv[1]); "
-            "print('Successfully downloaded Whisper ' + sys.argv[1])", model]
+    script = ("import sys; from faster_whisper import download_model; download_model(sys.argv[1]); "
+              "print('Successfully downloaded Whisper ' + sys.argv[1])")
+    return [_python(), "-c", script, model]
 
 
 def sound_check_command() -> list[str]:
