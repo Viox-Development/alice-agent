@@ -78,8 +78,18 @@ SX_DRAW.system = async () => {
         sxOptions((d.modes || []).map((m) => [m, SX_CORE_MODES[m] || m]), c.forced || "auto",
           (mode) => act("mode", { mode }, _("Focus: {mode}", { mode: SX_CORE_MODES[mode] || mode })), _("Focus"), { lazy: true }), { stack: (d.modes || []).length > 4 }));
     const pk = sxSection(body, _("Packages"));
-    for (const p of d.packages || []) pk.appendChild(sxItem(p.name, p.why, [], { dot: p.ok ? "ok" : "off", off: !p.ok }));
-    if ((d.packages || []).some((p) => !p.ok)) pk.appendChild(sxNote(_("The missing ones are optional. To install: pip install \"alice-harness[voice]\"")));
+    // A missing one gets the same Install button as on Voice, not a pip command (#1158)
+    for (const p of d.packages || []) {
+      const get = p.ok ? null : sxBtn(_("Install"), () => act("install", { name: p.name }, _("installing {name}", { name: p.name })));
+      if (get) get.disabled = !!c.busy;
+      pk.appendChild(sxItem(p.name, p.why, get ? [get] : [], { dot: p.ok ? "ok" : "off", off: !p.ok }));
+    }
+    if ((d.packages || []).some((p) => !p.ok)) pk.appendChild(sxNote(_("The missing ones are optional; each one adds what its line says.")));
+    const last = d.installed || {};
+    if (last.name && !c.busy) {
+      pk.appendChild(sxNote(last.ok ? _("{name} installed. Restart the core to use it.", { name: last.name })
+        : _("Could not install {name}: {error}", { name: last.name, error: last.error || _("unknown error") }), last.ok ? "" : "bad"));
+    }
     // optional features and the Windows shortcut were on Setup (#1154)
     const feat = sxSection(body, _("Features"));
     feat.appendChild(sxLine(_("Optional features"), _("Voice, computer control, browser, background core, phone app: install what you need."),

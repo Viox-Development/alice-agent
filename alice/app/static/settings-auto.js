@@ -129,7 +129,14 @@ SX_DRAW.auto = async () => {
       }
       out.appendChild(ul);
     }, "q");
-    feeds.appendChild(sxItem(f.name + (f.enabled ? "" : _(" (off)")), meta, [test], { off: !f.enabled }));
+    // on or off here, not only in the file (#1158)
+    const sw = sxSwitch(!!f.enabled, async (on) => {
+      const r = await call("feed_enable", { name: f.name, on });
+      if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return false; }
+      toast(on ? _("{name} turned on", { name: f.name }) : _("{name} turned off", { name: f.name }));
+      sxRedraw();
+    }, _("{name} on or off", { name: f.name }));
+    feeds.appendChild(sxItem(f.name, meta, [test, sw], { off: !f.enabled }));
   }
   return page;
 };
