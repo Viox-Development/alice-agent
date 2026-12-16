@@ -36,8 +36,8 @@ async function shotScroll(page, sel, name) {
   for (let i = 0; i < steps; i++) {
     await page.evaluate(([s, y]) => { const n = document.querySelector(s); if (n) n.scrollTop = y; }, [sel, i * Math.max(1, view - 80)]);
     await page.waitForTimeout(120);
-    const f = join(out, `${name}${steps > 1 ? "-" + (i + 1) : ""}.png`);
-    await page.screenshot({ path: f });
+    const f = join(out, `${name}${steps > 1 ? "-" + (i + 1) : ""}.jpg`);
+    await page.screenshot({ path: f, type: "jpeg", quality: 72 });
     files.push(f);
   }
   return files;

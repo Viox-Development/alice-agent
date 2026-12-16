@@ -41,6 +41,10 @@ jobs:
           node /tmp/shots-tool/ui_shots.mjs "$(head -1 "$GITHUB_WORKSPACE/url.txt")" "$GITHUB_WORKSPACE/ui-shots"
       - if: always()
         run: cp server.log ui-shots/ 2>/dev/null || true
+      # The pictures also go into the log, in pieces, for a reader that can fetch the log but not the artifact.
+      - name: Pictures in the log
+        if: always()
+        run: python scripts/ui_shots_log.py ui-shots
       - uses: actions/upload-artifact@v7
         if: always()
         with:
