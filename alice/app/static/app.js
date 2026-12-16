@@ -160,12 +160,19 @@ function setMd(node, text) {
   node.replaceChildren(renderMd(text));
 }
 
-function toast(msg) {
+// act: {label, run}, a button on the toast (Undo after a delete, #1151); the toast then stays long enough to reach it
+function toast(msg, act) {
   const t = $("#toast");
-  t.textContent = msg;
+  t.replaceChildren(document.createTextNode(msg));
+  if (act) {
+    const b = el("button", "toast-act", act.label);
+    b.type = "button";
+    b.addEventListener("click", () => { clearTimeout(toast._t); t.hidden = true; return act.run(); });
+    t.appendChild(b);
+  }
   t.hidden = false;
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => { t.hidden = true; }, 2200);
+  toast._t = setTimeout(() => { t.hidden = true; }, act ? 6000 : 2200);
 }
 async function copyText(text, btn) {
   try { await navigator.clipboard.writeText(text); }
