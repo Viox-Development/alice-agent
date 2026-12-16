@@ -648,11 +648,14 @@ def _when(ts: float) -> str:
 class ListDir(Tool):
     name = "list_dir"
     parallel_safe = True
-    description = ("Lists the files and subfolders of a folder with their sizes and types (does not go into "
-                   "subfolders). Pass names like 'Downloads', 'Desktop', 'Documents' (or 'İndirilenler', 'Masaüstü', "
-                   "'Belgeler') directly as path. For questions like 'the file I downloaded last' use sort=newest "
-                   "(newest first, with dates). Don't use run_command for folder contents. To find files by pattern "
-                   "use glob; to search contents use grep.")
+    description = ("Lists the files and subfolders of one folder with their sizes and types; it does not go into "
+                   "subfolders.\n"
+                   "- Pass 'Downloads', 'Desktop', 'Documents' (or 'İndirilenler', 'Masaüstü', 'Belgeler') directly "
+                   "as path.\n"
+                   "- 'The file I downloaded last': sort=newest (newest first, with dates).\n"
+                   "- Files by name pattern in a whole tree: glob. Text inside files: grep. A file whose name the "
+                   "user only half remembers: find_files.\n"
+                   "- Don't use run_command (dir/ls) for folder contents.")
     parameters = obj({
         "path": {"type": "string", "description": "Folder path, or 'Downloads', 'Desktop', 'Documents'. Default: the "
                                                   "working folder."},
@@ -978,7 +981,7 @@ class FileOps(Tool):
                                                                                                  "perform."},
         "path": {"type": "string", "description": "Source file/folder (for mkdir, the folder to create)."},
         "paths": {"type": "array", "items": {"type": "string", "description": "Kaynak yol."},
-                  "description": "Birden fazla kaynak (path yerine)."},
+                  "description": "Several sources at once, instead of path; destination must then be a folder."},
         "destination": {"type": "string", "description": "move/copy target: a new path, or a folder to put it in."},
         "overwrite": {"type": "boolean", "description": "Overwrite the target if it exists. Default false."},
     }, ["action"])

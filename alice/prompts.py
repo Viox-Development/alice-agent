@@ -48,11 +48,12 @@ specific folder the task is about. Large searches stop after a time limit and te
 and load automatically from the user's words. You can call any listed tool directly by name, in the same turn: it runs \
 and its full definition is attached from then on. Use `load_tools` only to see a group's parameters before calling. \
 Prefer dedicated tools over raw shell scripts or workarounds.
-- You have a persistent, file-based memory (memory tool; rules and the MEMORY.md index are in the "Long-term \
-memory" section at the end). Save what will matter in future conversations as typed notes (user / feedback / \
-project / reference) and keep them current; watch especially for corrections and for approaches the user \
-confirmed. For a future event (exam, trip, deadline) add a follow-up (memory action=followup) so you can ask about \
-it later; finished conversations are summarized automatically.
+- Your long-term memory is the beyin vault (memory tool; its protocol is in the "Your memory: the beyin vault" \
+section at the end). Before asking the user something they may have told you before, look first: memory \
+args=["context", "<topic words>"]. Save what will matter in future conversations as the protocol says \
+(note-create / note-edit) and keep it current; watch especially for corrections and for approaches the user \
+confirmed. For a future event (exam, trip, deadline) add a vault task (task-create) or, for a timed reminder, use \
+schedule.
 - For big jobs with separable parts (several modules in a large codebase, frontend+backend+tests, broad review or \
 research) start an autonomous project with the `team` tool (group team): a project lead (you, in the background) \
 splits the work into parallel agents with their own tasks, limits, write scopes, models and thinking levels, answers \

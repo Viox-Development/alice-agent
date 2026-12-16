@@ -5,7 +5,7 @@
 # 3) alice connect google_workspace   (or System → Connections → Google Workspace → Connect)
 name = "google_workspace"
 title = "Google Drive, Docs and Sheets"
-description = "Search and read files on Drive (Docs as text, Sheets as CSV); create a Google Docs document and append text to it; create a Google Sheets spreadsheet, read ranges, append rows and update cells."
+description = "Google Drive, Docs and Sheets in the user's account: find and read files, create a document and add text, create a spreadsheet and read or change its cells."
 base_url = "https://www.googleapis.com"
 keywords = "google drive|drive'da|drive'daki|google docs|google doküman|google belge|dokümanım|google sheets|e-?tablo|spreadsheet|sheets|tablomu|tabloya|google tablo|document|my doc"
 docs = "https://developers.google.com/workspace"
@@ -24,7 +24,7 @@ help = "The same Google OAuth client as Calendar; enable the Drive, Docs and She
 
 # ------------------------------------------------------------------------------------------------ Drive
 [actions.drive_search]
-summary = "Search files on Drive. q is the Drive query language: e.g. name contains 'report', mimeType = 'application/vnd.google-apps.document' (Docs), 'application/vnd.google-apps.spreadsheet' (Sheets), modifiedTime > '2026-11-01T00:00:00'"
+summary = "Search Drive files; q is Drive's query language, e.g. name contains 'report'"
 path = "/drive/v3/files"
 query = { fields = "files(id,name,mimeType,modifiedTime,webViewLink)", orderBy = "modifiedTime desc" }
 pick = "files"
@@ -32,14 +32,14 @@ fields = ["name", "id", "mimeType", "modifiedTime", "webViewLink"]
 limit = 25
 [actions.drive_search.params.q]
 type = "string"
-description = "Drive query; empty: recently changed files. To leave out trashed ones: trashed = false"
+description = "Drive query, e.g. name contains 'report' and modifiedTime > '2026-11-01T00:00:00' and trashed = false. Empty: recently changed files."
 [actions.drive_search.params.pageSize]
 type = "integer"
 description = "Most files to return"
 default = 20
 
 [actions.drive_read]
-summary = "Read a Google Docs/Sheets/Slides file as text (fileId from drive_search). Docs: text/plain, Sheets: text/csv (first sheet), Slides: text/plain"
+summary = "Read a Docs, Sheets (first sheet, as CSV) or Slides file as text; fileId from drive_search"
 path = "/drive/v3/files/{fileId}/export"
 [actions.drive_read.params.fileId]
 type = "string"
@@ -53,7 +53,7 @@ default = "text/plain"
 
 # ------------------------------------------------------------------------------------------------- Docs
 [actions.docs_create]
-summary = "Create a new Google Docs document (empty); add content afterwards with docs_append. The address with the returned documentId: https://docs.google.com/document/d/<id>/edit"
+summary = "Create an empty Docs document, then fill it with docs_append; link: https://docs.google.com/document/d/<documentId>/edit"
 method = "POST"
 path = "https://docs.googleapis.com/v1/documents"
 writes = true
@@ -66,7 +66,7 @@ description = "Document title"
 into = "template"
 
 [actions.docs_append]
-summary = "Append plain text to the end of a Google Docs document (line breaks are kept)"
+summary = "Add plain text at the end of a Docs document (line breaks kept)"
 method = "POST"
 path = "https://docs.googleapis.com/v1/documents/{documentId}:batchUpdate"
 writes = true
@@ -84,7 +84,7 @@ into = "template"
 
 # ------------------------------------------------------------------------------------------------ Sheets
 [actions.sheets_create]
-summary = "Create a new Google Sheets spreadsheet. It opens with the returned spreadsheetUrl."
+summary = "Create a Sheets spreadsheet; returns its spreadsheetUrl"
 method = "POST"
 path = "https://sheets.googleapis.com/v4/spreadsheets"
 writes = true
@@ -97,7 +97,7 @@ description = "Spreadsheet title"
 into = "template"
 
 [actions.sheets_read]
-summary = "Read a range from the spreadsheet, e.g. Sheet1!A1:F50 (sheet name only: the whole sheet)"
+summary = "Read a range, e.g. Sheet1!A1:F50 (a sheet name alone: the whole sheet)"
 path = "https://sheets.googleapis.com/v4/spreadsheets/{spreadsheetId}/values/{range}"
 pick = "values"
 limit = 200
@@ -111,7 +111,7 @@ required = true
 description = "A1 range, e.g. Sheet1!A1:F50"
 
 [actions.sheets_append]
-summary = "Append row(s) to the end of the spreadsheet; values are interpreted as if the user typed them (number, date, formula)"
+summary = "Append rows to the end of a sheet; values are read as if typed (number, date, formula)"
 method = "POST"
 path = "https://sheets.googleapis.com/v4/spreadsheets/{spreadsheetId}/values/{range}:append"
 query = { valueInputOption = "USER_ENTERED", insertDataOption = "INSERT_ROWS" }
@@ -132,7 +132,7 @@ description = "Rows: each row is a list, e.g. [[\"Ann\", 12], [\"Bob\", 9]]"
 into = "body"
 
 [actions.sheets_update]
-summary = "Replace the cells in the range with the given values, e.g. Sheet1!B2:C3"
+summary = "Overwrite the cells of a range, e.g. Sheet1!B2:C3"
 method = "PUT"
 path = "https://sheets.googleapis.com/v4/spreadsheets/{spreadsheetId}/values/{range}"
 query = { valueInputOption = "USER_ENTERED" }

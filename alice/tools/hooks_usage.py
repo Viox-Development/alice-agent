@@ -30,7 +30,8 @@ class HooksTool(Tool):
                                                      "{\"updatedToolOutput\": \"...\"} to stdout, the tool output is "
                                                      "replaced with it (e.g. to hide secrets)."},
         "matcher": {"type": "string", "description": "PreToolUse/PostToolUse: tool name regex; empty = every tool."},
-        "timeout": {"type": "number", "description": "seconds (default 30)"},
+        "timeout": {"type": "number", "description": "add: seconds before the hook is stopped and counted as broken "
+                                                     "(see on_failure). Default 30."},
         "on_failure": {"type": "string", "enum": ["ignore", "block"],
                        "description": "add: what happens if the hook itself breaks (times out/doesn't run). For "
                                       "checking PreToolUse hooks use 'block' (if it breaks, the tool doesn't go "

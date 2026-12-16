@@ -38,11 +38,14 @@ class Preview(Tool):
     description = (
         "Really verifies a web UI change: starts the dev server (if needed), opens the page in ALICE's built-in "
         "browser (the user watches it live in the panel), and returns a screenshot plus the page's console errors / "
-        "failed network requests. Use it after changing something in the UI, before saying 'it works'.\n"
-        "action=open: url (e.g. http://localhost:5173); if command is given it is started first in the background "
-        "(e.g. npm run dev) and the tool waits until the server answers. action=check: reload the current page (or "
-        "url) and get the screenshot and errors. action=logs: only the latest errors.\n"
-        "Use the browser tool to click/type on the page; it is the same browser.")
+        "failed network requests.\n"
+        "- Use it after changing something in the UI, before saying 'it works'.\n"
+        "- open: url (e.g. http://localhost:5173); with command (e.g. npm run dev) the server is started first in the "
+        "background and the tool waits up to wait seconds for it to answer.\n"
+        "- check: reload the current page (or url) and get a fresh screenshot and errors. logs: only the latest "
+        "errors.\n"
+        "- To click or type on the page use the browser tool; it is the same browser.\n"
+        "- If the server never answers, read its output with process_output before retrying.")
     parameters = obj({
         "action": {"type": "string", "enum": ["open", "check", "logs"], "description": "What to do."},
         "url": {"type": "string", "description": "open: address to open. check: empty means the current page."},

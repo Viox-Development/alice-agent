@@ -10,8 +10,8 @@ class PhoneCall(Tool):
     description = (
         "Calls the user by voice through the ALICE app on their phone: an incoming call screen opens on the phone, "
         "and if they answer they talk with you (in a separate voice call, with your tools available).\n"
-        "- Use when the user says \"call me\", \"call me at X\", \"call me when it's done\" (if it is timed, set up a "
-        "task/reminder first and call this tool when the time comes), or when something is too important to leave to "
+        "- Use when the user says \"call me\", \"call me at X\", \"call me when it's done\" (for a set time, add a "
+        "schedule job with once=true whose prompt says to call; it runs this tool then), or when something is too important to leave to "
         "a notification.\n"
         "- message: the first sentence you say when they answer (short, natural, why you are calling). reason: the "
         "short reason shown in the notification.\n"

@@ -21,7 +21,8 @@ class AppState(Tool):
                    "configuration summaries.\n"
                    "- Use it for questions like 'why does it look busy', 'which mode am I in', 'which model/version "
                    "are you', 'what is running in the background'.\n"
-                   "- For the system's overall CPU/RAM, use system_info or process_list instead.")
+                   "- For the system's overall CPU/RAM, use system_info or process_list; for the core service's errors and "
+                   "logs, service_diagnose.")
     parameters = obj({
         "section": {"type": "string", "enum": ["all", "mode", "tools", "processes", "config", "service"],
                     "description": "Which section to focus on. Default 'all'."}
@@ -104,10 +105,12 @@ class ServiceDiagnose(Tool):
     name = "service_diagnose"
     parallel_safe = True
     description = ("Diagnoses the ALICE core service and background processes, and reports errors and logs.\n"
-                   "- Answers whether the core is running, when it last crashed and which errors it gave.\n"
+                   "- Answers whether the core is running, when it last crashed and which errors it gave. For ALICE's own "
+                   "state (version, model, modes, loaded tools) use app_state; for past measurements, metrics.\n"
                    "- Shows the logs of background processes (by PID). For general system processes use process_list.")
     parameters = obj({
-        "service": {"type": "string", "description": "Service name to diagnose ('core', 'bg_procs') or a PID.",
+        "service": {"type": "string", "description": "What to diagnose: 'core', 'bg_procs' (ALICE's background "
+                                                "commands) or a PID. Default 'all'.",
                     "default": "all"},
         "tail_lines": {"type": "integer", "description": "How many log lines to show. Default 50.", "default": 50}
     })

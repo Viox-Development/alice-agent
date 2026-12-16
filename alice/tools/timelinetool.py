@@ -14,7 +14,7 @@ class TimelineSearch(Tool):
         "Time machine memory: searches text that appeared on the user's screen before (a local, encrypted record).\n"
         "- Use it for: \"find the link shared on Discord last week\", \"what was that article I read yesterday\", "
         "\"when did I see that error message\".\n"
-        "- Don't use it for: file contents (grep/find_files), past chats (memory search_chats).\n"
+        "- Don't use it for: file contents (grep/find_files), what you saved about the user (memory ['context', ...]).\n"
         "action=wipe deletes the whole record (always asks for approval). If recording is off it returns nothing."
     )
     parameters = obj({

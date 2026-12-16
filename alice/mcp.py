@@ -295,7 +295,8 @@ class MCPTool(Tool):
         self.remote_name = spec["name"]
         self.name = f"mcp__{_safe(server.name)}__{_safe(spec['name'])}"[:64]
         desc = spec.get("description")
-        self.description = f"[MCP: {server.name}] " + (desc if isinstance(desc, str) and desc else spec["name"])[:1000]
+        # The whole text, prefix included, stays within 1000 characters: Gemini Live cuts tool descriptions there.
+        self.description = (f"[MCP: {server.name}] " + (desc if isinstance(desc, str) and desc else spec["name"]))[:1000]
         schema = spec.get("inputSchema")
         schema = dict(schema) if isinstance(schema, dict) else {}
         schema.setdefault("type", "object")

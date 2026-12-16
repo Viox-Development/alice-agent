@@ -18,7 +18,7 @@ class RunPlan(Tool):
         "- Use for: 'download the latest invoice from Gmail, save it to the desktop and send it to Ahmet on "
         "WhatsApp'.\n"
         "- Don't use for: jobs one tool can finish (call that tool directly); screen work in a single app "
-        "(computer_task). Only one task runs at a time."
+        "(reflex); long work the user follows in Tasks (session). Only one run_plan runs at a time."
     )
     parameters = obj({"goal": {"type": "string", "description": "The user's request in full, with names of people, "
                                                                 "files and apps; written so that someone who hasn't "
@@ -112,8 +112,8 @@ class TeamTool(Tool):
         "sends it back for fixes), and at the end verifies and writes a summary. The user follows progress on the "
         "Projects page in the app.\n"
         "- Use for: large jobs with parts that can be separated (several modules in a large codebase, "
-        "frontend+backend+tests, a broad review/research). Don't use it for small jobs: do them yourself or use "
-        "task.\n"
+        "frontend+backend+tests, a broad review/research). Not for small jobs (do them yourself or use "
+        "task) or one long job without parallel parts (session).\n"
         "- start: put the user's request, what you know and the definition of done in goal. If you don't give agents, "
         "the manager reads the code and sets up the agents itself (usually best). Then tell the user the project has "
         "started; if they want the result in the chat, wait with action=wait.\n"
@@ -139,7 +139,7 @@ class TeamTool(Tool):
                                                  "a large change that should be reviewed."},
         "project": {"type": "string", "description": "Project id. Empty: the one started last in this chat."},
         "to": {"type": "string", "description": "send: 'alice' (the manager), an agent's name or 'all'."},
-        "text": {"type": "string", "description": "send: mesaj."},
+        "text": {"type": "string", "description": "send: the message text."},
         "name": {"type": "string", "description": "stop: a single agent. Empty: the project."},
         "timeout": {"type": "integer", "description": "wait: at most this many seconds. Default 600, at most 1800."},
     }, ["action"])
