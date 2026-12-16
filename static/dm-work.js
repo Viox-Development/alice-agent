@@ -46,11 +46,10 @@ function dmwOpen(state, kicker, title, lede, facts, acts, line) {
   if (acts && acts.length) { const row = el("div", "dmw-acts"); row.append(...acts); h.appendChild(row); }
   return h;
 }
-function dmwSec(title, node, aside) {
+function dmwSec(title, node) {
   const s = el("section", "dmw-part");
   const h = el("div", "at-sec");
   h.appendChild(el("h3", "", title));
-  if (aside) h.appendChild(el("span", "dmw-sec-v", aside));
   s.append(h, node);
   return s;
 }
@@ -294,7 +293,7 @@ function dmwChatPage() {
       const line = wvChatLine(state, said.plan, S.pending ? S.pending.size : 0);
       body.replaceChildren(dmwIn(dmwOpen(state, name.kicker, name.title, "", facts,
         [dmwBtn(_("Open the chat"), "is-sm", "chat", () => { pop("pc"); show("chat"); })], line), 0));
-      if (said.plan.length) body.appendChild(dmwIn(dmwSec(_("Plan"), dmwTimeline(said.plan, DMWORK.chatOpen, () => { DMWORK.chatOpen = !DMWORK.chatOpen; draw(items, true); }), wvPlanCount(said.plan)), 1));
+      if (said.plan.length) body.appendChild(dmwIn(dmwSec(_("Plan"), dmwTimeline(said.plan, DMWORK.chatOpen, () => { DMWORK.chatOpen = !DMWORK.chatOpen; draw(items, true); })), 1));
       else if (items) {
         const steps = wvToolSteps(items.filter((it) => it && it.name !== "todo_write").slice(-12), S.busy, (it) => verb(String(it.name || "")));
         if (steps.length) body.appendChild(dmwIn(dmwSec(_("Latest steps"), dmwTimeline(steps, true, null)), 1));
@@ -515,9 +514,7 @@ function dmwChangesPage() {
       const h = el("button", "dmw-file-h");
       h.type = "button";
       h.setAttribute("aria-expanded", String(isOpen));
-      const st = el("span", "dmw-st", { added: "A", deleted: "D", modified: "M" }[c.status] || "M");
-      st.dataset.st = c.status || "modified";
-      h.append(st, el("span", "dmw-path", c.path), dmwPM(c.added, c.removed));
+      h.append(el("span", "dmw-st", c.status || "M"), el("span", "dmw-path", c.path), dmwPM(c.added, c.removed));
       h.addEventListener("click", () => { DMWP.files[c.path] = !isOpen; draw(); });
       const undo = dmwAct(_("Undo"), () => dmwUndo(c, draw), "is-undo");
       undo.setAttribute("aria-label", _("Undo {path}", { path: c.path }));
@@ -562,7 +559,7 @@ function dmwContextPage() {
     }
     const st = S.status || {};
     const dl = el("dl", "dmw-facts");
-    for (const [k, v, mono] of [[_("Model"), st.model || _("none"), !!st.model], [_("Effort"), thinkText()], [_("Permission mode"), (MODES[st.mode] || [st.mode || ""])[0]],
+    for (const [k, v, mono] of [[_("Model"), st.model || _("none")], [_("Effort"), thinkText()], [_("Permission mode"), (MODES[st.mode] || [st.mode || ""])[0]],
       [_("Folder"), st.cwd || "", true], [_("Git branch"), st.branch || _("none"), true], [_("Session"), st.session || "", true]]) {
       dl.append(el("dt", "", k), el("dd", mono ? "is-mono" : "", v));
     }
@@ -901,292 +898,3 @@ function dmwAgentsPage() {
   });
 }
 
-/* ================================================================== the Tasks list, #1094 (round 3) */
-// The phone's Tasks tab, drawn here from scratch the way the desktop list is (side.js): the serif title with one
-// sentence on where the work stands, words to pick what to see with their counts, a line to add a task, then the
-// tasks grouped by what they ask of you. A row is the state's mark (which also does the row's quick act), the title,
-// when it last changed and one line in the state's colour. Waiting holds what ALICE asks of you, each with its answers.
-const DMT = { closed: {}, opens: 0, key: "" };
-function dmtProjState(p) {
-  return p.questions ? "needs" : p.status === "failed" ? "stopped" : p.status === "done" ? "review" : p.active ? "run" : "paused";
-}
-// every row of the All tab: what is asked of you, the task chats, the teams
-function dmtAll() {
-  const rows = [];
-  for (const p of S.pending.values()) {
-    rows.push({ key: "p:" + p.id, state: "needs", ago: p.at, title: p.kind === "choice" ? p.question : (PERM_TEXT[p.name] || _("Asks for permission")) + " " + (p.summary || ""),
-      line: "", go: () => { DM.tasksTab = "pending"; renderBell(); } });
-  }
-  for (const a of S.taskAsks) {
-    rows.push({ key: "a:" + a.id, state: "needs", ago: a.ts, title: a.title, line: a.task || "", go: () => { DM.tasksTab = "pending"; renderBell(); } });
-  }
-  for (const w of DM.work.tasks || []) {
-    const st = wvTaskState(w);
-    rows.push({ key: "w:" + w.id, state: st, ago: w.updated, title: w.title, line: w.summary || "", go: () => dmWorkPage(w),
-      tick: st === "run" ? null : [_("Mark as done, {title}", { title: w.title || "" }), () => dmWorkAct("archive", { id: w.id }, _("Marked as done")), "check"] });
-  }
-  // what ALICE finished in the last week, so a tick that just closed a task stays in sight and can be taken back
-  const week = Date.now() / 1000 - 7 * 86400;
-  for (const w of (DM.work.done || []).filter((x) => (x.archived || x.updated || 0) > week).slice(0, 8)) {
-    rows.push({ key: "w:" + w.id, state: "done", ago: w.archived || w.updated, title: w.title, line: w.summary || "", go: () => dmWorkPage(w),
-      tick: [_("Mark as not done, {title}", { title: w.title || "" }), () => dmWorkAct("unarchive", { id: w.id }, _("Marked as not done")), "check"] });
-  }
-  for (const p of S.projects || []) {
-    rows.push({ key: "t:" + p.id, state: dmtProjState(p), ago: p.updated, title: p.title, line: _("{n} agents", { n: (p.members || []).length }), go: () => dmTeamPage(p) });
-  }
-  return rows.sort((a, b) => (b.ago || 0) - (a.ago || 0));
-}
-function dmtSuggested() {
-  return (DM.work.suggested || []).map((g) => ({ key: "s:" + g.id, state: "suggested", ago: g.ts, title: g.title, line: g.why || "", go: () => dmSuggestPage(g),
-    tick: [_("Start, {title}", { title: g.title || "" }), () => dmWorkAct("accept", { id: g.id }, _("Started as a task")), "bolt"] }));
-}
-function dmtScheduled() {
-  return ((DM.tasks && DM.tasks.tasks) || []).map((x) => {
-    const on = x.enabled !== false;
-    const st = !on ? "off" : x.running ? "run" : x.last_ok === false || x.last_error ? "stopped" : "scheduled";
-    return { key: "x:" + x.id, state: st, ago: x.last_run || x.updated, title: x.name, on, word: st === "scheduled" ? (x.when || _("Scheduled")) : null,
-      line: x.last_error || x.last_result || x.responsibility || "", go: () => dmTaskPage(x),
-      tick: on ? [_("Run now, {title}", { title: x.name || "" }), async () => { const r = await api("/api/tasks/action", { action: "run", id: x.id }); if (dmwSaid(r, _("didn't work"))) { toast(_("started")); dmLoadTasks(); } }, "reload"]
-        : [_("Turn on, {title}", { title: x.name || "" }), async () => { const r = await api("/api/tasks/action", { action: "enable", id: x.id, enabled: true }); if (dmwSaid(r, _("didn't work"))) { toast(_("running again")); dmLoadTasks(); } }, "play"] };
-  });
-}
-const DMT_GROUPS = {
-  all: [["you", () => _("Needs you")], ["run", () => _("Working")], ["done", () => _("Done")]],
-  suggested: [["sug", () => _("Suggested")]],
-  scheduled: [["on", () => _("Scheduled")], ["off", () => _("Not running")]],
-};
-function dmtGroup(r) {
-  if (DM.tasksTab === "suggested") return "sug";
-  if (DM.tasksTab === "scheduled") return r.on ? "on" : "off";
-  if (r.state === "run") return "run";
-  if (r.state === "done" || r.state === "idle") return "done";
-  return "you";
-}
-function dmtSays(rows) {
-  const run = rows.filter((r) => r.state === "run").length;
-  const you = rows.filter((r) => !["run", "done", "idle"].includes(r.state)).length;
-  if (!rows.length) return ["idle", _("Nothing yet")];
-  if (you && run) return ["needs", _("{n} working, {m} waiting for you", { n: run, m: you })];
-  if (you) return ["needs", you === 1 ? _("1 task is waiting for you") : _("{n} tasks are waiting for you", { n: you })];
-  if (run) return ["run", run === 1 ? _("1 task is working") : _("{n} tasks are working", { n: run })];
-  return ["done", _("Nothing needs you")];
-}
-function dmtIcon(name) { const s = svg(DMWORK_IC[name] || name); s.setAttribute("class", "at-i"); return s; }
-function dmtRow(r) {
-  const li = el("li", "dmt-row");
-  li.dataset.state = r.state;
-  li.dataset.tint = DMWORK_TINT[r.state] || "gray";
-  const word = r.word || dmwLabel(r.state);
-  const mark = el(r.tick ? "button" : "span", "dmt-mark");
-  mark.dataset.state = r.state;
-  const ic = r.state === "done" ? "check" : r.state === "stopped" ? "x" : r.state === "suggested" ? "bolt"
-    : r.state === "scheduled" ? '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 2.5"/>' : "";
-  if (ic) mark.appendChild(dmtIcon(ic));
-  if (r.tick) {
-    mark.type = "button";
-    mark.setAttribute("aria-label", r.tick[0]);
-    mark.addEventListener("click", (e) => { e.stopPropagation(); haptic(); mark.dataset.busy = "1"; Promise.resolve(r.tick[1]()).finally(() => { delete mark.dataset.busy; }); });
-  } else mark.setAttribute("aria-hidden", "true");
-  const open = el("button", "dmt-open");
-  open.type = "button";
-  open.setAttribute("aria-label", [r.title || _("(untitled)"), word, r.line].filter(Boolean).join(", "));
-  const top = el("span", "dmt-top");
-  top.append(el("span", "dmt-title", r.title || _("(untitled)")), el("span", "dmt-ago", r.ago ? dmAgo(r.ago) : ""));
-  const sub = el("span", "dmt-sub");
-  sub.appendChild(el("span", "dmt-word", word));
-  if (r.line && r.line !== word) sub.appendChild(el("span", "dmt-line", wvSummary(r.line, 120)));
-  open.append(top, sub);
-  open.addEventListener("click", () => { haptic(); r.go(); });
-  li.append(mark, open);
-  return li;
-}
-function dmtAdd() {
-  const form = el("form", "dmt-add");
-  form.appendChild(dmtIcon('<path d="M12 5v14M5 12h14"/>'));
-  const inp = el("input", "dmt-add-in");
-  inp.type = "text";
-  inp.placeholder = _("Add a task, ALICE handles it");
-  inp.setAttribute("aria-label", inp.placeholder);
-  inp.enterKeyHint = "send";
-  const go = el("button", "dmt-add-go", _("Add"));
-  go.type = "submit";
-  go.disabled = true;
-  inp.addEventListener("input", () => { go.disabled = !inp.value.trim(); });
-  form.append(inp, go);
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const v = inp.value.trim();
-    if (!v) return;
-    inp.disabled = true;
-    go.disabled = true;
-    inp.placeholder = _("ALICE is setting up the task…");
-    const r = await dmWorkAct("start", { text: v }, _("Started as a task"));
-    inp.disabled = false;
-    inp.placeholder = _("Add a task, ALICE handles it");
-    if (r) { inp.value = ""; DM.tasksTab = "all"; renderBell(); } else go.disabled = false;
-  });
-  return form;
-}
-function dmtEmpty(tab) {
-  const [head, text] = tab === "suggested" ? [_("No suggestions"), _("ALICE adds jobs she could do for you here as she finds them.")]
-    : tab === "scheduled" ? [_("No scheduled tasks"), _("Write one above with a time in it, like \"every morning at 9, read my mail\".")]
-      : tab === "pending" ? [_("Nothing waiting"), _("Questions ALICE asks you, work to review and stopped tasks show here.")]
-        : [_("No tasks yet"), _("Give ALICE a job; work that takes more than one answer shows up here.")];
-  const box = el("div", "dmt-empty");
-  box.append(el("p", "at-display dmt-empty-t", head), el("p", "dmt-empty-b", text));
-  return box;
-}
-// one thing ALICE waits on: who asks and when, the question, what it would do, then the answers
-function dmtAsk(kicker, at, text, detail, acts, field, code) {
-  const box = el("article", "dmt-ask");
-  box.appendChild(el("p", "dmw-kicker", [kicker, at ? dmAgo(at) : ""].filter(Boolean).join(" · ")));
-  box.appendChild(el("p", "dmt-ask-q", text));
-  if (detail) box.appendChild(el(code ? "pre" : "p", code ? "dmt-ask-d is-code" : "dmt-ask-d", detail));
-  if (acts && acts.length) box.appendChild(dmwActs(...acts));
-  if (field) {
-    const f = el("form", "dmt-ask-f");
-    const inp = el("input", "at-in-text");
-    inp.placeholder = field[0];
-    inp.setAttribute("aria-label", field[0]);
-    const send = el("button", "at-btn is-sm", _("Send"));
-    send.type = "submit";
-    f.append(inp, send);
-    f.addEventListener("submit", (e) => { e.preventDefault(); const t = inp.value.trim(); if (t) field[1](t, box); });
-    box.appendChild(f);
-  }
-  return box;
-}
-// a group of rows under its folding heading; the fold is kept per tab
-function dmtGroupLi(gid, title, part) {
-  const open = !DMT.closed[DM.tasksTab + gid];
-  const li = el("li", "dmt-group");
-  const h = el("button", "dmt-gh");
-  h.type = "button";
-  h.setAttribute("aria-expanded", String(open));
-  h.append(el("span", "dmt-gt", title), el("span", "dmt-gn", String(part.length)), dmtIcon(DMWORK_IC.fwd));
-  h.addEventListener("click", () => { haptic(); DMT.closed[DM.tasksTab + gid] = open; renderBell(); });
-  li.appendChild(h);
-  if (open) { const ul = el("ul", "dmt-rows"); for (const r of part) ul.appendChild(dmtRow(r)); li.appendChild(ul); }
-  return li;
-}
-// what waits on you besides a question: a task to look over, and one that stopped (the desktop's Waiting tab holds the same)
-const DMT_LATER = [["rev", () => _("To review"), ["review"]], ["stop", () => _("Stopped"), ["stopped", "paused"]]];
-function dmtLater(all) { return all.filter((r) => !r.key.startsWith("p:") && !r.key.startsWith("a:") && ["review", "stopped", "paused"].includes(r.state)); }
-async function dmtWaiting(list, all) {
-  const later = dmtLater(all || dmtAll());
-  const asks = S.taskAsks.length + S.pending.size + S.projects.filter((x) => x.questions).length;
-  if (asks && later.length) list.appendChild(el("li", "dmt-wait-h", _("Questions")));
-  for (const a of S.taskAsks) {
-    const answer = async (decision, reply) => {
-      const r = await api("/api/tasks/action", { action: "answer", id: a.id, decision, reply: reply || "" });
-      if (!r || r.ok === false) return toast((r && r.error) || _("failed"));
-      haptic(15);
-      toast(decision === "approve" ? _("Approved, ALICE is doing it") : decision === "reject" ? _("Denied") : _("Answer sent"));
-      S.taskAsks = S.taskAsks.filter((x) => x.id !== a.id);
-      updateBellBadge();
-      renderBell();
-    };
-    list.appendChild(dmtAsk(_("Task · ") + (a.task || ""), a.ts, a.title, [a.body, a.action ? _("Done if you approve") + ": " + a.action : ""].filter(Boolean).join("\n\n"),
-      [dmwBtn(_("Approve"), "is-p is-sm", "check", () => answer("approve")), dmwBtn(_("Deny"), "is-sm", "x", () => answer("reject"))],
-      [_("Write an answer or a change"), (t) => answer("reply", t)]));
-  }
-  for (const p of [...S.pending.values()].sort((a, b) => b.at - a.at)) {
-    if (p.kind === "choice") {
-      const pick = async (ans) => { await api("/api/choice", { id: p.id, answer: ans }); dropPending(p.id); };
-      list.appendChild(dmtAsk(_("ALICE asks"), p.at, p.question, "",
-        (p.options || []).map((o) => dmwBtn(String(o).split(" — ")[0], "is-sm", null, () => pick(o))), [_("Write another answer"), (t) => pick(t)]));
-    } else {
-      const send = p.risk === "send";
-      const answer = async (a) => { const r = await api("/api/permission", { id: p.id, answer: a }); if (r && r.ok === false) toast(r.error || _("failed")); dropPending(p.id); };
-      const acts = [dmwBtn(send ? _("Send") : _("Allow"), "is-p is-sm", "check", () => answer("y")), dmwBtn(_("Deny"), "is-sm", "x", () => answer("n"))];
-      if (!send && p.risk !== "danger") acts.push(dmwAct(_("Always in this session"), () => answer("a"), "is-quiet"));
-      list.appendChild(dmtAsk("ALICE · " + (send ? _("will send it out") : verb(p.name)), p.at,
-        send ? _("I'll send this:") : (PERM_TEXT[p.name] || _("I want to do this:")), p.summary || p.name, acts, null, true));
-    }
-  }
-  for (const pr of S.projects.filter((x) => x.questions)) {
-    const d = await api("/api/project?id=" + encodeURIComponent(pr.id));
-    for (const q of ((d && d.questions) || []).filter((x) => !x.answer)) {
-      list.appendChild(dmtAsk(_("Project · {title}", { title: pr.title || "" }), pr.updated, (q.member ? _("{name} asks: ", { name: q.member }) : "") + q.text, "", [],
-        [_("Your answer…"), async (t) => {
-          const r = await api("/api/project/action", { id: pr.id, action: "answer", name: q.id, text: t });
-          if (!r || !r.ok) return toast((r && r.error) || _("failed"));
-          loadProjects();
-          renderBell();
-        }]));
-    }
-  }
-  for (const [gid, title, states] of DMT_LATER) {
-    const part = later.filter((r) => states.includes(r.state));
-    if (part.length) list.appendChild(dmtGroupLi(gid, title(), part));
-  }
-  if (!list.children.length) list.appendChild(dmtEmpty("pending"));
-}
-// eslint-disable-next-line no-func-assign
-renderBell = function () {
-  const v = $("#v-bell");
-  if (!v || STACK.bell.length) return;
-  if (!["all", "suggested", "scheduled", "pending"].includes(DM.tasksTab)) DM.tasksTab = "all";
-  const keepTop = v.querySelector(".dm-scroll") ? v.querySelector(".dm-scroll").scrollTop : 0;
-  const was = v.querySelector(".dmt-add-in");
-  const typed = was ? was.value : "";
-  v.replaceChildren();
-  const scroll = el("div", "scroll dm-scroll dmt");
-  v.appendChild(scroll);
-  const all = dmtAll();
-  const [st, said] = dmtSays(all);
-  const head = el("header", "dmw-head dmt-head");
-  head.append(el("h2", "at-display dmw-title", _("Tasks")), dmwState(st, said));
-  const waiting = S.pending.size + S.taskAsks.length + S.projects.filter((x) => x.questions).length + dmtLater(all).length;
-  const tabs = el("div", "dmt-tabs");
-  tabs.setAttribute("role", "tablist");
-  tabs.setAttribute("aria-label", _("Tasks to show"));
-  const counts = { all: all.length, suggested: (DM.work.suggested || []).length, scheduled: ((DM.tasks && DM.tasks.tasks) || []).length, pending: waiting };
-  for (const [k, label] of [["all", _("All")], ["suggested", _("Suggested")], ["scheduled", _("Scheduled")], ["pending", _("Waiting")]]) {
-    const b = el("button", "dmt-tab");
-    b.type = "button";
-    b.setAttribute("role", "tab");
-    b.setAttribute("aria-selected", String(DM.tasksTab === k));
-    b.append(el("span", "", label), el("span", "dmt-n", counts[k] ? String(counts[k]) : ""));
-    if (k === "pending" && waiting) b.dataset.hot = "1";
-    b.addEventListener("click", () => { if (DM.tasksTab === k) return; haptic(); DM.tasksTab = k; renderBell(); });
-    tabs.appendChild(b);
-  }
-  requestAnimationFrame(() => { const on = tabs.querySelector('[aria-selected="true"]'); if (on && tabs.scrollWidth > tabs.clientWidth) on.scrollIntoView({ block: "nearest", inline: "nearest" }); });
-  scroll.append(dmwIn(head, 0), dmwIn(tabs, 1));
-  if (DM.tasksTab !== "pending") {
-    const add = dmtAdd();
-    if (typed) { add.querySelector("input").value = typed; add.querySelector("button").disabled = false; }
-    scroll.appendChild(dmwIn(add, 2));
-  }
-  const list = el("ul", "dmt-list dm-list");
-  scroll.appendChild(list);
-  if (DM.tasksTab === "pending") {
-    dmtWaiting(list, all);
-  } else {
-    const rows = DM.tasksTab === "suggested" ? dmtSuggested() : DM.tasksTab === "scheduled" ? dmtScheduled() : all;
-    for (const [gid, title] of DMT_GROUPS[DM.tasksTab]) {
-      const part = rows.filter((r) => dmtGroup(r) === gid);
-      if (part.length) list.appendChild(dmtGroupLi(gid, title(), part));
-    }
-    if (!rows.length) list.appendChild(DM.tasks || DM.tasksTab === "suggested" ? dmtEmpty(DM.tasksTab) : el("span", "at-skel"));
-    if (DM.tasksTab === "all") {
-      const arch = dmwAct(_("Archived tasks"), () => dmArchived(), "is-quiet");
-      arch.classList.add("dmt-arch");
-      scroll.appendChild(arch);
-    }
-  }
-  // the rows rise in when the tab opens or shows another list, and when its rows first arrive; never on a refresh
-  list.classList.add("at-stagger");
-  const key = DM.bellOpens + ":" + DM.tasksTab + ":" + (list.childElementCount > 0);
-  if (key !== DMT.key) { DMT.key = key; atEnter(list); }
-  if (keepTop) scroll.scrollTop = keepTop;
-};
-// the arrows on a task's page walk the All list in the order it shows
-// eslint-disable-next-line no-func-assign
-dmwKeys = function () {
-  const rows = dmtAll().filter((r) => r.key.startsWith("w:"));
-  const out = [];
-  for (const [gid] of DMT_GROUPS.all) for (const r of rows) if ((r.state === "run" ? "run" : r.state === "done" || r.state === "idle" ? "done" : "you") === gid) out.push(r.key.slice(2));
-  return out;
-};

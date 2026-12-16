@@ -422,12 +422,6 @@ body { color: var(--d-text); }
 #composer .d-pill .d-pill-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #composerMore[hidden] { display: none !important; }
 @media (max-width: 900px) { #composer .d-pill .d-pill-text { display: none; } }
-/* stacked (duet.js dFitComposer): the text keeps the whole line, the + and the buttons go on the line under it */
-#composer.d-cmp-stack [style*="--cmp-lead-w"] { padding-bottom: calc(var(--cmp-row-h) + var(--cmp-gap-y, .5rem)); }
-#composer.d-cmp-stack [style*="--cmp-lead-w"] > div:first-child { padding-inline-start: 6px; }
-#composer.d-cmp-stack [data-cds-part="actions-trailing"] { max-width: calc(100% - 44px) !important; }
-/* the plan bar over the composer: an unfinished plan is work under way, so its ring takes the working colour */
-.pb-ring .fg { stroke: var(--at-tint-blue); }
 /* tool steps: Duet's step list (as in a task's steps): a quiet status mark, the step in plain text, its detail grey */
 .d-steps > .steps-body { margin: 4px 0 2px; padding-left: 0; border-left: 0; }
 .d-steps .tool, .d-steps .tool-group { margin: 0; }
