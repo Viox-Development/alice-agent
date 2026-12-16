@@ -86,4 +86,30 @@
     <string name="net_none">ağ yok</string>
     <string name="net_mobile">mobil veri</string>
     <string name="net_connected">bağlı</string>
+    <string name="status_connected_account">Bağlı (ALICE hesabın üzerinden) · onay ve uyarılar burada görünür</string>
+    <string name="account_option">ALICE hesabıyla bağlan</string>
+    <string name="account_option_help">Bilgisayara her yerden ulaş. Her istek bu telefonla imzalanır ve bilgisayara uçtan uca şifreli gider.</string>
+    <string name="account_title">ALICE hesabı</string>
+    <string name="account_server">Hesap sunucusunun adresi (https://…)</string>
+    <string name="account_name">Hesap adı</string>
+    <string name="account_password">Parola</string>
+    <string name="account_totp">Doğrulama uygulamasındaki kod</string>
+    <string name="account_sign_in">Giriş yap</string>
+    <string name="account_signing_in">Giriş yapılıyor…</string>
+    <string name="account_approve_title">Bu telefonu bilgisayarda onayla</string>
+    <string name="account_approve_help">Bilgisayarda Ayarlar → Hesap → Cihazlar\'ı aç, bu telefonu seç, Onayla\'ya bas ve aşağıdaki kodu ve parmak izini yaz.</string>
+    <string name="account_code">Kod</string>
+    <string name="account_phone_fingerprint">Bu telefonun parmak izi</string>
+    <string name="account_waiting">Bilgisayarın onaylaması bekleniyor…</string>
+    <string name="account_fingerprint_help">Bilgisayardaki hesap parmak iziyle (Ayarlar → Hesap) aynı olmalı. Aynı değilse devam etme.</string>
+    <string name="account_pick_pc">Bilgisayarı seç</string>
+    <string name="account_pc_online">bağlı</string>
+    <string name="account_pc_offline">bağlı değil</string>
+    <string name="account_no_pc">Bu hesapta henüz bilgisayar yok. Bilgisayarda Ayarlar → Hesap\'tan hesaba giriş yap.</string>
+    <string name="account_pc_help">Bir bilgisayar, üzerinde ALICE açıkken ve Ayarlar → Hesap\'ta \"Diğer cihazlarım bu PC\'yi kullanabilsin\" açıkken bağlı görünür.</string>
+    <string name="account_signed_in" formatted="true">Giriş yapıldı · %1$s</string>
+    <string name="account_sign_out">Hesaptan çık</string>
+    <string name="account_open">ALICE\'i aç</string>
+    <string name="account_unreachable">Bilgisayara ALICE hesabın üzerinden ulaşılamadı. Açık mı, \"Diğer cihazlarım bu PC\'yi kullanabilsin\" açık mı?</string>
+    <string name="account_fingerprint">Hesap parmak izi</string>
 </resources>

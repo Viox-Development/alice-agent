@@ -16,12 +16,18 @@ import android.os.IBinder;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import com.hayatexe.alice.account.Tunnel;
+
 import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -157,15 +163,28 @@ public class EventService extends Service {
         long wait = 2000;
         while (running) {
             HttpURLConnection h = null;
+            Tunnel.Response t = null;
             try {
                 Prefs.pick(this);  // the right address if the network changed (home Wi-Fi / mobile data)
-                h = (HttpURLConnection) new URL(Prefs.base(this) + "/api/events").openConnection();
-                h.setRequestProperty("X-Alice-Token", Prefs.token(this));  // the key goes in a header, not in the address (the server log)
-                h.setConnectTimeout(6000);
-                h.setReadTimeout(60000);  // when idle the server sends a keep-alive line every 15 s
-                h.setRequestProperty("Accept", "text/event-stream");
-                BufferedReader r = new BufferedReader(new InputStreamReader(h.getInputStream(), StandardCharsets.UTF_8));
-                setStatus(getString(Prefs.viaRelay(this) ? R.string.status_connected_relay : R.string.status_connected));
+                InputStream in;
+                if (Prefs.viaAccount(this)) {
+                    // Through the ALICE account: the same event stream, signed and end-to-end encrypted.
+                    Map<String, String> head = new HashMap<>();
+                    head.put("Accept", "text/event-stream");
+                    t = AccountHome.tunnel(this).request("GET", "/api/events", head, null).idle(60);
+                    if (t.status != 200) throw new IOException("HTTP " + t.status);
+                    in = t.body;
+                } else {
+                    h = (HttpURLConnection) new URL(Prefs.base(this) + "/api/events").openConnection();
+                    h.setRequestProperty("X-Alice-Token", Prefs.token(this));  // the key goes in a header, not in the address (the server log)
+                    h.setConnectTimeout(6000);
+                    h.setReadTimeout(60000);  // when idle the server sends a keep-alive line every 15 s
+                    h.setRequestProperty("Accept", "text/event-stream");
+                    in = h.getInputStream();
+                }
+                BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+                setStatus(getString(Prefs.viaAccount(this) ? R.string.status_connected_account
+                        : Prefs.viaRelay(this) ? R.string.status_connected_relay : R.string.status_connected));
                 wait = 2000;
                 String line;
                 while (running && (line = r.readLine()) != null) {
@@ -175,6 +194,7 @@ public class EventService extends Service {
                 if (running) setStatus(getString(R.string.status_unreachable));
             } finally {
                 if (h != null) h.disconnect();
+                if (t != null) t.close();
             }
             try { Thread.sleep(wait); } catch (InterruptedException e) { return; }
             wait = Math.min(wait * 2, 60000);

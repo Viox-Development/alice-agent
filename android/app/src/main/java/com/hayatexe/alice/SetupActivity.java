@@ -78,7 +78,7 @@ public class SetupActivity extends Activity {
         field.setHintTextColor(getColor(R.color.muted));
         field.setPadding(dp(14), dp(12), dp(14), dp(12));
         field.setBackground(round(R.color.card, R.color.line, 14));
-        if (Prefs.configured(this)) field.setText(Prefs.appUrl(this));
+        field.setText(Prefs.lanUrl(this));
         col.addView(field, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         Button paste = button(getString(R.string.setup_paste), false);
@@ -100,6 +100,14 @@ public class SetupActivity extends Activity {
         status = text("", 14, false, R.color.muted);
         status.setPadding(0, dp(14), 0, 0);
         col.addView(status);
+
+        // Third way: the ALICE account, from anywhere (AccountActivity).
+        TextView or2 = text(getString(R.string.account_option_help), 13, false, R.color.muted);
+        or2.setPadding(0, dp(28), 0, dp(8));
+        col.addView(or2);
+        Button account = button(getString(R.string.account_option), false);
+        account.setOnClickListener(v -> startActivity(new Intent(this, AccountActivity.class)));
+        col.addView(account, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
         setContentView(sv);
         CrashLog.showIfAny(this);
     }
@@ -150,7 +158,7 @@ public class SetupActivity extends Activity {
 
     /** Try the address: if /api/state answers, save it and open the app. */
     private void tryConnect(String raw) {
-        String before = Prefs.configured(this) ? Prefs.appUrl(this) : "";
+        String before = Prefs.lanUrl(this);
         if (!Prefs.saveFromUrl(this, raw)) {
             status.setText(getString(R.string.setup_bad_url));
             return;

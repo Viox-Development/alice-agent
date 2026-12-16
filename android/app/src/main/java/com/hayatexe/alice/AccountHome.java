@@ -1,0 +1,222 @@
+package com.hayatexe.alice;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Build;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+
+import com.hayatexe.alice.account.AccountClient;
+import com.hayatexe.alice.account.AccountCrypto;
+import com.hayatexe.alice.account.AccountError;
+import com.hayatexe.alice.account.Tunnel;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
+import java.util.Arrays;
+import java.util.Base64;
+
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
+/**
+ * The phone's ALICE account (#1054, #1126): its device keys, its session and the tunnel to the chosen PC.
+ *
+ * The device keys never leave the phone. They are kept in the app's private storage wrapped with an AES key that
+ * lives in the Android Keystore and can't be exported, so a copy of the app's files (a backup, a rooted read) is
+ * useless without this phone. If the wrapped keys can't be opened (restored to another phone), the account is
+ * forgotten here and the phone signs in again as a new device, which the PC has to approve.
+ *
+ * Away from home the app reaches the PC through the account server: every request is signed by this phone and
+ * end-to-end encrypted to the PC, which answers the same way. The page's requests use the made-up address
+ * {@link #ORIGIN}; MainActivity hands those to {@link TunnelWeb} instead of the network.
+ */
+final class AccountHome {
+    /** Where the page lives while it goes through the account. ".invalid" can never be a real site. */
+    static final String ORIGIN = "https://pc.alice.invalid";
+    static final String HOST = "pc.alice.invalid";
+
+    private static final String PREFS = "alice_account";
+    private static final String KEY_ALIAS = "alice-account-device-keys";
+    private static final int GCM_TAG_BITS = 128;
+
+    private static AccountClient client;
+    private static Tunnel tunnel;
+
+    private AccountHome() {}
+
+    private static SharedPreferences sp(Context c) {
+        return c.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    static String server(Context c) { return sp(c).getString("server", ""); }
+
+    static String pc(Context c) { return sp(c).getString("pc", ""); }
+
+    /** Signed in, approved by the account and a PC chosen: the account is a way to the PC. */
+    static boolean ready(Context c) {
+        if (server(c).isEmpty() || pc(c).isEmpty()) return false;
+        try {
+            AccountClient a = client(c);
+            return a.signedIn() && "approved".equals(a.state());
+        } catch (AccountError e) {
+            return false;
+        }
+    }
+
+    /** The account client for the saved server, made once. */
+    static synchronized AccountClient client(Context c) throws AccountError {
+        String url = server(c);
+        if (url.isEmpty()) throw new AccountError("No ALICE account on this phone.");
+        if (client != null && client.url.equals(AccountCrypto.checkUrl(url))) return client;
+        tunnel = null;
+        client = new AccountClient(url, keys(c), "phone", deviceName(), new Store(c), null);
+        return client;
+    }
+
+    /** A new account client for a server being signed in to (Setup), with this phone's keys. Saved only on success. */
+    static synchronized AccountClient start(Context c, String url) throws AccountError {
+        String checked = AccountCrypto.checkUrl(url);
+        if (!checked.equals(server(c))) {
+            sp(c).edit().putString("server", checked).remove("pc").remove("session").apply();
+            client = null;
+            tunnel = null;
+        }
+        return client(c);
+    }
+
+    static synchronized void choosePc(Context c, String id) {
+        sp(c).edit().putString("pc", id).apply();
+        tunnel = null;
+    }
+
+    /** The one tunnel to the chosen PC. The server hands each envelope out once, so the page, notifications and
+     *  "Allow" buttons share this one poller. */
+    static synchronized Tunnel tunnel(Context c) throws AccountError {
+        String pc = pc(c);
+        if (pc.isEmpty()) throw new AccountError("No computer chosen for the ALICE account.");
+        AccountClient a = client(c);
+        if (tunnel == null || tunnel.client != a || !tunnel.pc.equals(pc)) tunnel = new Tunnel(a, pc);
+        return tunnel;
+    }
+
+    /** Sign out on the server and forget the account here. The device keys stay: signing in again reuses them. */
+    static void signOut(Context c) {
+        AccountClient a;
+        synchronized (AccountHome.class) {
+            a = client;
+        }
+        if (a != null) a.signOut();
+        synchronized (AccountHome.class) {
+            sp(c).edit().remove("server").remove("pc").remove("session").apply();
+            client = null;
+            tunnel = null;
+        }
+    }
+
+    static String deviceName() {
+        String m = Build.MODEL == null ? "" : Build.MODEL.trim();
+        String maker = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
+        if (!maker.isEmpty() && !m.toLowerCase().startsWith(maker.toLowerCase())) m = maker + " " + m;
+        return m.isEmpty() ? "Android phone" : m;
+    }
+
+    /* ---------------------------------------------------------------- the session between runs */
+    private static final class Store implements AccountClient.Store {
+        private final Context c;
+
+        Store(Context c) { this.c = c.getApplicationContext(); }
+
+        @Override
+        public JSONObject load() {
+            String s = sp(c).getString("session", "");
+            if (s.isEmpty()) return null;
+            try {
+                return new JSONObject(s);
+            } catch (JSONException e) {
+                return null;
+            }
+        }
+
+        @Override
+        public void save(JSONObject session) {
+            // The tokens in it are already sealed to this phone's own key (AccountClient).
+            sp(c).edit().putString("session", session.toString()).apply();
+        }
+    }
+
+    /* ---------------------------------------------------------------- device keys, wrapped by the Keystore */
+    private static AccountCrypto.DeviceKeys keys(Context c) throws AccountError {
+        String wrapped = sp(c).getString("keys", "");
+        if (!wrapped.isEmpty()) {
+            byte[] raw = null;
+            try {
+                raw = unwrap(Base64.getDecoder().decode(wrapped));
+                return AccountCrypto.DeviceKeys.fromBytes(raw);
+            } catch (GeneralSecurityException | IllegalArgumentException | AccountError e) {
+                // Restored from another phone, or the Keystore key is gone: start over as a new device.
+                sp(c).edit().remove("keys").remove("session").remove("pc").apply();
+            } finally {
+                if (raw != null) Arrays.fill(raw, (byte) 0);
+            }
+        }
+        AccountCrypto.DeviceKeys fresh = AccountCrypto.DeviceKeys.generate();
+        byte[] raw = fresh.toBytes();
+        try {
+            sp(c).edit().putString("keys", Base64.getEncoder().encodeToString(wrap(raw))).apply();
+        } catch (GeneralSecurityException e) {
+            throw new AccountError("This phone couldn't keep the account keys safe (" + e.getClass().getSimpleName() + ").");
+        } finally {
+            Arrays.fill(raw, (byte) 0);
+        }
+        return fresh;
+    }
+
+    private static SecretKey wrappingKey() throws GeneralSecurityException {
+        KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+        try {
+            ks.load(null);
+        } catch (java.io.IOException e) {
+            throw new GeneralSecurityException(e);
+        }
+        KeyStore.Entry e = ks.getEntry(KEY_ALIAS, null);
+        if (e instanceof KeyStore.SecretKeyEntry) return ((KeyStore.SecretKeyEntry) e).getSecretKey();
+        KeyGenerator g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        g.init(new KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build());
+        return g.generateKey();
+    }
+
+    /** [12-byte IV][AES-GCM ciphertext]; the Keystore picks the IV. */
+    private static byte[] wrap(byte[] raw) throws GeneralSecurityException {
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, wrappingKey());
+        cipher.updateAAD(KEY_ALIAS.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        byte[] iv = cipher.getIV();
+        byte[] ct = cipher.doFinal(raw);
+        byte[] out = new byte[1 + iv.length + ct.length];
+        out[0] = (byte) iv.length;
+        System.arraycopy(iv, 0, out, 1, iv.length);
+        System.arraycopy(ct, 0, out, 1 + iv.length, ct.length);
+        return out;
+    }
+
+    private static byte[] unwrap(byte[] data) throws GeneralSecurityException {
+        if (data.length < 2 || data[0] < 12 || data[0] > 16 || data.length < 1 + data[0] + 16) {
+            throw new GeneralSecurityException("bad wrapped keys");
+        }
+        int ivLen = data[0];
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE, wrappingKey(), new GCMParameterSpec(GCM_TAG_BITS, data, 1, ivLen));
+        cipher.updateAAD(KEY_ALIAS.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return cipher.doFinal(data, 1 + ivLen, data.length - 1 - ivLen);
+    }
+}

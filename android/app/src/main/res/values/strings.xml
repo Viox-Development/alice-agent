@@ -86,4 +86,30 @@
     <string name="net_none">no network</string>
     <string name="net_mobile">mobile data</string>
     <string name="net_connected">connected</string>
+    <string name="status_connected_account">Connected (through your ALICE account) · approvals and alerts show up here</string>
+    <string name="account_option">Use an ALICE account</string>
+    <string name="account_option_help">Reach the computer from anywhere. Every request is signed by this phone and end-to-end encrypted to the computer.</string>
+    <string name="account_title">ALICE account</string>
+    <string name="account_server">Account server address (https://…)</string>
+    <string name="account_name">Account name</string>
+    <string name="account_password">Password</string>
+    <string name="account_totp">Authenticator code</string>
+    <string name="account_sign_in">Sign in</string>
+    <string name="account_signing_in">Signing in…</string>
+    <string name="account_approve_title">Approve this phone on the computer</string>
+    <string name="account_approve_help">On the computer open Settings → Account → Devices, choose this phone, press Approve and type the code and the fingerprint below.</string>
+    <string name="account_code">Code</string>
+    <string name="account_phone_fingerprint">This phone\'s fingerprint</string>
+    <string name="account_waiting">Waiting for the computer to approve it…</string>
+    <string name="account_fingerprint_help">It must be the same as the account fingerprint on the computer (Settings → Account). If it isn\'t, don\'t go on.</string>
+    <string name="account_pick_pc">Choose the computer</string>
+    <string name="account_pc_online">connected</string>
+    <string name="account_pc_offline">not connected</string>
+    <string name="account_no_pc">This account has no computer yet. On the computer, sign in to the account in Settings → Account.</string>
+    <string name="account_pc_help">A computer shows as connected while ALICE runs on it with \"Let my other devices use this PC\" on in Settings → Account.</string>
+    <string name="account_signed_in" formatted="true">Signed in · %1$s</string>
+    <string name="account_sign_out">Sign out of the account</string>
+    <string name="account_open">Open ALICE</string>
+    <string name="account_unreachable">The computer couldn\'t be reached through your ALICE account. Is it on, with \"Let my other devices use this PC\" on?</string>
+    <string name="account_fingerprint">Account fingerprint</string>
 </resources>

@@ -59,6 +59,13 @@ public final class Tunnel {
 
         public void close() { cancel(pending); }
 
+        /** Give up on the body (and stop it on the PC) when no part of it arrives for this long; 0 waits forever.
+         *  The PC's event stream sends a keep-alive line every 15 s, so a quiet minute means the PC is gone. */
+        public Response idle(long seconds) {
+            ((Body) body).idleNanos = TimeUnit.SECONDS.toNanos(seconds);
+            return this;
+        }
+
         public String text() throws IOException {
             return new String(AccountClient.readAll(body, 64 * 1024 * 1024), StandardCharsets.UTF_8);
         }
@@ -141,6 +148,7 @@ public final class Tunnel {
         private byte[] chunk = new byte[0];
         private int at;
         private boolean done;
+        volatile long idleNanos;
 
         Body(Pending p) { this.p = p; }
 
@@ -158,10 +166,16 @@ public final class Tunnel {
                 if (done) return -1;
                 byte[] next;
                 try {
-                    next = p.queue.take();
+                    long idle = idleNanos;
+                    next = idle > 0 ? p.queue.poll(idle, TimeUnit.NANOSECONDS) : p.queue.take();
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw new IOException("interrupted");
+                }
+                if (next == null) {
+                    cancel(p);
+                    done = true;
+                    throw new IOException("The PC stopped answering.");
                 }
                 if (next == EOF) {
                     done = true;
