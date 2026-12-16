@@ -185,6 +185,6 @@ function wvPrWord(w) {
   if (x.state === "merged") return _("Merged");
   if (x.state === "closed") return _("Closed");
   if (x.mergeable === false) return _("Conflicts");
-  return { failure: _("Red"), pending: _("Running"), success: _("Green") }[x.ci] || _("No checks");
+  return { failure: _("Checks failing"), pending: _("Checks running"), success: _("Checks pass") }[x.ci] || _("No checks");
 }
 /* pure:end */
