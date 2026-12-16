@@ -810,7 +810,7 @@ function drawCreate() {
   const shown = DUET.allProjects ? rows : rows.slice(0, 12);
   // the same tiles: leave them be (a redraw under the mouse cancels the click it is in the middle of)
   const key = JSON.stringify([ALICE_LOCALE, !!DUET.allProjects, shown.map((f) => [f.path, f.size, f.ts])]);
-  if (key === DUET.createKey && grid.childElementCount) return;
+  if (key === DUET.createKey && grid.childElementCount) { if (shown.length) DUET.createFresh = false; return; }
   DUET.createKey = key;
   grid.dataset.empty = DUET.created ? _("Nothing here yet. The documents, pages and files ALICE makes for you show up here.") : "…";
   grid.replaceChildren();
@@ -835,6 +835,8 @@ function drawCreate() {
     title.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
     grid.appendChild(tile);
   }
+  // the first tiles of this opening grow in one after another (the files arrive after the page has opened)
+  if (DUET.createFresh && shown.length) { DUET.createFresh = false; atEnter(grid); }
   const all = $("#createAll");
   all.hidden = rows.length <= 12;
   const lab = all.querySelector(".cds-btn-label");
@@ -3068,3 +3070,25 @@ document.addEventListener("DOMContentLoaded", () => {
     dQuotaDraw();
   };
 });
+/* ================================================================== motion (docs/DESIGN.md, Motion) */
+// Each page opens its own way, and only when it really opens (never on a redraw): the conversation fades back in,
+// Create's compose box rises and its tiles grow in one after another, a channel rises in. Memory (kasa.js) and the
+// side pane (side.js) do their own.
+const _dMarkSectionMotion = markSection;
+markSection = function (sec) {  // eslint-disable-line no-func-assign
+  const was = DUET.motionAt;
+  _dMarkSectionMotion(sec);
+  const now = sec === "projects" && S.proj ? "chan:" + S.proj.id : sec;
+  DUET.motionAt = now;
+  if (now === was) return;
+  if (sec === "chat") atEnter($("#scroller"), undefined, "fade");
+  else if (sec === "projects" && !S.proj) { DUET.createFresh = true; atEnter($("#createTab"), undefined, "fade"); }
+  else if (sec === "projects") atEnter($("#projectView"));
+};
+// another chat opened (or the same one rewound): its messages fade in rather than appear all at once
+const _dRenderHistoryMotion = renderHistory;
+renderHistory = function (items) {  // eslint-disable-line no-func-assign
+  _dRenderHistoryMotion(items);
+  if (app.dataset.sec === "chat" && !S.proj) atEnter($("#messages"), undefined, "fade");
+};
+$("#createGrid").classList.add("at-stagger", "is-grow");
