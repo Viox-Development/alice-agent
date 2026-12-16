@@ -42,3 +42,24 @@ def test_long_channel_names_stay_on_one_line_in_the_drawer():
     js = _js()
     fn = js[js.index("function dmDrawChannels()"):js.index("async function dmEverything()")]
     assert 'txt.classList.add("min-w-0", "truncate")' in fn
+
+
+def test_alices_reply_bubble_is_as_wide_as_its_text_and_never_spills():
+    """#1109: dmAgent() drops the width Duet's script measures, so without a rule the reply sheet stretched across the
+    column and "Buradayım, söyle." sat in a screen-wide bubble. Like the desktop, it fits the text up to the column."""
+    js = _js()
+    css = (STATIC / "dm.css").read_text(encoding="utf-8")
+    agent = js[js.index("function dmAgent()"):js.index("const _dmAddNode")]
+    assert 'sheet.style.removeProperty("width")' in agent and '"dm-turn"' in agent
+    rule = re.search(r"body\.dm \.dm-turn \[data-reply-sheet\] \{([^}]*)\}", css)
+    assert rule, "the phone's reply sheet has no width rule"
+    assert "width: fit-content" in rule.group(1) and "max-width: 100%" in rule.group(1)
+    # a long link, word or `code` breaks inside the bubble instead of running past it; table cells keep whole words
+    assert re.search(r"body\.dm \.dm-a \{[^}]*overflow-wrap: anywhere", css)
+    assert re.search(r"body\.dm \.dm-a :is\(td, th\) \{[^}]*overflow-wrap: break-word", css)
+    # code blocks and tables scroll sideways in their own box
+    assert re.search(r"body\.dm \.dm-a pre, body\.dm \.dm-prose pre \{[^}]*overflow-x: auto", css)
+    assert re.search(r"body\.dm \.dm-a table, body\.dm \.dm-prose table \{[^}]*overflow-x: auto", css)
+    # the desktop keeps the same rule
+    duet = (STATIC / "duet.css").read_text(encoding="utf-8")
+    assert re.search(r"\.d-turn \[data-reply-sheet\] \{[^}]*width: fit-content; max-width: 100%", duet)
