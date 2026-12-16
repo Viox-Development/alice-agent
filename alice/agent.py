@@ -52,7 +52,9 @@ class UI(Protocol):
     def tool_start(self, call_id: str, name: str, summary: str) -> None: ...
     def tool_end(self, call_id: str, name: str, result: ToolResult) -> None: ...
     def ask_permission(self, name: str, summary: str, risk: str) -> str: ...  # y | n | a
-    def info(self, msg: str) -> None: ...
+    # level: "" a plain note, "warn" something stopped or was held back, "err" something failed. The screens colour
+    # and keep a note by it; they never guess it from the words, which follow the interface language (#1120).
+    def info(self, msg: str, level: str = "") -> None: ...
 
 
 class NullUI:
@@ -83,7 +85,7 @@ class NullUI:
         self.events.append(("ask", name))
         return self.approve
 
-    def info(self, msg):
+    def info(self, msg, level=""):
         self.events.append(("info", msg))
 
 
@@ -959,7 +961,7 @@ class Agent:
                 res = self.hooks.run("UserPromptSubmit", {"prompt": user_text})
                 blocked = feedback(res)
                 if blocked:
-                    self.ui.info(_("a hook blocked the message: {reason}", reason=blocked))
+                    self.ui.info(_("a hook blocked the message: {reason}", reason=blocked), "warn")
                     self._turn_blocked = True
                     return ""
                 extra.append(context(res))
@@ -1211,7 +1213,7 @@ class Agent:
                 self.messages.append({"role": "assistant", "content": partial + " [" + _("stopped") + "]"})
                 self.ui.stream_end(partial, "")
             self._repair_after_interrupt()
-            self.ui.info(_("stopped"))
+            self.ui.info(_("stopped"), "warn")
             return final
         except AllProvidersFailed as e:
             self.ui.stream_end("", "")
@@ -1222,7 +1224,7 @@ class Agent:
             # from it); in the main chat the phone showed it as a second, raw red note (#1034), so there it goes to
             # the log only and the notice keeps the raw text in its details block.
             if self.is_child:
-                self.ui.info(str(e))
+                self.ui.info(str(e), "err")
             else:
                 log.info("turn stopped: %s", e)
             # Each model's failure as a sentence with what to do, the raw lines whole in a folded block. They used to
@@ -1443,7 +1445,7 @@ class Agent:
         (_error, see router.clean_messages)."""
         self.halted = True
         if self.is_child or self.role == "voice":
-            self.ui.info(explain.strip_details(text))  # a plain line: the folded details block would show as tags
+            self.ui.info(explain.strip_details(text), "err")  # a plain line: the folded details block would show as tags
             return ""
         try:
             msg: dict[str, Any] = {"role": "assistant", "content": text, "_notice": True}
@@ -1653,7 +1655,7 @@ class Agent:
                     p.write_bytes(data)
                 restored.append(path)
             except OSError as e:
-                self.ui.info(_("could not restore: {path} ({error})", path=path, error=e))
+                self.ui.info(_("could not restore: {path} ({error})", path=path, error=e), "err")
         m = self.messages[msg_index]
         text = m.get("_display") or (m["content"] if isinstance(m["content"], str) else
                                      next((p.get("text", "") for p in m["content"] if p.get("type") == "text"), ""))
@@ -1947,7 +1949,7 @@ class Agent:
                     where = persist_allow(self.ctx.cwd, rule)
                     self.ui.info(_("permanent permission added: {rule} ({where})", rule=rule, where=where))
                 except OSError as e:
-                    self.ui.info(_("could not write the permanent permission ({error}); allowed for this session", error=e))
+                    self.ui.info(_("could not write the permanent permission ({error}); allowed for this session", error=e), "warn")
                     self.permissions.always_allow.add(name)
             elif ans not in ("y", "p"):
                 self._log_outward(tool, args, summary, "rejected")
@@ -2412,7 +2414,7 @@ class Agent:
                                                                            max(120000, self.compact_at * 2)):]},
                 ], max_tokens=summary_tokens, cache={"mode": "none"})
             except AllProvidersFailed as e:
-                self.ui.info(_("summarizing failed: {error}", error=explain.one_line(list(e.errors))))  # #1034
+                self.ui.info(_("summarizing failed: {error}", error=explain.one_line(list(e.errors))), "err")  # #1034
                 return False
             summary = (res.text or "").strip()
         self.cache_breaks.expect("conversation summarised")
@@ -2421,7 +2423,7 @@ class Agent:
             # The model returned tool-call text or a copy of the transcript instead of a summary (11 November: "<tool
             # calls>…" and "-> git({…}) [tool] …" were accepted as the summary, and ALICE forgot what the task was). Such a
             # "summary" must not replace the conversation: the user's requests and the last answer are kept verbatim.
-            self.ui.info(_("the model could not produce a valid summary; the user's requests and the latest state were kept verbatim"))
+            self.ui.info(_("the model could not produce a valid summary; the user's requests and the latest state were kept verbatim"), "warn")
             summary = _clip(_fallback_summary(old), summary_tokens * 3)  # fit the narrow model's share for the summary
         if self.on_compact is not None:
             try:

@@ -94,7 +94,7 @@ class SubUI:
         self.sub.last = f"{name} {summary}".strip()[:160]
         self.changed()
 
-    def info(self, msg: str) -> None:
+    def info(self, msg: str, level: str = "") -> None:
         if any(w in msg for w in ("adım limiti", "hiçbir model", "step limit", "No model for the")):
             self.sub.last = msg.splitlines()[0][:160]
             self.changed()

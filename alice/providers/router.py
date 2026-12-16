@@ -35,6 +35,7 @@ from urllib.parse import urlsplit
 
 from alice.config import Config, ProviderConfig, alice_home
 from alice.i18n import _
+from alice.notes import Note
 from alice.mediatype import fix_messages, is_type_mismatch
 from alice.providers import context, menu, ranking, thinking
 from alice.providers.anthropic_api import THINKING_KEY
@@ -1276,7 +1277,7 @@ class Router:
                 others = [f for f in failed if f.rpartition(" (")[0] != ref]
                 if others:
                     # The UI shows this as a note: which model failed, and who took over.
-                    msg = _("{role}: {failed} failed, switched to {ref}", role=role, failed=", ".join(others[-3:]), ref=ref)
+                    msg = Note(_("{role}: {failed} failed, switched to {ref}", role=role, failed=", ".join(others[-3:]), ref=ref), "warn")
                     self.on_event(msg)
                     self._log(msg)
                 if self.last_ref.get(role) != ref and not role.startswith(("team:", "council:")):  # the panel shows this
@@ -1295,7 +1296,7 @@ class Router:
             wait_limit = max(self.max_wait, 60.0) if is_pinned else self.max_wait
             if waits and min(waits) <= wait_limit and attempts <= max_attempts:
                 w = min(waits) + 0.5
-                self.on_event(_("all models are busy, waiting {s} s", s=f"{w:.0f}"))
+                self.on_event(Note(_("all models are busy, waiting {s} s", s=f"{w:.0f}"), "warn"))
                 self.sleep(w)
                 continue
             gone = [r for r in chosen if r in self.dead_models]
@@ -1305,7 +1306,7 @@ class Router:
                 # turn goes on with the automatic order; the note says why.
                 self.role_overrides.pop(role, None)
                 self._forget_pin(role, gone[0])
-                msg = _("{ref} is not offered by your accounts; switched to Automatic", ref=gone[0])
+                msg = Note(_("{ref} is not offered by your accounts; switched to Automatic", ref=gone[0]), "warn")
                 self.on_event(msg)
                 self._log(msg)
                 chain = [r for r in self.chain(role) if r not in gone]

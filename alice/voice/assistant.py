@@ -209,8 +209,8 @@ class VoiceUI:
             return "n"
         return "y" if self.ask(_("Do you approve this: {summary}?", summary=summary[:120])) else "n"
 
-    def info(self, msg: str) -> None:
-        self._inner("info", msg)
+    def info(self, msg: str, level: str = "") -> None:
+        self._inner("info", msg, level)
 
 
 # A short reaction to a bare "Alice". The same "Efendim?" every time sounded robotic: each one differs,

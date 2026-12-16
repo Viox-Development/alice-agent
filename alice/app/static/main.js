@@ -42,13 +42,13 @@ const handlers = {
   permission_done: onPermissionDone,
   ask_choice: onChoice,
   ask_choice_done: onChoiceDone,
-  info: (ev) => addNote(ev.text, /hata|başarısız|cevap veremedi|başlatılamadı|error|failed|could not/i.test(ev.text) ? "err" :
-    /durduruldu|limit/i.test(ev.text) ? "warn" : ""),
+  // The server says how a note reads (#1120), so the colour does not depend on the interface language.
+  info: (ev) => addNote(ev.text, ev.level === "err" || ev.level === "warn" ? ev.level : ""),
   route: (ev) => {
     const m = ev.text.match(/^brain -> (.+)$/);
     if (m) { applyStatus({ model: m[1] }); return; }
     // Model switches and provider errors: show which model was skipped and why.
-    if (!/^(fast|vision) -> /.test(ev.text)) addNote(ev.text, /hata|geçildi|meşgul|atlandı|error|switched|busy|skipped/i.test(ev.text) ? "warn" : "");
+    if (!/^(fast|vision) -> /.test(ev.text)) addNote(ev.text, ev.level === "warn" ? "warn" : "");
   },
 };
 // Always keep the working indicator at the bottom.

@@ -170,7 +170,7 @@ def test_ask_region_paths(fake_server, monkeypatch):
 
     monkeypatch.setattr(quick, "select_region", broken)
     qb.ask_region()
-    assert qb.state.bus.events == [{"type": "info", "text": "could not select an area: tkinter yok"}] and urls == []
+    assert qb.state.bus.events == [{"type": "info", "level": "err", "text": "could not select an area: tkinter yok"}] and urls == []
     monkeypatch.setattr(quick, "select_region", lambda: None)  # Esc
     qb.ask_region()
     assert urls == []

@@ -59,6 +59,18 @@ def open_file(path: Path) -> None:
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+
+KIND_PROMPT = """A desktop assistant keeps two kinds of standing requests.
+task: do something at a given time or on a schedule ("every morning at 9 summarize my mail", "remind me tomorrow at 10").
+rule: watch for something and tell the user when it happens ("tell me when the build fails", "let me know if the price drops").
+The request may be in any language. Reply with one word, task or rule, for this request: {text}"""
+
+
+def sentence_kind(text: str, router) -> str:
+    """task or rule for one typed sentence, decided by the fast model in whatever language the sentence is in."""
+    res = router.chat("fast", [{"role": "user", "content": KIND_PROMPT.format(text=text)}], temperature=0, max_tokens=5)
+    return "task" if "task" in (res.text or "").strip().lower() else "rule"
+
 class Automations:
     def __init__(self, router: Any, cfg: Any = None, rules_path: Path | None = None, tasks_path: Path | None = None):
         self.router, self.cfg = router, cfg
@@ -119,6 +131,22 @@ class Automations:
             return fn(d)
         except (ValueError, TypeError, KeyError, OSError) as e:  # OSError: a rule, task or feeds file can't be written
             return {"ok": False, "error": str(e) or type(e).__name__}
+
+    # ------------------------------------------------------------------ one sentence, either kind
+    def _parse(self, d: dict[str, Any]) -> dict[str, Any]:
+        """A sentence typed into one box: the model says whether it is a task (do something at a time or on a schedule)
+        or a rule (tell me when something happens), so it works in any language (#1120). The answer carries kind."""
+        from alice.providers.router import AllProvidersFailed
+
+        text = str(d.get("text", "")).strip()
+        if not text:
+            return {"ok": False, "error": _("empty")}
+        try:
+            kind = sentence_kind(text, self.router)
+        except AllProvidersFailed as e:
+            return {"ok": False, "error": _failed(e)}
+        out = self._task_parse(d) if kind == "task" else self._rule_parse(d)
+        return {**out, "kind": kind}
 
     # ------------------------------------------------------------------ rules
     def _rule_parse(self, d: dict[str, Any]) -> dict[str, Any]:

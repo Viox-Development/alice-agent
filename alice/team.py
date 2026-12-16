@@ -2037,7 +2037,7 @@ class MemberUI:
         self.text, self.think, self.tool = "", "", ""  # the answer is now in the conversation; the live box closes
         self._live(force=True)
 
-    def info(self, msg: str) -> None:
+    def info(self, msg: str, level: str = "") -> None:
         # The notices follow the interface language (router/agent _()), so both languages are recognised.
         if any(w in msg for w in ("adım limiti", "Adım sınırına", "step limit")):
             self.member.limit_hit = True

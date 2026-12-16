@@ -360,7 +360,7 @@ class CallManager:
                 reply = ""
                 self._say(c, _("Something went wrong, could you say that again?"), turn)
                 self._log_error("turn", e)
-                self.publish({"type": "info", "text": _("Call: ALICE could not answer: {reason}", reason=describe(e))})
+                self.publish({"type": "info", "level": "err", "text": _("Call: ALICE could not answer: {reason}", reason=describe(e))})
             finally:
                 chat.queued = False
             sp = box.pop("s", None)
@@ -502,11 +502,11 @@ class CallManager:
                     self._log_error("live", e)
                     # The phone shows what happened and what comes next; the exception text stays in voice.log.
                     if fails >= 3 or limited(e):
-                        self.publish({"type": "info", "text": _("Live call voice stopped: {reason} The call goes on "
+                        self.publish({"type": "info", "level": "warn", "text": _("Live call voice stopped: {reason} The call goes on "
                                                                 "with the normal voice.", reason=describe(e))})
                         self._fallback(c)
                         return
-                    self.publish({"type": "info", "text": _("Live call voice: {reason} Reconnecting…",
+                    self.publish({"type": "info", "level": "warn", "text": _("Live call voice: {reason} Reconnecting…",
                                                             reason=describe(e))})
                     time.sleep(0.5)
             try:

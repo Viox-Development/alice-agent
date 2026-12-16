@@ -29,6 +29,7 @@ from typing import Any, Callable
 from alice import __version__
 from alice.config import LOADED_ENV_KEYS, Config, alice_home
 from alice.i18n import _
+from alice.notes import Note
 from alice.tools.base import DANGER, EXEC, READ, WRITE, Tool, ToolContext, ToolError, ToolResult
 
 # Trace for swallowed errors: silent by default, visible with `logging.basicConfig(level=logging.DEBUG)`.
@@ -317,7 +318,7 @@ def load_mcp(config: Config, emit: Callable[[str], None] = lambda s: None) -> tu
             found = [t for t in srv.list_tools() if _valid_spec(t)]
             made = [MCPTool(srv, t) for t in found]
         except Exception as e:  # noqa: BLE001 - one broken server or setting must not stop ALICE from starting
-            emit(_("MCP '{name}' could not start: {e}", name=name, e=e))
+            emit(Note(_("MCP '{name}' could not start: {e}", name=name, e=e), "err"))
             if srv is not None:
                 srv.close()
             continue

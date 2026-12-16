@@ -69,6 +69,7 @@ body.dm .dm-working { padding: 14px 0 6px; font-size: 14px; color: var(--dm-text
 @keyframes dm-shim { to { background-position: -200% 0; } }
 body.dm #msgs > .note { font-size: 13px; color: var(--dm-text-2); padding: 8px 0; text-align: start; background: none; border: 0; }
 body.dm #msgs > .note.err { color: var(--dm-red); }
+body.dm #msgs > .note.warn { color: var(--at-yellow); }
 /* tool steps: Duet's step list, not a card */
 body.dm #msgs .steps { margin: 10px 0 2px; border: 0; background: none; border-radius: 0; padding: 0; }
 body.dm #msgs .steps-h { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 0; background: none; border: 0;

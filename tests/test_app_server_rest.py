@@ -339,7 +339,8 @@ def test_assistant_actions_trust_rules_and_connect_gmail(state, monkeypatch):
     assert state.assistant_action("dance", {}) == {"ok": False, "error": "unknown action: dance"}
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "client-0000")
     infos = []
-    monkeypatch.setattr(state.chat.ui, "info", lambda s: infos.append(s))
+    levels = []
+    monkeypatch.setattr(state.chat.ui, "info", lambda s, level="": (infos.append(s), levels.append(level)))
     accounts = iter([("me@example.com", None), (None, RuntimeError("no browser"))])
 
     def connect(acc, emit):
@@ -353,6 +354,7 @@ def test_assistant_actions_trust_rules_and_connect_gmail(state, monkeypatch):
     assert _wait(lambda: infos == ["Gmail connected: school (me@example.com)"])
     state.assistant_action("gmail_connect", {"account": "work"})
     assert _wait(lambda: len(infos) == 2) and infos[1] == "Gmail could not connect (work): no browser"
+    assert levels == ["", "err"]  # #1120: the failure says it failed, in any language
 
 
 def test_a_voice_sample_that_cant_be_made_and_an_unknown_voice(state, monkeypatch):

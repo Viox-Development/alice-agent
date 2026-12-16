@@ -419,7 +419,7 @@ def test_live_call_falls_back_to_a_normal_call_when_quota_runs_out(setup, monkey
     assert not done["end"]
     c = state.calls.call
     assert not c.live and c.rt is None and len(made[0].firsts) == 1  # no retry after a quota error
-    assert {"type": "info", "text": "Live call voice stopped: the usage limit or quota is reached; it resets on its own. "
+    assert {"type": "info", "level": "warn", "text": "Live call voice stopped: the usage limit or quota is reached; it resets on its own. "
             "The call goes on with the normal voice."} in seen
     system = c.chat.agent.messages[0]["content"]
     assert call.call_prompt(False) in system and call.call_prompt(True) not in system
