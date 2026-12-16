@@ -1892,11 +1892,12 @@ const _dRunCommandMain = runCommand;
 // eslint-disable-next-line no-func-assign
 runCommand = async function (text) {
   const c = String(text).slice(1).split(" ")[0].toLowerCase();
-  if ((c === "clear" || c === "new") && dOnMain()) {
+  // /new on Everything gives Everything the new chat. /clear empties Everything itself, so it stays main as it is.
+  if (c === "new" && dOnMain()) {
     if (!(await newChat())) return true;  // newChat said why; Everything stays as it was
     await dSetMain(S.status.session, true);
     drawSessions();
-    toast(c === "clear" ? _("Conversation cleared") : _("New chat"));
+    toast(_("New chat"));
     return true;
   }
   return _dRunCommandMain(text);

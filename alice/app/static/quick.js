@@ -47,7 +47,7 @@ function setImage(b64) {
   if (b64) $("#attach img").src = "data:image/png;base64," + b64;
 }
 
-const PAGE_COMMANDS = ["help", "clear", "new", "compact", "mode", "plan", "model", "think", "rewind", "usage", "cwd",
+const PAGE_COMMANDS = ["help", "new", "compact", "mode", "plan", "model", "think", "rewind", "usage", "cwd",
   "tools", "mcp", "memory"];
 async function send(text) {
   text = (text ?? q.value).trim();
@@ -55,6 +55,13 @@ async function send(text) {
   if (busy) { setStatus(_("the previous job is still running (Esc stops it)")); return; }
   // The ALICE window's own commands (/clear, /mode...) work there; sent from here they came back "unknown command".
   const cmd = (text.match(/^\/([\w-]+)/) || [])[1];
+  if (cmd && cmd.toLowerCase() === "clear") {  // the chat in front is emptied in place, as /clear does in the window
+    const r = await api("/api/clear", {});
+    if (!r || !r.ok) { addErr((r && r.error) || _("Could not clear the conversation")); return; }
+    out.innerHTML = ""; out.hidden = true;
+    q.value = ""; autosize();
+    return;
+  }
   if (cmd && PAGE_COMMANDS.includes(cmd.toLowerCase())) {
     addErr(_("/{name} works in the ALICE window", { name: cmd.toLowerCase() }));
     return;
