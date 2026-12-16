@@ -1510,6 +1510,38 @@ class AppState:
         sess.set_meta(sid, title="", pinned=False, auto_title="")
         return {"ok": True}
 
+    def clear_session(self, sid: str = "") -> dict[str, Any]:
+        """/clear: empty this chat in place. Its messages, the model's context, the summarized archive, rewind
+        checkpoints and usage go; its id, folder, permission mode, model choice and a name the user gave it stay. Before
+        (Dec 16), /clear opened a new empty chat and the one it was typed in kept everything."""
+        sid = sid or self.chat.sid
+        if not self._SID_RX.fullmatch(sid or ""):
+            return {"ok": False, "error": _("this chat is not open")}
+        with self._chats_lock:
+            chat = self.find_chat(sid)
+            if chat is not None and (chat.busy or chat.working or shell.pending(chat.ctx)):
+                return {"ok": False, "error": _("stop the current job first")}
+            if chat is not None:
+                agent = chat.agent
+                agent.reset()
+                agent.stats = {k: 0 for k in agent.stats}
+                agent.usage_models, agent.usage_tools = {}, {}
+                agent.checkpoints = {}
+                for k in ("subagents", "subagent_ids", "workflows", "workflow_budget"):
+                    chat.ctx.state.pop(k, None)
+                chat.started = time.time()
+                chat._ckpt_sig = (0, 0)
+        sess.archive_path(sid).unlink(missing_ok=True)
+        sess.checkpoints_path(sid).unlink(missing_ok=True)
+        sess.set_meta(sid, auto_title="")  # the next first request names it again; a name the user gave stays
+        if chat is not None:
+            chat.save()
+            chat._titled = False
+        elif (sess.sessions_dir() / f"{sid}.json").exists():  # a saved chat that isn't open: its file is emptied
+            sess.save(sid, [{}], sess.saved_cwd(sid) or self.ctx.cwd)
+        self.bus.publish({"type": "cleared", "sid": sid})  # every page showing this chat empties it
+        return {"ok": True, "sid": sid}
+
     def new_session(self) -> str | None:
         """New chat. Returns error text if any."""
         with self._chats_lock:
@@ -4368,6 +4400,11 @@ def make_handler(state: AppState):
                     state.publish_status()
                     return self._json({"ok": True, **state.status()})
                 # Switching chats does not stop running work: that chat continues in background (see Chat).
+                if p == "/api/clear":  # /clear: the chat it was typed in is emptied in place (sid: the phone's chat)
+                    r = state.clear_session(str(d.get("sid") or ""))
+                    if not r["ok"]:
+                        return self._json(r, 409)
+                    return self._json({**r, **state.status()})
                 if p == "/api/new":
                     if d.get("detached"):  # phone: new chat should not change the PC screen
                         return self._json({"ok": True, "sid": sess.new_session_id(), **state.status()})

@@ -625,7 +625,7 @@ function dmChannelSheet() {
     setTimeout(() => name.focus(), 50);
   });
 }
-// /clear and /new on Everything give Everything a fresh chat. The computer is told: its next status named the old
+// /new on Everything gives Everything a fresh chat (/clear empties Everything in place and needs nothing here). The computer is told: its next status named the old
 // chat as main, and the phone went back to it.
 const _dmNewChat = newChat;
 // eslint-disable-next-line no-func-assign
