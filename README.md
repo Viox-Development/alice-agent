@@ -370,12 +370,12 @@ runs on Windows, Linux and macOS in CI.
 | Command sandbox | low integrity | bubblewrap | sandbox-exec |
 | UI elements by ID (`ui_elements` / `ui_act`) | ✅ UI Automation | ✅ AT-SPI (needs PyGObject: `sudo apt install python3-gi gir1.2-atspi-2.0`) | ✅ Accessibility API |
 | Reflex screen OCR | ✅ | ✅ Tesseract | ✅ Tesseract |
-| On-screen HUD | ✅ | ✅ X11 with a compositing window manager; not on Wayland without XWayland ([#444](https://github.com/Viox-Development/alice-agent/issues/444)) | ❌ ([#444](https://github.com/Viox-Development/alice-agent/issues/444)) |
+| On-screen HUD | ✅ | ✅ X11 with a compositing window manager; not on Wayland without XWayland | ✅ AppKit |
 | Global shortcuts / quick bar | ✅ | ✅ X11; on Wayland bind a desktop shortcut to `alice quick --open` | ✅ (needs the Accessibility permission) |
 | PC control (lock, sleep, brightness), Wi-Fi, foreground app modes, now playing | ✅ | ✅ ([docs/guide/home.md](docs/guide/home.md)) | ✅ |
 | Microphone-in-use detection, Steam integration | ✅ | ✅ | ✅ |
 | Time machine (encrypted screen history) | ✅ | ✅ OS keyring | ✅ OS keyring |
-| Installer and app menu shortcut | ✅ (`ALICE-Setup.exe`) | ✅ (`install.sh`, tested in CI) | `install.sh` and `ALICE.app`; no package yet ([#445](https://github.com/Viox-Development/alice-agent/issues/445)) |
+| Installer and app menu shortcut | ✅ (`ALICE-Setup.exe`) | ✅ (`install.sh`, tested in CI; `ALICE-x86_64.AppImage`) | ✅ (`ALICE-macOS.dmg`, unsigned) |
 | Flight-sim integration (DCS, War Thunder) | ✅ | ❌ | ❌ |
 
 Bringing Linux and macOS closer to Windows is tracked in
