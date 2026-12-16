@@ -2087,6 +2087,8 @@ function dChatBack(part) {
     const one = oneRow();
     const narrow = dCmpNarrow(host, trail);
     if (box) box.classList.toggle("d-cmp-stack", narrow);
+    // the pills sit beside the mic in the buttons' own row: that row's parent carries the narrow mark for their rules
+    if (trail.parentElement) trail.parentElement.classList.toggle("d-cmp-tight", narrow);
     if (one && !narrow) { host.removeAttribute("data-stacked"); return; }
     host.setAttribute("data-stacked", "");
     host.style.setProperty("--cmp-lead-w", "0px");

@@ -426,9 +426,9 @@ body { color: var(--d-text); }
    the line under it; the buttons give up their names before they run past the box */
 #composer.d-cmp-stack [style*="--cmp-lead-w"] > div:first-child { padding-inline-start: 6px; }
 #composer.d-cmp-stack [data-cds-part="actions-trailing"] { max-width: calc(100% - 44px) !important; }
-#composer.d-cmp-stack .d-pills { overflow: hidden; flex: 0 1 auto; }
-#composer.d-cmp-stack .d-pill { flex: 0 1 auto; min-width: 28px; }
-#composer.d-cmp-stack .d-pill .cds-btn-label { flex-shrink: 1; width: auto; min-width: 0; overflow: hidden; }
+#composer .d-cmp-tight .d-pills { overflow: hidden; flex: 0 1 auto; }
+#composer .d-cmp-tight .d-pill { flex: 0 1 auto; min-width: 28px; }
+#composer .d-cmp-tight .d-pill .cds-btn-label { flex-shrink: 1; width: auto; min-width: 0; overflow: hidden; }
 /* the plan bar over the composer: an unfinished plan is work under way, so its ring takes the working colour */
 .pb-ring .fg { stroke: var(--at-tint-blue); }
 /* tool steps: Duet's step list (as in a task's steps): a quiet status mark, the step in plain text, its detail grey */
