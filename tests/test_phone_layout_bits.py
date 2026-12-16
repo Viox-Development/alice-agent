@@ -19,10 +19,13 @@ def test_markdown_outside_the_chat_gets_the_chat_prose_look():
     # the chat's prose classes plus Duet's Prose marker, which brings list bullets and table lines back
     assert '" dm-prose"' in fn and 'dataset.cds = "Prose"' in fn
     # every md() drawn outside the chat goes through it: task answer, suggestion, brief card
-    for cls in ("dm-task-ans", "dm-brief-prose"):
-        assert re.search(rf'dmProse\("{cls}"\)', js)
-        assert f'el("div", "{cls}")' not in js
-    assert len(re.findall(r'dmProse\("dm-task-ans"\)', js)) == 2
+    assert re.search(r'dmProse\("dm-brief-prose"\)', js)
+    assert 'el("div", "dm-brief-prose")' not in js
+    # the task answer and the suggestion's prompt live in dm-work.js since #1094, both through dmwAnswer
+    work = (STATIC / "dm-work.js").read_text(encoding="utf-8")
+    assert re.search(r'function dmwAnswer\(text\) \{\n  const a = dmProse\("dmw-answer"\)', work)
+    assert 'el("div", "dmw-answer")' not in work
+    assert len(re.findall(r"dmwAnswer\(", work)) >= 3
     # wide code and tables scroll inside the box instead of pushing the page
     # (not the chat's .dm-a class: the chat strips its box's padding and background with !important)
     assert re.search(r"body\.dm \.dm-prose pre \{[^}]*overflow-x: auto", css)

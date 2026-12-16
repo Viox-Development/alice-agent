@@ -1931,68 +1931,7 @@ window.addEventListener("keydown", (e) => {
 }, true);
 $("#paletteBtn").addEventListener("click", (e) => { e.stopImmediatePropagation(); openFind(); }, true);
 
-/* ================================================================== "This chat" = Duet's task detail */
-// Duet's pane shows a piece of work as its task page: the title big, what it is about, a state line, then the steps
-// (done ones folded behind "N previous steps", each with its tick or its ring). "This chat" is the work of this chat,
-// so its Plan tab is drawn that way; every empty state in the pane is Duet's plain two lines, and the files ALICE
-// changed are Duet's cards.
-DUET.planOpen = false;
-function dRing(kind) {
-  const ring = dClone("tplTaskRow").querySelector('svg[data-part="task-state-icon"]').cloneNode(true);
-  ring.setAttribute("class", "size-4 shrink-0 " + (D_RING[kind] || "text-secondary"));
-  const arc = ring.querySelectorAll("circle")[1];
-  if (arc) arc.setAttribute("stroke-dasharray", kind === "run" ? "0.3 1" : "0 1");
-  return ring;
-}
-function dPlanSteps() {
-  const body = $("#panelBody");
-  const items = parseTodo(S.todo);
-  if (!body || !items.length) return;
-  const done = items.filter((i) => i.state === "done").length;
-  const s = (S.sessions || []).find((x) => x.id === S.status.session);
-  const page = el("div", "d-plan flex flex-col gap-md");
-  page.appendChild(el("p", "m-0 text-title text-primary d-plan-title", (s && s.title) || _("This chat")));
-  const meta = el("span", "flex flex-wrap d-plan-meta");
-  const working = S.busy && done < items.length;
-  meta.appendChild(dMeta(working ? _("Working") : done === items.length ? _("Done") : _("Waiting"),
-    working ? "text-tint-blue" : done === items.length ? "text-tint-green" : ""));
-  meta.appendChild(dMeta(_("{done} of {n} steps", { done, n: items.length })));
-  page.appendChild(meta);
-  const box = el("div", "flex flex-col");
-  const ul = el("ul", "flex flex-col text-body text-secondary d-plan-steps");
-  // the steps already done, but the last one, fold behind Duet's "N previous steps"
-  const lastDone = items.map((i) => i.state).lastIndexOf("done");
-  const folded = Math.max(0, lastDone);
-  if (folded > 0) {
-    const btn = dClone("tplStepsBtn");
-    const lab = btn.querySelector(".text-footnote");
-    if (lab) lab.lastChild.textContent = _("{n} previous steps", { n: folded });
-    btn.setAttribute("aria-expanded", String(DUET.planOpen));
-    const ic = btn.querySelector('[data-cds="Icon"]');
-    if (ic && DUET.planOpen) ic.style.transform = "rotate(90deg)";
-    btn.addEventListener("click", () => { DUET.planOpen = !DUET.planOpen; dPlanSteps(); });
-    box.appendChild(btn);
-  }
-  items.forEach((it, i) => {
-    if (i < folded && !DUET.planOpen) return;
-    const li = dClone("tplStepLi");
-    const t = li.querySelector(".text-footnote");
-    if (t) t.textContent = it.text;
-    const res = li.querySelector('[data-part="step-result"]');
-    if (res) res.remove();
-    const sr = li.querySelector(".sr-only");
-    if (sr) sr.textContent = (it.state === "done" ? _("Done") : it.state === "doing" ? _("Working") : _("Waiting")) + ": " + it.text;
-    if (it.state !== "done") {
-      const ic = li.querySelector('[data-cds="Icon"]');
-      if (ic) ic.replaceWith(dRing(it.state === "doing" ? "run" : "idle"));
-      if (t) t.classList.add(it.state === "doing" ? "text-primary" : "text-secondary");
-    }
-    ul.appendChild(li);
-  });
-  box.appendChild(ul);
-  page.appendChild(box);
-  body.replaceChildren(page);
-}
+/* ================================================================== the pane's empty states */
 // ALICE's empty states (icon, bold line, text) become Duet's two plain lines
 function dEmptyDuet(root) {
   for (const e of root.querySelectorAll(".p-empty:not(.d-empty-duet)")) {
@@ -2007,7 +1946,6 @@ const _dRenderPanel = renderPanel;
 renderPanel = function () {
   _dRenderPanel();
   if (!PREFS.panel) return;
-  if (PREFS.tab === "plan") dPlanSteps();
   dEmptyDuet($("#panel"));
 };
 new MutationObserver(() => dEmptyDuet($("#panel"))).observe($("#panel"), { childList: true, subtree: true });
@@ -2177,72 +2115,11 @@ const _dShowWorking = showWorking;
 // eslint-disable-next-line no-func-assign
 showWorking = function (label) { _dShowWorking(label || _("Working")); };
 
-/* ================================================================== "This chat" = one Duet task page */
-// Duet's pane has no tab row: a piece of work is one page (title, what it is about, the state line, the steps, then
-// cards). ALICE's extra views of a chat (changed files, context, browser, pull requests, subagents) are the page's
-// cards; a card opens its page under Duet's "‹" row, and "‹" comes back to the chat's page.
+/* ================================================================== "This chat" = one page */
+// The pane has no tab row: the open chat is one page (side.js draws it, #1094). ALICE's extra views of a chat (changed
+// files, context, browser, pull requests, subagents) are rows on that page; a row opens its view under the "‹" row,
+// and "‹" comes back to the chat's page.
 const D_CHAT_PARTS = ["changes", "context", "browser", "prs", "agents"];
-function dChatTitle() {
-  const s = (S.sessions || []).find((x) => x.id === S.status.session);
-  return (s && s.title) || _("This chat");
-}
-function dChatAbout() {
-  const turns = $$("#messages .turn-ai");
-  for (let i = turns.length - 1; i >= 0; i--) {
-    const t = turns[i].textContent.replace(/\s+/g, " ").trim();
-    if (t) return t.length > 260 ? t.slice(0, 257).trimEnd() + "…" : t;
-  }
-  return "";
-}
-function dChatCard(part, title, sub, extra) {
-  const b = el("button", "d-chat-card");
-  b.type = "button";
-  b.dataset.part = part;
-  const txt = el("span", "d-chat-card-t");
-  txt.append(el("span", "text-body text-primary", title), el("span", "text-footnote text-secondary", sub));
-  b.appendChild(txt);
-  if (extra) b.appendChild(extra);
-  b.appendChild(svg(IC.fwd, "d-svg d-chat-card-go"));
-  b.addEventListener("click", () => openPanel(part));
-  return b;
-}
-function dChatPage() {
-  const body = $("#panelBody");
-  const page = el("div", "d-plan d-chat-page flex flex-col gap-md");
-  page.appendChild(el("p", "m-0 text-title text-primary d-plan-title", dChatTitle()));
-  const about = dChatAbout();
-  if (about) page.appendChild(el("p", "m-0 text-body text-primary d-chat-about", about));
-  const items = parseTodo(S.todo);
-  const done = items.filter((i) => i.state === "done").length;
-  const meta = el("span", "flex flex-wrap d-plan-meta");
-  meta.appendChild(dMeta(S.busy ? _("Working") : items.length && done < items.length ? _("Waiting") : _("Done"),
-    S.busy ? "text-tint-blue" : items.length && done < items.length ? "" : "text-tint-green"));
-  if (items.length) meta.appendChild(dMeta(_("{done} of {n} steps", { done, n: items.length })));
-  page.appendChild(meta);
-  body.replaceChildren(page);
-  if (items.length) {
-    // dPlanSteps draws the steps into the pane's body: draw them, then keep them under this page's head
-    dPlanSteps();
-    const steps = body.querySelector(".d-plan:not(.d-chat-page) .d-plan-steps");
-    const box = steps && steps.parentElement;
-    body.replaceChildren(page);
-    if (box) page.appendChild(box);
-  }
-  const cards = el("div", "d-chat-cards flex flex-col gap-sm");
-  const { a, d, n } = changeTotals();
-  const nums = el("span", "d-chat-card-n text-footnote");
-  if (n) nums.append(el("span", "a", `+${a}`), el("span", "d", `−${d}`));
-  cards.appendChild(dChatCard("changes", n ? _("{n} files changed", { n }) : _("Changes"),
-    n ? _("Undo them file by file") : _("No file changed in this chat yet"), n ? nums : null));
-  const st = S.status;
-  const win = st.ctx_window || st.ctx_limit || 0;
-  const pct = win ? Math.min(100, Math.round((100 * (st.ctx_tokens || 0)) / win)) : 0;
-  cards.appendChild(dChatCard("context", _("Context"), win ? _("{pct}% used · {used} / {all} tokens", { pct, used: fmtTok(st.ctx_tokens || 0), all: fmtTok(win) }) : _("How much of the model's memory this chat uses")));
-  cards.appendChild(dChatCard("browser", _("Browser"), _("What ALICE's browser shows, live")));
-  cards.appendChild(dChatCard("prs", _("Pull requests"), _("The working folder's open pull requests")));
-  cards.appendChild(dChatCard("agents", _("Subagents"), _("The agents this chat started, and your custom agents")));
-  page.appendChild(cards);
-}
 const D_PART_TITLE = () => ({ changes: _("Changes"), context: _("Context"), browser: _("Browser"), prs: _("Pull requests"), agents: _("Subagents") });
 function dChatBack(part) {
   let row = $("#dChatBack");
@@ -2288,8 +2165,7 @@ function dChatBack(part) {
     return _dPaneShow(tab);
   };
 }
-// opened with the pane already on (ui.js drew its old tab before this file ran): start on the chat's page
-if (PREFS.panel) { PREFS.tab = "plan"; renderPanel(); }
+// dChatPage, the page itself, is drawn by side.js (#1094), which also opens it when the pane starts open
 
 /* ================================================================== the composer's trailing buttons take their room
    Duet's own script writes --cmp-trail-w (the width of the model / effort / mode / mic buttons at the end of the box) so
@@ -2758,111 +2634,6 @@ dTaskMenu = function (anchor, r) {
   return dTaskMenuBase(anchor, r);
 };
 
-// The task page
-const dTaskPageWork = taskPage;
-// eslint-disable-next-line no-func-assign
-taskPage = function (r) {
-  const out = dTaskPageWork(r);
-  if (r && r.work) dWorkPage(r);
-  else if (r && r.suggestion) dSuggestPage(r);
-  return out;
-};
-function dWorkMetaRow(r, w) {
-  const row = $("#tpOvMetaRow");
-  row.replaceChildren(dMeta(r.meta[0], D_RING[r.kind]));
-  if (w.updated) row.appendChild(dMeta(_("updated {ago}", { ago: dAgo(w.updated) })));
-  const link = el("button", "d-link text-footnote", _("Open the chat"));
-  link.addEventListener("click", () => { closeTaskPage(); resume(w.id); });
-  const m = dMeta("");
-  m.lastElementChild.replaceWith(link);
-  row.appendChild(m);
-}
-function dWorkPage(r) {
-  const w = r.work;
-  dWorkMetaRow(r, w);
-  const h = WORK_HIST[w.id];
-  if (h && h.updated === w.updated) return dWorkFill(r, h.items);
-  $("#tpOvBody").textContent = w.summary || "";
-  api("/api/history?sid=" + encodeURIComponent(w.id)).then((x) => {
-    const items = Array.isArray(x) ? x : (x && x.messages) || [];
-    WORK_HIST[w.id] = { updated: w.updated, items };
-    if (DUET.pageTask === r.key) dWorkFill(r, items);
-  });
-}
-function dWorkFill(r, items) {
-  const w = r.work;
-  const ask = items.find((it) => it.type === "user");
-  $("#tpOvBody").textContent = ask ? String(ask.text || "").split("\n")[0].slice(0, 400) : w.summary || "";
-  // steps: what the task did, the last one open, the others behind "N previous steps"
-  const tools = items.filter((it) => it.type === "tool");
-  const steps = $("#tpSteps");
-  steps.replaceChildren();
-  const box = $("#tpStepsBox");
-  for (const b of box.querySelectorAll(".d-steps-more")) b.remove();
-  const folded = Math.max(0, tools.length - 1);
-  if (folded) {
-    const btn = dClone("tplStepsBtn");
-    btn.classList.add("d-steps-more");
-    const lab = btn.querySelector(".text-footnote");
-    if (lab) lab.lastChild.textContent = _("{n} previous steps", { n: folded });
-    btn.setAttribute("aria-expanded", String(!!DUET.workStepsOpen));
-    const ic = btn.querySelector('[data-cds="Icon"]');
-    if (ic && DUET.workStepsOpen) ic.style.transform = "rotate(90deg)";
-    btn.addEventListener("click", () => { DUET.workStepsOpen = !DUET.workStepsOpen; dWorkFill(r, items); });
-    steps.before(btn);
-  }
-  tools.forEach((it, i) => {
-    if (i < folded && !DUET.workStepsOpen) return;
-    const li = dClone("tplStepLi");
-    const t = li.querySelector(".text-footnote");
-    if (t) t.textContent = verbFor(it.name)[0] + (it.summary ? " · " + String(it.summary).slice(0, 140) : "");
-    const res = li.querySelector('[data-part="step-result"]');
-    if (res) res.remove();
-    const sr = li.querySelector(".sr-only");
-    if (sr) sr.textContent = (it.is_error ? _("Failed") : _("Done")) + ": " + (t ? t.textContent : "");
-    steps.appendChild(li);
-  });
-  box.hidden = !tools.length;
-  // the answer, the files it sent, then "Mark as done"
-  const extra = $("#tpExtra");
-  extra.replaceChildren();
-  const answers = items.filter((it) => it.type === "assistant" && it.text);
-  const last = answers[answers.length - 1];
-  if (last) {
-    const sheet = el("div", "d-task-answer");
-    sheet.appendChild(renderMd(last.text));
-    extra.appendChild(sheet);
-  }
-  const files = tools.flatMap((it) => it.files || []);
-  if (files.length) extra.appendChild(fileCards(files));
-  if (r.kind !== "run") {
-    const done = el("button", "btn primary", _("Mark as done"));
-    done.prepend(svg(IC.check));
-    done.addEventListener("click", () => dWorkDone(w).then(() => closeTaskPage()));
-    extra.appendChild(done);
-    dDuetBtn(done);
-  }
-}
-function dSuggestPage(r) {
-  const g = r.suggestion;
-  $("#tpOvBody").textContent = g.why || "";
-  $("#tpOvMetaRow").replaceChildren(dMeta(_("Suggested")), dMeta(_("added {ago}", { ago: dAgo(g.ts) })));
-  $("#tpStepsBox").hidden = true;
-  const extra = $("#tpExtra");
-  extra.replaceChildren();
-  const plan = el("div", "d-task-answer");
-  plan.appendChild(renderMd(g.prompt));
-  extra.appendChild(plan);
-  const row = el("div", "d-task-acts");
-  const go = el("button", "btn primary", _("Start"));
-  go.addEventListener("click", () => dSuggestion(g, "accept"));
-  const no = el("button", "btn", _("Not now"));
-  no.addEventListener("click", () => dSuggestion(g, "dismiss").then(() => closeTaskPage()));
-  row.append(go, no);
-  extra.appendChild(row);
-  dDuetBtn(go);
-  dDuetBtn(no);
-}
 // The page's top bar: the check marks the task done, the chat icon opens its chat; the reply goes to the task's chat
 {
   const top = (id, fn) => { const b = $(id); if (b) b.addEventListener("click", (e) => { const r = paneRows().find((x) => x.key === DUET.pageTask); if (r && (r.work || r.suggestion)) { e.stopImmediatePropagation(); fn(r); } }, true); };

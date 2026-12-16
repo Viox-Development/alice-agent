@@ -16,14 +16,14 @@ def test_activity_opens_its_own_page_with_the_computer_events():
     # the menu row calls the page, it no longer sets a Tasks tab that renderBell doesn't know
     assert re.search(r'item\("hist", _\("Activity"\), dmActivity\);', js)
     assert 'DM.tasksTab = "events"' not in js
-    fn = js[js.index("function dmActivity()"):js.index("function dmSuggestPage(")]
+    fn = js[js.index("function dmActivity()"):js.index("DM.pcSeg = ")]
     assert 'show("bell")' in fn and 'popAll("bell")' in fn
     assert 'push("bell", _("Activity")' in fn and "drawEvents(body, false)" in fn and "entry.refresh" in fn
 
 
 def test_tasks_list_falls_back_to_all_for_a_tab_it_does_not_know():
     js = _js()
-    bell = js[js.index("renderBell = function ()"):js.index("function dmWorkPage(")]
+    bell = js[js.index("renderBell = function ()"):js.index("function dmArchived()")]
     tabs = re.search(r'if \(!\[([^\]]*)\]\.includes\(DM\.tasksTab\)\) DM\.tasksTab = "all";', bell)
     assert tabs
     known = set(re.findall(r'"(\w+)"', tabs.group(1)))

@@ -321,68 +321,6 @@ renderBell = function () {
   if (later.length) { ul.appendChild(dmSec(_("Can wait"), later.length)); later.forEach((li) => ul.appendChild(li)); }
   if (!now.length && !later.length) none(DM.tasks ? _("No tasks yet. Give ALICE a job; work that takes more than one answer shows up here.") : "…");
 };
-function dmTaskPage(x) {
-  push("bell", x.name || _("Task"), (body) => {
-    const p = el("div", "dm-task");
-    if (x.responsibility || x.description) p.appendChild(el("p", "dm-task-body", x.responsibility || x.description));
-    const meta = [x.when, x.last_run ? _("updated {ago}", { ago: rel(x.last_run) }) : ""].filter(Boolean).join(" · ");
-    if (meta) p.appendChild(el("p", "dm-task-meta", meta));
-    if (x.last_error || x.last_result) p.appendChild(el("p", "dm-task-res" + (x.last_error ? " err" : ""), x.last_error || x.last_result));
-    const acts = el("div", "dm-acts");
-    acts.appendChild(btn("dm-btn dm-btn-p", _("Run now"), async () => {
-      const r = await api("/api/tasks/action", { action: "run", id: x.id });
-      toast(r && r.ok !== false ? _("started") : (r && r.error) || _("didn't work"));
-      dmLoadTasks();
-    }));
-    acts.appendChild(btn("dm-btn", x.enabled === false ? _("Resume") : _("Pause"), async () => {
-      const r = await api("/api/tasks/action", { action: "enable", id: x.id, enabled: x.enabled === false });
-      toast(r && r.ok !== false ? (x.enabled === false ? _("running again") : _("paused")) : (r && r.error) || _("didn't work"));
-      pop("bell");
-      dmLoadTasks();
-    }));
-    p.appendChild(acts);
-    body.appendChild(p);
-  }, _("Tasks"));
-}
-// a task's page: the request, "N steps", the last answer, the files it sent, Mark as done, Open the chat, a reply box
-function dmWorkPage(w) {
-  push("bell", w.title || _("Task"), async (body) => {
-    const p = el("div", "dm-task");
-    body.appendChild(p);
-    const run = w.state === "running", done = w.state === "done";
-    p.appendChild(el("p", "dm-task-meta", [run ? _("Working") : done ? _("Done") : _("Ready for review"), w.updated ? _("updated {ago}", { ago: rel(w.updated) }) : ""].filter(Boolean).join(" · ")));
-    const x = await api("/api/history?sid=" + encodeURIComponent(w.id));
-    const items = Array.isArray(x) ? x : (x && x.messages) || [];
-    const ask = items.find((it) => it.type === "user");
-    if (ask) p.appendChild(el("p", "dm-task-body", String(ask.text || "").split("\n")[0].slice(0, 400)));
-    const tools = items.filter((it) => it.type === "tool");
-    if (tools.length) p.appendChild(el("p", "dm-task-meta", _("{n} steps", { n: tools.length })));
-    const answers = items.filter((it) => it.type === "assistant" && it.text);
-    const last = answers[answers.length - 1];
-    if (last) { const a = dmProse("dm-task-ans"); a.innerHTML = md(last.text); p.appendChild(a); }
-    const files = tools.flatMap((it) => it.files || []);
-    if (files.length) p.appendChild(dmFileCards(files));
-    const acts = el("div", "dm-acts");
-    if (done) acts.appendChild(btn("dm-btn dm-btn-p", _("Mark as not done"), async () => { if (await dmWorkAct("unarchive", { id: w.id }, _("Marked as not done"))) pop("bell"); }));
-    else if (!run) acts.appendChild(btn("dm-btn dm-btn-p", _("Mark as done"), async () => { if (await dmWorkAct("archive", { id: w.id }, _("Marked as done"))) pop("bell"); }));
-    acts.appendChild(btn("dm-btn", _("Open the chat"), () => { pop("bell"); dmResume(w.id); }));
-    p.appendChild(acts);
-    const reply = el("textarea", "dm-task-reply");
-    reply.rows = 1;
-    reply.placeholder = _("Reply to the task");
-    const send = btn("dm-btn", _("Send"), async () => {
-      const v = reply.value.trim();
-      if (!v) return;
-      const r = await api("/api/send", { text: v, sid: w.id });
-      if (!r || !r.ok) return toast((r && r.error) || _("Could not send"));
-      reply.value = "";
-      toast(_("Sent to the task"));
-    });
-    const row = el("div", "dm-task-replyrow");
-    row.append(reply, send);
-    p.appendChild(row);
-  }, _("Tasks"));
-}
 // the tasks marked done, newest first; each opens its page, where "Mark as not done" brings it back
 function dmArchived() {
   dmDrawer(false);
@@ -414,42 +352,8 @@ function dmActivity() {
     drawEvents(body, false);
   }, _("Tasks"));
 }
-function dmSuggestPage(g) {
-  push("bell", g.title, (body) => {
-    const p = el("div", "dm-task");
-    p.appendChild(el("p", "dm-task-meta", [_("Suggested"), g.ts ? _("added {ago}", { ago: rel(g.ts) }) : ""].filter(Boolean).join(" · ")));
-    if (g.why) p.appendChild(el("p", "dm-task-body", g.why));
-    const a = dmProse("dm-task-ans");
-    a.innerHTML = md(g.prompt || "");
-    p.appendChild(a);
-    const acts = el("div", "dm-acts");
-    acts.appendChild(btn("dm-btn dm-btn-p", _("Start"), async () => { if (await dmWorkAct("accept", { id: g.id }, _("Started as a task"))) { pop("bell"); DM.tasksTab = "all"; renderBell(); } }));
-    acts.appendChild(btn("dm-btn", _("Not now"), async () => { if (await dmWorkAct("dismiss", { id: g.id })) pop("bell"); }));
-    p.appendChild(acts);
-    body.appendChild(p);
-  }, _("Tasks"));
-}
-// a job ALICE runs with an agent team: the goal, one row per agent, then the team's own view
-function dmTeamPage(pr) {
-  push("bell", pr.title || _("Task"), (body) => {
-    const p = el("div", "dm-task");
-    if (pr.goal) p.appendChild(el("p", "dm-task-body", pr.goal));
-    p.appendChild(el("p", "dm-task-meta", [_("{n} agents", { n: (pr.members || []).length }), pr.updated ? _("updated {ago}", { ago: rel(pr.updated) }) : ""].filter(Boolean).join(" · ")));
-    const ul = el("ul", "dm-list m-0 list-none flex flex-col gap-0.5 p-0");
-    for (const m of pr.members || []) {
-      const kind = m.status === "running" ? "run" : m.status === "failed" ? "err" : m.status === "done" ? "ready" : m.status === "review" ? "needs" : "idle";
-      const st = { done: _("Done"), stopped: _("Stopped"), running: _("Working"), failed: _("Failed"), review: _("Ready for review") }[m.status] || m.status;
-      ul.appendChild(dmRow(m.name, "", st, kind, "", () => {}));
-    }
-    p.appendChild(ul);
-    const acts = el("div", "dm-acts");
-    acts.appendChild(btn("dm-btn", _("Open the team"), () => { pop("bell"); show("proj"); openProject(pr); }));
-    p.appendChild(acts);
-    body.appendChild(p);
-  }, _("Tasks"));
-}
-
-/* Create (the capsule's third tab) is in dm-create.js. */
+/* A task's, a suggestion's, a scheduled task's and a team's pages, and This chat, are in dm-work.js (#1094).
+   Create (the capsule's third tab) is in dm-create.js. */
 
 /* ================================================================== the disc: the computer, then the sessions
    The disc used to open one long column with everything in it: the sessions, this chat's settings, then the computer's

@@ -1,0 +1,149 @@
+"use strict";
+/* The rules both side pages share, on the desktop (side.js) and on the phone (dm-work.js): which title a chat shows,
+   the short summary under it, the state chip, the step timeline and the order to walk through tasks in. Kept apart
+   from the drawing so the two screens cannot drift apart again (#1094), and pure so tests run it in node. */
+
+/* pure:start (tests run this part in node) */
+// The state a page shows: a key the CSS tints, and its label.
+const WV_STATES = {
+  run: () => _("Working"),
+  needs: () => _("Needs you"),
+  review: () => _("Ready for review"),
+  stopped: () => _("Stopped before the end"),
+  wait: () => _("Waiting for the usage limit"),
+  done: () => _("Done"),
+  idle: () => _("Idle"),
+  paused: () => _("Paused partway"),
+  suggested: () => _("Suggested"),
+};
+function wvStateLabel(key) { return (WV_STATES[key] || WV_STATES.idle)(); }
+
+// The open chat's title. The main chat (Everything) is shown as Everything: its stored title was made once from its
+// very first request and says nothing about the chat weeks later ("Draw me a cat", #1094). A name the user gave a
+// chat wins; a session shows its own title; a chat not in the list yet is "This chat".
+function wvChatTitle(row, mainId) {
+  const r = row || {};
+  if (r.main || (mainId && r.id === mainId)) return { title: _("Everything"), kicker: _("Main chat") };
+  if (r.channel) return { title: String((r.channel && r.channel.name) || r.title || _("Channel")), kicker: _("Channel") };
+  const t = String(r.title || "").trim();
+  return { title: t || _("This chat"), kicker: r.task ? _("Task chat") : _("Session") };
+}
+
+// A short, readable summary from a reply or a request written in markdown: code, tables, headings' marks, links'
+// targets, list bullets and emphasis go; the first sentences up to `max` characters stay, cut at a word.
+function wvSummary(text, max) {
+  const lim = max || 220;
+  let s = String(text || "");
+  s = s.replace(/```[\s\S]*?(```|$)/g, " ").replace(/`([^`]*)`/g, "$1");
+  s = s.split("\n").filter((ln) => !/^\s*\|/.test(ln) && !/^\s*[-*_]{3,}\s*$/.test(ln)).join("\n");
+  s = s.replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
+  s = s.replace(/^\s{0,3}#{1,6}\s+/gm, "").replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, "").replace(/^\s*>\s?/gm, "");
+  s = s.replace(/(\*\*|__)(.*?)\1/g, "$2").replace(/(^|[\s(])[*_]([^*_\n]+)[*_](?=[\s).,!?:;]|$)/g, "$1$2");
+  s = s.replace(/\s+/g, " ").trim();
+  if (s.length <= lim) return s;
+  // whole sentences if they fit, else a cut at the last space
+  const sentences = s.match(/[^.!?…]+[.!?…]+(?=\s|$)/g) || [];
+  let out = "";
+  for (const x of sentences) {
+    if ((out + x).length > lim) break;
+    out += x;
+  }
+  out = out.trim();
+  if (out.length >= lim * 0.45) return out;
+  const cut = s.slice(0, lim - 1);
+  const sp = cut.lastIndexOf(" ");
+  return (sp > lim * 0.6 ? cut.slice(0, sp) : cut).replace(/[\s,;:.-]+$/, "") + "…";
+}
+
+// The open chat's state: working, waiting for an answer, steps left with nothing running, finished steps, or idle.
+function wvChatState(o) {
+  const x = o || {};
+  const items = x.items || [];
+  const done = items.filter((i) => i.state === "done").length;
+  if (x.needs) return "needs";
+  if (x.busy) return "run";
+  if (items.length && done < items.length) return "paused";
+  if (items.length) return "done";
+  return "idle";
+}
+
+// A task chat's state from its /api/work row: how its last turn ended decides between ready and stopped.
+function wvTaskState(w) {
+  const t = w || {};
+  if (t.suggestion) return "suggested";
+  if (t.state === "running") return "run";
+  if (t.state === "done" || t.archived) return "done";
+  if (t.outcome === "limit") return "wait";
+  if (["error", "denied", "step_limit", "budget"].includes(t.outcome)) return "stopped";
+  if (t.outcome === "stopped") return "paused";
+  return "review";
+}
+
+// The timeline: every step with its state, the current one marked; the finished ones before the last finished one
+// fold behind "N earlier steps" unless `open`. Steps are {text, state} with state "done", "doing", "error" or "".
+function wvSteps(steps, open) {
+  const all = (steps || []).map((s, i) => ({ text: String(s.text || ""), state: s.state || "", i }));
+  let cur = all.findIndex((s) => s.state === "doing");
+  if (cur < 0) cur = all.findIndex((s) => s.state === "");
+  const lastDone = all.map((s) => s.state === "done" || s.state === "error").lastIndexOf(true);
+  // the last finished step stays in view, above the current one (a current step before it keeps itself in view)
+  const anchor = cur >= 0 && cur < lastDone ? cur : lastDone;
+  const fold = open ? 0 : Math.max(0, anchor);
+  return {
+    folded: fold, total: all.length, current: cur,
+    done: all.filter((s) => s.state === "done").length,
+    shown: all.slice(fold).map((s) => Object.assign(s, { current: s.i === cur })),
+  };
+}
+
+// The steps a task chat took, from its history: each tool call is a step, an error marks it, and the last one is
+// still going while the task runs.
+function wvToolSteps(items, running, label) {
+  const tools = (items || []).filter((it) => it && it.type === "tool");
+  const name = label || ((it) => String(it.name || ""));
+  return tools.map((it, i) => {
+    const head = name(it);
+    const sum = String(it.summary || "").replace(/\s+/g, " ").trim().slice(0, 140);
+    const state = it.is_error ? "error" : running && i === tools.length - 1 ? "doing" : "done";
+    return { text: sum ? head + " · " + sum : head, state };
+  });
+}
+
+// A plan as the plan tool writes it ("[x] done", "[~] doing", "[ ] to do"), as steps.
+function wvParsePlan(text) {
+  const out = [];
+  for (const line of String(text || "").split("\n")) {
+    const m = line.match(/^\s*\[( |~|x|X)\]\s*(.*)$/);
+    if (m) out.push({ state: /x/i.test(m[1]) ? "done" : m[1] === "~" ? "doing" : "", text: m[2].trim() });
+  }
+  return out;
+}
+// What a chat's history says, for its page: its last plan, its first request and its last answer.
+function wvFromHistory(items) {
+  const list = items || [];
+  let plan = [], ask = "", answer = "";
+  for (const it of list) {
+    if (!it) continue;
+    if (it.type === "tool" && it.name === "todo_write" && !it.is_error) {
+      const p = wvParsePlan(it.text);
+      if (p.length) plan = p;
+    } else if (it.type === "user" && !ask && it.text) ask = String(it.text);
+    else if (it.type === "assistant" && it.text) answer = String(it.text);
+  }
+  return { plan, ask, answer };
+}
+// A task's steps: its plan when it wrote one (what it set out to do), else the tools it ran.
+function wvTaskSteps(items, running, label) {
+  const plan = wvFromHistory(items).plan;
+  if (plan.length) return plan;
+  return wvToolSteps((items || []).filter((it) => !(it && it.name === "todo_write")), running, label);
+}
+
+// Where a task sits in the list and its neighbours, for "3 of 18" and the arrows.
+function wvNav(keys, key) {
+  const list = keys || [];
+  const i = list.indexOf(key);
+  if (i < 0) return { index: 0, total: list.length, prev: null, next: null };
+  return { index: i + 1, total: list.length, prev: i > 0 ? list[i - 1] : null, next: i < list.length - 1 ? list[i + 1] : null };
+}
+/* pure:end */

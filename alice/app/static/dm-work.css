@@ -1,0 +1,75 @@
+/* The phone's task pages and This chat (dm-work.js, #1094), in ALICE Atelier's design language: every colour, radius,
+   size and motion comes from atelier.css (docs/DESIGN.md). What is here is only what these pages add: the kind line
+   over the title, the line of facts, the step timeline, the task walker, the reply row and the card in Sessions.
+   The same pieces as the desktop's side.css, at the phone's sizes. */
+
+body.dm .dmw-scroll { display: flex; flex-direction: column; gap: var(--at-s-4); padding: var(--at-s-2) var(--at-s-4) 40px; }
+body.dm .dmw-part > .at-sec { margin-top: 0; }
+
+/* ================================================================== the hero */
+body.dm .dmw-kicker { margin: 0; font-size: var(--at-fs-tiny); font-weight: 500; letter-spacing: .04em;
+  color: color-mix(in srgb, var(--k, var(--at-tint-gray)) 72%, var(--at-text)); }
+body.dm .dmw-title, body.dm .dmw-sum { overflow-wrap: anywhere; }
+body.dm .dmw-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: var(--at-s-3); }
+body.dm .dmw-fact { font-size: var(--at-fs-small); color: var(--at-text-2); }
+body.dm .dmw-fact + .dmw-fact::before { content: "·"; margin-inline-end: 10px; }
+body.dm .dmw-acts { display: flex; flex-wrap: wrap; gap: var(--at-s-2); margin-top: var(--at-s-4); }
+body.dm .dmw-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+body.dm .dmw-chip[data-state="run"] .dmw-dot { animation: dmw-breathe 1.6s ease-in-out infinite; }
+@keyframes dmw-breathe { 50% { opacity: .35; transform: scale(.7); } }
+
+/* ================================================================== the timeline */
+body.dm .dmw-tl { display: flex; flex-direction: column; gap: var(--at-s-1); }
+body.dm .dmw-fold { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; height: 32px; padding: 0 12px 0 8px; border: 0;
+  border-radius: var(--at-r-full); background: var(--at-ghost); color: var(--at-text-2); font: inherit; font-size: var(--at-fs-small); }
+body.dm .dmw-fold > .at-i { width: 14px; height: 14px; transform: rotate(90deg); transition: transform var(--at-fast) var(--at-ease); }
+body.dm .dmw-fold[aria-expanded="true"] > .at-i { transform: rotate(-90deg); }
+body.dm .dmw-steps { margin: 0; padding: 0; list-style: none; }
+body.dm .dmw-step { position: relative; display: flex; align-items: flex-start; gap: var(--at-s-3); padding: 6px 0 12px; }
+body.dm .dmw-step:not(:last-child)::before { content: ""; position: absolute; inset-inline-start: 11px; top: 30px; bottom: -4px; width: 2px;
+  border-radius: 1px; background: var(--at-line); }
+body.dm .dmw-step[data-state="done"]:not(:last-child)::before { background: color-mix(in srgb, var(--at-tint-green) 45%, var(--at-line)); }
+body.dm .dmw-mark { position: relative; z-index: 1; width: 24px; height: 24px; flex: none; display: grid; place-items: center; box-sizing: border-box;
+  border-radius: 50%; border: 2px solid var(--at-line); background: var(--at-surface); color: var(--at-text-2); }
+body.dm .dmw-mark > .at-i { width: 14px; height: 14px; stroke-width: 2.4; }
+body.dm .dmw-step[data-state="done"] .dmw-mark { border-color: transparent; background: color-mix(in srgb, var(--at-tint-green) 22%, var(--at-surface));
+  color: color-mix(in srgb, var(--at-tint-green) 80%, var(--at-text)); }
+body.dm .dmw-step[data-state="error"] .dmw-mark { border-color: transparent; background: color-mix(in srgb, var(--at-tint-red) 22%, var(--at-surface)); color: var(--at-red); }
+body.dm .dmw-step[data-state="doing"] .dmw-mark { border-color: var(--at-tint-blue); border-top-color: transparent; animation: dmw-spin .9s linear infinite; }
+body.dm .dmw-step-t { flex: 1; min-width: 0; padding-top: 2px; font-size: var(--at-fs-row); line-height: 1.4; color: var(--at-text-2); overflow-wrap: anywhere; }
+body.dm .dmw-step[data-state="done"] .dmw-step-t { color: var(--at-text); }
+body.dm .dmw-step[aria-current="step"] .dmw-step-t { color: var(--at-text); font-weight: 500; }
+body.dm .dmw-step[data-state="error"] .dmw-step-t { color: var(--at-red); }
+@keyframes dmw-spin { to { transform: rotate(360deg); } }
+
+/* ================================================================== answer, actions, reply */
+body.dm .dmw-answer { margin: 0; padding: var(--at-s-3) var(--at-s-4); border-radius: var(--at-r-lg); background: var(--at-ghost);
+  font-size: var(--at-fs-row); line-height: 1.5; overflow-wrap: anywhere; }
+body.dm .dmw-answer.is-err { color: var(--at-red); }
+body.dm .dmw-answer > :first-child { margin-top: 0; }
+body.dm .dmw-answer > :last-child { margin-bottom: 0; }
+body.dm .dmw-foot { display: flex; flex-wrap: wrap; gap: var(--at-s-2); }
+body.dm .dmw-reply { display: flex; align-items: flex-end; gap: var(--at-s-2); }
+body.dm .dmw-reply-f { flex: 1; min-height: 40px; height: 40px; padding: 9px 12px; resize: none; }
+
+/* ================================================================== walking through the tasks */
+body.dm .dmw-nav { display: flex; align-items: center; justify-content: flex-end; gap: var(--at-s-1); }
+body.dm .dmw-nav .at-ib { width: 36px; height: 36px; }
+body.dm .dmw-nav .at-ib svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+body.dm .dmw-nav .at-ib:disabled { opacity: .35; background: none; }
+body.dm .dmw-pos { min-width: 56px; font-size: var(--at-fs-small); text-align: center; color: var(--at-text-2); font-variant-numeric: tabular-nums; }
+
+/* ================================================================== This chat, at the top of Sessions */
+body.dm .dmw-chathost { margin-bottom: var(--at-s-3); }
+body.dm .dmw-chatcard { display: flex; align-items: center; gap: var(--at-s-3); width: 100%; padding: 16px; text-align: start; font: inherit; cursor: pointer; }
+body.dm .dmw-chatcard-t { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+body.dm .dmw-chatcard-h { font-family: var(--at-font-serif); font-size: 20px; font-weight: 400; line-height: 1.25; overflow-wrap: anywhere; }
+body.dm .dmw-chatcard-s { font-size: var(--at-fs-small); line-height: 1.4; color: var(--at-text-2);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+body.dm .dmw-chatcard .dmw-facts { margin-top: var(--at-s-2); }
+body.dm .dmw-chatcard .at-chev { width: 16px; height: 16px; color: var(--at-text-2); }
+
+@media (prefers-reduced-motion: reduce) {
+  body.dm .dmw-chip[data-state="run"] .dmw-dot, body.dm .dmw-step[data-state="doing"] .dmw-mark { animation: none; }
+  body.dm .dmw-fold > .at-i { transition: none; }
+}
