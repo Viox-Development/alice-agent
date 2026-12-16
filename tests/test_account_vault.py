@@ -7,6 +7,7 @@ import sqlite3
 import pytest
 
 from alice.account import crypto
+from alice.account import devicelog as dl
 from alice.account import passwords as pw
 from alice.account import store as st
 from alice.account import vault as vt
@@ -106,6 +107,7 @@ class World:
         code = pw.totp_at(TOTP, int(self.clock.now // pw.TOTP_STEP))
         self.account, _ = self.store.create_account("hayat", PASSWORD, TOTP, code, self.phone.public, "Phone",
                                                     "phone", "a")
+        self.store.start_log(self.account, self.phone.device_id, dl.root(self.account, self.phone, "phone"))
         self.recovery = crypto.new_key()
         self.keys = {n: vt.new_key(n) for n in vt.VAULTS}
         wrapped = {"devices": {self.phone.device_id: self.wrap("devices", self.phone, "phone")},
@@ -113,7 +115,17 @@ class World:
                              st.SERVER: self.wrap("cloud", self.server, "server")}}
         self.store.create_vaults(self.account, self.phone.device_id, wrapped,
                                  {n: vt.recovery_wrap(k, self.account, self.recovery) for n, k in self.keys.items()},
-                                 vt.recovery_verifier(self.recovery))
+                                 vt.recovery_verifier(self.recovery), self.recovery_entry(self.recovery))
+
+    def entry(self, signer, action, device="", keys=None, kind="", by=None):
+        state = dl.replay(self.account, self.store.device_log(self.account))
+        return dl.sign(state, signer, by or signer.device_id, action, device, keys, kind)
+
+    def recovery_entry(self, recovery):
+        return self.entry(self.phone, "recovery", keys=crypto.recovery_signer(recovery).public)
+
+    def recovered(self, keys, recovery, kind="desktop"):
+        return self.entry(crypto.recovery_signer(recovery), "add", keys.device_id, keys.public, kind, by=dl.RECOVERY)
 
     def wrap(self, name, keys, kind, key=None):
         return vt.wrap_for(key or self.keys[name], self.account, keys.public, kind)
@@ -127,8 +139,8 @@ class World:
 
     def approve(self, keys):
         shown = self.store.request_approval(self.account, keys.device_id)
-        signature = self.phone.sign("device-approval", st.approval_message(self.account, keys.public))
-        self.store.approve(self.account, self.phone.device_id, keys.device_id, shown, signature)
+        self.store.approve(self.account, self.phone.device_id, keys.device_id, shown,
+                           self.entry(self.phone, "add", keys.device_id, keys.public, "desktop"))
         self.store.add_vault_keys(self.account, self.phone.device_id, keys.device_id,
                                   {n: self.wrap(n, keys, "desktop") for n in vt.VAULTS})
 
@@ -176,16 +188,18 @@ def test_the_vaults_need_exactly_their_holders(tmp_path):
     w.server, w.phone = crypto.DeviceKeys.generate(), crypto.DeviceKeys.generate()
     code = pw.totp_at(TOTP, int(w.clock.now // pw.TOTP_STEP))
     w.account, _ = w.store.create_account("hayat", PASSWORD, TOTP, code, w.phone.public, "Phone", "phone", "a")
+    w.store.start_log(w.account, w.phone.device_id, dl.root(w.account, w.phone, "phone"))
     w.keys = {n: vt.new_key(n) for n in vt.VAULTS}
     recovery = {n: b"r" for n in vt.VAULTS}
+    record = w.recovery_entry(crypto.new_key())
     with pytest.raises(st.AccountError, match="cloud"):  # the server missing from the cloud vault
         w.store.create_vaults(w.account, w.phone.device_id, {
             "devices": {w.phone.device_id: w.wrap("devices", w.phone, "phone")},
-            "cloud": {w.phone.device_id: w.wrap("cloud", w.phone, "phone")}}, recovery, bytes(32))
+            "cloud": {w.phone.device_id: w.wrap("cloud", w.phone, "phone")}}, recovery, bytes(32), record)
     with pytest.raises(st.AccountError, match="devices"):  # the server given the devices vault
         w.store.create_vaults(w.account, w.phone.device_id, {
             "devices": {w.phone.device_id: b"x", st.SERVER: b"x"},
-            "cloud": {w.phone.device_id: b"x", st.SERVER: b"x"}}, recovery, bytes(32))
+            "cloud": {w.phone.device_id: b"x", st.SERVER: b"x"}}, recovery, bytes(32), record)
     assert w.store.vault_generations(w.account) == {}
     w.store.close()
 
@@ -194,7 +208,7 @@ def test_a_server_device_never_gets_the_devices_vault_key(world):
     box = world.new_device(kind="server")
     shown = world.store.request_approval(world.account, box.device_id)
     world.store.approve(world.account, world.phone.device_id, box.device_id, shown,
-                        world.phone.sign("device-approval", st.approval_message(world.account, box.public)))
+                        world.entry(world.phone, "add", box.device_id, box.public, "server"))
     with pytest.raises(st.AccountError):
         world.store.add_vault_keys(world.account, world.phone.device_id, box.device_id, {"devices": b"x"})
 
@@ -204,7 +218,8 @@ def test_removing_a_device_forces_a_rotation_it_cant_follow(world):
                          vt.seal_item(world.keys["devices"], world.account, "openai", b"sk-1"))
     laptop = world.new_device()
     world.approve(laptop)
-    world.store.revoke(world.account, world.phone.device_id, laptop.device_id)
+    world.store.revoke(world.account, world.phone.device_id, laptop.device_id,
+                       world.entry(world.phone, "revoke", laptop.device_id))
     assert world.store.vault_generations(world.account)["devices"] == (1, True)
     with pytest.raises(st.AccountError, match="change first"):
         world.store.put_item(world.account, world.phone.device_id, "devices", "openai",
@@ -251,8 +266,14 @@ def test_the_recovery_key_approves_a_new_device_and_opens_the_vaults(world):
                          vt.seal_item(world.keys["devices"], world.account, "openai", b"sk-1"))
     laptop = world.new_device()
     with pytest.raises(st.AccountError, match="wrong"):
-        world.store.recovery_keys(world.account, laptop.device_id, vt.recovery_verifier(crypto.new_key()))
-    held = world.store.recovery_keys(world.account, laptop.device_id, vt.recovery_verifier(world.recovery))
+        world.store.recovery_keys(world.account, laptop.device_id, vt.recovery_verifier(crypto.new_key()),
+                                  world.recovered(laptop, world.recovery))
+    with pytest.raises(st.AccountError, match="wrong"):  # the right verifier, but an entry not signed by the code
+        world.store.recovery_keys(world.account, laptop.device_id, vt.recovery_verifier(world.recovery),
+                                  world.entry(laptop, "add", laptop.device_id, laptop.public, "desktop",
+                                              by=dl.RECOVERY))
+    held = world.store.recovery_keys(world.account, laptop.device_id, vt.recovery_verifier(world.recovery),
+                                     world.recovered(laptop, world.recovery))
     assert world.store.device(world.account, laptop.device_id).approved_by == "recovery"
     keys = {n: vt.recovery_unwrap(world.recovery, world.account, n, g, w) for n, (g, w) in held.items()}
     world.store.add_vault_keys(world.account, laptop.device_id, laptop.device_id,
@@ -267,7 +288,8 @@ def test_wrong_recovery_keys_are_limited(world):
         with pytest.raises(st.AccountError, match="wrong"):
             world.store.recovery_keys(world.account, laptop.device_id, vt.recovery_verifier(crypto.new_key()))
     with pytest.raises(st.AccountError, match="tomorrow"):
-        world.store.recovery_keys(world.account, laptop.device_id, vt.recovery_verifier(world.recovery))
+        world.store.recovery_keys(world.account, laptop.device_id, vt.recovery_verifier(world.recovery),
+                                  world.recovered(laptop, world.recovery))
 
 
 def test_the_server_keeps_only_a_hash_of_the_recovery_verifier(world, tmp_path):
@@ -281,8 +303,10 @@ def test_a_new_recovery_key_replaces_the_old_one(world):
     fresh = crypto.new_key()
     world.store.replace_recovery(world.account, world.phone.device_id,
                                  {n: vt.recovery_wrap(k, world.account, fresh) for n, k in world.keys.items()},
-                                 vt.recovery_verifier(fresh))
+                                 vt.recovery_verifier(fresh), world.recovery_entry(fresh))
     laptop = world.new_device()
     with pytest.raises(st.AccountError, match="wrong"):
-        world.store.recovery_keys(world.account, laptop.device_id, vt.recovery_verifier(world.recovery))
-    world.store.recovery_keys(world.account, laptop.device_id, vt.recovery_verifier(fresh))
+        world.store.recovery_keys(world.account, laptop.device_id, vt.recovery_verifier(world.recovery),
+                                  world.recovered(laptop, world.recovery))
+    world.store.recovery_keys(world.account, laptop.device_id, vt.recovery_verifier(fresh),
+                              world.recovered(laptop, fresh))
