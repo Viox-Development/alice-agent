@@ -3050,23 +3050,25 @@ async function showSettings(tab) {
     }
     pane.appendChild(tabs);
     if (tab === "general") {
-      pane.append(el("h2", "", _("General")));
-      pane.append(
-        setRow(_("Language / Dil"), [_("The language of the interface and ALICE's messages; translation is in progress and some text is still Turkish"),
-          voiceNote(S.status.language || "en")].filter(Boolean).join(" "),
+      pane.append(el("h2", "", _("General")),
+        el("p", "", _("How ALICE looks, how a chat works and how it stays up to date.")));
+      pane.append(el("div", "sec", _("Appearance")),
+        setRow(_("Language / Dil"), [_("The language of the interface and ALICE's messages"), voiceNote(S.status.language || "en")].filter(Boolean).join(" "),
           segmented(ALICE_LANGUAGES, S.status.language || "en",
             (v) => api("/api/features/action", { action: "lang", lang: v }).then((r) => { if (r && r.ok) { S.status.language = v; location.reload(); } }))),
-        setRow(_("Theme"), _("System follows the Windows light/dark setting"),
+        setRow(_("Theme"), _("System follows your computer's light or dark setting"),
           segmented([["system", _("System")], ["light", _("Light")], ["dark", _("Dark")]], PREFS.theme, (v) => setPref("theme", v))),
         setRow(_("Text size"), _("Size of the chat text"),
-          segmented([["small", _("Small")], ["normal", _("Normal")], ["large", _("Large")]], PREFS.size, (v) => setPref("size", v))),
+          segmented([["small", _("Small")], ["normal", _("Normal")], ["large", _("Large")]], PREFS.size, (v) => setPref("size", v))));
+      pane.append(el("div", "sec", _("Chat")),
+        setRow(_("Working folder"), S.status.cwd || "", (() => { const b = el("button", "btn", _("Change")); b.addEventListener("click", askCwd); return b; })()),
+        setRow(_("Permission mode"), (MODES[S.status.mode] || ["", ""])[1],
+          segmented(Object.entries(MODES).map(([k, [l]]) => [k, l]), S.status.mode, (v) => setMode(v))),
         setRow(_("Tool details"), _("Show command output and read files expanded (Ctrl+O)"),
           segmented([["0", _("Off")], ["1", _("On")]], PREFS.verbose ? "1" : "0", (v) => { if ((v === "1") !== PREFS.verbose) toggleVerbose(); })),
         setRow(_("Side panel"), _("Plan, changes and context (Ctrl+J)"),
-          segmented([["0", _("Off")], ["1", _("On")]], PREFS.panel ? "1" : "0", (v) => (v === "1" ? openPanel() : closePanel()))),
-        setRow(_("Permission mode"), (MODES[S.status.mode] || ["", ""])[1],
-          segmented(Object.entries(MODES).map(([k, [l]]) => [k, l]), S.status.mode, (v) => setMode(v))),
-        setRow(_("Working folder"), S.status.cwd || "", (() => { const b = el("button", "btn", _("Change")); b.addEventListener("click", askCwd); return b; })()),
+          segmented([["0", _("Off")], ["1", _("On")]], PREFS.panel ? "1" : "0", (v) => (v === "1" ? openPanel() : closePanel()))));
+      pane.append(el("div", "sec", _("Updates")),
         setRow(_("Updates"), _("Automatic: on start it pulls main from GitHub and opens with the latest version"),
           segmented([["auto", _("Automatic")], ["notify", _("Notify")], ["off", _("Off")]], S.status.update_mode || "auto",
             (v) => api("/api/update/mode", { mode: v }).then((r) => { if (r && r.ok) { S.status.update_mode = r.mode; toast(_("Update: ") + v); } }))),
