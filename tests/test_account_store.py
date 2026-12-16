@@ -341,14 +341,14 @@ def test_reads_from_other_threads_wait_for_a_write_to_finish(tmp_path):
     import threading
 
     s = st.AccountStore(tmp_path / "a.sqlite3", b"k" * 32)
-    errors: list[BaseException] = []
+    errors: list[Exception] = []
 
     def read():
         try:
             for _ in range(300):
                 s.account_id("nobody")
                 s.devices("acc_none")
-        except BaseException as e:  # noqa: BLE001 - collected for the assert below
+        except Exception as e:  # noqa: BLE001 - collected for the assert below
             errors.append(e)
 
     threads = [threading.Thread(target=read) for _ in range(4)]
