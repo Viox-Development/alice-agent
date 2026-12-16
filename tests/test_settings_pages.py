@@ -79,7 +79,7 @@ def test_notes_and_rules_build_their_sentences_whole():
     # a sentence glued from pieces can't be translated in the right order
     assert '+ _(" removed")' not in UI
     assert '_("The definitions are in ")' not in UI
-    for sel in ("pre.mem", ".chk", ".sched-wd", ".auto-preview", ".icon-btn"):
+    for sel in ("pre.mem", ".chk", ".sched-wd", ".auto-preview", ".icon-btn", ".acct-code", ".acct-qr"):
         assert re.search(r"#setRows (?::is\([^)]*)?" + re.escape(sel) + r"\b", CSS), sel
 
 

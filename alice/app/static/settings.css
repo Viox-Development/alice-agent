@@ -229,3 +229,9 @@
 #setRows .icon-btn:hover { background: var(--at-ghost-sel); color: var(--at-text); }
 #setRows .icon-btn.danger:hover { background: color-mix(in srgb, var(--at-red) 12%, transparent); color: var(--at-red); }
 #setRows .icon-btn svg { width: 16px; height: 16px; }
+
+/* Account: a code to copy or compare, the authenticator's picture, the button row under the form */
+#setRows .acct-code { margin: var(--at-s-2) 0; padding: 12px 14px; border: 0; border-radius: var(--at-r-lg); background: var(--at-ghost);
+  font: 500 15px/1.5 var(--at-font-mono); letter-spacing: .04em; color: var(--at-text); }
+#setRows .acct-qr { padding: 10px; border-radius: var(--at-r-lg); background: var(--at-surface); box-shadow: inset 0 0 0 1px var(--at-line); }
+#setRows .acct-form > .row { display: flex; justify-content: flex-end; margin-top: var(--at-s-3); }
