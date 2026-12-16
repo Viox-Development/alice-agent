@@ -41,8 +41,20 @@ def test_a_page_asks_for_its_data_in_parallel():
 
 
 def test_health_voice_usage_and_shortcuts_wear_the_design_language():
-    for sel in (".hl-tile", ".hl-list", ".hl-row", ".hl-fix", ".hl-prov", ".voice-grid", ".voice-card", ".vc-play",
-                ".enroll-steps", ".st-stat", ".st-bar", "kbd"):
+    for sel in (
+        ".hl-tile",
+        ".hl-list",
+        ".hl-row",
+        ".hl-fix",
+        ".hl-prov",
+        ".voice-grid",
+        ".voice-card",
+        ".vc-play",
+        ".enroll-steps",
+        ".st-stat",
+        ".st-bar",
+        "kbd",
+    ):
         assert re.search(r"#setRows (?::is\([^)]*)?" + re.escape(sel) + r"\b", CSS), sel
 
 
@@ -97,4 +109,4 @@ def test_feeds_and_the_sent_list_each_live_on_one_page():
     connect = UI[UI.index("function connectPane(") :]
     connect = connect[: connect.index("\n}\n")]
     assert "d.actions" not in connect and "for (const f of d.feeds" not in connect
-    assert 'showSettings(tab)' in connect and '"auto")' in connect and '"logs")' in connect
+    assert "showSettings(tab)" in connect and '"auto")' in connect and '"logs")' in connect
