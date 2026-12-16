@@ -381,7 +381,7 @@ class WakeGate:
         if self.idle_unload <= 0 or self._model is None or getattr(self, "_moving", False):
             return False
         now = time.monotonic() if now is None else now
-        if now - self.last_used < self.idle_unload or not self._lock.acquire(blocking=False):
+        if now < self.last_used + self.idle_unload or not self._lock.acquire(blocking=False):
             return False
         try:
             if self._model is None:

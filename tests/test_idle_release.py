@@ -184,6 +184,18 @@ def test_builtin_browser_closes_after_idle_and_touch_resets_the_clock(tmp_path, 
     assert bb.close_if_idle(bb.last_used + 10**6) is False  # not running
 
 
+def test_builtin_browser_idle_close_is_exact_at_the_boundary(tmp_path, monkeypatch):
+    # (541.312 + 600) - 541.312 is a hair under 600 in floating point, which made the test above fail on Windows,
+    # whose monotonic clock lands on values like this one (#1184).
+    bb = bbm.BuiltinBrowser(tmp_path / "profile")
+    stopped = []
+    monkeypatch.setattr(bb, "stop", lambda: stopped.append(1))
+    bb.proc = LiveProc()
+    bb.idle_close = 600
+    bb.last_used = 541.312
+    assert bb.close_if_idle(541.312 + 600) is True and stopped == [1]
+
+
 def test_builtin_browser_start_starts_the_idle_check_once(tmp_path, monkeypatch):
     bb = bbm.BuiltinBrowser(tmp_path / "profile")
     monkeypatch.setattr(bb, "running", lambda: True)  # already open: start() only marks the use

@@ -264,7 +264,7 @@ class BuiltinBrowser:
             return False
         with self._lock:
             now = time.monotonic() if now is None else now
-            if not self.running() or now - self.last_used < self.idle_close:
+            if not self.running() or now < self.last_used + self.idle_close:
                 return False
             self.stop()
             logger.info("built-in browser closed after %.0f s without use", now - self.last_used)
