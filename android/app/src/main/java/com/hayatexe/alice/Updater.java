@@ -100,6 +100,8 @@ final class Updater {
         JSONObject pc = null;
         Exception pcError = null;
         try {
+            // Over the ALICE account the APK would have to come through the tunnel: GitHub serves it instead.
+            if (Prefs.viaAccount(c)) throw new IOException("away from home: the update comes from GitHub");
             pc = new JSONObject(get(Prefs.base(c) + "/api/phone/app?refresh=1", Prefs.token(c), null, 60000));
         } catch (Exception e) {
             pcError = e;

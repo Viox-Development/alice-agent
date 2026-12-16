@@ -17,7 +17,6 @@ Works in a browser or Android WebView with Ed25519 and X25519 in WebCrypto, and 
 
   const subtle = root.crypto.subtle;
   const VERSION = 1;
-  const KEY_SIZE = 32;
   const NONCE_SIZE = 12;
   const enc = new TextEncoder();
   const PREFIX = enc.encode("ALICE-account-v1");

@@ -32,6 +32,7 @@ import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -49,6 +50,7 @@ public class MainActivity extends Activity {
     private static final int REQ_FILE = 11, REQ_MIC = 12, REQ_NOTIFY = 13, REQ_LIVE_MIC = 14;
 
     private WebView web;
+    private TunnelWeb tunnelWeb;
     private ValueCallback<Uri[]> fileCb;
     private SpeechRecognizer speech;
     private NativeMic mic;
@@ -86,8 +88,8 @@ public class MainActivity extends Activity {
     /** If opened from the QR code's http://ip:port/m?t=... or an alice://connect link, save the address. */
     private boolean handleLink(Intent i) {
         if (i == null || !Intent.ACTION_VIEW.equals(i.getAction()) || i.getData() == null) return false;
-        String before = Prefs.appUrl(this);
-        return Prefs.saveFromUrl(this, i.getData().toString()) && !before.equals(Prefs.appUrl(this));
+        String before = Prefs.lanUrl(this);
+        return Prefs.saveFromUrl(this, i.getData().toString()) && !before.equals(Prefs.lanUrl(this));
     }
 
     private void load(Intent i) {
@@ -128,7 +130,15 @@ public class MainActivity extends Activity {
         s.setTextZoom(100);
         s.setUserAgentString(s.getUserAgentString() + " ALICEApp/" + BuildConfigVersion.name(this));
         web.addJavascriptInterface(new Bridge(), "AliceNative");
+        tunnelWeb = new TunnelWeb(this);
+        web.addJavascriptInterface(tunnelWeb.bodies, "AliceTunnel");
         web.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                // Away from home over the ALICE account: the page's requests go to the PC through the tunnel.
+                return tunnelWeb.intercept(r, () -> ui.post(() -> showOffline(getString(R.string.account_unreachable))));
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();

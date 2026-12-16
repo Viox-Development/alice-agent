@@ -12,6 +12,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -361,6 +362,18 @@ public final class AccountClient {
             log = s;
             return s;
         }
+    }
+
+    /** The names the account's devices were given, by device id. Only for showing: the names aren't signed, so
+     *  which devices belong to the account always comes from the signed log (logState, computers). */
+    public Map<String, String> deviceNames() throws AccountError {
+        JSONArray devices = request("GET", "/v1/devices", null).optJSONArray("devices");
+        Map<String, String> names = new HashMap<>();
+        for (int i = 0; devices != null && i < devices.length(); i++) {
+            JSONObject d = devices.optJSONObject(i);
+            if (d != null && d.opt("name") instanceof String) names.put(d.optString("id"), d.optString("name"));
+        }
+        return names;
     }
 
     /** The account's PCs, from the signed log, with whether each is connected now. */

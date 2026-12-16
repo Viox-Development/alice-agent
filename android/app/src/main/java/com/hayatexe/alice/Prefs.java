@@ -25,12 +25,17 @@ final class Prefs {
     static String relay(Context c) { return sp(c).getString("relay", ""); }
     static String base(Context c) { String a = active; return a != null ? a : lan(c); }
     static boolean viaRelay(Context c) { String r = relay(c); return !r.isEmpty() && r.equals(active); }
+    /** Going through the ALICE account: signed, end-to-end encrypted, from anywhere (AccountHome). */
+    static boolean viaAccount(Context c) { return AccountHome.ORIGIN.equals(base(c)); }
 
-    /** Which address: the computer directly first (fast on the same network), otherwise the relay server.
-     *  Makes a network request: never called on the main thread. */
+    /** Which address: the computer directly first (fast on the same network), otherwise the ALICE account if the
+     *  phone is signed in to one, otherwise the relay server. Makes a network request: never on the main thread. */
     static String pick(Context c) {
         String lan = lan(c), relay = relay(c);
-        if (relay.isEmpty() || reachable(lan + "/api/state", token(c), 1500)) active = lan;
+        boolean account = AccountHome.ready(c);
+        if (!account && relay.isEmpty()) active = lan;
+        else if (!lan.isEmpty() && !token(c).isEmpty() && reachable(lan + "/api/state", token(c), 1500)) active = lan;
+        else if (account) active = AccountHome.ORIGIN;
         else active = relay;
         return active;
     }
@@ -50,7 +55,7 @@ final class Prefs {
         }
     }
     static String token(Context c) { return sp(c).getString("token", ""); }
-    static boolean configured(Context c) { return !base(c).isEmpty() && !token(c).isEmpty(); }
+    static boolean configured(Context c) { return (!lan(c).isEmpty() && !token(c).isEmpty()) || AccountHome.ready(c); }
 
     static boolean notifications(Context c) { return sp(c).getBoolean("notify", true); }
     static void setNotifications(Context c, boolean on) { sp(c).edit().putBoolean("notify", on).apply(); }
@@ -84,7 +89,15 @@ final class Prefs {
     static void clear(Context c) { sp(c).edit().remove("base").remove("token").remove("relay").apply(); active = null; }
 
     static String appUrl(Context c) {
+        if (viaAccount(c)) return AccountHome.ORIGIN + "/m";  // the PC adds the phone key itself
         String r = relay(c);
         return base(c) + "/m?t=" + Uri.encode(token(c)) + (r.isEmpty() ? "" : "&r=" + Uri.encode(r));
+    }
+
+    /** The address "alice phone" gave, as Setup shows it; empty when the phone only uses the ALICE account. */
+    static String lanUrl(Context c) {
+        if (lan(c).isEmpty() || token(c).isEmpty()) return "";
+        String r = relay(c);
+        return lan(c) + "/m?t=" + Uri.encode(token(c)) + (r.isEmpty() ? "" : "&r=" + Uri.encode(r));
     }
 }
