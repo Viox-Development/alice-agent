@@ -1021,6 +1021,12 @@ class Router:
                                                  str(self.config.agent.get("key_strategy") or "round-robin"))
         return self._clients[provider]
 
+    def client_with_key(self, provider: str, key: str) -> Any:
+        """A client of its own for one key, outside the pool, so a key can be tried before it is saved (#1147)."""
+        import dataclasses
+
+        return self._factory(dataclasses.replace(self.providers_cfg[provider], key_override=key))
+
     def key_status(self) -> dict[str, list[dict[str, Any]]]:
         """Key status of providers with more than one key (for the Anahtarlar (Keys) page in the UI)."""
         from alice.config import mask_secret
