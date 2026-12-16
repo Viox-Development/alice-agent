@@ -29,7 +29,7 @@ def test_day_and_weekday_both_restricted_match_either():
 
 def test_describe_day_and_month():
     text = Cron("30 7 15 6 *").describe()
-    assert "07:30" in text and "15" in text and "ay=6" in text
+    assert "07:30" in text and "15" in text and "June" in text
 
 
 # ----------------------------------------------------------- broken saved times

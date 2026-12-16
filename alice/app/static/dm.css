@@ -97,6 +97,10 @@ body.dm #chips .chip.warn { color: var(--dm-red); }
 body.dm #wfLine { display: flex; align-items: center; gap: 8px; width: 100%; margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--dm-line);
   border-radius: 12px; background: var(--dm-surface); font: inherit; font-size: 13px; color: var(--dm-text); text-align: start; }
 body.dm #go.dm-go-on { background: var(--dm-primary); color: var(--dm-on-primary); border-radius: 999px; }
+/* "Show me" on the voice tool of the day points at the microphone (#1178) */
+body.dm #go.dm-pulse { animation: dm-pulse 1s ease-in-out 4; border-radius: 999px; }
+@keyframes dm-pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--dm-primary) 35%, transparent); } }
+@media (prefers-reduced-motion: reduce) { body.dm #go.dm-pulse { animation: none; outline: 2px solid var(--dm-primary); } }
 body.dm #att:not([hidden]) { display: flex; gap: 6px; padding: 8px 8px 0; }
 body.dm #att span { position: relative; }
 body.dm #att img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; }

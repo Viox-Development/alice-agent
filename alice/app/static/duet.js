@@ -2636,9 +2636,14 @@ function dCardBtns(opts) {
   });
   return row;
 }
+// The card shows the choice at once (the core's card event may come late); a failed answer gives the buttons back
 async function dAnswerCard(card, choice) {
+  D_CHOICE[card.id] = choice;
+  const redraw = () => { const n = $(`#messages [data-card="${card.id}"]`); const m = cardNode(card); if (n && m) n.replaceWith(m); };
+  redraw();
   const r = await api("/api/feed/answer", { id: card.id, choice });
-  if (!r || r.ok === false) toast((r && r.error) || _("Didn't work"));
+  if (!r || r.ok === false) { delete D_CHOICE[card.id]; redraw(); toast((r && r.error) || _("Didn't work")); return false; }
+  return true;
 }
 
 function dBriefCard(card) {
@@ -2706,8 +2711,8 @@ function dToolCard(card) {
   else {
     const go = card.send ? _("Try it") : _("Show me");
     c.appendChild(dCardBtns([
-      [go, () => { D_CHOICE[card.id] = go; dAnswerCard(card, go); dToolGo(card); }, true],
-      [_("Not now"), () => { D_CHOICE[card.id] = _("Not now"); dAnswerCard(card, _("Not now")); }],
+      [go, () => { dAnswerCard(card, go); dToolGo(card); }, true],
+      [_("Not now"), async () => { if (await dAnswerCard(card, _("Not now"))) toast(_("Okay. There's a new one tomorrow")); }],
     ]));
   }
   wrap.appendChild(row2);

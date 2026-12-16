@@ -5,7 +5,7 @@ turned by the fast model into a cron expression and a task for ALICE, shown to t
 (~/.alice/tasks.json). The service runs the tasks that are due on every turn. A task missed while the computer
 was off is caught up once at startup if catch_up is on.
 
-Cron: "dakika saat gün ay haftanın_günü" (minute hour day month weekday); *, a-b, a,b, */n are supported. Weekday
+Cron: "minute hour day month weekday"; *, a-b, a,b, */n are supported. Weekday
 is 0-6 (0 = Sunday, 7 is also Sunday). If both day and weekday are restricted, matching either one is enough.
 """
 
@@ -56,8 +56,21 @@ def read_json_list(path: Path) -> list[Any] | None:
     return data if isinstance(data, list) else None
 
 _RANGES = [(0, 59), (0, 23), (1, 31), (1, 12), (0, 7)]
-_NAMES = ["dakika", "saat", "gün", "ay", "haftanın günü"]
-_DOW = ["pazar", "pazartesi", "salı", "çarşamba", "perşembe", "cuma", "cumartesi"]
+
+
+# The names are read when they are shown, not at import, so they follow the interface language (#1167): the field
+# names in cron errors, the weekdays and the months in the "When" line.
+def _field_names() -> list[str]:
+    return [_("minute"), _("hour"), _("day of the month"), _("month"), _("day of the week")]
+
+
+def _weekdays() -> list[str]:
+    return [_("Sunday"), _("Monday"), _("Tuesday"), _("Wednesday"), _("Thursday"), _("Friday"), _("Saturday")]
+
+
+def _months() -> list[str]:
+    return [_("January"), _("February"), _("March"), _("April"), _("May"), _("June"), _("July"), _("August"),
+            _("September"), _("October"), _("November"), _("December")]
 
 
 class Cron:
@@ -66,7 +79,7 @@ class Cron:
         if len(parts) != 5:
             raise ValueError(_("cron must have 5 fields (minute hour day month day_of_week): {expr}", expr=repr(expr)))
         self.expr = " ".join(parts)
-        self.fields = [self._parse(p, lo, hi, name) for p, (lo, hi), name in zip(parts, _RANGES, _NAMES)]
+        self.fields = [self._parse(p, lo, hi, name) for p, (lo, hi), name in zip(parts, _RANGES, _field_names())]
         self.fields[4] = {d % 7 for d in self.fields[4]}
         self.dom_any = parts[2] == "*"
         self.dow_any = parts[4] == "*"
@@ -131,17 +144,37 @@ class Cron:
         return dom_ok or dow_ok
 
     def describe(self) -> str:
-        """A rough Turkish description, for display on the confirmation screen."""
+        """A short description in the interface language, for the "When" line and the confirmation screen."""
         mi, h, dom, mon, dow = self.expr.split()
-        when = f"{int(h):02d}:{int(mi):02d}" if mi.isdigit() and h.isdigit() else f"dakika={mi} saat={h}"
         days = []
         if dow != "*":
-            days.append(", ".join(_DOW[d] for d in sorted(self.fields[4])))
+            names = _weekdays()
+            days.append(", ".join(names[d] for d in sorted(self.fields[4])))
         if dom != "*":
             days.append(_("day {n} of the month", n=dom))
         if mon != "*":
-            days.append(f"ay={mon}")
-        return f"{' / '.join(days) or _('every day')} {when}"
+            months = _months()
+            days.append(_("in {months}", months=", ".join(months[m - 1] for m in sorted(self.fields[3]))))
+        when = self._when(mi, h)
+        if not days:
+            # "every 15 minutes" says how often by itself; a plain time needs the "every day" in front
+            return when if not (mi.isdigit() and h.isdigit()) else f"{_('every day')} {when}"
+        return f"{' / '.join(days)} {when}"
+
+    @staticmethod
+    def _when(mi: str, h: str) -> str:
+        """The time of day part: 09:00, or how often for a cron that isn't one time a day."""
+        if mi.isdigit() and h.isdigit():
+            return f"{int(h):02d}:{int(mi):02d}"
+        if mi.startswith("*/") and mi[2:].isdigit() and h == "*":
+            return _("every {n} minutes", n=mi[2:])
+        if mi == "*" and h == "*":
+            return _("every minute")
+        if mi.isdigit() and h == "*":
+            return _("every hour at minute {m}", m=int(mi))
+        if mi.isdigit() and h.startswith("*/") and h[2:].isdigit():
+            return _("every {n} hours at minute {m}", n=h[2:], m=int(mi))
+        return _("minute {minute}, hour {hour}", minute=mi, hour=h)
 
 
 def _is_time(v: Any) -> bool:
