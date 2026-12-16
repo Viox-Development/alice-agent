@@ -96,7 +96,10 @@ def _phone(tmp_path: Path, text: str, busy: bool = False, new_ok: bool = True) -
     src = _src("m.js")
     pc = re.search(r"^const PC_COMMANDS = .*\n", src, re.M)
     assert pc
-    code = stubs + pc.group(0) + _function(src, "phoneCommand") + _function(src, "helpSheet") + _function(src, "send")
+    aliases = re.search(r"^const PHONE_ALIASES = \{.*?\};\n", src, re.M | re.S)
+    assert aliases
+    code = (stubs + pc.group(0) + aliases.group(0) + _function(src, "phoneCommand") + _function(src, "phoneMore")
+            + _function(src, "helpSheet") + _function(src, "send"))
     calls = _run(tmp_path, code, "await send(); await new Promise((r) => setImmediate(r)); calls.push(['left', ta.value]);")
     return calls[:-1], calls[-1][1]
 

@@ -30,10 +30,10 @@ BUILTINS: dict[str, str] = {
     "mode": "Permission mode: plan | ask | auto | yolo",
     "plan": "Switch to plan mode (only reads, writes a plan)",
     "model": "Role chains / pin the model",
-    "think": "Thinking level: off | low | medium | high | default (a role can be given: /think brain off)",
-    "rewind": "Rewind to the previous message (files included)",
-    "usage": "Today's requests and token usage",
-    "cwd": "Show/change the working folder",
+    "think": "Thinking level: off | low | medium | high | default (a role can be given: /think brain off; also /effort)",
+    "rewind": "Rewind to the previous message, files included (also /undo)",
+    "usage": "Today's requests and token usage (also /cost, /stats)",
+    "cwd": "Show/change the working folder (also /cd)",
     "tools": "List of tools",
     "mcp": "Connected MCP servers and their tools",
     "init": "Create an ALICE.md instruction file for this project",
@@ -42,10 +42,41 @@ BUILTINS: dict[str, str] = {
     "review": "Review the changes (git diff, or a given PR/branch) for bugs and risks; /review deep: separate reviewer "
               "agents (performance, tests and docs are possible too)",
     "security-review": "Look for security holes in the changes (leaked secrets, injection, authorization, unsafe commands)",
+    # Taken from Claude Code's command list (code.claude.com/docs/en/commands), where ALICE has the same thing to do.
+    "simplify": "Clean up the changed code: reuse, simpler logic, less duplication (it changes the files; /review only "
+                "reports)",
+    "copy": "Copy ALICE's last reply (/copy 2: the one before it)",
+    "export": "Save this chat as a Markdown file",
+    "rename": "Rename this chat (/rename <name>)",
+    "resume": "Open a past chat (also /sessions)",
+    "status": "Version, model, permission mode, folder and context of this chat",
+    "context": "How full the model's context is, and when it is summarized",
+    "diff": "The files ALICE changed in this chat, with their changes",
+    "recap": "A short summary of where this chat is",
+    "stop": "Stop the running job",
+    "doctor": "Check the setup: models, keys, optional packages",
+    "config": "Open the settings (also /settings)",
+    "permissions": "Permission rules and modes",
+    "tasks": "Background tasks and the approval box",
+    "theme": "Theme: light | dark | system",
+    "update": "Check for a new version (/update apply in the terminal)",
 }
 
+# Other names for a command, as Claude Code has them: typed in full they run the command, the list shows only the
+# command itself (its description names them).
+ALIASES: dict[str, str] = {
+    "cost": "usage", "stats": "usage", "undo": "rewind", "checkpoint": "rewind", "effort": "think", "cd": "cwd",
+    "settings": "config", "quit": "exit",
+}
+
+
+def canonical(name: str) -> str:
+    """The command an alias stands for (lower case); any other name as it is, in lower case."""
+    name = name.lower()
+    return ALIASES.get(name, name)
+
 # If the user has a custom command with the same name, theirs wins (old ~/.alice/commands/review.md files keep working).
-OVERRIDABLE = {"review", "security-review"}
+OVERRIDABLE = {"review", "security-review", "simplify"}
 
 REVIEW_PROMPT = (
     "Do a code review. Scope: {target}. First find the change: look at status and diff with the git tool (if the scope "
@@ -72,9 +103,18 @@ SECURITY_PROMPT = (
     "'no findings' plainly. Do NOT change anything. Write the report in the user's language."
 )
 
+SIMPLIFY_PROMPT = (
+    "Clean up the changed code. Scope: {target}. Find the change with the git tool and read the changed code and "
+    "what it calls. Look for: code that repeats something the project already has (reuse it), logic that can be "
+    "simpler, dead code, needless copies or work done twice, names that hide what a thing is. Keep the behavior "
+    "exactly the same and leave bugs and style tastes alone (/review is for bugs). Make the changes, run the tests "
+    "that cover them, then list what you changed and why, in the user's language."
+)
+
 
 def builtin_prompt(text: str) -> str | None:
-    """Built-in commands sent to the model as a message (/init, /kurul, /review, /security-review); else None."""
+    """Built-in commands sent to the model as a message (/init, /kurul, /review, /security-review, /simplify); else
+    None."""
     name, args = _split(text.strip())
     name = name.lower()
     if name == "init":
@@ -87,6 +127,9 @@ def builtin_prompt(text: str) -> str | None:
         if focus:
             rest = " ".join(w for w in words if w.lower() not in DEEP_WORDS)
             return TOOL_REVIEW_PROMPT.format(focus=focus, target=rest or "local changes (target=local)")
+    if name == "simplify":
+        return SIMPLIFY_PROMPT.format(target=args or "the uncommitted changes in the working folder, or the last "
+                                                     "commit if there are none")
     if name in ("review", "security-review"):
         target = args or "the uncommitted changes in the working folder, or the last commit if there are none"
         return (REVIEW_PROMPT if name == "review" else SECURITY_PROMPT).format(target=target)
