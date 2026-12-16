@@ -334,3 +334,30 @@ def test_sign_out_ends_the_device_tokens(store, clock):
 
 def test_the_approval_code_reads_like_people_type_it():
     assert st.normalize_code("ab0c-1d2e f") == "ABOCID2EF"
+
+
+def test_reads_from_other_threads_wait_for_a_write_to_finish(tmp_path):
+    """The server answers each request on its own thread over one database connection (#1050 step 6)."""
+    import threading
+
+    s = st.AccountStore(tmp_path / "a.sqlite3", b"k" * 32)
+    errors: list[BaseException] = []
+
+    def read():
+        try:
+            for _ in range(300):
+                s.account_id("nobody")
+                s.devices("acc_none")
+        except BaseException as e:  # noqa: BLE001 - collected for the assert below
+            errors.append(e)
+
+    threads = [threading.Thread(target=read) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for _ in range(300):
+        with s._tx() as db:
+            db.execute("SELECT 1").fetchone()
+    for t in threads:
+        t.join()
+    s.close()
+    assert errors == []

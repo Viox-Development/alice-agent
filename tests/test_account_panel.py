@@ -154,3 +154,22 @@ def test_phone_server_refuses_account_routes():
     wrapped = phone_handler(base, State())
     assert base.phone is False
     assert wrapped.phone is True
+
+
+def test_the_gateway_switch_is_off_until_turned_on(server, tmp_path, monkeypatch):
+    from alice.app import gatewaybridge as gb
+
+    monkeypatch.setattr(gb, "alice_home", lambda: tmp_path / "home")
+    p = panel(server)
+    nobody = p.client()
+    assert nobody is None
+    first = p.action("gateway", {})
+    assert first["ok"]
+    assert (first["enabled"], first["connected"]) == (False, False)
+    on = p.action("gateway_set", {"on": True})
+    assert on["enabled"] is True
+    not_a_bool = p.action("gateway_set", {"on": "yes"})
+    assert not_a_bool["enabled"] is False
+    sign_up(server, p)
+    signed_in = p.client()
+    assert signed_in is not None

@@ -19,6 +19,7 @@ import base64
 import hashlib
 import json
 import os
+import threading
 import ssl
 import time
 import urllib.error
@@ -132,6 +133,7 @@ class AccountClient:
         self._tokens: dict[str, Any] = {}
         self._registry: dict[str, ev.Sender] = {}
         self._pin: tuple[int, str] | None = None  # (seq, head) of the device log this device last checked
+        self._lock = threading.RLock()  # the PC's gateway bridge and its Account page share one client
         self._seen = ev.Seen()
         self._load()
 
@@ -162,6 +164,10 @@ class AccountClient:
         return f"{self.url}\0{self.keys.device_id}".encode()
 
     def _save(self) -> None:
+        with self._lock:
+            self._write()
+
+    def _write(self) -> None:
         data: dict[str, Any] = {"version": SESSION_VERSION, "url": self.url, "device": self.keys.device_id,
                                 "account": self.account, "state": self.state,
                                 "server": self._server.to_dict() if self._server else None, "tokens": None,
@@ -187,12 +193,14 @@ class AccountClient:
         body = b"" if data is None else json.dumps(data).encode()
         for attempt in (1, 2):
             headers = api.sign_request(self.keys, method, path, body, now=self._clock()) if sign else {}
+            access = ""
             if auth:
-                if not self._tokens:
+                access = str(self._tokens.get("access") or "")
+                if not access:
                     raise AccountClientError("This device isn't signed in.")
-                headers["Authorization"] = "Bearer " + self._tokens["access"]
+                headers["Authorization"] = "Bearer " + access
             status, answer = self._call(method, path, headers, body)
-            if status == 401 and auth and attempt == 1 and self._refresh():
+            if status == 401 and auth and attempt == 1 and self._refresh(access):
                 continue
             if status != 200:
                 message = answer.get("error") if isinstance(answer.get("error"), str) else ""
@@ -200,7 +208,15 @@ class AccountClient:
             return answer
         raise AccountClientError("This device's sign-in ended; sign in again.", 401)
 
-    def _refresh(self) -> bool:
+    def _refresh(self, stale: str = "") -> bool:
+        """New tokens with the refresh token. A refresh token works once, so two threads must never both use it:
+        the second one finds the access token already changed and just tries again."""
+        with self._lock:
+            if stale and self._tokens.get("access") and self._tokens["access"] != stale:
+                return True
+            return self._refresh_now()
+
+    def _refresh_now(self) -> bool:
         token = self._tokens.get("refresh")
         if not token:
             return False
@@ -532,6 +548,10 @@ class AccountClient:
             except ev.EnvelopeError:
                 refused += 1
         return good, refused
+
+    def peer(self, device_id: str) -> ev.Sender | None:
+        """An approved device of the account as the signed device log has it, or None."""
+        return self._senders().get(device_id)
 
     def online(self) -> list[str]:
         """Ids of the account's devices that are connected to the gateway now."""

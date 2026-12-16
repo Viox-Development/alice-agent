@@ -197,6 +197,13 @@ class PhoneServer:
 
         phone_apk.refresh_async()  # ensure the latest version of the phone app is ready on computer
         self.relay = relay.start_for(self.server.httpd.server_address[1], log=_relay_log)
+        self.gateway = None
+        if hasattr(type(self.state), "account"):  # a real AppState: tests often pass a stand-in
+            from alice.app import gatewaybridge
+
+            st = self.state
+            self.gateway = gatewaybridge.start_for(self.server.httpd.server_address[1], st.account.client,
+                                                   lambda: st.token)
         from alice.app import call
 
         calls = getattr(self.state, "calls", None)  # can be mock state in tests
@@ -226,6 +233,8 @@ class PhoneServer:
             call.register(None)
         if self.relay is not None:
             self.relay.stop()
+        if self.gateway is not None:
+            self.gateway.stop()
         self.server.stop()
         if self._own_store and self.state.watch_store is not None:
             self.state.watch_store.close()

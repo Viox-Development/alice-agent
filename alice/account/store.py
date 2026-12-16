@@ -23,6 +23,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable
+from typing import Any
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -211,7 +212,7 @@ class AccountStore:
         self._pepper = _derive(secret, b"password-pepper")
         self._totp_key = _derive(secret, b"totp-at-rest")
         self._clock = clock
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()  # one connection for every server thread: reads take it too
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         new = not path.exists()
         self._db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
@@ -222,10 +223,19 @@ class AccountStore:
         self._db.executescript(_SCHEMA)
 
     def close(self) -> None:
-        self._db.close()
+        with self._lock:  # never while another thread is inside a query: sqlite would crash, not raise
+            self._db.close()
 
     def _tx(self):
         return _Transaction(self._db, self._lock)
+
+    def _row(self, sql: str, args: tuple = ()) -> Any:
+        with self._lock:
+            return self._db.execute(sql, args).fetchone()
+
+    def _rows(self, sql: str, args: tuple = ()) -> list[Any]:
+        with self._lock:
+            return self._db.execute(sql, args).fetchall()
 
     # Accounts ---------------------------------------------------------------------------------------------------
 
@@ -263,7 +273,7 @@ class AccountStore:
         return account, tokens
 
     def account_id(self, name: str) -> str | None:
-        row = self._db.execute("SELECT id FROM accounts WHERE name = ?", (name.strip().lower(),)).fetchone()
+        row = self._row("SELECT id FROM accounts WHERE name = ?", (name.strip().lower(),))
         return row[0] if row else None
 
     def sign_in(
@@ -274,12 +284,12 @@ class AccountStore:
         until an approved device approves it. Raises SignInError, the same one whatever was wrong."""
         now = self._clock()
         name = name.strip().lower()
-        recent = self._db.execute(
+        recent = self._row(
             "SELECT COUNT(*) FROM signins WHERE address = ? AND ok = 0 AND at > ?", (address, now - ADDRESS_WINDOW)
-        ).fetchone()[0]
-        row = self._db.execute(
+        )[0]
+        row = self._row(
             "SELECT id, password, totp, totp_last, failures, locked_until FROM accounts WHERE name = ?", (name,)
-        ).fetchone()
+        )
         # The hash runs even when the account doesn't exist or is locked, so the time taken doesn't tell either.
         good = passwords.verify_password(password, row[1] if row else None, self._pepper)
         if row is None or recent >= ADDRESS_LIMIT or row[5] > now or not good:
@@ -338,10 +348,10 @@ class AccountStore:
 
     def sign_ins(self, account: str, limit: int = 50) -> list[SignIn]:
         """The account's sign-ins, newest first, failed ones included: the app shows them."""
-        rows = self._db.execute(
+        rows = self._rows(
             "SELECT at, device, method, ok, address FROM signins WHERE account = ? ORDER BY at DESC, rowid DESC LIMIT ?",
             (account, limit),
-        ).fetchall()
+        )
         return [SignIn(r[0], r[1], r[2], bool(r[3]), r[4]) for r in rows]
 
     def _log(self, db, now: float, account: str | None, device: str | None, method: str, ok: bool, address: str):
@@ -365,11 +375,11 @@ class AccountStore:
 
     def check_access(self, token: str) -> tuple[str, str] | None:
         """(account, device) for a live access token of a device that isn't revoked, else None."""
-        row = self._db.execute(
+        row = self._row(
             "SELECT t.account, t.device FROM tokens t JOIN devices d ON d.id = t.device"
             " WHERE t.hash = ? AND t.kind = 'access' AND t.expires > ? AND d.state != 'revoked'",
             (_hash_token(token), self._clock()),
-        ).fetchone()
+        )
         return (row[0], row[1]) if row else None
 
     @staticmethod
@@ -419,10 +429,10 @@ class AccountStore:
         )
 
     def _device(self, device: str) -> Device:
-        r = self._db.execute(
+        r = self._row(
             "SELECT id, account, name, kind, sign, box, state, approved_by, added, last_seen FROM devices WHERE id = ?",
             (device,),
-        ).fetchone()
+        )
         if r is None:
             raise AccountError("No such device.")
         return Device(r[0], r[1], r[2], r[3], crypto.PublicKeys(r[4], r[5]), r[6], r[7], r[8], r[9])
@@ -435,7 +445,7 @@ class AccountStore:
         return d if d.account == account else None
 
     def devices(self, account: str) -> list[Device]:
-        ids = self._db.execute("SELECT id FROM devices WHERE account = ? ORDER BY added", (account,)).fetchall()
+        ids = self._rows("SELECT id FROM devices WHERE account = ? ORDER BY added", (account,))
         return [self._device(r[0]) for r in ids]
 
     def request_approval(self, account: str, device: str) -> str:
@@ -501,7 +511,7 @@ class AccountStore:
     # Device log (#1108) ----------------------------------------------------------------------------------------------
 
     def device_log(self, account: str) -> list[dict[str, str]]:
-        rows = self._db.execute("SELECT record FROM device_log WHERE account = ? ORDER BY seq", (account,)).fetchall()
+        rows = self._rows("SELECT record FROM device_log WHERE account = ? ORDER BY seq", (account,))
         return [json.loads(r[0]) for r in rows]
 
     def _log_state(self, db, account: str) -> dl.State:
@@ -566,7 +576,7 @@ class AccountStore:
 
     def vault_generations(self, account: str) -> dict[str, tuple[int, bool]]:
         """{vault: (current generation, whether it must rotate before the next write)}."""
-        rows = self._db.execute("SELECT vault, generation, rotate FROM vaults WHERE account = ?", (account,)).fetchall()
+        rows = self._rows("SELECT vault, generation, rotate FROM vaults WHERE account = ?", (account,))
         return {r[0]: (r[1], bool(r[2])) for r in rows}
 
     def create_vaults(
@@ -623,12 +633,12 @@ class AccountStore:
             d = self.device(account, device)
             if d is None or d.state != "approved":
                 return {}
-        rows = self._db.execute(
+        rows = self._rows(
             "SELECT k.vault, k.generation, k.wrapped FROM vault_keys k JOIN vaults v"
             " ON v.account = k.account AND v.vault = k.vault AND v.generation = k.generation"
             " WHERE k.account = ? AND k.device = ?",
             (account, device),
-        ).fetchall()
+        )
         return {r[0]: (r[1], r[2]) for r in rows}
 
     def put_item(self, account: str, by: str, name: str, item: str, data: bytes) -> None:
@@ -656,8 +666,8 @@ class AccountStore:
             )
 
     def items(self, account: str, name: str) -> dict[str, bytes]:
-        rows = self._db.execute("SELECT name, data FROM vault_items WHERE account = ? AND vault = ?",
-                                (account, name)).fetchall()
+        rows = self._rows("SELECT name, data FROM vault_items WHERE account = ? AND vault = ?",
+                          (account, name))
         return {r[0]: r[1] for r in rows}
 
     def delete_item(self, account: str, by: str, name: str, item: str) -> None:
@@ -744,7 +754,7 @@ class AccountStore:
 
 
 class _Transaction:
-    def __init__(self, db: sqlite3.Connection, lock: threading.Lock):
+    def __init__(self, db: sqlite3.Connection, lock: threading.RLock):
         self._db, self._lock = db, lock
 
     def __enter__(self) -> sqlite3.Connection:

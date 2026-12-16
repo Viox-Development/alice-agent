@@ -64,6 +64,13 @@ class AccountPanel:
                     return None
         return self._client
 
+    def client(self) -> cl.AccountClient | None:
+        """The signed-in account client, for the gateway bridge (gatewaybridge.py), or None. Makes no network call:
+        the bridge and this page share the one client, so a token is never refreshed twice."""
+        with self._lock:
+            c = self._current()
+        return c if c is not None and c.signed_in else None
+
     def _need(self) -> cl.AccountClient:
         c = self._current()
         if c is None or not c.signed_in:
@@ -151,6 +158,17 @@ class AccountPanel:
             return {"recovery_code": c.revoke(text("device"), text("recovery_code"))}
         if action == "new_recovery":
             return {"recovery_code": self._need().new_recovery_code()}
+        if action == "gateway":
+            from alice.app import gatewaybridge
+
+            bridge = gatewaybridge.current
+            return {"enabled": gatewaybridge.enabled(), "connected": bool(bridge and bridge.connected),
+                    "running": bridge is not None, "recent": gatewaybridge.recent(20)}
+        if action == "gateway_set":
+            from alice.app import gatewaybridge
+
+            gatewaybridge.set_enabled(d.get("on") is True)
+            return {"enabled": gatewaybridge.enabled()}
         if action == "sign_out":
             c = self._need()
             c.sign_out()
