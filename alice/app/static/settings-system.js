@@ -1,4 +1,5 @@
-/* Settings, the System pages: Health, Core, Setup and Usage. Built with the kit in settings.js. */
+/* Settings, the System pages: Health, Core, Usage and Activity. Built with the kit in settings.js. Setup is gone since #1154:
+   each of its parts is on the page it belongs to. */
 
 /* A job on /api/setup that may run for a while (measuring the models, trying the providers, a sign-in): the last line it
    printed and a moving bar while it runs, its error when it failed. */
@@ -22,7 +23,7 @@ SX_DRAW.health = async () => {
   const checks = d.checks || [];
   const by = (st) => checks.filter((c) => c.status === st);
   const bad = [...by("fail"), ...by("warn")], ok = by("ok"), off = by("off");
-  const page = sxPage(_("Health"), _("Are ALICE's parts working? Problems are at the top, with how to fix them."));
+  const page = sxPage(_("Health"), _("Are ALICE's parts working? Problems are at the top, with how to fix them. Trying the model providers is on the Models page."));
   page.appendChild(sxFigures([[bad.length, _("need attention"), bad.length ? "warn" : "ok"], [ok.length, _("working"), "ok"], [off.length, _("off"), "off"]]));
   const item = (c) => {
     const it = sxItem(c.name, c.detail, [], { dot: c.status === "fail" ? "bad" : c.status });
@@ -32,26 +33,6 @@ SX_DRAW.health = async () => {
   if (bad.length) { const s = sxSection(page, _("Needs attention")); bad.forEach((c) => s.appendChild(item(c))); }
   if (ok.length) { const s = sxSection(page, _("Working")); ok.forEach((c) => s.appendChild(item(c))); }
   if (off.length) page.appendChild(sxDisclose(_("Off ({n})", { n: off.length }), (b) => off.forEach((c) => b.appendChild(item(c)))));
-
-  // Try the providers (alice doctor)
-  const sec = sxSection(page, _("Try the model providers"), _("Sends a short request to each provider and tries the decision engine (alice doctor)."));
-  const box = el("div");
-  sec.appendChild(box);
-  const mark = { ok: "ok", warn: "warn", off: "off", fail: "bad", skip: "off" };
-  const draw = (doc) => {
-    box.replaceChildren();
-    const run = sxBtn(doc.state === "running" ? _("Trying…") : doc.result ? _("Try again") : _("Try all"),
-      () => sxSetup("doctor_run").then(() => tick()).then(() => sxPoll(box, tick, 1000)), "p");
-    run.disabled = doc.state === "running";
-    box.append(sxActions(run), sxJob(doc));
-    if (doc.state === "done" && doc.result) {
-      for (const p of doc.result.providers || []) box.appendChild(sxItem(p.name, (p.model ? p.model + " · " : "") + p.detail, [], { dot: mark[p.status] || "off" }));
-      box.appendChild(sxItem(_("decision engine"), doc.result.decider, [], { dot: doc.result.decider_ok ? "ok" : "bad" }));
-    }
-    return doc.state === "running";
-  };
-  const tick = () => api("/api/setup").then((s) => (s ? draw(s.doctor || {}) : false));
-  tick().then((running) => { if (running) sxPoll(box, tick, 1000); });
   return page;
 };
 
@@ -67,8 +48,8 @@ SX_DRAW.system = async () => {
     + _("rules. It is the ALICE icon in the tray. It keeps running when you close this window."));
   const body = el("div");
   page.appendChild(body);
-  const mic = sxMicTest();  // made once: a running test isn't reset while the state refreshes
   let busy = false;
+  const setup = (await api("/api/setup")) || {};
   const act = async (action, extra, msg) => {
     const r = await api("/api/system/action", Object.assign({ action }, extra || {}));
     if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return false; }
@@ -79,12 +60,11 @@ SX_DRAW.system = async () => {
   const draw = (d) => {
     body.replaceChildren();
     const c = d.core || {};
-    const v = d.voice || {};
     const now = sxSection(body, _("State"));
     const state = c.busy ? c.busy + "…" : c.running ? _("Working") : _("Not running");
     const voiceTxt = !c.running ? "" : c.voice === "listening" ? _(" · listening for \"Hey Alice\"")
       : c.voice === "no-mic" ? _(" · no microphone found, it only reads notifications aloud") : _(" · voice off");
-    const sub = c.running ? _("mode: {mode}", { mode: SX_CORE_MODES[c.mode] || c.mode || "?" }) + (c.forced ? _(" (set by hand)") : "") + `${voiceTxt} · pid ${c.pid}`
+    const sub = c.running ? _("focus: {mode}", { mode: SX_CORE_MODES[c.mode] || c.mode || "?" }) + (c.forced ? _(" (set by hand)") : "") + `${voiceTxt} · pid ${c.pid}`
       : _("Notifications, tasks and the voice assistant aren't running.");
     const acts = c.busy ? sxMeter(0, true)
       : c.running ? sxActions(sxBtn(_("Restart"), () => act("restart")), sxBtn(_("Stop"), () => act("stop")))
@@ -93,20 +73,21 @@ SX_DRAW.system = async () => {
       sxLine(state, sub, acts, { state: c.running ? "ok" : "off" }),
       sxLine(_("Start when I log in"), _("When you log in, the core starts by itself without opening a window."),
         sxSwitch(!!c.autostart, (on) => act("autostart", { on }, on ? _("auto-start set up") : _("auto-start removed")))),
-      sxLine(_("Mode"), _("Automatic: it switches by itself while a game, flight or code is open. If you choose by hand, it stays."),
+      // "Focus", not "Mode": the permission mode is another thing (#1154). Quiet is what the phone calls Do not disturb.
+      sxLine(_("Focus"), _("What you are doing, so ALICE knows when to keep quiet. Automatic: it switches by itself while a game, flight or code is open; if you choose by hand, it stays. Quiet is the phone's Do not disturb."),
         sxOptions((d.modes || []).map((m) => [m, SX_CORE_MODES[m] || m]), c.forced || "auto",
-          (mode) => act("mode", { mode }, _("mode: {mode}", { mode: SX_CORE_MODES[mode] || mode })), _("Mode"), { lazy: true }), { stack: (d.modes || []).length > 4 }));
-    const voice = sxSection(body, _("Voice assistant"));
-    voice.append(
-      sxLine(_("Talk with \"Hey Alice\""),
-        _("Turning it on restarts the core, which starts listening to the microphone.") + (v.ptt_key ? _(" Push-to-talk key: {key}.", { key: keyName(v.ptt_key) }) : ""),
-        sxSwitch(!!v.enabled, (on) => act("voice", { on }, on ? _("voice assistant starting") : _("voice assistant turned off")))),
-      sxLine(_("Microphone"), (v.mic ? _("found") : _("not found")) + _(" · speech to text: ") + ((v.stt || []).join(", ") || _("none (enter a Groq or Gemini key)")),
-        sxDot(v.mic ? "ok" : "bad")),
-      mic);
+          (mode) => act("mode", { mode }, _("Focus: {mode}", { mode: SX_CORE_MODES[mode] || mode })), _("Focus"), { lazy: true }), { stack: (d.modes || []).length > 4 }));
     const pk = sxSection(body, _("Packages"));
     for (const p of d.packages || []) pk.appendChild(sxItem(p.name, p.why, [], { dot: p.ok ? "ok" : "off", off: !p.ok }));
     if ((d.packages || []).some((p) => !p.ok)) pk.appendChild(sxNote(_("The missing ones are optional. To install: pip install \"alice-harness[voice]\"")));
+    // optional features and the Windows shortcut were on Setup (#1154)
+    const feat = sxSection(body, _("Features"));
+    feat.appendChild(sxLine(_("Optional features"), _("Voice, computer control, browser, background core, phone app: install what you need."),
+      sxActions(sxBtn(_("Manage features"), () => openFeatures().then(() => setTimeout(load, 300)), "p"), sxBtn(_("Setup wizard"), () => openWizard(0)))));
+    if (setup.windows) {
+      feat.appendChild(sxLine(_("Desktop and Start menu"), _("Open ALICE by pressing the Windows key and typing \"ALICE\"."),
+        sxBtn(_("Create the shortcut"), () => sxSetup("shortcut").then(sxDone(_("shortcut created"))))));
+    }
     if ((d.events || []).length) {
       const ev = sxSection(body, _("Recent events"));
       const log = el("ol", "sx-log");
@@ -121,143 +102,16 @@ SX_DRAW.system = async () => {
     }
     return !!c.busy;
   };
-  // A redraw while a control has the keyboard focus would drop it (Tab or the arrows on Mode); it waits for it to move on.
+  // A redraw while a control has the keyboard focus would drop it (Tab or the arrows on Focus); it waits for it to move on.
   async function load() {
     const d = await api("/api/system");
     if (!d) return true;
-    if (body.childElementCount && !(d.core || {}).busy && body.contains(document.activeElement) && !mic.contains(document.activeElement)) return true;
+    if (body.childElementCount && !(d.core || {}).busy && body.contains(document.activeElement)) return true;
     busy = draw(d);
     return true;
   }
   await load();
   sxPoll(body, load, () => (busy ? 800 : 5000));
-  return page;
-};
-/* The microphone test: five seconds of speech, the level live, and what ALICE heard. */
-function sxMicTest() {
-  const box = el("div", "sx-mic");
-  const draw = (s) => {
-    box.replaceChildren();
-    const b = sxBtn(s.state === "listening" ? _("listening… {n}", { n: Math.ceil(s.left || 0) }) : s.state === "transcribing" ? _("transcribing…") : _("Test"),
-      () => api("/api/system/action", { action: "mic_test" }).then(poll));
-    b.disabled = s.state === "listening" || s.state === "transcribing";
-    box.appendChild(sxLine(_("Microphone test"), _("Speak for 5 seconds; it shows the level and what ALICE hears."), b));
-    if (s.state === "listening") box.appendChild(sxMeter(s.level || 0));
-    else if (s.state === "done" || s.state === "error") {
-      if (s.text) box.appendChild(sxText("p", "sx-quote", "“" + s.text + "”"));
-      box.appendChild(sxNote(s.text ? _("heard{engine} · peak level {peak}", { engine: s.engine ? " (" + s.engine + ")" : "", peak: Number(s.peak).toFixed(3) }) : s.message,
-        s.text ? "" : "bad"));
-    }
-    return s.state === "listening" || s.state === "transcribing";
-  };
-  let timer = 0, shown = false;
-  function poll() {
-    clearTimeout(timer);
-    api("/api/system/mictest").then((s) => {
-      if (!s || (shown && !box.isConnected)) return;
-      shown = true;
-      if (draw(s)) timer = setTimeout(poll, 150);
-    });
-  }
-  poll();
-  return box;
-}
-
-/* ================================================================== Setup */
-SX_DRAW.setup = async () => {
-  const page = sxPage(_("Setup"), _("One-time jobs: optional features, the Google client, the phone, DCS and your own plugins. If something doesn't work, start on the Health page."));
-  const body = el("div");
-  page.appendChild(body);
-  let running = false;
-  const again = () => load();
-  const draw = (d) => {
-    body.replaceChildren();
-    const feat = sxSection(body, _("Features"));
-    feat.appendChild(sxLine(_("Optional features"), _("Voice, computer control, browser, background core, phone app: install what you need."),
-      sxActions(sxBtn(_("Manage features"), () => openFeatures().then(() => setTimeout(again, 300)), "p"), sxBtn(_("Setup wizard"), () => openWizard(0)))));
-
-    const g = d.google || { steps: [] };
-    const gs = sxSection(body, _("Google Calendar and Gmail"), g.client ? _("You can connect the calendar and Gmail accounts.")
-      : _("At each step \"Open\" opens the right page; do it, then go to the next. At the end, choose the downloaded file here."));
-    if (!g.client) {
-      const ol = el("ol", "sx-steps-list");
-      g.steps.forEach((st, i) => {
-        const li = el("li");
-        const w = el("div", "sx-steps-w");
-        w.append(sxText("b", "", st.title), sxText("span", "", st.how));
-        li.append(w, sxBtn(_("Open"), () => sxSetup("google_open", { step: i }), "q"));
-        ol.appendChild(li);
-      });
-      gs.appendChild(ol);
-      if (g.found_json) gs.appendChild(sxLine(_("Found in Downloads: ") + g.found_json, _("Is this the file you downloaded from Google?"),
-        sxBtn(_("Use this"), () => sxSetup("google_client", { use_download: true }).then(sxDone(_("Google client saved"))).then(again), "p")));
-      const id = sxField(_("Client ID (….apps.googleusercontent.com) or the JSON content"), "");
-      const secret = sxField(_("Client secret"), "", { type: "password" });
-      const row = el("div", "sx-entry");
-      row.append(id, secret, sxBtn(_("Save"), () => sxSetup("google_client", { text: id.value, secret: secret.value }).then(sxDone(_("Google client saved"))).then(again), "p"));
-      gs.appendChild(row);
-    } else {
-      // the calendar and the Gmail accounts are connected on one page, Connections, not here as well
-      gs.appendChild(sxLine(_("Google client saved ✓"), _("Connect the calendar, Drive and Gmail accounts on the Connections page."),
-        sxBtn(_("Open Connections"), () => showSettings("connect"), "p")));
-    }
-
-    const ph = d.phone || {};
-    const ps = sxSection(body, _("Phone"));
-    ps.appendChild(sxLine(_("ALICE on your phone"), _("Chat, voice typing, projects, computer control and approval notifications with the Android app. Works on the same Wi-Fi while the core runs."),
-      sxSwitch(!!ph.enabled, (on) => sxSetup("phone_enable", { on }).then(sxDone(on ? _("phone bridge starting") : _("phone bridge turned off"))).then((ok) => { again(); return ok; }))));
-    if (ph.enabled) {
-      const box = el("div", "sx-phone");
-      // As an image: the app's icon rule (svg { fill: none; stroke }) would repaint an inline SVG.
-      if (ph.qr) { const q = el("img", "sx-qr"); q.alt = _("QR code"); q.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(ph.qr); box.appendChild(q); }
-      const info = el("div", "sx-phone-w");
-      const app = ph.app || {};
-      info.append(
-        sxText("p", "", _("Scan the QR code with the phone's camera. If the app is installed choose \"Open with ALICE\"; otherwise the page opens in the browser and offers to install the app.")),
-        sxCode(ph.url || ""),
-        sxText("p", "", app.available ? _("Android app {version} is ready on the computer. When a new version comes out, the app on the phone updates itself.", { version: app.version_name })
-          : _("The Android app hasn't downloaded to the computer yet") + (app.error ? ` (${app.error})` : "") + _(". It downloads by itself once it's built on GitHub.")));
-      if (!ph.qr_lib) info.appendChild(sxText("p", "", _("For the QR code: pip install qrcode")));
-      info.appendChild(sxActions(sxBtn(_("New key"), () => sxSetup("phone_new_token").then(sxDone(_("the old address no longer works"))).then(again))));
-      box.appendChild(info);
-      ps.appendChild(box);
-    }
-
-    const dc = d.dcs || { dirs: [] };
-    const installed = dc.dirs.some((x) => x.installed);
-    const ds = sxSection(body, "DCS World");
-    ds.appendChild(sxLine(_("Flight data and kneeboard"), dc.dirs.length
-      ? dc.dirs.map((x) => x.path + (x.installed ? _(" ✓ installed") : _(" · not installed"))).join(" · ") + (dc.mission ? _(" · last mission: ") + dc.mission : "")
-      : _("DCS Saved Games folder not found (DCS must have been opened once)."),
-      dc.dirs.length ? sxActions(
-        sxBtn(_("Write the kneeboard"), () => sxSetup("dcs_kneeboard").then(sxDone((r) => _("{n} pages written", { n: r.pages }) + (r.mission ? " (" + r.mission + ")" : ""))).then(again)),
-        sxBtn(installed ? _("Remove") : _("Install"), () => sxSetup("dcs_install", { on: !installed }).then(sxDone(installed ? _("removed") : _("installed; restart DCS"))).then(again), installed ? "" : "p")) : null,
-      { stack: dc.dirs.length > 0 }));
-
-    const pl = d.plugins || { items: [], errors: [], dir: "" };
-    const pls = sxSection(body, _("Plugins ({n})", { n: pl.items.length }), _("Your own tools") + ". " + _("As Python files in ") + pl.dir + _(". Changes apply when ALICE restarts."));
-    const name = sxField(_("new plugin name"), "");
-    pls.append(sxEntry(name, sxBtn(_("Create a template"), () => sxSetup("plugin_new", { name: name.value.trim() }).then(sxDone(_("created and opened"))).then(again))),
-      sxActions(sxBtn(_("Open the folder"), () => sxSetup("plugin_folder").then(sxDone()))));
-    for (const p of pl.items) pls.appendChild(sxItem(p.name + (p.version ? " " + p.version : ""), p.mode + " · " + (p.tools.join(", ") || "-"), [], { dot: "ok" }));
-    for (const e of pl.errors) pls.appendChild(sxNote(e, "bad"));
-
-    if (d.windows) {
-      sxSection(body, _("Shortcut")).appendChild(sxLine(_("Desktop and Start menu"), _("Open ALICE by pressing the Windows key and typing \"ALICE\"."),
-        sxBtn(_("Create the shortcut"), () => sxSetup("shortcut").then(sxDone(_("shortcut created"))))));
-    }
-    return (d.doctor || {}).state === "running";
-  };
-  // doesn't redraw while you type, so the text isn't erased
-  async function load() {
-    const d = await api("/api/setup");
-    if (!d) return true;
-    if (body.querySelector("input:focus")) return true;
-    running = draw(d);
-    return true;
-  }
-  await load();
-  sxPoll(body, () => (running ? load() : true), 1000);
   return page;
 };
 
@@ -287,5 +141,67 @@ SX_DRAW.usage = async () => {
       + (r.cached_tokens ? _(" (cache {pct}%)", { pct: pct(r) }) : "") + _(" · {k}k output", { k: k(r.completion_tokens) }), [meter],
     { mono: true, dot: r.errors ? "warn" : "" }));
   }
+  return page;
+};
+
+/* ================================================================== Activity */
+/* What ALICE did on your behalf: what it sent to other people and the answers you didn't like. They were on Automations >
+   Logs; they are a record, not settings, so they are here, with the developer's test set folded under Advanced (#1154). */
+SX_DRAW.activity = async () => {
+  const page = sxPage(_("Activity"), _("What ALICE sent on your behalf, and answers you didn't like."));
+  const d = await api("/api/logs");
+  if (!d) { page.appendChild(sxNote(_("Could not read the status."), "bad")); return page; }
+  const act = (action, extra) => api("/api/logs/action", Object.assign({ action }, extra || {}));
+
+  const sent = sxSection(page, _("Sent ({n})", { n: d.sent.length }));
+  if (!d.sent.length) sent.appendChild(sxEmpty(_("ALICE hasn't sent anything to anyone yet.")));
+  for (const r of d.sent) {
+    sent.appendChild(sxItem(r.summary, `${r.when} · ${r.tool} · ${r.status}` + (r.detail && r.outcome !== "sent" ? ": " + r.detail : ""), [],
+      { dot: r.outcome === "sent" ? "ok" : "warn" }));
+  }
+  const fb = sxSection(page, _("Answers you didn't like ({n})", { n: d.feedback.length }));
+  if (!d.feedback.length) fb.appendChild(sxEmpty(_("None. Use 👎 under an answer in a chat, or say \"that answer was bad\".")));
+  for (const f of d.feedback) {
+    fb.appendChild(sxItem(f.say || "?", `${f.when}${f.source ? " · " + f.source : ""}` + _(" · answer: {text}", { text: f.reply }) + (f.note ? _(" · note: {text}", { text: f.note }) : "")));
+  }
+
+  // the test set is a developer's tool: folded away under Advanced (#1154)
+  const box = el("div");
+  page.appendChild(sxDisclose(_("Advanced: the test set"), (b) => {
+    b.append(sxText("p", "sx-sec-n", _("Every answer you didn't like goes into the test set; ")
+      + _("\"Run the tests\" asks those again and shows whether they got better.")), box);
+  }, (d.run || {}).state === "running"));
+  const draw = (r) => {
+    box.replaceChildren();
+    const last = d.last_run ? _(" · last run {when}: {passed}/{total} passed", { when: d.last_run.when, passed: d.last_run.passed, total: d.last_run.total }) : "";
+    let ctl;
+    if (r.state === "running") ctl = sxBtn(_("Stop"), () => act("eval_stop").then(tick));
+    else {
+      const add = sxBtn(_("Add from voice.log"), () => act("eval_from_log", { n: 20 }).then((x) => { toast(x && x.ok ? _("{n} cases added", { n: x.added }) : _("could not add")); sxRedraw(); }), "q");
+      add.title = _("Add your last 20 voice requests as cases");
+      ctl = sxActions(add, sxBtn(_("Open the file"), () => act("eval_open").then((x) => { if (!x || !x.ok) toast((x && x.error) || _("could not open")); }), "q"),
+        sxBtn(_("Run the tests"), () => act("eval_run").then((x) => { if (!x || !x.ok) toast((x && x.error) || _("didn't start")); return tick().then(() => sxPoll(box, tick, 1000)); }), "p"));
+    }
+    box.appendChild(sxLine(_("{n} cases", { n: d.cases }) + last, "", ctl, { stack: r.state !== "running" }));
+    if (r.state === "running") {
+      box.append(sxMeter(r.done / Math.max(1, r.total)), sxText("p", "sx-job-l", _("{done}/{total} · now: {current}", { done: r.done, total: r.total, current: r.current || "…" })));
+    } else if (r.summary) {
+      box.appendChild(sxNote(r.summary, r.state === "error" ? "bad" : ""));
+    }
+    for (const x of r.results || []) {
+      box.appendChild(sxItem(x.label, _("{secs} s", { secs: x.seconds }) + ` · ${x.model || "?"}` + (x.passed ? "" : " · " + x.reasons.join("; ") + _(" · answer: {text}", { text: x.reply })),
+        [], { dot: x.passed ? "ok" : "bad" }));
+    }
+    return r.state === "running";
+  };
+  // a run that ended while it was on screen: the page is drawn again so "last run" is fresh
+  async function tick() {
+    const r = await api("/api/logs/eval");
+    if (!r) return true;
+    const running = draw(r);
+    if (!running && (r.state === "done" || r.state === "stopped")) sxRedraw();
+    return running;
+  }
+  if (draw(d.run || {})) sxPoll(box, tick, 1000);
   return page;
 };

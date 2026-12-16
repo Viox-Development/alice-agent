@@ -50,6 +50,7 @@ const KI = {  // icons, Lucide-like (Obsidian's set)
   care: '<path d="M12 3l1.8 4.6L18 9l-4.2 1.4L12 15l-1.8-4.6L6 9l4.2-1.4z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>',
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>', copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
   newTab: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 9v6M9 12h6"/>',
+  jot: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
 };
 const kic = (name, cls) => svg(KI[name] || "", "kasa-ic" + (cls ? " " + cls : ""));
 
@@ -167,6 +168,7 @@ function kasaDrawSide() {
     kasaSaveFolded(); kasaDrawTree();
   });
   act("graph", _("Open graph view") + " (Ctrl+G)", () => kasaOpenGraph(), "kasaGraphBtn");
+  act("jot", _("Quick notes"), () => kasaOpenNotes(), "kasaNotesBtn");
   side.append(head);
   const sb = el("label", "kasa-search");
   sb.append(kic("search"));
@@ -428,7 +430,7 @@ function kasaOpen(path, opts) {
   if (opts.newTab || !tab) {
     KASA.tabs.push({ kind: "note", path, title: kasaStem(path), mode: opts.mode || "read", back: [], fwd: [] });
     KASA.active = KASA.tabs.length - 1;
-  } else if (tab.kind === "graph" && !opts.replace) {
+  } else if ((tab.kind === "graph" || tab.kind === "quicknotes") && !opts.replace) {
     const i = KASA.tabs.findIndex((t) => t.kind === "note" && t.path === path);
     if (i >= 0) KASA.active = i;
     else { KASA.tabs.push({ kind: "note", path, title: kasaStem(path), mode: "read", back: [], fwd: [] }); KASA.active = KASA.tabs.length - 1; }
@@ -448,6 +450,56 @@ function kasaOpenGraph(focus) {
   KASA.active = i;
   KASA.tabs[i].focus = focus || "";
   kasaShowTab();
+}
+
+/* Quick notes: what you told ALICE with "take a note: ..." (alice/extras/notes.py), not notes of the vault. They were a
+   Settings page; they are what ALICE remembers for you, so they are a tab here (#1154, item 29 of #1158). */
+function showKasaNotes() {
+  if (!kasaPage()) showKasa();
+  kasaOpenNotes();
+}
+function kasaOpenNotes() {
+  let i = KASA.tabs.findIndex((t) => t.kind === "quicknotes");
+  if (i < 0) { KASA.tabs.push({ kind: "quicknotes", title: _("Quick notes"), back: [], fwd: [] }); i = KASA.tabs.length - 1; }
+  KASA.active = i;
+  kasaShowTab();
+}
+function kasaNotesTab(main) {
+  const body = el("div", "kasa-body");
+  main.append(body);
+  const page = el("div", "kasa-page kasa-quick");
+  body.append(page);
+  page.append(el("h1", "kasa-title", _("Quick notes")),
+    el("p", "kasa-empty", _("What you told ALICE with \"take a note: ...\" is here. You can also ask by voice \"what did I note yesterday\".")));
+  const field = sxField(_("Type a new note or search your notes"), "");
+  const list = el("div");
+  let timer = 0;
+  const load = async () => {
+    const q = field.value.trim();
+    const d = await api("/api/notes?q=" + encodeURIComponent(q));
+    if (!d) return;
+    list.replaceChildren(sxText("h2", "sx-sec-t", q ? _("Matching ({n})", { n: d.notes.length }) : _("Notes ({n})", { n: d.total })));
+    if (!d.notes.length) list.appendChild(sxEmpty(q ? _("No matching notes; add one with \"Take a note\".") : _("No notes yet.")));
+    for (const n of d.notes) {
+      const it = sxItem(n.text, n.when, [sxBtn(_("Delete"), () => api("/api/notes/action", { action: "remove", ts: n.ts })
+        .then((r) => { toast(r && r.ok ? _("note deleted") : (r && r.error) || _("could not delete")); load(); }), "d")]);
+      it.classList.add("is-note");
+      list.appendChild(it);
+    }
+  };
+  const add = sxBtn(_("Take a note"), async () => {
+    const text = field.value.trim();
+    if (!text) return;
+    const r = await api("/api/notes/action", { action: "add", text });
+    if (!r || !r.ok) { toast((r && r.error) || _("could not save")); return; }
+    field.value = "";
+    toast(_("note saved"));
+    load();
+  }, "p");
+  field.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(load, 250); });
+  field.addEventListener("keydown", (e) => { if (e.key === "Enter") add.click(); });
+  page.append(sxEntry(field, add), list);
+  load();
 }
 
 function kasaCloseTab(i, quiet) {
@@ -490,7 +542,8 @@ function kasaDrawTabs() {
     b.setAttribute("aria-selected", String(i === KASA.active));
     b.tabIndex = 0;
     b.title = t.path || t.title;
-    b.append(kic(t.kind === "graph" ? "graph" : "note"), el("span", "kasa-tab-name", t.kind === "graph" ? _("Graph view") : kasaLabel(t.title)));
+    b.append(kic(t.kind === "graph" ? "graph" : t.kind === "quicknotes" ? "jot" : "note"),
+      el("span", "kasa-tab-name", t.kind === "graph" ? _("Graph view") : t.kind === "quicknotes" ? _("Quick notes") : kasaLabel(t.title)));
     if (t.dirty) b.append(el("span", "kasa-dirty", "●"));
     const x = el("button", "kasa-tab-x");
     x.title = _("Close") + " (Ctrl+W)";
@@ -563,6 +616,7 @@ function kasaDrawMain() {
     return;
   }
   if (tab.kind === "graph") { kasaGraphTab(main, tab); return; }
+  if (tab.kind === "quicknotes") { kasaNotesTab(main); return; }
   main.append(kasaNoteBar(tab));
   const body = el("div", "kasa-body");
   body.id = "kasaBody";

@@ -1,4 +1,4 @@
-"""System → Setup: remaining command-line tasks in one place.
+"""The one-time jobs that were System → Setup, now on the pages they belong to (#1154).
 
 * Probe providers (`alice doctor`): a short request to each provider, decision engine, features status.
 * Re-benchmark models (`alice models --refresh`) and set roles to automatic (`--write`).

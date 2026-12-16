@@ -2,6 +2,7 @@
 accepting only what it knows: the presets, or a whole number inside the setting's range."""
 
 import json
+import re
 import shutil
 import subprocess
 from types import SimpleNamespace
@@ -83,11 +84,11 @@ KIT = (STATIC / "settings.js").read_text(encoding="utf-8")
 
 
 def test_the_page_offers_the_same_ranges_as_the_server():
-    page = PAGE[PAGE.index("SX_DRAW.assistant = async") : PAGE.index("kairosBlock(page);", PAGE.index("SX_DRAW.assistant = async"))]
+    # the numbers are on the pages they belong to (#1154): the limits on Permissions and safety, the time away on Voice
     for (section, key), (low, high) in AppState.ASSISTANT_RANGES.items():
-        i = page.index(f'own("{section}", "{key}"')
-        call = page[i : page.index(")", page.index("]]", i) + 2) + 1]
-        assert call.rstrip(")").rstrip().endswith(f"{low}, {high}"), (key, call[-40:])
+        m = re.search(rf'sxOwn\(\w+, "{section}", "{key}", .*?\]\], (\d+), (\d+), (\d+)\)', PAGE, re.S)
+        assert m, key
+        assert (int(m.group(2)), int(m.group(3))) == (low, high), key
 
 
 NODE = shutil.which("node")
@@ -160,7 +161,7 @@ def test_kairos_codes_are_put_in_words():
     wake = PAGE[PAGE.index("function kairosWake(") : PAGE.index("function kairosBlock(")]
     for code in ("scheduled", "signal", "forced", "timeout", "token_limit", "stuck", "error:"):
         assert code in wake, code
-    block = PAGE[PAGE.index("function kairosBlock(") : PAGE.index("SX_DRAW.assistant = async")]
+    block = PAGE[PAGE.index("function kairosBlock(") : PAGE.index("SX_DRAW.kairos = async")]
     for field in ("k.core_running", "k.running", "k.last", "k.daily_wakes", "k.daily_tokens", 'r.reason === "off"',
                   "k.sources", "k.forced"):
         assert field in block, field

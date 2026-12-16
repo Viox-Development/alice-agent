@@ -12,7 +12,7 @@ mkdirSync(out, { recursive: true });
 const u = new URL(url);
 const token = u.searchParams.get("t");
 const base = u.origin;
-const TABS = (process.env.SHOTS_TABS || "general,models,voice,tools,assistant,keys,auto,notes,logs,connect,apikeys,account,health,system,setup,usage").split(",");
+const TABS = (process.env.SHOTS_TABS || "general,models,voice,permissions,kairos,tools,keys,auto,notify,connect,apikeys,account,health,system,usage,activity").split(",");
 const THEMES = ["light", "dark"];
 const errors = [];
 

@@ -1846,10 +1846,10 @@ class AppState:
         if m is None:
             return {"ok": False, "error": _("no such connection: {name}", name=name)}
         if m.auth.kind != "oauth2":
-            return {"ok": False, "error": _("{label} works with a key: enter {env} under Connections → Keys", label=m.label, env=m.auth.env)}
+            return {"ok": False, "error": _("{label} works with a key: enter {env} on its line under Connections → Services", label=m.label, env=m.auth.env)}
         cid = os.environ.get(m.auth.client_id_env, "").strip()
         if not cid:
-            return {"ok": False, "error": _("{env} is missing; enter it under Connections → Keys", env=m.auth.client_id_env)}
+            return {"ok": False, "error": _("{env} is missing; enter it on its line under Connections → Services", env=m.auth.client_id_env)}
         secret = os.environ.get(m.auth.client_secret_env, "").strip() if m.auth.client_secret_env else ""
 
         def run() -> None:
@@ -1890,13 +1890,18 @@ class AppState:
         ("buddy", "enabled"): (True, False),
         ("buddy", "chatter"): (True, False),
     }
-    # Numbers that may also be a value of your own (Settings > Assistant, #1095): any whole number in this range
+    # Numbers that may also be a value of your own (Settings, #1095): any whole number in this range
     ASSISTANT_RANGES = {
         ("agent", "turn_token_budget"): (10_000, 20_000_000),
         ("agent", "max_steps"): (10, 2000),
         ("agent", "session_max_steps"): (20, 10_000),
         ("greeting", "away_minutes"): (5, 1440),
     }
+
+    def assistant_values(self) -> dict[str, Any]:
+        """The config.toml values the Settings window may change, as "section.key": value. Pages that show only these
+        read them here, without the health checks and lists /api/assistant also builds."""
+        return {f"{sec}.{key}": (self.cfg.data.get(sec) or {}).get(key) for sec, key in self.ASSISTANT_SETTINGS}
 
     def assistant(self) -> dict[str, Any]:
         from alice.connect import store
@@ -1912,10 +1917,9 @@ class AppState:
                  for r in cfg_rules.get(k, []) or []]
         rules += [{"kind": k, "rule": r, "source": "project", "untrusted": k == "allow" and not trusted}
                   for k in ("allow", "ask", "deny") for r in proj.get(k, [])]
-        values = {f"{sec}.{key}": (self.cfg.data.get(sec) or {}).get(key) for sec, key in self.ASSISTANT_SETTINGS}
         return {
             "checks": [c.__dict__ for c in run_all(self.cfg, self.ctx.cwd, network=False)],
-            "settings": values,
+            "settings": self.assistant_values(),
             "rules": rules,
             "project": str(self.ctx.cwd),
             "gmail": [{"account": a, "email": store.get(gmail.PREFIX + a).get("email", "")} for a in gmail.accounts()],
@@ -2006,7 +2010,7 @@ class AppState:
             if not re.fullmatch(r"[a-z0-9_-]{1,30}", acc):
                 return {"ok": False, "error": _("the name may only use letters, digits, - and _ (e.g. school)")}
             if not os.environ.get("GOOGLE_CLIENT_ID", "").strip():
-                return {"ok": False, "error": _("set up Google first: System → Setup → Google")}
+                return {"ok": False, "error": _("set up Google first: Connections → Services → Google")}
 
             def run() -> None:
                 try:
@@ -2059,7 +2063,7 @@ class AppState:
         if not path.is_file():
             tts = make_cloud(self.cfg, f"gemini:{name}")
             if tts is None:
-                return {"ok": False, "error": _("a Gemini key is needed for the sample (Connections → Keys)")}
+                return {"ok": False, "error": _("a Gemini key is needed for the sample (Connections → Model keys and accounts)")}
             try:
                 audio = tts.synth(self.preview_text(language), "happy")
             except TTSError as e:
@@ -2085,7 +2089,7 @@ class AppState:
 
     @property
     def setup(self):
-        """System → Setup: doctor, benchmark models, Google, phone, DCS, plugins, shortcut."""
+        """/api/setup: the one-time jobs (models' check, Google, phone, DCS, plugins, shortcut) of the pages they are on."""
         if self._setup is None:
             from alice.app.setup_panel import SetupPanel
 
@@ -2118,7 +2122,7 @@ class AppState:
 
     @property
     def journal(self):
-        """Automations → Notes and Logs."""
+        """Notes (the Memory page), the morning summary and weekly report (Automations), and System → Activity."""
         if self._journal is None:
             from alice.app.journal import Journal
 
@@ -3694,6 +3698,8 @@ def make_handler(state: AppState):
                 return self._json(state.connections())
             if u.path == "/api/assistant":
                 return self._json(state.assistant())
+            if u.path == "/api/settings/values":
+                return self._json({"settings": state.assistant_values()})
             if u.path == "/api/voice":
                 return self._json(state.voice_view())
             if u.path == "/api/models/scores":

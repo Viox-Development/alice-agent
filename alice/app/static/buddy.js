@@ -84,7 +84,7 @@
     item(_("Reroll"), () => {
       if (confirm(_("Roll a new species and personality?"))) act("reroll");
     });
-    item(_("Hide"), () => { setHidden(true); B.box.hidden = true; toast(_("BUDDY hidden; you can bring it back in Settings > Assistant")); });
+    item(_("Hide"), () => { setHidden(true); B.box.hidden = true; toast(_("BUDDY hidden; you can bring it back in Settings > General")); });
     B.box.appendChild(m);
   }
 

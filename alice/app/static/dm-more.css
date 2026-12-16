@@ -84,7 +84,6 @@ body.dm .mx-btn:active { opacity: .8; }
 body.dm .mx-dl { margin: 8px 0 16px; }
 body.dm .mx-dl dt { margin-top: 12px; color: var(--at-text-2); font-size: var(--at-fs-small); }
 body.dm .mx-dl dd { margin: 2px 0 0; color: var(--at-text); font-size: var(--at-fs-row); line-height: 1.45; overflow-wrap: anywhere; }
-body.dm .mx-brief { margin-top: 12px; color: var(--at-text); font-size: var(--at-fs-body); line-height: 1.55; }
 
 body.dm .mx-foot { margin: 28px 0 0; color: var(--at-text-2); font-size: var(--at-fs-tiny); text-align: center; }
 

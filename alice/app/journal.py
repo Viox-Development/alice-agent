@@ -1,4 +1,5 @@
-"""Automations → Notes and Logs: `alice notes`, `alice brief`, `alice report`, `alice log`, `alice eval` from the app.
+"""Notes, the morning summary and weekly report, and System → Activity: `alice notes`, `alice brief`,
+`alice report`, `alice log`, `alice eval` from the app.
 
 Notes: things ALICE was told to "take note of"; search, add, delete. Morning brief and weekly report shown now or
 scheduled as tasks to arrive automatically each day/week. Logs: what ALICE sent to whom (messages, emails), disliked

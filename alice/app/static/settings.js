@@ -10,12 +10,15 @@
 
 /* ================================================================== pages */
 const SX_PAGES = [
-  [_("ALICE"), [["general", _("General")], ["models", _("Models")], ["voice", _("Voice")], ["assistant", _("Assistant")],
-    ["tools", _("Tools")], ["keys", _("Shortcuts")]]],
-  [_("Automations"), [["auto", _("Rules and tasks")], ["notes", _("Notes")], ["logs", _("Logs")]]],
-  [_("Connections"), [["connect", _("Connections")], ["apikeys", _("Keys")], ["account", _("Account")]]],
-  [_("System"), [["health", _("Health")], ["system", _("Core")], ["setup", _("Setup")], ["usage", _("Usage")]]],
+  [_("ALICE"), [["general", _("General")], ["models", _("Models")], ["voice", _("Voice")], ["permissions", _("Permissions and safety")],
+    ["kairos", _("KAIROS")], ["tools", _("Tools")], ["keys", _("Shortcuts")]]],
+  [_("Automations"), [["auto", _("Rules and tasks")], ["notify", _("Notifications")]]],
+  [_("Connections"), [["connect", _("Services")], ["apikeys", _("Model keys and accounts")], ["account", _("Phone and devices")]]],
+  [_("System"), [["health", _("Health")], ["system", _("Core")], ["usage", _("Usage")], ["activity", _("Activity")]]],
 ];
+/* Pages that were split up or moved (#1154): an old name (a link, the palette's memory, a button somewhere else) opens the
+   page its things went to. Notes went to the Memory page, so "notes" opens that (showSettings). */
+const SX_MOVED = { assistant: "permissions", logs: "activity", setup: "system" };
 // [tab, label] for every page: the command palette (duet.js) lists them
 const SETTINGS_TABS = SX_PAGES.flatMap(([, pages]) => pages);
 // tab -> async function (): returns the filled page. Registered by the settings-*.js files.
@@ -321,6 +324,26 @@ async function sxCall(url, body, okText) {
   if (okText) toast(okText);
   return r;
 }
+/* The config.toml settings the window may change (server.py ASSISTANT_SETTINGS), read as "section.key": value. They used
+   to sit on one Assistant page; since #1154 each is on the page it belongs to, so every page reads and saves them here. */
+async function sxValues() {
+  const r = await api("/api/settings/values");
+  return (r && r.settings) || {};
+}
+// Save one; the toast says it was saved or why not. Answers true when it was saved.
+async function sxSet(section, key, value, label) {
+  const r = await api("/api/assistant/set", { section, key, value });
+  toast(r && r.ok ? _("{name} saved", { name: label }) : (r && r.error) || _("could not save"));
+  return !!(r && r.ok);
+}
+// On or off (on unless config.toml says false); a refused change puts the switch back.
+function sxOnOff(v, section, key, label) {
+  return sxSwitch(v[section + "." + key] !== false, (on) => sxSet(section, key, on, label).then((ok) => ok || false));
+}
+// A number that also takes a value of your own; the server accepts any whole number in its range (ASSISTANT_RANGES).
+function sxOwn(v, section, key, label, presets, fallback, min, max) {
+  return sxNumber(presets, String(v[section + "." + key] ?? fallback), (x) => sxSet(section, key, Number(x), label), { label, min, max });
+}
 const sxWhen = (ts) => new Date(ts * 1000).toLocaleString(ALICE_LOCALE, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const sxTok = (n) => (n >= 1e6 ? decimal(n / 1e6, 1) + "M" : n >= 1000 ? Math.round(n / 1000) + "K" : String(n || 0));
 
@@ -355,7 +378,7 @@ async function sxBuildIndex() {
     SX.indexing = true;
     try {
       for (const [tab, label] of SETTINGS_TABS) {
-        if (tab === "account" || !SX_DRAW[tab]) continue;  // the sign-in form: nothing to find, and it holds a password box
+        if (!SX_DRAW[tab]) continue;
         let page;
         try { page = await SX_DRAW[tab](); } catch { continue; }
         out.push({ tab, label, section: "", title: label, help: "" });
@@ -431,8 +454,9 @@ async function sxOpenAt(tab, title) {
 }
 
 async function showSettings(tab) {
-  tab = tab || "general";
+  tab = SX_MOVED[tab] || tab || "general";
   if (tab === "memory") { goSection("kasa"); return; }  // the old memory tab: its place is the Memory page
+  if (tab === "notes") { if (!$("#setLayer").hidden) closeSettingsWindow(); showKasaNotes(); return; }  // notes are on the Memory page too (#1154)
   if (!SX_DRAW[tab]) tab = "general";
   const seq = ++SX.seq;
   SX.tab = tab;

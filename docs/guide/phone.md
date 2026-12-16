@@ -28,7 +28,7 @@ With watch data:
 
 ## ALICE on the phone (Android app)
 
-1. On the computer, open **System → Setup → ALICE on the phone** (or run `alice phone`). A QR code and an address
+1. On the computer, open **Connections → Phone and devices → ALICE on your phone** (or run `alice phone`). A QR code and an address
    appear.
 2. Scan the QR code with the phone's camera. The phone and the computer must be on the same Wi-Fi. If the app isn't
    installed yet, the page opens in the browser: **Daha fazla (More) → Install the Android app** downloads the APK

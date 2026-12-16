@@ -40,7 +40,7 @@ alice models --write  # updates the role chains from the live free-model catalog
 
 ## Adding keys in the app
 
-If you'd rather not edit the file, use **Connections → Keys** in the app. Each provider has a "get the key" link.
+If you'd rather not edit the file, use **Connections → Model keys and accounts** in the app. Each provider has a "get the key" link.
 Paste the key and press Save: it is written to `.env` and used right away. No restart is needed; a new provider is
 measured in the background and joins the model order. The full key never comes back to the interface; only its last
 4 characters are shown. The background core (the voice assistant) sees a new key the next time it starts.
@@ -106,7 +106,7 @@ download, set `auto_install = false` and use the **Install (automatic)** button 
 - To pin a version, set `[cliproxy] version = "v8.0.57"` (empty = the tested version, `"latest"` = the newest). The
   binary isn't kept in the repository (about 77 MB, platform-specific); a verified release is downloaded at install.
 
-**Connect accounts from the app:** Connections → Keys → the **Claude Code proxy (accounts)** card. Pick the service and
+**Connect accounts from the app:** Connections → Model keys and accounts → the **Claude Code proxy (accounts)** card. Pick the service and
 press **Add account (sign in)**; the service's sign-in page opens in the browser and you sign in with your own account.
 When sign-in finishes, the account shows on the card (email, provider, quota percentage), and you can remove it there.
 You can add several accounts for the same service: requests are shared among them in turn

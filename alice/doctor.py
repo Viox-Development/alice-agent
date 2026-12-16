@@ -32,7 +32,7 @@ def _safe(name: str, fn: Callable[[], Check]) -> Check:
 
 # ------------------------------------------------------------------------------------------- checks
 def _connect_calendar() -> str:
-    return _("System → Setup → Connect calendar (command: alice connect google_calendar)")
+    return _("Connections → Services → Google (command: alice connect google_calendar)")
 
 
 def check_grounding(cfg, network: bool = True) -> Check:
@@ -120,7 +120,7 @@ def check_calendar(cfg, network: bool = True) -> Check:
         return Check(name, "fail", _("the Google sign-in is invalid; ALICE can't refresh the token itself"),
                      _connect_calendar() + _(". If it happens every week, set the OAuth app to 'In production' in "
                                             "Google Cloud"))
-    fix = _("System → Setup → Google (command: alice setup google)") if "GOOGLE_CLIENT_ID" in why or \
+    fix = _("Connections → Services → Google (command: alice setup google)") if "GOOGLE_CLIENT_ID" in why or \
         not os.environ.get("GOOGLE_CLIENT_ID") else _connect_calendar()
     return Check(name, "off", why, fix)
 
@@ -132,7 +132,7 @@ def check_gmail(cfg, network: bool = True) -> Check:
 
     accs = gmail.accounts()
     if not accs:
-        return Check(name, "off", _("no connected account"), _("System → Setup → Add Gmail (command: alice setup google)"))
+        return Check(name, "off", _("no connected account"), _("Connections → Services → Google → Add a Gmail account (command: alice setup google)"))
     from alice.connect import oauth
 
     parts, bad = [], []
@@ -150,7 +150,7 @@ def check_gmail(cfg, network: bool = True) -> Check:
         parts.append(f"{acc}" + (f" ({email})" if email else ""))
     if bad:
         return Check(name, "warn", "; ".join(parts + bad),
-                     _("connect the broken account again: System → Setup → Add Gmail (same name)"))
+                     _("connect the broken account again: Connections → Services → Google → Add a Gmail account (same name)"))
     return Check(name, "ok", ", ".join(parts))
 
 
@@ -336,7 +336,7 @@ def short_err(err: str, limit: int = 160) -> str:
 def probe_providers(cfg: Any, emit: Callable[[str], None] = lambda s: None,
                     timeout: float = PROBE_TIMEOUT, factory: Callable[[Any], Any] | None = None,
                     only: set[str] | None = None) -> list[dict[str, Any]]:
-    """A short request to each provider: `alice doctor` and the app's Kurulum → Hepsini dene (Setup → Try all) share it.
+    """A short request to each provider: `alice doctor` and the Models page's Try all share it.
     status: ok | warn (temporary: busy/rate limit) | fail | off (no key, not installed, chosen by hand).
     `only`: probe just these providers (the setup wizard tests the key that was just pasted)."""
     from alice.providers.chatgpt import make_client
@@ -379,7 +379,7 @@ def probe_providers(cfg: Any, emit: Callable[[str], None] = lambda s: None,
                     row.update(status="off", detail=_("not running (a local model; fine if you didn't install it)"))
                     break
                 if err.startswith("[auth]"):
-                    row.update(status="fail", detail=short_err(err) + _(" · check it in Connections → Keys"))
+                    row.update(status="fail", detail=short_err(err) + _(" · check it in Connections → Model keys and accounts"))
                     break
                 if "payment" in err.lower() and "required" in err.lower():
                     row.update(status="fail", detail=short_err(err))

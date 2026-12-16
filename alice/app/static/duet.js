@@ -650,8 +650,8 @@ markSection = function (sec) {  // eslint-disable-line no-func-assign
   $("#railMore").addEventListener("click", (e) => {
     e.stopPropagation();
     openMenu($("#railMore"), (m) => {
-      menuItem(m, IC.bolt, _("Automations"), _("Rules, notes, logs"), () => goSection("auto"));
-      menuItem(m, IC.term, _("System"), _("Core, assistant, voice"), () => goSection("system"));
+      menuItem(m, IC.bolt, _("Automations"), _("Rules, scheduled tasks, notifications"), () => goSection("auto"));
+      menuItem(m, IC.term, _("System"), _("Health, core, usage, activity"), () => goSection("system"));
       menuItem(m, IC.plug, _("Connections"), _("Services and keys"), () => goSection("connect"));
     }, "left", true);
   });
@@ -2680,7 +2680,7 @@ function dToolGo(card) {
   if (card.send) { submit(card.send); return; }
   if (card.go === "create") goSection("projects");
   else if (card.go === "channels") dChannelDialog(null);
-  else if (card.go === "phone") showSettings("connect");
+  else if (card.go === "phone") showSettings("account");
   else if (card.go === "voice") {
     const m = $("#micBtn");
     if (m) { m.classList.add("d-pulse"); setTimeout(() => m.classList.remove("d-pulse"), 4000); }

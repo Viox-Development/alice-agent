@@ -71,7 +71,7 @@ def test_options_revert_when_the_save_fails_and_lazy_ones_move_focus_only():
     assert "o.lazy" in body and "focusOn(j, true)" in body
     alice = src("settings-alice.js")
     assert '_("Language"), { lazy: true }' in alice and "if (!r) return false;" in alice
-    assert '_("Mode"), { lazy: true }' in src("settings-system.js")
+    assert '_("Focus"), { lazy: true }' in src("settings-system.js")
     assert "return !!(r && r.ok);" in src("settings-connect.js")
 
 
@@ -81,7 +81,11 @@ def test_options_revert_when_the_save_fails_and_lazy_ones_move_focus_only():
 def test_search_reads_every_page_and_opens_a_result_at_its_line():
     kit = src("settings.js")
     assert "async function sxBuildIndex()" in kit and "for (const [tab, label] of SETTINGS_TABS)" in kit
-    assert 'tab === "account"' in kit  # the sign-in form is left out
+    assert "if (!SX_DRAW[tab]) continue;" in kit  # every page, Phone and devices too (#1154)
+    acct = src("settings-connect.js")
+    acct = acct[acct.index("SX_DRAW.account = async") :]
+    # but the account asks its server nothing while the index is built: only its heading is found
+    assert acct.index("if (SX.indexing)") < acct.index("await sxAccount(page)")
     assert "async function sxOpenAt(tab, title)" in kit and 'classList.add("is-found")' in kit
     assert "pagesFound.has(b.dataset.tab)" in kit  # a page whose lines match stays in the list
     assert ".sx-found-i" in src("settings.css")

@@ -17,7 +17,7 @@ How a wake-up is decided (every rule here is code, not something the model is as
   daily limits move the watch straight to the end of quiet hours; game/flight modes that mute notifications postpone
   it by 30 minutes. "Wake now" works only while KAIROS is on, and skips those gates once.
 
-State is kept in ``~/.alice/kairos.json`` and shown by ``view()`` (Settings > Assistant, ``/api/kairos``). Reasons and
+State is kept in ``~/.alice/kairos.json`` and shown by ``view()`` (Settings > KAIROS, ``/api/kairos``). Reasons and
 results are stable codes; the interface translates them.
 
 config.toml:

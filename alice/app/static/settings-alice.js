@@ -1,8 +1,9 @@
-/* Settings, the ALICE pages: General, Models, Voice, Assistant (with KAIROS), Tools and Shortcuts. Built with the kit in
-   settings.js; what each page reads and saves is the server's API, unchanged. */
+/* Settings, the ALICE pages: General, Models, Voice, Permissions and safety, KAIROS, Tools and Shortcuts. Built with the
+   kit in settings.js; what each page reads and saves is the server's API, unchanged. */
 
 /* ================================================================== General */
 SX_DRAW.general = async () => {
+  const v = await sxValues();
   const page = sxPage(_("General"), _("How ALICE looks, how a chat works and how it stays up to date."));
   const look = sxSection(page, _("Appearance"));
   look.append(
@@ -20,12 +21,21 @@ SX_DRAW.general = async () => {
   const chat = sxSection(page, _("Chat"));
   chat.append(
     sxLine(_("Working folder"), S.status.cwd || _("not set"), sxBtn(_("Change"), () => askCwd())),
-    sxLine(_("Permission mode"), (MODES[S.status.mode] || ["", ""])[1],
-      sxSelect(Object.entries(MODES).map(([k, [l]]) => [k, l]), S.status.mode, (v) => setMode(v).then(() => sxRedraw()))),
     sxLine(_("Tool details"), _("Show command output and read files expanded (Ctrl+O)"),
       sxSwitch(!!PREFS.verbose, (on) => { if (on !== !!PREFS.verbose) toggleVerbose(); })),
     sxLine(_("Side panel"), _("Plan, changes and context (Ctrl+J)"),
       sxSwitch(!!PREFS.panel, (on) => (on ? openPanel() : closePanel()))));
+  // the little companion beside the chat box: it is how ALICE looks, so it is here and not with the safety settings
+  const buddy = sxSection(page, "BUDDY");
+  buddy.append(
+    sxLine("BUDDY", _("The little companion next to the chat box; talking feeds it, petting cheers it up"),
+      sxSwitch(v["buddy.enabled"] !== false, async (on) => {
+        const ok = await sxSet("buddy", "enabled", on, "BUDDY");
+        if (!ok) return false;
+        if (on && window.buddyShow) window.buddyShow();
+        else if (window.buddyRefresh) setTimeout(window.buddyRefresh, 300);
+      })),
+    sxLine(_("BUDDY comments"), _("Let it make a short side comment on conversations now and then"), sxOnOff(v, "buddy", "chatter", _("BUDDY comments"))));
   const up = sxSection(page, _("Updates"));
   const modeName = { auto: _("Automatic"), notify: _("Notify"), off: _("Off") };
   up.append(
@@ -194,6 +204,7 @@ SX_DRAW.models = async () => {
   draw();
 
   sxMeasure(page);
+  sxDoctor(page);
 
   // One place for the order a job tries its models: the Scoring table, with its job chooser (#1152).
   page.appendChild(sxDisclose(_("Advanced: scoring and the order models are tried in"), (box) => box.appendChild(sxScores())));
@@ -237,6 +248,30 @@ function sxMeasure(page) {
   };
   load();
   sxPoll(box, () => (running ? load() : true), 1000);
+}
+
+/* Trying the providers (alice doctor): a short request to each one and the decision engine. It was on Health as well;
+   trying the models is one job, so it is here only (#1154). */
+function sxDoctor(page) {
+  const sec = sxSection(page, _("Try the model providers"), _("Sends a short request to each provider and tries the decision engine (alice doctor)."));
+  const box = el("div");
+  sec.appendChild(box);
+  const mark = { ok: "ok", warn: "warn", off: "off", fail: "bad", skip: "off" };
+  const draw = (doc) => {
+    box.replaceChildren();
+    const run = sxBtn(doc.state === "running" ? _("Trying…") : doc.result ? _("Try again") : _("Try all"),
+      () => sxSetup("doctor_run").then(() => tick()).then(() => sxPoll(box, tick, 1000)), "p");
+    run.disabled = doc.state === "running";
+    box.append(sxActions(run), sxJob(doc));
+    if (doc.state === "done" && doc.result) {
+      for (const p of doc.result.providers || []) box.appendChild(sxItem(p.name, (p.model ? p.model + " · " : "") + p.detail, [], { dot: mark[p.status] || "off" }));
+      box.appendChild(sxItem(_("decision engine"), doc.result.decider, [], { dot: doc.result.decider_ok ? "ok" : "bad" }));
+    }
+    return doc.state === "running";
+  };
+  const tick = () => api("/api/setup").then((s) => (s && box.isConnected ? draw(s.doctor || {}) : false));
+  if (!SX.indexing) tick().then((running) => { if (running) sxPoll(box, tick, 1000); });
+  else draw({});
 }
 
 /* The scoring: how much each measure counts for a job, and the models in the order they are tried. */
@@ -342,12 +377,34 @@ function sxScores() {
 
 /* ================================================================== Voice */
 let sxVoiceAudio = null;
+/* Voice: everything about talking with ALICE in one place (#1154). It was spread over three pages: "Hey Alice" and the
+   microphone test on Core, the voiceprint and the voices here, the spoken welcome on Assistant. */
 SX_DRAW.voice = async () => {
-  const d = (await api("/api/voice")) || {};
-  const page = sxPage(_("Voice"), _("ALICE's speaking voice. Listen plays a short sample in that voice (the first time takes a few seconds). The voice you choose applies from the next \"Hey Alice\" in live conversation."));
-  sxSection(page, _("Enroll my voice")).appendChild(sxEnroll());
+  const [d0, sys0, vals] = await Promise.all([api("/api/voice"), api("/api/system"), sxValues()]);
+  const d = d0 || {}, sys = (sys0 && sys0.voice) || {}, core = (sys0 && sys0.core) || {};
+  const page = sxPage(_("Voice"), _("Talking with ALICE: \"Hey Alice\" and the microphone, the voiceprint that makes it answer only your voice, the spoken welcome and the voice it speaks with."));
+  const talk = sxSection(page, _("Talking"));
+  talk.append(
+    sxLine(_("Talk with \"Hey Alice\""),
+      _("Turning it on restarts the core, which starts listening to the microphone.") + (sys.ptt_key ? _(" Push-to-talk key: {key}.", { key: keyName(sys.ptt_key) }) : "")
+        + (core.running ? "" : " " + _("The core isn't running; it listens once the core starts.")),
+      sxSwitch(!!sys.enabled, async (on) => {
+        const r = await api("/api/system/action", { action: "voice", on });
+        if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return false; }
+        toast(on ? _("voice assistant starting") : _("voice assistant turned off"));
+      })),
+    sxLine(_("Microphone"), (sys.mic ? _("found") : _("not found")) + _(" · speech to text: ") + ((sys.stt || []).join(", ") || _("none (enter a Groq or Gemini key)")),
+      sxDot(sys.mic ? "ok" : "bad")),
+    sxMicTest());
+  sxSection(page, _("Voiceprint"), _("With your voice enrolled, ALICE answers \"Alice\" only when you say it.")).appendChild(sxEnroll());
+  const greet = sxSection(page, _("Spoken welcome"));
+  greet.append(
+    sxLine(_("Welcome back"), _("After a long absence, a short spoken briefing with follow-ups, calendar and email"), sxOnOff(vals, "greeting", "enabled", _("Welcome back"))),
+    sxLine(_("Time away"), _("Coming back after this many minutes away counts as a return"),
+      sxOwn(vals, "greeting", "away_minutes", _("Time away"), [["60", "60"], ["90", "90"], ["120", "120"], ["180", "180"]], 90, 5, 1440), { stack: true }));
   const voices = (d.voices || []).slice().sort((a, b) => (b.name === d.live) - (a.name === d.live));
-  const list = sxSection(page, _("Voices · {n}", { n: voices.length }), d.can_preview ? "" : _("Listening to a sample needs a Gemini key (Connections → Keys)."));
+  const list = sxSection(page, _("Voices · {n}", { n: voices.length }), [_("ALICE's speaking voice. Listen plays a short sample in that voice (the first time takes a few seconds). The voice you choose applies from the next \"Hey Alice\" in live conversation."),
+    d.can_preview ? "" : _("Listening to a sample needs a Gemini key (Connections → Model keys and accounts).")].filter(Boolean).join(" "));
   for (const v of voices) {
     const on = v.name === d.live;
     const listen = sxBtn(_("Listen"), async () => {
@@ -370,6 +427,35 @@ SX_DRAW.voice = async () => {
   if (!voices.length) list.appendChild(sxEmpty(_("No voices to choose from.")));
   return page;
 };
+/* The microphone test: five seconds of speech, the level live, and what ALICE heard. */
+function sxMicTest() {
+  const box = el("div", "sx-mic");
+  const draw = (s) => {
+    box.replaceChildren();
+    const b = sxBtn(s.state === "listening" ? _("listening… {n}", { n: Math.ceil(s.left || 0) }) : s.state === "transcribing" ? _("transcribing…") : _("Test"),
+      () => api("/api/system/action", { action: "mic_test" }).then(poll));
+    b.disabled = s.state === "listening" || s.state === "transcribing";
+    box.appendChild(sxLine(_("Microphone test"), _("Speak for 5 seconds; it shows the level and what ALICE hears."), b));
+    if (s.state === "listening") box.appendChild(sxMeter(s.level || 0));
+    else if (s.state === "done" || s.state === "error") {
+      if (s.text) box.appendChild(sxText("p", "sx-quote", "“" + s.text + "”"));
+      box.appendChild(sxNote(s.text ? _("heard{engine} · peak level {peak}", { engine: s.engine ? " (" + s.engine + ")" : "", peak: Number(s.peak).toFixed(3) }) : s.message,
+        s.text ? "" : "bad"));
+    }
+    return s.state === "listening" || s.state === "transcribing";
+  };
+  let timer = 0, shown = false;
+  function poll() {
+    clearTimeout(timer);
+    api("/api/system/mictest").then((s) => {
+      if (!s || (shown && !box.isConnected)) return;
+      shown = true;
+      if (draw(s)) timer = setTimeout(poll, 150);
+    });
+  }
+  poll();
+  return box;
+}
 /* Enrolling the voice: the sentence to read is shown large and the microphone level live. Recording runs on the computer
    with the microphone; the page reads its state often while it works and stops when it leaves the screen. */
 const SX_ENROLL_BUSY = ["preparing", "installing", "downloading", "recording", "testing"];
@@ -450,7 +536,7 @@ function sxEnroll() {
   return box;
 }
 
-/* ================================================================== Assistant */
+/* ================================================================== KAIROS */
 // Why KAIROS put a wake-up off: an English code from kairos.py, shown in the interface language. An older state file may
 // still hold a Turkish reason; that one is shown as it is.
 const SX_MODE_NAMES = { auto: _("Automatic"), normal: _("Normal"), dev: _("Development"), flight: _("Flight"), quiet: _("Quiet") };
@@ -518,58 +604,41 @@ function kairosBlock(page) {
   api("/api/kairos").then(draw).catch(() => draw(null));
 }
 
-SX_DRAW.assistant = async () => {
+// KAIROS is a page of its own (#1154): it was a section of Assistant.
+SX_DRAW.kairos = async () => {
+  const page = sxPage(_("KAIROS"), _("The background watch: ALICE wakes at intervals it picks, looks at your sources and tells you only what is really useful."));
+  kairosBlock(page);
+  return page;
+};
+
+/* ================================================================== Permissions and safety */
+/* What ALICE may do without asking, how careful it is with outside content and how far one answer may go: the permission
+   mode (it was on General), the sandbox and the injection guard, the limits and the permission rules (they were on
+   Assistant), on one page (#1154). */
+SX_DRAW.permissions = async () => {
   const d = (await api("/api/assistant")) || {};
   const v = d.settings || {};
-  const page = sxPage(_("Assistant"), _("How careful ALICE is, how far one answer may go, and how it greets you. Whether features work is on the Health page."));
-  const set = async (section, key, value, label) => {
-    const r = await api("/api/assistant/set", { section, key, value });
-    toast(r && r.ok ? _("{name} saved", { name: label }) : (r && r.error) || _("could not save"));
-    return !!(r && r.ok);
-  };
-  const onOff = (section, key, label) => sxSwitch(v[section + "." + key] !== false, (on) => set(section, key, on, label).then((ok) => ok || false));
-  // a number that also takes a value of your own; the server accepts any whole number in its range
-  const own = (section, key, label, presets, fallback, min, max) => sxNumber(presets, String(v[section + "." + key] ?? fallback),
-    (x) => set(section, key, Number(x), label), { label, min, max });
+  const page = sxPage(_("Permissions and safety"), _("What ALICE may do without asking you, how careful it is after reading outside content, and how far one answer may go."));
+  const mode = sxSection(page, _("Permission mode"));
+  mode.appendChild(sxLine(_("Permission mode"), (MODES[S.status.mode] || ["", ""])[1],
+    sxSelect(Object.entries(MODES).map(([k, [l]]) => [k, l]), S.status.mode, (x) => setMode(x).then(() => sxRedraw()))));
 
-  const safety = sxSection(page, _("Safety"));
+  const safety = sxSection(page, _("Outside content"));
   safety.append(
     sxLine(_("Command sandbox"), _("Automatic: in a turn that read outside content (web, email), commands run in a sandbox that can't write outside the project"),
-      sxOptions([["off", _("Off")], ["auto", _("Automatic")], ["on", _("Always")]], v["agent.sandbox"] || "auto", (x) => set("agent", "sandbox", x, _("Command sandbox")), _("Command sandbox"))),
+      sxOptions([["off", _("Off")], ["auto", _("Automatic")], ["on", _("Always")]], v["agent.sandbox"] || "auto", (x) => sxSet("agent", "sandbox", x, _("Command sandbox")), _("Command sandbox"))),
     sxLine(_("Prompt injection guard"), _("In a turn that read outside content, commands and sending messages need approval"),
-      onOff("agent", "taint_guard", _("Prompt injection guard"))),
-    sxLine(_("Google search"), _("web_search tries Google (Gemini) first, DuckDuckGo when the quota runs out"),
-      onOff("agent", "search_grounding", _("Google search"))));
+      sxOnOff(v, "agent", "taint_guard", _("Prompt injection guard"))));
 
   const limits = sxSection(page, _("Limits"));
   limits.append(
     sxLine(_("Turn token budget"), _("The most tokens one request may spend (cache excluded); past it the turn stops, \"continue\" resumes it"),
-      own("agent", "turn_token_budget", _("Turn token budget"),
+      sxOwn(v, "agent", "turn_token_budget", _("Turn token budget"),
         [["0", _("Unlimited")], ["200000", "200K"], ["500000", "500K"], ["1000000", "1M"], ["2000000", "2M"]], 0, 10000, 20000000), { stack: true }),
     sxLine(_("Step limit"), _("Tool steps one answer in a chat may take before it stops and asks you to continue"),
-      own("agent", "max_steps", _("Step limit"), [["80", "80"], ["150", "150"], ["300", "300"], ["500", "500"]], 80, 10, 2000), { stack: true }),
+      sxOwn(v, "agent", "max_steps", _("Step limit"), [["80", "80"], ["150", "150"], ["300", "300"], ["500", "500"]], 80, 10, 2000), { stack: true }),
     sxLine(_("Task step limit"), _("Tool steps a background task may take; the turn token budget still applies"),
-      own("agent", "session_max_steps", _("Task step limit"), [["200", "200"], ["400", "400"], ["800", "800"], ["1500", "1500"]], 400, 20, 10000), { stack: true }));
-
-  const greet = sxSection(page, _("Welcome and notifications"));
-  greet.append(
-    sxLine(_("Welcome back"), _("After a long absence, a short spoken briefing with follow-ups, calendar and email"), onOff("greeting", "enabled", _("Welcome back"))),
-    sxLine(_("Time away"), _("Coming back after this many minutes away counts as a return"),
-      own("greeting", "away_minutes", _("Time away"), [["60", "60"], ["90", "90"], ["120", "120"], ["180", "180"]], 90, 5, 1440), { stack: true }),
-    sxLine(_("Email notifications"), _("Tell me when an important new email arrives"), onOff("gmail", "notify", _("Email notifications"))));
-
-  const buddy = sxSection(page, "BUDDY");
-  buddy.append(
-    sxLine("BUDDY", _("The little companion next to the chat box; talking feeds it, petting cheers it up"),
-      sxSwitch(v["buddy.enabled"] !== false, async (on) => {
-        const ok = await set("buddy", "enabled", on, "BUDDY");
-        if (!ok) return false;
-        if (on && window.buddyShow) window.buddyShow();
-        else if (window.buddyRefresh) setTimeout(window.buddyRefresh, 300);
-      })),
-    sxLine(_("BUDDY comments"), _("Let it make a short side comment on conversations now and then"), onOff("buddy", "chatter", _("BUDDY comments"))));
-
-  kairosBlock(page);
+      sxOwn(v, "agent", "session_max_steps", _("Task step limit"), [["200", "200"], ["400", "400"], ["800", "800"], ["1500", "1500"]], 400, 20, 10000), { stack: true }));
 
   const rules = sxSection(page, _("Permission rules"), _("Added when you choose \"Always allow in this project\" on an approval card."));
   for (const r of d.rules || []) {
@@ -588,15 +657,6 @@ SX_DRAW.assistant = async () => {
     rules.appendChild(item);
   }
   if (!(d.rules || []).length) rules.appendChild(sxEmpty(_("No rules yet.")));
-
-  const skills = sxSection(page, _("Skills and subagents"), _("Each description is the one written in that skill's or subagent's own file, in the language it was written in."));
-  const items = [...(d.skills || []).map((x) => [_("skill"), x]), ...(d.agents || []).map((x) => [_("subagent"), x])];
-  for (const [kind, x] of items) {
-    const it = sxItem(x.name, x.description ? kind + " · " + x.description : kind);
-    it.title = x.path || "";
-    skills.appendChild(it);
-  }
-  if (!items.length) skills.appendChild(sxEmpty(_("None. Add them with ~/.alice/skills/<name>/SKILL.md and ~/.alice/agents/<name>.md (README: skill example).")));
   return page;
 };
 
@@ -617,10 +677,14 @@ function sxToolCat(name) {
   for (const [c, re] of SX_TOOL_CATS) if (re.test(name)) return c;
   return _("Other");
 }
+/* Tools: what ALICE can use, and everything that adds to it or runs around it (#1154): web search, skills and subagents
+   (they were on Assistant), hooks (on Rules and tasks), plugins and DCS (on Setup). */
 SX_DRAW.tools = async () => {
-  const r = await api("/api/tools");
+  const [r, v, a0, au0, st0] = await Promise.all([api("/api/tools"), sxValues(), api("/api/assistant"), api("/api/automations"), api("/api/setup")]);
   const tools = Array.isArray(r) ? r : [];
   const page = sxPage(_("Tools"), _("ALICE can use {n} tools. You can add MCP servers under [mcp.servers] in config.toml.", { n: tools.length }));
+  sxSection(page, _("Web search")).appendChild(sxLine(_("Google search"), _("web_search tries Google (Gemini) first, DuckDuckGo when the quota runs out"),
+    sxOnOff(v, "agent", "search_grounding", _("Google search"))));
   // a tool's description is the one ALICE itself reads when it picks a tool, so it is in English in every language
   if (window.ALICE_LANG !== "en") page.appendChild(sxNote(_("Each description is the one ALICE reads when it picks a tool, so it is in English.")));
   const cats = [...SX_TOOL_CATS.map(([c]) => c), _("MCP tools"), _("Other")].filter((c) => tools.some((t) => sxToolCat(t.name) === c));
@@ -666,9 +730,82 @@ SX_DRAW.tools = async () => {
   };
   find.addEventListener("input", draw);
   draw();
-  setTimeout(() => find.focus(), 0);
+  if (!SX.indexing) setTimeout(() => find.focus(), 0);
+  sxSkills(page, a0 || {});
+  sxHooks(page, au0 || {});
+  sxPlugins(page, (st0 || {}).plugins || { items: [], errors: [], dir: "" });
+  sxDcs(page, (st0 || {}).dcs || { dirs: [] });
   return page;
 };
+function sxSkills(page, d) {
+  const skills = sxSection(page, _("Skills and subagents"), _("Each description is the one written in that skill's or subagent's own file, in the language it was written in."));
+  const items = [...(d.skills || []).map((x) => [_("skill"), x]), ...(d.agents || []).map((x) => [_("subagent"), x])];
+  for (const [kind, x] of items) {
+    const it = sxItem(x.name, x.description ? kind + " · " + x.description : kind);
+    it.title = x.path || "";
+    skills.appendChild(it);
+  }
+  if (!items.length) skills.appendChild(sxEmpty(_("None. Add them with ~/.alice/skills/<name>/SKILL.md and ~/.alice/agents/<name>.md (README: skill example).")));
+}
+// Hooks: commands that run around a tool call or an answer. A developer feature, so it is with the tools (#1154).
+function sxHooks(page, d) {
+  const call = (action, extra) => api("/api/automations/action", Object.assign({ action }, extra || {}));
+  const after = (msg) => (r) => {
+    if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return false; }
+    if (msg) toast(msg);
+    sxRedraw();
+    return true;
+  };
+  const hooks = sxSection(page, _("Hooks ({n})", { n: (d.hooks || []).length }), _("PostToolUse: after a tool (exit 2 = the error goes to ALICE) · ")
+    + _("PreToolUse: before (2 = block) · Stop: when the answer ends (2 = keep going) · UserPromptSubmit / SessionStart: the output ")
+    + _("is added to the context. File: ") + (d.hooks_path || ""));
+  const ev = sxSelect((d.hook_events || []).map((e) => [e, e]), "PostToolUse", () => {}, _("Event type"));
+  const mt = sxField(_("tool (regex) e.g. edit_file|write_file|multi_edit"), "", { mono: true });
+  const cmd = sxField(_("command e.g. ruff format \"$ALICE_TOOL_PATH\""), "", { mono: true });
+  const addH = sxBtn(_("Add"), async () => {
+    if (!cmd.value.trim()) { toast(_("the command is empty")); return; }
+    const ok = await confirmDialog(_("Add the hook?"),
+      _("On every {event}{matcher} event this command will run:\n{command}", { event: ev.value, matcher: mt.value ? " [" + mt.value + "]" : "", command: cmd.value }), _("Add"));
+    if (ok) await call("hook_add", { event: ev.value, matcher: mt.value, command: cmd.value }).then(after(_("hook added")));
+  }, "p");
+  const hform = el("div", "sx-new sx-hook");
+  hform.append(ev, mt, sxEntry(cmd, addH));
+  hooks.appendChild(hform);
+  for (const h of d.hooks || []) {
+    const out = el("div", "sx-item-m");
+    const meta = el("div");
+    meta.append(sxText("div", "sx-item-m", h.event + (h.matcher ? " · " + h.matcher : _(" · every tool")) + " · " + _("{secs} s", { secs: h.timeout })
+      + (h.fixed ? _(" · in config.toml") : "")), out);
+    hooks.appendChild(sxItem(h.command, meta, h.fixed ? [] : [
+      sxBtn(_("Try"), () => call("hook_test", { index: h.index }).then((r) => {
+        if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return; }
+        out.textContent = _("exit {code}", { code: r.code }) + (r.stdout ? " · " + r.stdout : "") + (r.stderr ? " · " + r.stderr : "");
+      }), "q"),
+      sxBtn(_("Delete"), () => call("hook_rm", { index: h.index }).then(after(_("hook deleted"))), "d"),
+    ], { mono: true }));
+  }
+}
+// Your own tools as Python files (they were on Setup).
+function sxPlugins(page, pl) {
+  const pls = sxSection(page, _("Plugins ({n})", { n: pl.items.length }), _("Your own tools") + ". " + _("As Python files in ") + pl.dir + _(". Changes apply when ALICE restarts."));
+  const name = sxField(_("new plugin name"), "");
+  pls.append(sxEntry(name, sxBtn(_("Create a template"), () => sxSetup("plugin_new", { name: name.value.trim() }).then(sxDone(_("created and opened"))).then(sxRedraw))),
+    sxActions(sxBtn(_("Open the folder"), () => sxSetup("plugin_folder").then(sxDone()))));
+  for (const p of pl.items) pls.appendChild(sxItem(p.name + (p.version ? " " + p.version : ""), p.mode + " · " + (p.tools.join(", ") || "-"), [], { dot: "ok" }));
+  for (const e of pl.errors) pls.appendChild(sxNote(e, "bad"));
+}
+// DCS World: the flight data export and the kneeboard ALICE writes, which the flight tools read (it was on Setup).
+function sxDcs(page, dc) {
+  const installed = dc.dirs.some((x) => x.installed);
+  const ds = sxSection(page, "DCS World");
+  ds.appendChild(sxLine(_("Flight data and kneeboard"), dc.dirs.length
+    ? dc.dirs.map((x) => x.path + (x.installed ? _(" ✓ installed") : _(" · not installed"))).join(" · ") + (dc.mission ? _(" · last mission: ") + dc.mission : "")
+    : _("DCS Saved Games folder not found (DCS must have been opened once)."),
+    dc.dirs.length ? sxActions(
+      sxBtn(_("Write the kneeboard"), () => sxSetup("dcs_kneeboard").then(sxDone((r) => _("{n} pages written", { n: r.pages }) + (r.mission ? " (" + r.mission + ")" : ""))).then(sxRedraw)),
+      sxBtn(installed ? _("Remove") : _("Install"), () => sxSetup("dcs_install", { on: !installed }).then(sxDone(installed ? _("removed") : _("installed; restart DCS"))).then(sxRedraw), installed ? "" : "p")) : null,
+    { stack: dc.dirs.length > 0 }));
+}
 
 /* ================================================================== Shortcuts */
 // On a Mac the Ctrl key is shown as ⌘.
