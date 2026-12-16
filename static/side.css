@@ -176,10 +176,14 @@
 
 /* Pull requests and subagents: each one a block of lines between hairlines */
 .ld-prs, .ld-agents, .ld-defs { display: flex; flex-direction: column; border-top: 1px solid var(--at-line); }
+/* under a section heading the heading's own rule is the top line: no second hairline */
+.ld-h + .ld-prs, .ld-h + .ld-agents, .ld-h + .ld-defs { border-top: 0; }
 .ld-pr, .ld-agent, .ld-def { display: flex; flex-direction: column; gap: 6px; padding: var(--at-s-4) 0; border-bottom: 1px solid var(--at-line); }
 .ld-pr > p, .ld-agent > p, .ld-def > p { margin: 0; }
 .ld-pr-top { display: flex; align-items: flex-start; gap: var(--at-s-2); min-width: 0; }
-.ld-pr-top > :first-child:not(a) { margin-top: calc(.5lh - 3px); }
+/* the state dot sits on the title's first line; a row without a dot (a custom agent) keeps its words on one baseline */
+.ld-pr-top > .ld-ci:first-child { margin-top: calc(.5lh - 3px); }
+.ld-def .ld-pr-top { align-items: baseline; }
 .ld-pr-t { flex: 1; min-width: 0; font-size: var(--at-fs-row); font-weight: 500; color: var(--at-text); text-decoration: none; overflow-wrap: anywhere; }
 a.ld-pr-t:hover { text-decoration: underline; text-decoration-color: var(--at-line); text-underline-offset: 3px; }
 .ld-pr-say { color: var(--at-text); }
