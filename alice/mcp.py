@@ -157,7 +157,7 @@ class MCPServer:
         with self._life:
             now = time.monotonic() if now is None else now
             if (self.asleep or self._pending or self.proc is None or self.proc.poll() is not None
-                    or now - self.last_used < self.idle_close):
+                    or now < self.last_used + self.idle_close):
                 return False
             self._stop()
             self.asleep = True
