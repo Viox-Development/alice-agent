@@ -54,6 +54,11 @@ dependencies {
     // The zxing scanner uses androidx.core.content.ContextCompat to open the camera but doesn't bring that package itself:
     // without it, "Scan the QR code" crashed with NoClassDefFoundError every time (7 November, Android 14, Xiaomi).
     implementation "androidx.core:core:1.19.1"
+    // The ALICE account's cryptography (account/AccountCrypto): Ed25519 and X25519, which Android itself has only
+    // from API 33. Tink is Google's, kept up to date, and only its plain primitives are used (#1126).
+    implementation "com.google.crypto.tink:tink-android:1.24.0"
     // Plain JVM tests of the self-update's decisions (src/test, UpdateFlowTest): run in CI before the APK is built.
     testImplementation "junit:junit:4.13.2"
+    // The account tests parse JSON; android.jar's org.json is only stubs in plain JVM tests.
+    testImplementation "org.json:json:20250517"
 }
