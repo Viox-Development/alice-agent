@@ -129,12 +129,14 @@ def test_the_java_vectors_still_hold_for_python():
     for c in v["canonical"]:
         assert json.dumps(c["value"], sort_keys=True, separators=(",", ":"), ensure_ascii=True) == c["text"]
     s = v["signed"]
-    assert crypto.b64(pc.sign(s["context"], crypto.unb64(s["message"]))) == s["signature"]  # Ed25519: deterministic
+    signature = crypto.b64(pc.sign(s["context"], crypto.unb64(s["message"])))
+    assert signature == s["signature"]  # Ed25519: deterministic
     r = v["request"]
     assert api.request_message(r["method"], r["path"], r["stamp"], r["nonce"], crypto.unb64(r["body"])) \
         == crypto.unb64(r["message"])
     box = v["sealed"]
-    assert phone.open(crypto.unb64(box["box"]), box["context"], crypto.unb64(box["aad"])).decode() == box["plaintext"]
+    opened = phone.open(crypto.unb64(box["box"]), box["context"], crypto.unb64(box["aad"]))
+    assert opened.decode() == box["plaintext"]
 
     state = dl.replay(v["account"], v["log"])
     assert {"seq": state.seq, "head": state.head, "fingerprint": state.fingerprint,

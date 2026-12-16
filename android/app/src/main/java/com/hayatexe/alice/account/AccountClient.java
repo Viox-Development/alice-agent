@@ -211,7 +211,8 @@ public final class AccountClient {
     JSONObject request(String method, String path, JSONObject data, boolean auth, boolean sign, int timeoutMs)
             throws AccountError {
         byte[] body = data == null ? new byte[0] : utf8(data.toString());
-        for (int attempt = 1; attempt <= 2; attempt++) {
+        // A 401 on the first try refreshes the access token once and tries again.
+        for (int attempt = 1; ; attempt++) {
             Map<String, String> headers = sign ? AccountCrypto.signRequest(keys, method, path, body, now())
                     : new java.util.HashMap<>();
             String access = "";
@@ -231,7 +232,6 @@ public final class AccountClient {
             }
             return answer;
         }
-        throw new AccountError("This device's sign-in ended; sign in again.", 401);
     }
 
     JSONObject request(String method, String path, JSONObject data) throws AccountError {
