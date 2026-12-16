@@ -16,6 +16,7 @@ body.dm .mx-lead { margin: 12px 0 0; color: var(--at-text-2); font-size: var(--a
 
 /* sections */
 body.dm .mx-sec { margin-top: 32px; }
+body.dm .mx-sec.is-bare { margin-top: 16px; border-top: 1px solid var(--at-line); }
 body.dm .mx-sec-t { margin: 0; padding-bottom: 8px; border-bottom: 1px solid var(--at-line); color: var(--at-text); font-size: var(--at-fs-small); font-weight: 600; letter-spacing: 0; }
 body.dm .mx-sec-n { margin: 12px 0 0; color: var(--at-text-2); font-size: var(--at-fs-small); line-height: 1.5; }
 

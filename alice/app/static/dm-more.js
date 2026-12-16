@@ -6,7 +6,7 @@ let rtt = null;
 
 /* ------------------------------------------------------------------ pieces */
 function mxSec(parent, title, note) {
-  const s = el("section", "mx-sec");
+  const s = el("section", "mx-sec" + (title ? "" : " is-bare"));
   if (title) s.appendChild(el("h2", "mx-sec-t", title));
   if (note) s.appendChild(el("p", "mx-sec-n", note));
   parent.appendChild(s);
