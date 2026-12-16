@@ -3397,20 +3397,20 @@ def make_handler(state: AppState):
                 if q.get("refresh", [""])[0] == "1":
                     # The phone's own update check and a tap on "update": fetch the android-apk branch before
                     # answering. Answering first gave the old version, and the phone then waited 3 hours (#461).
-                    phone_apk.refresh(force=True)
-                else:
-                    phone_apk.refresh_async()
+                    # Bounded, so the answer beats the relay's 45 s limit (#1102); "checking" says it goes on.
+                    return self._json(phone_apk.refresh_wait())
+                phone_apk.refresh_async()
                 return self._json(phone_apk.view())
             if u.path == "/api/phone/app.apk":
                 from alice.app import phone_apk
 
-                try:
-                    body = phone_apk.apk_path().read_bytes()
-                except OSError:
+                part = phone_apk.read_part(self.headers.get("Range"))
+                if part is None:
                     return self._send(404, _("the phone app has not been downloaded yet").encode("utf-8"),
                                       "text/plain; charset=utf-8")
-                return self._send(200, body, "application/vnd.android.package-archive",
-                                  {"Content-Disposition": 'attachment; filename="ALICE.apk"'})
+                code, body, extra = part
+                return self._send(code, body, "application/vnd.android.package-archive",
+                                  {"Content-Disposition": 'attachment; filename="ALICE.apk"', **extra})
             if u.path == "/api/quick/pending":
                 pending, state.quick_pending = state.quick_pending, None
                 return self._json(pending or {})

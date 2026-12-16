@@ -152,6 +152,7 @@ def isolated_home(tmp_path, monkeypatch):
 
     monkeypatch.setattr(phone_apk, "refresh_async", lambda: None)  # no APK download from GitHub in tests
     monkeypatch.setattr(phone_apk, "_last", {"at": 0.0, "error": ""})
+    monkeypatch.setattr(phone_apk, "_from_github", lambda: (None, ""))  # nor read the branch over HTTPS
     from alice.app import cliproxy
 
     # A test that builds the app server must not download CLIProxyAPI from GitHub and start it.
