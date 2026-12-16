@@ -100,3 +100,4 @@
 #setRows .st-acts { display: inline-flex; gap: var(--at-s-2); flex-wrap: wrap; justify-content: flex-end; }
 #setRows .st-page > p.st-note { font-size: var(--at-fs-small); color: var(--at-text-2); margin-top: 0; }
 #setRows .at-row-t .at-mono { word-break: break-all; }
+#setRows .at-row.is-warn { box-shadow: inset 3px 0 0 var(--at-yellow); }

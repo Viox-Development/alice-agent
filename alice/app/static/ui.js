@@ -1123,8 +1123,16 @@ function healthPane(pane, data) {
 function kairosReason(why) {
   if (why === "quiet_hours") return _("quiet hours");
   if (why === "daily_limit") return _("daily limit");
-  if (why.startsWith("mode:")) return _("mode: {mode}", { mode: why.slice(5) });
+  if (why === "token_limit") return _("daily token limit");
+  if (why.startsWith("mode:")) return _("mode: {mode}", { mode: (typeof MODE_LABELS !== "undefined" && MODE_LABELS[why.slice(5)]) || why.slice(5) });
   return why;
+}
+// Why a wake-up ran and how it ended (alice/kairos.py view(): history[].reason and history[].error are codes)
+function kairosWake(h) {
+  const why = { scheduled: _("on schedule"), signal: _("something changed"), forced: _("woken by hand") }[h.reason] || "";
+  const err = !h.error ? "" : h.error === "timeout" ? _("took too long") : h.error === "token_limit" ? _("hit the token limit")
+    : h.error === "stuck" ? _("got stuck") : String(h.error).startsWith("error:") ? _("error: {text}", { text: String(h.error).slice(6).trim() }) : String(h.error);
+  return [why, h.summary || "", err, h.sleep ? _("chose to wake in {m} min", { m: h.sleep }) : ""].filter(Boolean).join(" · ");
 }
 /* KAIROS: background watch. On/off, the next wake-up, wake now and the last wake-ups, each a row of one group. How KAIROS
    works is alice/kairos.py's; this only shows what /api/kairos returns. */
@@ -1138,19 +1146,23 @@ function kairosBlock(pane) {
     wake.disabled = !k.enabled;
     wake.addEventListener("click", () => api("/api/kairos", { action: "wake" }).then((r) => {
       if (r && r.ok) { toast(_("KAIROS will wake on the core's next tick")); draw(r); }
+      else if (r && r.reason === "off") { toast(_("KAIROS is off; turn it on first")); draw(r); }
     }));
-    const sub = k.enabled
-      ? (k.next ? _("Next wake ") + when(k.next) : _("First wake within a few minutes")) + _(" · {n} wakes today", { n: k.wakes || 0 }) +
-        (k.skipped ? _(" · last postponed: {why}", { why: kairosReason(k.skipped) }) : "")
-      : _("While off, ALICE works only when you ask");
+    const today = (k.daily_wakes ? _("{n} of {max} wakes today", { n: k.wakes || 0, max: k.daily_wakes }) : _("{n} wakes today", { n: k.wakes || 0 }))
+      + (k.daily_tokens ? _(" · {n} of {max} tokens", { n: k.tokens ? kTok(k.tokens) : "0", max: kTok(k.daily_tokens) }) : "");
+    const sub = !k.enabled ? _("While off, ALICE works only when you ask")
+      : k.core_running === false ? _("The core isn't running, so nothing wakes KAIROS. Start it on the Core page.")
+      : [k.running ? _("Awake now") : k.next ? _("Next wake {time}", { time: when(k.next) }) : _("First wake within a few minutes"),
+        k.last ? _("last {time}", { time: when(k.last) }) : "", today,
+        k.skipped ? _("last postponed: {why}", { why: kairosReason(k.skipped) }) : ""].filter(Boolean).join(" · ");
+    const status = setRow(_("Status"), sub, wake);
+    if (k.enabled && k.core_running === false) status.classList.add("is-warn");
     box.replaceChildren(
       setRow(_("Watch"), _("ALICE wakes at intervals it picks and keeps an eye on things; it tells you only when something is really useful. It only reads and changes nothing."),
         segmented([["1", _("On")], ["0", _("Off")]], k.enabled ? "1" : "0",
           (x) => api("/api/kairos", { action: x === "1" ? "on" : "off" }).then((r) => { if (r && r.ok) { toast("KAIROS " + (x === "1" ? _("turned on") : _("turned off"))); draw(r); } }))),
-      setRow(_("Status"), sub, wake));
-    for (const h of k.history || []) {
-      box.appendChild(setRow(when(h.ts), (h.summary || "") + (h.sleep ? _(" · chose to wake in {m} min", { m: h.sleep }) : "")));
-    }
+      status);
+    for (const h of k.history || []) box.appendChild(setRow(when(h.ts), kairosWake(h)));
   };
   api("/api/kairos").then(draw).catch(() => draw(null));
 }

@@ -152,3 +152,16 @@ console.log(JSON.stringify(out));
     assert o["afterPreset"] is True and o["presetHidden"] is True and o["customOpens"] is True
     # 5 and 12.5 are refused, 300 is saved, then the preset 150
     assert o["got"] == ["300", "150"]
+
+
+def test_kairos_codes_are_put_in_words():
+    # alice/kairos.py view() returns codes; the page turns each one into words
+    reason = UI[UI.index("function kairosReason(") : UI.index("function kairosWake(")]
+    for code in ("quiet_hours", "daily_limit", "token_limit", "mode:"):
+        assert f'"{code}"' in reason, code
+    wake = UI[UI.index("function kairosWake(") : UI.index("function kairosBlock(")]
+    for code in ("scheduled", "signal", "forced", "timeout", "token_limit", "stuck", "error:"):
+        assert code in wake, code
+    block = UI[UI.index("function kairosBlock(") : UI.index("function assistantPane(")]
+    for field in ("k.core_running", "k.running", "k.last", "k.daily_wakes", "k.daily_tokens", 'r.reason === "off"'):
+        assert field in block, field
