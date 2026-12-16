@@ -197,16 +197,7 @@ body.dm .dm-pane-in > * { animation: dm-rise .32s cubic-bezier(.2, .8, .2, 1) ba
   body.dm .dm-new:active, body.dm .dm-pc-quick button:active, body.dm .hero:active { transform: none; }
 }
 
-/* the "More" page and the sheets: Duet's rows and bottom sheet */
-body.dm #v-more .pl, body.dm .page .pl { border: 0; border-bottom: 1px solid var(--dm-line); border-radius: 0; background: none; color: var(--dm-text); }
-body.dm #v-more .gh, body.dm .page .gh { text-transform: none; letter-spacing: 0; font-size: 14px; font-weight: 500; color: var(--dm-text); margin: 18px 0 4px; }
-body.dm #v-more .me, body.dm #v-more .today > div { border: 0; background: var(--dm-surface-2); }
-/* More in the design language (#1095): rows in rounded groups, each with its tinted icon tile (dmShapeMore) */
-body.dm #v-more .dm-more-g { margin: 4px 0 0; }
-body.dm #v-more .dm-more-g > .pl { min-height: 52px; padding: 10px 14px; border: 0; background: none; }
-body.dm #v-more .dm-more-g > .pl + .pl { border-top: 1px solid var(--at-line); }
-body.dm #v-more .dm-more-g > .pl:active { background: var(--at-ghost-sel); }
-body.dm #v-more .pl > .at-ic { width: 30px; height: 30px; }
+/* the pages and the sheets: Duet's bottom sheet */
 body.dm .page { background: var(--dm-surface); }
 body.dm .page .hd { padding: 12px 16px 4px; }
 body.dm .page .hd h1 { font-size: 22px; font-weight: 500; letter-spacing: 0; }
@@ -243,10 +234,8 @@ body.dm .page { background: var(--dm-surface); padding-top: 0; }
 body.dm .scroll { padding: 0 16px 24px; color: var(--dm-text); }
 body.dm .lbl { display: flex; justify-content: space-between; gap: 8px; margin: 22px 0 6px; font-size: 16px; font-weight: 500; color: var(--dm-text); }
 body.dm .lbl span + span { font-size: 13px; font-weight: 400; color: var(--dm-text-2); align-self: flex-end; }
-body.dm .gh { margin: 26px 0 4px !important; font-size: 16px !important; font-weight: 500 !important; color: var(--dm-text) !important; }
 body.dm .goal, body.dm .empty, body.dm .note { color: var(--dm-text-2); font-size: 14px; line-height: 1.45; }
 body.dm .empty { padding: 40px 20px; text-align: center; }
-body.dm .foot2 { margin-top: 22px; text-align: center; color: var(--dm-text-2); font-size: 12.5px; }
 /* events timeline (Activity): the legacy rules sit in a lower layer and lose their spacing */
 body.dm .day { margin: 20px 0 2px; font-size: 13px; font-weight: 500; color: var(--dm-text-2); }
 body.dm .tl { position: relative; padding-left: 22px; }
@@ -258,36 +247,8 @@ body.dm .tli.critical::before { border-color: var(--err); background: var(--err)
 body.dm .tli b { margin-top: 2px; color: var(--dm-text); }
 body.dm .tli small { margin-top: 2px; color: var(--dm-text-2); line-height: 1.4; }
 
-/* settings rows: no icons, label left, value right, a thin chevron */
-body.dm .pl { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 10px 0; border: 0; border-bottom: 1px solid var(--dm-line);
-  background: none; color: var(--dm-text); font: inherit; text-align: start; }
-body.dm .pl > svg:first-child { display: none; }
-body.dm .pl b { flex: 1; min-width: 0; font-size: 15px; font-weight: 400; }
-body.dm .pl > span { max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dm-text-2); font-size: 14px; }
-body.dm .pl > span.w { color: var(--dm-yellow); }
-body.dm .pl .chev { width: 16px; height: 16px; stroke: var(--dm-text-2); fill: none; stroke-width: 1.8; flex: none; }
-body.dm .pl:active { background: var(--dm-ghost); }
 
-/* the switch: Duet's blue pill */
-body.dm .tg { position: relative; width: 36px; height: 20px; flex: none; border: 0; padding: 0; border-radius: 10px; background: var(--dm-ghost-sel);
-  box-shadow: inset 0 0 0 1px var(--dm-line); transition: background .15s; }
-body.dm .tg::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: transform .15s; }
-body.dm .tg.on { background: var(--dm-blue); box-shadow: none; }
-body.dm .tg.on::after { transform: translateX(16px); }
-body.dm .tg:disabled { opacity: .45; }
 
-/* the More page: Duet's profile block and usage card */
-body.dm .me { display: flex; align-items: center; gap: 12px; padding: 14px 16px; margin: 4px 0 0; border: 0; border-radius: 16px; background: var(--dm-ghost); }
-body.dm .me img { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; }
-body.dm .me b { display: block; font-size: 16px; font-weight: 500; color: var(--dm-text); }
-body.dm .me small { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--dm-text-2); }
-body.dm .me small::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--dm-green); }
-body.dm .me small.off::before { background: var(--dm-red); }
-body.dm .today { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 6px; padding: 0; border: 0; }
-body.dm .today div { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border: 0 !important; border-radius: 14px; background: var(--dm-ghost) !important; }
-body.dm .today b { font-size: 20px; font-weight: 500; letter-spacing: 0; color: var(--dm-text); font-variant-numeric: tabular-nums; }
-body.dm .today small { font-size: 12.5px; color: var(--dm-text-2); }
 
 /* automations, notes, health: Duet's privacy rows (title, a grey line under it, a switch on the right) */
 body.dm .cmd { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px; margin: 4px 0 6px; border: 0; border-radius: 12px; background: var(--dm-ghost); }
@@ -298,22 +259,6 @@ body.dm .cmd-acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px;
 body.dm .cmd-acts button { height: 32px; max-width: 100%; padding: 0 12px; border: 0; border-radius: 999px; background: var(--dm-ghost-sel); color: var(--dm-text);
   font: inherit; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.dm .cmd-acts button.p { background: var(--dm-primary); color: var(--dm-on-primary); }
-body.dm .rule { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--dm-line); }
-body.dm .rule .l { flex: 1; min-width: 0; }
-body.dm .rule .l b { display: block; font-size: 15px; font-weight: 400; line-height: 1.35; color: var(--dm-text); }
-body.dm .rule .l small { display: block; margin-top: 2px; font-family: var(--dm-mono); font-size: 12px; color: var(--dm-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-body.dm .rule.off .l b { color: var(--dm-text-2); }
-body.dm .notep { padding: 12px 0; border-bottom: 1px solid var(--dm-line); }
-body.dm .notep time { font-size: 12.5px; color: var(--dm-text-2); }
-body.dm .notep div { margin-top: 2px; font-size: 15px; line-height: 1.45; white-space: pre-wrap; color: var(--dm-text); }
-body.dm .chk { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--dm-line); }
-body.dm .chk i { width: 18px; height: 18px; margin-top: 2px; flex: none; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 11px; font-weight: 700;
-  background: none !important; box-shadow: inset 0 0 0 1.5px currentColor; }
-body.dm .chk.ok i { color: var(--dm-green); } body.dm .chk.warn i { color: var(--dm-yellow); } body.dm .chk.fail i { color: var(--dm-red); } body.dm .chk.off i { color: var(--dm-text-2); }
-body.dm .chk .l { flex: 1; min-width: 0; }
-body.dm .chk .l b { display: block; font-size: 15px; font-weight: 400; color: var(--dm-text); }
-body.dm .chk .l small { display: block; margin-top: 2px; font-size: 13.5px; line-height: 1.4; color: var(--dm-text-2); }
-body.dm .chk .fix { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--dm-ghost); font: 12.5px/1.45 var(--dm-mono); color: var(--dm-text); overflow-wrap: anywhere; }
 body.dm .ask { margin-top: 12px; padding: 14px 16px; border: 1px solid var(--dm-line); border-radius: 16px; background: var(--dm-surface); color: var(--dm-text); font-size: 14px; }
 body.dm .ask b { font-weight: 500; }
 body.dm .ask .ans, body.dm .review { display: flex; gap: 6px; margin-top: 10px; }
@@ -465,9 +410,9 @@ body.dm .call { padding: calc(env(safe-area-inset-top, 0px) + 40px) 24px calc(en
 body.dm .c-btn button { border: 0; border-radius: 50%; display: grid; place-items: center; }
 /* Duet weighs its variable font with font-variation-settings, and a <b> gets its bold axis whatever font-weight says:
    ALICE's rows use <b> for plain titles, so give them Duet's regular / medium axis */
-body.dm .pl b, body.dm .dm-srow-t b, body.dm .rule .l b, body.dm .chk .l b, body.dm .mem .l b, body.dm .win .l b, body.dm .sheet-card .opt .l b,
-body.dm .notep b, body.dm .feed-item b { font-variation-settings: var(--cds-font-wght-body, "wght" 380); }
-body.dm .me b, body.dm .today b, body.dm .tele b, body.dm .nowp .l b, body.dm .hero .ov b, body.dm .ask b { font-variation-settings: var(--cds-font-wght-medium, "wght" 460); }
+body.dm .dm-srow-t b, body.dm .mem .l b, body.dm .win .l b, body.dm .sheet-card .opt .l b,
+body.dm .feed-item b { font-variation-settings: var(--cds-font-wght-body, "wght" 380); }
+body.dm .tele b, body.dm .nowp .l b, body.dm .hero .ov b, body.dm .ask b { font-variation-settings: var(--cds-font-wght-medium, "wght" 460); }
 
 /* ================================================================== fixes from Hayat's phone (2026-12-13)
    the message scroller is Duet's flex child: without Duet's script it shrank to its content (85px for an empty chat),

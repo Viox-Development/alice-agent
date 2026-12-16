@@ -244,8 +244,7 @@ function dChatPage() {
   if (items.length) {
     const plan = el("section", "ld-plan");
     const h = el("div", "ld-plan-h");
-    const done = items.filter((i) => i.state === "done").length;
-    h.append(el("h3", "", _("Plan")), el("span", "ld-plan-v", _("{done} of {n}", { done, n: items.length })));
+    h.append(el("h3", "", _("Plan")), el("span", "ld-plan-v", wvPlanCount(items)));
     plan.append(h, ldTimeline(items, LD.planOpen, () => { LD.planOpen = !LD.planOpen; dChatPage(); }));
     page.appendChild(ldIn(plan, 1));
   }
@@ -907,7 +906,21 @@ const LT_GROUPS = {
   all: [["you", () => _("Needs you")], ["run", () => _("Working")], ["done", () => _("Done")]],
   needs: [["sug", () => _("Suggested")]],
   scheduled: [["on", () => _("Scheduled")], ["off", () => _("Not running")]],
+  wait: [["ask", () => _("Questions")], ["rev", () => _("To review")], ["stop", () => _("Stopped")]],
 };
+// What waits on you, as on the phone's Waiting tab: the tasks that need an answer, a look or a restart, and the
+// questions ALICE is asking in the open chat (those are answered in the chat, so their row takes you there).
+const LT_WAIT = new Set(["needs", "review", "stopped", "paused"]);
+function ltPermRows() {
+  const out = [];
+  for (const card of (S.perms ? S.perms.values() : [])) {
+    if (card.classList.contains("answered")) continue;
+    const b = card.querySelector(".perm-qt b"), sm = card.querySelector(".perm-qt small");
+    out.push({ key: "perm:" + card._id, perm: card, title: b ? b.textContent : _("ALICE asks for permission"),
+      meta: ["", (sm ? sm.textContent : "") || _("Answer it in this chat.")] });
+  }
+  return out;
+}
 // a row's state: the keys workview.js and the task page use, so a row and its page never disagree
 function ltState(r) {
   if (r.work) return r.done ? "done" : wvTaskState(r.work);
@@ -918,13 +931,14 @@ function ltState(r) {
     if (r.task.last_ok === false) return "stopped";
     return "scheduled";
   }
-  if (r.approval) return "needs";
+  if (r.approval || r.perm) return "needs";
   if (r.project) return { needs: "needs", err: "stopped", ready: "review", off: "paused", run: "run" }[r.kind] || "idle";
   return "idle";
 }
 function ltGroup(r, st) {
   if (PANE.tab === "needs") return "sug";
   if (PANE.tab === "scheduled") return r.task && r.task.enabled ? "on" : "off";
+  if (PANE.tab === "wait") return st === "needs" ? "ask" : st === "review" ? "rev" : "stop";
   if (st === "run") return "run";
   if (st === "done" || st === "idle") return "done";
   return "you";
@@ -933,6 +947,7 @@ function ltRowsFor(tab) {
   const rows = paneRows();
   if (tab === "needs") return rows.filter((r) => r.suggestion);
   if (tab === "scheduled") return rows.filter((r) => r.task);
+  if (tab === "wait") return ltPermRows().concat(rows.filter((r) => !r.task && !r.suggestion && LT_WAIT.has(ltState(r))));
   return rows.filter((r) => !r.task && !r.suggestion);
 }
 // the sentence under the title: what runs, what waits for you, or that nothing does
@@ -990,7 +1005,8 @@ function ltRow(r) {
   sub.appendChild(el("span", "lt-word", word));
   if (line && line !== word) sub.appendChild(el("span", "lt-line", wvSummary(line, 140)));
   open.append(top, sub);
-  open.addEventListener("click", () => taskPage(r));
+  open.addEventListener("click", () => (r.perm ? ltShowPerm(r.perm) : taskPage(r)));
+  if (r.perm) { li.append(ltMark(st, null), open); return li; }
   const more = el("button", "at-ib lt-more");
   more.type = "button";
   more.setAttribute("aria-label", _("More, {title}", { title: r.title || _("(untitled)") }));
@@ -1000,17 +1016,28 @@ function ltRow(r) {
   li.append(ltMark(st, ltTick(r)), open, more);
   return li;
 }
+// a question from the open chat: back to the chat, the question in view and its first button under the keyboard
+function ltShowPerm(card) {
+  if (DUET.pageTask) closeTaskPage();
+  if (app.dataset.sec !== "chat" && typeof goSection === "function") goSection("chat");
+  requestAnimationFrame(() => {
+    card.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    const first = card.querySelector(".perm-actions button");
+    if (first) first.focus({ preventScroll: true });
+  });
+}
 function ltTabs() {
   const nav = el("div", "lt-tabs");
   nav.setAttribute("role", "tablist");
   nav.setAttribute("aria-label", _("Tasks to show"));
-  for (const [id, label] of [["all", _("All")], ["needs", _("Suggested")], ["scheduled", _("Scheduled")]]) {
+  for (const [id, label] of [["all", _("All")], ["needs", _("Suggested")], ["scheduled", _("Scheduled")], ["wait", _("Waiting")]]) {
     const n = ltRowsFor(id).length;
     const b = el("button", "lt-tab");
     b.type = "button";
     b.setAttribute("role", "tab");
     b.setAttribute("aria-selected", String(PANE.tab === id));
     b.dataset.tab = id;
+    if (id === "wait" && n) b.dataset.hot = "1";
     b.append(el("span", "", label), el("span", "lt-n", n ? String(n) : ""));
     b.addEventListener("click", () => { if (PANE.tab !== id) { PANE.tab = id; drawPane(); } });
     nav.appendChild(b);
@@ -1046,6 +1073,7 @@ function ltEmpty() {
   const box = el("div", "lt-empty");
   const [head, body] = PANE.tab === "needs"
     ? [_("No suggestions"), _("ALICE adds jobs she could do for you here as she finds them.")]
+    : PANE.tab === "wait" ? [_("Nothing waiting"), _("Questions ALICE asks you, work to review and stopped tasks show here.")]
     : PANE.tab === "scheduled" ? [_("No scheduled tasks"), _("Write one above with a time in it, like \"every morning at 9, read my mail\".")]
       : [_("No tasks yet"), _("Give ALICE a job; work that takes more than one answer shows up here.")];
   box.append(el("p", "lt-empty-t at-display", head), el("p", "lt-empty-b", body));

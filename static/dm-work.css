@@ -20,6 +20,7 @@ body.dm .dmw-acts { display: flex; flex-wrap: wrap; gap: var(--at-s-2); margin-t
 /* a part's heading: small capitals over a hairline */
 body.dm .dmw-part { display: flex; flex-direction: column; gap: var(--at-s-3); }
 body.dm .dmw-part > .at-sec { margin: 0; padding: 0 0 8px; border-bottom: 1px solid var(--at-line); }
+body.dm .dmw-sec-v { flex: none; font-size: var(--at-fs-small); font-variant-numeric: tabular-nums; color: var(--at-text-2); }
 body.dm .dmw-part > .at-sec > h3 { margin: 0; font-size: var(--at-fs-tiny); font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--at-text-2); }
 
 /* ================================================================== the timeline */
@@ -93,10 +94,10 @@ body.dm .dmw-num { flex: none; font-variant-numeric: tabular-nums; color: var(--
 body.dm .dmw-cut { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.dm .dmw-word { flex: none; font-size: var(--at-fs-tiny); letter-spacing: .02em; color: var(--at-text-2); }
 body.dm .dmw-ci { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--at-text-2); opacity: .55; }
-body.dm .dmw-ci[data-ci="success"] { background: var(--at-green); opacity: 1; }
+body.dm .dmw-ci[data-ci="success"] { background: var(--at-tint-green); opacity: 1; }
 body.dm .dmw-ci[data-ci="merged"] { background: var(--at-tint-violet); opacity: 1; }
-body.dm .dmw-ci[data-ci="failure"] { background: var(--at-red); opacity: 1; }
-body.dm .dmw-ci[data-ci="pending"] { background: var(--at-yellow); opacity: 1; animation: dmw-breathe 1.6s ease-in-out infinite; }
+body.dm .dmw-ci[data-ci="failure"] { background: var(--at-tint-red); opacity: 1; }
+body.dm .dmw-ci[data-ci="pending"] { background: var(--at-tint-blue); opacity: 1; animation: dmw-breathe 1.6s ease-in-out infinite; }
 body.dm .dmw-meter { position: relative; display: block; width: 100%; height: 4px; margin: 4px 0 2px; border-radius: var(--at-r-full); background: var(--at-ghost-sel); }
 body.dm .dmw-meter.is-big { height: 8px; }
 body.dm .dmw-fill { position: absolute; inset: 0; border-radius: inherit; background: var(--at-text); transform-origin: left center; transition: transform var(--at-slow) var(--at-ease); }
@@ -199,14 +200,17 @@ body.dm .dmw-field-l { font-size: var(--at-fs-tiny); font-weight: 500; letter-sp
 
 /* ================================================================== the Tasks list (bell tab) */
 body.dm .dmt { display: flex; flex-direction: column; gap: var(--at-s-4); padding-top: var(--at-s-4); }
+/* room under the last row for the floating tab capsule: a spacer, since a scrolling flex column can drop its end padding */
+body.dm .dmt.dm-scroll { padding-bottom: 0; }
+body.dm .dmt::after { content: ""; flex: none; height: calc(112px + env(safe-area-inset-bottom, 0px)); }
 /* the page scrolls, never its parts: a scrolling child of a flex column would otherwise shrink to nothing once the list is long */
 body.dm .dmt > * { flex: none; }
-body.dm .dmt-tabs { display: flex; gap: var(--at-s-5); overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--at-line); }
+body.dm .dmt-tabs { display: flex; gap: var(--at-s-5); overflow-x: auto; scrollbar-width: none; box-shadow: inset 0 -1px 0 var(--at-line); }
 body.dm .dmt-tabs::-webkit-scrollbar { display: none; }
 body.dm .dmt-tab { position: relative; flex: none; display: inline-flex; align-items: baseline; gap: 6px; min-height: 40px; margin: 0; padding: 8px 0 10px;
   border: 0; background: none; font: inherit; font-size: var(--at-fs-body); color: var(--at-text-2); }
 body.dm .dmt-tab[aria-selected="true"] { color: var(--at-text); font-weight: 500; }
-body.dm .dmt-tab::after { content: ""; position: absolute; inset-inline: 0; bottom: -1px; height: 2px; border-radius: 1px; background: var(--at-text);
+body.dm .dmt-tab::after { content: ""; position: absolute; inset-inline: 0; bottom: 0; height: 2px; border-radius: 1px; background: var(--at-text);
   transform: scaleX(0); transition: transform var(--at-slow) var(--at-ease); }
 body.dm .dmt-tab[aria-selected="true"]::after { transform: scaleX(1); }
 body.dm .dmt-n { font-size: var(--at-fs-small); font-weight: 400; font-variant-numeric: tabular-nums; color: var(--at-text-2); }

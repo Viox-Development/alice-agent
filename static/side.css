@@ -43,9 +43,9 @@
 .ld-num { font-variant-numeric: tabular-nums; color: var(--at-text-2); }
 /* the small round mark of a check or an agent's state */
 .ld-ci { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--at-text-2); opacity: .55; }
-.ld-ci[data-ci="success"], .ld-ci[data-ci="merged"] { background: var(--at-green); opacity: 1; }
-.ld-ci[data-ci="failure"] { background: var(--at-red); opacity: 1; }
-.ld-ci[data-ci="pending"] { background: var(--at-yellow); opacity: 1; animation: ld-breathe 1.6s ease-in-out infinite; }
+.ld-ci[data-ci="success"], .ld-ci[data-ci="merged"] { background: var(--at-tint-green); opacity: 1; }
+.ld-ci[data-ci="failure"] { background: var(--at-tint-red); opacity: 1; }
+.ld-ci[data-ci="pending"] { background: var(--at-tint-blue); opacity: 1; animation: ld-breathe 1.6s ease-in-out infinite; }
 .ld-ci[data-ci="merged"] { background: var(--at-tint-violet); }
 
 /* a quiet act in words */
@@ -238,18 +238,22 @@ a.ld-pr-t:hover { text-decoration: underline; text-decoration-color: var(--at-li
 #tasksPane > .lt { flex: none; }
 .lt { gap: var(--at-s-4); }
 .lt-head { gap: 4px; }
-.lt-tabs { display: flex; gap: var(--at-s-5); border-bottom: 1px solid var(--at-line); }
+/* four words on one line; in a narrow pane they scroll sideways rather than wrap */
+.lt-tabs { display: flex; gap: var(--at-s-4); box-shadow: inset 0 -1px 0 var(--at-line); overflow-x: auto; scrollbar-width: none; }
+.lt-tabs::-webkit-scrollbar { display: none; }
 .lt-tab { position: relative; display: inline-flex; align-items: baseline; gap: 6px; margin: 0; padding: 4px 0 10px; border: 0;
   background: none; font: inherit; font-size: var(--at-fs-body); color: var(--at-text-2); cursor: pointer;
   transition: color var(--at-fast) ease; }
 .lt-tab:hover { color: var(--at-text); }
 .lt-tab[aria-selected="true"] { color: var(--at-text); font-weight: 500; }
-.lt-tab::after { content: ""; position: absolute; inset-inline: 0; bottom: -1px; height: 2px; border-radius: 1px; background: var(--at-text);
+.lt-tab::after { content: ""; position: absolute; inset-inline: 0; bottom: 0; height: 2px; border-radius: 1px; background: var(--at-text);
   transform: scaleX(0); transition: transform var(--at-slow) var(--at-ease); }
 .lt-tab[aria-selected="true"]::after { transform: scaleX(1); }
 .lt-tab:focus-visible { outline: 2px solid var(--at-blue); outline-offset: 2px; border-radius: var(--at-r-xs); }
 .lt-n { font-size: var(--at-fs-small); font-weight: 400; font-variant-numeric: tabular-nums; color: var(--at-text-2); }
 .lt-n:empty { display: none; }
+.lt-tab { flex: none; white-space: nowrap; }
+.lt-tab[data-hot] .lt-n { color: var(--at-tint-yellow); font-weight: 600; }
 
 .lt-add { display: grid; grid-template-columns: 18px 1fr auto; align-items: center; column-gap: var(--at-s-3); min-height: 44px;
   margin: calc(-1 * var(--at-s-2)) 0 0; border-bottom: 1px solid var(--at-line); transition: border-color var(--at-fast) ease; }
@@ -281,8 +285,11 @@ a.ld-pr-t:hover { text-decoration: underline; text-decoration-color: var(--at-li
   transform: scaleX(0); transform-origin: left center; transition: transform var(--at-slow) var(--at-ease); pointer-events: none; }
 .lt-row:hover::after, .lt-row:focus-within::after { transform: scaleX(1); }
 [dir="rtl"] .lt-row::after { transform-origin: right center; }
-.lt-row:has(.lt-open[aria-current="page"])::before { content: ""; position: absolute; inset-inline-start: calc(-1 * var(--at-s-3));
-  top: 12px; bottom: 12px; width: 2px; border-radius: 1px; background: var(--at-text); }
+/* the open task: one quiet fill behind the whole row, mark to menu (the rail's selected colour) */
+.lt-row { isolation: isolate; }
+.lt-row:has(.lt-open[aria-current="page"])::before { content: ""; position: absolute; z-index: -1; inset: 4px calc(-1 * var(--at-s-2));
+  border-radius: var(--at-r-sm, 8px); background: var(--at-ghost-sel); }
+#tpList .lt-open[aria-current="page"], #tpListDuet .lt-open[aria-current="page"] { background: none; box-shadow: none; }
 
 .lt-mark { position: relative; display: grid; place-items: center; width: 18px; height: 18px; margin: 1px 0 0; padding: 0; box-sizing: border-box;
   border: 1.5px solid var(--k, var(--at-text-2)); border-radius: 50%; background: none; color: var(--k, var(--at-text-2)); }
@@ -311,11 +318,13 @@ button.lt-mark:focus-visible { outline: 2px solid var(--at-blue); outline-offset
 .lt-row[data-state="done"] .lt-title { color: var(--at-text-2); font-weight: 400; }
 .lt-open[aria-current="page"] .lt-title { font-weight: 600; }
 .lt-ago { flex: none; font-size: var(--at-fs-small); font-variant-numeric: tabular-nums; color: var(--at-text-2); }
-.lt-sub { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: var(--at-fs-small); }
-.lt-word { flex: none; font-weight: 500; color: var(--k, var(--at-text-2)); }
+/* the state word, then what the task says, up to two lines before it is cut */
+.lt-sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-width: 0;
+  font-size: var(--at-fs-small); line-height: 1.4; overflow-wrap: anywhere; }
+.lt-word { font-weight: 500; color: var(--k, var(--at-text-2)); }
 .lt-row[data-state="done"] .lt-word, .lt-row[data-state="off"] .lt-word, .lt-row[data-state="idle"] .lt-word { color: var(--at-text-2); }
-.lt-line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--at-text-2); }
-.lt-line::before { content: "· "; }
+.lt-line { color: var(--at-text-2); }
+.lt-line::before { content: " · "; }
 .lt-more { width: 28px; height: 28px; margin-top: -4px; opacity: 0; transition: opacity var(--at-fast) ease; }
 .lt-more > .at-i { width: 16px; height: 16px; }
 .lt-row:hover .lt-more, .lt-row:focus-within .lt-more, .lt-more[aria-expanded="true"] { opacity: 1; }

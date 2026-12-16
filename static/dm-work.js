@@ -46,10 +46,11 @@ function dmwOpen(state, kicker, title, lede, facts, acts, line) {
   if (acts && acts.length) { const row = el("div", "dmw-acts"); row.append(...acts); h.appendChild(row); }
   return h;
 }
-function dmwSec(title, node) {
+function dmwSec(title, node, aside) {
   const s = el("section", "dmw-part");
   const h = el("div", "at-sec");
   h.appendChild(el("h3", "", title));
+  if (aside) h.appendChild(el("span", "dmw-sec-v", aside));
   s.append(h, node);
   return s;
 }
@@ -293,7 +294,7 @@ function dmwChatPage() {
       const line = wvChatLine(state, said.plan, S.pending ? S.pending.size : 0);
       body.replaceChildren(dmwIn(dmwOpen(state, name.kicker, name.title, "", facts,
         [dmwBtn(_("Open the chat"), "is-sm", "chat", () => { pop("pc"); show("chat"); })], line), 0));
-      if (said.plan.length) body.appendChild(dmwIn(dmwSec(_("Plan"), dmwTimeline(said.plan, DMWORK.chatOpen, () => { DMWORK.chatOpen = !DMWORK.chatOpen; draw(items, true); })), 1));
+      if (said.plan.length) body.appendChild(dmwIn(dmwSec(_("Plan"), dmwTimeline(said.plan, DMWORK.chatOpen, () => { DMWORK.chatOpen = !DMWORK.chatOpen; draw(items, true); }), wvPlanCount(said.plan)), 1));
       else if (items) {
         const steps = wvToolSteps(items.filter((it) => it && it.name !== "todo_write").slice(-12), S.busy, (it) => verb(String(it.name || "")));
         if (steps.length) body.appendChild(dmwIn(dmwSec(_("Latest steps"), dmwTimeline(steps, true, null)), 1));

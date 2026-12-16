@@ -1914,6 +1914,21 @@ function dPill(id, icon, label, open) {
   b.addEventListener("click", (e) => { e.stopPropagation(); open(b); });
   return b;
 }
+// The text line and its buttons share one row only while the text keeps room to be read. The buttons sit over the
+// row's end, so the text's end padding follows their width; when less than a short sentence would be left (a narrow
+// window, the side pane open), the buttons move under the text, the way Claude's composer stacks them.
+function dComposerRow() { const i = $("#input"); return i ? i.closest("[style*='--cmp-lead-w']") : null; }
+function dFitComposer() {
+  const row = dComposerRow();
+  const trail = $('#composer [data-cds-part="actions-trailing"]');
+  if (!row || !trail) return;
+  const lead = 36;
+  const room = row.clientWidth - lead - trail.scrollWidth;
+  const stack = room < (DUET.cmpStacked ? 260 : 220);  // a little give, so it does not flip back and forth at the edge
+  DUET.cmpStacked = stack;
+  $("#composer").classList.toggle("d-cmp-stack", stack);
+  row.style.setProperty("--cmp-trail-w", stack ? "0px" : Math.ceil(trail.scrollWidth) + 8 + "px");
+}
 function dMenuAt(sel, fn, anchor) {
   const b = $(sel);
   if (!b) return fn();
@@ -1944,11 +1959,23 @@ function dMenuAt(sel, fn, anchor) {
       const long = full ? full() : t;
       b.title = b.getAttribute("aria-label") + (long ? ": " + long : "");
     }
+    // a model with no thinking setting has nothing to pick there: no pill, rather than one that says "no thinking setting"
+    const tb = $("#thinkBtn");
+    const think = $("#pillThink");
+    if (think) think.hidden = !!(tb && tb.classList.contains("dim")) || !think.querySelector(".d-pill-text").textContent;
+    dFitComposer();
   };
   sync();
   for (const s of ["#cwd", "#modelBtn", "#thinkLabel", "#modeLabel"]) {
     const n = $(s);
     if (n) new MutationObserver(sync).observe(n, { childList: true, characterData: true, subtree: true });
+  }
+  const tb = $("#thinkBtn");
+  if (tb) new MutationObserver(sync).observe(tb, { attributes: true, attributeFilter: ["class"] });
+  if (window.ResizeObserver) {
+    const ro = new ResizeObserver(() => dFitComposer());
+    const row = dComposerRow();
+    if (row) ro.observe(row);
   }
   const more = $("#composerMore");
   if (more) more.hidden = true;
