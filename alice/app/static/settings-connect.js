@@ -154,6 +154,9 @@ function sxKey(parts, o) {
   let sub = all ? (many ? _("connected") : (k.preview || _("connected")) + (k.source === "env" ? _(" · environment variable") : ""))
     : some ? _("missing: {fields}", { fields: parts.filter((p) => !p.set).map((p) => p.field).join(", ") }) : (k.help || note || _("no key"));
   if (pooled && (k.pool || []).length > 1) sub = _("{n} keys · {ready} ready", { n: k.pool.length, ready: k.pool.filter((x) => x.state === "ready").length });
+  // the last try of the saved key (#1147): a key that couldn't be tried isn't shown as plainly connected
+  const tried = parts.map((p) => p.check).find(Boolean);
+  if (all && tried) sub += tried.state === "works" ? _(" · works") : _(" · not tried: {error}", { error: tried.error || "" });
   const wrap = el("div", "sx-key");
   const form = el("div", "sx-sub");
   form.hidden = true;
@@ -172,7 +175,7 @@ function sxKey(parts, o) {
   }, all ? "" : "p");
   edit.setAttribute("aria-expanded", "false");
   acts.push(edit);
-  const item = sxItem(o.title || title, o.sub || sub, acts, { dot: o.dot || (all ? "ok" : some ? "warn" : "off") });
+  const item = sxItem(o.title || title, o.sub || sub, acts, { dot: o.dot || (all ? (tried && tried.state !== "works" ? "warn" : "ok") : some ? "warn" : "off") });
   item.title = k.label + (k.help ? "\n" + k.help : "");
   wrap.append(item, form);
 
@@ -196,10 +199,19 @@ function sxKey(parts, o) {
     form.appendChild(row);
   }
   const save = sxBtn(_("Save"), async () => {
-    const filled = inputs.filter(([, f]) => f.value.trim());
+    // the parts that aren't the key itself (an account id in the address) go first, so the key is tried with them
+    const filled = inputs.filter(([, f]) => f.value.trim()).sort(([a], [b]) => (a.provider ? 1 : 0) - (b.provider ? 1 : 0));
     if (!filled.length) return;
-    for (const [p, f] of filled) await api("/api/keys/set", { key: p.key, value: f.value.trim() });
-    toast(_("{name} saved", { name: k.label }));
+    let check = null;
+    for (const [p, f] of filled) {
+      const r = await api("/api/keys/set", { key: p.key, value: f.value.trim() });
+      // a part that didn't save stops here and says why; its field keeps what was pasted, the saved ones are emptied (#1147)
+      if (!r || !r.ok) { toast((r && r.error) || _("could not save {name}", { name: label(p) })); return; }
+      check = r.check || check;
+      f.value = "";
+    }
+    toast(!check ? _("{name} saved", { name: k.label }) : check.state === "works" ? _("{name} saved; it works", { name: k.label })
+      : _("{name} saved, but it couldn't be tried: {error}", { name: k.label, error: check.error || "" }));
     sxRedraw();
   }, "p");
   form.appendChild(sxActions(save, sxBtn(_("Cancel"), () => { form.hidden = true; }, "q")));
@@ -232,7 +244,8 @@ function sxPool(k) {
     if (!f.value.trim()) { f.focus(); return; }
     const r = await api("/api/keys/add", { base: k.key, value: f.value.trim() });
     if (!r || !r.ok) { toast((r && r.error) || _("could not add")); return; }
-    toast(_("Key added: requests are now shared between them"));
+    toast(r.check && r.check.state === "untried" ? _("Key added, but it couldn't be tried: {error}", { error: r.check.error || "" })
+      : _("Key added: requests are now shared between them"));
     sxRedraw();
   })), sxText("p", "sx-hint", _("Keys of other accounts at the same provider: when one hits its limit or daily quota, ALICE goes on with another without waiting.")));
   return box;
@@ -391,6 +404,40 @@ function sxService(key, name, accs, refresh) {
   if (accs.length > 1) body.appendChild(sxText("p", "sx-hint", _("Requests are shared between these accounts in turn; when one hits its limit the next is used without waiting.")));
   wrap.appendChild(body);
   return wrap;
+}
+
+/* Each subscription's quota windows as this page shows them, read only, for Usage (#1158), with a way back here. */
+async function sxQuotas(page) {
+  const [cp0, setup] = await Promise.all([api("/api/cliproxy"), api("/api/setup")]);
+  const cp = cp0 || {};
+  const cg = (setup && setup.chatgpt) || {};
+  const bar = (label, used, reset, stale) => {
+    const p = Math.max(0, Math.min(100, Math.round(used || 0)));
+    const q = el("div", "sx-quota" + (p >= 100 ? " is-bad" : p >= 85 ? " is-warn" : ""));
+    q.append(sxMeter(p / 100), sxText("span", "", label + " · " + _("{pct}%", { pct: p }) + (reset ? " · " + cpUntil(reset) : stale ? _(" · reset") : "")));
+    return q;
+  };
+  const rows = [];
+  for (const a of cp.accounts || []) {
+    const wins = (a.quota && a.quota.windows) || (a.quota && a.quota.percent != null ? [a.quota] : []);
+    if (!wins.length) continue;
+    const meta = el("div");
+    for (const w of wins) meta.appendChild(bar(w.label || _("quota"), w.percent, w.reset, w.stale));
+    rows.push(sxItem((a.email || a.name) + " · " + (a.provider || ""), meta, [], { dot: wins.some((w) => w.percent >= 100) ? "bad" : "ok" }));
+  }
+  const lim = cg.limits || {};
+  if (cg.logged_in && (lim.primary || lim.secondary)) {
+    const meta = el("div");
+    for (const w of [lim.primary, lim.secondary].filter(Boolean)) {
+      const name = !w.window_minutes ? _("limit") : w.window_minutes >= 60 * 24 * 6 ? _("weekly") : w.window_minutes >= 60 ? _("{h}-hour", { h: Math.round(w.window_minutes / 60) }) : _("{m}-minute", { m: w.window_minutes });
+      meta.appendChild(bar(name, w.used_percent, w.reset_at));
+    }
+    rows.push(sxItem((cg.email || _("account")) + " · ChatGPT", meta, [], { dot: [lim.primary, lim.secondary].some((w) => w && w.used_percent >= 100) ? "bad" : "ok" }));
+  }
+  const sec = sxSection(page, _("Quotas"), _("How much of each subscription's limit is used. They are measured on Model keys and accounts."));
+  for (const r of rows) sec.appendChild(r);
+  if (!rows.length) sec.appendChild(sxEmpty(_("No subscription has measured a quota yet.")));
+  sec.appendChild(sxActions(sxBtn(_("Open Model keys and accounts"), () => showSettings("apikeys"), "q")));
 }
 
 /* The ChatGPT account (Codex limit; free plan included): sign in, its limits, saved accounts. Refreshed while a sign-in

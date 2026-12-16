@@ -266,6 +266,19 @@ class TaskStore:
     def get(self, task_id: str) -> ScheduledTask | None:
         return next((t for t in self.tasks if t.id == task_id), None)
 
+    def replace(self, task_id: str, task: ScheduledTask) -> ScheduledTask | None:
+        """An edited task (#1158): it takes the old one's place, id, owner and on/off. Its last run and answer belonged
+        to the old schedule, so the new one starts from now and waits for its own time. None if the old one is gone."""
+        i = next((i for i, t in enumerate(self.tasks) if t.id == task_id), None)
+        if i is None:
+            return None
+        old = self.tasks[i]
+        task.id, task.enabled, task.host, task.account = old.id, old.enabled, old.host, old.account
+        task.created, task.last_run, task.last_result, task.pending = time.time(), None, "", False
+        self.tasks[i] = task
+        self.save()
+        return task
+
     def remove(self, task_id: str) -> bool:
         before = len(self.tasks)
         self.tasks = [t for t in self.tasks if t.id != task_id]

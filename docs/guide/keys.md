@@ -45,6 +45,11 @@ Paste the key and press Save: it is written to `.env` and used right away. No re
 measured in the background and joins the model order. The full key never comes back to the interface; only its last
 4 characters are shown. The background core (the voice assistant) sees a new key the next time it starts.
 
+A model key is tried before it is saved: ALICE asks the provider for its model list with that key, which costs nothing
+and sends no message. A key the provider turns away is not saved, and the reason is shown. A key that works says
+"works" on its line; one that couldn't be tried (no answer within 12 seconds, no network) is saved and its line says
+why, with a yellow dot instead of a green one.
+
 ## Several keys for one provider (key pool)
 
 You can add more than one key for the same provider: open the provider's card under Keys and use "paste another key",

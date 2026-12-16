@@ -43,6 +43,12 @@ Sohbetler (chats), Projeler (projects), Görevler (standing tasks and the approv
 scheduled jobs, notes, logs), Sistem (health, core, assistant, voice, setup, usage), Bağlantılar (services, API keys)
 and Ayarlar (settings) at the bottom. Each section opens as a full page with its tabs in the sidebar.
 
+On Settings → Automations → Rules and tasks one box takes both: write what to watch for or what to do and when, and
+ALICE shows whether it understood a rule or a scheduled task before you save it. Edit on a rule or a task puts its
+sentence back in that box, and Save replaces it (a task that now reads as a rule moves to the rules, and back). Settings
+→ System → Usage shows today or the last 7 days, a bar per day for the week, and each subscription's quota as measured on
+Model keys and accounts.
+
 ## Input box
 
 - Enter sends, Shift+Enter starts a new line.
