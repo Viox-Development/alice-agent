@@ -8,6 +8,7 @@ the user confirms. The running core re-reads the files on every turn; no restart
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import subprocess
@@ -27,6 +28,13 @@ def _failed(e: Exception) -> str:
     from alice.providers.explain import one_line
 
     return _("No model could read the sentence: {why}", why=one_line(list(getattr(e, "errors", []) or [str(e)])))
+
+
+def _unreadable(what: str, e: Exception) -> dict[str, Any]:
+    """The model's answer broke in a way nothing expects (an empty reply, a bad shape): the form says the sentence
+    couldn't be read, instead of the request failing with a 500 (#1158 item 46)."""
+    logging.getLogger(__name__).warning("reading a sentence as %s failed", what, exc_info=e)
+    return {"ok": False, "error": _("Couldn't read this as {what}: {error}", what=what, error=str(e) or type(e).__name__)}
 
 
 def _when(ts: float | None) -> str:
@@ -154,6 +162,8 @@ class Automations:
             kind = sentence_kind(text, self.router)
         except AllProvidersFailed as e:
             return {"ok": False, "error": _failed(e)}
+        except Exception as e:  # noqa: BLE001 - see _unreadable
+            return _unreadable(_("a rule or a task"), e)
         out = self._task_parse(d) if kind == "task" else self._rule_parse(d)
         return {**out, "kind": kind}
 
@@ -171,6 +181,10 @@ class Automations:
                 rule = parse_rule(text, self.router, st)
         except AllProvidersFailed as e:
             return {"ok": False, "error": _failed(e)}
+        except ValueError:
+            raise  # the model answered, with no rule in it: action() shows that message
+        except Exception as e:  # noqa: BLE001 - see _unreadable
+            return _unreadable(_("a rule"), e)
         return {"ok": True, "rule": rule.__dict__, "view": rule_view(rule)}
 
     def _rule_add(self, d: dict[str, Any]) -> dict[str, Any]:
@@ -233,6 +247,10 @@ class Automations:
             task = parse_task(text, self.router)
         except AllProvidersFailed as e:
             return {"ok": False, "error": _failed(e)}
+        except ValueError:
+            raise  # the model answered, with no task in it: action() shows that message
+        except Exception as e:  # noqa: BLE001 - see _unreadable
+            return _unreadable(_("a task"), e)
         v = task_view(task)
         v["next"] = _when(task.next_run(datetime.now().timestamp()).timestamp())
         return {"ok": True, "task": task.__dict__, "view": v}

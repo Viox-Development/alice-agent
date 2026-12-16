@@ -115,7 +115,7 @@ function renderMore() {
   Promise.all([api("/api/remote/status"), api("/api/state"), api("/api/system"), api("/api/automations"), api("/api/assistant"),
     api("/api/phone/app")]).then(([r, st, sys, au, as, app]) => {
     rtt = Math.round(performance.now() - t0);
-    if (r.ok !== false) S.remote = r;
+    if (r && r.ok !== false) S.remote = r;
     if (st && st.session) applyStatus(st);
     S.sys = sys; S.auto = au; S.assist = as; S.app = app;
     drawMoreTop();
@@ -150,7 +150,7 @@ function drawMoreTop() {
   const quiet = (r.forced || "") === "quiet";
   mxToggle(now, _("Do not disturb"), _("ALICE sends no notifications until you turn this off."), quiet, async (on) => {
     const res = await api("/api/system/action", { action: "quiet", on });
-    if (!res || res.ok === false) { toast(res.error || _("failed")); return false; }
+    if (!res || res.ok === false) { toast((res && res.error) || _("failed")); return false; }
     toast(on ? _("Notifications muted") : _("Do not disturb off"));
     refreshPc();
   });
