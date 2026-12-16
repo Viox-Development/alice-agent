@@ -1,7 +1,7 @@
 """The account server's HTTP API (#1054): JSON over HTTPS for sign-up, sign-in, devices and the vaults.
 
 Every request that acts for a device is signed by that device: the headers carry the time and a signature over the
-method, path, time and body hash, so a copied access token (or a whole copied request, after a minute) is of no use
+method, path, time and body, so a copied access token (or a whole copied request, after a minute) is of no use
 without the device's key. Tokens only travel in the Authorization header, never in a URL.
 
 AccountAPI.handle() is the whole API with no sockets, so the tests drive it directly; serve() puts it behind a
