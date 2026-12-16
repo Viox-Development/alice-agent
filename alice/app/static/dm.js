@@ -1236,3 +1236,29 @@ cardNode = function (card) {
     if (st && st.main && st.main !== DM.main) { DM.main = st.main; try { dmDrawSessions(); dmDrawChannels(); } catch (e) { /* not built yet */ } }
   };
 }
+
+/* ================================================================== motion (docs/DESIGN.md, Motion) */
+// Each screen moves its own way, and only when it really opens: another tab fades in (a whole view holds things
+// fixed to the screen, so no transform), and the Tasks list has its rows rise one after another when you open it, pick
+// another of its tabs or its rows first arrive, never on the redraw every 20 seconds. Pages pushed over a tab slide
+// in with what they hold following (m.js push); sheets and the live screen open and close in m.js too.
+DM.bellOpens = 0;
+const _dmShowMotion = show;
+show = function (tab) {  // eslint-disable-line no-func-assign
+  const was = S.tab;
+  if (tab === "bell" && was !== "bell") DM.bellOpens++;
+  _dmShowMotion(tab);
+  if (S.tab !== was) atEnter($("#v-" + S.tab), undefined, "fade");
+};
+const _dmRenderBellMotion = renderBell;
+renderBell = function () {  // eslint-disable-line no-func-assign
+  _dmRenderBellMotion();
+  if (STACK.bell.length) return;
+  const ul = $("#v-bell .dm-list");
+  if (!ul) return;
+  ul.classList.add("at-stagger");
+  const key = DM.bellOpens + ":" + DM.tasksTab + ":" + (ul.childElementCount > 0);
+  if (key === DM.bellKey) return;
+  DM.bellKey = key;
+  if (ul.childElementCount) atEnter(ul);
+};

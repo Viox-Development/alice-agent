@@ -150,7 +150,8 @@ is used, so screens don't all open the same way. Ask where the thing comes from 
 **Leaving.** Where the element stays in the page and is only hidden (a sheet, a viewer), call
 `atLeave(node, done)`: it adds `is-leaving` to the node, which plays the way out of the node (or of the sheet or
 dialog right inside it), and calls `done` when that is over, where you hide it. If it opens again before it has gone,
-call `atStay(node)` first. A page that is removed and redrawn needs no way out.
+call `atStay(node)` first. A page that is removed and redrawn needs no way out. A page pushed over another (the
+phone's detail pages) goes back the way it came: `at-slide-out` on `.is-leaving`, and `done` removes it.
 
 **Less motion.** `prefers-reduced-motion` turns all of this off in `atelier.css`, and `atEnter`/`atLeave` then do
 nothing (`done` runs at once). A screen that adds an animation of its own turns it off there too.

@@ -281,6 +281,7 @@ textarea.at-field { height: auto; min-height: 80px; padding: 10px 12px; resize: 
 @keyframes at-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @keyframes at-pop { from { opacity: 0; transform: scale(.86); } to { opacity: 1; transform: none; } }
 @keyframes at-slide { from { opacity: 0; transform: translateX(var(--at-from)); } to { opacity: 1; transform: none; } }
+@keyframes at-slide-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(var(--at-from)); } }
 @keyframes at-grow { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: none; } }
 @keyframes at-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes at-fade-out { from { opacity: 1; } to { opacity: 0; } }

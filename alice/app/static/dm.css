@@ -632,3 +632,7 @@ body.dm .mk-edit { width: 100%; box-sizing: border-box; min-height: 55vh; paddin
 /* markdown outside the chat (task answer, suggestion, brief): stays inside its box, wide code and tables scroll */
 body.dm .dm-prose { min-width: 0; max-width: 100%; }
 body.dm .dm-prose pre, body.dm .dm-prose table { max-width: 100%; }
+/* ---------- motion (docs/DESIGN.md, Motion; m.js and dm.js "motion" say when each plays) */
+/* a page pushed over a tab goes back the way it came */
+body.dm .page.push.is-leaving { pointer-events: none; animation: at-slide-out var(--at-out) var(--at-ease-in) both; }
+@media (prefers-reduced-motion: reduce) { body.dm .page.push { animation: none; } }
