@@ -721,7 +721,9 @@ function sxToolCat(name) {
 SX_DRAW.tools = async () => {
   const [r, v, a0, au0, st0] = await Promise.all([api("/api/tools"), sxValues(), api("/api/assistant"), api("/api/automations"), api("/api/setup")]);
   const tools = Array.isArray(r) ? r : [];
-  const page = sxPage(_("Tools"), _("ALICE can use {n} tools. You can add MCP servers under [mcp.servers] in config.toml.", { n: tools.length }));
+  const off = tools.filter((t) => t.off).length;
+  const page = sxPage(_("Tools"), (off ? _("ALICE can use {n} tools; {off} are off.", { n: tools.length - off, off }) : _("ALICE can use {n} tools.", { n: tools.length }))
+    + " " + _("You can add MCP servers under [mcp.servers] in config.toml."));
   sxSection(page, _("Web search")).appendChild(sxLine(_("Google search"), _("web_search tries Google (Gemini) first, DuckDuckGo when the quota runs out"),
     sxOnOff(v, "agent", "search_grounding", _("Google search"))));
   // Which services make pictures was only in config.toml (#1158); image_generate reads it on each use
@@ -737,9 +739,16 @@ SX_DRAW.tools = async () => {
   page.appendChild(bar);
   const box = el("div");
   page.appendChild(box);
+  // Each tool on or off (#1158): an off one isn't sent to the model, and a call to it by name is refused.
+  const turn = async (name, on, label) => {
+    const r = await sxCall("/api/tools/switch", { name, on }, on ? _("{name} turned on", { name: label }) : _("{name} turned off", { name: label }));
+    if (!r) return false;
+    sxRedraw();
+  };
   const item = (t, name) => {
     const risk = sxText("span", "sx-risk is-" + t.risk, SX_RISK[t.risk] || t.risk);
-    const it = sxItem(name, t.description || "", [risk], { mono: true });
+    const sw = sxSwitch(!t.off, (on) => turn(t.name, on, t.name), _("{name} on or off", { name: t.name }));
+    const it = sxItem(name, t.description || "", [risk, sw], { mono: true, off: !!t.off });
     it.title = name === t.name ? t.description || "" : t.name + ": " + (t.description || "");
     return it;
   };
@@ -761,6 +770,10 @@ SX_DRAW.tools = async () => {
           byServer.get(srv).push(t);
         }
         for (const [srv, srvTools] of byServer) {
+          // a whole server at once: one entry, mcp__<server>__*, that also covers tools it adds later
+          const allOff = srvTools.every((t) => t.off);
+          s.appendChild(sxLine(_("{server}: every tool", { server: srv }), "",
+            sxSwitch(!allOff, (on) => turn("mcp__" + srv + "__*", on, srv), _("{name} on or off", { name: srv }))));
           s.appendChild(sxDisclose(_("{server} ({n} tools)", { server: srv, n: srvTools.length }),
             (b) => { for (const t of srvTools) b.appendChild(item(t, t.name.replace(/^mcp__.*?__/, ""))); }, !!q || cat.value === _("MCP tools")));
         }

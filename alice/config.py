@@ -45,6 +45,9 @@ confirm_outward = true
 # or goes outward to you), in ask they come to you. "user" = every question comes to you.
 child_permissions = "parent"
 max_steps = 80
+# Tools ALICE doesn't get (Settings → Tools): a tool's name, or a name ending in * for all that start with it
+# (e.g. "mcp__github__*" for one MCP server). Read again at every turn: a change applies without a restart.
+tools_off = []
 # Steps for a background task (a chat started with the session tool, listed in Tasks); the turn token budget above
 # stays the real guard. Both are read again at every turn: a change applies without a restart.
 session_max_steps = 400

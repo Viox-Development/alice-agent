@@ -806,7 +806,7 @@ def test_features_and_tasks_panels(app, ok):
 def test_tools_list_shows_the_first_line_of_each_description(app):
     state, client = app
     rows = client.get("/api/tools").json()
-    assert rows and all(set(r) == {"name", "risk", "description"} and "\n" not in r["description"] for r in rows)
+    assert rows and all(set(r) == {"name", "risk", "description", "off"} and "\n" not in r["description"] for r in rows)
 
 
 def test_remote_screen_apps_and_windows(app, monkeypatch):
