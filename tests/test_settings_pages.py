@@ -67,3 +67,17 @@ def test_deleting_the_voiceprint_is_not_labelled_close():
     card = card[: card.index("\n}\n")]
     assert 'btn(_("Close"), "remove")' not in card
     assert 'btn(_("Delete my voiceprint"), "remove")' in card
+
+
+def test_no_turkish_heading_is_left_in_the_english_interface():
+    # "Hook'lar (n)" was written straight into Rules and tasks, so English showed it in Turkish
+    assert "Hook'lar" not in UI
+    assert '_("Hooks ({n})", { n: (d.hooks || []).length })' in UI
+
+
+def test_notes_and_rules_build_their_sentences_whole():
+    # a sentence glued from pieces can't be translated in the right order
+    assert '+ _(" removed")' not in UI
+    assert '_("The definitions are in ")' not in UI
+    for sel in ("pre.mem", ".chk", ".sched-wd", ".auto-preview", ".icon-btn"):
+        assert re.search(r"#setRows (?::is\([^)]*)?" + re.escape(sel) + r"\b", CSS), sel

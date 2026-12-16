@@ -1665,7 +1665,7 @@ function autoPane(pane) {
       w.append(l, small(_("Go to the core"), () => showSettings("system")));
       body.appendChild(w);
     }
-    // Kurallar
+    // Rules
     body.appendChild(el("div", "sec", _("Rules ({n})", { n: d.rules.length })));
     kept.rule = kept.rule || composer(_("What should I tell you about?"), _("\"tell me if the GPU stays over 85 degrees for 2 minutes\", \"warn me when the disk is 90% full\""),
       (text) => call("rule_parse", { text }),
@@ -1703,8 +1703,8 @@ function autoPane(pane) {
         iconAct(IC.trash, _("Delete the task"), () => call("task_rm", { id: t.id }).then(after(_("task deleted"))), "danger"));
       body.appendChild(row);
     }
-    // Hook'lar
-    body.appendChild(el("div", "sec", `Hook'lar (${(d.hooks || []).length})`));
+    // Hooks
+    body.appendChild(el("div", "sec", _("Hooks ({n})", { n: (d.hooks || []).length })));
     const hk = el("div", "auto-new hook-new");
     const ev = el("select");
     ev.setAttribute("aria-label", _("Event type"));
@@ -1750,7 +1750,7 @@ function autoPane(pane) {
     const fh = el("div", "list-row");
     const fl = el("span", "l");
     fl.append(el("b", "", _("Watch connected services")), el("small", "", _("Like telling you when your name comes up on Discord or a friend starts a game. ")
-      + _("The definitions are in ") + d.feeds_path + _(".")));
+      + _("The definitions are in {path}.", { path: d.feeds_path })));
     fh.append(fl, small(d.feeds_file ? _("Open the file") : _("Create a sample file"), () => call("feed_open").then((r) => {
       if (!r || !r.ok) return toast((r && r.error) || _("could not open"));
       toast(r.created ? _("sample file created and opened; the core reads it when you save") : _("file opened"));
@@ -1813,7 +1813,7 @@ function scheduleRow(title, sub, info, def, weekdaysOpt, prefix, after) {
   ctl.appendChild(save);
   if (info) {
     const rm = el("button", "btn", _("Remove"));
-    rm.addEventListener("click", () => api("/api/notes/action", { action: prefix + "_remove" }).then(() => { toast(title + _(" removed")); after(); }));
+    rm.addEventListener("click", () => api("/api/notes/action", { action: prefix + "_remove" }).then(() => { toast(_("{name} removed", { name: title })); after(); }));
     ctl.appendChild(rm);
   }
   row.append(l, ctl);
@@ -1825,7 +1825,7 @@ function notesPane(pane) {
   const add = el("div", "key-edit auto-new");
   const inp = el("input");
   inp.type = "text";
-  inp.placeholder = _("Type a new note, or to search");
+  inp.placeholder = _("Type a new note or search your notes");
   inp.setAttribute("aria-label", inp.placeholder);
   const addBtn = el("button", "btn primary", _("Take a note"));
   add.append(inp, addBtn);
@@ -2661,7 +2661,7 @@ function keyRow(parts) {
     head.appendChild(a);
   }
   if (k.custom) head.appendChild(iconAct(IC.trash, _("Remove the server"), () => api("/api/providers/remove", { name: k.provider })
-    .then((r) => { toast(r && r.ok ? k.label + _(" removed") : (r && r.error) || _("could not remove")); showSettings("apikeys"); }), "danger"));
+    .then((r) => { toast(r && r.ok ? _("{name} removed", { name: k.label }) : (r && r.error) || _("could not remove")); showSettings("apikeys"); }), "danger"));
   const edit = el("button", "btn", all ? _("Change") : _("Add"));
   head.appendChild(edit);
   card.appendChild(head);
