@@ -899,8 +899,12 @@ async function runCommand(text) {
   const arg = rest.join(" ").trim();
   switch (cmd.toLowerCase()) {
     case "help": showHelp(); return true;
-    case "clear": case "new":
-      if (await newChat()) toast(cmd.toLowerCase() === "clear" ? _("Conversation cleared") : _("New chat"));
+    // /clear empties the chat it is typed in (same chat, same place in the list); /new opens another one.
+    case "clear":
+      if (await clearChat_()) toast(_("Conversation cleared"));
+      return true;
+    case "new":
+      if (await newChat()) toast(_("New chat"));
       return true;
     case "compact": {
       if (S.busy) { toast(_("Stop the current job first")); return true; }

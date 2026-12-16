@@ -24,7 +24,7 @@ from alice.i18n import _
 # English; catalog() shows them in the interface language.
 BUILTINS: dict[str, str] = {
     "help": "Show the commands",
-    "clear": "Reset the conversation (new chat)",
+    "clear": "Clear this conversation",
     "compact": "Summarize the context now",
     "btw": "Ask a side question while a job runs: it doesn't interrupt the job and isn't written into the conversation (/btw <question>)",
     "mode": "Permission mode: plan | ask | auto | yolo",

@@ -1,12 +1,14 @@
-"""Slash commands work with one Enter on every screen, and /clear (and /new) start a fresh conversation and say so.
+"""Slash commands work with one Enter on every screen; /clear empties the chat it is typed in and /new opens another.
 
 * Desktop: with the command list open, Enter only completed the name ("/clear" became "/clear "), so every command
   took a second Enter and seemed to do nothing. A name typed in full now runs on Enter; a part of one is completed.
 * Phone (/m): every slash command went to the computer, which only knows the ones that become a message (/init,
   /kurul, /review, /btw, the user's own), so /clear, /mode, /model, /think, /help... answered "unknown command".
   The phone now runs them itself, and the ones only the computer's window can do say so.
-* Everything (desktop and phone): /clear opened a new chat but kept the old one as main on the computer, so the next
+* Everything (desktop and phone): /new opened a new chat but kept the old one as main on the computer, so the next
   status update brought the old conversation back as Everything.
+* /clear (hayat, Dec 16): it opened a new empty chat and the one it was typed in kept everything. It now empties that
+  chat in place on every screen (the server side is tests/test_clear_in_place.py).
 * Quick bar: the window's own commands say where they work instead of "unknown command".
 
 The terminal's commands already worked (tests/test_cli_main.py).
@@ -79,6 +81,7 @@ global.api = async (path, body) => {
   return path === "/api/commands" ? [{ name: "clear", description: "x" }] : { ok: true };
 };
 global.newChat = async () => { calls.push(["newChat"]); S.sid = "new"; return NEW_OK; };
+global.clearChat = async () => { calls.push(["clearChat", S.sid]); return NEW_OK; };
 const MODES = { plan: ["Plan"], ask: ["Ask"], auto: ["Automatic"], yolo: ["Full access"] };
 const THINK = { off: ["Off"], low: ["Low"], high: ["High"], default: ["Auto"] };
 for (const n of ["modeSheet", "thinkSheet", "modelSheet", "applyStatus"]) global[n] = rec(n);
@@ -106,26 +109,69 @@ def _toasts(calls: list) -> list:
 
 
 @needs_node
-@pytest.mark.parametrize("text", ["/clear", "/CLEAR", " /clear ", "/new"])
-def test_clear_on_the_phone_opens_a_fresh_chat_and_says_so(tmp_path, text):
+@pytest.mark.parametrize("text", ["/clear", "/CLEAR", " /clear "])
+def test_clear_on_the_phone_empties_the_open_chat_and_says_so(tmp_path, text):
     calls, left = _phone(tmp_path, text)
-    assert ["newChat"] in calls
+    # The same chat is emptied; before, a new chat opened and the one /clear was typed in kept everything.
+    assert ["clearChat", "old"] in calls and ["newChat"] not in calls
     assert not [c for c in calls if c[0] == "api"]  # not sent to the computer, which would answer "unknown command"
-    assert _toasts(calls) == ["Conversation cleared" if "clear" in text.lower() else "New chat"] and left == ""
+    assert _toasts(calls) == ["Conversation cleared"] and left == ""
 
 
 @needs_node
-def test_clear_on_the_phone_works_while_alice_is_working(tmp_path):
+def test_new_on_the_phone_opens_a_fresh_chat_and_says_so(tmp_path):
+    calls, left = _phone(tmp_path, "/new")
+    assert ["newChat"] in calls and ["clearChat", "old"] not in calls
+    assert _toasts(calls) == ["New chat"] and left == ""
+
+
+@needs_node
+def test_new_on_the_phone_works_while_alice_is_working(tmp_path):
     # The running job goes on in its own chat on the computer; the phone moves on to a fresh one, as the desktop does.
-    calls, left = _phone(tmp_path, "/clear", busy=True)
+    calls, left = _phone(tmp_path, "/new", busy=True)
     assert ["newChat"] in calls and left == ""
     assert not any("A command starts new work" in t for t in _toasts(calls))
 
 
 @needs_node
-def test_clear_on_the_phone_keeps_the_text_when_no_new_chat_opens(tmp_path):
-    calls, left = _phone(tmp_path, "/clear", new_ok=False)
-    assert ["newChat"] in calls and left == "/clear"  # newChat said why itself; the user can try again
+@pytest.mark.parametrize("text", ["/clear", "/new"])
+def test_clear_and_new_on_the_phone_keep_the_text_when_they_fail(tmp_path, text):
+    calls, left = _phone(tmp_path, text, new_ok=False)
+    assert left == text and not _toasts(calls)  # they said why themselves; the user can try again
+
+
+@needs_node
+def test_the_phone_clear_empties_its_own_chat_on_the_computer(tmp_path):
+    code = (r"""
+const S = { sid: "phone-chat", status: { user: "" } };
+let ANSWER = { ok: true, session: "desk" };
+const box = { replaceChildren: rec("replaceChildren"), appendChild: () => {} };
+global.$ = () => box;
+global.api = async (path, body) => { calls.push(["api", path, body.sid]); return ANSWER; };
+for (const n of ["applyStatus", "loadSessions", "emptyChat"]) global[n] = rec(n);
+global.toast = rec("toast");
+""" + _function(_src("m.js"), "clearChat") + _function(_src("m.js"), "showCleared"))
+    calls = _run(tmp_path, code, "calls.push(['ok', await clearChat()]); ANSWER = { ok: false, error: 'busy' };"
+                                 "calls.push(['ok', await clearChat()]);")
+    # Its own chat (the phone keeps one apart from the computer's front chat), and the screen is emptied.
+    assert calls[0] == ["api", "/api/clear", "phone-chat"] and ["replaceChildren"] in calls and ["ok", True] in calls
+    assert ["toast", "busy"] in calls and calls[-1] == ["ok", False]
+
+
+@needs_node
+@pytest.mark.parametrize(("sid", "emptied"), [("phone-chat", True), ("other", False)])
+def test_the_phone_empties_its_chat_when_another_screen_clears_it(tmp_path, sid, emptied):
+    src = _src("m.js")
+    line = re.search(r"^  cleared: .*\n", src, re.M)
+    assert line
+    code = (r"""
+const S = { sid: "phone-chat" };
+global.showCleared = rec("showCleared");
+global.loadSessions = () => {};
+const handlers = {
+""" + line.group(0) + "};\n")
+    calls = _run(tmp_path, code, f"handlers.cleared({{ type: 'cleared', sid: {json.dumps(sid)} }});")
+    assert (["showCleared"] in calls) is emptied
 
 
 @needs_node
@@ -215,16 +261,22 @@ def _desk(tmp_path: Path, text: str, new_ok: bool = True) -> list:
 
 
 @needs_node
-@pytest.mark.parametrize("text", ["/clear", "/new"])
-def test_clear_on_the_desktop_everything_makes_the_new_chat_the_main_one(tmp_path, text):
-    calls = _desk(tmp_path, text)
+def test_new_on_the_desktop_everything_makes_the_new_chat_the_main_one(tmp_path):
+    calls = _desk(tmp_path, "/new")
     assert ["newChat"] in calls and ["api", "/api/main", "new"] in calls and ["done", True] in calls
-    assert ["toast", "Conversation cleared" if text == "/clear" else "New chat"] in calls
+    assert ["toast", "New chat"] in calls
+
+
+@needs_node
+def test_clear_on_the_desktop_everything_empties_everything_itself(tmp_path):
+    # Everything stays the main chat: no new chat, no change of main; the page's own /clear empties it in place.
+    calls = _desk(tmp_path, "/clear")
+    assert calls == [["page", "/clear"], ["done", True]]
 
 
 @needs_node
 def test_a_failed_new_chat_on_the_desktop_everything_keeps_the_old_main(tmp_path):
-    calls = _desk(tmp_path, "/clear", new_ok=False)
+    calls = _desk(tmp_path, "/new", new_ok=False)
     assert ["newChat"] in calls and not [c for c in calls if c[0] == "api"] and ["done", True] in calls
 
 
@@ -234,15 +286,57 @@ def test_other_commands_on_the_desktop_everything_go_to_the_page(tmp_path):
 
 
 @needs_node
-@pytest.mark.parametrize(("text", "said"), [("/clear", "Conversation cleared"), ("/new", "New chat")])
-def test_clear_on_the_desktop_says_the_conversation_was_cleared(tmp_path, text, said):
+@pytest.mark.parametrize(("text", "did", "said"), [("/clear", "clearChat_", "Conversation cleared"),
+                                                   ("/CLEAR", "clearChat_", "Conversation cleared"),
+                                                   ("/new", "newChat", "New chat")])
+def test_clear_and_new_on_the_desktop(tmp_path, text, did, said):
     code = (r"""
 global.toast = rec("toast");
 global.showHelp = rec("showHelp");
 global.newChat = async () => { calls.push(["newChat"]); return true; };
+global.clearChat_ = async () => { calls.push(["clearChat_"]); return true; };
 """ + _function(_src("ui.js"), "runCommand"))
     calls = _run(tmp_path, code, f"calls.push(['done', await runCommand({json.dumps(text)})]);")
-    assert calls == [["newChat"], ["toast", said], ["done", True]]
+    assert calls == [[did], ["toast", said], ["done", True]]
+
+
+@needs_node
+def test_a_failed_clear_on_the_desktop_says_nothing_more(tmp_path):
+    code = (r"""
+global.toast = rec("toast");
+global.clearChat_ = async () => { calls.push(["clearChat_"]); return false; };
+""" + _function(_src("ui.js"), "runCommand"))
+    assert _run(tmp_path, code, "calls.push(['done', await runCommand('/clear')]);") == [["clearChat_"], ["done", True]]
+
+
+@needs_node
+def test_the_desktop_clear_empties_the_chat_in_front_in_place(tmp_path):
+    code = (r"""
+const S = {};
+const input = { focus: () => {} };
+let ANSWER = { ok: true, session: "same" };
+global.api = async (path) => { calls.push(["api", path]); return ANSWER; };
+for (const n of ["markSection", "leaveChat", "clearChat", "applyStatus", "loadSessions", "refreshChanges"]) global[n] = rec(n);
+global.toast = rec("toast");
+""" + _function(_src("app.js"), "clearChat_"))
+    calls = _run(tmp_path, code, "calls.push(['ok', await clearChat_()]); ANSWER = { ok: false, error: 'stop first' };"
+                                 "calls.push(['ok', await clearChat_()]);")
+    first = calls[:calls.index(["ok", True])]
+    assert ["api", "/api/clear"] in first and ["clearChat"] in first and ["api", "/api/new"] not in calls
+    assert ["toast", "stop first"] in calls and calls[-1] == ["ok", False]
+
+
+@needs_node
+def test_the_desktop_empties_the_chat_when_another_screen_clears_it(tmp_path):
+    src = _src("main.js")
+    line = re.search(r"^  cleared: .*\n", src, re.M)
+    assert line
+    code = (r"""
+for (const n of ["clearChat", "loadSessions", "refreshChanges"]) global[n] = rec(n);
+const handlers = {
+""" + line.group(0) + "};\n")
+    # main.js hands this chat's events to handlers and other chats' to onBackground, so no sid check is needed here.
+    assert ["clearChat"] in _run(tmp_path, code, "handlers.cleared({ type: 'cleared', sid: 'x' });")
 
 
 @needs_node
@@ -262,7 +356,8 @@ global.toast = rec("toast");
 
 def test_conversation_cleared_is_translated():
     tr = json.loads((STATIC.parents[1] / "locales" / "tr.json").read_text(encoding="utf-8"))
-    assert tr.get("Conversation cleared") and tr.get("New chat")
+    assert tr.get("Conversation cleared") and tr.get("New chat") and tr.get("Could not clear the conversation")
+    assert tr.get("Clear this conversation") and "Reset the conversation (new chat)" not in tr
 
 
 # ------------------------------------------------------------------------------------------------ desktop composer
@@ -306,7 +401,7 @@ def test_enter_on_a_file_suggestion_still_completes_it(tmp_path):
 
 # ------------------------------------------------------------------------------------------------ the quick bar
 @needs_node
-@pytest.mark.parametrize(("text", "page"), [("/clear", True), ("/Mode yolo", True), ("/compact", True),
+@pytest.mark.parametrize(("text", "page"), [("/new", True), ("/Mode yolo", True), ("/compact", True),
                                             ("/review PR 12", False), ("hello /clear", False)])
 def test_the_quick_bar_says_where_page_commands_work(tmp_path, text, page):
     src = _src("quick.js")
@@ -320,9 +415,32 @@ global.addErr = rec("addErr");
 global.setImage = () => {};
 global.autosize = () => {};
 global.api = async (path, body) => { calls.push(["api", path, body && body.text]); return { ok: true }; };
+const out = { innerHTML: "x", hidden: false };
 """ + pc.group(0) + _function(src, "send"))
     calls = _run(tmp_path, code, f"await send({json.dumps(text)});")
     if page:
         assert calls == [["addErr", "/{name} works in the ALICE window"]]
     else:
         assert ["api", "/api/send", text] in calls
+
+
+@needs_node
+@pytest.mark.parametrize(("ok", "err"), [(True, None), (False, "stop the current job first")])
+def test_the_quick_bar_clear_empties_the_chat_in_front(tmp_path, ok, err):
+    src = _src("quick.js")
+    pc = re.search(r"^const PAGE_COMMANDS = .*?\];\n", src, re.M | re.S)
+    assert pc
+    code = (r"""
+let busy = false, session = "", image = null;
+const q = { value: "/clear" };
+const out = { innerHTML: "old answer", hidden: false };
+global.setStatus = rec("setStatus");
+global.addErr = rec("addErr");
+global.setImage = () => {};
+global.autosize = () => {};
+global.api = async (path, body) => { calls.push(["api", path]); return { ok: OK, error: ERR }; };
+""".replace("OK", json.dumps(ok)).replace("ERR", json.dumps(err)) + pc.group(0) + _function(src, "send"))
+    calls = _run(tmp_path, code, "await send(); calls.push(['out', out.innerHTML, q.value]);")
+    assert ["api", "/api/clear"] in calls and ["api", "/api/send"] not in calls
+    assert calls[-1] == (["out", "", ""] if ok else ["out", "old answer", "/clear"])
+    assert (["addErr", err] in calls) is (not ok)

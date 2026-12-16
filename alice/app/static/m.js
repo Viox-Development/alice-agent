@@ -259,6 +259,8 @@ function renderCur(c) {
 /* ================================================================== olaylar */
 const handlers = {
   status: (ev) => applyStatus(ev),
+  // /clear on another page (the computer) emptied the chat open here: empty it too.
+  cleared: (ev) => { if (ev.sid && ev.sid === S.sid) showCleared(); loadSessions(); },
   user: (ev) => { if (S.chatBuilt) addUser(ev.text, ev.images); },
   busy: (ev) => { S.busy = !!ev.value; updateComposer(); if (!S.busy) { finishSteps(); loadSessions(); } else showTyping(true); },
   stream_start: () => { S.cur = null; },
@@ -518,6 +520,23 @@ async function newChat() {
   loadSessions();
   return true;
 }
+// /clear: the open chat is emptied in place, same chat, same place in the list. It used to open a new chat and leave
+// the one /clear was typed in as it was (hayat, Dec 16).
+async function clearChat() {
+  const r = await api("/api/clear", { sid: S.sid });
+  if (!r || r.ok === false) {
+    toast((r && r.error) || _("Could not clear the conversation"));
+    return false;
+  }
+  applyStatus(r);
+  showCleared();
+  loadSessions();
+  return true;
+}
+function showCleared() {
+  $("#msgs").replaceChildren();
+  emptyChat();
+}
 function emptyChat() {
   const e = el("div", "empty");
   e.id = "chatEmpty";
@@ -668,10 +687,14 @@ async function phoneCommand(text) {
   const [first, ...rest] = text.slice(1).split(/\s+/);
   const cmd = first.toLowerCase(), arg = rest.join(" ").trim();
   switch (cmd) {
-    case "clear": case "new":
-      // A running job goes on in its own chat on the computer; the phone moves on to a fresh one.
+    // /clear empties the phone's open chat in place; /new opens a fresh one (a running job goes on in its own chat).
+    case "clear":
+      if (!(await clearChat())) return false;  // clearChat said why; the text stays to try again
+      toast(_("Conversation cleared"));
+      return true;
+    case "new":
       if (!(await newChat())) return false;  // newChat said why; the text stays to try again
-      toast(cmd === "clear" ? _("Conversation cleared") : _("New chat"));
+      toast(_("New chat"));
       return true;
     case "plan": case "mode": {
       const mode = cmd === "plan" ? "plan" : arg.toLowerCase();

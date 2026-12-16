@@ -36,7 +36,7 @@ console = Console(highlight=False)
 
 OPTIONAL = (("sounddevice", "microphone and audio playback", "voice"), ("pynput", "push-to-talk and shortcuts", "voice"),
             ("webrtcvad", "better speech detection", "voice"),
-            ("faster_whisper", "local Whisper to hear you (without Groq)", "voice-local"),
+            ("faster_whisper", "local Whisper to hear you (without Groq)", "voice"),
             ("openwakeword", "local 'Hey Alice'", "voice-local"),
             ("sherpa_onnx", "answer only your voice (alice voice enroll)", "voice"))
 

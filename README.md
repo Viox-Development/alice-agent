@@ -225,8 +225,8 @@ Optional extras (`pip install -e ".[extra1,extra2]"`):
 | `browser` | Playwright browser control |
 | `app` | native desktop window (pywebview); without it the app opens in Edge or Chrome app mode |
 | `core` | tray icon for the background core |
-| `voice` | microphone, push-to-talk, voice activity detection, Edge voices, live conversation |
-| `voice-local` | local Whisper and openWakeWord ("Hey Alice") |
+| `voice` | microphone, push-to-talk, voice activity detection, local Whisper ("Hey Alice"), Edge voices, live conversation |
+| `voice-local` | openWakeWord, for a custom wake word model (`[voice] wake_model`) |
 | `home` | smart home and TV connections |
 | `timeline` | time machine encryption on Linux/macOS (OS keyring) |
 | `claude` | official Anthropic SDK |

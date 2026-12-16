@@ -7,6 +7,8 @@
 /* ===================================================================== events */
 const handlers = {
   status: applyStatus,
+  // /clear from another page (the phone) emptied the chat in front: this page empties it too.
+  cleared: () => { clearChat(); loadSessions(); refreshChanges(); },
   team: onTeamEvent,
   team_live: onTeamLive,
   project_note: onProjectNote,

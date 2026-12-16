@@ -466,6 +466,17 @@ def handle_slash(text: str, agent: Agent, router: Router, ctx: ToolContext, cfg:
         console.print(_(HELP))
     elif cmd == "/clear":
         agent.reset()
+        agent.checkpoints = {}
+        # The saved chat is emptied too: it kept the old messages until the next turn (all of them if ALICE was closed
+        # right after /clear), and its summarized part stayed in the archive.
+        sid = str(ctx.state.get(kasa.SESSION_KEY) or "")
+        if sid:
+            try:
+                sess.save(sid, agent.messages, ctx.cwd)
+                sess.archive_path(sid).unlink(missing_ok=True)
+                sess.checkpoints_path(sid).unlink(missing_ok=True)
+            except OSError:
+                pass  # saved again after the next message
         console.print(_("[green]Conversation cleared[/]"))
     elif cmd == "/compact":
         console.print(_("[green]Summarized[/]") if agent.compact() else _("[yellow]Nothing to summarize[/]"))
@@ -1188,7 +1199,7 @@ OPTIONAL_EXTRAS: dict[str, str] = {
     "mss": "computer", "pyautogui": "computer", "pyperclip": "computer", "pygetwindow": "computer",
     "pywinauto": "computer", "playwright": "browser", "webview": "app", "pystray": "core",
     "sounddevice": "voice", "pynput": "voice", "webrtcvad": "voice", "edge_tts": "voice", "av": "voice",
-    "websockets": "voice", "faster_whisper": "voice-local", "openwakeword": "voice-local",
+    "websockets": "voice", "faster_whisper": "voice", "openwakeword": "voice-local",
 }
 
 
