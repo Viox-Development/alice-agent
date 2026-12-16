@@ -233,6 +233,15 @@ def recovery_wrap_key(code_key: bytes) -> bytes:
                 info=_framed(_PREFIX, b"recovery-wrap")).derive(_check_key(code_key))
 
 
+def recovery_signer(code_key: bytes) -> DeviceKeys:
+    """Keys derived from the recovery key. They only sign the device log entry that adds a device recovered with the
+    code (devicelog.py), so a recovered device is vouched for by the code itself and not by the server's word."""
+    seed = HKDF(algorithm=hashes.SHA256(), length=2 * KEY_SIZE, salt=None,
+                info=_framed(_PREFIX, b"recovery-sign")).derive(_check_key(code_key))
+    return DeviceKeys(Ed25519PrivateKey.from_private_bytes(seed[:KEY_SIZE]),
+                      X25519PrivateKey.from_private_bytes(seed[KEY_SIZE:]))
+
+
 # --------------------------------------------------------------------------------------------------------- base64
 def b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")

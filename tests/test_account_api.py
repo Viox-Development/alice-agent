@@ -10,6 +10,7 @@ import pytest
 
 from alice.account import api as ap
 from alice.account import crypto
+from alice.account import devicelog as dl
 from alice.account import passwords as pw
 from alice.account import store as st
 from alice.account import vault as vt
@@ -91,13 +92,16 @@ def test_the_whole_way_from_sign_up_to_a_shared_secret(server):
     assert crypto.PublicKeys.from_dict(info["keys"]) == server.keys.public
     keys = {n: vt.new_key(n) for n in vt.VAULTS}
     recovery = crypto.new_key()
+    phone.ok("POST", "/v1/log/start", {"record": dl.root(account, phone.keys, "phone")})
+    state = dl.replay(account, phone.ok("GET", "/v1/log")["log"])
+    rec = dl.make(state, phone.keys, phone.keys.device_id, "recovery", keys=crypto.recovery_signer(recovery).public)
     wrap = {"devices": {phone.keys.device_id: crypto.b64(vt.wrap_for(keys["devices"], account, phone.keys.public,
                                                                      "phone"))},
             "cloud": {phone.keys.device_id: crypto.b64(vt.wrap_for(keys["cloud"], account, phone.keys.public, "phone")),
                       st.SERVER: crypto.b64(vt.wrap_for(keys["cloud"], account, server.keys.public, "server"))}}
     phone.ok("POST", "/v1/vaults/create", {
         "keys": wrap, "recovery": {n: crypto.b64(vt.recovery_wrap(k, account, recovery)) for n, k in keys.items()},
-        "verifier": crypto.b64(vt.recovery_verifier(recovery))})
+        "verifier": crypto.b64(vt.recovery_verifier(recovery)), "record": rec})
     phone.ok("POST", "/v1/vaults/put", {"vault": "cloud", "name": "openai",
                                         "data": crypto.b64(vt.seal_item(keys["cloud"], account, "openai", b"sk-1"))})
 
@@ -111,9 +115,9 @@ def test_the_whole_way_from_sign_up_to_a_shared_secret(server):
     status, _ = laptop.call("POST", "/v1/vaults/items", {"vault": "cloud"})
     assert status == 403
     code = laptop.ok("POST", "/v1/devices/code")["code"]
-    signature = phone.keys.sign("device-approval", st.approval_message(account, laptop.keys.public))
-    phone.ok("POST", "/v1/devices/approve", {"device": laptop.keys.device_id, "code": code,
-                                             "signature": crypto.b64(signature)})
+    state = dl.replay(account, laptop.ok("GET", "/v1/log")["log"])  # a pending device can read the log
+    add = dl.make(state, phone.keys, phone.keys.device_id, "add", laptop.keys.device_id, laptop.keys.public, "desktop")
+    phone.ok("POST", "/v1/devices/approve", {"device": laptop.keys.device_id, "code": code, "record": add})
     phone.ok("POST", "/v1/vaults/keys", {"device": laptop.keys.device_id, "keys": {
         n: crypto.b64(vt.wrap_for(k, account, laptop.keys.public, "desktop")) for n, k in keys.items()}})
 

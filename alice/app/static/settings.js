@@ -213,7 +213,19 @@ showSettings = async function (tab) {  // eslint-disable-line no-func-assign
   ST.tab = tab;
   const back = DUET.lastSec || "chat";
   const wasOpen = !$("#setLayer").hidden;
+  // The window and the page's place in the list show at once; the page itself follows once its data has come (a slow
+  // page used to keep the whole window from opening). A click on another page meanwhile wins over this one.
+  stNav(tab);
+  if (!wasOpen) {
+    const wait = el("div", "st-page st-wait");
+    wait.setAttribute("aria-busy", "true");
+    for (const h of [64, 56, 56, 56]) { const b = el("div", "at-skel"); b.style.height = h + "px"; wait.appendChild(b); }
+    $("#setRows").replaceChildren(wait);
+    $("#setLayer").hidden = false;
+    $("#setDlg").focus({ preventScroll: true });
+  }
   await stShowPage(tab);
+  if (ST.tab !== tab) { goSection(back); return; }
   const pane = $("#pageView .set-pane");
   const rows = $("#setRows");
   rows.replaceChildren();
@@ -233,7 +245,6 @@ showSettings = async function (tab) {  // eslint-disable-line no-func-assign
   stNav(tab);
   stFilter();
   $("#setLayer").hidden = false;
-  if (!wasOpen) $("#setDlg").focus({ preventScroll: true });
   requestAnimationFrame(() => rows.querySelectorAll(".at-seg").forEach(stThumb));
 };
 // The search narrows the list of pages and the open page's rows.

@@ -101,3 +101,137 @@
 #setRows .st-page > p.st-note { font-size: var(--at-fs-small); color: var(--at-text-2); margin-top: 0; }
 #setRows .at-row-t .at-mono { word-break: break-all; }
 #setRows .at-row.is-warn { box-shadow: inset 3px 0 0 var(--at-yellow); }
+
+/* ================================================================== the pages' own parts
+   Rows and cards that a page adds later (after it loads) or builds itself wear the design language too: rows that
+   follow one another read as one rounded group, cards are ghost panels, risks and filters are chips. */
+#setRows :is(.at-row, .list-row):not(.at-group > *) { background: var(--at-ghost); border-radius: 0; }
+#setRows :is(.at-row, .list-row):not(.at-group > *):not(:is(.at-row, .list-row) + *) { border-top-left-radius: var(--at-r-lg); border-top-right-radius: var(--at-r-lg); }
+#setRows :is(.at-row, .list-row):not(.at-group > *):not(:has(+ :is(.at-row, .list-row))) { border-bottom-left-radius: var(--at-r-lg); border-bottom-right-radius: var(--at-r-lg); }
+#setRows :is(.at-row, .list-row):not(.at-group > *) + :is(.at-row, .list-row) { border-top: 1px solid var(--at-line); }
+#setRows .list-row { display: flex; align-items: center; gap: var(--at-s-3); min-height: var(--at-h-row, 48px); padding: 10px 14px; box-sizing: border-box;
+  font-size: var(--at-fs-row); color: var(--at-text); border-left: 0; border-right: 0; border-bottom: 0; margin: 0; }
+#setRows .list-row > .l { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+#setRows .list-row > .l > b { font-weight: 400; font-size: var(--at-fs-row); }
+#setRows .list-row > .l > small, #setRows .list-row > small { font-size: var(--at-fs-small); color: var(--at-text-2); overflow-wrap: anywhere; white-space: normal; }
+#setRows .list-row.warn { box-shadow: inset 3px 0 0 var(--at-yellow); }
+#setRows .list-row.off > :not(.btn):not(.at-switch):not(.switch) { opacity: .55; }
+#setRows .list-row .r { color: var(--at-text-2); font-size: var(--at-fs-small); }
+#setRows .list-row .r.ok { color: var(--at-green); }
+#setRows .list-row small.err { color: var(--at-red); }
+
+#setRows :is(.enroll, .key-card) { border: 0; border-radius: var(--at-r-lg); background: var(--at-ghost); padding: 14px 16px; margin: 0 0 var(--at-s-2); }
+#setRows .enroll-head small, #setRows .enroll-note, #setRows .kc-hint { color: var(--at-text-2); font-size: var(--at-fs-small); }
+#setRows .enroll-result.good { color: var(--at-green); }
+#setRows .enroll-result.bad, #setRows .cp-err { color: var(--at-red); }
+#setRows .auto-line { border-top: 1px solid var(--at-line); padding: 8px 0; }
+#setRows .enroll-meter { height: 6px; border-radius: var(--at-r-full); background: var(--at-line); overflow: hidden; }
+#setRows .enroll-meter > i { display: block; height: 100%; border-radius: inherit; background: var(--at-blue); }
+
+#setRows .tool-grid, #setRows .key-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--at-s-2); }
+#setRows :is(.tool-card, .voice-card) { border: 0; border-radius: var(--at-r-lg); background: var(--at-ghost); padding: 12px 14px; }
+#setRows .tool-card p { color: var(--at-text-2); font-size: var(--at-fs-small); line-height: 1.45; margin: 6px 0 0; }
+#setRows .tl-mcp-group > summary { cursor: pointer; padding: 8px 2px; color: var(--at-text-2); font-size: var(--at-fs-small); }
+
+#setRows .risk { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--at-r-full); font-size: var(--at-fs-tiny); font-weight: 500;
+  background: color-mix(in srgb, var(--k) 16%, transparent); color: color-mix(in srgb, var(--k) 80%, var(--at-text)); --k: var(--at-tint-gray); }
+#setRows .risk.read { --k: var(--at-tint-green); }
+#setRows :is(.risk.write, .risk.exec, .risk.computer) { --k: var(--at-tint-orange); }
+#setRows .risk.send { --k: var(--at-tint-blue); }
+#setRows .risk.danger { --k: var(--at-tint-red); }
+
+#setRows .chip-btn { height: 28px; padding: 0 11px; border-radius: var(--at-r-full); border: 0; background: var(--at-ghost); color: var(--at-text-2); font-size: var(--at-fs-small); }
+#setRows .chip-btn:hover { color: var(--at-text); }
+#setRows .chip-btn.on { background: var(--at-primary); color: var(--at-on-primary); }
+#setRows .chip-btn.on .n { color: inherit; opacity: .75; }
+#setRows .tl-bar input { width: 100%; }
+/* the pages' own on/off switch (switchEl) looks like the design language's */
+#setRows .switch { width: 38px; height: 22px; border-radius: 11px; background: var(--at-line); }
+#setRows .switch::after { top: 3px; left: 3px; }
+#setRows .switch.on { background: var(--at-primary); }
+#setRows .switch.on::after { transform: translateX(16px); background: var(--at-on-primary); }
+#setRows .st-wait { gap: var(--at-s-2); }
+
+/* ================================================================== Health, Voice, Usage, Shortcuts
+   The same ghost panels and tints as the rest of the window: counts as large numbers, states as tinted dots. */
+#setRows :is(.hl-tiles, .st-stats) { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: var(--at-s-2); margin: 0 0 var(--at-s-2); }
+#setRows :is(.hl-tile, .st-stat) { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; border: 0; border-radius: var(--at-r-lg); background: var(--at-ghost); }
+#setRows :is(.hl-tile, .st-stat) b { font-size: 24px; font-weight: 500; letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: var(--at-text); }
+#setRows :is(.hl-tile, .st-stat) small { font-size: var(--at-fs-small); color: var(--at-text-2); }
+#setRows .hl-tile.warn b { color: var(--at-yellow); }
+#setRows .hl-tile.ok b { color: var(--at-green); }
+#setRows .hl-tile.off b { color: var(--at-text-2); }
+#setRows :is(.hl-list, .hl-doc) { border: 0; border-radius: var(--at-r-lg); background: var(--at-ghost); overflow: hidden; }
+#setRows .hl-row { min-height: var(--at-h-row, 48px); padding: 10px 14px; box-sizing: border-box; }
+#setRows .hl-row + .hl-row { border-top: 1px solid var(--at-line); }
+#setRows .hl-row .l b { font-weight: 400; font-size: var(--at-fs-row); color: var(--at-text); }
+#setRows .hl-row .l small { font-size: var(--at-fs-small); color: var(--at-text-2); }
+#setRows .hl-ic { width: 26px; height: 26px; border-radius: 8px; }
+#setRows .hl-row.ok .hl-ic { background: color-mix(in srgb, var(--at-green) 16%, transparent); color: var(--at-green); }
+#setRows .hl-row.warn .hl-ic { background: color-mix(in srgb, var(--at-yellow) 18%, transparent); color: var(--at-yellow); }
+#setRows .hl-row.fail .hl-ic { background: color-mix(in srgb, var(--at-red) 16%, transparent); color: var(--at-red); }
+#setRows .hl-row.off .hl-ic { background: var(--at-ghost-sel); color: var(--at-text-2); }
+#setRows .hl-fix { font: var(--at-fs-small) var(--at-font-mono); color: var(--at-text); background: var(--at-ghost-sel); border: 0; border-radius: var(--at-r-sm); padding: 6px 9px; }
+#setRows .hl-off > summary { color: var(--at-text-2); font-size: var(--at-fs-small); font-weight: 500; cursor: pointer; margin: var(--at-s-4) 2px var(--at-s-2); }
+#setRows .hl-doc { padding: 14px 16px; display: flex; flex-direction: column; gap: var(--at-s-3); }
+#setRows .hl-doc-head .l small { color: var(--at-text-2); font-size: var(--at-fs-small); }
+#setRows .hl-prov { background: var(--at-ghost-sel); border-radius: var(--at-r-md); }
+#setRows .hl-prov .dot { background: var(--at-text-2); }
+#setRows .hl-prov.ok .dot { background: var(--at-green); }
+#setRows .hl-prov.warn .dot { background: var(--at-yellow); }
+#setRows .hl-prov.fail .dot { background: var(--at-red); }
+#setRows .hl-prov small { color: var(--at-text-2); }
+
+#setRows .voice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: var(--at-s-2); }
+#setRows .voice-card { display: flex; align-items: center; gap: var(--at-s-3); }
+#setRows .voice-card.on { box-shadow: inset 0 0 0 2px var(--at-blue); }
+#setRows .voice-card .l small { color: var(--at-text-2); font-size: var(--at-fs-small); }
+#setRows .voice-card .pill.done { height: 22px; padding: 0 9px; display: inline-flex; align-items: center; border-radius: var(--at-r-full);
+  background: color-mix(in srgb, var(--at-blue) 14%, transparent); color: var(--at-blue); font-size: var(--at-fs-tiny); font-weight: 500; }
+#setRows .vc-play { width: 34px; height: 34px; border: 0; border-radius: var(--at-r-full); background: var(--at-ghost-sel); color: var(--at-text); }
+#setRows .vc-play:hover:not(:disabled), #setRows .voice-card.playing .vc-play { background: var(--at-primary); color: var(--at-on-primary); }
+#setRows .enroll-steps span { background: var(--at-line); }
+#setRows .enroll-steps span.done { background: var(--at-green); }
+#setRows .enroll-steps span.on { background: var(--at-text); }
+#setRows .enroll-n { color: var(--at-text-2); font-size: var(--at-fs-small); }
+#setRows .enroll-say { font-family: var(--at-font-serif); }
+
+#setRows .st-bar { display: block; width: 120px; height: 6px; border-radius: var(--at-r-full); background: var(--at-line); overflow: hidden; }
+#setRows .st-bar > i { display: block; height: 100%; border-radius: inherit; background: var(--at-blue); }
+#setRows .keys { display: inline-flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+#setRows kbd { display: inline-flex; align-items: center; min-width: 22px; height: 24px; padding: 0 7px; justify-content: center; box-sizing: border-box;
+  border: 0; border-radius: var(--at-r-xs); background: var(--at-ghost-sel); color: var(--at-text); font: 500 var(--at-fs-small) var(--at-font-mono); }
+
+/* Notes and Logs: the report a button shows, the marks before a sent message, the weekday choice beside a time */
+#setRows pre.mem { margin: var(--at-s-2) 0; padding: 12px 14px; border: 0; border-radius: var(--at-r-lg); background: var(--at-ghost);
+  color: var(--at-text); font: var(--at-fs-small)/1.55 var(--at-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+#setRows .chk { width: 22px; flex: none; text-align: center; font-weight: 600; color: var(--at-text-2); }
+#setRows .chk.ok { color: var(--at-green); }
+#setRows .chk.warn { color: var(--at-yellow); }
+#setRows .chk.fail { color: var(--at-red); }
+#setRows .sched-wd { display: inline-flex; align-items: center; gap: 6px; font-size: var(--at-fs-small); color: var(--at-text-2); }
+#setRows .sched-wd input { accent-color: var(--at-blue); }
+#setRows .auto-line > .ok { color: var(--at-green); }
+
+/* Rules and tasks: what ALICE understood, a task's last result, a hook's two lines of fields, the round delete buttons */
+#setRows .auto-new { margin: 0 0 var(--at-s-2); }
+#setRows .auto-new .key-edit { display: flex; gap: var(--at-s-2); }
+#setRows .auto-new .key-edit + .key-edit { margin-top: var(--at-s-2); }
+#setRows .auto-new :is(input, select) { flex: 1; }
+#setRows .auto-new .enroll-note { display: block; margin: 6px 2px 0; font-size: var(--at-fs-small); color: var(--at-text-2); }
+#setRows .auto-preview { margin-top: var(--at-s-2); padding: 12px 16px; border: 0; border-radius: var(--at-r-lg); background: var(--at-ghost); }
+#setRows .auto-preview .sec { margin-top: 0; }
+#setRows .auto-preview .row { display: flex; justify-content: flex-end; gap: var(--at-s-2); margin-top: var(--at-s-2); }
+#setRows .auto-result { font-size: var(--at-fs-small); color: var(--at-text-2); }
+#setRows .auto-result div { color: var(--at-text); }
+#setRows .icon-btn { width: 30px; height: 30px; display: inline-grid; place-items: center; flex: none; border: 0; border-radius: var(--at-r-full);
+  background: none; color: var(--at-text-2); }
+#setRows .icon-btn:hover { background: var(--at-ghost-sel); color: var(--at-text); }
+#setRows .icon-btn.danger:hover { background: color-mix(in srgb, var(--at-red) 12%, transparent); color: var(--at-red); }
+#setRows .icon-btn svg { width: 16px; height: 16px; }
+
+/* Account: a code to copy or compare, the authenticator's picture, the button row under the form */
+#setRows .acct-code { margin: var(--at-s-2) 0; padding: 12px 14px; border: 0; border-radius: var(--at-r-lg); background: var(--at-ghost);
+  font: 500 15px/1.5 var(--at-font-mono); letter-spacing: .04em; color: var(--at-text); }
+#setRows .acct-qr { padding: 10px; border-radius: var(--at-r-lg); background: var(--at-surface); box-shadow: inset 0 0 0 1px var(--at-line); }
+#setRows .acct-form > .row { display: flex; justify-content: flex-end; margin-top: var(--at-s-3); }

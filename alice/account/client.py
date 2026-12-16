@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from alice.account import api, crypto, store, vault
+from alice.account import devicelog as dl
 from alice.account import envelope as ev
 from alice.config import alice_home
 
@@ -130,6 +131,7 @@ class AccountClient:
         self._server: crypto.PublicKeys | None = None
         self._tokens: dict[str, Any] = {}
         self._registry: dict[str, ev.Sender] = {}
+        self._pin: tuple[int, str] | None = None  # (seq, head) of the device log this device last checked
         self._seen = ev.Seen()
         self._load()
 
@@ -146,6 +148,9 @@ class AccountClient:
             self._server = crypto.PublicKeys.from_dict(data["server"]) if data.get("server") else None
             self.account = str(data.get("account") or "")
             self.state = str(data.get("state") or "")
+            pin = data.get("log")
+            if isinstance(pin, dict) and isinstance(pin.get("seq"), int) and isinstance(pin.get("head"), str):
+                self._pin = (pin["seq"], pin["head"])
             sealed = data.get("tokens")
             if sealed:
                 self._tokens = json.loads(self.keys.open(crypto.unb64(sealed), "account-session",
@@ -159,7 +164,8 @@ class AccountClient:
     def _save(self) -> None:
         data: dict[str, Any] = {"version": SESSION_VERSION, "url": self.url, "device": self.keys.device_id,
                                 "account": self.account, "state": self.state,
-                                "server": self._server.to_dict() if self._server else None, "tokens": None}
+                                "server": self._server.to_dict() if self._server else None, "tokens": None,
+                                "log": {"seq": self._pin[0], "head": self._pin[1]} if self._pin else None}
         if self._tokens:
             sealed = crypto.seal(self.keys.public, json.dumps(self._tokens).encode(), "account-session",
                                  aad=self._session_aad())
@@ -242,9 +248,13 @@ class AccountClient:
             "name": name, "password": password, "totp_secret": crypto.b64(totp_secret), "totp_code": totp_code,
             **self._device_fields()}, auth=False)
         self.account, self.state, self._tokens = answer["account"], "approved", answer["tokens"]
+        self._pin = None
         self._save()
+        root = dl.root(self.account, self.keys, self.kind, now=self._clock())
+        self._request("POST", "/v1/log/start", {"record": root})
         keys = {n: vault.new_key(n) for n in vault.VAULTS}
         recovery = crypto.new_key()
+        record = self._entry("recovery", keys=crypto.recovery_signer(recovery).public)
         wrapped: dict[str, dict[str, str]] = {}
         for n, k in keys.items():
             wrapped[n] = {self.keys.device_id: crypto.b64(vault.wrap_for(k, self.account, self.keys.public, self.kind))}
@@ -253,7 +263,7 @@ class AccountClient:
         self._request("POST", "/v1/vaults/create", {
             "keys": wrapped, "recovery": {n: crypto.b64(vault.recovery_wrap(k, self.account, recovery))
                                           for n, k in keys.items()},
-            "verifier": crypto.b64(vault.recovery_verifier(recovery))})
+            "verifier": crypto.b64(vault.recovery_verifier(recovery)), "record": record})
         return crypto.recovery_code(recovery)
 
     def sign_in(self, name: str, password: str, totp_code: str) -> str:
@@ -262,6 +272,8 @@ class AccountClient:
         self.server_keys()
         answer = self._request("POST", "/v1/signin", {"name": name, "password": password, "totp_code": totp_code,
                                                       **self._device_fields()}, auth=False)
+        if answer["account"] != self.account:
+            self._pin = None  # another account: its log is checked afresh
         self.account, self.state, self._tokens = answer["account"], answer["device"]["state"], answer["tokens"]
         self._save()
         return self.state
@@ -279,8 +291,11 @@ class AccountClient:
     def devices(self) -> list[dict[str, Any]]:
         """The account's devices, each with its fingerprint added."""
         listed = self._request("GET", "/v1/devices")["devices"]
+        approved = self.log_state().approved
         for d in listed:
             d["fingerprint"] = fingerprint(crypto.PublicKeys.from_dict(d["keys"]))
+            if d["state"] == "approved" and d["id"] not in approved:
+                d["state"] = "unverified"  # the server says approved, the signed log doesn't: never trust it
         return listed
 
     def refresh_state(self) -> str:
@@ -311,9 +326,11 @@ class AccountClient:
         if not _same_fingerprint(new["fingerprint"], shown_fingerprint):
             raise AccountClientError("The fingerprint doesn't match the device's keys. Don't approve it.")
         keys = crypto.PublicKeys.from_dict(new["keys"])
-        signature = self.keys.sign("device-approval", store.approval_message(self.account, keys))
+        if keys.device_id != device_id:
+            raise AccountClientError("The server listed keys that don't belong to that device. Don't approve it.")
+        record = self._entry("add", device_id, keys, new["kind"])
         approved = self._request("POST", "/v1/devices/approve", {"device": device_id, "code": code,
-                                                                 "signature": crypto.b64(signature)})["device"]
+                                                                 "record": record})["device"]
         self._give_keys(device_id, keys, new["kind"], self._vault_keys())
         return approved
 
@@ -331,7 +348,13 @@ class AccountClient:
             recovery = crypto.parse_recovery_code(recovery_code)
         except ValueError:
             raise AccountClientError("That isn't a recovery code (check the letters).") from None
-        answer = self._request("POST", "/v1/recovery", {"verifier": crypto.b64(vault.recovery_verifier(recovery))})
+        try:
+            record = dl.make(self.log_state(), crypto.recovery_signer(recovery), dl.RECOVERY, "add",
+                             self.keys.device_id, self.keys.public, self.kind, now=self._clock())
+        except dl.LogError:
+            raise AccountClientError("The recovery code doesn't belong to this account.") from None
+        answer = self._request("POST", "/v1/recovery", {"verifier": crypto.b64(vault.recovery_verifier(recovery)),
+                                                        "record": record})
         held = {}
         for n, v in answer["vaults"].items():
             try:
@@ -350,7 +373,8 @@ class AccountClient:
         working. Returns "" when the old recovery code still holds."""
         if device_id == self.keys.device_id:
             raise AccountClientError("Remove this device from another device, or sign out here.")
-        self._request("POST", "/v1/devices/revoke", {"device": device_id})
+        record = self._entry("revoke", device_id) if device_id in self.log_state().approved else None
+        self._request("POST", "/v1/devices/revoke", {"device": device_id, "record": record})
         return self.rotate(recovery_code)
 
     def rotate(self, recovery_code: str = "") -> str:
@@ -368,7 +392,7 @@ class AccountClient:
             recovery = crypto.new_key()
             new_code = crypto.recovery_code(recovery)
         held = self._vault_keys(state)
-        devices = [d for d in self.devices() if d["state"] == "approved"]
+        devices = [{"id": i, "keys": k.to_dict(), "kind": kind} for i, (k, kind) in self.log_state().approved.items()]
         server = self.server_keys()
         if new_code:  # the new recovery key goes in first, so no vault is ever left under a key the user hasn't seen
             self._replace_recovery(held, recovery)
@@ -400,7 +424,8 @@ class AccountClient:
     def _replace_recovery(self, held: dict[str, vault.VaultKey], recovery: bytes) -> None:
         self._request("POST", "/v1/recovery/replace", {
             "recovery": {n: crypto.b64(vault.recovery_wrap(k, self.account, recovery)) for n, k in held.items()},
-            "verifier": crypto.b64(vault.recovery_verifier(recovery))})
+            "verifier": crypto.b64(vault.recovery_verifier(recovery)),
+            "record": self._entry("recovery", keys=crypto.recovery_signer(recovery).public)})
 
     def new_recovery_code(self) -> str:
         """Replace the recovery key (for example after the old code was seen by someone else)."""
@@ -447,18 +472,44 @@ class AccountClient:
     def delete(self, name: str, item: str) -> None:
         self._request("POST", "/v1/vaults/delete", {"vault": name, "name": vault.check_name(item)})
 
+    # ------------------------------------------------------------------------------------------------- device log
+    def log_state(self) -> dl.State:
+        """The account's devices as its signed device log says, checked here entry by entry and against the head
+        this device saw last (devicelog.py). Raises AccountClientError when the log doesn't check out: then nothing
+        the server says about the account's devices can be trusted."""
+        records = self._request("GET", "/v1/log")["log"]
+        try:
+            state = dl.replay(self.account, records, self._pin)
+        except dl.LogError as e:
+            raise AccountClientError(str(e)) from None
+        if self._pin != (state.seq, state.head):
+            self._pin = (state.seq, state.head)
+            self._save()
+        return state
+
+    def account_fingerprint(self) -> str:
+        """The same on every device of the account: compare it on two screens to know they see one account."""
+        return self.log_state().fingerprint
+
+    def _entry(self, action: str, device: str = "", keys: crypto.PublicKeys | None = None,
+               kind: str = "") -> dict[str, str]:
+        try:
+            return dl.make(self.log_state(), self.keys, self.keys.device_id, action, device, keys, kind,
+                           now=self._clock())
+        except dl.LogError as e:
+            raise AccountClientError(str(e)) from None
+
     # ---------------------------------------------------------------------------------------------------- gateway
     def _senders(self, refresh: bool = False) -> dict[str, ev.Sender]:
+        """The devices this one may talk to: the approved devices of the signed device log, never the server's list."""
         if refresh or not self._registry:
-            self._registry = {d["id"]: ev.Sender(crypto.PublicKeys.from_dict(d["keys"]), d["kind"], d["state"])
-                              for d in self._request("GET", "/v1/devices")["devices"]}
+            self._registry = {i: ev.Sender(k, kind, "approved") for i, (k, kind) in self.log_state().approved.items()}
         return self._registry
 
     def send(self, device_id: str, kind: str, payload: bytes) -> None:
         """Send another device of the account a signed, end-to-end encrypted envelope through the gateway. The
-        recipient's keys come from the account's device list, never from the envelope. A device id is a hash of its
-        keys, so the server can't swap the keys of a device this one knows; checking the approval chain of a device it
-        hasn't seen yet is #1108."""
+        recipient's keys come from the account's signed device log (log_state), never from the envelope or the
+        server's word."""
         to = self._senders().get(device_id) or self._senders(refresh=True).get(device_id)
         if to is None or to.state != "approved" or to.kind == vault.SERVER_KIND:
             raise AccountClientError("That device isn't an approved device of this account.")
