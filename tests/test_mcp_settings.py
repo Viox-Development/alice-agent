@@ -27,6 +27,14 @@ def test_arguments_are_split_like_a_shell_line():
     assert spec == {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github", "a b"]}
 
 
+def test_on_windows_backslashes_stay_and_the_quotes_go(monkeypatch):
+    # posix=False keeps a typed path like C:\Users\me as it is, but on its own it also keeps the quotes around a word
+    monkeypatch.setattr(mcp.sys, "platform", "win32")
+    line = '-y server-fs C:\\Users\\me\\Docs "C:\\My Files" \'it is\' ""'
+    spec = mcp.server_spec("files", "npx", line, "")
+    assert spec["args"] == ["-y", "server-fs", "C:\\Users\\me\\Docs", "C:\\My Files", "it is", ""]
+
+
 def test_a_list_of_arguments_is_kept_and_env_lines_become_a_table():
     spec = mcp.server_spec("db", "uvx", ["mcp-server-sqlite", "--db", "x.db"], "DEBUG=1\n\n  GITHUB_TOKEN=${GITHUB_TOKEN} \n")
     assert spec["args"] == ["mcp-server-sqlite", "--db", "x.db"]

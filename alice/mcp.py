@@ -358,9 +358,13 @@ def server_spec(name: str, command: str, args: Any, env: Any) -> dict[str, Any]:
         import shlex
 
         try:
-            args = shlex.split(args, posix=sys.platform != "win32")
+            windows = sys.platform == "win32"
+            args = shlex.split(args, posix=not windows)
         except ValueError as e:
             raise ValueError(_("the arguments can't be read: {error}", error=e)) from e
+        if windows:
+            # posix=False keeps C:\Users\... as typed, and also the quotes around a quoted word: those go here
+            args = [a[1:-1] if len(a) >= 2 and a[0] == a[-1] and a[0] in "\"'" else a for a in args]
     if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
         raise ValueError(_("the arguments must be words"))
     out: dict[str, Any] = {"command": command, "args": args}
