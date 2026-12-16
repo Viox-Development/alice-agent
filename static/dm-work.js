@@ -922,6 +922,12 @@ function dmtAll() {
     rows.push({ key: "w:" + w.id, state: st, ago: w.updated, title: w.title, line: w.summary || "", go: () => dmWorkPage(w),
       tick: st === "run" ? null : [_("Mark as done, {title}", { title: w.title || "" }), () => dmWorkAct("archive", { id: w.id }, _("Marked as done")), "check"] });
   }
+  // what ALICE finished in the last week, so a tick that just closed a task stays in sight and can be taken back
+  const week = Date.now() / 1000 - 7 * 86400;
+  for (const w of (DM.work.done || []).filter((x) => (x.archived || x.updated || 0) > week).slice(0, 8)) {
+    rows.push({ key: "w:" + w.id, state: "done", ago: w.archived || w.updated, title: w.title, line: w.summary || "", go: () => dmWorkPage(w),
+      tick: [_("Mark as not done, {title}", { title: w.title || "" }), () => dmWorkAct("unarchive", { id: w.id }, _("Marked as not done")), "check"] });
+  }
   for (const p of S.projects || []) {
     rows.push({ key: "t:" + p.id, state: dmtProjState(p), ago: p.updated, title: p.title, line: _("{n} agents", { n: (p.members || []).length }), go: () => dmTeamPage(p) });
   }
@@ -975,7 +981,7 @@ function dmtRow(r) {
   if (r.tick) {
     mark.type = "button";
     mark.setAttribute("aria-label", r.tick[0]);
-    mark.addEventListener("click", (e) => { e.stopPropagation(); haptic(); mark.dataset.busy = "1"; r.tick[1](); });
+    mark.addEventListener("click", (e) => { e.stopPropagation(); haptic(); mark.dataset.busy = "1"; Promise.resolve(r.tick[1]()).finally(() => { delete mark.dataset.busy; }); });
   } else mark.setAttribute("aria-hidden", "true");
   const open = el("button", "dmt-open");
   open.type = "button";
