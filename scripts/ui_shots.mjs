@@ -44,6 +44,34 @@ async function shotScroll(page, sel, name) {
   return files;
 }
 
+
+// A user message ALICE reacted to (#1194): the pill must sit on the bubble's corner. Short, multi-line and double reaction.
+async function shotReacted(page, name, phone) {
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => { document.querySelectorAll(".turn-user, .u").forEach((n) => n.remove()); });
+  await page.evaluate(([ph]) => {
+    const add = (t, em) => {
+      const made = addUser(t);
+      showReactions(ph ? userRowFor(t) : made, em);
+    };
+    add("saol canim", ["\u2764\ufe0f"]);
+    add("a longer message\nover several lines\nto see the corner of a tall bubble", ["\ud83d\udc4d", "\ud83d\udc40"]);
+    add("no reaction here", []);
+  }, [phone]);
+  await page.waitForTimeout(400);
+  const r = await page.evaluate(() => {
+    const out = [...document.querySelectorAll(".reacts")].map((n) => {
+      const b = n.parentElement.getBoundingClientRect(), p = n.getBoundingClientRect();
+      return { inBubble: p.left < b.right && p.bottom > b.bottom - 4 && p.top < b.bottom + 14, gap: p.top - b.bottom };
+    });
+    return out;
+  });
+  if (!r.length || r.some((x) => !x.inBubble)) errors.push(`${name}: reaction pill is not on the bubble corner: ${JSON.stringify(r)}`);
+  const last = await page.$$(".reacts");
+  if (last.length) await last[0].scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(out, `${name}.jpg`), type: "jpeg", quality: 80 });
+}
+
 async function desktop() {
   // bypassCSP: the pictures check the look, not the CSP; the page's script-src 'self' can refuse Playwright's polling
   // in waitForFunction and skip every desktop picture (#1173)
@@ -64,6 +92,8 @@ async function desktop() {
         await shotScroll(page, box, `desktop-${theme}-${tab}`);
       } catch (e) { errors.push(`desktop ${theme} ${tab}: ${e.message}`); }
     }
+    try { await page.evaluate(() => { if (typeof closeSettingsWindow === "function") closeSettingsWindow(); if (typeof showChat === "function") showChat(); }); await shotReacted(page, `desktop-${theme}-reactions`, false); }
+    catch (e) { errors.push(`desktop ${theme} reactions: ${e.message}`); }
     // the search across every page (#1146): typed on General, it lists the matches from the other pages
     try {
       await page.evaluate(() => showSettings("general"));
@@ -106,6 +136,15 @@ async function phone() {
         await page.waitForTimeout(300);
       }
     } catch (e) { errors.push(`phone ${theme}: ${e.message}`); }
+  }
+  // ALICE's reactions on the phone's chat (#1194)
+  for (const theme of THEMES) {
+    try {
+      await setTheme(page, theme);
+      await page.evaluate(() => show("chat"));
+      await page.waitForTimeout(500);
+      await shotReacted(page, `phone-${theme}-reactions`, true);
+    } catch (e) { errors.push(`phone ${theme} reactions: ${e.message}`); }
   }
   // the computer's Settings pages on the phone (More → Settings, m-settings.js), in the light theme only: the dark one is
   // the same pages in the colours already seen above, and the log carries every picture

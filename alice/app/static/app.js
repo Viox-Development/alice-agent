@@ -377,13 +377,15 @@ function addAiStatic(text) {
   aiActions(root, text, "");
   add(root);
 }
-/* ALICE's emoji reactions on a user message (react tool: 👍 done, 👌 got it, 👀 looking into it...): a small row under
-   the bubble. An empty list takes the row off (👀 comes off when ALICE answers in words). */
+/* ALICE's emoji reactions on a user message (react tool: 👍 done, 👌 got it, 👀 looking into it...): a small pill on the
+   bubble's bottom corner. An empty list takes the row off (👀 comes off when ALICE answers in words). */
 function showReactions(row, emojis) {
   if (!row) return;
   let box = row.querySelector(".reacts");
   if (!emojis || !emojis.length) { if (box) box.remove(); return; }
-  if (!box) { box = el("div", "reacts"); row.appendChild(box); }
+  // the pill sits on the bubble's bottom corner (absolute, so it never changes the layout): the bubble is the row's
+  // .bubble / Duet's [data-row-bubble], or the row itself on the phone's plain .u
+  if (!box) { box = el("div", "reacts"); (row.querySelector("[data-row-bubble], .bubble") || row).appendChild(box); }
   box.replaceChildren(...emojis.map((e) => el("span", "react", e)));
 }
 // the user bubble a reaction event is about: by its place in the history, else by its text (a message sent while

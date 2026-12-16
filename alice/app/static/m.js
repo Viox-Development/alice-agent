@@ -564,12 +564,14 @@ function showTyping(on) {
   if (!on && typingEl) { typingEl.remove(); typingEl = null; }
   if (on && typingEl && typingEl !== $("#msgs").lastElementChild) $("#msgs").appendChild(typingEl);
 }
-/* ALICE's emoji reactions on a user message (👍 done, 👌 got it, 👀 looking into it...), under its bubble */
+/* ALICE's emoji reactions on a user message (👍 done, 👌 got it, 👀 looking into it...), on its bubble's corner */
 function showReactions(row, emojis) {
   if (!row) return;
   let box = row.querySelector(".reacts");
   if (!emojis || !emojis.length) { if (box) box.remove(); return; }
-  if (!box) { box = el("div", "reacts"); row.appendChild(box); }
+  // the pill sits on the bubble's bottom corner (absolute, so it never changes the layout): the bubble is the row's
+  // .bubble / Duet's [data-row-bubble], or the row itself on the phone's plain .u
+  if (!box) { box = el("div", "reacts"); (row.querySelector("[data-row-bubble], .bubble") || row).appendChild(box); }
   box.replaceChildren(...emojis.map((e) => el("span", "react", e)));
 }
 const userRowFor = (text) => [...$$(".u, .turn-user", $("#msgs"))].reverse().find((r) => r.dataset.say === text) || null;
