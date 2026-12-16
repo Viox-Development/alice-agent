@@ -55,3 +55,23 @@ def test_less_motion_switches_the_page_movements_off():
     reduced = DUET_CSS[DUET_CSS.index("/* ---------- motion"):]
     assert "prefers-reduced-motion: reduce" in reduced
     assert '#createTab.at-enter [data-part="make-hero"], .kasa.at-enter > * { animation: none; }' in reduced
+
+
+SETTINGS = (STATIC / "settings.js").read_text(encoding="utf-8")
+SETTINGS_CSS = (STATIC / "settings.css").read_text(encoding="utf-8")
+
+
+def test_settings_pages_come_in_and_the_window_settles_away():
+    # another page in the window: its head comes first and its groups follow; the same page redrawn stays still
+    assert 'if (ST.shown !== tab) { pane.classList.add("at-stagger"); atEnter(pane); }' in SETTINGS
+    assert 'if (!wasOpen) ST.shown = "";' in SETTINGS
+    # closing fades it away; opening it again meanwhile keeps it
+    close = SETTINGS[SETTINGS.index("function closeSettingsWindow()"):]
+    assert "atLeave(layer, () => { layer.hidden = true; });" in close[:close.index("\n}\n")]
+    assert 'const wasOpen = !layer.hidden && !layer.classList.contains("is-leaving");' in SETTINGS
+    assert "atStay(layer);" in SETTINGS
+    assert re.search(r"#setLayer\.is-leaving > \.st-scrim, #setLayer\.is-leaving > #setDlg \{ animation: at-fade-out", SETTINGS_CSS)
+
+
+def test_a_settings_page_doesnt_move_the_page_under_the_window():
+    assert "if (sec in SECTIONS) return;" in _motion_block()

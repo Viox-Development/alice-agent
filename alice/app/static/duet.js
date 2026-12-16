@@ -2849,6 +2849,8 @@ const _dMarkSectionMotion = markSection;
 markSection = function (sec) {  // eslint-disable-line no-func-assign
   const was = DUET.motionAt;
   _dMarkSectionMotion(sec);
+  // a settings page is shown in the Settings window (settings.js), over the page that stays: that page doesn't move
+  if (sec in SECTIONS) return;
   const now = sec === "projects" && S.proj ? "chan:" + S.proj.id : sec;
   DUET.motionAt = now;
   if (now === was) return;

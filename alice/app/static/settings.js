@@ -212,7 +212,11 @@ showSettings = async function (tab) {  // eslint-disable-line no-func-assign
   tab = tab || "general";
   ST.tab = tab;
   const back = DUET.lastSec || "chat";
-  const wasOpen = !$("#setLayer").hidden;
+  const layer = $("#setLayer");
+  // opened again while it was still closing: it stays, and counts as just opened
+  const wasOpen = !layer.hidden && !layer.classList.contains("is-leaving");
+  atStay(layer);
+  if (!wasOpen) ST.shown = "";
   // The window and the page's place in the list show at once; the page itself follows once its data has come (a slow
   // page used to keep the whole window from opening). A click on another page meanwhile wins over this one.
   stNav(tab);
@@ -238,6 +242,10 @@ showSettings = async function (tab) {  // eslint-disable-line no-func-assign
     pane.classList.add("st-page");
     stShape(pane, tab, title);
     rows.appendChild(pane);
+    // a page that wasn't on screen comes in with its head first and its groups after it; the same page redrawn
+    // (after a change in it) stays still
+    if (ST.shown !== tab) { pane.classList.add("at-stagger"); atEnter(pane); }
+    ST.shown = tab;
   }
   rows.scrollTop = 0;
   // the page under the window stays what it was
@@ -259,7 +267,11 @@ function stFilter() {
   for (const r of $("#setRows").querySelectorAll("[data-settings-row]")) r.hidden = !has(r);
   for (const g of $("#setRows").querySelectorAll(".at-group")) g.hidden = !!q && !g.querySelector("[data-settings-row]:not([hidden])");
 }
-function closeSettingsWindow() { $("#setLayer").hidden = true; }
+// the window settles away (settings.css, is-leaving) rather than vanishing
+function closeSettingsWindow() {
+  const layer = $("#setLayer");
+  atLeave(layer, () => { layer.hidden = true; });
+}
 
 (() => {
   // ✕, Escape and a click on the dimmed page close the window.
@@ -267,7 +279,7 @@ function closeSettingsWindow() { $("#setLayer").hidden = true; }
   $("#setSearch").addEventListener("input", stFilter);
   $("#setLayer").addEventListener("mousedown", (e) => { if (!e.target.closest("#setDlg")) closeSettingsWindow(); });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !$("#setLayer").hidden && $("#overlay").hidden && $("#menu").hidden) { e.stopPropagation(); closeSettingsWindow(); }
+    if (e.key === "Escape" && !$("#setLayer").hidden && !$("#setLayer").classList.contains("is-leaving") && $("#overlay").hidden && $("#menu").hidden) { e.stopPropagation(); closeSettingsWindow(); }
   }, true);
   addEventListener("resize", () => { if (!$("#setLayer").hidden) $("#setRows").querySelectorAll(".at-seg").forEach(stThumb); });
 })();
