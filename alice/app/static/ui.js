@@ -1969,11 +1969,9 @@ function logsPane(pane) {
   refresh();
 }
 /* System > Setup: try the providers (doctor), measure models, Google, phone, DCS, plugins, shortcut. */
-function setupPane(pane) {
-  pane.append(el("h2", "", _("Setup")),
-    el("p", "", _("One-time jobs and troubleshooting. If something doesn't work, start with \"Try all\".")));
-  const body = el("div");
-  pane.appendChild(body);
+/* What the Setup page and the ChatGPT account on Keys share: run a setup action, report it and reload, and the card,
+   button and progress lines they are drawn with. */
+function setupKit(load) {
   const act = (action, extra) => api("/api/setup/action", Object.assign({ action }, extra || {}));
   const done = (msg) => (r) => { if (!r || !r.ok) toast((r && r.error) || _("didn't work")); else if (msg) toast(typeof msg === "function" ? msg(r) : msg); load(); };
   const btn = (label, fn, primary) => { const b = el("button", primary ? "btn primary" : "btn", label); b.addEventListener("click", () => { b.disabled = true; fn(); }); return b; };
@@ -1996,6 +1994,92 @@ function setupPane(pane) {
     } else if (j.state === "error") box.appendChild(el("div", "enroll-result bad", j.error));
     return box;
   };
+  return { act, done, btn, card, jobLines };
+}
+/* Sign in with a ChatGPT account (Codex limit; free plan included). It lives on Keys with the other accounts (#1095). */
+function chatgptCard(cg, kit) {
+  const { act, done, btn, card, jobLines } = kit;
+  const c2b = card(cg.logged_in ? _("ChatGPT connected ✓") : _("Sign in with ChatGPT"),
+    cg.logged_in ? _("{account}{plan}. Once measured, the models join the automatic order; at the limit the next one is used.", { account: cg.email || _("account"), plan: cg.plan ? " · " + cg.plan : "" })
+      : _("GPT models with your ChatGPT account (free plan included), without an API key. Usage counts against your plan's Codex limit. Not officially approved (OpenCode uses the same route)."),
+    btn(cg.state === "running" ? _("waiting in the browser…") : cg.logged_in ? _("Add an account") : _("Sign in"),
+      () => act("chatgpt_login").then(done()), cg.state !== "running"));
+  c2b.appendChild(jobLines(cg));
+  if (cg.logged_in) {
+    // Limit: Codex's 5-hour and weekly windows (updated with every answer, asked now with _("Refresh the limit"))
+    const lim = cg.limits || {};
+    const fmtReset = (t) => { if (!t) return ""; const m = Math.max(0, Math.round((t * 1000 - Date.now()) / 60000));
+      return m >= 60 * 24 ? _(" · resets in {n} days", { n: Math.round(m / 1440) }) : m >= 60 ? _(" · resets in {h} h {m} min", { h: Math.floor(m / 60), m: m % 60 }) : _(" · resets in {m} min", { m: m }); };
+    const winName = (w) => !w.window_minutes ? _("limit") : w.window_minutes >= 60 * 24 * 6 ? _("weekly") : w.window_minutes >= 60 ? _("{h}-hour", { h: Math.round(w.window_minutes / 60) }) : _("{m}-minute", { m: w.window_minutes });
+    for (const key of ["primary", "secondary"]) {
+      const w = lim[key];
+      if (!w) continue;
+      const it = el("div", "auto-line");
+      const bar = el("div", "enroll-meter dl");
+      bar.appendChild(el("i")).style.width = Math.min(100, w.used_percent) + "%";
+      it.append(el("span", "", winName(w)), el("small", "", _("{pct}% used{reset}", { pct: Math.round(w.used_percent), reset: fmtReset(w.reset_at) })), bar);
+      c2b.appendChild(it);
+    }
+    const row = el("div", "auto-line");
+    row.append(el("small", "", (lim.primary || lim.secondary) ? "" : _("The limit isn't known yet.")),
+      btn(_("Refresh the limit"), () => act("chatgpt_usage").then(done())));
+    c2b.appendChild(row);
+    if ((cg.models || []).length) c2b.appendChild(el("small", "enroll-note",
+      _("Models: {models}. Choose one from the model menu under the chat, or leave it on Automatic.", { models: cg.models.join(", ") })));
+    else {
+      c2b.appendChild(el("div", "enroll-result " + (cg.models_state === "loading" ? "" : "bad"),
+        cg.models_state === "loading" ? _("Reading the model list…") : _("Could not get the model list: ") + (cg.models_error || _("unknown"))));
+      // Usable even when no list comes: add the name by hand
+      const row = el("div", "key-edit auto-new");
+      const inp = el("input");
+      inp.type = "text"; inp.placeholder = _("Model name (e.g. gpt-5.5)");
+      inp.setAttribute("aria-label", inp.placeholder);
+      row.append(inp, btn(_("Add"), () => act("chatgpt_model_add", { name: inp.value }).then(done(_("model added; it's in the model menu"))), true),
+        btn(_("Try again"), () => act("chatgpt_models_retry").then(done())));
+      c2b.appendChild(row);
+    }
+  }
+  // Saved accounts: switch or remove with one click
+  for (const a of cg.accounts || []) {
+    const it = el("div", "auto-line");
+    const acts = el("span", "enroll-act");
+    if (!a.active) acts.appendChild(btn(_("Use"), () => act("chatgpt_use", { key: a.key }).then(done(_("{account} in use", { account: a.email || _("account") })))));
+    acts.appendChild(btn(_("Remove"), () => act("chatgpt_logout", { key: a.key }).then(done(_("account removed")))));
+    it.append(el("span", "chk " + (a.active ? "ok" : "off"), a.active ? "✓" : "–"), el("b", "", a.email || a.key),
+      el("small", "", (a.plan || "") + (a.active ? _(" · in use") : "")), acts);
+    c2b.appendChild(it);
+  }
+  if ((cg.accounts || []).length > 1) c2b.appendChild(el("small", "enroll-note",
+    _("The account is chosen by hand; it doesn't change by itself at the limit. Switching accounts to get past the limit is against OpenAI's rules and accounts can be closed.")));
+  if (cg.state === "done" && cg.lines && cg.lines.length) c2b.appendChild(el("small", "enroll-note", cg.lines.slice(-1)[0]));
+  return c2b;
+}
+/* Keys > ChatGPT account: the sign-in, its limits and saved accounts, refreshed while a sign-in or model list is on its way. */
+function chatgptSection(pane) {
+  const box = el("div");
+  pane.append(el("div", "sec", _("ChatGPT account")), box);
+  let timer = null;
+  let shown = false;
+  const kit = setupKit(() => load());
+  function load() {
+    clearTimeout(timer);
+    api("/api/setup").then((d) => {
+      if (!d || (shown && !box.isConnected)) return;
+      shown = true;
+      if (box.querySelector("input:focus")) { timer = setTimeout(load, 1500); return; }
+      const cg = d.chatgpt || {};
+      box.replaceChildren(chatgptCard(cg, kit));
+      if (cg.state === "running" || cg.models_state === "loading") timer = setTimeout(load, 1000);
+    });
+  }
+  load();
+}
+function setupPane(pane) {
+  pane.append(el("h2", "", _("Setup")),
+    el("p", "", _("One-time jobs and troubleshooting. If something doesn't work, start with \"Try all\".")));
+  const body = el("div");
+  pane.appendChild(body);
+  const { act, done, btn, card, jobLines } = setupKit(() => load());
   let timer = null;
   const marks = { ok: ["ok", "✓"], warn: ["warn", "!"], off: ["off", "–"], fail: ["fail", "✗"], skip: ["off", "–"] };
   function draw(d) {
@@ -2006,7 +2090,6 @@ function setupPane(pane) {
       btn(_("Setup wizard"), () => openWizard(0))));
     // Providers
     body.appendChild(el("div", "sec", _("Models")));
-    // Modeller
     const mo = d.models;
     const c2 = card(_("Measure the free models"), (mo.probed_at ? _("last measured: ") + mo.probed_at + ". " : _("not measured yet. "))
       + _("Tries each model with a real tool call and puts the fast, accurate ones first (~1-2 min)."),
@@ -2021,62 +2104,6 @@ function setupPane(pane) {
       c2.appendChild(it);
     }
     body.appendChild(c2);
-    // Sign in with a ChatGPT account (Codex limit; free plan included)
-    const cg = d.chatgpt || {};
-    const c2b = card(cg.logged_in ? _("ChatGPT connected ✓") : _("Sign in with ChatGPT"),
-      cg.logged_in ? _("{account}{plan}. Once measured, the models join the automatic order; at the limit the next one is used.", { account: cg.email || _("account"), plan: cg.plan ? " · " + cg.plan : "" })
-        : _("GPT models with your ChatGPT account (free plan included), without an API key. Usage counts against your plan's Codex limit. Not officially approved (OpenCode uses the same route)."),
-      btn(cg.state === "running" ? _("waiting in the browser…") : cg.logged_in ? _("Add an account") : _("Sign in"),
-        () => act("chatgpt_login").then(done()), cg.state !== "running"));
-    c2b.appendChild(jobLines(cg));
-    if (cg.logged_in) {
-      // Limit: Codex's 5-hour and weekly windows (updated with every answer, asked now with _("Refresh the limit"))
-      const lim = cg.limits || {};
-      const fmtReset = (t) => { if (!t) return ""; const m = Math.max(0, Math.round((t * 1000 - Date.now()) / 60000));
-        return m >= 60 * 24 ? _(" · resets in {n} days", { n: Math.round(m / 1440) }) : m >= 60 ? _(" · resets in {h} h {m} min", { h: Math.floor(m / 60), m: m % 60 }) : _(" · resets in {m} min", { m: m }); };
-      const winName = (w) => !w.window_minutes ? "limit" : w.window_minutes >= 60 * 24 * 6 ? _("weekly") : w.window_minutes >= 60 ? `${Math.round(w.window_minutes / 60)} saatlik` : _("{m}-minute", { m: w.window_minutes });
-      for (const key of ["primary", "secondary"]) {
-        const w = lim[key];
-        if (!w) continue;
-        const it = el("div", "auto-line");
-        const bar = el("div", "enroll-meter dl");
-        bar.appendChild(el("i")).style.width = Math.min(100, w.used_percent) + "%";
-        it.append(el("span", "", winName(w)), el("small", "", _("{pct}% used{reset}", { pct: Math.round(w.used_percent), reset: fmtReset(w.reset_at) })), bar);
-        c2b.appendChild(it);
-      }
-      const row = el("div", "auto-line");
-      row.append(el("small", "", (lim.primary || lim.secondary) ? "" : _("The limit isn't known yet.")),
-        btn(_("Refresh the limit"), () => act("chatgpt_usage").then(done())));
-      c2b.appendChild(row);
-      if ((cg.models || []).length) c2b.appendChild(el("small", "enroll-note",
-        _("Models: {models}. Choose one from the model menu under the chat, or leave it on Automatic.", { models: cg.models.join(", ") })));
-      else {
-        c2b.appendChild(el("div", "enroll-result " + (cg.models_state === "loading" ? "" : "bad"),
-          cg.models_state === "loading" ? _("Reading the model list…") : _("Could not get the model list: ") + (cg.models_error || _("unknown"))));
-        // Usable even when no list comes: add the name by hand
-        const row = el("div", "key-edit auto-new");
-        const inp = el("input");
-        inp.type = "text"; inp.placeholder = _("Model name (e.g. gpt-5.5)");
-        inp.setAttribute("aria-label", inp.placeholder);
-        row.append(inp, btn(_("Add"), () => act("chatgpt_model_add", { name: inp.value }).then(done(_("model added; it's in the model menu"))), true),
-          btn(_("Try again"), () => act("chatgpt_models_retry").then(done())));
-        c2b.appendChild(row);
-      }
-    }
-    // Saved accounts: switch or remove with one click
-    for (const a of cg.accounts || []) {
-      const it = el("div", "auto-line");
-      const acts = el("span", "enroll-act");
-      if (!a.active) acts.appendChild(btn(_("Use"), () => act("chatgpt_use", { key: a.key }).then(done(_("{account} in use", { account: a.email || _("account") })))));
-      acts.appendChild(btn(_("Remove"), () => act("chatgpt_logout", { key: a.key }).then(done(_("account removed")))));
-      it.append(el("span", "chk " + (a.active ? "ok" : "off"), a.active ? "✓" : "–"), el("b", "", a.email || a.key),
-        el("small", "", (a.plan || "") + (a.active ? _(" · in use") : "")), acts);
-      c2b.appendChild(it);
-    }
-    if ((cg.accounts || []).length > 1) c2b.appendChild(el("small", "enroll-note",
-      _("The account is chosen by hand; it doesn't change by itself at the limit. Switching accounts to get past the limit is against OpenAI's rules and accounts can be closed.")));
-    if (cg.state === "done" && cg.lines && cg.lines.length) c2b.appendChild(el("small", "enroll-note", cg.lines.slice(-1)[0]));
-    body.appendChild(c2b);
     // Google
     body.appendChild(el("div", "sec", _("Google Calendar and Gmail")));
     const g = d.google;
@@ -2097,7 +2124,7 @@ function setupPane(pane) {
       inp.setAttribute("aria-label", inp.placeholder);
       const sec = el("input");
       sec.type = "password";
-      sec.placeholder = "Client secret";
+      sec.placeholder = _("Client secret");
       sec.setAttribute("aria-label", sec.placeholder);
       const save = btn(_("Save"), () => act("google_client", { text: inp.value, secret: sec.value }).then(done(_("Google client saved"))), true);
       row.append(inp, sec, save);
@@ -2148,8 +2175,7 @@ function setupPane(pane) {
       ...(dc.dirs.length ? [btn(_("Write the kneeboard"), () => act("dcs_kneeboard").then(done((r) => _("{n} pages written", { n: r.pages }) + (r.mission ? " (" + r.mission + ")" : "")))),
         btn(installed ? _("Remove") : _("Install"), () => act("dcs_install", { on: !installed }).then(done(installed ? _("removed") : _("installed; restart DCS"))), !installed)] : []));
     body.appendChild(c5);
-    // Eklentiler
-    body.appendChild(el("div", "sec", `Eklentiler (${d.plugins.items.length})`));
+    body.appendChild(el("div", "sec", _("Plugins ({n})", { n: d.plugins.items.length })));
     const pl = d.plugins;
     const name = el("input");
     name.type = "text";
@@ -2172,8 +2198,7 @@ function setupPane(pane) {
       body.appendChild(card(_("Desktop and Start menu"), _("Open ALICE by pressing the Windows key and typing \"ALICE\"."),
         btn(_("Create the shortcut"), () => act("shortcut").then(done(_("shortcut created"))))));
     }
-    return (d.doctor || {}).state === "running" || mo.state === "running" || (d.chatgpt || {}).state === "running"
-      || (d.chatgpt || {}).models_state === "loading";
+    return (d.doctor || {}).state === "running" || mo.state === "running";
   }
   let shown = false;
   function load() {
@@ -2331,6 +2356,7 @@ function keysPane(pane, data) {
     if (g === "model") grid.appendChild(serverCard());
     pane.appendChild(grid);
     if (g === "model") cliproxySection(pane);  // subscription accounts: right below the model providers
+    if (g === "model") chatgptSection(pane);  // and the ChatGPT sign-in, which was on Setup (#1095)
   }
 }
 /* Key pool: a provider's extra keys and the state of each (ready, waiting, off). */
