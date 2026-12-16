@@ -127,7 +127,7 @@ function sxProvState(p) {
 }
 
 SX_DRAW.models = async () => {
-  const [models, all0] = await Promise.all([api("/api/models"), api("/api/models/all")]);
+  const [models, all0, v] = await Promise.all([api("/api/models"), api("/api/models/all"), sxValues()]);
   const all = all0 || { providers: [] };
   const page = sxPage(_("Models"), _("ALICE picks a free model for each job and moves to the next one when one hits its limit. You can pick one yourself for any job."));
 
@@ -155,6 +155,16 @@ SX_DRAW.models = async () => {
   effort.appendChild(sxLine(_("How hard the main model thinks"), (thinkLabel() || ["", ""])[1],
     sxOptions(thinkOptions().map(([k, [l]]) => [k, l]), S.status.thinking_effective || S.status.thinking, async (v) => { await setThinking(v); sxRedraw(); }),
     { stack: thinkOptions().length > 4 }));
+  // The other jobs: config.toml [thinking], read every time a job asks (#1158). One a model doesn't know is left out.
+  const levels = ["off", "low", "medium", "high", "default"].map((k) => [k, THINK[k][0]]);
+  for (const [role, name, about] of SX_ROLES.slice(1)) {
+    const label = _("{role}: effort", { role: name });
+    effort.appendChild(sxLine(name, about, sxOptions(levels, v["thinking." + role] || v["thinking.default"] || "default",
+      (x) => sxSet("thinking", role, x, label), label), { stack: true }));
+  }
+  const limit = sxSection(page, _("Usage limits"));
+  limit.appendChild(sxLine(_("Wait and go on"), _("When every model is at a short (5-hour) limit, the chat or task waits until it resets and goes on by itself. A daily or weekly limit still stops it."),
+    sxOnOff(v, "agent", "resume_after_limit", _("Wait and go on"))));
 
   // Providers: each one a line with its state; opening it lists its models, each with a switch.
   const provs = (all.providers || []).slice().sort((a, b) =>
@@ -386,7 +396,7 @@ SX_DRAW.voice = async () => {
   const talk = sxSection(page, _("Talking"));
   talk.append(
     sxLine(_("Talk with \"Hey Alice\""),
-      _("Turning it on restarts the core, which starts listening to the microphone.") + (sys.ptt_key ? _(" Push-to-talk key: {key}.", { key: keyName(sys.ptt_key) }) : "")
+      _("Turning it on restarts the core, which starts listening to the microphone.")
         + (core.running ? "" : " " + _("The core isn't running; it listens once the core starts.")),
       sxSwitch(!!sys.enabled, async (on) => {
         const r = await api("/api/system/action", { action: "voice", on });
@@ -396,12 +406,24 @@ SX_DRAW.voice = async () => {
     sxLine(_("Microphone"), (sys.mic ? _("found") : _("not found")) + _(" · speech to text: ") + ((sys.stt || []).join(", ") || _("none (enter a Groq or Gemini key)")),
       sxDot(sys.mic ? "ok" : "bad")),
     sxMicTest());
+  // config.toml [voice]: the voice module reads these when the core starts (#1158)
+  const how = sxSection(page, _("Keys and volume"), _("The voice reads these when the core starts: restart it on the Core page after a change."));
+  const vol = [["0.25", "25%"], ["0.5", "50%"], ["0.75", "75%"], ["1", "100%"]];
+  const volOf = (k, def) => String(vals["voice." + k] ?? def);
+  how.append(
+    sxLine(_("Push-to-talk key"), _("Hold it and speak, without saying \"Hey Alice\""), sxHotkey(vals, "voice", "ptt_key", _("Push-to-talk key"), true)),
+    sxLine(_("Go on without \"Hey Alice\""), _("After ALICE answers, you can go on talking for this many seconds"),
+      sxOptions([["0", _("Off")], ["3", _("3 s")], ["5", _("5 s")]], String(vals["voice.follow_up"] ?? 5), (x) => sxSet("voice", "follow_up", Number(x), _("Go on without \"Hey Alice\"")), _("Go on without \"Hey Alice\""))),
+    sxLine(_("Speech volume"), "", sxOptions(vol, volOf("volume", 1), (x) => sxSet("voice", "volume", Number(x), _("Speech volume")), _("Speech volume"))),
+    sxLine(_("Alert volume"), _("Flight and game alerts (War Thunder, DCS)"),
+      sxOptions(vol, volOf("alert_volume", 0.5), (x) => sxSet("voice", "alert_volume", Number(x), _("Alert volume")), _("Alert volume"))));
   sxSection(page, _("Voiceprint"), _("With your voice enrolled, ALICE answers \"Alice\" only when you say it.")).appendChild(sxEnroll());
   const greet = sxSection(page, _("Spoken welcome"));
   greet.append(
     sxLine(_("Welcome back"), _("After a long absence, a short spoken briefing with follow-ups, calendar and email"), sxOnOff(vals, "greeting", "enabled", _("Welcome back"))),
     sxLine(_("Time away"), _("Coming back after this many minutes away counts as a return"),
-      sxOwn(vals, "greeting", "away_minutes", _("Time away"), [["60", "60"], ["90", "90"], ["120", "120"], ["180", "180"]], 90, 5, 1440), { stack: true }));
+      sxOwn(vals, "greeting", "away_minutes", _("Time away"), [["60", "60"], ["90", "90"], ["120", "120"], ["180", "180"]], 90, 5, 1440), { stack: true }),
+    sxLine(_("No welcome during"), _("Hours when it stays quiet, like 00:30-07:00; empty for none"), sxHours(vals, "greeting", "quiet_hours", _("No welcome during"))));
   const voices = (d.voices || []).slice().sort((a, b) => (b.name === d.live) - (a.name === d.live));
   const list = sxSection(page, _("Voices · {n}", { n: voices.length }), [_("ALICE's speaking voice. Listen plays a short sample in that voice (the first time takes a few seconds). The voice you choose applies from the next \"Hey Alice\" in live conversation."),
     d.can_preview ? "" : _("Listening to a sample needs a Gemini key (Connections → Model keys and accounts).")].filter(Boolean).join(" "));
@@ -590,7 +612,6 @@ function kairosBlock(page) {
     wake.disabled = !k.enabled;
     const warn = k.enabled && k.core_running === false;
     box.appendChild(sxLine(now, k.enabled ? facts : "", k.enabled && warn ? sxBtn(_("Open Core"), () => showSettings("system")) : wake, { state: warn ? "warn" : "" }));
-    if (k.sources && k.sources.length) box.appendChild(sxLine(_("Looks at"), k.sources.map((x) => KAIROS_SOURCES[x] || x).join(", ")));
     if ((k.history || []).length) {
       const h = el("ol", "sx-log");
       for (const w of k.history) {
@@ -608,6 +629,17 @@ function kairosBlock(page) {
 SX_DRAW.kairos = async () => {
   const page = sxPage(_("KAIROS"), _("The background watch: ALICE wakes at intervals it picks, looks at your sources and tells you only what is really useful."));
   kairosBlock(page);
+  // Its limits and sources were only in config.toml (#1158); the core reads them on each wake-up, so a change counts at once
+  const v = await sxValues();
+  const lim = sxSection(page, _("Limits"), _("KAIROS stops for the day when it reaches either one."));
+  lim.append(
+    sxLine(_("Wake-ups a day"), _("At most this many a day"),
+      sxOwn(v, "kairos", "daily_wakes", _("Wake-ups a day"), [["8", "8"], ["16", "16"], ["24", "24"], ["48", "48"]], 16, 1, 200), { stack: true }),
+    sxLine(_("Tokens a day"), _("All of a day's wake-ups together"),
+      sxOwn(v, "kairos", "daily_tokens", _("Tokens a day"), [["0", _("No cap")], ["200000", "200K"], ["400000", "400K"], ["1000000", "1M"]], 400000, 10000, 20000000), { stack: true }),
+    sxLine(_("Quiet hours"), _("No wake-ups during these hours, like 00:30-07:00; empty for none"), sxHours(v, "kairos", "quiet_hours", _("Quiet hours"))));
+  const src = sxSection(page, _("Where it looks"), _("A wake-up only reads these; it never changes anything."));
+  sxSubset(v, "kairos", "sources", _("Where it looks"), Object.entries(KAIROS_SOURCES), src);
   return page;
 };
 
@@ -622,6 +654,13 @@ SX_DRAW.permissions = async () => {
   const mode = sxSection(page, _("Permission mode"));
   mode.appendChild(sxLine(_("Permission mode"), (MODES[S.status.mode] || ["", ""])[1],
     sxSelect(Object.entries(MODES).map(([k, [l]]) => [k, l]), S.status.mode, (x) => setMode(x).then(() => sxRedraw()))));
+  // Background work has no one to ask: Plan would only write a plan, so it isn't offered (#1158)
+  const taskModes = Object.entries(MODES).filter(([k]) => k !== "plan").map(([k, [l]]) => [k, l]);
+  mode.append(
+    sxLine(_("Background tasks"), _("Scheduled tasks and research rules run while you are away; a step that needs approval is refused"),
+      sxSelect(taskModes, v["core.task_permission_mode"] || "auto", (x) => sxSet("core", "task_permission_mode", x, _("Background tasks")))),
+    sxLine(_("Ask before messages to others"), _("Discord, WhatsApp, email and other messages that go to someone else wait for your OK in Automatic mode too; a sent message can't be taken back"),
+      sxOnOff(v, "agent", "confirm_outward", _("Ask before messages to others"))));
 
   const safety = sxSection(page, _("Outside content"));
   safety.append(
@@ -685,6 +724,9 @@ SX_DRAW.tools = async () => {
   const page = sxPage(_("Tools"), _("ALICE can use {n} tools. You can add MCP servers under [mcp.servers] in config.toml.", { n: tools.length }));
   sxSection(page, _("Web search")).appendChild(sxLine(_("Google search"), _("web_search tries Google (Gemini) first, DuckDuckGo when the quota runs out"),
     sxOnOff(v, "agent", "search_grounding", _("Google search"))));
+  // Which services make pictures was only in config.toml (#1158); image_generate reads it on each use
+  sxSubset(v, "images", "providers", _("Pictures"), [["antigravity", "Antigravity"], ["chatgpt", "ChatGPT"], ["grok", "Grok"],
+    ["cloudflare", "Cloudflare"], ["gemini", "Gemini"]], sxSection(page, _("Pictures"), _("The services that may make pictures; ALICE tries the ones it has a key for, one after another, until one works.")));
   // a tool's description is the one ALICE itself reads when it picks a tool, so it is in English in every language
   if (window.ALICE_LANG !== "en") page.appendChild(sxNote(_("Each description is the one ALICE reads when it picks a tool, so it is in English.")));
   const cats = [...SX_TOOL_CATS.map(([c]) => c), _("MCP tools"), _("Other")].filter((c) => tools.some((t) => sxToolCat(t.name) === c));
@@ -827,6 +869,14 @@ SX_DRAW.keys = async () => {
   const page = sxPage(_("Shortcuts"), _("Keys that work anywhere in ALICE, and the commands you can type after a slash in the message box."));
   const kb = sxSection(page, _("Keyboard"));
   for (const [k, v] of SHORTCUTS) kb.appendChild(sxLine(v, "", sxKeys(macKeys(k))));
+  // The quick bar's keys were only in config.toml (#1158); the core starts the bar, so it takes them when it starts again
+  const vals = await sxValues();
+  const quick = sxSection(page, _("Quick bar"), _("Keys that work everywhere on this computer while the core runs. A change counts after the core restarts (Core page)."));
+  quick.append(
+    sxLine(_("Quick bar"), _("Ask ALICE from any app"), sxOnOff(vals, "quick", "enabled", _("Quick bar"))),
+    sxLine(_("Open the quick bar"), "", sxHotkey(vals, "quick", "hotkey", _("Open the quick bar"))),
+    sxLine(_("Ask about part of the screen"), "", sxHotkey(vals, "quick", "region_hotkey", _("Ask about part of the screen"))),
+    sxLine(_("Explain the copied text"), "", sxHotkey(vals, "quick", "clipboard_hotkey", _("Explain the copied text"))));
   const cmds = sxSection(page, _("Slash commands"));
   for (const c of S.commands || []) cmds.appendChild(sxItem("/" + c.name, (c.description || "") + (c.kind === "custom" ? _(" (custom)") : ""), [], { mono: true }));
   if (!(S.commands || []).length) cmds.appendChild(sxEmpty(_("No commands.")));

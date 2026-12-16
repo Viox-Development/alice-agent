@@ -344,6 +344,77 @@ function sxOnOff(v, section, key, label) {
 function sxOwn(v, section, key, label, presets, fallback, min, max) {
   return sxNumber(presets, String(v[section + "." + key] ?? fallback), (x) => sxSet(section, key, Number(x), label), { label, min, max });
 }
+/* A span of hours ("23:00-07:00") or a city: a field saved when you leave it. The server checks it (setting_kinds.py);
+   a refused value stays marked and the toast says why. */
+function sxWords(v, section, key, label, placeholder, o) {
+  const f = sxField(placeholder, v[section + "." + key] || "", { label, mono: !!(o && o.mono) });
+  let saved = f.value;
+  f.addEventListener("change", async () => {
+    if (f.value.trim() === saved.trim()) { f.removeAttribute("aria-invalid"); return; }
+    if (await sxSet(section, key, f.value, label)) { saved = f.value; f.removeAttribute("aria-invalid"); }
+    else f.setAttribute("aria-invalid", "true");
+  });
+  return f;
+}
+const sxHours = (v, section, key, label) => sxWords(v, section, key, label, "23:00-07:00", { mono: true });
+/* A key that works anywhere on the computer (pynput's names, "<ctrl>+<alt>+a"): shown as the keyboard shows it, and
+   "Change" takes the next keys you press; Escape leaves it as it was. single: one key held down (push-to-talk), so the
+   modifiers are left out and "Turn off" saves an empty key. */
+const SX_KEY_CODES = { Space: "<space>", ScrollLock: "<scroll_lock>", Pause: "<pause>", Insert: "<insert>", Home: "<home>",
+  End: "<end>", PageUp: "<page_up>", PageDown: "<page_down>", Backquote: "`", Minus: "-", Equal: "=", BracketLeft: "[",
+  BracketRight: "]", Semicolon: ";", Quote: "'", Comma: ",", Period: ".", Slash: "/", Backslash: "\\",
+  ArrowUp: "<up>", ArrowDown: "<down>", ArrowLeft: "<left>", ArrowRight: "<right>", PrintScreen: "<print_screen>" };
+function sxHotkeyOf(e, single) {
+  const main = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : /^Digit\d$/.test(e.code) ? e.code.slice(5)
+    : /^F\d{1,2}$/.test(e.code) ? "<" + e.code.toLowerCase() + ">" : SX_KEY_CODES[e.code] || "";
+  if (!main || single) return main;
+  const mods = [e.ctrlKey && "<ctrl>", e.altKey && "<alt>", e.shiftKey && "<shift>", e.metaKey && "<cmd>"].filter(Boolean);
+  return [...mods, main].join("+");
+}
+const sxHotkeyText = (k) => k.split("+").map((p) => {
+  const n = p.replace(/^<|>$/g, "").replace(/_/g, " ");
+  return IS_MAC && n === "cmd" ? "⌘" : n.length > 1 ? n[0].toUpperCase() + n.slice(1) : n.toUpperCase();
+}).join("+");
+function sxHotkey(v, section, key, label, single) {
+  const box = el("div", "sx-hk");
+  let cur = v[section + "." + key] || "";
+  const shown = el("span");
+  const draw = () => shown.replaceChildren(cur ? sxKeys(sxHotkeyText(cur)) : sxText("span", "sx-line-h", _("Off")));
+  const rec = sxText("button", "sx-btn", _("Change"));
+  rec.type = "button";
+  rec.setAttribute("aria-label", _("Change the key for {name}", { name: label }));
+  let listening = false;
+  const stop = () => { listening = false; rec.textContent = _("Change"); rec.removeAttribute("aria-pressed"); };
+  // focus: Safari doesn't focus a button it clicks, and the keys go to the focused element
+  rec.addEventListener("click", () => { rec.focus(); listening = true; rec.textContent = _("Press the keys…"); rec.setAttribute("aria-pressed", "true"); });
+  rec.addEventListener("blur", stop);
+  rec.addEventListener("keydown", async (e) => {
+    if (!listening) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === "Escape") { stop(); return; }
+    const k = sxHotkeyOf(e, single);
+    if (!k) return;  // a modifier on its own: wait for the rest
+    stop();
+    if (await sxSet(section, key, k, label)) { cur = k; draw(); }
+  });
+  draw();
+  box.append(shown, rec);
+  if (single) box.appendChild(sxBtn(_("Turn off"), async () => { if (await sxSet(section, key, "", label)) { cur = ""; draw(); } }, "q"));
+  return box;
+}
+/* Some of a list (KAIROS's sources, the picture makers): a switch for each. The saved list keeps its own order; a choice
+   turned on goes to its end. */
+function sxSubset(v, section, key, label, choices, into) {
+  let cur = [...(v[section + "." + key] || [])];
+  for (const [name, title, help] of choices) {
+    into.appendChild(sxLine(title, help || "", sxSwitch(cur.includes(name), async (on) => {
+      const next = on ? [...cur.filter((x) => x !== name), name] : cur.filter((x) => x !== name);
+      if (!(await sxSet(section, key, next, label))) return false;
+      cur = next;
+    })));
+  }
+}
 const sxWhen = (ts) => new Date(ts * 1000).toLocaleString(ALICE_LOCALE, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const sxTok = (n) => (n >= 1e6 ? decimal(n / 1e6, 1) + "M" : n >= 1000 ? Math.round(n / 1000) + "K" : String(n || 0));
 
