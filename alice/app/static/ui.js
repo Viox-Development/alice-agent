@@ -794,11 +794,24 @@ function toolCat(name) {
   for (const [c, re] of TOOL_CATS) if (re.test(name)) return c;
   return _("Other");
 }
+/* One tool on the Tools page: its icon, its name, what it may touch and what it does. */
+function toolCard(t, name) {
+  const card = el("div", "tool-card");
+  const [, icon] = verbFor(t.name);
+  const h = el("div", "tc-head");
+  h.append(svg(icon), el("b", "", name), el("span", "risk " + t.risk, RISK_LABEL[t.risk] || t.risk));
+  const desc = el("p", "", t.description || "");
+  desc.title = name === t.name ? t.description || "" : t.name + ": " + (t.description || "");
+  card.append(h, desc);
+  return card;
+}
 function toolsPage(pane, tools) {
   pane.append(el("h2", "", _("Tools")),
     el("p", "", _("ALICE can use {n} tools. You can add MCP servers under [mcp.servers] in config.toml.", { n: tools.length })));
+  // A tool's description is the one ALICE itself reads when it picks a tool, so it is in English in every language.
+  if (window.ALICE_LANG !== "en") pane.appendChild(el("p", "st-note", _("Each description is the one ALICE reads when it picks a tool, so it is in English.")));
   const bar = el("div", "tl-bar");
-  const f = el("input"); f.type = "search"; f.placeholder = _("Search tools");
+  const f = el("input", "at-field"); f.type = "search"; f.placeholder = _("Search tools");
   f.setAttribute("aria-label", f.placeholder);
   bar.appendChild(f);
   const chips = el("div", "tl-chips");
@@ -817,7 +830,7 @@ function toolsPage(pane, tools) {
   const draw = () => {
     box.replaceChildren();
     const q = f.value.toLowerCase();
-    const rows = tools.filter((t) => (cur === _("All") || toolCat(t.name) === cur) && (!q || (t.name + t.description).toLowerCase().includes(q)));
+    const rows = tools.filter((t) => (cur === _("All") || toolCat(t.name) === cur) && (!q || (t.name + " " + (t.description || "")).toLowerCase().includes(q)));
     const groups = new Map();
     for (const t of rows) { const c = toolCat(t.name); if (!groups.has(c)) groups.set(c, []); groups.get(c).push(t); }
     for (const [c, list] of groups) {
@@ -838,32 +851,13 @@ function toolsPage(pane, tools) {
           const sum = el("summary", "", _("{server} ({n} tools)", { server: srv.toUpperCase(), n: srvTools.length }));
           det.appendChild(sum);
           const grid = el("div", "tool-grid");
-          for (const t of srvTools) {
-            const card = el("div", "tool-card");
-            const [, icon] = verbFor(t.name);
-            const h = el("div", "tc-head");
-            const displayName = t.name.replace(/^mcp__.*?__/, "");
-            h.append(svg(icon), el("b", "", displayName), el("span", "risk " + t.risk, RISK_LABEL[t.risk] || t.risk));
-            const desc = el("p", "", t.description);
-            desc.title = t.name + ": " + t.description;
-            card.append(h, desc);
-            grid.appendChild(card);
-          }
+          for (const t of srvTools) grid.appendChild(toolCard(t, t.name.replace(/^mcp__.*?__/, "")));
           det.appendChild(grid);
           box.appendChild(det);
         }
       } else {
         const grid = el("div", "tool-grid");
-        for (const t of list) {
-          const card = el("div", "tool-card");
-          const [, icon] = verbFor(t.name);
-          const h = el("div", "tc-head");
-          h.append(svg(icon), el("b", "", t.name), el("span", "risk " + t.risk, RISK_LABEL[t.risk] || t.risk));
-          const desc = el("p", "", t.description);
-          desc.title = t.description;
-          card.append(h, desc);
-          grid.appendChild(card);
-        }
+        for (const t of list) grid.appendChild(toolCard(t, t.name));
         box.appendChild(grid);
       }
     }
@@ -1075,37 +1069,12 @@ function assistantPane(pane, data) {
     }
     pane.appendChild(row);
   }
-  pane.appendChild(el("div", "sec", _("Gmail accounts")));
-  for (const g of d.gmail || []) {
-    const b = el("button", "btn", _("Sign out"));
-    const row = setRow(g.account, g.email || "", b);
-    b.addEventListener("click", () => api("/api/assistant/action", { action: "gmail_logout", account: g.account })
-      .then((x) => { if (x && x.ok) row.remove(); }));
-    pane.appendChild(row);
-  }
-  if (d.google_ready) {
-    const inp = el("input", "at-field");
-    inp.type = "text";
-    inp.placeholder = _("Account name, e.g. school");
-    inp.setAttribute("aria-label", _("Add a Gmail account"));
-    inp.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter" || !inp.value.trim()) return;
-      api("/api/assistant/action", { action: "gmail_connect", account: inp.value.trim() })
-        .then((x) => toast(x && x.ok ? _("The permission page opened in the browser") : (x && x.error) || _("could not start")));
-      inp.value = "";
-    });
-    pane.appendChild(setRow(_("Add a Gmail account"), _("Type a name for it and press Enter, then pick that account in the browser"), inp));
-  } else {
-    const gb = el("button", "btn primary", _("Go to setup"));
-    gb.addEventListener("click", () => showSettings("setup"));
-    pane.appendChild(setRow(_("Google isn't set up"), _("Step-by-step setup for Calendar and Gmail; it opens the pages itself."), gb));
-  }
   pane.appendChild(el("div", "sec", _("Skills and subagents")));
   pane.appendChild(el("p", "st-note", _("Each description is the one written in that skill's or subagent's own file, in the language it was written in.")));
   const items = [...(d.skills || []).map((x) => [_("skill"), x]), ...(d.agents || []).map((x) => [_("subagent"), x])];
   if (!items.length) pane.appendChild(el("p", "", _("None. Add them with ~/.alice/skills/<name>/SKILL.md and ~/.alice/agents/<name>.md (README: skill example).")));
   for (const [kind, x] of items) {
-    const row = setRow(x.name, kind + " · " + x.description);
+    const row = setRow(x.name, x.description ? kind + " · " + x.description : kind);
     row.title = x.path;
     pane.appendChild(row);
   }
@@ -1115,8 +1084,7 @@ let previewAudio = null;
 function voicePane(pane, data) {
   const d = data || {};
   pane.append(el("h2", "", _("Voice")),
-    el("p", "", _("ALICE's speaking voice. Listen plays a short sample in that voice (the first time takes a few ")
-      + _("seconds). The voice you choose applies from the next \"Hey Alice\" in live conversation.")));
+    el("p", "", _("ALICE's speaking voice. Listen plays a short sample in that voice (the first time takes a few seconds). The voice you choose applies from the next \"Hey Alice\" in live conversation.")));
   pane.appendChild(el("div", "sec", _("Enroll my voice")));
   pane.appendChild(enrollCard());
   if (!d.can_preview) pane.appendChild(el("p", "", _("Listening to a sample needs a Gemini key (Connections → Keys).")));
@@ -1151,7 +1119,7 @@ function voicePane(pane, data) {
     else {
       const pick = el("button", "btn ghost", _("Choose"));
       pick.addEventListener("click", () => api("/api/voice/set", { voice: v.name }).then((r) => {
-        toast(r && r.ok ? v.name + _(" chosen; it speaks with this voice from the next conversation") : _("could not save"));
+        toast(r && r.ok ? _("{voice} chosen; ALICE speaks with this voice from the next conversation", { voice: v.name }) : _("could not save"));
         showSettings("voice");
       }));
       card.appendChild(pick);
@@ -1193,7 +1161,13 @@ function enrollCard() {
       }
       const acts = el("span", "enroll-act");
       if (!s.available) acts.append(btn(_("Install what's needed"), "install", true));
-      else if (prof) acts.append(btn(_("Try"), "test"), btn(_("Enroll again"), "start"), btn(_("Close"), "remove"));
+      else if (prof) {
+        // Deletes the voiceprint: ALICE then answers everyone's voice again. It was labelled "Close", which read as closing the card.
+        const del = btn(_("Delete my voiceprint"), "remove");
+        del.classList.add("danger");
+        del.title = _("ALICE answers everyone's voice again until you enroll again.");
+        acts.append(btn(_("Try"), "test"), btn(_("Enroll again"), "start"), del);
+      }
       else acts.append(btn(_("Enroll my voice"), "start", true));
       head.append(l, acts);
       card.appendChild(head);
@@ -1345,6 +1319,8 @@ function systemPane(pane) {
     clearTimeout(timer);
     api("/api/system").then((d) => {
       if (!d || (shown && !body.isConnected)) return;
+      // A redraw while a control has the keyboard focus would drop it (Tab or the arrows on Mode); wait for it to move on.
+      if (shown && !(d.core || {}).busy && body.contains(document.activeElement)) { timer = setTimeout(load, 1500); return; }
       shown = true;
       const busy = draw(d);
       timer = setTimeout(() => { if (body.isConnected) load(); }, busy ? 800 : 5000);
@@ -1486,7 +1462,7 @@ function autoPane(pane) {
       w.append(l, small(_("Go to the core"), () => showSettings("system")));
       body.appendChild(w);
     }
-    // Kurallar
+    // Rules
     body.appendChild(el("div", "sec", _("Rules ({n})", { n: d.rules.length })));
     kept.rule = kept.rule || composer(_("What should I tell you about?"), _("\"tell me if the GPU stays over 85 degrees for 2 minutes\", \"warn me when the disk is 90% full\""),
       (text) => call("rule_parse", { text }),
@@ -1524,8 +1500,8 @@ function autoPane(pane) {
         iconAct(IC.trash, _("Delete the task"), () => call("task_rm", { id: t.id }).then(after(_("task deleted"))), "danger"));
       body.appendChild(row);
     }
-    // Hook'lar
-    body.appendChild(el("div", "sec", `Hook'lar (${(d.hooks || []).length})`));
+    // Hooks
+    body.appendChild(el("div", "sec", _("Hooks ({n})", { n: (d.hooks || []).length })));
     const hk = el("div", "auto-new hook-new");
     const ev = el("select");
     ev.setAttribute("aria-label", _("Event type"));
@@ -1571,7 +1547,7 @@ function autoPane(pane) {
     const fh = el("div", "list-row");
     const fl = el("span", "l");
     fl.append(el("b", "", _("Watch connected services")), el("small", "", _("Like telling you when your name comes up on Discord or a friend starts a game. ")
-      + _("The definitions are in ") + d.feeds_path + _(".")));
+      + _("The definitions are in {path}.", { path: d.feeds_path })));
     fh.append(fl, small(d.feeds_file ? _("Open the file") : _("Create a sample file"), () => call("feed_open").then((r) => {
       if (!r || !r.ok) return toast((r && r.error) || _("could not open"));
       toast(r.created ? _("sample file created and opened; the core reads it when you save") : _("file opened"));
@@ -1634,7 +1610,7 @@ function scheduleRow(title, sub, info, def, weekdaysOpt, prefix, after) {
   ctl.appendChild(save);
   if (info) {
     const rm = el("button", "btn", _("Remove"));
-    rm.addEventListener("click", () => api("/api/notes/action", { action: prefix + "_remove" }).then(() => { toast(title + _(" removed")); after(); }));
+    rm.addEventListener("click", () => api("/api/notes/action", { action: prefix + "_remove" }).then(() => { toast(_("{name} removed", { name: title })); after(); }));
     ctl.appendChild(rm);
   }
   row.append(l, ctl);
@@ -1646,7 +1622,7 @@ function notesPane(pane) {
   const add = el("div", "key-edit auto-new");
   const inp = el("input");
   inp.type = "text";
-  inp.placeholder = _("Type a new note, or to search");
+  inp.placeholder = _("Type a new note or search your notes");
   inp.setAttribute("aria-label", inp.placeholder);
   const addBtn = el("button", "btn primary", _("Take a note"));
   add.append(inp, addBtn);
@@ -2482,7 +2458,7 @@ function keyRow(parts) {
     head.appendChild(a);
   }
   if (k.custom) head.appendChild(iconAct(IC.trash, _("Remove the server"), () => api("/api/providers/remove", { name: k.provider })
-    .then((r) => { toast(r && r.ok ? k.label + _(" removed") : (r && r.error) || _("could not remove")); showSettings("apikeys"); }), "danger"));
+    .then((r) => { toast(r && r.ok ? _("{name} removed", { name: k.label }) : (r && r.error) || _("could not remove")); showSettings("apikeys"); }), "danger"));
   const edit = el("button", "btn", all ? _("Change") : _("Add"));
   head.appendChild(edit);
   card.appendChild(head);
@@ -2541,7 +2517,36 @@ function keyRow(parts) {
   return card;
 }
 /* Connections: service states, OAuth connect/disconnect and the feeds that watch them. */
-function connectPane(pane, data) {
+/* Connections > Gmail accounts: the accounts ALICE reads mail from. They were on the Assistant page, away from the
+   other connected services (#1095). The data is /api/assistant's gmail and google_ready. */
+function gmailAccounts(pane, d) {
+  pane.appendChild(el("div", "sec", _("Gmail accounts")));
+  for (const g of d.gmail || []) {
+    const b = el("button", "btn", _("Sign out"));
+    const row = setRow(g.account, g.email || "", b);
+    b.addEventListener("click", () => api("/api/assistant/action", { action: "gmail_logout", account: g.account })
+      .then((x) => { if (x && x.ok) row.remove(); }));
+    pane.appendChild(row);
+  }
+  if (d.google_ready) {
+    const inp = el("input", "at-field");
+    inp.type = "text";
+    inp.placeholder = _("Account name, e.g. school");
+    inp.setAttribute("aria-label", _("Add a Gmail account"));
+    inp.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || !inp.value.trim()) return;
+      api("/api/assistant/action", { action: "gmail_connect", account: inp.value.trim() })
+        .then((x) => toast(x && x.ok ? _("The permission page opened in the browser") : (x && x.error) || _("could not start")));
+      inp.value = "";
+    });
+    pane.appendChild(setRow(_("Add a Gmail account"), _("Type a name for it and press Enter, then pick that account in the browser"), inp));
+  } else {
+    const gb = el("button", "btn primary", _("Go to setup"));
+    gb.addEventListener("click", () => showSettings("setup"));
+    pane.appendChild(setRow(_("Google isn't set up"), _("Step-by-step setup for Calendar and Gmail; it opens the pages itself."), gb));
+  }
+}
+function connectPane(pane, data, assistant) {
   const d = data || {};
   pane.append(el("h2", "", _("Connections")),
     el("p", "", _("Connects services to ALICE. Keys stay in ~/.alice/.env; to add a new service, use ")
@@ -2577,24 +2582,14 @@ function connectPane(pane, data) {
     row.title = (c.actions || []).join(", ") + (c.help ? "\n" + c.help : "");
     pane.appendChild(row);
   }
-  pane.appendChild(el("div", "sec", _("Feeds")));
-  pane.appendChild(el("p", "", _("ALICE tells you when something new happens on a connected service (~/.alice/feeds.toml, ")
-    + _("checked while the core runs).")));
-  if (!(d.feeds || []).length) pane.appendChild(el("div", "list-row", _("No feeds defined.")));
-  for (const f of d.feeds || []) {
-    const row = el("div", "list-row");
-    const l = el("span", "l");
-    l.append(el("b", "", f.name), el("small", "", f.describe || `${f.connector}.${f.action}`));
-    // The error text may be long; in the right column it would squeeze the name on the left to one letter wide.
-    if (f.error) l.appendChild(el("small", "err", f.error));
-    const st = f.error ? _("error") : !f.enabled ? _("off") : f.held ? _("{n} items waiting for the summary", { n: f.held }) : _("on");
-    row.append(l, el("span", "r" + (f.error ? "" : " ok"), st));
-    pane.appendChild(row);
-  }
-  pane.appendChild(el("div", "sec", _("Sent on your behalf")));
-  pane.appendChild(el("p", "", _("Every message to someone else, including the ones you denied (in a terminal: alice log).")));
-  if (!(d.actions || []).length) pane.appendChild(el("div", "list-row", _("Nothing sent yet.")));
-  for (const a of d.actions || []) pane.appendChild(el("div", "list-row" + (a.outcome === "sent" ? "" : " warn"), a.text));
+  gmailAccounts(pane, assistant || {});
+  // Feeds and the list of what was sent used to be repeated here; each now lives on one page (#1095).
+  pane.appendChild(el("div", "sec", _("Elsewhere")));
+  const go = (label, tab) => { const b = el("button", "btn", label); b.addEventListener("click", () => showSettings(tab)); return b; };
+  pane.append(
+    setRow(_("Feeds"), _("{n} defined; what ALICE watches on connected services, with a Try button for each", { n: (d.feeds || []).length }),
+      go(_("Rules and tasks"), "auto")),
+    setRow(_("Sent on your behalf"), _("Every message ALICE sent to someone else, including the ones you denied"), go(_("Logs"), "logs")));
 }
 
 /* Settings > Account: this PC's ALICE account (#1054). Sign up or in to an ALICE server, approve new devices with the
@@ -2876,17 +2871,14 @@ markSection("chat");
 async function showSettings(tab) {
   tab = tab || "general";
   if (tab === "memory") { goSection("kasa"); return; }  // the old memory tab: its place is the Memory page
-  const data = {
-    models: tab === "models" ? await api("/api/models") : null,
-    all: tab === "models" ? await api("/api/models/all") : null,
-    tools: tab === "tools" ? await api("/api/tools") : null,
-    usage: tab === "usage" ? await api("/api/usage") : null,
-    connect: tab === "connect" ? await api("/api/connect") : null,
-    assistant: tab === "assistant" || tab === "health" ? await api("/api/assistant") : null,
-    apikeys: tab === "apikeys" ? await api("/api/keys") : null,
-    voice: tab === "voice" ? await api("/api/voice") : null,
-    account: tab === "account" ? await api("/api/account") : null,
+  // A page's data comes in parallel: one after the other, Models waited for both of its lists in a row.
+  const want = {
+    models: tab === "models" && "/api/models", all: tab === "models" && "/api/models/all", tools: tab === "tools" && "/api/tools",
+    usage: tab === "usage" && "/api/usage", connect: tab === "connect" && "/api/connect",
+    assistant: (tab === "assistant" || tab === "health" || tab === "connect") && "/api/assistant", apikeys: tab === "apikeys" && "/api/keys",
+    voice: tab === "voice" && "/api/voice", account: tab === "account" && "/api/account",
   };
+  const data = Object.fromEntries(await Promise.all(Object.entries(want).map(async ([k, u]) => [k, u ? await api(u) : null])));
   const sec = secOf(tab);
   if (S.proj) closeProject();
   if (!$("#overlay").hidden && $("#dialog").classList.contains("settings")) closeDialog();
@@ -2936,7 +2928,7 @@ async function showSettings(tab) {
       pane.append(el("div", "sec", _("Updates")),
         setRow(_("Updates"), _("Automatic: on start it pulls main from GitHub and opens with the latest version"),
           segmented([["auto", _("Automatic")], ["notify", _("Notify")], ["off", _("Off")]], S.status.update_mode || "auto",
-            (v) => api("/api/update/mode", { mode: v }).then((r) => { if (r && r.ok) { S.status.update_mode = r.mode; toast(_("Update: ") + v); } }))),
+            (v) => api("/api/update/mode", { mode: v }).then((r) => { if (r && r.ok) { S.status.update_mode = r.mode; toast(_("Updates: {mode}", { mode: { auto: _("Automatic"), notify: _("Notify"), off: _("Off") }[v] || v })); } }))),
         setRow(_("Version"), "ALICE " + (S.status.version || ""), (() => { const b = el("button", "btn", _("Check now")); b.addEventListener("click", checkUpdate); return b; })()),
       );
     } else if (tab === "models") {
@@ -2962,53 +2954,67 @@ async function showSettings(tab) {
     } else if (tab === "apikeys") {
       keysPane(pane, data.apikeys);
     } else if (tab === "connect") {
-      connectPane(pane, data.connect);
+      connectPane(pane, data.connect, data.assistant);
     } else if (tab === "account") {
       await accountPane(pane, data.account);
     } else if (tab === "usage") {
-      pane.append(el("h2", "", _("Usage today")));
-      const entries = Object.entries((data.usage && data.usage.today) || {});
-      if (!entries.length) pane.appendChild(el("p", "", _("No requests today yet.")));
-      const pct = (r) => (r.prompt_tokens ? Math.round((100 * (r.cached_tokens || 0)) / r.prompt_tokens) : 0);
-      const sum = entries.reduce((a, [, r]) => ({ prompt_tokens: a.prompt_tokens + (r.prompt_tokens || 0),
-        cached_tokens: a.cached_tokens + (r.cached_tokens || 0), cache_write_tokens: a.cache_write_tokens + (r.cache_write_tokens || 0) }),
-      { prompt_tokens: 0, cached_tokens: 0, cache_write_tokens: 0 });
-      if (sum.prompt_tokens) {
-        // Cache rate: how much of the input was read from the cache (cheap and fast). Written: what was cached for the next requests.
-        const head = el("p", "use-cache", _("Cache hits today {pct}% · {k}k read", { pct: pct(sum), k: decimal((sum.cached_tokens / 1000).toFixed(1)) }) +
-          (sum.cache_write_tokens ? _(" · {k}k written", { k: decimal((sum.cache_write_tokens / 1000).toFixed(1)) }) : ""));
-        head.title = _("The share of input read from the cache. Expected to be high in long chats; it drops when the model changes often.");
-        pane.appendChild(head);
-      }
-      const max = Math.max(1, ...entries.map(([, r]) => r.requests));
-      for (const [ref, r] of entries) {
-        const row = el("div", "use-row");
-        const bar = el("i", "use-bar");
-        const fill = el("i");
-        fill.style.width = (100 * r.requests) / max + "%";
-        bar.appendChild(fill);
-        row.append(el("span", "l", ref), bar,
-          el("span", "r", _("{requests} requests · {errors} errors · {k}k input", { requests: r.requests, errors: r.errors, k: decimal((r.prompt_tokens / 1000).toFixed(1)) }) +
-            (r.cached_tokens ? _(" (cache {pct}%)", { pct: pct(r) }) : "") + _(" · {k}k output", { k: decimal((r.completion_tokens / 1000).toFixed(1)) })));
-        pane.appendChild(row);
-      }
+      usagePane(pane, data.usage);
     } else {
-      pane.append(el("h2", "", _("Shortcuts and commands")));
-      for (const [k, v] of SHORTCUTS) {
-        const row = el("div", "list-row");
-        const keys = el("span", "keys");
-        for (const part of k.split(" / ")) keys.appendChild(el("kbd", "", part));
-        row.append(el("span", "l plain", v), keys);
-        pane.appendChild(row);
-      }
-      pane.appendChild(el("div", "sec", _("Slash commands")));
-      for (const c of S.commands) {
-        const row = el("div", "list-row");
-        row.append(el("span", "l", "/" + c.name), el("span", "r", c.description + (c.kind === "custom" ? _(" (custom)") : "")));
-        pane.appendChild(row);
-      }
+      shortcutsPane(pane);
     }
     d.replaceChildren(pane);
+  }
+}
+/* System > Usage: today's requests per model, with how much of the input came from the cache (cheap and fast). */
+function usagePane(pane, data) {
+  pane.append(el("h2", "", _("Usage today")));
+  const entries = Object.entries((data && data.today) || {}).sort(([, a], [, b]) => (b.requests || 0) - (a.requests || 0));
+  if (!entries.length) { pane.appendChild(el("p", "", _("No requests today yet."))); return; }
+  const k = (n) => decimal(((n || 0) / 1000).toFixed(1));
+  const pct = (r) => (r.prompt_tokens ? Math.round((100 * (r.cached_tokens || 0)) / r.prompt_tokens) : 0);
+  const sum = entries.reduce((a, [, r]) => {
+    for (const f of ["requests", "errors", "prompt_tokens", "cached_tokens", "cache_write_tokens", "completion_tokens"]) a[f] += r[f] || 0;
+    return a;
+  }, { requests: 0, errors: 0, prompt_tokens: 0, cached_tokens: 0, cache_write_tokens: 0, completion_tokens: 0 });
+  const tiles = el("div", "st-stats");
+  for (const [n, label] of [[String(sum.requests), _("requests")], [String(sum.errors), _("errors")],
+    [k(sum.prompt_tokens) + "k", _("input")], [k(sum.completion_tokens) + "k", _("output")], [pct(sum) + "%", _("from the cache")]]) {
+    const t = el("div", "st-stat");
+    t.append(el("b", "", n), el("small", "", label));
+    tiles.appendChild(t);
+  }
+  tiles.title = _("The share of input read from the cache. Expected to be high in long chats; it drops when the model changes often.");
+  pane.appendChild(tiles);
+  if (sum.cache_write_tokens) pane.appendChild(el("p", "st-note", _("{k}k tokens were written to the cache for the next requests.", { k: k(sum.cache_write_tokens) })));
+  pane.appendChild(el("div", "sec", _("By model")));
+  const max = Math.max(1, ...entries.map(([, r]) => r.requests || 0));
+  for (const [ref, r] of entries) {
+    const bar = el("span", "st-bar");
+    bar.setAttribute("aria-hidden", "true");
+    bar.appendChild(el("i")).style.width = Math.round((100 * (r.requests || 0)) / max) + "%";
+    const row = setRow(ref, _("{requests} requests · {errors} errors · {k}k input", { requests: r.requests || 0, errors: r.errors || 0, k: k(r.prompt_tokens) })
+      + (r.cached_tokens ? _(" (cache {pct}%)", { pct: pct(r) }) : "") + _(" · {k}k output", { k: k(r.completion_tokens) }), bar);
+    row.querySelector(".at-row-t > b").classList.add("at-mono");
+    if (r.errors) row.classList.add("is-warn");
+    pane.appendChild(row);
+  }
+}
+/* Settings > Shortcuts: the keyboard shortcuts and the slash commands. On a Mac the Ctrl key is shown as ⌘. */
+const IS_MAC = /Mac|iPhone|iPad/.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || "");
+const macKeys = (k) => (IS_MAC ? k.replace(/\bCtrl\b/g, "⌘") : k);
+function shortcutsPane(pane) {
+  pane.append(el("h2", "", _("Shortcuts")), el("p", "", _("Keys that work anywhere in ALICE, and the commands you can type after a slash in the message box.")));
+  pane.appendChild(el("div", "sec", _("Keyboard")));
+  for (const [k, v] of SHORTCUTS) {
+    const keys = el("span", "keys");
+    for (const part of macKeys(k).split(" / ")) keys.appendChild(el("kbd", "", part));
+    pane.appendChild(setRow(v, null, keys));
+  }
+  pane.appendChild(el("div", "sec", _("Slash commands")));
+  for (const c of S.commands || []) {
+    const row = setRow("/" + c.name, (c.description || "") + (c.kind === "custom" ? _(" (custom)") : ""));
+    row.querySelector(".at-row-t > b").classList.add("at-mono");
+    pane.appendChild(row);
   }
 }
 const SHORTCUTS = [
