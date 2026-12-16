@@ -965,9 +965,22 @@ function toolCat(name) {
   for (const [c, re] of TOOL_CATS) if (re.test(name)) return c;
   return _("Other");
 }
+/* One tool on the Tools page: its icon, its name, what it may touch and what it does. */
+function toolCard(t, name) {
+  const card = el("div", "tool-card");
+  const [, icon] = verbFor(t.name);
+  const h = el("div", "tc-head");
+  h.append(svg(icon), el("b", "", name), el("span", "risk " + t.risk, RISK_LABEL[t.risk] || t.risk));
+  const desc = el("p", "", t.description || "");
+  desc.title = name === t.name ? t.description || "" : t.name + ": " + (t.description || "");
+  card.append(h, desc);
+  return card;
+}
 function toolsPage(pane, tools) {
   pane.append(el("h2", "", _("Tools")),
     el("p", "", _("ALICE can use {n} tools. You can add MCP servers under [mcp.servers] in config.toml.", { n: tools.length })));
+  // A tool's description is the one ALICE itself reads when it picks a tool, so it is in English in every language.
+  if (window.ALICE_LANG !== "en") pane.appendChild(el("p", "st-note", _("Each description is the one ALICE reads when it picks a tool, so it is in English.")));
   const bar = el("div", "tl-bar");
   const f = el("input", "at-field"); f.type = "search"; f.placeholder = _("Search tools");
   f.setAttribute("aria-label", f.placeholder);
@@ -988,7 +1001,7 @@ function toolsPage(pane, tools) {
   const draw = () => {
     box.replaceChildren();
     const q = f.value.toLowerCase();
-    const rows = tools.filter((t) => (cur === _("All") || toolCat(t.name) === cur) && (!q || (t.name + t.description).toLowerCase().includes(q)));
+    const rows = tools.filter((t) => (cur === _("All") || toolCat(t.name) === cur) && (!q || (t.name + " " + (t.description || "")).toLowerCase().includes(q)));
     const groups = new Map();
     for (const t of rows) { const c = toolCat(t.name); if (!groups.has(c)) groups.set(c, []); groups.get(c).push(t); }
     for (const [c, list] of groups) {
@@ -1009,32 +1022,13 @@ function toolsPage(pane, tools) {
           const sum = el("summary", "", _("{server} ({n} tools)", { server: srv.toUpperCase(), n: srvTools.length }));
           det.appendChild(sum);
           const grid = el("div", "tool-grid");
-          for (const t of srvTools) {
-            const card = el("div", "tool-card");
-            const [, icon] = verbFor(t.name);
-            const h = el("div", "tc-head");
-            const displayName = t.name.replace(/^mcp__.*?__/, "");
-            h.append(svg(icon), el("b", "", displayName), el("span", "risk " + t.risk, RISK_LABEL[t.risk] || t.risk));
-            const desc = el("p", "", t.description);
-            desc.title = t.name + ": " + t.description;
-            card.append(h, desc);
-            grid.appendChild(card);
-          }
+          for (const t of srvTools) grid.appendChild(toolCard(t, t.name.replace(/^mcp__.*?__/, "")));
           det.appendChild(grid);
           box.appendChild(det);
         }
       } else {
         const grid = el("div", "tool-grid");
-        for (const t of list) {
-          const card = el("div", "tool-card");
-          const [, icon] = verbFor(t.name);
-          const h = el("div", "tc-head");
-          h.append(svg(icon), el("b", "", t.name), el("span", "risk " + t.risk, RISK_LABEL[t.risk] || t.risk));
-          const desc = el("p", "", t.description);
-          desc.title = t.description;
-          card.append(h, desc);
-          grid.appendChild(card);
-        }
+        for (const t of list) grid.appendChild(toolCard(t, t.name));
         box.appendChild(grid);
       }
     }
@@ -1251,7 +1245,7 @@ function assistantPane(pane, data) {
   const items = [...(d.skills || []).map((x) => [_("skill"), x]), ...(d.agents || []).map((x) => [_("subagent"), x])];
   if (!items.length) pane.appendChild(el("p", "", _("None. Add them with ~/.alice/skills/<name>/SKILL.md and ~/.alice/agents/<name>.md (README: skill example).")));
   for (const [kind, x] of items) {
-    const row = setRow(x.name, kind + " · " + x.description);
+    const row = setRow(x.name, x.description ? kind + " · " + x.description : kind);
     row.title = x.path;
     pane.appendChild(row);
   }
@@ -1261,8 +1255,7 @@ let previewAudio = null;
 function voicePane(pane, data) {
   const d = data || {};
   pane.append(el("h2", "", _("Voice")),
-    el("p", "", _("ALICE's speaking voice. Listen plays a short sample in that voice (the first time takes a few ")
-      + _("seconds). The voice you choose applies from the next \"Hey Alice\" in live conversation.")));
+    el("p", "", _("ALICE's speaking voice. Listen plays a short sample in that voice (the first time takes a few seconds). The voice you choose applies from the next \"Hey Alice\" in live conversation.")));
   pane.appendChild(el("div", "sec", _("Enroll my voice")));
   pane.appendChild(enrollCard());
   if (!d.can_preview) pane.appendChild(el("p", "", _("Listening to a sample needs a Gemini key (Connections → Keys).")));

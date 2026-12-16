@@ -110,3 +110,20 @@ def test_feeds_and_the_sent_list_each_live_on_one_page():
     connect = connect[: connect.index("\n}\n")]
     assert "d.actions" not in connect and "for (const f of d.feeds" not in connect
     assert "showSettings(tab)" in connect and '"auto")' in connect and '"logs")' in connect
+
+
+def test_the_voice_page_says_its_sentence_whole():
+    page = UI[UI.index("function voicePane(") : UI.index("function voicePane(") + 600]
+    assert "the first time takes a few seconds). The voice" in page
+    assert '_("seconds).' not in UI
+
+
+def test_the_tools_page_builds_each_card_one_way_and_says_why_descriptions_are_english():
+    page = UI[UI.index("function toolCard(") : UI.index("function healthPane(")]
+    assert page.count('el("div", "tool-card")') == 1
+    assert 'window.ALICE_LANG !== "en"' in page
+    assert '(t.description || "")' in page
+
+
+def test_a_skill_without_a_description_does_not_read_undefined():
+    assert 'x.description ? kind + " · " + x.description : kind' in UI
