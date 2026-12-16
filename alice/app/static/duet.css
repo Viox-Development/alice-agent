@@ -758,3 +758,11 @@ html:root, html:root[data-theme] { --accent: var(--d-fill-primary); --accent-ink
 .d-thumb-badge[data-tint=green] { background: #1d9a5b; } .d-thumb-badge[data-tint=orange] { background: #e0793e; }
 .d-thumb-badge[data-tint=aqua] { background: #1a9c8c; } .d-thumb-badge[data-tint=violet] { background: #7c5cd6; }
 .d-thumb-badge[data-tint=yellow] { background: #c99a17; } .d-thumb-badge[data-tint=pink] { background: #d64f8f; }
+/* ---------- motion (docs/DESIGN.md, Motion; duet.js "motion" says when each plays) */
+#createTab.at-enter [data-part="make-hero"] { animation: at-rise var(--at-slow) var(--at-ease) both; }
+.kasa.at-enter > .kasa-side { --at-from: -24px; animation: at-slide var(--at-slow) var(--at-ease) both; }
+.kasa.at-enter > .kasa-main { animation: at-rise var(--at-slow) var(--at-ease) var(--at-step) both; }
+.kasa.at-enter > .kasa-right { animation: at-slide var(--at-slow) var(--at-ease) calc(var(--at-step) * 2) both; }
+@media (prefers-reduced-motion: reduce) {
+  #createTab.at-enter [data-part="make-hero"], .kasa.at-enter > * { animation: none; }
+}

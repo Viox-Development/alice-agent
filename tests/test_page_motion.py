@@ -1,0 +1,57 @@
+"""Each page opens with its own movement (docs/DESIGN.md, Motion; issue #1114).
+
+The shared parts (atEnter, .at-enter, .at-stagger) are tested in test_design_language.py. These tests pin which
+movement each desktop page asked for, so a later change to a page doesn't quietly drop it or swap it for another."""
+
+import re
+from pathlib import Path
+
+STATIC = Path(__file__).resolve().parents[1] / "alice" / "app" / "static"
+DUET = (STATIC / "duet.js").read_text(encoding="utf-8")
+DUET_CSS = (STATIC / "duet.css").read_text(encoding="utf-8")
+KASA = (STATIC / "kasa.js").read_text(encoding="utf-8")
+
+
+def _motion_block():
+    start = DUET.index("/* ================================================================== motion")
+    return DUET[start:]
+
+
+def test_each_desktop_page_has_its_own_movement():
+    block = _motion_block()
+    # the conversation fades back in (it holds the composer and things fixed to it: no transform)
+    assert 'atEnter($("#scroller"), undefined, "fade")' in block
+    # Create: the tab fades, its compose box rises, its tiles grow in one after another
+    assert 'atEnter($("#createTab"), undefined, "fade")' in block
+    assert re.search(r'#createTab\.at-enter \[data-part="make-hero"\] \{ animation: at-rise', DUET_CSS)
+    assert '$("#createGrid").classList.add("at-stagger", "is-grow")' in block
+    # a channel rises in
+    assert 'atEnter($("#projectView"))' in block
+    # Memory: the explorer slides in from the left, the note rises beside it
+    assert 'atEnter(root, undefined, "fade")' in KASA
+    assert re.search(r"\.kasa\.at-enter > \.kasa-side \{ --at-from: -24px; animation: at-slide", DUET_CSS)
+
+
+def test_a_page_moves_only_when_it_really_opens():
+    block = _motion_block()
+    # the same page (or the same channel) again is not a new opening
+    assert "if (now === was) return;" in block
+    assert '"chan:" + S.proj.id' in block
+    # Create's tiles grow once per opening, not on every redraw of the list
+    draw = DUET[DUET.index("function drawCreate()"):]
+    draw = draw[:draw.index("\n}\n")]
+    assert "DUET.createFresh && shown.length" in draw
+    assert "DUET.createFresh = false; atEnter(grid);" in draw
+
+
+def test_the_motion_wrappers_come_last():
+    # every other markSection wrapper must already be in place, or a later one would skip the movement
+    block_at = DUET.index("const _dMarkSectionMotion = markSection;")
+    assert all(m.start() < block_at for m in re.finditer(r"\nmarkSection = function", DUET[:block_at]))
+    assert DUET[block_at:].count("\nmarkSection = function") == 1
+
+
+def test_less_motion_switches_the_page_movements_off():
+    reduced = DUET_CSS[DUET_CSS.index("/* ---------- motion"):]
+    assert "prefers-reduced-motion: reduce" in reduced
+    assert '#createTab.at-enter [data-part="make-hero"], .kasa.at-enter > * { animation: none; }' in reduced

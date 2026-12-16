@@ -119,6 +119,8 @@ function showKasa(path) {
   const root = el("div", "kasa");
   root.id = "kasaPage";
   page.appendChild(root);
+  // the explorer slides in from its side, the note rises beside it (duet.css, motion)
+  atEnter(root, undefined, "fade");
   kasaDraw();
   kasaLoad().then(() => {
     kasaDrawSide();
