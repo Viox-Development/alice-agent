@@ -241,11 +241,6 @@ body { color: var(--d-text); }
 #app.panel-open #panel { flex: 1 1 auto; width: auto !important; min-height: 0; border-left: 0; position: static; box-shadow: none; }
 #micBtn.d-recording [data-cds="Icon"] { color: var(--color-tint-red, #d33); }
 /* settings window */
-#setLayer[hidden] { display: none !important; }
-#setNav .d-svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-#setRows .set-pane { display: flex; flex-direction: column; gap: 0; padding: 0; max-width: none; margin: 0; }
-#setRows [data-settings-row] + [data-settings-row] { border-top: 1px solid var(--cds-divider, var(--d-line)); }
-#setRows [data-settings-row][hidden] { display: none; }
 #findLayer[hidden] { display: none !important; }
 .side-search { display: none !important; }
 /* Duet has no welcome hero or starter chips: an empty chat is just the empty thread and the composer */

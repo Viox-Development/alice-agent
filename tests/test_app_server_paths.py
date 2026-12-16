@@ -594,12 +594,16 @@ def test_kairos_view_and_actions(app, monkeypatch):
 
     state, client = app
     calls = []
-    monkeypatch.setattr(kairos, "view", lambda: {"next": 1})
+    awake = []
+    monkeypatch.setattr(kairos, "view", lambda **kw: {"next": 1})
     monkeypatch.setattr(kairos, "is_enabled", lambda cfg: bool(cfg.data.get("kairos", {}).get("enabled")))
-    monkeypatch.setattr(kairos, "request_wake", lambda: calls.append("wake"))
+    monkeypatch.setattr(kairos, "request_wake", lambda **kw: calls.append("wake") or bool(awake))
     monkeypatch.setattr(kairos, "set_enabled", lambda cfg, on: calls.append(("on", on)))
     assert client.get("/api/kairos").json() == {"next": 1, "enabled": False}
-    assert client.post("/api/kairos", json={"action": "wake"}).json()["ok"] and calls == ["wake"]
+    assert client.post("/api/kairos", json={"action": "wake"}).json() == {"ok": False, "reason": "off", "next": 1,
+                                                                          "enabled": False}
+    awake.append(1)
+    assert client.post("/api/kairos", json={"action": "wake"}).json()["ok"] and calls == ["wake", "wake"]
     assert client.post("/api/kairos", json={"action": "on"}).json() == {"ok": True, "next": 1, "enabled": True}
     assert calls[-1] == ("on", True)
     assert client.post("/api/kairos", json={"action": "nap"}).json()["ok"] is False
@@ -1169,3 +1173,26 @@ def test_rewind_when_the_chat_cannot_be_saved(state, monkeypatch):
     monkeypatch.setattr(state.agent, "rewind", lambda mi: ("hello", 2))
     monkeypatch.setattr(state.chat, "save", lambda: (_ for _ in ()).throw(OSError("read-only")))
     assert state.rewind(3) == {"text": "hello", "restored": 2}
+
+
+def test_phone_app_download_continues_from_a_range(app):
+    from alice.app import phone_apk
+
+    state, client = app
+    phone_apk.folder().mkdir(parents=True, exist_ok=True)
+    phone_apk.apk_path().write_bytes(b"0123456789")
+    r = client.get("/api/phone/app.apk", headers={"Range": "bytes=6-"})
+    assert r.status_code == 206 and r.content == b"6789"
+    assert r.headers["Content-Range"] == "bytes 6-9/10" and r.headers["Accept-Ranges"] == "bytes"
+    assert client.get("/api/phone/app.apk", headers={"Range": "bytes=10-"}).status_code == 416
+    assert client.get("/api/phone/app.apk").content == b"0123456789"
+
+
+def test_phone_app_check_answers_within_the_relay_limit(app, monkeypatch):
+    from alice.app import phone_apk
+
+    state, client = app
+    waited = []
+    monkeypatch.setattr(phone_apk, "refresh_wait", lambda: waited.append(1) or {"available": False, "checking": True})
+    assert client.get("/api/phone/app", params={"refresh": "1"}).json() == {"available": False, "checking": True}
+    assert waited == [1]

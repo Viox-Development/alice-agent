@@ -97,7 +97,8 @@ def test_refresh_outside_a_git_folder_reports_it(monkeypatch):
 
     monkeypatch.setattr(updater, "repo_dir", lambda: None)
     assert phone_apk.refresh(force=True) is None
-    assert phone_apk.view()["error"] == "ALICE is not running from a git folder"
+    assert phone_apk.view()["error_code"] == phone_apk.E_NO_SOURCE
+    assert "not running from a git folder" in phone_apk.view()["error"]
 
 
 def test_refresh_keeps_the_last_line_of_a_failed_fetch(monkeypatch, tmp_path):

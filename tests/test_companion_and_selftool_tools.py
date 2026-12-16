@@ -36,7 +36,12 @@ def test_kairos_status_reads_and_the_rest_writes():
     assert Kairos().risk_for({"action": "wake"}) == WRITE and Kairos().risk_for({"action": "off"}) == WRITE
 
 
-def test_kairos_wake_pulls_the_next_wake_up_to_now(ctx):
+def test_kairos_wake_pulls_the_next_wake_up_to_now(ctx, monkeypatch):
+    monkeypatch.setattr(kairos, "_core_running", lambda: True)
+    with pytest.raises(ToolError, match="KAIROS is off"):
+        Kairos().run(ctx, "wake")
+    assert "forced" not in kairos.load_state()  # off: no wake waits to fire later
+    Kairos().run(ctx, "on")
     out = Kairos().run(ctx, "wake")
     st = kairos.load_state()
     # Compare with time.time(), the clock request_wake writes. datetime.now() keeps only microseconds, so on Windows,
@@ -53,14 +58,17 @@ def test_kairos_off_and_unknown_action(ctx):
         Kairos().run(ctx, "nap")
 
 
-def test_kairos_status_shows_the_next_wake_up_the_postponement_and_recent_wake_ups(ctx):
+def test_kairos_status_shows_the_next_wake_up_the_postponement_and_recent_wake_ups(ctx, monkeypatch):
+    monkeypatch.setattr(kairos, "_core_running", lambda: True)
+    ctx.config.data["kairos"]["enabled"] = True
     nxt = datetime(2026, 12, 12, 18, 30).timestamp()
+    today = datetime.now().strftime("%Y-%m-%d")
     history = [{"ts": datetime(2026, 12, 12, 9, i).timestamp(), "summary": f"wake {i}"} for i in range(10)]
-    kairos.save_state({"enabled": True, "next": nxt, "wakes": 10, "day": "2026-12-12", "skipped": "quiet_hours",
-                       "history": history})
+    kairos.save_state({"enabled": True, "next": nxt, "wakes": 10, "tokens": 5000, "day": today,
+                       "skipped": "quiet_hours", "history": history})
     out = Kairos().run(ctx, "status").text.splitlines()
-    assert out[:4] == ["KAIROS on", "next wake-up: 12.12 18:30", "last postponed because: quiet_hours",
-                       "10 wake-ups today"]
+    assert out[:4] == ["KAIROS on", "next sweep: 12.12 18:30", "last postponed because: quiet_hours",
+                       "10/16 sweeps and 5000/400000 tokens today"]
     assert out[4:] == [f"- 12.12 09:0{i}: wake {i}" for i in range(9, 1, -1)]  # the newest eight
 
 

@@ -28,6 +28,16 @@ public class UpdateReceiver extends BroadcastReceiver {
             Updater.notify(c, c.getString(R.string.update_ready_title), c.getString(R.string.update_ready_body), confirm);
         } else if (status == PackageInstaller.STATUS_FAILURE_CONFLICT || status == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE) {
             Updater.notify(c, c.getString(R.string.update_failed_title), c.getString(R.string.update_conflict_body), null);
+        } else if (status == PackageInstaller.STATUS_FAILURE_STORAGE) {
+            Updater.clearDownloads(c);
+            Updater.notify(c, c.getString(R.string.update_failed_title), c.getString(R.string.update_err_storage), null);
+        } else if (status == PackageInstaller.STATUS_FAILURE_INVALID) {
+            // A damaged file: drop it, so the next try downloads it from the start instead of continuing it.
+            Updater.clearDownloads(c);
+            Updater.notify(c, c.getString(R.string.update_failed_title), c.getString(R.string.update_err_corrupt), null);
+        } else if (status == PackageInstaller.STATUS_FAILURE_BLOCKED) {
+            // Some phones (Xiaomi's security app among them) block installs by apps until the user allows it.
+            Updater.notify(c, c.getString(R.string.update_failed_title), c.getString(R.string.update_install_blocked), null);
         } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {
             // The user pressed "Cancel" on the confirmation screen: it is asked again at the next check.
             Updater.notify(c, c.getString(R.string.update_cancelled_title), c.getString(R.string.update_cancelled_body), null);
@@ -37,6 +47,7 @@ public class UpdateReceiver extends BroadcastReceiver {
             Updater.notify(c, c.getString(R.string.update_failed_title),
                     c.getString(R.string.update_install_failed, status + (msg != null && !msg.isEmpty() ? ": " + msg : "")), null);
         }
+        if (status == PackageInstaller.STATUS_SUCCESS) Updater.clearDownloads(c);
         // STATUS_SUCCESS: Android restarts the app, and BootReceiver (MY_PACKAGE_REPLACED) starts the service.
     }
 }

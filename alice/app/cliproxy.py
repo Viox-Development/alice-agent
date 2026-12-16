@@ -76,12 +76,41 @@ _SKIP_MODELS = ("image", "embedding", "codex-auto-review", "tts")
 _models_cache: dict[str, Any] = {"at": 0.0, "ids": [], "owners": {}}
 
 
-def live_models(fetch: Any = None) -> list[str]:
+_refreshing: set[str] = set()
+_refresh_lock = threading.Lock()
+
+
+def _later(fn: Any, what: str) -> None:
+    """Run fn() in the background unless the same refresh is already running."""
+    with _refresh_lock:
+        if what in _refreshing:
+            return
+        _refreshing.add(what)
+
+    def run() -> None:
+        try:
+            fn(fetch=None, _now=True)
+        except Exception:  # noqa: BLE001 - a background refresh must never surface
+            pass
+        finally:
+            with _refresh_lock:
+                _refreshing.discard(what)
+
+    threading.Thread(target=run, daemon=True, name=f"alice-cliproxy-{what}").start()
+
+
+def live_models(fetch: Any = None, _now: bool = False) -> list[str]:
     """Chat models currently offered by the proxy (/v1/models; varies by connected accounts). The hardcoded list in
     config only contained Claude/GPT: models of Kimi or subsequently connected accounts were never visible in the menu.
     If the proxy is down or does not respond, the last known list (initially empty) is returned."""
     now = time.monotonic()
-    if _models_cache["at"] and now - _models_cache["at"] < MODELS_TTL:
+    if _models_cache["at"] and now - _models_cache["at"] < MODELS_TTL and not _now:
+        return list(_models_cache["ids"])
+    if _models_cache["at"] and fetch is None and not _now:
+        # Known but stale: answer with the last list and read the new one in the background, so the model menu,
+        # Settings → Models and every role order do not wait on the proxy (a stopped one took ~2 s on Windows).
+        _models_cache["at"] = now
+        _later(live_models, "models")
         return list(_models_cache["ids"])
     _models_cache["at"] = now  # do not retry on every menu open even if there is an error
     try:
@@ -511,10 +540,13 @@ READY_TTL = 60.0  # s
 _ready_cache: dict[str, Any] = {"at": 0.0, "groups": {}, "used": {}}
 
 
-def _groups(fetch: Any = None) -> tuple[dict[str, bool], dict[str, int]]:
+def _groups(fetch: Any = None, _now: bool = False) -> tuple[dict[str, bool], dict[str, int]]:
     """(service -> has a usable account, service -> quota used by its least-used usable account, 0-100)."""
     now = time.monotonic()
-    if fetch is None and _ready_cache["at"] and now - _ready_cache["at"] < READY_TTL:
+    if fetch is None and not _now and _ready_cache["at"]:
+        if now - _ready_cache["at"] >= READY_TTL:
+            _ready_cache["at"] = now  # stale: the last answer now, a fresh one read in the background
+            _later(_groups, "groups")
         return dict(_ready_cache["groups"]), dict(_ready_cache["used"])
     ready: dict[str, bool] = {}
     used: dict[str, int] = {}

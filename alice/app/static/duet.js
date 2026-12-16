@@ -439,133 +439,8 @@ function dMenuFrom(sel, fn) {
   try { fn(); } finally { delete b.getBoundingClientRect; }
 }
 
-/* ================================================================== settings: Duet's settings window */
-// Rows, segmented controls and switches are clones of the ones in Duet's settings; ui.js builds every settings page
-// with setRow() and segmented(), so overriding those two puts each page into Duet's own rows.
-function dSegThumb(seg) {
-  const on = seg.querySelector('[role="radio"][aria-checked="true"]');
-  const thumb = seg.querySelector("[data-flip-at]");
-  if (!thumb) return;
-  if (!on || !on.offsetWidth) { thumb.style.visibility = "hidden"; return; }
-  thumb.style.width = on.offsetWidth + "px";
-  thumb.style.transform = `translateX(${on.offsetLeft}px)`;
-  thumb.style.visibility = "inherit";
-}
-function dSwitch(on, onPick) {
-  const sw = dClone("tplSetSw");
-  const set = (v) => {
-    sw.setAttribute("aria-checked", String(v));
-    for (const x of [sw, ...sw.querySelectorAll("span")]) { if (v) x.setAttribute("data-checked", ""); else x.removeAttribute("data-checked"); }
-  };
-  set(on);
-  sw.tabIndex = 0;
-  const flip = () => { const v = sw.getAttribute("aria-checked") !== "true"; set(v); onPick(v); };
-  sw.addEventListener("click", flip);
-  sw.addEventListener("keydown", (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); flip(); } });
-  return sw;
-}
-function segmented(options, value, onPick) {
-  const keys = options.map(([k]) => String(k)).sort().join(",");
-  if (options.length === 2 && keys === "0,1") return dSwitch(String(value) === "1", (v) => onPick(v ? "1" : "0"));
-  const seg = dClone("tplSeg");
-  const box = seg.querySelector(".contents .contents") || seg;
-  for (const [k, label] of options) {
-    const o = dClone("tplSegOpt");
-    o.textContent = label;
-    const on = k === value;
-    o.setAttribute("aria-checked", String(on));
-    if (on) { o.setAttribute("data-checked", ""); o.removeAttribute("data-unchecked"); }
-    else { o.setAttribute("data-unchecked", ""); o.removeAttribute("data-checked"); }
-    o.tabIndex = on ? 0 : -1;
-    o.addEventListener("click", () => {
-      onPick(k);
-      for (const x of box.querySelectorAll('[role="radio"]')) {
-        const me = x === o;
-        x.setAttribute("aria-checked", String(me));
-        if (me) { x.setAttribute("data-checked", ""); x.removeAttribute("data-unchecked"); }
-        else { x.setAttribute("data-unchecked", ""); x.removeAttribute("data-checked"); }
-      }
-      dSegThumb(seg);
-    });
-    box.appendChild(o);
-  }
-  requestAnimationFrame(() => dSegThumb(seg));
-  return seg;
-}
-function setRow(title, sub, control) {
-  const r = dClone("tplSetRow");
-  r.querySelector(".settings-row-title").textContent = title;
-  const desc = r.querySelector("[data-settings-desc]");
-  if (sub) desc.textContent = sub; else desc.remove();
-  const ctl = r.querySelector("[data-settings-control]");
-  if (control) {
-    // A switch or field whose only label is the row's title: screen readers read it as just "switch" (#548).
-    if (!control.hasAttribute("aria-label") && !control.hasAttribute("aria-labelledby")
-        && control.matches('[role="switch"], [role="radiogroup"], input, select, textarea')) control.setAttribute("aria-label", title);
-    ctl.appendChild(control);
-  }
-  return r;
-}
-// ALICE's own text buttons inside a settings page become Duet's settings button; the click goes to the original.
-function dSetButtons(root) {
-  for (const b of root.querySelectorAll("button.btn")) {
-    if (b.closest("[data-cds]") || b.dataset.dDone) continue;
-    b.dataset.dDone = "1";
-    const d = dClone("tplSetBtn");
-    const label = dTextHost(d) || d.lastElementChild;
-    if (label) label.textContent = b.textContent.trim();
-    d.disabled = b.disabled;
-    d.addEventListener("click", (e) => { e.stopPropagation(); b.click(); });
-    b.hidden = true;
-    b.after(d);
-  }
-}
-const SET_ORDER = ["general", "models", "voice", "tools", "memory", "assistant", "auto", "notes", "logs", "connect", "apikeys",
-  "health", "system", "setup", "usage", "keys"];
-const _showSettings = showSettings;
-showSettings = async function (tab) {  // eslint-disable-line no-func-assign
-  tab = tab || "general";
-  const back = DUET.lastSec || "chat";
-  await _showSettings(tab);
-  const pane = $("#pageView .set-pane");
-  const rows = $("#setRows");
-  rows.replaceChildren();
-  if (pane) {
-    const tabs = pane.querySelector(".page-tabs");
-    if (tabs) tabs.remove();
-    const h2 = pane.querySelector(":scope > h2");
-    $("#setTitle").textContent = h2 ? h2.textContent : "";
-    if (h2) h2.remove();
-    rows.appendChild(pane);
-    dSetButtons(pane);
-  }
-  // the page under the window stays what it was
-  goSection(back);
-  const labels = Object.fromEntries(SETTINGS_TABS.map(([k, l, i]) => [k, [l, i]]));
-  const nav = $("#setNav");
-  nav.replaceChildren();
-  for (const k of SET_ORDER) {
-    if (!labels[k]) continue;
-    const li = dClone(k === tab ? "tplSetOn" : "tplSetOff");
-    const b = li.querySelector("button");
-    const ic = b.querySelector('[data-cds="Icon"]');
-    if (ic) { ic.textContent = ""; ic.appendChild(svg(labels[k][1], "d-svg")); }
-    const t = b.querySelector(".truncate") || dTextHost(b);
-    if (t) t.textContent = labels[k][0];
-    b.dataset.tab = k;
-    b.addEventListener("click", () => showSettings(k));
-    nav.appendChild(li);
-  }
-  dFilterSet();
-  $("#setLayer").hidden = false;
-  requestAnimationFrame(() => rows.querySelectorAll('[data-cds="SegmentedControl"]').forEach(dSegThumb));
-};
-function dFilterSet() {
-  const q = ($("#setSearch").value || "").trim().toLocaleLowerCase(ALICE_LOCALE);
-  for (const li of $("#setNav").children) li.hidden = !!q && !li.textContent.toLocaleLowerCase(ALICE_LOCALE).includes(q);
-  for (const r of $("#setRows").querySelectorAll("[data-settings-row]")) r.hidden = !!q && !r.textContent.toLocaleLowerCase(ALICE_LOCALE).includes(q);
-}
-function closeSettingsWindow() { $("#setLayer").hidden = true; }
+/* ================================================================== settings
+   The Settings window is settings.js's (ALICE Atelier's design language). */
 
 /* ================================================================== search window (the rail's search button) */
 const FIND = { items: [], shown: [], sel: 0 };
@@ -702,13 +577,6 @@ markSection = function (sec) {  // eslint-disable-line no-func-assign
     $("#tpAdd").value = "";
     dQuickTask(v);
   });
-  // Settings window: ✕, Escape and a click outside close it; its search filters the list and the rows.
-  $("#setClose").addEventListener("click", closeSettingsWindow);
-  $("#setSearch").addEventListener("input", dFilterSet);
-  $("#setLayer").addEventListener("mousedown", (e) => { if (!e.target.closest("#setDlg")) closeSettingsWindow(); });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !$("#setLayer").hidden && $("#overlay").hidden && $("#menu").hidden) { e.stopPropagation(); closeSettingsWindow(); }
-  }, true);
   // Duet's pane toggle (the ✕ at the pane's top, Ctrl+Alt+.) closes ALICE's tasks pane
   for (const tg of document.querySelectorAll('[aria-keyshortcuts="Control+Alt+."]')) {
     tg.setAttribute("aria-label", _("Close the pane"));

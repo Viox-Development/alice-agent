@@ -28,8 +28,8 @@ class Buddy(Tool):
 class Kairos(Tool):
     name = "kairos"
     description = ("KAIROS, ALICE's background watch: wakes up by itself to keep an eye on things and notifies only "
-                   "when there is something useful. status: whether it is on, the next wake-up, the last wake-ups. "
-                   "on/off: turn it on or off. wake: wake it now.")
+                   "when there is something useful; it only reads. status: whether it is on, the next sweep, today's "
+                   "use and the last sweeps. on/off: turn it on or off. wake: sweep now (only while it is on).")
     parameters = obj({"action": {"type": "string", "enum": ["status", "on", "off", "wake"],
                                  "description": "What to do."}}, ["action"])
     risk = WRITE
@@ -43,27 +43,39 @@ class Kairos(Tool):
         if action == "status":
             return ToolResult(describe(ctx.config))
         if action == "wake":
-            kairos.request_wake()
-            return ToolResult("KAIROS will wake on the core's next tick (the core must be running).")
+            if not kairos.request_wake(cfg=ctx.config):
+                raise ToolError("KAIROS is off: turn it on first (action=on).")
+            if not kairos.view(cfg=ctx.config)["core_running"]:
+                return ToolResult("KAIROS will sweep once the core runs; the core isn't running now.")
+            return ToolResult("KAIROS will sweep on the core's next tick.")
         if action in ("on", "off"):
             kairos.set_enabled(ctx.config, action == "on")
-            return ToolResult("KAIROS " + ("turned on: the first wake-up within a few minutes." if action == "on" else "turned off."))
+            return ToolResult("KAIROS " + ("turned on: the first sweep within a few minutes." if action == "on"
+                                           else "turned off."))
         raise ToolError(f"unknown action: {action}")
 
 
 def describe(cfg: Any) -> str:
     from alice import kairos
 
-    v = kairos.view()
+    v = kairos.view(cfg=cfg)
     on = kairos.is_enabled(cfg)
     rows = [f"KAIROS {'on' if on else 'off'}"]
+    if on and not v["core_running"]:
+        rows.append("the core isn't running, so nothing wakes it up")
+    if v["running"]:
+        rows.append("a sweep is running now")
     if on and v["next"]:
-        rows.append("next wake-up: " + datetime.fromtimestamp(v["next"]).strftime("%d.%m %H:%M"))
+        rows.append("next sweep: " + datetime.fromtimestamp(v["next"]).strftime("%d.%m %H:%M"))
+    if v["last"]:
+        rows.append("last sweep: " + datetime.fromtimestamp(v["last"]).strftime("%d.%m %H:%M"))
     if v["skipped"]:
         rows.append(f"last postponed because: {v['skipped']}")
-    rows.append(f"{v['wakes']} wake-ups today")
+    rows.append(f"{v['wakes']}/{v['daily_wakes']} sweeps and {v['tokens']}/{v['daily_tokens']} tokens today")
     for h in v["history"][:8]:
-        rows.append(f"- {datetime.fromtimestamp(h['ts']).strftime('%d.%m %H:%M')}: {h.get('summary', '')}")
+        what = "; ".join(f"notified: {n.get('title', '')}" for n in h.get("notified") or [])
+        what = " ".join(x for x in (h.get("summary", ""), what, h.get("error", "")) if x) or "silent"
+        rows.append(f"- {datetime.fromtimestamp(h['ts']).strftime('%d.%m %H:%M')}: {what}")
     return "\n".join(rows)
 
 

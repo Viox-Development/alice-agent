@@ -708,10 +708,14 @@ startup_check = true          # false: only while the app is open and by hand
 
 [kairos]                                 # background watch: wakes at intervals it picks itself and keeps an eye on things
 enabled = false
-min_minutes = 20
-max_minutes = 240
-daily_wakes = 16
+min_minutes = 20                         # shortest gap between two sweeps (model runs)
+max_minutes = 240                        # longest gap between two sweeps
+check_minutes = 15                       # free check for new signals (no model call) this often
+daily_wakes = 16                         # at most this many sweeps a day
+daily_tokens = 400000                    # and at most this many tokens a day (0 = no cap)
+wake_tokens = 60000                      # a sweep stops at this many tokens
 quiet_hours = "00:30-07:00"
+sources = ["calendar", "mail", "github", "memory", "web"]   # what a sweep may read (it never writes)
 
 [buddy]                                  # little companion (Tamagotchi)
 enabled = true

@@ -469,6 +469,13 @@ body.dm #chatScroll { flex: 1 1 0%; min-height: 0; height: auto; }
 /* m.css gave ALICE's reply its own card (.a: a background, 18px corners, padding); inside Duet's reply sheet that drew
    a second bubble inside the first */
 body.dm .dm-a, body.dm #msgs .a { background: none !important; padding: 0 !important; border-radius: 0 !important; box-shadow: none !important; max-width: 100%; }
+/* Duet's script measures each reply sheet and sets its width; dmAgent() drops that measured width, so the sheet
+   stretched across the column and a one-line reply sat in a screen-wide bubble (#1109). As on the desktop (duet.css):
+   as wide as the text, never wider than the column. Long words, links and inline code break inside it; code blocks
+   and tables keep scrolling sideways in their own box; table cells keep whole words. */
+body.dm .dm-turn [data-reply-sheet] { width: fit-content; max-width: 100%; min-width: 0; }
+body.dm .dm-a { overflow-wrap: anywhere; }
+body.dm .dm-a :is(td, th) { overflow-wrap: break-word; }
 body.dm .dm-a.cursor::after { content: ""; display: inline-block; width: 7px; height: 15px; margin-left: 2px; vertical-align: -2px; border-radius: 2px;
   background: var(--dm-text-2); animation: blink 1s infinite; }
 /* the chips above the box: a long model name ends in "…", and the row fades at its edge instead of being cut */
