@@ -366,25 +366,6 @@ def _fallback_summary(old: list[dict[str, Any]]) -> str:
 # The model's answer after the evidence check when its tools confirmed the answer: nothing is shown (#966: a
 # "checked it" bubble after almost every answer).
 CHECK_OK = "NO_CHANGE"
-# The marker of a real mistake in the answer: only the line after it reaches the chat, under the answer (#1074: a
-# "Correction:" message that only repeated the answer it had just confirmed came after almost every turn).
-CHECK_FIX = "WRONG:"
-CHECK_FIX_LIMIT = 240
-
-
-def _check_fix(text: str) -> str:
-    """The one short line the evidence check adds under the answer, or "" when it found nothing wrong. Only a reply
-    marked with CHECK_FIX counts: any other reply (NO_CHANGE, "I checked these, they're right: ...") stays hidden."""
-    for line in text.splitlines():
-        head = line.strip().lstrip("*-_#> ").strip()
-        if head.upper().startswith(CHECK_FIX):
-            fix = " ".join(head[len(CHECK_FIX):].replace("*", " ").split())
-            if len(fix) > CHECK_FIX_LIMIT:
-                fix = fix[:CHECK_FIX_LIMIT].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
-            return fix
-    return ""
-
-
 class _HiddenUI:
     """The UI while the turn runs a follow-up the user didn't ask for (the evidence check, the memory vault's receipt
     reminder): its tool steps and text don't reach the chat (#1074); permission questions and the rest still do."""
@@ -1025,7 +1006,7 @@ class Agent:
         self._turn_tools: set[str] = set()
         nudges = 0
         verified = False
-        checking = False  # after the evidence-check note: the model's work is not streamed, only a real correction shows
+        checking = False  # after the evidence-check note: nothing the model writes is streamed or shown
         check_from = 0
         answered = ""  # the answer given before the evidence-check reminder
         kasa_from = 0  # where the memory vault's reminder went: its round is hidden and leaves the history (#1074)
@@ -1102,25 +1083,21 @@ class Agent:
                     msg = {"role": "assistant", "content": final}
                     confirmed = True
                 elif checking and not msg.get("tool_calls"):
-                    # The answer after the evidence check: shown only when it found a real mistake (#966, #1074), as
-                    # one short line under the answer, never as a message that repeats the answer.
+                    # The model's reply after the evidence check never reaches the chat (#966, #1074): a "Correction:"
+                    # bubble came under the answer, became the chat's summary, and was itself wrong (it took a UTC
+                    # time for a mistake in local time). The check only lets the model verify, and finish with its
+                    # tools what it claimed; the note, its steps and this reply leave the history, and the turn ends
+                    # on the answer the user saw.
                     checking = False
-                    fix = _check_fix(str(msg.get("content") or ""))
-                    if not fix:
-                        # Confirmed (or nothing marked wrong): the check's note, its tool steps and this reply leave
-                        # the history, so the turn ends on the answer the user saw.
-                        del self.messages[check_from:]
-                        sink.parts.clear()
-                        final = answered
-                        answered = ""
-                        msg = {"role": "assistant", "content": final}  # what the end-of-turn steps below look at
-                        confirmed = True
-                    else:  # a real mistake: one line added to the answer
-                        msg = {**msg, "content": _("Correction: {fix}", fix=fix)}
-                        self.ui.stream_start()
-                        if self.stream:
-                            self.ui.stream_delta(msg["content"])
-                        hidden = False
+                    said = str(msg.get("content") or "").strip()
+                    if said and said.strip(" .`*\"'").upper() != CHECK_OK:
+                        log.info("claim check reply (not shown): %s", said[:300])
+                    del self.messages[check_from:]
+                    sink.parts.clear()
+                    final = answered
+                    answered = ""
+                    msg = {"role": "assistant", "content": final}  # what the end-of-turn steps below look at
+                    confirmed = True
                 if not confirmed:
                     if not self.stream and msg.get("content") and not hidden:
                         self.ui.stream_delta(msg["content"])
@@ -1161,9 +1138,9 @@ class Agent:
                         verified = True  # once per turn: the check itself must not loop
                         nudge = self._unverified(msg.get("content") or "")
                         if nudge:
-                            answered = final  # the original answer stays on screen: the correction does not replace it, it is appended
+                            answered = final  # the answer the user saw: the turn ends on it
                             checking = True
-                            check_from = len(self.messages)  # the note goes here: removed again if the check confirms
+                            check_from = len(self.messages)  # the note goes here: removed again when the check ends
                     if not nudge:
                         # When the correction written after the evidence check was logged on its own, the original answer was lost,
                         # leaving broken turns in memory like "Merhaba" -> "Haklısın, doğrulama başarısız oldu" (you're right, verification failed).
@@ -1585,13 +1562,10 @@ class Agent:
             return ""
         return (NUDGE_PREFIX + "These claims in your answer have no basis in the tool results: "
                 + "; ".join(bad[:5]) + ". Verify them with a tool now if you can.\n"
-                "The user does NOT see this note and didn't write it; your previous answer is still on screen. "
-                f"If your tools confirm the answer, reply with exactly {CHECK_OK} and nothing else: nothing is shown "
-                "to the user. Only if something in the answer is actually wrong (a step that didn't happen, a file "
-                f"that isn't there, a different number or state), reply with ONE line: {CHECK_FIX} followed by one "
-                "short sentence in the user's language saying what is wrong and what is right. Only that sentence "
-                "is shown, under your answer. Don't answer the note, don't mention this check, don't repeat the "
-                "answer, don't list what you confirmed.")
+                "The user does NOT see this note and didn't write it; your previous answer is still on screen, and "
+                "nothing you write in reply to this note is shown to the user. If a step you claimed didn't happen "
+                "and you can still do it, do it now with your tools. Then reply with exactly "
+                f"{CHECK_OK} and nothing else.")
 
     def stop(self) -> None:
         """Stop the current turn from another thread (e.g. the Durdur (Stop) button in the app). Does not wait
