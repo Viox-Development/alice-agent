@@ -477,6 +477,12 @@ def test_the_users_deny_rules_still_apply_and_old_permission_mode_is_ignored():
     assert perms.decide(Fake("web_fetch", NETWORK), {"url": "https://secret.example"}, ctx) == "deny"
 
 
+def test_mail_is_read_by_default_and_the_core_s_mail_notices_are_not_repeated():
+    s = kairos.settings(cfg())
+    assert "mail" in s["sources"] and "gmail" in kairos.allowed_tools(s)
+    assert "new important e-mails" in kairos.SYSTEM and "isn't in one of those events" in kairos.SYSTEM
+
+
 def test_sources_choose_the_tools():
     assert kairos.allowed_tools({"sources": []}) == kairos.SOURCE_TOOLS["core"] | kairos.OWN_TOOLS
     with_mail = kairos.allowed_tools({"sources": ["mail", "nonsense"]})
