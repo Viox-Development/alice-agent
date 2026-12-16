@@ -2854,6 +2854,7 @@ markSection = function (sec) {  // eslint-disable-line no-func-assign
   const now = sec === "projects" && S.proj ? "chan:" + S.proj.id : sec;
   DUET.motionAt = now;
   if (now === was) return;
+  if (sec === "tasks") DUET.tasksOpens = (DUET.tasksOpens || 0) + 1;
   if (sec === "chat") atEnter($("#scroller"), undefined, "fade");
   else if (sec === "projects" && !S.proj) { DUET.createFresh = true; atEnter($("#createTab"), undefined, "fade"); }
   else if (sec === "projects") atEnter($("#projectView"));
@@ -2865,3 +2866,22 @@ renderHistory = function (items) {  // eslint-disable-line no-func-assign
   if (app.dataset.sec === "chat" && !S.proj) atEnter($("#messages"), undefined, "fade");
 };
 $("#createGrid").classList.add("at-stagger", "is-grow");
+// The task list comes in row after row when it opens (the Tasks page, the side pane) or shows another tab, and when its
+// rows first arrive; never on the refresh every 15 seconds or when a group folds.
+$("#tpList").classList.add("at-stagger");
+const _dDrawPaneMotion = drawPane;
+drawPane = function (...a) {  // eslint-disable-line no-func-assign
+  const out = _dDrawPaneMotion.apply(this, a);
+  const list = $("#tpList");
+  if (!list) return out;
+  const open = app.classList.contains("tasks-open");
+  if (open && !DUET.tasksShown) DUET.tasksOpens = (DUET.tasksOpens || 0) + 1;
+  DUET.tasksShown = open;
+  if (open) atEnter(list, [DUET.tasksOpens || 0, PANE.tab, !!list.querySelector("[data-part=line-open]")].join(":"));
+  return out;
+};
+// the list closes by many ways (its button, Escape, leaving the Tasks page): whichever, the next opening is a new one
+if (typeof MutationObserver === "function") {
+  new MutationObserver(() => { if (!app.classList.contains("tasks-open")) DUET.tasksShown = false; })
+    .observe(app, { attributes: true, attributeFilter: ["class"] });
+}

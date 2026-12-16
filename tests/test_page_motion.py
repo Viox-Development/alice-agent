@@ -75,3 +75,29 @@ def test_settings_pages_come_in_and_the_window_settles_away():
 
 def test_a_settings_page_doesnt_move_the_page_under_the_window():
     assert "if (sec in SECTIONS) return;" in _motion_block()
+
+
+def test_the_side_pane_pages_rise_once_and_not_on_every_message():
+    side = (STATIC / "side.js").read_text(encoding="utf-8")
+    chat = side[side.index("function dChatPage"):side.index("function svListKeys")]
+    assert 'atParts(body, "chat:"' in chat  # This chat is drawn again for every message: it rises once per chat
+    task = side[side.index("function svTaskPage"):]
+    assert "atParts(host, r.key)" in task
+    assert "dataset.drawn" not in side  # the old guard cut a rise off mid-way when the data came
+    assert 'atPartsForget($("#svTask"))' in side and 'atPartsForget($("#panelBody"))' in side
+
+
+def test_the_task_list_comes_in_row_by_row_only_when_it_opens():
+    js = (STATIC / "duet.js").read_text(encoding="utf-8")
+    block = js[js.index("/* ================================================================== motion"):]
+    assert '$("#tpList").classList.add("at-stagger")' in block
+    assert "drawPane = function" in block and "DUET.tasksOpens" in block
+    # the key is the opening, the tab and whether rows came: the 15 second refresh and a folded group don't move it
+    assert "[DUET.tasksOpens || 0, PANE.tab," in block
+    assert 'if (sec === "tasks") DUET.tasksOpens' in block
+
+
+def test_the_phone_task_and_chat_pages_rise_once():
+    work = (STATIC / "dm-work.js").read_text(encoding="utf-8")
+    assert 'atParts(body, "w:" + w.id)' in work and 'atParts(body, "chat")' in work
+    assert "entry.drawn" not in work

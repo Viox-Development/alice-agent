@@ -64,3 +64,22 @@ function atStay(node) {
   node._atLeaveEnd = null;
   node.classList.remove("is-leaving");
 }
+
+// A page whose parts rise in (.at-in) is often drawn again: data arrives, a step folds open, a new message lands.
+// Call this after each draw with the page's key (a task's id, a chat's id). A new key lets the parts rise; the same key
+// keeps them still. A redraw that comes while they are still rising picks the rise up where it was, so nothing jumps
+// back to its start or snaps into place. atPartsForget(host) lets the next draw rise again (the page closed).
+const AT_PARTS = new WeakMap();
+function atParts(host, key) {
+  if (!host) return false;
+  const now = performance.now();
+  const last = AT_PARTS.get(host);
+  if (!last || last.key !== key) { AT_PARTS.set(host, { key, t: now }); return true; }
+  const gone = Math.round(now - last.t);
+  for (const x of host.querySelectorAll(".at-in")) {
+    if (gone >= AT_ENTER_MS) x.classList.remove("at-in");
+    else x.style.animationDelay = `calc(var(--i, 0) * var(--at-step) - ${gone}ms)`;
+  }
+  return false;
+}
+function atPartsForget(host) { if (host) AT_PARTS.delete(host); }
