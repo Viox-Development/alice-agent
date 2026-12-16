@@ -199,6 +199,8 @@ body.dm .dmw-field-l { font-size: var(--at-fs-tiny); font-weight: 500; letter-sp
 
 /* ================================================================== the Tasks list (bell tab) */
 body.dm .dmt { display: flex; flex-direction: column; gap: var(--at-s-4); padding-top: var(--at-s-4); }
+/* the page scrolls, never its parts: a scrolling child of a flex column would otherwise shrink to nothing once the list is long */
+body.dm .dmt > * { flex: none; }
 body.dm .dmt-tabs { display: flex; gap: var(--at-s-5); overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--at-line); }
 body.dm .dmt-tabs::-webkit-scrollbar { display: none; }
 body.dm .dmt-tab { position: relative; flex: none; display: inline-flex; align-items: baseline; gap: 6px; min-height: 40px; margin: 0; padding: 8px 0 10px;
