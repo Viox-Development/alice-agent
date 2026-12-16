@@ -25,5 +25,5 @@ def test_the_folder_button_follows_the_folder_and_shows_the_whole_path_in_its_to
 
 
 def test_the_folder_stays_in_settings_too():
-    ui = (STATIC / "ui.js").read_text(encoding="utf-8")
-    assert 'setRow(_("Working folder")' in ui
+    page = (STATIC / "settings-alice.js").read_text(encoding="utf-8")
+    assert 'sxLine(_("Working folder")' in page

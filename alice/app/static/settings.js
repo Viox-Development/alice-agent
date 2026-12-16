@@ -1,285 +1,408 @@
-/* ALICE Atelier: the desktop Settings window, in the design language (atelier.css, docs/DESIGN.md).
-   ui.js builds every settings page with setRow() and segmented() into a ".set-pane"; this file gives those two their
-   Atelier form (a row in a rounded group, a segmented control with a sliding thumb, an on/off pair as a switch), puts
-   the page into the window with a tinted head, and draws the window's own list of pages and its search. What a page
-   reads and saves is ui.js's; nothing here changes a setting's value. */
+/* ALICE Atelier's Settings window (#1095), written from scratch.
 
-// The window's list: four groups, each page with its own tint and icon.
-const ST_GROUPS = [
-  ["ALICE", ["general", "models", "voice", "tools", "assistant", "keys"]],
-  [_("Automations"), ["auto", "notes", "logs"]],
-  [_("Connections"), ["connect", "apikeys", "account"]],
-  [_("System"), ["health", "system", "setup", "usage"]],
+   One window over the page: a plain list of pages on the left, the open page on the right. A page reads like a document
+   rather than a form: a serif title, a line saying what the page is for, sections divided by space and a hairline, and
+   each setting a line with its name and a sentence on the left and its control on the right. No icon tiles, no tints, no
+   boxes inside boxes: colour is kept for state (a dot that is green, amber or red) and the primary button.
+
+   This file is the window and the kit every page is built from (sx*). The pages themselves are in settings-alice.js,
+   settings-auto.js, settings-connect.js and settings-system.js; each registers its builders in SX_DRAW. */
+
+/* ================================================================== pages */
+const SX_PAGES = [
+  [_("ALICE"), [["general", _("General")], ["models", _("Models")], ["voice", _("Voice")], ["assistant", _("Assistant")],
+    ["tools", _("Tools")], ["keys", _("Shortcuts")]]],
+  [_("Automations"), [["auto", _("Rules and tasks")], ["notes", _("Notes")], ["logs", _("Logs")]]],
+  [_("Connections"), [["connect", _("Connections")], ["apikeys", _("Keys")], ["account", _("Account")]]],
+  [_("System"), [["health", _("Health")], ["system", _("Core")], ["setup", _("Setup")], ["usage", _("Usage")]]],
 ];
-const ST_TINT = {
-  general: "blue", models: "violet", voice: "pink", tools: "orange", assistant: "green", keys: "gray",
-  auto: "yellow", notes: "yellow", logs: "gray", connect: "blue", apikeys: "yellow", account: "aqua",
-  health: "green", system: "gray", setup: "blue", usage: "aqua",
-};
-// Pages whose icon in SETTINGS_TABS is another page's too get one of their own here.
-const ST_ICON = { account: IC.unlock, usage: IC.clock };
-const ST = { tab: "general" };
+// [tab, label] for every page: the command palette (duet.js) lists them
+const SETTINGS_TABS = SX_PAGES.flatMap(([, pages]) => pages);
+// tab -> async function (): returns the filled page. Registered by the settings-*.js files.
+const SX_DRAW = {};
+const SX = { tab: "", shown: "", polls: new Set(), seq: 0 };
 
-function stIcon(paths, tint) {
-  const ic = el("span", "at-ic");
-  if (tint) ic.dataset.tint = tint;
-  ic.appendChild(svg(paths, "at-i"));
-  return ic;
+/* ================================================================== the kit */
+function sxText(tag, cls, text) { return el(tag, cls, text == null ? "" : String(text)); }
+
+// The page: its title and the sentence that says what it is for.
+function sxPage(title, lead) {
+  const page = el("article", "sx-page");
+  const head = el("header", "sx-head");
+  const h = sxText("h1", "sx-title", title);
+  h.id = "setTitle";
+  head.appendChild(h);
+  if (lead) head.appendChild(sxText("p", "sx-lead", lead));
+  page.appendChild(head);
+  return page;
 }
-
-/* ================================================================== controls */
-function stSwitch(on, onPick) {
-  const sw = el("button", "at-switch");
+// A section of a page: a heading, an optional sentence, then its lines. Returns the section; append to it.
+function sxSection(page, title, note) {
+  const s = el("section", "sx-sec");
+  if (title) s.appendChild(sxText("h2", "sx-sec-t", title));
+  if (note) s.appendChild(sxText("p", "sx-sec-n", note));
+  page.appendChild(s);
+  return s;
+}
+/* One setting: its name and a sentence on the left, its control on the right. A wide control (a row of numbers, a field)
+   goes under the words with o.stack. The control is named by the line's title for a screen reader. */
+function sxLine(title, help, control, o) {
+  o = o || {};
+  const line = el("div", "sx-line" + (o.stack ? " is-stack" : "") + (o.state ? " is-" + o.state : ""));
+  line.dataset.settingsRow = "";
+  const words = el("div", "sx-line-w");
+  words.appendChild(sxText("div", "sx-line-t", title));
+  if (help) words.appendChild(sxText("div", "sx-line-h", help));
+  line.appendChild(words);
+  if (control) {
+    const c = el("div", "sx-line-c");
+    c.appendChild(control);
+    line.appendChild(c);
+    sxName(control, title);
+  }
+  return line;
+}
+// A control without a name of its own takes the line's title; a button is named by its own text.
+function sxName(control, title) {
+  if (!title || !control || !control.matches) return;
+  if (!control.matches("input, select, textarea, [role=switch], [role=radiogroup]")) return;
+  if (control.hasAttribute("aria-label") || control.hasAttribute("aria-labelledby")) return;
+  control.setAttribute("aria-label", title);
+}
+// On or off: a real switch. onChange returning false puts it back as it was (the change was refused).
+function sxSwitch(on, onChange, label) {
+  const sw = el("button", "sx-sw");
   sw.type = "button";
   sw.setAttribute("role", "switch");
-  sw.setAttribute("aria-checked", String(!!on));
-  sw.addEventListener("click", () => {
+  sw.setAttribute("aria-checked", on ? "true" : "false");
+  if (label) sw.setAttribute("aria-label", label);
+  sw.addEventListener("click", async () => {
     const v = sw.getAttribute("aria-checked") !== "true";
-    sw.setAttribute("aria-checked", String(v));
-    onPick(v);
+    sw.setAttribute("aria-checked", v ? "true" : "false");
+    const r = await onChange(v);
+    if (r === false) sw.setAttribute("aria-checked", v ? "false" : "true");
   });
   return sw;
 }
-function stThumb(seg) {
-  const th = seg.querySelector(".at-seg-th");
-  const on = seg.querySelector('[aria-checked="true"]');
-  if (!th) return;
-  if (!on || !on.offsetWidth) { th.style.visibility = "hidden"; return; }
-  th.style.width = on.offsetWidth + "px";
-  th.style.transform = `translateX(${on.offsetLeft}px)`;
-  th.style.visibility = "";
-}
-// Two choices that are On and Off ("1"/"0" or true/false) are a switch; anything else is a segmented control.
-function segmented(options, value, onPick) {
-  const keys = options.map(([k]) => String(k)).sort().join(",");
-  if (options.length === 2 && (keys === "0,1" || keys === "false,true")) {
-    const yes = options.find(([k]) => String(k) === "1" || k === true)[0];
-    const no = options.find(([k]) => k !== yes)[0];
-    return stSwitch(String(value) === String(yes), (v) => onPick(v ? yes : no));
-  }
-  const seg = el("div", "at-seg has-thumb");
-  seg.setAttribute("role", "radiogroup");
-  seg.appendChild(el("span", "at-seg-th"));
-  const opts = [];
-  const pick = (o, k, focus) => {
-    for (const x of opts) { x.setAttribute("aria-checked", String(x === o)); x.tabIndex = x === o ? 0 : -1; }
-    if (focus) o.focus();
-    stThumb(seg);
-    onPick(k);
+/* A few choices: the words themselves, the chosen one in ink and underlined. Arrow keys move the choice like any
+   radio group. onPick gets the option's value as it was given. */
+function sxOptions(options, value, onPick, label) {
+  const g = el("div", "sx-opts");
+  g.setAttribute("role", "radiogroup");
+  if (label) g.setAttribute("aria-label", label);
+  const items = [];
+  const choose = (i, focus) => {
+    items.forEach((b, j) => {
+      b.setAttribute("aria-checked", i === j ? "true" : "false");
+      b.tabIndex = i === j || (i < 0 && j === 0) ? 0 : -1;
+    });
+    if (focus) items[i].focus();
   };
-  for (const [k, label] of options) {
-    const o = el("button", "at-seg-o", label);
-    o.type = "button";
-    o.setAttribute("role", "radio");
-    const on = String(k) === String(value);
-    o.setAttribute("aria-checked", String(on));
-    o.tabIndex = on ? 0 : -1;
-    o.addEventListener("click", () => { if (o.getAttribute("aria-checked") !== "true") pick(o, k); });
-    o.addEventListener("keydown", (e) => {
+  options.forEach(([v, text], i) => {
+    const b = sxText("button", "sx-opt", text);
+    b.type = "button";
+    b.setAttribute("role", "radio");
+    b.dataset.value = String(v);
+    b.addEventListener("click", () => {
+      if (b.getAttribute("aria-checked") === "true") return;
+      choose(i);
+      onPick(v);
+    });
+    b.addEventListener("keydown", (e) => {
       const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
       if (!step) return;
       e.preventDefault();
-      const i = (opts.indexOf(o) + step + opts.length) % opts.length;
-      pick(opts[i], options[i][0], true);
+      const j = (i + step + items.length) % items.length;
+      choose(j, true);
+      onPick(options[j][0]);
     });
-    opts.push(o);
-    seg.appendChild(o);
-  }
-  if (!opts.some((o) => o.tabIndex === 0) && opts[0]) opts[0].tabIndex = 0;
-  requestAnimationFrame(() => stThumb(seg));
-  return seg;
+    items.push(b);
+    g.appendChild(b);
+  });
+  choose(options.findIndex(([v]) => String(v) === String(value)));
+  return g;
 }
-/* A choice of round numbers with room for one of your own (#1095): the presets as a segmented control, a last
-   "Custom" option, and a number field that shows beside it while the value is not one of the presets. A number
-   outside min..max is not saved; the field says why. */
-function stChoice(options, value, onPick, o) {
-  const wrap = el("div", "st-choice");
-  let current = String(value);
-  const field = el("input", "at-field st-num");
+// Many choices: the browser's own list.
+function sxSelect(options, value, onPick, label) {
+  const s = el("select", "sx-select");
+  if (label) s.setAttribute("aria-label", label);
+  for (const [v, text] of options) {
+    const o = sxText("option", "", text);
+    o.value = String(v);
+    s.appendChild(o);
+  }
+  s.value = String(value);
+  s.addEventListener("change", () => onPick(s.value));
+  return s;
+}
+/* A number: the usual values as words, and "Other" for a value of your own, which is saved only when it is a whole
+   number inside the setting's range (the server checks the same). */
+function sxNumber(presets, value, onPick, o) {
+  o = o || {};
+  const wrap = el("div", "sx-num");
+  const known = presets.some(([v]) => String(v) === String(value));
+  const field = el("input", "sx-field sx-num-f");
   field.type = "number";
   field.inputMode = "numeric";
   field.min = String(o.min);
   field.max = String(o.max);
   field.step = "1";
-  field.placeholder = _("{min} to {max}", { min: o.min, max: o.max });
-  field.setAttribute("aria-label", _("{name}: your own value", { name: o.label }));
-  const preset = (v) => options.some(([k]) => String(k) === v);
-  const draw = () => {
-    const custom = !preset(current);
-    const seg = segmented([...options, ["custom", _("Custom")]], custom ? "custom" : current, (k) => {
-      if (k === "custom") { field.hidden = false; field.value = preset(current) ? "" : current; return; }
-      field.hidden = true;
-      field.removeAttribute("aria-invalid");
-      current = String(k);
-      onPick(current);
-    });
-    seg.setAttribute("aria-label", o.label);
-    field.hidden = !custom;
-    field.value = custom ? current : "";
-    wrap.replaceChildren(seg, field);
-  };
-  const commit = () => {
-    const raw = field.value.trim();
-    if (!raw) { field.removeAttribute("aria-invalid"); if (preset(current)) draw(); return; }
-    const n = Number(raw);
-    if (!Number.isInteger(n) || n < o.min || n > o.max) {
-      field.setAttribute("aria-invalid", "true");
-      field.title = _("Enter a whole number from {min} to {max}", { min: o.min, max: o.max });
-      return;
-    }
+  field.value = known ? "" : String(value);
+  field.hidden = known;
+  field.setAttribute("aria-label", _("{name}: a value of your own", { name: o.label || "" }));
+  const opts = sxOptions([...presets, ["", _("Other")]], known ? value : "", (v) => {
+    if (v === "") { field.hidden = false; field.focus(); return; }
+    field.hidden = true;
     field.removeAttribute("aria-invalid");
-    field.title = "";
-    if (String(n) === current) return;
-    current = String(n);
-    onPick(current);
-    if (preset(current)) draw();
-  };
-  field.addEventListener("change", commit);
-  field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } });
-  draw();
+    onPick(String(v));
+  }, o.label);
+  field.addEventListener("change", () => {
+    const n = Number(field.value);
+    if (field.value === "" || !Number.isInteger(n) || n < o.min || n > o.max) { field.setAttribute("aria-invalid", "true"); return; }
+    field.removeAttribute("aria-invalid");
+    onPick(String(n));
+  });
+  wrap.append(opts, field);
   return wrap;
 }
-function setRow(title, sub, control) {
-  const r = el("div", "at-row");
-  r.dataset.settingsRow = "";
-  const t = el("div", "at-row-t");
-  t.appendChild(el("b", "", title));
-  if (sub) t.appendChild(el("small", "", sub));
-  r.appendChild(t);
-  if (control) {
-    // A switch or field whose only label is the row's title: screen readers read it as just "switch" (#548).
-    if (!control.hasAttribute("aria-label") && !control.hasAttribute("aria-labelledby")
-        && control.matches('[role="switch"], [role="radiogroup"], input, select, textarea')) control.setAttribute("aria-label", title);
-    const c = el("div", "at-row-c");
-    c.appendChild(control);
-    // a text field or a long list of choices goes under the title instead of beside it
-    if (control.matches('textarea, input:not([type="checkbox"]):not([type="radio"])')) r.classList.add("is-stack");
-    r.appendChild(c);
+// A button. kind: "p" the one thing to do, "d" takes something away, "q" quiet (a word that acts).
+function sxBtn(label, onClick, kind) {
+  const b = sxText("button", "sx-btn" + (kind ? " is-" + kind : ""), label);
+  b.type = "button";
+  if (onClick) {
+    b.addEventListener("click", async (e) => {
+      if (b.disabled) return;
+      b.disabled = true;
+      try { await onClick(e); } finally { if (b.isConnected) b.disabled = false; }
+    });
   }
+  return b;
+}
+function sxField(placeholder, value, o) {
+  o = o || {};
+  const f = el(o.area ? "textarea" : "input", "sx-field" + (o.mono ? " is-mono" : ""));
+  if (!o.area) f.type = o.type || "text";
+  if (placeholder) f.placeholder = placeholder;
+  if (value != null) f.value = String(value);
+  f.setAttribute("aria-label", o.label || placeholder || "");
+  f.spellcheck = false;
+  f.autocomplete = "off";
+  return f;
+}
+// A field and its button on one line (paste a key, write a rule, add a note); Enter presses the button.
+function sxEntry(field, button) {
+  const r = el("div", "sx-entry");
+  r.append(field, button);
+  if (field.tagName === "INPUT") field.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); button.click(); } });
   return r;
 }
-
-/* ================================================================== a page in the window */
-// Rows that follow one another share one rounded group; the page's heading and first line become its tinted head.
-function stShape(pane, tab, title) {
-  let group = null;
-  for (const n of [...pane.children]) {
-    if (n.matches("[data-settings-row]")) {
-      if (!group) { group = el("div", "at-group"); n.before(group); }
-      group.appendChild(n);
-    } else group = null;
+// A row in a list: a title, a line under it, and what you can do with it on the right.
+function sxItem(title, meta, actions, o) {
+  o = o || {};
+  const it = el("div", "sx-item" + (o.off ? " is-off" : ""));
+  it.dataset.settingsRow = "";
+  const w = el("div", "sx-item-w");
+  const t = el("div", "sx-item-t");
+  if (o.dot) t.appendChild(sxDot(o.dot));
+  t.appendChild(sxText("span", o.mono ? "is-mono" : "", title));
+  w.appendChild(t);
+  if (meta) w.appendChild(typeof meta === "string" ? sxText("div", "sx-item-m", meta) : meta);
+  it.appendChild(w);
+  const acts = (actions || []).filter(Boolean);
+  if (acts.length) {
+    const a = el("div", "sx-item-a");
+    a.append(...acts);
+    it.appendChild(a);
   }
-  const head = el("header", "at-hero st-head");
-  head.dataset.tint = ST_TINT[tab] || "gray";
-  const labels = Object.fromEntries(SETTINGS_TABS.map(([k, , i]) => [k, i]));
-  const h = el("h2", "at-display", title);
-  h.id = "setTitle";
-  const words = el("div", "st-head-t");
-  words.appendChild(h);
-  const lead = pane.firstElementChild;
-  if (lead && lead.tagName === "P" && !lead.className) { lead.classList.add("at-hero-p"); words.appendChild(lead); }
-  head.append(stIcon(ST_ICON[tab] || labels[tab] || IC.gear), words);
-  pane.prepend(head);
+  return it;
 }
-function stNav(tab) {
-  const labels = Object.fromEntries(SETTINGS_TABS.map(([k, l, i]) => [k, [l, ST_ICON[k] || i]]));
+// State as a dot: ok, warn, bad, off, busy.
+function sxDot(state) {
+  const d = el("span", "sx-dot is-" + (state || "off"));
+  d.setAttribute("aria-hidden", "true");
+  return d;
+}
+// A few numbers that matter, large: [[value, label, state]]
+function sxFigures(list) {
+  const f = el("div", "sx-figs");
+  for (const [n, label, state] of list) {
+    const d = el("div", "sx-fig" + (state ? " is-" + state : ""));
+    d.append(sxText("b", "", n), sxText("span", "", label));
+    f.appendChild(d);
+  }
+  return f;
+}
+// How far along: frac 0..1, or busy for "working, no idea how long".
+function sxMeter(frac, busy) {
+  const m = el("div", "sx-meter" + (busy ? " is-busy" : ""));
+  m.setAttribute("role", "progressbar");
+  const p = Math.round(Math.max(0, Math.min(1, frac || 0)) * 100);
+  const i = el("i");
+  if (!busy) { m.setAttribute("aria-valuenow", String(p)); i.style.width = p + "%"; }
+  m.appendChild(i);
+  return m;
+}
+// A sentence that stands apart: kind "warn" or "bad" draws a rule in that state's colour beside it.
+function sxNote(text, kind) {
+  const n = sxText("p", "sx-note" + (kind ? " is-" + kind : ""), text);
+  if (kind === "bad") n.setAttribute("role", "alert");
+  return n;
+}
+function sxEmpty(text) { return sxText("p", "sx-empty", text); }
+function sxCode(text) { return sxText("pre", "sx-code", text); }
+// Less used things, folded away: built the first time they open.
+function sxDisclose(label, build, open) {
+  const d = el("details", "sx-more");
+  d.appendChild(sxText("summary", "", label));
+  const body = el("div", "sx-more-b");
+  d.appendChild(body);
+  let built = false;
+  const fill = () => { if (!built) { built = true; build(body); } };
+  if (open) { d.open = true; fill(); }
+  d.addEventListener("toggle", () => { if (d.open) fill(); });
+  return d;
+}
+// A value you change from a menu (a model, a voice): the value in ink and a small mark that it opens.
+function sxPick(text, sub, onClick, label) {
+  const b = el("button", "sx-pick");
+  b.type = "button";
+  b.append(sxText("span", "sx-pick-v", text));
+  if (sub) b.append(sxText("span", "sx-pick-s", sub));
+  b.append(svg(IC.chev || IC.fwd, "sx-pick-i"));
+  if (label) b.setAttribute("aria-label", label);
+  b.setAttribute("aria-haspopup", "menu");
+  b.addEventListener("click", () => onClick(b));
+  return b;
+}
+// Keys as the keyboard shows them.
+function sxKeys(text) {
+  const k = el("span", "sx-keys");
+  for (const part of text.split(" / ")) k.appendChild(sxText("kbd", "", part));
+  return k;
+}
+// A row of buttons under a section or an item.
+function sxActions(...buttons) {
+  const a = el("div", "sx-acts");
+  a.append(...buttons.filter(Boolean));
+  return a;
+}
+/* Ask again every ms while the node is on screen; stops when another page opens or the window closes. fn returning
+   false stops it early; ms may be a function for a pace that changes. */
+function sxPoll(node, fn, ms) {
+  let timer = 0;
+  const wait = () => (typeof ms === "function" ? ms() : ms);
+  const stop = () => { clearTimeout(timer); SX.polls.delete(stop); };
+  const tick = async () => {
+    if (!node.isConnected) { stop(); return; }
+    let again = true;
+    try { again = (await fn()) !== false; } catch { again = true; }
+    if (again && node.isConnected) timer = setTimeout(tick, wait());
+    else stop();
+  };
+  timer = setTimeout(tick, wait());
+  SX.polls.add(stop);
+  return stop;
+}
+function sxStopPolls() { for (const s of [...SX.polls]) s(); }
+// A server action that answers {ok, error}: a toast when it fails. Returns the answer, or null when it failed.
+async function sxCall(url, body, okText) {
+  const r = await api(url, body);
+  if (!r || r.ok === false) { toast((r && r.error) || _("failed")); return null; }
+  if (okText) toast(okText);
+  return r;
+}
+const sxWhen = (ts) => new Date(ts * 1000).toLocaleString(ALICE_LOCALE, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const sxTok = (n) => (n >= 1e6 ? decimal(n / 1e6, 1) + "M" : n >= 1000 ? Math.round(n / 1000) + "K" : String(n || 0));
+
+/* ================================================================== the window */
+function sxNav(tab) {
   const nav = $("#setNav");
   nav.replaceChildren();
-  for (const [name, tabs] of ST_GROUPS) {
-    const list = tabs.filter((k) => labels[k]);
-    if (!list.length) continue;
-    const box = el("div", "st-navg");
-    box.setAttribute("role", "group");
-    const h = el("div", "st-navh", name);
-    h.id = "stNav-" + list[0];
-    box.setAttribute("aria-labelledby", h.id);
-    box.appendChild(h);
-    for (const k of list) {
-      const b = el("button", "st-nav");
+  for (const [group, pages] of SX_PAGES) {
+    const g = el("div", "sx-nav-g");
+    g.appendChild(sxText("div", "sx-nav-h", group));
+    for (const [k, label] of pages) {
+      const b = sxText("button", "sx-nav-i", label);
       b.type = "button";
       b.dataset.tab = k;
       if (k === tab) b.setAttribute("aria-current", "page");
-      b.append(stIcon(labels[k][1], ST_TINT[k]), el("span", "st-nav-l", labels[k][0]));
-      b.addEventListener("click", () => { if (k !== ST.tab) showSettings(k); });
-      box.appendChild(b);
+      b.addEventListener("click", () => showSettings(k));
+      g.appendChild(b);
     }
-    nav.appendChild(box);
+    nav.appendChild(g);
   }
+  sxFilter();
 }
-
-const stShowPage = showSettings;
-showSettings = async function (tab) {  // eslint-disable-line no-func-assign
-  tab = tab || "general";
-  ST.tab = tab;
-  const back = DUET.lastSec || "chat";
-  const layer = $("#setLayer");
-  // opened again while it was still closing: it stays, and counts as just opened
-  const wasOpen = !layer.hidden && !layer.classList.contains("is-leaving");
-  atStay(layer);
-  if (!wasOpen) ST.shown = "";
-  // The window and the page's place in the list show at once; the page itself follows once its data has come (a slow
-  // page used to keep the whole window from opening). A click on another page meanwhile wins over this one.
-  stNav(tab);
-  if (!wasOpen) {
-    const wait = el("div", "st-page st-wait");
-    wait.setAttribute("aria-busy", "true");
-    for (const h of [64, 56, 56, 56]) { const b = el("div", "at-skel"); b.style.height = h + "px"; wait.appendChild(b); }
-    $("#setRows").replaceChildren(wait);
-    $("#setLayer").hidden = false;
-    $("#setDlg").focus({ preventScroll: true });
-  }
-  await stShowPage(tab);
-  if (ST.tab !== tab) { goSection(back); return; }
-  const pane = $("#pageView .set-pane");
-  const rows = $("#setRows");
-  rows.replaceChildren();
-  if (pane) {
-    const tabs = pane.querySelector(".page-tabs");
-    if (tabs) tabs.remove();
-    const h2 = pane.querySelector(":scope > h2");
-    const title = h2 ? h2.textContent : "";
-    if (h2) h2.remove();
-    pane.classList.add("st-page");
-    stShape(pane, tab, title);
-    rows.appendChild(pane);
-    // a page that wasn't on screen comes in with its head first and its groups after it; the same page redrawn
-    // (after a change in it) stays still
-    if (ST.shown !== tab) { pane.classList.add("at-stagger"); atEnter(pane); }
-    ST.shown = tab;
-  }
-  rows.scrollTop = 0;
-  // the page under the window stays what it was
-  goSection(back);
-  stNav(tab);
-  stFilter();
-  $("#setLayer").hidden = false;
-  requestAnimationFrame(() => rows.querySelectorAll(".at-seg").forEach(stThumb));
-};
-// The search narrows the list of pages and the open page's rows.
-function stFilter() {
+// The search narrows the list of pages and the open page's lines.
+function sxFilter() {
   const q = ($("#setSearch").value || "").trim().toLocaleLowerCase(ALICE_LOCALE);
   const has = (n) => !q || n.textContent.toLocaleLowerCase(ALICE_LOCALE).includes(q);
   for (const g of $("#setNav").children) {
     let any = false;
-    for (const b of g.querySelectorAll(".st-nav")) { b.hidden = !has(b); any = any || !b.hidden; }
+    for (const b of g.querySelectorAll(".sx-nav-i")) { b.hidden = !has(b); any = any || !b.hidden; }
     g.hidden = !any;
   }
-  for (const r of $("#setRows").querySelectorAll("[data-settings-row]")) r.hidden = !has(r);
-  for (const g of $("#setRows").querySelectorAll(".at-group")) g.hidden = !!q && !g.querySelector("[data-settings-row]:not([hidden])");
+  const rows = $("#setRows");
+  for (const r of rows.querySelectorAll("[data-settings-row]")) r.hidden = !has(r);
+  for (const s of rows.querySelectorAll(".sx-sec")) s.hidden = !!q && !s.querySelector("[data-settings-row]:not([hidden])");
+}
+
+async function showSettings(tab) {
+  tab = tab || "general";
+  if (tab === "memory") { goSection("kasa"); return; }  // the old memory tab: its place is the Memory page
+  if (!SX_DRAW[tab]) tab = "general";
+  const seq = ++SX.seq;
+  SX.tab = tab;
+  const layer = $("#setLayer");
+  // opened again while it was still closing: it stays, and counts as just opened
+  const wasOpen = !layer.hidden && !layer.classList.contains("is-leaving");
+  atStay(layer);
+  if (!wasOpen) SX.shown = "";
+  // the window and the page's place in the list show at once; the page follows when its data has come
+  sxNav(tab);
+  if (!wasOpen) {
+    $("#setRows").replaceChildren(sxText("p", "sx-wait", _("Loading…")));
+    $("#setLayer").hidden = false;
+    $("#setDlg").focus({ preventScroll: true });
+  }
+  sxStopPolls();
+  const label = SETTINGS_TABS.find(([k]) => k === tab)[1];
+  let page;
+  try {
+    page = await SX_DRAW[tab]();
+  } catch (e) {
+    page = sxPage(label);
+    page.appendChild(sxNote(_("This page could not be opened: {error}", { error: String((e && e.message) || e) }), "bad"));
+  }
+  if (SX.seq !== seq) return;  // another page was clicked meanwhile: the last click wins
+  const rows = $("#setRows");
+  rows.replaceChildren(page);
+  // a page that wasn't on screen comes in head first and its sections after it; the same page redrawn stays still
+  if (SX.shown !== tab) { page.classList.add("at-stagger"); atEnter(page); rows.scrollTop = 0; }
+  SX.shown = tab;
+  sxFilter();
+}
+// Draw the open page again where it is (after a change on it), keeping the scroll.
+async function sxRedraw() {
+  if ($("#setLayer").hidden || !SX.tab) return;
+  const rows = $("#setRows"), top = rows.scrollTop;
+  await showSettings(SX.tab);
+  rows.scrollTop = top;
 }
 // the window settles away (settings.css, is-leaving) rather than vanishing
 function closeSettingsWindow() {
   const layer = $("#setLayer");
+  sxStopPolls();
+  SX.seq++;
   atLeave(layer, () => { layer.hidden = true; });
 }
 
 (() => {
   // ✕, Escape and a click on the dimmed page close the window.
   $("#setClose").addEventListener("click", closeSettingsWindow);
-  $("#setSearch").addEventListener("input", stFilter);
+  $("#setSearch").addEventListener("input", sxFilter);
   $("#setLayer").addEventListener("mousedown", (e) => { if (!e.target.closest("#setDlg")) closeSettingsWindow(); });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !$("#setLayer").hidden && !$("#setLayer").classList.contains("is-leaving") && $("#overlay").hidden && $("#menu").hidden) { e.stopPropagation(); closeSettingsWindow(); }
   }, true);
-  addEventListener("resize", () => { if (!$("#setLayer").hidden) $("#setRows").querySelectorAll(".at-seg").forEach(stThumb); });
 })();

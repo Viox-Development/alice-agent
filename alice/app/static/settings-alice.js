@@ -1,0 +1,657 @@
+/* Settings, the ALICE pages: General, Models, Voice, Assistant (with KAIROS), Tools and Shortcuts. Built with the kit in
+   settings.js; what each page reads and saves is the server's API, unchanged. */
+
+/* ================================================================== General */
+SX_DRAW.general = async () => {
+  const page = sxPage(_("General"), _("How ALICE looks, how a chat works and how it stays up to date."));
+  const look = sxSection(page, _("Appearance"));
+  look.append(
+    sxLine(_("Language / Dil"), [_("The language of the interface and ALICE's messages"), voiceNote(S.status.language || "en")].filter(Boolean).join(" "),
+      sxOptions(ALICE_LANGUAGES, S.status.language || "en", async (v) => {
+        const r = await sxCall("/api/features/action", { action: "lang", lang: v });
+        if (r) { S.status.language = v; location.reload(); }
+      })),
+    sxLine(_("Theme"), _("System follows your computer's light or dark setting"),
+      sxOptions([["system", _("System")], ["light", _("Light")], ["dark", _("Dark")]], PREFS.theme, (v) => setPref("theme", v))),
+    sxLine(_("Text size"), _("Size of the chat text"),
+      sxOptions([["small", _("Small")], ["normal", _("Normal")], ["large", _("Large")]], PREFS.size, (v) => setPref("size", v))));
+  const chat = sxSection(page, _("Chat"));
+  chat.append(
+    sxLine(_("Working folder"), S.status.cwd || _("not set"), sxBtn(_("Change"), () => askCwd())),
+    sxLine(_("Permission mode"), (MODES[S.status.mode] || ["", ""])[1],
+      sxSelect(Object.entries(MODES).map(([k, [l]]) => [k, l]), S.status.mode, (v) => setMode(v).then(() => sxRedraw()))),
+    sxLine(_("Tool details"), _("Show command output and read files expanded (Ctrl+O)"),
+      sxSwitch(!!PREFS.verbose, (on) => { if (on !== !!PREFS.verbose) toggleVerbose(); })),
+    sxLine(_("Side panel"), _("Plan, changes and context (Ctrl+J)"),
+      sxSwitch(!!PREFS.panel, (on) => (on ? openPanel() : closePanel()))));
+  const up = sxSection(page, _("Updates"));
+  const modeName = { auto: _("Automatic"), notify: _("Notify"), off: _("Off") };
+  up.append(
+    sxLine(_("Updates"), _("Automatic: on start it pulls main from GitHub and opens with the latest version"),
+      sxOptions(Object.entries(modeName), S.status.update_mode || "auto", async (v) => {
+        const r = await sxCall("/api/update/mode", { mode: v });
+        if (r) { S.status.update_mode = r.mode; toast(_("Updates: {mode}", { mode: modeName[v] || v })); }
+      })),
+    sxLine(_("Version"), "ALICE " + (S.status.version || ""), sxBtn(_("Check now"), () => checkUpdate())));
+  return page;
+};
+
+/* ================================================================== Models */
+const SX_ROLES = [
+  ["brain", _("Main model"), _("Answers your messages and does the work")],
+  ["fast", _("Quick tasks"), _("Titles, summaries and other small jobs in the background")],
+  ["voice", _("Voice"), _("Spoken replies when you talk to ALICE")],
+  ["vision", _("Images"), _("Reads pictures and screenshots you send")],
+];
+const sxRoleName = (role) => (SX_ROLES.find((r) => r[0] === role) || [role, role])[1];
+const SX_MODELS = { open: new Set(), refetched: false, scoreRole: "brain" };
+
+// The model a job uses now: the one you picked, or the first ready one in its automatic order.
+function sxModelNow(role, models, all) {
+  const picked = (all.pins || {})[role];
+  if (picked) return { ref: picked, picked: true };
+  const ready = ((models || {})[role] || []).find((r) => r.ok);
+  return { ref: ready ? ready.ref : "", picked: false };
+}
+// The models that suit a job, from every provider that is on and shown. Images lists only models that read pictures.
+function sxModelChoices(role, all) {
+  const out = [];
+  for (const p of all.providers || []) {
+    if (!p.enabled || p.hidden) continue;
+    const rows = (p.models || []).filter((x) => !x.hidden && !x.twin && x.chat !== false && !x.retired &&
+      (role !== "vision" || x.vision) && (role !== "brain" || x.main !== false));
+    if (rows.length) out.push([p, rows]);
+  }
+  return out;
+}
+function sxModelMenu(anchor, role, models, all) {
+  const cur = sxModelNow(role, models, all);
+  const pick = async (ref) => { await pinModel(ref, role); sxRedraw(); };
+  openMenu(anchor, (m) => {
+    m.appendChild(el("div", "menu-title", sxRoleName(role)));
+    const find = el("input", "menu-find");
+    find.type = "search";
+    find.placeholder = _("Search models");
+    find.setAttribute("aria-label", find.placeholder);
+    m.appendChild(find);
+    menuItem(m, null, _("Automatic"), _("ALICE picks a ready model and moves to the next one at its limit"), () => pick("reset"), !cur.picked);
+    const groups = sxModelChoices(role, all);
+    if (!groups.length) m.appendChild(el("div", "menu-title", _("No model suits this job yet. Add a key under Keys.")));
+    for (const [p, rows] of groups) {
+      m.appendChild(el("div", "menu-title", provLabel(p)));
+      for (const x of rows) menuItem(m, null, x.model, x.ok ? "" : x.status, () => pick(x.ref), cur.picked && cur.ref === x.ref);
+    }
+    find.addEventListener("input", () => {
+      const q = find.value.trim().toLowerCase();
+      $$(".mi", m).forEach((b) => { b.hidden = !!q && !b.textContent.toLowerCase().includes(q); });
+      $$(".menu-title", m).forEach((t, i) => { t.hidden = !!q && i > 0; });
+    });
+    setTimeout(() => find.focus(), 0);
+  }, "right", true);
+}
+// A provider's state: [rank, dot, words].
+function sxProvState(p) {
+  const models = p.models || [];
+  if (p.hidden) return [4, "off", _("hidden, left out of the automatic choice and the model menu")];
+  if (p.enabled && !models.length && p.error) return [2, "bad", _("the models aren't answering: {error}", { error: p.error.slice(0, 200) })];
+  if (p.enabled && models.length) {
+    const on = models.filter((x) => !x.hidden && !x.retired).length;
+    return [1, "ok", _("{shown}/{total} models on", { shown: on, total: models.length })];
+  }
+  if (p.enabled) return [2, "off", _("no model")];
+  return [3, "off", p.name === "chatgpt" ? _("not signed in") : _("no {key}", { key: p.key || _("key") })];
+}
+
+SX_DRAW.models = async () => {
+  const [models, all0] = await Promise.all([api("/api/models"), api("/api/models/all")]);
+  const all = all0 || { providers: [] };
+  const page = sxPage(_("Models"), _("ALICE picks a free model for each job and moves to the next one when one hits its limit. You can pick one yourself for any job."));
+
+  const jobs = sxSection(page, _("What each job uses"));
+  const retired = Object.fromEntries((all.retired || []).map((x) => [x.role, x]));
+  for (const [role, name, about] of SX_ROLES) {
+    const cur = sxModelNow(role, models, all);
+    const gone = retired[role];
+    const pick = sxPick(cur.ref ? shortModel(cur.ref) : _("no model"), gone ? _("no longer offered") : cur.picked ? _("your pick") : _("automatic"),
+      (b) => sxModelMenu(b, role, models, all), _("{role}: {model}. Change", { role: name, model: cur.ref ? shortModel(cur.ref) : _("no model") }));
+    pick.title = cur.ref || "";
+    jobs.appendChild(sxLine(name, about, pick, { state: gone ? "warn" : "" }));
+    if (gone) {
+      // the pick its provider retired: say so under it and offer the replacement in one press
+      const fix = el("div", "sx-fix");
+      fix.appendChild(sxNote(_("{role}: {model} is no longer offered by its provider.", { role: name, model: shortModel(gone.ref) }), "warn"));
+      fix.appendChild(sxActions(
+        gone.suggest && sxBtn(_("Use {model}", { model: shortModel(gone.suggest) }), async () => { await pinModel(gone.suggest, role); sxRedraw(); }, "p"),
+        sxBtn(_("Back to automatic"), async () => { await pinModel("reset", role); sxRedraw(); })));
+      jobs.appendChild(fix);
+    }
+  }
+
+  const effort = sxSection(page, _("Effort"));
+  effort.appendChild(sxLine(_("How hard the main model thinks"), (thinkLabel() || ["", ""])[1],
+    sxOptions(thinkOptions().map(([k, [l]]) => [k, l]), S.status.thinking_effective || S.status.thinking, async (v) => { await setThinking(v); sxRedraw(); }),
+    { stack: thinkOptions().length > 4 }));
+
+  // Providers: each one a line with its state; opening it lists its models, each with a switch.
+  const provs = (all.providers || []).slice().sort((a, b) =>
+    (sxProvState(a)[0] - sxProvState(b)[0]) || ((b.models || []).length - (a.models || []).length) || provLabel(a).localeCompare(provLabel(b)));
+  const ready = provs.filter((p) => sxProvState(p)[1] === "ok").length;
+  const prov = sxSection(page, _("Providers"), _("{ready} of {total} ready. Open one to choose which of its models ALICE may use.", { ready, total: provs.length }));
+  const find = sxField(_("Search models"), "", { type: "search" });
+  find.classList.add("sx-find");
+  const list = el("div", "sx-list");
+  prov.append(find, list);
+  const usedFor = (ref) => Object.entries(all.pins || {}).filter(([, r]) => r === ref).map(([role]) => sxRoleName(role));
+  const draw = () => {
+    list.replaceChildren();
+    const q = find.value.trim().toLowerCase();
+    for (const p of provs) {
+      const rows = (p.models || []).filter((x) => !q || x.ref.toLowerCase().includes(q));
+      if (q && !rows.length) continue;
+      const [, dot, words] = sxProvState(p);
+      const open = SX_MODELS.open.has(p.name) || !!q;
+      const toggle = sxBtn(open ? _("Close") : _("Open"), () => {
+        SX_MODELS.open.has(p.name) ? SX_MODELS.open.delete(p.name) : SX_MODELS.open.add(p.name);
+        draw();
+      }, "q");
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      const item = sxItem(provLabel(p), words, [toggle], { dot, off: dot === "off" });
+      list.appendChild(item);
+      if (!open) continue;
+      const body = el("div", "sx-sub");
+      body.appendChild(sxActions(
+        !p.enabled && !p.hidden && sxBtn(p.name === "chatgpt" ? _("Sign in") : _("Add a key"), () => showSettings("apikeys"), "p"),
+        sxBtn(p.hidden ? _("Show") : _("Hide"), async () => { await hideModel(p.name, !p.hidden, provLabel(p)); sxRedraw(); })));
+      for (const x of rows) {
+        const used = usedFor(x.ref);
+        const meta = used.length ? _("Your pick for {jobs}", { jobs: used.join(", ") }) : x.tested ? x.status : x.ok ? _("ready · not measured") : x.status;
+        const q2 = el("span", "sx-quality");
+        q2.title = _("Quality score");
+        q2.appendChild(sxMeter((x.quality || 0) / 100));
+        const sw = sxSwitch(!x.hidden, async () => { await hideModel(x.ref, !x.hidden); sxRedraw(); },
+          _("Use {model} in the automatic choice", { model: x.model }));
+        body.appendChild(sxItem(x.model, meta, [q2, sw], { mono: true, off: x.hidden || x.retired, dot: x.retired ? "warn" : "" }));
+      }
+      list.appendChild(body);
+    }
+    if (!list.children.length) list.appendChild(sxEmpty(_("No matching models.")));
+  };
+  find.addEventListener("input", draw);
+  draw();
+
+  page.appendChild(sxDisclose(_("Advanced: scoring weights and role orders"), (box) => {
+    box.appendChild(sxScores());
+    for (const [role, rows] of Object.entries(models || {})) {
+      const s = sxSection(box, _("{role} order", { role: sxRoleName(role) }));
+      const ol = el("ol", "sx-order");
+      for (const r of rows) {
+        const li = el("li", r.ok ? "is-ok" : "");
+        li.append(sxText("span", "is-mono", r.ref), sxText("span", "sx-order-s", r.status));
+        ol.appendChild(li);
+      }
+      s.appendChild(ol);
+    }
+  }));
+
+  // the page opened with the last known lists; when fresh ones are still being read, show them once they land
+  if (all.refreshing && !SX_MODELS.refetched) {
+    SX_MODELS.refetched = true;
+    sxPoll(page, () => { sxRedraw(); return false; }, 4000);
+  } else if (!all.refreshing) {
+    SX_MODELS.refetched = false;
+  }
+  return page;
+};
+
+/* The scoring: how much each measure counts for a job, and the models in the order they are tried. */
+const SX_METRIC = { zeka: _("Intelligence"), hiz: _("Speed"), tepki: _("First token"), akis: _("Streaming"), baglam: _("Context"), guven: _("Reliability") };
+const SX_FAIL = { quota: _("quota full"), rate_limit: _("rate limit"), network: _("timeout / connection"), server: _("server error"),
+  not_found: _("no model"), auth: _("invalid key"), no_tool: _("didn't call the tool"), bad_args: _("wrong tool parameter"),
+  bad_request: _("refused the request"), unreachable: _("unreachable"), too_large: _("request too large") };
+function sxScores() {
+  const box = el("div", "sx-scores");
+  let data = null, timer = 0;
+  const kTok = (n) => (!n ? "?" : sxTok(n));
+  const save = (body) => api("/api/setup/action", Object.assign({ action: "weights_set", role: SX_MODELS.scoreRole }, body)).then((r) => {
+    if (r && r.ok) { data = r; draw(); return true; }
+    toast((r && r.error) || _("could not save"));
+    return false;
+  });
+  const draw = () => {
+    box.replaceChildren();
+    if (!data) return;
+    const role = SX_MODELS.scoreRole;
+    const s = sxSection(box, _("Scoring"), _("Each model gets a 0-100 score on six measures. Set how much each one matters for a job; the automatic order is built from that, without measuring the models again.")
+      + (data.probed_at ? " " + _("Last measured {when}.", { when: data.probed_at.replace("T", " ") }) : ""));
+    s.appendChild(sxLine(_("Job"), "", sxOptions(SX_ROLES.map(([k, n]) => [k, n]), role, (r) => { SX_MODELS.scoreRole = r; draw(); })));
+    const w = data.weights[role];
+    const keys = Object.keys(data.metrics);
+    const total = () => Object.values(w).reduce((a, b) => a + b, 0) || 1;
+    const shares = [];
+    for (const k of keys) {
+      const range = el("input", "sx-range");
+      range.type = "range";
+      range.min = "0";
+      range.max = "100";
+      range.step = "5";
+      range.value = String(w[k]);
+      const share = sxText("span", "sx-range-v", Math.round((100 * w[k]) / total()) + "%");
+      shares.push([k, share]);
+      range.addEventListener("input", () => {
+        w[k] = Number(range.value);
+        for (const [kk, sp] of shares) sp.textContent = Math.round((100 * w[kk]) / total()) + "%";
+        clearTimeout(timer);
+        timer = setTimeout(() => save({ weights: w }), 400);
+      });
+      const c = el("div", "sx-range-c");
+      c.append(range, share);
+      s.appendChild(sxLine(SX_METRIC[k] || k, data.metrics[k], c));
+    }
+    s.appendChild(sxActions(sxBtn(_("Back to the defaults"), async () => {
+      if (await save({ reset: true })) toast(_("{role} weights back to the defaults", { role: sxRoleName(role) }));
+    })));
+
+    const chain = data.chains[role] || [];
+    const rank = (r) => { const i = chain.indexOf(r.ref); return i < 0 ? 1e6 : i; };
+    const rows = data.rows.filter((r) => r.ok || chain.includes(r.ref)).sort((a, b) => rank(a) - rank(b) || (b.scores[role] || 0) - (a.scores[role] || 0));
+    const t = sxSection(box, _("Order for {role}", { role: sxRoleName(role) }), _("The numbered models are tried in this order. No three from the same provider follow one another, so one quota doesn't stop them all; that is why two close scores can swap places."));
+    if (!rows.length) { t.appendChild(sxEmpty(_("No measurements yet: System → Setup → Measure the free models."))); return; }
+    const table = el("table", "sx-table");
+    const head = el("tr");
+    head.append(sxText("th", "", _("Model")), ...keys.map((k) => sxText("th", "is-num", SX_METRIC[k] || k)), sxText("th", "is-num", _("Score")));
+    table.appendChild(el("thead")).appendChild(head);
+    const tb = table.appendChild(el("tbody"));
+    for (const r of rows.slice(0, 25)) {
+      const pos = chain.indexOf(r.ref);
+      const why = !r.ok ? _("backup: a temporary error in the measurement ({error}); tried after the working models", { error: r.error || "?" })
+        : pos < 0 && r.why ? r.why[role] : "";
+      const tr = el("tr", pos >= 0 ? "is-in" : "");
+      const m = el("td", "sx-table-m");
+      m.append(sxText("span", "is-mono", (pos >= 0 ? pos + 1 + ". " : "") + r.ref.split(":").slice(1).join(":")),
+        sxText("small", "", r.ref.split(":")[0] + (why ? " · " + why : _(" · {latency} s · first token {ttft} s · {tps} tok/s · {context} context",
+          { latency: decimal(Number(r.latency || 0).toFixed(1)), ttft: decimal(Number(r.ttft || 0).toFixed(1)), tps: Math.round(r.tps || 0), context: kTok(r.context) }))));
+      tr.appendChild(m);
+      for (const k of keys) {
+        const v = r.metrics[k];
+        const unmeasured = !r.ok && (k === "hiz" || k === "tepki" || k === "akis");
+        const text = k === "zeka" && !r.known ? "?" : k === "baglam" ? kTok(r.context) : unmeasured || (k === "akis" && !(r.tps > 0)) ? "–" : String(Math.round(v));
+        const td = sxText("td", "is-num", text);
+        if (k === "akis" && !(r.tps > 0)) td.title = _("Couldn't measure it (the answer came in one piece); counted as the middle score (50)");
+        if (k === "baglam") td.title = _("{context} token context → {score} points", { context: kTok(r.context), score: Math.round(v) });
+        if (k === "zeka") td.title = r.arena ? `LMArena: ${r.arena.name} (Elo ${r.arena.elo})`
+          : r.known ? _("Not found on LMArena: estimated from a hand-written table") : _("This model's intelligence score is unknown; the default is 45");
+        if ((k === "tepki" || k === "akis") && r.live_calls) td.title = _("From real use ({n} calls)", { n: r.live_calls });
+        if (k === "guven") td.title = _("Answering in real use without getting stuck or talking nonsense");
+        tr.appendChild(td);
+      }
+      tr.appendChild(sxText("td", "is-num is-total", r.ok ? String(Math.round(r.scores[role] || 0)) : _("fallback")));
+      tb.appendChild(tr);
+    }
+    t.appendChild(table);
+    const failed = data.rows.filter((r) => !r.ok && !chain.includes(r.ref));
+    if (failed.length) {
+      t.appendChild(sxDisclose(_("{n} models failed the measurement and are left out", { n: failed.length }), (b) => {
+        for (const r of failed.sort((a, c) => (c.metrics.zeka || 0) - (a.metrics.zeka || 0))) {
+          const it = sxItem(r.ref, _("intelligence {n} · {why}", { n: r.known ? Math.round(r.metrics.zeka) : "?", why: SX_FAIL[r.error] || r.error || "?" }), [], { mono: true });
+          if (r.error_text) it.title = r.error_text;
+          b.appendChild(it);
+        }
+      }));
+    }
+    t.appendChild(sxNote(_("Intelligence comes from LMArena's ranking of real user votes (estimated when a model isn't there); speed from the measurement; first token and streaming from real calls as you use ALICE; reliability from getting stuck or talking nonsense in real use; context from the catalog, where 8K is 20 points, 32K is 60 and 128K or more is 100.")));
+  };
+  api("/api/models/scores").then((d) => { data = d; draw(); });
+  return box;
+}
+
+/* ================================================================== Voice */
+let sxVoiceAudio = null;
+SX_DRAW.voice = async () => {
+  const d = (await api("/api/voice")) || {};
+  const page = sxPage(_("Voice"), _("ALICE's speaking voice. Listen plays a short sample in that voice (the first time takes a few seconds). The voice you choose applies from the next \"Hey Alice\" in live conversation."));
+  sxSection(page, _("Enroll my voice")).appendChild(sxEnroll());
+  const voices = (d.voices || []).slice().sort((a, b) => (b.name === d.live) - (a.name === d.live));
+  const list = sxSection(page, _("Voices · {n}", { n: voices.length }), d.can_preview ? "" : _("Listening to a sample needs a Gemini key (Connections → Keys)."));
+  for (const v of voices) {
+    const on = v.name === d.live;
+    const listen = sxBtn(_("Listen"), async () => {
+      listen.textContent = _("Making a sample…");
+      const r = await api("/api/voice/preview", { voice: v.name });
+      listen.textContent = _("Listen");
+      if (!r || !r.ok) { toast((r && r.error) || _("could not make a sample")); return; }
+      if (sxVoiceAudio) sxVoiceAudio.pause();
+      sxVoiceAudio = new Audio("data:audio/wav;base64," + r.audio);
+      sxVoiceAudio.play().catch((e) => toast(_("could not play the audio: ") + ((e && e.message) || e)));
+    }, "q");
+    listen.disabled = !d.can_preview;
+    const choose = on ? sxText("span", "sx-mark", _("chosen")) : sxBtn(_("Choose"), async () => {
+      const r = await api("/api/voice/set", { voice: v.name });
+      toast(r && r.ok ? _("{voice} chosen; ALICE speaks with this voice from the next conversation", { voice: v.name }) : _("could not save"));
+      sxRedraw();
+    });
+    list.appendChild(sxItem(v.name, v.desc, [listen, choose], { dot: on ? "ok" : "" }));
+  }
+  if (!voices.length) list.appendChild(sxEmpty(_("No voices to choose from.")));
+  return page;
+};
+/* Enrolling the voice: the sentence to read is shown large and the microphone level live. Recording runs on the computer
+   with the microphone; the page reads its state often while it works and stops when it leaves the screen. */
+const SX_ENROLL_BUSY = ["preparing", "installing", "downloading", "recording", "testing"];
+function sxEnroll() {
+  const box = el("div", "sx-enroll");
+  const act = async (action) => {
+    const r = await api("/api/voice/enroll", { action });
+    if (r && r.ok === false && r.error) toast(r.error);
+    poll();
+  };
+  const b = (label, action, kind) => sxBtn(label, () => act(action), kind);
+  const draw = (s) => {
+    box.replaceChildren();
+    const busy = SX_ENROLL_BUSY.includes(s.state);
+    const prof = s.profile;
+    if (!busy) {
+      if (prof) {
+        box.appendChild(sxLine(_("Your voice is enrolled"), _("{n} sentences · threshold {threshold} · consistency {consistency}. ALICE answers \"Alice\" only in your voice.",
+          { n: prof.samples, threshold: Number(prof.threshold).toFixed(2), consistency: Number(prof.consistency).toFixed(2) }), sxDot("ok")));
+        // deletes the voiceprint: ALICE then answers everyone's voice again
+        const del = b(_("Delete my voiceprint"), "remove", "d");
+        del.title = _("ALICE answers everyone's voice again until you enroll again.");
+        box.appendChild(sxActions(b(_("Try"), "test"), b(_("Enroll again"), "start"), del));
+      } else {
+        box.appendChild(sxLine(_("Not enrolled"), _("Takes about a minute. Read the way you talk on Discord or in a game."),
+          !s.available ? b(_("Install what's needed"), "install", "p") : b(_("Enroll my voice"), "start", "p")));
+      }
+      if (!s.available) box.appendChild(sxNote(_("The voice recognition package (sherpa-onnx) isn't installed; \"Install what's needed\" installs it once.")));
+      else if (!s.model) box.appendChild(sxNote(_("The voice recognition model downloads the first time (~40 MB).")));
+    }
+    if (busy) {
+      const steps = el("div", "sx-steps");
+      for (let i = 1; i <= (s.total || 0); i++) {
+        steps.appendChild(el("i", i < s.step || (i === s.step && s.state === "testing") ? "is-done" : i === s.step && s.state === "recording" ? "is-on" : ""));
+      }
+      if (s.state === "recording") {
+        box.append(steps, sxText("p", "sx-enroll-n", _("{step} of {total} · read this sentence aloud", { step: s.step, total: s.total })),
+          sxText("p", "sx-enroll-say", "“" + s.sentence + "”"));
+      } else if (s.state === "testing") {
+        box.append(steps, sxText("p", "sx-enroll-say is-small", _("Now say a sentence of your own and let's try it.")));
+      }
+      if (s.state === "recording" || s.state === "testing") {
+        const status = s.got ? s.got
+          : s.hearing ? _("Listening… {secs} s. It takes the sentence by itself when you stop; if you're done, press \"Done reading\".", { secs: decimal(Number(s.took || 0).toFixed(1)) })
+          : (s.message === "oku" ? _("listening, read it aloud") : s.message || "") + (s.left ? " (" + _("{secs} s", { secs: s.left }) + ")" : "");
+        box.append(sxMeter(s.level || 0), sxText("p", "sx-enroll-st" + (s.got ? " is-got" : s.hearing ? " is-on" : ""), status));
+      } else {
+        box.appendChild(sxText("p", "sx-enroll-say is-small", s.message || "…"));
+        if (s.state === "downloading" && s.progress != null) box.append(sxMeter(s.progress), sxText("p", "sx-enroll-st", Math.round(s.progress * 100) + "%"));
+        else box.appendChild(sxMeter(0, true));
+      }
+      box.appendChild(sxActions(
+        (s.state === "recording" || s.state === "testing") && !s.got && b(_("Done reading"), "done", "p"),
+        s.state === "recording" && !s.got && b(_("Skip this sentence"), "skip"),
+        b(_("Cancel"), "cancel", "q")));
+    } else if (s.state === "done" && s.result) {
+      const r = s.result;
+      const msg = r.score == null ? s.message
+        : (r.recognized ? _("Test: recognized you. Similarity {score}, threshold {threshold}.") : _("Test: didn't recognize you. Similarity {score}, threshold {threshold}."))
+          .replace("{score}", Number(r.score).toFixed(2)).replace("{threshold}", Number(r.threshold).toFixed(2));
+      box.appendChild(sxNote(msg, r.recognized === false ? "bad" : ""));
+      if (r.recognized === false || r.noisy) box.appendChild(sxNote(_("The recordings didn't sound much alike or the test didn't match: enroll again at a quiet moment, at the same distance from the microphone.")));
+    } else if ((s.state === "error" || s.state === "cancelled" || s.message) && s.state !== "done") {
+      box.appendChild(sxNote(s.message || "", s.state === "error" ? "bad" : ""));
+    }
+    return busy;
+  };
+  let shown = false, timer = 0;
+  function poll() {
+    clearTimeout(timer);
+    api("/api/voice/enroll").then((s) => {
+      if (!s || (shown && !box.isConnected)) return;
+      shown = true;
+      if (draw(s)) timer = setTimeout(poll, 150);
+    });
+  }
+  poll();
+  return box;
+}
+
+/* ================================================================== Assistant */
+// Why KAIROS put a wake-up off: an English code from kairos.py, shown in the interface language. An older state file may
+// still hold a Turkish reason; that one is shown as it is.
+const SX_MODE_NAMES = { auto: _("Automatic"), normal: _("Normal"), dev: _("Development"), flight: _("Flight"), quiet: _("Quiet") };
+function kairosReason(why) {
+  if (why === "quiet_hours") return _("quiet hours");
+  if (why === "daily_limit") return _("daily limit");
+  if (why === "token_limit") return _("daily token limit");
+  if (why.startsWith("mode:")) return _("mode: {mode}", { mode: SX_MODE_NAMES[why.slice(5)] || why.slice(5) });
+  return why;
+}
+// Why a wake-up ran and how it ended (alice/kairos.py view(): history[].reason and history[].error are codes). A wake-up with
+// no summary and no error was a quiet look: KAIROS found nothing worth telling, so it says so instead of a blank line.
+function kairosWake(h) {
+  const why = { scheduled: _("on schedule"), signal: _("something changed"), forced: _("woken by hand") }[h.reason] || "";
+  const err = !h.error ? "" : h.error === "timeout" ? _("took too long") : h.error === "token_limit" ? _("hit the token limit")
+    : h.error === "stuck" ? _("got stuck") : String(h.error).startsWith("error:") ? _("error: {text}", { text: String(h.error).slice(6).trim() }) : String(h.error);
+  const what = h.summary || (err ? "" : h.signals ? _("looked at {n} new things, nothing worth telling", { n: h.signals }) : _("looked around, nothing worth telling"));
+  const told = (h.notified || []).filter((n) => n && n.title).map((n) => (n.delivered === false
+    ? _("couldn't tell you: {title}", { title: n.title }) : _("told you: {title}", { title: n.title })));
+  return [why, what, ...told, err, h.tokens ? _("{n} tokens", { n: h.tokens < 1000 ? String(h.tokens) : sxTok(h.tokens) }) : "",
+    h.sleep ? _("chose to wake in {m} min", { m: h.sleep }) : ""].filter(Boolean).join(" · ");
+}
+const KAIROS_SOURCES = { calendar: _("calendar"), mail: _("email"), github: "GitHub", memory: _("memory"), web: _("web") };
+/* KAIROS: the background watch. On or off, what it is doing and when it wakes next, wake it now, where it looks, and its
+   last wake-ups. How KAIROS works is alice/kairos.py's; this shows what /api/kairos returns. */
+function kairosBlock(page) {
+  const sec = sxSection(page, "KAIROS", _("ALICE wakes at intervals it picks and keeps an eye on things; it tells you only when something is really useful. It only reads and changes nothing."));
+  const box = el("div");
+  sec.appendChild(box);
+  const draw = (k) => {
+    box.replaceChildren();
+    if (!k) { box.appendChild(sxNote(_("Could not read the status."), "bad")); return; }
+    box.appendChild(sxLine(_("Watch"), "", sxSwitch(!!k.enabled, async (on) => {
+      const r = await api("/api/kairos", { action: on ? "on" : "off" });
+      if (!r || !r.ok) return false;
+      toast("KAIROS " + (on ? _("turned on") : _("turned off")));
+      draw(r);
+    })));
+    const now = !k.enabled ? _("While off, ALICE works only when you ask")
+      : k.core_running === false ? _("The core isn't running, so nothing wakes KAIROS. Start it on the Core page.")
+      : k.running ? _("Awake now") : k.forced ? _("Wakes on the core's next tick") : k.next ? _("Next wake {time}", { time: sxWhen(k.next) }) : _("First wake within a few minutes");
+    const facts = [k.last ? _("last {time}", { time: sxWhen(k.last) }) : "",
+      k.daily_wakes ? _("{n} of {max} wakes today", { n: k.wakes || 0, max: k.daily_wakes }) : _("{n} wakes today", { n: k.wakes || 0 }),
+      k.daily_tokens ? _("{n} of {max} tokens", { n: k.tokens ? sxTok(k.tokens) : "0", max: sxTok(k.daily_tokens) }) : "",
+      k.skipped ? _("last postponed: {why}", { why: kairosReason(k.skipped) }) : ""].filter(Boolean).join(" · ");
+    const wake = sxBtn(_("Wake now"), async () => {
+      const r = await api("/api/kairos", { action: "wake" });
+      if (r && r.ok) { toast(_("KAIROS will wake on the core's next tick")); draw(r); }
+      else if (r && r.reason === "off") { toast(_("KAIROS is off; turn it on first")); draw(r); }
+    });
+    wake.disabled = !k.enabled;
+    const warn = k.enabled && k.core_running === false;
+    box.appendChild(sxLine(now, k.enabled ? facts : "", k.enabled && warn ? sxBtn(_("Open Core"), () => showSettings("system")) : wake, { state: warn ? "warn" : "" }));
+    if (k.sources && k.sources.length) box.appendChild(sxLine(_("Looks at"), k.sources.map((x) => KAIROS_SOURCES[x] || x).join(", ")));
+    if ((k.history || []).length) {
+      const h = el("ol", "sx-log");
+      for (const w of k.history) {
+        const li = el("li", w.error ? "is-warn" : "");
+        li.append(sxText("time", "", sxWhen(w.ts)), sxText("span", "", kairosWake(w)));
+        h.appendChild(li);
+      }
+      box.append(sxText("h3", "sx-sub-t", _("Last wake-ups")), h);
+    }
+  };
+  api("/api/kairos").then(draw).catch(() => draw(null));
+}
+
+SX_DRAW.assistant = async () => {
+  const d = (await api("/api/assistant")) || {};
+  const v = d.settings || {};
+  const page = sxPage(_("Assistant"), _("How careful ALICE is, how far one answer may go, and how it greets you. Whether features work is on the Health page."));
+  const set = async (section, key, value, label) => {
+    const r = await api("/api/assistant/set", { section, key, value });
+    toast(r && r.ok ? _("{name} saved", { name: label }) : _("could not save"));
+    return !!(r && r.ok);
+  };
+  const onOff = (section, key, label) => sxSwitch(v[section + "." + key] !== false, (on) => set(section, key, on, label).then((ok) => ok || false));
+  // a number that also takes a value of your own; the server accepts any whole number in its range
+  const own = (section, key, label, presets, fallback, min, max) => sxNumber(presets, String(v[section + "." + key] ?? fallback),
+    (x) => set(section, key, Number(x), label), { label, min, max });
+
+  const safety = sxSection(page, _("Safety"));
+  safety.append(
+    sxLine(_("Command sandbox"), _("Automatic: in a turn that read outside content (web, email), commands run in a sandbox that can't write outside the project"),
+      sxOptions([["off", _("Off")], ["auto", _("Automatic")], ["on", _("Always")]], v["agent.sandbox"] || "auto", (x) => set("agent", "sandbox", x, _("Command sandbox")))),
+    sxLine(_("Prompt injection guard"), _("In a turn that read outside content, commands and sending messages need approval"),
+      onOff("agent", "taint_guard", _("Prompt injection guard"))),
+    sxLine(_("Google search"), _("web_search tries Google (Gemini) first, DuckDuckGo when the quota runs out"),
+      onOff("agent", "search_grounding", _("Google search"))));
+
+  const limits = sxSection(page, _("Limits"));
+  limits.append(
+    sxLine(_("Turn token budget"), _("The most tokens one request may spend (cache excluded); past it the turn stops, \"continue\" resumes it"),
+      own("agent", "turn_token_budget", _("Turn token budget"),
+        [["0", _("Unlimited")], ["200000", "200K"], ["500000", "500K"], ["1000000", "1M"], ["2000000", "2M"]], 0, 10000, 20000000), { stack: true }),
+    sxLine(_("Step limit"), _("Tool steps one answer in a chat may take before it stops and asks you to continue"),
+      own("agent", "max_steps", _("Step limit"), [["80", "80"], ["150", "150"], ["300", "300"], ["500", "500"]], 80, 10, 2000), { stack: true }),
+    sxLine(_("Task step limit"), _("Tool steps a background task may take; the turn token budget still applies"),
+      own("agent", "session_max_steps", _("Task step limit"), [["200", "200"], ["400", "400"], ["800", "800"], ["1500", "1500"]], 400, 20, 10000), { stack: true }));
+
+  const greet = sxSection(page, _("Welcome and notifications"));
+  greet.append(
+    sxLine(_("Welcome back"), _("After a long absence, a short spoken briefing with follow-ups, calendar and email"), onOff("greeting", "enabled", _("Welcome back"))),
+    sxLine(_("Time away"), _("Coming back after this many minutes away counts as a return"),
+      own("greeting", "away_minutes", _("Time away"), [["60", "60"], ["90", "90"], ["120", "120"], ["180", "180"]], 90, 5, 1440), { stack: true }),
+    sxLine(_("Email notifications"), _("Tell me when an important new email arrives"), onOff("gmail", "notify", _("Email notifications"))));
+
+  const buddy = sxSection(page, "BUDDY");
+  buddy.append(
+    sxLine("BUDDY", _("The little companion next to the chat box; talking feeds it, petting cheers it up"),
+      sxSwitch(v["buddy.enabled"] !== false, async (on) => {
+        const ok = await set("buddy", "enabled", on, "BUDDY");
+        if (!ok) return false;
+        if (on && window.buddyShow) window.buddyShow();
+        else if (window.buddyRefresh) setTimeout(window.buddyRefresh, 300);
+      })),
+    sxLine(_("BUDDY comments"), _("Let it make a short side comment on conversations now and then"), onOff("buddy", "chatter", _("BUDDY comments"))));
+
+  kairosBlock(page);
+
+  const rules = sxSection(page, _("Permission rules"), _("Added when you choose \"Always allow in this project\" on an approval card."));
+  for (const r of d.rules || []) {
+    const kind = r.kind === "allow" ? _("allow") : r.kind === "deny" ? _("deny") : _("ask");
+    const where = r.source === "project" ? _("this project (.alice/permissions.toml)") : _("config.toml (edit the file)");
+    const item = sxItem(r.rule, kind + " · " + where + (r.untrusted ? _(" · not approved, not applied") : ""), [
+      r.untrusted && (() => {
+        const t = sxBtn(_("Approve"), async () => { if (await sxCall("/api/assistant/action", { action: "rules_trust" })) sxRedraw(); });
+        t.title = _("This rule file was written or changed outside ALICE (e.g. a cloned repository). It applies once you approve it.");
+        return t;
+      })(),
+      r.source === "project" && sxBtn(_("Delete"), async () => {
+        if (await sxCall("/api/assistant/action", { action: "rule_delete", kind: r.kind, rule: r.rule })) item.remove();
+      }, "d"),
+    ], { mono: true, dot: r.untrusted ? "warn" : "" });
+    rules.appendChild(item);
+  }
+  if (!(d.rules || []).length) rules.appendChild(sxEmpty(_("No rules yet.")));
+
+  const skills = sxSection(page, _("Skills and subagents"), _("Each description is the one written in that skill's or subagent's own file, in the language it was written in."));
+  const items = [...(d.skills || []).map((x) => [_("skill"), x]), ...(d.agents || []).map((x) => [_("subagent"), x])];
+  for (const [kind, x] of items) {
+    const it = sxItem(x.name, x.description ? kind + " · " + x.description : kind);
+    it.title = x.path || "";
+    skills.appendChild(it);
+  }
+  if (!items.length) skills.appendChild(sxEmpty(_("None. Add them with ~/.alice/skills/<name>/SKILL.md and ~/.alice/agents/<name>.md (README: skill example).")));
+  return page;
+};
+
+/* ================================================================== Tools */
+const SX_TOOL_CATS = [
+  [_("Files and code"), /^(read_file|write_file|edit_file|multi_edit|list_dir|glob|grep|file_ops|notebook_edit|apply_patch|git|github|find_files)$/],
+  [_("Command"), /^(run_command|process_output|process_stop|blender|sandbox)/],
+  ["Web", /^(web_|http_request|browser)/],
+  [_("Computer and screen"), /^(computer|windows|ui_|clipboard|reflex|system_info|process_list|process_kill|pc|screen|vision)/],
+  [_("Agents and plans"), /^(todo|task|team|council|run_plan|ask_user|skill|load_tools|project|agent)/],
+  [_("Memory and automation"), /^(memory|feedback|rules|schedule|feeds|notes|report|metrics|action_log|weather)/],
+  [_("Home, phone, media"), /^(wifi|android|tv|samsung|media|youtube|spotify|discord|steam|phone|modem|home|whatsapp|gmail|calendar)/],
+  [_("Games and flight"), /^(flight|dcs|war|sim|game)/],
+];
+const SX_RISK = { read: _("reads"), write: _("writes"), exec: _("runs commands"), computer: _("uses the screen"), network: _("uses the network"), send: _("sends out"), danger: _("dangerous") };
+function sxToolCat(name) {
+  if (name.startsWith("mcp__")) return _("MCP tools");
+  for (const [c, re] of SX_TOOL_CATS) if (re.test(name)) return c;
+  return _("Other");
+}
+SX_DRAW.tools = async () => {
+  const r = await api("/api/tools");
+  const tools = Array.isArray(r) ? r : [];
+  const page = sxPage(_("Tools"), _("ALICE can use {n} tools. You can add MCP servers under [mcp.servers] in config.toml.", { n: tools.length }));
+  // a tool's description is the one ALICE itself reads when it picks a tool, so it is in English in every language
+  if (window.ALICE_LANG !== "en") page.appendChild(sxNote(_("Each description is the one ALICE reads when it picks a tool, so it is in English.")));
+  const cats = [...SX_TOOL_CATS.map(([c]) => c), _("MCP tools"), _("Other")].filter((c) => tools.some((t) => sxToolCat(t.name) === c));
+  const bar = el("div", "sx-bar");
+  const find = sxField(_("Search tools"), "", { type: "search" });
+  const cat = sxSelect([["", _("All kinds ({n})", { n: tools.length })], ...cats.map((c) => [c, `${c} (${tools.filter((t) => sxToolCat(t.name) === c).length})`])], "", () => draw(), _("Kind"));
+  bar.append(find, cat);
+  page.appendChild(bar);
+  const box = el("div");
+  page.appendChild(box);
+  const item = (t, name) => {
+    const risk = sxText("span", "sx-risk is-" + t.risk, SX_RISK[t.risk] || t.risk);
+    const it = sxItem(name, t.description || "", [risk], { mono: true });
+    it.title = name === t.name ? t.description || "" : t.name + ": " + (t.description || "");
+    return it;
+  };
+  const draw = () => {
+    box.replaceChildren();
+    const q = find.value.toLowerCase();
+    const rows = tools.filter((t) => (!cat.value || sxToolCat(t.name) === cat.value) && (!q || (t.name + " " + (t.description || "")).toLowerCase().includes(q)));
+    const groups = new Map();
+    for (const t of rows) { const c = sxToolCat(t.name); if (!groups.has(c)) groups.set(c, []); groups.get(c).push(t); }
+    for (const [c, list] of groups) {
+      const s = sxSection(box, `${c} · ${list.length}`);
+      if (c === _("MCP tools") && list.length > 6) {
+        // many MCP tools: one fold per server
+        const byServer = new Map();
+        for (const t of list) {
+          const parts = t.name.split("__");
+          const srv = parts.length >= 3 ? parts[1] : "mcp";
+          if (!byServer.has(srv)) byServer.set(srv, []);
+          byServer.get(srv).push(t);
+        }
+        for (const [srv, srvTools] of byServer) {
+          s.appendChild(sxDisclose(_("{server} ({n} tools)", { server: srv, n: srvTools.length }),
+            (b) => { for (const t of srvTools) b.appendChild(item(t, t.name.replace(/^mcp__.*?__/, ""))); }, !!q || cat.value === _("MCP tools")));
+        }
+      } else {
+        for (const t of list) s.appendChild(item(t, t.name));
+      }
+    }
+    if (!rows.length) box.appendChild(sxEmpty(_("No matching tools.")));
+  };
+  find.addEventListener("input", draw);
+  draw();
+  setTimeout(() => find.focus(), 0);
+  return page;
+};
+
+/* ================================================================== Shortcuts */
+// On a Mac the Ctrl key is shown as ⌘.
+const IS_MAC = /Mac|iPhone|iPad/.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || "");
+const macKeys = (k) => (IS_MAC ? k.replace(/\bCtrl\b/g, "⌘") : k);
+const SHORTCUTS = [
+  ["Ctrl+K", _("Command palette")], ["Ctrl+J", _("Side panel (plan, changes, context)")], ["Ctrl+O", _("Expand/collapse tool details")],
+  ["Ctrl+,", _("Settings")], ["Enter", _("Send (queues it while working)")], ["Shift+Enter", _("New line")],
+  ["Ctrl + / Ctrl −", _("Zoom the interface in / out (Ctrl+0 resets)")], ["Ctrl+Shift+E", _("Widen / narrow the chat")],
+  ["↑ / ↓", _("Bring back earlier messages (when the box is empty)")], ["Esc", _("Stop / close the menu")],
+  ["1 / 2 / 3", _("Answer the permission card: allow / always allow / deny")], ["Shift+Tab", _("Change the permission mode")],
+  ["Ctrl+B", _("Sidebar")], ["Ctrl+Shift+O", _("New chat")], ["Ctrl+V", _("Paste an image")],
+];
+SX_DRAW.keys = async () => {
+  const page = sxPage(_("Shortcuts"), _("Keys that work anywhere in ALICE, and the commands you can type after a slash in the message box."));
+  const kb = sxSection(page, _("Keyboard"));
+  for (const [k, v] of SHORTCUTS) kb.appendChild(sxLine(v, "", sxKeys(macKeys(k))));
+  const cmds = sxSection(page, _("Slash commands"));
+  for (const c of S.commands || []) cmds.appendChild(sxItem("/" + c.name, (c.description || "") + (c.kind === "custom" ? _(" (custom)") : ""), [], { mono: true }));
+  if (!(S.commands || []).length) cmds.appendChild(sxEmpty(_("No commands.")));
+  return page;
+};

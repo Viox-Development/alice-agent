@@ -144,7 +144,7 @@ def test_the_language_action_accepts_any_listed_language(locales, monkeypatch):
     assert panel.action("lang", {"lang": "xx"})["ok"] is False
 
 
-@pytest.mark.parametrize("name", ["ui.js", "wizard.js"])
+@pytest.mark.parametrize("name", ["settings-alice.js", "wizard.js"])
 def test_the_pickers_use_the_list(name):
     src = (STATIC / name).read_text(encoding="utf-8")
     assert "ALICE_LANGUAGES" in src and '["tr", "Türkçe"]' not in src
