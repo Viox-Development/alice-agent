@@ -1,0 +1,154 @@
+"""#1095: the numbers on Settings > Assistant take a value of your own as well as the presets. The server keeps
+accepting only what it knows: the presets, or a whole number inside the setting's range."""
+
+import json
+import shutil
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from alice.app.server import STATIC, AppState
+
+
+@pytest.fixture
+def state(monkeypatch):
+    written: list[tuple] = []
+    monkeypatch.setattr("alice.config.set_config_value", lambda *a: written.append(a))
+    fake = SimpleNamespace(
+        cfg=SimpleNamespace(data={}),
+        ASSISTANT_SETTINGS=AppState.ASSISTANT_SETTINGS,
+        ASSISTANT_RANGES=AppState.ASSISTANT_RANGES,
+        written=written,
+    )
+    return fake
+
+
+def put(state, section, key, value):
+    return AppState.assistant_set(state, section, key, value)  # type: ignore[arg-type]
+
+
+def test_presets_still_go_through(state):
+    assert put(state, "agent", "max_steps", 150)
+    assert put(state, "agent", "turn_token_budget", 0)
+    assert put(state, "agent", "sandbox", "auto")
+    assert put(state, "buddy", "enabled", False)
+    assert state.cfg.data["agent"]["max_steps"] == 150
+
+
+@pytest.mark.parametrize(
+    ("section", "key", "value"),
+    [
+        ("agent", "max_steps", 120),
+        ("agent", "session_max_steps", 1000),
+        ("agent", "turn_token_budget", 750_000),
+        ("greeting", "away_minutes", 45),
+    ],
+)
+def test_a_whole_number_inside_the_range_is_saved(state, section, key, value):
+    assert put(state, section, key, value)
+    assert state.cfg.data[section][key] == value
+    assert state.written[-1] == (section, key, value)
+
+
+@pytest.mark.parametrize(
+    ("section", "key", "value"),
+    [
+        ("agent", "max_steps", 5),
+        ("agent", "max_steps", 100_000),
+        ("agent", "max_steps", 120.5),
+        ("agent", "max_steps", "120"),
+        ("agent", "max_steps", True),
+        ("greeting", "away_minutes", 0),
+        ("agent", "turn_token_budget", 1),
+        ("agent", "sandbox", "maybe"),
+        ("buddy", "enabled", 1),
+        ("nope", "x", 1),
+    ],
+)
+def test_anything_else_is_refused(state, section, key, value):
+    assert not put(state, section, key, value)
+    assert not state.written
+
+
+def test_every_range_belongs_to_a_number_setting_and_holds_its_presets():
+    for (section, key), (low, high) in AppState.ASSISTANT_RANGES.items():
+        presets = AppState.ASSISTANT_SETTINGS[(section, key)]
+        assert all(type(p) is int for p in presets)
+        assert all(p == 0 or low <= p <= high for p in presets), (section, key)
+
+
+UI = (STATIC / "ui.js").read_text(encoding="utf-8")
+JS = (STATIC / "settings.js").read_text(encoding="utf-8")
+
+
+def test_the_page_offers_the_same_ranges_as_the_server():
+    page = UI[UI.index("function assistantPane") : UI.index("kairosBlock(pane);", UI.index("function assistantPane"))]
+    for (section, key), (low, high) in AppState.ASSISTANT_RANGES.items():
+        i = page.index(f'own("{section}", "{key}"')
+        call = page[i : page.index("))", i)]
+        assert call.rstrip().endswith(f"{low}, {high}"), (key, call[-40:])
+
+
+NODE = shutil.which("node")
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_a_value_of_your_own_is_saved_only_when_it_fits():
+    def part(start, end):
+        i = JS.index(start)
+        return JS[i : JS.index(end, i) + len(end)]
+
+    code = (
+        """
+class El {
+  constructor(tag, cls, text) { this.tag = tag; this.className = cls || ""; this.attrs = {}; this.children = []; this.listeners = {};
+    this.textContent = text || ""; this.hidden = false; this.value = ""; this.title = ""; this.dataset = {}; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  removeAttribute(k) { delete this.attrs[k]; }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  hasAttribute(k) { return k in this.attrs; }
+  addEventListener(t, f) { this.listeners[t] = f; }
+  appendChild(c) { this.children.push(c); return c; }
+  replaceChildren(...c) { this.children = c; }
+  focus() {}
+}
+function el(tag, cls, text) { return new El(tag, cls, text); }
+function _(s, v) { return s.replace(/\\{(\\w+)\\}/g, (m, k) => v[k]); }
+function requestAnimationFrame() {}
+function stThumb() {}
+function stSwitch() { throw new Error("no switch here"); }
+"""
+        + part("function segmented(options, value, onPick) {", "\n  return seg;\n}")
+        + part("function stChoice(options, value, onPick, o) {", "\n  return wrap;\n}")
+        + """
+const got = [];
+const w = stChoice([["80", "80"], ["150", "150"]], "120", (v) => got.push(v), { label: "Step limit", min: 10, max: 2000 });
+const [seg, field] = w.children;
+const radios = seg.children.filter((x) => x.attrs.role === "radio");
+const out = { startCustom: radios.map((r) => r.attrs["aria-checked"]), shown: !field.hidden, value: field.value,
+  label: seg.attrs["aria-label"] };
+field.value = "5"; field.listeners.change();
+out.bad = field.attrs["aria-invalid"];
+field.value = "12.5"; field.listeners.change();
+field.value = "300"; field.listeners.change();
+out.ok = field.attrs["aria-invalid"] || "none";
+radios[1].listeners.click();
+out.afterPreset = field.hidden;
+const w2 = stChoice([["80", "80"], ["150", "150"]], "80", (v) => got.push(v), { label: "x", min: 10, max: 2000 });
+out.presetHidden = w2.children[1].hidden;
+w2.children[0].children.filter((x) => x.attrs.role === "radio")[2].listeners.click();
+out.customOpens = !w2.children[1].hidden;
+out.got = got;
+console.log(JSON.stringify(out));
+"""
+    )
+    r = subprocess.run([str(NODE), "-e", code], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert r.returncode == 0, r.stderr
+    o = json.loads(r.stdout)
+    assert o["startCustom"] == ["false", "false", "true"] and o["shown"] and o["value"] == "120"
+    assert o["label"] == "Step limit"
+    assert o["bad"] == "true" and o["ok"] == "none"
+    assert o["afterPreset"] is True and o["presetHidden"] is True and o["customOpens"] is True
+    # 5 and 12.5 are refused, 300 is saved, then the preset 150
+    assert o["got"] == ["300", "150"]

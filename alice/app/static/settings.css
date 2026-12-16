@@ -90,3 +90,13 @@
   .st-scrim, #setDlg { animation: none; }
   #setRows .btn:active { transform: none; }
 }
+
+/* A choice of presets with a number of your own beside it (stChoice) */
+.st-choice { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.st-choice .st-num { width: 116px; }
+.st-choice .st-num[aria-invalid="true"] { border-color: var(--at-red); box-shadow: 0 0 0 3px color-mix(in oklab, var(--at-red) 22%, transparent); }
+
+/* Buttons that act on one row, a small note under a heading, a rule or a path written as code */
+#setRows .st-acts { display: inline-flex; gap: var(--at-s-2); flex-wrap: wrap; justify-content: flex-end; }
+#setRows .st-page > p.st-note { font-size: var(--at-fs-small); color: var(--at-text-2); margin-top: 0; }
+#setRows .at-row-t .at-mono { word-break: break-all; }

@@ -1126,13 +1126,14 @@ function kairosReason(why) {
   if (why.startsWith("mode:")) return _("mode: {mode}", { mode: why.slice(5) });
   return why;
 }
-/* KAIROS: background watch. On/off, the next wake-up, wake now and a summary of the last wake-ups. */
+/* KAIROS: background watch. On/off, the next wake-up, wake now and the last wake-ups, each a row of one group. How KAIROS
+   works is alice/kairos.py's; this only shows what /api/kairos returns. */
 function kairosBlock(pane) {
-  const box = el("div");
+  const box = el("div", "at-group st-kairos");
   pane.append(el("div", "sec", _("KAIROS · background watch")), box);
   const when = (ts) => new Date(ts * 1000).toLocaleString(ALICE_LOCALE, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   const draw = (k) => {
-    if (!k) { box.replaceChildren(el("p", "", _("Could not read the status."))); return; }
+    if (!k) { box.replaceChildren(setRow(_("Status"), _("Could not read the status."))); return; }
     const wake = el("button", "btn", _("Wake now"));
     wake.disabled = !k.enabled;
     wake.addEventListener("click", () => api("/api/kairos", { action: "wake" }).then((r) => {
@@ -1147,15 +1148,9 @@ function kairosBlock(pane) {
         segmented([["1", _("On")], ["0", _("Off")]], k.enabled ? "1" : "0",
           (x) => api("/api/kairos", { action: x === "1" ? "on" : "off" }).then((r) => { if (r && r.ok) { toast("KAIROS " + (x === "1" ? _("turned on") : _("turned off"))); draw(r); } }))),
       setRow(_("Status"), sub, wake));
-    const hist = el("div", "kairos-hist");
     for (const h of k.history || []) {
-      const row = el("div", "list-row");
-      const l = el("span", "l");
-      l.append(el("b", "", when(h.ts)), el("small", "", (h.summary || "") + (h.sleep ? _(" · chose to wake in {m} min", { m: h.sleep }) : "")));
-      row.appendChild(l);
-      hist.appendChild(row);
+      box.appendChild(setRow(when(h.ts), (h.summary || "") + (h.sleep ? _(" · chose to wake in {m} min", { m: h.sleep }) : "")));
     }
-    if ((k.history || []).length) box.appendChild(hist);
   };
   api("/api/kairos").then(draw).catch(() => draw(null));
 }
@@ -1167,107 +1162,98 @@ function assistantPane(pane, data) {
     api("/api/assistant/set", { section, key, value }).then((r) => toast(r && r.ok ? _("{name} saved", { name: label }) : _("could not save")));
   const onOff = (section, key, label) => segmented([["1", _("On")], ["0", _("Off")]], v[section + "." + key] === false ? "0" : "1",
     (x) => set(section, key, x === "1", label));
+  // A number that also takes a value of your own (#1095); the server accepts any whole number in its range.
+  const own = (section, key, label, presets, fallback, min, max) => stChoice(presets, String(v[section + "." + key] ?? fallback),
+    (x) => set(section, key, Number(x), label), { label: label, min: min, max: max });
   pane.append(el("h2", "", _("Assistant")),
-    el("p", "", _("Security, search, welcome and notification settings. Whether features work is in the Health tab.")));
-  pane.appendChild(el("div", "sec", _("Settings")));
-  pane.append(
+    el("p", "", _("How careful ALICE is, how far one answer may go, and how it greets you. Whether features work is on the Health page.")));
+  pane.append(el("div", "sec", _("Safety")),
     setRow(_("Command sandbox"), _("Automatic: in a turn that read outside content (web, email), commands run in a sandbox that can't write outside the project"),
       segmented([["off", _("Off")], ["auto", _("Automatic")], ["on", _("Always")]], v["agent.sandbox"] || "auto",
-        (x) => set("agent", "sandbox", x, "Sandbox"))),
+        (x) => set("agent", "sandbox", x, _("Command sandbox")))),
     setRow(_("Prompt injection guard"), _("In a turn that read outside content, commands and sending messages need approval"),
-      onOff("agent", "taint_guard", _("Guard"))),
+      onOff("agent", "taint_guard", _("Prompt injection guard"))),
     setRow(_("Google search"), _("web_search tries Google (Gemini) first, DuckDuckGo when the quota runs out"),
-      onOff("agent", "search_grounding", _("Google search"))),
+      onOff("agent", "search_grounding", _("Google search"))));
+  pane.append(el("div", "sec", _("Limits")),
     setRow(_("Turn token budget"), _("The most tokens one request may spend (cache excluded); past it the turn stops, \"continue\" resumes it"),
-      segmented([["0", _("Unlimited")], ["200000", "200K"], ["500000", "500K"], ["1000000", "1M"], ["2000000", "2M"]],
-        String(v["agent.turn_token_budget"] || 0), (x) => set("agent", "turn_token_budget", Number(x), _("Turn budget")))),
+      own("agent", "turn_token_budget", _("Turn token budget"),
+        [["0", _("Unlimited")], ["200000", "200K"], ["500000", "500K"], ["1000000", "1M"], ["2000000", "2M"]], 0, 10000, 20000000)),
     setRow(_("Step limit"), _("Tool steps one answer in a chat may take before it stops and asks you to continue"),
-      segmented([["80", "80"], ["150", "150"], ["300", "300"], ["500", "500"]], String(v["agent.max_steps"] || 80),
-        (x) => set("agent", "max_steps", Number(x), _("Step limit")))),
+      own("agent", "max_steps", _("Step limit"), [["80", "80"], ["150", "150"], ["300", "300"], ["500", "500"]], 80, 10, 2000)),
     setRow(_("Task step limit"), _("Tool steps a background task may take; the turn token budget still applies"),
-      segmented([["200", "200"], ["400", "400"], ["800", "800"], ["1500", "1500"]], String(v["agent.session_max_steps"] || 400),
-        (x) => set("agent", "session_max_steps", Number(x), _("Task step limit")))),
+      own("agent", "session_max_steps", _("Task step limit"), [["200", "200"], ["400", "400"], ["800", "800"], ["1500", "1500"]], 400, 20, 10000)));
+  pane.append(el("div", "sec", _("Welcome and notifications")),
     setRow(_("Welcome back"), _("After a long absence, a short spoken briefing with follow-ups, calendar and email"),
-      onOff("greeting", "enabled", _("Welcome"))),
+      onOff("greeting", "enabled", _("Welcome back"))),
     setRow(_("Time away"), _("Coming back after this many minutes away counts as a return"),
-      segmented([["60", "60"], ["90", "90"], ["120", "120"], ["180", "180"]], String(v["greeting.away_minutes"] || 90),
-        (x) => set("greeting", "away_minutes", Number(x), _("Time away")))),
-    setRow(_("Email notifications"), _("Tell me when an important new email arrives"), onOff("gmail", "notify", _("Email notifications"))),
+      own("greeting", "away_minutes", _("Time away"), [["60", "60"], ["90", "90"], ["120", "120"], ["180", "180"]], 90, 5, 1440)),
+    setRow(_("Email notifications"), _("Tell me when an important new email arrives"), onOff("gmail", "notify", _("Email notifications"))));
+  pane.append(el("div", "sec", "BUDDY"),
     setRow("BUDDY", _("The little companion next to the chat box; talking feeds it, petting cheers it up"),
       segmented([["1", _("On")], ["0", _("Off")]], v["buddy.enabled"] === false ? "0" : "1", (x) => {
         set("buddy", "enabled", x === "1", "BUDDY");
         if (x === "1" && window.buddyShow) window.buddyShow();
         else if (window.buddyRefresh) setTimeout(window.buddyRefresh, 300);
       })),
-    setRow(_("BUDDY comments"), _("Let it make a short side comment on conversations now and then"), onOff("buddy", "chatter", _("Comments"))),
-  );
+    setRow(_("BUDDY comments"), _("Let it make a short side comment on conversations now and then"), onOff("buddy", "chatter", _("BUDDY comments"))));
   kairosBlock(pane);
   pane.appendChild(el("div", "sec", _("Permission rules")));
   const rules = d.rules || [];
   if (!rules.length) pane.appendChild(el("p", "", _("No rules. They are added here when you choose \"Always allow in this project\" on an approval card.")));
   for (const r of rules) {
-    const row = el("div", "list-row");
-    const l = el("span", "l");
-    l.append(el("b", "", r.rule), el("small", "", (r.kind === "allow" ? _("allow") : r.kind === "deny" ? _("deny") : _("ask")) +
+    const acts = el("span", "st-acts");
+    const row = setRow(r.rule, (r.kind === "allow" ? _("allow") : r.kind === "deny" ? _("deny") : _("ask")) +
       " · " + (r.source === "project" ? _("this project (.alice/permissions.toml)") : _("config.toml (edit the file)")) +
-      (r.untrusted ? _(" · not approved, not applied") : "")));
-    row.appendChild(l);
+      (r.untrusted ? _(" · not approved, not applied") : ""), acts);
+    row.querySelector(".at-row-t b").classList.add("at-mono");
     if (r.untrusted) {
       const t = el("button", "btn", _("Approve"));
       t.title = _("This rule file was written or changed outside ALICE (e.g. a cloned repository). It applies once you approve it.");
       t.addEventListener("click", () => api("/api/assistant/action", { action: "rules_trust" })
         .then((x) => { if (x && x.ok) { t.remove(); } }));
-      row.appendChild(t);
+      acts.appendChild(t);
     }
     if (r.source === "project") {
       const b = el("button", "btn", _("Delete"));
       b.addEventListener("click", () => api("/api/assistant/action", { action: "rule_delete", kind: r.kind, rule: r.rule })
         .then((x) => { if (x && x.ok) row.remove(); }));
-      row.appendChild(b);
+      acts.appendChild(b);
     }
     pane.appendChild(row);
   }
   pane.appendChild(el("div", "sec", _("Gmail accounts")));
   for (const g of d.gmail || []) {
-    const row = el("div", "list-row");
-    const l = el("span", "l");
-    l.append(el("b", "", g.account), el("small", "", g.email || ""));
     const b = el("button", "btn", _("Sign out"));
+    const row = setRow(g.account, g.email || "", b);
     b.addEventListener("click", () => api("/api/assistant/action", { action: "gmail_logout", account: g.account })
       .then((x) => { if (x && x.ok) row.remove(); }));
-    row.append(l, b);
     pane.appendChild(row);
   }
   if (d.google_ready) {
-    const row = el("div", "list-row");
-    const inp = el("input", "set-filter");
-    inp.placeholder = _("Account name (e.g. school) and Enter: pick that account in the browser");
-    inp.setAttribute("aria-label", inp.placeholder);
+    const inp = el("input", "at-field");
+    inp.type = "text";
+    inp.placeholder = _("Account name, e.g. school");
+    inp.setAttribute("aria-label", _("Add a Gmail account"));
     inp.addEventListener("keydown", (e) => {
       if (e.key !== "Enter" || !inp.value.trim()) return;
       api("/api/assistant/action", { action: "gmail_connect", account: inp.value.trim() })
         .then((x) => toast(x && x.ok ? _("The permission page opened in the browser") : (x && x.error) || _("could not start")));
       inp.value = "";
     });
-    row.appendChild(inp);
-    pane.appendChild(row);
+    pane.appendChild(setRow(_("Add a Gmail account"), _("Type a name for it and press Enter, then pick that account in the browser"), inp));
   } else {
-    const g = el("div", "list-row warn");
-    const gl = el("span", "l");
-    gl.append(el("b", "", _("Google isn't set up")), el("small", "", _("Step-by-step setup for Calendar and Gmail; it opens the pages itself.")));
     const gb = el("button", "btn primary", _("Go to setup"));
     gb.addEventListener("click", () => showSettings("setup"));
-    g.append(gl, gb);
-    pane.appendChild(g);
+    pane.appendChild(setRow(_("Google isn't set up"), _("Step-by-step setup for Calendar and Gmail; it opens the pages itself."), gb));
   }
   pane.appendChild(el("div", "sec", _("Skills and subagents")));
-  const items = [...(d.skills || []).map((x) => ["skill", x]), ...(d.agents || []).map((x) => [_("subagent"), x])];
+  pane.appendChild(el("p", "st-note", _("Each description is the one written in that skill's or subagent's own file, in the language it was written in.")));
+  const items = [...(d.skills || []).map((x) => [_("skill"), x]), ...(d.agents || []).map((x) => [_("subagent"), x])];
   if (!items.length) pane.appendChild(el("p", "", _("None. Add them with ~/.alice/skills/<name>/SKILL.md and ~/.alice/agents/<name>.md (README: skill example).")));
   for (const [kind, x] of items) {
-    const row = el("div", "list-row");
-    const l = el("span", "l");
-    l.append(el("b", "", x.name), el("small", "", kind + " · " + x.description + " · " + x.path));
-    row.appendChild(l);
+    const row = setRow(x.name, kind + " · " + x.description);
+    row.title = x.path;
     pane.appendChild(row);
   }
 }
