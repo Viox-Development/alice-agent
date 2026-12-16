@@ -1914,6 +1914,19 @@ function dPill(id, icon, label, open) {
   b.addEventListener("click", (e) => { e.stopPropagation(); open(b); });
   return b;
 }
+// The text line and its buttons share one row only while the text keeps room to be read. The buttons sit over the
+// row's end, so the text's end padding follows their width; when less than a short sentence would be left (a narrow
+// window, the side pane open), the buttons move under the text, the way Claude's composer stacks them.
+function dComposerRow() { const i = $("#input"); return i ? i.closest("[style*='--cmp-lead-w']") : null; }
+// Too narrow for the text and the buttons on one line? The one place that sets the composer's widths is dTrailWidth
+// below (it also stacks for text of more than one line); this only answers the question, with a little give so it
+// does not flip back and forth at the edge.
+function dCmpNarrow(host, trail) {
+  const room = host.clientWidth - 36 - trail.getBoundingClientRect().width;
+  DUET.cmpStacked = room < (DUET.cmpStacked ? 260 : 220);
+  return DUET.cmpStacked;
+}
+function dFitComposer() { if (typeof window.dTrailSet === "function") window.dTrailSet(); }
 function dMenuAt(sel, fn, anchor) {
   const b = $(sel);
   if (!b) return fn();
@@ -1944,11 +1957,23 @@ function dMenuAt(sel, fn, anchor) {
       const long = full ? full() : t;
       b.title = b.getAttribute("aria-label") + (long ? ": " + long : "");
     }
+    // a model with no thinking setting has nothing to pick there: no pill, rather than one that says "no thinking setting"
+    const tb = $("#thinkBtn");
+    const think = $("#pillThink");
+    if (think) think.hidden = !!(tb && tb.classList.contains("dim")) || !think.querySelector(".d-pill-text").textContent;
+    dFitComposer();
   };
   sync();
   for (const s of ["#cwd", "#modelBtn", "#thinkLabel", "#modeLabel"]) {
     const n = $(s);
     if (n) new MutationObserver(sync).observe(n, { childList: true, characterData: true, subtree: true });
+  }
+  const tb = $("#thinkBtn");
+  if (tb) new MutationObserver(sync).observe(tb, { attributes: true, attributeFilter: ["class"] });
+  if (window.ResizeObserver) {
+    const ro = new ResizeObserver(() => dFitComposer());
+    const row = dComposerRow();
+    if (row) ro.observe(row);
   }
   const more = $("#composerMore");
   if (more) more.hidden = true;
@@ -2057,8 +2082,14 @@ function dChatBack(part) {
     host.style.paddingBottom = "";
     return !inp.value.includes("\n") && inp.scrollHeight <= parseFloat(getComputedStyle(inp).minHeight) + 1;
   };
+  const box = $("#composer");
   const set = () => {
-    if (oneRow()) { host.removeAttribute("data-stacked"); return; }
+    const one = oneRow();
+    const narrow = dCmpNarrow(host, trail);
+    if (box) box.classList.toggle("d-cmp-stack", narrow);
+    // the pills sit beside the mic in the buttons' own row: that row's parent carries the narrow mark for their rules
+    if (trail.parentElement) trail.parentElement.classList.toggle("d-cmp-tight", narrow);
+    if (one && !narrow) { host.removeAttribute("data-stacked"); return; }
     host.setAttribute("data-stacked", "");
     host.style.setProperty("--cmp-lead-w", "0px");
     host.style.setProperty("--cmp-trail-w", "0px");
@@ -2070,6 +2101,7 @@ function dChatBack(part) {
   ro.observe(trail);
   ro.observe(inp);
   inp.addEventListener("input", set);
+  window.dTrailSet = set;
   set();
 })();
 

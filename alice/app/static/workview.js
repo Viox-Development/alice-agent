@@ -146,16 +146,29 @@ function wvNav(keys, key) {
   if (i < 0) return { index: 0, total: list.length, prev: null, next: null };
   return { index: i + 1, total: list.length, prev: i > 0 ? list[i - 1] : null, next: i < list.length - 1 ? list[i + 1] : null };
 }
+// Where a plan stands, counted once for every place that shows it (the chat's sentence, the Plan heading,
+// the bar over the composer, the phone): the step being worked on, and how many are done.
+function wvPlanAt(items) {
+  const list = items || [];
+  const n = list.length;
+  const done = list.filter((i) => i.state === "done").length;
+  const cur = list.find((i) => i.state === "doing") || list.find((i) => i.state !== "done") || null;
+  return { n, done, cur, i: cur ? list.indexOf(cur) + 1 : n };
+}
+// The Plan heading's count: "Step 3 of 5" while a step is open, "All 5 done" after.
+function wvPlanCount(items) {
+  const p = wvPlanAt(items);
+  if (!p.n) return "";
+  return p.cur ? _("Step {i} of {n}", { i: p.i, n: p.n }) : _("All {n} done", { n: p.n });
+}
 // The sentence under a chat's title: what the chat is doing now, from its state and plan. It replaces the summary
 // that was taken from the last reply (#1094): a reply can open with anything ("Correction: …"), the state cannot.
 function wvChatLine(state, items, needs) {
   const list = items || [];
-  const n = list.length;
-  const done = list.filter((i) => i.state === "done").length;
-  const cur = list.find((i) => i.state === "doing") || list.find((i) => i.state !== "done");
+  const { n, done, cur, i } = wvPlanAt(list);
   if (state === "needs") return needs > 1 ? _("Waiting for your answer to {n} questions.", { n: needs }) : _("Waiting for your answer.");
   if (state === "run") {
-    if (n && cur) return _("Working on step {i} of {n}: {step}", { i: list.indexOf(cur) + 1, n, step: cur.text });
+    if (n && cur) return _("Working on step {i} of {n}: {step}", { i, n, step: cur.text });
     return _("Working on a reply.");
   }
   if (state === "paused") return _("Stopped partway, {done} of {n} steps done.", { done, n });
