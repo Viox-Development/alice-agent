@@ -230,6 +230,12 @@ class BuiltinBrowser:
         # Separate from start()'s lock so it doesn't deadlock when page() calls start().
         self._pages_lock = threading.Lock()
         self._vp: tuple[int, int] | None = None  # viewport size currently emulated for the panel frames
+        # Seconds without use (agent tool, panel frames, input) before the browser is closed; 0 = keep it open. It
+        # opens again on the next use with the same profile, so logins stay; ~300 MB in ~9 processes sat idle (#1175).
+        self.idle_close = 0.0
+        self.last_used = time.monotonic()
+        self._idle_stop = threading.Event()
+        self._idle_thread: threading.Thread | None = None
 
     # --------------------------------------------------------------------------------------------- lifecycle
     @property
@@ -248,7 +254,34 @@ class BuiltinBrowser:
 
     no_sandbox = False  # if the renderer can't start in the sandbox (restricted environment), retry once without it
 
+    def touch(self) -> None:
+        """Something used the browser: the idle countdown starts again."""
+        self.last_used = time.monotonic()
+
+    def close_if_idle(self, now: float | None = None) -> bool:
+        """Close the browser after idle_close seconds without use; True if it was closed."""
+        if self.idle_close <= 0:
+            return False
+        with self._lock:
+            now = time.monotonic() if now is None else now
+            if not self.running() or now - self.last_used < self.idle_close:
+                return False
+            self.stop()
+            logger.info("built-in browser closed after %.0f s without use", now - self.last_used)
+            return True
+
+    def _idle_loop(self) -> None:
+        while not self._idle_stop.wait(min(30.0, max(1.0, self.idle_close / 4))):
+            try:
+                self.close_if_idle()
+            except Exception:  # noqa: BLE001 - the check must keep running
+                logger.debug("built-in browser idle check failed", exc_info=True)
+
     def start(self) -> None:
+        self.touch()
+        if self.idle_close > 0 and (self._idle_thread is None or not self._idle_thread.is_alive()):
+            self._idle_thread = threading.Thread(target=self._idle_loop, daemon=True, name="alice-browser-idle")
+            self._idle_thread.start()
         with self._lock:
             if self.running():
                 return

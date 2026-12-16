@@ -431,6 +431,20 @@ every = 30          # seconds
 keep_days = 30
 # exclude = ["whatsapp", "bank"]   # program names or words in the title
 
+# Giving back memory ALICE isn't using (#1175): seconds without use before each part is closed or unloaded; it comes
+# back by itself the next time it is needed. 0 = keep it running. `python -m alice.resources` shows what each part uses.
+[resources]
+# The built-in headless browser (~300 MB in ~9 processes). Logins stay in its profile; open tabs close.
+browser_idle_close = 600
+# MCP servers (github-mcp-server, npx ...). Their tools stay listed; a server's own idle_close = 0 keeps it running.
+mcp_idle_close = 600
+# The local "Hey Alice" Whisper model (RAM, or memory on the graphics card). It loads again as soon as speech starts,
+# so the first "Hey Alice" after a quiet spell can take about a second longer.
+wake_idle_unload = 900
+# true: the desktop window draws on the graphics card (smoother animations, ~250 MB of graphics memory in WebView2).
+# false: drawn by the processor, no graphics memory. Applies when the window opens.
+window_gpu = false
+
 # On-screen HUD (`alice hud`): draws threat arrows, edge glow and cards over the game and the desktop.
 # Clicks go through to the window below, it takes no focus and doesn't show in ALICE's screenshots. It injects no code
 # into the game. Nothing can draw over a game in exclusive fullscreen: run the game in a borderless window.

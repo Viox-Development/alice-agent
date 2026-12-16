@@ -28,7 +28,7 @@ ACCOUNT_SECTIONS = frozenset({
 # Sections that stay on the machine they were set on.
 HOST_SECTIONS = frozenset({
     "core", "permissions", "plugins", "voice", "sims", "night", "anticipate", "timeline", "hud", "watch", "phone",
-    "android", "samsung_tv", "modem", "quick", "cliproxy", "update", "greeting", "kairos",
+    "android", "samsung_tv", "modem", "quick", "cliproxy", "update", "greeting", "kairos", "resources",
     # Local model servers: the address means this machine.
     "providers.ollama", "providers.cliproxy",
 })

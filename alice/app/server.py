@@ -1329,6 +1329,7 @@ class AppState:
         """Start the server first and list its tools: only one that answers is written to config.toml, and its tools
         join every open chat at once, without a restart."""
         from alice import mcp
+        from alice.resources import idle_seconds
 
         name = str(d.get("name", "")).strip()
         spec = mcp.server_spec(name, str(d.get("command", "")), d.get("args", ""), d.get("env", ""))
@@ -1336,7 +1337,8 @@ class AppState:
         if name in servers or any(t.startswith(mcp.tool_prefix(name)) for t in self.agent.tools):
             return {"ok": False, "error": _("there is already a server named {name}", name=name)}, 400
         try:
-            srv, made = mcp.connect(name, {**spec, "timeout": 30}, set(self.agent.tools))
+            srv, made = mcp.connect(name, {**spec, "timeout": 30}, set(self.agent.tools),
+                                   idle_seconds(self.cfg, "mcp_idle_close"))
         except Exception as e:  # noqa: BLE001 - whatever the server did, the answer says why and nothing is kept
             return {"ok": False, "error": _("{name} didn't start: {error}", name=name, error=str(e)[:300])}, 400
         try:
@@ -1644,8 +1646,10 @@ class AppState:
         with self._builtin_lock:
             if self._builtin is None:
                 from alice.app.builtin_browser import BuiltinBrowser
+                from alice.resources import idle_seconds
 
                 self._builtin = BuiltinBrowser()
+                self._builtin.idle_close = idle_seconds(self.cfg, "browser_idle_close")
             return self._builtin
 
     def shutdown(self) -> None:

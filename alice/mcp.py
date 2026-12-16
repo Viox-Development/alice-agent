@@ -10,6 +10,8 @@ MCP servers, etc.). config.toml:
     # enabled = false
     # trust_annotations = true   # trust the "readOnlyHint" tag: those tools count as reads (plan mode too,
     #                            # no prompt). Otherwise tagged tools count as writes (ask mode prompts).
+    # idle_close = 0             # keep this server running; otherwise it stops after [resources] mcp_idle_close
+    #                            # seconds without a call and starts again on the next one (#1175)
 
 Each server's tools are added to the agent as `mcp__<server>__<tool>`.
 """
@@ -24,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from typing import Any, Callable
 
 from alice import __version__
@@ -106,6 +109,14 @@ class MCPServer:
         self._pending: dict[int, tuple[threading.Event, dict[str, Any]]] = {}
         self.server_info: dict[str, Any] = {}
         self.trust_annotations = False  # config: trust readOnlyHint when trust_annotations = true
+        # Seconds without a call before the process is stopped (0 = never). Its tools stay listed and the next call
+        # starts it again: an idle github-mcp-server and its console host held RAM for nothing all day (#1175).
+        self.idle_close = 0.0
+        self.last_used = time.monotonic()
+        self.asleep = False  # stopped for being idle
+        self._life = threading.Lock()  # a call waking the server vs. the idle check stopping it
+        self._closed = threading.Event()  # close(): no more restarts or idle checks
+        self._idle_thread: threading.Thread | None = None
 
     # ------------------------------------------------------------ process
     def _argv(self) -> list[str]:
@@ -127,8 +138,44 @@ class MCPServer:
                                           "clientInfo": {"name": "alice", "version": __version__}})
         self.server_info = res.get("serverInfo", {})
         self.notify("notifications/initialized")
+        self.last_used = time.monotonic()
+        if self.idle_close > 0 and self._idle_thread is None:
+            self._idle_thread = threading.Thread(target=self._idle_loop, daemon=True, name=f"mcp-{self.name}-idle")
+            self._idle_thread.start()
+
+    def _idle_loop(self) -> None:
+        while not self._closed.wait(min(60.0, max(1.0, self.idle_close / 4))):
+            try:
+                self.close_if_idle()
+            except Exception:  # noqa: BLE001 - the check must keep running
+                log.debug("MCP idle check failed", exc_info=True)
+
+    def close_if_idle(self, now: float | None = None) -> bool:
+        """Stop the server process when it has had no call for idle_close seconds; True if it was stopped."""
+        if self.idle_close <= 0:
+            return False
+        with self._life:
+            now = time.monotonic() if now is None else now
+            if (self.asleep or self._pending or self.proc is None or self.proc.poll() is not None
+                    or now - self.last_used < self.idle_close):
+                return False
+            self._stop()
+            self.asleep = True
+            return True
+
+    def wake(self) -> None:
+        """Before a call: note the use, and start the process again if it was stopped for being idle."""
+        with self._life:
+            self.last_used = time.monotonic()
+            if self.asleep and not self._closed.is_set():
+                self.start()
+                self.asleep = False
 
     def close(self) -> None:
+        self._closed.set()
+        self._stop()
+
+    def _stop(self) -> None:
         if self.proc and self.proc.poll() is None:
             try:
                 self.proc.stdin.close()  # type: ignore[union-attr]
@@ -216,6 +263,7 @@ class MCPServer:
         return tools
 
     def list_resources(self) -> list[dict[str, Any]]:
+        self.wake()
         out: list[dict[str, Any]] = []
         cursor = None
         while len(out) < 2000:
@@ -227,9 +275,11 @@ class MCPServer:
         return out
 
     def read_resource(self, uri: str) -> dict[str, Any]:
+        self.wake()
         return self.request("resources/read", {"uri": uri})
 
     def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        self.wake()
         return self.request("tools/call", {"name": name, "arguments": arguments})
 
 
@@ -303,12 +353,15 @@ def _unique_name(name: str, taken: set[str]) -> str:
     return out
 
 
-def connect(name: str, spec: dict[str, Any], taken: set[str]) -> tuple[MCPServer, list[Tool]]:
-    """Start one server from its config entry and make its tools; raises when it can't, with nothing left running."""
+def connect(name: str, spec: dict[str, Any], taken: set[str],
+            idle_close: float | None = None) -> tuple[MCPServer, list[Tool]]:
+    """Start one server from its config entry and make its tools; raises when it can't, with nothing left running.
+    idle_close: the [resources] mcp_idle_close default (read from config when None); the entry's own wins."""
     srv: MCPServer | None = None
     try:
         srv = MCPServer(name, spec["command"], spec.get("args"), spec.get("env"), float(spec.get("timeout", 60)))
         srv.trust_annotations = spec.get("trust_annotations") is True
+        srv.idle_close = _idle_close(spec, idle_close)
         srv.start()
         found = [t for t in srv.list_tools() if _valid_spec(t)]
         made: list[Tool] = [MCPTool(srv, t) for t in found]
@@ -321,15 +374,35 @@ def connect(name: str, spec: dict[str, Any], taken: set[str]) -> tuple[MCPServer
     return srv, made
 
 
+def _idle_close(spec: dict[str, Any], default: float | None) -> float:
+    from alice.resources import idle_seconds
+
+    if default is None:
+        from alice.config import load_config
+
+        try:
+            default = idle_seconds(load_config(), "mcp_idle_close")
+        except Exception:  # noqa: BLE001 - a broken config: the built-in default
+            default = idle_seconds(None, "mcp_idle_close")
+    try:
+        own = float(spec["idle_close"]) if "idle_close" in spec else default
+    except (TypeError, ValueError):
+        own = default
+    return max(0.0, own)
+
+
 def load_mcp(config: Config, emit: Callable[[str], None] = lambda s: None) -> tuple[list[MCPServer], list[Tool]]:
+    from alice.resources import idle_seconds
+
     servers: list[MCPServer] = []
     tools: list[Tool] = []
     taken: set[str] = set()
+    idle = idle_seconds(config, "mcp_idle_close")
     for name, spec in (config.data.get("mcp", {}).get("servers") or {}).items():
         if not isinstance(spec, dict) or spec.get("enabled", True) is False or not spec.get("command"):
             continue
         try:
-            srv, made = connect(name, spec, taken)
+            srv, made = connect(name, spec, taken, idle)
         except Exception as e:  # noqa: BLE001 - one broken server or setting must not stop ALICE from starting
             emit(Note(_("MCP '{name}' could not start: {e}", name=name, e=e), "err"))
             continue
