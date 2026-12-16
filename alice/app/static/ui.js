@@ -1322,7 +1322,7 @@ function voicePane(pane, data) {
     else {
       const pick = el("button", "btn ghost", _("Choose"));
       pick.addEventListener("click", () => api("/api/voice/set", { voice: v.name }).then((r) => {
-        toast(r && r.ok ? v.name + _(" chosen; it speaks with this voice from the next conversation") : _("could not save"));
+        toast(r && r.ok ? _("{voice} chosen; ALICE speaks with this voice from the next conversation", { voice: v.name }) : _("could not save"));
         showSettings("voice");
       }));
       card.appendChild(pick);
@@ -1364,7 +1364,13 @@ function enrollCard() {
       }
       const acts = el("span", "enroll-act");
       if (!s.available) acts.append(btn(_("Install what's needed"), "install", true));
-      else if (prof) acts.append(btn(_("Try"), "test"), btn(_("Enroll again"), "start"), btn(_("Close"), "remove"));
+      else if (prof) {
+        // Deletes the voiceprint: ALICE then answers everyone's voice again. It was labelled "Close", which read as closing the card.
+        const del = btn(_("Delete my voiceprint"), "remove");
+        del.classList.add("danger");
+        del.title = _("ALICE answers everyone's voice again until you enroll again.");
+        acts.append(btn(_("Try"), "test"), btn(_("Enroll again"), "start"), del);
+      }
       else acts.append(btn(_("Enroll my voice"), "start", true));
       head.append(l, acts);
       card.appendChild(head);
@@ -3136,49 +3142,63 @@ async function showSettings(tab) {
     } else if (tab === "account") {
       await accountPane(pane, data.account);
     } else if (tab === "usage") {
-      pane.append(el("h2", "", _("Usage today")));
-      const entries = Object.entries((data.usage && data.usage.today) || {});
-      if (!entries.length) pane.appendChild(el("p", "", _("No requests today yet.")));
-      const pct = (r) => (r.prompt_tokens ? Math.round((100 * (r.cached_tokens || 0)) / r.prompt_tokens) : 0);
-      const sum = entries.reduce((a, [, r]) => ({ prompt_tokens: a.prompt_tokens + (r.prompt_tokens || 0),
-        cached_tokens: a.cached_tokens + (r.cached_tokens || 0), cache_write_tokens: a.cache_write_tokens + (r.cache_write_tokens || 0) }),
-      { prompt_tokens: 0, cached_tokens: 0, cache_write_tokens: 0 });
-      if (sum.prompt_tokens) {
-        // Cache rate: how much of the input was read from the cache (cheap and fast). Written: what was cached for the next requests.
-        const head = el("p", "use-cache", _("Cache hits today {pct}% · {k}k read", { pct: pct(sum), k: decimal((sum.cached_tokens / 1000).toFixed(1)) }) +
-          (sum.cache_write_tokens ? _(" · {k}k written", { k: decimal((sum.cache_write_tokens / 1000).toFixed(1)) }) : ""));
-        head.title = _("The share of input read from the cache. Expected to be high in long chats; it drops when the model changes often.");
-        pane.appendChild(head);
-      }
-      const max = Math.max(1, ...entries.map(([, r]) => r.requests));
-      for (const [ref, r] of entries) {
-        const row = el("div", "use-row");
-        const bar = el("i", "use-bar");
-        const fill = el("i");
-        fill.style.width = (100 * r.requests) / max + "%";
-        bar.appendChild(fill);
-        row.append(el("span", "l", ref), bar,
-          el("span", "r", _("{requests} requests · {errors} errors · {k}k input", { requests: r.requests, errors: r.errors, k: decimal((r.prompt_tokens / 1000).toFixed(1)) }) +
-            (r.cached_tokens ? _(" (cache {pct}%)", { pct: pct(r) }) : "") + _(" · {k}k output", { k: decimal((r.completion_tokens / 1000).toFixed(1)) })));
-        pane.appendChild(row);
-      }
+      usagePane(pane, data.usage);
     } else {
-      pane.append(el("h2", "", _("Shortcuts and commands")));
-      for (const [k, v] of SHORTCUTS) {
-        const row = el("div", "list-row");
-        const keys = el("span", "keys");
-        for (const part of k.split(" / ")) keys.appendChild(el("kbd", "", part));
-        row.append(el("span", "l plain", v), keys);
-        pane.appendChild(row);
-      }
-      pane.appendChild(el("div", "sec", _("Slash commands")));
-      for (const c of S.commands) {
-        const row = el("div", "list-row");
-        row.append(el("span", "l", "/" + c.name), el("span", "r", c.description + (c.kind === "custom" ? _(" (custom)") : "")));
-        pane.appendChild(row);
-      }
+      shortcutsPane(pane);
     }
     d.replaceChildren(pane);
+  }
+}
+/* System > Usage: today's requests per model, with how much of the input came from the cache (cheap and fast). */
+function usagePane(pane, data) {
+  pane.append(el("h2", "", _("Usage today")));
+  const entries = Object.entries((data && data.today) || {}).sort(([, a], [, b]) => (b.requests || 0) - (a.requests || 0));
+  if (!entries.length) { pane.appendChild(el("p", "", _("No requests today yet."))); return; }
+  const k = (n) => decimal(((n || 0) / 1000).toFixed(1));
+  const pct = (r) => (r.prompt_tokens ? Math.round((100 * (r.cached_tokens || 0)) / r.prompt_tokens) : 0);
+  const sum = entries.reduce((a, [, r]) => {
+    for (const f of ["requests", "errors", "prompt_tokens", "cached_tokens", "cache_write_tokens", "completion_tokens"]) a[f] += r[f] || 0;
+    return a;
+  }, { requests: 0, errors: 0, prompt_tokens: 0, cached_tokens: 0, cache_write_tokens: 0, completion_tokens: 0 });
+  const tiles = el("div", "st-stats");
+  for (const [n, label] of [[String(sum.requests), _("requests")], [String(sum.errors), _("errors")],
+    [k(sum.prompt_tokens) + "k", _("input")], [k(sum.completion_tokens) + "k", _("output")], [pct(sum) + "%", _("from the cache")]]) {
+    const t = el("div", "st-stat");
+    t.append(el("b", "", n), el("small", "", label));
+    tiles.appendChild(t);
+  }
+  tiles.title = _("The share of input read from the cache. Expected to be high in long chats; it drops when the model changes often.");
+  pane.appendChild(tiles);
+  if (sum.cache_write_tokens) pane.appendChild(el("p", "st-note", _("{k}k tokens were written to the cache for the next requests.", { k: k(sum.cache_write_tokens) })));
+  pane.appendChild(el("div", "sec", _("By model")));
+  const max = Math.max(1, ...entries.map(([, r]) => r.requests || 0));
+  for (const [ref, r] of entries) {
+    const bar = el("span", "st-bar");
+    bar.setAttribute("aria-hidden", "true");
+    bar.appendChild(el("i")).style.width = Math.round((100 * (r.requests || 0)) / max) + "%";
+    const row = setRow(ref, _("{requests} requests · {errors} errors · {k}k input", { requests: r.requests || 0, errors: r.errors || 0, k: k(r.prompt_tokens) })
+      + (r.cached_tokens ? _(" (cache {pct}%)", { pct: pct(r) }) : "") + _(" · {k}k output", { k: k(r.completion_tokens) }), bar);
+    row.querySelector(".at-row-t > b").classList.add("at-mono");
+    if (r.errors) row.classList.add("is-warn");
+    pane.appendChild(row);
+  }
+}
+/* Settings > Shortcuts: the keyboard shortcuts and the slash commands. On a Mac the Ctrl key is shown as ⌘. */
+const IS_MAC = /Mac|iPhone|iPad/.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || "");
+const macKeys = (k) => (IS_MAC ? k.replace(/\bCtrl\b/g, "⌘") : k);
+function shortcutsPane(pane) {
+  pane.append(el("h2", "", _("Shortcuts")), el("p", "", _("Keys that work anywhere in ALICE, and the commands you can type after a slash in the message box.")));
+  pane.appendChild(el("div", "sec", _("Keyboard")));
+  for (const [k, v] of SHORTCUTS) {
+    const keys = el("span", "keys");
+    for (const part of macKeys(k).split(" / ")) keys.appendChild(el("kbd", "", part));
+    pane.appendChild(setRow(v, null, keys));
+  }
+  pane.appendChild(el("div", "sec", _("Slash commands")));
+  for (const c of S.commands || []) {
+    const row = setRow("/" + c.name, (c.description || "") + (c.kind === "custom" ? _(" (custom)") : ""));
+    row.querySelector(".at-row-t > b").classList.add("at-mono");
+    pane.appendChild(row);
   }
 }
 const SHORTCUTS = [

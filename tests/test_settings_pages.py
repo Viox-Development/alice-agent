@@ -38,3 +38,32 @@ def test_a_page_asks_for_its_data_in_parallel():
     show = show[: show.index("const sec = secOf(tab)")]
     assert "Promise.all" in show
     assert show.count("await api(") == 1
+
+
+def test_health_voice_usage_and_shortcuts_wear_the_design_language():
+    for sel in (".hl-tile", ".hl-list", ".hl-row", ".hl-fix", ".hl-prov", ".voice-grid", ".voice-card", ".vc-play",
+                ".enroll-steps", ".st-stat", ".st-bar", "kbd"):
+        assert re.search(r"#setRows (?::is\([^)]*)?" + re.escape(sel) + r"\b", CSS), sel
+
+
+def test_usage_and_shortcuts_are_rows_of_their_own_pages():
+    for fn in ("function usagePane(", "function shortcutsPane("):
+        page = UI[UI.index(fn) :]
+        page = page[: page.index("\n}\n")]
+        assert "setRow(" in page, fn
+        assert "use-row" not in page and "list-row" not in page, fn
+    show = UI[UI.index("async function showSettings(") :]
+    assert "usagePane(pane, data.usage)" in show and "shortcutsPane(pane)" in show
+
+
+def test_shortcuts_show_the_command_key_on_a_mac():
+    assert 'k.replace(/\\bCtrl\\b/g, "⌘")' in UI
+    page = UI[UI.index("function shortcutsPane(") :]
+    assert "macKeys(k)" in page[: page.index("\n}\n")]
+
+
+def test_deleting_the_voiceprint_is_not_labelled_close():
+    card = UI[UI.index("function enrollCard(") :]
+    card = card[: card.index("\n}\n")]
+    assert 'btn(_("Close"), "remove")' not in card
+    assert 'btn(_("Delete my voiceprint"), "remove")' in card
