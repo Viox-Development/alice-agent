@@ -289,4 +289,41 @@ def test_the_phone_chat_page_has_the_five_parts_and_their_pages():
         assert f"function {fn}(" in js
     for path in ("/api/changes", "/api/prs", "/api/subagents", "/api/browser/tabs"):
         assert f'"{path}"' in js
-    assert "dmwParts()" in js
+    assert "dmwDoors()" in js
+
+
+def test_this_chat_holds_only_doors_to_the_part_pages():
+    # #1094 round 3: "This chat" shows one door per part, never the parts' contents; each door opens that part's own page
+    side = (STATIC / "side.js").read_text(encoding="utf-8")
+    phone = (STATIC / "dm-work.js").read_text(encoding="utf-8")
+    assert "ldIn(ldDoors(), 2)" in side
+    assert 'dmwSec(_("In this chat"), dmwDoors())' in phone
+    for gone in ("function ldPart(", "function ldQuiet(", "function dmwParts("):
+        assert gone not in side and gone not in phone
+    for part in ("changes", "context", "browser", "prs", "agents"):
+        assert f'ldDoor("{part}"' in side
+    for fn in ("dmwChangesPage", "dmwContextPage", "dmwBrowserPage", "dmwPrsPage", "dmwAgentsPage"):
+        assert f"dmwDoor(" in phone and fn in phone
+
+
+def test_phone_part_pages_carry_the_desktop_actions():
+    # the phone pages do what the desktop ones do: undo a file, compact, drive the browser, watch PRs, stop agents
+    js = (STATIC / "dm-work.js").read_text(encoding="utf-8")
+    for call in ('"/api/changes/revert"', "dmwCompact", '"/api/subagents', "confirmSheet("):
+        assert call in js
+
+
+def test_the_tasks_lists_are_written_anew():
+    # the Tasks list on both screens: its own tabs, the add line, groups by what a task asks of you, and a row's quick act
+    side = (STATIC / "side.js").read_text(encoding="utf-8")
+    phone = (STATIC / "dm-work.js").read_text(encoding="utf-8")
+    assert "drawPane = function" in side and "function ltRow(" in side and "function ltAdd(" in side
+    assert "renderBell = function" in phone and "function dmtRow(" in phone and "function dmtWaiting(" in phone
+    for g in ('"you"', '"run"', '"done"', '"sug"', '"on"', '"off"'):
+        assert g in side and g in phone
+    # a paused scheduled task is turned on from its mark, a live one is run
+    assert '"enable"' in side.split("function ltTick(")[1].split("function ")[0]
+    assert 'action: "enable"' in phone.split("function dmtScheduled(")[1].split("function ")[0]
+    # the Waiting tab answers with the same calls as the rest of the phone
+    for call in ('"/api/choice"', '"/api/permission"', 'action: "answer"', '"/api/project/action"'):
+        assert call in phone.split("async function dmtWaiting(")[1]

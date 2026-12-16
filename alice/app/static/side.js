@@ -142,35 +142,25 @@ function ldPeekLoop() {
     if (!document.hidden) ldPeek(false);
   }, 30000);
 }
-// One part on the chat's page: its name and its number on one line, what it holds under it; the whole part opens
-// its page.
-function ldPart(part, title, value, lines) {
-  const b = el("button", "ld-part");
+// The chat's page only points the way: one row for each part, its name and one short value, and the part's own
+// page opens from it. Nothing of what a part holds is shown here.
+const LD_DOOR_IC = {
+  changes: IC.diff, context: IC.gauge, browser: IC.globe, prs: IC.branch,
+  agents: '<circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 4a3 3 0 0 1 0 6M21 20a6 6 0 0 0-4-5.6"/>',
+};
+function ldDoor(part, title, value, tone) {
+  const b = el("button", "ld-door");
   b.type = "button";
   b.dataset.part = part;
-  const h = el("span", "ld-part-h");
-  // the arrow follows the name, so every value on the right lines up with the plan's count
-  const t = el("span", "ld-part-t", title);
-  t.appendChild(svg(IC.fwd, "at-i ld-go"));
-  h.appendChild(t);
-  if (value) h.appendChild(typeof value === "string" ? el("span", "ld-part-v", value) : value);
-  b.appendChild(h);
-  const body = el("span", "ld-part-b");
-  for (const ln of lines) if (ln) body.appendChild(ln);
-  b.appendChild(body);
+  b.appendChild(svg(LD_DOOR_IC[part], "at-i ld-door-i"));
+  b.appendChild(el("span", "ld-door-t", title));
+  const v = el("span", "ld-door-v", value || "");
+  if (tone) v.dataset.tone = tone;
+  b.appendChild(v);
+  b.appendChild(svg(IC.fwd, "at-i ld-door-go"));
+  b.setAttribute("aria-label", value ? `${title}, ${value}` : title);
   b.addEventListener("click", () => openPanel(part));
   return b;
-}
-const ldLine = (cls, ...kids) => { const s = el("span", "ld-line" + (cls ? " " + cls : "")); s.append(...kids); return s; };
-const ldQuiet = (text) => ldLine("is-quiet", document.createTextNode(text));
-
-function ldChangesPart() {
-  const { a, d, n } = changeTotals();
-  const lines = [];
-  for (const c of S.changes.slice(0, 3)) lines.push(ldLine("is-file", ldSt(c.status), ldPath(c.path), ldPlusMinus(c.added, c.removed)));
-  if (n > 3) lines.push(ldQuiet(_("and {n} more files", { n: n - 3 })));
-  if (!n) lines.push(ldQuiet(_("No file changed in this chat yet.")));
-  return ldPart("changes", n === 1 ? _("1 file changed") : n ? _("{n} files changed", { n }) : _("Changes"), n ? ldPlusMinus(a, d) : "", lines);
 }
 function ldCtx() {
   const st = S.status;
@@ -178,6 +168,7 @@ function ldCtx() {
   const used = st.ctx_tokens || 0;
   return { win, used, pct: win ? Math.min(100, (100 * used) / win) : 0, limit: st.ctx_limit || 0 };
 }
+// the context meter, on the Context page: a thin line, and the mark where the chat is summarized
 function ldMeter(c, big) {
   const m = el("span", "ld-meter" + (big ? " is-big" : ""));
   m.setAttribute("role", "meter");
@@ -197,64 +188,35 @@ function ldMeter(c, big) {
   }
   return m;
 }
-function ldContextPart() {
-  const c = ldCtx();
-  const lines = c.win ? [ldMeter(c, false), ldQuiet(_("{used} of {all} tokens", { used: fmtTok(c.used), all: fmtTok(c.win) }))]
-    : [ldQuiet(_("No request has gone to the model yet."))];
-  return ldPart("context", _("Context"), c.win ? Math.round(c.pct) + "%" : "", lines);
-}
 function ldHost(url) { try { return new URL(url).host || url; } catch { return url || ""; } }
-function ldBrowserPart() {
-  const t = LD.peek.tabs;
-  const tabs = t && t.ok ? t.tabs || [] : [];
-  const cur = tabs.find((x) => x.id === t.current) || tabs[0];
-  const lines = [];
-  if (!t) lines.push(ldQuiet(_("Looking…")));
-  else if (!tabs.length) lines.push(ldQuiet(_("Closed. It opens when ALICE works on the web, or when you start it.")));
-  else {
-    lines.push(ldLine("", el("span", "ld-strong", (cur.title || ldHost(cur.url) || _("New tab")).slice(0, 90))));
-    if (cur.url && cur.url !== "about:blank") lines.push(ldLine("is-mono", document.createTextNode(ldHost(cur.url))));
-  }
-  const v = tabs.length ? (tabs.length === 1 ? _("1 tab") : _("{n} tabs", { n: tabs.length })) : t ? _("Closed") : "";
-  return ldPart("browser", _("Browser"), v, lines);
-}
 function ldCi(w) {
   const s = el("span", "ld-ci");
   s.dataset.ci = w.state === "merged" ? "merged" : w.state === "closed" ? "closed" : w.mergeable === false ? "failure" : (w.ci || "none");
   return s;
 }
-function ldPrsPart() {
-  const r = LD.peek.prs;
-  const rows = (r && r.watching) || [];
-  const lines = [];
-  for (const w of rows.slice(0, 3)) {
-    lines.push(ldLine("is-pr", ldCi(w), el("span", "ld-num", `#${w.number}`), el("span", "ld-cut", w.title || ""),
-      el("span", "ld-word", wvPrWord(w))));
-  }
-  if (rows.length > 3) lines.push(ldQuiet(_("and {n} more", { n: rows.length - 3 })));
-  if (r && r.suggest) lines.push(ldQuiet(_("This branch's pull request #{n} isn't watched yet.", { n: r.suggest.number })));
-  if (!r) lines.push(ldQuiet(_("Looking…")));
-  else if (!rows.length && !r.suggest) lines.push(ldQuiet(r.ok === false && r.error ? r.error : _("None is watched. ALICE watches the ones it opens, or one you name.")));
-  return ldPart("prs", _("Pull requests"), rows.length ? String(rows.length) : "", lines);
-}
 const ldRunFirst = (subs) => subs.filter((s) => s.status === "running").concat(subs.filter((s) => s.status !== "running"));
 function ldAgentWord(s) { return { running: _("Working"), done: _("Done"), failed: _("Failed"), stopped: _("Stopped") }[s.status] || String(s.status || ""); }
-function ldAgentsPart() {
-  const r = LD.peek.subs;
-  const subs = ldRunFirst((r && r.subs) || []);
-  const defs = (r && r.defs) || [];
-  const lines = [];
-  for (const s of subs.slice(0, 3)) {
-    const dot = el("span", "ld-ci");
-    dot.dataset.ci = { running: "pending", done: "success", failed: "failure" }[s.status] || "none";
-    lines.push(ldLine("is-pr", dot, el("span", "ld-cut", s.label || s.id), el("span", "ld-word", ldAgentWord(s))));
-  }
-  if (subs.length > 3) lines.push(ldQuiet(_("and {n} more", { n: subs.length - 3 })));
-  if (!r) lines.push(ldQuiet(_("Looking…")));
-  else if (!subs.length) lines.push(ldQuiet(_("None has run in this chat.")));
-  if (defs.length) lines.push(ldQuiet(defs.length === 1 ? _("1 custom agent is ready to be called.") : _("{n} custom agents are ready to be called.", { n: defs.length })));
+function ldDoors() {
+  const nav = el("nav", "ld-doors");
+  nav.setAttribute("aria-label", _("In this chat"));
+  const h = el("div", "ld-doors-h");
+  h.appendChild(el("h3", "", _("In this chat")));
+  nav.appendChild(h);
+  const { n } = changeTotals();
+  nav.appendChild(ldDoor("changes", _("Changes"), n === 1 ? _("1 file") : n ? _("{n} files", { n }) : _("None")));
+  const c = ldCtx();
+  nav.appendChild(ldDoor("context", _("Context"), c.win ? Math.round(c.pct) + "%" : "", c.pct > 75 ? "hot" : ""));
+  const t = LD.peek.tabs;
+  const tabs = t && t.ok ? t.tabs || [] : [];
+  nav.appendChild(ldDoor("browser", _("Browser"), tabs.length ? (tabs.length === 1 ? _("1 tab") : _("{n} tabs", { n: tabs.length })) : t ? _("Closed") : ""));
+  const r = LD.peek.prs;
+  const rows = (r && r.watching) || [];
+  const red = rows.filter((w) => w.state === "open" && (w.ci === "failure" || w.mergeable === false)).length;
+  nav.appendChild(ldDoor("prs", _("Pull requests"), red ? _("{n} failing", { n: red }) : rows.length ? String(rows.length) : r ? _("None") : "", red ? "bad" : ""));
+  const subs = (LD.peek.subs && LD.peek.subs.subs) || [];
   const run = subs.filter((s) => s.status === "running").length;
-  return ldPart("agents", _("Subagents"), run ? _("{n} working", { n: run }) : subs.length ? String(subs.length) : "", lines);
+  nav.appendChild(ldDoor("agents", _("Subagents"), run ? _("{n} working", { n: run }) : subs.length ? String(subs.length) : LD.peek.subs ? _("None") : "", run ? "live" : ""));
+  return nav;
 }
 
 /* ================================================================== This chat */
@@ -281,15 +243,13 @@ function dChatPage() {
   page.appendChild(ldIn(ldHead(kicker, name.title, state, wvChatLine(state, items, needs)), 0));
   if (items.length) {
     const plan = el("section", "ld-plan");
-    const h = el("div", "ld-part-h");
+    const h = el("div", "ld-plan-h");
     const done = items.filter((i) => i.state === "done").length;
-    h.append(el("span", "ld-part-t", _("Plan")), el("span", "ld-part-v", _("{done} of {n}", { done, n: items.length })));
+    h.append(el("h3", "", _("Plan")), el("span", "ld-plan-v", _("{done} of {n}", { done, n: items.length })));
     plan.append(h, ldTimeline(items, LD.planOpen, () => { LD.planOpen = !LD.planOpen; dChatPage(); }));
     page.appendChild(ldIn(plan, 1));
   }
-  const parts = el("div", "ld-parts");
-  parts.append(ldChangesPart(), ldContextPart(), ldBrowserPart(), ldPrsPart(), ldAgentsPart());
-  page.appendChild(ldIn(parts, 2));
+  page.appendChild(ldIn(ldDoors(), 2));
   body.replaceChildren(page);
   body.scrollTop = keep;
   // it is drawn again for every new message and every step: it rises in once, when the pane opens on this chat
@@ -776,17 +736,12 @@ if (PREFS.panel) { PREFS.tab = "plan"; renderPanel(); }
 
 /* ================================================================== a task's page */
 // The rows in the order the list shows them, for "3 of 18" and the arrows.
+// the order the arrows walk: the list's own order, group by group (the Tasks list below)
 function ldListKeys() {
-  let rows = paneRows();
-  if (PANE.tab === "needs") rows = rows.filter((r) => r.suggestion);
-  else if (PANE.tab === "scheduled") {
-    rows = rows.filter((r) => r.task);
-    rows = rows.filter((r) => r.task.enabled).concat(rows.filter((r) => !r.task.enabled));
-  } else {
-    rows = rows.filter((r) => !r.task && !r.suggestion);
-    rows = rows.filter((r) => r.group === "now").concat(rows.filter((r) => r.group !== "now"));
-  }
-  return rows.map((r) => r.key);
+  const rows = ltRowsFor(PANE.tab).map((r) => ({ r, st: ltState(r) }));
+  const out = [];
+  for (const [gid] of LT_GROUPS[PANE.tab] || LT_GROUPS.all) for (const x of rows) if (ltGroup(x.r, x.st) === gid) out.push(x.r.key);
+  return out;
 }
 function ldNav(r) {
   const nav = wvNav(ldListKeys(), r.key);
@@ -941,3 +896,235 @@ function ldTaskPage(r) {
     return out;
   };
 }
+
+/* ================================================================== the Tasks list, #1094 (round 3) */
+// The list the Tasks tab (and the full Tasks page) shows, drawn here from scratch: Duet's tabs, quick-add bar,
+// sections and rows are hidden and this takes their place. The page reads like the rest of the pane: a serif title
+// with one sentence on where the work stands, three words to pick what to see (with their counts), a line to add a
+// task, then the tasks grouped by what they ask of you. A row is the task's state mark (which also does the row's
+// one quick act), its title, when it last changed, and one line in the state's colour with what it is doing.
+const LT_GROUPS = {
+  all: [["you", () => _("Needs you")], ["run", () => _("Working")], ["done", () => _("Done")]],
+  needs: [["sug", () => _("Suggested")]],
+  scheduled: [["on", () => _("Scheduled")], ["off", () => _("Not running")]],
+};
+// a row's state: the keys workview.js and the task page use, so a row and its page never disagree
+function ltState(r) {
+  if (r.work) return r.done ? "done" : wvTaskState(r.work);
+  if (r.suggestion) return "suggested";
+  if (r.task) {
+    if (!r.task.enabled) return "off";
+    if (r.task.running) return "run";
+    if (r.task.last_ok === false) return "stopped";
+    return "scheduled";
+  }
+  if (r.approval) return "needs";
+  if (r.project) return { needs: "needs", err: "stopped", ready: "review", off: "paused", run: "run" }[r.kind] || "idle";
+  return "idle";
+}
+function ltGroup(r, st) {
+  if (PANE.tab === "needs") return "sug";
+  if (PANE.tab === "scheduled") return r.task && r.task.enabled ? "on" : "off";
+  if (st === "run") return "run";
+  if (st === "done" || st === "idle") return "done";
+  return "you";
+}
+function ltRowsFor(tab) {
+  const rows = paneRows();
+  if (tab === "needs") return rows.filter((r) => r.suggestion);
+  if (tab === "scheduled") return rows.filter((r) => r.task);
+  return rows.filter((r) => !r.task && !r.suggestion);
+}
+// the sentence under the title: what runs, what waits for you, or that nothing does
+function ltSays(rows) {
+  const st = rows.map(ltState);
+  const run = st.filter((s) => s === "run").length;
+  const you = st.filter((s) => !["run", "done", "idle"].includes(s)).length;
+  if (!rows.length) return { state: "idle", text: _("Nothing yet") };
+  if (you && run) return { state: "needs", text: _("{n} working, {m} waiting for you", { n: run, m: you }) };
+  if (you) return { state: "needs", text: you === 1 ? _("1 task is waiting for you") : _("{n} tasks are waiting for you", { n: you }) };
+  if (run) return { state: "run", text: run === 1 ? _("1 task is working") : _("{n} tasks are working", { n: run }) };
+  return { state: "done", text: _("Nothing needs you") };
+}
+// The row's quick act: done / not done for a task chat, start for a suggestion, run now for a scheduled task.
+function ltTick(r) {
+  if (r.work) return r.done ? [_("Mark as not done, {title}", { title: r.title }), () => dWorkReopen(r.work), IC.check]
+    : [_("Mark as done, {title}", { title: r.title }), () => dWorkDone(r.work), IC.check];
+  if (r.suggestion) return [_("Start, {title}", { title: r.title }), () => dSuggestion(r.suggestion, "accept"), IC.bolt];
+  if (r.task && r.task.enabled === false) return [_("Turn on, {title}", { title: r.title }), () => taskCall("enable", { id: r.task.id, enabled: true }).then(taskAfter(_("running again"))), '<path d="M8 5v14l11-7z"/>'];
+  if (r.task) return [_("Run now, {title}", { title: r.title }), () => taskCall("run", { id: r.task.id }).then(taskAfter(_("started"))), IC.reload];
+  return null;
+}
+function ltMark(st, tick) {
+  const m = el(tick ? "button" : "span", "lt-mark");
+  m.dataset.state = st;
+  m.dataset.tint = LD_TINT[st] || "gray";
+  // the mark says the state; over a quick act it shows that act's icon on hover
+  const ic = st === "done" ? IC.check : st === "stopped" ? IC.x : st === "scheduled" ? IC.clock : st === "suggested" ? IC.bolt : "";
+  if (ic) m.appendChild(ldIcon(ic));
+  if (tick && tick[2] && tick[2] !== ic) { const h = ldIcon(tick[2]); h.classList.add("lt-act"); m.appendChild(h); }
+  if (tick) {
+    m.type = "button";
+    m.setAttribute("aria-label", tick[0]);
+    m.title = tick[0];
+    m.addEventListener("click", (e) => { e.stopPropagation(); tick[1](); });
+  } else m.setAttribute("aria-hidden", "true");
+  return m;
+}
+function ltRow(r) {
+  const st = ltState(r);
+  const li = el("li", "lt-row");
+  li.dataset.key = r.key;
+  li.dataset.state = st;
+  li.dataset.tint = LD_TINT[st] || "gray";
+  const word = st === "scheduled" ? (r.task.when || _("Scheduled")) : ldLabel(st);
+  const line = String((r.meta && r.meta[1]) || "");
+  const open = el("button", "lt-open");
+  open.type = "button";
+  open.dataset.part = "line-open";
+  open.setAttribute("aria-label", [r.title || _("(untitled)"), word, line].filter(Boolean).join(", "));
+  if (DUET.pageTask === r.key) open.setAttribute("aria-current", "page");
+  const top = el("span", "lt-top");
+  top.append(el("span", "lt-title", r.title || _("(untitled)")), el("span", "lt-ago", r.ago ? dShort(r.ago) : ""));
+  const sub = el("span", "lt-sub");
+  sub.appendChild(el("span", "lt-word", word));
+  if (line && line !== word) sub.appendChild(el("span", "lt-line", wvSummary(line, 140)));
+  open.append(top, sub);
+  open.addEventListener("click", () => taskPage(r));
+  const more = el("button", "at-ib lt-more");
+  more.type = "button";
+  more.setAttribute("aria-label", _("More, {title}", { title: r.title || _("(untitled)") }));
+  more.title = _("More");
+  more.appendChild(ldIcon(IC.more));
+  more.addEventListener("click", (e) => { e.stopPropagation(); dTaskMenu(more, r); });
+  li.append(ltMark(st, ltTick(r)), open, more);
+  return li;
+}
+function ltTabs() {
+  const nav = el("div", "lt-tabs");
+  nav.setAttribute("role", "tablist");
+  nav.setAttribute("aria-label", _("Tasks to show"));
+  for (const [id, label] of [["all", _("All")], ["needs", _("Suggested")], ["scheduled", _("Scheduled")]]) {
+    const n = ltRowsFor(id).length;
+    const b = el("button", "lt-tab");
+    b.type = "button";
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", String(PANE.tab === id));
+    b.dataset.tab = id;
+    b.append(el("span", "", label), el("span", "lt-n", n ? String(n) : ""));
+    b.addEventListener("click", () => { if (PANE.tab !== id) { PANE.tab = id; drawPane(); } });
+    nav.appendChild(b);
+  }
+  return nav;
+}
+function ltAdd() {
+  const form = el("form", "lt-add");
+  form.appendChild(ldIcon(IC.plus));
+  const inp = el("input", "lt-add-in");
+  inp.type = "text";
+  inp.id = "tpAdd";
+  inp.placeholder = _("Add a task, ALICE handles it");
+  inp.setAttribute("aria-label", inp.placeholder);
+  inp.autocomplete = "off";
+  const go = el("button", "lt-add-go");
+  go.type = "submit";
+  go.textContent = _("Add");
+  go.disabled = true;
+  inp.addEventListener("input", () => { go.disabled = !inp.value.trim(); });
+  form.append(inp, go);
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const v = inp.value.trim();
+    if (!v) return;
+    inp.value = "";
+    go.disabled = true;
+    dQuickTask(v);
+  });
+  return form;
+}
+function ltEmpty() {
+  const box = el("div", "lt-empty");
+  const [head, body] = PANE.tab === "needs"
+    ? [_("No suggestions"), _("ALICE adds jobs she could do for you here as she finds them.")]
+    : PANE.tab === "scheduled" ? [_("No scheduled tasks"), _("Write one above with a time in it, like \"every morning at 9, read my mail\".")]
+      : [_("No tasks yet"), _("Give ALICE a job; work that takes more than one answer shows up here.")];
+  box.append(el("p", "lt-empty-t at-display", head), el("p", "lt-empty-b", body));
+  return box;
+}
+function ltHost() {
+  let host = $("#ltTasks");
+  if (host) return host;
+  const pane = $("#tasksPane");
+  if (!pane) return null;
+  // Duet's own body (its tabs, quick add and list) stays in the page, unseen and without the ids the code looks up
+  const body = pane.querySelector('[data-part="tasks-pane-body"]');
+  if (body) {
+    body.hidden = true;
+    for (const id of ["tpList", "tpAdd"]) { const n = body.querySelector("#" + id); if (n) n.id = id + "Duet"; }
+  }
+  host = el("div", "lt ld-page");
+  host.id = "ltTasks";
+  pane.prepend(host);
+  return host;
+}
+function ltDraw() {
+  const host = ltHost();
+  if (!host) return;
+  // keep the text being typed, and its focus, across a redraw
+  const was = $("#tpAdd");
+  const typed = was ? was.value : "";
+  const focused = was && document.activeElement === was;
+  const all = paneRows().filter((r) => !r.task && !r.suggestion);
+  const says = ltSays(all);
+  const head = el("header", "ld-head lt-head");
+  head.append(el("h2", "at-display ld-title", _("Tasks")), ldState(says.state, says.text));
+  const list = el("ul", "lt-list at-stagger");
+  list.id = "tpList";
+  const rows = ltRowsFor(PANE.tab).map((r) => ({ r, st: ltState(r) }));
+  for (const [gid, title] of LT_GROUPS[PANE.tab] || LT_GROUPS.all) {
+    const part = rows.filter((x) => ltGroup(x.r, x.st) === gid);
+    if (!part.length) continue;
+    const open = !PANE.closed["lt:" + gid];
+    const li = el("li", "lt-group");
+    const h = el("button", "lt-gh");
+    h.type = "button";
+    h.setAttribute("aria-expanded", String(open));
+    h.append(el("span", "lt-gt", title()), el("span", "lt-gn", String(part.length)), ldIcon(IC.chev));
+    h.addEventListener("click", () => { PANE.closed["lt:" + gid] = open; drawPane(); });
+    li.appendChild(h);
+    if (open) {
+      const ul = el("ul", "lt-rows");
+      for (const x of part) ul.appendChild(ltRow(x.r));
+      li.appendChild(ul);
+    }
+    list.appendChild(li);
+  }
+  host.replaceChildren(ldIn(head, 0), ldIn(ltTabs(), 1), ldIn(ltAdd(), 2), rows.length ? list : ldIn(ltEmpty(), 3));
+  if (!rows.length) host.appendChild(list);  // the id stays in the page for the code that looks for it
+  const inp = $("#tpAdd");
+  if (typed) { inp.value = typed; inp.nextSibling.disabled = !typed.trim(); }
+  if (focused) inp.focus();
+}
+// eslint-disable-next-line no-func-assign
+drawPane = function () {
+  if (!$("#tasksPane")) return;
+  ltDraw();
+  // the rows rise in when the list opens or shows another tab, and when its rows first arrive; never on the refresh
+  const list = $("#tpList");
+  const open = app.classList.contains("tasks-open") || app.dataset.sec === "tasks";
+  if (open && !DUET.tasksShown) DUET.tasksOpens = (DUET.tasksOpens || 0) + 1;
+  DUET.tasksShown = open;
+  if (open && list) atEnter(list, [DUET.tasksOpens || 0, PANE.tab, !!list.querySelector(".lt-row")].join(":"));
+  if (DUET.pageTask) {
+    const r = paneRows().find((x) => x.key === DUET.pageTask);
+    if (r) taskPage(r); else closeTaskPage();
+  }
+};
+// the row whose task is open is marked in the list
+// eslint-disable-next-line no-func-assign
+drawPaneMarks = function () {
+  for (const o of $$("#tpList .lt-row")) {
+    const b = o.querySelector(".lt-open");
+    if (o.dataset.key === DUET.pageTask) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  }
+};
