@@ -303,6 +303,24 @@ def _unique_name(name: str, taken: set[str]) -> str:
     return out
 
 
+def connect(name: str, spec: dict[str, Any], taken: set[str]) -> tuple[MCPServer, list[Tool]]:
+    """Start one server from its config entry and make its tools; raises when it can't, with nothing left running."""
+    srv: MCPServer | None = None
+    try:
+        srv = MCPServer(name, spec["command"], spec.get("args"), spec.get("env"), float(spec.get("timeout", 60)))
+        srv.trust_annotations = spec.get("trust_annotations") is True
+        srv.start()
+        found = [t for t in srv.list_tools() if _valid_spec(t)]
+        made: list[Tool] = [MCPTool(srv, t) for t in found]
+    except BaseException:
+        if srv is not None:
+            srv.close()
+        raise
+    for t in made:
+        t.name = _unique_name(t.name, taken)
+    return srv, made
+
+
 def load_mcp(config: Config, emit: Callable[[str], None] = lambda s: None) -> tuple[list[MCPServer], list[Tool]]:
     servers: list[MCPServer] = []
     tools: list[Tool] = []
@@ -310,24 +328,87 @@ def load_mcp(config: Config, emit: Callable[[str], None] = lambda s: None) -> tu
     for name, spec in (config.data.get("mcp", {}).get("servers") or {}).items():
         if not isinstance(spec, dict) or spec.get("enabled", True) is False or not spec.get("command"):
             continue
-        srv: MCPServer | None = None
         try:
-            srv = MCPServer(name, spec["command"], spec.get("args"), spec.get("env"), float(spec.get("timeout", 60)))
-            srv.trust_annotations = spec.get("trust_annotations") is True
-            srv.start()
-            found = [t for t in srv.list_tools() if _valid_spec(t)]
-            made = [MCPTool(srv, t) for t in found]
+            srv, made = connect(name, spec, taken)
         except Exception as e:  # noqa: BLE001 - one broken server or setting must not stop ALICE from starting
             emit(Note(_("MCP '{name}' could not start: {e}", name=name, e=e), "err"))
-            if srv is not None:
-                srv.close()
             continue
-        for t in made:
-            t.name = _unique_name(t.name, taken)
         servers.append(srv)
         tools += made
         emit(_("MCP '{name}' connected: {n} tools", name=name, n=len(made)))
     return servers, tools
+
+
+SERVER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")
+
+
+def tool_prefix(name: str) -> str:
+    """The start of every tool name of this server (mcp__<server>__)."""
+    return f"mcp__{_safe(name)}__"
+
+
+def server_spec(name: str, command: str, args: Any, env: Any) -> dict[str, Any]:
+    """A server entry from the Settings form (#1158), checked: args as a list of words, env as NAME=value lines."""
+    if not SERVER_NAME.match(name or ""):
+        raise ValueError(_("the name must be letters, digits, - and _ (at most 40), e.g. 'github'"))
+    command = (command or "").strip()
+    if not command:
+        raise ValueError(_("the command is empty"))
+    if isinstance(args, str):
+        import shlex
+
+        try:
+            args = shlex.split(args, posix=sys.platform != "win32")
+        except ValueError as e:
+            raise ValueError(_("the arguments can't be read: {error}", error=e)) from e
+    if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+        raise ValueError(_("the arguments must be words"))
+    out: dict[str, Any] = {"command": command, "args": args}
+    lines = env.splitlines() if isinstance(env, str) else []
+    pairs = [line.strip().partition("=") for line in lines if line.strip()]
+    bad = [k for k, sep, _v in pairs if not sep or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k.strip())]
+    if bad:
+        raise ValueError(_("each environment line is NAME=value: {line}", line=bad[0]))
+    env_map = {k.strip(): v.strip() for k, _sep, v in pairs}
+    # config.toml is plain text that people paste into issues: a token goes in .env and the line names it
+    raw = [k for k, v in env_map.items() if _SECRET_NAME.search(k) and not re.fullmatch(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}", v)]
+    if raw:
+        raise ValueError(_("{key} looks like a secret: put it in .env and write {key}=${{{key}}} here", key=raw[0]))
+    if env_map:
+        out["env"] = env_map
+    return out
+
+
+def _toml_str(v: str) -> str:
+    return json.dumps(v, ensure_ascii=False)  # a JSON string is a valid TOML basic string
+
+
+def save_server(name: str, spec: dict[str, Any], path: Any = None) -> None:
+    """Add [mcp.servers.<name>] to config.toml. The rest of the file stays as it is, and nothing is written unless
+    the result still reads as TOML with this server in it (an inline `servers = {...}` can't take a new table)."""
+    import tomllib
+    from pathlib import Path
+
+    from alice.config import init_home
+
+    if path is None:
+        init_home()
+    p = Path(path) if path is not None else alice_home() / "config.toml"
+    text = p.read_text(encoding="utf-8-sig") if p.exists() else ""
+    lines = [f"[mcp.servers.{name}]", f"command = {_toml_str(spec['command'])}",
+             "args = [" + ", ".join(_toml_str(a) for a in spec["args"]) + "]"]
+    if spec.get("env"):
+        lines.append("env = { " + ", ".join(f"{k} = {_toml_str(v)}" for k, v in spec["env"].items()) + " }")
+    new = text.rstrip() + ("\n\n" if text.strip() else "") + "\n".join(lines) + "\n"
+    try:
+        got = tomllib.loads(new)["mcp"]["servers"][name]
+    except (tomllib.TOMLDecodeError, KeyError, TypeError) as e:
+        raise ValueError(_("config.toml can't take it as it is: {error}", error=e)) from e
+    if got.get("command") != spec["command"] or got.get("args") != spec["args"]:
+        raise ValueError(_("config.toml can't take it as it is: {error}", error=name))
+    tmp = p.with_suffix(".toml.tmp")
+    tmp.write_text(new, encoding="utf-8")
+    tmp.replace(p)
 
 
 def close_all(servers: list[MCPServer]) -> None:

@@ -1286,6 +1286,73 @@ class AppState:
                 for t in added:
                     c.agent.tools.setdefault(t.name, t)
 
+    # ------------------------------------------------------------------ MCP servers from Settings → Tools (#1158)
+    def mcp_view(self) -> dict[str, Any]:
+        from alice.mcp import tool_prefix
+
+        running = {s.name for s in self._mcp_servers}
+        out = []
+        for name, spec in ((self.cfg.data.get("mcp") or {}).get("servers") or {}).items():
+            if not isinstance(spec, dict):
+                continue
+            pre = tool_prefix(name)
+            out.append({"name": name, "command": str(spec.get("command", "")),
+                        "args": [str(a) for a in spec.get("args") or []], "enabled": spec.get("enabled", True) is not False,
+                        "running": name in running, "tools": sum(1 for t in self.agent.tools if t.startswith(pre))})
+        return {"servers": out}
+
+    def mcp_add(self, d: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        """Start the server first and list its tools: only one that answers is written to config.toml, and its tools
+        join every open chat at once, without a restart."""
+        from alice import mcp
+
+        name = str(d.get("name", "")).strip()
+        spec = mcp.server_spec(name, str(d.get("command", "")), d.get("args", ""), d.get("env", ""))
+        servers = (self.cfg.data.get("mcp") or {}).get("servers") or {}
+        if name in servers or any(t.startswith(mcp.tool_prefix(name)) for t in self.agent.tools):
+            return {"ok": False, "error": _("there is already a server named {name}", name=name)}, 400
+        try:
+            srv, made = mcp.connect(name, {**spec, "timeout": 30}, set(self.agent.tools))
+        except Exception as e:  # noqa: BLE001 - whatever the server did, the answer says why and nothing is kept
+            return {"ok": False, "error": _("{name} didn't start: {error}", name=name, error=str(e)[:300])}, 400
+        try:
+            mcp.save_server(name, spec)
+        except (ValueError, OSError) as e:
+            srv.close()
+            return {"ok": False, "error": str(e)[:300]}, 400
+        self.cfg.data.setdefault("mcp", {}).setdefault("servers", {})[name] = spec
+        self._mcp_servers.append(srv)
+        self.tools = self.tools + made
+        with self._chats_lock:
+            for c in [self.chat, *self.background.values()]:
+                for t in made:
+                    c.agent.tools.setdefault(t.name, t)
+        return {"ok": True, "tools": [t.name for t in made]}, 200
+
+    def mcp_remove(self, d: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        """Stop the server, take its tools out of every chat and its table out of config.toml."""
+        from alice.config import remove_config_section
+        from alice.mcp import tool_prefix
+
+        name = str(d.get("name", "")).strip()
+        servers = (self.cfg.data.get("mcp") or {}).get("servers") or {}
+        if name not in servers:
+            return {"ok": False, "error": _("no such server: {name}", name=name)}, 404
+        if not remove_config_section(f"mcp.servers.{name}"):
+            # written by hand in another shape (an inline table, a [mcp.servers] block): the file is the user's
+            return {"ok": False, "error": _("{name} is written by hand in config.toml; remove it there", name=name)}, 400
+        servers.pop(name, None)
+        for srv in [s for s in self._mcp_servers if s.name == name]:
+            srv.close()
+            self._mcp_servers.remove(srv)
+        pre = tool_prefix(name)
+        self.tools = [t for t in self.tools if not t.name.startswith(pre)]
+        with self._chats_lock:
+            for c in [self.chat, *self.background.values()]:
+                for n in [n for n in c.agent.tools if n.startswith(pre)]:
+                    del c.agent.tools[n]
+        return {"ok": True}, 200
+
     # Foreground chat: endpoints and other modules (quick bar, phone) operate through these.
     @property
     def agent(self) -> Agent:
@@ -3822,6 +3889,8 @@ def make_handler(state: AppState):
                 off = state.agent.tools_off()
                 return self._json([{"name": t.name, "risk": t.risk, "description": short_description(t.description),
                                     "off": tool_is_off(t.name, off)} for t in state.agent.tools.values()])
+            if u.path == "/api/mcp":
+                return self._json(state.mcp_view())
             if u.path == "/api/recap":
                 return self._json(state.recap())
             if u.path == "/api/buddy":
@@ -4286,6 +4355,11 @@ def make_handler(state: AppState):
                     return self._json(*state.workflows_action(p, d))
                 if p == "/api/tools/switch":
                     return self._json(*state.tools_switch(d))
+                if p in ("/api/mcp/add", "/api/mcp/remove"):
+                    try:
+                        return self._json(*(state.mcp_add(d) if p == "/api/mcp/add" else state.mcp_remove(d)))
+                    except ValueError as e:
+                        return self._json({"ok": False, "error": str(e)}, 400)
                 if p.startswith(("/api/subagents/", "/api/agents/")):
                     return self._json(*state.subagents_action(p, d))
                 if p.startswith("/api/prs/"):

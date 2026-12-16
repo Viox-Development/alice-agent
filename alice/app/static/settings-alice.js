@@ -740,8 +740,7 @@ SX_DRAW.tools = async () => {
   const [r, v, a0, au0, st0] = await Promise.all([api("/api/tools"), sxValues(), api("/api/assistant"), api("/api/automations"), api("/api/setup")]);
   const tools = Array.isArray(r) ? r : [];
   const off = tools.filter((t) => t.off).length;
-  const page = sxPage(_("Tools"), (off ? _("ALICE can use {n} tools; {off} are off.", { n: tools.length - off, off }) : _("ALICE can use {n} tools.", { n: tools.length }))
-    + " " + _("You can add MCP servers under [mcp.servers] in config.toml."));
+  const page = sxPage(_("Tools"), off ? _("ALICE can use {n} tools; {off} are off.", { n: tools.length - off, off }) : _("ALICE can use {n} tools.", { n: tools.length }));
   sxSection(page, _("Web search")).appendChild(sxLine(_("Google search"), _("web_search tries Google (Gemini) first, DuckDuckGo when the quota runs out"),
     sxOnOff(v, "agent", "search_grounding", _("Google search"))));
   // Which services make pictures was only in config.toml (#1158); image_generate reads it on each use
@@ -804,12 +803,55 @@ SX_DRAW.tools = async () => {
   find.addEventListener("input", draw);
   draw();
   if (!SX.indexing) setTimeout(() => find.focus(), 0);
+  await sxMcp(page);
   sxSkills(page, a0 || {});
   sxHooks(page, au0 || {});
   sxPlugins(page, (st0 || {}).plugins || { items: [], errors: [], dir: "" });
   sxDcs(page, (st0 || {}).dcs || { dirs: [] });
   return page;
 };
+/* MCP servers (#1158): added here, not only under [mcp.servers] in config.toml. The server is started and asked for its
+   tools before anything is written, and its tools join the open chats at once. Adding one runs a program on this
+   computer, so the window asks first and shows the command. */
+async function sxMcp(page) {
+  const d = (await api("/api/mcp")) || {};
+  const list = d.servers || [];
+  const sec = sxSection(page, _("MCP servers ({n})", { n: list.length }), _("Programs that give ALICE more tools (GitHub, a database, Blender...). Each one's tools are named mcp__<server>__<tool>."));
+  const form = el("div", "sx-sub sx-form");
+  form.hidden = true;
+  const field = (label, ph, o) => {
+    const f = sxField(ph, "", Object.assign({ label, mono: true }, o || {}));
+    const row = el("label", "sx-form-r");
+    row.append(sxText("span", "sx-entry-l", label), f);
+    form.appendChild(row);
+    return f;
+  };
+  const name = field(_("Name"), _("e.g. github"));
+  const cmd = field(_("Command"), _("e.g. npx"));
+  const args = field(_("Arguments"), _("e.g. -y @modelcontextprotocol/server-github"));
+  const env = field(_("Environment"), _("NAME=value, one a line; for a token write ${NAME} and keep it in .env"), { area: true });
+  env.rows = 3;
+  const add = sxBtn(_("Try and add"), async () => {
+    const line = [cmd.value.trim(), args.value.trim()].filter(Boolean).join(" ");
+    if (!name.value.trim() || !cmd.value.trim()) { toast(_("a name and a command are needed")); return; }
+    if (!(await confirmDialog(_("Start {name}?", { name: name.value.trim() }), _("ALICE runs this program on this computer and asks it for its tools: {command}", { command: line }), _("Start")))) return;
+    const r = await api("/api/mcp/add", { name: name.value.trim(), command: cmd.value.trim(), args: args.value, env: env.value });
+    if (!r || !r.ok) { toast((r && r.error) || _("could not add")); return; }
+    toast(_("{name} added · {n} tools", { name: name.value.trim(), n: (r.tools || []).length }));
+    sxRedraw();
+  }, "p");
+  form.appendChild(sxActions(add, sxBtn(_("Cancel"), () => { form.hidden = true; }, "q")));
+  sec.append(sxActions(sxBtn(_("Add a server"), () => { form.hidden = !form.hidden; if (!form.hidden) setTimeout(() => name.focus(), 0); })), form);
+  for (const x of list) {
+    const state = !x.enabled ? _("off in config.toml") : x.running ? _("{n} tools", { n: x.tools }) : _("didn't start; see Health");
+    const remove = sxBtn(_("Remove"), async () => {
+      if (!(await confirmDialog(_("Remove {name}?", { name: x.name }), _("The program stops, its tools leave ALICE and its lines leave config.toml."), _("Remove")))) return;
+      if (await sxCall("/api/mcp/remove", { name: x.name }, _("{name} removed", { name: x.name }))) sxRedraw();
+    }, "d");
+    sec.appendChild(sxItem(x.name, [x.command, ...x.args].join(" ") + " · " + state, [remove], { dot: !x.enabled ? "off" : x.running ? "ok" : "bad", mono: true }));
+  }
+  if (!list.length) sec.appendChild(sxEmpty(_("None yet.")));
+}
 function sxSkills(page, d) {
   const skills = sxSection(page, _("Skills and subagents"), _("Each description is the one written in that skill's or subagent's own file, in the language it was written in."));
   const items = [...(d.skills || []).map((x) => [_("skill"), x]), ...(d.agents || []).map((x) => [_("subagent"), x])];
