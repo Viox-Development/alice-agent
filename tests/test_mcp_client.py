@@ -317,7 +317,7 @@ class Stub:
 def test_tool_name_description_and_schema():
     t = mcp.MCPTool(Stub("my server!"), {"name": "do.it", "description": "d" * 2000})
     assert t.name == "mcp__my_server___do_it"
-    assert t.description == "[MCP: my server!] " + "d" * 1000
+    assert t.description == ("[MCP: my server!] " + "d" * 2000)[:1000]  # prefix included: Gemini Live cuts at 1000
     assert t.parameters == {"type": "object", "properties": {}}
     assert t.untrusted is True
     long = mcp.MCPTool(Stub("s" * 40), {"name": "t" * 40})

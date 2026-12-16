@@ -47,7 +47,7 @@ def _tool(name):
 
 def test_check_args_reports_missing_required_with_hint():
     msg = check_args(_tool("edit_file"), {"path": "a.py", "new_string": "x"})
-    assert "old_string" in msg and "eksik" in msg and "read_file" in msg
+    assert "old_string" in msg and "missing required parameter" in msg and "read_file" in msg
 
 
 def test_check_args_reports_bad_enum_with_valid_values():

@@ -5,7 +5,7 @@
 # 4) alice connect spotify
 name = "spotify"
 title = "Spotify"
-description = "Music: find out what is playing, play/pause, next track, search, device choice, playlists."
+description = "Spotify through the user's account: search and play a given song, album or playlist, pick the device, list playlists. To pause, skip or ask what is playing on any player, media is enough."
 base_url = "https://api.spotify.com/v1"
 keywords = "spotify|müzik|şarkı|parça|çal|duraklat|playlist|music|song|play|pause"
 docs = "https://developer.spotify.com/documentation/web-api"

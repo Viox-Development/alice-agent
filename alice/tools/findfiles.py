@@ -221,7 +221,9 @@ class FindFiles(Tool):
                    "personal folders | open: open path | tidy: sort Downloads into folders by type."},
         "query": {"type": "string", "description": "Words in the file name (all must appear), e.g. 'staj'. Empty: all."},
         # No empty option (""): Gemini Live rejected the whole tool list on an empty enum value
-        "kind": {"type": "string", "enum": list(KINDS), "description": "File type (can be left empty)."},
+        "kind": {"type": "string", "enum": list(KINDS), "description": "File type filter (values are Turkish): pdf, excel "
+                 "(xlsx/csv), word, sunum (slides), resim (image), video, ses (audio), arşiv (zip/rar), kurulum "
+                 "(exe/msi installer), metin (txt/md), kod (source code). Empty: any type."},
         "days": {"type": "number", "description": "How many recent days ('yesterday' 2, 'last week' 8)."},
         "path": {"type": "string", "description": "File path for open."},
         "apply": {"type": "boolean", "description": "For tidy: if true, actually move the files."},

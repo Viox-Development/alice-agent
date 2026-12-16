@@ -105,8 +105,8 @@ class Rules(Tool):
                    "key, use metrics action=keys first.")
     parameters = obj({
         "action": {"type": "string", "enum": ["list", "add", "remove", "enable", "disable"],
-                   "description": "list | add: yeni kural (metric, op, threshold, message gerekli) | "
-                   "remove/enable/disable: id'li kural."},
+                   "description": "list: the rules | add: a new rule (metric, op, threshold and message are "
+                   "required) | remove/enable/disable: the rule with id."},
         "id": {"type": "string", "description": "Rule number for remove/enable/disable (from the list output)."},
         "metric": {"type": "string", "description": "Key or glob to watch, e.g. 'pc.gpu.temp', 'pc.disk.*.percent', "
                                                     "'watch.hr'."},

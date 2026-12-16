@@ -40,13 +40,19 @@ class Memory(Tool):
     """The memory vault's command line (beyin, alice/kasa.py): notes, tasks, search and receipts."""
 
     name = "memory"
-    description = ("Your long-term memory: runs the beyin vault's `beyin.py` with these arguments (see 'Your memory' "
-                   "in the system prompt and the `beyin` skill). Common: [\"context\", \"query words\"] search; "
-                   "[\"note-read\", \"path.md\"] read a note and its sha256; [\"note-edit\"] / [\"note-create\"] / "
-                   "[\"task-create\"] with the JSON in `input`; [\"receipt\", \"--harness\", \"claude\", "
-                   "\"--session\", \"<Receipt session>\", ...] at the end of a piece of work; [\"recap\"], "
-                   "[\"triage\"], [\"audit\"], [\"lint\"], [\"doctor\"], [\"history\", \"path.md\"]. "
-                   "Paths are relative to the vault.")
+    description = ("Your long-term memory across chats: runs a command of the beyin vault (`beyin.py`, Markdown notes) "
+                   "and returns its output. The rules are in 'Your memory' in the system prompt; full recipes in the "
+                   "`beyin` skill.\n"
+                   "- Use it to look up what you know about the user, their people and projects before you ask, and "
+                   "to save lasting facts, preferences and corrections they give you. Short notes they dictate go to "
+                   "notes; reminders at a set time to schedule.\n"
+                   "- Search: [\"context\", \"query words\"]. Read: [\"note-read\", \"path.md\"] (returns the "
+                   "note and its sha256). Change: [\"note-edit\"] / [\"note-create\"] / [\"task-create\"] with the JSON "
+                   "in input; read a note before editing it.\n"
+                   "- When you changed the vault, end the work with [\"receipt\", \"--harness\", \"claude\", "
+                   "\"--session\", \"<Receipt session>\", ...]. Also: recap, triage, audit, lint, doctor, "
+                   "[\"history\", \"path.md\"].\n"
+                   "- Paths are relative to the vault. Changing beyin's settings or forgetting records asks the user.")
     parameters = obj({
         "args": {"type": "array", "items": {"type": "string"},
                  "description": "beyin.py arguments, one per item, e.g. [\"note-read\", \"🔮 850-Companion/Threads.md\"]."},
@@ -130,17 +136,17 @@ class Memory(Tool):
 class Task(Tool):
     name = "task"
     description = ("Starts a subagent with its own clean context for an independent job (research, a search in a big "
-                   "folder, a long subtask); only its result comes back, so the conversation doesn't fill up. It does "
+                   "folder, a long subtask); only its result comes back, so this conversation doesn't fill up. It does "
                    "not see this conversation: put everything it needs in prompt. Not for one- or two-call jobs.\n"
                    "- Parallel: for independent jobs call several tasks in the same reply.\n"
-                   "- background=true: it runs while you and the user keep chatting; the result arrives as an '[Alt "
-                   "ajan aN ...]' message. Use it when you don't need the result right away or the job is long. Don't "
-                   "guess its result.\n"
-                   "- id: a new message to a subagent that already ran (aN); it remembers what it found. Use it for "
-                   "follow-up questions on the same topic instead of a new subagent.\n"
-                   "- Status and stopping: the subagents tool (list/stop); the user follows them in the Agents tab.\n"
-                   "- A new one can get its own model (stay in your family, sized to the job), permission_mode, "
-                   "thinking and folder; its permission questions come to you.")
+                   "- background=true: it runs while you and the user keep chatting; the result arrives as a "
+                   "'[Subagent aN ...]' message. Don't guess its result meanwhile.\n"
+                   "- id: a follow-up message to a subagent that already ran (aN); it remembers what it found.\n"
+                   "- Status and stopping: subagents (list/stop); the user sees them in the Agents tab.\n"
+                   "- A new one can get its own model (your family, sized to the job), permission_mode, thinking and "
+                   "folder; its permission questions come to you.\n"
+                   "- A job the user should follow in Tasks: session. A big job split among parallel agents with "
+                   "review: team.")
     parameters = obj({
         "prompt": {"type": "string", "description": "The complete task for the subagent: what to do, where, what to "
                                                     "return. With id: the new message to send it."},
@@ -265,8 +271,8 @@ class SubagentsTool(Tool):
                    "background agents doing', 'stop that agent'. If you are waiting for a result, don't ask: its "
                    "message arrives by itself when done.")
     parameters = obj({
-        "action": {"type": "string", "enum": ["list", "stop"], "description": "list: durumlar | stop: id'yi durdur."},
-        "id": {"type": "string", "description": "stop: alt ajan (aN)."},
+        "action": {"type": "string", "enum": ["list", "stop"], "description": "list: every subagent and its status | stop: stop the one with id."},
+        "id": {"type": "string", "description": "stop: the subagent id, e.g. 'a2' (from list)."},
     }, ["action"])
     risk = READ
 
@@ -288,22 +294,26 @@ class SubagentsTool(Tool):
 class Reflex(Tool):
     name = "reflex"
     description = (
-        "Does a goal on the screen/in the browser quickly with Jev (~1 s per step): reads the screen and picks an "
-        "action each step: click, right/double click, type into a field, type into the window, a key or combo "
-        "(ctrl+shift+s), hold a key, drag and drop, scroll. The result includes the text that changed on screen.\n"
-        "- Use it for: 'click the song Impossible', 'open Settings > Privacy', 'drag the card to the right column'.\n"
-        "- Keyboard work is one step: don't click calculator keys; pass text='1234*5678=', press_first=['escape']; "
+        "Carries out one on-screen goal in a desktop window or browser tab with a fast loop (~1 s per step): reads "
+        "the screen, then clicks, types, presses keys, drags or scrolls. Returns done, needs_help or "
+        "needs_confirmation with the text that changed on screen.\n"
+        "- First choice for on-screen work in desktop apps: 'click the song Impossible', 'open Settings > Privacy'. "
+        "One goal per call, not single clicks; put rules/strategy in notes.\n"
+        "- Keyboard work is one step: pass text='1234*5678=' (press_first=['escape']) instead of clicking keys; "
         "combos go in keys.\n"
-        "- It doesn't open apps: open with the app/windows tool first, then pass title (empty: foreground window).\n"
-        "- Best on single-task goals: split long jobs into short goals, one call each; put rules/strategy in notes.\n"
-        "- On 'needs_help', read the reason: change the goal, add to notes, or do the rest yourself.\n"
-        "- With a TypeSafe key it also finds things not in the list (icons, game pieces) from a screenshot."
+        "- It doesn't open apps: use windows/app first, then pass title.\n"
+        "- needs_help: change the goal or notes, or go on with ui_elements/ui_act; computer_task is the slow last "
+        "resort.\n"
+        "- done is the loop's judgment: check a saved/moved file with list_dir before saying so.\n"
+        "- It stops at send/pay/delete/buy/confirm buttons unless allow_irreversible=true.\n"
+        "- With a TypeSafe (Jev) key it also finds unlabelled things (icons, game pieces) from a screenshot."
     )
     parameters = obj({
         "goal": {"type": "string", "description": "Short, concrete goal using the names as they appear on screen, "
                                                   "e.g. 'click the song Impossible on screen'."},
         "target": {"type": "string", "enum": ["browser", "desktop"],
-                   "description": "browser: the front tab in the user's browser | desktop: a desktop window."},
+                   "description": "browser: the front tab of the browser the browser tool drives (the built-in "
+                                  "one in the app) | desktop: a desktop window."},
         "url": {"type": "string", "description": "For browser: go to this address first. Empty: stay on the front "
                                                  "tab."},
         "title": {"type": "string", "description": "For desktop: part of the window title. Empty: the foreground "
@@ -412,7 +422,7 @@ class AskUser(Tool):
                    "suggest the next step, use next_step, not this. Put the option you recommend first; the user can "
                    "also type an answer that is not in the list.")
     parameters = obj({
-        "question": {"type": "string", "description": "Tek, net soru."},
+        "question": {"type": "string", "description": "One clear question that names what is being decided, e.g. 'Which folder should the report go in?'."},
         "options": {"type": "array", "items": {"type": "string", "description": "Option: short label, optionally ' — "
                                                                                 "' and a description."}, "description": "2-5 options."},
         "multi": {"type": "boolean", "description": "Can several be chosen? Default false."},

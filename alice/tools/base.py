@@ -147,7 +147,7 @@ def check_args(tool: Tool, args: dict[str, Any]) -> str:
     props = schema.get("properties") or {}
     missing = [k for k in schema.get("required") or [] if args.get(k) is None]  # "" is valid: new_string="" deletes
     if missing:
-        return f"{tool.name}: eksik zorunlu parametre: {', '.join(missing)}. {_param_hint(props, missing)}"
+        return f"{tool.name}: missing required parameter: {', '.join(missing)}. {_param_hint(props, missing)}"
     for k, v in args.items():
         enum = (props.get(k) or {}).get("enum")
         if enum and isinstance(v, str) and v not in enum:

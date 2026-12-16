@@ -339,8 +339,8 @@ class CodeIntel(Tool):
         "action": {"type": "string", "enum": ["diagnostics", "symbols", "definition", "references"],
                    "description": "diagnostics: errors/warnings | symbols: the file's symbols | definition: a "
                                   "symbol's definition | references: where it is used."},
-        "paths": {"type": "array", "items": {"type": "string"}, "description": "diagnostics/symbols: dosyalar "
-                  "(en fazla 10)."},
+        "paths": {"type": "array", "items": {"type": "string"}, "description": "diagnostics/symbols: file paths, absolute or "
+                  "relative to the working folder; at most 10."},
         "symbol": {"type": "string", "description": "definition/references: symbol name."},
         "root": {"type": "string", "description": "definition/references: folder to search (default: the working "
                                                   "folder)."},

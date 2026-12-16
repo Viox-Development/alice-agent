@@ -229,7 +229,7 @@ class Gmail(Tool):
                                                 "being answered (a reply draft)."},
         "to": {"type": "string", "description": "draft/send: recipient (several separated by commas). Empty in a "
                                                 "reply: the sender."},
-        "cc": {"type": "string", "description": "draft/send: bilgi (cc)."},
+        "cc": {"type": "string", "description": "draft/send: carbon copy (cc) recipients, several separated by commas."},
         "subject": {"type": "string", "description": "draft/send: subject. Empty in a reply: Re: <original>."},
         "body": {"type": "string", "description": "draft/send: plain text body."},
         "draft_id": {"type": "string", "description": "send: id of the draft to send (from the draft output)."},
