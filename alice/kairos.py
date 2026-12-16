@@ -317,6 +317,9 @@ Rules:
 preparation, a reply they are waiting for, a failure they must act on. At most one notification.
 - What is under "Recent events" and "Your earlier notifications" is already known to the user. Don't repeat it; add \
 to it only if something new about it changes what they should do.
+- ALICE already tells the user about new important e-mails (events like "3 new important e-mails", \
+titled in {language}). Notify about an \
+e-mail only if it needs an answer or an action soon and it isn't in one of those events.
 - Don't guess. Don't start a conversation. Nothing minor at night or while they play or fly.
 - Write the notification in {language}.
 - Before finishing, call `kairos_sleep` ({lo}-{hi} minutes): short when something is coming, long when it is calm.
