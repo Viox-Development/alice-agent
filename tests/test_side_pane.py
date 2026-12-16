@@ -253,8 +253,11 @@ def test_the_pages_use_the_design_language():
     """The new pages take their colours and shapes from atelier.css (docs/DESIGN.md), not values of their own."""
     for js in ("side.js", "dm-work.js"):
         src = (STATIC / js).read_text(encoding="utf-8")
-        for part in ("at-hero", "at-display", "at-chip", "at-btn", "at-in"):
+        for part in ("at-display", "at-btn", "at-in", "at-field"):
             assert part in src, (js, part)
+        # #1094 round two: no hero card, no coloured icon tiles, no card in a card
+        for gone in ("at-hero", "at-ic", "at-group", "at-chip"):
+            assert gone not in src, (js, gone)
     for css in ("side.css", "dm-work.css"):
         src = (STATIC / css).read_text(encoding="utf-8")
         rules = re.sub(r"/\*.*?\*/", "", src, flags=re.S)
@@ -267,3 +270,23 @@ def test_this_chat_takes_its_title_from_the_shared_rule():
     phone = (STATIC / "dm-work.js").read_text(encoding="utf-8")
     assert "wvChatTitle(row, DUET.main)" in side
     assert "wvChatTitle(row, DM.main)" in phone
+
+
+def test_this_chat_does_not_show_the_last_reply():
+    """The chat's line comes from its state and plan, never from the last answer ("Correction: ..." at the top, #1094)."""
+    side = (STATIC / "side.js").read_text(encoding="utf-8")
+    phone = (STATIC / "dm-work.js").read_text(encoding="utf-8")
+    assert "svLastReply" not in side
+    assert "wvChatLine(" in side and "wvChatLine(" in phone
+    for src in (side, phone):
+        assert not re.search(r"wvSummary\([^)]*(answer|reply|Reply)", src)
+
+
+def test_the_phone_chat_page_has_the_five_parts_and_their_pages():
+    # #1094: the phone's "This chat" page shows the same five parts as the desktop pane, each with its own page
+    js = (STATIC / "dm-work.js").read_text(encoding="utf-8")
+    for fn in ("dmwChangesPage", "dmwContextPage", "dmwBrowserPage", "dmwPrsPage", "dmwAgentsPage"):
+        assert f"function {fn}(" in js
+    for path in ("/api/changes", "/api/prs", "/api/subagents", "/api/browser/tabs"):
+        assert f'"{path}"' in js
+    assert "dmwParts()" in js

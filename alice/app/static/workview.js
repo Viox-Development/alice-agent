@@ -146,4 +146,45 @@ function wvNav(keys, key) {
   if (i < 0) return { index: 0, total: list.length, prev: null, next: null };
   return { index: i + 1, total: list.length, prev: i > 0 ? list[i - 1] : null, next: i < list.length - 1 ? list[i + 1] : null };
 }
+// The sentence under a chat's title: what the chat is doing now, from its state and plan. It replaces the summary
+// that was taken from the last reply (#1094): a reply can open with anything ("Correction: …"), the state cannot.
+function wvChatLine(state, items, needs) {
+  const list = items || [];
+  const n = list.length;
+  const done = list.filter((i) => i.state === "done").length;
+  const cur = list.find((i) => i.state === "doing") || list.find((i) => i.state !== "done");
+  if (state === "needs") return needs > 1 ? _("Waiting for your answer to {n} questions.", { n: needs }) : _("Waiting for your answer.");
+  if (state === "run") {
+    if (n && cur) return _("Working on step {i} of {n}: {step}", { i: list.indexOf(cur) + 1, n, step: cur.text });
+    return _("Working on a reply.");
+  }
+  if (state === "paused") return _("Stopped partway, {done} of {n} steps done.", { done, n });
+  if (state === "done") return n === 1 ? _("Its one step is done.") : _("All {n} steps are done.", { n });
+  return _("Idle. Nothing is running.");
+}
+
+// A watched pull request in plain words: what its checks say, then what else waits on it.
+function wvPrSay(w) {
+  const x = w || {};
+  const out = [];
+  if (x.state === "merged") return _("Merged.");
+  if (x.state === "closed") return _("Closed without merging.");
+  const failed = x.failed || [], pending = x.pending || [];
+  if (x.ci === "failure") out.push(failed.length === 1 ? _("1 job is red: {names}.", { names: failed[0] })
+    : _("{n} jobs are red: {names}.", { n: failed.length, names: failed.slice(0, 3).join(", ") }));
+  else if (x.ci === "pending") out.push(pending.length === 1 ? _("1 job is still running.") : _("{n} jobs are still running.", { n: pending.length }));
+  else if (x.ci === "success") out.push(x.checks === 1 ? _("Its check is green.") : _("All {n} checks are green.", { n: x.checks || 0 }));
+  else out.push(_("No checks ran on it."));
+  if (x.open_threads > 0) out.push(x.open_threads === 1 ? _("1 review comment is open.") : _("{n} review comments are open.", { n: x.open_threads }));
+  if (x.mergeable === false) out.push(_("It has conflicts with its base branch."));
+  return out.join(" ");
+}
+// The one word a pull request shows in a short list.
+function wvPrWord(w) {
+  const x = w || {};
+  if (x.state === "merged") return _("Merged");
+  if (x.state === "closed") return _("Closed");
+  if (x.mergeable === false) return _("Conflicts");
+  return { failure: _("Checks failing"), pending: _("Checks running"), success: _("Checks pass") }[x.ci] || _("No checks");
+}
 /* pure:end */
