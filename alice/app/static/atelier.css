@@ -72,11 +72,15 @@
   --at-h-control: 36px;
   --at-h-row: 56px;
 
-  /* motion */
+  /* motion (docs/DESIGN.md, Motion): Create's curves and lengths, for every screen */
   --at-ease: cubic-bezier(.2, .8, .2, 1);
   --at-spring: cubic-bezier(.3, 1.5, .5, 1);
+  --at-ease-in: cubic-bezier(.4, 0, 1, 1);
   --at-fast: .15s;
+  --at-base: .24s;
   --at-slow: .36s;
+  --at-out: .18s;
+  --at-step: 35ms; --at-from: 24px;
 }
 :root[data-mode="dark"] {
   --at-line: var(--cds-border-line-muted, rgba(255, 255, 255, .1));
@@ -231,17 +235,65 @@ textarea.at-field { height: auto; min-height: 80px; padding: 10px 12px; resize: 
 
 /* ================================================================== motion */
 /* parts rise in one after another: set --i on each (0, 1, 2…) */
-.at-in { animation: at-rise var(--at-slow) var(--at-ease) both; animation-delay: calc(var(--i, 0) * 35ms); }
+.at-in { animation: at-rise var(--at-slow) var(--at-ease) both; animation-delay: calc(var(--i, 0) * var(--at-step)); }
 .at-pop { animation: at-pop .28s var(--at-spring) both; }
 .at-press { transition: transform .12s ease; }
 .at-press:active { transform: scale(.97); }
 
+/* a page or view opening: atEnter() (atelier.js) puts .at-enter on it once per opening and takes it off after.
+   The page rises in; a list marked .at-stagger, the page itself or anything inside it, has its rows follow one
+   another instead, so the first twelve arrive in turn and the rest with the twelfth.
+   Each page takes the movement that fits what it is (docs/DESIGN.md, Motion): a page of parts rises, a panel or a
+   page pushed over another slides in from the side, a card or a picture grows into place, a whole view only fades. */
+.at-enter:not(.at-stagger, .is-fade, .is-slide, .is-grow) { animation: at-rise var(--at-slow) var(--at-ease) both; }
+.at-enter.is-fade { animation: at-fade var(--at-base) var(--at-ease) both; }
+.at-enter.is-slide:not(.at-stagger) { animation: at-slide var(--at-slow) var(--at-ease) both; }
+.at-enter.is-grow:not(.at-stagger) { animation: at-grow var(--at-base) var(--at-ease) both; }
+:is(.at-enter.at-stagger, .at-enter .at-stagger) > * { animation: at-rise var(--at-slow) var(--at-ease) both;
+  animation-delay: calc(var(--at-n, 0) * var(--at-step)); }
+/* a grid of cards: each card grows into place instead of rising */
+:is(.at-enter.at-stagger.is-grow, .at-enter .at-stagger.is-grow) > * { animation-name: at-grow; }
+.at-stagger > :nth-child(2) { --at-n: 1; }
+.at-stagger > :nth-child(3) { --at-n: 2; }
+.at-stagger > :nth-child(4) { --at-n: 3; }
+.at-stagger > :nth-child(5) { --at-n: 4; }
+.at-stagger > :nth-child(6) { --at-n: 5; }
+.at-stagger > :nth-child(7) { --at-n: 6; }
+.at-stagger > :nth-child(8) { --at-n: 7; }
+.at-stagger > :nth-child(9) { --at-n: 8; }
+.at-stagger > :nth-child(10) { --at-n: 9; }
+.at-stagger > :nth-child(11) { --at-n: 10; }
+.at-stagger > :nth-child(n+12) { --at-n: 11; }
+
+/* something opening over the page: the scrim fades, a sheet rises from the bottom, a dialog or a menu settles in.
+   They play each time the element is shown; atLeave() adds .is-leaving for the way out, which is quicker. */
+.at-scrim { animation: at-fade var(--at-base) var(--at-ease) both; }
+.at-sheet { animation: at-sheet var(--at-base) var(--at-ease) both; }
+.at-dialog { animation: at-dialog var(--at-base) var(--at-ease) both; }
+.at-menu { transform-origin: top; animation: at-menu var(--at-fast) var(--at-ease) both; }
+.at-scrim.is-leaving, .at-dialog.is-leaving, .at-menu.is-leaving, .is-leaving > .at-dialog { animation: at-fade-out var(--at-out) var(--at-ease-in) both; }
+.at-sheet.is-leaving, .is-leaving > .at-sheet { animation: at-sheet-out var(--at-out) var(--at-ease-in) both; }
+
+/* a picture fades in once it has loaded: put .is-ready on it (or on its frame) from its load event */
+.at-reveal { opacity: 0; transform: scale(1.04); transition: opacity .3s ease, transform .4s var(--at-ease); }
+.at-reveal.is-ready, .is-ready > .at-reveal { opacity: 1; transform: none; }
+
 @keyframes at-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @keyframes at-pop { from { opacity: 0; transform: scale(.86); } to { opacity: 1; transform: none; } }
+@keyframes at-slide { from { opacity: 0; transform: translateX(var(--at-from)); } to { opacity: 1; transform: none; } }
+@keyframes at-grow { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes at-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes at-fade-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes at-sheet { from { transform: translateY(24%); opacity: .6; } to { transform: none; opacity: 1; } }
+@keyframes at-sheet-out { from { transform: none; opacity: 1; } to { transform: translateY(30%); opacity: 0; } }
+@keyframes at-dialog { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes at-menu { from { opacity: 0; transform: scale(.97) translateY(-2px); } to { opacity: 1; transform: none; } }
 @keyframes at-shine { from { background-position: 120% 0; } to { background-position: -120% 0; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .at-in, .at-pop, .at-skel { animation: none !important; }
+  .at-in, .at-pop, .at-skel, .at-enter, .at-stagger > *, .at-scrim, .at-sheet, .at-dialog, .at-menu,
+  .is-leaving, .is-leaving > * { animation: none !important; }
+  .at-reveal { opacity: 1; transform: none; transition: none; }
   .at-press:active, .at-btn:active, .at-tile:active { transform: none; }
   .at-switch, .at-switch::after, .at-seg-th, .at-hero { transition: none !important; }
 }

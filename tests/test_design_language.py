@@ -3,12 +3,18 @@ that the desktop and the phone both load, and that every screen draws from."""
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from alice.app.server import STATIC, STATIC_FILES
 
 CSS = (STATIC / "atelier.css").read_text(encoding="utf-8")
+JS = (STATIC / "atelier.js").read_text(encoding="utf-8")
 DOC = (Path(__file__).resolve().parents[1] / "docs" / "DESIGN.md").read_text(encoding="utf-8")
 AGENTS = (Path(__file__).resolve().parents[1] / "AGENTS.md").read_text(encoding="utf-8")
 TINTS = ("blue", "orange", "aqua", "yellow", "violet", "pink", "green", "red", "gray")
@@ -72,8 +78,111 @@ def test_every_component_and_token_group_is_described():
 
 def test_motion_stops_for_people_who_ask_for_less():
     reduced = CSS[CSS.index("@media (prefers-reduced-motion: reduce)"):]
-    for cls in (".at-in", ".at-pop", ".at-skel", ".at-switch"):
+    for cls in (".at-in", ".at-pop", ".at-skel", ".at-switch", ".at-enter", ".at-stagger > *", ".at-scrim", ".at-sheet",
+                ".at-dialog", ".at-menu", ".is-leaving", ".at-reveal"):
         assert cls in reduced, cls
+    assert "atQuiet()" in JS and "prefers-reduced-motion: reduce" in JS
+
+
+def test_motion_has_one_set_of_lengths_and_curves():
+    defined = _defined_tokens()
+    for token in ("--at-ease", "--at-spring", "--at-ease-in", "--at-fast", "--at-base", "--at-slow", "--at-out",
+                  "--at-step"):
+        assert token in defined, token
+        assert token in DOC, token
+    # leaving is quicker than arriving
+    secs = {t: float(re.search(rf"{t}:\s*([.\d]+)s;", CSS).group(1)) for t in ("--at-out", "--at-base", "--at-slow")}  # type: ignore[union-attr]
+    assert secs["--at-out"] < secs["--at-base"] < secs["--at-slow"]
+
+
+def test_motion_moves_only_transform_and_opacity():
+    """An entrance that animated height, margins or top/left would lay the page out again on every frame."""
+    for name, body in re.findall(r"@keyframes (at-[a-z-]+) \{(.*?)\}\s*\}", CSS, re.S):
+        props = set(re.findall(r"([a-z-]+)\s*:", body))
+        assert props <= {"opacity", "transform", "background-position"}, (name, props)
+
+
+def test_each_screen_can_choose_its_own_movement():
+    for cls in (".at-enter.is-fade", ".at-enter.is-slide", ".at-enter.is-grow", ".at-stagger.is-grow"):
+        assert cls in CSS, cls
+    for word in ("is-slide", "is-grow", "is-fade", "Each screen its own movement"):
+        assert word in DOC, word
+
+
+def test_both_pages_load_the_motion_script_before_the_screens():
+    assert STATIC_FILES.get("atelier.js") == "text/javascript"
+    for page in ("index.html", "m.html"):
+        html = (STATIC / page).read_text(encoding="utf-8")
+        assert html.count('src="/static/atelier.js"') == 1, page
+        first_screen = min(html.index(f'src="/static/{s}"') for s in ("ui.js", "m.js", "duet.js", "dm.js") if f'src="/static/{s}"' in html)
+        assert html.index('src="/static/atelier.js"') < first_screen, page
+
+
+_FAKE_DOM = r"""
+const classes = () => { const s = new Set(); return { add: (c) => s.add(c), remove: (c) => s.delete(c),
+  contains: (c) => s.has(c), toggle: (c, on) => (on ? s.add(c) : s.delete(c)), list: s }; };
+const node = () => ({ classList: classes(), isConnected: true, hidden: false, offsetWidth: 0, listeners: {},
+  addEventListener(t, f) { this.listeners[t] = f; }, removeEventListener(t) { delete this.listeners[t]; } });
+global.window = { matchMedia: () => ({ matches: process.argv[3] === "reduced" }) };
+global.setTimeout = (f) => { timers.push(f); return timers.length; };
+global.clearTimeout = () => {};
+const timers = [];
+eval(require("fs").readFileSync(process.argv[2], "utf8") + ";global.atEnter=atEnter;global.atLeave=atLeave;global.atStay=atStay;");
+const out = {};
+const a = node();
+out.first = atEnter(a, "tab:1");
+out.firstOn = a.classList.contains("at-enter");
+out.redraw = atEnter(a, "tab:1");
+out.reopen = atEnter(a, "tab:2");
+atEnter(a, "tab:3", "slide");
+out.slide = a.classList.contains("is-slide") && !a.classList.contains("is-fade");
+atEnter(a, "tab:4", "fade");
+out.fade = a.classList.contains("is-fade") && !a.classList.contains("is-slide");
+const b = node();
+let done = 0;
+atLeave(b, () => { done += 1; });
+out.leaving = b.classList.contains("is-leaving");
+out.doneEarly = done;
+if (b.listeners.animationend) b.listeners.animationend({ target: b });
+out.done = done;
+out.leftOff = !b.classList.contains("is-leaving");
+const c = node();
+atLeave(c, () => { done += 10; });
+atStay(c);
+out.stayed = !c.classList.contains("is-leaving") && done === 1;
+timers.forEach((f) => f());
+out.afterTimers = done;
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node yok")
+def test_an_entrance_plays_once_per_opening_and_a_way_out_ends_in_done(tmp_path):
+    js = tmp_path / "fake.js"
+    js.write_text(_FAKE_DOM, encoding="utf-8")
+    p = subprocess.run(["node", str(js), str(STATIC / "atelier.js"), "full"], capture_output=True, text=True,
+                       encoding="utf-8")
+    assert p.returncode == 0, p.stderr[-800:]
+    out = json.loads(p.stdout)
+    assert out["first"] and out["firstOn"]
+    assert out["redraw"] is False  # the same opening redrawn doesn't jump again
+    assert out["reopen"] is True
+    assert out["slide"] and out["fade"]  # how a page moves is the screen's choice, one modifier at a time
+    assert out["leaving"] and out["doneEarly"] == 0 and out["done"] == 1 and out["leftOff"]
+    assert out["stayed"]  # called off: done never runs
+    assert out["afterTimers"] == 1
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node yok")
+def test_with_less_motion_nothing_plays_and_done_runs_at_once(tmp_path):
+    js = tmp_path / "fake.js"
+    js.write_text(_FAKE_DOM, encoding="utf-8")
+    p = subprocess.run(["node", str(js), str(STATIC / "atelier.js"), "reduced"], capture_output=True, text=True,
+                       encoding="utf-8")
+    assert p.returncode == 0, p.stderr[-800:]
+    out = json.loads(p.stdout)
+    assert out["first"] is False and not out["firstOn"]
+    assert out["leaving"] is False and out["doneEarly"] == 1
 
 
 def test_create_keeps_its_look_through_the_shared_tints():

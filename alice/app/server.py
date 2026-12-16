@@ -48,7 +48,7 @@ STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa
                 "main.js": "text/javascript", "app.css": "text/css", "duet.css": "text/css", "pane.js": "text/javascript", "duet-mode.js": "text/javascript", "duet.js": "text/javascript",
                 "marked.min.js": "text/javascript",
                 "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript",
-                "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "dm.css": "text/css", "dm.js": "text/javascript", "dm-create.css": "text/css", "atelier.css": "text/css", "settings.css": "text/css", "settings.js": "text/javascript", "dm-create.js": "text/javascript", "m-kasa.js": "text/javascript", "kb.js": "text/javascript", "i18n.js": "text/javascript",
+                "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "dm.css": "text/css", "dm.js": "text/javascript", "dm-create.css": "text/css", "atelier.css": "text/css", "atelier.js": "text/javascript", "settings.css": "text/css", "settings.js": "text/javascript", "dm-create.js": "text/javascript", "m-kasa.js": "text/javascript", "kb.js": "text/javascript", "i18n.js": "text/javascript",
                 "attach.js": "text/javascript",
                 "Geist.woff2": "font/woff2", "GeistMono.woff2": "font/woff2",
                 "alice-ui.css": "text/css", "icons.js": "text/javascript",
