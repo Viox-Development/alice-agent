@@ -508,13 +508,15 @@ async function newChat() {
   const r = await api("/api/new", { detached: true });
   if (!r || r.ok === false || !r.sid) {
     reportError("new chat: " + JSON.stringify(r).slice(0, 300));
-    return toast((r && r.error) || _("Could not open a new chat"));
+    toast((r && r.error) || _("Could not open a new chat"));
+    return false;
   }
   setSid(r.sid);
   applyStatus(r);
   $("#msgs").replaceChildren();
   emptyChat();
   loadSessions();
+  return true;
 }
 function emptyChat() {
   const e = el("div", "empty");
@@ -658,10 +660,74 @@ async function loadHistory() {
   renderHistoryBatch(allHistoryItems);
   stick(true);
 }
+// The page's own commands, as on the desktop (ui.js runCommand). The computer only knows the commands that become a
+// message (/init, /kurul, /review, /btw, the user's own); everything else went there and came back "unknown command".
+// true: done here (the text is cleared); false: it failed and said why (the text stays); null: not a page command.
+const PC_COMMANDS = ["compact", "rewind", "usage", "cwd", "tools", "mcp", "memory"];
+async function phoneCommand(text) {
+  const [first, ...rest] = text.slice(1).split(/\s+/);
+  const cmd = first.toLowerCase(), arg = rest.join(" ").trim();
+  switch (cmd) {
+    case "clear": case "new":
+      // A running job goes on in its own chat on the computer; the phone moves on to a fresh one.
+      if (!(await newChat())) return false;  // newChat said why; the text stays to try again
+      toast(cmd === "clear" ? _("Conversation cleared") : _("New chat"));
+      return true;
+    case "plan": case "mode": {
+      const mode = cmd === "plan" ? "plan" : arg.toLowerCase();
+      if (!MODES[mode]) { modeSheet(); return true; }  // no mode or an unknown one: the list, as on the desktop
+      const r = await api("/api/mode", { mode, sid: S.sid });
+      if (!r || r.ok === false) { toast((r && r.error) || _("could not change")); return false; }
+      applyStatus(r);
+      toast(_("Permission mode: {mode}", { mode: MODES[mode][0] }));
+      return true;
+    }
+    case "think": {
+      const level = arg.toLowerCase();
+      if (level !== "ultracode" && !THINK[level]) { thinkSheet(); return true; }
+      const r = level === "ultracode" ? await api("/api/ultracode", { on: !S.status.ultracode, sid: S.sid })
+        : await api("/api/thinking", { level, sid: S.sid });
+      if (!r || r.ok === false) { toast((r && r.error) || _("could not change")); return false; }
+      applyStatus(r);
+      toast(_("Effort: {level}", { level: level === "ultracode" ? "Ultracode" : THINK[level][0] }));
+      return true;
+    }
+    case "model": {
+      if (!arg) { modelSheet(); return true; }
+      const ref = arg.includes(":") ? arg : "reset";
+      const r = await api("/api/model", { role: "brain", ref, sid: S.sid });
+      if (!r || r.ok === false) { toast((r && r.error) || _("could not change")); return false; }
+      applyStatus(await api("/api/state"));
+      toast(ref === "reset" ? _("Automatic choice") : _("Model: {name}", { name: shortModel(ref) }));
+      return true;
+    }
+    case "help": helpSheet(); return true;
+    default:
+      if (!PC_COMMANDS.includes(cmd)) return null;  // /init, /kurul, /review, /btw and the user's own go to ALICE
+      toast(_("/{name} works in ALICE on the computer", { name: cmd }));
+      return true;
+  }
+}
+async function helpSheet() {
+  const list = await api("/api/commands");
+  const opts = (Array.isArray(list) ? list : []).map((c) => [c.name, "/" + c.name, c.description || ""]);
+  const v = await pickSheet(_("Commands"), _("Tap one to write it"), opts, "");
+  if (!v) return;
+  const ta = $("#q");
+  ta.value = "/" + v + " ";
+  autosize(ta);
+  updateComposer();
+  ta.focus();
+}
 async function send() {
   const ta = $("#q");
   const text = ta.value.trim();
   if (!text && !S.images.length && !S.files.length) return;
+  const done = text.startsWith("/") && !S.images.length && !S.files.length ? await phoneCommand(text) : null;
+  if (done !== null) {
+    if (done) { ta.value = ""; autosize(ta); }
+    return;
+  }
   if (S.busy && text.startsWith("/")) return toast(_("A command starts new work; send it when ALICE finishes, or stop it"));
   const images = S.images.slice(), files = S.files.slice();
   // A message sent while working is passed to the work (ALICE sees it at the next step); it doesn't wait for the end.

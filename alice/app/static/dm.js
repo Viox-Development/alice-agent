@@ -10,7 +10,7 @@ const DM = { main: "", drawer: false, tasks: null, tasksTab: "all", allSess: fal
 DM.main = "";
 function dmSetMain(id, tell) {
   DM.main = id || "";
-  if (tell && DM.main) api("/api/main", { id: DM.main });
+  return tell && DM.main ? api("/api/main", { id: DM.main }) : null;
 }
 function dmClone(id) {
   const t = document.getElementById(id);
@@ -625,14 +625,16 @@ function dmChannelSheet() {
     setTimeout(() => name.focus(), 50);
   });
 }
-// /clear and /new on Everything give Everything a fresh chat
+// /clear and /new on Everything give Everything a fresh chat. The computer is told: its next status named the old
+// chat as main, and the phone went back to it.
 const _dmNewChat = newChat;
 // eslint-disable-next-line no-func-assign
 newChat = async function () {
   const wasMain = !DM.main || S.sid === DM.main;
-  await _dmNewChat();
-  if (wasMain && S.sid) dmSetMain(S.sid);
+  const ok = await _dmNewChat();
+  if (ok && wasMain && S.sid) await dmSetMain(S.sid, true);
   dmDrawChannels();
+  return ok;
 };
 
 /* ================================================================== header: the face calls ALICE; plugins and account */

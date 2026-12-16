@@ -1827,7 +1827,7 @@ new MutationObserver(() => dEmptyDuet($("#panel"))).observe($("#panel"), { child
 DUET.main = "";
 function dSetMain(id, tell) {
   DUET.main = id || "";
-  if (tell && DUET.main) api("/api/main", { id: DUET.main });
+  return tell && DUET.main ? api("/api/main", { id: DUET.main }) : null;
 }
 const _dApplyStatusMain = applyStatus;
 // eslint-disable-next-line no-func-assign
@@ -1886,15 +1886,17 @@ drawSessions = function () {
   dMarkEverything();
 };
 
-// /clear and /new on Everything clear Everything: the new chat becomes the main one (else Everything would bring the old back)
+// /clear and /new on Everything clear Everything: the new chat becomes the main one, on the computer too (only the
+// page knew it before, and the next status brought the old chat back as Everything)
 const _dRunCommandMain = runCommand;
 // eslint-disable-next-line no-func-assign
 runCommand = async function (text) {
   const c = String(text).slice(1).split(" ")[0].toLowerCase();
   if ((c === "clear" || c === "new") && dOnMain()) {
-    await newChat();
-    dSetMain(S.status.session);
+    if (!(await newChat())) return true;  // newChat said why; Everything stays as it was
+    await dSetMain(S.status.session, true);
     drawSessions();
+    toast(c === "clear" ? _("Conversation cleared") : _("New chat"));
     return true;
   }
   return _dRunCommandMain(text);

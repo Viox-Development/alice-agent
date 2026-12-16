@@ -47,10 +47,18 @@ function setImage(b64) {
   if (b64) $("#attach img").src = "data:image/png;base64," + b64;
 }
 
+const PAGE_COMMANDS = ["help", "clear", "new", "compact", "mode", "plan", "model", "think", "rewind", "usage", "cwd",
+  "tools", "mcp", "memory"];
 async function send(text) {
   text = (text ?? q.value).trim();
   if (!text && !image) return;
   if (busy) { setStatus(_("the previous job is still running (Esc stops it)")); return; }
+  // The ALICE window's own commands (/clear, /mode...) work there; sent from here they came back "unknown command".
+  const cmd = (text.match(/^\/([\w-]+)/) || [])[1];
+  if (cmd && PAGE_COMMANDS.includes(cmd.toLowerCase())) {
+    addErr(_("/{name} works in the ALICE window", { name: cmd.toLowerCase() }));
+    return;
+  }
   // The message goes to the chat in front; it may have changed on the desktop (not every change arrives as an event).
   const st = await api("/api/state");
   if (st && st.session) session = st.session;

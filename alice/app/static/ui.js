@@ -899,7 +899,9 @@ async function runCommand(text) {
   const arg = rest.join(" ").trim();
   switch (cmd.toLowerCase()) {
     case "help": showHelp(); return true;
-    case "clear": case "new": newChat(); return true;
+    case "clear": case "new":
+      if (await newChat()) toast(cmd.toLowerCase() === "clear" ? _("Conversation cleared") : _("New chat"));
+      return true;
     case "compact": {
       if (S.busy) { toast(_("Stop the current job first")); return true; }
       toast(_("Summarizing…"));
@@ -1138,6 +1140,12 @@ input.addEventListener("keydown", (e) => {
   if (S.popup) {
     if (e.key === "ArrowDown") { e.preventDefault(); S.popup.sel = (S.popup.sel + 1) % S.popup.items.length; drawPopup(); return; }
     if (e.key === "ArrowUp") { e.preventDefault(); S.popup.sel = (S.popup.sel - 1 + S.popup.items.length) % S.popup.items.length; drawPopup(); return; }
+    if (e.key === "Enter" && !e.shiftKey && S.popup.kind === "cmd"
+        && input.value.trim().toLowerCase() === S.popup.items[S.popup.sel].value.trim()) {
+      // The whole name is typed: Enter runs it. Before, Enter only completed it ("/clear" became "/clear "), so every
+      // command took a second Enter and seemed to do nothing.
+      e.preventDefault(); hidePopup(); submit(); return;
+    }
     if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) { e.preventDefault(); choosePopup(S.popup.sel); return; }
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); hidePopup(); return; }
   }
