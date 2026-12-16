@@ -313,17 +313,14 @@ def test_phone_part_pages_carry_the_desktop_actions():
         assert call in js
 
 
-def test_the_tasks_lists_are_written_anew():
-    # the Tasks list on both screens: its own tabs, the add line, groups by what a task asks of you, and a row's quick act
+
+def test_the_tasks_lists_are_the_earlier_ones():
+    # the Tasks list was not to be rewritten (#1094): the round-3 lists are gone and Duet's own list draws again
     side = (STATIC / "side.js").read_text(encoding="utf-8")
     phone = (STATIC / "dm-work.js").read_text(encoding="utf-8")
-    assert "drawPane = function" in side and "function ltRow(" in side and "function ltAdd(" in side
-    assert "renderBell = function" in phone and "function dmtRow(" in phone and "function dmtWaiting(" in phone
-    for g in ('"you"', '"run"', '"done"', '"sug"', '"on"', '"off"'):
-        assert g in side and g in phone
-    # a paused scheduled task is turned on from its mark, a live one is run
-    assert '"enable"' in side.split("function ltTick(")[1].split("function ")[0]
-    assert 'action: "enable"' in phone.split("function dmtScheduled(")[1].split("function ")[0]
-    # the Waiting tab answers with the same calls as the rest of the phone
-    for call in ('"/api/choice"', '"/api/permission"', 'action: "answer"', '"/api/project/action"'):
-        assert call in phone.split("async function dmtWaiting(")[1]
+    for gone in ("function ltDraw(", "drawPane = function", "LT_GROUPS"):
+        assert gone not in side
+    for gone in ("renderBell = function", "function dmtRow(", "DMT_GROUPS"):
+        assert gone not in phone
+    css = (STATIC / "side.css").read_text(encoding="utf-8") + (STATIC / "dm-work.css").read_text(encoding="utf-8")
+    assert ".lt-row" not in css and ".dmt-" not in css
