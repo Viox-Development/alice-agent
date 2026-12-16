@@ -86,6 +86,9 @@
 
 @keyframes st-fade { from { opacity: 0; } }
 @keyframes st-in { from { opacity: 0; transform: translateY(6px) scale(.985); } }
+/* closing: the scrim and the window fade away, quicker than they came (settings.js closeSettingsWindow) */
+#setLayer.is-leaving { pointer-events: none; }
+#setLayer.is-leaving > .st-scrim, #setLayer.is-leaving > #setDlg { animation: at-fade-out var(--at-out) var(--at-ease-in) both; }
 @media (prefers-reduced-motion: reduce) {
   .st-scrim, #setDlg { animation: none; }
   #setRows .btn:active { transform: none; }
