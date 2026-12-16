@@ -1924,13 +1924,14 @@ class AppState:
     def kairos_view(self) -> dict[str, Any]:
         from alice import kairos
 
-        return {**kairos.view(), "enabled": kairos.is_enabled(self.cfg)}
+        return {**kairos.view(cfg=self.cfg), "enabled": kairos.is_enabled(self.cfg)}
 
     def kairos_action(self, action: str) -> dict[str, Any]:
         from alice import kairos
 
         if action == "wake":
-            kairos.request_wake()
+            if not kairos.request_wake(cfg=self.cfg):  # off: nothing would wake, say so instead of a silent no-op
+                return {"ok": False, "reason": "off", **self.kairos_view()}
         elif action in ("on", "off"):
             kairos.set_enabled(self.cfg, action == "on")
             self.cfg.data.setdefault("kairos", {})["enabled"] = action == "on"
