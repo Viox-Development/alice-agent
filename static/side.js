@@ -951,6 +951,7 @@ function ltTick(r) {
   if (r.work) return r.done ? [_("Mark as not done, {title}", { title: r.title }), () => dWorkReopen(r.work), IC.check]
     : [_("Mark as done, {title}", { title: r.title }), () => dWorkDone(r.work), IC.check];
   if (r.suggestion) return [_("Start, {title}", { title: r.title }), () => dSuggestion(r.suggestion, "accept"), IC.bolt];
+  if (r.task && r.task.enabled === false) return [_("Turn on, {title}", { title: r.title }), () => taskCall("enable", { id: r.task.id, enabled: true }).then(taskAfter(_("running again"))), '<path d="M8 5v14l11-7z"/>'];
   if (r.task) return [_("Run now, {title}", { title: r.title }), () => taskCall("run", { id: r.task.id }).then(taskAfter(_("started"))), IC.reload];
   return null;
 }

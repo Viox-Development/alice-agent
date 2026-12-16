@@ -943,7 +943,8 @@ function dmtScheduled() {
     const st = !on ? "off" : x.running ? "run" : x.last_ok === false || x.last_error ? "stopped" : "scheduled";
     return { key: "x:" + x.id, state: st, ago: x.last_run || x.updated, title: x.name, on, word: st === "scheduled" ? (x.when || _("Scheduled")) : null,
       line: x.last_error || x.last_result || x.responsibility || "", go: () => dmTaskPage(x),
-      tick: [_("Run now, {title}", { title: x.name || "" }), async () => { const r = await api("/api/tasks/action", { action: "run", id: x.id }); if (dmwSaid(r, _("didn't work"))) { toast(_("started")); dmLoadTasks(); } }, "reload"] };
+      tick: on ? [_("Run now, {title}", { title: x.name || "" }), async () => { const r = await api("/api/tasks/action", { action: "run", id: x.id }); if (dmwSaid(r, _("didn't work"))) { toast(_("started")); dmLoadTasks(); } }, "reload"]
+        : [_("Turn on, {title}", { title: x.name || "" }), async () => { const r = await api("/api/tasks/action", { action: "enable", id: x.id, enabled: true }); if (dmwSaid(r, _("didn't work"))) { toast(_("running again")); dmLoadTasks(); } }, "play"] };
   });
 }
 const DMT_GROUPS = {
