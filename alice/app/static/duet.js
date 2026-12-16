@@ -2117,7 +2117,11 @@ function dMenuAt(sel, fn, anchor) {
   const host = mic && mic.closest(".justify-end");
   if (!host) return;
   const box = el("div", "d-pills flex items-center");
+  // The working folder sits first: its name, the whole path in the tooltip; a click opens the folder picker (#1097).
+  const folder = dPill("pillFolder", IC.folder, _("Working folder"), () => askCwd());
+  folder.querySelector(".d-pill-caret")?.remove();
   const pills = [
+    [folder, () => ($("#cwd") ? $("#cwd").textContent.trim() : ""), () => S.status.cwd || ""],
     [dPill("pillModel", IC.spark, _("Model"), (b) => modelMenu(b)), () => ($("#modelBtn") ? $("#modelBtn").textContent.trim() : "")],
     [dPill("pillThink", IC.brain, _("Thinking"), (b) => dMenuAt("#thinkBtn", thinkMenu, b)), () => ($("#thinkLabel") ? $("#thinkLabel").textContent.trim() : "")],
     [dPill("pillMode", IC.shield, _("Permissions"), (b) => dMenuAt("#modeBtn", modeMenu, b)), () => ($("#modeLabel") ? $("#modeLabel").textContent.trim() : "")],
@@ -2125,15 +2129,16 @@ function dMenuAt(sel, fn, anchor) {
   for (const [b] of pills) box.appendChild(b);
   host.insertBefore(box, host.firstChild);
   const sync = () => {
-    for (const [b, get] of pills) {
+    for (const [b, get, full] of pills) {
       const t = get();
       const span = b.querySelector(".d-pill-text");
       if (span.textContent !== t) span.textContent = t;
-      b.title = b.getAttribute("aria-label") + (t ? ": " + t : "");
+      const long = full ? full() : t;
+      b.title = b.getAttribute("aria-label") + (long ? ": " + long : "");
     }
   };
   sync();
-  for (const s of ["#modelBtn", "#thinkLabel", "#modeLabel"]) {
+  for (const s of ["#cwd", "#modelBtn", "#thinkLabel", "#modeLabel"]) {
     const n = $(s);
     if (n) new MutationObserver(sync).observe(n, { childList: true, characterData: true, subtree: true });
   }
