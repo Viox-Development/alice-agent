@@ -26,6 +26,31 @@ from alice.tools.base import READ, Tool, ToolContext, ToolError, ToolResult, obj
 CORE = {"read_file", "write_file", "edit_file", "list_dir", "glob", "grep", "run_command", "web_fetch", "web_search",
         "memory", "load_tools", "ask_user", "send_file", "session", "suggest_task"}
 
+# ALICE's own foundation, preloaded in the main chat (not in subagents, voice or scheduled tasks), on top of CORE:
+# the system prompt sends every request to these first (open apps with windows, web with browser, on-screen work with
+# reflex, moves/deletes with file_ops, plans with todo_write, a reaction instead of a reply with react). Keyword
+# guessing opened them most of the time anyway, but in a long chat (warm cache) a guessed group is only hinted, so the
+# model spent a turn on load_tools or called them blind. Their definitions are ~3.5K tokens, sent with the cached tool
+# list. [agent] preload_tools turns it off (false) or picks other tools (a list of names).
+PRELOAD = frozenset({"windows", "browser", "reflex", "file_ops", "todo_write", "react"})
+# In a code project the core already has read/edit/grep/run_command, and the desktop tools are rarely what is asked
+# for, so only the planning and reaction tools come preloaded there (keeps coding requests small).
+PRELOAD_CODE = frozenset({"todo_write", "react"})
+
+
+def preload_set(setting: Any, project: bool = False) -> frozenset[str]:
+    """The tools [agent] preload_tools asks for: true/missing = PRELOAD (PRELOAD_CODE in a code project),
+    false = none, a list = exactly those names."""
+    default = PRELOAD_CODE if project else PRELOAD
+    if setting is None or setting is True:
+        return default
+    if isinstance(setting, (list, tuple, set, frozenset)):
+        return frozenset(str(x) for x in setting if isinstance(x, str) and x.strip())
+    if isinstance(setting, str) and setting.strip().lower() in ("true", "on", "yes", "default"):
+        return default
+    return frozenset()
+
+
 # group -> (tools, short description, keyword regex)
 GROUPS: dict[str, tuple[set[str], str, str]] = {
     "files": ({"file_ops", "multi_edit", "apply_patch", "notebook_edit", "find_files", "send_file", "next_step",
@@ -320,10 +345,10 @@ def select_groups(text: str, *, cwd=None, mode: str = "", tool_names=()) -> set[
     return out
 
 
-def visible_tools(tools: dict[str, Tool], enabled: set[str]) -> list[Tool]:
-    """Core tools + open groups + tools that belong to no group (MCP etc.)."""
+def visible_tools(tools: dict[str, Tool], enabled: set[str], preload: frozenset[str] = frozenset()) -> list[Tool]:
+    """Core tools + preloaded tools + open groups + tools that belong to no group (MCP etc.)."""
     out = []
-    always = CORE | plugins.always_tools()
+    always = CORE | preload | plugins.always_tools()
     for name, t in tools.items():
         g = group_of(name)
         if name in always or g is None or g in enabled or name in enabled:
@@ -331,9 +356,9 @@ def visible_tools(tools: dict[str, Tool], enabled: set[str]) -> list[Tool]:
     return out
 
 
-def catalog(tools: dict[str, Tool]) -> str:
+def catalog(tools: dict[str, Tool], preload: frozenset[str] = frozenset()) -> str:
     """Short system-prompt list: names (with groups) of tools whose definitions are not sent on each request."""
-    always = CORE | plugins.always_tools()
+    always = CORE | preload | plugins.always_tools()
     by_group: dict[str, list[str]] = {}
     for name in tools:
         g = group_of(name)

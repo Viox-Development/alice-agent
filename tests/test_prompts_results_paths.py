@@ -183,11 +183,14 @@ def test_prune_scratch_survives_a_listing_error(monkeypatch):
 
 
 def test_windows_and_powershell_notes_reach_the_prompt(monkeypatch, tmp_path):
-    monkeypatch.setattr(prompts.sys, "platform", "win32")
-    monkeypatch.setattr(prompts.platform, "version", lambda: "10.0.26100")
+    from alice import selfaware
+
+    monkeypatch.setattr(selfaware.sys, "platform", "win32")
+    monkeypatch.setattr(selfaware.platform, "version", lambda: "10.0.26100")
+    monkeypatch.setattr(selfaware.platform, "release", lambda: "10")
     monkeypatch.setattr(prompts, "shell_name", lambda: "powershell")
     text = prompts.build_system_prompt(tmp_path, personality=False)
-    assert "Windows 10.0.26100" in text
+    assert "Windows 11 (build 26100" in text  # Windows reports 11 as 10.0 with a build of 22000 or more
     assert "Windows PowerShell 5.1" in text and "`py`" in text
 
 

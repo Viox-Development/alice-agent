@@ -226,7 +226,8 @@ def test_tool_groups_keep_requests_small(workdir):
     # Opening a group by keyword (instead of adding a note mid-conversation, for the cache): see test_prompt_cache.
     agent, _, _ = make_agent(script, workdir, cache_stable_tools=False)
     agent.run_turn("merhaba")
-    assert "read_file" in seen[0] and "browser" not in seen[0] and "blender" not in seen[0]
+    # browser is one of the preloaded foundation tools (groups.PRELOAD); blender and computer only open when asked for.
+    assert "read_file" in seen[0] and "browser" in seen[0] and "blender" not in seen[0] and "computer" not in seen[0]
     agent.run_turn("blender'da bir ev yap")
     assert "blender" in seen[1] and "computer" not in seen[1]
     assert "system_info" in seen[2]  # opened with load_tools

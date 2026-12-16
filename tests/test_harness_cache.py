@@ -130,12 +130,12 @@ def test_new_tools_wait_while_the_cache_is_warm(workdir):
     agent.messages += [{"role": "user", "content": "u" * 80000}, {"role": "assistant", "content": "a"},
                        {"role": "user", "content": "devam"}]
     agent._last_call_at = time.monotonic()
-    res = agent.tools["load_tools"].run(agent.ctx, groups=["browser"])
+    res = agent.tools["load_tools"].run(agent.ctx, groups=["blender"])
     assert [s["function"]["name"] for s in agent.tool_specs()] == before  # the cached prefix stays the same
-    assert '"name": "browser"' in res.text  # the definition reaches the model at the end of the conversation
+    assert '"name": "blender"' in res.text  # the definition reaches the model at the end of the conversation
     agent._last_call_at = time.monotonic() - 3600 * 2  # cold: the waiting tools go in, appended at the end
     after = [s["function"]["name"] for s in agent.tool_specs()]
-    assert after[:len(before)] == before and "browser" in after
+    assert after[:len(before)] == before and "blender" in after
 
 
 def test_catalog_is_not_rewritten_while_the_cache_is_warm(workdir):

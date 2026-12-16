@@ -26,7 +26,8 @@ const S = {
 
 /* ================================================================== helpers */
 async function api(path, body) {
-  const opts = { headers: { "X-Alice-Token": TOKEN } };
+  // X-Alice-Client: ALICE is told a message came from the phone (the user is not at the computer).
+  const opts = { headers: { "X-Alice-Token": TOKEN, "X-Alice-Client": "phone" } };
   if (body !== undefined) {
     opts.method = "POST";
     opts.headers["Content-Type"] = "application/json";

@@ -16,10 +16,11 @@ from alice.tools.shell import IS_WIN, NO_WINDOW, kill_tree
 class AppState(Tool):
     name = "app_state"
     parallel_safe = True
-    description = ("Diagnoses the current state of the ALICE app and agent: active mode, loaded tool groups, "
-                   "background processes, session info and configuration summaries.\n"
-                   "- Use it for questions like 'why does it look busy', 'which mode am I in', 'what is running in "
-                   "the background'.\n"
+    description = ("Diagnoses the current state of the ALICE app and agent: ALICE's version, the model in use, the "
+                   "permission mode, the core's mode, loaded tool groups, background processes, session info and "
+                   "configuration summaries.\n"
+                   "- Use it for questions like 'why does it look busy', 'which mode am I in', 'which model/version "
+                   "are you', 'what is running in the background'.\n"
                    "- For the system's overall CPU/RAM, use system_info or process_list instead.")
     parameters = obj({
         "section": {"type": "string", "enum": ["all", "mode", "tools", "processes", "config", "service"],
@@ -32,7 +33,9 @@ class AppState(Tool):
 
         out = []
         state = read_state()
-        
+        if section in ("all", "mode"):
+            out.append(self._self(ctx))
+
         if section in ("all", "mode", "service"):
             mode_info = f"Mode: {state.get('mode', 'unknown')}"
             if state.get("forced"):
@@ -78,6 +81,23 @@ class AppState(Tool):
             out.append(f"ALICE Home: {os.environ.get('ALICE_HOME', '~/.alice')}")
 
         return ToolResult("\n".join(out))
+
+
+    @staticmethod
+    def _self(ctx: ToolContext) -> str:
+        """What ALICE itself is right now: version, the model this chat runs on, the permission mode."""
+        from alice import selfaware
+
+        rows = [f"### ALICE\nVersion: {selfaware.version()}"]
+        agent = ctx.state.get("agent")
+        if agent is not None:
+            model = selfaware.model_ref(agent)
+            if model:
+                rows.append(f"Model in use: {model}")
+            perm = str(getattr(getattr(agent, "permissions", None), "mode", "") or "")
+            if perm:
+                rows.append(f"Permission mode: {perm}")
+        return "\n".join(rows)
 
 
 class ServiceDiagnose(Tool):

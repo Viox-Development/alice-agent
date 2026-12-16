@@ -293,9 +293,18 @@ def test_requests_are_small_and_tools_load_on_demand(tmp_path):
     specs = agent.tool_specs()
     assert {s["function"]["name"] for s in specs} >= {"read_file", "run_command", "memory", "load_tools"}
     assert "youtube" not in {s["function"]["name"] for s in specs}
-    assert estimate_tokens([], specs) < 6000  # previously ~9.200
+    # The core plus the preloaded foundation tools (groups.PRELOAD: windows, browser, reflex, file_ops, todo_write,
+    # react; this is a plain folder, not a code project). The core alone stays under 6000 (previously ~9.200).
+    from alice.tools.groups import PRELOAD
+
+    names = {s["function"]["name"] for s in specs}
+    assert PRELOAD <= names
+    core_only = [s for s in specs if s["function"]["name"] not in PRELOAD]
+    assert estimate_tokens([], core_only) < 6000
+    assert estimate_tokens([], specs) < 9500
     system = agent.messages[0]["content"]
-    assert "# Loadable tools" in system and "youtube" in system and "file_ops" in system
+    assert "# Loadable tools" in system and "youtube" in system and "blender" in system
+    assert "file_ops" not in system.split("# Loadable tools", 1)[1]  # preloaded tools aren't listed as loadable
     agent.sync_catalog()
     assert agent.messages[0]["content"].count("# Loadable tools") == 1  # not added again
     agent._enable_groups_for("YouTube'da lofi aç")
