@@ -74,7 +74,7 @@ def test_the_tools_page_says_why_descriptions_are_english():
 
 
 def test_a_skill_without_a_description_does_not_read_undefined():
-    assert 'x.description ? kind + " · " + x.description : kind' in ALICE
+    assert 'x.description ? label + " · " + x.description : label' in ALICE
 
 
 def test_the_chatgpt_sign_in_is_on_keys_not_on_setup():

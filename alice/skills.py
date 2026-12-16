@@ -29,6 +29,7 @@ Locations (later ones override earlier ones): ~/.alice/..., <proje>/.claude/...,
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -83,11 +84,48 @@ def _dirs(cwd: Path | None, kind: str) -> list[Path]:
 
 
 # ------------------------------------------------------------------------------------------- skills
+def _off_path() -> Path:
+    return alice_home() / "skills-off.json"
+
+
+def off_names(kind: str) -> set[str]:
+    """Skills ("skills") or subagents ("agents") the user turned off in Settings (#1158). Kept apart from the files:
+    a skill can come from the memory vault or a project's .claude folder, which aren't the user's to edit."""
+    try:
+        data = json.loads(_off_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    names = data.get(kind) if isinstance(data, dict) else None
+    return {str(n).lower() for n in names if isinstance(n, str)} if isinstance(names, list) else set()
+
+
+def set_off(kind: str, name: str, off: bool, cwd: Path | None = None) -> None:
+    if kind not in ("skills", "agents"):
+        raise ValueError(_("unknown kind: {kind}", kind=kind))
+    name = (name or "").strip().lower()
+    known = load_skills(cwd, include_off=True) if kind == "skills" else load_agents(cwd, include_off=True)
+    if name not in known and not (not off and name in off_names(kind)):  # a gone one can still be turned back on
+        raise ValueError(_("no such skill or subagent: {name}", name=name))
+    try:
+        data = json.loads(_off_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    names = off_names(kind) - {name} | ({name} if off else set())
+    data[kind] = sorted(names)
+    p = _off_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    tmp.replace(p)
+
+
 @dataclass
 class Skill:
     name: str
     description: str
     path: Path  # SKILL.md
+    off: bool = False  # turned off in Settings: not offered to the model
 
     def body(self) -> str:
         return front_matter(self.path.read_text(encoding="utf-8", errors="replace"))[1]
@@ -103,7 +141,8 @@ class Skill:
         return out
 
 
-def load_skills(cwd: Path | None = None) -> dict[str, Skill]:
+def load_skills(cwd: Path | None = None, include_off: bool = False) -> dict[str, Skill]:
+    """Skills by name, later folders winning. include_off: also the ones turned off (marked off), for Settings."""
     out: dict[str, Skill] = {}
     for d in _dirs(cwd, "skills"):
         if not d.is_dir():
@@ -116,7 +155,10 @@ def load_skills(cwd: Path | None = None) -> dict[str, Skill]:
             name = (meta.get("name") or md.parent.name).strip().lower()
             desc = meta.get("description") or (body.splitlines()[0][:120] if body else "")
             out[name] = Skill(name, desc, md)
-    return out
+    off = off_names("skills")
+    for s in out.values():
+        s.off = s.name in off
+    return out if include_off else {k: v for k, v in out.items() if not v.off}
 
 
 def skills_prompt(cwd: Path | None = None) -> str:
@@ -126,6 +168,40 @@ def skills_prompt(cwd: Path | None = None) -> str:
     lines = [f"- {s.name}: {s.description}" for s in list(skills.values())[:MAX_LISTED]]
     return ("# Skills\nThe user taught you these skills (instructions + files). When a task matches one, call the "
             "`skill` tool with its name FIRST and follow what it says:\n" + "\n".join(lines))
+
+
+def _folder(kind: str, where: str, cwd: Path | None) -> Path:
+    if where == "project":
+        if cwd is None:
+            raise ValueError(_("no project folder"))
+        return Path(cwd) / ".alice" / kind
+    return alice_home() / kind
+
+
+def save_skill(name: str, description: str, body: str, where: str = "user", cwd: Path | None = None) -> Skill:
+    """Write a skill's SKILL.md from Settings (#1158), or update it. A skill that lives elsewhere (the memory vault, a
+    project's .claude folder) is not changed in place: the copy goes to the chosen folder, and that copy wins, the
+    same way save_agent does. Scripts and files next to an existing SKILL.md stay as they are."""
+    name = (name or "").strip().lower().replace(" ", "-")
+    if not _AGENT_NAME.match(name):
+        raise ValueError(_("the name must be lowercase letters, digits, - and _ (at most 40), e.g. 'test-writer'"))
+    if not (description or "").strip() or not (body or "").strip():
+        raise ValueError(_("a description and instructions are needed"))
+    folder = _folder("skills", where, cwd)
+    existing = load_skills(cwd, include_off=True).get(name)
+    dirs = _dirs(cwd, "skills")
+    there = existing.path.parent.parent if existing is not None else None
+    if there in dirs and folder in dirs and dirs.index(there) > dirs.index(folder):
+        folder = dirs[-1]  # a copy in ~/.alice would lose to the project's .claude one; the project's .alice wins
+    inside = existing is not None and existing.path.parent.parent == folder
+    path = existing.path if existing is not None and inside else folder / name / "SKILL.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    desc = " ".join(description.split())
+    text = "\n".join(["---", f"name: {name}", f"description: {desc}", "---", "", body.strip(), ""])
+    tmp = path.with_suffix(".md.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
+    return Skill(name, desc, path, name in off_names("skills"))
 
 
 # ------------------------------------------------------------------------------------------- subagents
@@ -138,9 +214,10 @@ class AgentDef:
     model: str = ""  # empty: same as the parent agent
     max_steps: int = 40
     path: Path | None = None
+    off: bool = False  # turned off in Settings: the task tool doesn't offer it
 
 
-def load_agents(cwd: Path | None = None) -> dict[str, AgentDef]:
+def load_agents(cwd: Path | None = None, include_off: bool = False) -> dict[str, AgentDef]:
     out: dict[str, AgentDef] = {}
     for d in _dirs(cwd, "agents"):
         if not d.is_dir():
@@ -158,7 +235,10 @@ def load_agents(cwd: Path | None = None) -> dict[str, AgentDef]:
                 steps = 40
             desc = meta.get("description") or (body.splitlines()[0][:120] if body else "")
             out[name] = AgentDef(name, desc, body, tools, meta.get("model", ""), steps, md)
-    return out
+    off = off_names("agents")
+    for a in out.values():
+        a.off = a.name in off
+    return out if include_off else {k: v for k, v in out.items() if not v.off}
 
 
 _AGENT_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
@@ -173,7 +253,7 @@ def save_agent(name: str, description: str, prompt: str, tools: list[str] | None
         raise ValueError(_("the name must be lowercase letters, digits, - and _ (at most 40), e.g. 'test-writer'"))
     if not (description or "").strip() or not (prompt or "").strip():
         raise ValueError(_("a description and instructions (prompt) are needed"))
-    existing = load_agents(cwd).get(name)
+    existing = load_agents(cwd, include_off=True).get(name)
     if where == "project":
         if cwd is None:
             raise ValueError(_("no project folder"))
@@ -197,7 +277,7 @@ def save_agent(name: str, description: str, prompt: str, tools: list[str] | None
 
 
 def delete_agent(name: str, cwd: Path | None = None) -> Path:
-    adef = load_agents(cwd).get((name or "").strip().lower())
+    adef = load_agents(cwd, include_off=True).get((name or "").strip().lower())
     if adef is None or adef.path is None:
         raise ValueError(_("no such subagent: {name}", name=name))
     adef.path.unlink()
