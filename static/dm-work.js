@@ -470,7 +470,7 @@ function dmwDetail(title, lede, build) {
 }
 function dmwDiff(text) {
   const pre = el("pre", "dmw-diff");
-  for (const ln of String(text || "").split("\n").slice(0, 400)) {
+  for (const ln of String(text || "").replace(/\n+$/, "").split("\n").slice(0, 400)) {
     const k = ln.startsWith("+++") || ln.startsWith("---") ? "is-meta" : ln.startsWith("+") ? "is-add" : ln.startsWith("-") ? "is-del" : ln.startsWith("@@") ? "is-hunk" : "";
     pre.appendChild(el("span", k, ln + "\n"));
   }
@@ -561,7 +561,8 @@ function dmwPrsPage() {
       const row = el("div", "dmw-item");
       const top = el("span", "dmw-item-top");
       top.append(dmwDotFor(dmwPrCi(w)), el("span", "dmw-num", `#${w.number}`), el("span", "dmw-word", wvPrWord(w)));
-      row.append(top, el("span", "dmw-item-t", w.title || ""), el("span", "dmw-item-s", wvPrSay(w)));
+      row.append(top, el("span", "dmw-item-t", w.title || ""));
+      if (w.state !== "merged" && w.state !== "closed") row.appendChild(el("span", "dmw-item-s", wvPrSay(w)));
       if (w.url) {
         const a = el("a", "dmw-link", _("Open on GitHub"));
         a.href = w.url;
