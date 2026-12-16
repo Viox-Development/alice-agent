@@ -95,7 +95,7 @@ SX_DRAW.system = async () => {
         sxSwitch(!!c.autostart, (on) => act("autostart", { on }, on ? _("auto-start set up") : _("auto-start removed")))),
       sxLine(_("Mode"), _("Automatic: it switches by itself while a game, flight or code is open. If you choose by hand, it stays."),
         sxOptions((d.modes || []).map((m) => [m, SX_CORE_MODES[m] || m]), c.forced || "auto",
-          (mode) => act("mode", { mode }, _("mode: {mode}", { mode: SX_CORE_MODES[mode] || mode }))), { stack: (d.modes || []).length > 4 }));
+          (mode) => act("mode", { mode }, _("mode: {mode}", { mode: SX_CORE_MODES[mode] || mode })), _("Mode"), { lazy: true }), { stack: (d.modes || []).length > 4 }));
     const voice = sxSection(body, _("Voice assistant"));
     voice.append(
       sxLine(_("Talk with \"Hey Alice\""),

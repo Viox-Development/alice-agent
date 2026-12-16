@@ -25,4 +25,4 @@ def test_names_starting_with_underscore_are_unknown_actions(tmp_path, name):
 
 def test_real_actions_still_work(tmp_path):
     a = Automations(SimpleNamespace(), rules_path=tmp_path / "r.json", tasks_path=tmp_path / "t.json")
-    assert a.action("rule_rm", {"id": "none"}) == {"ok": False}
+    assert a.action("rule_rm", {"id": "none"}) == {"ok": False, "error": "no such rule"}

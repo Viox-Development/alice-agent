@@ -1975,6 +1975,18 @@ class AppState:
         set_config_value(section, key, value)
         return True
 
+    def assistant_refusal(self, section: str, key: str, value: Any) -> str:
+        """Why assistant_set refused this value, in words the Settings window shows (#1145)."""
+        allowed = self.ASSISTANT_SETTINGS.get((section, key))
+        if allowed is None:
+            return _("unknown setting: {name}", name=f"{section}.{key}")
+        if isinstance(allowed[0], bool):
+            return _("this setting is on or off")
+        span = self.ASSISTANT_RANGES.get((section, key))
+        if span is not None:
+            return _("a whole number from {low} to {high}", low=f"{span[0]:,}", high=f"{span[1]:,}")
+        return _("one of: {choices}", choices=", ".join(str(x) for x in allowed))
+
     def assistant_action(self, action: str, d: dict[str, Any]) -> dict[str, Any]:
         from alice.connect import store
         from alice.tools import gmail
@@ -3895,8 +3907,10 @@ def make_handler(state: AppState):
                 if p == "/api/connect/logout":
                     return self._json(state.connect_logout(str(d.get("name", ""))))
                 if p == "/api/assistant/set":
-                    ok = state.assistant_set(str(d.get("section", "")), str(d.get("key", "")), d.get("value"))
-                    return self._json({"ok": ok}, 200 if ok else 400)
+                    sec, key, val = str(d.get("section", "")), str(d.get("key", "")), d.get("value")
+                    if state.assistant_set(sec, key, val):
+                        return self._json({"ok": True})
+                    return self._json({"ok": False, "error": state.assistant_refusal(sec, key, val)}, 400)
                 if p == "/api/voice/preview":
                     r = state.voice_preview(str(d.get("voice", "")))
                     return self._json(r, 200 if r.get("ok") else 400)
@@ -3981,7 +3995,10 @@ def make_handler(state: AppState):
                 if p == "/api/update/mode":
                     mode = str(d.get("mode", ""))
                     ok = state.set_update_mode(mode)
-                    return self._json({"ok": ok, "mode": state._update_mode()}, 200 if ok else 400)
+                    out = {"ok": ok, "mode": state._update_mode()}
+                    if not ok:
+                        out["error"] = _("one of: {choices}", choices="auto, notify, off")
+                    return self._json(out, 200 if ok else 400)
                 if p == "/api/update/check":
                     return self._json(state.check_update())
                 if p == "/api/update/apply":

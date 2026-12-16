@@ -154,6 +154,26 @@ b.children[1].listeners.click();
 const out = { got, role: g.attrs.role, label: g.attrs["aria-label"], checked: r.map((x) => x.attrs["aria-checked"]) };
 """)
     assert out["role"] == "radiogroup" and out["label"] == "Sandbox"
-    # "Always" picked once, the left arrow from "Off" wraps round to "Always", then the boolean comes back a boolean
-    assert out["got"] == ["on", "on", False]
+    # "Always" picked once, the left arrow from "Off" wraps round to "Always" (already chosen: not saved again),
+    # then the boolean comes back a boolean
+    assert out["got"] == ["on", False]
     assert out["checked"] == ["false", "false", "true"]
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_a_choice_that_was_refused_comes_back_and_lazy_arrows_only_move():  # #1144
+    out = run_kit("""
+const out = (async () => {
+  const got = [];
+  const g = sxOptions([["a", "A"], ["b", "B"]], "a", (v) => { got.push(v); return false; }, "Refused");
+  await g.children[1].listeners.click();
+  await new Promise((r) => setTimeout(r, 0));
+  const lazy = sxOptions([["x", "X"], ["y", "Y"]], "x", (v) => got.push(v), "Lazy", { lazy: true });
+  lazy.children[0].listeners.keydown({ key: "ArrowRight", preventDefault() {} });
+  return { got, refused: g.children.map((x) => x.attrs["aria-checked"]), lazy: lazy.children.map((x) => x.attrs["aria-checked"]),
+    focus: lazy.children.map((x) => x.tabIndex) };
+})();
+""")
+    assert out["got"] == ["b"]
+    assert out["refused"] == ["true", "false"]
+    assert out["lazy"] == ["true", "false"] and out["focus"] == [-1, 0]

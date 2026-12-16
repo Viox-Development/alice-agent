@@ -64,7 +64,7 @@ SETTINGS_CSS = (STATIC / "settings.css").read_text(encoding="utf-8")
 def test_settings_pages_come_in_and_the_window_settles_away():
     # another page in the window: its head comes first and its groups follow; the same page redrawn stays still
     assert 'if (SX.shown !== tab) { page.classList.add("at-stagger"); atEnter(page); rows.scrollTop = 0; }' in SETTINGS
-    assert 'if (!wasOpen) SX.shown = "";' in SETTINGS
+    assert 'if (!wasOpen) { SX.shown = ""; SX.index = null; }' in SETTINGS
     # closing fades it away; opening it again meanwhile keeps it
     close = SETTINGS[SETTINGS.index("function closeSettingsWindow()"):]
     assert "atLeave(layer, () => { layer.hidden = true; });" in close[:close.index("\n}\n")]

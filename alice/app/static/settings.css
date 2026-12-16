@@ -337,3 +337,18 @@ textarea.sx-field { height: auto; min-height: 80px; padding: 8px 10px; resize: v
   .sx-opt::after, .sx-sw, .sx-sw::after, .sx-meter > i, .sx-nav-i::before { transition: none; }
   .sx-meter.is-busy > i, .sx-dot.is-busy { animation: none; }
 }
+
+/* the search's lines from other pages (issue 1146): the setting's name, then its page and section, then its sentence */
+.sx-found-i { display: block; width: 100%; padding: 11px 0; border: 0; border-bottom: 1px solid var(--at-line); background: none;
+  color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.sx-found-i:hover .sx-found-t, .sx-found-i:focus-visible .sx-found-t { color: var(--at-blue); }
+.sx-found-i:focus-visible { outline: 2px solid var(--at-blue); outline-offset: 2px; }
+.sx-found-t { display: block; font-size: var(--at-fs-row); line-height: 1.35; }
+.sx-found-p { display: block; margin-top: 2px; color: var(--at-text-2); font-size: var(--at-fs-small); }
+.sx-found-h { display: block; margin-top: 2px; color: var(--at-text-2); font-size: var(--at-fs-small); line-height: 1.45;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the line a search result opened, marked for a moment */
+.sx-line.is-found, .sx-item.is-found { background: color-mix(in srgb, var(--at-blue) 9%, transparent); transition: background 0.4s; }
+@media (prefers-reduced-motion: reduce) { .sx-line.is-found, .sx-item.is-found { transition: none; } }
+
+.sx-found { margin-top: 30px; }

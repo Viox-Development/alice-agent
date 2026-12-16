@@ -84,7 +84,8 @@ SX_DRAW.apikeys = async () => {
     if (g === "model") {
       s.appendChild(sxLine(_("When a provider has more than one key"), "",
         sxOptions([["round-robin", _("Use them in turn")], ["fill-first", _("Switch when one runs out")]], d.strategy || "round-robin",
-          (v) => api("/api/keys/strategy", { strategy: v }).then((r) => toast(r && r.ok ? _("saved") : (r && r.error) || _("didn't work"))))));
+          (v) => api("/api/keys/strategy", { strategy: v }).then((r) => { toast(r && r.ok ? _("saved") : (r && r.error) || _("didn't work")); return !!(r && r.ok); }),
+          _("When a provider has more than one key"))));
     }
     for (const parts of list) s.appendChild(sxKey(parts));
     if (g === "model") {

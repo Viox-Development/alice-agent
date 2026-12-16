@@ -149,22 +149,23 @@ function drawMoreTop() {
   const now = mxSec(body, _("Right now"));
   const quiet = (r.forced || "") === "quiet";
   mxToggle(now, _("Do not disturb"), _("ALICE sends no notifications until you turn this off."), quiet, async (on) => {
-    const res = await api("/api/system/action", { action: "mode", mode: on ? "quiet" : "auto" });
-    if (res.ok === false) { toast(res.error || _("failed")); return false; }
+    const res = await api("/api/system/action", { action: "quiet", on });
+    if (!res || res.ok === false) { toast(res.error || _("failed")); return false; }
     toast(on ? _("Notifications muted") : _("Do not disturb off"));
     refreshPc();
   });
   const voiceOn = !!(S.sys && S.sys.voice && S.sys.voice.enabled);
   mxToggle(now, "“Hey Alice”", _("The computer listens for its name."), voiceOn, async (on) => {
     const res = await api("/api/system/action", { action: "voice", on });
-    if (res.ok === false) { toast(res.error || _("failed")); return false; }
+    if (!res || res.ok === false) { toast((res && res.error) || _("failed")); return false; }
     toast(on ? _("Voice assistant starting") : _("Voice assistant off"));
     if (S.sys && S.sys.voice) S.sys.voice.enabled = on;
   }, !S.sys);
 
   const alice = mxSec(body, "ALICE");
   const au = S.auto || {};
-  const rules = (au.rules || []).filter((x) => x.enabled).length, tasks = (au.tasks || []).length;
+  // both counts are of the ones that are on, the same as the Automations page counts them (#1150)
+  const rules = (au.rules || []).filter((x) => x.enabled !== false).length, tasks = (au.tasks || []).filter((x) => x.enabled !== false).length;
   mxGo(alice, _("Automations"), au.rules ? _("{rules} rules · {tasks} tasks", { rules, tasks }) : "", openAutomations);
   mxGo(alice, _("Notes"), "", openNotes);
   const checks = (S.assist && S.assist.checks) || [];
