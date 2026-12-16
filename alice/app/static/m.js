@@ -508,13 +508,15 @@ async function newChat() {
   const r = await api("/api/new", { detached: true });
   if (!r || r.ok === false || !r.sid) {
     reportError("new chat: " + JSON.stringify(r).slice(0, 300));
-    return toast((r && r.error) || _("Could not open a new chat"));
+    toast((r && r.error) || _("Could not open a new chat"));
+    return false;
   }
   setSid(r.sid);
   applyStatus(r);
   $("#msgs").replaceChildren();
   emptyChat();
   loadSessions();
+  return true;
 }
 function emptyChat() {
   const e = el("div", "empty");
@@ -662,6 +664,15 @@ async function send() {
   const ta = $("#q");
   const text = ta.value.trim();
   if (!text && !S.images.length && !S.files.length) return;
+  if (/^\/(clear|new)$/i.test(text) && !S.images.length && !S.files.length) {
+    // A page command, as on the desktop: the computer doesn't know it and answered "unknown command". A running job
+    // goes on in its own chat; the phone moves on to a fresh one.
+    if (!(await newChat())) return;  // newChat said why; the text stays to try again
+    ta.value = "";
+    autosize(ta);
+    toast(text.toLowerCase() === "/clear" ? _("Conversation cleared") : _("New chat"));
+    return;
+  }
   if (S.busy && text.startsWith("/")) return toast(_("A command starts new work; send it when ALICE finishes, or stop it"));
   const images = S.images.slice(), files = S.files.slice();
   // A message sent while working is passed to the work (ALICE sees it at the next step); it doesn't wait for the end.

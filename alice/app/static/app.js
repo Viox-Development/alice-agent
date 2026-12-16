@@ -1452,9 +1452,10 @@ async function newChat() {
   if (S.proj) closeProject();
   markSection("chat");
   const r = await api("/api/new", {});
-  if (!r.ok) return toast(r.error || _("Could not open a new chat"));
+  if (!r.ok) { toast(r.error || _("Could not open a new chat")); return false; }
   leaveChat();
   clearChat(); applyStatus(r); loadSessions(); refreshChanges(); input.focus();
+  return true;
 }
 async function rewindTo(mi, edit) {
   if (S.busy) return toast(_("Stop the current job first"));
