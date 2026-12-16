@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "alice-harness"
-version = "0.6.0"
+version = "0.7.0"
 description = "ALICE: Artificial Logic and Intelligence Computation Engine. An agent harness that runs on free API models and can manage your computer."
 readme = "README.md"
 requires-python = ">=3.11"

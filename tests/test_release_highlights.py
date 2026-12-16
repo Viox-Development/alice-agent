@@ -68,7 +68,11 @@ def test_cli_missing_file_prints_nothing(rh, tmp_path, capsys):
     assert capsys.readouterr().out == ""
 
 
-def test_repo_file_starts_empty(rh):
-    # The committed file holds only the how-to comment, so no draft gets highlights nobody wrote.
+def test_repo_file_keeps_its_how_to_and_goes_stale_after_a_release(rh):
+    # The committed file keeps the how-to comment, which never reaches the notes. The highlights written under it
+    # for the next release (#1032) are left out of every draft once a release is published after the file changed,
+    # so no later draft gets highlights written for an earlier release.
     text = REPO_FILE.read_text(encoding="utf-8")
-    assert rh.header(text, changed="", released="") == ""
+    assert text.lstrip().startswith("<!--")
+    assert "How to use it" not in rh.header(text, changed="", released="")
+    assert rh.header(text, changed="2026-01-01T00:00:00Z", released="2026-01-02T00:00:00Z") == ""
