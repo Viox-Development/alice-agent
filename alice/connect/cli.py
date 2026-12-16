@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
+from pathlib import Path
 
 from rich.console import Console
 from rich.table import Table
@@ -40,6 +42,25 @@ fields = ["id", "name"]
 type = "string"
 description = "Search phrase"
 '''
+
+# A definition's name is its file name and the start of its key's name, so one plain word only: never a path
+NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,29}")
+
+
+def new_definition(name: str) -> Path:
+    """Write an empty definition for name in ~/.alice/connect, never over an existing one (FileExistsError).
+    `alice connect <name> --new` and Services → Add a service (#1158) both make one this way."""
+    if not NAME.fullmatch(name):
+        raise ValueError(_("the name may only use small letters, digits, - and _ (e.g. weather)"))
+    d = mf.user_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / f"{name}.toml"
+    if p.exists():
+        raise FileExistsError(str(p))
+    env = re.sub(r"[^A-Z0-9_]", "_", name.upper())
+    p.write_text(TEMPLATE.format(name=name, title=name.title(), env=f"{env}_API_KEY"), encoding="utf-8")
+    return p
+
 
 
 def _gmail(a) -> int:
@@ -90,13 +111,14 @@ def connect_cmd(argv: list[str]) -> int:
         if not a.name:
             console.print(_("[red]a name is needed:[/] alice connect <name> --new"))
             return 2
-        mf.user_dir().mkdir(parents=True, exist_ok=True)
-        p = mf.user_dir() / f"{a.name}.toml"
-        if p.exists():
-            console.print(_("[yellow]already exists:[/] {path}", path=p))
+        try:
+            p = new_definition(a.name)
+        except FileExistsError as e:
+            console.print(_("[yellow]already exists:[/] {path}", path=e))
             return 1
-        p.write_text(TEMPLATE.format(name=a.name, title=a.name.title(), env=f"{a.name.upper()}_API_KEY"),
-                     encoding="utf-8")
+        except ValueError as e:
+            console.print(f"[red]{e}[/]")
+            return 2
         console.print(_("[green]created:[/] {path}", path=p))
         return 0
 

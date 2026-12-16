@@ -62,13 +62,16 @@ SX_DRAW.system = async () => {
     const state = c.busy ? c.busy + "…" : c.running ? _("Working") : _("Not running");
     const voiceTxt = !c.running ? "" : c.voice === "listening" ? _(" · listening for \"Hey Alice\"")
       : c.voice === "no-mic" ? _(" · no microphone found, it only reads notifications aloud") : _(" · voice off");
-    const sub = c.running ? _("focus: {mode}", { mode: SX_CORE_MODES[c.mode] || c.mode || "?" }) + (c.forced ? _(" (set by hand)") : "") + `${voiceTxt} · pid ${c.pid}`
+    const sub = c.running ? _("focus: {mode}", { mode: SX_CORE_MODES[c.mode] || c.mode || "?" }) + (c.forced ? _(" (set by hand)") : "") + voiceTxt
       : _("Notifications, tasks and the voice assistant aren't running.");
     const acts = c.busy ? sxMeter(0, true)
       : c.running ? sxActions(sxBtn(_("Restart"), () => act("restart")), sxBtn(_("Stop"), () => act("stop")))
       : sxBtn(_("Start"), () => act("start"), "p");
+    const stateLine = sxLine(state, sub, acts, { state: c.running ? "ok" : "off" });
+    // the process id is for someone looking at the task manager, not a line of its own (#1158, item 7)
+    if (c.running && c.pid) stateLine.title = _("Process id: {pid}", { pid: c.pid });
     now.append(
-      sxLine(state, sub, acts, { state: c.running ? "ok" : "off" }),
+      stateLine,
       sxLine(_("Start when I log in"), _("When you log in, the core starts by itself without opening a window."),
         sxSwitch(!!c.autostart, (on) => act("autostart", { on }, on ? _("auto-start set up") : _("auto-start removed")))),
       // "Focus", not "Mode": the permission mode is another thing (#1154). Quiet is what the phone calls Do not disturb.
