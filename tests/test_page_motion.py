@@ -79,9 +79,9 @@ def test_a_settings_page_doesnt_move_the_page_under_the_window():
 
 def test_the_side_pane_pages_rise_once_and_not_on_every_message():
     side = (STATIC / "side.js").read_text(encoding="utf-8")
-    chat = side[side.index("function dChatPage"):side.index("function svListKeys")]
+    chat = side[side.index("function dChatPage"):side.index("function ldListKeys")]
     assert 'atParts(body, "chat:"' in chat  # This chat is drawn again for every message: it rises once per chat
-    task = side[side.index("function svTaskPage"):]
+    task = side[side.index("function ldTaskPage"):]
     assert "atParts(host, r.key)" in task
     assert "dataset.drawn" not in side  # the old guard cut a rise off mid-way when the data came
     assert 'atPartsForget($("#svTask"))' in side and 'atPartsForget($("#panelBody"))' in side
