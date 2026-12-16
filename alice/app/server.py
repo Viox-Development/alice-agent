@@ -1683,6 +1683,15 @@ class AppState:
             "language": ui_language(),
         }
 
+    def _skill_where(self, folder: Path | None, kind: str) -> str:
+        """user: ~/.alice/<kind>; project: <project>/.alice/<kind>; other: the memory vault or a .claude folder, which
+        a save from Settings leaves alone (it writes a copy that wins)."""
+        if folder is None:
+            return "other"
+        if folder == alice_home() / kind:
+            return "user"
+        return "project" if folder == Path(self.ctx.cwd) / ".alice" / kind else "other"
+
     def tools_switch(self, d: dict[str, Any]) -> tuple[dict[str, Any], int]:
         """Turn one tool, or every tool of one MCP server (name "mcp__<server>__*"), on or off (#1158). The list is
         [agent] tools_off in config.toml, which every chat and the core read again at each turn."""
@@ -1736,6 +1745,20 @@ class AppState:
                                       [str(t) for t in d.get("tools") or []], str(d.get("model", "")),
                                       int(d.get("max_steps") or 40), str(d.get("where") or "user"), self.ctx.cwd)
                 return {"ok": True, "note": _("{name} saved", name=a.name)}, 200
+            if path == "/api/skills/read":
+                sk = skills.load_skills(self.ctx.cwd, include_off=True).get(str(d.get("name", "")).strip().lower())
+                if sk is None:
+                    return {"ok": False, "error": _("no such skill: {name}", name=d.get("name", ""))}, 404
+                return {"ok": True, "name": sk.name, "description": sk.description, "body": sk.body(),
+                        "files": sk.files(), "where": self._skill_where(sk.path.parent.parent, "skills")}, 200
+            if path == "/api/skills/save":
+                sk = skills.save_skill(str(d.get("name", "")), str(d.get("description", "")), str(d.get("body", "")),
+                                       str(d.get("where") or "user"), self.ctx.cwd)
+                return {"ok": True, "note": _("{name} saved", name=sk.name)}, 200
+            if path == "/api/skills/switch":
+                kind = {"skill": "skills", "agent": "agents"}.get(str(d.get("kind", "")), "")
+                skills.set_off(kind, str(d.get("name", "")), not bool(d.get("on")), self.ctx.cwd)
+                return {"ok": True}, 200
             if path == "/api/agents/delete":
                 skills.delete_agent(str(d.get("name", "")), self.ctx.cwd)
                 return {"ok": True, "note": _("deleted")}, 200
@@ -2057,10 +2080,13 @@ class AppState:
             "project": str(self.ctx.cwd),
             "gmail": [{"account": a, "email": store.get(gmail.PREFIX + a).get("email", "")} for a in gmail.accounts()],
             "google_ready": bool(os.environ.get("GOOGLE_CLIENT_ID", "").strip()),
-            "skills": [{"name": k.name, "description": k.description, "path": str(k.path.parent)}
-                       for k in load_skills(self.ctx.cwd).values()],
-            "agents": [{"name": a.name, "description": a.description, "path": str(a.path)}
-                       for a in load_agents(self.ctx.cwd).values()],
+            # off ones too, so Settings can turn them back on (#1158); where: which folder a save would change
+            "skills": [{"name": k.name, "description": k.description, "path": str(k.path.parent), "off": k.off,
+                        "where": self._skill_where(k.path.parent.parent, "skills")}
+                       for k in load_skills(self.ctx.cwd, include_off=True).values()],
+            "agents": [{"name": a.name, "description": a.description, "path": str(a.path), "off": a.off,
+                        "where": self._skill_where(a.path.parent if a.path else None, "agents")}
+                       for a in load_agents(self.ctx.cwd, include_off=True).values()],
         }
 
     # ------------------------------------------------------------------ BUDDY and KAIROS
@@ -4360,7 +4386,7 @@ def make_handler(state: AppState):
                         return self._json(*(state.mcp_add(d) if p == "/api/mcp/add" else state.mcp_remove(d)))
                     except ValueError as e:
                         return self._json({"ok": False, "error": str(e)}, 400)
-                if p.startswith(("/api/subagents/", "/api/agents/")):
+                if p.startswith(("/api/subagents/", "/api/agents/", "/api/skills/")):
                     return self._json(*state.subagents_action(p, d))
                 if p.startswith("/api/prs/"):
                     # PR panel: watch / unwatch, behavior flags, rerun failed CI.
