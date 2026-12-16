@@ -127,6 +127,12 @@ def test_the_phone_and_the_pc_agree_on_everything(world):
 def test_a_phone_signs_in_and_reaches_the_pc(tmp_path, monkeypatch):
     """The whole way: a real account server over HTTP, a PC signed up with its bridge on, and the phone's own code
     signing in, being approved on the PC, and calling the PC's phone server through the gateway."""
+    phone_reaches_the_pc(["node", str(ROOT / "tests" / "js" / "phone_e2e.js")], tmp_path, monkeypatch)
+
+
+def phone_reaches_the_pc(command: list[str], tmp_path, monkeypatch) -> None:
+    """Run a phone program (account.js in Node, or the Android app's Java) against a real server and PC: one JSON
+    line in and one out per step (tests/js/phone_e2e.js says what each step does)."""
     import threading
     import time
 
@@ -173,7 +179,7 @@ def test_a_phone_signs_in_and_reaches_the_pc(tmp_path, monkeypatch):
         return 200, {"Content-Type": "application/json"}, iter([json.dumps({"path": path}).encode()])
 
     bridge = gb.GatewayBridge(lambda: pc, forward, is_on=lambda: True).start()
-    phone = subprocess.Popen(["node", str(ROOT / "tests" / "js" / "phone_e2e.js")], stdin=subprocess.PIPE,
+    phone = subprocess.Popen(command, stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
     try:
         assert phone.stdin and phone.stdout
