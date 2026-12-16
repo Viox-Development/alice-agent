@@ -810,15 +810,93 @@ SX_DRAW.tools = async () => {
   sxDcs(page, (st0 || {}).dcs || { dirs: [] });
   return page;
 };
+/* Skills and subagents: on or off, edited and added here (#1158); they were read-only, and the only way was a file by hand.
+   A skill from the memory vault or a .claude folder isn't changed in place: saving writes your own copy, which wins. */
 function sxSkills(page, d) {
   const skills = sxSection(page, _("Skills and subagents"), _("Each description is the one written in that skill's or subagent's own file, in the language it was written in."));
-  const items = [...(d.skills || []).map((x) => [_("skill"), x]), ...(d.agents || []).map((x) => [_("subagent"), x])];
-  for (const [kind, x] of items) {
-    const it = sxItem(x.name, x.description ? kind + " · " + x.description : kind);
+  const form = el("div", "sx-sub sx-form");
+  form.hidden = true;
+  const field = (label, ph, o) => {
+    const f = sxField(ph, "", Object.assign({ label }, o || {}));
+    const row = el("label", "sx-form-r");
+    row.append(sxText("span", "sx-entry-l", label), f);
+    form.appendChild(row);
+    return [f, row];
+  };
+  const [name] = field(_("Name"), _("e.g. unity-build"), { mono: true });
+  const [desc] = field(_("Description"), _("One line: when to use it"));
+  const [body] = field(_("Instructions"), _("What ALICE should do, step by step"), { area: true });
+  body.rows = 8;
+  const [tools, toolsRow] = field(_("Tools"), _("all when empty, or e.g. read_file, grep, git"), { mono: true });
+  const [model, modelRow] = field(_("Model"), _("same as the chat when empty, or brain, fast or provider:model"), { mono: true });
+  const whereRow = el("label", "sx-form-r");
+  const where = sxSelect([["user", _("In every project")], ["project", _("Only in this project")]], "user", () => {}, _("Where"));
+  whereRow.append(sxText("span", "sx-entry-l", _("Where")), where);
+  form.appendChild(whereRow);
+  const copyNote = sxNote(_("This one comes from the memory vault or a .claude folder. Saving keeps that file and writes your own copy, which ALICE uses instead."));
+  form.appendChild(copyNote);
+  let kind = "skill", steps = 40;
+  const open = (k, x) => {
+    kind = k;
+    name.value = x ? x.name : "";
+    name.disabled = !!x;
+    desc.value = x ? x.description || "" : "";
+    body.value = x ? x.body || "" : "";
+    tools.value = x && x.tools ? x.tools.join(", ") : "";
+    model.value = x ? x.model || "" : "";
+    steps = x && x.max_steps ? x.max_steps : 40;
+    where.value = x && x.where === "project" ? "project" : "user";
+    toolsRow.hidden = modelRow.hidden = k !== "agent";
+    copyNote.hidden = !(x && x.where === "other");
+    save.textContent = x ? _("Save") : k === "agent" ? _("Add the subagent") : _("Add the skill");
+    form.hidden = false;
+    setTimeout(() => (x ? desc : name).focus(), 0);
+  };
+  const save = sxBtn(_("Save"), async () => {
+    const n = name.value.trim();
+    const r = kind === "agent"
+      ? await api("/api/agents/save", { name: n, description: desc.value, prompt: body.value, model: model.value.trim(), max_steps: steps, where: where.value,
+        tools: tools.value.split(",").map((t) => t.trim()).filter(Boolean) })
+      : await api("/api/skills/save", { name: n, description: desc.value, body: body.value, where: where.value });
+    if (!r || !r.ok) { toast((r && r.error) || _("could not save")); return; }
+    toast(r.note || _("saved"));
+    sxRedraw();
+  }, "p");
+  form.appendChild(sxActions(save, sxBtn(_("Cancel"), () => { form.hidden = true; }, "q")));
+  skills.appendChild(sxActions(sxBtn(_("New skill"), () => open("skill")), sxBtn(_("New subagent"), () => open("agent"))));
+  skills.appendChild(form);
+  const edit = async (k, x) => {
+    if (k === "skill") {
+      const r = await api("/api/skills/read", { name: x.name });
+      if (!r || !r.ok) { toast((r && r.error) || _("could not read it")); return; }
+      open(k, r);
+      return;
+    }
+    const all = await api("/api/subagents");
+    const def = ((all && all.defs) || []).find((a) => a.name === x.name);
+    if (!def) { toast(_("could not read it")); return; }
+    open(k, Object.assign({}, def, { body: def.prompt, where: x.where }));
+  };
+  const items = [...(d.skills || []).map((x) => ["skill", x]), ...(d.agents || []).map((x) => ["agent", x])];
+  for (const [k, x] of items) {
+    const label = k === "skill" ? _("skill") : _("subagent");
+    const on = sxSwitch(!x.off, async (v) => {
+      const r = await sxCall("/api/skills/switch", { kind: k, name: x.name, on: v }, v ? _("{name} turned on", { name: x.name }) : _("{name} turned off", { name: x.name }));
+      if (!r) return false;
+      sxRedraw();
+    }, _("{name} on or off", { name: x.name }));
+    const acts = [sxBtn(_("Edit"), () => edit(k, x), "q"), on];
+    if (k === "agent" && x.where !== "other") {
+      acts.splice(1, 0, sxBtn(_("Delete"), async () => {
+        if (!(await confirmDialog(_("Delete {name}?", { name: x.name }), _("Its file is removed: {path}", { path: x.path }), _("Delete")))) return;
+        if (await sxCall("/api/agents/delete", { name: x.name }, _("deleted"))) sxRedraw();
+      }, "d"));
+    }
+    const it = sxItem(x.name, x.description ? label + " · " + x.description : label, acts, { off: !!x.off });
     it.title = x.path || "";
     skills.appendChild(it);
   }
-  if (!items.length) skills.appendChild(sxEmpty(_("None. Add them with ~/.alice/skills/<name>/SKILL.md and ~/.alice/agents/<name>.md (README: skill example).")));
+  if (!items.length) skills.appendChild(sxEmpty(_("None yet. New skill teaches ALICE how to do one job; New subagent makes a helper with its own instructions and tools.")));
 }
 // Hooks: commands that run around a tool call or an answer. A developer feature, so it is with the tools (#1154).
 function sxHooks(page, d) {
