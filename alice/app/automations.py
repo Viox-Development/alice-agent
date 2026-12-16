@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,12 @@ def _unreadable(what: str, e: Exception) -> dict[str, Any]:
 
 def _when(ts: float | None) -> str:
     return datetime.fromtimestamp(ts).strftime("%d.%m %H:%M") if ts else ""
+
+
+def _at(d: dict[str, Any]) -> int | None:
+    """Where Undo puts a deleted rule, task or hook back (#1151); absent for a new one, which goes at the end."""
+    at = d.get("at")
+    return None if at is None or at == "" else int(at)
 
 
 def rule_view(r: Rule) -> dict[str, Any]:
@@ -110,14 +117,16 @@ class Automations:
         from alice import hooks as hk
 
         hk.add_hook(str(d.get("event", "")), str(d.get("command", "")), str(d.get("matcher", "")),
-                    float(d.get("timeout") or 30), str(d.get("on_failure") or "ignore"))
+                    float(d.get("timeout") or 30), str(d.get("on_failure") or "ignore"), _at(d))
         return {"ok": True}
 
     def _hook_rm(self, d: dict[str, Any]) -> dict[str, Any]:
         from alice import hooks as hk
 
-        hk.remove_hook(int(d.get("index", -1)))
-        return {"ok": True}
+        i = int(d.get("index", -1))
+        h = hk.remove_hook(i)
+        return {"ok": True, "undo": {"action": "hook_add", "event": h.event, "command": h.command, "matcher": h.matcher,
+                                     "timeout": h.timeout, "on_failure": h.on_failure, "at": i}}
 
     def _hook_test(self, d: dict[str, Any]) -> dict[str, Any]:
         from alice import hooks as hk
@@ -180,9 +189,9 @@ class Automations:
 
     def _rule_add(self, d: dict[str, Any]) -> dict[str, Any]:
         rule = Rule.from_dict(dict(d.get("rule") or {}))
-        return self._save("rule", rule, d.get("replace"))
+        return self._save("rule", rule, d.get("replace"), _at(d))
 
-    def _save(self, kind: str, item: Rule | ScheduledTask, replace: Any) -> dict[str, Any]:
+    def _save(self, kind: str, item: Rule | ScheduledTask, replace: Any, at: int | None = None) -> dict[str, Any]:
         """Save a new rule or task, or one edited from a row (#1158): replace = {kind, id} of the row. The same kind
         takes the old one's place; the other kind is added and only then is the old one removed, so a save that fails
         loses nothing."""
@@ -200,11 +209,11 @@ class Automations:
             if old_kind == "rule":
                 rules.replace(old_id, item)
             else:
-                rules.add(item)
+                rules.add(item, at)
         elif old_kind == "task":
             tasks.replace(old_id, item)
         else:
-            tasks.add(item)
+            tasks.add(item, at)
         if old_kind and old_kind != kind:
             if old_kind == "rule":
                 rules.remove(old_id)
@@ -213,8 +222,13 @@ class Automations:
         return {"ok": True}
 
     def _rule_rm(self, d: dict[str, Any]) -> dict[str, Any]:
-        if RuleSet(self.rules_path).remove(str(d.get("id", ""))):
-            return {"ok": True}
+        rules, rid = RuleSet(self.rules_path), str(d.get("id", ""))
+        i = next((i for i, r in enumerate(rules.rules) if r.id == rid), None)
+        if i is not None:
+            gone = asdict(rules.rules[i])
+            if rules.remove(rid):
+                # what Undo sends back to put it in its place (#1151)
+                return {"ok": True, "undo": {"action": "rule_add", "rule": gone, "at": i}}
         return {"ok": False, "error": _("no such rule")}
 
     def _rule_enable(self, d: dict[str, Any]) -> dict[str, Any]:
@@ -243,11 +257,15 @@ class Automations:
 
     def _task_add(self, d: dict[str, Any]) -> dict[str, Any]:
         task = ScheduledTask.from_dict(dict(d.get("task") or {}))
-        return self._save("task", task, d.get("replace"))
+        return self._save("task", task, d.get("replace"), _at(d))
 
     def _task_rm(self, d: dict[str, Any]) -> dict[str, Any]:
-        if TaskStore(self.tasks_path).remove(str(d.get("id", ""))):
-            return {"ok": True}
+        tasks, tid = TaskStore(self.tasks_path), str(d.get("id", ""))
+        i = next((i for i, t in enumerate(tasks.tasks) if t.id == tid), None)
+        if i is not None:
+            gone = asdict(tasks.tasks[i])
+            if tasks.remove(tid):
+                return {"ok": True, "undo": {"action": "task_add", "task": gone, "at": i}}
         return {"ok": False, "error": _("no such task")}
 
     def _task_set(self, d: dict[str, Any], **change: Any) -> dict[str, Any]:

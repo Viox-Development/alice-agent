@@ -70,7 +70,17 @@ class Journal:
                 notes.add(text)
                 return {"ok": True}
             if action == "remove":
-                return {"ok": notes.remove(float(d.get("ts", 0))) is not None}
+                gone = notes.remove(float(d.get("ts", 0)))
+                if gone is None:
+                    return {"ok": False}
+                # what Undo sends back to put it in its place (#1151)
+                return {"ok": True, "undo": {"action": "restore", "ts": gone.ts, "text": gone.text}}
+            if action == "restore":
+                text = str(d.get("text", "")).strip()
+                if not text:
+                    return {"ok": False, "error": _("empty note")}
+                notes.restore(float(d.get("ts", 0)), text)
+                return {"ok": True}
             if action == "brief_show":
                 from alice.core.store import Store
 

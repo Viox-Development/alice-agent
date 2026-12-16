@@ -83,3 +83,16 @@ def remove(ts: float) -> Note | None:
     path().write_text("".join(json.dumps({"ts": n.ts, "text": n.text}, ensure_ascii=False) + "\n" for n in notes),
                       encoding="utf-8")
     return hit
+
+
+def restore(ts: float, text: str) -> Note:
+    """Put a deleted note back with its own time, among the others in time order (Undo in the app, #1151), so the
+    last note stays the newest one."""
+    n = Note(float(ts), text.strip())
+    notes = [x for x in all_notes() if abs(x.ts - n.ts) >= 1e-6]
+    i = next((i for i, x in enumerate(notes) if x.ts > n.ts), len(notes))
+    notes.insert(i, n)
+    path().parent.mkdir(parents=True, exist_ok=True)
+    path().write_text("".join(json.dumps({"ts": x.ts, "text": x.text}, ensure_ascii=False) + "\n" for x in notes),
+                      encoding="utf-8")
+    return n

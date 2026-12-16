@@ -22,11 +22,11 @@ STOP_WAIT = 15.0  # terminate process if core does not shut down within this per
 OPTIONAL = (("sounddevice", "microphone and sound playback"), ("pynput", "push-to-talk and shortcuts"),
             ("webrtcvad", "better speech detection"), ("faster_whisper", "local Whisper (if there is no Groq)"),
             ("openwakeword", "local 'Hey Alice'"), ("sherpa_onnx", "answer only your voice"),
-            ("pystray", "tray icon"))
+            ("pystray", "tray icon"), ("qrcode", "QR code for pairing the phone"))
 # What pip installs for each of them (the import name isn't always the package's): Core's Install button (#1158)
 PIP_NAMES = {"sounddevice": "sounddevice", "pynput": "pynput", "webrtcvad": "webrtcvad-wheels",
              "faster_whisper": "faster-whisper", "openwakeword": "openwakeword", "sherpa_onnx": "sherpa-onnx",
-             "pystray": "pystray"}
+             "pystray": "pystray", "qrcode": "qrcode"}
 
 
 def pip_install(package: str, say: Callable[[str], None] = lambda _line: None) -> int:
