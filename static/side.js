@@ -244,8 +244,7 @@ function dChatPage() {
   if (items.length) {
     const plan = el("section", "ld-plan");
     const h = el("div", "ld-plan-h");
-    const done = items.filter((i) => i.state === "done").length;
-    h.append(el("h3", "", _("Plan")), el("span", "ld-plan-v", _("{done} of {n}", { done, n: items.length })));
+    h.append(el("h3", "", _("Plan")), el("span", "ld-plan-v", wvPlanCount(items)));
     plan.append(h, ldTimeline(items, LD.planOpen, () => { LD.planOpen = !LD.planOpen; dChatPage(); }));
     page.appendChild(ldIn(plan, 1));
   }
@@ -360,7 +359,7 @@ function ldContextPage() {
   const mins = Math.floor((Date.now() - S.started) / 60000);
   const { a, d, n } = changeTotals();
   const dl = el("dl", "ld-facts");
-  for (const [k, v, mono] of [[_("Model"), st.model || _("none")], [_("Effort"), (THINK[st.thinking] || [st.thinking || "?"])[0]],
+  for (const [k, v, mono] of [[_("Model"), st.model || _("none"), !!st.model], [_("Effort"), (THINK[st.thinking] || [st.thinking || "?"])[0]],
     [_("Permission mode"), (MODES[st.mode] || [st.mode])[0]], [_("Decider"), st.decider || _("none")], [_("Folder"), st.cwd || "", true],
     [_("Git branch"), st.branch || _("none"), true], [_("Session"), st.session || "", true],
     [_("Open for"), mins < 1 ? _("under 1 min") : _("{m} min", { m: mins })],
@@ -377,7 +376,8 @@ function ldContextPage() {
 // The live view keeps ui.js's loop (bbTick, browserLoop, bbSend, bbTabsMenu): this page only gives it its elements.
 function ldBrowserPage() {
   const body = $("#panelBody");
-  if (body.querySelector(".ld-bb")) return;  // already drawn: only the picture changes
+  const drawn = body.querySelector(".ld-bb");
+  if (drawn) { ldBbIdle(drawn); return; }  // already drawn: only the picture changes, and what the empty view says
   const page = ldDetail("browser", _("Browser"), "");
   page.classList.add("ld-bb");
   const bar = el("div", "ld-bb-bar");
@@ -413,9 +413,10 @@ function ldBrowserPage() {
     const r = await api("/api/browser/input", { type: "start" });
     if (!r || !r.ok) { toast((r && r.error) || _("could not open")); start.disabled = false; start.textContent = _("Start the browser"); }
   });
-  idle.append(el("p", "at-display ld-bb-say", _("The browser is closed.")),
+  idle.append(el("p", "at-display ld-bb-say"),
     el("p", "ld-prose", _("When ALICE works on the web you watch it here as it happens, and you can take over at any moment by clicking and typing. Sites you sign in to stay signed in.")),
     start);
+  start.classList.add("ld-bb-start");
   view.append(img, idle);
   const pos = (e) => {
     const f = BB.frame, r = img.getBoundingClientRect();
@@ -445,7 +446,17 @@ function ldBrowserPage() {
   body.replaceChildren(page);
   atParts(body, "browser");
   BB.url = url; BB.img = img; BB.idle = idle; BB.foot = foot;
+  ldBbIdle(page);
   browserLoop();
+}
+// The empty view goes by the tabs list the door reads: with a tab open the browser is running and only its first
+// picture is on the way, so it says so and offers no Start, rather than "closed" beside a door that says "1 tab".
+function ldBbIdle(page) {
+  const t = LD.peek.tabs;
+  const open = !!(t && t.ok && !t.idle && (t.tabs || []).length);
+  const say = page.querySelector(".ld-bb-say"), start = page.querySelector(".ld-bb-start");
+  if (say) say.textContent = open ? _("Connecting to the browser…") : _("The browser is closed.");
+  if (start) start.hidden = open;
 }
 
 /* ---------------------------------------------------------- Pull requests */

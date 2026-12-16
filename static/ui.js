@@ -478,7 +478,8 @@ function setTodo(text) {
   if (open) {
     const cur = items.find((i) => i.state === "doing") || items.find((i) => i.state !== "done");
     const next = items.find((i) => i !== cur && i.state === "");
-    $("#pbCount").textContent = `${done}/${items.length}`;
+    // the same count as the Plan heading and the chat's sentence: the step being worked on (wvPlanAt)
+    $("#pbCount").textContent = `${cur ? items.indexOf(cur) + 1 : items.length}/${items.length}`;
     $("#pbText").textContent = cur ? cur.text : "";
     $("#pbNext").textContent = next ? _("Next: {step}", { step: next.text }) : "";
     const arc = $("#pbArc");
