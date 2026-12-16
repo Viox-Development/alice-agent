@@ -3592,8 +3592,10 @@ document.addEventListener("pointerdown", (e) => {
   }
 });
 
-// Copy buttons and links (model output must not navigate inside the app).
-list.addEventListener("click", (e) => {
+// Copy buttons and links (model output must not navigate inside the app). A link in a reply opens in the system
+// browser. A click another handler already took (a task's label over an answer opens the task in the app) and a link
+// to "#" are not links to anywhere: sent to the browser they opened the app's own address there (#1092).
+function chatClick(e) {
   const cp = e.target.closest("[data-copy='code']");
   if (cp) {
     const code = cp.closest(".codeblock").querySelector("code, pre");
@@ -3601,8 +3603,12 @@ list.addEventListener("click", (e) => {
     return;
   }
   const a = e.target.closest("a[href]");
-  if (a) { e.preventDefault(); api("/api/open", { url: a.href }); }
-});
+  if (!a || e.defaultPrevented) return;
+  e.preventDefault();
+  if ((a.getAttribute("href") || "").startsWith("#")) return;
+  api("/api/open", { url: a.href });
+}
+list.addEventListener("click", chatClick);
 
 /* ============================================================= built-in browser panel
    ALICE's own browser (alice/app/builtin_browser.py): it shows live here while the agent drives the page. Clicking,
