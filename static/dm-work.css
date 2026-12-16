@@ -1,0 +1,72 @@
+/* The phone's task pages and This chat (dm-work.js, #1094), written from scratch in ALICE Atelier's design language:
+   every colour, radius, size and motion comes from atelier.css (docs/DESIGN.md). The same page as the desktop's
+   side.css at the phone's sizes: a small kind line, the serif title, a dot with one sentence, then the page's parts
+   between hairlines. No hero card, no card in a card. */
+
+body.dm .dmw-scroll { display: flex; flex-direction: column; gap: var(--at-s-5); padding: var(--at-s-3) var(--at-s-4) 40px; }
+
+/* ================================================================== a page's opening */
+body.dm .dmw-head { display: flex; flex-direction: column; gap: 6px; }
+body.dm .dmw-kicker { margin: 0; font-size: var(--at-fs-tiny); font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--at-text-2); }
+body.dm .dmw-title { font-size: calc(var(--at-fs-display) + 4px); line-height: 1.15; overflow-wrap: anywhere; }
+body.dm .dmw-state { display: flex; align-items: baseline; gap: 10px; margin: 2px 0 0; font-size: var(--at-fs-row); color: var(--at-text); }
+body.dm .dmw-state[data-state="idle"] { color: var(--at-text-2); }
+body.dm .dmw-dot { position: relative; top: -1px; width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--k, var(--at-tint-gray)); }
+body.dm .dmw-state[data-state="run"] .dmw-dot { animation: dmw-breathe 1.6s ease-in-out infinite; }
+@keyframes dmw-breathe { 50% { opacity: .35; transform: scale(.7); } }
+body.dm .dmw-lede { margin: 4px 0 0; font-size: var(--at-fs-row); line-height: 1.5; color: var(--at-text-2); overflow-wrap: anywhere; }
+body.dm .dmw-acts { display: flex; flex-wrap: wrap; gap: var(--at-s-2); margin-top: var(--at-s-3); }
+
+/* a part's heading: small capitals over a hairline */
+body.dm .dmw-part { display: flex; flex-direction: column; gap: var(--at-s-3); }
+body.dm .dmw-part > .at-sec { margin: 0; padding: 0 0 8px; border-bottom: 1px solid var(--at-line); }
+body.dm .dmw-part > .at-sec > h3 { margin: 0; font-size: var(--at-fs-tiny); font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--at-text-2); }
+
+/* ================================================================== the timeline */
+body.dm .dmw-tl { display: flex; flex-direction: column; gap: 2px; }
+body.dm .dmw-fold { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; min-height: 32px; padding: 0; border: 0; background: none;
+  color: var(--at-text-2); font: inherit; font-size: var(--at-fs-small); text-decoration: underline; text-decoration-color: var(--at-line); text-underline-offset: 3px; }
+body.dm .dmw-fold > .at-i { display: none; }
+body.dm .dmw-steps { margin: 0; padding: 0; list-style: none; }
+body.dm .dmw-step { position: relative; display: flex; align-items: flex-start; gap: var(--at-s-3); padding: 4px 0 12px; }
+body.dm .dmw-step:not(:last-child)::before { content: ""; position: absolute; inset-inline-start: 8px; top: 26px; bottom: -2px; width: 1px; background: var(--at-line); }
+body.dm .dmw-mark { position: relative; z-index: 1; width: 17px; height: 17px; margin-top: 2px; flex: none; display: grid; place-items: center; box-sizing: border-box;
+  border-radius: 50%; border: 1.5px solid var(--at-text-2); background: var(--at-surface); color: var(--at-surface); }
+body.dm .dmw-mark > .at-i { width: 11px; height: 11px; stroke-width: 3; }
+body.dm .dmw-step[data-state="done"] .dmw-mark { border-color: var(--at-text); background: var(--at-text); }
+body.dm .dmw-step[data-state="error"] .dmw-mark { border-color: var(--at-red); background: var(--at-red); }
+body.dm .dmw-step[data-state="doing"] .dmw-mark { border-color: var(--at-blue); border-top-color: transparent; animation: dmw-spin .9s linear infinite; }
+body.dm .dmw-step-t { flex: 1; min-width: 0; font-size: var(--at-fs-row); line-height: 1.45; color: var(--at-text-2); overflow-wrap: anywhere; }
+body.dm .dmw-step[aria-current="step"] .dmw-step-t { color: var(--at-text); font-weight: 500; }
+body.dm .dmw-step[data-state="error"] .dmw-step-t { color: var(--at-red); }
+@keyframes dmw-spin { to { transform: rotate(360deg); } }
+
+/* ================================================================== answer, actions, reply */
+body.dm .dmw-answer { margin: 0; padding-inline-start: var(--at-s-4); border-inline-start: 2px solid var(--at-line);
+  font-size: var(--at-fs-row); line-height: 1.55; overflow-wrap: anywhere; }
+body.dm .dmw-answer.is-err { color: var(--at-red); border-inline-start-color: var(--at-red); }
+body.dm .dmw-answer > :first-child { margin-top: 0; }
+body.dm .dmw-answer > :last-child { margin-bottom: 0; }
+body.dm .dmw-foot { display: flex; flex-wrap: wrap; gap: var(--at-s-2); }
+body.dm .dmw-reply { display: flex; align-items: flex-end; gap: var(--at-s-2); padding-top: var(--at-s-3); border-top: 1px solid var(--at-line); }
+body.dm .dmw-reply-f { flex: 1; min-height: 40px; height: 40px; padding: 9px 12px; resize: none; }
+
+/* ================================================================== walking through the tasks */
+body.dm .dmw-nav { display: flex; align-items: center; justify-content: flex-end; gap: var(--at-s-1); margin-bottom: calc(-1 * var(--at-s-4)); }
+body.dm .dmw-nav .at-ib { width: 36px; height: 36px; }
+body.dm .dmw-nav .at-ib svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+body.dm .dmw-nav .at-ib:disabled { opacity: .35; background: none; }
+body.dm .dmw-pos { min-width: 56px; font-size: var(--at-fs-small); text-align: center; color: var(--at-text-2); font-variant-numeric: tabular-nums; }
+
+/* ================================================================== This chat, at the top of Sessions: a few lines, no card */
+body.dm .dmw-chathost { margin-bottom: var(--at-s-3); }
+body.dm .dmw-chatline { display: flex; align-items: center; gap: var(--at-s-3); width: 100%; padding: 12px 0 16px; border: 0;
+  border-bottom: 1px solid var(--at-line); background: none; color: inherit; text-align: start; font: inherit; cursor: pointer; }
+body.dm .dmw-chatline-t { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+body.dm .dmw-chatline-h { font-size: 22px; line-height: 1.2; overflow-wrap: anywhere; }
+body.dm .dmw-chatline .dmw-state { font-size: var(--at-fs-small); }
+body.dm .dmw-go { width: 16px; height: 16px; flex: none; color: var(--at-text-2); }
+
+@media (prefers-reduced-motion: reduce) {
+  body.dm .dmw-state[data-state="run"] .dmw-dot, body.dm .dmw-step[data-state="doing"] .dmw-mark { animation: none; }
+}
