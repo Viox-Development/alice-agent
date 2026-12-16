@@ -61,6 +61,16 @@ async function desktop() {
         await shotScroll(page, box, `desktop-${theme}-${tab}`);
       } catch (e) { errors.push(`desktop ${theme} ${tab}: ${e.message}`); }
     }
+    // the search across every page (#1146): typed on General, it lists the matches from the other pages
+    try {
+      await page.evaluate(() => showSettings("general"));
+      await page.waitForTimeout(400);
+      await page.fill("#setSearch", process.env.SHOTS_SEARCH || "voice");
+      await page.waitForSelector(".sx-found-i, .sx-found .sx-empty", { timeout: 20000 });
+      await page.waitForTimeout(300);
+      await shotScroll(page, "#setRows", `desktop-${theme}-search`);
+      await page.fill("#setSearch", "");
+    } catch (e) { errors.push(`desktop ${theme} search: ${e.message}`); }
   }
   await ctx.close();
 }

@@ -117,7 +117,7 @@ function el(tag, cls, text) { return new El(tag, cls, text); }
 function _(s, v) { return v ? s.replace(/\\{(\\w+)\\}/g, (m, k) => v[k]) : s; }
 """
         + part("function sxText(", "\n")
-        + part("function sxOptions(options, value, onPick, label) {", "\n  return g;\n}")
+        + part("function sxOptions(options, value, onPick, label, o) {", "\n  return g;\n}")
         + part("function sxNumber(presets, value, onPick, o) {", "\n  return wrap;\n}")
         + """
 const got = [];

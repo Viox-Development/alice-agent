@@ -170,10 +170,14 @@ class Automations:
         return {"ok": True}
 
     def _rule_rm(self, d: dict[str, Any]) -> dict[str, Any]:
-        return {"ok": RuleSet(self.rules_path).remove(str(d.get("id", "")))}
+        if RuleSet(self.rules_path).remove(str(d.get("id", ""))):
+            return {"ok": True}
+        return {"ok": False, "error": _("no such rule")}
 
     def _rule_enable(self, d: dict[str, Any]) -> dict[str, Any]:
-        return {"ok": RuleSet(self.rules_path).set_enabled(str(d.get("id", "")), bool(d.get("on")))}
+        if RuleSet(self.rules_path).set_enabled(str(d.get("id", "")), bool(d.get("on"))):
+            return {"ok": True}
+        return {"ok": False, "error": _("no such rule")}
 
     # ------------------------------------------------------------------ tasks
     def _task_parse(self, d: dict[str, Any]) -> dict[str, Any]:
@@ -197,7 +201,9 @@ class Automations:
         return {"ok": True}
 
     def _task_rm(self, d: dict[str, Any]) -> dict[str, Any]:
-        return {"ok": TaskStore(self.tasks_path).remove(str(d.get("id", "")))}
+        if TaskStore(self.tasks_path).remove(str(d.get("id", ""))):
+            return {"ok": True}
+        return {"ok": False, "error": _("no such task")}
 
     def _task_set(self, d: dict[str, Any], **change: Any) -> dict[str, Any]:
         ts = TaskStore(self.tasks_path)

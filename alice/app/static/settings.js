@@ -20,7 +20,7 @@ const SX_PAGES = [
 const SETTINGS_TABS = SX_PAGES.flatMap(([, pages]) => pages);
 // tab -> async function (): returns the filled page. Registered by the settings-*.js files.
 const SX_DRAW = {};
-const SX = { tab: "", shown: "", polls: new Set(), seq: 0 };
+const SX = { tab: "", shown: "", polls: new Set(), seq: 0, index: null, indexing: false };
 
 /* ================================================================== the kit */
 function sxText(tag, cls, text) { return el(tag, cls, text == null ? "" : String(text)); }
@@ -84,42 +84,52 @@ function sxSwitch(on, onChange, label) {
   });
   return sw;
 }
-/* A few choices: the words themselves, the chosen one in ink and underlined. Arrow keys move the choice like any
-   radio group. onPick gets the option's value as it was given. */
-function sxOptions(options, value, onPick, label) {
+/* A few choices: the words themselves, the chosen one in ink and underlined. onPick gets the option's value as it was
+   given; when it answers false (or fails), the old choice comes back, so the screen never shows a value that wasn't
+   saved (#1144). The arrow keys move the choice like any radio group; with o.lazy (a choice that is costly to change:
+   the language reloads the app, the core's mode switches its behaviour) they only move between the choices, and Space
+   or Enter picks one. */
+function sxOptions(options, value, onPick, label, o) {
+  o = o || {};
   const g = el("div", "sx-opts");
   g.setAttribute("role", "radiogroup");
   if (label) g.setAttribute("aria-label", label);
   const items = [];
-  const choose = (i, focus) => {
-    items.forEach((b, j) => {
-      b.setAttribute("aria-checked", i === j ? "true" : "false");
-      b.tabIndex = i === j || (i < 0 && j === 0) ? 0 : -1;
-    });
-    if (focus) items[i].focus();
+  let cur = options.findIndex(([v]) => String(v) === String(value));
+  const mark = (i) => items.forEach((b, j) => b.setAttribute("aria-checked", i === j ? "true" : "false"));
+  const focusOn = (i, focus) => {
+    items.forEach((b, j) => { b.tabIndex = i === j || (i < 0 && j === 0) ? 0 : -1; });
+    if (focus && items[i]) items[i].focus();
+  };
+  const pick = async (j, focus) => {
+    focusOn(j, focus);
+    if (j === cur) return;
+    const prev = cur;
+    cur = j;
+    mark(j);
+    let r;
+    try { r = await onPick(options[j][0]); } catch { r = false; }
+    if (r === false && cur === j) { cur = prev; mark(prev); focusOn(prev < 0 ? j : prev, false); }
   };
   options.forEach(([v, text], i) => {
     const b = sxText("button", "sx-opt", text);
     b.type = "button";
     b.setAttribute("role", "radio");
     b.dataset.value = String(v);
-    b.addEventListener("click", () => {
-      if (b.getAttribute("aria-checked") === "true") return;
-      choose(i);
-      onPick(v);
-    });
+    b.addEventListener("click", () => pick(i));
     b.addEventListener("keydown", (e) => {
       const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
       if (!step) return;
       e.preventDefault();
       const j = (i + step + items.length) % items.length;
-      choose(j, true);
-      onPick(options[j][0]);
+      if (o.lazy) focusOn(j, true);
+      else pick(j, true);
     });
     items.push(b);
     g.appendChild(b);
   });
-  choose(options.findIndex(([v]) => String(v) === String(value)));
+  mark(cur);
+  focusOn(cur, false);
   return g;
 }
 // Many choices: the browser's own list.
@@ -333,18 +343,91 @@ function sxNav(tab) {
   }
   sxFilter();
 }
-// The search narrows the list of pages and the open page's lines.
+/* The search looks through every page, not just the names in the list (#1146). The first letter typed reads each page
+   once, off screen, into SX.index (each setting's page, section, name and sentence); the open page's own lines narrow in
+   place, and the lines that match on other pages follow under it, each opening its page at that line. */
+const sxFold = (t) => String(t || "").toLocaleLowerCase(ALICE_LOCALE);
+async function sxBuildIndex() {
+  if (SX.index) return SX.index;
+  if (SX.building) return SX.building;
+  SX.building = (async () => {
+    const out = [];
+    SX.indexing = true;
+    try {
+      for (const [tab, label] of SETTINGS_TABS) {
+        if (tab === "account" || !SX_DRAW[tab]) continue;  // the sign-in form: nothing to find, and it holds a password box
+        let page;
+        try { page = await SX_DRAW[tab](); } catch { continue; }
+        out.push({ tab, label, section: "", title: label, help: "" });
+        for (const line of page.querySelectorAll("[data-settings-row]")) {
+          const sec = line.closest(".sx-sec");
+          const t = line.querySelector(".sx-line-t, .sx-item-t");
+          const h = line.querySelector(".sx-line-h, .sx-item-m");
+          if (!t || !t.textContent.trim()) continue;
+          out.push({ tab, label, section: sec && sec.querySelector(".sx-sec-t") ? sec.querySelector(".sx-sec-t").textContent : "",
+            title: t.textContent.trim(), help: h ? h.textContent.trim() : "" });
+        }
+      }
+    } finally {
+      SX.indexing = false;
+    }
+    SX.index = out;
+    SX.building = null;
+    return out;
+  })();
+  return SX.building;
+}
+function sxMatches(q) {
+  return (SX.index || []).filter((e) => [e.label, e.section, e.title, e.help].some((x) => sxFold(x).includes(q)));
+}
 function sxFilter() {
-  const q = ($("#setSearch").value || "").trim().toLocaleLowerCase(ALICE_LOCALE);
-  const has = (n) => !q || n.textContent.toLocaleLowerCase(ALICE_LOCALE).includes(q);
+  const q = sxFold(($("#setSearch").value || "").trim());
+  const has = (n) => !q || sxFold(n.textContent).includes(q);
+  if (q && !SX.index) sxBuildIndex().then(() => { if (sxFold(($("#setSearch").value || "").trim()) === q) sxFilter(); });
+  const found = q ? sxMatches(q) : [];
+  const pagesFound = new Set(found.map((e) => e.tab));
   for (const g of $("#setNav").children) {
     let any = false;
-    for (const b of g.querySelectorAll(".sx-nav-i")) { b.hidden = !has(b); any = any || !b.hidden; }
+    for (const b of g.querySelectorAll(".sx-nav-i")) { b.hidden = !!q && !has(b) && !pagesFound.has(b.dataset.tab); any = any || !b.hidden; }
     g.hidden = !any;
   }
   const rows = $("#setRows");
   for (const r of rows.querySelectorAll("[data-settings-row]")) r.hidden = !has(r);
   for (const s of rows.querySelectorAll(".sx-sec")) s.hidden = !!q && !s.querySelector("[data-settings-row]:not([hidden])");
+  const old = rows.querySelector(".sx-found");
+  if (old) old.remove();
+  if (!q) return;
+  const elsewhere = found.filter((e) => e.tab !== SX.tab && e.title !== e.label);
+  const box = el("section", "sx-sec sx-found");
+  const here = rows.querySelector("[data-settings-row]:not([hidden])");
+  box.appendChild(sxText("h2", "sx-sec-t", here ? _("On other pages") : _("Found on other pages")));
+  if (!SX.index) box.appendChild(sxText("p", "sx-wait", _("Looking through every page…")));
+  else if (!elsewhere.length && !here) box.appendChild(sxEmpty(_("Nothing in Settings matches “{q}”.", { q: $("#setSearch").value.trim() })));
+  for (const e of elsewhere.slice(0, 40)) {
+    const b = el("button", "sx-found-i");
+    b.type = "button";
+    b.append(sxText("span", "sx-found-t", e.title), sxText("span", "sx-found-p", [e.label, e.section].filter(Boolean).join(" › ")));
+    if (e.help) b.appendChild(sxText("span", "sx-found-h", e.help));
+    b.addEventListener("click", () => sxOpenAt(e.tab, e.title));
+    box.appendChild(b);
+  }
+  if (elsewhere.length > 40) box.appendChild(sxText("p", "sx-sec-n", _("{n} more: type a few more letters.", { n: elsewhere.length - 40 })));
+  if (SX.index && (elsewhere.length || !here)) (rows.querySelector(".sx-page") || rows).appendChild(box);
+}
+// Open a page at one of its settings: the search is cleared, the line scrolls into view and is marked for a moment.
+async function sxOpenAt(tab, title) {
+  $("#setSearch").value = "";
+  await showSettings(tab);
+  const line = [...$("#setRows").querySelectorAll("[data-settings-row]")].find((r) => {
+    const t = r.querySelector(".sx-line-t, .sx-item-t");
+    return t && t.textContent.trim() === title;
+  });
+  if (!line) return;
+  line.scrollIntoView({ block: "center" });
+  line.classList.add("is-found");
+  setTimeout(() => line.classList.remove("is-found"), 1600);
+  const c = line.querySelector("button, input, select, [tabindex='0']");
+  if (c) c.focus({ preventScroll: true });
 }
 
 async function showSettings(tab) {
@@ -357,7 +440,7 @@ async function showSettings(tab) {
   // opened again while it was still closing: it stays, and counts as just opened
   const wasOpen = !layer.hidden && !layer.classList.contains("is-leaving");
   atStay(layer);
-  if (!wasOpen) SX.shown = "";
+  if (!wasOpen) { SX.shown = ""; SX.index = null; }
   // the window and the page's place in the list show at once; the page follows when its data has come
   sxNav(tab);
   if (!wasOpen) {

@@ -9,8 +9,10 @@ SX_DRAW.general = async () => {
     sxLine(_("Language / Dil"), [_("The language of the interface and ALICE's messages"), voiceNote(S.status.language || "en")].filter(Boolean).join(" "),
       sxOptions(ALICE_LANGUAGES, S.status.language || "en", async (v) => {
         const r = await sxCall("/api/features/action", { action: "lang", lang: v });
-        if (r) { S.status.language = v; location.reload(); }
-      })),
+        if (!r) return false;
+        S.status.language = v;
+        location.reload();
+      }, _("Language"), { lazy: true })),
     sxLine(_("Theme"), _("System follows your computer's light or dark setting"),
       sxOptions([["system", _("System")], ["light", _("Light")], ["dark", _("Dark")]], PREFS.theme, (v) => setPref("theme", v))),
     sxLine(_("Text size"), _("Size of the chat text"),
@@ -27,14 +29,26 @@ SX_DRAW.general = async () => {
   const up = sxSection(page, _("Updates"));
   const modeName = { auto: _("Automatic"), notify: _("Notify"), off: _("Off") };
   up.append(
-    sxLine(_("Updates"), _("Automatic: on start it pulls main from GitHub and opens with the latest version"),
+    sxLine(_("When a new version is out"), updateHelp(S.status.update_mode || "auto"),
       sxOptions(Object.entries(modeName), S.status.update_mode || "auto", async (v) => {
         const r = await sxCall("/api/update/mode", { mode: v });
-        if (r) { S.status.update_mode = r.mode; toast(_("Updates: {mode}", { mode: modeName[v] || v })); }
-      })),
+        if (!r) return false;
+        S.status.update_mode = r.mode;
+        toast(_("Updates: {mode}", { mode: modeName[v] || v }));
+        sxRedraw();
+      }, _("When a new version is out"))),
     sxLine(_("Version"), "ALICE " + (S.status.version || ""), sxBtn(_("Check now"), () => checkUpdate())));
   return page;
 };
+
+// What each update mode does, said for the one that is chosen (#1153).
+function updateHelp(mode) {
+  return {
+    auto: _("Automatic: on start it pulls main from GitHub and opens with the latest version"),
+    notify: _("Notify: it tells you when a new version is out and updates when you say so"),
+    off: _("Off: it never looks for updates; Check now still works"),
+  }[mode] || "";
+}
 
 /* ================================================================== Models */
 const SX_ROLES = [
@@ -181,21 +195,11 @@ SX_DRAW.models = async () => {
 
   sxMeasure(page);
 
-  page.appendChild(sxDisclose(_("Advanced: scoring weights and role orders"), (box) => {
-    box.appendChild(sxScores());
-    for (const [role, rows] of Object.entries(models || {})) {
-      const s = sxSection(box, _("{role} order", { role: sxRoleName(role) }));
-      const ol = el("ol", "sx-order");
-      for (const r of rows) {
-        const li = el("li", r.ok ? "is-ok" : "");
-        li.append(sxText("span", "is-mono", r.ref), sxText("span", "sx-order-s", r.status));
-        ol.appendChild(li);
-      }
-      s.appendChild(ol);
-    }
-  }));
+  // One place for the order a job tries its models: the Scoring table, with its job chooser (#1152).
+  page.appendChild(sxDisclose(_("Advanced: scoring and the order models are tried in"), (box) => box.appendChild(sxScores())));
 
   // the page opened with the last known lists; when fresh ones are still being read, show them once they land
+  if (SX.indexing) return page;  // read off screen for the search: nothing to wait for
   if (all.refreshing && !SX_MODELS.refetched) {
     SX_MODELS.refetched = true;
     sxPoll(page, () => { sxRedraw(); return false; }, 4000);
@@ -520,7 +524,7 @@ SX_DRAW.assistant = async () => {
   const page = sxPage(_("Assistant"), _("How careful ALICE is, how far one answer may go, and how it greets you. Whether features work is on the Health page."));
   const set = async (section, key, value, label) => {
     const r = await api("/api/assistant/set", { section, key, value });
-    toast(r && r.ok ? _("{name} saved", { name: label }) : _("could not save"));
+    toast(r && r.ok ? _("{name} saved", { name: label }) : (r && r.error) || _("could not save"));
     return !!(r && r.ok);
   };
   const onOff = (section, key, label) => sxSwitch(v[section + "." + key] !== false, (on) => set(section, key, on, label).then((ok) => ok || false));
@@ -531,7 +535,7 @@ SX_DRAW.assistant = async () => {
   const safety = sxSection(page, _("Safety"));
   safety.append(
     sxLine(_("Command sandbox"), _("Automatic: in a turn that read outside content (web, email), commands run in a sandbox that can't write outside the project"),
-      sxOptions([["off", _("Off")], ["auto", _("Automatic")], ["on", _("Always")]], v["agent.sandbox"] || "auto", (x) => set("agent", "sandbox", x, _("Command sandbox")))),
+      sxOptions([["off", _("Off")], ["auto", _("Automatic")], ["on", _("Always")]], v["agent.sandbox"] || "auto", (x) => set("agent", "sandbox", x, _("Command sandbox")), _("Command sandbox"))),
     sxLine(_("Prompt injection guard"), _("In a turn that read outside content, commands and sending messages need approval"),
       onOff("agent", "taint_guard", _("Prompt injection guard"))),
     sxLine(_("Google search"), _("web_search tries Google (Gemini) first, DuckDuckGo when the quota runs out"),
@@ -670,13 +674,17 @@ SX_DRAW.tools = async () => {
 // On a Mac the Ctrl key is shown as ⌘.
 const IS_MAC = /Mac|iPhone|iPad/.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || "");
 const macKeys = (k) => (IS_MAC ? k.replace(/\bCtrl\b/g, "⌘") : k);
+// Every key here has its handler in ui.js, duet.js or procs.js; tests/test_settings_shortcuts.py checks the two agree (#1148).
 const SHORTCUTS = [
-  ["Ctrl+K", _("Command palette")], ["Ctrl+J", _("Side panel (plan, changes, context)")], ["Ctrl+O", _("Expand/collapse tool details")],
-  ["Ctrl+,", _("Settings")], ["Enter", _("Send (queues it while working)")], ["Shift+Enter", _("New line")],
-  ["Ctrl + / Ctrl −", _("Zoom the interface in / out (Ctrl+0 resets)")], ["Ctrl+Shift+E", _("Widen / narrow the chat")],
-  ["↑ / ↓", _("Bring back earlier messages (when the box is empty)")], ["Esc", _("Stop / close the menu")],
-  ["1 / 2 / 3", _("Answer the permission card: allow / always allow / deny")], ["Shift+Tab", _("Change the permission mode")],
-  ["Ctrl+B", _("Sidebar")], ["Ctrl+Shift+O", _("New chat")], ["Ctrl+V", _("Paste an image")],
+  ["Ctrl+K", _("Go to: chats, pages and commands")], ["Ctrl+Shift+P", _("Go to (the same window)")],
+  ["Ctrl+,", _("Settings")], ["Ctrl+B", _("Sidebar")], ["Ctrl+Shift+O", _("New chat")],
+  ["Ctrl+J", _("Side panel (plan, changes, context)")], ["Ctrl+O", _("Expand/collapse tool details")],
+  ["Ctrl+Shift+E", _("Widen / narrow the chat")], ["Ctrl+Shift+B", _("Move the running command to the background")],
+  ["Ctrl + / Ctrl −", _("Zoom the interface in / out (Ctrl+0 resets)")],
+  ["Enter", _("Send (queues it while working)")], ["Shift+Enter", _("New line")], ["Ctrl+V", _("Paste an image")],
+  ["↑ / ↓", _("Bring back earlier messages (when the box is empty)")], ["Shift+Tab", _("Change the permission mode")],
+  ["1 / 2 / 3 / 4", _("Answer the permission card: allow / always in this session / always in this project / deny")],
+  ["1 … 6", _("Pick an answer on a question card")], ["Esc", _("Stop / close the menu")],
 ];
 SX_DRAW.keys = async () => {
   const page = sxPage(_("Shortcuts"), _("Keys that work anywhere in ALICE, and the commands you can type after a slash in the message box."));

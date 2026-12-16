@@ -219,7 +219,7 @@ class SystemPanel:
         if action == "start":
             return self._background(_("starting"), lambda: (service.start_detached(), time.sleep(3)))
         if action == "stop":
-            return self._background("durduruluyor", stop_core)
+            return self._background(_("stopping"), stop_core)
         if action == "restart":
             if self._restart_in_core():
                 return {"ok": True, "restarting": True}
@@ -240,6 +240,22 @@ class SystemPanel:
                 return {"ok": False, "error": _("unknown mode: {mode}", mode=mode)}
             service.force_mode(None if mode == "auto" else mode)
             return {"ok": True}
+        if action == "quiet":
+            # Do not disturb on the phone: turning it off brings back the mode that was there before, so a mode picked
+            # by hand (Development, Flight...) isn't lost to Automatic (#1149).
+            before = alice_home() / "core-before-quiet"
+            if d.get("on"):
+                cur = service.force_path().read_text(encoding="utf-8").strip() if service.force_path().exists() else ""
+                if cur != "quiet":
+                    before.parent.mkdir(parents=True, exist_ok=True)
+                    before.write_text(cur, encoding="utf-8")
+                service.force_mode("quiet")
+                return {"ok": True, "mode": "quiet"}
+            prev = before.read_text(encoding="utf-8").strip() if before.exists() else ""
+            before.unlink(missing_ok=True)
+            prev = prev if prev in MODES and prev not in ("quiet", "auto") else ""
+            service.force_mode(prev or None)
+            return {"ok": True, "mode": prev or "auto"}
         if action == "voice":
             on = bool(d.get("on"))
             self.cfg.data.setdefault("voice", {})["enabled"] = on
