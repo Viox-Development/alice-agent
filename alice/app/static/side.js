@@ -167,6 +167,8 @@ function dChatPage() {
   parts.append(svSec(_("In this chat")), g);
   page.appendChild(svIn(parts, 2));
   body.replaceChildren(page);
+  // it is drawn again for every new message and every step: it rises in once, when the pane opens on this chat
+  atParts(body, "chat:" + (row ? row.id : ""));
 }
 // opened with the pane already on (ui.js drew its old tab before this file ran): start on the chat's page
 if (PREFS.panel) { PREFS.tab = "plan"; renderPanel(); }
@@ -335,10 +337,18 @@ function svTaskPage(r) {
   else if (r.project) svProjectPage(r, host);
   else if (r.approval) svApprovalPage(r, host);
   else host.appendChild(svIn(svHero("idle", _("Task"), r.title, "", []), 1));
-  // nothing rises in again on a redraw of the same task
-  if (top || host.dataset.drawn === r.key) for (const x of host.querySelectorAll(".at-in")) x.classList.remove("at-in");
-  host.dataset.drawn = r.key;
+  // nothing rises in again on a redraw of the same task (atelier.js)
+  atParts(host, r.key);
   if (scroller && top) scroller.scrollTop = top;
+}
+{
+  // a page that closes rises in again when it opens next, the same task or chat included
+  const svCloseTaskBase = closeTaskPage;
+  // eslint-disable-next-line no-func-assign
+  closeTaskPage = function (...a) { atPartsForget($("#svTask")); return svCloseTaskBase.apply(this, a); };
+  const svClosePanelBase = closePanel;
+  // eslint-disable-next-line no-func-assign
+  closePanel = function (...a) { atPartsForget($("#panelBody")); return svClosePanelBase.apply(this, a); };
 }
 {
   const svTaskPageBase = taskPage;

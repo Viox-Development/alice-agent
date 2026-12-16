@@ -190,3 +190,47 @@ def test_create_keeps_its_look_through_the_shared_tints():
     for kind, tint in (("doc", "blue"), ("site", "orange"), ("sheet", "aqua"), ("deck", "yellow"), ("data", "violet"),
                        ("design", "pink")):
         assert f".dmc-hero[data-kind={kind}] {{ --k: var(--at-tint-{tint}); }}" in create, kind
+
+
+_FAKE_PARTS = r"""
+const classes = () => { const s = new Set(); return { add: (c) => s.add(c), remove: (c) => s.delete(c),
+  contains: (c) => s.has(c), toggle: (c, on) => (on ? s.add(c) : s.delete(c)) }; };
+const part = () => { const p = { classList: classes(), style: {} }; p.classList.add("at-in"); return p; };
+let parts = [];
+const host = { querySelectorAll: () => parts };
+let clock = 0;
+global.performance = { now: () => clock };
+global.window = { matchMedia: () => ({ matches: false }) };
+eval(require("fs").readFileSync(process.argv[2], "utf8") + ";global.atParts=atParts;global.atPartsForget=atPartsForget;");
+const out = {};
+parts = [part(), part()];
+out.first = atParts(host, "w:1");
+out.firstRises = parts.every((p) => p.classList.contains("at-in") && !p.style.animationDelay);
+clock = 120; parts = [part(), part()];
+out.early = atParts(host, "w:1");
+out.earlyGoesOn = parts.every((p) => p.classList.contains("at-in")) && parts[0].style.animationDelay.includes("- 120ms");
+clock = 2000; parts = [part()];
+out.late = atParts(host, "w:1");
+out.lateStill = !parts[0].classList.contains("at-in");
+clock = 2100; parts = [part()];
+out.other = atParts(host, "w:2");
+out.otherRises = parts[0].classList.contains("at-in");
+atPartsForget(host);
+clock = 2200; parts = [part()];
+out.reopened = atParts(host, "w:2") && parts[0].classList.contains("at-in");
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node yok")
+def test_a_page_redrawn_keeps_its_parts_still_and_a_redraw_mid_rise_goes_on(tmp_path):
+    js = tmp_path / "parts.js"
+    js.write_text(_FAKE_PARTS, encoding="utf-8")
+    p = subprocess.run(["node", str(js), str(STATIC / "atelier.js")], capture_output=True, text=True, encoding="utf-8")
+    assert p.returncode == 0, p.stderr[-800:]
+    out = json.loads(p.stdout)
+    assert out["first"] is True and out["firstRises"]
+    assert out["early"] is False and out["earlyGoesOn"]  # data came while the parts rose: the rise goes on, no jump
+    assert out["late"] is False and out["lateStill"]  # a later redraw doesn't rise again
+    assert out["other"] is True and out["otherRises"]  # another task or chat rises
+    assert out["reopened"]  # closed and opened again: it rises again

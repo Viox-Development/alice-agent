@@ -153,6 +153,13 @@ dialog right inside it), and calls `done` when that is over, where you hide it. 
 call `atStay(node)` first. A page that is removed and redrawn needs no way out. A page pushed over another (the
 phone's detail pages) goes back the way it came: `at-slide-out` on `.is-leaving`, and `done` removes it.
 
+**Redrawn pages.** A page whose parts rise in with `.at-in` and that is drawn again as data comes (a task's page, the
+side pane's This chat, the phone's task pages) calls `atParts(host, key)` after each draw, with the task's or chat's id
+as the key. A new key rises, the same key stays still, and a redraw that comes while the parts are still rising picks
+the rise up where it was, so nothing snaps or starts over. When the page closes, `atPartsForget(host)` lets the next
+opening rise again. A list that comes in with `.at-stagger` takes `atEnter(list, key)` with a key made of the opening
+and the tab, never of its rows, so a refresh doesn't move it.
+
 **Less motion.** `prefers-reduced-motion` turns all of this off in `atelier.css`, and `atEnter`/`atLeave` then do
 nothing (`done` runs at once). A screen that adds an animation of its own turns it off there too.
 

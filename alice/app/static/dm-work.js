@@ -160,9 +160,8 @@ function dmWorkPage(w) {
       });
       row.append(reply, send);
       body.appendChild(dmwIn(row, 6));
-      // nothing rises in again when the steps fold or open
-      if (entry.drawn) for (const x of body.querySelectorAll(".at-in")) x.classList.remove("at-in");
-      entry.drawn = true;
+      // nothing rises in again when the history arrives or the steps fold or open (atelier.js)
+      atParts(body, "w:" + w.id);
     };
     draw(null);
     const x = await api("/api/history?sid=" + encodeURIComponent(w.id));
@@ -289,7 +288,7 @@ function dmwChatPage() {
     const t = entry.pg.querySelector(".hd + .hd");
     if (t) t.remove();
     body.classList.add("dmw-scroll");
-    const draw = (items, again) => {
+    const draw = (items) => {
       const row = dmwChatRow();
       const name = wvChatTitle(row, DM.main);
       const { said, state } = dmwChatFacts(items);
@@ -303,7 +302,8 @@ function dmwChatPage() {
         const steps = wvToolSteps(items.filter((it) => it && it.name !== "todo_write").slice(-12), S.busy, (it) => verb(String(it.name || "")));
         if (steps.length) body.appendChild(dmwIn(dmwSec(_("Latest steps"), dmwTimeline(steps, true, null)), 1));
       }
-      if (again) for (const x of body.querySelectorAll(".at-in")) x.classList.remove("at-in");
+      // the history arrives after the first draw, and the page is drawn again as the chat works (atelier.js)
+      atParts(body, "chat");
     };
     entry.refresh = async () => draw(await dmwChatHistory(true), true);
     draw(DMWORK_HIST.sid === S.sid ? DMWORK_HIST.items : null);
