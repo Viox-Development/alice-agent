@@ -619,6 +619,27 @@ def sent_path(path: str, allowed: set[str]) -> Path | None:
     return Path(known) if known is not None else None
 
 
+def connect_new(name: str) -> dict[str, Any]:
+    """Services → Add a service (#1158, item 7: it was a command line): an empty definition in
+    ~/.alice/connect, opened in the editor. One that is already there is opened, never written over."""
+    from alice.app.automations import open_file
+    from alice.connect import cli as ccli
+    from alice.connect import manifest as mf
+
+    name = name.strip()
+    try:
+        path, created = ccli.new_definition(name), True
+    except FileExistsError:
+        path, created = mf.user_dir() / f"{name}.toml", False
+    except (ValueError, OSError) as e:
+        return {"ok": False, "error": str(e) or type(e).__name__}
+    try:
+        open_file(path)
+    except OSError:  # no program opens .toml files: the page says where it is
+        return {"ok": True, "path": str(path), "created": created, "opened": False}
+    return {"ok": True, "path": str(path), "created": created}
+
+
 def _duet_files() -> dict[str, Path]:
     """Files in the optional local static/duet/ folder, by name (one flat folder; nothing below it)."""
     folder = STATIC / "duet"
@@ -4152,6 +4173,11 @@ def make_handler(state: AppState):
                     return self._json(r, 200 if r.get("ok") else 400)
                 if p == "/api/connect/logout":
                     return self._json(state.connect_logout(str(d.get("name", ""))))
+                if p == "/api/connect/new":
+                    if self.phone:  # it opens an editor on the PC
+                        return self._json({"ok": False, "error": _("Open this on the PC.")}, 403)
+                    r = connect_new(str(d.get("name", "")))
+                    return self._json(r, 200 if r.get("ok") else 400)
                 if p == "/api/assistant/set":
                     sec, key, val = str(d.get("section", "")), str(d.get("key", "")), d.get("value")
                     if state.assistant_set(sec, key, val):
