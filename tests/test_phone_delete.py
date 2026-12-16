@@ -43,7 +43,8 @@ def test_a_rule_or_task_can_be_changed_from_the_phone():
 
 RUN = r"""
 const fs = require("fs"), vm = require("vm");
-const src = fs.readFileSync(process.argv[2], "utf8");
+// a Windows checkout has CRLF line ends, and pick() cuts at "\n}\n"
+const src = fs.readFileSync(process.argv[2], "utf8").replace(/\r\n/g, "\n");
 const pick = (name) => { const a = src.indexOf("function " + name + "("); return src.slice(a, src.indexOf("\n}\n", a) + 3); };
 const node = (cls, text) => ({ cls, text, kids: [], on: {}, append(...k) { this.kids.push(...k); }, appendChild(k) { this.kids.push(k); return k; } });
 const log = [];
