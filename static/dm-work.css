@@ -239,6 +239,9 @@ body.dm .dmt-gt { font-size: var(--at-fs-tiny); font-weight: 500; letter-spacing
 body.dm .dmt-gn { flex: 1; font-size: var(--at-fs-small); font-variant-numeric: tabular-nums; }
 body.dm .dmt-gh > .at-i { width: 14px; height: 14px; transform: rotate(90deg); transition: transform var(--at-fast) var(--at-ease); }
 body.dm .dmt-gh[aria-expanded="false"] > .at-i { transform: rotate(0deg); }
+/* the Waiting tab's questions keep a plain heading (they are answered where they stand, so they do not fold) */
+body.dm .dmt-wait-h { min-height: 36px; padding: 0 0 6px; display: flex; align-items: flex-end; border-bottom: 1px solid var(--at-line);
+  font-size: var(--at-fs-tiny); font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--at-text-2); }
 
 body.dm .dmt-row { display: grid; grid-template-columns: 44px 1fr; align-items: start; border-bottom: 1px solid var(--at-line); }
 body.dm .dmt-mark { position: relative; display: grid; place-items: center; width: 44px; height: 48px; margin: 0; padding: 0; border: 0; background: none;

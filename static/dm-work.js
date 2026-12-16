@@ -1030,7 +1030,7 @@ function dmtAdd() {
 function dmtEmpty(tab) {
   const [head, text] = tab === "suggested" ? [_("No suggestions"), _("ALICE adds jobs she could do for you here as she finds them.")]
     : tab === "scheduled" ? [_("No scheduled tasks"), _("Write one above with a time in it, like \"every morning at 9, read my mail\".")]
-      : tab === "pending" ? [_("Nothing waiting"), _("It shows here when ALICE waits for permission or an answer.")]
+      : tab === "pending" ? [_("Nothing waiting"), _("Questions ALICE asks you, work to review and stopped tasks show here.")]
         : [_("No tasks yet"), _("Give ALICE a job; work that takes more than one answer shows up here.")];
   const box = el("div", "dmt-empty");
   box.append(el("p", "at-display dmt-empty-t", head), el("p", "dmt-empty-b", text));
@@ -1056,7 +1056,26 @@ function dmtAsk(kicker, at, text, detail, acts, field, code) {
   }
   return box;
 }
-async function dmtWaiting(list) {
+// a group of rows under its folding heading; the fold is kept per tab
+function dmtGroupLi(gid, title, part) {
+  const open = !DMT.closed[DM.tasksTab + gid];
+  const li = el("li", "dmt-group");
+  const h = el("button", "dmt-gh");
+  h.type = "button";
+  h.setAttribute("aria-expanded", String(open));
+  h.append(el("span", "dmt-gt", title), el("span", "dmt-gn", String(part.length)), dmtIcon(DMWORK_IC.fwd));
+  h.addEventListener("click", () => { haptic(); DMT.closed[DM.tasksTab + gid] = open; renderBell(); });
+  li.appendChild(h);
+  if (open) { const ul = el("ul", "dmt-rows"); for (const r of part) ul.appendChild(dmtRow(r)); li.appendChild(ul); }
+  return li;
+}
+// what waits on you besides a question: a task to look over, and one that stopped (the desktop's Waiting tab holds the same)
+const DMT_LATER = [["rev", () => _("To review"), ["review"]], ["stop", () => _("Stopped"), ["stopped", "paused"]]];
+function dmtLater(all) { return all.filter((r) => !r.key.startsWith("p:") && !r.key.startsWith("a:") && ["review", "stopped", "paused"].includes(r.state)); }
+async function dmtWaiting(list, all) {
+  const later = dmtLater(all || dmtAll());
+  const asks = S.taskAsks.length + S.pending.size + S.projects.filter((x) => x.questions).length;
+  if (asks && later.length) list.appendChild(el("li", "dmt-wait-h", _("Questions")));
   for (const a of S.taskAsks) {
     const answer = async (decision, reply) => {
       const r = await api("/api/tasks/action", { action: "answer", id: a.id, decision, reply: reply || "" });
@@ -1097,6 +1116,10 @@ async function dmtWaiting(list) {
         }]));
     }
   }
+  for (const [gid, title, states] of DMT_LATER) {
+    const part = later.filter((r) => states.includes(r.state));
+    if (part.length) list.appendChild(dmtGroupLi(gid, title(), part));
+  }
   if (!list.children.length) list.appendChild(dmtEmpty("pending"));
 }
 // eslint-disable-next-line no-func-assign
@@ -1114,7 +1137,7 @@ renderBell = function () {
   const [st, said] = dmtSays(all);
   const head = el("header", "dmw-head dmt-head");
   head.append(el("h2", "at-display dmw-title", _("Tasks")), dmwState(st, said));
-  const waiting = S.pending.size + S.taskAsks.length + S.projects.filter((x) => x.questions).length;
+  const waiting = S.pending.size + S.taskAsks.length + S.projects.filter((x) => x.questions).length + dmtLater(all).length;
   const tabs = el("div", "dmt-tabs");
   tabs.setAttribute("role", "tablist");
   tabs.setAttribute("aria-label", _("Tasks to show"));
@@ -1139,22 +1162,12 @@ renderBell = function () {
   const list = el("ul", "dmt-list dm-list");
   scroll.appendChild(list);
   if (DM.tasksTab === "pending") {
-    dmtWaiting(list);
+    dmtWaiting(list, all);
   } else {
     const rows = DM.tasksTab === "suggested" ? dmtSuggested() : DM.tasksTab === "scheduled" ? dmtScheduled() : all;
     for (const [gid, title] of DMT_GROUPS[DM.tasksTab]) {
       const part = rows.filter((r) => dmtGroup(r) === gid);
-      if (!part.length) continue;
-      const open = !DMT.closed[DM.tasksTab + gid];
-      const li = el("li", "dmt-group");
-      const h = el("button", "dmt-gh");
-      h.type = "button";
-      h.setAttribute("aria-expanded", String(open));
-      h.append(el("span", "dmt-gt", title()), el("span", "dmt-gn", String(part.length)), dmtIcon(DMWORK_IC.fwd));
-      h.addEventListener("click", () => { haptic(); DMT.closed[DM.tasksTab + gid] = open; renderBell(); });
-      li.appendChild(h);
-      if (open) { const ul = el("ul", "dmt-rows"); for (const r of part) ul.appendChild(dmtRow(r)); li.appendChild(ul); }
-      list.appendChild(li);
+      if (part.length) list.appendChild(dmtGroupLi(gid, title(), part));
     }
     if (!rows.length) list.appendChild(DM.tasks || DM.tasksTab === "suggested" ? dmtEmpty(DM.tasksTab) : el("span", "at-skel"));
     if (DM.tasksTab === "all") {
