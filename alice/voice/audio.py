@@ -203,6 +203,9 @@ class Player:
                                               stderr=subprocess.DEVNULL)
                 while self._proc.poll() is None and not self._stop.wait(0.05):
                     pass
+                # A stop that came before the process existed found nothing to kill (#1133).
+                if self._stop.is_set() and self._proc.poll() is None:
+                    self._proc.kill()
             return not self._stop.is_set()
         finally:
             try:

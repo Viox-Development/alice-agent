@@ -649,6 +649,19 @@ def test_player_cli_backend_plays_and_stops(monkeypatch):
     threading.Timer(0.1, p.stop).start()
     assert p.play(Audio(b"\0\0" * 16000, 16000)) is False  # stopped
     assert started and started[0][0] == "paplay" and p._proc.killed
+    # A stop before the process starts (#1133) still kills it once it exists.
+    started.clear()
+    early = audio.Player.__new__(audio.Player)
+    early._stop, early._proc, early.backend = threading.Event(), None, "paplay"
+    real_clear = early._stop.clear
+
+    def clear_then_stop():
+        real_clear()
+        early.stop()
+
+    early._stop.clear = clear_then_stop
+    assert early.play(Audio(b"\0\0" * 16000, 16000)) is False
+    assert started and early._proc.killed
     none = audio.Player.__new__(audio.Player)
     none._stop, none._proc, none.backend = threading.Event(), None, "none"
     assert not none.available and none.play(Audio(b"\0\0", 16000)) is False
