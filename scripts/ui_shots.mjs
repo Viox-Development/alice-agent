@@ -48,8 +48,9 @@ async function desktop() {
   const page = await ctx.newPage();
   page.on("pageerror", (e) => errors.push(`desktop: ${e.message}`));
   page.on("console", (m) => { if (m.type() === "error") errors.push(`desktop console: ${m.text()}`); });
-  await page.goto(`${base}/?desktop&t=${token}`, { waitUntil: "networkidle" });
-  await page.waitForFunction(() => typeof showSettings === "function");
+  await page.goto(`${base}/?desktop&t=${token}`, { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => typeof showSettings === "function" && document.readyState === "complete", null, { timeout: 30000 });
+  await page.waitForTimeout(1500);
   for (const theme of THEMES) {
     await setTheme(page, theme);
     for (const tab of TABS) {
@@ -71,8 +72,9 @@ async function phone() {
   });
   const page = await ctx.newPage();
   page.on("pageerror", (e) => errors.push(`phone: ${e.message}`));
-  await page.goto(`${base}/m?t=${token}`, { waitUntil: "networkidle" });
-  await page.waitForFunction(() => typeof show === "function");
+  await page.goto(`${base}/m?t=${token}`, { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => typeof show === "function" && document.readyState === "complete", null, { timeout: 30000 });
+  await page.waitForTimeout(1500);
   for (const theme of THEMES) {
     await setTheme(page, theme);
     try {
@@ -96,8 +98,8 @@ async function phone() {
 }
 
 try {
-  await desktop();
-  await phone();
+  try { await desktop(); } catch (e) { errors.push(`desktop: ${e.message}`); }
+  try { await phone(); } catch (e) { errors.push(`phone: ${e.message}`); }
 } finally {
   await browser.close();
   writeFileSync(join(out, "errors.txt"), errors.join("\n") + "\n");
