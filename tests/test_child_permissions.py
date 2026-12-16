@@ -33,7 +33,7 @@ class _UserUI:
         self.asked.append((name, summary))
         return self.answer
 
-    def info(self, msg):
+    def info(self, msg, level=""):
         self.notes.append(msg)
 
     def __getattr__(self, name):

@@ -368,7 +368,7 @@ def test_project_allow_persists_across_sessions(workdir):
             self.asked += 1
             return self.answer
 
-        def info(self, msg):
+        def info(self, msg, level=""):
             self.notes.append(msg)
 
     script = [tool_call("run_command", {"command": "echo selam"}), "tamam"]

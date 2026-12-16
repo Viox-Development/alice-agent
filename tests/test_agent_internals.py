@@ -68,7 +68,7 @@ class AskUI(NullUI):
     def tool_end(self, call_id, name, result):
         self.ended.append((name, result))
 
-    def info(self, msg):
+    def info(self, msg, level=""):
         self.infos.append(msg)
 
 

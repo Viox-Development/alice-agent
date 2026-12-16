@@ -121,9 +121,9 @@ class _UI(SubUI):
             self.model = source
         self.changed()
 
-    def info(self, msg: str) -> None:
+    def info(self, msg: str, level: str = "") -> None:
         self.note = msg  # the last one says why a turn ended early
-        super().info(msg)
+        super().info(msg, level)
 
 
 def tokens_of(child: Any) -> int:

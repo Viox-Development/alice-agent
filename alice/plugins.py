@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from alice.i18n import _
+from alice.notes import Note
 
 if TYPE_CHECKING:
     from alice.config import Config
@@ -193,9 +194,9 @@ def load_plugins(cfg: "Config | None" = None, emit: Callable[[str], None] = lamb
     active = selftools.instrument(active)  # ALICE's own plugins: usage/error counting; closed after 3 errors
     _ACTIVE, _ERRORS = active, errors
     for e in errors:
-        emit(f"plugin error: {e}")
+        emit(Note(_("plugin error: {error}", error=e), "err"))
     if active:
-        emit("eklentiler: " + ", ".join(p.name for p in active))
+        emit(_("plugins: {names}", names=", ".join(p.name for p in active)))
     return list(active)
 
 

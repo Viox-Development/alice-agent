@@ -177,7 +177,7 @@ class QuickBar:
         try:
             img = select_region()
         except Exception as e:  # if tkinter/mss is not available
-            self.state.bus.publish({"type": "info", "text": _("could not select an area: {error}", error=e)})
+            self.state.bus.publish({"type": "info", "level": "err", "text": _("could not select an area: {error}", error=e)})
             return
         if img is not None:
             self.open(image=png_b64(img))

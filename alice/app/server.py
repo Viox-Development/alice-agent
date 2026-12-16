@@ -36,6 +36,7 @@ from alice.config import Config, alice_home
 from alice.decider import Decider
 from alice.i18n import _, pick
 from alice.i18n import language as ui_language
+from alice.notes import level_of
 from alice.localhttp import LocalThreadingHTTPServer
 from alice.permissions import MODES, Permissions
 from alice.providers.router import PINNABLE_ROLES, ChatRouter, Router, parse_ref, pin_key
@@ -353,8 +354,8 @@ class AppUI:
         ev.set()
         return True
 
-    def info(self, msg: str) -> None:
-        self.publish({"type": "info", "text": msg})
+    def info(self, msg: str, level: str = "") -> None:
+        self.publish({"type": "info", "text": str(msg), "level": level_of(msg, level)})
 
 
 def _summary(tools: dict[str, Any], name: str, raw: str) -> str:
@@ -1167,7 +1168,7 @@ class AppState:
         self.presence = Presence()
         self.reply_notify = ReplyNotifier(cfg.data, self.bus.publish, self.presence)
         self.router = Router(cfg, provider_factory=provider_factory,
-                             on_event=lambda s: self.bus.publish({"type": "route", "text": s}))
+                             on_event=lambda s: self.bus.publish({"type": "route", "text": str(s), "level": level_of(s)}))
         # Models picked by hand persist across restarts: previously they reverted to Automatic on every update. The
         # main model always did; the other roles (quick tasks, voice, images) only lasted until a restart.
         for role in PINNABLE_ROLES:
@@ -1178,7 +1179,7 @@ class AppState:
         from alice.prompts import prune_scratch
 
         threading.Thread(target=prune_scratch, daemon=True, name="alice-scratch").start()  # model's old throwaway files
-        self.tools = all_tools(cfg, lambda s: self.bus.publish({"type": "info", "text": s}))
+        self.tools = all_tools(cfg, lambda s: self.bus.publish({"type": "info", "text": str(s), "level": level_of(s)}))
         self.teams: dict[str, Any] = {}
         self.desktop_lock = DesktopLock()
         self._mcp_servers: list[Any] = []
@@ -1263,7 +1264,7 @@ class AppState:
     def _attach_mcp(self) -> None:
         chat = self.chat
         before = set(chat.agent.tools)
-        attach_mcp(chat.agent, chat.ctx, emit=lambda s: self.bus.publish({"type": "info", "text": s}))
+        attach_mcp(chat.agent, chat.ctx, emit=lambda s: self.bus.publish({"type": "info", "text": str(s), "level": level_of(s)}))
         self._mcp_servers = chat.ctx.state.pop("mcp_servers", [])
         added = [t for n, t in chat.agent.tools.items() if n not in before]
         self.tools = self.tools + added
@@ -1526,7 +1527,7 @@ class AppState:
             self.background.pop(chat.sid, None)
             if chat is self.chat:
                 self.chat = Chat(self, chat.ctx.cwd, chat.agent.permissions.mode, sid=chat.sid, messages=msgs)
-        self.bus.publish({"type": "info", "text": _("a tool could not be stopped; the chat was saved and reopened where it left off"),
+        self.bus.publish({"type": "info", "level": "warn", "text": _("a tool could not be stopped; the chat was saved and reopened where it left off"),
                           "sid": chat.sid})
         self.bus.publish({"type": "busy", "value": False, "sid": chat.sid})
         self.bus.publish({"type": "status", **self.status()})
@@ -1986,7 +1987,7 @@ class AppState:
                     email = gmail.connect(acc, emit=lambda s: None)
                     self.ui.info(_("Gmail connected: {account}", account=acc) + (f" ({email})" if email else ""))
                 except Exception as e:  # noqa: BLE001
-                    self.ui.info(_("Gmail could not connect ({account}): {error}", account=acc, error=e))
+                    self.ui.info(_("Gmail could not connect ({account}): {error}", account=acc, error=e), "err")
 
             threading.Thread(target=run, daemon=True, name="alice-gmail-connect").start()
             return {"ok": True, "started": True}
@@ -3039,7 +3040,7 @@ class AppState:
                             m["_display"] = text
                             break
             except Exception as e:  # noqa: BLE001 - errors within thread should not crash the app
-                chat.ui.publish({"type": "info", "text": _("unexpected error: {error}", error=e)})
+                chat.ui.publish({"type": "info", "text": _("unexpected error: {error}", error=e), "level": "err"})
                 chat.outcome, chat.last_error = "error", f"{type(e).__name__}: {e}"
                 log_error()
             finally:

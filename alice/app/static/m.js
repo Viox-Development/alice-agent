@@ -271,7 +271,8 @@ const handlers = {
   permission_done: (ev) => dropPending(ev.id),
   ask_choice: (ev) => addPending(ev, "choice"),
   ask_choice_done: (ev) => dropPending(ev.id),
-  info: (ev) => { if (S.chatBuilt && /hata|başarısız|veremedi|durduruldu/i.test(ev.text || "")) addNode(el("div", "note err", ev.text)); },
+  // The server says how a note reads (#1120): the phone keeps the ones that failed or stopped, whatever the language.
+  info: (ev) => { if (S.chatBuilt && (ev.level === "err" || ev.level === "warn")) addNode(el("div", "note " + ev.level, ev.text)); },
   project_note: () => loadProjects(),
   team: () => loadProjects(),
   workflow: (ev) => onWorkflow(ev),
@@ -619,7 +620,7 @@ function renderHistoryBatch(items) {
     if (it.type === "user") { closeSteps(); addUser(it.text, it.images); if (it.reactions) showReactions($("#msgs").lastElementChild, it.reactions); }
     else if (it.type === "assistant") { closeSteps(); if (it.text) addNode(el("div", "a")).innerHTML = md(it.text); }
     else if (it.type === "tool") { stepStart(null, it.name, it.summary); stepEnd(null, it.name, it.is_error); }
-    else if (it.type === "info" && /hata|başarısız/i.test(it.text || "")) addNode(el("div", "note err", it.text));
+    else if (it.type === "info" && (it.level === "err" || it.level === "warn")) addNode(el("div", "note " + it.level, it.text));
     else if (it.type === "card") { closeSteps(); const n = cardNode(it.card); if (n) addNode(n); }
   }
   if (S.steps) { S.steps._t1 = 0; updateSteps(S.steps); S.steps = null; }
@@ -1730,9 +1731,11 @@ function openAutomations() {
       inp.addEventListener("keydown", async (e) => {
         if (e.key !== "Enter" || !inp.value.trim()) return;
         const text = inp.value.trim();
-        const isTask = /\b(her|saat|sabah|akşam|pazartesi|salı|çarşamba|perşembe|cuma|cumartesi|pazar|\d{1,2}[:.]\d{2})\b/i.test(text);
-        const r = await call(isTask ? "task_parse" : "rule_parse", { text });
+        // The server decides whether the sentence is a task (at a time) or a rule (when something happens), in any
+        // language (#1120).
+        const r = await call("parse", { text });
         if (!r || !r.ok) return toast((r && r.error) || _("I didn't understand"));
+        const isTask = r.kind === "task";
         const v = r.rule || r.task || {};
         const lines = isTask ? [[_("When"), v.when], [_("What to do"), v.prompt]] : [[_("Condition"), v.condition], [_("Message"), v.message]];
         const ok = await openSheet((c) => {

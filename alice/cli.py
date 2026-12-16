@@ -50,6 +50,7 @@ from alice import __version__
 from alice.agent import Agent
 from alice.config import Config, alice_home, init_home, load_config, refresh_home
 from alice.i18n import _, language
+from alice.notes import level_of
 from alice.decider import Decider
 from alice import kasa
 from alice.permissions import MODES, Permissions
@@ -231,7 +232,7 @@ class RichUI:
             return ", ".join(chosen)
         return ans
 
-    def info(self, msg: str) -> None:
+    def info(self, msg: str, level: str = "") -> None:
         self._spin_stop()
         console.print(f"[yellow]{escape(msg)}[/]")
 
@@ -279,9 +280,9 @@ class JsonUI:
         self.emit({"type": "permission_denied", "name": name, "summary": summary, "risk": risk})
         return "n"
 
-    def info(self, msg: str) -> None:
+    def info(self, msg: str, level: str = "") -> None:
         self.errors.append(msg)
-        self.emit({"type": "info", "text": msg})
+        self.emit({"type": "info", "text": str(msg), "level": level_of(msg, level)})
 
 
 def print_diff(diff: str, max_lines: int = 40) -> None:
