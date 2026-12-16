@@ -277,7 +277,8 @@ function openNotes() {
   push("more", _("Notes"), (body, entry) => {
     mxPage(entry);
     const draw = async () => {
-      const d = await api("/api/notes");
+      // only the notes: the morning summary's schedule is under Automations, not text to show here (#1158, item 44)
+      const d = (await api("/api/notes")) || {};
       body.replaceChildren();
       mxEntry(body, _("New note"), async (text) => {
         const r = await api("/api/notes/action", { action: "add", text });
@@ -285,12 +286,6 @@ function openNotes() {
         draw();
         return true;
       });
-      if (d.brief) {
-        const b = mxSec(body, _("Morning summary"));
-        const t = el("div", "a mx-brief");
-        t.innerHTML = md(typeof d.brief === "string" ? d.brief : d.brief.text || "");
-        b.appendChild(t);
-      }
       const ns = mxSec(body, _("Notes · {n}", { n: d.total || 0 }), (d.notes || []).length ? "" : _("No notes yet. Say “take a note: …” or write here."));
       for (const n of d.notes || []) {
         mxItem(ns, n.text, "", {

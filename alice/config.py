@@ -555,7 +555,7 @@ api_key_env = "GEMINI_API_KEY"
 vision_models = ["gemini-*"]
 max_input_tokens = 1000000
 
-# Sign in with a ChatGPT account (free plan included, Codex limit): System → Setup → Sign in with ChatGPT.
+# Sign in with a ChatGPT account (free plan included, Codex limit): Connections → Model keys and accounts → Sign in with ChatGPT.
 [providers.chatgpt]
 base_url = "https://chatgpt.com/backend-api/codex"
 auth = "chatgpt"
@@ -655,7 +655,7 @@ models = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fa
 
 # Claude Code proxy (local CLIProxyAPI): turns subscriptions like Claude Pro/Max, ChatGPT (Codex) and Antigravity into
 # an OpenAI-compatible endpoint on this computer (default http://127.0.0.1:8317/v1). Accounts are added from the
-# "Claude Code proxy" card in the app's Connections → Keys; it uses up the quota, so it doesn't enter the automatic
+# "Claude Code proxy" card in the app's Connections → Model keys and accounts; it uses up the quota, so it doesn't enter the automatic
 # chain and is picked from the model menu. Setup: README → "Claude Code proxy (CLIProxyAPI)".
 [providers.cliproxy]
 base_url = "http://127.0.0.1:8317/v1"

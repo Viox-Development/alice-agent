@@ -236,7 +236,7 @@ def gmail(monkeypatch):
 def test_gmail_without_accounts(gmail):
     gmail["accs"] = []
     row = doctor.check_gmail(cfg())
-    assert row.status == "off" and "Add Gmail" in row.fix
+    assert row.status == "off" and "Add a Gmail account" in row.fix
 
 
 def test_gmail_all_working(gmail):
@@ -441,7 +441,7 @@ def test_probe_rejected_key_stops_at_once(monkeypatch):
 
     rows = probe(monkeypatch, {"a": {"base_url": "http://a", "api_key_env": "AK", "models": ["m1", "m2", "m3"]}}, script)
     assert rows["a"]["status"] == "fail" and rows["a"]["key"] == "var"
-    assert rows["a"]["detail"] == "key rejected: invalid api key · check it in Connections → Keys"
+    assert rows["a"]["detail"] == "key rejected: invalid api key · check it in Connections → Model keys and accounts"
     assert calls == ["m1"]
 
 

@@ -65,15 +65,15 @@ def test_measuring_the_models_is_on_the_models_page_and_not_on_setup():
     models = alice[alice.index("SX_DRAW.models = "):alice.index("function sxScores")]
     assert "sxMeasure(page);" in models
     assert 'sxSetup("models_refresh")' in models and 'sxSetup("models_auto")' in models
-    setup = system[system.index("SX_DRAW.setup = "):system.index("SX_DRAW.usage = ")]
-    assert "models_refresh" not in setup and "models_auto" not in setup
+    # Setup is gone (#1154): nothing else measures the models
+    assert "SX_DRAW.setup = " not in system
+    assert "models_refresh" not in system and "models_auto" not in system
     assert "System → Setup" not in alice
 
 
 def test_gmail_accounts_are_added_in_one_place():
     system = (STATIC / "settings-system.js").read_text(encoding="utf-8")
     connect = (STATIC / "settings-connect.js").read_text(encoding="utf-8")
-    setup = system[system.index("SX_DRAW.setup = "):system.index("SX_DRAW.usage = ")]
-    assert "gmail_connect" not in setup
-    assert 'showSettings("connect")' in setup
-    assert "gmail_connect" in connect
+    alice = (STATIC / "settings-alice.js").read_text(encoding="utf-8")
+    assert "gmail_connect" not in system and "gmail_connect" not in alice
+    assert connect.count('"gmail_connect"') == 1

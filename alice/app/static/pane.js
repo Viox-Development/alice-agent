@@ -186,9 +186,9 @@ function decisionCard(a) {
 function accountMenu() {
   openMenu($("#accountBtn"), (m) => {
     menuItem(m, IC.gear, _("Settings"), "", () => goSection("settings"));
-    menuItem(m, IC.term, _("System"), _("Core, assistant, voice"), () => goSection("system"));
+    menuItem(m, IC.term, _("System"), _("Health, core, usage, activity"), () => goSection("system"));
     menuItem(m, IC.plug, _("Connections"), _("Services and keys"), () => goSection("connect"));
-    menuItem(m, IC.bolt, _("Automations"), _("Rules, notes, logs"), () => goSection("auto"));
+    menuItem(m, IC.bolt, _("Automations"), _("Rules, scheduled tasks, notifications"), () => goSection("auto"));
     m.appendChild(el("div", "menu-sep"));
     menuItem(m, IC.keyboard, _("Shortcuts"), "", () => showSettings("keys"));
     menuItem(m, IC.search, _("Command palette"), "Ctrl K", () => { const p = $("#paletteBtn"); if (p) p.click(); });

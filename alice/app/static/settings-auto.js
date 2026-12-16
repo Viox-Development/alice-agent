@@ -1,4 +1,5 @@
-/* Settings, the Automations pages: Rules and tasks, Notes and Logs. Built with the kit in settings.js. */
+/* Settings, the Automations pages: Rules and tasks, and Notifications. Built with the kit in settings.js. Notes are on the
+   Memory page (kasa.js) and the logs on System > Activity since #1154. */
 
 /* ================================================================== Rules and tasks */
 /* A rule ("tell me if the GPU goes over 85"), a scheduled task ("every morning at 9 ...") is written as a plain sentence;
@@ -31,8 +32,12 @@ function sxUnderstood(placeholder, example, parse, preview, save) {
   box.append(sxEntry(field, go), sxText("p", "sx-hint", _("Example: ") + example), out);
   return box;
 }
+// The morning summary and the weekly report are scheduled tasks with these ids (alice/app/journal.py): they get a line of
+// their own with their time and Show now, so the plain list leaves them out (#1154, they used to be on Notes).
+const SX_REPORT_IDS = new Set(["brief", "weekly-report"]);
 SX_DRAW.auto = async () => {
-  const d = await api("/api/automations");
+  const [d, n0] = await Promise.all([api("/api/automations"), api("/api/notes")]);
+  const reportInfo = n0 || {};
   const page = sxPage(_("Rules and tasks"), _("What ALICE does on its own. Write it in plain words; it shows what it understood and saves it when you approve. ")
     + _("Saying \"every morning at 9 ...\" by voice or in a chat writes to the same place."));
   if (!d) { page.appendChild(sxNote(_("Could not read the status."), "bad")); return page; }
@@ -66,7 +71,23 @@ SX_DRAW.auto = async () => {
     (text) => call("task_parse", { text }),
     (v) => [[_("When"), v.when], [_("First run"), v.next], [_("What to do"), v.prompt], [_("If missed"), v.catch_up ? _("made up for on start") : _("skipped")]],
     (r) => call("task_add", { task: r.task })));
-  for (const t of d.tasks) {
+  const out = el("div", "sx-report");
+  const show = (label, action) => {
+    const b = sxBtn(label, async () => {
+      b.textContent = _("preparing…");
+      const r = await api("/api/notes/action", { action });
+      b.textContent = label;
+      if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return; }
+      out.replaceChildren(sxCode(r.text));
+      if (r.path) out.appendChild(sxActions(sxBtn(_("Open the page"), () => api("/api/notes/action", { action: "report_show", open: true }))));
+    }, "q");
+    return b;
+  };
+  tasks.append(
+    sxSchedule(_("Morning summary"), _("Every morning: calendar, weather, what happened overnight and notes left from yesterday."), reportInfo.brief, "08:00", true, "brief", show(_("Show now"), "brief_show")),
+    sxSchedule(_("Weekly report"), _("Sunday evening: temperatures, disk, the biggest memory users, warnings."), reportInfo.report, "20:00", false, "report", show(_("Show now"), "report_show")),
+    out);
+  for (const t of d.tasks.filter((x) => !SX_REPORT_IDS.has(x.id))) {
     const meta = el("div", "sx-item-m");
     meta.textContent = t.when + (t.enabled ? _(" · next: {when}", { when: t.next }) : _(" · off"))
       + _(" · last: {when}", { when: t.last || _("never") }) + (t.pending ? _(" · runs on the next tick") : "");
@@ -78,35 +99,6 @@ SX_DRAW.auto = async () => {
       sxSwitch(t.enabled, (on) => call("task_enable", { id: t.id, on }).then(after()), t.enabled ? _("Turn the task off") : _("Turn the task on")),
       sxBtn(_("Delete"), () => call("task_rm", { id: t.id }).then(after(_("task deleted"))), "d"),
     ], { off: !t.enabled }));
-  }
-
-  const hooks = sxSection(page, _("Hooks ({n})", { n: (d.hooks || []).length }), _("PostToolUse: after a tool (exit 2 = the error goes to ALICE) · ")
-    + _("PreToolUse: before (2 = block) · Stop: when the answer ends (2 = keep going) · UserPromptSubmit / SessionStart: the output ")
-    + _("is added to the context. File: ") + (d.hooks_path || ""));
-  const ev = sxSelect((d.hook_events || []).map((e) => [e, e]), "PostToolUse", () => {}, _("Event type"));
-  const mt = sxField(_("tool (regex) e.g. edit_file|write_file|multi_edit"), "", { mono: true });
-  const cmd = sxField(_("command e.g. ruff format \"$ALICE_TOOL_PATH\""), "", { mono: true });
-  const addH = sxBtn(_("Add"), async () => {
-    if (!cmd.value.trim()) { toast(_("the command is empty")); return; }
-    const ok = await confirmDialog(_("Add the hook?"),
-      _("On every {event}{matcher} event this command will run:\n{command}", { event: ev.value, matcher: mt.value ? " [" + mt.value + "]" : "", command: cmd.value }), _("Add"));
-    if (ok) await call("hook_add", { event: ev.value, matcher: mt.value, command: cmd.value }).then(after(_("hook added")));
-  }, "p");
-  const hform = el("div", "sx-new sx-hook");
-  hform.append(ev, mt, sxEntry(cmd, addH));
-  hooks.appendChild(hform);
-  for (const h of d.hooks || []) {
-    const out = el("div", "sx-item-m");
-    const meta = el("div");
-    meta.append(sxText("div", "sx-item-m", h.event + (h.matcher ? " · " + h.matcher : _(" · every tool")) + " · " + _("{secs} s", { secs: h.timeout })
-      + (h.fixed ? _(" · in config.toml") : "")), out);
-    hooks.appendChild(sxItem(h.command, meta, h.fixed ? [] : [
-      sxBtn(_("Try"), () => call("hook_test", { index: h.index }).then((r) => {
-        if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return; }
-        out.textContent = _("exit {code}", { code: r.code }) + (r.stdout ? " · " + r.stdout : "") + (r.stderr ? " · " + r.stderr : "");
-      }), "q"),
-      sxBtn(_("Delete"), () => call("hook_rm", { index: h.index }).then(after(_("hook deleted"))), "d"),
-    ], { mono: true }));
   }
 
   const feeds = sxSection(page, _("Feeds ({n})", { n: d.feeds.length }));
@@ -142,7 +134,7 @@ SX_DRAW.auto = async () => {
   return page;
 };
 
-/* ================================================================== Notes */
+/* ================================================================== the reports */
 /* A report on a schedule (the morning summary, the weekly report): its time, weekdays only, set up or remove. */
 function sxSchedule(title, sub, info, def, weekdaysOpt, prefix, show) {
   const at = el("input", "sx-field sx-time");
@@ -167,109 +159,12 @@ function sxSchedule(title, sub, info, def, weekdaysOpt, prefix, show) {
   ctl.appendChild(show);
   return sxLine(title, info ? _("installed: {when}", { when: info.when }) + (info.enabled ? "" : _(" (off)")) : sub, ctl, { stack: true });
 }
-SX_DRAW.notes = async () => {
-  const page = sxPage(_("Notes"), _("What you told ALICE with \"take a note: ...\" is here. You can also ask by voice \"what did I note yesterday\"."));
-  const field = sxField(_("Type a new note or search your notes"), "");
-  const addNote = sxBtn(_("Take a note"), async () => {
-    const text = field.value.trim();
-    if (!text) return;
-    const r = await api("/api/notes/action", { action: "add", text });
-    if (!r || !r.ok) { toast((r && r.error) || _("could not save")); return; }
-    field.value = "";
-    toast(_("note saved"));
-    load();
-  }, "p");
-  page.appendChild(sxEntry(field, addNote));
-  const list = sxSection(page, "");
-  const reports = sxSection(page, _("Morning summary and weekly report"));
-  const out = el("div", "sx-report");
-  let timer = 0;
-  const show = (label, action) => {
-    const b = sxBtn(label, async () => {
-      b.textContent = _("preparing…");
-      const r = await api("/api/notes/action", { action });
-      b.textContent = label;
-      if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return; }
-      out.replaceChildren(sxCode(r.text));
-      if (r.path) out.appendChild(sxActions(sxBtn(_("Open the page"), () => api("/api/notes/action", { action: "report_show", open: true }))));
-    }, "q");
-    return b;
-  };
-  async function load() {
-    const q = field.value.trim();
-    const d = await api("/api/notes?q=" + encodeURIComponent(q));
-    if (!d) return;
-    list.replaceChildren(sxText("h2", "sx-sec-t", q ? _("Matching ({n})", { n: d.notes.length }) : _("Notes ({n})", { n: d.total })));
-    if (!d.notes.length) list.appendChild(sxEmpty(q ? _("No matching notes; add one with \"Take a note\".") : _("No notes yet.")));
-    for (const n of d.notes) {
-      const it = sxItem(n.text, n.when, [sxBtn(_("Delete"), () => api("/api/notes/action", { action: "remove", ts: n.ts }).then(() => { toast(_("note deleted")); load(); }), "d")]);
-      it.classList.add("is-note");
-      list.appendChild(it);
-    }
-    reports.replaceChildren(sxText("h2", "sx-sec-t", _("Morning summary and weekly report")),
-      sxSchedule(_("Morning summary"), _("Every morning: calendar, weather, what happened overnight and notes left from yesterday."), d.brief, "08:00", true, "brief", show(_("Show now"), "brief_show")),
-      sxSchedule(_("Weekly report"), _("Sunday evening: temperatures, disk, the biggest memory users, warnings."), d.report, "20:00", false, "report", show(_("Show now"), "report_show")),
-      out);
-  }
-  field.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(load, 250); });
-  await load();
-  return page;
-};
-
-/* ================================================================== Logs */
-SX_DRAW.logs = async () => {
-  const page = sxPage(_("Logs"), _("What ALICE sent on your behalf, and answers you didn't like. Every answer you didn't like goes into the test set; ")
-    + _("\"Run the tests\" asks those again and shows whether they got better."));
-  const d = await api("/api/logs");
-  if (!d) { page.appendChild(sxNote(_("Could not read the status."), "bad")); return page; }
-  const act = (action, extra) => api("/api/logs/action", Object.assign({ action }, extra || {}));
-
-  const sent = sxSection(page, _("Sent ({n})", { n: d.sent.length }));
-  if (!d.sent.length) sent.appendChild(sxEmpty(_("ALICE hasn't sent anything to anyone yet.")));
-  for (const r of d.sent) {
-    sent.appendChild(sxItem(r.summary, `${r.when} · ${r.tool} · ${r.status}` + (r.detail && r.outcome !== "sent" ? ": " + r.detail : ""), [],
-      { dot: r.outcome === "sent" ? "ok" : "warn" }));
-  }
-  const fb = sxSection(page, _("Answers you didn't like ({n})", { n: d.feedback.length }));
-  if (!d.feedback.length) fb.appendChild(sxEmpty(_("None. Use 👎 under an answer in a chat, or say \"that answer was bad\".")));
-  for (const f of d.feedback) {
-    fb.appendChild(sxItem(f.say || "?", `${f.when}${f.source ? " · " + f.source : ""}` + _(" · answer: {text}", { text: f.reply }) + (f.note ? _(" · note: {text}", { text: f.note }) : "")));
-  }
-
-  const tests = sxSection(page, _("Test set"));
-  const box = el("div");
-  tests.appendChild(box);
-  const draw = (r) => {
-    box.replaceChildren();
-    const last = d.last_run ? _(" · last run {when}: {passed}/{total} passed", { when: d.last_run.when, passed: d.last_run.passed, total: d.last_run.total }) : "";
-    let ctl;
-    if (r.state === "running") ctl = sxBtn(_("Stop"), () => act("eval_stop").then(tick));
-    else {
-      const add = sxBtn(_("Add from voice.log"), () => act("eval_from_log", { n: 20 }).then((x) => { toast(x && x.ok ? _("{n} cases added", { n: x.added }) : _("could not add")); sxRedraw(); }), "q");
-      add.title = _("Add your last 20 voice requests as cases");
-      ctl = sxActions(add, sxBtn(_("Open the file"), () => act("eval_open").then((x) => { if (!x || !x.ok) toast((x && x.error) || _("could not open")); }), "q"),
-        sxBtn(_("Run the tests"), () => act("eval_run").then((x) => { if (!x || !x.ok) toast((x && x.error) || _("didn't start")); return tick().then(() => sxPoll(box, tick, 1000)); }), "p"));
-    }
-    box.appendChild(sxLine(_("{n} cases", { n: d.cases }) + last, "", ctl, { stack: r.state !== "running" }));
-    if (r.state === "running") {
-      box.append(sxMeter(r.done / Math.max(1, r.total)), sxText("p", "sx-job-l", _("{done}/{total} · now: {current}", { done: r.done, total: r.total, current: r.current || "…" })));
-    } else if (r.summary) {
-      box.appendChild(sxNote(r.summary, r.state === "error" ? "bad" : ""));
-    }
-    for (const x of r.results || []) {
-      box.appendChild(sxItem(x.label, _("{secs} s", { secs: x.seconds }) + ` · ${x.model || "?"}` + (x.passed ? "" : " · " + x.reasons.join("; ") + _(" · answer: {text}", { text: x.reply })),
-        [], { dot: x.passed ? "ok" : "bad" }));
-    }
-    return r.state === "running";
-  };
-  // a run that ended while it was on screen: the page is drawn again so "last run" is fresh
-  async function tick() {
-    const r = await api("/api/logs/eval");
-    if (!r) return true;
-    const running = draw(r);
-    if (!running && (r.state === "done" || r.state === "stopped")) sxRedraw();
-    return running;
-  }
-  if (draw(d.run || {})) sxPoll(box, tick, 1000);
+/* ================================================================== Notifications */
+/* What ALICE tells you about on its own and where. Email notifications were on Assistant (#1154). */
+SX_DRAW.notify = async () => {
+  const v = await sxValues();
+  const page = sxPage(_("Notifications"), _("What ALICE tells you about on its own. Rules and KAIROS decide what is worth telling; this is where it reaches you."));
+  const mail = sxSection(page, _("Email"));
+  mail.appendChild(sxLine(_("Email notifications"), _("Tell me when an important new email arrives"), sxOnOff(v, "gmail", "notify", _("Email notifications"))));
   return page;
 };

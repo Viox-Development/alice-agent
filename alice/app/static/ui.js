@@ -178,8 +178,8 @@ async function modelMenu(anchor, full) {
           // signed in but no list yet: don't leave it blank, say why
           m.appendChild(el("div", "menu-title", "chatgpt"));
           menuItem(m, null, p.loading ? _("Reading the model list…") : _("Could not get the model list"),
-            p.loading ? _("open the menu again in a few seconds") : (p.error || "").slice(0, 120) + _(" · you can add them by hand in Setup"),
-            () => showSettings("setup"));
+            p.loading ? _("open the menu again in a few seconds") : (p.error || "").slice(0, 120) + _(" · you can add them by hand in Model keys and accounts"),
+            () => showSettings("apikeys"));
           continue;
         }
         if (!rows.length && p.enabled && !p.hidden && p.error) {
@@ -655,9 +655,9 @@ function paletteItems() {
   act(_("Actions"), IC.gear, _("Settings"), "", () => showSettings("general"), "Ctrl+,");
   act(_("Go to"), IC.list, _("Projects"), _("Agent teams"), () => goSection("projects"));
   act(_("Go to"), IC.check, _("Tasks"), _("Duties it runs in the background, and the approval box"), () => goSection("tasks"));
-  act(_("Go to"), IC.bolt, _("Automations"), _("Rules, scheduled tasks, notes, logs"), () => goSection("auto"));
-  act(_("Go to"), IC.term, _("System"), _("Core, assistant, voice, setup, usage"), () => goSection("system"));
-  act(_("Go to"), IC.plug, _("Connections"), _("Services and API keys"), () => goSection("connect"));
+  act(_("Go to"), IC.bolt, _("Automations"), _("Rules, scheduled tasks, notifications"), () => goSection("auto"));
+  act(_("Go to"), IC.term, _("System"), _("Health, core, usage, activity"), () => goSection("system"));
+  act(_("Go to"), IC.plug, _("Connections"), _("Services, model keys, phone and devices"), () => goSection("connect"));
   act(_("Actions"), IC.keyboard, _("Keyboard shortcuts"), "", () => showSettings("keys"));
   for (const [k, label] of [["system", _("System")], ["light", _("Light")], ["dark", _("Dark")]]) {
     act(_("Theme"), k === "dark" ? IC.moon : IC.sun, _("Theme: {name}", { name: label }), "", () => setPref("theme", k));
@@ -791,10 +791,10 @@ function iconAct(icon, title, fn, cls) {
   return b;
 }
 const SECTIONS = {
-  auto: [_("Automations"), ["auto", "notes", "logs"]],
-  system: [_("System"), ["health", "system", "assistant", "voice", "setup", "usage"]],
+  auto: [_("Automations"), ["auto", "notify"]],
+  system: [_("System"), ["health", "system", "usage", "activity"]],
   connect: [_("Connections"), ["connect", "apikeys", "account"]],
-  settings: [_("Settings"), ["general", "models", "tools", "keys"]],
+  settings: [_("Settings"), ["general", "models", "voice", "permissions", "kairos", "tools", "keys"]],
 };
 const secOf = (tab) => Object.keys(SECTIONS).find((k) => SECTIONS[k][1].includes(tab)) || "settings";
 function markSection(sec) {

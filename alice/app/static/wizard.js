@@ -152,7 +152,7 @@ function wzWelcome() {
 function wzModel() {
   const d = WZ.data || {};
   const body = el("div", "wz-list");
-  // Subscriptions first (#459): the same card as Settings → Keys, so installing the proxy and signing in work the same.
+  // Subscriptions first (#459): the same card as Settings → Model keys and accounts, so installing the proxy and signing in work the same.
   if (typeof cliproxySection === "function") {
     const subs = el("div", "wz-key first wz-subs");
     const sh = el("div", "wz-key-head");

@@ -37,7 +37,7 @@ extra = { reasoning_effort = "low" }   # extra parameters added to the request
 ```
 
 To add a new OpenAI-compatible provider, write `base_url`, `api_key_env`, `vision_models` and `max_input_tokens` under
-`[providers.<name>]`. Keys and providers can also be added from Connections → Keys in the app
+`[providers.<name>]`. Keys and providers can also be added from Connections → Model keys and accounts in the app
 ([keys.md](keys.md)).
 
 ## Instructions and notes

@@ -44,7 +44,7 @@ def test_the_voice_page_says_its_sentence_whole():
 
 def test_no_turkish_heading_is_left_in_the_english_interface():
     assert "Hook'lar" not in ALL
-    assert '_("Hooks ({n})", { n: (d.hooks || []).length })' in page(AUTO, "auto")
+    assert '_("Hooks ({n})", { n: (d.hooks || []).length })' in page(ALICE, "tools")
     for name, src in (("alice", ALICE), ("auto", AUTO), ("connect", CONNECT), ("system", SYSTEM)):
         code = re.sub(r"//.*|/\*[\s\S]*?\*/", "", src)
         assert not re.search(r"[çğışöüÇĞİŞÖÜ]|saatlik|Eklentiler", code.replace("Türkçe", "")), name
@@ -55,14 +55,16 @@ def test_notes_and_rules_build_their_sentences_whole():
 
 
 def test_gmail_accounts_are_with_the_other_connections():
-    assert "gmail_connect" not in page(ALICE, "assistant") and "Gmail accounts" not in page(ALICE, "assistant")
+    assert "gmail_connect" not in page(ALICE, "permissions") and "gmail_connect" not in page(AUTO, "notify")
     assert 'action: "gmail_connect"' in page(CONNECT, "connect")
 
 
 def test_feeds_and_the_sent_list_each_live_on_one_page():
     connect = page(CONNECT, "connect")
     assert "d.actions" not in connect and "for (const f of d.feeds" not in connect
-    assert 'showSettings("auto")' in connect and 'showSettings("logs")' in connect
+    # each on its own page and not pointed to from Services (#1154): feeds on Rules and tasks, sent on Activity
+    assert "d.feeds" not in connect and "d.sent" not in connect and 'showSettings("logs")' not in ALL
+    assert "d.feeds" in page(AUTO, "auto") and "d.sent" in page(SYSTEM, "activity")
 
 
 def test_the_tools_page_says_why_descriptions_are_english():
@@ -76,10 +78,10 @@ def test_a_skill_without_a_description_does_not_read_undefined():
 
 
 def test_the_chatgpt_sign_in_is_on_keys_not_on_setup():
-    setup = page(SYSTEM, "setup")
-    assert "chatgpt" not in setup.lower()
+    assert "SX_DRAW.setup = async" not in SYSTEM and "chatgpt" not in SYSTEM.lower()
     keys = page(CONNECT, "apikeys")
-    assert "cliproxySection(page)" in keys and "chatgptSection(page)" in keys
+    acc = CONNECT[CONNECT.index("function sxAccounts(") :]
+    assert "sxAccounts(page)" in keys and "cliproxySection(page)" in acc and "chatgptSection(page)" in acc
     sec = CONNECT[CONNECT.index("function chatgptSection(") :]
     assert 'act("chatgpt_login")' in sec and 'cg.state === "running"' in sec and 'cg.models_state === "loading"' in sec
 

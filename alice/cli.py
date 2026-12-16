@@ -910,7 +910,7 @@ def app_cmd(argv: list[str]) -> int:
     state.watch_updates(pending)
     added = refresh_home()  # key lines for new providers from the update are added to .env
     if added:
-        state.ui.info(_("New key fields arrived: {names}. You can enter them in Connections → Keys.", names=", ".join(added)))
+        state.ui.info(_("New key fields arrived: {names}. You can enter them in Connections → Model keys and accounts.", names=", ".join(added)))
     rb = updater.consume_rollback("app")
     if rb:
         state.ui.info(_("The last update ({old}) didn't start, so it went back to the previous version ({new}). "
@@ -934,7 +934,7 @@ def app_cmd(argv: list[str]) -> int:
             pass
     console.print(_("[bold magenta]ALICE[/] app: {url}", url=server.url))
     if not state.router.first_available("brain"):
-        state.ui.info(_("No model is available. Enter an API key in Connections → Keys (e.g. Gemini, free); no restart "
+        state.ui.info(_("No model is available. Enter an API key in Connections → Model keys and accounts (e.g. Gemini, free); no restart "
                         "is needed."))
     try:
         if a.window == "none":

@@ -145,7 +145,7 @@ wizard:
 3. **Pick features**: voice, offline speech recognition, computer control, browser automation, the background core
    (with start at sign-in) and the phone app. Only what you pick is downloaded; each card shows its size.
 
-You can add features later in Settings → System → Setup → Manage features. The Android APK is attached to the same
+You can add features later in Settings → System → Core → Manage features. The Android APK is attached to the same
 release.
 
 From source:
@@ -249,12 +249,12 @@ If a command needs a missing extra, ALICE tells you which one to install instead
 | `ANTHROPIC_API_KEY` | https://console.anthropic.com (paid, used only when selected) |
 | `GITHUB_TOKEN` | optional, for git and GitHub tools |
 
-You can also paste keys in the app under **Connections → Keys**; they are saved to `.env` and used immediately.
+You can also paste keys in the app under **Connections → Model keys and accounts**; they are saved to `.env` and used immediately.
 Several keys per provider are supported and rotated automatically. Any OpenAI-compatible server (LM Studio, vLLM,
 LiteLLM) can be added from the same page. Details: [docs/guide/keys.md](docs/guide/keys.md).
 
 **Subscriptions (recommended).** Sign in with Claude Pro/Max, ChatGPT (Codex) or Google Antigravity in the setup
-wizard or under **Connections → Keys**. ALICE installs [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI), a
+wizard or under **Connections → Model keys and accounts**. ALICE installs [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI), a
 local proxy, for the sign-in. Subscriptions have much higher limits than free tiers, so their models head every chain;
 free keys stay as the fallback. Background work (the core, standing tasks) skips a subscription once 80% of its quota
 is used, so the rest stays for you. Connecting an account is your choice; check the provider's terms. You can also

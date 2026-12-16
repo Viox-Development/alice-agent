@@ -100,7 +100,7 @@ After "Hey Alice", speech-to-speech conversation can run on two backends:
     or rate-limit error ALICE goes back to the regular voice path for an hour instead of retrying.
   - Note: this path uses the Codex live voice model. The ChatGPT app's GPT-Live / "Quip" voice isn't offered in the
     API; the conversation is real speech-to-speech, not plain TTS, but not that tone.
-  - Needs `~/.alice/cliproxy` installed and a ChatGPT account linked from Connections → Keys → the "Claude Code proxy"
+  - Needs `~/.alice/cliproxy` installed and a ChatGPT account linked from Connections → Model keys and accounts → the "Claude Code proxy"
     card.
 - **Gemini Live (fallback):** with `GEMINI_API_KEY` the earlier live conversation works as before (Gemini voices,
   `live_models`, `live_voice`).

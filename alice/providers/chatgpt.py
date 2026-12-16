@@ -466,7 +466,7 @@ def refresh(client: httpx.Client | None = None, key: str | None = None) -> dict[
     key = key or _store()["active"]
     a = load_auth(key)
     if not a.get("refresh_token"):
-        raise ProviderError("auth", "not signed in to ChatGPT (System → Setup → sign in with ChatGPT)")
+        raise ProviderError("auth", "not signed in to ChatGPT (Connections → Model keys and accounts → ChatGPT account)")
     c = client or httpx.Client(timeout=30.0)
     try:
         r = c.post(f"{ISSUER}/oauth/token", json={"client_id": CLIENT_ID, "grant_type": "refresh_token",
@@ -485,7 +485,7 @@ def refresh(client: httpx.Client | None = None, key: str | None = None) -> dict[
 def access(client: httpx.Client | None = None, key: str | None = None) -> dict[str, Any]:
     a = load_auth(key)
     if not a.get("access_token") and not a.get("refresh_token"):
-        raise ProviderError("auth", "not signed in to ChatGPT (System → Setup → sign in with ChatGPT)")
+        raise ProviderError("auth", "not signed in to ChatGPT (Connections → Model keys and accounts → ChatGPT account)")
     if float(a.get("expires_at") or 0) - REFRESH_EARLY < time.time():
         key = key or _store()["active"]
         with _refresh_lock:
