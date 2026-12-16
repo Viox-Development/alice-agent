@@ -77,7 +77,7 @@ SLOW = 3.0  # seconds: in the brain role, models slower than this are pushed bac
 # It is replaced when the measurement arrives; models from providers with no key are skipped anyway.
 DEFAULT_AUTO: dict[str, list[str]] = {
     "brain": [
-        "gemini:gemini-flash-latest", "gemini:gemini-3.8-flash", "nvidia:z-ai/glm-5.3",
+        "gemini:gemini-flash-latest", "gemini:gemini-3.8-flash",
         "gemini:gemini-3.6-flash", "gemini:gemini-3-flash-preview",
         "openrouter:nvidia/nemotron-3-super-120b-a12b:free", "nvidia:nvidia/nemotron-3-super-120b-a12b",
         "openrouter:dots-studio/dots-3-note-preview:free", "openrouter:cohere/north-mini-code:free",

@@ -145,6 +145,14 @@ def _short_error(err: str) -> str:
     return re.sub(r"^\[\w+\]\s*", "", err).strip()[:300]
 
 
+PINNABLE_ROLES = ("brain", "voice", "fast", "vision")
+
+
+def pin_key(role: str) -> str:
+    """The [agent] setting that keeps a role's hand-picked model across restarts ("" for roles that are not kept)."""
+    return f"pinned_{role}" if role in PINNABLE_ROLES else ""
+
+
 def parse_ref(ref: str) -> tuple[str, str]:
     provider, sep, model = ref.partition(":")
     if not sep or not model:
@@ -354,6 +362,9 @@ class Router:
         self._probe_checked = False
         self._clients: dict[str, Any] = {}
         self._catalog_cache: dict[str, tuple[float, set[str]]] = {}  # provider -> (time, chat model refs)
+        self._catalog_ids: dict[str, set[str]] = {}  # provider -> every model id its live catalog listed
+        self._catalog_busy: set[str] = set()  # providers whose catalog is being read in the background
+        self._catalog_lock = threading.Lock()
         self.cooldown_until: dict[str, float] = {}
         self.cooldown_kind: dict[str, str] = {}
         self.dead_models: set[str] = set()
@@ -459,7 +470,7 @@ class Router:
         dead = self._cached_dead()
         out: list[str] = []
         for ref in expanded:
-            if ref not in out and ref not in dead:
+            if ref not in out and ref not in dead and not self.retired(ref):
                 out.append(ref)
         shown = [r for r in out if not self.is_hidden(r)]
         out = shown or out  # if all are hidden, the role must not become completely unusable
@@ -518,11 +529,12 @@ class Router:
     MID_TIER = ("sonnet",)
 
     def _tier(self, ref: str) -> int:
-        """0 = small and fast, 1 = mid, 2 = large."""
-        low = ref.lower()
-        if any(x in low for x in self.SMALL_TIER):
+        """0 = small and fast, 1 = mid, 2 = large. Whole words of the model name only: "mini" inside "gemini" or
+        "minimax" made Gemini Pro a small model, so it led the quick-tasks order."""
+        words = set(re.split(r"[^a-z0-9]+", (ref.partition(":")[2] or ref).lower()))
+        if words & set(self.SMALL_TIER):
             return 0
-        return 1 if any(x in low for x in self.MID_TIER) else 2
+        return 1 if words & set(self.MID_TIER) else 2
 
     SUBSCRIPTION_ORDER = ("claude", "codex", "antigravity")
     SUBSCRIPTION_PER_GROUP = 2
@@ -606,18 +618,79 @@ class Router:
         return (good + [r for r in refs if r not in good])[:per]
 
     def _cached_dead(self) -> set[str]:
+        """Models the last measurement found gone (404) or closed for this key; forgotten after a week, since keys and
+        accounts change. Models missing from the provider's current catalog are caught by retired()."""
         if ranking.cache_age(self.auto_cache) > 7 * 24 * 3600:
             return set()
-        dead = {ref for ref, r in (self.auto_cache.get("results") or {}).items()
-                if r.get("error_kind") in ("not_found", "auth")}
-        # Manually written models that are no longer in the provider's catalog (retired or renamed).
-        catalog = self.auto_cache.get("catalog") or {}
-        for chain in self.config.roles.values():
-            for ref in chain or []:
-                p, _sep, model = ref.partition(":")
-                if catalog.get(p) and model not in catalog[p]:
-                    dead.add(ref)
-        return dead
+        return {ref for ref, r in (self.auto_cache.get("results") or {}).items()
+                if isinstance(r, dict) and r.get("error_kind") in ("not_found", "auth")}
+
+    def current_models(self, provider: str) -> set[str] | None:
+        """The model ids the provider offers now, if known: the live catalog read for the model menu, else the last
+        measurement's catalog (up to a week old), and for the proxy and a ChatGPT sign-in their own model lists.
+        None when unknown: nothing can be called retired then (a provider that is off, a local server)."""
+        live = self._catalog_ids.get(provider)
+        if live:
+            return live
+        if provider == "cliproxy":
+            if not self._real_clients:
+                return None
+            try:
+                from alice.app.cliproxy import live_models
+
+                return set(live_models()) or None
+            except Exception:  # noqa: BLE001 - proxy off: unknown
+                return None
+        if provider == "chatgpt":
+            pc = self.providers_cfg.get("chatgpt")
+            if pc is None or pc.auth != "chatgpt" or not pc.enabled or not self._real_clients:
+                return None
+            from alice.providers.chatgpt import cached_models
+
+            return set(cached_models()) or None
+        if ranking.cache_age(self.auto_cache) > 7 * 24 * 3600:
+            return None
+        measured = (self.auto_cache.get("catalog") or {}).get(provider)
+        return {str(m) for m in measured} if measured else None
+
+    def retired(self, ref: str) -> bool:
+        """Has the provider stopped offering this model? It is missing from the provider's current model list, or
+        the last measurement got "model not found" for it. Fixed model lists (paid or custom providers) are the
+        user's own and never count as retired."""
+        provider, _sep, model = ref.partition(":")
+        pc = self.providers_cfg.get(provider)
+        if pc is None or not model:
+            return False
+        r = (self.auto_cache.get("results") or {}).get(ref)
+        fresh = ranking.cache_age(self.auto_cache) <= 7 * 24 * 3600
+        if isinstance(r, dict) and r.get("error_kind") == "not_found" and fresh:
+            return True
+        if getattr(pc, "models", None) and provider != "cliproxy":
+            return False
+        known = self.current_models(provider)
+        return known is not None and model not in known
+
+    def replacement(self, ref: str, role: str = "brain") -> str | None:
+        """What to use instead of a retired model: the newest model of the same family from the same provider, else
+        the first ready model of the role's automatic order."""
+        provider, _sep, model = ref.partition(":")
+        fam = menu.family(model)[0]
+        offered = {f"{provider}:{m}" for m in self.current_models(provider) or ()}
+        offered |= self._catalog_cache.get(provider, (0.0, set()))[1]
+        offered |= {r for r, v in (self.auto_cache.get("results") or {}).items()
+                    if r.startswith(provider + ":") and isinstance(v, dict) and v.get("ok")}
+        same = [r for r in offered if r != ref and menu.chat_model(r.partition(":")[2])
+                and menu.family(r.partition(":")[2])[0] == fam and not self.retired(r)]
+        if same:
+            return max(same, key=lambda r: (menu.family(r.partition(":")[2])[1], -len(r)))
+        try:
+            auto = self._role_chain(role)
+        except KeyError:
+            auto = []
+        for r in auto:
+            if r != ref and self.available(r)[0] and not self.retired(r):
+                return r
+        return None
 
     def hidden(self) -> set[str]:
         """Models and providers hidden from the UI ([agent] hidden_models): not used in automatic chains."""
@@ -669,25 +742,63 @@ class Router:
         return [r["ref"] for r in rows if r["main"] and r["ok"] and r["model"] != model][:most]
 
     def _catalog_refs(self, names: list[str]) -> set[str]:
-        """The providers' chat models, briefly from cache. Missing ones are read in parallel; if one cannot be
-        read the menu opens with its measured models, the error goes to the log and the next open retries."""
+        """The providers' chat models from cache. A catalog that was never read is read now, in parallel (the first
+        open after start); a stale one is used as it is and read again in the background, so opening the model menu
+        or Settings → Models never waits on a provider. If one cannot be read the menu opens with its measured
+        models, the error goes to the log and a later open retries."""
+        now = time.monotonic()
+        refs: set[str] = set()
+        missing, stale = [], []
+        for name in names:
+            hit = self._catalog_cache.get(name)
+            if hit is None:
+                missing.append(name)
+                continue
+            refs.update(hit[1])
+            if now - hit[0] >= self.CATALOG_TTL:
+                stale.append(name)
+        if stale:
+            self._refresh_catalogs_later(stale)
+        if missing:
+            refs.update(self._read_catalogs(missing))
+        return refs
+
+    def _refresh_catalogs_later(self, names: list[str]) -> None:
+        with self._catalog_lock:
+            names = [n for n in names if n not in self._catalog_busy]
+            self._catalog_busy.update(names)
+        if not names:
+            return
+
+        def run() -> None:
+            try:
+                self._read_catalogs(names)
+            finally:
+                with self._catalog_lock:
+                    self._catalog_busy.difference_update(names)
+
+        threading.Thread(target=run, daemon=True, name="alice-catalogs").start()
+
+    def catalogs_refreshing(self) -> bool:
+        """Is a provider catalog being read in the background? The Models page asks again once it is done."""
+        return bool(self._catalog_busy)
+
+    def wait_catalogs(self, timeout: float = 5.0) -> None:
+        """Wait for background catalog reads to finish (tests, and a caller that wants the fresh list)."""
+        end = time.monotonic() + timeout
+        while self._catalog_busy and time.monotonic() < end:
+            time.sleep(0.01)
+
+    def _read_catalogs(self, names: list[str]) -> set[str]:
+        """Read the given providers' catalogs in parallel with a short timeout and cache them."""
         import concurrent.futures
 
         from alice.providers.discovery import _generic, _openrouter
 
         now = time.monotonic()
         refs: set[str] = set()
-        missing = []
-        for name in names:
-            hit = self._catalog_cache.get(name)
-            if hit and now - hit[0] < self.CATALOG_TTL:
-                refs.update(hit[1])
-            else:
-                missing.append(name)
-        if not missing:
-            return refs
-        pool = concurrent.futures.ThreadPoolExecutor(max_workers=len(missing))
-        futs = {pool.submit(self._fetch_catalog, name): name for name in missing}
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=len(names))
+        futs = {pool.submit(self._fetch_catalog, name): name for name in names}
         try:
             done, not_done = concurrent.futures.wait(futs, timeout=self.CATALOG_TIMEOUT + 2)
         finally:
@@ -698,20 +809,24 @@ class Router:
         for fut in not_done:
             name = futs[fut]
             self._log(f"catalog unreadable ({name}): timeout")
-            self._catalog_cache[name] = (miss_until, set())
+            self._catalog_cache[name] = (miss_until, self._catalog_cache.get(name, (0.0, set()))[1])
         for fut in done:
             name = futs[fut]
             try:
                 models = fut.result()
             except Exception as e:  # noqa: BLE001 - an unreadable catalog leaves the menu on the measured models
                 self._log(f"catalog unreadable ({name}): {e}")
-                self._catalog_cache[name] = (miss_until, set())
+                self._catalog_cache[name] = (miss_until, self._catalog_cache.get(name, (0.0, set()))[1])
                 continue
             found = _openrouter(models) if name == "openrouter" else _generic(name, models)
             if name == "openrouter":
                 found = [f for f in found if ranking.quality(f.ref)]
             got = {f.ref for f in found}
+            ids = {str(m.get("id") or m.get("name") or "").removeprefix("models/") for m in models
+                   if isinstance(m, dict)} - {""}
             self._catalog_cache[name] = (now, got)
+            if ids:
+                self._catalog_ids[name] = ids  # what retired() checks: everything listed, not only chat models
             refs.update(got)
         return refs
 
@@ -767,18 +882,23 @@ class Router:
             except KeyError:
                 pass  # role without a chain: nothing to add
         hidden = self.hidden()
+        pins = {r for chain in self.role_overrides.values() for r in chain}
         refs = {r for r in refs if not menu.disguised(r.partition(":")[2])}
         out: list[dict[str, Any]] = []
         for name, pc in sorted(self.providers_cfg.items()):
             rows = []
             for ref in refs:
-                if ref.partition(":")[0] != name or ref in dead:
+                if ref.partition(":")[0] != name:
                     continue
+                gone = ref in self.dead_models or self.retired(ref)
+                if (gone or ref in dead) and ref not in pins:
+                    continue  # the provider no longer offers it (or closed it for this key): not a choice any more
                 r = res.get(ref) or {}
                 ok, why = self.available(ref)
-                rows.append({"ref": ref, "model": ref.partition(":")[2], "status": reason_text(why), "ok": ok,
+                rows.append({"ref": ref, "model": ref.partition(":")[2],
+                             "status": _("no longer offered") if gone else reason_text(why), "ok": ok and not gone,
                              "hidden": ref in hidden or (_hidden_match(ref, hidden) and name == "cliproxy"),
-                             "quality": r.get("quality", ranking.quality(ref)),
+                             "quality": r.get("quality", ranking.quality(ref)), "retired": gone,
                              "latency": round(float(r.get("latency") or 0), 1), "tested": bool(r)})
             rows.sort(key=lambda x: (-x["quality"], x["latency"] or 99, x["ref"]))
             entry = {"name": name, "enabled": bool(pc.enabled), "hidden": name in hidden,
@@ -835,6 +955,16 @@ class Router:
         for g in groups.values():
             g["hidden"] = bool(proxy["hidden"] or g["name"] in (hidden or set()))
         out[idx:idx] = list(groups.values())
+        return out
+
+    def retired_pins(self) -> list[dict[str, Any]]:
+        """Models picked by hand that the provider no longer offers, each with a suggested replacement: the Models page
+        warns about them instead of letting the next message fail."""
+        out = []
+        for role, chain in sorted(self.role_overrides.items()):
+            ref = (chain or [None])[0]
+            if ref and (ref in self.dead_models or self.retired(ref)):
+                out.append({"role": role, "ref": ref, "suggest": self.replacement(ref, role)})
         return out
 
     def reload_auto(self, cache: dict[str, Any] | None = None) -> None:
@@ -1187,17 +1317,18 @@ class Router:
 
     def _forget_pin(self, role: str, ref: str) -> None:
         """A hand-picked model that the accounts don't have is forgotten everywhere: the shared router (new chats copy
-        it) and [agent] pinned_brain (the next start would pick it again)."""
+        it) and [agent] pinned_<role> (the next start would pick it again)."""
         base = self.__dict__.get("_base")
         if base is not None and (base.role_overrides.get(role) or [None])[0] == ref:
             base.role_overrides.pop(role, None)
-        if role == "brain" and str(self.config.agent.get("pinned_brain") or "") == ref:
-            self.config.agent["pinned_brain"] = ""
+        key = pin_key(role)
+        if key and str(self.config.agent.get(key) or "") == ref:
+            self.config.agent[key] = ""
             if self._real_clients:
                 try:
                     from alice.config import set_config_value
 
-                    set_config_value("agent", "pinned_brain", "")
+                    set_config_value("agent", key, "")
                 except OSError:
                     pass
 
