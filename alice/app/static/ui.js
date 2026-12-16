@@ -2703,6 +2703,19 @@ async function accountPane(pane, data) {
       setRow(_("No other device?"), _("The recovery code approves this PC instead"), rc), useRow);
     return;
   }
+  const g = await acctAct("gateway");
+  if (g.ok) {
+    pane.appendChild(el("div", "sec", _("Your other devices")));
+    const sub = !g.enabled ? _("Off. When on, your approved devices reach this PC through the account server, end-to-end encrypted. Every request is logged here.")
+      : g.connected ? _("On, connected to the account server") : _("On, not connected yet");
+    pane.appendChild(setRow(_("Let my other devices use this PC"), sub,
+      switchEl(g.enabled, "", async (v) => { await acctAct("gateway_set", { on: v }); redraw(); })));
+    if ((g.recent || []).length) {
+      const det = el("details");
+      det.append(el("summary", "", _("Recent requests")), el("pre", "mono", g.recent.join("\n")));
+      pane.appendChild(det);
+    }
+  }
   pane.appendChild(el("div", "sec", _("Devices")));
   const list = el("div");
   pane.appendChild(list);
