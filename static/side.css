@@ -303,6 +303,7 @@ button.lt-mark:focus-visible { outline: 2px solid var(--at-blue); outline-offset
 
 .lt-open { display: flex; flex-direction: column; gap: 3px; min-width: 0; margin: 0; padding: 0; border: 0; background: none; font: inherit;
   color: inherit; text-align: start; cursor: pointer; }
+.lt-open, .lt-open:hover, .lt-open[aria-current] { background: none; box-shadow: none; }
 .lt-open:focus-visible { outline: 2px solid var(--at-blue); outline-offset: 3px; border-radius: var(--at-r-xs); }
 .lt-top { display: flex; align-items: baseline; gap: var(--at-s-3); min-width: 0; }
 .lt-title { flex: 1; min-width: 0; font-size: var(--at-fs-body); font-weight: 500; line-height: 1.35; color: var(--at-text);

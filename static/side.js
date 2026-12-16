@@ -736,17 +736,12 @@ if (PREFS.panel) { PREFS.tab = "plan"; renderPanel(); }
 
 /* ================================================================== a task's page */
 // The rows in the order the list shows them, for "3 of 18" and the arrows.
+// the order the arrows walk: the list's own order, group by group (the Tasks list below)
 function ldListKeys() {
-  let rows = paneRows();
-  if (PANE.tab === "needs") rows = rows.filter((r) => r.suggestion);
-  else if (PANE.tab === "scheduled") {
-    rows = rows.filter((r) => r.task);
-    rows = rows.filter((r) => r.task.enabled).concat(rows.filter((r) => !r.task.enabled));
-  } else {
-    rows = rows.filter((r) => !r.task && !r.suggestion);
-    rows = rows.filter((r) => r.group === "now").concat(rows.filter((r) => r.group !== "now"));
-  }
-  return rows.map((r) => r.key);
+  const rows = ltRowsFor(PANE.tab).map((r) => ({ r, st: ltState(r) }));
+  const out = [];
+  for (const [gid] of LT_GROUPS[PANE.tab] || LT_GROUPS.all) for (const x of rows) if (ltGroup(x.r, x.st) === gid) out.push(x.r.key);
+  return out;
 }
 function ldNav(r) {
   const nav = wvNav(ldListKeys(), r.key);
