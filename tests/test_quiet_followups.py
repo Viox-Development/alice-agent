@@ -1,10 +1,10 @@
 """#1074: after almost every answer ALICE posted one or two more messages: a "Düzeltme:" (Correction:) message that only
 repeated the answer it had just checked, and the reply to the memory vault's receipt/knowledge reminder ("the lesson is
-already in Kurallar.md, no separate knowledge note is needed"). Both follow-ups now run without reaching the chat;
-only a claim the check found wrong adds one short line under the answer."""
+already in Kurallar.md, no separate knowledge note is needed"). Both follow-ups now run without reaching the chat.
+#1074 again: the one "Correction:" line kept for a claim the check marked wrong still came as its own bubble, became
+the chat's summary in the side panel, and was itself wrong. Nothing the check writes reaches the chat any more."""
 
 from alice.agent import NullUI
-from alice.i18n import _
 from tests.conftest import tool_call
 from tests.test_agent import make_agent
 
@@ -76,34 +76,54 @@ def test_the_checks_tool_steps_do_not_show(workdir):
     assert _steps(ui) == ["list_dir"]  # the answer's own step; the check's look is not a step in the chat
 
 
-def test_a_real_mistake_adds_one_short_line_under_the_answer(workdir):
+def _real_mistake(workdir, stream=True):
     reply = ("WRONG: Klasörde Sonora-Setup.exe yok, indirme olmamış.\n"
              "Ayrıntılar: list_dir boş döndü, tekrar baktım, yine boş.")
     script = [tool_call("list_dir", {"path": "."}), "Sonora-Setup.exe indirildi.",
               '{"unsupported": ["Sonora-Setup.exe indirildi"]}', reply]
     agent, ui = _agent(script, workdir, verify_claims=True)
-    line = _("Correction: {fix}", fix="Klasörde Sonora-Setup.exe yok, indirme olmamış.")
-    assert agent.run_turn("sonorayı indir") == "Sonora-Setup.exe indirildi.\n\n" + line
-    assert _bubbles(ui) == ["Sonora-Setup.exe indirildi.", line]
-    assert all("Ayrıntılar" not in t and "WRONG" not in t for t in _shown(ui))
+    agent.stream = stream
+    return agent, ui, agent.run_turn("sonorayı indir")
 
 
-def test_a_long_correction_is_cut_to_one_short_line(workdir):
-    reply = "WRONG: " + "çok uzun bir düzeltme cümlesi " * 30
-    script = [tool_call("list_dir", {"path": "."}), "Kuruldu.", '{"unsupported": ["Kuruldu"]}', reply]
-    agent, ui = _agent(script, workdir, verify_claims=True)
-    out = agent.run_turn("kur")
-    added = out.split("\n\n", 1)[1]
-    assert "\n" not in added and len(added) <= 260 and added.endswith("…")
+def test_a_check_marked_wrong_shows_no_second_bubble(workdir):
+    """The screenshot: "Correction: Android düzeltmesi 03:25'te değil ..." came as its own bubble under the answer."""
+    for stream in (True, False):
+        agent, ui, out = _real_mistake(workdir, stream)
+        assert out == "Sonora-Setup.exe indirildi."
+        assert _bubbles(ui) == ["Sonora-Setup.exe indirildi."]
+        assert all(w not in t for t in _shown(ui) for w in ("Correction", "Düzeltme", "WRONG", "Klasörde", "Ayrıntılar"))
+        assert sum(1 for e in ui.events if e[0] == "start") == 2  # the answer's two rounds, none for the check
 
 
-def test_the_check_note_asks_for_one_marked_line(workdir):
+def test_a_check_marked_wrong_never_becomes_the_chats_last_message(workdir):
+    """The side panel's Main chat card shows the last reply as the chat's summary: it showed the Correction line."""
+    agent, ui, out = _real_mistake(workdir)
+    assert agent.messages[-1]["role"] == "assistant"
+    assert agent.messages[-1]["content"] == "Sonora-Setup.exe indirildi."
+    assert not any(m.get("_nudge") for m in agent.messages)
+    assert all("WRONG" not in str(m.get("content")) for m in agent.messages)
+
+
+def test_the_correction_text_is_gone_from_the_app():
+    import json
+    from pathlib import Path
+
+    import alice
+    root = Path(alice.__file__).parent
+    tr = json.loads((root / "locales" / "tr.json").read_text(encoding="utf-8"))
+    assert not [k for k in tr if k.startswith("Correction")]
+    assert "Correction: {fix}" not in (root / "agent.py").read_text(encoding="utf-8")
+
+
+def test_the_check_note_says_nothing_it_writes_is_shown(workdir):
     script = [tool_call("list_dir", {"path": "."}), "Kuruldu.", '{"unsupported": ["Kuruldu"]}', "NO_CHANGE"]
     agent, provs, _ui = make_agent(script, workdir, verify_claims=True)
     agent.run_turn("kur")
     notes = [str(m.get("content")) for c in provs["a"].calls for m in c["messages"]
              if "no basis in the tool results" in str(m.get("content"))]
-    assert notes and "WRONG:" in notes[0] and "NO_CHANGE" in notes[0] and "don't list what you confirmed" in notes[0]
+    assert notes and "NO_CHANGE" in notes[0] and "nothing you write in reply to this note is shown" in notes[0]
+    assert "WRONG" not in notes[0] and "under your answer" not in notes[0]
 
 
 def test_the_reply_to_the_vault_reminder_stays_out_of_the_chat(workdir):

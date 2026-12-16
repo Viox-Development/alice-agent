@@ -619,7 +619,6 @@
  "Core, assistant, voice": "Çekirdek, asistan, ses",
  "Core, assistant, voice, setup, usage": "Çekirdek, asistan, ses, kurulum, kullanım",
  "Corpus: {n} recordings (certain {certain}, strong {strong}, weak {weak}, unsure {unsure})": "Korpus: {n} kayıt (kesin {certain}, güçlü {strong}, zayıf {weak}, belirsiz {unsure})",
- "Correction: {fix}": "Düzeltme: {fix}",
  "Could not call": "Aranamadı",
  "Could not check": "Denetlenemedi",
  "Could not create the note": "Not oluşturulamadı",
