@@ -79,6 +79,18 @@ _STATIC_CACHE: dict[str, tuple[int, int, str, bytes, bytes | None]] = {}
 _STATIC_LOCK = threading.Lock()
 
 
+def short_description(text: str, limit: int = 220) -> str:
+    """A tool's description for Settings: its first line, cut after a whole sentence or a whole word, never inside one."""
+    line = (text or "").strip().split("\n")[0].strip()
+    if len(line) <= limit:
+        return line
+    head = line[:limit]
+    end = max(head.rfind(". "), head.rfind("; "))
+    if end >= limit // 3:
+        return head[: end + 1]
+    return head[: head.rfind(" ")].rstrip(",;:(") + "…" if " " in head else head + "…"
+
+
 def _static_entry(name: str, ctype: str) -> tuple[str, bytes, bytes | None]:
     """ETag, bytes and gzipped bytes (None if not worth it) of static/<name>; re-read only when the file changes,
     so an edit to a static file still shows on the next load. Only names of STATIC_FILES are served: the path is
@@ -3708,7 +3720,7 @@ def make_handler(state: AppState):
                 return self._json(state.check_update() if (q.get("refresh") or [""])[0] == "1"
                                   else (state.update.as_dict() if state.update is not None else {"available": False}))
             if u.path == "/api/tools":
-                return self._json([{"name": t.name, "risk": t.risk, "description": t.description.split("\n")[0][:160]}
+                return self._json([{"name": t.name, "risk": t.risk, "description": short_description(t.description)}
                                    for t in state.agent.tools.values()])
             if u.path == "/api/recap":
                 return self._json(state.recap())

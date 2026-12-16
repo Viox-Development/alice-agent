@@ -94,3 +94,19 @@ def test_retired_models_get_a_fix_and_not_a_dead_choice():
     models = page(ALICE, "models")
     assert "sx-fix" in models and '_("Back to automatic")' in models
     assert "!x.retired" in ALICE[ALICE.index("function sxModelChoices(") : ALICE.index("function sxModelMenu(")]
+
+
+def test_a_tool_description_is_never_cut_inside_a_word():
+    from alice.app.server import short_description
+
+    long = (
+        "Lists the files and subfolders of a folder with their sizes and types (does not go into subfolders). "
+        "Pass names like 'Downloads', 'Desktop', 'Documents' and the right folder is found even when it was moved elsewhere, renamed, or lives on another drive."
+    )
+    assert (
+        short_description(long)
+        == "Lists the files and subfolders of a folder with their sizes and types (does not go into subfolders)."
+    )
+    words = short_description("word " * 80)
+    assert words.endswith("word…") and len(words) <= 221
+    assert short_description("Short one.\nSecond line") == "Short one."

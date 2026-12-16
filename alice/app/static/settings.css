@@ -84,7 +84,8 @@ label.sx-find > input::placeholder { color: var(--at-text-2); }
 .sx-item-t > .sx-dot { flex: none; transform: translateY(-1px); }
 .sx-item-m { margin-top: 3px; color: var(--at-text-2); font-size: var(--at-fs-small); line-height: 1.45; overflow-wrap: anywhere; }
 .sx-item-m.is-help { margin-top: 4px; }
-.sx-item-fix { margin: 6px 0 0; font-size: var(--at-fs-small); line-height: 1.45; }
+.sx-item-fix { margin: 8px 0 0; padding-inline-start: 10px; border-inline-start: 2px solid var(--at-line); font-family: var(--at-font-mono);
+  font-size: var(--at-fs-tiny); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .sx-item-a { flex: none; display: flex; align-items: center; gap: 10px; }
 .sx-item.is-off > .sx-item-w > .sx-item-t { color: var(--at-text-2); }
 .sx-item.is-note > .sx-item-w > .sx-item-t { font-size: var(--at-fs-row); }
@@ -137,6 +138,9 @@ label.sx-find > input::placeholder { color: var(--at-text-2); }
   text-decoration: underline; text-decoration-color: var(--at-line); text-underline-offset: 3px; }
 .sx-btn.is-q:hover { color: var(--at-text); text-decoration-color: currentColor; }
 .sx-btn.is-d.is-q { color: var(--at-red); }
+/* a Delete on every row of a list stays quiet: plain red text, not a box beside each row */
+.sx-item-a > .sx-btn.is-d { height: auto; padding: 4px 2px; border-color: transparent; background: none; color: var(--at-text-2); }
+.sx-item-a > .sx-btn.is-d:hover { color: var(--at-red); }
 .sx-btn:focus-visible { outline: 2px solid var(--at-blue); outline-offset: 2px; }
 .sx-btn[hidden] { display: none; }
 .sx-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
