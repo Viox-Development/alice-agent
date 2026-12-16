@@ -23,6 +23,21 @@ OPTIONAL = (("sounddevice", "microphone and sound playback"), ("pynput", "push-t
             ("webrtcvad", "better speech detection"), ("faster_whisper", "local Whisper (if there is no Groq)"),
             ("openwakeword", "local 'Hey Alice'"), ("sherpa_onnx", "answer only your voice"),
             ("pystray", "tray icon"))
+# What pip installs for each of them (the import name isn't always the package's): Core's Install button (#1158)
+PIP_NAMES = {"sounddevice": "sounddevice", "pynput": "pynput", "webrtcvad": "webrtcvad-wheels",
+             "faster_whisper": "faster-whisper", "openwakeword": "openwakeword", "sherpa_onnx": "sherpa-onnx",
+             "pystray": "pystray"}
+
+
+def pip_install(package: str, say: Callable[[str], None] = lambda _line: None) -> int:
+    """pip install one package into ALICE's own Python, with the versions the installer was tested with if it has
+    them (features.pip_command does the same for the extras)."""
+    from alice import features
+
+    cmd = [features._python(), "-m", "pip", "install", "--disable-pip-version-check"]
+    if (features.ROOT / "constraints.txt").is_file():
+        cmd += ["-c", str(features.ROOT / "constraints.txt")]
+    return features.run_streaming(cmd + [package], say)
 
 
 def _events(limit: int = 12) -> list[dict[str, Any]]:
@@ -163,7 +178,8 @@ class SystemPanel:
         self.cfg = cfg
         self.mic_test = MicTest(cfg)
         self.restart_core = restart_core
-        self._busy = ""  # ongoing core operation (starting / stopping)
+        self._busy = ""  # ongoing core operation (starting / stopping / installing a package)
+        self.installed = {"name": "", "ok": True, "error": ""}  # the last package install: Core says how it went
         self._lock = threading.Lock()
 
     def _restart_in_core(self) -> bool:
@@ -194,6 +210,7 @@ class SystemPanel:
             "voice": {"enabled": bool(v.get("enabled")), "mic": mic_available(), "stt": stt,
                       "wake_phrase": bool(v.get("wake_phrase", True)), "ptt_key": str(v.get("ptt_key", "") or "")},
             "packages": [{"name": m, "why": _(why), "ok": importlib.util.find_spec(m) is not None} for m, why in OPTIONAL],
+            "installed": dict(self.installed),
             "events": _events(),
             "modes": list(MODES),
         }
@@ -270,4 +287,20 @@ class SystemPanel:
                                     lambda: (stop_core(), service.start_detached(), time.sleep(3)))
         if action == "mic_test":
             return self.mic_test.start()
+        if action == "install":
+            name = str(d.get("name", ""))
+            if name not in PIP_NAMES:  # only the optional packages Core lists, never a name the page made up
+                return {"ok": False, "error": _("unknown package: {name}", name=name)}
+            return self._background(_("installing {name}", name=name), lambda: self._install(name))
         return {"ok": False, "error": _("unknown action: {action}", action=action)}
+
+    def _install(self, name: str) -> None:
+        lines: list[str] = []
+        try:
+            code = pip_install(PIP_NAMES[name], lines.append)
+        except Exception as e:  # noqa: BLE001 - no pip, a broken venv: say so on Core
+            code, lines = 1, [str(e)]
+        importlib.invalidate_caches()
+        ok = code == 0 and importlib.util.find_spec(name) is not None
+        err = "" if ok else next((x for x in reversed(lines) if x.lower().startswith("error")), lines[-1] if lines else "")
+        self.installed = {"name": name, "ok": ok, "error": err[:200]}

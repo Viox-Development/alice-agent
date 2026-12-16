@@ -239,6 +239,20 @@ class Automations:
             return {"ok": False, "error": _("could not open: {error}", error=f"{e} ({p})")}
         return {"ok": True, "created": created, "path": str(p)}
 
+    def _feed_enable(self, d: dict[str, Any]) -> dict[str, Any]:
+        """A feed's switch (#1158): it was on or off only by editing feeds.toml. The core reads the file again when it
+        changes."""
+        from alice.core.feeds import load_feeds, set_feed_enabled
+
+        name, on = str(d.get("name", "")), bool(d.get("on"))
+        set_feed_enabled(name, on)
+        feeds, errors = load_feeds()
+        feed = next((f for f in feeds if f.name == name), None)
+        if on and feed is not None and not feed.enabled:  # an unfilled sample value keeps it off
+            why = next((e for e in errors if name in e), "")
+            return {"ok": False, "error": why or _("{name} stays off", name=name)}
+        return {"ok": True}
+
     def _feed_test(self, d: dict[str, Any]) -> dict[str, Any]:
         """Poll now and show what the condition says for each item (no notification is sent)."""
         from alice.core.feeds import FeedMonitor, load_feeds
