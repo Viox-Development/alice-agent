@@ -46,10 +46,11 @@ function dmwOpen(state, kicker, title, lede, facts, acts, line) {
   if (acts && acts.length) { const row = el("div", "dmw-acts"); row.append(...acts); h.appendChild(row); }
   return h;
 }
-function dmwSec(title, node) {
+function dmwSec(title, node, aside) {
   const s = el("section", "dmw-part");
   const h = el("div", "at-sec");
   h.appendChild(el("h3", "", title));
+  if (aside) h.appendChild(aside instanceof Node ? aside : el("span", "dmw-sec-v", aside));
   s.append(h, node);
   return s;
 }
@@ -293,7 +294,7 @@ function dmwChatPage() {
       const line = wvChatLine(state, said.plan, S.pending ? S.pending.size : 0);
       body.replaceChildren(dmwIn(dmwOpen(state, name.kicker, name.title, "", facts,
         [dmwBtn(_("Open the chat"), "is-sm", "chat", () => { pop("pc"); show("chat"); })], line), 0));
-      if (said.plan.length) body.appendChild(dmwIn(dmwSec(_("Plan"), dmwTimeline(said.plan, DMWORK.chatOpen, () => { DMWORK.chatOpen = !DMWORK.chatOpen; draw(items, true); })), 1));
+      if (said.plan.length) body.appendChild(dmwIn(dmwSec(_("Plan"), dmwTimeline(said.plan, DMWORK.chatOpen, () => { DMWORK.chatOpen = !DMWORK.chatOpen; draw(items, true); }), wvPlanCount(said.plan)), 1));
       else if (items) {
         const steps = wvToolSteps(items.filter((it) => it && it.name !== "todo_write").slice(-12), S.busy, (it) => verb(String(it.name || "")));
         if (steps.length) body.appendChild(dmwIn(dmwSec(_("Latest steps"), dmwTimeline(steps, true, null)), 1));
@@ -502,10 +503,10 @@ function dmwChangesPage() {
     if (!n) return;
     const open = (c, i) => (c.path in DMWP.files ? DMWP.files[c.path] : n <= 2 && i === 0);
     const anyOpen = rows.some(open);
-    body.appendChild(dmwIn(dmwActs(dmwAct(anyOpen ? _("Fold all") : _("Show all"), () => {
+    const all = dmwAct(anyOpen ? _("Fold all") : _("Show all"), () => {
       for (const c of rows) DMWP.files[c.path] = !anyOpen;
       draw();
-    })), 1));
+    }, "is-quiet");
     const list = el("div", "dmw-files");
     rows.forEach((c, i) => {
       const isOpen = open(c, i);
@@ -514,7 +515,9 @@ function dmwChangesPage() {
       const h = el("button", "dmw-file-h");
       h.type = "button";
       h.setAttribute("aria-expanded", String(isOpen));
-      h.append(el("span", "dmw-st", c.status || "M"), el("span", "dmw-path", c.path), dmwPM(c.added, c.removed));
+      const st = el("span", "dmw-st", { added: "A", deleted: "D", modified: "M" }[c.status] || "M");
+      st.dataset.st = c.status || "modified";
+      h.append(st, el("span", "dmw-path", c.path), dmwPM(c.added, c.removed));
       h.addEventListener("click", () => { DMWP.files[c.path] = !isOpen; draw(); });
       const undo = dmwAct(_("Undo"), () => dmwUndo(c, draw), "is-undo");
       undo.setAttribute("aria-label", _("Undo {path}", { path: c.path }));
@@ -523,7 +526,7 @@ function dmwChangesPage() {
       if (isOpen) f.appendChild(c.binary ? el("p", "dmw-quiet", _("A binary file: there is no text to compare.")) : c.diff ? dmwDiff(c.diff) : el("p", "dmw-quiet", _("No difference to show.")));
       list.appendChild(f);
     });
-    body.appendChild(dmwIn(list, 2));
+    body.appendChild(dmwIn(dmwSec(_("Files"), list, all), 1));
   });
 }
 
@@ -559,7 +562,7 @@ function dmwContextPage() {
     }
     const st = S.status || {};
     const dl = el("dl", "dmw-facts");
-    for (const [k, v, mono] of [[_("Model"), st.model || _("none")], [_("Effort"), thinkText()], [_("Permission mode"), (MODES[st.mode] || [st.mode || ""])[0]],
+    for (const [k, v, mono] of [[_("Model"), st.model || _("none"), !!st.model], [_("Effort"), thinkText()], [_("Permission mode"), (MODES[st.mode] || [st.mode || ""])[0]],
       [_("Folder"), st.cwd || "", true], [_("Git branch"), st.branch || _("none"), true], [_("Session"), st.session || "", true]]) {
       dl.append(el("dt", "", k), el("dd", mono ? "is-mono" : "", v));
     }
