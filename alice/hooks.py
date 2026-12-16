@@ -160,7 +160,9 @@ def _save(hooks: list[Hook]) -> None:
     tmp.replace(p)
 
 
-def add_hook(event: str, command: str, matcher: str = "", timeout: float = 30.0, on_failure: str = "ignore") -> Hook:
+def add_hook(event: str, command: str, matcher: str = "", timeout: float = 30.0, on_failure: str = "ignore",
+             at: int | None = None) -> Hook:
+    """at: the place it goes, for a deleted hook put back by Undo (#1151): hooks run in this order."""
     if event not in EVENTS:
         raise ValueError(f"unknown event: {event} (events: {', '.join(EVENTS)})")
     if not command.strip():
@@ -172,7 +174,9 @@ def add_hook(event: str, command: str, matcher: str = "", timeout: float = 30.0,
             raise ValueError(f"matcher is not a valid regex: {e}") from e
     h = Hook(event, command.strip(), matcher.strip(), max(1.0, min(float(timeout), 600.0)),
              "block" if on_failure == "block" else "ignore")
-    _save(file_hooks() + [h])
+    rows = file_hooks()
+    i = len(rows) if at is None else max(0, min(int(at), len(rows)))
+    _save(rows[:i] + [h] + rows[i:])
     return h
 
 

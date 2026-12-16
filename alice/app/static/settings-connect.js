@@ -12,8 +12,7 @@ const SX_OTHER_KEYS = { "GITHUB_TOKEN": () => _("The git and GitHub tools: cloni
 SX_DRAW.connect = async () => {
   const [d0, a0, k0, s0] = await Promise.all([api("/api/connect"), api("/api/assistant"), api("/api/keys"), api("/api/setup")]);
   const d = d0 || {}, assistant = a0 || {}, keys = (k0 && k0.keys) || [], setup = s0 || {};
-  const page = sxPage(_("Services"), _("Connects services to ALICE. Keys stay in ~/.alice/.env; to add a new service, use ")
-    + _("~/.alice/connect/<name>.toml (in a terminal: alice connect <name> --new)."));
+  const page = sxPage(_("Services"), _("Connects services to ALICE. Keys stay in ~/.alice/.env; a service of your own is added at the bottom of this page."));
   for (const e of d.errors || []) page.appendChild(sxNote(e, "warn"));
   // a key in parts (an id and a secret) is one entry; the service names its first part
   const partsOf = (env) => keys.filter((x) => x.key === env || x.part_of === env);
@@ -63,8 +62,26 @@ SX_DRAW.connect = async () => {
       s.appendChild(sxKey(parts, what && !parts.every((p) => p.set) ? { sub: what() } : {}));
     }
   }
+  sxNewService(page);
   return page;
 };
+/* A service of your own (#1158, item 7: it used to be a command line): ALICE writes an empty
+   definition under ~/.alice/connect and opens it; it shows up above once it's filled in. */
+function sxNewService(page) {
+  const s = sxSection(page, _("Add a service"), _("Any service with an HTTP API. ALICE writes an empty definition and opens it; fill in its address and what it can do, and it shows up above with a place for its key."));
+  const name = sxField(_("A short name, e.g. weather"), "", { label: _("Service name"), mono: true });
+  const go = sxBtn(_("Create"), async () => {
+    const n = name.value.trim().toLowerCase();
+    if (!n) { name.focus(); return; }
+    const r = await api("/api/connect/new", { name: n });
+    if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return; }
+    name.value = "";
+    toast(r.opened === false ? _("Written to {path}; open it in an editor", { path: r.path })
+      : r.created ? _("{path} created and opened", { path: r.path }) : _("{path} was already there; opened it", { path: r.path }));
+    sxRedraw();
+  }, "p");
+  s.appendChild(sxLine(_("Add a service"), _("Small letters, digits, - and _; it becomes the file's name"), sxEntry(name, go), { stack: true }));
+}
 /* Google: the client steps until it's saved, then the Calendar and Drive connections and the Gmail accounts ALICE reads
    mail from (data: /api/setup's google, /api/assistant's gmail and google_ready). */
 function sxGoogle(page, g, lines, assistant, clientKey) {
@@ -92,8 +109,12 @@ function sxGoogle(page, g, lines, assistant, clientKey) {
   if (clientKey.length) gs.appendChild(sxKey(clientKey, { title: _("Google client"), sub: _("saved ✓") }));
   for (const it of lines) gs.appendChild(it);
   for (const a of assistant.gmail || []) {
-    const it = sxItem(_("Gmail: {account}", { account: a.account }), a.email || "", [sxBtn(_("Sign out"), () => api("/api/assistant/action", { action: "gmail_logout", account: a.account })
-      .then((x) => { if (x && x.ok) it.remove(); }), "q")], { dot: "ok" });
+    const it = sxItem(_("Gmail: {account}", { account: a.account }), a.email || "", [sxBtn(_("Sign out"), async () => {
+      if (!(await confirmDialog(_("Sign out of {account}?", { account: a.email || a.account }), _("ALICE stops reading this Gmail account. To use it again, sign in again in the browser."), _("Sign out")))) return;
+      const x = await api("/api/assistant/action", { action: "gmail_logout", account: a.account });
+      if (x && x.ok) it.remove();
+      else toast((x && x.error) || _("didn't work"));
+    }, "q")], { dot: "ok" });
     gs.appendChild(it);
   }
   const f = sxField(_("Account name, e.g. school"), "", { label: _("Add a Gmail account") });
@@ -166,8 +187,12 @@ function sxKey(parts, o) {
     get.title = k.url;
     acts.push(get);
   }
-  if (k.custom) acts.push(sxBtn(_("Remove"), () => api("/api/providers/remove", { name: k.provider })
-    .then((r) => { toast(r && r.ok ? _("{name} removed", { name: k.label }) : (r && r.error) || _("could not remove")); sxRedraw(); }), "d"));
+  if (k.custom) acts.push(sxBtn(_("Remove"), async () => {
+    if (!(await confirmDialog(_("Remove {name}?", { name: k.label }), _("Its address and key leave ALICE; to use it again, add it again."), _("Remove")))) return;
+    const r = await api("/api/providers/remove", { name: k.provider });
+    toast(r && r.ok ? _("{name} removed", { name: k.label }) : (r && r.error) || _("could not remove"));
+    sxRedraw();
+  }, "d"));
   const edit = sxBtn(all ? _("Change") : _("Add"), () => {
     form.hidden = !form.hidden;
     edit.setAttribute("aria-expanded", form.hidden ? "false" : "true");
@@ -190,11 +215,14 @@ function sxKey(parts, o) {
     const row = el("div", "sx-entry");
     if (many) row.appendChild(sxText("span", "sx-entry-l", p.field));
     row.appendChild(f);
-    if (p.source === "file") row.appendChild(sxBtn(_("Delete"), () => api("/api/keys/set", { key: p.key, value: "" }).then((r) => {
+    // a key isn't kept anywhere once deleted, so it asks first (#1151)
+    if (p.source === "file") row.appendChild(sxBtn(_("Delete"), async () => {
+      if (!(await confirmDialog(_("Delete the key?"), _("{name} is deleted from this computer; to use it again, paste it again.", { name: label(p) }), _("Delete")))) return;
+      const r = await api("/api/keys/set", { key: p.key, value: "" });
       if (!r || !r.ok) { toast((r && r.error) || _("could not save")); return; }
       toast(_("{name} deleted", { name: label(p) }));
       sxRedraw();
-    }), "d"));
+    }, "d"));
     inputs.push([p, f]);
     form.appendChild(row);
   }
@@ -232,8 +260,12 @@ function sxPool(k) {
         : label;
       const ex = x.index > 1 ? extra[x.index - 2] : null;
       const it = sxItem(x.preview, st + (x.uses ? " · " + _("{n} requests", { n: x.uses }) : ""), [
-        ex && ex.source === "file" && sxBtn(_("Delete"), () => api("/api/keys/set", { key: ex.key, value: "" })
-          .then((res) => { toast(res && res.ok ? _("key deleted") : (res && res.error) || _("could not delete")); sxRedraw(); }), "d"),
+        ex && ex.source === "file" && sxBtn(_("Delete"), async () => {
+          if (!(await confirmDialog(_("Delete the key?"), _("{name} is deleted from this computer; to use it again, paste it again.", { name: x.preview }), _("Delete")))) return;
+          const res = await api("/api/keys/set", { key: ex.key, value: "" });
+          toast(res && res.ok ? _("key deleted") : (res && res.error) || _("could not delete"));
+          sxRedraw();
+        }, "d"),
       ], { mono: true, dot: x.state === "ready" ? "ok" : x.state === "off" ? "bad" : "warn" });
       if (x.error && x.state === "off") it.title = x.error;
       box.appendChild(it);
@@ -575,7 +607,24 @@ async function sxPhoneBridge(box) {
     sxCode(ph.url || ""),
     sxText("p", "", app.available ? _("Android app {version} is ready on the computer. When a new version comes out, the app on the phone updates itself.", { version: app.version_name })
       : _("The Android app hasn't downloaded to the computer yet") + (app.error ? ` (${app.error})` : "") + _(". It downloads by itself once it's built on GitHub.")));
-  if (!ph.qr_lib) info.appendChild(sxText("p", "", _("For the QR code: pip install qrcode")));
+  // the QR code's package installs here, as on Core, not with a pip command (#1158, item 7)
+  if (!ph.qr_lib) {
+    const get = sxBtn(_("Install the QR code package"), async () => {
+      const r = await api("/api/system/action", { action: "install", name: "qrcode" });
+      if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return; }
+      toast(_("installing {name}", { name: "qrcode" }));
+      // the install runs in the background: the page redraws once Core isn't busy any more
+      sxPoll(get, async () => {
+        const st = await api("/api/system");
+        if (st && st.core && st.core.busy) return true;
+        const last = (st && st.installed) || {};
+        toast(last.ok ? _("{name} installed", { name: "qrcode" }) : _("Could not install {name}: {error}", { name: "qrcode", error: last.error || _("unknown error") }));
+        again();
+        return false;
+      }, 2000);
+    });
+    info.appendChild(sxLine(_("No QR code yet"), _("The QR code needs a small package; until then, type the address above on the phone."), get, { stack: true }));
+  }
   info.appendChild(sxActions(sxBtn(_("New key"), () => sxSetup("phone_new_token").then(sxDone(_("the old address no longer works"))).then(again))));
   q0.appendChild(info);
   ps.appendChild(q0);

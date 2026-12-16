@@ -190,6 +190,19 @@ function sxNumber(presets, value, onPick, o) {
   wrap.append(opts, field);
   return wrap;
 }
+// One delete rule (#1151): what can be put back goes at once and the toast offers Undo, which sends back to path what
+// the server handed out (r.undo) to put it in its place; what can't be put back asks first with confirmDialog.
+// again: what redraws the list afterwards, the page by default.
+function sxGone(msg, path, undo, again) {
+  toast(msg, undo && {
+    label: _("Undo"),
+    run: async () => {
+      const r = await api(path, undo);
+      toast(r && r.ok !== false ? _("Put back") : (r && r.error) || _("Couldn't put it back"));
+      (again || sxRedraw)();
+    },
+  });
+}
 // A button. kind: "p" the one thing to do, "d" takes something away, "q" quiet (a word that acts).
 function sxBtn(label, onClick, kind) {
   const b = sxText("button", "sx-btn" + (kind ? " is-" + kind : ""), label);

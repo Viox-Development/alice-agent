@@ -655,7 +655,7 @@ async function send() {
   const images = S.images.slice(), files = S.files.slice();
   // A message sent while working is passed to the work (ALICE sees it at the next step); it doesn't wait for the end.
   const r = await api("/api/send", { text, images, files, sid: S.sid });
-  if (!r.ok) { toast(r.error || _("could not send")); return; }
+  if (!r || !r.ok) { toast((r && r.error) || _("could not send")); return; }
   ta.value = "";
   autosize(ta);
   S.images = [];
@@ -753,7 +753,7 @@ function historySheet() {
       o.addEventListener("click", async () => {
         closeSheet();
         const r = await api("/api/resume", { id: s.id, detached: true });
-        if (!r.ok) return toast(r.error || _("could not open"));
+        if (!r || !r.ok) return toast((r && r.error) || _("could not open"));
         setSid(r.sid);
         applyStatus(r);
         loadHistory();
@@ -774,7 +774,7 @@ async function sessionMenu(s) {
   if (v === "pin") { await api("/api/session/pin", { id: s.id, pinned: !s.pinned }); loadSessions(); }
   if (v === "del" && await confirmSheet(_("Delete the chat?"), _("\"{title}\" will be deleted from history permanently.", { title: s.title || _("(empty)") }), _("Delete"), true)) {
     const r = await api("/api/session/delete", { id: s.id });
-    if (r.ok === false) return toast(r.error || _("could not delete"));
+    if (!r || r.ok === false) return toast((r && r.error) || _("could not delete"));
     if (s.id === S.sid) newChat(); else loadSessions();
   }
 }
@@ -903,7 +903,7 @@ async function transcribeAndSend(blob) {
   toast(_("Transcribing…"));
   const b64 = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.readAsDataURL(blob); });
   const r = await api("/api/transcribe", { audio: b64, mime: blob.type || "audio/webm" });
-  if (!r.ok || !r.text) return toast(r.error || _("Couldn't make out the audio"));
+  if (!r || !r.ok || !r.text) return toast((r && r.error) || _("Couldn't make out the audio"));
   putAndSend(r.text);
 }
 function putAndSend(text) {
@@ -989,7 +989,7 @@ function askBox(pid, q) {
     const t = inp.value.trim();
     if (!t) return;
     const r = await api("/api/project/action", { id: pid, action: "answer", name: q.id, text: t });
-    if (!r.ok) return toast(r.error || _("failed"));
+    if (!r || !r.ok) return toast((r && r.error) || _("failed"));
     toast(_("Answer sent"));
     loadProjects();
   };
@@ -1012,7 +1012,7 @@ function newProject() {
       go.disabled = true;
       const r = await api("/api/project/create", { goal, review: true });
       closeSheet();
-      if (!r.ok) return toast(r.error || _("could not start"));
+      if (!r || !r.ok) return toast((r && r.error) || _("could not start"));
       toast(_("Project started"));
       await loadProjects();
       const p = S.projects.find((x) => x.id === r.id);
@@ -1067,7 +1067,7 @@ function openProject(p) {
 }
 async function projAct(id, action, name, text) {
   const r = await api("/api/project/action", { id, action, name, text: text || "" });
-  if (!r.ok) { toast(r.error || _("failed")); return false; }
+  if (!r || !r.ok) { toast((r && r.error) || _("failed")); return false; }
   if (r.note && !["send", "answer"].includes(action)) toast(r.note);
   const top = STACK.proj[STACK.proj.length - 1];
   if (top && top.refresh) top.refresh();
@@ -1211,7 +1211,7 @@ function renderPc() {
 }
 async function remote(action, extra) {
   const r = await api("/api/remote/action", Object.assign({ action }, extra || {}));
-  if (!r.ok) { toast(r.error || _("failed")); return false; }
+  if (!r || !r.ok) { toast((r && r.error) || _("failed")); return false; }
   if (r.text && r.text !== _("ok")) toast(r.text);  // a plain "ok" needs no toast
   return true;
 }
@@ -1221,7 +1221,7 @@ async function pcModeSheet() {
     [["auto", _("Automatic")], ["normal", _("Normal")], ["dev", _("Development")], ["flight", _("Flight"), _("Talks only about the flight")], ["quiet", _("Quiet"), _("Notifications are muted")]], cur);
   if (!v) return;
   const r = await api("/api/system/action", { action: "mode", mode: v });
-  if (r.ok === false) toast(r.error || _("the mode didn't change"));
+  if (!r || r.ok === false) toast((r && r.error) || _("the mode didn't change"));
   setTimeout(refreshPc, 500);
 }
 function spark(svgEl, vals, cls) {
@@ -1237,7 +1237,7 @@ function spark(svgEl, vals, cls) {
 }
 async function refreshPc() {
   const s = await api("/api/remote/status");
-  if (s.ok === false) return;
+  if (!s || s.ok === false) return;
   S.remote = s;
   const name = $("#pcName");
   if (name) name.textContent = s.host || _("Computer");
@@ -1541,7 +1541,7 @@ async function drawPending(body) {
       txt.textContent = send ? _("I'll send this:") : (PERM_TEXT[p.name] || _("I want to do this:"));
       box.append(txt, el("code", "", p.summary || p.name));
       const acts = el("div", "acts");
-      const answer = async (a) => { box.classList.add("done"); const r = await api("/api/permission", { id: p.id, answer: a }); if (r.ok === false) toast(r.error || _("failed")); dropPending(p.id); };
+      const answer = async (a) => { box.classList.add("done"); const r = await api("/api/permission", { id: p.id, answer: a }); if (!r || r.ok === false) toast((r && r.error) || _("failed")); dropPending(p.id); };
       acts.append(btn("go", send ? _("Send") : _("Allow"), () => answer("y")), btn("no", _("Deny"), () => answer("n")));
       if (!send && p.risk !== "danger") acts.appendChild(btn("more", _("Always in this session ›"), () => answer("a")));
       box.appendChild(acts);
@@ -1561,7 +1561,7 @@ async function drawPending(body) {
         const t = inp.value.trim();
         if (!t) return;
         const r = await api("/api/project/action", { id: p.id, action: "answer", name: q.id, text: t });
-        if (!r.ok) return toast(r.error || _("failed"));
+        if (!r || !r.ok) return toast((r && r.error) || _("failed"));
         box.classList.add("done");
         loadProjects();
       });
@@ -1574,7 +1574,7 @@ async function drawPending(body) {
 }
 async function drawEvents(body, warnOnly) {
   const s = await api("/api/remote/status");
-  if (s.ok === false) return;
+  if (!s || s.ok === false) return;
   S.remote = s;
   const evs = (s.events || []).filter((e) => !warnOnly || e.severity === "warn" || e.severity === "critical");
   body.replaceChildren();
@@ -2353,7 +2353,7 @@ connect();
 (async () => {
   const st = await api("/api/state");
   if (st && st.session !== undefined) applyStatus(st);
-  await Promise.all([loadSessions(), loadProjects(), api("/api/remote/status").then((r) => { if (r.ok !== false) S.remote = r; })]);
+  await Promise.all([loadSessions(), loadProjects(), api("/api/remote/status").then((r) => { if (r && r.ok !== false) S.remote = r; })]);
   let saved = "chat";
   try { saved = localStorage.getItem("alice-tab") || "chat"; } catch (e) { /* private window */ }
   // If opened from a notification (like #bell), that tab.
