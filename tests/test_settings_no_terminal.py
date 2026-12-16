@@ -27,7 +27,7 @@ def test_no_settings_page_sends_you_to_a_terminal():
 def test_a_new_service_definition_is_written_once(tmp_path, monkeypatch):
     monkeypatch.setattr(mf, "user_dir", lambda: tmp_path / "connect")
     p = ccli.new_definition("weather")
-    assert p == tmp_path / "connect" / "weather.toml"
+    assert p == (tmp_path / "connect" / "weather.toml").resolve()  # resolved: /var is /private/var on macOS
     text = p.read_text(encoding="utf-8")
     assert 'name = "weather"' in text and 'env = "WEATHER_API_KEY"' in text
     p.write_text("mine", encoding="utf-8")
@@ -42,6 +42,14 @@ def test_a_name_that_isnt_a_plain_word_is_refused(tmp_path, monkeypatch, name):
     with pytest.raises(ValueError):
         ccli.new_definition(name)
     assert not (tmp_path / "connect").exists() or not any((tmp_path / "connect").iterdir())
+
+
+def test_the_folder_check_holds_even_if_the_name_check_lets_a_path_through(tmp_path, monkeypatch):
+    monkeypatch.setattr(mf, "user_dir", lambda: tmp_path / "connect")
+    monkeypatch.setattr(ccli, "NAME", re.compile(r".*"))
+    with pytest.raises(ValueError):
+        ccli.new_definition("../evil")
+    assert not (tmp_path / "evil.toml").exists()
 
 
 def test_the_command_line_still_makes_one(tmp_path, monkeypatch):

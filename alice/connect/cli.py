@@ -54,7 +54,12 @@ def new_definition(name: str) -> Path:
         raise ValueError(_("the name may only use small letters, digits, - and _ (e.g. weather)"))
     d = mf.user_dir()
     d.mkdir(parents=True, exist_ok=True)
-    p = d / f"{name}.toml"
+    # the name check already keeps it a plain word; resolving and checking the folder says so to a reader (and
+    # to CodeQL) without trusting the regex alone
+    root = os.path.realpath(d)
+    p = Path(os.path.realpath(os.path.join(root, f"{name}.toml")))
+    if not str(p).startswith(root + os.sep):
+        raise ValueError(_("the name may only use small letters, digits, - and _ (e.g. weather)"))
     if p.exists():
         raise FileExistsError(str(p))
     env = re.sub(r"[^A-Z0-9_]", "_", name.upper())
