@@ -12,7 +12,7 @@ import java.net.UnknownHostException;
 
 import org.junit.Test;
 
-/** The self-update's decisions (#1102). Plain JVM: `./gradlew testReleaseUnitTest`. */
+/** The self-update's decisions (#1102). Plain JVM: `./gradlew testDebugUnitTest`. */
 public class UpdateFlowTest {
     @Test
     public void computerFirstWhenItHasTheNewVersion() {

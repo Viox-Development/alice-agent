@@ -270,7 +270,8 @@ def read_part(range_header: str | None) -> tuple[int, bytes, dict[str, str]] | N
     except OSError:
         return None
     size = len(data)
-    m = re.fullmatch(r"\s*bytes=(\d+)-(\d*)\s*", range_header or "")
+    # Strip first and keep the pattern free of repeats around the header: it comes from the network.
+    m = re.fullmatch(r"bytes=(\d{1,15})-(\d{0,15})", (range_header or "")[:64].strip())
     if not m:
         return 200, data, {"Accept-Ranges": "bytes"}
     start = int(m.group(1))
