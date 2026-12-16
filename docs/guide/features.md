@@ -87,6 +87,11 @@ description: Make a Windows build of a Unity project without opening the editor
 2. Run Unity.exe with `-batchmode -quit -projectPath <path> -buildWindows64Player <output>`...
 ```
 
+Settings → Tools → Skills and subagents does the same without the file: New skill and New subagent add one, Edit
+changes one, and each has an on/off switch. One that is off stays on disk but ALICE doesn't see it (the list is kept
+in `~/.alice/skills-off.json`). A skill from the memory vault or a project's `.claude` folder isn't changed in place:
+saving writes your own copy, which wins.
+
 ## Custom subagents
 
 `~/.alice/agents/reviewer.md`:
