@@ -33,7 +33,7 @@ its theme tokens (`--cds-*`) the colours follow them, so ALICE's screens match t
 | Space | `--at-s-1` 4 … `--at-s-6` 28 | A 4px step: 8 inside a row, 12 between a row's parts, 22 between parts of a page. |
 | Type | `--at-font`, `--at-font-serif`, `--at-font-mono`, `--at-fs-display` 24, `--at-fs-head` 17, `--at-fs-row` 15, `--at-fs-body` 14, `--at-fs-small` 13, `--at-fs-tiny` 12 | The serif is only for display titles. Rows are 15px, their description 13px. |
 | Controls | `--at-h-control` 36, `--at-h-row` 56 | A button's height; a row's least height (big enough for a finger). |
-| Motion | `--at-ease`, `--at-spring`, `--at-ease-in`, `--at-fast` .15s, `--at-base` .24s, `--at-slow` .36s, `--at-out` .18s, `--at-step` 35ms | See Motion below. |
+| Motion | `--at-ease`, `--at-spring`, `--at-ease-in`, `--at-fast` .15s, `--at-base` .24s, `--at-slow` .36s, `--at-out` .18s, `--at-step` 35ms, `--at-from` 24px | See Motion below. |
 
 ### Tints
 
@@ -99,6 +99,7 @@ loops and never makes anyone wait (a placeholder's shimmer is the only thing tha
 | `--at-slow` | .36s | Parts of a page rising in. |
 | `--at-out` | .18s | Anything leaving. Leaving is quicker than arriving. |
 | `--at-step` | 35ms | The gap between parts that follow one another. |
+| `--at-from` | 24px | Where a slide starts; set it to -24px on something that lives on the left. |
 | `--at-ease` | settle | Arriving and moving (Create's curve). |
 | `--at-spring` | overshoot | Small things that pop: a chip, a badge, a knob. |
 | `--at-ease-in` | accelerate | Leaving. |
@@ -133,7 +134,7 @@ is used, so screens don't all open the same way. Ask where the thing comes from 
 | A list of rows to scan | the rows follow one another (`.at-stagger`), the newest or most urgent first | Tasks, a settings page |
 | A grid of cards or files | the cards grow into place one after another (`.at-stagger.is-grow`) | Create's tiles |
 | A page that opens with a hero or a big choice | the hero rises, then its parts follow (`.at-in` with `--i`) | Create, Computer |
-| A panel or a page pushed over another | it slides in from the side it lives on (`is-slide`) | a detail page, the side pane |
+| A panel or a page pushed over another | it slides in from the side it lives on (`is-slide`; from the right, or set `--at-from: -24px` on something that lives on the left) | a detail page, the side pane |
 | A whole view swapped by a tab | it only fades (`is-fade`); its own parts bring the movement | the phone's tabs |
 | A conversation | each new message rises from where it was sent; switching chats only fades | Chat |
 | A picture, a preview | it grows in once it has loaded (`.at-reveal`, `is-grow`) | the photo viewer, thumbnails |

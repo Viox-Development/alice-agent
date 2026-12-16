@@ -80,7 +80,7 @@
   --at-base: .24s;
   --at-slow: .36s;
   --at-out: .18s;
-  --at-step: 35ms;
+  --at-step: 35ms; --at-from: 24px;
 }
 :root[data-mode="dark"] {
   --at-line: var(--cds-border-line-muted, rgba(255, 255, 255, .1));
@@ -280,7 +280,7 @@ textarea.at-field { height: auto; min-height: 80px; padding: 10px 12px; resize: 
 
 @keyframes at-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @keyframes at-pop { from { opacity: 0; transform: scale(.86); } to { opacity: 1; transform: none; } }
-@keyframes at-slide { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
+@keyframes at-slide { from { opacity: 0; transform: translateX(var(--at-from)); } to { opacity: 1; transform: none; } }
 @keyframes at-grow { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: none; } }
 @keyframes at-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes at-fade-out { from { opacity: 1; } to { opacity: 0; } }
