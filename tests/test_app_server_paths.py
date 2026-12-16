@@ -969,6 +969,18 @@ def test_unknown_thinking_level_is_400(app):
     _, client = app
     r = client.post("/api/thinking", json={"level": "galaxy"})
     assert r.status_code == 400 and "galaxy" not in r.json()["error"]
+    assert client.post("/api/thinking", json={"mode": "sideways"}).status_code == 400
+    assert client.post("/api/thinking", json={"effort": "turbo"}).status_code == 400
+
+
+def test_thinking_and_effort_are_set_one_axis_at_a_time(app):
+    state, client = app
+    client.post("/api/thinking", json={"level": "medium"})
+    assert client.post("/api/thinking", json={"mode": "on"}).json()["thinking"] == "on+medium"
+    assert client.post("/api/thinking", json={"effort": "high"}).json()["thinking"] == "on+high"
+    assert client.post("/api/thinking", json={"mode": "default"}).json()["thinking"] == "high"
+    assert client.post("/api/thinking", json={"effort": "default"}).json()["thinking"] == "default"
+    assert state.chat.router.thinking_overrides["brain"] == "default"
 
 
 # -- chats on disk --------------------------------------------------------------------------------------------------

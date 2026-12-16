@@ -37,7 +37,7 @@ from alice.config import Config, ProviderConfig, alice_home
 from alice.i18n import _
 from alice.notes import Note
 from alice.mediatype import fix_messages, is_type_mismatch
-from alice.providers import context, menu, ranking, thinking
+from alice.providers import context, menu, ranking, reasoning_caps, thinking
 from alice.providers.anthropic_api import THINKING_KEY
 from alice.providers.chatgpt import make_client
 from alice.providers.openai_compat import (ChatResult, OpenAICompatProvider, ProviderError, StreamCancelled,
@@ -1200,9 +1200,11 @@ class Router:
                 # If the model lacks the selected level, use the nearest supported one (survives a model switch).
                 # Thinking rules follow the API format, not the provider's name: a second Claude endpoint
                 # ([providers.cliproxy-claude] kind = "anthropic") speaks output_config.effort like the Claude API.
-                tp = "anthropic" if pc.kind == "anthropic" else p
-                level = thinking.fit(self.thinking_level(role), thinking.levels_for(tp, model)[0])
-                think = {} if ref in self.no_thinking else thinking.params(tp, model, level)
+                # Capabilities are detected per model (reasoning_caps.py); the first request to a model waits a moment
+                # for them, so a local template that thinks at "high" by default never gets a request without them.
+                rcaps = reasoning_caps.caps(self, ref, wait=2.0)
+                think = ({} if ref in self.no_thinking
+                         else thinking.request_fields(rcaps, *thinking.resolve(rcaps, self.thinking_level(role))))
                 extra = {**think, **(self.config.model_extra(ref) or {})}  # hand-written model settings come first
                 if gemini_extra and is_gemini(pc):  # e.g. reasoning_effort: only settings Gemini understands
                     extra.update(gemini_extra)
@@ -1515,6 +1517,6 @@ class ChatRouter(Router):
             elif not model:
                 self.role_overrides.pop("brain", None)  # Automatic was picked in this chat
         level = str(saved.get("thinking") or "")
-        if level in thinking.LEVELS:
+        if level and thinking.valid(level):
             self.thinking_overrides["brain"] = level
         self.ultracode = bool(saved.get("ultracode"))

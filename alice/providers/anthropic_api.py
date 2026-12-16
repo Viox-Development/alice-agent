@@ -436,7 +436,13 @@ class AnthropicProvider:
         ttl = str((extra or {}).get("_cache_ttl") or "5m")
         mode = str((extra or {}).get("_cache_mode") or "write")
         mark_cache(kw, ttl=ttl if ttl in ("5m", "1h") else "5m", mode=mode if mode in CACHE_MODES else "write")
-        if not model.startswith(("claude-3", "claude-haiku-4")):
+        if model.startswith(("claude-3", "claude-haiku-4")):
+            pass
+        elif isinstance(th := (extra or {}).get("thinking"), dict) and th.get("type") == "disabled":
+            # Thinking switched off by the user; output_config.effort below still sets how thorough the answer is.
+            # Accepted mid tool loop too (checked 2026-12-16): earlier thinking blocks in the history are ignored.
+            kw["thinking"] = {"type": "disabled"}
+        else:
             kw["thinking"] = {"type": "adaptive", "display": "summarized"}
             if self._binding and any(b["type"].endswith("thinking") for m in msgs if m["role"] == "assistant"
                                      for b in m["content"]):

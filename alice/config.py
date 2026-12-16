@@ -509,9 +509,11 @@ hotkey = "<ctrl>+<alt>+a"
 region_hotkey = "<ctrl>+<alt>+s"
 clipboard_hotkey = "<ctrl>+<alt>+c"
 
-# Thinking (reasoning) level per role: off | low | medium | high | default (leave it to the model).
-# Converted to each provider's own setting (Gemini, Groq, OpenRouter, NVIDIA, Ollama); a model that doesn't know it
-# runs without it. Temporarily in a chat: /think off, /think brain medium
+# Thinking and effort per role. Thinking: off | auto | on; effort: low | medium | high | xhigh | max. Write one
+# ("off", "medium") or both joined with "+" ("on+high", "off+low": on Claude effort still counts with thinking off);
+# "default" leaves it to the model. A lone effort keeps the model's own thinking mode (adaptive on Claude, off on a
+# local llama.cpp model). What each model accepts is detected (~/.alice/reasoning-caps.json) and the nearest
+# supported value is sent. Temporarily in a chat: /think off, /think brain on+high
 [thinking]
 default = "low"
 fast = "off"
