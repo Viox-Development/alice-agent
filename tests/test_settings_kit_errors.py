@@ -58,7 +58,7 @@ def test_the_server_sends_the_reason_and_the_window_shows_it():
     assert '_("one of: {choices}", choices="auto, notify, off")' in server
     assert "(r && r.error) || _(\"could not save\")" in src("settings-alice.js")
     auto = (ROOT / "alice" / "app" / "automations.py").read_text(encoding="utf-8")
-    assert auto.count('_("no such rule")') == 2 and '_("no such task")' in auto
+    assert auto.count('_("no such rule")') == 3 and '_("no such task")' in auto
 
 
 # ------------------------------------------------------------------ #1144: a choice that failed comes back

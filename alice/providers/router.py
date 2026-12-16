@@ -339,6 +339,36 @@ class UsageTracker:
     def today(self) -> dict[str, Any]:
         return self.data.get(date.today().isoformat(), {})
 
+    def _rows(self, n: int) -> list[tuple[str, dict[str, Any]]]:
+        """(day, {model: row}) for the last n days, today last. A day or a row that isn't an object (a file edited by
+        hand) is skipped, a field that isn't a number counts as 0: Settings → Usage must still open."""
+        out = []
+        for i in range(n - 1, -1, -1):
+            key = (date.today() - timedelta(days=i)).isoformat()
+            day = self.data.get(key)
+            out.append((key, {m: r for m, r in day.items() if isinstance(r, dict)} if isinstance(day, dict) else {}))
+        return out
+
+    def period(self, n: int) -> dict[str, Any]:
+        """Each model's rows of the last n days added up (Settings → Usage, this week; #1158)."""
+        out: dict[str, dict[str, int]] = {}
+        for _day, models in self._rows(n):
+            for ref, row in models.items():
+                acc = out.setdefault(ref, {})
+                for k, v in row.items():
+                    acc[k] = acc.get(k, 0) + _count(v)
+        return out
+
+    def days(self, n: int) -> list[dict[str, Any]]:
+        """One line per day for the last n days, oldest first: requests, errors and tokens over every model."""
+        fields = ("requests", "errors", "prompt_tokens", "completion_tokens")
+        return [{"day": key, **{f: sum(_count(r.get(f)) for r in models.values()) for f in fields}}
+                for key, models in self._rows(n)]
+
+
+def _count(v: Any) -> int:
+    return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+
 
 class Router:
     def __init__(

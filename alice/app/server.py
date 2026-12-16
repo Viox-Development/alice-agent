@@ -3703,7 +3703,10 @@ def make_handler(state: AppState):
                     return self._json({"ok": False, "error": str(e)}, 404)
             if u.path == "/api/usage":
                 # Session breakdown (Usage Breakdown dialog) + today's request count per model (Settings > Usage).
-                return self._json({**state.agent.usage_breakdown(), "today": state.router.usage.today()})
+                # and this week's, model by model and day by day (#1158)
+                usage = state.router.usage
+                return self._json({**state.agent.usage_breakdown(), "today": usage.today(), "week": usage.period(7),
+                                   "days": usage.days(7)})
             if u.path == "/api/prs":
                 return self._json(state.pr_panel(force=(q.get("force") or [""])[0] == "1"))
             if u.path == "/api/procs":

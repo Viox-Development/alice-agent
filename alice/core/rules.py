@@ -209,6 +209,17 @@ class RuleSet:
     def get(self, rule_id: str) -> Rule | None:
         return next((r for r in self.rules if r.id == rule_id), None)
 
+    def replace(self, rule_id: str, rule: Rule) -> Rule | None:
+        """An edited rule (#1158): the new reading takes the old one's place, id, owner and on/off. None if gone."""
+        i = next((i for i, r in enumerate(self.rules) if r.id == rule_id), None)
+        if i is None:
+            return None
+        old = self.rules[i]
+        rule.id, rule.enabled, rule.host, rule.account = old.id, old.enabled, old.host, old.account
+        self.rules[i] = rule
+        self.save()
+        return rule
+
     def remove(self, rule_id: str) -> bool:
         before = len(self.rules)
         self.rules = [r for r in self.rules if r.id != rule_id]
