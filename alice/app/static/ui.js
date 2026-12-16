@@ -2705,10 +2705,168 @@ function connectPane(pane, data) {
   for (const a of d.actions || []) pane.appendChild(el("div", "list-row" + (a.outcome === "sent" ? "" : " warn"), a.text));
 }
 
+/* Settings > Account: this PC's ALICE account (#1054). Sign up or in to an ALICE server, approve new devices with the
+   code and fingerprint they show, remove one, and keep the recovery code. The crypto runs in ALICE on this PC
+   (alice/account/client.py); this page only asks for what a person has to type. */
+function acctField(label, type, value) {
+  const f = el("input", "acct-in");
+  f.type = type || "text";
+  f.value = value || "";
+  f.placeholder = label;
+  f.setAttribute("aria-label", label);
+  f.autocomplete = type === "password" ? "current-password" : "off";
+  f.spellcheck = false;
+  return f;
+}
+function acctShowCode(title, text, code) {
+  // The recovery code is shown once, here: nothing else on the PC keeps it.
+  showDialog((d) => {
+    d.append(el("h2", "", title), el("p", "", text), el("pre", "acct-code mono", code));
+    const row = el("div", "row");
+    const copy = el("button", "btn", _("Copy"));
+    copy.addEventListener("click", () => navigator.clipboard.writeText(code).then(() => toast(_("Copied"))));
+    const ok = el("button", "btn primary", _("I wrote it down"));
+    ok.addEventListener("click", closeDialog);
+    row.append(copy, ok);
+    d.appendChild(row);
+  });
+}
+async function acctAct(action, body) {
+  const r = await api("/api/account/action", Object.assign({ action: action }, body || {}));
+  if (r && r.recovery_code && !r.ok) {
+    acctShowCode(_("New recovery code"), _("Removing the device stopped halfway, but this new recovery code is already the only one that works. Write it down, then try again."), r.recovery_code);
+  } else if (!r || !r.ok) {
+    toast((r && r.error) || _("didn't work"));
+  }
+  return r || { ok: false };
+}
+async function accountPane(pane, data) {
+  const d = data || {};
+  pane.append(el("h2", "", _("ALICE account")),
+    el("p", "", _("One account for this PC, your phone and ALICE in the cloud. Secrets are encrypted on your devices; the server only stores what it can't read, except the cloud vault that cloud chats need.")));
+  if (!d.ok) { pane.appendChild(el("div", "list-row warn", d.error || _("didn't work"))); return; }
+  const redraw = () => showSettings("account");
+  if (!d.signed_in) {
+    let mode = "in";
+    const box = el("div", "acct-form");
+    const url = acctField(_("Server address (https://...)"), "url", d.url || "");
+    const name = acctField(_("User name"));
+    const pw = acctField(_("Password"), "password");
+    const totp = acctField(_("6-digit code from your authenticator app"));
+    totp.inputMode = "numeric";
+    const setup = el("div", "acct-totp");
+    const draw = () => {
+      box.replaceChildren(setRow(_("Server"), _("The ALICE server you run, or 127.0.0.1 for a test"), url), setRow(_("User name"), "", name),
+        setRow(_("Password"), mode === "up" ? _("At least 12 characters") : "", pw));
+      if (mode === "up") {
+        pw.autocomplete = "new-password";
+        const get = el("button", "btn", _("Set up the authenticator"));
+        get.addEventListener("click", async () => {
+          const r = await acctAct("totp", { url: url.value, name: name.value });
+          if (!r.ok) return;
+          setup.replaceChildren(el("p", "", _("Scan this with an authenticator app (or type the key), then enter the code it shows.")));
+          if (r.qr) { const q = el("div", "acct-qr"); q.innerHTML = r.qr; setup.appendChild(q); }
+          setup.appendChild(el("pre", "acct-code mono", r.secret));
+        });
+        box.append(setRow(_("Second step"), _("A code from an app on your phone is asked at every sign-in"), get), setup);
+      }
+      box.appendChild(setRow(_("Code"), "", totp));
+      const go = el("button", "btn primary", mode === "up" ? _("Create account") : _("Sign in"));
+      go.addEventListener("click", async () => {
+        go.disabled = true;
+        const r = await acctAct(mode === "up" ? "sign_up" : "sign_in", { url: url.value, name: name.value, password: pw.value, totp: totp.value });
+        go.disabled = false;
+        if (!r.ok) return;
+        pw.value = "";
+        if (r.recovery_code) {
+          acctShowCode(_("Your recovery code"), _("If you lose every device, this code is the only way back into your vaults. Write it on paper and keep it somewhere safe. ALICE won't show it again."), r.recovery_code);
+        }
+        redraw();
+      });
+      const row = el("div", "row");
+      row.appendChild(go);
+      box.appendChild(row);
+    };
+    pane.append(segmented([["in", _("Sign in")], ["up", _("Create account")]], mode, (v) => { mode = v; setup.replaceChildren(); draw(); }), box);
+    draw();
+    return;
+  }
+  pane.append(
+    setRow(_("Server"), d.url, (() => { const b = el("button", "btn", _("Sign out")); b.addEventListener("click", async () => {
+      if (await confirmDialog(_("Sign out?"), _("This PC stays in the account's device list until you remove it from another device."), _("Sign out"))) {
+        await acctAct("sign_out"); redraw();
+      } }); return b; })()),
+    setRow(_("This PC"), _("{name} · fingerprint {fp}", { name: d.name, fp: d.fingerprint }), el("span")),
+  );
+  if (d.state === "pending") {
+    pane.appendChild(el("div", "sec", _("Waiting for approval")));
+    const r = await acctAct("approval_code");
+    if (r.ok) {
+      pane.append(el("p", "", _("On a device that is already in the account, open Account, choose this PC and enter this code. Check that the fingerprint it shows is the same as here.")),
+        el("pre", "acct-code mono", r.code + "\n" + r.fingerprint));
+    }
+    const check = el("button", "btn primary", _("I approved it"));
+    check.addEventListener("click", async () => { const c = await acctAct("check"); if (c.ok && c.state === "pending") toast(_("Not approved yet")); else redraw(); });
+    const rc = acctField(_("Recovery code"));
+    const use = el("button", "btn", _("Use the recovery code"));
+    use.addEventListener("click", async () => { const c = await acctAct("recover", { recovery_code: rc.value }); if (c.ok) redraw(); });
+    const useRow = el("div", "row");
+    useRow.appendChild(use);
+    pane.append(setRow(_("Approved elsewhere?"), "", check),
+      setRow(_("No other device?"), _("The recovery code approves this PC instead"), rc), useRow);
+    return;
+  }
+  pane.appendChild(el("div", "sec", _("Devices")));
+  const list = el("div");
+  pane.appendChild(list);
+  const r = await acctAct("devices");
+  for (const x of (r.devices || [])) {
+    const row = el("div", "list-row" + (x.state === "pending" ? " warn" : ""));
+    const l = el("span", "l");
+    l.append(el("b", "", (x.name || x.kind) + (x.this ? _(" (this PC)") : "")),
+      el("small", "", " " + (x.state === "pending" ? _("waiting for approval") : x.kind) + " · " + x.fingerprint));
+    row.appendChild(l);
+    if (x.state === "pending") {
+      const ok = el("button", "btn primary", _("Approve"));
+      ok.addEventListener("click", () => showDialog((dd) => {
+        const code = acctField(_("Code shown on the new device"));
+        const fp = acctField(_("Fingerprint shown on the new device"));
+        dd.append(el("h2", "", _("Approve {name}?", { name: x.name || x.kind })),
+          el("p", "", _("Only approve a device you are holding. Type the code and the fingerprint it shows; ALICE checks the fingerprint against the device's keys.")), code, fp);
+        const b = el("div", "row"), no = el("button", "btn", _("Cancel")), yes = el("button", "btn accent", _("Approve"));
+        no.addEventListener("click", closeDialog);
+        yes.addEventListener("click", async () => { const a = await acctAct("approve", { device: x.id, code: code.value, fingerprint: fp.value }); if (a.ok) { closeDialog(); toast(_("Approved")); redraw(); } });
+        b.append(no, yes);
+        dd.appendChild(b);
+      }));
+      row.appendChild(ok);
+    }
+    if (!x.this) {
+      const rm = el("button", "btn", _("Remove"));
+      rm.addEventListener("click", async () => {
+        if (!await confirmDialog(_("Remove {name}?", { name: x.name || x.kind }), _("It loses access at once, and the vaults move to new keys. That also gives you a new recovery code."), _("Remove"))) return;
+        const a = await acctAct("revoke", { device: x.id });
+        if (!a.ok) return;
+        if (a.recovery_code) acctShowCode(_("New recovery code"), _("The old recovery code no longer works. Write this one down."), a.recovery_code);
+        redraw();
+      });
+      row.appendChild(rm);
+    }
+    list.appendChild(row);
+  }
+  const nr = el("button", "btn", _("New recovery code"));
+  nr.addEventListener("click", async () => {
+    if (!await confirmDialog(_("Make a new recovery code?"), _("The old code stops working at once."), _("Make a new one"))) return;
+    const a = await acctAct("new_recovery");
+    if (a.ok) acctShowCode(_("New recovery code"), _("The old recovery code no longer works. Write this one down."), a.recovery_code);
+  });
+  pane.append(el("div", "sec", _("Recovery")), setRow(_("Recovery code"), _("Lost it, or someone else saw it? Make a new one."), nr));
+}
+
 const SETTINGS_TABS = [
   ["health", _("Health"), IC.gauge], ["general", _("General"), IC.gear], ["apikeys", _("Keys"), IC.key], ["voice", _("Voice"), IC.sound], ["models", _("Models"), IC.spark], ["tools", _("Tools"), IC.bolt],
   ["assistant", _("Assistant"), IC.shield], ["system", _("Core"), IC.term], ["auto", _("Rules and tasks"), IC.list], ["notes", _("Notes"), IC.sun], ["logs", _("Logs"), IC.check], ["setup", _("Setup"), IC.update],
-  ["connect", _("Connections"), IC.plug], ["usage", _("Usage"), IC.gauge],
+  ["connect", _("Connections"), IC.plug], ["account", _("Account"), IC.shield], ["usage", _("Usage"), IC.gauge],
   ["keys", _("Shortcuts"), IC.keyboard],
 ];
 /* Sections on the left rail. They all used to be in one Settings window; features (automation, core,
@@ -2716,7 +2874,7 @@ const SETTINGS_TABS = [
 const SECTIONS = {
   auto: [_("Automations"), ["auto", "notes", "logs"]],
   system: [_("System"), ["health", "system", "assistant", "voice", "setup", "usage"]],
-  connect: [_("Connections"), ["connect", "apikeys"]],
+  connect: [_("Connections"), ["connect", "apikeys", "account"]],
   settings: [_("Settings"), ["general", "models", "tools", "keys"]],
 };
 const secOf = (tab) => Object.keys(SECTIONS).find((k) => SECTIONS[k][1].includes(tab)) || "settings";
@@ -2835,6 +2993,7 @@ async function showSettings(tab) {
     assistant: tab === "assistant" || tab === "health" ? await api("/api/assistant") : null,
     apikeys: tab === "apikeys" ? await api("/api/keys") : null,
     voice: tab === "voice" ? await api("/api/voice") : null,
+    account: tab === "account" ? await api("/api/account") : null,
   };
   const sec = secOf(tab);
   if (S.proj) closeProject();
@@ -2910,6 +3069,8 @@ async function showSettings(tab) {
       keysPane(pane, data.apikeys);
     } else if (tab === "connect") {
       connectPane(pane, data.connect);
+    } else if (tab === "account") {
+      await accountPane(pane, data.account);
     } else if (tab === "usage") {
       pane.append(el("h2", "", _("Usage today")));
       const entries = Object.entries((data.usage && data.usage.today) || {});

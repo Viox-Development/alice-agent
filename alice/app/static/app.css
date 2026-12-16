@@ -2228,3 +2228,9 @@ details > summary::marker { color: var(--faint); }
 /* ALICE's emoji reactions on a user message (react tool) */
 .turn-user .reacts { display: flex; justify-content: flex-end; gap: 4px; margin-top: 4px; }
 .turn-user .reacts .react { font-size: 14px; line-height: 1; padding: 3px 7px; border-radius: 999px; background: var(--panel, rgba(127, 127, 127, .14)); border: 1px solid var(--line, rgba(127, 127, 127, .25)); }
+/* Settings > Account */
+.acct-in { min-width: 260px; }
+
+.acct-code { user-select: all; white-space: pre-wrap; font-size: 15px; letter-spacing: .04em; padding: var(--s3) var(--s4); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); }
+.acct-qr { width: 180px; height: 180px; margin: var(--s3) 0; }
+.acct-qr svg { width: 100%; height: 100%; }
