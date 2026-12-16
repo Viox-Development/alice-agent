@@ -27,7 +27,7 @@ required = true
 description = "SteamID64 (profile number). If unknown, use resolve_vanity first."
 
 [actions.recent]
-summary = "Son iki haftada oynanan oyunlar"
+summary = "Games played in the last two weeks"
 cache_seconds = 120
 path = "/IPlayerService/GetRecentlyPlayedGames/v1/"
 pick = "response.games"
@@ -69,7 +69,7 @@ fields = ["steamid", "success", "message"]
 [actions.resolve_vanity.params.vanityurl]
 type = "string"
 required = true
-description = "steamcommunity.com/id/<buradaki ad>"
+description = "The name in steamcommunity.com/id/<name>"
 
 [actions.news]
 summary = "News/patch notes of a game"
@@ -82,4 +82,4 @@ limit = 5
 [actions.news.params.appid]
 type = "integer"
 required = true
-description = "Oyunun Steam appid'si (library sonucunda var)"
+description = "The game's Steam appid (it is in the library result)"

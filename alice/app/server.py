@@ -1816,9 +1816,10 @@ class AppState:
         rows = []
         for m in sorted(manifests.values(), key=lambda x: x.name):
             ok, note = ready(m)
-            rows.append({"name": m.name, "title": m.label, "kind": m.auth.kind, "ready": ok, "status": note,
+            # a built-in service's title and description are English in its file; the interface language shows them translated
+            rows.append({"name": m.name, "title": _(m.label) if m.label else m.name, "kind": m.auth.kind, "ready": ok, "status": note,
                          "env": m.auth.env or m.auth.client_id_env, "help": _(m.auth.help) if m.auth.help else "", "docs": m.docs,
-                         "actions": sorted(m.actions), "description": m.description})
+                         "actions": sorted(m.actions), "description": _(m.description) if m.description else ""})
         feeds, feed_errors = load_feeds()
         try:
             fstate = json.loads(state_path().read_text(encoding="utf-8"))

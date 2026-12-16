@@ -4,7 +4,7 @@
 # 2) If GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are already in ~/.alice/.env, nothing more is needed
 # 3) alice connect google_workspace   (or System → Connections → Google Workspace → Connect)
 name = "google_workspace"
-title = "Google Drive, Docs ve Sheets"
+title = "Google Drive, Docs and Sheets"
 description = "Search and read files on Drive (Docs as text, Sheets as CSV); create a Google Docs document and append text to it; create a Google Sheets spreadsheet, read ranges, append rows and update cells."
 base_url = "https://www.googleapis.com"
 keywords = "google drive|drive'da|drive'daki|google docs|google doküman|google belge|dokümanım|google sheets|e-?tablo|spreadsheet|sheets|tablomu|tabloya|google tablo|document|my doc"
@@ -35,7 +35,7 @@ type = "string"
 description = "Drive query; empty: recently changed files. To leave out trashed ones: trashed = false"
 [actions.drive_search.params.pageSize]
 type = "integer"
-description = "En fazla dosya"
+description = "Most files to return"
 default = 20
 
 [actions.drive_read]

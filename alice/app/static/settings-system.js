@@ -165,7 +165,7 @@ function sxMicTest() {
 
 /* ================================================================== Setup */
 SX_DRAW.setup = async () => {
-  const page = sxPage(_("Setup"), _("One-time jobs and troubleshooting. If something doesn't work, start with \"Try all\"."));
+  const page = sxPage(_("Setup"), _("One-time jobs: optional features, the Google client, the phone, DCS and your own plugins. If something doesn't work, start on the Health page."));
   const body = el("div");
   page.appendChild(body);
   let running = false;
@@ -175,21 +175,6 @@ SX_DRAW.setup = async () => {
     const feat = sxSection(body, _("Features"));
     feat.appendChild(sxLine(_("Optional features"), _("Voice, computer control, browser, background core, phone app: install what you need."),
       sxActions(sxBtn(_("Manage features"), () => openFeatures().then(() => setTimeout(again, 300)), "p"), sxBtn(_("Setup wizard"), () => openWizard(0)))));
-
-    const mo = d.models || {};
-    const ms = sxSection(body, _("Models"));
-    ms.appendChild(sxLine(_("Measure the free models"), (mo.probed_at ? _("last measured: ") + mo.probed_at + ". " : _("not measured yet. "))
-      + _("Tries each model with a real tool call and puts the fast, accurate ones first (~1-2 min)."),
-      sxActions(
-        !mo.auto && sxBtn(_("Switch to the automatic order"), () => sxSetup("models_auto").then(sxDone(_("the roles will be ordered by the measurements"))).then(again)),
-        (() => { const b = sxBtn(mo.state === "running" ? _("measuring…") : _("Measure again"), () => sxSetup("models_refresh").then(sxDone()).then(again), "p"); b.disabled = mo.state === "running"; return b; })()),
-      { stack: true }));
-    ms.appendChild(sxJob(mo));
-    if (mo.state === "done" && mo.result) ms.appendChild(sxNote(_("{working}/{total} models working", { working: mo.result.working, total: mo.result.total })));
-    const chains = (mo.state === "done" && mo.result ? mo.result.chains : mo.chains) || {};
-    for (const [role, refs] of Object.entries(chains)) {
-      ms.appendChild(sxItem({ brain: _("main model"), fast: _("fast"), vision: _("vision") }[role] || role, (refs || []).slice(0, 5).join(" → ") || "-", [], { mono: true }));
-    }
 
     const g = d.google || { steps: [] };
     const gs = sxSection(body, _("Google Calendar and Gmail"), g.client ? _("You can connect the calendar and Gmail accounts.")
@@ -212,11 +197,9 @@ SX_DRAW.setup = async () => {
       row.append(id, secret, sxBtn(_("Save"), () => sxSetup("google_client", { text: id.value, secret: secret.value }).then(sxDone(_("Google client saved"))).then(again), "p"));
       gs.appendChild(row);
     } else {
-      gs.appendChild(sxLine(_("Google client saved ✓"), "", sxBtn(_("Connect the calendar"),
-        () => api("/api/connect/auth", { name: "google_calendar" }).then((r) => toast((r && (r.note || r.error)) || _("check the browser"))))));
-      const acc = sxField(_("Gmail account name (e.g. school)"), "");
-      gs.appendChild(sxEntry(acc, sxBtn(_("Add Gmail"), () => api("/api/assistant/action", { action: "gmail_connect", account: acc.value.trim() })
-        .then((x) => toast(x && x.ok ? _("The permission page opened in the browser") : (x && x.error) || _("could not start"))))));
+      // the calendar and the Gmail accounts are connected on one page, Connections, not here as well
+      gs.appendChild(sxLine(_("Google client saved ✓"), _("Connect the calendar, Drive and Gmail accounts on the Connections page."),
+        sxBtn(_("Open Connections"), () => showSettings("connect"), "p")));
     }
 
     const ph = d.phone || {};
@@ -263,7 +246,7 @@ SX_DRAW.setup = async () => {
       sxSection(body, _("Shortcut")).appendChild(sxLine(_("Desktop and Start menu"), _("Open ALICE by pressing the Windows key and typing \"ALICE\"."),
         sxBtn(_("Create the shortcut"), () => sxSetup("shortcut").then(sxDone(_("shortcut created"))))));
     }
-    return (d.doctor || {}).state === "running" || mo.state === "running";
+    return (d.doctor || {}).state === "running";
   };
   // doesn't redraw while you type, so the text isn't erased
   async function load() {

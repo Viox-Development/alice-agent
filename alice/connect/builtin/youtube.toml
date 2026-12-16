@@ -14,7 +14,7 @@ name = "key"
 help = "console.cloud.google.com → YouTube Data API v3 → Credentials → API key"
 
 [actions.search]
-summary = "Video, kanal ya da oynatma listesi ara"
+summary = "Search videos, channels or playlists"
 cache_seconds = 300
 path = "/search"
 query = { part = "snippet", maxResults = "8" }
@@ -23,7 +23,7 @@ fields = ["snippet.title", "snippet.channelTitle", "id.videoId", "snippet.publis
 [actions.search.params.q]
 type = "string"
 required = true
-description = "Arama ifadesi"
+description = "What to search for"
 [actions.search.params.type]
 type = "string"
 description = "video | channel | playlist (default: all)"
@@ -53,7 +53,7 @@ pick = "items"
 fields = ["snippet.title", "statistics.subscriberCount", "statistics.videoCount", "statistics.viewCount"]
 [actions.channel.params.forHandle]
 type = "string"
-description = "@kullaniciadi"
+description = "@handle"
 [actions.channel.params.id]
 type = "string"
 description = "Channel id (starts with UC...)"
@@ -69,4 +69,4 @@ limit = 10
 [actions.comments.params.videoId]
 type = "string"
 required = true
-description = "Video id'si"
+description = "Video id"

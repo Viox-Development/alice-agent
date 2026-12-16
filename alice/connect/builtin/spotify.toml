@@ -36,7 +36,7 @@ fields = ["name", "artists.0.name", "album.name", "uri"]
 [actions.search.params.q]
 type = "string"
 required = true
-description = "Arama ifadesi"
+description = "What to search for"
 [actions.search.params.type]
 type = "string"
 description = "track | artist | album | playlist (default: track)"
@@ -55,10 +55,10 @@ description = "Track uris to play, e.g. spotify:track:... (from a search result)
 [actions.play.params.device_id]
 type = "string"
 into = "query"
-description = "Hangi cihazda (devices eyleminden)"
+description = "Which device to play on (from the devices action)"
 
 [actions.pause]
-summary = "Duraklat"
+summary = "Pause"
 method = "PUT"
 path = "/me/player/pause"
 writes = true
@@ -76,7 +76,7 @@ path = "/me/player/previous"
 writes = true
 
 [actions.volume]
-summary = "Ses seviyesini ayarla (0-100)"
+summary = "Set the volume (0-100)"
 method = "PUT"
 path = "/me/player/volume"
 writes = true

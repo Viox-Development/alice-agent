@@ -179,6 +179,8 @@ SX_DRAW.models = async () => {
   find.addEventListener("input", draw);
   draw();
 
+  sxMeasure(page);
+
   page.appendChild(sxDisclose(_("Advanced: scoring weights and role orders"), (box) => {
     box.appendChild(sxScores());
     for (const [role, rows] of Object.entries(models || {})) {
@@ -202,6 +204,36 @@ SX_DRAW.models = async () => {
   }
   return page;
 };
+
+/* Measuring the free models: each one is tried with a real tool call, and the automatic order is built from the results.
+   It belongs with the models, so it is here and not on Setup. Read from /api/setup after the page opens, so the page
+   doesn't wait for it, and read again every second while a measurement runs; when one ends, the page redraws. */
+function sxMeasure(page) {
+  const sec = sxSection(page, _("Measuring"), _("Tries each free model with a real tool call and puts the fast, accurate ones first. It takes a minute or two."));
+  const box = el("div");
+  sec.appendChild(box);
+  let running = false;
+  const load = async () => {
+    const d = await api("/api/setup");
+    if (!box.isConnected) return false;
+    const mo = (d && d.models) || {};
+    const was = running;
+    running = mo.state === "running";
+    if (was && !running) { sxRedraw(); return false; }
+    const go = sxBtn(running ? _("measuring…") : mo.probed_at ? _("Measure again") : _("Measure now"),
+      () => sxSetup("models_refresh").then(sxDone()).then(load), "p");
+    go.disabled = running;
+    box.replaceChildren(sxLine(_("Measure the free models"),
+      mo.probed_at ? _("Last measured {when}.", { when: String(mo.probed_at).replace("T", " ") }) : _("Not measured yet."),
+      sxActions(!mo.auto && sxBtn(_("Switch to the automatic order"),
+        () => sxSetup("models_auto").then(sxDone(_("the roles will be ordered by the measurements"))).then(load)), go)));
+    box.appendChild(sxJob(mo));
+    if (mo.state === "done" && mo.result) box.appendChild(sxNote(_("{working}/{total} models working", { working: mo.result.working, total: mo.result.total })));
+    return true;
+  };
+  load();
+  sxPoll(box, () => (running ? load() : true), 1000);
+}
 
 /* The scoring: how much each measure counts for a job, and the models in the order they are tried. */
 const SX_METRIC = { zeka: _("Intelligence"), hiz: _("Speed"), tepki: _("First token"), akis: _("Streaming"), baglam: _("Context"), guven: _("Reliability") };
@@ -255,7 +287,7 @@ function sxScores() {
     const rank = (r) => { const i = chain.indexOf(r.ref); return i < 0 ? 1e6 : i; };
     const rows = data.rows.filter((r) => r.ok || chain.includes(r.ref)).sort((a, b) => rank(a) - rank(b) || (b.scores[role] || 0) - (a.scores[role] || 0));
     const t = sxSection(box, _("Order for {role}", { role: sxRoleName(role) }), _("The numbered models are tried in this order. No three from the same provider follow one another, so one quota doesn't stop them all; that is why two close scores can swap places."));
-    if (!rows.length) { t.appendChild(sxEmpty(_("No measurements yet: System → Setup → Measure the free models."))); return; }
+    if (!rows.length) { t.appendChild(sxEmpty(_("No measurements yet. Use Measure now above."))); return; }
     const table = el("table", "sx-table");
     const head = el("tr");
     head.append(sxText("th", "", _("Model")), ...keys.map((k) => sxText("th", "is-num", SX_METRIC[k] || k)), sxText("th", "is-num", _("Score")));
