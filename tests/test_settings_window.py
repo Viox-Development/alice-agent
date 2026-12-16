@@ -134,3 +134,10 @@ console.log(JSON.stringify({ got, a: [a.attrs.role, a.attrs["aria-checked"]], b:
     # "1" turned on, true turned off, "Always" picked, then the left arrow from "Off" wraps round to "Always"
     assert r["got"] == ["1", False, "on", "on"]
     assert r["checked"] == ["false", "false", "true"]
+
+
+def test_every_design_token_the_window_uses_exists():
+    atelier = (STATIC / "atelier.css").read_text(encoding="utf-8")
+    used = set(re.findall(r"var\((--at-[a-z0-9-]+)", CSS))
+    assert used
+    assert not [v for v in used if f"{v}:" not in atelier]

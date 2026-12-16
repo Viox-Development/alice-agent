@@ -691,6 +691,34 @@ renderMore = function () {
 };
 RENDER.more = () => renderMore();
 
+/* More in the design language (#1095): each row's icon becomes a tinted tile, rows that follow one another form one
+   rounded group. m.js still builds the rows; this only shapes them. */
+const DM_MORE_TINT = { moon: "violet", mic: "red", bolt: "orange", note: "yellow", heart: "pink", hist: "gray", key: "blue",
+  gear: "gray", wifi: "aqua", dl: "green" };
+function dmShapeMore() {
+  const body = $("#moreBody");
+  if (!body) return;
+  let group = null;
+  for (const n of [...body.children]) {
+    if (!n.classList.contains("pl")) { group = null; continue; }
+    if (!group) { group = el("div", "at-group dm-more-g"); n.before(group); }
+    group.appendChild(n);
+    const ic = n.querySelector(":scope > svg:first-child");
+    if (ic && n.dataset.icon) {
+      const tile = el("span", "at-ic");
+      tile.dataset.tint = DM_MORE_TINT[n.dataset.icon] || "gray";
+      tile.appendChild(svg(n.dataset.icon, "at-i"));
+      ic.replaceWith(tile);
+    }
+  }
+}
+const _dmDrawMoreTop = drawMoreTop;
+// eslint-disable-next-line no-func-assign
+drawMoreTop = function () {
+  _dmDrawMoreTop();
+  dmShapeMore();
+};
+
 /* ================================================================== the model's thinking: Duet's "Thinking" line
    m.js never listened to thinking events, so a long think showed "Working" for its whole length; say "Thinking" while
    the model thinks, then the reply takes the line's place as before */

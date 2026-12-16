@@ -223,184 +223,13 @@ async function hideModel(name, hidden, label) {
   applyStatus(r);
   toast((hidden ? _("Hidden: {name}", { name: label || name }) : _("Shown: {name}", { name: label || name })));
 }
-/* Models: the model in use and thinking on top, provider cards in the middle (ready / waiting for a key / hidden),
-   and a collapsed "Advanced" at the bottom: scoring weights and role orders. */
 const PROV_LABEL = { gemini: "Google Gemini", openrouter: "OpenRouter", groq: "Groq", nvidia: "NVIDIA NIM", cerebras: "Cerebras",
   mistral: "Mistral", sambanova: "SambaNova", cloudflare: "Cloudflare", cohere: "Cohere", vercel: "Vercel AI Gateway",
   zai: "Z.ai", ollama: _("Ollama (local)"), chatgpt: _("ChatGPT account"), cliproxy: "Claude Code proxy",
   "cliproxy-claude": "Claude" };
 /* The provider's display name. Proxy models are grouped provider by provider (Claude, Kimi...): they bring their own label. */
 function provLabel(p) { return p.label || PROV_LABEL[p.name] || p.name; }
-// Keeps the open/closed state of the provider cards; even when the page refreshes after a setting changes,
-// the providers the user left open are remembered and the first one isn't forced open.
-const _modelsOpenSet = new Set();
-let _modelsRefetched = false;
-
-function modelsPage(pane, data) {
-  const all = data.all || { providers: [] };
-  pane.append(el("h2", "", _("Models")),
-    el("p", "", _("ALICE picks the best free model for each task and moves to the next one when one hits its limit. You can pin a model if you like.")));
-  // In use now
-  const hero = el("div", "mp-hero");
-  const cur = S.status.model || "";
-  const [prov, ...rest] = cur.split(":");
-  const hl = el("div", "mp-cur");
-  hl.append(el("small", "", S.status.brain_pinned ? _("Pinned model") : _("Automatic choice · now")),
-    el("b", "", rest.join(":") || cur || _("no model")), el("span", "mp-prov", PROV_LABEL[prov] || prov || ""));
-  const ha = el("div", "mp-acts");
-  const change = el("button", "btn"); change.append(svg(IC.spark), document.createTextNode(_("Choose a model")));
-  change.addEventListener("click", () => modelMenu(change));
-  ha.appendChild(change);
-  if (S.status.brain_pinned) {
-    const auto = el("button", "btn", _("Back to automatic"));
-    auto.addEventListener("click", async () => { await pinModel("reset"); showSettings("models"); });
-    ha.appendChild(auto);
-  }
-  hero.append(hl, ha);
-  const think = el("div", "mp-think");
-  think.append(el("span", "lbl", _("Effort")), segmented(thinkOptions().map(([k, [l]]) => [k, l]),
-    S.status.thinking_effective || S.status.thinking, (v) => setThinking(v)), el("small", "", (thinkLabel() || ["", ""])[1]));
-  hero.appendChild(think);
-  pane.appendChild(hero);
-
-  // A model picked by hand that its provider no longer offers: say so and offer the replacement in one press.
-  const roleNames = { brain: _("Main model"), fast: _("Quick tasks"), vision: _("Images"), voice: _("Voice") };
-  for (const x of all.retired || []) {
-    const warn = el("div", "mp-retired");
-    warn.appendChild(el("p", "", _("{role}: {model} is no longer offered by its provider.",
-      { role: roleNames[x.role] || x.role, model: shortModel(x.ref) })));
-    const acts = el("div", "mp-acts");
-    if (x.suggest) {
-      const use = el("button", "btn", _("Use {model}", { model: shortModel(x.suggest) }));
-      use.addEventListener("click", async () => { await pinModel(x.suggest, x.role); showSettings("models"); });
-      acts.appendChild(use);
-    }
-    const auto = el("button", "btn ghost", _("Back to automatic"));
-    auto.addEventListener("click", async () => { await pinModel("reset", x.role); showSettings("models"); });
-    acts.appendChild(auto);
-    warn.appendChild(acts);
-    pane.appendChild(warn);
-  }
-  // The page opened with the last known model lists; when fresh ones are still being read, show them once they land.
-  if (all.refreshing && !_modelsRefetched) {
-    _modelsRefetched = true;
-    setTimeout(() => { if (pane.isConnected) showSettings("models"); }, 4000);
-  } else if (!all.refreshing) {
-    _modelsRefetched = false;
-  }
-
-  // Providers: smart order
-  // 1. Those with ready and enabled models on top
-  // 2. Ready but their models fail
-  // 3. Waiting for a key (the closed ones)
-  // 4. Providers the user hid at the bottom
-  const provRank = (p) => {
-    if (p.hidden) return 4;
-    if (p.enabled && p.models.length && !p.error) return 1;
-    if (p.enabled && p.error) return 2;
-    if (!p.enabled) return 3;
-    return 3;
-  };
-  const provs = (all.providers || []).slice().sort((a, b) => {
-    const rA = provRank(a), rB = provRank(b);
-    if (rA !== rB) return rA - rB;
-    return (b.models.length - a.models.length) || provLabel(a).localeCompare(provLabel(b));
-  });
-  const ready = provs.filter((p) => p.enabled && !p.hidden && p.models.length && !p.error).length;
-  const sh = el("div", "mp-sec");
-  sh.append(el("div", "sec", _("Providers · {ready}/{total} ready", { ready, total: provs.length })));
-  const f = el("input"); f.type = "search"; f.placeholder = _("Search models");
-  f.setAttribute("aria-label", f.placeholder);
-  sh.appendChild(f);
-  pane.appendChild(sh);
-  const grid = el("div", "prov-grid");
-  pane.appendChild(grid);
-  const openSet = _modelsOpenSet;
-  const draw = () => {
-    grid.replaceChildren();
-    const q = f.value.trim().toLowerCase();
-    for (const p of provs) {
-      const rows = p.models.filter((x) => !q || x.ref.toLowerCase().includes(q));
-      if (q && !rows.length) continue;
-      const failing = p.enabled && !p.hidden && !p.models.length && !!p.error;
-      // providers with 0/0 models enabled must not look ready
-      const hasModels = p.models.length > 0;
-      const st = p.hidden ? "hidden" : failing ? "off" : (p.enabled && hasModels) ? "ok" : "off";
-      const card = el("div", "prov-card " + st + (openSet.has(p.name) || q ? " open" : ""));
-      const head = el("div", "pc-head");
-      const name = el("div", "pc-name");
-      const shown = p.models.filter((x) => !x.hidden).length;
-      name.append(el("b", "", provLabel(p)),
-        el("small", "", failing ? _("the models aren't answering: {error}", { error: p.error.slice(0, 200) }) :
-          st === "ok" ? _("{shown}/{total} models on", { shown, total: p.models.length }) : st === "hidden" ? _("hidden") :
-          !hasModels && p.enabled ? _("no model") :
-          p.name === "chatgpt" ? _("not signed in") : _("no {key}", { key: p.key || _("key") })));
-      const pill = el("span", "pill " + (st === "ok" ? "done" : ""),
-        failing ? _("error") : st === "ok" ? _("ready") : st === "hidden" ? _("hidden") : !hasModels && p.enabled ? _("no model") : _("waiting"));
-      head.append(name, pill);
-      card.appendChild(head);
-      const acts = el("div", "pc-acts");
-      if (!p.enabled && !p.hidden) {
-        const add = el("button", "btn", p.name === "chatgpt" ? _("Sign in") : _("Add a key"));
-        add.addEventListener("click", () => showSettings(p.name === "chatgpt" ? "setup" : "apikeys"));
-        acts.appendChild(add);
-      }
-      if (p.models.length) {
-        const more = el("button", "btn ghost", card.classList.contains("open") ? _("Hide the models") : _("Models ({n})", { n: p.models.length }));
-        more.addEventListener("click", () => { openSet.has(p.name) ? openSet.delete(p.name) : openSet.add(p.name); draw(); });
-        acts.appendChild(more);
-      }
-      const hb = el("button", "btn ghost", p.hidden ? _("Show") : _("Hide"));
-      hb.title = p.hidden ? _("Put it back in the automatic chain") : _("Don't use it in the automatic chain or the model menu");
-      hb.addEventListener("click", async () => { await hideModel(p.name, !p.hidden, provLabel(p)); showSettings("models"); });
-      acts.appendChild(hb);
-      card.appendChild(acts);
-      if (card.classList.contains("open") && rows.length) {
-        const list = el("div", "pc-models");
-        for (const x of rows) {
-          const row = el("div", "pc-model" + (x.hidden || x.retired ? " off" : "") + (all.pinned === x.ref ? " pinned" : ""));
-          const l = el("span", "l");
-          l.append(el("span", "m", x.model), el("small", "", x.tested ? x.status : (x.ok ? _("ready · not measured") : x.status)));
-          const q = el("span", "q"); q.title = _("Quality score"); q.style.setProperty("--q", (x.quality || 0) + "%");
-          const pin = el("button", "icon-btn" + (all.pinned === x.ref ? " on" : ""));
-          pin.title = all.pinned === x.ref ? _("Unpin") : _("Pin this model");
-          pin.setAttribute("aria-label", pin.title);
-          pin.appendChild(svg(IC.pin));
-          pin.addEventListener("click", async () => { await pinModel(all.pinned === x.ref ? "reset" : x.ref); showSettings("models"); });
-          const tb = switchEl(!x.hidden, x.hidden ? _("Show") : _("Hide"), async (on) => { await hideModel(x.ref, !on); showSettings("models"); });
-          row.append(l, q, pin, tb);
-          list.appendChild(row);
-        }
-        card.appendChild(list);
-      }
-      grid.appendChild(card);
-    }
-    if (!grid.children.length) grid.appendChild(el("p", "", _("No matching models.")));
-  };
-  f.addEventListener("input", draw);
-  draw();
-
-  // Advanced
-  const adv = el("details", "mp-adv");
-  adv.appendChild(el("summary", "", _("Advanced: scoring weights and role orders")));
-  adv.appendChild(scorePane());
-  const names = roleNames;
-  const chains = el("div", "mp-chains");
-  for (const [role, rows] of Object.entries(data.models || {})) {
-    const c = el("div", "mp-chain");
-    c.appendChild(el("b", "", _("{role} order", { role: names[role] || role })));
-    const ol = el("ol");
-    for (const r of rows) {
-      const li = el("li", r.ok ? "ok" : "");
-      li.append(el("span", "", r.ref), el("small", "", r.status));
-      ol.appendChild(li);
-    }
-    c.appendChild(ol);
-    chains.appendChild(c);
-  }
-  adv.appendChild(chains);
-  pane.appendChild(adv);
-}
+// Settings → Models itself (modelsPage) lives in models.js.
 async function pinModel(ref, role = "brain") {
   await api("/api/model", { role, ref });
   await refreshStatus();
@@ -1123,39 +952,58 @@ function healthPane(pane, data) {
 function kairosReason(why) {
   if (why === "quiet_hours") return _("quiet hours");
   if (why === "daily_limit") return _("daily limit");
-  if (why.startsWith("mode:")) return _("mode: {mode}", { mode: why.slice(5) });
+  if (why === "token_limit") return _("daily token limit");
+  if (why.startsWith("mode:")) return _("mode: {mode}", { mode: (typeof MODE_LABELS !== "undefined" && MODE_LABELS[why.slice(5)]) || why.slice(5) });
   return why;
 }
-/* KAIROS: background watch. On/off, the next wake-up, wake now and a summary of the last wake-ups. */
+// Why a wake-up ran and how it ended (alice/kairos.py view(): history[].reason and history[].error are codes). A wake-up
+// with no summary and no error was a quiet look: KAIROS found nothing worth telling, so it says so instead of a blank row.
+function kairosWake(h) {
+  const why = { scheduled: _("on schedule"), signal: _("something changed"), forced: _("woken by hand") }[h.reason] || "";
+  const err = !h.error ? "" : h.error === "timeout" ? _("took too long") : h.error === "token_limit" ? _("hit the token limit")
+    : h.error === "stuck" ? _("got stuck") : String(h.error).startsWith("error:") ? _("error: {text}", { text: String(h.error).slice(6).trim() }) : String(h.error);
+  const what = h.summary || (err ? "" : h.signals ? _("looked at {n} new things, nothing worth telling", { n: h.signals }) : _("looked around, nothing worth telling"));
+  const told = (h.notified || []).filter((n) => n && n.title).map((n) => n.delivered === false
+    ? _("couldn't tell you: {title}", { title: n.title }) : _("told you: {title}", { title: n.title }));
+  return [why, what, ...told, err, h.tokens ? _("{n} tokens", { n: h.tokens < 1000 ? String(h.tokens) : kTok(h.tokens) }) : "",
+    h.sleep ? _("chose to wake in {m} min", { m: h.sleep }) : ""].filter(Boolean).join(" · ");
+}
+// The places KAIROS looks at (alice/kairos.py SETTINGS sources), in the interface language
+const KAIROS_SOURCES = { calendar: _("calendar"), mail: _("email"), github: "GitHub", memory: _("memory"), web: _("web") };
+/* KAIROS: background watch. On/off, the next wake-up, wake now and the last wake-ups, each a row of one group. How KAIROS
+   works is alice/kairos.py's; this only shows what /api/kairos returns. */
 function kairosBlock(pane) {
-  const box = el("div");
+  const box = el("div", "at-group st-kairos");
   pane.append(el("div", "sec", _("KAIROS · background watch")), box);
   const when = (ts) => new Date(ts * 1000).toLocaleString(ALICE_LOCALE, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   const draw = (k) => {
-    if (!k) { box.replaceChildren(el("p", "", _("Could not read the status."))); return; }
+    if (!k) { box.replaceChildren(setRow(_("Status"), _("Could not read the status."))); return; }
     const wake = el("button", "btn", _("Wake now"));
     wake.disabled = !k.enabled;
     wake.addEventListener("click", () => api("/api/kairos", { action: "wake" }).then((r) => {
       if (r && r.ok) { toast(_("KAIROS will wake on the core's next tick")); draw(r); }
+      else if (r && r.reason === "off") { toast(_("KAIROS is off; turn it on first")); draw(r); }
     }));
-    const sub = k.enabled
-      ? (k.next ? _("Next wake ") + when(k.next) : _("First wake within a few minutes")) + _(" · {n} wakes today", { n: k.wakes || 0 }) +
-        (k.skipped ? _(" · last postponed: {why}", { why: kairosReason(k.skipped) }) : "")
-      : _("While off, ALICE works only when you ask");
+    const today = (k.daily_wakes ? _("{n} of {max} wakes today", { n: k.wakes || 0, max: k.daily_wakes }) : _("{n} wakes today", { n: k.wakes || 0 }))
+      + (k.daily_tokens ? _(" · {n} of {max} tokens", { n: k.tokens ? kTok(k.tokens) : "0", max: kTok(k.daily_tokens) }) : "");
+    const sub = !k.enabled ? _("While off, ALICE works only when you ask")
+      : k.core_running === false ? _("The core isn't running, so nothing wakes KAIROS. Start it on the Core page.")
+      : [k.running ? _("Awake now") : k.forced ? _("Wakes on the core's next tick") : k.next ? _("Next wake {time}", { time: when(k.next) }) : _("First wake within a few minutes"),
+        k.last ? _("last {time}", { time: when(k.last) }) : "", today,
+        k.skipped ? _("last postponed: {why}", { why: kairosReason(k.skipped) }) : ""].filter(Boolean).join(" · ");
+    const status = setRow(_("Status"), sub, wake);
+    if (k.enabled && k.core_running === false) status.classList.add("is-warn");
     box.replaceChildren(
       setRow(_("Watch"), _("ALICE wakes at intervals it picks and keeps an eye on things; it tells you only when something is really useful. It only reads and changes nothing."),
         segmented([["1", _("On")], ["0", _("Off")]], k.enabled ? "1" : "0",
           (x) => api("/api/kairos", { action: x === "1" ? "on" : "off" }).then((r) => { if (r && r.ok) { toast("KAIROS " + (x === "1" ? _("turned on") : _("turned off"))); draw(r); } }))),
-      setRow(_("Status"), sub, wake));
-    const hist = el("div", "kairos-hist");
+      status);
+    if (k.sources && k.sources.length) box.appendChild(setRow(_("Looks at"), k.sources.map((x) => KAIROS_SOURCES[x] || x).join(", ")));
     for (const h of k.history || []) {
-      const row = el("div", "list-row");
-      const l = el("span", "l");
-      l.append(el("b", "", when(h.ts)), el("small", "", (h.summary || "") + (h.sleep ? _(" · chose to wake in {m} min", { m: h.sleep }) : "")));
-      row.appendChild(l);
-      hist.appendChild(row);
+      const row = setRow(when(h.ts), kairosWake(h));
+      if (h.error) row.classList.add("is-warn");
+      box.appendChild(row);
     }
-    if ((k.history || []).length) box.appendChild(hist);
   };
   api("/api/kairos").then(draw).catch(() => draw(null));
 }
@@ -1167,107 +1015,98 @@ function assistantPane(pane, data) {
     api("/api/assistant/set", { section, key, value }).then((r) => toast(r && r.ok ? _("{name} saved", { name: label }) : _("could not save")));
   const onOff = (section, key, label) => segmented([["1", _("On")], ["0", _("Off")]], v[section + "." + key] === false ? "0" : "1",
     (x) => set(section, key, x === "1", label));
+  // A number that also takes a value of your own (#1095); the server accepts any whole number in its range.
+  const own = (section, key, label, presets, fallback, min, max) => stChoice(presets, String(v[section + "." + key] ?? fallback),
+    (x) => set(section, key, Number(x), label), { label: label, min: min, max: max });
   pane.append(el("h2", "", _("Assistant")),
-    el("p", "", _("Security, search, welcome and notification settings. Whether features work is in the Health tab.")));
-  pane.appendChild(el("div", "sec", _("Settings")));
-  pane.append(
+    el("p", "", _("How careful ALICE is, how far one answer may go, and how it greets you. Whether features work is on the Health page.")));
+  pane.append(el("div", "sec", _("Safety")),
     setRow(_("Command sandbox"), _("Automatic: in a turn that read outside content (web, email), commands run in a sandbox that can't write outside the project"),
       segmented([["off", _("Off")], ["auto", _("Automatic")], ["on", _("Always")]], v["agent.sandbox"] || "auto",
-        (x) => set("agent", "sandbox", x, "Sandbox"))),
+        (x) => set("agent", "sandbox", x, _("Command sandbox")))),
     setRow(_("Prompt injection guard"), _("In a turn that read outside content, commands and sending messages need approval"),
-      onOff("agent", "taint_guard", _("Guard"))),
+      onOff("agent", "taint_guard", _("Prompt injection guard"))),
     setRow(_("Google search"), _("web_search tries Google (Gemini) first, DuckDuckGo when the quota runs out"),
-      onOff("agent", "search_grounding", _("Google search"))),
+      onOff("agent", "search_grounding", _("Google search"))));
+  pane.append(el("div", "sec", _("Limits")),
     setRow(_("Turn token budget"), _("The most tokens one request may spend (cache excluded); past it the turn stops, \"continue\" resumes it"),
-      segmented([["0", _("Unlimited")], ["200000", "200K"], ["500000", "500K"], ["1000000", "1M"], ["2000000", "2M"]],
-        String(v["agent.turn_token_budget"] || 0), (x) => set("agent", "turn_token_budget", Number(x), _("Turn budget")))),
+      own("agent", "turn_token_budget", _("Turn token budget"),
+        [["0", _("Unlimited")], ["200000", "200K"], ["500000", "500K"], ["1000000", "1M"], ["2000000", "2M"]], 0, 10000, 20000000)),
     setRow(_("Step limit"), _("Tool steps one answer in a chat may take before it stops and asks you to continue"),
-      segmented([["80", "80"], ["150", "150"], ["300", "300"], ["500", "500"]], String(v["agent.max_steps"] || 80),
-        (x) => set("agent", "max_steps", Number(x), _("Step limit")))),
+      own("agent", "max_steps", _("Step limit"), [["80", "80"], ["150", "150"], ["300", "300"], ["500", "500"]], 80, 10, 2000)),
     setRow(_("Task step limit"), _("Tool steps a background task may take; the turn token budget still applies"),
-      segmented([["200", "200"], ["400", "400"], ["800", "800"], ["1500", "1500"]], String(v["agent.session_max_steps"] || 400),
-        (x) => set("agent", "session_max_steps", Number(x), _("Task step limit")))),
+      own("agent", "session_max_steps", _("Task step limit"), [["200", "200"], ["400", "400"], ["800", "800"], ["1500", "1500"]], 400, 20, 10000)));
+  pane.append(el("div", "sec", _("Welcome and notifications")),
     setRow(_("Welcome back"), _("After a long absence, a short spoken briefing with follow-ups, calendar and email"),
-      onOff("greeting", "enabled", _("Welcome"))),
+      onOff("greeting", "enabled", _("Welcome back"))),
     setRow(_("Time away"), _("Coming back after this many minutes away counts as a return"),
-      segmented([["60", "60"], ["90", "90"], ["120", "120"], ["180", "180"]], String(v["greeting.away_minutes"] || 90),
-        (x) => set("greeting", "away_minutes", Number(x), _("Time away")))),
-    setRow(_("Email notifications"), _("Tell me when an important new email arrives"), onOff("gmail", "notify", _("Email notifications"))),
+      own("greeting", "away_minutes", _("Time away"), [["60", "60"], ["90", "90"], ["120", "120"], ["180", "180"]], 90, 5, 1440)),
+    setRow(_("Email notifications"), _("Tell me when an important new email arrives"), onOff("gmail", "notify", _("Email notifications"))));
+  pane.append(el("div", "sec", "BUDDY"),
     setRow("BUDDY", _("The little companion next to the chat box; talking feeds it, petting cheers it up"),
       segmented([["1", _("On")], ["0", _("Off")]], v["buddy.enabled"] === false ? "0" : "1", (x) => {
         set("buddy", "enabled", x === "1", "BUDDY");
         if (x === "1" && window.buddyShow) window.buddyShow();
         else if (window.buddyRefresh) setTimeout(window.buddyRefresh, 300);
       })),
-    setRow(_("BUDDY comments"), _("Let it make a short side comment on conversations now and then"), onOff("buddy", "chatter", _("Comments"))),
-  );
+    setRow(_("BUDDY comments"), _("Let it make a short side comment on conversations now and then"), onOff("buddy", "chatter", _("BUDDY comments"))));
   kairosBlock(pane);
   pane.appendChild(el("div", "sec", _("Permission rules")));
   const rules = d.rules || [];
   if (!rules.length) pane.appendChild(el("p", "", _("No rules. They are added here when you choose \"Always allow in this project\" on an approval card.")));
   for (const r of rules) {
-    const row = el("div", "list-row");
-    const l = el("span", "l");
-    l.append(el("b", "", r.rule), el("small", "", (r.kind === "allow" ? _("allow") : r.kind === "deny" ? _("deny") : _("ask")) +
+    const acts = el("span", "st-acts");
+    const row = setRow(r.rule, (r.kind === "allow" ? _("allow") : r.kind === "deny" ? _("deny") : _("ask")) +
       " · " + (r.source === "project" ? _("this project (.alice/permissions.toml)") : _("config.toml (edit the file)")) +
-      (r.untrusted ? _(" · not approved, not applied") : "")));
-    row.appendChild(l);
+      (r.untrusted ? _(" · not approved, not applied") : ""), acts);
+    row.querySelector(".at-row-t b").classList.add("at-mono");
     if (r.untrusted) {
       const t = el("button", "btn", _("Approve"));
       t.title = _("This rule file was written or changed outside ALICE (e.g. a cloned repository). It applies once you approve it.");
       t.addEventListener("click", () => api("/api/assistant/action", { action: "rules_trust" })
         .then((x) => { if (x && x.ok) { t.remove(); } }));
-      row.appendChild(t);
+      acts.appendChild(t);
     }
     if (r.source === "project") {
       const b = el("button", "btn", _("Delete"));
       b.addEventListener("click", () => api("/api/assistant/action", { action: "rule_delete", kind: r.kind, rule: r.rule })
         .then((x) => { if (x && x.ok) row.remove(); }));
-      row.appendChild(b);
+      acts.appendChild(b);
     }
     pane.appendChild(row);
   }
   pane.appendChild(el("div", "sec", _("Gmail accounts")));
   for (const g of d.gmail || []) {
-    const row = el("div", "list-row");
-    const l = el("span", "l");
-    l.append(el("b", "", g.account), el("small", "", g.email || ""));
     const b = el("button", "btn", _("Sign out"));
+    const row = setRow(g.account, g.email || "", b);
     b.addEventListener("click", () => api("/api/assistant/action", { action: "gmail_logout", account: g.account })
       .then((x) => { if (x && x.ok) row.remove(); }));
-    row.append(l, b);
     pane.appendChild(row);
   }
   if (d.google_ready) {
-    const row = el("div", "list-row");
-    const inp = el("input", "set-filter");
-    inp.placeholder = _("Account name (e.g. school) and Enter: pick that account in the browser");
-    inp.setAttribute("aria-label", inp.placeholder);
+    const inp = el("input", "at-field");
+    inp.type = "text";
+    inp.placeholder = _("Account name, e.g. school");
+    inp.setAttribute("aria-label", _("Add a Gmail account"));
     inp.addEventListener("keydown", (e) => {
       if (e.key !== "Enter" || !inp.value.trim()) return;
       api("/api/assistant/action", { action: "gmail_connect", account: inp.value.trim() })
         .then((x) => toast(x && x.ok ? _("The permission page opened in the browser") : (x && x.error) || _("could not start")));
       inp.value = "";
     });
-    row.appendChild(inp);
-    pane.appendChild(row);
+    pane.appendChild(setRow(_("Add a Gmail account"), _("Type a name for it and press Enter, then pick that account in the browser"), inp));
   } else {
-    const g = el("div", "list-row warn");
-    const gl = el("span", "l");
-    gl.append(el("b", "", _("Google isn't set up")), el("small", "", _("Step-by-step setup for Calendar and Gmail; it opens the pages itself.")));
     const gb = el("button", "btn primary", _("Go to setup"));
     gb.addEventListener("click", () => showSettings("setup"));
-    g.append(gl, gb);
-    pane.appendChild(g);
+    pane.appendChild(setRow(_("Google isn't set up"), _("Step-by-step setup for Calendar and Gmail; it opens the pages itself."), gb));
   }
   pane.appendChild(el("div", "sec", _("Skills and subagents")));
-  const items = [...(d.skills || []).map((x) => ["skill", x]), ...(d.agents || []).map((x) => [_("subagent"), x])];
+  pane.appendChild(el("p", "st-note", _("Each description is the one written in that skill's or subagent's own file, in the language it was written in.")));
+  const items = [...(d.skills || []).map((x) => [_("skill"), x]), ...(d.agents || []).map((x) => [_("subagent"), x])];
   if (!items.length) pane.appendChild(el("p", "", _("None. Add them with ~/.alice/skills/<name>/SKILL.md and ~/.alice/agents/<name>.md (README: skill example).")));
   for (const [kind, x] of items) {
-    const row = el("div", "list-row");
-    const l = el("span", "l");
-    l.append(el("b", "", x.name), el("small", "", kind + " · " + x.description + " · " + x.path));
-    row.appendChild(l);
+    const row = setRow(x.name, kind + " · " + x.description);
+    row.title = x.path;
     pane.appendChild(row);
   }
 }
@@ -1969,11 +1808,9 @@ function logsPane(pane) {
   refresh();
 }
 /* System > Setup: try the providers (doctor), measure models, Google, phone, DCS, plugins, shortcut. */
-function setupPane(pane) {
-  pane.append(el("h2", "", _("Setup")),
-    el("p", "", _("One-time jobs and troubleshooting. If something doesn't work, start with \"Try all\".")));
-  const body = el("div");
-  pane.appendChild(body);
+/* What the Setup page and the ChatGPT account on Keys share: run a setup action, report it and reload, and the card,
+   button and progress lines they are drawn with. */
+function setupKit(load) {
   const act = (action, extra) => api("/api/setup/action", Object.assign({ action }, extra || {}));
   const done = (msg) => (r) => { if (!r || !r.ok) toast((r && r.error) || _("didn't work")); else if (msg) toast(typeof msg === "function" ? msg(r) : msg); load(); };
   const btn = (label, fn, primary) => { const b = el("button", primary ? "btn primary" : "btn", label); b.addEventListener("click", () => { b.disabled = true; fn(); }); return b; };
@@ -1996,6 +1833,92 @@ function setupPane(pane) {
     } else if (j.state === "error") box.appendChild(el("div", "enroll-result bad", j.error));
     return box;
   };
+  return { act, done, btn, card, jobLines };
+}
+/* Sign in with a ChatGPT account (Codex limit; free plan included). It lives on Keys with the other accounts (#1095). */
+function chatgptCard(cg, kit) {
+  const { act, done, btn, card, jobLines } = kit;
+  const c2b = card(cg.logged_in ? _("ChatGPT connected ✓") : _("Sign in with ChatGPT"),
+    cg.logged_in ? _("{account}{plan}. Once measured, the models join the automatic order; at the limit the next one is used.", { account: cg.email || _("account"), plan: cg.plan ? " · " + cg.plan : "" })
+      : _("GPT models with your ChatGPT account (free plan included), without an API key. Usage counts against your plan's Codex limit. Not officially approved (OpenCode uses the same route)."),
+    btn(cg.state === "running" ? _("waiting in the browser…") : cg.logged_in ? _("Add an account") : _("Sign in"),
+      () => act("chatgpt_login").then(done()), cg.state !== "running"));
+  c2b.appendChild(jobLines(cg));
+  if (cg.logged_in) {
+    // Limit: Codex's 5-hour and weekly windows (updated with every answer, asked now with _("Refresh the limit"))
+    const lim = cg.limits || {};
+    const fmtReset = (t) => { if (!t) return ""; const m = Math.max(0, Math.round((t * 1000 - Date.now()) / 60000));
+      return m >= 60 * 24 ? _(" · resets in {n} days", { n: Math.round(m / 1440) }) : m >= 60 ? _(" · resets in {h} h {m} min", { h: Math.floor(m / 60), m: m % 60 }) : _(" · resets in {m} min", { m: m }); };
+    const winName = (w) => !w.window_minutes ? _("limit") : w.window_minutes >= 60 * 24 * 6 ? _("weekly") : w.window_minutes >= 60 ? _("{h}-hour", { h: Math.round(w.window_minutes / 60) }) : _("{m}-minute", { m: w.window_minutes });
+    for (const key of ["primary", "secondary"]) {
+      const w = lim[key];
+      if (!w) continue;
+      const it = el("div", "auto-line");
+      const bar = el("div", "enroll-meter dl");
+      bar.appendChild(el("i")).style.width = Math.min(100, w.used_percent) + "%";
+      it.append(el("span", "", winName(w)), el("small", "", _("{pct}% used{reset}", { pct: Math.round(w.used_percent), reset: fmtReset(w.reset_at) })), bar);
+      c2b.appendChild(it);
+    }
+    const row = el("div", "auto-line");
+    row.append(el("small", "", (lim.primary || lim.secondary) ? "" : _("The limit isn't known yet.")),
+      btn(_("Refresh the limit"), () => act("chatgpt_usage").then(done())));
+    c2b.appendChild(row);
+    if ((cg.models || []).length) c2b.appendChild(el("small", "enroll-note",
+      _("Models: {models}. Choose one from the model menu under the chat, or leave it on Automatic.", { models: cg.models.join(", ") })));
+    else {
+      c2b.appendChild(el("div", "enroll-result " + (cg.models_state === "loading" ? "" : "bad"),
+        cg.models_state === "loading" ? _("Reading the model list…") : _("Could not get the model list: ") + (cg.models_error || _("unknown"))));
+      // Usable even when no list comes: add the name by hand
+      const row = el("div", "key-edit auto-new");
+      const inp = el("input");
+      inp.type = "text"; inp.placeholder = _("Model name (e.g. gpt-5.5)");
+      inp.setAttribute("aria-label", inp.placeholder);
+      row.append(inp, btn(_("Add"), () => act("chatgpt_model_add", { name: inp.value }).then(done(_("model added; it's in the model menu"))), true),
+        btn(_("Try again"), () => act("chatgpt_models_retry").then(done())));
+      c2b.appendChild(row);
+    }
+  }
+  // Saved accounts: switch or remove with one click
+  for (const a of cg.accounts || []) {
+    const it = el("div", "auto-line");
+    const acts = el("span", "enroll-act");
+    if (!a.active) acts.appendChild(btn(_("Use"), () => act("chatgpt_use", { key: a.key }).then(done(_("{account} in use", { account: a.email || _("account") })))));
+    acts.appendChild(btn(_("Remove"), () => act("chatgpt_logout", { key: a.key }).then(done(_("account removed")))));
+    it.append(el("span", "chk " + (a.active ? "ok" : "off"), a.active ? "✓" : "–"), el("b", "", a.email || a.key),
+      el("small", "", (a.plan || "") + (a.active ? _(" · in use") : "")), acts);
+    c2b.appendChild(it);
+  }
+  if ((cg.accounts || []).length > 1) c2b.appendChild(el("small", "enroll-note",
+    _("The account is chosen by hand; it doesn't change by itself at the limit. Switching accounts to get past the limit is against OpenAI's rules and accounts can be closed.")));
+  if (cg.state === "done" && cg.lines && cg.lines.length) c2b.appendChild(el("small", "enroll-note", cg.lines.slice(-1)[0]));
+  return c2b;
+}
+/* Keys > ChatGPT account: the sign-in, its limits and saved accounts, refreshed while a sign-in or model list is on its way. */
+function chatgptSection(pane) {
+  const box = el("div");
+  pane.append(el("div", "sec", _("ChatGPT account")), box);
+  let timer = null;
+  let shown = false;
+  const kit = setupKit(() => load());
+  function load() {
+    clearTimeout(timer);
+    api("/api/setup").then((d) => {
+      if (!d || (shown && !box.isConnected)) return;
+      shown = true;
+      if (box.querySelector("input:focus")) { timer = setTimeout(load, 1500); return; }
+      const cg = d.chatgpt || {};
+      box.replaceChildren(chatgptCard(cg, kit));
+      if (cg.state === "running" || cg.models_state === "loading") timer = setTimeout(load, 1000);
+    });
+  }
+  load();
+}
+function setupPane(pane) {
+  pane.append(el("h2", "", _("Setup")),
+    el("p", "", _("One-time jobs and troubleshooting. If something doesn't work, start with \"Try all\".")));
+  const body = el("div");
+  pane.appendChild(body);
+  const { act, done, btn, card, jobLines } = setupKit(() => load());
   let timer = null;
   const marks = { ok: ["ok", "✓"], warn: ["warn", "!"], off: ["off", "–"], fail: ["fail", "✗"], skip: ["off", "–"] };
   function draw(d) {
@@ -2006,7 +1929,6 @@ function setupPane(pane) {
       btn(_("Setup wizard"), () => openWizard(0))));
     // Providers
     body.appendChild(el("div", "sec", _("Models")));
-    // Modeller
     const mo = d.models;
     const c2 = card(_("Measure the free models"), (mo.probed_at ? _("last measured: ") + mo.probed_at + ". " : _("not measured yet. "))
       + _("Tries each model with a real tool call and puts the fast, accurate ones first (~1-2 min)."),
@@ -2021,62 +1943,6 @@ function setupPane(pane) {
       c2.appendChild(it);
     }
     body.appendChild(c2);
-    // Sign in with a ChatGPT account (Codex limit; free plan included)
-    const cg = d.chatgpt || {};
-    const c2b = card(cg.logged_in ? _("ChatGPT connected ✓") : _("Sign in with ChatGPT"),
-      cg.logged_in ? _("{account}{plan}. Once measured, the models join the automatic order; at the limit the next one is used.", { account: cg.email || _("account"), plan: cg.plan ? " · " + cg.plan : "" })
-        : _("GPT models with your ChatGPT account (free plan included), without an API key. Usage counts against your plan's Codex limit. Not officially approved (OpenCode uses the same route)."),
-      btn(cg.state === "running" ? _("waiting in the browser…") : cg.logged_in ? _("Add an account") : _("Sign in"),
-        () => act("chatgpt_login").then(done()), cg.state !== "running"));
-    c2b.appendChild(jobLines(cg));
-    if (cg.logged_in) {
-      // Limit: Codex's 5-hour and weekly windows (updated with every answer, asked now with _("Refresh the limit"))
-      const lim = cg.limits || {};
-      const fmtReset = (t) => { if (!t) return ""; const m = Math.max(0, Math.round((t * 1000 - Date.now()) / 60000));
-        return m >= 60 * 24 ? _(" · resets in {n} days", { n: Math.round(m / 1440) }) : m >= 60 ? _(" · resets in {h} h {m} min", { h: Math.floor(m / 60), m: m % 60 }) : _(" · resets in {m} min", { m: m }); };
-      const winName = (w) => !w.window_minutes ? "limit" : w.window_minutes >= 60 * 24 * 6 ? _("weekly") : w.window_minutes >= 60 ? `${Math.round(w.window_minutes / 60)} saatlik` : _("{m}-minute", { m: w.window_minutes });
-      for (const key of ["primary", "secondary"]) {
-        const w = lim[key];
-        if (!w) continue;
-        const it = el("div", "auto-line");
-        const bar = el("div", "enroll-meter dl");
-        bar.appendChild(el("i")).style.width = Math.min(100, w.used_percent) + "%";
-        it.append(el("span", "", winName(w)), el("small", "", _("{pct}% used{reset}", { pct: Math.round(w.used_percent), reset: fmtReset(w.reset_at) })), bar);
-        c2b.appendChild(it);
-      }
-      const row = el("div", "auto-line");
-      row.append(el("small", "", (lim.primary || lim.secondary) ? "" : _("The limit isn't known yet.")),
-        btn(_("Refresh the limit"), () => act("chatgpt_usage").then(done())));
-      c2b.appendChild(row);
-      if ((cg.models || []).length) c2b.appendChild(el("small", "enroll-note",
-        _("Models: {models}. Choose one from the model menu under the chat, or leave it on Automatic.", { models: cg.models.join(", ") })));
-      else {
-        c2b.appendChild(el("div", "enroll-result " + (cg.models_state === "loading" ? "" : "bad"),
-          cg.models_state === "loading" ? _("Reading the model list…") : _("Could not get the model list: ") + (cg.models_error || _("unknown"))));
-        // Usable even when no list comes: add the name by hand
-        const row = el("div", "key-edit auto-new");
-        const inp = el("input");
-        inp.type = "text"; inp.placeholder = _("Model name (e.g. gpt-5.5)");
-        inp.setAttribute("aria-label", inp.placeholder);
-        row.append(inp, btn(_("Add"), () => act("chatgpt_model_add", { name: inp.value }).then(done(_("model added; it's in the model menu"))), true),
-          btn(_("Try again"), () => act("chatgpt_models_retry").then(done())));
-        c2b.appendChild(row);
-      }
-    }
-    // Saved accounts: switch or remove with one click
-    for (const a of cg.accounts || []) {
-      const it = el("div", "auto-line");
-      const acts = el("span", "enroll-act");
-      if (!a.active) acts.appendChild(btn(_("Use"), () => act("chatgpt_use", { key: a.key }).then(done(_("{account} in use", { account: a.email || _("account") })))));
-      acts.appendChild(btn(_("Remove"), () => act("chatgpt_logout", { key: a.key }).then(done(_("account removed")))));
-      it.append(el("span", "chk " + (a.active ? "ok" : "off"), a.active ? "✓" : "–"), el("b", "", a.email || a.key),
-        el("small", "", (a.plan || "") + (a.active ? _(" · in use") : "")), acts);
-      c2b.appendChild(it);
-    }
-    if ((cg.accounts || []).length > 1) c2b.appendChild(el("small", "enroll-note",
-      _("The account is chosen by hand; it doesn't change by itself at the limit. Switching accounts to get past the limit is against OpenAI's rules and accounts can be closed.")));
-    if (cg.state === "done" && cg.lines && cg.lines.length) c2b.appendChild(el("small", "enroll-note", cg.lines.slice(-1)[0]));
-    body.appendChild(c2b);
     // Google
     body.appendChild(el("div", "sec", _("Google Calendar and Gmail")));
     const g = d.google;
@@ -2097,7 +1963,7 @@ function setupPane(pane) {
       inp.setAttribute("aria-label", inp.placeholder);
       const sec = el("input");
       sec.type = "password";
-      sec.placeholder = "Client secret";
+      sec.placeholder = _("Client secret");
       sec.setAttribute("aria-label", sec.placeholder);
       const save = btn(_("Save"), () => act("google_client", { text: inp.value, secret: sec.value }).then(done(_("Google client saved"))), true);
       row.append(inp, sec, save);
@@ -2148,8 +2014,7 @@ function setupPane(pane) {
       ...(dc.dirs.length ? [btn(_("Write the kneeboard"), () => act("dcs_kneeboard").then(done((r) => _("{n} pages written", { n: r.pages }) + (r.mission ? " (" + r.mission + ")" : "")))),
         btn(installed ? _("Remove") : _("Install"), () => act("dcs_install", { on: !installed }).then(done(installed ? _("removed") : _("installed; restart DCS"))), !installed)] : []));
     body.appendChild(c5);
-    // Eklentiler
-    body.appendChild(el("div", "sec", `Eklentiler (${d.plugins.items.length})`));
+    body.appendChild(el("div", "sec", _("Plugins ({n})", { n: d.plugins.items.length })));
     const pl = d.plugins;
     const name = el("input");
     name.type = "text";
@@ -2172,8 +2037,7 @@ function setupPane(pane) {
       body.appendChild(card(_("Desktop and Start menu"), _("Open ALICE by pressing the Windows key and typing \"ALICE\"."),
         btn(_("Create the shortcut"), () => act("shortcut").then(done(_("shortcut created"))))));
     }
-    return (d.doctor || {}).state === "running" || mo.state === "running" || (d.chatgpt || {}).state === "running"
-      || (d.chatgpt || {}).models_state === "loading";
+    return (d.doctor || {}).state === "running" || mo.state === "running";
   }
   let shown = false;
   function load() {
@@ -2331,6 +2195,7 @@ function keysPane(pane, data) {
     if (g === "model") grid.appendChild(serverCard());
     pane.appendChild(grid);
     if (g === "model") cliproxySection(pane);  // subscription accounts: right below the model providers
+    if (g === "model") chatgptSection(pane);  // and the ChatGPT sign-in, which was on Setup (#1095)
   }
 }
 /* Key pool: a provider's extra keys and the state of each (ready, waiting, off). */

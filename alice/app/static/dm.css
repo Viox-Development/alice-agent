@@ -200,6 +200,12 @@ body.dm .dm-pane-in > * { animation: dm-rise .32s cubic-bezier(.2, .8, .2, 1) ba
 body.dm #v-more .pl, body.dm .page .pl { border: 0; border-bottom: 1px solid var(--dm-line); border-radius: 0; background: none; color: var(--dm-text); }
 body.dm #v-more .gh, body.dm .page .gh { text-transform: none; letter-spacing: 0; font-size: 14px; font-weight: 500; color: var(--dm-text); margin: 18px 0 4px; }
 body.dm #v-more .me, body.dm #v-more .today > div { border: 0; background: var(--dm-surface-2); }
+/* More in the design language (#1095): rows in rounded groups, each with its tinted icon tile (dmShapeMore) */
+body.dm #v-more .dm-more-g { margin: 4px 0 0; }
+body.dm #v-more .dm-more-g > .pl { min-height: 52px; padding: 10px 14px; border: 0; background: none; }
+body.dm #v-more .dm-more-g > .pl + .pl { border-top: 1px solid var(--at-line); }
+body.dm #v-more .dm-more-g > .pl:active { background: var(--at-ghost-sel); }
+body.dm #v-more .pl > .at-ic { width: 30px; height: 30px; }
 body.dm .page { background: var(--dm-surface); }
 body.dm .page .hd { padding: 12px 16px 4px; }
 body.dm .page .hd h1 { font-size: 22px; font-weight: 500; letter-spacing: 0; }
