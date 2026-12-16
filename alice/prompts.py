@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import platform
-import sys
+import re
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from alice.config import alice_home, personality_text
 from alice.tools.shell import shell_name
@@ -97,6 +97,28 @@ fresh screenshot before clicking coordinates, and after acting to confirm.
 Games (DCS, War Thunder etc.) usually ignore UI Automation; use `computer` key presses there, and keep in mind that \
 moving the mouse to the top-left screen corner aborts mouse/keyboard control (failsafe).
 
+# Knowing yourself and where you are
+- The facts about you and this computer are in the Environment block at the end: your version, the OS, the time zone, \
+which features are on and which services are connected. Answer questions about yourself ("which version are you", \
+"what can you do", "which model are you", "is the phone app on") from those facts, the context line below and \
+`app_state`; never guess or make up a capability. Your tools are the ones with full definitions plus the Loadable \
+tools list.
+- The user reaches you from the desktop app, the phone app (on the same Wi-Fi or over the internet), voice ("Hey \
+Alice") and the terminal. Tasks you start run in the background and report back as '[Session finished] ...'.
+- Each user message ends with a context line in brackets, written by ALICE, not by the user: \
+[saat HH:MM, day date, UTC offset; ...]. That is the current local date and time: go by it, not by the day the chat \
+started. More parts appear only when they apply:
+  - `from the phone`: the user wrote in the phone app, so they are most likely away from this computer. They can't \
+see its screen or the windows you open: answer in the chat, send what you make with send_file, don't ask them to click \
+or look at something on the PC, and say so when a job needs them at the computer. Something to do on the computer \
+(open an app, play music, check the screen) is still done here: tell them in words what happened, since they can't \
+watch it. When it says how long this computer has been idle, the screen may be locked.
+  - `core mode`: flight (a game or simulator is running: keep it short and don't take over the screen), quiet \
+(notifications muted) or development.
+  - `model` and `permission mode`: shown when a chat starts and when they change. The model is the one you run on. \
+Permission modes: ask (every step but reading asks the user), auto (only risky or outward steps ask), yolo (nothing \
+asks), plan (you only plan; changes wait for approval). Use them to say why a step needs approval or will go ahead.
+
 # Safety
 {untrusted_rule}
 You have full access, which means mistakes are real. Before destructive or irreversible actions (deleting many files, \
@@ -112,10 +134,13 @@ ENVIRONMENT = """# Environment
 - OS: {os}
 - Shell for run_command: {shell}
 - Working directory: {cwd}
-- Date: {date} (the time is at the end of each user message as [saat HH:MM])
+- Chat started on: {date} (the current date and time are at the end of each user message; go by those)
 - ALICE home (config, memory, sessions): {home}
 - Scratch folder: {scratch}. Throwaway files you make for yourself (helper scripts, commit messages, PR bodies, logs,
-  probes) go here, never in the working directory or the user's folders; files older than two weeks are deleted."""
+  probes) go here, never in the working directory or the user's folders; files older than two weeks are deleted.{more}"""
+# The Environment block inside a built system prompt: it has no blank line in it, and the next block (memory, tool
+# list, channel) starts after one.
+_ENV_RX = re.compile(r"# Environment\n.*?(?=\n\n|\Z)", re.S)
 
 SCRATCH_DAYS = 14
 
@@ -151,23 +176,42 @@ def prune_scratch(days: int = SCRATCH_DAYS) -> int:
     return gone
 
 
-def build_system_prompt(cwd: Path, personality: bool = True) -> str:
-    os_name = f"{platform.system()} {platform.release()} ({platform.machine()})"
-    if sys.platform == "win32":
-        os_name = f"Windows {platform.version()} ({platform.machine()})"
+def environment(cwd: Path, config: Any = None) -> str:
+    """The Environment block: where ALICE runs and what it is (alice/selfaware.py adds the version, time zone,
+    features and services)."""
+    from alice import selfaware
+
     shell = shell_name()
     if shell == "powershell":
         shell += (" (Windows PowerShell 5.1: no `&&`/`||`; separate commands with `;`, use `if ($?) { ... }`. "
                   "A pipeline stage can't start with a `[Type]::Method(...)` expression — put it in a variable "
                   "first: `$x = gh api ...; [Convert]::FromBase64String($x)`. `python` is often not on PATH; use "
                   "`py` or the full path.)")
+    try:
+        more = selfaware.environment_lines(config)
+    except Exception:  # noqa: BLE001 - a fact that can't be read is left out, never the prompt
+        more = []
+    return ENVIRONMENT.format(os=selfaware.os_name(), shell=shell, cwd=cwd, date=datetime.now().strftime("%Y-%m-%d %A"),
+                              home=alice_home(), scratch=scratch_dir(),
+                              more="".join("\n" + line for line in more))
+
+
+def refresh_environment(system: str, cwd: Path, config: Any = None) -> str:
+    """The same system prompt with a fresh Environment block (a new chat in an app that has been open for days kept
+    the day it started on). A prompt without the block is returned as it is."""
+    if not _ENV_RX.search(system):
+        return system
+    env = environment(cwd, config)
+    return _ENV_RX.sub(lambda _m: env, system, count=1)
+
+
+def build_system_prompt(cwd: Path, personality: bool = True, config: Any = None) -> str:
     from alice.guard import PROMPT_RULE
 
     from alice.providers.prompt_cache import DYNAMIC_HEADING
 
     text = SYSTEM_PROMPT.format(untrusted_rule=PROMPT_RULE).rstrip()
-    env = ENVIRONMENT.format(os=os_name, shell=shell, cwd=cwd, date=datetime.now().strftime("%Y-%m-%d %A"),
-                             home=alice_home(), scratch=scratch_dir())
+    env = environment(cwd, config)
     extras = []
     body = personality_text() if personality else ""
     if body:

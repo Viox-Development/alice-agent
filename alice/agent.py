@@ -426,7 +426,8 @@ class Agent:
         self.decider = decider
         self.is_child = is_child
         self.role = "brain"  # the voice assistant uses "voice": models whose first word arrives fastest
-        self.messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt or build_system_prompt(ctx.cwd)}]
+        self.messages: list[dict[str, Any]] = [{"role": "system",
+                                                "content": system_prompt or build_system_prompt(ctx.cwd, config=config)}]
         a = config.agent
         self.max_steps = int(a.get("max_steps", 80))
         self._cfg_steps = self.max_steps  # the setting max_steps came from: a changed setting replaces it (#966)
@@ -515,6 +516,20 @@ class Agent:
         raw = agent_setting(self.config, "tools_off", [])
         return [str(x) for x in raw if isinstance(x, str) and x.strip()] if isinstance(raw, list) else []
 
+    def preloaded(self) -> frozenset[str]:
+        """Tools sent with full definitions on top of the core in the main chat (alice/tools/groups.py PRELOAD).
+        Subagents, project agents and voice keep the small core: they have their own tools and a tighter budget."""
+        if self.is_child or self.role == "voice":
+            return frozenset()
+        from alice.tools.groups import is_project, preload_set
+
+        cwd = str(self.ctx.cwd)
+        cached = self.__dict__.get("_preload_project")
+        if not cached or cached[0] != cwd:  # one folder check per working folder, not per request
+            cached = (cwd, is_project(cwd))
+            self.__dict__["_preload_project"] = cached
+        return preload_set(self.config.agent.get("preload_tools", True), project=cached[1])
+
     def tool_specs(self) -> list[dict[str, Any]]:
         """Tools sent to the model: core tools + groups opened in this session (see tools/groups.py), less the ones
         the user turned off."""
@@ -523,7 +538,7 @@ class Agent:
             return [t.spec() for t in self.tools.values() if not tool_is_off(t.name, off)]
         from alice.tools.groups import visible_tools
 
-        tools = visible_tools(self.tools, self.ctx.state.setdefault("tool_groups", set()))
+        tools = visible_tools(self.tools, self.ctx.state.setdefault("tool_groups", set()), self.preloaded())
         tools = [t for t in tools if not tool_is_off(t.name, off)]
         if self.role == "voice":  # a spoken conversation has no use for a script, and its definition is a long one
             tools = [t for t in tools if t.name != "workflow"]
@@ -614,8 +629,8 @@ class Agent:
         no longer has to spend a turn on load_tools first."""
         from alice.tools.groups import CORE, group_of
 
-        if name in CORE:
-            return
+        if name in CORE or name in self.preloaded():
+            return  # a preloaded tool is already sent: calling it must not open its whole group
         enabled: set[str] = self.ctx.state.setdefault("tool_groups", set())
         g = group_of(name)
         key = g or name
@@ -810,7 +825,7 @@ class Agent:
         system = self.messages[0]["content"]
         if _CATALOG_RX.search(system) and self._defer_new_tools():
             return  # the system prompt is cached: the list (e.g. a newly connected MCP server) is updated once the cache goes cold
-        text = catalog(self.tools)
+        text = catalog(self.tools, self.preloaded())
         body = _CATALOG_RX.sub("", system)
         new = body + ("\n\n" + text if text else "")
         if new != system:
@@ -988,11 +1003,15 @@ class Agent:
         notes = [] if self.is_child else self.ctx.state.pop("bg_notes", [])
         if notes:
             content_text += "\n\n[" + "; ".join(notes) + "]"
+        client = str(self.ctx.state.pop("msg_client", "") or "")
         if not self.is_child and self.role != "voice" and self.config.agent.get("message_clock", True):
             # The time used to sit in the system prompt and changed it in every new chat (prompt cache rewritten);
-            # now it rides at the end of the user's message, which is new anyway. Not used for tool guessing:
-            # the word "saat" opened the automation group.
-            content_text += time.strftime("\n\n[saat %H:%M]")
+            # now it rides at the end of the user's message, which is new anyway, with the date, the UTC offset, where
+            # the message was written and the model/permission mode when they change (alice/selfaware.py). Not used
+            # for tool guessing: the word "saat" opened the automation group.
+            from alice import selfaware
+
+            content_text += selfaware.message_line(self, client)
         content: Any = content_text
         if images:
             content = [{"type": "text", "text": content_text}] + [
@@ -1001,6 +1020,10 @@ class Agent:
             self.checkpoints[len(self.messages)] = {}
             self.ctx.state["checkpoint"] = self.checkpoints[len(self.messages)]
         msg: dict[str, Any] = {"role": "user", "content": content}
+        if not self.is_child:
+            from alice import selfaware
+
+            selfaware.mark_shown(self, msg)
         if content_text != user_text:
             msg["_display"] = user_text
         if images:
@@ -2515,6 +2538,11 @@ class Agent:
 
     def reset(self) -> None:
         self.messages = self.messages[:1]
+        if self.messages and isinstance(self.messages[0].get("content"), str):
+            # A new chat in an app left open for days kept the day (and the version, services...) it started with.
+            from alice.prompts import refresh_environment
+
+            self.messages[0]["content"] = refresh_environment(self.messages[0]["content"], self.ctx.cwd, self.config)
         self._post_compact = 0
         self._last_turn_role = None
         self._reset_effort_latch()

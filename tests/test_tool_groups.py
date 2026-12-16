@@ -11,7 +11,7 @@ from alice.agent import Agent, NullUI
 from alice.permissions import Permissions
 from alice.providers.router import Router
 from alice.tools import ToolContext, all_tools, builtin_tools
-from alice.tools.groups import (CODE_TOOLS, CORE, GROUPS, TOOL_HINTS, TOOL_TO_GROUP, _HINTED_GROUPS, is_project,
+from alice.tools.groups import (CODE_TOOLS, PRELOAD_CODE, CORE, GROUPS, TOOL_HINTS, TOOL_TO_GROUP, _HINTED_GROUPS, is_project,
                                 recent_tools, select_groups)
 from alice.tools.measure import report
 from tests.conftest import FakeProvider, make_config, tool_call
@@ -114,7 +114,9 @@ def test_typical_coding_request_sends_a_fraction(project):
     agent.run_turn("fix the failing test in parser.py and run pytest")
     assert {"read_file", "edit_file", "grep", "run_command", "load_tools", "test_run"} <= seen[0]
     assert not seen[0] & {"file_ops", "share", "hooks", "permissions", "team", "council", "browser", "computer"}
-    assert len(seen[0]) <= 16 < len(agent.tools) // 4
+    # In a code project only the planning and reaction tools come preloaded (groups.PRELOAD_CODE), not the desktop ones.
+    assert seen[0] & PRELOAD_CODE == PRELOAD_CODE
+    assert len(seen[0] - PRELOAD_CODE) <= 16 < len(agent.tools) // 4
 
 
 def test_measure_report_numbers(project):

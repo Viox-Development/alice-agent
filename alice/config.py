@@ -45,6 +45,10 @@ confirm_outward = true
 # or goes outward to you), in ask they come to you. "user" = every question comes to you.
 child_permissions = "parent"
 max_steps = 80
+# ALICE's foundation tools sent with full definitions in the main chat from the first message, on top of the core
+# (windows, browser, reflex, file_ops, todo_write, react; ~3.5K tokens, cached). false: they load on demand, which suits
+# narrow-context models; or a list of tool names to preload instead.
+preload_tools = true
 # Tools ALICE doesn't get (Settings → Tools): a tool's name, or a name ending in * for all that start with it
 # (e.g. "mcp__github__*" for one MCP server). Read again at every turn: a change applies without a restart.
 tools_off = []

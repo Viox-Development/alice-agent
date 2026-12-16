@@ -2922,9 +2922,12 @@ class AppState:
         return self.router.context_limit(ref) if ref else 0
 
     def send(self, text: str, images: list[str] | None = None, sid: str = "",
-             background: bool = False, files: list[dict[str, str]] | None = None) -> tuple[bool, str | None]:
+             background: bool = False, files: list[dict[str, str]] | None = None,
+             client: str = "") -> tuple[bool, str | None]:
         """background: a result of ALICE's own background work, not something the user typed.
-        files: text files attached to the message ({name, text}, already checked by attachments.clean_files)."""
+        files: text files attached to the message ({name, text}, already checked by attachments.clean_files).
+        client: where the user wrote it ("phone" from the phone app, "" on this computer): ALICE is told, so it doesn't
+        act as if the user could see this computer's screen."""
         chat = self.chat if not sid or sid == self.chat.sid else self.chat_for(sid)
         if chat is not None and not background:
             self.resumer.cancel(chat.sid)  # the user writes to a chat waiting for a usage limit: they take over
@@ -2976,6 +2979,7 @@ class AppState:
             from alice.app.attachments import display_with_files, prompt_with_files
 
             prompt, text = prompt_with_files(prompt, files), display_with_files(text, files)
+        chat.ctx.state["msg_client"] = "" if background else client
         self._start_turn(chat, text, prompt, images or [], background=background)
         return True, None
 
@@ -3397,7 +3401,7 @@ class AppState:
         chat.ctx.cwd = path
         msgs = chat.agent.messages
         if msgs and msgs[0].get("role") == "system":
-            msgs[0]["content"] = build_system_prompt(path)
+            msgs[0]["content"] = build_system_prompt(path, config=self.cfg)
             chat.apply_channel()
         try:
             alice_home().mkdir(parents=True, exist_ok=True)
@@ -4130,7 +4134,12 @@ def make_handler(state: AppState):
                     if not text and images:
                         text = _("Look at this image.")
                     sid = str(d.get("sid") or "")
-                    ok, err = state.send(text, images, sid, files=files) if files else state.send(text, images, sid)
+                    # The phone app marks its requests (m.js); the relay passes the header through.
+                    client = "phone" if (self.headers.get("X-Alice-Client") or "").strip().lower() == "phone" else ""
+                    kw: dict[str, Any] = {"files": files} if files else {}
+                    if client:
+                        kw["client"] = client
+                    ok, err = state.send(text, images, sid, **kw)
                     return self._json({"ok": ok, "error": err}, 200 if ok else 409)
                 if p == "/api/remote/action":
                     from alice.app import remote
