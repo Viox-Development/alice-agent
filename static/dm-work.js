@@ -1033,11 +1033,11 @@ function dmtEmpty(tab) {
   return box;
 }
 // one thing ALICE waits on: who asks and when, the question, what it would do, then the answers
-function dmtAsk(kicker, at, text, detail, acts, field) {
+function dmtAsk(kicker, at, text, detail, acts, field, code) {
   const box = el("article", "dmt-ask");
   box.appendChild(el("p", "dmw-kicker", [kicker, at ? dmAgo(at) : ""].filter(Boolean).join(" · ")));
   box.appendChild(el("p", "dmt-ask-q", text));
-  if (detail) box.appendChild(el("pre", "dmt-ask-d", detail));
+  if (detail) box.appendChild(el(code ? "pre" : "p", code ? "dmt-ask-d is-code" : "dmt-ask-d", detail));
   if (acts && acts.length) box.appendChild(dmwActs(...acts));
   if (field) {
     const f = el("form", "dmt-ask-f");
@@ -1078,7 +1078,7 @@ async function dmtWaiting(list) {
       const acts = [dmwBtn(send ? _("Send") : _("Allow"), "is-p is-sm", "check", () => answer("y")), dmwBtn(_("Deny"), "is-sm", "x", () => answer("n"))];
       if (!send && p.risk !== "danger") acts.push(dmwAct(_("Always in this session"), () => answer("a"), "is-quiet"));
       list.appendChild(dmtAsk("ALICE · " + (send ? _("will send it out") : verb(p.name)), p.at,
-        send ? _("I'll send this:") : (PERM_TEXT[p.name] || _("I want to do this:")), p.summary || p.name, acts, null));
+        send ? _("I'll send this:") : (PERM_TEXT[p.name] || _("I want to do this:")), p.summary || p.name, acts, null, true));
     }
   }
   for (const pr of S.projects.filter((x) => x.questions)) {

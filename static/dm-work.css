@@ -271,8 +271,9 @@ body.dm .dmt-arch { align-self: flex-start; }
 
 body.dm .dmt-ask { display: flex; flex-direction: column; gap: var(--at-s-2); padding: 0 0 var(--at-s-4); border-bottom: 1px solid var(--at-line); }
 body.dm .dmt-ask-q { margin: 0; font-family: var(--at-font-serif); font-size: var(--at-fs-head); line-height: 1.3; color: var(--at-text); overflow-wrap: anywhere; }
-body.dm .dmt-ask-d { margin: 0; padding: var(--at-s-3); border-radius: var(--at-r-sm); background: var(--at-surface-2); font-family: var(--at-font-mono);
-  font-size: var(--at-fs-small); line-height: 1.5; color: var(--at-text); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow-y: auto; }
+body.dm .dmt-ask-d { margin: 0; font-size: var(--at-fs-body); line-height: 1.5; color: var(--at-text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+body.dm .dmt-ask-d.is-code { padding: var(--at-s-3); border-radius: var(--at-r-sm); background: var(--at-surface-2); font-family: var(--at-font-mono);
+  font-size: var(--at-fs-small); color: var(--at-text); max-height: 40vh; overflow-y: auto; }
 body.dm .dmt-ask-f { display: flex; gap: var(--at-s-2); margin-top: var(--at-s-2); }
 body.dm .dmt-ask-f > input { flex: 1; min-width: 0; font-size: 16px; }
 
