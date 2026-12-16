@@ -1045,7 +1045,7 @@ OPTIONAL_EXTRAS: dict[str, str] = {
     "mss": "computer", "pyautogui": "computer", "pyperclip": "computer", "pygetwindow": "computer",
     "pywinauto": "computer", "playwright": "browser", "webview": "app", "pystray": "core",
     "sounddevice": "voice", "pynput": "voice", "webrtcvad": "voice", "edge_tts": "voice", "av": "voice",
-    "websockets": "voice", "faster_whisper": "voice-local", "openwakeword": "voice-local",
+    "websockets": "voice", "faster_whisper": "voice", "openwakeword": "voice-local",
 }
 
 

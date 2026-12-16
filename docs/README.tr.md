@@ -136,8 +136,8 @@ Opsiyonel paket grupları (`pip install -e ".[grup]"`, birden fazlası virgülle
 * `browser`: Playwright ile tarayıcı kontrolü
 * `app`: masaüstü uygulamasının kendi penceresi (pywebview); yoksa Edge/Chrome uygulama modu kullanılır
 * `core`: arka plan çekirdeğinin tepsi simgesi
-* `voice`: mikrofon, ses çalma, bas-konuş, konuşma algılama, Edge sesi, Gemini Live
-* `voice-local`: bilgisayarda Whisper ve openWakeWord ("Hey Alice")
+* `voice`: mikrofon, ses çalma, bas-konuş, konuşma algılama, yerel Whisper ("Hey Alice"), Edge sesi, Gemini Live
+* `voice-local`: openWakeWord, özel uyandırma kelimesi modeli için (`[voice] wake_model`)
 * `all`: `computer`, `browser`, `app`, `core` ve `voice` birlikte
 * `dev`: pytest ve ruff
 
@@ -749,8 +749,7 @@ ALICE cümleyi zamanlamaya çevirip gösterir, onaylarsan kurar. Bilgisayar kapa
 ALICE'in sesi ve kulağı. Önce paketleri kur:
 
 ```powershell
-pip install -e ".[voice]"          # mikrofon, ses çalma, bas-konuş, konuşma algılama
-pip install -e ".[voice-local]"    # opsiyonel: bilgisayarda Whisper ve "Hey Alice" modeli
+pip install -e ".[voice]"          # mikrofon, ses çalma, bas-konuş, konuşma algılama, yerel Whisper ("Hey Alice")
 alice voice status                 # neyin hazır olduğunu gösterir
 ```
 

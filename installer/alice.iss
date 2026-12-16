@@ -4,7 +4,8 @@
 ; No admin rights: installs to %LOCALAPPDATA%\ALICE. Nothing is downloaded or installed on the PC: install.ps1 only
 ; points the venv at the bundled Python and makes the shortcut. Updates come as release packages
 ; (alice/pkgupdate.py); when the packages change, ALICE runs a new ALICE-Setup.exe silently (/VERYSILENT).
-; The big optional features (local Whisper, Chatterbox) are added later in the app's setup wizard.
+; Voice ships with local Whisper; its models are downloaded in the app's setup wizard when Voice is picked (#1189).
+; The big optional local voice engine (Chatterbox) is added later in the app.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
