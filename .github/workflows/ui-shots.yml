@@ -1,0 +1,53 @@
+name: UI shots
+
+# Screenshots of the Settings window and the phone's More screen, light and dark, for checking a design change by eye.
+# Not a required check: it only uploads the pictures as an artifact.
+on:
+  pull_request:
+    paths:
+      - "alice/app/static/**"
+      - "scripts/ui_shots*"
+      - ".github/workflows/ui-shots.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ui-shots-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[dev]"
+      - name: Start the app with a fake model
+        run: |
+          python scripts/ui_shots_server.py > url.txt 2> server.log &
+          for i in $(seq 1 60); do [ -s url.txt ] && break; sleep 1; done
+          cat url.txt
+      - name: Take the screenshots
+        run: |
+          mkdir -p /tmp/shots-tool && cd /tmp/shots-tool && npm init -y >/dev/null && npm i --no-audit --no-fund playwright-core@1.50
+          cp "$GITHUB_WORKSPACE/scripts/ui_shots.mjs" /tmp/shots-tool/
+          node /tmp/shots-tool/ui_shots.mjs "$(head -1 "$GITHUB_WORKSPACE/url.txt")" "$GITHUB_WORKSPACE/ui-shots"
+      - if: always()
+        run: cp server.log ui-shots/ 2>/dev/null || true
+      # The pictures also go into the log, in pieces, for a reader that can fetch the log but not the artifact.
+      - name: Pictures in the log
+        if: always()
+        run: python scripts/ui_shots_log.py ui-shots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ui-shots
+          path: ui-shots/
+          retention-days: 7

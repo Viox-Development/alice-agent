@@ -52,7 +52,8 @@ def test_the_screens_read_the_level_not_the_words():
 
 
 def test_the_phone_lets_the_server_decide_task_or_rule():
-    assert 'call("parse", { text })' in M and 'r.kind === "task"' in M
+    more = (STATIC / "dm-more.js").read_text(encoding="utf-8")
+    assert 'call("parse", { text })' in more and 'r.kind === "task"' in more
 
 
 class Router:

@@ -45,11 +45,11 @@ from alice.tools import sessions as sessions_tool
 from alice.tools.base import DesktopLock, ToolResult
 
 STATIC = Path(__file__).parent / "static"
-STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa.css": "text/css", "g2plot.min.js": "text/javascript", "js-yaml.min.js": "text/javascript", "papaparse.min.js": "text/javascript", "projects.js": "text/javascript", "tasks.js": "text/javascript", "procs.js": "text/javascript", "ui.js": "text/javascript", "models.js": "text/javascript", "models.css": "text/css", "wizard.js": "text/javascript", "buddy.js": "text/javascript",
+STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa.css": "text/css", "g2plot.min.js": "text/javascript", "js-yaml.min.js": "text/javascript", "papaparse.min.js": "text/javascript", "projects.js": "text/javascript", "tasks.js": "text/javascript", "procs.js": "text/javascript", "ui.js": "text/javascript", "wizard.js": "text/javascript", "buddy.js": "text/javascript",
                 "main.js": "text/javascript", "app.css": "text/css", "duet.css": "text/css", "pane.js": "text/javascript", "duet-mode.js": "text/javascript", "duet.js": "text/javascript",
                 "marked.min.js": "text/javascript",
                 "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript",
-                "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "dm.css": "text/css", "dm.js": "text/javascript", "dm-create.css": "text/css", "atelier.css": "text/css", "atelier.js": "text/javascript", "settings.css": "text/css", "settings.js": "text/javascript", "dm-create.js": "text/javascript", "m-kasa.js": "text/javascript", "kb.js": "text/javascript", "i18n.js": "text/javascript",
+                "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "dm.css": "text/css", "dm.js": "text/javascript", "dm-more.js": "text/javascript", "dm-more.css": "text/css", "dm-create.css": "text/css", "atelier.css": "text/css", "atelier.js": "text/javascript", "settings.css": "text/css", "settings.js": "text/javascript", "settings-alice.js": "text/javascript", "settings-auto.js": "text/javascript", "settings-connect.js": "text/javascript", "settings-system.js": "text/javascript", "dm-create.js": "text/javascript", "m-kasa.js": "text/javascript", "kb.js": "text/javascript", "i18n.js": "text/javascript",
                 "attach.js": "text/javascript",
                 "workview.js": "text/javascript", "side.js": "text/javascript", "side.css": "text/css", "dm-work.js": "text/javascript", "dm-work.css": "text/css",
                 "Geist.woff2": "font/woff2", "GeistMono.woff2": "font/woff2",
@@ -77,6 +77,18 @@ _GZIP_MIN = 1400
 # and compressed once per change on disk, and a reload with the same ETag gets an empty 304.
 _STATIC_CACHE: dict[str, tuple[int, int, str, bytes, bytes | None]] = {}
 _STATIC_LOCK = threading.Lock()
+
+
+def short_description(text: str, limit: int = 220) -> str:
+    """A tool's description for Settings: its first line, cut after a whole sentence or a whole word, never inside one."""
+    line = (text or "").strip().split("\n")[0].strip()
+    if len(line) <= limit:
+        return line
+    head = line[:limit]
+    end = max(head.rfind(". "), head.rfind("; "))
+    if end >= limit // 3:
+        return head[: end + 1]
+    return head[: head.rfind(" ")].rstrip(",;:(") + "…" if " " in head else head + "…"
 
 
 def _static_entry(name: str, ctype: str) -> tuple[str, bytes, bytes | None]:
@@ -3708,7 +3720,7 @@ def make_handler(state: AppState):
                 return self._json(state.check_update() if (q.get("refresh") or [""])[0] == "1"
                                   else (state.update.as_dict() if state.update is not None else {"available": False}))
             if u.path == "/api/tools":
-                return self._json([{"name": t.name, "risk": t.risk, "description": t.description.split("\n")[0][:160]}
+                return self._json([{"name": t.name, "risk": t.risk, "description": short_description(t.description)}
                                    for t in state.agent.tools.values()])
             if u.path == "/api/recap":
                 return self._json(state.recap())

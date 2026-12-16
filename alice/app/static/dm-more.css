@@ -1,0 +1,98 @@
+/* ALICE Atelier phone: the More screen and its pages, written from scratch (#1095).
+   Plain like the desktop Settings window: a serif title, sentences, sections under a thin rule, one line per thing.
+   Colours come from atelier.css only. */
+
+body.dm #v-more { display: flex; flex-direction: column; min-height: 0; }
+body.dm .mx-hd { padding: 8px 12px 0; }
+body.dm .mx-hd > .grow { flex: 1; }
+body.dm .mx-body { padding: 0 20px calc(32px + env(safe-area-inset-bottom, 0px)); color: var(--at-text); }
+
+/* the top: a title, where the computer is, and one sentence about today */
+body.dm .mx-title { margin: 4px 0 0; font-family: var(--at-font-serif); font-size: 32px; font-weight: 400; line-height: 1.15; color: var(--at-text); }
+body.dm .mx-who { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; color: var(--at-text-2); font-size: var(--at-fs-small); }
+body.dm .mx-who::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--at-green); }
+body.dm .mx-who.is-off::before { background: var(--at-red); }
+body.dm .mx-lead { margin: 12px 0 0; color: var(--at-text-2); font-size: var(--at-fs-body); line-height: 1.55; }
+
+/* sections */
+body.dm .mx-sec { margin-top: 32px; }
+body.dm .mx-sec.is-bare { margin-top: 16px; border-top: 1px solid var(--at-line); }
+body.dm .mx-sec-t { margin: 0; padding-bottom: 8px; border-bottom: 1px solid var(--at-line); color: var(--at-text); font-size: var(--at-fs-small); font-weight: 600; letter-spacing: 0; }
+body.dm .mx-sec-n { margin: 12px 0 0; color: var(--at-text-2); font-size: var(--at-fs-small); line-height: 1.5; }
+
+/* a line that opens something */
+body.dm .mx-go { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 54px; padding: 12px 0; border: 0; border-bottom: 1px solid var(--at-line);
+  background: none; color: var(--at-text); font: inherit; text-align: start; -webkit-tap-highlight-color: transparent; }
+body.dm .mx-go-w { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+body.dm .mx-go-t { font-size: var(--at-fs-row); line-height: 1.3; }
+body.dm .mx-go-h { color: var(--at-text-2); font-size: var(--at-fs-small); line-height: 1.4; }
+body.dm .mx-go-v { flex: none; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--at-text-2); font-size: var(--at-fs-body); }
+body.dm .mx-go.is-warn > .mx-go-v { color: var(--at-yellow); }
+body.dm .mx-go-c { flex: none; width: 16px; height: 16px; stroke: var(--at-text-2); fill: none; stroke-width: 1.8; }
+body.dm .mx-go:active { background: var(--at-ghost); }
+
+/* a line with a switch */
+body.dm .mx-line { display: flex; align-items: center; gap: 20px; padding: 14px 0; border-bottom: 1px solid var(--at-line); }
+body.dm .mx-line-w { flex: 1; min-width: 0; }
+body.dm .mx-line-t { font-size: var(--at-fs-row); line-height: 1.3; }
+body.dm .mx-line-h { margin-top: 3px; color: var(--at-text-2); font-size: var(--at-fs-small); line-height: 1.45; }
+
+/* the switch */
+body.dm .mx-sw { position: relative; flex: none; width: 42px; height: 24px; padding: 0; border: 0; border-radius: var(--at-r-full); background: var(--at-ghost-sel);
+  transition: background var(--at-fast) var(--at-ease); }
+body.dm .mx-sw::after { content: ""; position: absolute; top: 3px; inset-inline-start: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--at-surface);
+  box-shadow: var(--at-shadow); transition: translate var(--at-base) var(--at-spring), background var(--at-fast) var(--at-ease); }
+body.dm .mx-sw[aria-checked="true"] { background: var(--at-primary); }
+body.dm .mx-sw[aria-checked="true"]::after { translate: 18px 0; background: var(--at-on-primary); }
+[dir="rtl"] body.dm .mx-sw[aria-checked="true"]::after { translate: -18px 0; }
+body.dm .mx-sw:disabled { opacity: .5; }
+body.dm .mx-sw:focus-visible { outline: 2px solid var(--at-blue); outline-offset: 2px; }
+
+/* entries in a list: rules, tasks, notes, checks */
+body.dm .mx-item { display: flex; align-items: center; gap: 18px; border-bottom: 1px solid var(--at-line); }
+body.dm .mx-item-w { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 13px 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
+body.dm button.mx-item-w:active { background: var(--at-ghost); }
+body.dm .mx-item-d { color: var(--at-text-2); font-size: var(--at-fs-tiny); }
+body.dm .mx-item-t { font-size: var(--at-fs-row); line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--at-text); }
+body.dm .mx-item-m { color: var(--at-text-2); font-size: var(--at-fs-small); line-height: 1.45; overflow-wrap: anywhere; }
+body.dm .mx-item.is-off .mx-item-t { color: var(--at-text-2); }
+body.dm .mx-item-fix { display: block; margin-top: 6px; padding-inline-start: 10px; border-inline-start: 2px solid var(--at-line); color: var(--at-text);
+  font-family: var(--at-font-mono); font-size: var(--at-fs-tiny); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+body.dm .mx-item.is-ok .mx-item-t::before, body.dm .mx-item.is-warn .mx-item-t::before, body.dm .mx-item.is-bad .mx-item-t::before, body.dm .mx-item.is-off .mx-item-t::before {
+  content: ""; display: inline-block; width: 7px; height: 7px; margin-inline-end: 9px; border-radius: 50%; vertical-align: 2px; }
+body.dm .mx-item.is-ok .mx-item-t::before { background: var(--at-green); }
+body.dm .mx-item.is-warn .mx-item-t::before { background: var(--at-yellow); }
+body.dm .mx-item.is-bad .mx-item-t::before { background: var(--at-red); }
+body.dm .mx-item.is-off .mx-item-t::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--at-text-2); }
+
+/* the line you write in */
+body.dm .mx-entry { display: block; margin-top: 20px; }
+body.dm .mx-entry > input { width: 100%; height: 46px; padding: 0; border: 0; border-bottom: 1.5px solid var(--at-line); border-radius: 0; background: none; color: var(--at-text);
+  font: inherit; font-size: var(--at-fs-row); outline: 0; transition: border-color var(--at-fast) var(--at-ease); }
+body.dm .mx-entry > input::placeholder { color: var(--at-text-2); }
+body.dm .mx-entry > input:focus { border-bottom-color: var(--at-text); }
+body.dm .mx-entry > input:disabled { opacity: .55; }
+
+/* a note with a thin rule on its side, and its one button */
+body.dm .mx-note { margin-top: 20px; padding: 2px 0 2px 14px; border-inline-start: 2px solid var(--at-yellow); }
+body.dm .mx-note > p { margin: 0; color: var(--at-text); font-size: var(--at-fs-body); line-height: 1.5; }
+body.dm .mx-btn { margin-top: 10px; height: 36px; padding: 0 16px; border: 0; border-radius: var(--at-r-full); background: var(--at-primary); color: var(--at-on-primary);
+  font: inherit; font-size: var(--at-fs-body); font-weight: 500; }
+body.dm .mx-btn:active { opacity: .8; }
+
+/* what ALICE understood, in the sheet */
+body.dm .mx-dl { margin: 8px 0 16px; }
+body.dm .mx-dl dt { margin-top: 12px; color: var(--at-text-2); font-size: var(--at-fs-small); }
+body.dm .mx-dl dd { margin: 2px 0 0; color: var(--at-text); font-size: var(--at-fs-row); line-height: 1.45; overflow-wrap: anywhere; }
+body.dm .mx-brief { margin-top: 12px; color: var(--at-text); font-size: var(--at-fs-body); line-height: 1.55; }
+
+body.dm .mx-foot { margin: 28px 0 0; color: var(--at-text-2); font-size: var(--at-fs-tiny); text-align: center; }
+
+/* the pages it opens: the same serif title */
+body.dm .mx-page > .scroll { padding: 0 20px calc(32px + env(safe-area-inset-bottom, 0px)); }
+body.dm .mx-page > .hd h1 { font-family: var(--at-font-serif); font-size: 30px; font-weight: 400; line-height: 1.15; }
+body.dm .mx-page .mx-lead { margin-top: 6px; }
+
+@media (prefers-reduced-motion: reduce) {
+  body.dm .mx-sw, body.dm .mx-sw::after, body.dm .mx-entry > input { transition: none; }
+}

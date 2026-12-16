@@ -58,8 +58,8 @@ Every class is prefixed `.at-`. Modifiers are `is-*` classes on the same element
 
 ### Rows
 
-* `.at-group`: rows in one rounded ghost block with hairlines between them. Put related settings in one group, under
-  one `.at-sec`.
+* `.at-group`: rows in one rounded ghost block with hairlines between them, under one `.at-sec`. Settings doesn't
+  use it: see [Settings](#settings).
 * `.at-row`: one row: an optional `.at-ic`, then `.at-row-t` (its `b` or `.at-row-l` title, its `small` or
   `.at-row-d` description), then `.at-row-c` (the control) or `.at-row-v` (a value) and `.at-chev` (a row that opens
   something is a `button.at-row`). `is-warn` / `is-bad` colour the value; `is-stack` puts a wide control under the
@@ -162,6 +162,24 @@ and the tab, never of its rows, so a refresh doesn't move it.
 
 **Less motion.** `prefers-reduced-motion` turns all of this off in `atelier.css`, and `atEnter`/`atLeave` then do
 nothing (`done` runs at once). A screen that adds an animation of its own turns it off there too.
+
+## Settings
+
+Settings reads like a document, not a dashboard. The desktop window (`settings*.js`, `settings.css`, the `sx-`
+pieces) and the phone's More screen (`dm-more.js`, `dm-more.css`, the `mx-` pieces) follow the same rules:
+
+* A serif title and one plain sentence under it. Figures go in that sentence ("12 requests today, no warnings."),
+  not in stat boxes.
+* Sections are a small bold heading over a hairline. No card around a section, no card inside a card.
+* One line per setting: its name and a short help line on the left, the control or the current value on the right.
+  A line that opens something ends in a thin chevron. Lines are split by hairlines, never boxed.
+* No icon tiles and no tinted squares. State is a small dot (green, yellow, red, hollow) before the name.
+* A choice between a few values is underlined text, a switch is the only pill. A switch says its new state to a
+  screen reader and goes back when the change fails.
+* A warning is a sentence with a thin coloured rule on its side, with at most one button.
+* A field is an underline; Enter saves.
+* Colours come from the tokens only; check light, dark and a narrow window. CI takes screenshots of every page
+  (`.github/workflows/ui-shots.yml`): look at them before merging a change to these screens.
 
 ## Writing a screen
 
