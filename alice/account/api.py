@@ -20,6 +20,8 @@ from http.server import BaseHTTPRequestHandler
 from typing import Any
 
 from alice.account import crypto, passwords, store, vault
+from alice.account import envelope as ev
+from alice.account import gateway as gw
 from alice.localhttp import LocalThreadingHTTPServer
 
 MAX_BODY = 4 * 1024 * 1024
@@ -96,8 +98,10 @@ def _keys(body: dict) -> crypto.PublicKeys:
 
 class AccountAPI:
     def __init__(self, accounts: store.AccountStore, server_keys: crypto.PublicKeys,
-                 clock: Callable[[], float] = time.time, on_signup: Callable[[str], Any] | None = None):
+                 clock: Callable[[], float] = time.time, on_signup: Callable[[str], Any] | None = None,
+                 gateway: gw.Gateway | None = None):
         self.store = accounts
+        self.gateway = gateway or gw.Gateway(clock)
         self.server_keys = server_keys
         self._on_signup = on_signup
         self._clock = clock
@@ -123,7 +127,7 @@ class AccountAPI:
             return Response(e.status, {"error": str(e)})
         except store.SignInError as e:
             return Response(401, {"error": str(e)})
-        except (store.AccountError, vault.VaultError, passwords.PasswordError) as e:
+        except (store.AccountError, vault.VaultError, passwords.PasswordError, gw.GatewayError) as e:
             return Response(400, {"error": str(e)})
         except (json.JSONDecodeError, UnicodeDecodeError):
             return Response(400, {"error": "Bad request."})
@@ -150,6 +154,9 @@ class AccountAPI:
             ("POST", "/v1/vaults/rotate"): self._rotate,
             ("POST", "/v1/recovery"): self._recovery,
             ("POST", "/v1/recovery/replace"): self._replace_recovery,
+            ("POST", "/v1/gateway/send"): self._gateway_send,
+            ("POST", "/v1/gateway/poll"): self._gateway_poll,
+            ("GET", "/v1/gateway/online"): self._gateway_online,
         }
 
     def _check_proof(self, keys: crypto.PublicKeys, method: str, path: str, headers: dict, body: bytes) -> None:
@@ -183,6 +190,37 @@ class AccountAPI:
             raise _Fail(401, "Sign in again.")
         self._check_proof(device.keys, method, path, headers, body)
         return account, device
+
+    def _approved(self, method: str, path: str, headers: dict, body: bytes) -> tuple[str, store.Device]:
+        account, device = self._auth(method, path, headers, body)
+        if device.state != "approved":
+            raise _Fail(403, "Approve this device first.")
+        return account, device
+
+    # --------------------------------------------------------------------------------------------------- gateway
+    def _gateway_send(self, method, path, headers, body, data, address) -> dict[str, Any]:
+        account, device = self._approved(method, path, headers, body)
+        envelope = data.get("envelope")
+        try:
+            to = ev.route(envelope)[2]
+        except ev.EnvelopeError as e:
+            raise _Fail(400, str(e)) from None
+        recipient = self.store.device(account, to)
+        if recipient is None or recipient.state != "approved" or recipient.kind == vault.SERVER_KIND:
+            raise _Fail(400, "No such device in this account.")
+        self.gateway.send(account, device.id, envelope, len(body))
+        return {}
+
+    def _gateway_poll(self, method, path, headers, body, data, address) -> dict[str, Any]:
+        account, device = self._approved(method, path, headers, body)
+        wait = data.get("wait", 0)
+        if not isinstance(wait, (int, float)) or isinstance(wait, bool):
+            raise _Fail(400, "Bad wait.")
+        return {"envelopes": self.gateway.poll(account, device.id, float(wait))}
+
+    def _gateway_online(self, method, path, headers, body, data, address) -> dict[str, Any]:
+        account, _device = self._approved(method, path, headers, body)
+        return {"online": self.gateway.online(account)}
 
     # ---------------------------------------------------------------------------------------- without a session
 
@@ -244,7 +282,9 @@ class AccountAPI:
 
     def _revoke(self, method, path, headers, body, data, address) -> dict[str, Any]:
         account, device = self._auth(method, path, headers, body)
-        self.store.revoke(account, device.id, _text(data, "device", 64))
+        removed = _text(data, "device", 64)
+        self.store.revoke(account, device.id, removed)
+        self.gateway.forget(account, removed)
         return {}
 
     def _signins(self, method, path, headers, body, data, address) -> dict[str, Any]:

@@ -29,10 +29,12 @@ from pathlib import Path
 from typing import Any
 
 from alice.account import api, crypto, store, vault
+from alice.account import envelope as ev
 from alice.config import alice_home
 
 SESSION_VERSION = 1
 TIMEOUT = 30
+POLL_WAIT = 20  # seconds one gateway poll waits; under TIMEOUT
 LOOPBACK = api.LOOPBACK
 
 Transport = Callable[[str, str, dict[str, str], bytes], tuple[int, dict[str, Any]]]
@@ -127,6 +129,8 @@ class AccountClient:
         self.state = ""
         self._server: crypto.PublicKeys | None = None
         self._tokens: dict[str, Any] = {}
+        self._registry: dict[str, ev.Sender] = {}
+        self._seen = ev.Seen()
         self._load()
 
     # ------------------------------------------------------------------------------------------------ session file
@@ -442,3 +446,43 @@ class AccountClient:
 
     def delete(self, name: str, item: str) -> None:
         self._request("POST", "/v1/vaults/delete", {"vault": name, "name": vault.check_name(item)})
+
+    # ---------------------------------------------------------------------------------------------------- gateway
+    def _senders(self, refresh: bool = False) -> dict[str, ev.Sender]:
+        if refresh or not self._registry:
+            self._registry = {d["id"]: ev.Sender(crypto.PublicKeys.from_dict(d["keys"]), d["kind"], d["state"])
+                              for d in self._request("GET", "/v1/devices")["devices"]}
+        return self._registry
+
+    def send(self, device_id: str, kind: str, payload: bytes) -> None:
+        """Send another device of the account a signed, end-to-end encrypted envelope through the gateway. The
+        recipient's keys come from the account's device list, never from the envelope. A device id is a hash of its
+        keys, so the server can't swap the keys of a device this one knows; checking the approval chain of a device it
+        hasn't seen yet is the next step (#1054)."""
+        to = self._senders().get(device_id) or self._senders(refresh=True).get(device_id)
+        if to is None or to.state != "approved" or to.kind == vault.SERVER_KIND:
+            raise AccountClientError("That device isn't an approved device of this account.")
+        env = ev.seal(self.keys, to.keys, self.account, kind, payload, now=self._clock())
+        self._request("POST", "/v1/gateway/send", {"envelope": env})
+
+    def receive(self, wait: float = POLL_WAIT) -> tuple[list[ev.Opened], int]:
+        """Envelopes waiting for this device, opened and checked: (the good ones, how many were refused). A refused
+        envelope is dropped, never acted on; a sender this device hasn't heard of yet gets one registry refresh."""
+        envelopes = self._request("POST", "/v1/gateway/poll", {"wait": wait})["envelopes"]
+        good: list[ev.Opened] = []
+        refused = 0
+        for env in envelopes:
+            try:
+                sender = ev.route(env)[1]
+                if sender not in self._senders():
+                    self._senders(refresh=True)
+                good.append(ev.open_(env, self.keys, self.account, self._registry.get, self._seen,
+                                     now=self._clock()))
+            except ev.EnvelopeError:
+                refused += 1
+        return good, refused
+
+    def online(self) -> list[str]:
+        """Ids of the account's devices that are connected to the gateway now."""
+        return list(self._request("GET", "/v1/gateway/online")["online"])
+
