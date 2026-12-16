@@ -122,15 +122,23 @@ function setOnline(v) {
 
 /* ================================================================== alt sayfa (sheet) */
 let sheetClose = null;
+// shown, and not on its way out (atLeave keeps it on screen for a moment after it was closed)
+const isShown = (n) => !n.hidden && !n.classList.contains("is-leaving");
+// the scrim fades and the card rises from the bottom (atelier.css .at-scrim/.at-sheet); closing plays them back out
+$("#sheet").classList.add("at-scrim");
+$("#sheet .sheet-card").classList.add("at-sheet");
 function openSheet(build) {
   const sh = $("#sheet"), card = $(".sheet-card", sh);
+  atStay(sh);  // opened again while the last one was still on its way out
   card.replaceChildren();
   build(card);
   sh.hidden = false;
   return new Promise((resolve) => { sheetClose = resolve; });
 }
 function closeSheet(v) {
-  $("#sheet").hidden = true;
+  const sh = $("#sheet");
+  // the answer goes back at once; only the picture lingers for its way out (unless another sheet opened meanwhile)
+  atLeave(sh, () => { sh.hidden = true; });
   const f = sheetClose;
   sheetClose = null;
   if (typeof onSheetClosed === "function") onSheetClosed();
@@ -196,29 +204,32 @@ function push(tab, title, build, backLabel) {
   STACK[tab].push(entry);
   history.pushState({ alice: tab }, "");
   build(body, entry, hd);
+  // the page slides in (m.css .page.push) and what it holds follows, part after part
+  body.classList.add("at-stagger");
+  atEnter(body);
   return entry;
 }
 function pop(tab) {
   const e = STACK[tab].pop();
-  if (e) { e.pg.remove(); if (e.onClose) e.onClose(); }
+  if (e) { const pg = e.pg; atLeave(pg, () => pg.remove()); if (e.onClose) e.onClose(); }
   const top = STACK[tab][STACK[tab].length - 1];
   if (top && top.refresh) top.refresh();
   else if (!top) RENDER[tab]();
 }
 function popAll(tab) { while (STACK[tab].length) pop(tab); }
 window.addEventListener("popstate", () => {
-  if (!$("#sheet").hidden) { closeSheet(null); history.pushState({}, ""); return; }
-  if (!$("#viewer").hidden) { closeViewer(); return; }
+  if (isShown($("#sheet"))) { closeSheet(null); history.pushState({}, ""); return; }
+  if (isShown($("#viewer"))) { closeViewer(); return; }
   if (STACK[S.tab].length) pop(S.tab);
 });
 // The Android app sends the back key here: if this returns true, the app doesn't close.
 window.aliceBack = () => {
   if (CALL) {  // during a call the back key doesn't leave the call
-    if (!$("#sheet").hidden) closeSheet(null); else toast(_("Press Hang up to end the call"));
+    if (isShown($("#sheet"))) closeSheet(null); else toast(_("Press Hang up to end the call"));
     return true;
   }
-  if (!$("#sheet").hidden) { closeSheet(null); return true; }
-  if (!$("#viewer").hidden) { closeViewer(); return true; }
+  if (isShown($("#sheet"))) { closeSheet(null); return true; }
+  if (isShown($("#viewer"))) { closeViewer(); return true; }
   if (STACK[S.tab].length) { pop(S.tab); return true; }
   if (S.tab !== "chat") { show("chat"); return true; }
   return false;
@@ -1329,7 +1340,9 @@ async function grabShot(target) {
 }
 function openViewer() {
   const v = $("#viewer");
+  atStay(v);
   v.hidden = false;
+  atEnter(v, undefined, "grow");  // the live screen grows into place; it fades away when closed (.at-scrim)
   history.pushState({ viewer: 1 }, "");
   const img = $("img", v);
   const tick = async () => { if (!v.hidden && !document.hidden) { if (await grabShot(img)) $("#viewerInfo").textContent = _("Live · ") + new Date().toLocaleTimeString(ALICE_LOCALE) + _(" · tap: click, hold: right-click, two fingers: scroll"); } };
@@ -1337,7 +1350,13 @@ function openViewer() {
   clearInterval(viewerTimer);
   viewerTimer = setInterval(tick, 1000);
 }
-function closeViewer() { $("#viewer").hidden = true; clearInterval(viewerTimer); }
+function closeViewer() {
+  const v = $("#viewer");
+  clearInterval(viewerTimer);
+  v.classList.remove("at-enter");  // closed while still growing in: the way out wins
+  atLeave(v, () => { v.hidden = true; });
+}
+$("#viewer").classList.add("at-scrim");
 /* Touch control on the live screen: tap = click, long press = right click, two-finger scroll = wheel. The screen used to
    be view-only and touching did nothing. Since the image is fitted into its box (object-fit: contain), the touched
    point is converted to a 0-1 fraction of the image after removing the margins. */
