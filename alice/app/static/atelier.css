@@ -1,0 +1,247 @@
+/* ALICE Atelier's design language: the tokens and components every screen is drawn with, on the desktop (index.html)
+   and on the phone (m.html). It grew out of the phone's Create and Computer screens: calm surfaces, one tint per kind
+   mixed into them, rounded groups of rows, a serif display title, motion that rises in and stops. docs/DESIGN.md says
+   what each piece is for. A new or changed screen takes its colours, radii, sizes and motion from here instead of
+   writing its own values, so light and dark, the desktop and the phone, stay one look.
+
+   Everything is prefixed: tokens --at-*, classes .at-*. Colours follow the page's theme tokens (--cds-*) where the page
+   has them, with plain fallbacks, and <html data-mode="dark"> (set by duet-mode.js on both pages) switches the rest. */
+
+/* ================================================================== tokens */
+:root {
+  /* ink and paper */
+  --at-text: var(--cds-text-primary, rgba(0, 0, 0, .9));
+  --at-text-2: var(--cds-text-secondary, rgba(0, 0, 0, .6));
+  --at-line: var(--cds-border-line-muted, rgba(0, 0, 0, .1));
+  --at-surface: var(--cds-surface-1, #fff);
+  --at-surface-2: var(--cds-surface-0, #f9f9f9);
+  --at-raised: var(--cds-surface-popover, #fff);
+  --at-ghost: rgba(0, 0, 0, .05);
+  --at-ghost-sel: rgba(0, 0, 0, .1);
+  --at-primary: #191919;
+  --at-on-primary: #fff;
+  --at-scrim: rgba(0, 0, 0, .32);
+  --at-shadow: 0 1px 2px rgba(0, 0, 0, .06), 0 12px 32px -12px rgba(0, 0, 0, .18);
+
+  /* states */
+  --at-red: #a42528;
+  --at-green: #006c10;
+  --at-yellow: #895902;
+  --at-blue: #2c6fd6;
+
+  /* the tint palette: one per kind or section, mixed into the surfaces with color-mix ([data-tint] below) */
+  --at-tint-blue: #4c8dff;
+  --at-tint-orange: #ee8748;
+  --at-tint-aqua: #23b3a2;
+  --at-tint-yellow: #d9a62c;
+  --at-tint-violet: #9a7cff;
+  --at-tint-pink: #e2649f;
+  --at-tint-green: #3cb46c;
+  --at-tint-red: #e2594a;
+  --at-tint-gray: #8b8f98;
+
+  /* shape */
+  --at-r-xs: 8px;
+  --at-r-sm: 10px;
+  --at-r-md: 13px;
+  --at-r-lg: 16px;
+  --at-r-xl: 18px;
+  --at-r-2xl: 24px;
+  --at-r-full: 999px;
+
+  /* space: a 4px step */
+  --at-s-1: 4px;
+  --at-s-2: 8px;
+  --at-s-3: 12px;
+  --at-s-4: 16px;
+  --at-s-5: 22px;
+  --at-s-6: 28px;
+
+  /* type */
+  --at-font: var(--font-sans-serif, system-ui, sans-serif);
+  --at-font-serif: var(--font-serif, Georgia, serif);
+  --at-font-mono: var(--font-mono, ui-monospace, monospace);
+  --at-fs-display: 24px;
+  --at-fs-head: 17px;
+  --at-fs-row: 15px;
+  --at-fs-body: 14px;
+  --at-fs-small: 13px;
+  --at-fs-tiny: 12px;
+
+  /* controls */
+  --at-h-control: 36px;
+  --at-h-row: 56px;
+
+  /* motion */
+  --at-ease: cubic-bezier(.2, .8, .2, 1);
+  --at-spring: cubic-bezier(.3, 1.5, .5, 1);
+  --at-fast: .15s;
+  --at-slow: .36s;
+}
+:root[data-mode="dark"] {
+  --at-line: var(--cds-border-line-muted, rgba(255, 255, 255, .1));
+  --at-ghost: rgba(255, 255, 255, .06);
+  --at-ghost-sel: rgba(255, 255, 255, .12);
+  --at-primary: #f2f2f2;
+  --at-on-primary: #191919;
+  --at-scrim: rgba(0, 0, 0, .5);
+  --at-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 16px 40px -12px rgba(0, 0, 0, .6);
+  --at-red: #ff8a80;
+  --at-green: #7fd18b;
+  --at-yellow: #f0c060;
+  --at-blue: #6ea4f5;
+}
+
+/* a tint names a colour; --k carries it into whatever is inside */
+[data-tint=blue] { --k: var(--at-tint-blue); }
+[data-tint=orange] { --k: var(--at-tint-orange); }
+[data-tint=aqua] { --k: var(--at-tint-aqua); }
+[data-tint=yellow] { --k: var(--at-tint-yellow); }
+[data-tint=violet] { --k: var(--at-tint-violet); }
+[data-tint=pink] { --k: var(--at-tint-pink); }
+[data-tint=green] { --k: var(--at-tint-green); }
+[data-tint=red] { --k: var(--at-tint-red); }
+[data-tint=gray] { --k: var(--at-tint-gray); }
+
+/* ================================================================== icons and text */
+.at-i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.at-display { margin: 0; font-family: var(--at-font-serif); font-size: var(--at-fs-display); font-weight: 400; line-height: 1.2; color: var(--at-text); }
+.at-muted { color: var(--at-text-2); }
+.at-mono { font-family: var(--at-font-mono); font-size: .92em; }
+
+/* ================================================================== a page: its head line, then its parts */
+.at-head { display: flex; align-items: center; gap: var(--at-s-2); min-height: 44px; }
+.at-title { flex: 1; min-width: 0; margin: 0; font-size: var(--at-fs-head); font-weight: 500; color: var(--at-text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* a part's small grey heading; an action can sit at its end */
+.at-sec { display: flex; align-items: center; gap: var(--at-s-2); min-height: 30px; margin: var(--at-s-5) 2px var(--at-s-2); }
+.at-sec > h3, .at-sec > .at-sec-t { flex: 1; min-width: 0; margin: 0; font-size: var(--at-fs-small); font-weight: 500; color: var(--at-text-2); }
+.at-sec:first-child { margin-top: var(--at-s-1); }
+.at-note { margin: var(--at-s-2) 2px 0; font-size: var(--at-fs-small); line-height: 1.45; color: var(--at-text-2); }
+
+/* ================================================================== the hero: a tinted card that opens a page */
+.at-hero { position: relative; overflow: hidden; padding: 20px 18px 16px; border-radius: var(--at-r-2xl);
+  border: 1px solid var(--at-line); color: var(--at-text);
+  background: radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, var(--k, var(--at-tint-gray)) 22%, transparent), transparent 62%), var(--at-ghost);
+  transition: background var(--at-slow) ease; }
+.at-hero > .at-display { margin: 2px 0 6px; }
+.at-hero-p { margin: 0; max-width: 46ch; font-size: var(--at-fs-body); line-height: 1.45; color: var(--at-text-2); }
+
+/* ================================================================== a group of rows: one rounded ghost block, lines between */
+.at-group { display: flex; flex-direction: column; border-radius: var(--at-r-lg); background: var(--at-ghost); overflow: hidden; }
+.at-group > * + * { border-top: 1px solid var(--at-line); }
+.at-group > [hidden] { display: none !important; }
+
+/* a row: an optional icon tile, its title with a grey line under it, then its control */
+.at-row { display: flex; align-items: center; gap: var(--at-s-3); width: 100%; min-height: var(--at-h-row); padding: 10px 14px; box-sizing: border-box;
+  border: 0; background: none; color: var(--at-text); font: inherit; text-align: start; }
+button.at-row { cursor: pointer; transition: background-color var(--at-fast) ease; }
+button.at-row:hover { background: var(--at-ghost); }
+button.at-row:active { background: var(--at-ghost-sel); }
+.at-row-t { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.at-row-t > b, .at-row-t > .at-row-l { font-weight: 400; font-size: var(--at-fs-row); line-height: 1.3; }
+.at-row-t > small, .at-row-t > .at-row-d { font-size: var(--at-fs-small); line-height: 1.4; color: var(--at-text-2); overflow-wrap: anywhere; }
+.at-row-c { display: flex; align-items: center; justify-content: flex-end; gap: var(--at-s-2); flex: none; max-width: 60%; flex-wrap: wrap; }
+.at-row-v { max-width: 50%; font-size: var(--at-fs-body); color: var(--at-text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.at-row .at-chev { width: 16px; height: 16px; color: var(--at-text-2); }
+.at-row.is-warn .at-row-v { color: var(--at-yellow); }
+.at-row.is-bad .at-row-v { color: var(--at-red); }
+/* a wide control (a field, a list) goes under the title instead of beside it */
+.at-row.is-stack { flex-wrap: wrap; }
+.at-row.is-stack > .at-row-c { flex-basis: 100%; max-width: none; justify-content: flex-start; }
+
+/* the icon tile at a row's start, a section's mark: its tint, softened */
+.at-ic { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border-radius: 9px;
+  background: color-mix(in srgb, var(--k, var(--at-tint-gray)) 18%, transparent); color: color-mix(in srgb, var(--k, var(--at-tint-gray)) 82%, var(--at-text)); }
+.at-ic > .at-i { width: 17px; height: 17px; }
+
+/* ================================================================== controls */
+/* segmented: the chosen option sits on a raised chip; a thumb (.at-seg-th) slides under it when script places it */
+.at-seg { position: relative; display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--at-r-sm); background: var(--at-ghost); isolation: isolate; }
+.at-seg-o { position: relative; z-index: 1; height: 30px; padding: 0 12px; border: 0; border-radius: var(--at-r-xs); background: none;
+  color: var(--at-text-2); font: inherit; font-size: var(--at-fs-body); white-space: nowrap; cursor: pointer; transition: color var(--at-fast) ease, background-color var(--at-fast) ease; }
+.at-seg-o:hover { color: var(--at-text); }
+.at-seg-o[aria-checked="true"] { color: var(--at-text); font-weight: 500; background: var(--at-raised); box-shadow: 0 1px 2px rgba(0, 0, 0, .12); }
+.at-seg.has-thumb .at-seg-o[aria-checked="true"] { background: none; box-shadow: none; }
+.at-seg-th { position: absolute; z-index: 0; top: 2px; bottom: 2px; left: 0; border-radius: var(--at-r-xs); background: var(--at-raised);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .12); transition: transform .28s var(--at-ease), width .28s var(--at-ease); }
+
+/* the switch: a pill whose knob slides; on is the primary ink */
+.at-switch { position: relative; width: 38px; height: 22px; flex: none; padding: 0; border: 0; border-radius: 11px; cursor: pointer;
+  background: var(--at-ghost-sel); box-shadow: inset 0 0 0 1px var(--at-line); transition: background-color .18s ease; }
+.at-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .3); transition: transform .22s var(--at-spring), background-color .18s ease; }
+.at-switch[aria-checked="true"] { background: var(--at-primary); box-shadow: none; }
+.at-switch[aria-checked="true"]::after { transform: translateX(16px); background: var(--at-on-primary); }
+.at-switch:disabled { opacity: .45; cursor: default; }
+
+/* buttons: ghost by default, primary for the one main act, danger for what removes */
+.at-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: var(--at-h-control); padding: 0 14px; border: 0;
+  border-radius: var(--at-r-sm); background: var(--at-ghost-sel); color: var(--at-text); font: inherit; font-size: var(--at-fs-body); font-weight: 500;
+  white-space: nowrap; cursor: pointer; transition: background-color var(--at-fast) ease, transform var(--at-fast) ease; }
+.at-btn:hover { box-shadow: inset 0 0 0 99px var(--at-ghost); }
+.at-btn.is-p:hover { box-shadow: inset 0 0 0 99px color-mix(in srgb, var(--at-on-primary) 12%, transparent); }
+.at-btn:active { transform: scale(.97); }
+.at-btn:disabled { opacity: .45; cursor: default; transform: none; }
+.at-btn > .at-i { width: 16px; height: 16px; }
+.at-btn.is-p { background: var(--at-primary); color: var(--at-on-primary); }
+.at-btn.is-d { background: color-mix(in srgb, var(--at-red) 12%, transparent); color: var(--at-red); }
+.at-btn.is-sm { height: 30px; padding: 0 10px; font-size: var(--at-fs-small); }
+.at-ib { width: var(--at-h-control); height: var(--at-h-control); flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%;
+  background: none; color: var(--at-text); cursor: pointer; transition: background-color var(--at-fast) ease; }
+.at-ib:hover, .at-ib.is-on { background: var(--at-ghost-sel); }
+.at-ib > .at-i { width: 20px; height: 20px; }
+
+/* a field: a soft well, the tint's ring when it has focus */
+.at-field { width: 100%; min-width: 0; height: 40px; box-sizing: border-box; padding: 0 12px; border: 1px solid transparent; border-radius: var(--at-r-md);
+  background: var(--at-ghost); color: var(--at-text); font: inherit; font-size: var(--at-fs-row); outline: 0; transition: border-color .2s, box-shadow .2s; }
+textarea.at-field { height: auto; min-height: 80px; padding: 10px 12px; resize: vertical; line-height: 1.45; }
+.at-field::placeholder { color: var(--at-text-2); }
+.at-field:focus { border-color: color-mix(in srgb, var(--k, var(--at-blue)) 60%, var(--at-line));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--k, var(--at-blue)) 18%, transparent); }
+
+/* a chip: a small tinted label (a state, a kind, a count) */
+.at-chip { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 9px; border-radius: var(--at-r-full);
+  background: color-mix(in srgb, var(--k, var(--at-tint-gray)) 18%, transparent); color: color-mix(in srgb, var(--k, var(--at-tint-gray)) 78%, var(--at-text));
+  font-size: var(--at-fs-tiny); font-weight: 500; white-space: nowrap; }
+.at-chip > .at-i { width: 13px; height: 13px; }
+
+/* a tile: an icon over a short label, in a row of quick actions */
+.at-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: var(--at-s-2); }
+.at-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-width: 0; height: 68px; padding: 0 4px; border: 0;
+  border-radius: var(--at-r-lg); background: var(--at-ghost); color: var(--at-text); font: inherit; font-size: 12.5px; cursor: pointer;
+  transition: transform .12s ease, background-color var(--at-fast) ease; }
+.at-tile:active { transform: scale(.96); }
+.at-tile > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.at-tile > .at-i { width: 20px; height: 20px; }
+
+/* numbers side by side in one ghost strip */
+.at-stats { display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; padding: 12px 0; border-radius: var(--at-r-lg); background: var(--at-ghost); }
+.at-stat { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; padding: 0 6px; }
+.at-stat + .at-stat { border-inline-start: 1px solid var(--at-line); }
+.at-stat > b { font-size: 19px; font-weight: 500; line-height: 1.2; color: var(--at-text); font-variant-numeric: tabular-nums; }
+.at-stat > small { max-width: 100%; font-size: var(--at-fs-tiny); color: var(--at-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ================================================================== waiting and nothing yet */
+.at-empty { display: flex; flex-direction: column; align-items: center; gap: var(--at-s-3); padding: 28px 24px 16px; text-align: center; }
+.at-empty > p { margin: 0; max-width: 300px; font-size: var(--at-fs-body); line-height: 1.45; color: var(--at-text-2); }
+.at-skel { display: block; height: var(--at-h-row); border-radius: var(--at-r-lg);
+  background: linear-gradient(100deg, var(--at-ghost) 30%, var(--at-ghost-sel) 50%, var(--at-ghost) 70%); background-size: 220% 100%;
+  animation: at-shine 1.2s linear infinite; }
+
+/* ================================================================== motion */
+/* parts rise in one after another: set --i on each (0, 1, 2…) */
+.at-in { animation: at-rise var(--at-slow) var(--at-ease) both; animation-delay: calc(var(--i, 0) * 35ms); }
+.at-pop { animation: at-pop .28s var(--at-spring) both; }
+.at-press { transition: transform .12s ease; }
+.at-press:active { transform: scale(.97); }
+
+@keyframes at-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes at-pop { from { opacity: 0; transform: scale(.86); } to { opacity: 1; transform: none; } }
+@keyframes at-shine { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .at-in, .at-pop, .at-skel { animation: none !important; }
+  .at-press:active, .at-btn:active, .at-tile:active { transform: none; }
+  .at-switch, .at-switch::after, .at-seg-th, .at-hero { transition: none !important; }
+}

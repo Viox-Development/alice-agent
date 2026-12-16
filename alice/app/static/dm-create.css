@@ -4,20 +4,16 @@ body.dm .dmc { display: flex; flex-direction: column; height: 100%; min-height: 
 body.dm .dmc-scroll { padding-bottom: calc(var(--messages-phone-bar-room, 80px) + 16px); }
 body.dm .dmc-i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
-body.dm [data-tint=blue] { --k: #4c8dff; } body.dm [data-tint=orange] { --k: #ee8748; }
-body.dm [data-tint=aqua] { --k: #23b3a2; } body.dm [data-tint=yellow] { --k: #d9a62c; }
-body.dm [data-tint=violet] { --k: #9a7cff; } body.dm [data-tint=pink] { --k: #e2649f; }
-body.dm [data-tint=green] { --k: #3cb46c; } body.dm [data-tint=red] { --k: #e2594a; }
-body.dm [data-tint=gray] { --k: #8b8f98; }
+/* the tints (--k per data-tint) come from atelier.css, the shared design language */
 
 /* ------------------------------------------------------------------ the box */
-body.dm .dmc-hero { --k: #8b8f98; position: relative; overflow: hidden; margin: 4px 0 22px; padding: 20px 18px 16px; border-radius: 24px;
+body.dm .dmc-hero { --k: var(--at-tint-gray); position: relative; overflow: hidden; margin: 4px 0 22px; padding: 20px 18px 16px; border-radius: 24px;
   border: 1px solid var(--dm-line);
   background: radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, var(--k) 22%, transparent), transparent 62%), var(--dm-ghost);
   transition: background .35s ease; animation: dmc-rise .42s cubic-bezier(.2, .8, .2, 1) both; }
-body.dm .dmc-hero[data-kind=doc] { --k: #4c8dff; } body.dm .dmc-hero[data-kind=site] { --k: #ee8748; }
-body.dm .dmc-hero[data-kind=sheet] { --k: #23b3a2; } body.dm .dmc-hero[data-kind=deck] { --k: #d9a62c; }
-body.dm .dmc-hero[data-kind=data] { --k: #9a7cff; } body.dm .dmc-hero[data-kind=design] { --k: #e2649f; }
+body.dm .dmc-hero[data-kind=doc] { --k: var(--at-tint-blue); } body.dm .dmc-hero[data-kind=site] { --k: var(--at-tint-orange); }
+body.dm .dmc-hero[data-kind=sheet] { --k: var(--at-tint-aqua); } body.dm .dmc-hero[data-kind=deck] { --k: var(--at-tint-yellow); }
+body.dm .dmc-hero[data-kind=data] { --k: var(--at-tint-violet); } body.dm .dmc-hero[data-kind=design] { --k: var(--at-tint-pink); }
 body.dm .dmc-hero > .dmc-art { position: absolute; top: 14px; inset-inline-end: 16px; width: 64px; height: 76px; }
 body.dm .dmc-hero-t { margin: 6px 84px 18px 2px; font-family: var(--font-serif, Georgia, serif); font-size: 24px; font-weight: 400; line-height: 1.2;
   color: var(--dm-text); }
