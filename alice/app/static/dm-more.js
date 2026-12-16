@@ -210,6 +210,33 @@ async function themeSheet() {
 }
 
 /* ------------------------------------------------------------------ Automations */
+// a list of [label, value] lines; an empty value leaves its line out
+function mxDl(lines) {
+  const dl = el("dl", "mx-dl");
+  for (const [k, val] of lines) if (val) dl.append(el("dt", "", k), el("dd", "", String(val)));
+  return dl;
+}
+// One delete rule (#1151), as on the computer: a tap shows the item with Delete inside, Delete goes at once, and the
+// toast offers Undo when the server handed back how to put it back (x.undo); sxGone is the computer's own (settings.js).
+// change: when given, a Change button that hands the item back to its page to be written again.
+function mxOpenItem(title, lines, del, gone, again, path, change) {
+  return openSheet((c) => {
+    c.append(el("h3", "", title));
+    c.appendChild(mxDl(lines));
+    const row = el("div", "btns");
+    row.append(btn("btn", _("Close"), () => closeSheet(false)));
+    if (change) row.append(btn("btn", _("Change"), () => { closeSheet(false); change(); }));
+    row.append(btn("btn d", _("Delete"), async () => {
+      closeSheet(true);
+      const x = await del();
+      if (!x || x.ok === false) { toast((x && x.error) || _("failed")); return; }
+      sxGone(gone, path || "/api/automations/action", x.undo, again);
+      again();
+    }));
+    c.appendChild(row);
+  });
+}
+
 function openAutomations() {
   push("more", _("Automations"), (body, entry) => {
     mxPage(entry);
@@ -218,7 +245,10 @@ function openAutomations() {
       const r = await call(action, { id, on });
       if (!r || r.ok === false) { toast((r && r.error) || _("failed")); return false; }
     };
+    // the row being changed, { kind, id }: its sentence goes back in the box and Save replaces it, as on the computer
+    let target = null;
     const draw = async () => {
+      target = null;  // a redraw makes a new box, so a half-done change ends with it
       const d = await api("/api/automations");
       body.replaceChildren();
       body.appendChild(el("p", "mx-lead", _("Tell ALICE what to watch for, or what to do at a time. It works out which one you mean.")));
@@ -226,37 +256,48 @@ function openAutomations() {
         const go = btn("mx-btn", _("Start the core"), async () => { await api("/api/system/action", { action: "start" }); toast(_("Starting")); setTimeout(draw, 3000); });
         mxNote(body, _("The core isn't running. Rules and tasks run while the core runs."), go);
       }
-      mxEntry(body, _("What should I tell you about? Or: every morning at 9…"), async (text) => {
+      const inp = mxEntry(body, _("What should I tell you about? Or: every morning at 9…"), async (text) => {
         // The server decides whether the sentence is a task (at a time) or a rule (when something happens), in any
         // language (#1120).
         const r = await call("parse", { text });
         if (!r || !r.ok) { toast((r && r.error) || _("I didn't understand")); return false; }
         const isTask = r.kind === "task";
-        const v = r.rule || r.task || {};
-        const lines = isTask ? [[_("When"), v.when], [_("What to do"), v.prompt]] : [[_("Condition"), v.condition], [_("Message"), v.message]];
+        // the readable view, as on the computer: the raw rule has no condition line and the raw task only a cron
+        const v = r.view || {};
+        const lines = isTask ? [[_("When"), v.when], [_("First run"), v.next], [_("What to do"), v.prompt]]
+          : [[_("Condition"), v.condition], [_("Message"), v.message]];
         const ok = await openSheet((c) => {
           c.append(el("h3", "", _("What I understood")));
-          const dl = el("dl", "mx-dl");
-          for (const [k, val] of lines) if (val) dl.append(el("dt", "", k), el("dd", "", String(val)));
-          c.appendChild(dl);
+          c.appendChild(mxDl(lines));
           const row = el("div", "btns");
           row.append(btn("btn", _("Cancel"), () => closeSheet(false)), btn("btn acc", _("Save"), () => closeSheet(true)));
           c.appendChild(row);
         });
         if (!ok) return false;
-        const s = await call(isTask ? "task_add" : "rule_add", isTask ? { task: r.task } : { rule: r.rule });
+        const s = await call(isTask ? "task_add" : "rule_add", Object.assign(isTask ? { task: r.task } : { rule: r.rule },
+          target ? { replace: target } : {}));
         if (!s || !s.ok) { toast((s && s.error) || _("could not save")); return false; }
+        target = null;
         toast(_("Saved"));
         draw();
         return true;
       });
+      // isTask picks the kind of the computer's { kind, id }
+      const change = (item, isTask) => () => {
+        const kind = isTask ? "task" : `rule`;  // a template string: the quoted word was the old list class
+        target = { kind, id: item.id };
+        inp.value = item.text;
+        inp.focus();
+        toast(kind === "task" ? _("Editing the task: {text}", { text: item.text }) : _("Editing the rule: {text}", { text: item.text }));
+      };
 
       const rs = mxSec(body, _("Rules"), (d.rules || []).length ? "" : _("None yet."));
       for (const r of d.rules || []) {
         mxItem(rs, r.text, r.condition, {
           off: !r.enabled,
           sw: mxSwitch(r.enabled, r.text, flip("rule_enable", r.id)),
-          onOpen: async () => { if (await confirmSheet(_("Delete the rule?"), r.text, _("Delete"), true)) { await call("rule_rm", { id: r.id }); draw(); } },
+          onOpen: () => mxOpenItem(r.text, [[_("Condition"), r.condition], [_("Message"), r.message]],
+            () => call("rule_rm", { id: r.id }), _("rule deleted"), draw, "", change(r, false)),
         });
       }
       const ts = mxSec(body, _("Scheduled tasks"), (d.tasks || []).length ? "" : _("None. Write something like “summarize Discord every morning at 9” above."));
@@ -264,10 +305,11 @@ function openAutomations() {
         mxItem(ts, t.text, t.when + (t.enabled && t.next ? _(" · next {when}", { when: t.next }) : ""), {
           off: !t.enabled,
           sw: mxSwitch(t.enabled, t.text, flip("task_enable", t.id)),
-          onOpen: async () => { if (await confirmSheet(_("Delete the task?"), t.text, _("Delete"), true)) { await call("task_rm", { id: t.id }); draw(); } },
+          onOpen: () => mxOpenItem(t.text, [[_("When"), t.when], [_("Next run"), t.enabled ? t.next : ""], [_("What to do"), t.prompt]],
+            () => call("task_rm", { id: t.id }), _("task deleted"), draw, "", change(t, true)),
         });
       }
-      if ((d.rules || []).length || (d.tasks || []).length) body.appendChild(el("p", "mx-foot", _("Tap a rule or a task to delete it.")));
+      if ((d.rules || []).length || (d.tasks || []).length) body.appendChild(el("p", "mx-foot", _("Tap a rule or a task to see, change or delete it.")));
     };
     entry.refresh = draw;
     draw();
@@ -292,7 +334,8 @@ function openNotes() {
       for (const n of d.notes || []) {
         mxItem(ns, n.text, "", {
           time: rel(n.ts),
-          onOpen: async () => { if (await confirmSheet(_("Delete the note?"), n.text.slice(0, 120), _("Delete"), true)) { await api("/api/notes/action", { action: "remove", ts: n.ts }); draw(); } },
+          onOpen: () => mxOpenItem(_("Note"), [["", n.text]], () => api("/api/notes/action", { action: "remove", ts: n.ts }),
+            _("note deleted"), draw, "/api/notes/action"),
         });
       }
     };
