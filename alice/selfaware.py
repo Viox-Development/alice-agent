@@ -36,11 +36,8 @@ MODE_NOTES = {
 def windows_name(release: str, version: str, machine: str) -> str:
     """'Windows 11 (build 26100, AMD64)'. platform.release() says '10' on Windows 11 with older Pythons and the
     version string starts with 10.0 on both: only the build number tells them apart (11 starts at build 22000)."""
-    build = 0
-    try:
-        build = int(version.split(".")[2])
-    except (IndexError, ValueError):
-        pass
+    parts = version.split(".")
+    build = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0  # an odd string: the release name alone
     name = "11" if build >= 22000 else (release or "?")
     return f"Windows {name} (build {build or version}, {machine})"
 
