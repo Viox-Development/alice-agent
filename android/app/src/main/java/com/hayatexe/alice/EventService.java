@@ -182,13 +182,14 @@ public class EventService extends Service {
                     h.setRequestProperty("Accept", "text/event-stream");
                     in = h.getInputStream();
                 }
-                BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-                setStatus(getString(Prefs.viaAccount(this) ? R.string.status_connected_account
-                        : Prefs.viaRelay(this) ? R.string.status_connected_relay : R.string.status_connected));
-                wait = 2000;
-                String line;
-                while (running && (line = r.readLine()) != null) {
-                    if (line.startsWith("data:")) handle(line.substring(5).trim());
+                try (BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+                    setStatus(getString(Prefs.viaAccount(this) ? R.string.status_connected_account
+                            : Prefs.viaRelay(this) ? R.string.status_connected_relay : R.string.status_connected));
+                    wait = 2000;
+                    String line;
+                    while (running && (line = r.readLine()) != null) {
+                        if (line.startsWith("data:")) handle(line.substring(5).trim());
+                    }
                 }
             } catch (Exception e) {
                 if (running) setStatus(getString(R.string.status_unreachable));

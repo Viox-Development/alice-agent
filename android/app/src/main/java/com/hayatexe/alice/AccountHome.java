@@ -75,7 +75,7 @@ final class AccountHome {
         if (url.isEmpty()) throw new AccountError("No ALICE account on this phone.");
         if (client != null && client.url.equals(AccountCrypto.checkUrl(url))) return client;
         tunnel = null;
-        client = new AccountClient(url, keys(c), "phone", deviceName(), new Store(c), null);
+        client = new AccountClient(url, keys(c), "phone", deviceName(), new PrefsStore(c), null);
         return client;
     }
 
@@ -127,10 +127,10 @@ final class AccountHome {
     }
 
     /* ---------------------------------------------------------------- the session between runs */
-    private static final class Store implements AccountClient.Store {
+    private static final class PrefsStore implements AccountClient.Store {
         private final Context c;
 
-        Store(Context c) { this.c = c.getApplicationContext(); }
+        PrefsStore(Context c) { this.c = c.getApplicationContext(); }
 
         @Override
         public JSONObject load() {
