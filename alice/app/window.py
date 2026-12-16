@@ -232,6 +232,30 @@ def _screens(webview: Any) -> list[Any]:
         return []
 
 
+NO_GPU = ("--disable-gpu", "--disable-gpu-compositing")
+
+
+def window_gpu() -> bool:
+    """[resources] window_gpu: may the desktop window draw on the graphics card (default false, #1175)."""
+    try:
+        from alice.config import load_config
+
+        return (load_config().data.get("resources", {}) or {}).get("window_gpu", False) is True
+    except Exception:  # noqa: BLE001 - a broken config: the default
+        return False
+
+
+def webview2_arguments(gpu: bool, current: str = "") -> str:
+    """Browser switches for the window's WebView2 (WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS). Without the graphics card
+    a chat window costs no graphics memory (~250 MB with it, #1175). The variable takes the place of the switches
+    pywebview passes itself, so its own (no elastic overscroll) is kept; switches already in the variable stay."""
+    flags = current.split()
+    for f in ("--disable-features=ElasticOverscroll", *(() if gpu else NO_GPU)):
+        if f not in flags:
+            flags.append(f)
+    return " ".join(flags)
+
+
 def gaming() -> bool:
     """Is game/flight mode active (from core state file)? If so, the window must not come to front and steal focus."""
     try:
@@ -265,6 +289,10 @@ def open_window(url: str, title: str = "ALICE", prefer: str = "auto",
             settings = getattr(webview, "settings", None)
             if isinstance(settings, dict):
                 settings["ALLOW_DOWNLOADS"] = True
+            gpu = window_gpu()
+            if sys.platform == "win32":
+                key = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"
+                os.environ[key] = webview2_arguments(gpu, os.environ.get(key, ""))
             saved = load_window_state(_screens(webview))
             place: dict[str, Any] = {}
             if saved["x"] is not None:
@@ -311,7 +339,8 @@ def open_window(url: str, title: str = "ALICE", prefer: str = "auto",
             while True:
                 box["proc"] = subprocess.Popen([exe, f"--app={box['url']}", "--window-size=1320,880",
                                                 f"--user-data-dir={profile}", "--no-first-run",
-                                                "--no-default-browser-check", *extra]
+                                                "--no-default-browser-check", *extra,
+                                                *(() if window_gpu() else NO_GPU)]
                                                + (["--start-minimized"] if quiet else []), **quiet_io)
                 box["proc"].wait()
                 if not box["next"]:

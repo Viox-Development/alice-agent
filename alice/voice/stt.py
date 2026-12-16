@@ -294,7 +294,11 @@ class WakeGate:
     HEAD_SECONDS = 2.5
 
     def __init__(self, model: str = "base", language: str = "tr", gpu_model: str = "",
-                 allow_gpu: Callable[[], bool] = lambda: False, compute: str = GPU_COMPUTE):
+                 allow_gpu: Callable[[], bool] = lambda: False, compute: str = GPU_COMPUTE, idle_unload: float = 0):
+        # Seconds without speech before the model is dropped from memory (0 = keep it). The assistant loads it again
+        # as soon as speech starts, so only the first "Hey Alice" after a quiet spell waits for the load (#1175).
+        self.idle_unload = idle_unload
+        self.last_used = time.monotonic()
         self.model_name = model
         self.cpu_model = model
         self.compute = compute
@@ -345,20 +349,48 @@ class WakeGate:
             self.load_seconds = time.monotonic() - t0
 
     def warm_up(self, log: Callable[[str], None] | None = None) -> None:
-        """Load the model in the background so the first "Hey Alice" does not wait for the model to load."""
+        """Load the model in the background so the first "Hey Alice" does not wait for the model to load. Also called
+        when speech starts, to bring back a model dropped for being idle: then nothing happens if it is loaded."""
+        self.last_used = time.monotonic()
+        if self._model is not None or self._warming or self._failed:
+            return
+        self._warming = True
+
         def run() -> None:
-            if self.available():
-                with self._lock:
-                    if self._model is None:
-                        try:
-                            self._model = self._load()
-                            if log:
-                                log(f"wake model ready: {self.model_name} ({self.device}), "
-                                    f"{self.load_seconds:.1f} s")
-                        except Exception:  # noqa: BLE001
-                            self._failed = True
+            try:
+                if self.available():
+                    with self._lock:
+                        if self._model is None:
+                            try:
+                                self._model = self._load()
+                                if log:
+                                    log(f"wake model ready: {self.model_name} ({self.device}), "
+                                        f"{self.load_seconds:.1f} s")
+                            except Exception:  # noqa: BLE001
+                                self._failed = True
+            finally:
+                self._warming = False
 
         threading.Thread(target=run, daemon=True, name="alice-wake-warm").start()
+
+    _warming = False
+
+    def unload_if_idle(self, now: float | None = None) -> bool:
+        """Drop the model when no speech has reached it for idle_unload seconds; True if it was dropped. Skipped while
+        it is transcribing (the lock is held) or being moved between the processor and the graphics card."""
+        if self.idle_unload <= 0 or self._model is None or getattr(self, "_moving", False):
+            return False
+        now = time.monotonic() if now is None else now
+        if now - self.last_used < self.idle_unload or not self._lock.acquire(blocking=False):
+            return False
+        try:
+            if self._model is None:
+                return False
+            self._model = None
+        finally:
+            self._lock.release()
+        _free_cuda()  # the memory (also on the graphics card) goes back once the object is collected
+        return True
 
     def sync(self, gpu_ok: bool) -> None:
         """Move the model to the right device when the mode changes: when DCS starts, leave the graphics card and
@@ -398,7 +430,7 @@ class WakeGate:
         if not self.available():
             return None
         head = Audio(audio.pcm[: int(self.HEAD_SECONDS * audio.rate) * 2], audio.rate).resample(16000)
-        t0 = time.monotonic()
+        t0 = self.last_used = time.monotonic()
         try:
             with self._lock:
                 # Waiting and computing are timed separately: median 1.3 s in game, 0.4 s idle
@@ -429,6 +461,7 @@ class WakeGate:
         if not self.available():
             return None
         wav = audio.resample(16000).to_wav()
+        self.last_used = time.monotonic()
         try:
             with self._lock:
                 if self._model is None:
@@ -464,6 +497,8 @@ class STTRouter:
         """On each turn of the core: if the graphics card permission changed, move the models; drop idle backups."""
         if self.wake_gate is not None:
             self.wake_gate.sync(gpu_ok)
+            if hasattr(self.wake_gate, "unload_if_idle"):
+                self.wake_gate.unload_if_idle()
         for e in self.engines:
             if hasattr(e, "trim"):
                 e.trim(gpu_ok)
@@ -554,7 +589,9 @@ def make_stt(cfg: Config) -> STTRouter:
     router.second_ear = second
     gate_model = v.get("wake_local", "base")
     if gate_model:
+        from alice.resources import idle_seconds
+
         router.wake_gate = WakeGate(gate_model, lang, gpu_model=str(v.get("wake_local_gpu", "small") or ""),
                                     allow_gpu=lambda: core_policy().get("local_gpu", True) is not False,
-                                    compute=compute)
+                                    compute=compute, idle_unload=idle_seconds(cfg, "wake_idle_unload"))
     return router

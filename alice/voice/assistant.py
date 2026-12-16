@@ -370,6 +370,9 @@ class VoiceAssistant:
 
     def _on_speech_start(self) -> None:
         self._speech_at = time.monotonic()
+        gate = getattr(self.stt, "wake_gate", None)
+        if gate is not None and hasattr(gate, "warm_up"):
+            gate.warm_up()  # a model dropped after a quiet spell loads while the sentence is still being said (#1175)
         if self.speaker.speaking and not self.muted and not getattr(self.speaker, "alerting", False) is True:
             # Cutting in while Alice talks is also said to her. A game/flight alert ("Kilitlendin!") while speaking
             # not: a sentence said to a friend right after the alert went to the live model, and ALICE

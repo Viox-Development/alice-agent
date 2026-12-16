@@ -641,9 +641,14 @@ def get_browser(ctx: ToolContext, separate: bool = False) -> BrowserSession:
     if (callable(builtin) and not separate
             and str(ctx.config.agent.get("browser", "builtin") or "builtin").lower() == "builtin"):
         # The app's built-in browser: its screen is visible live in the panel, and the user can take over at any time.
+        bb = builtin()
+        getattr(bb, "touch", lambda: None)()  # the agent is using it: not idle (#1175)
+        if b is not None and getattr(b, "builtin", False) and not getattr(bb, "running", lambda: True)():
+            drop_browser(ctx)  # it was closed for being idle (or crashed): connect to a fresh one
+            b = None
         if b is None or not getattr(b, "builtin", False):
             drop_browser(ctx)
-            b = BrowserSession(cdp=builtin().endpoint, allow_launch=False)
+            b = BrowserSession(cdp=bb.endpoint, allow_launch=False)
             b.builtin = True
             b.headless = True  # no window on screen: no framing on the HUD
             ctx.state["browser"] = b
