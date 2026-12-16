@@ -165,3 +165,29 @@ def test_kairos_codes_are_put_in_words():
     block = UI[UI.index("function kairosBlock(") : UI.index("function assistantPane(")]
     for field in ("k.core_running", "k.running", "k.last", "k.daily_wakes", "k.daily_tokens", 'r.reason === "off"'):
         assert field in block, field
+
+
+def test_a_quiet_kairos_look_reads_as_words_not_a_blank_row():
+    fn = UI[UI.index("function kairosWake(") :]
+    fn = fn[: fn.index("\n}\n") + 3]
+    code = (
+        'function _(s, v) { return s.replace(/\\{(\\w+)\\}/g, (m, k) => v[k]); }\n'
+        'const kTok = (n) => Math.round(n / 1000) + "K";\n' + fn + """
+console.log(JSON.stringify([
+  kairosWake({ reason: "scheduled", summary: "", error: null, signals: 0, tokens: 420, sleep: 30, notified: [] }),
+  kairosWake({ reason: "signal", summary: "", error: null, signals: 3, notified: [] }),
+  kairosWake({ reason: "forced", summary: "PR merged", notified: [{ key: "a", title: "PR merged", delivered: true },
+    { key: "b", title: "Mail", delivered: false }], tokens: 12000 }),
+  kairosWake({ reason: "", summary: "", error: "stuck", notified: [] }),
+]));
+"""
+    )
+    r = subprocess.run([str(NODE), "-e", code], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert r.returncode == 0, r.stderr
+    quiet, signals, told, stuck = json.loads(r.stdout)
+    assert quiet == "on schedule · looked around, nothing worth telling · 420 tokens · chose to wake in 30 min"
+    assert signals == "something changed · looked at 3 new things, nothing worth telling"
+    assert told == "woken by hand · PR merged · told you: PR merged · couldn't tell you: Mail · 12K tokens"
+    assert stuck == "got stuck"
+    block = UI[UI.index("function kairosBlock(") : UI.index("function assistantPane(")]
+    assert "k.sources" in block and "k.forced" in block

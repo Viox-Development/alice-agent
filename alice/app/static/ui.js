@@ -1127,13 +1127,20 @@ function kairosReason(why) {
   if (why.startsWith("mode:")) return _("mode: {mode}", { mode: (typeof MODE_LABELS !== "undefined" && MODE_LABELS[why.slice(5)]) || why.slice(5) });
   return why;
 }
-// Why a wake-up ran and how it ended (alice/kairos.py view(): history[].reason and history[].error are codes)
+// Why a wake-up ran and how it ended (alice/kairos.py view(): history[].reason and history[].error are codes). A wake-up
+// with no summary and no error was a quiet look: KAIROS found nothing worth telling, so it says so instead of a blank row.
 function kairosWake(h) {
   const why = { scheduled: _("on schedule"), signal: _("something changed"), forced: _("woken by hand") }[h.reason] || "";
   const err = !h.error ? "" : h.error === "timeout" ? _("took too long") : h.error === "token_limit" ? _("hit the token limit")
     : h.error === "stuck" ? _("got stuck") : String(h.error).startsWith("error:") ? _("error: {text}", { text: String(h.error).slice(6).trim() }) : String(h.error);
-  return [why, h.summary || "", err, h.sleep ? _("chose to wake in {m} min", { m: h.sleep }) : ""].filter(Boolean).join(" · ");
+  const what = h.summary || (err ? "" : h.signals ? _("looked at {n} new things, nothing worth telling", { n: h.signals }) : _("looked around, nothing worth telling"));
+  const told = (h.notified || []).filter((n) => n && n.title).map((n) => n.delivered === false
+    ? _("couldn't tell you: {title}", { title: n.title }) : _("told you: {title}", { title: n.title }));
+  return [why, what, ...told, err, h.tokens ? _("{n} tokens", { n: h.tokens < 1000 ? String(h.tokens) : kTok(h.tokens) }) : "",
+    h.sleep ? _("chose to wake in {m} min", { m: h.sleep }) : ""].filter(Boolean).join(" · ");
 }
+// The places KAIROS looks at (alice/kairos.py SETTINGS sources), in the interface language
+const KAIROS_SOURCES = { calendar: _("calendar"), mail: _("email"), github: "GitHub", memory: _("memory"), web: _("web") };
 /* KAIROS: background watch. On/off, the next wake-up, wake now and the last wake-ups, each a row of one group. How KAIROS
    works is alice/kairos.py's; this only shows what /api/kairos returns. */
 function kairosBlock(pane) {
@@ -1152,7 +1159,7 @@ function kairosBlock(pane) {
       + (k.daily_tokens ? _(" · {n} of {max} tokens", { n: k.tokens ? kTok(k.tokens) : "0", max: kTok(k.daily_tokens) }) : "");
     const sub = !k.enabled ? _("While off, ALICE works only when you ask")
       : k.core_running === false ? _("The core isn't running, so nothing wakes KAIROS. Start it on the Core page.")
-      : [k.running ? _("Awake now") : k.next ? _("Next wake {time}", { time: when(k.next) }) : _("First wake within a few minutes"),
+      : [k.running ? _("Awake now") : k.forced ? _("Wakes on the core's next tick") : k.next ? _("Next wake {time}", { time: when(k.next) }) : _("First wake within a few minutes"),
         k.last ? _("last {time}", { time: when(k.last) }) : "", today,
         k.skipped ? _("last postponed: {why}", { why: kairosReason(k.skipped) }) : ""].filter(Boolean).join(" · ");
     const status = setRow(_("Status"), sub, wake);
@@ -1162,7 +1169,12 @@ function kairosBlock(pane) {
         segmented([["1", _("On")], ["0", _("Off")]], k.enabled ? "1" : "0",
           (x) => api("/api/kairos", { action: x === "1" ? "on" : "off" }).then((r) => { if (r && r.ok) { toast("KAIROS " + (x === "1" ? _("turned on") : _("turned off"))); draw(r); } }))),
       status);
-    for (const h of k.history || []) box.appendChild(setRow(when(h.ts), kairosWake(h)));
+    if (k.sources && k.sources.length) box.appendChild(setRow(_("Looks at"), k.sources.map((x) => KAIROS_SOURCES[x] || x).join(", ")));
+    for (const h of k.history || []) {
+      const row = setRow(when(h.ts), kairosWake(h));
+      if (h.error) row.classList.add("is-warn");
+      box.appendChild(row);
+    }
   };
   api("/api/kairos").then(draw).catch(() => draw(null));
 }
