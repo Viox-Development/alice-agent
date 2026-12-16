@@ -1,0 +1,92 @@
+/* ALICE Atelier: the desktop Settings window (settings.js), built from atelier.css's tokens and components.
+   The pages inside still use some of ui.js's own pieces (buttons, fields, lists); those take the same tokens here. */
+
+#setLayer { position: fixed; inset: 0; z-index: 140; display: grid; place-items: center; font-family: var(--at-font); }
+#setLayer[hidden] { display: none !important; }
+.st-scrim { position: absolute; inset: 0; background: var(--at-scrim); animation: st-fade .2s ease both; }
+#setDlg { position: relative; display: grid; grid-template-columns: 236px minmax(0, 1fr); overflow: hidden; outline: 0;
+  width: min(1040px, calc(100vw - 32px)); height: min(820px, calc(100dvh - max(32px, 2 * var(--desktop-titlebar-inset, 0px))));
+  border-radius: var(--at-r-2xl); background: var(--at-surface); color: var(--at-text); box-shadow: var(--at-shadow);
+  animation: st-in var(--at-slow) var(--at-ease) both; }
+[data-mode="dark"] #setDlg { box-shadow: var(--at-shadow), 0 0 0 1px var(--at-line); }
+
+/* ================================================================== the list of pages */
+.st-side { display: flex; flex-direction: column; gap: var(--at-s-3); min-height: 0; padding: 18px 12px 12px;
+  border-inline-end: 1px solid var(--at-line); background: var(--at-surface-2); }
+.st-brand { margin: 0; padding: 0 8px; font-family: var(--at-font-serif); font-size: 21px; font-weight: 400; line-height: 1.2; }
+.st-find { position: relative; display: block; }
+.st-find > .at-i { position: absolute; inset-inline-start: 11px; top: 50%; width: 16px; height: 16px; translate: 0 -50%; color: var(--at-text-2); pointer-events: none; }
+.st-find > .at-field { height: 36px; padding-inline-start: 34px; font-size: var(--at-fs-body); }
+#setNav { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--at-s-1); margin: 0 -4px; padding: 0 4px; }
+.st-navg { display: flex; flex-direction: column; gap: 1px; }
+.st-navg[hidden] { display: none; }
+.st-navh { margin: var(--at-s-3) 8px var(--at-s-1); font-size: var(--at-fs-tiny); font-weight: 500; color: var(--at-text-2); }
+.st-navg:first-child > .st-navh { margin-top: 2px; }
+.st-nav { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 8px; border: 0; border-radius: var(--at-r-sm);
+  background: none; color: var(--at-text); font: inherit; font-size: var(--at-fs-body); text-align: start; cursor: pointer;
+  transition: background-color var(--at-fast) ease; }
+.st-nav[hidden] { display: none; }
+.st-nav:hover { background: var(--at-ghost); }
+.st-nav[aria-current="page"] { background: var(--at-ghost-sel); font-weight: 500; }
+.st-nav > .at-ic { width: 24px; height: 24px; border-radius: 7px; }
+.st-nav > .at-ic > .at-i { width: 14px; height: 14px; }
+.st-nav-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ================================================================== the open page */
+.st-main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#setClose { position: absolute; top: 12px; inset-inline-end: 12px; z-index: 2; }
+#setRows { flex: 1; min-height: 0; overflow-y: auto; padding: 22px 32px 48px; }
+#setRows .st-page { display: flex; flex-direction: column; gap: 0; max-width: 760px; margin: 0 auto; padding: 0; }
+.st-head { display: flex; align-items: center; gap: var(--at-s-4); margin: 0 0 var(--at-s-2); padding: 18px 56px 18px 18px; }
+.st-head > .at-ic { width: 44px; height: 44px; border-radius: var(--at-r-md); }
+.st-head > .at-ic > .at-i { width: 22px; height: 22px; }
+.st-head-t { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.st-head-t > #setTitle { margin: 0; }
+#setRows .at-group { margin: 0; }
+#setRows .at-group[hidden] { display: none; }
+#setRows .at-row[hidden] { display: none; }
+
+/* a part's heading: small and grey over its group */
+#setRows .st-page > .sec, #setRows .sec { display: flex; align-items: center; gap: var(--at-s-2); min-height: 30px;
+  margin: var(--at-s-5) 2px var(--at-s-2); text-transform: none; letter-spacing: 0;
+  font-size: var(--at-fs-small); font-weight: 500; color: var(--at-text-2); }
+#setRows .st-page > p { margin: var(--at-s-2) 2px; font-size: var(--at-fs-body); line-height: 1.5; color: var(--at-text-2); }
+#setRows .st-head .at-hero-p { margin: 0; }
+
+/* ================================================================== ui.js's own pieces, in the same tokens */
+#setRows .btn { height: 30px; padding: 0 12px; border: 0; border-radius: var(--at-r-sm); background: var(--at-ghost-sel); color: var(--at-text);
+  font-size: var(--at-fs-small); font-weight: 500; white-space: nowrap; transition: background-color var(--at-fast) ease, transform var(--at-fast) ease; }
+#setRows .btn:hover { background: var(--at-ghost-sel); box-shadow: inset 0 0 0 99px var(--at-ghost); }
+#setRows .btn:active { transform: scale(.97); }
+#setRows .btn:disabled { opacity: .45; transform: none; cursor: default; }
+#setRows :is(.btn.primary, .btn.accent) { background: var(--at-primary); color: var(--at-on-primary); }
+#setRows .btn.danger { background: color-mix(in srgb, var(--at-red) 12%, transparent); color: var(--at-red); }
+#setRows .btn.ghost { background: none; color: var(--at-text-2); }
+#setRows :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea) {
+  min-width: 0; height: 36px; box-sizing: border-box; padding: 0 12px; border: 1px solid transparent; border-radius: var(--at-r-md);
+  background: var(--at-ghost); color: var(--at-text); font: inherit; font-size: var(--at-fs-body); outline: 0; transition: border-color .2s, box-shadow .2s; }
+#setRows textarea { height: auto; min-height: 80px; padding: 10px 12px; line-height: 1.45; }
+#setRows :is(input, select, textarea):focus { border-color: color-mix(in srgb, var(--at-blue) 60%, var(--at-line));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--at-blue) 18%, transparent); }
+#setRows :is(input, textarea)::placeholder { color: var(--at-text-2); }
+#setRows .at-row.is-stack > .at-row-c > :is(input, textarea) { width: 100%; }
+
+/* ================================================================== a narrow window: the list goes across the top */
+@media (max-width: 760px) {
+  #setDlg { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .st-side { flex-direction: row; flex-wrap: wrap; align-items: center; padding: 12px; border-inline-end: 0; border-bottom: 1px solid var(--at-line); }
+  .st-brand { display: none; }
+  .st-find { flex: 1 1 100%; margin-inline-end: 44px; }
+  #setNav { flex: 1 1 100%; flex-direction: row; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .st-navg { flex-direction: row; }
+  .st-navh { display: none; }
+  .st-nav { width: auto; flex: none; }
+  #setRows { padding: 16px 16px 40px; }
+}
+
+@keyframes st-fade { from { opacity: 0; } }
+@keyframes st-in { from { opacity: 0; transform: translateY(6px) scale(.985); } }
+@media (prefers-reduced-motion: reduce) {
+  .st-scrim, #setDlg { animation: none; }
+  #setRows .btn:active { transform: none; }
+}
