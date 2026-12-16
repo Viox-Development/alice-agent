@@ -744,6 +744,10 @@ body { overflow: hidden; margin: 0; width: 100vw; height: 100vh; background: var
   border-radius: var(--r-md); font-size: 13px; z-index: 60; box-shadow: var(--shadow);
 }
 #toast[hidden] { display: none; }
+#toast .toast-act {
+  margin-left: var(--at-s-3); padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600;
+  text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+}
 
 /* -------------------------------------------------------- syntax colors */
 .tk-k { color: var(--tk-k); }

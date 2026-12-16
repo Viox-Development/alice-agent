@@ -92,8 +92,12 @@ function sxGoogle(page, g, lines, assistant, clientKey) {
   if (clientKey.length) gs.appendChild(sxKey(clientKey, { title: _("Google client"), sub: _("saved ✓") }));
   for (const it of lines) gs.appendChild(it);
   for (const a of assistant.gmail || []) {
-    const it = sxItem(_("Gmail: {account}", { account: a.account }), a.email || "", [sxBtn(_("Sign out"), () => api("/api/assistant/action", { action: "gmail_logout", account: a.account })
-      .then((x) => { if (x && x.ok) it.remove(); }), "q")], { dot: "ok" });
+    const it = sxItem(_("Gmail: {account}", { account: a.account }), a.email || "", [sxBtn(_("Sign out"), async () => {
+      if (!(await confirmDialog(_("Sign out of {account}?", { account: a.email || a.account }), _("ALICE stops reading this Gmail account. To use it again, sign in again in the browser."), _("Sign out")))) return;
+      const x = await api("/api/assistant/action", { action: "gmail_logout", account: a.account });
+      if (x && x.ok) it.remove();
+      else toast((x && x.error) || _("didn't work"));
+    }, "q")], { dot: "ok" });
     gs.appendChild(it);
   }
   const f = sxField(_("Account name, e.g. school"), "", { label: _("Add a Gmail account") });
@@ -166,8 +170,12 @@ function sxKey(parts, o) {
     get.title = k.url;
     acts.push(get);
   }
-  if (k.custom) acts.push(sxBtn(_("Remove"), () => api("/api/providers/remove", { name: k.provider })
-    .then((r) => { toast(r && r.ok ? _("{name} removed", { name: k.label }) : (r && r.error) || _("could not remove")); sxRedraw(); }), "d"));
+  if (k.custom) acts.push(sxBtn(_("Remove"), async () => {
+    if (!(await confirmDialog(_("Remove {name}?", { name: k.label }), _("Its address and key leave ALICE; to use it again, add it again."), _("Remove")))) return;
+    const r = await api("/api/providers/remove", { name: k.provider });
+    toast(r && r.ok ? _("{name} removed", { name: k.label }) : (r && r.error) || _("could not remove"));
+    sxRedraw();
+  }, "d"));
   const edit = sxBtn(all ? _("Change") : _("Add"), () => {
     form.hidden = !form.hidden;
     edit.setAttribute("aria-expanded", form.hidden ? "false" : "true");
@@ -190,11 +198,14 @@ function sxKey(parts, o) {
     const row = el("div", "sx-entry");
     if (many) row.appendChild(sxText("span", "sx-entry-l", p.field));
     row.appendChild(f);
-    if (p.source === "file") row.appendChild(sxBtn(_("Delete"), () => api("/api/keys/set", { key: p.key, value: "" }).then((r) => {
+    // a key isn't kept anywhere once deleted, so it asks first (#1151)
+    if (p.source === "file") row.appendChild(sxBtn(_("Delete"), async () => {
+      if (!(await confirmDialog(_("Delete the key?"), _("{name} is deleted from this computer; to use it again, paste it again.", { name: label(p) }), _("Delete")))) return;
+      const r = await api("/api/keys/set", { key: p.key, value: "" });
       if (!r || !r.ok) { toast((r && r.error) || _("could not save")); return; }
       toast(_("{name} deleted", { name: label(p) }));
       sxRedraw();
-    }), "d"));
+    }, "d"));
     inputs.push([p, f]);
     form.appendChild(row);
   }
@@ -232,8 +243,12 @@ function sxPool(k) {
         : label;
       const ex = x.index > 1 ? extra[x.index - 2] : null;
       const it = sxItem(x.preview, st + (x.uses ? " · " + _("{n} requests", { n: x.uses }) : ""), [
-        ex && ex.source === "file" && sxBtn(_("Delete"), () => api("/api/keys/set", { key: ex.key, value: "" })
-          .then((res) => { toast(res && res.ok ? _("key deleted") : (res && res.error) || _("could not delete")); sxRedraw(); }), "d"),
+        ex && ex.source === "file" && sxBtn(_("Delete"), async () => {
+          if (!(await confirmDialog(_("Delete the key?"), _("{name} is deleted from this computer; to use it again, paste it again.", { name: x.preview }), _("Delete")))) return;
+          const res = await api("/api/keys/set", { key: ex.key, value: "" });
+          toast(res && res.ok ? _("key deleted") : (res && res.error) || _("could not delete"));
+          sxRedraw();
+        }, "d"),
       ], { mono: true, dot: x.state === "ready" ? "ok" : x.state === "off" ? "bad" : "warn" });
       if (x.error && x.state === "off") it.title = x.error;
       box.appendChild(it);

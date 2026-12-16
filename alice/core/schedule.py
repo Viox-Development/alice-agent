@@ -254,12 +254,15 @@ class TaskStore:
     def save(self) -> None:
         write_json_atomic(self.path, [asdict(t) for t in self.tasks])
 
-    def add(self, task: ScheduledTask) -> ScheduledTask:
+    def add(self, task: ScheduledTask, at: int | None = None) -> ScheduledTask:
+        """at: the place it goes, for a deleted task put back by Undo (#1151); otherwise at the end."""
         from alice.hosts import account_id, this_host
 
         task.host = task.host or this_host()
         task.account = task.account or account_id()
-        self.tasks = [t for t in self.tasks if t.id != task.id] + [task]
+        rest = [t for t in self.tasks if t.id != task.id]
+        i = len(rest) if at is None else max(0, min(int(at), len(rest)))
+        self.tasks = rest[:i] + [task] + rest[i:]
         self.save()
         return task
 

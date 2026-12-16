@@ -197,13 +197,21 @@ class RuleSet:
 
         write_json_atomic(self.path, [asdict(r) for r in self.rules])
 
-    def add(self, rule: Rule) -> Rule:
+    def add(self, rule: Rule, at: int | None = None) -> Rule:
+        """at: the place it goes, for a deleted rule put back by Undo (#1151); otherwise at the end."""
         from alice.hosts import account_id, this_host
 
         rule.host = rule.host or this_host()
         rule.account = rule.account or account_id()
-        self.rules = [r for r in self.rules if r.id != rule.id] + [rule]
+        rest = [r for r in self.rules if r.id != rule.id]
+        i = len(rest) if at is None else max(0, min(int(at), len(rest)))
+        self.rules = rest[:i] + [rule] + rest[i:]
         self.save()
+        if rule.id in ADDED_LATER and rule.id in self._removed():
+            # put back after a delete: it's wanted again, so a later delete marks it anew instead of it staying marked
+            from alice.core.schedule import write_json_atomic
+
+            write_json_atomic(self._removed_path(), sorted(self._removed() - {rule.id}))
         return rule
 
     def get(self, rule_id: str) -> Rule | None:

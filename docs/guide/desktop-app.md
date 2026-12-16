@@ -49,6 +49,10 @@ sentence back in that box, and Save replaces it (a task that now reads as a rule
 → System → Usage shows today or the last 7 days, a bar per day for the week, and each subscription's quota as measured on
 Model keys and accounts.
 
+Deleting in Settings works one way everywhere. A rule, a task, a hook, a note or a report schedule goes at once, and the
+message at the bottom has Undo for a few seconds, which puts it back where it was. A key, a custom server, an account
+or the voiceprint can't be put back, so Settings asks first.
+
 ## Input box
 
 - Enter sends, Shift+Enter starts a new line.

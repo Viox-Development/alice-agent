@@ -516,7 +516,10 @@ function sxEnroll() {
         box.appendChild(sxLine(_("Your voice is enrolled"), _("{n} sentences · threshold {threshold} · consistency {consistency}. ALICE answers \"Alice\" only in your voice.",
           { n: prof.samples, threshold: Number(prof.threshold).toFixed(2), consistency: Number(prof.consistency).toFixed(2) }), sxDot("ok")));
         // deletes the voiceprint: ALICE then answers everyone's voice again
-        const del = b(_("Delete my voiceprint"), "remove", "d");
+        // it can't be put back: enrolling again takes a minute of reading, so it asks first (#1151)
+        const del = sxBtn(_("Delete my voiceprint"), async () => {
+          if (await confirmDialog(_("Delete your voiceprint?"), _("ALICE answers everyone's voice again until you enroll again."), _("Delete"))) await act("remove");
+        }, "d");
         del.title = _("ALICE answers everyone's voice again until you enroll again.");
         box.appendChild(sxActions(b(_("Try"), "test"), b(_("Enroll again"), "start"), del));
       } else {
@@ -708,6 +711,7 @@ SX_DRAW.permissions = async () => {
         return t;
       })(),
       r.source === "project" && sxBtn(_("Delete"), async () => {
+        if (!(await confirmDialog(_("Delete the rule?"), r.rule + " · " + kind, _("Delete")))) return;
         if (await sxCall("/api/assistant/action", { action: "rule_delete", kind: r.kind, rule: r.rule })) item.remove();
       }, "d"),
     ], { mono: true, dot: r.untrusted ? "warn" : "" });
@@ -974,7 +978,7 @@ function sxHooks(page, d) {
         if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return; }
         out.textContent = _("exit {code}", { code: r.code }) + (r.stdout ? " · " + r.stdout : "") + (r.stderr ? " · " + r.stderr : "");
       }), "q"),
-      sxBtn(_("Delete"), () => call("hook_rm", { index: h.index }).then(after(_("hook deleted"))), "d"),
+      sxBtn(_("Delete"), () => call("hook_rm", { index: h.index }).then((x) => { if (after()(x)) sxGone(_("hook deleted"), "/api/automations/action", x.undo); }), "d"),
     ], { mono: true }));
   }
 }
