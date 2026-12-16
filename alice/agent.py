@@ -41,6 +41,13 @@ KASA_STOPS = 2
 KASA_EDIT_TOOLS = frozenset({"write_file", "edit_file", "multi_edit", "apply_patch", "notebook_edit"})
 
 
+
+
+def tool_is_off(name: str, off: list[str]) -> bool:
+    """A tool the user turned off: its name is in the list, or it starts with an entry that ends in *."""
+    return any(name == o or (o.endswith("*") and name.startswith(o[:-1])) for o in off)
+
+
 class UI(Protocol):
     """Contract for how the interface (terminal or desktop app) displays agent events."""
 
@@ -501,13 +508,23 @@ class Agent:
             ctx.state["agent"] = self
 
     # ------------------------------------------------------------------ public
+    def tools_off(self) -> list[str]:
+        """[agent] tools_off as it is now (Settings → Tools, #1158): names, or prefixes ending in *."""
+        from alice.config import agent_setting
+
+        raw = agent_setting(self.config, "tools_off", [])
+        return [str(x) for x in raw if isinstance(x, str) and x.strip()] if isinstance(raw, list) else []
+
     def tool_specs(self) -> list[dict[str, Any]]:
-        """Tools sent to the model: core tools + groups opened in this session (see tools/groups.py)."""
+        """Tools sent to the model: core tools + groups opened in this session (see tools/groups.py), less the ones
+        the user turned off."""
+        off = self.tools_off()
         if str(self.config.agent.get("tool_groups", "auto")) == "all":
-            return [t.spec() for t in self.tools.values()]
+            return [t.spec() for t in self.tools.values() if not tool_is_off(t.name, off)]
         from alice.tools.groups import visible_tools
 
         tools = visible_tools(self.tools, self.ctx.state.setdefault("tool_groups", set()))
+        tools = [t for t in tools if not tool_is_off(t.name, off)]
         if self.role == "voice":  # a spoken conversation has no use for a script, and its definition is a long one
             tools = [t for t in tools if t.name != "workflow"]
         if self.permissions.mode == "plan" and "session" not in self.ctx.state.get("tool_groups", set()):
@@ -1820,6 +1837,10 @@ class Agent:
         tool = self.tools.get(name)
         if tool is None:
             return ToolResult(f"unknown tool '{name}'. Available tools: {', '.join(self.tools)}", is_error=True)
+        if tool_is_off(name, self.tools_off()):
+            # called by name although its definition wasn't sent (an earlier message, load_tools, a guess)
+            return ToolResult(f"the user turned the tool '{name}' off in Settings; do the task without it, or tell "
+                              "the user it is off", is_error=True)
         if not quiet:
             self._autoload(name)
         try:
