@@ -73,7 +73,7 @@ def run_api(host: str, port: int, cert: str, key: str, trust_proxy: bool) -> int
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
-        pass
+        pass  # Ctrl+C is the normal way to stop; the finally below closes everything
     finally:
         httpd.server_close()
         account_api.store.close()

@@ -279,6 +279,16 @@ class AccountClient:
             d["fingerprint"] = fingerprint(crypto.PublicKeys.from_dict(d["keys"]))
         return listed
 
+    def refresh_state(self) -> str:
+        """Ask the server for this device's state, for a pending device waiting to be approved elsewhere."""
+        mine = next((d for d in self._request("GET", "/v1/devices")["devices"] if d["id"] == self.keys.device_id), None)
+        if mine is None:
+            raise AccountClientError("This device was removed from the account.")
+        if mine["state"] != self.state:
+            self.state = mine["state"]
+            self._save()
+        return self.state
+
     def sign_ins(self) -> list[dict[str, Any]]:
         return self._request("GET", "/v1/signins")["signins"]
 

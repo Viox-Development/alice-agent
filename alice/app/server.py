@@ -2062,6 +2062,17 @@ class AppState:
             self._features = FeaturesPanel(self)
         return self._features
 
+    _account = None
+
+    @property
+    def account(self):
+        """Settings → Account: this PC's ALICE account, devices and recovery code."""
+        if self._account is None:
+            from alice.app.account_panel import AccountPanel
+
+            self._account = AccountPanel()
+        return self._account
+
     _journal = None
 
     @property
@@ -3158,6 +3169,7 @@ def make_handler(state: AppState):
     class Handler(BaseHTTPRequestHandler):
         server_version = "ALICE"
         timeout = REQUEST_TIMEOUT
+        phone = False  # the phone server's handler (alice/app/phone.py) sets this
 
         def log_message(self, *args: Any) -> None:  # silent
             pass
@@ -3649,6 +3661,10 @@ def make_handler(state: AppState):
                 return self._json(state.setup.view())
             if u.path == "/api/features":
                 return self._json(state.features.view())
+            if u.path == "/api/account":  # Settings → Account; never through the phone server
+                if self.phone:
+                    return self._json({"ok": False, "error": _("Open this on the PC.")}, 403)
+                return self._json(state.account.view())
             if u.path == "/api/notes":
                 return self._json(state.journal.notes_view((q.get("q") or [""])[0]))
             if u.path == "/api/logs":
@@ -3850,6 +3866,11 @@ def make_handler(state: AppState):
                     return self._json({"ok": ok}, 200 if ok else 400)
                 if p == "/api/voice/preview":
                     r = state.voice_preview(str(d.get("voice", "")))
+                    return self._json(r, 200 if r.get("ok") else 400)
+                if p == "/api/account/action":
+                    if self.phone:
+                        return self._json({"ok": False, "error": _("Open this on the PC.")}, 403)
+                    r = state.account.action(str(d.get("action", "")), d)
                     return self._json(r, 200 if r.get("ok") else 400)
                 if p == "/api/features/action":
                     r = state.features.action(str(d.get("action", "")), d)
