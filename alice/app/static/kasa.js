@@ -482,7 +482,11 @@ function kasaNotesTab(main) {
     if (!d.notes.length) list.appendChild(sxEmpty(q ? _("No matching notes; add one with \"Take a note\".") : _("No notes yet.")));
     for (const n of d.notes) {
       const it = sxItem(n.text, n.when, [sxBtn(_("Delete"), () => api("/api/notes/action", { action: "remove", ts: n.ts })
-        .then((r) => { toast(r && r.ok ? _("note deleted") : (r && r.error) || _("could not delete")); load(); }), "d")]);
+        .then((r) => {
+          if (r && r.ok) sxGone(_("note deleted"), "/api/notes/action", r.undo, load);
+          else toast((r && r.error) || _("could not delete"));
+          load();
+        }), "d")]);
       it.classList.add("is-note");
       list.appendChild(it);
     }

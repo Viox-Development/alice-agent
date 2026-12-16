@@ -34,7 +34,9 @@ def test_shortcuts_show_the_command_key_on_a_mac():
 
 def test_deleting_the_voiceprint_is_not_labelled_close():
     assert 'b(_("Close"), "remove"' not in ALICE
-    assert 'b(_("Delete my voiceprint"), "remove", "d")' in ALICE
+    # it asks first now (#1151), and still deletes it with the enroll "remove" action
+    assert 'sxBtn(_("Delete my voiceprint"), async () => {' in ALICE
+    assert '_("Delete"))) await act("remove");' in ALICE
 
 
 def test_the_voice_page_says_its_sentence_whole():

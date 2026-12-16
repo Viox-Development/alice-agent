@@ -86,7 +86,7 @@ SX_DRAW.auto = async () => {
     rules.appendChild(sxItem(r.text, r.condition + " · " + r.message + (r.agent ? _(" · ALICE looks into it") : "") + (r.enabled ? "" : _(" · off")), [
       sxBtn(_("Edit"), () => one.edit("rule", r), "q"),
       sxSwitch(r.enabled, (on) => call("rule_enable", { id: r.id, on }).then(after()), r.enabled ? _("Turn the rule off") : _("Turn the rule on")),
-      sxBtn(_("Delete"), () => call("rule_rm", { id: r.id }).then(after(_("rule deleted"))), "d"),
+      sxBtn(_("Delete"), () => call("rule_rm", { id: r.id }).then((x) => { if (after()(x)) sxGone(_("rule deleted"), "/api/automations/action", x.undo); }), "d"),
     ], { off: !r.enabled }));
   }
 
@@ -119,7 +119,7 @@ SX_DRAW.auto = async () => {
       sxBtn(_("Edit"), () => one.edit("task", t), "q"),
       sxBtn(_("Run now"), () => call("task_run", { id: t.id }).then(after(d.core_running ? _("runs on the next core tick") : _("runs when the core starts"))), "q"),
       sxSwitch(t.enabled, (on) => call("task_enable", { id: t.id, on }).then(after()), t.enabled ? _("Turn the task off") : _("Turn the task on")),
-      sxBtn(_("Delete"), () => call("task_rm", { id: t.id }).then(after(_("task deleted"))), "d"),
+      sxBtn(_("Delete"), () => call("task_rm", { id: t.id }).then((x) => { if (after()(x)) sxGone(_("task deleted"), "/api/automations/action", x.undo); }), "d"),
     ], { off: !t.enabled }));
   }
 
@@ -188,7 +188,12 @@ function sxSchedule(title, sub, info, def, weekdaysOpt, prefix, show) {
   }
   ctl.appendChild(sxBtn(info ? _("Update") : _("Install"), () => api("/api/notes/action", { action: prefix + "_install", at: at.value, weekdays: wd ? wd.box.checked : false })
     .then((r) => { toast(r && r.ok ? _("{name} set up", { name: title }) : (r && r.error) || _("could not set up")); sxRedraw(); }), info ? "" : "p"));
-  if (info) ctl.appendChild(sxBtn(_("Remove"), () => api("/api/notes/action", { action: prefix + "_remove" }).then(() => { toast(_("{name} removed", { name: title })); sxRedraw(); }), "q"));
+  // Undo sets it up again at the same time (#1151)
+  if (info) ctl.appendChild(sxBtn(_("Remove"), () => api("/api/notes/action", { action: prefix + "_remove" }).then((r) => {
+    if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return; }
+    sxGone(_("{name} removed", { name: title }), "/api/notes/action", { action: prefix + "_install", at: info.at || def, weekdays: !!info.weekdays });
+    sxRedraw();
+  }), "q"));
   ctl.appendChild(show);
   return sxLine(title, info ? _("installed: {when}", { when: info.when }) + (info.enabled ? "" : _(" (off)")) : sub, ctl, { stack: true });
 }
