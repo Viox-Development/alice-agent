@@ -44,7 +44,7 @@ public class AccountCryptoTest {
     private static byte[] b(String s) throws AccountError { return AccountCrypto.unb64(s); }
 
     @Test
-    public void keysIdsAndFingerprintsMatchPython() {
+    public void keysIdsAndFingerprintsMatchPython() throws Exception {
         assertEquals(v.getJSONObject("ids").getString("phone"), phone.deviceId);
         assertEquals(v.getJSONObject("ids").getString("pc"), pc.deviceId);
         JSONObject pub = v.getJSONObject("public").getJSONObject("phone");

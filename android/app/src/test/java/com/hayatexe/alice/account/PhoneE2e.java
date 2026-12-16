@@ -12,6 +12,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 /** The phone in tests/test_account_java.py::test_the_android_code_signs_in_and_reaches_the_pc, the same steps as
@@ -22,11 +23,17 @@ public final class PhoneE2e {
     public static void main(String[] args) throws Exception {
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         JSONObject job = new JSONObject(in.readLine());
-        JSONObject[] saved = {null};
+        String[] saved = {null};
         AccountClient.Store store = new AccountClient.Store() {
-            @Override public JSONObject load() { return saved[0] == null ? null : new JSONObject(saved[0].toString()); }
+            @Override public JSONObject load() {
+                try {
+                    return saved[0] == null ? null : new JSONObject(saved[0]);
+                } catch (JSONException e) {
+                    return null;
+                }
+            }
 
-            @Override public void save(JSONObject d) { saved[0] = new JSONObject(d.toString()); }
+            @Override public void save(JSONObject d) { saved[0] = d.toString(); }
         };
         AccountCrypto.DeviceKeys keys = AccountCrypto.DeviceKeys.generate();
         AccountClient phone = new AccountClient(job.getString("url"), keys, "phone", "Test phone", store, null);
