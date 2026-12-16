@@ -427,6 +427,13 @@ SX_DRAW.voice = async () => {
   const voices = (d.voices || []).slice().sort((a, b) => (b.name === d.live) - (a.name === d.live));
   const list = sxSection(page, _("Voices · {n}", { n: voices.length }), [_("ALICE's speaking voice. Listen plays a short sample in that voice (the first time takes a few seconds). The voice you choose applies from the next \"Hey Alice\" in live conversation."),
     d.can_preview ? "" : _("Listening to a sample needs a Gemini key (Connections → Model keys and accounts).")].filter(Boolean).join(" "));
+  // A long list: a filter by name or description, like Tools (#1158)
+  const find = sxField(_("Search voices"), "", { type: "search" });
+  const bar = el("div", "sx-bar");
+  bar.appendChild(find);
+  const rows = el("div");
+  list.append(bar, rows);
+  const items = [];
   for (const v of voices) {
     const on = v.name === d.live;
     const listen = sxBtn(_("Listen"), async () => {
@@ -444,8 +451,19 @@ SX_DRAW.voice = async () => {
       toast(r && r.ok ? _("{voice} chosen; ALICE speaks with this voice from the next conversation", { voice: v.name }) : _("could not save"));
       sxRedraw();
     });
-    list.appendChild(sxItem(v.name, v.desc, [listen, choose], { dot: on ? "ok" : "" }));
+    const it = sxItem(v.name, v.desc, [listen, choose], { dot: on ? "ok" : "" });
+    items.push([(v.name + " " + (v.desc || "")).toLowerCase(), it]);
+    rows.appendChild(it);
   }
+  const none = sxEmpty(_("No matching voices."));
+  find.addEventListener("input", () => {
+    const q = find.value.trim().toLowerCase();
+    for (const [text, it] of items) it.hidden = !!q && !text.includes(q);
+    none.hidden = !items.some(([, it]) => !it.hidden);
+  });
+  none.hidden = true;
+  rows.appendChild(none);
+  bar.hidden = voices.length < 6;
   if (!voices.length) list.appendChild(sxEmpty(_("No voices to choose from.")));
   return page;
 };
