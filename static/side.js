@@ -101,7 +101,7 @@ function ldTimeline(steps, open, onToggle) {
     const fold = el("button", "ld-fold");
     fold.type = "button";
     fold.setAttribute("aria-expanded", String(!!open));
-    fold.textContent = open ? _("Hide earlier steps") : _("{n} earlier steps", { n: closed });
+    fold.textContent = open ? _("Hide earlier steps") : closed === 1 ? _("1 earlier step") : _("{n} earlier steps", { n: closed });
     fold.addEventListener("click", onToggle);
     box.appendChild(fold);
   }
@@ -149,9 +149,11 @@ function ldPart(part, title, value, lines) {
   b.type = "button";
   b.dataset.part = part;
   const h = el("span", "ld-part-h");
-  h.appendChild(el("span", "ld-part-t", title));
+  // the arrow follows the name, so every value on the right lines up with the plan's count
+  const t = el("span", "ld-part-t", title);
+  t.appendChild(svg(IC.fwd, "at-i ld-go"));
+  h.appendChild(t);
   if (value) h.appendChild(typeof value === "string" ? el("span", "ld-part-v", value) : value);
-  h.appendChild(svg(IC.fwd, "at-i ld-go"));
   b.appendChild(h);
   const body = el("span", "ld-part-b");
   for (const ln of lines) if (ln) body.appendChild(ln);
@@ -554,7 +556,7 @@ function ldPr(w) {
   if (w.draft) bits.push(_("draft"));
   a.appendChild(el("p", "ld-pr-meta", bits.join(" · ")));
   const acts = el("div", "ld-acts");
-  if (!w.finished) {
+  if (!w.finished && w.state !== "merged" && w.state !== "closed") {
     const on = PR_FLAGS.filter(([k]) => w[k]).length;
     const fold = el("details", "ld-own");
     fold.open = !!LD.prFold[key];
@@ -606,7 +608,8 @@ async function ldAgentsPage() {
   const subs = ldRunFirst(r.subs || []);
   const run = subs.filter((s) => s.status === "running").length;
   const lede = subs.length
-    ? (run ? _("{run} of the {n} agents this chat handed work to are working now. Stop one, or send a finished one a follow-up.", { run, n: subs.length })
+    ? (run === 1 ? _("1 of the {n} agents this chat handed work to is working now. Stop it, or send a finished one a follow-up.", { n: subs.length })
+      : run ? _("{run} of the {n} agents this chat handed work to are working now. Stop one, or send a finished one a follow-up.", { run, n: subs.length })
       : _("This chat handed work to {n} agents. Send a finished one a follow-up to go on where it stopped.", { n: subs.length }))
     : _("When ALICE hands a job to a subagent (\"research this in the background\", \"review the three modules in parallel\") you watch it here: what it is doing and how far it got.");
   const page = ldDetail("agents", _("Subagents"), lede);

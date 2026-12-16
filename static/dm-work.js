@@ -61,7 +61,7 @@ function dmwTimeline(steps, open, onToggle) {
   if (closed > 0 && onToggle) {
     const fold = el("button", "dmw-fold");
     fold.setAttribute("aria-expanded", String(!!open));
-    fold.append(svg(DMWORK_IC.chev, "at-i"), el("span", "", open ? _("Hide earlier steps") : _("{n} earlier steps", { n: closed })));
+    fold.append(svg(DMWORK_IC.chev, "at-i"), el("span", "", open ? _("Hide earlier steps") : closed === 1 ? _("1 earlier step") : _("{n} earlier steps", { n: closed })));
     fold.addEventListener("click", () => { haptic(); onToggle(); });
     box.appendChild(fold);
   }

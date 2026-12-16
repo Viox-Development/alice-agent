@@ -62,17 +62,18 @@
 
 /* ================================================================== the chat's parts */
 .ld-parts { display: flex; flex-direction: column; border-top: 1px solid var(--at-line); }
-.ld-part { display: flex; flex-direction: column; gap: 8px; width: calc(100% + 2 * var(--at-s-2)); box-sizing: border-box;
-  padding: var(--at-s-4) var(--at-s-2); margin: 0 calc(-1 * var(--at-s-2)); border: 0; border-bottom: 1px solid var(--at-line); border-radius: 0; background: none; text-align: start;
-  font: inherit; color: inherit; cursor: pointer; transition: background-color var(--at-fast) ease; }
-.ld-part:hover { background: color-mix(in srgb, var(--at-ghost) 70%, transparent); }
+.ld-part { display: flex; flex-direction: column; gap: 8px; width: 100%; box-sizing: border-box; margin: 0;
+  padding: var(--at-s-4) 0; border: 0; border-bottom: 1px solid var(--at-line); border-radius: 0; background: none; color: inherit;
+  font: inherit; text-align: start; cursor: pointer; transition: background-color var(--at-fast) ease, box-shadow var(--at-fast) ease; }
+/* the hover fills a little past the text on both sides with a shadow, so the hairlines stay in line with the plan's */
+.ld-part:hover { --ld-hov: color-mix(in srgb, var(--at-ghost) 70%, transparent); background: var(--ld-hov);
+  box-shadow: calc(-1 * var(--at-s-2)) 0 0 0 var(--ld-hov), var(--at-s-2) 0 0 0 var(--ld-hov); }
 .ld-part-h { display: flex; align-items: baseline; gap: var(--at-s-3); }
-.ld-part-t { flex: 1; min-width: 0; font-size: var(--at-fs-head); font-weight: 500; color: var(--at-text); }
+.ld-part-t { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; font-size: var(--at-fs-head); font-weight: 500; color: var(--at-text); }
 .ld-part-v { font-size: var(--at-fs-head); font-variant-numeric: tabular-nums; color: var(--at-text-2); }
 .ld-part-h > .ld-pm { font-size: var(--at-fs-body); }
-.ld-go { width: 15px; height: 15px; align-self: center; color: var(--at-text-2); opacity: 0; transform: translateX(-4px);
-  transition: opacity var(--at-fast) ease, transform var(--at-fast) var(--at-ease); }
-.ld-part:hover .ld-go, .ld-part:focus-visible .ld-go { opacity: 1; transform: none; }
+.ld-go { width: 14px; height: 14px; flex: none; color: var(--at-text-2); opacity: .45; transition: opacity var(--at-fast) ease, transform var(--at-fast) var(--at-ease); }
+.ld-part:hover .ld-go, .ld-part:focus-visible .ld-go { opacity: 1; transform: translateX(3px); }
 .ld-part-b { display: flex; flex-direction: column; gap: 4px; }
 .ld-line { display: flex; align-items: center; gap: var(--at-s-2); min-width: 0; font-size: var(--at-fs-small); color: var(--at-text); }
 .ld-line.is-quiet { color: var(--at-text-2); }
@@ -172,7 +173,8 @@
 .ld-prs, .ld-agents, .ld-defs { display: flex; flex-direction: column; border-top: 1px solid var(--at-line); }
 .ld-pr, .ld-agent, .ld-def { display: flex; flex-direction: column; gap: 6px; padding: var(--at-s-4) 0; border-bottom: 1px solid var(--at-line); }
 .ld-pr > p, .ld-agent > p, .ld-def > p { margin: 0; }
-.ld-pr-top { display: flex; align-items: center; gap: var(--at-s-2); min-width: 0; }
+.ld-pr-top { display: flex; align-items: flex-start; gap: var(--at-s-2); min-width: 0; }
+.ld-pr-top > :first-child:not(a) { margin-top: calc(.5lh - 3px); }
 .ld-pr-t { flex: 1; min-width: 0; font-size: var(--at-fs-row); font-weight: 500; color: var(--at-text); text-decoration: none; overflow-wrap: anywhere; }
 a.ld-pr-t:hover { text-decoration: underline; text-decoration-color: var(--at-line); text-underline-offset: 3px; }
 .ld-pr-say { color: var(--at-text); }
