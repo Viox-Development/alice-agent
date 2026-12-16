@@ -1642,7 +1642,7 @@ function drawMoreTop() {
   const wfBusy = [...WFM.runs.values()].filter((x) => x.status === "running").length;
   if (WFM.runs.size) body.appendChild(navRow("bolt", _("Workflows"), wfBusy ? _("{n} running", { n: wfBusy }) : String(WFM.runs.size), () => openWorkflows("more")));
   body.appendChild(el("div", "gh", _("Settings")));
-  body.appendChild(navRow("key", "Model", shortModel(S.status.model), modelSheet));
+  body.appendChild(navRow("key", _("Model"), shortModel(S.status.model), modelSheet));
   body.appendChild(navRow("gear", _("Appearance"), { system: _("system"), light: _("light"), dark: _("dark") }[theme()] || _("system"), themeSheet));
   if (NATIVE && NATIVE.reconfigure) body.appendChild(navRow("wifi", _("Connection"), location.host, () => NATIVE.reconfigure()));
   else body.appendChild(navRow("wifi", _("Connection"), location.host, () => toast(_("Address: {host}", { host: location.host }))));
@@ -1675,12 +1675,20 @@ function toggleRow(icon, label, on, change, disabled) {
   t.setAttribute("aria-checked", on ? "true" : "false");
   t.setAttribute("aria-label", label);
   t.disabled = !!disabled;
-  t.addEventListener("click", () => { haptic(); const v = !t.classList.contains("on"); t.classList.toggle("on", v); change(v); });
+  t.addEventListener("click", () => {
+    haptic();
+    const v = !t.classList.contains("on");
+    t.classList.toggle("on", v);
+    t.setAttribute("aria-checked", v ? "true" : "false");  // a screen reader heard the old state after a tap (#1095)
+    change(v);
+  });
+  r.dataset.icon = icon;
   r.append(svg(icon), el("b", "", label), t);
   return r;
 }
 function navRow(icon, label, value, onClick, cls) {
   const r = el("button", "pl");
+  r.dataset.icon = icon;
   r.append(svg(icon), el("b", "", label));
   if (value) r.appendChild(el("span", cls || "", value));
   r.appendChild(svg("chev", "chev"));
