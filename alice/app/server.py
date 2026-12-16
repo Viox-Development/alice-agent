@@ -30,7 +30,7 @@ from urllib.parse import parse_qs, urlparse
 
 from alice import __version__
 from alice import session as sess
-from alice.agent import Agent, parse_args
+from alice.agent import Agent, parse_args, tool_is_off
 from alice.app.office_preview import OFFICE_EXT, OfficeError, office_html
 from alice.config import Config, alice_home
 from alice.decider import Decider
@@ -1624,6 +1624,25 @@ class AppState:
         if folder == alice_home() / kind:
             return "user"
         return "project" if folder == Path(self.ctx.cwd) / ".alice" / kind else "other"
+
+    def tools_switch(self, d: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        """Turn one tool, or every tool of one MCP server (name "mcp__<server>__*"), on or off (#1158). The list is
+        [agent] tools_off in config.toml, which every chat and the core read again at each turn."""
+        from alice.config import set_config_value
+
+        name, on = str(d.get("name", "")).strip(), bool(d.get("on"))
+        off = self.agent.tools_off()
+        known = name in self.agent.tools or (name.startswith("mcp__") and name.endswith("__*") and any(
+            t.startswith(name[:-1]) for t in self.agent.tools))
+        if not known and not (on and name in off):  # one that is gone can still be taken off the list
+            return {"ok": False, "error": _("no such tool: {name}", name=name)}, 404
+        if on and name not in off and tool_is_off(name, off):
+            return {"ok": False, "error": _("{name} is off with its whole MCP server; turn the server on first",
+                                            name=name)}, 400
+        new = [o for o in off if o != name] + ([] if on else [name])
+        self.cfg.data.setdefault("agent", {})["tools_off"] = new
+        set_config_value("agent", "tools_off", new)
+        return {"ok": True}, 200
 
     def subagents_view(self) -> dict[str, Any]:
         """Agents panel: foreground chat's subagents and custom subagent definitions."""
@@ -3826,8 +3845,9 @@ def make_handler(state: AppState):
                 return self._json(state.check_update() if (q.get("refresh") or [""])[0] == "1"
                                   else (state.update.as_dict() if state.update is not None else {"available": False}))
             if u.path == "/api/tools":
-                return self._json([{"name": t.name, "risk": t.risk, "description": short_description(t.description)}
-                                   for t in state.agent.tools.values()])
+                off = state.agent.tools_off()
+                return self._json([{"name": t.name, "risk": t.risk, "description": short_description(t.description),
+                                    "off": tool_is_off(t.name, off)} for t in state.agent.tools.values()])
             if u.path == "/api/recap":
                 return self._json(state.recap())
             if u.path == "/api/buddy":
@@ -4290,6 +4310,8 @@ def make_handler(state: AppState):
                                       200 if ok else 404)
                 if p.startswith("/api/workflows/"):
                     return self._json(*state.workflows_action(p, d))
+                if p == "/api/tools/switch":
+                    return self._json(*state.tools_switch(d))
                 if p.startswith(("/api/subagents/", "/api/agents/", "/api/skills/")):
                     return self._json(*state.subagents_action(p, d))
                 if p.startswith("/api/prs/"):
