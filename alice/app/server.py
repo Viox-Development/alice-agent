@@ -202,6 +202,8 @@ PREVIEW_CSP = "sandbox allow-scripts allow-forms allow-popups allow-modals"
 MAX_BODY = 32_000_000
 # Unresponsive connection should not hold a thread (prevents clogging server with idle connections from LAN).
 REQUEST_TIMEOUT = 60
+# A model key is tried with the provider's model list before it is saved (#1147); no answer in this long saves it untried.
+KEY_TRY_TIMEOUT = 12.0
 
 
 def _same(given: str, expected: str) -> bool:
@@ -1196,6 +1198,7 @@ class AppState:
         self.teams: dict[str, Any] = {}
         self.desktop_lock = DesktopLock()
         self._mcp_servers: list[Any] = []
+        self._key_checks: dict[str, dict[str, str]] = {}  # key name -> the last try of the key saved under it (#1147)
         self._chats_lock = threading.RLock()
         self.background: dict[str, Chat] = {}  # chats that continue running after navigating away from foreground
         # Deleted chats: prevent a Chat still in memory from saving them back to disk (a deleted chat used to reappear
@@ -2432,6 +2435,8 @@ class AppState:
             source = "file" if val else ("env" if env_val else "")
             row = {**e, "set": bool(source), "source": source, "preview": mask_secret(val or env_val),
                    "provider": providers.get(key, "")}
+            if source and key in self._key_checks:
+                row["check"] = self._key_checks[key]
             if row["provider"]:
                 pc = cfgs[row["provider"]]
                 row["custom"] = pc.custom
@@ -2465,16 +2470,25 @@ class AppState:
         return None
 
     def set_key(self, key: str, value: str) -> dict[str, Any]:
-        """Write to .env and use right away: provider initialized with new key in session, model ranks re-measured."""
+        """Write to .env and use right away: provider initialized with new key in session, model ranks re-measured.
+        A model key is tried first (#1147): one the provider turns away is not written, and the reason comes back."""
         from alice.config import set_env_value
 
         owner = self._key_owner(key)
         if owner is None:
             return {"ok": False, "error": _("unknown key: {key}", key=key)}
+        check = self._try_key(owner[1], value) if owner[1] and value.strip() and not any(c in value for c in "\r\n\x00") else None
+        if check and check["state"] == "rejected":
+            return {"ok": False, "check": check,
+                    "error": _("{provider} didn't accept this key: {error}", provider=owner[1], error=check["error"])}
         try:
             set_env_value(key, value)
         except (ValueError, OSError) as e:
             return {"ok": False, "error": str(e)}
+        if check:
+            self._key_checks[key] = check
+        else:
+            self._key_checks.pop(key, None)
         for name, pc in self.router.providers_cfg.items():
             if pc.api_key_env == owner[0] or (key in pc.base_url):
                 # Previous invalid key may have shut down provider with "auth"; recreate pool with the new key.
@@ -2484,7 +2498,54 @@ class AppState:
 
             # Put new provider into "auto" chain: benchmark runs in background, ranking updates on completion.
             ranking.refresh_in_background(self.router, emit=self.router.on_event, max_age=0)
-        return {"ok": True}
+        return {"ok": True, "check": check} if check else {"ok": True}
+
+    def _try_key(self, provider: str, value: str) -> dict[str, str] | None:
+        """A short request with this key alone: the provider's model list, which costs nothing and sends no message.
+        works / rejected (the provider said the key is wrong) / untried (no answer, the network, an error that says
+        nothing about the key). None when the provider can't be asked that way (no model list, address not complete)."""
+        from alice.providers.openai_compat import ProviderError
+
+        pc = self.router.providers_cfg.get(provider)
+        if pc is None or "${" in pc.base_url or pc.auth:
+            return None
+        try:
+            client = self.router.client_with_key(provider, value.strip())
+        except Exception as e:  # noqa: BLE001 - a client that can't be made is a key we couldn't try
+            return {"state": "untried", "error": str(e)}
+        lister = getattr(client, "list_models", None)
+        out: dict[str, str] = {}
+
+        def close() -> None:
+            shut = getattr(client, "close", None)
+            if callable(shut):
+                try:
+                    shut()
+                except Exception:  # noqa: BLE001
+                    pass
+
+        if not callable(lister):
+            close()
+            return None
+
+        def run() -> None:
+            try:
+                lister()
+                out["state"] = "works"
+            except ProviderError as e:
+                out.update(state="rejected" if e.kind == "auth" else "untried",
+                           error=re.sub(r"^\[\w+\] ", "", str(e)))
+            except Exception as e:  # noqa: BLE001
+                out.update(state="untried", error=str(e) or type(e).__name__)
+            finally:
+                close()
+
+        t = threading.Thread(target=run, name="alice-key-try", daemon=True)
+        t.start()
+        t.join(KEY_TRY_TIMEOUT)
+        if "state" not in out:
+            return {"state": "untried", "error": _("no answer in {n} s", n=f"{KEY_TRY_TIMEOUT:g}")}
+        return dict(out)
 
     def add_key(self, base: str, value: str) -> dict[str, Any]:
         """Add another key to provider (pool): into the first vacant slot. Duplicate key is not added."""
