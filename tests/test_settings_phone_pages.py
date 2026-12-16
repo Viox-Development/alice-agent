@@ -211,3 +211,35 @@ def test_the_phone_pieces_work(tmp_path):
     assert out["tab"] == "general" and out["first"] == {"page": 1} and out["second"] == {"page": 2}
     assert out["scroll"] == 300
     assert ["not a settings page"] not in out["calls"]
+
+
+TOAST_RUN = r"""
+const fs = require("fs"), vm = require("vm");
+const src = fs.readFileSync(process.argv[2], "utf8");
+const start = src.indexOf("let toastTimer"), end = src.indexOf("function rel(");
+const t = { hidden: true, kids: [], set textContent(v) { this.kids = [v]; }, append(...k) { this.kids.push(...k); } };
+const made = [];
+const ctx = {
+  $: () => t, setTimeout: () => 1, clearTimeout() {},
+  document: { createElement: () => { const b = { on: {}, addEventListener(n, f) { this.on[n] = f; } }; made.push(b); return b; } },
+};
+vm.createContext(ctx);
+vm.runInContext(src.slice(start, end) + "\nthis.toast = toast;", ctx);
+ctx.toast("plain");
+const plain = t.kids.length === 1 && !t.hidden && made.length === 0;
+let ran = 0;
+ctx.toast("Deleted", { label: "Undo", run: () => { ran++; } });
+const b = made[0];
+b.on.click();
+console.log(JSON.stringify({ plain, label: b.textContent, kind: b.className, ran, hidden: t.hidden }));
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_the_phone_toast_offers_undo_like_the_computer(tmp_path):
+    """settings.js sxGone hands toast() an {label, run}: on the phone that is a button on the toast too (#1151)."""
+    script = tmp_path / "toast.js"
+    script.write_text(TOAST_RUN, encoding="utf-8")
+    r = subprocess.run(["node", str(script), str(STATIC / "m.js")], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == {"plain": True, "label": "Undo", "kind": "toast-act", "ran": 1, "hidden": True}

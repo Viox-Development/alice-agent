@@ -18,3 +18,7 @@ body.dm .mx-menu .menu-title { margin: var(--at-s-3) var(--at-s-1) var(--at-s-1)
 body.dm .mx-menu .menu-title[hidden], body.dm .mx-menu .mi[hidden] { display: none; }
 body.dm .mx-menu .menu-find { width: 100%; margin: 0 0 var(--at-s-2); padding: var(--at-s-2) var(--at-s-3); border: 1px solid var(--at-line);
   border-radius: var(--at-r-sm); background: none; color: var(--at-text); font: inherit; }
+
+/* the toast's one button (Undo after a delete, #1151) */
+.toast .toast-act { pointer-events: auto; margin-left: var(--at-s-2); padding: 0 var(--at-s-1); border: 0; background: none;
+  color: inherit; font: inherit; font-weight: 600; text-decoration: underline; border-radius: var(--at-r-sm); }

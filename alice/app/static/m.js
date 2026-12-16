@@ -93,12 +93,22 @@ function haptic(ms) {
   try { if (NATIVE && NATIVE.vibrate) NATIVE.vibrate(ms || 8); else if (navigator.vibrate) navigator.vibrate(ms || 8); } catch (e) { /* yok */ }
 }
 let toastTimer = null;
-function toast(text) {
+// act: {label, run} puts one button on the toast, like the computer's (Undo after a delete, #1151); it stays a
+// little longer so there is time to press it
+function toast(text, act) {
   const t = $("#toast");
   t.textContent = text;
+  if (act && act.label) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "toast-act";
+    b.textContent = act.label;
+    b.addEventListener("click", () => { t.hidden = true; clearTimeout(toastTimer); act.run(); });
+    t.append(" ", b);
+  }
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
+  toastTimer = setTimeout(() => { t.hidden = true; }, act ? 6000 : 2600);
 }
 function rel(ts) {
   const s = Math.max(0, Date.now() / 1000 - ts);
