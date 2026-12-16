@@ -3023,31 +3023,25 @@ class AppState:
             chat.ui.publish({"type": "suggest", "items": items})
         return items
 
-    def recap(self) -> dict[str, Any]:
-        """"While you were away": 1-3 sentence summary of where foreground chat left off after returning from absence.
-        Only inspects last ~30 messages; not written to chat. Generated once for the same conversation state."""
-        chat = self.chat
-        msgs = [m for m in chat.agent.messages[1:] if m.get("role") in ("user", "assistant", "tool")
-                and isinstance(m.get("content"), str) and m["content"].strip()]
-        if len(msgs) < 4:
+    def recap(self, sid: str = "") -> dict[str, Any]:
+        """"While you were away" and /recap: 1-3 sentence summary of where a chat left off (sid: the phone's chat;
+        none: the one in front). Only inspects last ~30 messages; not written to chat. Generated once for the same
+        conversation state."""
+        chat = self.find_chat(sid) if sid and sid != self.chat.sid else self.chat
+        if chat is not None:
+            sid, messages = chat.sid, chat.agent.messages
+        else:  # a chat only on disk
+            loaded = sess.load(sid) if self._SID_RX.fullmatch(sid) else None
+            if not loaded:
+                return {"text": ""}
+            messages = [{"role": "system", "content": ""}, *loaded[1]]
+        if not sess.recap_prompt(messages):
             return {"text": ""}
-        key = (chat.sid, len(chat.agent.messages))
+        key = (sid, len(messages))
         cached = getattr(self, "_recap_cache", None)
         if cached and cached[0] == key:
             return {"text": cached[1]}
-        lines = []
-        for m in msgs[-30:]:
-            who = {"user": "User", "assistant": "ALICE", "tool": "tool"}[m["role"]]
-            lines.append(f"{who}: {' '.join(m['content'].split())[:400]}")
-        prompt = ("The user was away for a while and is coming back to the chat. Summarise where the conversation "
-                  "below left off in at most 3 short sentences, in the language of the conversation: what was being "
-                  "done, what finished, what is waiting. No greeting.\n\n"
-                  + "\n".join(lines))
-        try:
-            res = chat.agent.router.chat("fast", [{"role": "user", "content": prompt}], max_tokens=220)
-            text = " ".join((res.text or "").split())
-        except Exception:  # noqa: BLE001 - if there is no recap, there is no card
-            text = ""
+        text = sess.recap_text(self.chat.agent.router, messages)
         self._recap_cache = (key, text)
         return {"text": text}
 
@@ -4010,8 +4004,8 @@ def make_handler(state: AppState):
                                     "off": tool_is_off(t.name, off)} for t in state.agent.tools.values()])
             if u.path == "/api/mcp":
                 return self._json(state.mcp_view())
-            if u.path == "/api/recap":
-                return self._json(state.recap())
+            if u.path == "/api/recap":  # sid: the phone's chat; none: the one in front
+                return self._json(state.recap((q.get("sid") or [""])[0]))
             if u.path == "/api/buddy":
                 return self._json(state.buddy_view())
             if u.path == "/api/kairos":

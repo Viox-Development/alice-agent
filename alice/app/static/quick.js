@@ -70,6 +70,11 @@ async function send(text) {
   autosize();
 }
 
+// The window's commands taken from Claude Code's list, and their other names: they say where they work too.
+PAGE_COMMANDS.push("copy", "export", "rename", "resume", "sessions", "status", "context", "diff", "recap", "stop",
+  "doctor", "config", "settings", "permissions", "tasks", "theme", "update", "cost", "stats", "undo", "checkpoint",
+  "effort", "cd");
+
 function addErr(t) { out.appendChild(el("div", "err", t)); show(); }
 
 /* ---------------------------------------------------------------- olaylar */

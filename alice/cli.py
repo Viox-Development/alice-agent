@@ -79,7 +79,16 @@ HELP = """[bold]Commands[/]
   /sessions, /resume [id]     saved sessions / restore a session
   /cwd [path]                 show/change the working folder
   /update [apply]             check / pull the latest version from GitHub
+  /copy [N]                   copy ALICE's last reply (N: the Nth from the end)
+  /export [file]              save this chat as Markdown in the working folder
+  /rename [name]              name this chat (no name: one made from the conversation)
+  /status, /context           this chat's model, mode, folder / how full the context is
+  /diff                       the files ALICE changed in this chat
+  /recap                      a short summary of where this chat is
+  /simplify [scope]           clean up the changed code (it edits the files; /review only reports)
+  /doctor, /config            check the setup / where the settings file is
   /exit                       quit
+Other names: /cost and /stats (/usage), /undo (/rewind), /effort (/think), /cd (/cwd), /quit (/exit).
 Custom commands: ~/.alice/commands/*.md or .alice/commands/*.md in the project ($ARGUMENTS placeholder).
 If you write [bold]@path/to/file[/] in a message, the file's content is added to the message.
 While it works, [bold]Ctrl+C[/] stops the current job. Moving the mouse to the top-left corner of the screen cuts mouse/keyboard control."""
@@ -440,7 +449,7 @@ def repl(agent: Agent, router: Router, ctx: ToolContext, cfg: Config, resume: st
 def handle_slash(text: str, agent: Agent, router: Router, ctx: ToolContext, cfg: Config):
     """Returns None, "exit", ("run", message), or ("prefill", text)."""
     from alice import session as sess
-    from alice.commands import builtin_prompt, expand_custom
+    from alice.commands import builtin_prompt, canonical, expand_custom
 
     parts = text.split()
     cmd, args = parts[0].lower(), parts[1:]
@@ -452,6 +461,7 @@ def handle_slash(text: str, agent: Agent, router: Router, ctx: ToolContext, cfg:
     prompt = builtin_prompt(text)
     if prompt is not None:
         return ("run", prompt)
+    cmd = "/" + canonical(cmd[1:])  # /cost, /undo, /effort, /cd... as Claude Code names them
     if cmd == "/help":
         console.print(_(HELP))
     elif cmd == "/clear":
@@ -548,9 +558,153 @@ def handle_slash(text: str, agent: Agent, router: Router, ctx: ToolContext, cfg:
             else:
                 console.print(_("[red]No such folder: {path}[/]", path=p))
         console.print(str(ctx.cwd))
-    else:
+    elif not more_slash(cmd, args, agent, router, ctx, cfg):
         console.print(_("[red]Unknown command {cmd}[/] (/help)", cmd=cmd))
     return None
+
+
+# Commands that need the ALICE window: in the terminal they say so instead of "unknown command".
+WINDOW_ONLY = {"/permissions", "/tasks", "/theme"}
+
+
+def more_slash(cmd: str, args: list[str], agent: Agent, router: Router, ctx: ToolContext, cfg: Config) -> bool:
+    """The commands taken from Claude Code's list (/copy, /export, /rename, /status, /context, /diff, /recap,
+    /doctor, /config, /stop). False: not one of them."""
+    from alice import session as sess
+
+    sid = str(ctx.state.get(kasa.SESSION_KEY) or "")
+    if cmd == "/copy":
+        replies = sess.replies(agent.messages)
+        n = int(args[0]) if args and args[0].isdigit() and int(args[0]) > 0 else 1
+        if len(replies) < n:
+            console.print(_("[yellow]No reply to copy[/]"))
+        elif copy_to_clipboard(replies[-n]):
+            console.print(_("[green]Copied[/] [dim]({n} characters)[/]", n=len(replies[-n])))
+        else:
+            # No clipboard (no pyperclip, or no display on Linux): the text is printed to copy by hand.
+            console.print(_("[yellow]No clipboard here; the reply is below:[/]"))
+            console.print(replies[-n], markup=False, highlight=False)
+    elif cmd == "/export":
+        path = export_chat(agent, ctx, sid, " ".join(args))
+        if path is not None:
+            console.print(_("[green]Saved:[/] {path}", path=escape(str(path))))
+    elif cmd == "/rename":
+        if not sid:
+            console.print(_("[yellow]This chat is not saved yet[/]"))
+            return True
+        title = " ".join(args).strip()[:120]
+        if not title:  # as in Claude Code: no name, one is made from the conversation
+            sess.set_meta(sid, title="")
+            title = sess.ensure_title(router, sid, agent.messages)
+        else:
+            sess.set_meta(sid, title=title)
+        console.print(_("Chat name: [bold]{title}[/]", title=escape(title or _("(automatic)"))))
+    elif cmd == "/status":
+        print_session_status(agent, router, ctx, sid)
+    elif cmd == "/context":
+        print_context(agent, router)
+    elif cmd == "/diff":
+        print_changes(agent, ctx)
+    elif cmd == "/recap":
+        text = sess.recap_text(router, agent.messages)
+        console.print(text or _("[yellow]Nothing to sum up yet[/]"), markup=not text, highlight=False)
+    elif cmd == "/doctor":
+        doctor(cfg)
+    elif cmd == "/config":
+        console.print(_("Settings file: {path}", path=escape(str(cfg.path or alice_home() / "config.toml")))
+                      + "  [dim]" + _("(alice config list/get/set changes it from the shell)") + "[/]")
+    elif cmd == "/stop":
+        console.print("[dim]" + _("Nothing is running. While ALICE works, Ctrl+C stops it.") + "[/]")
+    elif cmd in WINDOW_ONLY:
+        console.print(_("[yellow]/{name} works in the ALICE window[/] (alice app)", name=cmd[1:]))
+    else:
+        return False
+    return True
+
+
+def copy_to_clipboard(text: str) -> bool:
+    try:
+        import pyperclip
+
+        pyperclip.copy(text)
+        return True
+    except Exception:  # noqa: BLE001 - not installed, or no clipboard (a server without a display)
+        return False
+
+
+def export_chat(agent: Agent, ctx: ToolContext, sid: str, name: str) -> Path | None:
+    """/export [file]: the chat as Markdown (the same text as the window's Export) in the working folder. An existing
+    file is never overwritten, as in Claude Code."""
+    from alice import session as sess
+    from alice.app.server import chat_markdown, display_history
+
+    items = display_history(agent.messages, agent.tools, sess.load_archive(sid) if sid else None)
+    if not items:
+        console.print(_("[yellow]This chat is empty[/]"))
+        return None
+    meta = sess.load_meta().get(sid) or {} if sid else {}
+    first = next((it.get("text", "") for it in items if it.get("type") == "user"), "")
+    title = meta.get("title") or meta.get("auto_title") or first[:70].replace("\n", " ").strip()
+    if not name:
+        name = (re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", title).strip()[:80] or "chat") + ".md"
+    path = ctx.resolve(name)
+    if path.exists():
+        console.print(_("[red]{path} already exists[/] (give another name: /export <file>)", path=escape(str(path))))
+        return None
+    try:
+        path.write_text(chat_markdown(title, items), encoding="utf-8")
+    except OSError as e:
+        console.print(f"[red]{escape(str(e))}[/]")
+        return None
+    return path
+
+
+def _context_numbers(agent: Agent, router: Router) -> tuple[int, int, int]:
+    """(tokens in the context, the model's window, where it is summarized)."""
+    used, at = agent.context_tokens(), agent.compact_at
+    ref = router.last_ref.get("brain") or router.first_available("brain")
+    window = router.context_limit(ref) if ref else 0
+    return used, window or at, at
+
+
+def print_context(agent: Agent, router: Router) -> None:
+    used, window, at = _context_numbers(agent, router)
+    pct = round(100 * used / window) if window else 0
+    filled = min(30, round(30 * used / window)) if window else 0
+    console.print(f"[bold]{pct}%[/] " + "[cyan]" + "█" * filled + "[/][dim]" + "░" * (30 - filled) + "[/] "
+                  + _("{used} of {window} tokens", used=f"{used:,}", window=f"{window:,}"))
+    console.print("[dim]" + _("At {at} tokens the older conversation is summarized (/compact does it now).",
+                              at=f"{at:,}") + "[/]")
+
+
+def print_session_status(agent: Agent, router: Router, ctx: ToolContext, sid: str) -> None:
+    from alice.app.server import git_branch
+
+    used, window, _at = _context_numbers(agent, router)
+    model = ((router.role_overrides.get("brain") or [None])[0] or router.last_ref.get("brain")
+             or router.first_available("brain") or _("none"))
+    t = Table(show_header=False, box=None)
+    for k, v in ((_("Version"), __version__), (_("Model"), model),
+                 (_("Effort"), router.thinking_level("brain")), (_("Permission mode"), agent.permissions.mode),
+                 (_("Folder"), str(ctx.cwd)), (_("Git branch"), git_branch(ctx.cwd) or "-"),
+                 (_("Session"), sid or "-"),
+                 (_("Context"), _("{used} of {window} tokens", used=f"{used:,}", window=f"{window:,}"))):
+        t.add_row(f"[bold]{k}[/]", escape(str(v)))
+    console.print(t)
+
+
+def print_changes(agent: Agent, ctx: ToolContext) -> None:
+    """/diff: each file ALICE changed in this chat, from its first state to now (the window's Changes panel)."""
+    from alice.app.server import session_changes
+
+    rows = session_changes(agent.checkpoints, ctx.cwd)
+    if not rows:
+        console.print("[dim]" + _("ALICE has changed no files in this chat") + "[/]")
+    for c in rows:
+        if c["binary"]:
+            console.print(f"  [dim]⎿ {escape(c['path'])}[/] " + _("(binary file)"))
+        else:
+            print_diff(c["diff"], max_lines=200)
 
 
 def rewind_prompt(agent: Agent):
