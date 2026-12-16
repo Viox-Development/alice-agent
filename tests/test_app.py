@@ -170,11 +170,13 @@ def test_phone_archived_opens_the_tasks_marked_done_not_the_computer_screen():
     # the filter button had nothing to filter and also opened the computer screen: it is hidden now
     assert '$("#chFilter").hidden = true' in js and '$("#chFilter").addEventListener' not in js
     # the page reads the archived tasks and keeps only the done ones, newest first
-    fn = js[js.index("function dmArchived()"):js.index("function dmSuggestPage(")]
+    fn = js[js.index("function dmArchived()"):js.index("function dmActivity()")]
     assert 'api("/api/work?archived=1")' in fn and 't.state === "done"' in fn and "b.archived" in fn
     assert "dmWorkPage(t)" in fn and "entry.refresh = draw" in fn
     # a done task's page offers to bring it back
-    page_fn = js[js.index("function dmWorkPage(w)"):js.index("function dmArchived()")]
+    # the task page moved to dm-work.js with the rewrite (#1094)
+    work = (STATIC / "dm-work.js").read_text(encoding="utf-8")
+    page_fn = work[work.index("function dmWorkPage(w)"):work.index("function dmSuggestPage(")]
     assert 'dmWorkAct("unarchive"' in page_fn and '_("Mark as not done")' in page_fn
 
 

@@ -1,0 +1,74 @@
+/* The desktop side pane's "This chat" page and a task's page (side.js, #1094), in ALICE Atelier's design language:
+   every colour, radius, size and motion comes from atelier.css (docs/DESIGN.md). What is here is only what those two
+   pages add on top: the kind line over the title, the line of facts, the step timeline and the task walker. */
+
+/* ================================================================== the page */
+.sd-page { display: flex; flex-direction: column; gap: var(--at-s-4); color: var(--at-text); }
+#panelBody > .sd-page { padding: var(--at-s-4) var(--at-s-4) var(--at-s-6); }
+#svTask { padding: var(--at-s-2) 0 var(--at-s-5); }
+.sd-part > .at-sec { margin-top: 0; }
+
+/* ================================================================== the hero */
+.sd-kicker { margin: 0; font-size: var(--at-fs-tiny); font-weight: 500; letter-spacing: .04em;
+  color: color-mix(in srgb, var(--k, var(--at-tint-gray)) 72%, var(--at-text)); }
+.sd-title { overflow-wrap: anywhere; }
+.sd-sum { overflow-wrap: anywhere; }
+.sd-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: var(--at-s-3); }
+.sd-fact { font-size: var(--at-fs-small); color: var(--at-text-2); }
+.sd-fact + .sd-fact::before { content: "·"; margin-inline-end: 10px; color: var(--at-text-2); }
+.sd-acts { display: flex; flex-wrap: wrap; gap: var(--at-s-2); margin-top: var(--at-s-4); }
+
+/* the state chip's dot breathes while the work runs */
+.sd-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.sd-chip[data-state="run"] .sd-dot { animation: sd-breathe 1.6s ease-in-out infinite; }
+@keyframes sd-breathe { 50% { opacity: .35; transform: scale(.7); } }
+
+/* ================================================================== the timeline */
+.sd-tl { display: flex; flex-direction: column; gap: var(--at-s-1); }
+.sd-fold { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; height: 28px; padding: 0 10px 0 6px; border: 0;
+  border-radius: var(--at-r-full); background: var(--at-ghost); color: var(--at-text-2); font: inherit; font-size: var(--at-fs-small);
+  cursor: pointer; transition: background-color var(--at-fast) ease, color var(--at-fast) ease; }
+.sd-fold:hover { background: var(--at-ghost-sel); color: var(--at-text); }
+.sd-fold > .at-i { width: 14px; height: 14px; transition: transform var(--at-fast) var(--at-ease); }
+.sd-fold[aria-expanded="true"] > .at-i { transform: rotate(180deg); }
+
+.sd-steps { margin: 0; padding: 0; list-style: none; }
+.sd-step { position: relative; display: flex; align-items: flex-start; gap: var(--at-s-3); padding: 6px 0 10px; }
+/* the rail between the marks */
+.sd-step:not(:last-child)::before { content: ""; position: absolute; inset-inline-start: 10px; top: 28px; bottom: -4px; width: 2px;
+  border-radius: 1px; background: var(--at-line); }
+.sd-step[data-state="done"]:not(:last-child)::before { background: color-mix(in srgb, var(--at-tint-green) 45%, var(--at-line)); }
+.sd-mark { position: relative; z-index: 1; width: 22px; height: 22px; flex: none; display: grid; place-items: center; box-sizing: border-box;
+  border-radius: 50%; border: 2px solid var(--at-line); background: var(--at-surface); color: var(--at-text-2); }
+.sd-mark > .at-i { width: 13px; height: 13px; stroke-width: 2.4; }
+.sd-step[data-state="done"] .sd-mark { border-color: transparent; background: color-mix(in srgb, var(--at-tint-green) 22%, var(--at-surface));
+  color: color-mix(in srgb, var(--at-tint-green) 80%, var(--at-text)); }
+.sd-step[data-state="error"] .sd-mark { border-color: transparent; background: color-mix(in srgb, var(--at-tint-red) 22%, var(--at-surface)); color: var(--at-red); }
+.sd-step[data-state="doing"] .sd-mark { border-color: var(--at-tint-blue); border-top-color: transparent; animation: sd-spin .9s linear infinite; }
+.sd-step-t { flex: 1; min-width: 0; padding-top: 1px; font-size: var(--at-fs-body); line-height: 1.45; color: var(--at-text-2); overflow-wrap: anywhere; }
+.sd-step[data-state="done"] .sd-step-t { color: var(--at-text); }
+.sd-step[aria-current="step"] .sd-step-t { color: var(--at-text); font-weight: 500; }
+.sd-step[data-state="error"] .sd-step-t { color: var(--at-red); }
+@keyframes sd-spin { to { transform: rotate(360deg); } }
+
+/* ================================================================== the chat's parts, an answer, files */
+.sd-nums { display: inline-flex; gap: 6px; font-variant-numeric: tabular-nums; }
+.sd-add { color: var(--at-green); }
+.sd-del { color: var(--at-red); }
+.sd-answer { padding: var(--at-s-3) var(--at-s-4); border-radius: var(--at-r-lg); background: var(--at-ghost); font-size: var(--at-fs-body);
+  line-height: 1.55; overflow-wrap: anywhere; }
+.sd-answer > :first-child { margin-top: 0; }
+.sd-answer > :last-child { margin-bottom: 0; }
+.sd-foot { display: flex; flex-wrap: wrap; gap: var(--at-s-2); }
+
+/* ================================================================== walking through the tasks: "‹ 3 of 18 ›" */
+.sd-nav { display: flex; align-items: center; gap: var(--at-s-1); align-self: flex-end; }
+.sd-nav .at-ib { width: 30px; height: 30px; }
+.sd-nav .at-ib > .at-i { width: 17px; height: 17px; }
+.sd-nav .at-ib:disabled { opacity: .35; cursor: default; background: none; }
+.sd-pos { min-width: 56px; font-size: var(--at-fs-small); text-align: center; color: var(--at-text-2); font-variant-numeric: tabular-nums; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sd-chip[data-state="run"] .sd-dot, .sd-step[data-state="doing"] .sd-mark { animation: none; }
+  .sd-fold > .at-i { transition: none; }
+}
