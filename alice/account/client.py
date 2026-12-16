@@ -458,7 +458,7 @@ class AccountClient:
         """Send another device of the account a signed, end-to-end encrypted envelope through the gateway. The
         recipient's keys come from the account's device list, never from the envelope. A device id is a hash of its
         keys, so the server can't swap the keys of a device this one knows; checking the approval chain of a device it
-        hasn't seen yet is the next step (#1054)."""
+        hasn't seen yet is #1108."""
         to = self._senders().get(device_id) or self._senders(refresh=True).get(device_id)
         if to is None or to.state != "approved" or to.kind == vault.SERVER_KIND:
             raise AccountClientError("That device isn't an approved device of this account.")
