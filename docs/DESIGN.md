@@ -114,6 +114,7 @@ Don't animate height, width, margins or `top`/`left`; to show or hide a part, fa
   data arrived for the first time), so a page that redraws every few seconds doesn't jump again. By default the page
   rises; a modifier on the same node changes how: `is-slide` slides it in from the side, `is-grow` grows it into
   place, `is-fade` only fades it (for a whole view whose parts have their own entrances or that holds something fixed).
+  `atEnter(node, key, "slide")` (or `"grow"`, `"fade"`) sets the modifier for you.
 * `.at-stagger`: on a list (or the page itself), its rows rise in one after another, `--at-step` apart, while the page
   around it is entering. The first twelve arrive in turn, the rest with the twelfth. Mark the list once in the markup
   or where it is built; it does nothing on a redraw. `.at-stagger.is-grow` is for a grid of cards: each card grows

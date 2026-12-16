@@ -1,8 +1,9 @@
 /* ALICE Atelier's design language, the part a stylesheet can't do (atelier.css is the rest; docs/DESIGN.md, Motion,
    says when to use what). Loaded on the desktop (index.html) and the phone (m.html) before the screens' scripts.
 
-   atEnter(node, key): a page or view opening rises in (.at-enter; with .at-stagger its rows follow one another). With
-   a key it plays only when the key changes, so a list that redraws every few seconds doesn't jump again; give the key
+   atEnter(node, key, how): a page or view opening rises in (.at-enter; with .at-stagger its rows follow one another),
+   or, with how = "slide", "grow" or "fade", moves that way instead (the is-* modifier). With a key it plays only when
+   the key changes, so a list that redraws every few seconds doesn't jump again; give the key
    whatever means "a new opening" (the tab opened, the chat shown, the data arrived for the first time).
    atLeave(node, done): the way out (.is-leaving), then done(). atStay(node) calls a way out off, for something that
    opens again before it has gone. With reduced motion asked for, nothing plays and done() runs at once. */
@@ -15,8 +16,11 @@ const AT_LEAVE_MS = 320;
 
 function atQuiet() { return !!(AT_REDUCED && AT_REDUCED.matches); }
 
-function atEnter(node, key) {
+const AT_HOWS = ["slide", "grow", "fade"];
+
+function atEnter(node, key, how) {
   if (!node) return false;
+  if (how !== undefined) for (const h of AT_HOWS) node.classList.toggle("is-" + h, h === how);
   if (key !== undefined) {
     if (AT_KEYS.has(node) && AT_KEYS.get(node) === key) return false;
     AT_KEYS.set(node, key);

@@ -134,6 +134,10 @@ out.first = atEnter(a, "tab:1");
 out.firstOn = a.classList.contains("at-enter");
 out.redraw = atEnter(a, "tab:1");
 out.reopen = atEnter(a, "tab:2");
+atEnter(a, "tab:3", "slide");
+out.slide = a.classList.contains("is-slide") && !a.classList.contains("is-fade");
+atEnter(a, "tab:4", "fade");
+out.fade = a.classList.contains("is-fade") && !a.classList.contains("is-slide");
 const b = node();
 let done = 0;
 atLeave(b, () => { done += 1; });
@@ -163,6 +167,7 @@ def test_an_entrance_plays_once_per_opening_and_a_way_out_ends_in_done(tmp_path)
     assert out["first"] and out["firstOn"]
     assert out["redraw"] is False  # the same opening redrawn doesn't jump again
     assert out["reopen"] is True
+    assert out["slide"] and out["fade"]  # how a page moves is the screen's choice, one modifier at a time
     assert out["leaving"] and out["doneEarly"] == 0 and out["done"] == 1 and out["leftOff"]
     assert out["stayed"]  # called off: done never runs
     assert out["afterTimers"] == 1
