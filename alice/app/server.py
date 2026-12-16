@@ -1875,6 +1875,13 @@ class AppState:
         ("buddy", "enabled"): (True, False),
         ("buddy", "chatter"): (True, False),
     }
+    # Numbers that may also be a value of your own (Settings > Assistant, #1095): any whole number in this range
+    ASSISTANT_RANGES = {
+        ("agent", "turn_token_budget"): (10_000, 20_000_000),
+        ("agent", "max_steps"): (10, 2000),
+        ("agent", "session_max_steps"): (20, 10_000),
+        ("greeting", "away_minutes"): (5, 1440),
+    }
 
     def assistant(self) -> dict[str, Any]:
         from alice.connect import store
@@ -1943,7 +1950,11 @@ class AppState:
         from alice.config import set_config_value
 
         allowed = self.ASSISTANT_SETTINGS.get((section, key))
-        if allowed is None or value not in allowed or isinstance(value, bool) != isinstance(allowed[0], bool):
+        if allowed is None or isinstance(value, bool) != isinstance(allowed[0], bool):
+            return False
+        span = self.ASSISTANT_RANGES.get((section, key))
+        own = span is not None and type(value) is int and span[0] <= value <= span[1]
+        if value not in allowed and not own:
             return False
         self.cfg.data.setdefault(section, {})[key] = value
         set_config_value(section, key, value)

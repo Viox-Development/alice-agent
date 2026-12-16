@@ -2061,8 +2061,6 @@ details > summary::marker { color: var(--faint); }
   .buddy .bd-art { font-size: 10px; opacity: .85; }
   .buddy .bd-say { left: auto; right: 0; }{
 }}
-.kairos-hist { font-size: var(--t-sm); color: var(--muted); }
-.kairos-hist .list-row small { white-space: normal; }
 
 /* /btw side question card: not part of the conversation */
 .btw-card { margin: 10px 0; padding: 10px 14px; border: 1px dashed var(--line-strong); border-radius: var(--r-md); background: var(--panel); font-size: var(--t-sm); }

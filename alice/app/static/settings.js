@@ -89,6 +89,56 @@ function segmented(options, value, onPick) {
   requestAnimationFrame(() => stThumb(seg));
   return seg;
 }
+/* A choice of round numbers with room for one of your own (#1095): the presets as a segmented control, a last
+   "Custom" option, and a number field that shows beside it while the value is not one of the presets. A number
+   outside min..max is not saved; the field says why. */
+function stChoice(options, value, onPick, o) {
+  const wrap = el("div", "st-choice");
+  let current = String(value);
+  const field = el("input", "at-field st-num");
+  field.type = "number";
+  field.inputMode = "numeric";
+  field.min = String(o.min);
+  field.max = String(o.max);
+  field.step = "1";
+  field.placeholder = _("{min} to {max}", { min: o.min, max: o.max });
+  field.setAttribute("aria-label", _("{name}: your own value", { name: o.label }));
+  const preset = (v) => options.some(([k]) => String(k) === v);
+  const draw = () => {
+    const custom = !preset(current);
+    const seg = segmented([...options, ["custom", _("Custom")]], custom ? "custom" : current, (k) => {
+      if (k === "custom") { field.hidden = false; field.value = preset(current) ? "" : current; return; }
+      field.hidden = true;
+      field.removeAttribute("aria-invalid");
+      current = String(k);
+      onPick(current);
+    });
+    seg.setAttribute("aria-label", o.label);
+    field.hidden = !custom;
+    field.value = custom ? current : "";
+    wrap.replaceChildren(seg, field);
+  };
+  const commit = () => {
+    const raw = field.value.trim();
+    if (!raw) { field.removeAttribute("aria-invalid"); if (preset(current)) draw(); return; }
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < o.min || n > o.max) {
+      field.setAttribute("aria-invalid", "true");
+      field.title = _("Enter a whole number from {min} to {max}", { min: o.min, max: o.max });
+      return;
+    }
+    field.removeAttribute("aria-invalid");
+    field.title = "";
+    if (String(n) === current) return;
+    current = String(n);
+    onPick(current);
+    if (preset(current)) draw();
+  };
+  field.addEventListener("change", commit);
+  field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } });
+  draw();
+  return wrap;
+}
 function setRow(title, sub, control) {
   const r = el("div", "at-row");
   r.dataset.settingsRow = "";
