@@ -1,7 +1,8 @@
 name: UI shots
 
 # Screenshots of the Settings window and the phone's More screen, light and dark, for checking a design change by eye.
-# Not a required check: it only uploads the pictures as an artifact.
+# Not a required check: it uploads the pictures as an artifact, and goes red when a page error kept pictures from
+# being taken (scripts/ui_shots.mjs exits with 1, #1173).
 on:
   pull_request:
     paths:

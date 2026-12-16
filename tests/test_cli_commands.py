@@ -318,7 +318,7 @@ def test_tasks_add_run_rm(monkeypatch, out):
     _answer(monkeypatch, "")
     assert core_cli.tasks_cmd(["add", "her", "pazar"]) == 0
     text = out()
-    assert "When: pazar 23:00" in text and "If missed: skipped" in text
+    assert "When: Sunday 23:00" in text and "If missed: skipped" in text
     assert "set up (t1)" in text and "the core is not running" in text
 
     ts = TaskStore()

@@ -204,7 +204,7 @@ def test_cron_invalid_and_describe():
         Cron("61 * * * *")
     with pytest.raises(ValueError):
         Cron("* * *")
-    assert Cron("0 23 * * 0").describe() == "pazar 23:00"
+    assert Cron("0 23 * * 0").describe() == "Sunday 23:00"
 
 
 def test_due_and_catch_up(tmp_path):
@@ -343,7 +343,7 @@ def test_tools(tmp_path, isolated_home):
 
     s = Schedule()
     assert s.risk_for({"action": "add"}) == "danger"
-    assert "pazar 23:00" in s.summary({"action": "add", "cron": "0 23 * * 0", "description": "yedek"})
+    assert "Sunday 23:00" in s.summary({"action": "add", "cron": "0 23 * * 0", "description": "yedek"})
     out = s.run(ctx, action="add", cron="0 23 * * 0", prompt="yedekle", description="yedek").text
     assert "task set up" in out and "core is not running" in out
     tid = TaskStore().tasks[0].id

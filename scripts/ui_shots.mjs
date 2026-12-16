@@ -2,6 +2,7 @@
 // change by eye. Run scripts/ui_shots_server.py first and pass its URL:
 //   node scripts/ui_shots.mjs "http://127.0.0.1:PORT/?t=TOKEN" out/
 // Needs playwright-core and an installed Chrome (CI: ubuntu-latest has one). Not part of the test suite.
+// Any error ends the run with exit code 1, so a job that took no pictures is red, not green with nothing to see (#1173).
 import { chromium } from "playwright-core";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -44,7 +45,9 @@ async function shotScroll(page, sel, name) {
 }
 
 async function desktop() {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, reducedMotion: "reduce" });
+  // bypassCSP: the pictures check the look, not the CSP; the page's script-src 'self' can refuse Playwright's polling
+  // in waitForFunction and skip every desktop picture (#1173)
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, reducedMotion: "reduce", bypassCSP: true });
   const page = await ctx.newPage();
   page.on("pageerror", (e) => errors.push(`desktop: ${e.message}`));
   page.on("console", (m) => { if (m.type() === "error") errors.push(`desktop console: ${m.text()}`); });
@@ -77,7 +80,7 @@ async function desktop() {
 
 async function phone() {
   const ctx = await browser.newContext({
-    viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, reducedMotion: "reduce",
+    viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, reducedMotion: "reduce", bypassCSP: true,
     userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36",
   });
   const page = await ctx.newPage();
@@ -134,4 +137,5 @@ try {
   await browser.close();
   writeFileSync(join(out, "errors.txt"), errors.join("\n") + "\n");
   console.log(errors.length ? errors.join("\n") : "no page errors");
+  if (errors.length) process.exitCode = 1;
 }

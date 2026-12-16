@@ -927,12 +927,18 @@ function dmBrief(card) {
   row.appendChild(box);
   return row;
 }
+// What "Show me" does on the phone, for every "go" in work.TOOLS_OF_DAY (#1178). Each one has to change something on
+// screen: "channels" used to show the chat tab the card already sits on, so the button looked dead.
 function dmToolGo(card) {
   if (card.send) { $("#q").value = card.send; send(); return; }
   if (card.go === "create") show("proj");
-  else if (card.go === "channels") show("chat");
-  else if (card.go === "voice") { const q = $("#q"); if (q) q.focus(); }
-  else show("more");
+  else if (card.go === "channels") dmChannelSheet();
+  else if (card.go === "phone") toast(_("You're already on your phone: the same chats, tasks and files are on your computer too"));
+  else if (card.go === "voice") {
+    const go = $("#go");
+    if (go) { go.classList.add("dm-pulse"); setTimeout(() => go.classList.remove("dm-pulse"), 4000); }
+    toast(_("Tap the microphone and speak"));
+  } else show("more");
 }
 function dmTool(card) {
   const wrap = el("div", "dm-card-group");
@@ -960,11 +966,20 @@ function dmTool(card) {
   const answer = card.answer || DM_CHOICE[card.id];
   if (answer) row2.appendChild(dmChoiceLine(answer));
   else {
-    const answerIt = (choice) => { DM_CHOICE[card.id] = choice; api("/api/feed/answer", { id: card.id, choice }); };
+    // the card shows the choice at once (the server's card event may come late or not at all); a failed answer
+    // says so and gives the buttons back, it used to look exactly like a working one (#1178)
+    const answerIt = async (choice) => {
+      DM_CHOICE[card.id] = choice;
+      const redraw = () => { const n = $(`#msgs [data-card="${card.id}"]`); if (n) n.replaceWith(dmTool(card)); };
+      redraw();
+      const r = await api("/api/feed/answer", { id: card.id, choice });
+      if (!r || r.ok === false) { delete DM_CHOICE[card.id]; redraw(); toast((r && r.error) || _("Didn't work")); return false; }
+      return true;
+    };
     const go = card.send ? _("Try it") : _("Show me");
     c.appendChild(dmCardBtns([
       [go, () => { answerIt(go); dmToolGo(card); }, true],
-      [_("Not now"), () => answerIt(_("Not now"))],
+      [_("Not now"), async () => { if (await answerIt(_("Not now"))) toast(_("Okay. There's a new one tomorrow")); }],
     ]));
   }
   wrap.appendChild(row2);
