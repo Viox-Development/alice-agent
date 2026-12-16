@@ -1113,7 +1113,9 @@ function dmSuggest(card) {
   if (DM.workSeen) row._fill(); else dmLoadTasks();
   return row;
 }
-function dmResume(card) {
+// the "usage limit reached, continuing at …" card; its own name, because a second function called dmResume replaced
+// the one that opens a chat, and tapping a session, a channel or a task's "Open the chat" did nothing (#1098)
+function dmResumeCard(card) {
   const row = dmCardRow(0);
   row.dataset.card = card.id;
   const c = el("div", "dm-try");
@@ -1130,7 +1132,7 @@ function dmResume(card) {
 // eslint-disable-next-line no-func-assign
 cardNode = function (card) {
   if (!card || !card.kind) return null;
-  if (card.kind === "resume") return dmResume(card);
+  if (card.kind === "resume") return dmResumeCard(card);
   if (card.kind === "brief") return dmBrief(card);
   if (card.kind === "tool") return dmTool(card);
   if (card.kind === "suggestion") return dmSuggest(card);
