@@ -2712,11 +2712,13 @@ async function accountPane(pane, data) {
   const list = el("div");
   pane.appendChild(list);
   const r = await acctAct("devices");
+  if (r.account_fingerprint) list.appendChild(setRow(_("Account fingerprint"), r.account_fingerprint + " · " + _("the same on every device of this account"), el("span")));
   for (const x of (r.devices || [])) {
-    const row = el("div", "list-row" + (x.state === "pending" ? " warn" : ""));
+    const odd = x.state === "unverified";
+    const row = el("div", "list-row" + (x.state === "pending" || odd ? " warn" : ""));
     const l = el("span", "l");
     l.append(el("b", "", (x.name || x.kind) + (x.this ? _(" (this PC)") : "")),
-      el("small", "", " " + (x.state === "pending" ? _("waiting for approval") : x.kind) + " · " + x.fingerprint));
+      el("small", "", " " + (x.state === "pending" ? _("waiting for approval") : odd ? _("not in the signed device list: don't trust it") : x.kind) + " · " + x.fingerprint));
     row.appendChild(l);
     if (x.state === "pending") {
       const ok = el("button", "btn primary", _("Approve"));
@@ -2733,7 +2735,7 @@ async function accountPane(pane, data) {
       }));
       row.appendChild(ok);
     }
-    if (!x.this) {
+    if (!x.this && !odd) {
       const rm = el("button", "btn", _("Remove"));
       rm.addEventListener("click", async () => {
         if (!await confirmDialog(_("Remove {name}?", { name: x.name || x.kind }), _("It loses access at once, and the vaults move to new keys. That also gives you a new recovery code."), _("Remove"))) return;

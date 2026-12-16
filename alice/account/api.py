@@ -154,6 +154,8 @@ class AccountAPI:
             ("POST", "/v1/vaults/rotate"): self._rotate,
             ("POST", "/v1/recovery"): self._recovery,
             ("POST", "/v1/recovery/replace"): self._replace_recovery,
+            ("GET", "/v1/log"): self._device_log,
+            ("POST", "/v1/log/start"): self._start_log,
             ("POST", "/v1/gateway/send"): self._gateway_send,
             ("POST", "/v1/gateway/poll"): self._gateway_poll,
             ("GET", "/v1/gateway/online"): self._gateway_online,
@@ -196,6 +198,16 @@ class AccountAPI:
         if device.state != "approved":
             raise _Fail(403, "Approve this device first.")
         return account, device
+
+    # ------------------------------------------------------------------------------------------------- device log
+    def _device_log(self, method, path, headers, body, data, address) -> dict[str, Any]:
+        account, _ = self._auth(method, path, headers, body)
+        return {"log": self.store.device_log(account)}
+
+    def _start_log(self, method, path, headers, body, data, address) -> dict[str, Any]:
+        account, device = self._auth(method, path, headers, body)
+        self.store.start_log(account, device.id, data.get("record"))
+        return {}
 
     # --------------------------------------------------------------------------------------------------- gateway
     def _gateway_send(self, method, path, headers, body, data, address) -> dict[str, Any]:
@@ -277,13 +289,13 @@ class AccountAPI:
     def _approve(self, method, path, headers, body, data, address) -> dict[str, Any]:
         account, device = self._auth(method, path, headers, body)
         new = self.store.approve(account, device.id, _text(data, "device", 64), _text(data, "code", 32),
-                                 _blob(data.get("signature")))
+                                 data.get("record"))
         return {"device": _device(new)}
 
     def _revoke(self, method, path, headers, body, data, address) -> dict[str, Any]:
         account, device = self._auth(method, path, headers, body)
         removed = _text(data, "device", 64)
-        self.store.revoke(account, device.id, removed)
+        self.store.revoke(account, device.id, removed, data.get("record"))
         self.gateway.forget(account, removed)
         return {}
 
@@ -303,7 +315,7 @@ class AccountAPI:
         if not isinstance(keys, dict):
             raise _Fail(400, "Bad data.")
         self.store.create_vaults(account, device.id, {str(n): _blobs(w) for n, w in keys.items()},
-                                 _blobs(data.get("recovery")), _blob(data.get("verifier")))
+                                 _blobs(data.get("recovery")), _blob(data.get("verifier")), data.get("record"))
         return {}
 
     def _add_keys(self, method, path, headers, body, data, address) -> dict[str, Any]:
@@ -340,12 +352,13 @@ class AccountAPI:
 
     def _recovery(self, method, path, headers, body, data, address) -> dict[str, Any]:
         account, device = self._auth(method, path, headers, body)
-        held = self.store.recovery_keys(account, device.id, _blob(data.get("verifier")))
+        held = self.store.recovery_keys(account, device.id, _blob(data.get("verifier")), data.get("record"))
         return {"vaults": {n: {"generation": g, "recovery": crypto.b64(w)} for n, (g, w) in held.items()}}
 
     def _replace_recovery(self, method, path, headers, body, data, address) -> dict[str, Any]:
         account, device = self._auth(method, path, headers, body)
-        self.store.replace_recovery(account, device.id, _blobs(data.get("recovery")), _blob(data.get("verifier")))
+        self.store.replace_recovery(account, device.id, _blobs(data.get("recovery")), _blob(data.get("verifier")),
+                                    data.get("record"))
         return {}
 
 

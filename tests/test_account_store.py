@@ -7,6 +7,7 @@ import sqlite3
 import pytest
 
 from alice.account import crypto
+from alice.account import devicelog as dl
 from alice.account import passwords as pw
 from alice.account import store as st
 
@@ -52,6 +53,7 @@ def code(clock: Clock) -> str:
 def sign_up(store, clock, keys=None, name="hayat"):
     keys = keys or crypto.DeviceKeys.generate()
     account, tokens = store.create_account(name, PASSWORD, TOTP, code(clock), keys.public, "Phone", "phone", "1.2.3.4")
+    store.start_log(account, keys.device_id, dl.root(account, keys, "phone"))
     clock.tick()
     return account, keys, tokens
 
@@ -231,9 +233,14 @@ def test_tokens_expire(store, clock):
         refresh(store, keys, tokens)
 
 
-def approve(store, account, approver, new, code):
-    signature = approver.sign("device-approval", st.approval_message(account, new.public))
-    return store.approve(account, approver.device_id, new.device_id, code, signature)
+def entry(store, account, signer, action, device="", keys=None, kind="", by=None):
+    state = dl.replay(account, store.device_log(account))
+    return dl.sign(state, signer, by or signer.device_id, action, device, keys, kind)
+
+
+def approve(store, account, approver, new, code, kind="desktop"):
+    record = entry(store, account, approver, "add", new.device_id, new.public, kind)
+    return store.approve(account, approver.device_id, new.device_id, code, record)
 
 
 def test_an_approved_device_approves_a_new_one_with_the_code(store, clock):
@@ -257,9 +264,14 @@ def test_approval_needs_the_right_code_signature_and_approver(store, clock):
     shown = store.request_approval(account, laptop.device_id)
     with pytest.raises(st.AccountError, match="wrong"):
         approve(store, account, phone, laptop, "AAAAAAAA")
-    with pytest.raises(st.AccountError, match="signature"):  # signed for other keys
+    with pytest.raises(st.AccountError, match="signature"):  # an entry for other keys
         store.approve(account, phone.device_id, laptop.device_id, shown,
-                      phone.sign("device-approval", st.approval_message(account, other.public)))
+                      entry(store, account, phone, "add", other.device_id, other.public, "desktop"))
+    with pytest.raises(st.AccountError, match="signature"):  # the right keys, the wrong kind
+        store.approve(account, phone.device_id, laptop.device_id, shown,
+                      entry(store, account, phone, "add", laptop.device_id, laptop.public, "pc"))
+    with pytest.raises(st.AccountError, match="signature"):  # no entry at all
+        store.approve(account, phone.device_id, laptop.device_id, shown, None)
     with pytest.raises(st.AccountError, match="isn't possible"):  # a pending device can't approve
         approve(store, account, other, laptop, shown)
     assert approve(store, account, phone, laptop, shown).state == "approved"

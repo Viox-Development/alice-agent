@@ -139,7 +139,7 @@ class AccountPanel:
             rows = [{"id": x["id"], "name": x.get("name", ""), "kind": x.get("kind", ""), "state": x.get("state", ""),
                      "fingerprint": x.get("fingerprint", ""), "last_seen": x.get("last_seen"),
                      "this": x["id"] == own} for x in c.devices()]
-            return {"devices": rows}
+            return {"devices": rows, "account_fingerprint": c.account_fingerprint()}
         if action == "signins":
             return {"signins": self._need().sign_ins()}
         if action == "approve":

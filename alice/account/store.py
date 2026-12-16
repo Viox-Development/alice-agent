@@ -7,7 +7,8 @@ Only the server uses this. Everything secret is kept so that a copy of the datab
 * access and refresh tokens are stored as SHA-256 hashes; a refresh token is bound to its device's key, so a stolen
   refresh token can't be used without the device, and a refresh token that is used twice ends its whole family;
 * a device signed in with a password starts as pending: an approved device of the account has to approve it with a
-  short code shown on both screens and a signature over the new device's keys.
+  short code shown on both screens and a signed entry in the account's device log (devicelog.py), which every device
+  checks for itself, so the server's own word never makes a device trusted.
 
 Failed sign-ins lock the account for a growing time and are limited per address, and every attempt is logged."""
 
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import re
 import secrets
 import sqlite3
@@ -28,6 +30,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from alice.account import crypto, passwords, vault
+from alice.account import devicelog as dl
 
 ACCESS_TTL = 15 * 60
 REFRESH_TTL = 30 * 24 * 3600
@@ -39,7 +42,7 @@ LOCK_MAX = 3600.0
 ADDRESS_WINDOW = 15 * 60
 ADDRESS_LIMIT = 20  # failed sign-ins from one address in the window
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{2,31}")
-KINDS = ("phone", "desktop", "pc", "server")
+KINDS = dl.KINDS
 APPROVAL_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O or 1/I to misread
 APPROVAL_LENGTH = 8  # 40 bits: five tries in five minutes can't guess it
 
@@ -125,6 +128,12 @@ CREATE TABLE IF NOT EXISTS recovery (
     account TEXT PRIMARY KEY REFERENCES accounts(id),
     verifier BLOB NOT NULL
 );
+CREATE TABLE IF NOT EXISTS device_log (
+    account TEXT NOT NULL REFERENCES accounts(id),
+    seq INTEGER NOT NULL,
+    record TEXT NOT NULL,
+    PRIMARY KEY (account, seq)
+);
 """
 SERVER = "server"  # the server's place in vault_keys: one key pair for every account, so not a row in devices
 
@@ -193,12 +202,6 @@ def _hash_code(code: str) -> bytes:
 def normalize_code(code: str) -> str:
     """The approval code as typed: case and spaces or dashes don't matter, and 0/1 are read as O/I."""
     return re.sub(r"[\s-]", "", code).upper().replace("0", "O").replace("1", "I")
-
-
-def approval_message(account: str, keys: crypto.PublicKeys) -> bytes:
-    """What an approving device signs: the account and the new device's exact keys, so the approval can't be moved
-    to other keys or another account."""
-    return account.encode() + b"\0" + keys.sign + keys.box
 
 
 class AccountStore:
@@ -449,9 +452,9 @@ class AccountStore:
             )
         return code
 
-    def approve(self, account: str, approver: str, device: str, code: str, signature: bytes) -> Device:
-        """An approved device approves a pending one. signature is the approver's ("device-approval") over
-        approval_message(account, the pending device's keys), so the approver vouches for those exact keys."""
+    def approve(self, account: str, approver: str, device: str, code: str, record: object) -> Device:
+        """An approved device approves a pending one. record is the approver's signed "add" entry for the pending
+        device's exact keys and kind (devicelog.make), so the approver vouches for those keys on every device."""
         now = self._clock()
         with self._tx() as db:
             by = self.device(account, approver)
@@ -466,8 +469,8 @@ class AccountStore:
                 db.execute("UPDATE approvals SET tries = tries + 1 WHERE device = ?", (device,))
                 raise _Refuse(AccountError("The code is wrong."))
             try:
-                crypto.verify(by.keys, "device-approval", approval_message(account, new.keys), signature)
-            except crypto.CryptoError:
+                self._append(db, account, record, "add", device, approver, new)
+            except AccountError:
                 db.execute("UPDATE approvals SET tries = tries + 1 WHERE device = ?", (device,))
                 raise _Refuse(AccountError("The approval signature is wrong.")) from None
             db.execute("DELETE FROM approvals WHERE device = ?", (device,))
@@ -475,7 +478,7 @@ class AccountStore:
             self._log(db, now, account, device, "approved", True, "")
         return self._device(device)
 
-    def revoke(self, account: str, by: str, device: str) -> None:
+    def revoke(self, account: str, by: str, device: str, record: object = None) -> None:
         """Remove a device for good: its tokens end at once and its keys can't come back. The vaults' keys rotate
         after this (#1054 step 3) so it can't read what comes next."""
         now = self._clock()
@@ -484,6 +487,8 @@ class AccountStore:
             target = self.device(account, device)
             if actor is None or actor.state != "approved" or target is None or target.state == "revoked":
                 raise AccountError("This device can't be removed.")
+            if target.state == "approved":  # a pending device was never in the log
+                self._append(db, account, record, "revoke", device, by)
             db.execute("UPDATE devices SET state = 'revoked', revoked = ? WHERE id = ?", (now, device))
             db.execute("DELETE FROM tokens WHERE device = ?", (device,))
             db.execute("DELETE FROM approvals WHERE device = ?", (device,))
@@ -492,6 +497,56 @@ class AccountStore:
                 # The removed device may have kept the keys it held: they change before anything new is written.
                 db.execute("UPDATE vaults SET rotate = 1 WHERE account = ?", (account,))
             self._log(db, now, account, device, "revoked", True, "")
+
+    # Device log (#1108) ----------------------------------------------------------------------------------------------
+
+    def device_log(self, account: str) -> list[dict[str, str]]:
+        rows = self._db.execute("SELECT record FROM device_log WHERE account = ? ORDER BY seq", (account,)).fetchall()
+        return [json.loads(r[0]) for r in rows]
+
+    def _log_state(self, db, account: str) -> dl.State:
+        rows = db.execute("SELECT record FROM device_log WHERE account = ? ORDER BY seq", (account,)).fetchall()
+        state = dl.State(account)
+        for r in rows:
+            state = dl.check(state, json.loads(r[0]))
+        return state
+
+    def _append(self, db, account: str, record: object, action: str, device: str, by: str,
+                target: Device | None = None) -> None:
+        """Add record to the account's device log, after checking it is the valid next entry and that it records
+        exactly the change being made (action on device, by by, with target's keys and kind)."""
+        state = self._log_state(db, account)
+        if state.seq == 0:
+            raise AccountError("The account's device log hasn't started; update ALICE on the first device.")
+        try:
+            new = dl.check(state, record)
+            entry = json.loads(record["e"])  # type: ignore[index]
+        except dl.LogError as e:
+            raise AccountError(str(e)) from None
+        if entry["action"] != action or entry["device"] != device or entry["by"] != by:
+            raise AccountError("The device log entry is for another change.")
+        if target is not None and (new.approved.get(device) != (target.keys, target.kind)):
+            raise AccountError("The device log entry is for other keys.")
+        db.execute("INSERT INTO device_log (account, seq, record) VALUES (?, ?, ?)",
+                   (account, state.seq, json.dumps(record)))
+
+    def start_log(self, account: str, by: str, record: object) -> None:
+        """The account's first device starts the log with its signed root entry, before anything else is added."""
+        d = self._approved(account, by)
+        with self._tx() as db:
+            if self._log_state(db, account).seq:
+                raise AccountError("The device log has already started.")
+            others = db.execute("SELECT COUNT(*) FROM devices WHERE account = ? AND state = 'approved' AND id != ?",
+                                (account, by)).fetchone()[0]
+            if others:
+                raise AccountError("Only the account's only device can start the log.")
+            try:
+                new = dl.check(dl.State(account), record)
+            except dl.LogError as e:
+                raise AccountError(str(e)) from None
+            if new.approved != {by: (d.keys, d.kind)}:
+                raise AccountError("The root entry is for another device.")
+            db.execute("INSERT INTO device_log (account, seq, record) VALUES (?, 0, ?)", (account, json.dumps(record)))
 
     # Vaults (#1054 step 3) --------------------------------------------------------------------------------------
     # The server only stores what devices send: wrapped keys and items it can't open (the devices vault) or opens with
@@ -516,6 +571,7 @@ class AccountStore:
 
     def create_vaults(
         self, account: str, by: str, keys: dict[str, dict[str, bytes]], recovery: dict[str, bytes], verifier: bytes,
+        record: object = None,
     ) -> None:
         """The account's first generation of both vaults, made by an approved device: keys[vault][device] is the
         vault key wrapped for each holder, recovery[vault] wrapped with the recovery key, verifier from
@@ -524,6 +580,7 @@ class AccountStore:
         with self._tx() as db:
             if db.execute("SELECT 1 FROM vaults WHERE account = ?", (account,)).fetchone():
                 raise AccountError("The vaults already exist.")
+            self._append(db, account, record, "recovery", "", by)
             for name in vault.VAULTS:
                 self._check_holders(db, account, name, keys.get(name, {}))
                 if not recovery.get(name):
@@ -642,10 +699,12 @@ class AccountStore:
             db.execute("UPDATE vaults SET generation = ?, rotate = 0, recovery = ? WHERE account = ? AND vault = ?",
                        (generation, recovery, account, name))
 
-    def recovery_keys(self, account: str, device: str, verifier: bytes) -> dict[str, tuple[int, bytes]]:
+    def recovery_keys(self, account: str, device: str, verifier: bytes,
+                      record: object = None) -> dict[str, tuple[int, bytes]]:
         """For a pending device whose user has the recovery code: the vault keys wrapped with the recovery key, and
-        the device is approved (by "recovery"), so it can wrap the keys for itself with add_vault_keys. A wrong
-        verifier counts like a wrong approval code."""
+        the device is approved (by "recovery"), so it can wrap the keys for itself with add_vault_keys. record is
+        the device's "add" entry signed with the recovery code's own keys. A wrong verifier counts like a wrong
+        approval code."""
         now = self._clock()
         with self._tx() as db:
             d = self.device(account, device)
@@ -659,15 +718,23 @@ class AccountStore:
             if not hmac.compare_digest(row[0], hashlib.sha256(verifier).digest()):
                 self._log(db, now, account, device, "recovery", False, "")
                 raise _Refuse(AccountError("The recovery key is wrong."))
+            try:
+                self._append(db, account, record, "add", device, dl.RECOVERY, d)
+            except AccountError:
+                self._log(db, now, account, device, "recovery", False, "")
+                raise _Refuse(AccountError("The recovery key is wrong.")) from None
             db.execute("UPDATE devices SET state = 'approved', approved_by = 'recovery' WHERE id = ?", (device,))
             self._log(db, now, account, device, "recovery", True, "")
             rows = db.execute("SELECT vault, generation, recovery FROM vaults WHERE account = ?", (account,)).fetchall()
         return {r[0]: (r[1], r[2]) for r in rows if vault.may_hold(r[0], d.kind)}
 
-    def replace_recovery(self, account: str, by: str, recovery: dict[str, bytes], verifier: bytes) -> None:
-        """A new recovery key, made on an approved device: every vault's current key wrapped with it."""
+    def replace_recovery(self, account: str, by: str, recovery: dict[str, bytes], verifier: bytes,
+                         record: object = None) -> None:
+        """A new recovery key, made on an approved device: every vault's current key wrapped with it, and record, the
+        device's signed "recovery" entry with the keys derived from the new code."""
         self._approved(account, by)
         with self._tx() as db:
+            self._append(db, account, record, "recovery", "", by)
             current = {r[0] for r in db.execute("SELECT vault FROM vaults WHERE account = ?", (account,))}
             if set(recovery) != current:
                 raise AccountError("Every vault needs the new recovery key.")
