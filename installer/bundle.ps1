@@ -13,8 +13,9 @@ $repo = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $repo
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) { throw "uv is needed to build the bundle (https://docs.astral.sh/uv/)" }
 
-# Features ALICE-Setup.exe ships ready to use. The big optional ones (local Whisper, Chatterbox) stay in the app's
-# setup wizard, which installs them with pip against constraints.txt.
+# Features ALICE-Setup.exe ships ready to use. "voice" includes local Whisper (faster-whisper): the default voice config
+# needs it for "Hey Alice" (#1189); the wizard downloads its models when Voice is picked. The big optional one
+# (Chatterbox) stays in the app, which installs it with pip against constraints.txt.
 $extras = @("app", "computer", "browser", "core", "voice", "home")
 
 New-Item -ItemType Directory -Force $Out | Out-Null
@@ -74,7 +75,7 @@ $version = if ($Tag) { $Tag } else { "v" + ((Select-String -Path pyproject.toml 
 # 5. Does it start? The same imports the updater's smoke test checks, run from inside the bundle (from the repo,
 # python -c would import the repo's own alice).
 Push-Location $Out
-& "$Out\.venv\Scripts\python.exe" -c "import alice, sys; assert alice.__file__.startswith(sys.argv[1]), alice.__file__; import alice.cli, alice.agent, alice.app.server, alice.core.service, webview, mss, playwright, pystray, sounddevice, sherpa_onnx; print('bundle ok')" $Out
+& "$Out\.venv\Scripts\python.exe" -c "import alice, sys; assert alice.__file__.startswith(sys.argv[1]), alice.__file__; import alice.cli, alice.agent, alice.app.server, alice.core.service, webview, mss, playwright, pystray, sounddevice, sherpa_onnx, faster_whisper; print('bundle ok')" $Out
 $code = $LASTEXITCODE
 Pop-Location
 if ($code -ne 0) { throw "the bundled ALICE does not start" }

@@ -12,7 +12,7 @@ from tests.conftest import make_config
 
 def test_with_needs_adds_dependencies_in_catalog_order():
     assert features.with_needs(["phone"]) == ["core", "phone"]
-    assert features.with_needs(["voice_local", "computer"]) == ["voice", "voice_local", "computer"]
+    assert features.with_needs(["voice", "computer"]) == ["voice", "computer", "core"]  # voice runs in the core
     assert features.with_needs(["nope", "browser", "browser"]) == ["browser"]
     assert features.with_needs([]) == []
 
@@ -49,7 +49,7 @@ def _installer(monkeypatch, ok=True, have=()):
         calls.append(cmd)
         say("Collecting something")
         if ok:
-            have.update(i for i in ("voice", "voice_local", "computer", "browser", "core", "phone")
+            have.update(i for i in ("voice", "computer", "browser", "core", "phone")
                         if any(f"{e}" in cmd[-1] for e in features.BY_ID[i].extras))
         return 0 if ok else 1
 
@@ -156,24 +156,24 @@ def test_phone_counts_as_installed_only_when_switched_on(monkeypatch):
 
 
 def test_with_dependents_removes_what_builds_on_a_feature():
-    assert features.with_dependents(["voice"]) == ["voice", "voice_local"]
-    assert features.with_dependents(["core"]) == ["core", "phone"]
+    assert features.with_dependents(["voice"]) == ["voice"]
+    assert features.with_dependents(["core"]) == ["voice", "core", "phone"]
     assert features.with_dependents(["browser", "nope"]) == ["browser"]
 
 
 def test_apply_turns_off_switches_and_uninstalls_packages(monkeypatch):
-    inst, calls, turned_on = _installer(monkeypatch, have={"voice", "voice_local", "computer"})
+    inst, calls, turned_on = _installer(monkeypatch, have={"voice", "computer"})
     off = []
     inst.turn_off = lambda ids: off.append(list(ids)) or ["voice: off"]
-    assert inst.start(["browser"], {}, remove=["voice"]) == {"ok": True, "ids": ["browser"],
-                                                             "remove": ["voice", "voice_local"]}
+    assert inst.start(["browser"], {}, remove=["voice", "computer"]) == {"ok": True, "ids": ["browser"],
+                                                                         "remove": ["voice", "computer"]}
     inst._thread.join(5)
     v = inst.view()
-    assert v["state"] == "done" and v["removed"] == ["voice", "voice_local"], v
-    assert off == [["voice", "voice_local"]]
+    assert v["state"] == "done" and v["removed"] == ["voice", "computer"], v
+    assert off == [["voice", "computer"]]
     uninstall = calls[0]
-    assert uninstall[1:5] == ["-m", "pip", "uninstall", "-y"] and "faster-whisper" in uninstall
-    assert "sounddevice" not in uninstall  # voice is only switched off, its packages stay
+    assert uninstall[1:5] == ["-m", "pip", "uninstall", "-y"] and "pyautogui" in uninstall
+    assert "sounddevice" not in uninstall and "faster-whisper" not in uninstall  # voice is only switched off
     assert calls[1][-1].endswith("[browser]")
 
 
@@ -212,3 +212,135 @@ def test_a_subscription_through_the_proxy_counts_as_a_model(monkeypatch):
     assert panel.has_model()
     monkeypatch.setattr(cliproxy, "settings", lambda: {"installed": False})
     assert not panel.has_model()
+
+
+# ------------------------------------------------------------------ #1189: picking Voice gives a working voice
+def _voice_extra() -> list[str]:
+    import re
+    import tomllib
+    from pathlib import Path
+
+    data = tomllib.loads((Path(features.ROOT) / "pyproject.toml").read_text(encoding="utf-8"))
+    return [re.split(r"[<>=;\[ ]", d, maxsplit=1)[0].lower() for d in data["project"]["optional-dependencies"]["voice"]]
+
+
+def test_voice_extra_has_what_the_default_voice_config_loads():
+    """The default [voice] config checks "Hey Alice", transcribes without Groq and detects speech with faster-whisper,
+    so the voice extra (what the wizard and ALICE-Setup.exe install) must carry it."""
+    assert "faster-whisper" in _voice_extra()
+
+
+def test_voice_counts_as_installed_only_with_every_package_of_its_extra():
+    # Import names of the voice extra's packages: a half-finished install must not show a checkmark.
+    import_name = {"webrtcvad-wheels": "webrtcvad", "edge-tts": "edge_tts", "sherpa-onnx": "sherpa_onnx",
+                   "faster-whisper": "faster_whisper"}
+    voice = features.BY_ID["voice"]
+    assert {import_name.get(p, p) for p in _voice_extra()} == set(voice.modules)
+
+
+def test_voice_needs_the_core_it_runs_in():
+    assert features.BY_ID["voice"].needs == ("core",)
+    assert "voice_local" not in features.BY_ID  # folded into voice
+    assert features.with_needs(["voice"]) == ["voice", "core"]
+
+
+def test_voice_models_follow_the_config_the_graphics_card_and_groq():
+    cfg = make_config({"brain": ["a:m"], "fast": ["a:m"], "vision": ["a:m"]})
+    # Groq hears you; only the "Hey Alice" check runs locally.
+    assert features.voice_models(cfg, gpu=False, groq_key=True) == ["base"]
+    assert features.voice_models(cfg, gpu=True, groq_key=True) == ["base", "small"]
+    # Without Groq the local Whisper is the speech recognition.
+    assert features.voice_models(cfg, gpu=False, groq_key=False) == ["base", "small"]
+    assert features.voice_models(cfg, gpu=True, groq_key=False) == ["base", "small", "large-v3-turbo"]
+    cfg.data["voice"] = {"wake_local": "", "stt": ["local:medium"], "stt_cpu_model": "tiny"}
+    assert features.voice_models(cfg, gpu=True, groq_key=True) == ["small", "tiny", "medium"]
+    cfg.data["voice"] = {"stt": ["groq:x"]}
+    assert features.voice_models(cfg, gpu=False, groq_key=False) == ["base"]  # no local engine to feed
+    assert features.voice_models(None, gpu=False, groq_key=True) == ["base"]
+
+
+def test_voice_models_reads_the_groq_key_from_the_environment(monkeypatch):
+    monkeypatch.setattr(features, "has_nvidia", lambda: False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    assert features.voice_models(None) == ["base", "small"]
+    monkeypatch.setenv("GROQ_API_KEY", "gsk")
+    assert features.voice_models(None) == ["base"]
+
+
+def test_has_nvidia(monkeypatch):
+    monkeypatch.setattr(features.shutil, "which", lambda n: None)
+    assert not features.has_nvidia()
+    monkeypatch.setattr(features.shutil, "which", lambda n: "/usr/bin/nvidia-smi")
+    monkeypatch.setattr(features.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0))
+    assert features.has_nvidia()
+
+    def boom(*a, **k):
+        raise OSError("no")
+
+    monkeypatch.setattr(features.subprocess, "run", boom)
+    assert not features.has_nvidia()
+
+
+def _voice_installer(monkeypatch, platform="win32", fail=()):
+    """Voice already in place (ALICE-Setup.exe ships it): no pip, but the checks and downloads still run."""
+    monkeypatch.setattr(features, "installed", lambda f, cfg=None: True)
+    monkeypatch.setattr(features.sys, "platform", platform)
+    calls, turned_on = [], []
+
+    def runner(cmd, say):
+        calls.append(cmd)
+        return 1 if any(f in " ".join(cmd) for f in fail) else 0
+
+    inst = features.Installer(runner=runner, after=lambda ids, opts: turned_on.append(ids) or ["voice: on"],
+                              models=lambda: ["base", "small"])
+    return inst, calls, turned_on
+
+
+def test_installing_voice_downloads_its_whisper_models(monkeypatch):
+    inst, calls, turned_on = _voice_installer(monkeypatch)
+    inst.start(["voice"])
+    inst._thread.join(5)
+    v = inst.view()
+    assert v["state"] == "done" and v["done"] == ["voice", "core"], v
+    assert [c[-1] for c in calls] == ["base", "small"] and "download_model" in calls[0][2]
+    assert turned_on == [["voice", "core"]]
+    assert any("Whisper model base" in line for line in v["lines"])
+
+
+def test_a_failed_model_download_does_not_fail_the_install(monkeypatch):
+    inst, calls, turned_on = _voice_installer(monkeypatch, fail=("small",))
+    inst.start(["voice"])
+    inst._thread.join(5)
+    v = inst.view()
+    assert v["state"] == "done" and turned_on, v
+    assert any("will fetch it when first used" in line for line in v["lines"])
+
+
+def test_missing_portaudio_on_linux_stops_voice_with_the_fix(monkeypatch):
+    inst, calls, turned_on = _voice_installer(monkeypatch, platform="linux", fail=("import sounddevice",))
+    inst.start(["voice"])
+    inst._thread.join(5)
+    v = inst.view()
+    assert v["state"] == "error" and "libportaudio2" in v["error"] and turned_on == [], v
+    assert v["done"] == ["core"] and len(calls) == 1  # no model downloads for a voice that can't hear
+    inst, calls, turned_on = _voice_installer(monkeypatch, platform="linux")
+    inst.start(["voice"])
+    inst._thread.join(5)
+    assert inst.view()["state"] == "done" and calls[0] == features.sound_check_command() and len(calls) == 3
+
+
+def test_not_importable_after_install_is_still_reported(monkeypatch):
+    monkeypatch.setattr(features, "installed", lambda f, cfg=None: f.id != "browser")
+    monkeypatch.setattr(features, "has_system_browser", lambda: True)
+    inst = features.Installer(runner=lambda cmd, say: 0)
+    inst.start(["browser"])
+    inst._thread.join(5)
+    v = inst.view()
+    assert v["state"] == "error" and v["error"] == "not importable after install: browser", v
+
+
+def test_panel_downloads_the_models_of_its_config(monkeypatch):
+    p, _ = _panel(monkeypatch)
+    seen = []
+    monkeypatch.setattr(features, "voice_models", lambda cfg: seen.append(cfg) or ["base"])
+    assert p.installer.models() == ["base"] and seen == [p.cfg]

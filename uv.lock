@@ -192,7 +192,7 @@ wheels = [
 
 [[package]]
 name = "alice-harness"
-version = "0.6.0"
+version = "0.7.0"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
@@ -219,6 +219,7 @@ all = [
     { name = "av", version = "19.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "cryptography", marker = "sys_platform != 'win32'" },
     { name = "edge-tts" },
+    { name = "faster-whisper" },
     { name = "keyring", marker = "sys_platform != 'win32'" },
     { name = "mss" },
     { name = "playwright" },
@@ -275,6 +276,7 @@ voice = [
     { name = "av", version = "18.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "av", version = "19.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "edge-tts" },
+    { name = "faster-whisper" },
     { name = "pynput" },
     { name = "sherpa-onnx" },
     { name = "sounddevice" },
@@ -295,6 +297,7 @@ requires-dist = [
     { name = "cryptography", marker = "sys_platform != 'win32' and extra == 'timeline'", specifier = ">=42" },
     { name = "cryptography", marker = "extra == 'dev'", specifier = ">=42" },
     { name = "edge-tts", marker = "extra == 'voice'", specifier = ">=7.0" },
+    { name = "faster-whisper", marker = "extra == 'voice'", specifier = ">=1.0" },
     { name = "faster-whisper", marker = "extra == 'voice-local'", specifier = ">=1.0" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "keyring", marker = "sys_platform != 'win32'", specifier = ">=24" },

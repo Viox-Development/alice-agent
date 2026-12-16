@@ -20,7 +20,8 @@ class FeaturesPanel:
     def __init__(self, state: Any):
         self.state = state
         self.cfg = state.cfg
-        self.installer = features.Installer(after=self._turn_on, turn_off=self._turn_off)
+        self.installer = features.Installer(after=self._turn_on, turn_off=self._turn_off,
+                                            models=lambda: features.voice_models(self.cfg))
         self.key_test = Job()
 
     # ------------------------------------------------------------------ view

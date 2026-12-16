@@ -951,8 +951,12 @@ async function runCommand(text) {
   const arg = rest.join(" ").trim();
   switch (cmd.toLowerCase()) {
     case "help": showHelp(); return true;
-    case "clear": case "new":
-      if (await newChat()) toast(cmd.toLowerCase() === "clear" ? _("Conversation cleared") : _("New chat"));
+    // /clear empties the chat it is typed in (same chat, same place in the list); /new opens another one.
+    case "clear":
+      if (await clearChat_()) toast(_("Conversation cleared"));
+      return true;
+    case "new":
+      if (await newChat()) toast(_("New chat"));
       return true;
     case "compact": {
       if (S.busy) { toast(_("Stop the current job first")); return true; }
@@ -969,26 +973,90 @@ async function runCommand(text) {
     case "model":
       if (arg) pinModel(arg.includes(":") ? arg : "reset"); else modelMenu();
       return true;
-    case "think":
+    case "think": case "effort":
       if (arg === "ultracode") setUltracode(!S.status.ultracode);
       else if (THINK[arg]) setThinking(arg); else thinkMenu();
       return true;
-    case "rewind": {
+    case "rewind": case "undo": case "checkpoint": {
       const users = $$(".turn-user").filter((u) => u.dataset.mi !== "");
       const last = users[users.length - 1];
       if (!last) { toast(_("No message to rewind to")); return true; }
       rewindTo(Number(last.dataset.mi), false);
       return true;
     }
-    case "usage": showUsage(); return true;
-    case "cwd":
+    case "usage": case "cost": case "stats": showUsage(); return true;
+    case "cwd": case "cd":
       if (arg) { const r = await api("/api/cwd", { path: arg }); r.ok ? applyStatus(r) : toast(r.error); }
       else askCwd();
       return true;
     case "tools": case "mcp": showTools(); return true;
     case "memory": showMemory(); return true;
-    default: return false; // /init and custom commands go to the server
+    default: return moreCommand(cmd.toLowerCase(), arg); // false: /init, /simplify and custom commands go to the server
   }
+}
+// Commands taken from Claude Code's list (code.claude.com/docs/en/commands) where the window has the same thing:
+// most open a panel or a page that was already here. false: not one of them.
+async function moreCommand(cmd, arg) {
+  switch (cmd) {
+    case "copy": {  // /copy [N]: ALICE's last reply, or the Nth from the end
+      const n = Math.max(1, parseInt(arg, 10) || 1);
+      const h = await api("/api/history?brief=1");
+      const replies = replyTexts(Array.isArray(h) ? h : (h && h.messages) || []);
+      if (replies.length < n) toast(_("No reply to copy")); else copyText(replies[replies.length - n]);
+      return true;
+    }
+    case "export": exportSession({ id: S.status.session, title: "" }); return true;
+    case "rename": {
+      const s = (S.sessions || []).find((x) => x.id === S.status.session);
+      if (!arg) { if (s) renameSession(s, $("#chatTitle")); else toast(_("This chat is not saved yet")); return true; }
+      const r = await api("/api/session/rename", { id: S.status.session, title: arg });
+      if (!r || r.ok === false) { toast((r && r.error) || _("Could not rename")); return true; }
+      toast(_("Chat name: {title}", { title: arg }));
+      loadSessions();
+      return true;
+    }
+    case "resume": case "sessions": openPalette(arg); return true;  // the palette lists the chats; arg filters them
+    case "status": case "context": openPanel("context"); return true;
+    case "diff": openPanel("changes"); return true;
+    case "recap": {
+      const r = await api("/api/recap");
+      if (!r || !r.text) { toast(_("Nothing to sum up yet")); return true; }
+      const card = el("div", "btw-card recap");  // the "While you were away" card, asked for
+      card.append(el("div", "btw-q", _("Recap")), el("div", "btw-a", r.text));
+      add(card);
+      toBottom(true);
+      return true;
+    }
+    case "stop":
+      if (S.busy) stop(); else toast(_("Nothing is running"));
+      return true;
+    case "doctor": showSettings("health"); return true;
+    case "config": case "settings": showSettings("general"); return true;
+    case "permissions": showSettings("permissions"); return true;
+    case "tasks": goSection("tasks"); return true;
+    case "theme": {
+      const order = ["system", "light", "dark"];
+      const k = order.includes(arg.toLowerCase()) ? arg.toLowerCase()
+        : order[(order.indexOf(PREFS.theme || "system") + 1) % order.length];
+      setPref("theme", k);
+      toast(_("Theme: {name}", { name: { system: _("System"), light: _("Light"), dark: _("Dark") }[k] }));
+      return true;
+    }
+    case "update": checkUpdate(); return true;
+    default: return false;
+  }
+}
+// ALICE's replies from /api/history items, oldest first: one turn's assistant texts (the words between its tool calls
+// too) joined, one string per turn. /copy 1 is the last one.
+function replyTexts(items) {
+  const out = [];
+  let cur = [];
+  for (const it of items) {
+    if (it.type === "user") { if (cur.length) out.push(cur.join("\n\n")); cur = []; }
+    else if (it.type === "assistant" && (it.text || "").trim()) cur.push(it.text.trim());
+  }
+  if (cur.length) out.push(cur.join("\n\n"));
+  return out;
 }
 
 /* ===================================================================== popup */

@@ -1449,6 +1449,17 @@ async function resume(id) {
   refreshChanges();
   closeSideOnMobile();
 }
+// /clear: the chat in front is emptied in place. It used to open a new chat, and the one /clear was typed in kept
+// everything (hayat, Dec 16). false: it could not (a job is running) and said why.
+async function clearChat_() {
+  if (S.proj) closeProject();
+  markSection("chat");
+  const r = await api("/api/clear", {});
+  if (!r.ok) { toast(r.error || _("Could not clear the conversation")); return false; }
+  leaveChat();
+  clearChat(); applyStatus(r); loadSessions(); refreshChanges(); input.focus();
+  return true;
+}
 async function newChat() {
   if (S.proj) closeProject();
   markSection("chat");

@@ -259,6 +259,8 @@ function renderCur(c) {
 /* ================================================================== olaylar */
 const handlers = {
   status: (ev) => applyStatus(ev),
+  // /clear on another page (the computer) emptied the chat open here: empty it too.
+  cleared: (ev) => { if (ev.sid && ev.sid === S.sid) showCleared(); loadSessions(); },
   user: (ev) => { if (S.chatBuilt) addUser(ev.text, ev.images); },
   busy: (ev) => { S.busy = !!ev.value; updateComposer(); if (!S.busy) { finishSteps(); loadSessions(); } else showTyping(true); },
   stream_start: () => { S.cur = null; },
@@ -518,6 +520,23 @@ async function newChat() {
   loadSessions();
   return true;
 }
+// /clear: the open chat is emptied in place, same chat, same place in the list. It used to open a new chat and leave
+// the one /clear was typed in as it was (hayat, Dec 16).
+async function clearChat() {
+  const r = await api("/api/clear", { sid: S.sid });
+  if (!r || r.ok === false) {
+    toast((r && r.error) || _("Could not clear the conversation"));
+    return false;
+  }
+  applyStatus(r);
+  showCleared();
+  loadSessions();
+  return true;
+}
+function showCleared() {
+  $("#msgs").replaceChildren();
+  emptyChat();
+}
 function emptyChat() {
   const e = el("div", "empty");
   e.id = "chatEmpty";
@@ -668,10 +687,14 @@ async function phoneCommand(text) {
   const [first, ...rest] = text.slice(1).split(/\s+/);
   const cmd = first.toLowerCase(), arg = rest.join(" ").trim();
   switch (cmd) {
-    case "clear": case "new":
-      // A running job goes on in its own chat on the computer; the phone moves on to a fresh one.
+    // /clear empties the phone's open chat in place; /new opens a fresh one (a running job goes on in its own chat).
+    case "clear":
+      if (!(await clearChat())) return false;  // clearChat said why; the text stays to try again
+      toast(_("Conversation cleared"));
+      return true;
+    case "new":
       if (!(await newChat())) return false;  // newChat said why; the text stays to try again
-      toast(cmd === "clear" ? _("Conversation cleared") : _("New chat"));
+      toast(_("New chat"));
       return true;
     case "plan": case "mode": {
       const mode = cmd === "plan" ? "plan" : arg.toLowerCase();
@@ -702,11 +725,121 @@ async function phoneCommand(text) {
       return true;
     }
     case "help": helpSheet(); return true;
-    default:
+    default: {
+      // Claude Code's other names for these (/cost, /undo, /effort, /cd...): typed in full they run the command
+      const alias = PHONE_ALIASES[cmd];
+      if (alias) return phoneCommand("/" + alias + (arg ? " " + arg : ""));
+      const more = await phoneMore(cmd, arg);
+      if (more !== null) return more;
       if (!PC_COMMANDS.includes(cmd)) return null;  // /init, /kurul, /review, /btw and the user's own go to ALICE
       toast(_("/{name} works in ALICE on the computer", { name: cmd }));
       return true;
+    }
   }
+}
+const PHONE_ALIASES = { cost: "usage", stats: "usage", undo: "rewind", checkpoint: "rewind", effort: "think", cd: "cwd",
+  settings: "config", sessions: "resume" };
+// Commands taken from Claude Code's list (code.claude.com/docs/en/commands). The ones the phone can do run here; the
+// ones that need the computer's window say so. null: not one of them.
+async function phoneMore(cmd, arg) {
+  switch (cmd) {
+    case "copy": {  // /copy [N]: ALICE's last reply, or the Nth from the end
+      const n = Math.max(1, parseInt(arg, 10) || 1);
+      const h = await api("/api/history?brief=1&sid=" + encodeURIComponent(S.sid || ""));
+      const replies = replyTexts(Array.isArray(h) ? h : (h && h.messages) || []);
+      if (replies.length < n) { toast(_("No reply to copy")); return true; }
+      toast((await phoneCopy(replies[replies.length - n])) ? _("Copied") : _("Could not copy"));
+      return true;
+    }
+    case "export": return exportChat();
+    case "rename": {
+      const s = (S.sessions || []).find((x) => x.id === S.sid);
+      if (!arg) { if (s) renameSession(s); else toast(_("This chat is not saved yet")); return true; }
+      const r = await api("/api/session/rename", { id: S.sid, title: arg });
+      if (!r || r.ok === false) { toast((r && r.error) || _("Could not rename")); return false; }
+      toast(_("Chat name: {title}", { title: arg }));
+      loadSessions();
+      return true;
+    }
+    case "resume": historySheet(); return true;
+    case "status": case "context": statusSheet(); return true;
+    case "recap": {
+      const r = await api("/api/recap?sid=" + encodeURIComponent(S.sid || ""));
+      if (!r || !r.text) { toast(_("Nothing to sum up yet")); return true; }
+      openSheet((c) => c.append(el("h3", "", _("Recap")), el("p", "sub", r.text)));
+      return true;
+    }
+    case "stop":
+      if (!S.busy) { toast(_("Nothing is running")); return true; }
+      await api("/api/stop", { sid: S.sid });
+      return true;
+    case "diff": case "doctor": case "config": case "permissions": case "tasks": case "theme": case "update":
+      toast(_("/{name} works in ALICE on the computer", { name: cmd }));
+      return true;
+    default: return null;
+  }
+}
+// ALICE's replies from /api/history items, oldest first: one turn's assistant texts joined, one string per turn.
+function replyTexts(items) {
+  const out = [];
+  let cur = [];
+  for (const it of items) {
+    if (it.type === "user") { if (cur.length) out.push(cur.join("\n\n")); cur = []; }
+    else if (it.type === "assistant" && (it.text || "").trim()) cur.push(it.text.trim());
+  }
+  if (cur.length) out.push(cur.join("\n\n"));
+  return out;
+}
+// The clipboard API needs a secure page; the phone page is often plain http on the home network, so the old way is
+// the fallback.
+async function phoneCopy(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* not a secure page */ }
+  const ta = el("textarea");
+  ta.value = text;
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+  ta.remove();
+  return ok;
+}
+// /export: the chat as Markdown (the computer's Export). The phone's share sheet when it can take a file, otherwise
+// a download.
+async function exportChat() {
+  const r = await api("/api/session/export?id=" + encodeURIComponent(S.sid || ""));
+  if (!r || r.ok === false || typeof r.markdown !== "string") { toast((r && r.error) || _("Could not export")); return false; }
+  const name = ((r.title || "chat").replace(/[\\/:*?"<>|\x00-\x1f]+/g, "_").trim().slice(0, 80) || "chat") + ".md";
+  const blob = new Blob([r.markdown], { type: "text/markdown" });
+  try {
+    const file = new File([blob], name, { type: "text/markdown" });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: r.title || name }); return true; }
+  } catch (e) { /* share closed or not possible: download below */ }
+  const url = URL.createObjectURL(blob);
+  const a = el("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
+}
+// /status and /context: what the chat runs with and how full its context is.
+function statusSheet() {
+  const st = S.status || {};
+  const win = st.ctx_window || st.ctx_limit || 0;
+  const pct = win ? Math.min(100, Math.round((100 * (st.ctx_tokens || 0)) / win)) : 0;
+  openSheet((c) => {
+    c.append(el("h3", "", _("Chat status")));
+    for (const [k, v] of [[_("Model"), shortModel(st.model || "") || _("none")],
+      [_("Effort"), (THINK[st.thinking] || [st.thinking || "-"])[0]], [_("Permission mode"), (MODES[st.mode] || [st.mode || "-"])[0]],
+      [_("Context"), win ? `${pct}% · ${st.ctx_tokens || 0} / ${win}` : "-"], [_("Folder"), st.cwd || "-"],
+      [_("Version"), st.version || "-"]]) {
+      const row = el("p", "sub");
+      row.append(el("b", "", k + ": "), document.createTextNode(v));
+      c.appendChild(row);
+    }
+  });
 }
 async function helpSheet() {
   const list = await api("/api/commands");

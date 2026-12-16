@@ -470,3 +470,52 @@ def _set_meta(session_id: str, **fields: Any) -> dict[str, Any]:
     tmp.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     tmp.replace(_meta_path())
     return row
+
+
+def replies(messages: list[dict[str, Any]]) -> list[str]:
+    """ALICE's replies, oldest first: the text of one turn's assistant messages (the words between tool calls
+    included), one string per turn. /copy takes the last one, /copy 2 the one before it. A nudge, a screenshot or
+    a summary is not the user's message, so it doesn't start a new reply."""
+    out: list[str] = []
+    cur: list[str] = []
+    for m in messages[1:]:
+        c = m.get("content")
+        if m.get("role") == "user" and not m.get("_nudge") and not m.get("_image") and not is_summary(c):
+            if cur:
+                out.append("\n\n".join(cur))
+            cur = []
+        elif m.get("role") == "assistant" and isinstance(c, str) and c.strip():
+            cur.append(c.strip())
+    if cur:
+        out.append("\n\n".join(cur))
+    return out
+
+
+def recap_prompt(messages: list[dict[str, Any]]) -> str:
+    """The question /recap and the "while you were away" card ask the fast model: where the chat's last ~30 messages
+    left off. Empty when the chat is too short to need one."""
+    msgs = [m for m in messages[1:] if m.get("role") in ("user", "assistant", "tool")
+            and isinstance(m.get("content"), str) and m["content"].strip()]
+    if len(msgs) < 4:
+        return ""
+    lines = []
+    for m in msgs[-30:]:
+        who = {"user": "User", "assistant": "ALICE", "tool": "tool"}[m["role"]]
+        lines.append(f"{who}: {' '.join(m['content'].split())[:400]}")
+    return ("The user was away for a while and is coming back to the chat. Summarise where the conversation "
+            "below left off in at most 3 short sentences, in the language of the conversation: what was being "
+            "done, what finished, what is waiting. No greeting.\n\n"
+            + "\n".join(lines))
+
+
+def recap_text(router: Any, messages: list[dict[str, Any]]) -> str:
+    """1-3 sentences on where the chat left off, from the fast model; "" when the chat is short or no model answers.
+    Not written into the chat."""
+    prompt = recap_prompt(messages)
+    if not prompt:
+        return ""
+    try:
+        res = router.chat("fast", [{"role": "user", "content": prompt}], max_tokens=220)
+        return " ".join((res.text or "").split())
+    except Exception:  # noqa: BLE001 - no recap is not an error worth showing
+        return ""

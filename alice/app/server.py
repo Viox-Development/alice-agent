@@ -1510,6 +1510,38 @@ class AppState:
         sess.set_meta(sid, title="", pinned=False, auto_title="")
         return {"ok": True}
 
+    def clear_session(self, sid: str = "") -> dict[str, Any]:
+        """/clear: empty this chat in place. Its messages, the model's context, the summarized archive, rewind
+        checkpoints and usage go; its id, folder, permission mode, model choice and a name the user gave it stay. Before
+        (Dec 16), /clear opened a new empty chat and the one it was typed in kept everything."""
+        sid = sid or self.chat.sid
+        if not self._SID_RX.fullmatch(sid or ""):
+            return {"ok": False, "error": _("this chat is not open")}
+        with self._chats_lock:
+            chat = self.find_chat(sid)
+            if chat is not None and (chat.busy or chat.working or shell.pending(chat.ctx)):
+                return {"ok": False, "error": _("stop the current job first")}
+            if chat is not None:
+                agent = chat.agent
+                agent.reset()
+                agent.stats = {k: 0 for k in agent.stats}
+                agent.usage_models, agent.usage_tools = {}, {}
+                agent.checkpoints = {}
+                for k in ("subagents", "subagent_ids", "workflows", "workflow_budget"):
+                    chat.ctx.state.pop(k, None)
+                chat.started = time.time()
+                chat._ckpt_sig = (0, 0)
+        sess.archive_path(sid).unlink(missing_ok=True)
+        sess.checkpoints_path(sid).unlink(missing_ok=True)
+        sess.set_meta(sid, auto_title="")  # the next first request names it again; a name the user gave stays
+        if chat is not None:
+            chat.save()
+            chat._titled = False
+        elif (sess.sessions_dir() / f"{sid}.json").exists():  # a saved chat that isn't open: its file is emptied
+            sess.save(sid, [{}], sess.saved_cwd(sid) or self.ctx.cwd)
+        self.bus.publish({"type": "cleared", "sid": sid})  # every page showing this chat empties it
+        return {"ok": True, "sid": sid}
+
     def new_session(self) -> str | None:
         """New chat. Returns error text if any."""
         with self._chats_lock:
@@ -3036,31 +3068,25 @@ class AppState:
             chat.ui.publish({"type": "suggest", "items": items})
         return items
 
-    def recap(self) -> dict[str, Any]:
-        """"While you were away": 1-3 sentence summary of where foreground chat left off after returning from absence.
-        Only inspects last ~30 messages; not written to chat. Generated once for the same conversation state."""
-        chat = self.chat
-        msgs = [m for m in chat.agent.messages[1:] if m.get("role") in ("user", "assistant", "tool")
-                and isinstance(m.get("content"), str) and m["content"].strip()]
-        if len(msgs) < 4:
+    def recap(self, sid: str = "") -> dict[str, Any]:
+        """"While you were away" and /recap: 1-3 sentence summary of where a chat left off (sid: the phone's chat;
+        none: the one in front). Only inspects last ~30 messages; not written to chat. Generated once for the same
+        conversation state."""
+        chat = self.find_chat(sid) if sid and sid != self.chat.sid else self.chat
+        if chat is not None:
+            sid, messages = chat.sid, chat.agent.messages
+        else:  # a chat only on disk
+            loaded = sess.load(sid) if self._SID_RX.fullmatch(sid) else None
+            if not loaded:
+                return {"text": ""}
+            messages = [{"role": "system", "content": ""}, *loaded[1]]
+        if not sess.recap_prompt(messages):
             return {"text": ""}
-        key = (chat.sid, len(chat.agent.messages))
+        key = (sid, len(messages))
         cached = getattr(self, "_recap_cache", None)
         if cached and cached[0] == key:
             return {"text": cached[1]}
-        lines = []
-        for m in msgs[-30:]:
-            who = {"user": "User", "assistant": "ALICE", "tool": "tool"}[m["role"]]
-            lines.append(f"{who}: {' '.join(m['content'].split())[:400]}")
-        prompt = ("The user was away for a while and is coming back to the chat. Summarise where the conversation "
-                  "below left off in at most 3 short sentences, in the language of the conversation: what was being "
-                  "done, what finished, what is waiting. No greeting.\n\n"
-                  + "\n".join(lines))
-        try:
-            res = chat.agent.router.chat("fast", [{"role": "user", "content": prompt}], max_tokens=220)
-            text = " ".join((res.text or "").split())
-        except Exception:  # noqa: BLE001 - if there is no recap, there is no card
-            text = ""
+        text = sess.recap_text(self.chat.agent.router, messages)
         self._recap_cache = (key, text)
         return {"text": text}
 
@@ -4023,8 +4049,8 @@ def make_handler(state: AppState):
                                     "off": tool_is_off(t.name, off)} for t in state.agent.tools.values()])
             if u.path == "/api/mcp":
                 return self._json(state.mcp_view())
-            if u.path == "/api/recap":
-                return self._json(state.recap())
+            if u.path == "/api/recap":  # sid: the phone's chat; none: the one in front
+                return self._json(state.recap((q.get("sid") or [""])[0]))
             if u.path == "/api/buddy":
                 return self._json(state.buddy_view())
             if u.path == "/api/kairos":
@@ -4381,6 +4407,11 @@ def make_handler(state: AppState):
                     state.publish_status()
                     return self._json({"ok": True, **state.status()})
                 # Switching chats does not stop running work: that chat continues in background (see Chat).
+                if p == "/api/clear":  # /clear: the chat it was typed in is emptied in place (sid: the phone's chat)
+                    r = state.clear_session(str(d.get("sid") or ""))
+                    if not r["ok"]:
+                        return self._json(r, 409)
+                    return self._json({**r, **state.status()})
                 if p == "/api/new":
                     if d.get("detached"):  # phone: new chat should not change the PC screen
                         return self._json({"ok": True, "sid": sess.new_session_id(), **state.status()})

@@ -179,6 +179,12 @@ if [ "$ALL" = 1 ]; then
     say "Installing every optional feature ..."
     pip_quiet -e ".[computer,browser,core,voice,home]" ||
         warn "Some optional packages failed; ALICE still runs without them."
+    # Voice's microphone package (sounddevice) needs the PortAudio system library on Linux, which pip can't install:
+    # without it voice failed later, after a "successful" install (#1189).
+    if [ "$(uname -s)" = "Linux" ] && ! "$VPY" -c "import sounddevice" >/dev/null 2>&1; then
+        if command -v apt-get >/dev/null 2>&1; then portaudio=libportaudio2; else portaudio=portaudio; fi
+        warn "Voice needs PortAudio for the microphone. Install it:  $(pkg_hint "$portaudio")"
+    fi
     if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 &&
         ! command -v chromium-browser >/dev/null 2>&1 && ! command -v microsoft-edge >/dev/null 2>&1; then
         "$VPY" -m playwright install chromium || warn "Chromium could not be downloaded; the browser tools need it."
