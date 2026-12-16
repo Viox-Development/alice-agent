@@ -218,12 +218,15 @@ function mxDl(lines) {
 }
 // One delete rule (#1151), as on the computer: a tap shows the item with Delete inside, Delete goes at once, and the
 // toast offers Undo when the server handed back how to put it back (x.undo); sxGone is the computer's own (settings.js).
-function mxOpenItem(title, lines, del, gone, again, path) {
+// change: when given, a Change button that hands the item back to its page to be written again.
+function mxOpenItem(title, lines, del, gone, again, path, change) {
   return openSheet((c) => {
     c.append(el("h3", "", title));
     c.appendChild(mxDl(lines));
     const row = el("div", "btns");
-    row.append(btn("btn", _("Close"), () => closeSheet(false)), btn("btn d", _("Delete"), async () => {
+    row.append(btn("btn", _("Close"), () => closeSheet(false)));
+    if (change) row.append(btn("btn", _("Change"), () => { closeSheet(false); change(); }));
+    row.append(btn("btn d", _("Delete"), async () => {
       closeSheet(true);
       const x = await del();
       if (!x || x.ok === false) { toast((x && x.error) || _("failed")); return; }
@@ -242,7 +245,10 @@ function openAutomations() {
       const r = await call(action, { id, on });
       if (!r || r.ok === false) { toast((r && r.error) || _("failed")); return false; }
     };
+    // the row being changed, { kind, id }: its sentence goes back in the box and Save replaces it, as on the computer
+    let target = null;
     const draw = async () => {
+      target = null;  // a redraw makes a new box, so a half-done change ends with it
       const d = await api("/api/automations");
       body.replaceChildren();
       body.appendChild(el("p", "mx-lead", _("Tell ALICE what to watch for, or what to do at a time. It works out which one you mean.")));
@@ -250,7 +256,7 @@ function openAutomations() {
         const go = btn("mx-btn", _("Start the core"), async () => { await api("/api/system/action", { action: "start" }); toast(_("Starting")); setTimeout(draw, 3000); });
         mxNote(body, _("The core isn't running. Rules and tasks run while the core runs."), go);
       }
-      mxEntry(body, _("What should I tell you about? Or: every morning at 9…"), async (text) => {
+      const inp = mxEntry(body, _("What should I tell you about? Or: every morning at 9…"), async (text) => {
         // The server decides whether the sentence is a task (at a time) or a rule (when something happens), in any
         // language (#1120).
         const r = await call("parse", { text });
@@ -268,12 +274,22 @@ function openAutomations() {
           c.appendChild(row);
         });
         if (!ok) return false;
-        const s = await call(isTask ? "task_add" : "rule_add", isTask ? { task: r.task } : { rule: r.rule });
+        const s = await call(isTask ? "task_add" : "rule_add", Object.assign(isTask ? { task: r.task } : { rule: r.rule },
+          target ? { replace: target } : {}));
         if (!s || !s.ok) { toast((s && s.error) || _("could not save")); return false; }
+        target = null;
         toast(_("Saved"));
         draw();
         return true;
       });
+      // isTask picks the kind of the computer's { kind, id }
+      const change = (item, isTask) => () => {
+        const kind = isTask ? "task" : `rule`;  // a template string: the quoted word was the old list class
+        target = { kind, id: item.id };
+        inp.value = item.text;
+        inp.focus();
+        toast(kind === "task" ? _("Editing the task: {text}", { text: item.text }) : _("Editing the rule: {text}", { text: item.text }));
+      };
 
       const rs = mxSec(body, _("Rules"), (d.rules || []).length ? "" : _("None yet."));
       for (const r of d.rules || []) {
@@ -281,7 +297,7 @@ function openAutomations() {
           off: !r.enabled,
           sw: mxSwitch(r.enabled, r.text, flip("rule_enable", r.id)),
           onOpen: () => mxOpenItem(r.text, [[_("Condition"), r.condition], [_("Message"), r.message]],
-            () => call("rule_rm", { id: r.id }), _("rule deleted"), draw),
+            () => call("rule_rm", { id: r.id }), _("rule deleted"), draw, "", change(r, false)),
         });
       }
       const ts = mxSec(body, _("Scheduled tasks"), (d.tasks || []).length ? "" : _("None. Write something like “summarize Discord every morning at 9” above."));
@@ -290,10 +306,10 @@ function openAutomations() {
           off: !t.enabled,
           sw: mxSwitch(t.enabled, t.text, flip("task_enable", t.id)),
           onOpen: () => mxOpenItem(t.text, [[_("When"), t.when], [_("Next run"), t.enabled ? t.next : ""], [_("What to do"), t.prompt]],
-            () => call("task_rm", { id: t.id }), _("task deleted"), draw),
+            () => call("task_rm", { id: t.id }), _("task deleted"), draw, "", change(t, true)),
         });
       }
-      if ((d.rules || []).length || (d.tasks || []).length) body.appendChild(el("p", "mx-foot", _("Tap a rule or a task to see it or delete it.")));
+      if ((d.rules || []).length || (d.tasks || []).length) body.appendChild(el("p", "mx-foot", _("Tap a rule or a task to see, change or delete it.")));
     };
     entry.refresh = draw;
     draw();

@@ -2253,7 +2253,7 @@
  "Talking": "Konuşma",
  "Talking with ALICE: \"Hey Alice\" and the microphone, the voiceprint that makes it answer only your voice, the spoken welcome and the voice it speaks with.": "ALICE ile konuşmak: \"Hey Alice\" ve mikrofon, yalnızca senin sesine cevap vermesini sağlayan ses izi, sesli karşılama ve konuştuğu ses.",
  "Talks only about the flight": "Sadece uçuşla ilgili konuşur",
- "Tap a rule or a task to see it or delete it.": "Görmek ya da silmek için bir kurala veya göreve dokun.",
+ "Tap a rule or a task to see, change or delete it.": "Görmek, değiştirmek ya da silmek için bir kurala veya göreve dokun.",
  "Tap to check for updates.": "Güncellemeleri denetlemek için dokun.",
  "Task": "Görev",
  "Task (catch-up): {name}": "Görev (telafi): {name}",

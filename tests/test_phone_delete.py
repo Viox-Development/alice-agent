@@ -35,6 +35,12 @@ def test_rules_tasks_and_notes_delete_by_the_one_rule():
     assert _block("openAutomations").count("mxOpenItem(") == 2
 
 
+def test_a_rule_or_task_can_be_changed_from_the_phone():
+    auto = _block("openAutomations")
+    assert "change(r, false)" in auto and "change(t, true)" in auto
+    assert "{ replace: target }" in auto  # Save replaces the row, as the computer's Edit does
+
+
 RUN = r"""
 const fs = require("fs"), vm = require("vm");
 const src = fs.readFileSync(process.argv[2], "utf8");
@@ -59,9 +65,12 @@ vm.runInContext(pick("mxDl") + pick("mxOpenItem") + "\nthis.mxOpenItem = mxOpenI
   const dl = ctx.sheet.kids[1], row = ctx.sheet.kids[2];
   const del = row.kids.find((b) => b.text === "Delete");
   await del.click();
-  ctx.mxOpenItem("x", [], async () => ({ ok: false, error: "no such rule" }), "rule deleted", ctx.again);
-  await ctx.sheet.kids[2].kids.find((b) => b.text === "Delete").click();
-  console.log(JSON.stringify({ lines: dl.kids.length, log }));
+  const noChange = row.kids.some((b) => b.text === "Change");
+  ctx.mxOpenItem("x", [], async () => ({ ok: false, error: "no such rule" }), "rule deleted", ctx.again, "", () => log.push(["change"]));
+  const row2 = ctx.sheet.kids[2];
+  row2.kids.find((b) => b.text === "Change").click();
+  await row2.kids.find((b) => b.text === "Delete").click();
+  console.log(JSON.stringify({ lines: dl.kids.length, noChange, log }));
 })();
 """
 
@@ -74,7 +83,9 @@ def test_delete_goes_at_once_and_offers_undo(tmp_path):
     assert r.returncode == 0, r.stderr
     out = json.loads(r.stdout)
     assert out["lines"] == 2  # the empty Message line is left out
+    assert out["noChange"] is False  # no Change button where nothing can be changed (notes)
     assert out["log"] == [
         ["close", True], ["gone", "rule deleted", "/api/automations/action", {"action": "rule_add"}, True], ["again"],
+        ["close", False], ["change"],
         ["close", True], ["toast", "no such rule"],  # a failed delete says why and puts nothing back
     ]
