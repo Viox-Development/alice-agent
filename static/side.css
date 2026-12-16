@@ -56,34 +56,39 @@
 .ld-link:disabled { opacity: .45; cursor: default; }
 .ld-link.is-quiet { color: var(--at-text-2); }
 .ld-link.is-bad { color: var(--at-red); }
-.ld-link:focus-visible, .ld-part:focus-visible, .ld-back:focus-visible, .ld-file-h:focus-visible, .ld-fold:focus-visible {
+.ld-link:focus-visible, .ld-back:focus-visible, .ld-file-h:focus-visible, .ld-fold:focus-visible {
   outline: 2px solid var(--at-blue); outline-offset: 2px; border-radius: var(--at-r-xs); }
 .ld-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--at-s-2) var(--at-s-4); }
 
-/* ================================================================== the chat's parts */
-.ld-parts { display: flex; flex-direction: column; border-top: 1px solid var(--at-line); }
-.ld-part { display: flex; flex-direction: column; gap: 8px; width: 100%; box-sizing: border-box; margin: 0;
-  padding: var(--at-s-4) 0; border: 0; border-bottom: 1px solid var(--at-line); border-radius: 0; background: none; color: inherit;
-  font: inherit; text-align: start; cursor: pointer; transition: background-color var(--at-fast) ease, box-shadow var(--at-fast) ease; }
-/* the hover fills a little past the text on both sides with a shadow, so the hairlines stay in line with the plan's */
-.ld-part:hover { --ld-hov: color-mix(in srgb, var(--at-ghost) 70%, transparent); background: var(--ld-hov);
-  box-shadow: calc(-1 * var(--at-s-2)) 0 0 0 var(--ld-hov), var(--at-s-2) 0 0 0 var(--ld-hov); }
-.ld-part-h { display: flex; align-items: baseline; gap: var(--at-s-3); }
-.ld-part-t { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; font-size: var(--at-fs-head); font-weight: 500; color: var(--at-text); }
-.ld-part-v { font-size: var(--at-fs-head); font-variant-numeric: tabular-nums; color: var(--at-text-2); }
-.ld-part-h > .ld-pm { font-size: var(--at-fs-body); }
-.ld-go { width: 14px; height: 14px; flex: none; color: var(--at-text-2); opacity: .45; transition: opacity var(--at-fast) ease, transform var(--at-fast) var(--at-ease); }
-.ld-part:hover .ld-go, .ld-part:focus-visible .ld-go { opacity: 1; transform: translateX(3px); }
-.ld-part-b { display: flex; flex-direction: column; gap: 4px; }
-.ld-line { display: flex; align-items: center; gap: var(--at-s-2); min-width: 0; font-size: var(--at-fs-small); color: var(--at-text); }
-.ld-line.is-quiet { color: var(--at-text-2); }
-.ld-line.is-mono { font-family: var(--at-font-mono); color: var(--at-text-2); }
-.ld-line.is-file .ld-path { flex: 1; }
+/* ================================================================== the chat's page: the plan, then the way into each part
+   One row per part, an index rather than a summary: the part's mark, its name, one short value, the arrow. */
+.ld-plan { display: flex; flex-direction: column; gap: var(--at-s-3); }
+.ld-plan-h, .ld-doors-h { display: flex; align-items: baseline; gap: var(--at-s-3); padding-bottom: 8px; border-bottom: 1px solid var(--at-line); }
+.ld-plan-h > h3, .ld-doors-h > h3 { flex: 1; margin: 0; font-size: var(--at-fs-tiny); font-weight: 500; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--at-text-2); }
+.ld-plan-v { font-size: var(--at-fs-small); font-variant-numeric: tabular-nums; color: var(--at-text-2); }
+.ld-doors { display: flex; flex-direction: column; }
+.ld-door { position: relative; display: grid; grid-template-columns: 18px 1fr auto 14px; align-items: center; column-gap: var(--at-s-3);
+  width: 100%; box-sizing: border-box; min-height: 48px; margin: 0; padding: 0; border: 0; border-bottom: 1px solid var(--at-line);
+  border-radius: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer;
+  transition: color var(--at-fast) ease; }
+/* a hairline that runs out under the hovered row, from the mark */
+.ld-door::after { content: ""; position: absolute; inset-inline: 0; bottom: -1px; height: 1px; background: var(--at-text);
+  transform: scaleX(0); transform-origin: left center; transition: transform var(--at-slow) var(--at-ease); }
+.ld-door:hover::after, .ld-door:focus-visible::after { transform: scaleX(1); }
+.ld-door-i { width: 18px; height: 18px; color: var(--at-text-2); transition: color var(--at-fast) ease; }
+.ld-door:hover .ld-door-i { color: var(--at-text); }
+.ld-door-t { min-width: 0; font-size: var(--at-fs-body); font-weight: 500; color: var(--at-text); }
+.ld-door-v { font-size: var(--at-fs-small); font-variant-numeric: tabular-nums; color: var(--at-text-2); white-space: nowrap; }
+.ld-door-v[data-tone="bad"] { color: var(--at-red); }
+.ld-door-v[data-tone="hot"] { color: var(--at-yellow); }
+.ld-door-v[data-tone="live"] { color: var(--at-blue); }
+.ld-door-go { width: 14px; height: 14px; color: var(--at-text-2); opacity: .5;
+  transition: opacity var(--at-fast) ease, transform var(--at-fast) var(--at-ease); }
+.ld-door:hover .ld-door-go, .ld-door:focus-visible .ld-door-go { opacity: 1; transform: translateX(3px); }
+.ld-door:focus-visible { outline: 2px solid var(--at-blue); outline-offset: 2px; border-radius: var(--at-r-xs); }
 .ld-cut { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ld-word { flex: none; font-size: var(--at-fs-tiny); letter-spacing: .02em; color: var(--at-text-2); }
-
-/* the plan sits above the parts, its own rhythm */
-.ld-plan { display: flex; flex-direction: column; gap: var(--at-s-3); }
 
 /* the context meter: a thin line, the mark where it is summarized */
 .ld-meter { position: relative; display: block; width: 100%; height: 4px; margin: 4px 0 2px; border-radius: var(--at-r-full);
@@ -231,5 +236,5 @@ a.ld-pr-t:hover { text-decoration: underline; text-decoration-color: var(--at-li
 
 @media (prefers-reduced-motion: reduce) {
   .ld-state[data-state="run"] .ld-dot, .ld-ci[data-ci="pending"], .ld-step[data-state="doing"] .ld-mark { animation: none; }
-  .ld-fill, .ld-go { transition: none; }
+  .ld-fill, .ld-door-go, .ld-door::after { transition: none; }
 }

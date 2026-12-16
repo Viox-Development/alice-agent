@@ -298,7 +298,7 @@ function dmwChatPage() {
         const steps = wvToolSteps(items.filter((it) => it && it.name !== "todo_write").slice(-12), S.busy, (it) => verb(String(it.name || "")));
         if (steps.length) body.appendChild(dmwIn(dmwSec(_("Latest steps"), dmwTimeline(steps, true, null)), 1));
       }
-      body.appendChild(dmwIn(dmwSec(_("In this chat"), dmwParts()), 2));
+      body.appendChild(dmwIn(dmwSec(_("In this chat"), dmwDoors()), 2));
       // the history arrives after the first draw, and the page is drawn again as the chat works (atelier.js)
       atParts(body, "chat");
     };
@@ -333,8 +333,8 @@ function dmwChatPage() {
 }
 
 /* ================================================================== the chat's five parts on the phone (#1094)
-   Under the plan, the same five parts the desktop pane shows: Changes, Context, Browser, Pull requests, Subagents.
-   Each is a few lines on a hairline, its name and its value on top; a tap opens its own page. */
+   Under the plan, a way into the same five parts the desktop pane has: Changes, Context, Browser, Pull requests,
+   Subagents. Each has its own page; the chat's page holds one row for each and nothing more. */
 const DMWP = { changes: null, prs: null, subs: null, tabs: null, files: {}, at: 0 };
 function dmwTok(n) {
   n = n || 0;
@@ -381,73 +381,53 @@ function dmwPrCi(w) { return w.state === "merged" ? "merged" : w.state === "clos
 function dmwAgentWord(s) { return { running: _("Working"), done: _("Done"), failed: _("Failed"), stopped: _("Stopped") }[s.status] || String(s.status || ""); }
 const dmwAgentCi = (s) => ({ running: "pending", done: "success", failed: "failure" }[s.status] || "none");
 const dmwRunFirst = (subs) => subs.filter((s) => s.status === "running").concat(subs.filter((s) => s.status !== "running"));
-const dmwLine = (cls, ...kids) => { const s = el("span", "dmw-line" + (cls ? " " + cls : "")); s.append(...kids); return s; };
-const dmwQuiet = (text) => dmwLine("is-quiet", document.createTextNode(text));
 
 async function dmwPeek() {
   const get = (p) => api(p).catch(() => null);
   const [changes, prs, subs, tabs] = await Promise.all([get("/api/changes"), get("/api/prs"), get("/api/subagents"), get("/api/browser/tabs")]);
   Object.assign(DMWP, { changes: Array.isArray(changes) ? changes : [], prs, subs, tabs, at: Date.now() });
 }
-function dmwPart(part, title, value, lines, open) {
-  const b = el("button", "dmw-row");
+// The chat's page only points the way on the phone too: one row for each part, its mark, its name and one short
+// value; a tap opens the part's own page. Nothing of what a part holds is shown here.
+const DMW_DOOR_IC = {
+  changes: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 14h6M12 11v6"/>',
+  context: '<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/>',
+  browser: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  prs: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3-11.2 7.3"/>',
+  agents: DMWORK_IC.team,
+};
+function dmwDoor(part, title, value, tone, open) {
+  const b = el("button", "dmw-door");
   b.type = "button";
   b.dataset.part = part;
-  const h = el("span", "dmw-row-h");
-  const t = el("span", "dmw-row-t", title);
-  t.appendChild(svg(DMWORK_IC.fwd, "at-i dmw-go"));
-  h.appendChild(t);
-  if (value) h.appendChild(typeof value === "string" ? el("span", "dmw-row-v", value) : value);
-  b.appendChild(h);
-  const body = el("span", "dmw-row-b");
-  for (const ln of lines) if (ln) body.appendChild(ln);
-  b.appendChild(body);
+  b.appendChild(svg(DMW_DOOR_IC[part], "at-i dmw-door-i"));
+  b.appendChild(el("span", "dmw-door-t", title));
+  const v = el("span", "dmw-door-v", value || "");
+  if (tone) v.dataset.tone = tone;
+  b.appendChild(v);
+  b.appendChild(svg(DMWORK_IC.fwd, "at-i dmw-door-go"));
+  b.setAttribute("aria-label", value ? `${title}, ${value}` : title);
   b.addEventListener("click", () => { haptic(); open(); });
   return b;
 }
-function dmwParts() {
-  const box = el("div", "dmw-rows");
-  const { rows, n, a, d } = dmwTotals();
+function dmwDoors() {
+  const nav = el("nav", "dmw-doors");
+  nav.setAttribute("aria-label", _("In this chat"));
   const known = DMWP.at > 0;
-  // Changes
-  const cl = rows.slice(0, 3).map((c) => dmwLine("is-file", el("span", "dmw-st", c.status || "M"), el("span", "dmw-path", c.path), dmwPM(c.added, c.removed)));
-  if (n > 3) cl.push(dmwQuiet(_("and {n} more files", { n: n - 3 })));
-  if (!n) cl.push(dmwQuiet(known ? _("No file changed in this chat yet.") : _("Looking…")));
-  box.appendChild(dmwPart("changes", n === 1 ? _("1 file changed") : n ? _("{n} files changed", { n }) : _("Changes"), n ? dmwPM(a, d) : "", cl, dmwChangesPage));
-  // Context
+  const { n } = dmwTotals();
+  nav.appendChild(dmwDoor("changes", _("Changes"), n === 1 ? _("1 file") : n ? _("{n} files", { n }) : known ? _("None") : "", "", dmwChangesPage));
   const c = dmwCtx();
-  box.appendChild(dmwPart("context", _("Context"), c.win ? Math.round(c.pct) + "%" : "",
-    c.win ? [dmwMeter(c, false), dmwQuiet(_("{used} of {all} tokens", { used: dmwTok(c.used), all: dmwTok(c.win) }))]
-      : [dmwQuiet(_("No request has gone to the model yet."))], dmwContextPage));
-  // Browser
+  nav.appendChild(dmwDoor("context", _("Context"), c.win ? Math.round(c.pct) + "%" : "", c.pct > 75 ? "hot" : "", dmwContextPage));
   const t = DMWP.tabs;
   const tabs = t && t.ok ? t.tabs || [] : [];
-  const cur = tabs.find((x) => x.id === t.current) || tabs[0];
-  const bl = [];
-  if (!known) bl.push(dmwQuiet(_("Looking…")));
-  else if (!tabs.length) bl.push(dmwQuiet(_("Closed. It opens when ALICE works on the web, or when you start it.")));
-  else {
-    bl.push(dmwLine("", el("span", "dmw-strong", (cur.title || dmwHost(cur.url) || _("New tab")).slice(0, 90))));
-    if (cur.url && cur.url !== "about:blank") bl.push(dmwLine("is-mono", document.createTextNode(dmwHost(cur.url))));
-  }
-  box.appendChild(dmwPart("browser", _("Browser"), tabs.length ? (tabs.length === 1 ? _("1 tab") : _("{n} tabs", { n: tabs.length })) : known ? _("Closed") : "", bl, dmwBrowserPage));
-  // Pull requests
-  const r = DMWP.prs;
-  const prs = (r && r.watching) || [];
-  const pl = prs.slice(0, 3).map((w) => dmwLine("is-pr", dmwDotFor(dmwPrCi(w)), el("span", "dmw-num", `#${w.number}`), el("span", "dmw-cut", w.title || ""), el("span", "dmw-word", wvPrWord(w))));
-  if (prs.length > 3) pl.push(dmwQuiet(_("and {n} more", { n: prs.length - 3 })));
-  if (!known) pl.push(dmwQuiet(_("Looking…")));
-  else if (!prs.length) pl.push(dmwQuiet(r && r.ok === false && r.error ? r.error : _("None is watched. ALICE watches the ones it opens, or one you name.")));
-  box.appendChild(dmwPart("prs", _("Pull requests"), prs.length ? String(prs.length) : "", pl, dmwPrsPage));
-  // Subagents
-  const subs = dmwRunFirst((DMWP.subs && DMWP.subs.subs) || []);
-  const al = subs.slice(0, 3).map((s) => dmwLine("is-pr", dmwDotFor(dmwAgentCi(s)), el("span", "dmw-cut", s.label || s.id), el("span", "dmw-word", dmwAgentWord(s))));
-  if (subs.length > 3) al.push(dmwQuiet(_("and {n} more", { n: subs.length - 3 })));
-  if (!known) al.push(dmwQuiet(_("Looking…")));
-  else if (!subs.length) al.push(dmwQuiet(_("None has run in this chat.")));
+  nav.appendChild(dmwDoor("browser", _("Browser"), tabs.length ? (tabs.length === 1 ? _("1 tab") : _("{n} tabs", { n: tabs.length })) : known ? _("Closed") : "", "", dmwBrowserPage));
+  const prs = (DMWP.prs && DMWP.prs.watching) || [];
+  const red = prs.filter((w) => w.state === "open" && (w.ci === "failure" || w.mergeable === false)).length;
+  nav.appendChild(dmwDoor("prs", _("Pull requests"), red ? _("{n} failing", { n: red }) : prs.length ? String(prs.length) : known ? _("None") : "", red ? "bad" : "", dmwPrsPage));
+  const subs = (DMWP.subs && DMWP.subs.subs) || [];
   const run = subs.filter((s) => s.status === "running").length;
-  box.appendChild(dmwPart("agents", _("Subagents"), run ? _("{n} working", { n: run }) : subs.length ? String(subs.length) : "", al, dmwAgentsPage));
-  return box;
+  nav.appendChild(dmwDoor("agents", _("Subagents"), run ? _("{n} working", { n: run }) : subs.length ? String(subs.length) : known ? _("None") : "", run ? "live" : "", dmwAgentsPage));
+  return nav;
 }
 
 /* a part's own page: the part's name in the serif and one sentence, then what it holds */
@@ -476,38 +456,93 @@ function dmwDiff(text) {
   }
   return pre;
 }
+/* The acts of a part's page are the desktop's: undo a file, summarize the chat, drive the browser, watch and steer a
+   pull request, stop or follow up an agent, and add, change or delete a custom agent. */
+// a quiet act in words ("Undo", "Stop watching"), tall enough for a thumb
+function dmwAct(label, fn, cls) {
+  const b = el("button", "dmw-act" + (cls ? " " + cls : ""), label);
+  b.type = "button";
+  b.addEventListener("click", (e) => { e.stopPropagation(); haptic(); fn(b); });
+  return b;
+}
+function dmwSwitch(on, label, fn) {
+  const b = el("button", "at-switch");
+  b.type = "button";
+  b.setAttribute("role", "switch");
+  b.setAttribute("aria-checked", on ? "true" : "false");
+  b.setAttribute("aria-label", label);
+  b.addEventListener("click", () => { haptic(); fn(!on); });
+  return b;
+}
+function dmwActs(...kids) { const r = el("div", "dmw-acts"); r.append(...kids.filter(Boolean)); return r; }
+const dmwSaid = (r, fallback) => { if (!r || !r.ok) { toast((r && r.error) || fallback || _("didn't work")); return false; } if (r.note) toast(r.note); return true; };
+
+/* ---------------------------------------------------------- Changes */
+async function dmwUndo(c, draw) {
+  const ok = await confirmSheet(_("Undo the change?"),
+    c.status === "added" ? _("{path} goes back to how it was at the start of this session (deleted, since ALICE created it).", { path: c.path })
+      : _("{path} goes back to how it was at the start of this session.", { path: c.path }), _("Undo"), true);
+  if (!ok) return;
+  const r = await api("/api/changes/revert", { path: c.abs || c.path });
+  if (!r || !r.ok) { toast((r && r.error) || _("Could not undo")); return; }
+  DMWP.changes = r.changes || [];
+  toast(_("{path} undone", { path: c.path }));
+  draw();
+}
 function dmwChangesPage() {
   dmwDetail(_("Changes"), () => {
     const { n, a, d } = dmwTotals();
-    if (!n) return _("ALICE hasn't changed a file in this chat yet. When it does, each file shows here with what changed in it.");
+    if (!n) return _("ALICE hasn't changed a file in this chat yet. When it does, each file shows here with what changed in it, and you can undo it.");
     const p = el("p", "dmw-lede");
-    p.append(document.createTextNode(n === 1 ? _("1 file changed, ") : _("{n} files changed, ", { n })), dmwPM(a, d), document.createTextNode("."));
+    p.append(document.createTextNode(n === 1 ? _("1 file changed, ") : _("{n} files changed, ", { n })), dmwPM(a, d),
+      document.createTextNode(_(". Each one can be undone on its own.")));
     return p;
   }, (body, draw) => {
     const { rows, n } = dmwTotals();
     if (!n) return;
+    const open = (c, i) => (c.path in DMWP.files ? DMWP.files[c.path] : n <= 2 && i === 0);
+    const anyOpen = rows.some(open);
+    body.appendChild(dmwIn(dmwActs(dmwAct(anyOpen ? _("Fold all") : _("Show all"), () => {
+      for (const c of rows) DMWP.files[c.path] = !anyOpen;
+      draw();
+    })), 1));
     const list = el("div", "dmw-files");
     rows.forEach((c, i) => {
-      const isOpen = c.path in DMWP.files ? DMWP.files[c.path] : n <= 2 && i === 0;
+      const isOpen = open(c, i);
       const f = el("div", "dmw-file" + (isOpen ? " is-open" : ""));
+      const top = el("div", "dmw-file-top");
       const h = el("button", "dmw-file-h");
       h.type = "button";
       h.setAttribute("aria-expanded", String(isOpen));
       h.append(el("span", "dmw-st", c.status || "M"), el("span", "dmw-path", c.path), dmwPM(c.added, c.removed));
       h.addEventListener("click", () => { DMWP.files[c.path] = !isOpen; draw(); });
-      f.appendChild(h);
+      const undo = dmwAct(_("Undo"), () => dmwUndo(c, draw), "is-undo");
+      undo.setAttribute("aria-label", _("Undo {path}", { path: c.path }));
+      top.append(h, undo);
+      f.appendChild(top);
       if (isOpen) f.appendChild(c.binary ? el("p", "dmw-quiet", _("A binary file: there is no text to compare.")) : c.diff ? dmwDiff(c.diff) : el("p", "dmw-quiet", _("No difference to show.")));
       list.appendChild(f);
     });
-    body.appendChild(dmwIn(list, 1));
+    body.appendChild(dmwIn(list, 2));
   });
+}
+
+/* ---------------------------------------------------------- Context */
+async function dmwCompact(b, draw) {
+  if (S.busy) { toast(_("Stop the current job first")); return; }
+  b.disabled = true;
+  toast(_("Summarizing…"));
+  const r = await api("/api/compact", {});
+  toast(r && r.ok ? _("Context summarized") : (r && r.error) || _("Nothing to summarize"));
+  if (r && r.ok && S.status) Object.assign(S.status, { ctx_tokens: r.ctx_tokens != null ? r.ctx_tokens : S.status.ctx_tokens });
+  draw();
 }
 function dmwContextPage() {
   dmwDetail(_("Context"), () => {
     const c = dmwCtx();
     return c.win ? _("This chat uses {used} of the {all} tokens the model can hold at once.", { used: dmwTok(c.used), all: dmwTok(c.win) })
       : _("No request has gone to the model yet, so nothing is counted.");
-  }, (body) => {
+  }, (body, draw) => {
     const c = dmwCtx();
     if (c.win) {
       const g = el("div", "dmw-gauge");
@@ -520,91 +555,345 @@ function dmwContextPage() {
       body.appendChild(dmwIn(el("p", "dmw-prose", c.limit
         ? _("At {limit} tokens ALICE summarizes the older part of the chat by itself and goes on. The count is what the provider reported for the last request, tool definitions included.", { limit: dmwTok(c.limit) })
         : _("The count is what the provider reported for the last request, tool definitions included.")), 2));
+      body.appendChild(dmwIn(dmwActs(dmwBtn(_("Summarize now"), "is-sm", null, (e) => dmwCompact(e.currentTarget, draw))), 3));
     }
     const st = S.status || {};
     const dl = el("dl", "dmw-facts");
     for (const [k, v, mono] of [[_("Model"), st.model || _("none")], [_("Effort"), thinkText()], [_("Permission mode"), (MODES[st.mode] || [st.mode || ""])[0]],
-      [_("Folder"), st.cwd || "", true], [_("Git branch"), st.branch || _("none"), true]]) {
+      [_("Folder"), st.cwd || "", true], [_("Git branch"), st.branch || _("none"), true], [_("Session"), st.session || "", true]]) {
       dl.append(el("dt", "", k), el("dd", mono ? "is-mono" : "", v));
     }
-    body.appendChild(dmwIn(dl, 3));
+    body.appendChild(dmwIn(dmwSec(_("About this chat"), dl), 4));
   });
+}
+
+/* ---------------------------------------------------------- Browser */
+// The computer's browser as a picture that follows it about once a second while the page is open; a tap on the
+// picture is a click there, and the address line, the arrows and the tabs drive it.
+const DMWB = { img: null, url: null, foot: null, frame: null, timer: 0, busy: false };
+async function dmwBTick() {
+  if (DMWB.busy || !DMWB.img || !DMWB.img.isConnected) { if (DMWB.img && !DMWB.img.isConnected) { clearInterval(DMWB.timer); DMWB.timer = 0; } return; }
+  if (document.hidden) return;
+  DMWB.busy = true;
+  try {
+    const box = DMWB.img.parentElement.getBoundingClientRect();
+    const w = Math.max(320, Math.round(box.width * (window.devicePixelRatio > 1 ? 1.5 : 1)));
+    const h = Math.round(w * 1.25);
+    const f = await api(`/api/browser/frame?q=55&w=${w}&h=${h}`);
+    if (!DMWB.img || !DMWB.img.isConnected) return;
+    if (f && f.ok) {
+      DMWB.frame = f;
+      DMWB.img.src = "data:image/jpeg;base64," + f.b64;
+      DMWB.img.hidden = false;
+      if (document.activeElement !== DMWB.url) DMWB.url.value = f.url === "about:blank" ? "" : f.url;
+      DMWB.foot.textContent = f.title || "";
+    }
+  } finally { DMWB.busy = false; }
+}
+async function dmwBSend(cmd, draw) {
+  const r = await api("/api/browser/input", cmd);
+  if (r && !r.ok && r.error) toast(r.error);
+  if (cmd.type === "tab" || cmd.type === "new_tab" || cmd.type === "close_tab" || cmd.type === "start") {
+    DMWP.tabs = await api("/api/browser/tabs").catch(() => null);
+    if (draw) draw();
+  }
+  dmwBTick();
 }
 function dmwBrowserPage() {
   dmwDetail(_("Browser"), () => {
     const t = DMWP.tabs;
     const n = t && t.ok ? (t.tabs || []).length : 0;
-    return n ? (n === 1 ? _("ALICE's browser on the computer has 1 tab open.") : _("ALICE's browser on the computer has {n} tabs open.", { n }))
-      : _("Closed. It opens when ALICE works on the web, or when you start it.");
-  }, (body) => {
+    return n ? (n === 1 ? _("ALICE's browser on the computer has 1 tab open. Tap the page to click on it.") : _("ALICE's browser on the computer has {n} tabs open. Tap the page to click on it.", { n }))
+      : _("The browser is closed. It opens when ALICE works on the web, or when you start it.");
+  }, (body, draw) => {
     const t = DMWP.tabs;
     const tabs = t && t.ok ? t.tabs || [] : [];
-    if (!tabs.length) return;
+    if (!tabs.length) {
+      const start = dmwBtn(_("Start the browser"), "is-p", null, async () => {
+        start.disabled = true;
+        start.textContent = _("Opening…");
+        await dmwBSend({ type: "start" }, draw);
+      });
+      body.appendChild(dmwIn(dmwActs(start), 1));
+      return;
+    }
+    const bar = el("div", "dmw-bb-bar");
+    const ib = (icon, label, fn) => { const b = btn("at-ib", "", fn, icon); b.title = label; b.setAttribute("aria-label", label); const ic = b.querySelector("svg"); if (ic) ic.setAttribute("class", "at-i"); return b; };
+    const url = el("input", "at-field dmw-bb-url");
+    url.type = "url";
+    url.placeholder = _("Address or search");
+    url.setAttribute("aria-label", url.placeholder);
+    url.spellcheck = false;
+    url.setAttribute("enterkeyhint", "go");
+    url.addEventListener("keydown", (e) => { if (e.key === "Enter") { dmwBSend({ type: "navigate", url: url.value }); url.blur(); } });
+    bar.append(ib(DMWORK_IC.back, _("Back"), () => dmwBSend({ type: "back" })), ib(DMWORK_IC.fwd, _("Forward"), () => dmwBSend({ type: "forward" })),
+      ib(DMWORK_IC.reload, _("Reload"), () => dmwBSend({ type: "reload" })), url);
+    const view = el("div", "dmw-bb-view");
+    const img = el("img", "dmw-bb-img");
+    img.alt = _("The browser's page");
+    img.draggable = false;
+    img.hidden = true;
+    img.addEventListener("click", (e) => {
+      const f = DMWB.frame, r = img.getBoundingClientRect();
+      if (!f) return;
+      haptic();
+      dmwBSend({ type: "click", x: ((e.clientX - r.left) / r.width) * f.w, y: ((e.clientY - r.top) / r.height) * f.h });
+    });
+    view.appendChild(img);
+    const foot = el("p", "dmw-bb-foot");
+    body.append(dmwIn(bar, 1), dmwIn(view, 2), foot);
+    Object.assign(DMWB, { img, url, foot });
+    clearInterval(DMWB.timer);
+    DMWB.timer = setInterval(dmwBTick, 1000);
+    dmwBTick();
     const list = el("div", "dmw-list");
     for (const x of tabs) {
-      const row = el("div", "dmw-item" + (x.id === t.current ? " is-cur" : ""));
-      row.append(el("span", "dmw-item-t", x.title || dmwHost(x.url) || _("New tab")), el("span", "dmw-item-s is-mono", dmwHost(x.url)));
+      const row = el("div", "dmw-item dmw-tab" + (x.id === t.current ? " is-cur" : ""));
+      const go = el("button", "dmw-tab-go");
+      go.type = "button";
+      go.append(el("span", "dmw-item-t", x.title || dmwHost(x.url) || _("New tab")), el("span", "dmw-item-s is-mono", dmwHost(x.url)));
+      go.addEventListener("click", () => { haptic(); dmwBSend({ type: "tab", id: x.id }, draw); });
+      row.appendChild(go);
+      if (tabs.length > 1) row.appendChild(dmwAct(_("Close"), () => dmwBSend({ type: "close_tab", id: x.id }, draw), "is-quiet"));
       list.appendChild(row);
     }
-    body.appendChild(dmwIn(list, 1));
+    body.appendChild(dmwIn(dmwSec(_("Tabs"), list), 3));
+    body.appendChild(dmwIn(dmwActs(dmwAct(_("New tab"), () => dmwBSend({ type: "new_tab" }, draw))), 4));
   });
+}
+
+/* ---------------------------------------------------------- Pull requests */
+const DMW_PR_FLAGS = [
+  ["auto_fix", _("Fix when CI is red")],
+  ["address_comments", _("Apply review comments")],
+  ["auto_review", _("Review every commit independently")],
+  ["auto_merge", _("Merge when everything is green")],
+];
+const DMWPR = { fold: {}, hist: {} };
+async function dmwPrAct(path, body, draw) {
+  const r = await api("/api/prs/" + path, body);
+  if (!r || !r.ok) toast((r && r.error) || _("didn't work"));
+  else if (r.note && path !== "flag") toast(r.note);
+  DMWP.prs = await api("/api/prs?force=1").catch(() => DMWP.prs);
+  draw();
+}
+function dmwPr(w, draw) {
+  const key = w.repo + "#" + w.number;
+  const row = el("article", "dmw-pr");
+  const top = el("span", "dmw-item-top");
+  top.append(dmwDotFor(dmwPrCi(w)), el("span", "dmw-num", `#${w.number}`), el("span", "dmw-word", wvPrWord(w)));
+  row.append(top, el("span", "dmw-item-t", w.title || ""));
+  if (w.state !== "merged" && w.state !== "closed") {
+    const say = [w.error || "", wvPrSay(w)].filter(Boolean).join(" ");
+    if (say) row.appendChild(el("span", "dmw-item-s", say));
+  }
+  if (w.status) row.appendChild(el("span", "dmw-pr-now", w.status));
+  const bits = [w.repo];
+  if (w.head) bits.push(`${w.head} → ${w.base}`);
+  if (w.draft) bits.push(_("draft"));
+  row.appendChild(el("span", "dmw-item-s is-mono", bits.join(" · ")));
+  const live = !w.finished && w.state !== "merged" && w.state !== "closed";
+  if (live) {
+    const on = DMW_PR_FLAGS.filter(([k]) => w[k]).length;
+    const fold = el("details", "dmw-own");
+    fold.open = !!DMWPR.fold[key];
+    fold.addEventListener("toggle", () => { DMWPR.fold[key] = fold.open; });
+    const sum = el("summary", "");
+    sum.append(el("span", "", _("What ALICE does on its own")), el("span", "dmw-own-n", on ? _("{n} of {all} on", { n: on, all: DMW_PR_FLAGS.length }) : _("all off")));
+    fold.appendChild(sum);
+    for (const [k, label] of DMW_PR_FLAGS) {
+      const r = el("div", "dmw-own-row");
+      r.append(el("span", "", label), dmwSwitch(!!w[k], label, async (v) => {
+        let confirmed = false;
+        if (k === "auto_merge" && v) {
+          confirmed = await confirmSheet(_("Automatic merge"),
+            _("#{n}: ALICE will merge the PR itself when CI is green and there are no open comments or conflicts.", { n: w.number }), _("Turn on"));
+          if (!confirmed) return;
+        }
+        dmwPrAct("flag", { repo: w.repo, number: w.number, flag: k, value: v, confirmed }, draw);
+      }));
+      fold.appendChild(r);
+    }
+    row.appendChild(fold);
+  }
+  const acts = el("div", "dmw-acts");
+  if (live && w.ci === "failure") acts.appendChild(dmwAct(_("Run the red jobs again"), (b) => { b.disabled = true; dmwPrAct("rerun", { repo: w.repo, number: w.number }, draw); }));
+  if (w.history && w.history.length) acts.appendChild(dmwAct(DMWPR.hist[key] ? _("Hide what happened") : _("What happened"), () => { DMWPR.hist[key] = !DMWPR.hist[key]; draw(); }));
+  if (w.url) {
+    const a = el("a", "dmw-act", _("Open on GitHub"));
+    a.href = w.url; a.target = "_blank"; a.rel = "noopener";
+    acts.appendChild(a);
+  }
+  acts.appendChild(dmwAct(w.finished || !live ? _("Remove") : _("Stop watching"), () => dmwPrAct("unwatch", { repo: w.repo, number: w.number }, draw), "is-quiet"));
+  row.appendChild(acts);
+  if (DMWPR.hist[key] && w.history && w.history.length) {
+    const ol = el("ol", "dmw-hist");
+    for (const h of w.history) ol.appendChild(el("li", "", h));
+    row.appendChild(ol);
+  }
+  return row;
 }
 function dmwPrsPage() {
   dmwDetail(_("Pull requests"), () => {
     const prs = (DMWP.prs && DMWP.prs.watching) || [];
-    return prs.length ? (prs.length === 1 ? _("ALICE is watching 1 pull request for this chat.") : _("ALICE is watching {n} pull requests for this chat.", { n: prs.length }))
-      : _("None is watched. ALICE watches the ones it opens, or one you name.");
-  }, (body) => {
-    const prs = (DMWP.prs && DMWP.prs.watching) || [];
-    const list = el("div", "dmw-list");
-    for (const w of prs) {
-      const row = el("div", "dmw-item");
-      const top = el("span", "dmw-item-top");
-      top.append(dmwDotFor(dmwPrCi(w)), el("span", "dmw-num", `#${w.number}`), el("span", "dmw-word", wvPrWord(w)));
-      row.append(top, el("span", "dmw-item-t", w.title || ""));
-      if (w.state !== "merged" && w.state !== "closed") row.appendChild(el("span", "dmw-item-s", wvPrSay(w)));
-      if (w.url) {
-        const a = el("a", "dmw-link", _("Open on GitHub"));
-        a.href = w.url;
-        a.target = "_blank";
-        a.rel = "noopener";
-        row.appendChild(a);
-      }
-      list.appendChild(row);
+    return prs.length ? (prs.length === 1 ? _("ALICE watches one pull request. When its checks turn red, or a review comment or a conflict arrives, it can fix it by itself.")
+      : _("ALICE watches {n} pull requests. When their checks turn red, or a review comment or a conflict arrives, it can fix them by itself.", { n: prs.length }))
+      : _("ALICE watches the pull requests it opens, or one you name in a chat (\"follow this PR\"). When checks turn red, or a review comment or a conflict arrives, it can fix it by itself.");
+  }, (body, draw) => {
+    const r = DMWP.prs;
+    const prs = (r && r.watching) || [];
+    body.appendChild(dmwIn(dmwActs(dmwAct(_("Check again now"), async (b) => {
+      b.disabled = true;
+      DMWP.prs = await api("/api/prs?force=1").catch(() => DMWP.prs);
+      draw();
+    })), 1));
+    if (r && r.ok === false && !prs.length) body.appendChild(dmwIn(el("p", "dmw-warn", r.error || _("GitHub could not be reached.")), 2));
+    if (r && r.suggest) {
+      const s = r.suggest;
+      const offer = el("div", "dmw-offer");
+      offer.append(el("p", "", _("The open pull request of this branch ({branch}) isn't watched yet.", { branch: s.head })),
+        el("p", "dmw-strong", `#${s.number} ${s.title}`));
+      const b = dmwBtn(_("Watch it"), "is-p is-sm", null, () => { b.disabled = true; dmwPrAct("watch", { repo: s.repo, number: s.number }, draw); });
+      offer.appendChild(b);
+      body.appendChild(dmwIn(offer, 2));
     }
-    if (prs.length) body.appendChild(dmwIn(list, 1));
+    if (!prs.length) return;
+    const list = el("div", "dmw-list");
+    for (const w of prs) list.appendChild(dmwPr(w, draw));
+    body.appendChild(dmwIn(list, 3));
+    body.appendChild(dmwIn(el("p", "dmw-quiet", _("ALICE's core looks every few minutes. A fix arrives in the chat that opened the pull request.")), 4));
   });
+}
+
+/* ---------------------------------------------------------- Subagents */
+const DMWA = { editing: null };
+async function dmwAgAct(path, body, draw) {
+  const r = await api(path, body);
+  const ok = dmwSaid(r);
+  DMWP.subs = await api("/api/subagents").catch(() => DMWP.subs);
+  draw();
+  return ok;
+}
+function dmwAgent(s, draw) {
+  const row = el("article", "dmw-pr");
+  const top = el("span", "dmw-item-top");
+  top.append(dmwDotFor(dmwAgentCi(s)), el("span", "dmw-word", dmwAgentWord(s)), el("span", "dmw-num", s.kind || ""));
+  row.append(top, el("span", "dmw-item-t", s.label || s.id));
+  const bits = [s.steps === 1 ? _("1 step") : _("{n} steps", { n: s.steps || 0 })];
+  if (s.secs) bits.push(s.secs < 60 ? _("{n} s", { n: s.secs }) : _("{m} min", { m: Math.round(s.secs / 60) }));
+  if (s.background) bits.push(_("in the background"));
+  if (s.turns > 1) bits.push(_("turn {n}", { n: s.turns }));
+  row.appendChild(el("span", "dmw-item-s", bits.join(" · ")));
+  if (s.status === "running" && s.last) row.appendChild(el("span", "dmw-pr-now", s.last));
+  const said = s.result || s.error;
+  if (said && s.status !== "running") row.appendChild(el("span", "dmw-agent-r", said));
+  if (s.status === "running") {
+    row.appendChild(dmwActs(dmwAct(_("Stop it"), (b) => { b.disabled = true; dmwAgAct("/api/subagents/stop", { id: s.id }, draw); }, "is-bad")));
+  } else {
+    const form = el("div", "dmw-follow");
+    const inp = el("input", "at-field");
+    inp.type = "text";
+    inp.placeholder = _("A follow-up for this agent…");
+    inp.setAttribute("aria-label", inp.placeholder);
+    inp.setAttribute("enterkeyhint", "send");
+    const go = dmwBtn(_("Send"), "is-sm", null, () => send());
+    const send = () => {
+      const t = inp.value.trim();
+      if (!t || go.disabled) return;
+      go.disabled = true;
+      dmwAgAct("/api/subagents/send", { id: s.id, text: t }, draw);
+    };
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") send(); });
+    form.append(inp, go);
+    row.appendChild(form);
+  }
+  return row;
+}
+function dmwAgentForm(a, draw) {
+  const f = el("form", "dmw-form");
+  f.addEventListener("submit", (e) => e.preventDefault());
+  const field = (label, node) => { const w = el("label", "dmw-field"); w.append(el("span", "dmw-field-l", label), node); return w; };
+  const input = (v, ph) => { const i = el("input", "at-field"); i.type = "text"; i.value = v || ""; i.placeholder = ph; return i; };
+  const name = input(a.name, "test-writer");
+  if (a.editing) name.disabled = true;
+  const desc = input(a.description, _("Writes unit tests for changed code; doesn't change the application code"));
+  const prompt = el("textarea", "at-field");
+  prompt.rows = 6;
+  prompt.value = a.prompt || "";
+  prompt.placeholder = _("You are a meticulous test writer. Read the given files, write tests for the missing cases, run them and report briefly…");
+  const tools = input((a.tools || []).join(", "), _("empty: all · e.g. read_file, grep, glob, list_dir, git"));
+  const model = input(a.model, _("empty: the main agent · brain, fast or provider:model"));
+  const steps = el("input", "at-field");
+  steps.type = "number"; steps.min = 1; steps.max = 200; steps.value = a.max_steps || 40;
+  steps.inputMode = "numeric";
+  const where = el("select", "at-field");
+  for (const [v, t] of [["user", _("In every project (~/.alice/agents)")], ["project", _("Only in this project (.alice/agents)")]]) {
+    const o = el("option", "", t); o.value = v; where.appendChild(o);
+  }
+  where.value = a.where || "user";
+  const err = el("p", "dmw-warn");
+  err.hidden = true;
+  const save = dmwBtn(a.editing ? _("Save") : _("Add"), "is-p is-sm", null, async () => {
+    save.disabled = true;
+    const r = await api("/api/agents/save", { name: name.value, description: desc.value, prompt: prompt.value,
+      tools: tools.value.split(",").map((t) => t.trim()).filter(Boolean), model: model.value,
+      max_steps: Number(steps.value) || 40, where: where.value });
+    save.disabled = false;
+    if (!r || !r.ok) { err.textContent = (r && r.error) || _("could not save"); err.hidden = false; return; }
+    DMWA.editing = null;
+    toast(r.note || _("saved"));
+    DMWP.subs = await api("/api/subagents").catch(() => DMWP.subs);
+    draw();
+  });
+  f.append(el("p", "dmw-form-t", a.editing ? _("Edit {name}", { name: a.name }) : _("A new agent")),
+    field(_("Name"), name), field(_("When to use it"), desc), field(_("Instructions"), prompt), field(_("Tools"), tools),
+    field(_("Model"), model), field(_("Most steps"), steps), field(_("Where"), where), err,
+    dmwActs(save, dmwAct(_("Cancel"), () => { DMWA.editing = null; draw(); }, "is-quiet")));
+  return f;
 }
 function dmwAgentsPage() {
   dmwDetail(_("Subagents"), () => {
     const subs = (DMWP.subs && DMWP.subs.subs) || [];
     const run = subs.filter((s) => s.status === "running").length;
-    if (!subs.length) return _("None has run in this chat. ALICE hands a part of the work to a subagent when it can run on its own.");
-    if (run === 1) return _("1 of the {n} agents this chat handed work to is working now.", { n: subs.length });
-    return run ? _("{run} of the {n} agents this chat handed work to are working now.", { run, n: subs.length })
-      : _("This chat handed work to {n} agents, and none is working now.", { n: subs.length });
-  }, (body) => {
+    if (!subs.length) return _("When ALICE hands a job to a subagent (\"research this in the background\", \"review the three modules in parallel\") you watch it here: what it is doing and how far it got.");
+    if (run === 1) return _("1 of the {n} agents this chat handed work to is working now. Stop it, or send a finished one a follow-up.", { n: subs.length });
+    return run ? _("{run} of the {n} agents this chat handed work to are working now. Stop one, or send a finished one a follow-up.", { run, n: subs.length })
+      : _("This chat handed work to {n} agents. Send a finished one a follow-up to go on where it stopped.", { n: subs.length });
+  }, (body, draw) => {
     const subs = dmwRunFirst((DMWP.subs && DMWP.subs.subs) || []);
-    const list = el("div", "dmw-list");
-    for (const s of subs) {
-      const row = el("div", "dmw-item");
-      const top = el("span", "dmw-item-top");
-      top.append(dmwDotFor(dmwAgentCi(s)), el("span", "dmw-word", dmwAgentWord(s)), el("span", "dmw-num", s.kind || ""));
-      row.append(top, el("span", "dmw-item-t", s.label || s.id));
-      const say = s.status === "running" ? s.last : s.result || s.error;
-      if (say) row.appendChild(el("span", "dmw-item-s", say));
-      list.appendChild(row);
+    if (subs.length) {
+      const list = el("div", "dmw-list");
+      for (const s of subs) list.appendChild(dmwAgent(s, draw));
+      body.appendChild(dmwIn(list, 1));
     }
-    if (subs.length) body.appendChild(dmwIn(list, 1));
     const defs = (DMWP.subs && DMWP.subs.defs) || [];
-    if (defs.length) {
-      const dl = el("div", "dmw-list");
-      for (const d of defs) {
-        const row = el("div", "dmw-item");
-        row.append(el("span", "dmw-item-t", d.name), el("span", "dmw-item-s", d.description || ""));
-        dl.appendChild(row);
-      }
-      body.appendChild(dmwIn(dmwSec(_("Custom agents"), dl), 2));
+    const box = el("div", "dmw-defs");
+    if (DMWA.editing) box.appendChild(dmwAgentForm(DMWA.editing, draw));
+    if (!defs.length && !DMWA.editing) {
+      box.appendChild(el("p", "dmw-quiet", _("None yet. Give a role a name and instructions (a reviewer that only reads, a test writer) and ALICE calls it when a job fits. You can also ask for one in a chat: \"define a test-writer agent for me\".")));
     }
+    if (defs.length) {
+      const list = el("div", "dmw-list");
+      for (const a of defs) {
+        const d = el("article", "dmw-pr");
+        const top = el("span", "dmw-item-top");
+        top.append(el("span", "dmw-item-t", a.name), el("span", "dmw-word", a.where === "project" ? _("this project") : _("every project")));
+        d.append(top);
+        if (a.description) d.appendChild(el("span", "dmw-item-s", a.description));
+        d.appendChild(el("span", "dmw-item-s", [_("tools: {tools}", { tools: (a.tools || []).length ? a.tools.join(", ") : _("all") }),
+          _("model: {model}", { model: a.model || _("the main agent") }), _("{n} steps", { n: a.max_steps })].join(" · ")));
+        d.appendChild(dmwActs(dmwAct(_("Edit"), () => { DMWA.editing = { ...a, editing: true }; draw(); }),
+          dmwAct(_("Delete"), async () => {
+            if (await confirmSheet(_("Delete the agent"), _("The definition of {name} will be deleted ({path}).", { name: a.name, path: a.path || "" }), _("Delete"), true)) {
+              dmwAgAct("/api/agents/delete", { name: a.name }, draw);
+            }
+          }, "is-bad")));
+        list.appendChild(d);
+      }
+      box.appendChild(list);
+    }
+    const sec = dmwSec(_("Custom agents"), box);
+    sec.querySelector(".at-sec").appendChild(dmwAct(_("New agent"), () => { DMWA.editing = {}; draw(); }));
+    body.appendChild(dmwIn(sec, 2));
   });
 }

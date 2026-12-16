@@ -142,35 +142,25 @@ function ldPeekLoop() {
     if (!document.hidden) ldPeek(false);
   }, 30000);
 }
-// One part on the chat's page: its name and its number on one line, what it holds under it; the whole part opens
-// its page.
-function ldPart(part, title, value, lines) {
-  const b = el("button", "ld-part");
+// The chat's page only points the way: one row for each part, its name and one short value, and the part's own
+// page opens from it. Nothing of what a part holds is shown here.
+const LD_DOOR_IC = {
+  changes: IC.diff, context: IC.gauge, browser: IC.globe, prs: IC.branch,
+  agents: '<circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 4a3 3 0 0 1 0 6M21 20a6 6 0 0 0-4-5.6"/>',
+};
+function ldDoor(part, title, value, tone) {
+  const b = el("button", "ld-door");
   b.type = "button";
   b.dataset.part = part;
-  const h = el("span", "ld-part-h");
-  // the arrow follows the name, so every value on the right lines up with the plan's count
-  const t = el("span", "ld-part-t", title);
-  t.appendChild(svg(IC.fwd, "at-i ld-go"));
-  h.appendChild(t);
-  if (value) h.appendChild(typeof value === "string" ? el("span", "ld-part-v", value) : value);
-  b.appendChild(h);
-  const body = el("span", "ld-part-b");
-  for (const ln of lines) if (ln) body.appendChild(ln);
-  b.appendChild(body);
+  b.appendChild(svg(LD_DOOR_IC[part], "at-i ld-door-i"));
+  b.appendChild(el("span", "ld-door-t", title));
+  const v = el("span", "ld-door-v", value || "");
+  if (tone) v.dataset.tone = tone;
+  b.appendChild(v);
+  b.appendChild(svg(IC.fwd, "at-i ld-door-go"));
+  b.setAttribute("aria-label", value ? `${title}, ${value}` : title);
   b.addEventListener("click", () => openPanel(part));
   return b;
-}
-const ldLine = (cls, ...kids) => { const s = el("span", "ld-line" + (cls ? " " + cls : "")); s.append(...kids); return s; };
-const ldQuiet = (text) => ldLine("is-quiet", document.createTextNode(text));
-
-function ldChangesPart() {
-  const { a, d, n } = changeTotals();
-  const lines = [];
-  for (const c of S.changes.slice(0, 3)) lines.push(ldLine("is-file", ldSt(c.status), ldPath(c.path), ldPlusMinus(c.added, c.removed)));
-  if (n > 3) lines.push(ldQuiet(_("and {n} more files", { n: n - 3 })));
-  if (!n) lines.push(ldQuiet(_("No file changed in this chat yet.")));
-  return ldPart("changes", n === 1 ? _("1 file changed") : n ? _("{n} files changed", { n }) : _("Changes"), n ? ldPlusMinus(a, d) : "", lines);
 }
 function ldCtx() {
   const st = S.status;
@@ -178,6 +168,7 @@ function ldCtx() {
   const used = st.ctx_tokens || 0;
   return { win, used, pct: win ? Math.min(100, (100 * used) / win) : 0, limit: st.ctx_limit || 0 };
 }
+// the context meter, on the Context page: a thin line, and the mark where the chat is summarized
 function ldMeter(c, big) {
   const m = el("span", "ld-meter" + (big ? " is-big" : ""));
   m.setAttribute("role", "meter");
@@ -197,64 +188,35 @@ function ldMeter(c, big) {
   }
   return m;
 }
-function ldContextPart() {
-  const c = ldCtx();
-  const lines = c.win ? [ldMeter(c, false), ldQuiet(_("{used} of {all} tokens", { used: fmtTok(c.used), all: fmtTok(c.win) }))]
-    : [ldQuiet(_("No request has gone to the model yet."))];
-  return ldPart("context", _("Context"), c.win ? Math.round(c.pct) + "%" : "", lines);
-}
 function ldHost(url) { try { return new URL(url).host || url; } catch { return url || ""; } }
-function ldBrowserPart() {
-  const t = LD.peek.tabs;
-  const tabs = t && t.ok ? t.tabs || [] : [];
-  const cur = tabs.find((x) => x.id === t.current) || tabs[0];
-  const lines = [];
-  if (!t) lines.push(ldQuiet(_("Looking…")));
-  else if (!tabs.length) lines.push(ldQuiet(_("Closed. It opens when ALICE works on the web, or when you start it.")));
-  else {
-    lines.push(ldLine("", el("span", "ld-strong", (cur.title || ldHost(cur.url) || _("New tab")).slice(0, 90))));
-    if (cur.url && cur.url !== "about:blank") lines.push(ldLine("is-mono", document.createTextNode(ldHost(cur.url))));
-  }
-  const v = tabs.length ? (tabs.length === 1 ? _("1 tab") : _("{n} tabs", { n: tabs.length })) : t ? _("Closed") : "";
-  return ldPart("browser", _("Browser"), v, lines);
-}
 function ldCi(w) {
   const s = el("span", "ld-ci");
   s.dataset.ci = w.state === "merged" ? "merged" : w.state === "closed" ? "closed" : w.mergeable === false ? "failure" : (w.ci || "none");
   return s;
 }
-function ldPrsPart() {
-  const r = LD.peek.prs;
-  const rows = (r && r.watching) || [];
-  const lines = [];
-  for (const w of rows.slice(0, 3)) {
-    lines.push(ldLine("is-pr", ldCi(w), el("span", "ld-num", `#${w.number}`), el("span", "ld-cut", w.title || ""),
-      el("span", "ld-word", wvPrWord(w))));
-  }
-  if (rows.length > 3) lines.push(ldQuiet(_("and {n} more", { n: rows.length - 3 })));
-  if (r && r.suggest) lines.push(ldQuiet(_("This branch's pull request #{n} isn't watched yet.", { n: r.suggest.number })));
-  if (!r) lines.push(ldQuiet(_("Looking…")));
-  else if (!rows.length && !r.suggest) lines.push(ldQuiet(r.ok === false && r.error ? r.error : _("None is watched. ALICE watches the ones it opens, or one you name.")));
-  return ldPart("prs", _("Pull requests"), rows.length ? String(rows.length) : "", lines);
-}
 const ldRunFirst = (subs) => subs.filter((s) => s.status === "running").concat(subs.filter((s) => s.status !== "running"));
 function ldAgentWord(s) { return { running: _("Working"), done: _("Done"), failed: _("Failed"), stopped: _("Stopped") }[s.status] || String(s.status || ""); }
-function ldAgentsPart() {
-  const r = LD.peek.subs;
-  const subs = ldRunFirst((r && r.subs) || []);
-  const defs = (r && r.defs) || [];
-  const lines = [];
-  for (const s of subs.slice(0, 3)) {
-    const dot = el("span", "ld-ci");
-    dot.dataset.ci = { running: "pending", done: "success", failed: "failure" }[s.status] || "none";
-    lines.push(ldLine("is-pr", dot, el("span", "ld-cut", s.label || s.id), el("span", "ld-word", ldAgentWord(s))));
-  }
-  if (subs.length > 3) lines.push(ldQuiet(_("and {n} more", { n: subs.length - 3 })));
-  if (!r) lines.push(ldQuiet(_("Looking…")));
-  else if (!subs.length) lines.push(ldQuiet(_("None has run in this chat.")));
-  if (defs.length) lines.push(ldQuiet(defs.length === 1 ? _("1 custom agent is ready to be called.") : _("{n} custom agents are ready to be called.", { n: defs.length })));
+function ldDoors() {
+  const nav = el("nav", "ld-doors");
+  nav.setAttribute("aria-label", _("In this chat"));
+  const h = el("div", "ld-doors-h");
+  h.appendChild(el("h3", "", _("In this chat")));
+  nav.appendChild(h);
+  const { n } = changeTotals();
+  nav.appendChild(ldDoor("changes", _("Changes"), n === 1 ? _("1 file") : n ? _("{n} files", { n }) : _("None")));
+  const c = ldCtx();
+  nav.appendChild(ldDoor("context", _("Context"), c.win ? Math.round(c.pct) + "%" : "", c.pct > 75 ? "hot" : ""));
+  const t = LD.peek.tabs;
+  const tabs = t && t.ok ? t.tabs || [] : [];
+  nav.appendChild(ldDoor("browser", _("Browser"), tabs.length ? (tabs.length === 1 ? _("1 tab") : _("{n} tabs", { n: tabs.length })) : t ? _("Closed") : ""));
+  const r = LD.peek.prs;
+  const rows = (r && r.watching) || [];
+  const red = rows.filter((w) => w.state === "open" && (w.ci === "failure" || w.mergeable === false)).length;
+  nav.appendChild(ldDoor("prs", _("Pull requests"), red ? _("{n} failing", { n: red }) : rows.length ? String(rows.length) : r ? _("None") : "", red ? "bad" : ""));
+  const subs = (LD.peek.subs && LD.peek.subs.subs) || [];
   const run = subs.filter((s) => s.status === "running").length;
-  return ldPart("agents", _("Subagents"), run ? _("{n} working", { n: run }) : subs.length ? String(subs.length) : "", lines);
+  nav.appendChild(ldDoor("agents", _("Subagents"), run ? _("{n} working", { n: run }) : subs.length ? String(subs.length) : LD.peek.subs ? _("None") : "", run ? "live" : ""));
+  return nav;
 }
 
 /* ================================================================== This chat */
@@ -281,15 +243,13 @@ function dChatPage() {
   page.appendChild(ldIn(ldHead(kicker, name.title, state, wvChatLine(state, items, needs)), 0));
   if (items.length) {
     const plan = el("section", "ld-plan");
-    const h = el("div", "ld-part-h");
+    const h = el("div", "ld-plan-h");
     const done = items.filter((i) => i.state === "done").length;
-    h.append(el("span", "ld-part-t", _("Plan")), el("span", "ld-part-v", _("{done} of {n}", { done, n: items.length })));
+    h.append(el("h3", "", _("Plan")), el("span", "ld-plan-v", _("{done} of {n}", { done, n: items.length })));
     plan.append(h, ldTimeline(items, LD.planOpen, () => { LD.planOpen = !LD.planOpen; dChatPage(); }));
     page.appendChild(ldIn(plan, 1));
   }
-  const parts = el("div", "ld-parts");
-  parts.append(ldChangesPart(), ldContextPart(), ldBrowserPart(), ldPrsPart(), ldAgentsPart());
-  page.appendChild(ldIn(parts, 2));
+  page.appendChild(ldIn(ldDoors(), 2));
   body.replaceChildren(page);
   body.scrollTop = keep;
   // it is drawn again for every new message and every step: it rises in once, when the pane opens on this chat
