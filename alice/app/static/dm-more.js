@@ -1,0 +1,325 @@
+/* ALICE Atelier phone: the More screen and its pages (Automations, Notes, Health), written from scratch (#1095).
+   The same plain language as the desktop Settings window: a serif title, a sentence instead of stat boxes, sections
+   under a thin rule, one line per setting with its value on the right. No icon tiles, no cards in cards. */
+
+let rtt = null;
+
+/* ------------------------------------------------------------------ pieces */
+function mxSec(parent, title, note) {
+  const s = el("section", "mx-sec");
+  if (title) s.appendChild(el("h2", "mx-sec-t", title));
+  if (note) s.appendChild(el("p", "mx-sec-n", note));
+  parent.appendChild(s);
+  return s;
+}
+// A line that opens something: its name on the left, what it is set to on the right.
+function mxGo(parent, name, value, onClick, o) {
+  o = o || {};
+  const b = el("button", "mx-go" + (o.warn ? " is-warn" : ""));
+  b.type = "button";
+  const w = el("span", "mx-go-w");
+  w.appendChild(el("span", "mx-go-t", name));
+  if (o.help) w.appendChild(el("span", "mx-go-h", o.help));
+  b.appendChild(w);
+  if (value) b.appendChild(el("span", "mx-go-v", value));
+  b.appendChild(svg("chev", "mx-go-c"));
+  b.addEventListener("click", () => { haptic(); onClick(); });
+  parent.appendChild(b);
+  return b;
+}
+// A switch the screen reader hears flip; it goes back if the change fails.
+function mxSwitch(on, label, change, disabled) {
+  const t = el("button", "mx-sw");
+  t.type = "button";
+  t.setAttribute("role", "switch");
+  t.setAttribute("aria-checked", on ? "true" : "false");
+  t.setAttribute("aria-label", label);
+  t.disabled = !!disabled;
+  t.addEventListener("click", async () => {
+    haptic();
+    const v = t.getAttribute("aria-checked") !== "true";
+    t.setAttribute("aria-checked", v ? "true" : "false");
+    t.disabled = true;
+    let ok = true;
+    try { ok = (await change(v)) !== false; } catch (e) { ok = false; }
+    t.disabled = false;
+    if (!ok) t.setAttribute("aria-checked", v ? "false" : "true");
+  });
+  return t;
+}
+function mxToggle(parent, name, help, on, change, disabled) {
+  const r = el("div", "mx-line");
+  const w = el("div", "mx-line-w");
+  w.appendChild(el("div", "mx-line-t", name));
+  if (help) w.appendChild(el("div", "mx-line-h", help));
+  r.append(w, mxSwitch(on, name, change, disabled));
+  parent.appendChild(r);
+  return r;
+}
+// One entry in a list (a rule, a task, a note, a check): its text, a smaller line under it, an optional switch.
+function mxItem(parent, text, meta, o) {
+  o = o || {};
+  const r = el("div", "mx-item" + (o.state ? " is-" + o.state : "") + (o.off ? " is-off" : ""));
+  const w = el(o.onOpen ? "button" : "div", "mx-item-w");
+  if (o.onOpen) { w.type = "button"; w.addEventListener("click", () => { haptic(); o.onOpen(); }); }
+  if (o.time) w.appendChild(el("time", "mx-item-d", o.time));
+  w.appendChild(el("span", "mx-item-t", text));
+  if (meta) w.appendChild(el("span", "mx-item-m", meta));
+  if (o.fix) w.appendChild(el("code", "mx-item-fix", o.fix));
+  r.appendChild(w);
+  if (o.sw) r.appendChild(o.sw);
+  parent.appendChild(r);
+  return r;
+}
+// The line you write in to add something: a plain underlined field, Enter saves.
+function mxEntry(parent, placeholder, onSubmit) {
+  const f = el("label", "mx-entry");
+  const inp = el("input");
+  inp.placeholder = placeholder;
+  inp.setAttribute("aria-label", placeholder);
+  inp.enterKeyHint = "done";
+  f.appendChild(inp);
+  inp.addEventListener("keydown", async (e) => {
+    if (e.key !== "Enter" || !inp.value.trim() || inp.disabled) return;
+    inp.disabled = true;
+    try { if (await onSubmit(inp.value.trim())) inp.value = ""; } finally { inp.disabled = false; }
+  });
+  parent.appendChild(f);
+  return inp;
+}
+function mxNote(parent, text, action) {
+  const n = el("div", "mx-note");
+  n.appendChild(el("p", "", text));
+  if (action) n.appendChild(action);
+  parent.appendChild(n);
+  return n;
+}
+function mxPage(entry) { entry.pg.classList.add("mx-page"); }
+
+/* ------------------------------------------------------------------ the More screen */
+function renderMore() {
+  const v = $("#v-more");
+  if (STACK.more.length) return;
+  v.replaceChildren();
+  const hd = el("div", "dm-hd mx-hd");
+  const x = el("button", "dm-x");
+  x.setAttribute("aria-label", _("Close"));
+  x.appendChild(svg("x"));
+  x.addEventListener("click", () => show("chat"));
+  hd.append(el("span", "grow"), x);
+  const body = el("div", "scroll mx-body");
+  body.id = "moreBody";
+  v.append(hd, body);
+  drawMoreTop();
+  const t0 = performance.now();
+  Promise.all([api("/api/remote/status"), api("/api/state"), api("/api/system"), api("/api/automations"), api("/api/assistant"),
+    api("/api/phone/app")]).then(([r, st, sys, au, as, app]) => {
+    rtt = Math.round(performance.now() - t0);
+    if (r.ok !== false) S.remote = r;
+    if (st && st.session) applyStatus(st);
+    S.sys = sys; S.auto = au; S.assist = as; S.app = app;
+    drawMoreTop();
+  });
+}
+function mxToday() {
+  const r = S.remote || {};
+  const asked = S.status.today_requests;
+  const running = S.projects.filter((p) => p.active).length;
+  const warn = (r.today && r.today.warnings) || 0;
+  const parts = [];
+  if (asked != null) parts.push(asked === 1 ? _("1 request today") : _("{n} requests today", { n: asked }));
+  if (running) parts.push(running === 1 ? _("1 project running") : _("{n} projects running", { n: running }));
+  parts.push(warn ? (warn === 1 ? _("1 warning") : _("{n} warnings", { n: warn })) : _("no warnings"));
+  return parts.join(", ") + ".";
+}
+function drawMoreTop() {
+  const body = $("#moreBody");
+  if (!body) return;
+  body.replaceChildren();
+  const r = S.remote || {};
+
+  body.appendChild(el("h1", "mx-title", _("More")));
+  const who = el("p", "mx-who" + (S.online ? "" : " is-off"));
+  const where = [r.host || _("Computer"), S.online ? (NATIVE && NATIVE.network ? NATIVE.network() : _("connected")) : _("not connected")];
+  if (S.online && rtt != null) where.push(rtt + " ms");
+  who.textContent = where.join(" · ");
+  body.appendChild(who);
+  body.appendChild(el("p", "mx-lead", mxToday()));
+
+  const now = mxSec(body, _("Right now"));
+  const quiet = (r.forced || "") === "quiet";
+  mxToggle(now, _("Do not disturb"), _("ALICE sends no notifications until you turn this off."), quiet, async (on) => {
+    const res = await api("/api/system/action", { action: "mode", mode: on ? "quiet" : "auto" });
+    if (res.ok === false) { toast(res.error || _("failed")); return false; }
+    toast(on ? _("Notifications muted") : _("Do not disturb off"));
+    refreshPc();
+  });
+  const voiceOn = !!(S.sys && S.sys.voice && S.sys.voice.enabled);
+  mxToggle(now, "“Hey Alice”", _("The computer listens for its name."), voiceOn, async (on) => {
+    const res = await api("/api/system/action", { action: "voice", on });
+    if (res.ok === false) { toast(res.error || _("failed")); return false; }
+    toast(on ? _("Voice assistant starting") : _("Voice assistant off"));
+    if (S.sys && S.sys.voice) S.sys.voice.enabled = on;
+  }, !S.sys);
+
+  const alice = mxSec(body, "ALICE");
+  const au = S.auto || {};
+  const rules = (au.rules || []).filter((x) => x.enabled).length, tasks = (au.tasks || []).length;
+  mxGo(alice, _("Automations"), au.rules ? _("{rules} rules · {tasks} tasks", { rules, tasks }) : "", openAutomations);
+  mxGo(alice, _("Notes"), "", openNotes);
+  const checks = (S.assist && S.assist.checks) || [];
+  const bad = checks.filter((c) => c.status === "fail" || c.status === "warn").length;
+  mxGo(alice, _("Health"), checks.length ? (bad ? _("{n} warnings", { n: bad }) : _("no problems")) : "", openHealth, { warn: !!bad });
+  mxGo(alice, _("Chat history"), String(S.sessions.length || ""), () => { show("chat"); historySheet(); });
+  const wfBusy = [...WFM.runs.values()].filter((x) => x.status === "running").length;
+  if (WFM.runs.size) mxGo(alice, _("Workflows"), wfBusy ? _("{n} running", { n: wfBusy }) : String(WFM.runs.size), () => openWorkflows("more"));
+
+  const phone = mxSec(body, _("This phone"));
+  mxGo(phone, _("Model"), shortModel(S.status.model), modelSheet);
+  mxGo(phone, _("Appearance"), { system: _("System"), light: _("Light"), dark: _("Dark") }[theme()] || _("System"), themeSheet);
+  mxGo(phone, _("Connection"), location.host, () => (NATIVE && NATIVE.reconfigure ? NATIVE.reconfigure() : toast(_("Address: {host}", { host: location.host }))));
+  appRow(phone);
+
+  body.appendChild(el("p", "mx-foot", "ALICE " + (S.status.version || "") + (NATIVE && NATIVE.version ? _(" · app {version}", { version: NATIVE.version() }) : "")));
+}
+/* Android app: version and updates inside the app, installation in the phone's browser. */
+function appRow(parent) {
+  const app = S.app || {};
+  if (NATIVE && NATIVE.versionCode) {
+    const newer = app.available && app.version_code > NATIVE.versionCode();
+    // The computer may not have fetched a new release yet, so "up to date" can be stale: a tap always checks, and the
+    // app says what happened (up to date, downloading, or why it failed) (#461).
+    mxGo(parent, _("App"), newer ? app.version_name : NATIVE.version(), () => { NATIVE.checkUpdate(); toast(_("Checking for updates…")); },
+      { warn: !!newer, help: newer ? _("An update is ready. Tap to install it.") : _("Tap to check for updates.") });
+  } else if (/Android/i.test(navigator.userAgent) && app.available) {
+    mxGo(parent, _("Install the Android app"), app.version_name, () => {
+      location.href = "/api/phone/app.apk";  // verified by cookie: the key doesn't end up in the download history
+      toast(_("When it downloads, open and install it. Then scan the QR code again in the app."));
+    });
+  }
+}
+async function themeSheet() {
+  const v = await pickSheet(_("Appearance"), "", [["system", _("System"), _("Follows the phone's setting")], ["light", _("Light")], ["dark", _("Dark")]], theme());
+  if (!v) return;
+  try { localStorage.setItem("alice-theme", v); } catch (e) { /* private window */ }
+  applyTheme();
+  drawMoreTop();
+}
+
+/* ------------------------------------------------------------------ Automations */
+function openAutomations() {
+  push("more", _("Automations"), (body, entry) => {
+    mxPage(entry);
+    const call = (action, extra) => api("/api/automations/action", Object.assign({ action }, extra || {}));
+    const flip = (action, id) => async (on) => {
+      const r = await call(action, { id, on });
+      if (!r || r.ok === false) { toast((r && r.error) || _("failed")); return false; }
+    };
+    const draw = async () => {
+      const d = await api("/api/automations");
+      body.replaceChildren();
+      body.appendChild(el("p", "mx-lead", _("Tell ALICE what to watch for, or what to do at a time. It works out which one you mean.")));
+      if (!d.core_running) {
+        const go = btn("mx-btn", _("Start the core"), async () => { await api("/api/system/action", { action: "start" }); toast(_("Starting")); setTimeout(draw, 3000); });
+        mxNote(body, _("The core isn't running. Rules and tasks run while the core runs."), go);
+      }
+      mxEntry(body, _("What should I tell you about? Or: every morning at 9…"), async (text) => {
+        // The server decides whether the sentence is a task (at a time) or a rule (when something happens), in any
+        // language (#1120).
+        const r = await call("parse", { text });
+        if (!r || !r.ok) { toast((r && r.error) || _("I didn't understand")); return false; }
+        const isTask = r.kind === "task";
+        const v = r.rule || r.task || {};
+        const lines = isTask ? [[_("When"), v.when], [_("What to do"), v.prompt]] : [[_("Condition"), v.condition], [_("Message"), v.message]];
+        const ok = await openSheet((c) => {
+          c.append(el("h3", "", _("What I understood")));
+          const dl = el("dl", "mx-dl");
+          for (const [k, val] of lines) if (val) dl.append(el("dt", "", k), el("dd", "", String(val)));
+          c.appendChild(dl);
+          const row = el("div", "btns");
+          row.append(btn("btn", _("Cancel"), () => closeSheet(false)), btn("btn acc", _("Save"), () => closeSheet(true)));
+          c.appendChild(row);
+        });
+        if (!ok) return false;
+        const s = await call(isTask ? "task_add" : "rule_add", isTask ? { task: r.task } : { rule: r.rule });
+        if (!s || !s.ok) { toast((s && s.error) || _("could not save")); return false; }
+        toast(_("Saved"));
+        draw();
+        return true;
+      });
+
+      const rs = mxSec(body, _("Rules"), (d.rules || []).length ? "" : _("None yet."));
+      for (const r of d.rules || []) {
+        mxItem(rs, r.text, r.condition, {
+          off: !r.enabled,
+          sw: mxSwitch(r.enabled, r.text, flip("rule_enable", r.id)),
+          onOpen: async () => { if (await confirmSheet(_("Delete the rule?"), r.text, _("Delete"), true)) { await call("rule_rm", { id: r.id }); draw(); } },
+        });
+      }
+      const ts = mxSec(body, _("Scheduled tasks"), (d.tasks || []).length ? "" : _("None. Write something like “summarize Discord every morning at 9” above."));
+      for (const t of d.tasks || []) {
+        mxItem(ts, t.text, t.when + (t.enabled && t.next ? _(" · next {when}", { when: t.next }) : ""), {
+          off: !t.enabled,
+          sw: mxSwitch(t.enabled, t.text, flip("task_enable", t.id)),
+          onOpen: async () => { if (await confirmSheet(_("Delete the task?"), t.text, _("Delete"), true)) { await call("task_rm", { id: t.id }); draw(); } },
+        });
+      }
+      if ((d.rules || []).length || (d.tasks || []).length) body.appendChild(el("p", "mx-foot", _("Tap a rule or a task to delete it.")));
+    };
+    entry.refresh = draw;
+    draw();
+  }, _("More"));
+}
+
+/* ------------------------------------------------------------------ Notes */
+function openNotes() {
+  push("more", _("Notes"), (body, entry) => {
+    mxPage(entry);
+    const draw = async () => {
+      const d = await api("/api/notes");
+      body.replaceChildren();
+      mxEntry(body, _("New note"), async (text) => {
+        const r = await api("/api/notes/action", { action: "add", text });
+        if (!r || r.ok === false) { toast((r && r.error) || _("could not save")); return false; }
+        draw();
+        return true;
+      });
+      if (d.brief) {
+        const b = mxSec(body, _("Morning summary"));
+        const t = el("div", "a mx-brief");
+        t.innerHTML = md(typeof d.brief === "string" ? d.brief : d.brief.text || "");
+        b.appendChild(t);
+      }
+      const ns = mxSec(body, _("Notes · {n}", { n: d.total || 0 }), (d.notes || []).length ? "" : _("No notes yet. Say “take a note: …” or write here."));
+      for (const n of d.notes || []) {
+        mxItem(ns, n.text, "", {
+          time: rel(n.ts),
+          onOpen: async () => { if (await confirmSheet(_("Delete the note?"), n.text.slice(0, 120), _("Delete"), true)) { await api("/api/notes/action", { action: "remove", ts: n.ts }); draw(); } },
+        });
+      }
+    };
+    entry.refresh = draw;
+    draw();
+  }, _("More"));
+}
+
+/* ------------------------------------------------------------------ Health */
+function openHealth() {
+  push("more", _("Health"), async (body, entry) => {
+    mxPage(entry);
+    const d = await api("/api/assistant");
+    const checks = (d && d.checks) || [];
+    if (!checks.length) { body.appendChild(el("p", "mx-lead", _("Could not get the status."))); return; }
+    const bad = checks.filter((c) => c.status === "fail").length, warn = checks.filter((c) => c.status === "warn").length;
+    body.appendChild(el("p", "mx-lead", bad || warn ? _("{bad} failing, {warn} to look at, {ok} fine.", { bad, warn, ok: checks.length - bad - warn }) : _("Everything ALICE checks is fine.")));
+    const order = { fail: 0, warn: 1, ok: 2, off: 3 };
+    const state = { fail: "bad", warn: "warn", ok: "ok", off: "off" };
+    const list = mxSec(body, "");
+    for (const c of checks.slice().sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9))) {
+      mxItem(list, c.name, c.detail, { state: state[c.status] || "off", fix: c.fix && c.status !== "ok" ? c.fix : "" });
+    }
+  }, _("More"));
+}
+
+// m.js's tab table points at the function, so the new one draws the tab
+RENDER.more = () => renderMore();
