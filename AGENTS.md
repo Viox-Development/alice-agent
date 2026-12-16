@@ -49,6 +49,9 @@ Coverage of one module: `python -m pytest tests/test_x.py --cov=alice.x --cov-re
 - English for code, comments, commit messages, issues and pull requests.
 - Comments say why, not what. Match the surrounding code; ruff's line length is 120.
 - Fix the cause, not the symptom: never skip or loosen a test to make CI green.
+- **Interface: one design language.** A new screen, or a screen you change, on the desktop or the phone, is built with
+  the tokens and components in `alice/app/static/atelier.css` and follows [docs/DESIGN.md](docs/DESIGN.md): no
+  hard-coded colours, radii or durations where a token exists. `tests/test_design_language.py` checks it.
 
 ## Pull request
 
