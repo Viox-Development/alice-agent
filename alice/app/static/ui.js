@@ -223,12 +223,6 @@ async function hideModel(name, hidden, label) {
   applyStatus(r);
   toast((hidden ? _("Hidden: {name}", { name: label || name }) : _("Shown: {name}", { name: label || name })));
 }
-const PROV_LABEL = { gemini: "Google Gemini", openrouter: "OpenRouter", groq: "Groq", nvidia: "NVIDIA NIM", cerebras: "Cerebras",
-  mistral: "Mistral", sambanova: "SambaNova", cloudflare: "Cloudflare", cohere: "Cohere", vercel: "Vercel AI Gateway",
-  zai: "Z.ai", ollama: _("Ollama (local)"), chatgpt: _("ChatGPT account"), cliproxy: "Claude Code proxy",
-  "cliproxy-claude": "Claude" };
-/* The provider's display name. Proxy models are grouped provider by provider (Claude, Kimi...): they bring their own label. */
-function provLabel(p) { return p.label || PROV_LABEL[p.name] || p.name; }
 // Settings → Models itself lives in settings-alice.js.
 async function pinModel(ref, role = "brain") {
   await api("/api/model", { role, ref });

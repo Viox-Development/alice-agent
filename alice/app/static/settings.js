@@ -6,7 +6,11 @@
    boxes inside boxes: colour is kept for state (a dot that is green, amber or red) and the primary button.
 
    This file is the window and the kit every page is built from (sx*). The pages themselves are in settings-alice.js,
-   settings-auto.js, settings-connect.js and settings-system.js; each registers its builders in SX_DRAW. */
+   settings-auto.js, settings-connect.js and settings-system.js; each registers its builders in SX_DRAW.
+
+   The phone draws the same pages, with the same names, inside its More screen (m-settings.js, #1154): there is no window
+   there, so showSettings and sxRedraw hand over to the phone's pages, and a line that only means something on the
+   computer (the text size, the side panel...) is left out where SX_PHONE is true. */
 
 /* ================================================================== pages */
 const SX_PAGES = [
@@ -24,8 +28,16 @@ const SETTINGS_TABS = SX_PAGES.flatMap(([, pages]) => pages);
 // tab -> async function (): returns the filled page. Registered by the settings-*.js files.
 const SX_DRAW = {};
 const SX = { tab: "", shown: "", polls: new Set(), seq: 0, index: null, indexing: false };
+// m-settings.js sets it before this file loads, on the phone only
+const SX_PHONE = !!window.ALICE_PHONE;
 
 /* ================================================================== the kit */
+// A provider's display name. Proxy models are grouped provider by provider (Claude, Kimi...): they bring their own label.
+const PROV_LABEL = { gemini: "Google Gemini", openrouter: "OpenRouter", groq: "Groq", nvidia: "NVIDIA NIM", cerebras: "Cerebras",
+  mistral: "Mistral", sambanova: "SambaNova", cloudflare: "Cloudflare", cohere: "Cohere", vercel: "Vercel AI Gateway",
+  zai: "Z.ai", ollama: _("Ollama (local)"), chatgpt: _("ChatGPT account"), cliproxy: "Claude Code proxy",
+  "cliproxy-claude": "Claude" };
+function provLabel(p) { return p.label || PROV_LABEL[p.name] || p.name; }
 function sxText(tag, cls, text) { return el(tag, cls, text == null ? "" : String(text)); }
 
 // The page: its title and the sentence that says what it is for.
@@ -526,6 +538,7 @@ async function sxOpenAt(tab, title) {
 
 async function showSettings(tab) {
   tab = SX_MOVED[tab] || tab || "general";
+  if (SX_PHONE) return sxPhoneOpen(tab);
   if (tab === "memory") { goSection("kasa"); return; }  // the old memory tab: its place is the Memory page
   if (tab === "notes") { if (!$("#setLayer").hidden) closeSettingsWindow(); showKasaNotes(); return; }  // notes are on the Memory page too (#1154)
   if (!SX_DRAW[tab]) tab = "general";
@@ -562,6 +575,7 @@ async function showSettings(tab) {
 }
 // Draw the open page again where it is (after a change on it), keeping the scroll.
 async function sxRedraw() {
+  if (SX_PHONE) return sxPhoneRedraw();
   if ($("#setLayer").hidden || !SX.tab) return;
   const rows = $("#setRows"), top = rows.scrollTop;
   await showSettings(SX.tab);
@@ -576,6 +590,7 @@ function closeSettingsWindow() {
 }
 
 (() => {
+  if (SX_PHONE) return;  // the phone has no window: its pages are in More
   // ✕, Escape and a click on the dimmed page close the window.
   $("#setClose").addEventListener("click", closeSettingsWindow);
   $("#setSearch").addEventListener("input", sxFilter);

@@ -13,18 +13,22 @@ SX_DRAW.general = async () => {
         if (!r) return false;
         S.status.language = v;
         location.reload();
-      }, _("Language"), { lazy: true })),
-    sxLine(_("Theme"), _("System follows your computer's light or dark setting"),
-      sxOptions([["system", _("System")], ["light", _("Light")], ["dark", _("Dark")]], PREFS.theme, (v) => setPref("theme", v))),
-    sxLine(_("Text size"), _("Size of the chat text"),
-      sxOptions([["small", _("Small")], ["normal", _("Normal")], ["large", _("Large")]], PREFS.size, (v) => setPref("size", v))));
-  const chat = sxSection(page, _("Chat"));
-  chat.append(
-    sxLine(_("Working folder"), S.status.cwd || _("not set"), sxBtn(_("Change"), () => askCwd())),
-    sxLine(_("Tool details"), _("Show command output and read files expanded (Ctrl+O)"),
-      sxSwitch(!!PREFS.verbose, (on) => { if (on !== !!PREFS.verbose) toggleVerbose(); })),
-    sxLine(_("Side panel"), _("Plan, changes and context (Ctrl+J)"),
-      sxSwitch(!!PREFS.panel, (on) => (on ? openPanel() : closePanel()))));
+      }, _("Language"), { lazy: true })));
+  // how the computer's window looks and works: the phone has its own Appearance on More
+  if (!SX_PHONE) {
+    look.append(
+      sxLine(_("Theme"), _("System follows your computer's light or dark setting"),
+        sxOptions([["system", _("System")], ["light", _("Light")], ["dark", _("Dark")]], PREFS.theme, (v) => setPref("theme", v))),
+      sxLine(_("Text size"), _("Size of the chat text"),
+        sxOptions([["small", _("Small")], ["normal", _("Normal")], ["large", _("Large")]], PREFS.size, (v) => setPref("size", v))));
+    const chat = sxSection(page, _("Chat"));
+    chat.append(
+      sxLine(_("Working folder"), S.status.cwd || _("not set"), sxBtn(_("Change"), () => askCwd())),
+      sxLine(_("Tool details"), _("Show command output and read files expanded (Ctrl+O)"),
+        sxSwitch(!!PREFS.verbose, (on) => { if (on !== !!PREFS.verbose) toggleVerbose(); })),
+      sxLine(_("Side panel"), _("Plan, changes and context (Ctrl+J)"),
+        sxSwitch(!!PREFS.panel, (on) => (on ? openPanel() : closePanel()))));
+  }
   // the little companion beside the chat box: it is how ALICE looks, so it is here and not with the safety settings
   const buddy = sxSection(page, "BUDDY");
   buddy.append(

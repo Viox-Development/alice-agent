@@ -1,0 +1,20 @@
+/* The computer's Settings pages on the phone (m-settings.js, #1154): settings.css draws them as on the computer, its
+   narrow-window rules put each control under its words; this only fits them into the phone's page. */
+
+/* the page's name is already in the phone's header; its sentence stays */
+body.dm .mx-sx .sx-head > .sx-title { display: none; }
+body.dm .mx-sx .sx-head { padding-inline-end: 0; }
+body.dm .mx-sx .sx-lead { margin-top: var(--at-s-1); }
+body.dm .mx-sx .sx-page { max-width: none; }
+body.dm .mx-sx .sx-sec { margin-top: var(--at-s-6); }
+body.dm .mx-sx .sx-line, body.dm .mx-sx .sx-item { padding: var(--at-s-3) 0; }
+/* a long code or a table wraps or scrolls instead of making the page wider than the phone */
+body.dm .mx-sx .sx-code { white-space: pre-wrap; overflow-wrap: anywhere; }
+body.dm .mx-sx table { display: block; max-width: 100%; overflow-x: auto; }
+
+/* a menu of choices (a model for a job) in a sheet */
+body.dm .mx-menu { max-height: 70vh; overflow-y: auto; }
+body.dm .mx-menu .menu-title { margin: var(--at-s-3) var(--at-s-1) var(--at-s-1); color: var(--at-text-2); font-size: var(--at-fs-small); }
+body.dm .mx-menu .menu-title[hidden], body.dm .mx-menu .mi[hidden] { display: none; }
+body.dm .mx-menu .menu-find { width: 100%; margin: 0 0 var(--at-s-2); padding: var(--at-s-2) var(--at-s-3); border: 1px solid var(--at-line);
+  border-radius: var(--at-r-sm); background: none; color: var(--at-text); font: inherit; }
