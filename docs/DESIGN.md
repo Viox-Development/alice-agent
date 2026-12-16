@@ -33,7 +33,7 @@ its theme tokens (`--cds-*`) the colours follow them, so ALICE's screens match t
 | Space | `--at-s-1` 4 … `--at-s-6` 28 | A 4px step: 8 inside a row, 12 between a row's parts, 22 between parts of a page. |
 | Type | `--at-font`, `--at-font-serif`, `--at-font-mono`, `--at-fs-display` 24, `--at-fs-head` 17, `--at-fs-row` 15, `--at-fs-body` 14, `--at-fs-small` 13, `--at-fs-tiny` 12 | The serif is only for display titles. Rows are 15px, their description 13px. |
 | Controls | `--at-h-control` 36, `--at-h-row` 56 | A button's height; a row's least height (big enough for a finger). |
-| Motion | `--at-ease`, `--at-spring`, `--at-fast`, `--at-slow` | Settling movement; a small overshoot for things that pop; colour changes; parts rising in. |
+| Motion | `--at-ease`, `--at-spring`, `--at-ease-in`, `--at-fast` .15s, `--at-base` .24s, `--at-slow` .36s, `--at-out` .18s, `--at-step` 35ms | See Motion below. |
 
 ### Tints
 
@@ -86,12 +86,72 @@ Every class is prefixed `.at-`. Modifiers are `is-*` classes on the same element
 
 ### Motion
 
-* `.at-in`: a part rises in; set `--i` (0, 1, 2…) to have parts follow one another 35ms apart.
+Every screen moves the way the phone's Create screen does: things arrive by rising a little and settling, small
+things pop with a slight overshoot, and then everything stays still. Motion says where something came from; it never
+loops and never makes anyone wait (a placeholder's shimmer is the only thing that repeats).
+
+**Lengths and curves.** Take them from the tokens, never write a duration in a screen's stylesheet.
+
+| Token | Value | For |
+| --- | --- | --- |
+| `--at-fast` | .15s | A colour or background changing, a press, a menu opening. |
+| `--at-base` | .24s | Something opening over the page: a sheet, a dialog, a view fading in. |
+| `--at-slow` | .36s | Parts of a page rising in. |
+| `--at-out` | .18s | Anything leaving. Leaving is quicker than arriving. |
+| `--at-step` | 35ms | The gap between parts that follow one another. |
+| `--at-ease` | settle | Arriving and moving (Create's curve). |
+| `--at-spring` | overshoot | Small things that pop: a chip, a badge, a knob. |
+| `--at-ease-in` | accelerate | Leaving. |
+
+**What moves.** Only `transform` and `opacity`, so the browser never lays the page out again for an animation.
+Don't animate height, width, margins or `top`/`left`; to show or hide a part, fade and lift it.
+
+**Entrances.**
+
+* `.at-enter`: a page or view opening rises in. Don't put it in the markup: call `atEnter(node, key)` (in
+  `atelier.js`) when the page opens. It adds the class, takes it off when the entrance is over, and with a `key`
+  plays only when the key changes. Give the key whatever means "a new opening" (the tab opened, the chat shown, the
+  data arrived for the first time), so a page that redraws every few seconds doesn't jump again. By default the page
+  rises; a modifier on the same node changes how: `is-slide` slides it in from the side, `is-grow` grows it into
+  place, `is-fade` only fades it (for a whole view whose parts have their own entrances or that holds something fixed).
+* `.at-stagger`: on a list (or the page itself), its rows rise in one after another, `--at-step` apart, while the page
+  around it is entering. The first twelve arrive in turn, the rest with the twelfth. Mark the list once in the markup
+  or where it is built; it does nothing on a redraw. `.at-stagger.is-grow` is for a grid of cards: each card grows
+  into place instead of rising.
+* `.at-in`: a part rises in by itself as soon as it is added; set `--i` (0, 1, 2…) to have parts follow one another.
+  Use it for something that is added once, not for a list that redraws.
 * `.at-pop`: something small appears with a little overshoot (a chip, a badge).
 * `.at-press`: a tap sinks the thing a little.
+* `.at-reveal`: a picture fades in when it has loaded: add `is-ready` to it (or to its frame) from its load event.
 
-Motion is short and stops: nothing loops except a placeholder while it waits. `prefers-reduced-motion` turns all of it
-off in `atelier.css`; a screen that adds its own animation turns it off there too.
+**Each screen its own movement.** The tokens are shared; the movement is chosen for what the screen is and how it
+is used, so screens don't all open the same way. Ask where the thing comes from and what the eye should read first.
+
+| The screen is… | It moves… | Like |
+| --- | --- | --- |
+| A list of rows to scan | the rows follow one another (`.at-stagger`), the newest or most urgent first | Tasks, a settings page |
+| A grid of cards or files | the cards grow into place one after another (`.at-stagger.is-grow`) | Create's tiles |
+| A page that opens with a hero or a big choice | the hero rises, then its parts follow (`.at-in` with `--i`) | Create, Computer |
+| A panel or a page pushed over another | it slides in from the side it lives on (`is-slide`) | a detail page, the side pane |
+| A whole view swapped by a tab | it only fades (`is-fade`); its own parts bring the movement | the phone's tabs |
+| A conversation | each new message rises from where it was sent; switching chats only fades | Chat |
+| A picture, a preview | it grows in once it has loaded (`.at-reveal`, `is-grow`) | the photo viewer, thumbnails |
+| Something over the page | sheet, dialog or menu, below | pickers, confirmations |
+
+**Things that open over the page.** They play each time they are shown.
+
+* `.at-scrim`: the shade behind a sheet or window fades in.
+* `.at-sheet`: a sheet rises from the bottom.
+* `.at-dialog`: a window settles in from a little below.
+* `.at-menu`: a menu grows from its top edge.
+
+**Leaving.** Where the element stays in the page and is only hidden (a sheet, a viewer), call
+`atLeave(node, done)`: it adds `is-leaving` to the node, which plays the way out of the node (or of the sheet or
+dialog right inside it), and calls `done` when that is over, where you hide it. If it opens again before it has gone,
+call `atStay(node)` first. A page that is removed and redrawn needs no way out.
+
+**Less motion.** `prefers-reduced-motion` turns all of this off in `atelier.css`, and `atEnter`/`atLeave` then do
+nothing (`done` runs at once). A screen that adds an animation of its own turns it off there too.
 
 ## Writing a screen
 
