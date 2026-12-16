@@ -7,8 +7,7 @@ this page describes it. ALICE speaks Turkish, so the spoken examples are Turkish
 ALICE's voice and ears. Install the packages first:
 
 ```powershell
-pip install -e ".[voice]"          # microphone, playback, push-to-talk, speech detection
-pip install -e ".[voice-local]"    # optional: Whisper and the "Hey Alice" model on your computer
+pip install -e ".[voice]"          # microphone, playback, push-to-talk, speech detection, local Whisper ("Hey Alice")
 alice voice status                 # shows what is ready
 ```
 

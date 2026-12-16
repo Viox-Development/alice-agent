@@ -41,16 +41,14 @@ class Feature:
 
 
 FEATURES: tuple[Feature, ...] = (
-    Feature("voice", ("voice",), ("sounddevice", "edge_tts", "webrtcvad", "pynput"), 60,
+    # Voice runs in the background core, and the default [voice] config needs local Whisper (faster-whisper, in the
+    # voice extra): picking Voice used to leave both out and "Hey Alice" never worked (#1189).
+    Feature("voice", ("voice",), ("sounddevice", "edge_tts", "webrtcvad", "pynput", "av", "websockets", "sherpa_onnx",
+                                  "faster_whisper"), 150,
             {"en": "Voice", "tr": "Ses"},
-            {"en": "Talk to ALICE: \"Hey Alice\", push-to-talk and spoken replies.",
-             "tr": "ALICE ile konuş: \"Hey Alice\", bas-konuş ve sesli cevaplar."}, recommended=True,
-            flag=("voice", "enabled")),
-    Feature("voice_local", ("voice-local",), ("faster_whisper",), 350,
-            {"en": "Offline speech recognition", "tr": "Çevrimdışı konuşma tanıma"},
-            {"en": "Hears \"Hey Alice\" on this PC instead of the cloud, and keeps working when cloud quota runs out.",
-             "tr": "\"Hey Alice\"i buluta göndermeden bu bilgisayarda duyar; bulut kotası bitince de çalışır."},
-            needs=("voice",), packages=("faster-whisper", "openwakeword")),
+            {"en": "Talk to ALICE: \"Hey Alice\", push-to-talk and spoken replies. Hears \"Hey Alice\" on this PC.",
+             "tr": "ALICE ile konuş: \"Hey Alice\", bas-konuş ve sesli cevaplar. \"Hey Alice\"i bu bilgisayarda duyar."},
+            needs=("core",), recommended=True, flag=("voice", "enabled")),
     Feature("computer", ("computer",), ("mss", "pyautogui"), 40,
             {"en": "Computer control", "tr": "Bilgisayar kontrolü"},
             {"en": "Screenshots, mouse and keyboard, app windows. Also needed for the game and flight coach.",
@@ -166,7 +164,7 @@ def with_needs(ids: list[str]) -> list[str]:
 
 
 def with_dependents(ids: list[str]) -> list[str]:
-    """Features to remove: the picked ones plus everything built on them (no voice means no offline speech)."""
+    """Features to remove: the picked ones plus everything built on them (no core means no voice and no phone)."""
     out = set(i for i in ids if i in BY_ID)
     changed = True
     while changed:
@@ -179,6 +177,63 @@ def with_dependents(ids: list[str]) -> list[str]:
 
 
 Runner = Callable[[list[str], Callable[[str], None]], int]
+
+
+# ---------------------------------------------------------------------------------------------------- voice models
+def has_nvidia() -> bool:
+    """An NVIDIA card the local Whisper models can run on (the same test the voice installer uses)."""
+    if shutil.which("nvidia-smi") is None:
+        return False
+    try:
+        return subprocess.run(["nvidia-smi", "-L"], capture_output=True, timeout=20).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def voice_models(cfg: Any, gpu: bool | None = None, groq_key: bool | None = None) -> list[str]:
+    """The Whisper models the [voice] config loads, so setup downloads them and not the first "Hey Alice" (#1189).
+
+    Always the "Hey Alice" check (wake_local). Without a Groq key the local Whisper is the speech recognition, so its
+    model too (stt_cpu_model, or the "local:" model on a graphics card). On an NVIDIA card the GPU versions."""
+    v = (cfg.data.get("voice", {}) if cfg is not None else {}) or {}
+    if gpu is None:
+        gpu = has_nvidia()
+    if groq_key is None:
+        env = (cfg.data.get("providers", {}).get("groq", {}).get("api_key_env") if cfg is not None else None)
+        groq_key = bool(os.environ.get(str(env or "GROQ_API_KEY"), "").strip())
+    stt = [str(r) for r in v.get("stt", ["groq:whisper-large-v3-turbo", "local:large-v3-turbo"])]
+    local_stt = next((r.partition(":")[2] or "large-v3-turbo" for r in stt if r.partition(":")[0] == "local"), "")
+    groq_first = any(r.partition(":")[0] == "groq" for r in stt) and groq_key
+    names = [str(v.get("wake_local", "base") or "")]
+    if gpu:
+        names.append(str(v.get("wake_local_gpu", "small") or ""))
+    if local_stt and not groq_first:
+        names.append(str(v.get("stt_cpu_model", "small") or ""))
+        if gpu:
+            names.append(local_stt)
+    out: list[str] = []
+    for n in names:
+        if n and n not in out:
+            out.append(n)
+    return out
+
+
+def download_command(model: str) -> list[str]:
+    """Fetch one Whisper model into the cache WhisperModel(name) reads (Hugging Face), in ALICE's own Python."""
+    return [_python(), "-c", "import sys; from faster_whisper import download_model; download_model(sys.argv[1]); "
+            "print('Successfully downloaded Whisper ' + sys.argv[1])", model]
+
+
+def sound_check_command() -> list[str]:
+    """sounddevice needs the PortAudio library from the system on Linux; pip can't install it."""
+    return [_python(), "-c", "import sounddevice"]
+
+
+PORTAUDIO_HINT = {"en": "PortAudio is missing, so the microphone can't be used. Install it, then try again: "
+                        "sudo apt install libportaudio2 (Fedora: sudo dnf install portaudio, Arch: sudo pacman -S "
+                        "portaudio)"}
+
+
 
 
 def run_streaming(cmd: list[str], say: Callable[[str], None]) -> int:
@@ -200,8 +255,10 @@ class Installer:
 
     def __init__(self, runner: Runner = run_streaming,
                  after: Callable[[list[str], dict[str, Any]], list[str]] | None = None,
-                 turn_off: Callable[[list[str]], list[str]] | None = None):
-        self.runner, self.after, self.turn_off = runner, after, turn_off
+                 turn_off: Callable[[list[str]], list[str]] | None = None,
+                 models: Callable[[], list[str]] | None = None):
+        # models: the Whisper models voice needs (voice_models with the app's config); downloaded with voice.
+        self.runner, self.after, self.turn_off, self.models = runner, after, turn_off, models
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self.s: dict[str, Any] = {"state": "idle", "lines": [], "ids": [], "done": [], "error": ""}
@@ -253,17 +310,34 @@ class Installer:
                 if self.runner([_python(), "-m", "playwright", "install", "chromium"], self._say) != 0:
                     self._say("Chromium download failed; browser tools will retry when first used")
             missing = [i for i in ids if not installed(BY_ID[i])]
+            errors = ["not importable after install: " + ", ".join(missing)] if missing else []
+            if "voice" in ids and "voice" not in missing:
+                problem = self._voice_ready()
+                if problem:
+                    missing.append("voice")
+                    errors.append(problem)
             if self.after is not None and not missing:
                 for line in self.after(ids, opts):  # turn the features on: core autostart, voice, phone
                     self._say(line)
             with self._lock:
                 self.s["done"] = [i for i in ids if i not in missing]
-            with self._lock:
-                self.s.update(state="error" if missing else "done",
-                              error=("not importable after install: " + ", ".join(missing)) if missing else "")
+                self.s.update(state="error" if missing else "done", error="; ".join(errors))
         except Exception as e:  # noqa: BLE001 - shown in the app
             with self._lock:
                 self.s.update(state="error", error=str(e) or type(e).__name__)
+
+    def _voice_ready(self) -> str:
+        """After the packages: can the microphone open (PortAudio on Linux), and the Whisper models voice loads are
+        downloaded now, with progress here, instead of on the first "Hey Alice" (#1189). Returns what stops voice."""
+        if sys.platform.startswith("linux") and self.runner(sound_check_command(), self._say) != 0:
+            self._say(PORTAUDIO_HINT["en"])
+            return PORTAUDIO_HINT["en"]
+        for model in (self.models() if self.models is not None else []):
+            self._say(f"downloading the Whisper model {model} (once; voice uses it to hear you)")
+            if self.runner(download_command(model), self._say) != 0:
+                # Not fatal: WhisperModel fetches it on first use, as before.
+                self._say(f"Whisper {model} could not be downloaded now; voice will fetch it when first used")
+        return ""
 
     def _remove(self, remove: list[str]) -> None:
         """Turn off the switches (voice, phone, core autostart), then uninstall the packages of the others."""

@@ -137,7 +137,7 @@ def test_unknown_missing_module_is_not_hidden(monkeypatch):
 
 def test_install_hint_maps_extras():
     assert "[browser]" in cli.install_hint("playwright.sync_api")
-    assert "[voice-local]" in cli.install_hint("faster_whisper")
+    assert "[voice]" in cli.install_hint("faster_whisper")
     assert cli.install_hint("qrcode") == "pip install qrcode"
 
 
