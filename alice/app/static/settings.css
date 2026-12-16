@@ -186,6 +186,7 @@ textarea.sx-field { height: auto; min-height: 80px; padding: 8px 10px; resize: v
 .sx-pick-i { flex: none; align-self: center; width: 14px; height: 14px; color: var(--at-text-2); }
 
 .sx-keys { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.sx-hk { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .sx-keys > kbd { min-width: 22px; padding: 1px 7px; border: 1px solid var(--at-line); border-bottom-width: 2px; border-radius: 5px; background: var(--at-surface);
   font-family: var(--at-font-mono); font-size: var(--at-fs-tiny); line-height: 18px; text-align: center; }
 .sx-range-c { display: flex; align-items: center; gap: 12px; }

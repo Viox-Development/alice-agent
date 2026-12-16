@@ -232,6 +232,7 @@ class Core:
             self.anticipator.hooks.append(self._prep_game_update)
         self._last_prune = 0.0
         self._last_files: float | None = None  # None: the files have not been checked yet at all
+        self._config_seen: float | None = None  # config.toml's time when it was last read (None: not looked yet)
         self._lock = threading.Lock()
         # Self-update: the check runs in a background thread (so the network does not slow down the ticks); restart
         # only when no task is running.
@@ -292,6 +293,7 @@ class Core:
         # The same error is written once a day.
         steps: list[tuple[str, Callable[[], Any]]] = [
             (_("loading the rule/task files"), self._reload_if_changed),
+            (_("reading config.toml"), self._reload_config_if_changed),
             (_("rule evaluation"), lambda: self.engine.evaluate(now)),
             (_("scheduled tasks"), lambda: self._run_due(now)),
             (_("tasks"), lambda: self.standing.tick(now)),
@@ -419,6 +421,50 @@ class Core:
                 self.rules.load()
                 self.tasks.load()
             self._last_files = mt
+
+    # Sections the core reads at the moment it uses them; the Settings window saves them while the core runs (#1158).
+    # The voice, the HUD, the quick bar and the timeline read theirs when they start, so they wait for a restart.
+    LIVE_SECTIONS = ("kairos", "greeting", "notify", "gmail", "night", "brief", "anticipate", "thinking")
+
+    def _reload_config_if_changed(self) -> None:
+        """config.toml changed since the last look: take the live sections, the quiet hours and the desktop toasts from it.
+        A file that doesn't parse changes nothing; the next save is read again."""
+        import tomllib
+
+        from alice.config import alice_home, load_config
+        from alice.core.modes import parse_hours
+
+        path = alice_home() / "config.toml"
+        try:
+            mt = path.stat().st_mtime
+        except OSError:
+            return
+        seen = getattr(self, "_config_seen", None)
+        self._config_seen = mt
+        if seen is None or mt == seen:
+            return
+        try:  # load_config opens a broken file with the defaults; here that would undo every live setting
+            tomllib.loads(path.read_text(encoding="utf-8-sig"))
+            fresh = load_config(path).data
+        except Exception:  # noqa: BLE001 - a half-written or hand-broken file: keep what runs, look again next tick
+            self._config_seen = seen
+            return
+        for sec in self.LIVE_SECTIONS:
+            if isinstance(fresh.get(sec), dict):
+                self.cfg.data[sec] = fresh[sec]
+        c = fresh.get("core") or {}
+        mine = self.cfg.data.setdefault("core", {})
+        for key in ("quiet_hours", "desktop_notifications", "task_permission_mode"):
+            if key in c:
+                mine[key] = c[key]
+        self.modes.quiet_hours = parse_hours(str(c.get("quiet_hours", "")))
+        n = self.notifier
+        on = bool(c.get("desktop_notifications", True))
+        if hasattr(n, "_desktop") and (n._desktop in n.channels) != on:
+            if on:
+                n.channels.append(n._desktop)
+            else:
+                n.channels.remove(n._desktop)
 
     # ---------------------------------------------------------- memory
     def _maybe_memory(self) -> None:

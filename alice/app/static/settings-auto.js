@@ -36,7 +36,7 @@ function sxUnderstood(placeholder, example, parse, preview, save) {
 // their own with their time and Show now, so the plain list leaves them out (#1154, they used to be on Notes).
 const SX_REPORT_IDS = new Set(["brief", "weekly-report"]);
 SX_DRAW.auto = async () => {
-  const [d, n0] = await Promise.all([api("/api/automations"), api("/api/notes")]);
+  const [d, n0, v] = await Promise.all([api("/api/automations"), api("/api/notes"), sxValues()]);
   const reportInfo = n0 || {};
   const page = sxPage(_("Rules and tasks"), _("What ALICE does on its own. Write it in plain words; it shows what it understood and saves it when you approve. ")
     + _("Saying \"every morning at 9 ...\" by voice or in a chat writes to the same place."));
@@ -85,6 +85,7 @@ SX_DRAW.auto = async () => {
   };
   tasks.append(
     sxSchedule(_("Morning summary"), _("Every morning: calendar, weather, what happened overnight and notes left from yesterday."), reportInfo.brief, "08:00", true, "brief", show(_("Show now"), "brief_show")),
+    sxLine(_("Weather for"), _("The city for the weather; empty: the morning summary leaves the weather out"), sxWords(v, "brief", "city", _("Weather for"), _("City"))),
     sxSchedule(_("Weekly report"), _("Sunday evening: temperatures, disk, the biggest memory users, warnings."), reportInfo.report, "20:00", false, "report", show(_("Show now"), "report_show")),
     out);
   for (const t of d.tasks.filter((x) => !SX_REPORT_IDS.has(x.id))) {
@@ -100,6 +101,10 @@ SX_DRAW.auto = async () => {
       sxBtn(_("Delete"), () => call("task_rm", { id: t.id }).then(after(_("task deleted"))), "d"),
     ], { off: !t.enabled }));
   }
+
+  // config.toml [night] (#1158)
+  sxSection(page, _("At night")).appendChild(sxLine(_("Night review"), _("Between 03:00 and 07:00 ALICE reads its own records (repeated errors, false wakes, broken tools) and in the morning asks once whether to fix what it found. It changes nothing by itself."),
+    sxOnOff(v, "night", "enabled", _("Night review"))));
 
   const feeds = sxSection(page, _("Feeds ({n})", { n: d.feeds.length }));
   feeds.appendChild(sxLine(_("Watch connected services"), _("Like telling you when your name comes up on Discord or a friend starts a game. ")
@@ -173,5 +178,18 @@ SX_DRAW.notify = async () => {
   const page = sxPage(_("Notifications"), _("What ALICE tells you about on its own. Rules and KAIROS decide what is worth telling; this is where it reaches you."));
   const mail = sxSection(page, _("Email"));
   mail.appendChild(sxLine(_("Email notifications"), _("Tell me when an important new email arrives"), sxOnOff(v, "gmail", "notify", _("Email notifications"))));
+  // config.toml [notify] and [core] (#1158)
+  const work = sxSection(page, _("Replies and tasks"), _("When ALICE finishes something while you are not looking."));
+  work.append(
+    sxLine(_("A reply is ready"), _("A chat answer that took a while"), sxOnOff(v, "notify", "replies", _("A reply is ready"))),
+    sxLine(_("A task is done"), _("A background task finished or needs you"), sxOnOff(v, "notify", "tasks", _("A task is done"))),
+    sxLine(_("Only after"), _("Seconds; a quicker reply notifies nothing, you were most likely still there"),
+      sxOwn(v, "notify", "reply_min_seconds", _("Only after"), [["0", _("Always")], ["10", "10"], ["30", "30"], ["60", "60"]], 10, 1, 600), { stack: true }),
+    sxLine(_("To the phone"), _("Minutes without keyboard or mouse on the computer before it goes to the phone instead; it also goes there when you last used ALICE on the phone"),
+      sxOwn(v, "notify", "phone_away_minutes", _("To the phone"), [["0", _("Never")], ["5", "5"], ["15", "15"], ["30", "30"]], 5, 1, 240), { stack: true }));
+  const pc = sxSection(page, _("On this computer"));
+  pc.append(
+    sxLine(_("Desktop notifications"), _("The system's own notification; a game or a flight mutes it"), sxOnOff(v, "core", "desktop_notifications", _("Desktop notifications"))),
+    sxLine(_("Quiet hours"), _("Only warnings and above, and nothing spoken, like 00:30-08:00; empty for none"), sxHours(v, "core", "quiet_hours", _("Quiet hours"))));
   return page;
 };
