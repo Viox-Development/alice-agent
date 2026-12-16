@@ -594,12 +594,16 @@ def test_kairos_view_and_actions(app, monkeypatch):
 
     state, client = app
     calls = []
-    monkeypatch.setattr(kairos, "view", lambda: {"next": 1})
+    awake = []
+    monkeypatch.setattr(kairos, "view", lambda **kw: {"next": 1})
     monkeypatch.setattr(kairos, "is_enabled", lambda cfg: bool(cfg.data.get("kairos", {}).get("enabled")))
-    monkeypatch.setattr(kairos, "request_wake", lambda: calls.append("wake"))
+    monkeypatch.setattr(kairos, "request_wake", lambda **kw: calls.append("wake") or bool(awake))
     monkeypatch.setattr(kairos, "set_enabled", lambda cfg, on: calls.append(("on", on)))
     assert client.get("/api/kairos").json() == {"next": 1, "enabled": False}
-    assert client.post("/api/kairos", json={"action": "wake"}).json()["ok"] and calls == ["wake"]
+    assert client.post("/api/kairos", json={"action": "wake"}).json() == {"ok": False, "reason": "off", "next": 1,
+                                                                          "enabled": False}
+    awake.append(1)
+    assert client.post("/api/kairos", json={"action": "wake"}).json()["ok"] and calls == ["wake", "wake"]
     assert client.post("/api/kairos", json={"action": "on"}).json() == {"ok": True, "next": 1, "enabled": True}
     assert calls[-1] == ("on", True)
     assert client.post("/api/kairos", json={"action": "nap"}).json()["ok"] is False
