@@ -38,7 +38,7 @@ from alice.i18n import _, pick
 from alice.i18n import language as ui_language
 from alice.localhttp import LocalThreadingHTTPServer
 from alice.permissions import MODES, Permissions
-from alice.providers.router import ChatRouter, Router, parse_ref
+from alice.providers.router import PINNABLE_ROLES, ChatRouter, Router, parse_ref, pin_key
 from alice.tools import ToolContext, all_tools, attach_mcp, cleanup, shell
 from alice.tools import sessions as sessions_tool
 from alice.tools.base import DesktopLock, ToolResult
@@ -48,7 +48,7 @@ STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa
                 "main.js": "text/javascript", "app.css": "text/css", "duet.css": "text/css", "pane.js": "text/javascript", "duet-mode.js": "text/javascript", "duet.js": "text/javascript",
                 "marked.min.js": "text/javascript",
                 "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript",
-                "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "dm.css": "text/css", "dm.js": "text/javascript", "dm-create.css": "text/css", "atelier.css": "text/css", "atelier.js": "text/javascript", "dm-create.js": "text/javascript", "m-kasa.js": "text/javascript", "kb.js": "text/javascript", "i18n.js": "text/javascript",
+                "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "dm.css": "text/css", "dm.js": "text/javascript", "dm-create.css": "text/css", "atelier.css": "text/css", "atelier.js": "text/javascript", "settings.css": "text/css", "settings.js": "text/javascript", "dm-create.js": "text/javascript", "m-kasa.js": "text/javascript", "kb.js": "text/javascript", "i18n.js": "text/javascript",
                 "attach.js": "text/javascript",
                 "Geist.woff2": "font/woff2", "GeistMono.woff2": "font/woff2",
                 "alice-ui.css": "text/css", "icons.js": "text/javascript",
@@ -1168,10 +1168,12 @@ class AppState:
         self.reply_notify = ReplyNotifier(cfg.data, self.bus.publish, self.presence)
         self.router = Router(cfg, provider_factory=provider_factory,
                              on_event=lambda s: self.bus.publish({"type": "route", "text": s}))
-        # Main model selected from menu persists across restarts: previously reverted to Automatic on every update.
-        pin = str(cfg.agent.get("pinned_brain") or "")
-        if pin.partition(":")[0] in self.router.providers_cfg and pin.partition(":")[2]:
-            self.router.role_overrides["brain"] = [pin]
+        # Models picked by hand persist across restarts: previously they reverted to Automatic on every update. The
+        # main model always did; the other roles (quick tasks, voice, images) only lasted until a restart.
+        for role in PINNABLE_ROLES:
+            pin = str(cfg.agent.get(pin_key(role)) or "")
+            if pin.partition(":")[0] in self.router.providers_cfg and pin.partition(":")[2]:
+                self.router.role_overrides[role] = [pin]
         self.decider = Decider.from_config(cfg, self.router)
         from alice.prompts import prune_scratch
 
@@ -3701,9 +3703,13 @@ def make_handler(state: AppState):
             if u.path == "/api/kairos":
                 return self._json(state.kairos_view())
             if u.path == "/api/models/all":
-                return self._json({"providers": state.chat.router.catalog_view(),
-                                   "brain": state.chat.router.chain("brain"),
-                                   "pinned": state.chat.router.role_overrides.get("brain", [None])[0]})
+                r = state.chat.router
+                return self._json({"providers": r.catalog_view(), "brain": r.chain("brain"),
+                                   "pinned": r.role_overrides.get("brain", [None])[0],
+                                   "pins": {role: refs[0] for role, refs in r.role_overrides.items() if refs},
+                                   "retired": r.retired_pins(),
+                                   # a stale catalog is being read: the page asks once more to show the fresh list
+                                   "refreshing": r.catalogs_refreshing()})
             if u.path == "/api/models":
                 from alice.providers.router import is_ready, reason_text
 
@@ -4329,13 +4335,13 @@ def make_handler(state: AppState):
                             r.role_overrides[role] = [ref]
                     for c in chats:
                         c.save()
-                    if role == "brain":
+                    if key := pin_key(role):
                         from alice.config import set_config_value
 
                         pin = "" if ref == "reset" else ref
-                        state.cfg.data.setdefault("agent", {})["pinned_brain"] = pin
+                        state.cfg.data.setdefault("agent", {})[key] = pin
                         try:
-                            set_config_value("agent", "pinned_brain", pin)  # persist across restarts
+                            set_config_value("agent", key, pin)  # persist across restarts
                         except OSError:
                             pass  # pinned for this run only
                     state.publish_status()

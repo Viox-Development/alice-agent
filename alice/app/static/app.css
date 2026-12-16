@@ -1700,6 +1700,8 @@ details > summary::marker { color: var(--faint); }
 .mp-cur b { font-size: 20px; font-weight: 600; letter-spacing: -.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mp-prov { color: var(--muted); font-size: 13px; }
 .mp-acts { display: flex; gap: var(--s2); }
+.mp-retired { border: 1px solid var(--warn); border-radius: var(--r-lg); background: var(--panel); padding: var(--s3) var(--s4); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s3); margin-bottom: var(--s4); }
+.mp-retired p { margin: 0; }
 .mp-think { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2) var(--s3); padding-top: var(--s4); border-top: 1px solid var(--line); }
 .mp-think .lbl { font-weight: 500; font-size: 13px; }
 .mp-think small { color: var(--faint); font-size: 12px; }

@@ -408,6 +408,7 @@ def test_catalog_view_survives_unreadable_catalog(monkeypatch):
     at, got = r._catalog_cache["groq"]
     r._catalog_cache["groq"] = (at - r.CATALOG_RETRY - 1, got)
     assert {m["ref"] for m in r.catalog_view()[0]["models"]} == {"groq:old"}
+    r.wait_catalogs()
     assert calls == ["groq"]  # after CATALOG_RETRY it is read again
 
 

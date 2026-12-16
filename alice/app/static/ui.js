@@ -234,6 +234,7 @@ function provLabel(p) { return p.label || PROV_LABEL[p.name] || p.name; }
 // Keeps the open/closed state of the provider cards; even when the page refreshes after a setting changes,
 // the providers the user left open are remembered and the first one isn't forced open.
 const _modelsOpenSet = new Set();
+let _modelsRefetched = false;
 
 function modelsPage(pane, data) {
   const all = data.all || { providers: [] };
@@ -261,6 +262,32 @@ function modelsPage(pane, data) {
     S.status.thinking_effective || S.status.thinking, (v) => setThinking(v)), el("small", "", (thinkLabel() || ["", ""])[1]));
   hero.appendChild(think);
   pane.appendChild(hero);
+
+  // A model picked by hand that its provider no longer offers: say so and offer the replacement in one press.
+  const roleNames = { brain: _("Main model"), fast: _("Quick tasks"), vision: _("Images"), voice: _("Voice") };
+  for (const x of all.retired || []) {
+    const warn = el("div", "mp-retired");
+    warn.appendChild(el("p", "", _("{role}: {model} is no longer offered by its provider.",
+      { role: roleNames[x.role] || x.role, model: shortModel(x.ref) })));
+    const acts = el("div", "mp-acts");
+    if (x.suggest) {
+      const use = el("button", "btn", _("Use {model}", { model: shortModel(x.suggest) }));
+      use.addEventListener("click", async () => { await pinModel(x.suggest, x.role); showSettings("models"); });
+      acts.appendChild(use);
+    }
+    const auto = el("button", "btn ghost", _("Back to automatic"));
+    auto.addEventListener("click", async () => { await pinModel("reset", x.role); showSettings("models"); });
+    acts.appendChild(auto);
+    warn.appendChild(acts);
+    pane.appendChild(warn);
+  }
+  // The page opened with the last known model lists; when fresh ones are still being read, show them once they land.
+  if (all.refreshing && !_modelsRefetched) {
+    _modelsRefetched = true;
+    setTimeout(() => { if (pane.isConnected) showSettings("models"); }, 4000);
+  } else if (!all.refreshing) {
+    _modelsRefetched = false;
+  }
 
   // Providers: smart order
   // 1. Those with ready and enabled models on top
@@ -331,7 +358,7 @@ function modelsPage(pane, data) {
       if (card.classList.contains("open") && rows.length) {
         const list = el("div", "pc-models");
         for (const x of rows) {
-          const row = el("div", "pc-model" + (x.hidden ? " off" : "") + (all.pinned === x.ref ? " pinned" : ""));
+          const row = el("div", "pc-model" + (x.hidden || x.retired ? " off" : "") + (all.pinned === x.ref ? " pinned" : ""));
           const l = el("span", "l");
           l.append(el("span", "m", x.model), el("small", "", x.tested ? x.status : (x.ok ? _("ready · not measured") : x.status)));
           const q = el("span", "q"); q.title = _("Quality score"); q.style.setProperty("--q", (x.quality || 0) + "%");
@@ -357,7 +384,7 @@ function modelsPage(pane, data) {
   const adv = el("details", "mp-adv");
   adv.appendChild(el("summary", "", _("Advanced: scoring weights and role orders")));
   adv.appendChild(scorePane());
-  const names = { brain: _("Main model"), fast: _("Quick tasks"), vision: _("Images"), voice: _("Voice") };
+  const names = roleNames;
   const chains = el("div", "mp-chains");
   for (const [role, rows] of Object.entries(data.models || {})) {
     const c = el("div", "mp-chain");
@@ -374,8 +401,8 @@ function modelsPage(pane, data) {
   adv.appendChild(chains);
   pane.appendChild(adv);
 }
-async function pinModel(ref) {
-  await api("/api/model", { role: "brain", ref });
+async function pinModel(ref, role = "brain") {
+  await api("/api/model", { role, ref });
   await refreshStatus();
   toast(ref === "reset" ? _("Automatic model choice") : _("Model pinned: {model}", { model: shortModel(ref) }));
 }
@@ -3023,23 +3050,25 @@ async function showSettings(tab) {
     }
     pane.appendChild(tabs);
     if (tab === "general") {
-      pane.append(el("h2", "", _("General")));
-      pane.append(
-        setRow(_("Language / Dil"), [_("The language of the interface and ALICE's messages; translation is in progress and some text is still Turkish"),
-          voiceNote(S.status.language || "en")].filter(Boolean).join(" "),
+      pane.append(el("h2", "", _("General")),
+        el("p", "", _("How ALICE looks, how a chat works and how it stays up to date.")));
+      pane.append(el("div", "sec", _("Appearance")),
+        setRow(_("Language / Dil"), [_("The language of the interface and ALICE's messages"), voiceNote(S.status.language || "en")].filter(Boolean).join(" "),
           segmented(ALICE_LANGUAGES, S.status.language || "en",
             (v) => api("/api/features/action", { action: "lang", lang: v }).then((r) => { if (r && r.ok) { S.status.language = v; location.reload(); } }))),
-        setRow(_("Theme"), _("System follows the Windows light/dark setting"),
+        setRow(_("Theme"), _("System follows your computer's light or dark setting"),
           segmented([["system", _("System")], ["light", _("Light")], ["dark", _("Dark")]], PREFS.theme, (v) => setPref("theme", v))),
         setRow(_("Text size"), _("Size of the chat text"),
-          segmented([["small", _("Small")], ["normal", _("Normal")], ["large", _("Large")]], PREFS.size, (v) => setPref("size", v))),
+          segmented([["small", _("Small")], ["normal", _("Normal")], ["large", _("Large")]], PREFS.size, (v) => setPref("size", v))));
+      pane.append(el("div", "sec", _("Chat")),
+        setRow(_("Working folder"), S.status.cwd || "", (() => { const b = el("button", "btn", _("Change")); b.addEventListener("click", askCwd); return b; })()),
+        setRow(_("Permission mode"), (MODES[S.status.mode] || ["", ""])[1],
+          segmented(Object.entries(MODES).map(([k, [l]]) => [k, l]), S.status.mode, (v) => setMode(v))),
         setRow(_("Tool details"), _("Show command output and read files expanded (Ctrl+O)"),
           segmented([["0", _("Off")], ["1", _("On")]], PREFS.verbose ? "1" : "0", (v) => { if ((v === "1") !== PREFS.verbose) toggleVerbose(); })),
         setRow(_("Side panel"), _("Plan, changes and context (Ctrl+J)"),
-          segmented([["0", _("Off")], ["1", _("On")]], PREFS.panel ? "1" : "0", (v) => (v === "1" ? openPanel() : closePanel()))),
-        setRow(_("Permission mode"), (MODES[S.status.mode] || ["", ""])[1],
-          segmented(Object.entries(MODES).map(([k, [l]]) => [k, l]), S.status.mode, (v) => setMode(v))),
-        setRow(_("Working folder"), S.status.cwd || "", (() => { const b = el("button", "btn", _("Change")); b.addEventListener("click", askCwd); return b; })()),
+          segmented([["0", _("Off")], ["1", _("On")]], PREFS.panel ? "1" : "0", (v) => (v === "1" ? openPanel() : closePanel()))));
+      pane.append(el("div", "sec", _("Updates")),
         setRow(_("Updates"), _("Automatic: on start it pulls main from GitHub and opens with the latest version"),
           segmented([["auto", _("Automatic")], ["notify", _("Notify")], ["off", _("Off")]], S.status.update_mode || "auto",
             (v) => api("/api/update/mode", { mode: v }).then((r) => { if (r && r.ok) { S.status.update_mode = r.mode; toast(_("Update: ") + v); } }))),
