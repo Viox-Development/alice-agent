@@ -90,6 +90,8 @@ body.dm .dmw-pm .is-del { color: var(--at-red); }
 body.dm .dmw-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: var(--at-font-mono); font-size: var(--at-fs-small); color: var(--at-text); }
 body.dm .dmw-st { width: 1.2em; flex: none; font-family: var(--at-font-mono); font-size: var(--at-fs-small); font-weight: 600; text-align: center; color: var(--at-blue); }
+body.dm .dmw-st[data-st="added"] { color: var(--at-green); }
+body.dm .dmw-st[data-st="deleted"] { color: var(--at-red); }
 body.dm .dmw-num { flex: none; font-variant-numeric: tabular-nums; color: var(--at-text-2); }
 body.dm .dmw-cut { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.dm .dmw-word { flex: none; font-size: var(--at-fs-tiny); letter-spacing: .02em; color: var(--at-text-2); }

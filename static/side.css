@@ -226,6 +226,8 @@ a.ld-pr-t:hover { text-decoration: underline; text-decoration-color: var(--at-li
 /* ================================================================== a task's page */
 .ld-task { gap: var(--at-s-5); padding-inline: 0; }
 .ld-nav { display: flex; align-items: center; gap: var(--at-s-1); align-self: flex-end; margin-bottom: calc(-1 * var(--at-s-4)); }
+.ld-nav[hidden] { display: none; }
+.ld-bb-start[hidden] { display: none; }
 .ld-nav .at-ib { width: 30px; height: 30px; }
 .ld-nav .at-ib > .at-i { width: 17px; height: 17px; }
 .ld-nav .at-ib:disabled { opacity: .35; cursor: default; background: none; }

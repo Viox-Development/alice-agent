@@ -515,7 +515,9 @@ function dmwChangesPage() {
       const h = el("button", "dmw-file-h");
       h.type = "button";
       h.setAttribute("aria-expanded", String(isOpen));
-      h.append(el("span", "dmw-st", c.status || "M"), el("span", "dmw-path", c.path), dmwPM(c.added, c.removed));
+      const st = el("span", "dmw-st", { added: "A", deleted: "D", modified: "M" }[c.status] || "M");
+      st.dataset.st = c.status || "modified";
+      h.append(st, el("span", "dmw-path", c.path), dmwPM(c.added, c.removed));
       h.addEventListener("click", () => { DMWP.files[c.path] = !isOpen; draw(); });
       const undo = dmwAct(_("Undo"), () => dmwUndo(c, draw), "is-undo");
       undo.setAttribute("aria-label", _("Undo {path}", { path: c.path }));
@@ -560,7 +562,7 @@ function dmwContextPage() {
     }
     const st = S.status || {};
     const dl = el("dl", "dmw-facts");
-    for (const [k, v, mono] of [[_("Model"), st.model || _("none")], [_("Effort"), thinkText()], [_("Permission mode"), (MODES[st.mode] || [st.mode || ""])[0]],
+    for (const [k, v, mono] of [[_("Model"), st.model || _("none"), !!st.model], [_("Effort"), thinkText()], [_("Permission mode"), (MODES[st.mode] || [st.mode || ""])[0]],
       [_("Folder"), st.cwd || "", true], [_("Git branch"), st.branch || _("none"), true], [_("Session"), st.session || "", true]]) {
       dl.append(el("dt", "", k), el("dd", mono ? "is-mono" : "", v));
     }
