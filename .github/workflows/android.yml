@@ -70,13 +70,28 @@ jobs:
             echo "ALICE_KEYSTORE_PASSWORD=android" >> "$GITHUB_ENV"
             echo "ALICE_KEY_ALIAS=androiddebugkey" >> "$GITHUB_ENV"
           fi
-      - name: Build the APK
-        run: ./gradlew --no-daemon assembleRelease
+      - name: Test and build the APK
+        run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
       - run: cp app/build/outputs/apk/release/app-release.apk ALICE.apk
       - uses: actions/upload-artifact@v7
         with:
           name: ALICE-apk
           path: android/ALICE.apk
+      - name: Same signing key as the published app
+        # Android refuses an update signed by another key: every phone would fail to update (#1102). Compare with the
+        # APK phones have now (the android-apk branch) before this one goes anywhere. No branch yet: nothing to compare.
+        if: env.SIGNED == '1' && env.TAG != ''
+        working-directory: .
+        run: |
+          if git fetch -q --depth 1 origin android-apk 2>/dev/null; then
+            git show FETCH_HEAD:ALICE.apk > "$RUNNER_TEMP/published.apk"
+            python3 -m alice.app.apk_cert android/ALICE.apk "$RUNNER_TEMP/published.apk" || {
+              echo "::error::ALICE.apk is signed with another key than the published app: phones could not update. Check the ALICE_KEYSTORE_* secrets."
+              exit 1
+            }
+          else
+            python3 -m alice.app.apk_cert android/ALICE.apk
+          fi
       - name: Attach to the release
         if: env.SIGNED == '1' && env.TAG != ''
         env:

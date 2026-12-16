@@ -1173,3 +1173,26 @@ def test_rewind_when_the_chat_cannot_be_saved(state, monkeypatch):
     monkeypatch.setattr(state.agent, "rewind", lambda mi: ("hello", 2))
     monkeypatch.setattr(state.chat, "save", lambda: (_ for _ in ()).throw(OSError("read-only")))
     assert state.rewind(3) == {"text": "hello", "restored": 2}
+
+
+def test_phone_app_download_continues_from_a_range(app):
+    from alice.app import phone_apk
+
+    state, client = app
+    phone_apk.folder().mkdir(parents=True, exist_ok=True)
+    phone_apk.apk_path().write_bytes(b"0123456789")
+    r = client.get("/api/phone/app.apk", headers={"Range": "bytes=6-"})
+    assert r.status_code == 206 and r.content == b"6789"
+    assert r.headers["Content-Range"] == "bytes 6-9/10" and r.headers["Accept-Ranges"] == "bytes"
+    assert client.get("/api/phone/app.apk", headers={"Range": "bytes=10-"}).status_code == 416
+    assert client.get("/api/phone/app.apk").content == b"0123456789"
+
+
+def test_phone_app_check_answers_within_the_relay_limit(app, monkeypatch):
+    from alice.app import phone_apk
+
+    state, client = app
+    waited = []
+    monkeypatch.setattr(phone_apk, "refresh_wait", lambda: waited.append(1) or {"available": False, "checking": True})
+    assert client.get("/api/phone/app", params={"refresh": "1"}).json() == {"available": False, "checking": True}
+    assert waited == [1]
