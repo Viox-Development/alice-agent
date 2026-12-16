@@ -45,7 +45,7 @@ public final class PhoneE2e {
         AccountClient again = new AccountClient(job.getString("url"), keys, "phone", "Test phone", store, null);
         JSONObject out = new JSONObject();
         out.put("state", again.refreshState());
-        out.put("session_has_plain_tokens", saved[0].toString().contains(phone.accessToken()));
+        out.put("session_has_plain_tokens", saved[0].contains(phone.accessToken()));
         out.put("fingerprint", again.logState().fingerprint());
         JSONArray computers = new JSONArray();
         for (AccountClient.Computer c : again.computers()) computers.put(new JSONObject().put("id", c.id).put("online", c.online));
