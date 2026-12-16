@@ -3049,17 +3049,14 @@ markSection("chat");
 async function showSettings(tab) {
   tab = tab || "general";
   if (tab === "memory") { goSection("kasa"); return; }  // the old memory tab: its place is the Memory page
-  const data = {
-    models: tab === "models" ? await api("/api/models") : null,
-    all: tab === "models" ? await api("/api/models/all") : null,
-    tools: tab === "tools" ? await api("/api/tools") : null,
-    usage: tab === "usage" ? await api("/api/usage") : null,
-    connect: tab === "connect" ? await api("/api/connect") : null,
-    assistant: tab === "assistant" || tab === "health" ? await api("/api/assistant") : null,
-    apikeys: tab === "apikeys" ? await api("/api/keys") : null,
-    voice: tab === "voice" ? await api("/api/voice") : null,
-    account: tab === "account" ? await api("/api/account") : null,
+  // A page's data comes in parallel: one after the other, Models waited for both of its lists in a row.
+  const want = {
+    models: tab === "models" && "/api/models", all: tab === "models" && "/api/models/all", tools: tab === "tools" && "/api/tools",
+    usage: tab === "usage" && "/api/usage", connect: tab === "connect" && "/api/connect",
+    assistant: (tab === "assistant" || tab === "health") && "/api/assistant", apikeys: tab === "apikeys" && "/api/keys",
+    voice: tab === "voice" && "/api/voice", account: tab === "account" && "/api/account",
   };
+  const data = Object.fromEntries(await Promise.all(Object.entries(want).map(async ([k, u]) => [k, u ? await api(u) : null])));
   const sec = secOf(tab);
   if (S.proj) closeProject();
   if (!$("#overlay").hidden && $("#dialog").classList.contains("settings")) closeDialog();
@@ -3109,7 +3106,7 @@ async function showSettings(tab) {
       pane.append(el("div", "sec", _("Updates")),
         setRow(_("Updates"), _("Automatic: on start it pulls main from GitHub and opens with the latest version"),
           segmented([["auto", _("Automatic")], ["notify", _("Notify")], ["off", _("Off")]], S.status.update_mode || "auto",
-            (v) => api("/api/update/mode", { mode: v }).then((r) => { if (r && r.ok) { S.status.update_mode = r.mode; toast(_("Update: ") + v); } }))),
+            (v) => api("/api/update/mode", { mode: v }).then((r) => { if (r && r.ok) { S.status.update_mode = r.mode; toast(_("Updates: {mode}", { mode: { auto: _("Automatic"), notify: _("Notify"), off: _("Off") }[v] || v })); } }))),
         setRow(_("Version"), "ALICE " + (S.status.version || ""), (() => { const b = el("button", "btn", _("Check now")); b.addEventListener("click", checkUpdate); return b; })()),
       );
     } else if (tab === "models") {

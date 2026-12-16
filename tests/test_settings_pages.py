@@ -24,3 +24,17 @@ def test_the_core_page_waits_while_a_control_has_the_focus():
 def test_the_tools_search_is_a_design_language_field():
     page = UI[UI.index("function toolsPage(") : UI.index("function healthPane(")]
     assert 'el("input", "at-field")' in page
+
+
+def test_the_window_opens_before_the_page_has_its_data_and_the_last_click_wins():
+    js = (STATIC / "settings.js").read_text(encoding="utf-8")
+    fn = js[js.index("showSettings = async function") :]
+    assert fn.index('$("#setLayer").hidden = false') < fn.index("await stShowPage(tab)")
+    assert "if (ST.tab !== tab)" in fn[fn.index("await stShowPage(tab)") :]
+
+
+def test_a_page_asks_for_its_data_in_parallel():
+    show = UI[UI.index("async function showSettings(") :]
+    show = show[: show.index("const sec = secOf(tab)")]
+    assert "Promise.all" in show
+    assert show.count("await api(") == 1
