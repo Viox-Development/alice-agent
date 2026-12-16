@@ -35,7 +35,7 @@ def test_round_trip(world):
     wire = json.dumps(env).encode()
     assert b"hello" not in wire
     where = ev.route(env)
-    assert where == (ACCOUNT, pc.device_id)
+    assert where == (ACCOUNT, phone.device_id, pc.device_id)
 
 
 def test_replay_is_refused(world):

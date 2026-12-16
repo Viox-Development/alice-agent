@@ -74,11 +74,12 @@ def seal(sender: crypto.DeviceKeys, recipient: crypto.PublicKeys, account: str, 
     return {"v": VERSION, "h": crypto.b64(header), "c": crypto.b64(sealed), "s": crypto.b64(signature)}
 
 
-def route(envelope: Any) -> tuple[str, str]:
-    """(account, recipient device id), read without opening anything: what the gateway needs to deliver it. The
-    gateway also checks these against the connection the envelope came in on; the recipient checks everything."""
+def route(envelope: Any) -> tuple[str, str, str]:
+    """(account, sender device id, recipient device id), read without opening anything: what the gateway needs to
+    deliver it. The gateway checks the account and sender against the device that sent it; the recipient checks
+    everything else."""
     header = _parse(envelope)[0]
-    return header["account"], header["to"]
+    return header["account"], header["from"], header["to"]
 
 
 def _parse(envelope: Any) -> tuple[dict[str, Any], bytes, bytes, bytes]:
