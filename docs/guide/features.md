@@ -195,7 +195,11 @@ Then `/review-changes performance` sends this text with "performance" in place o
 
 ## MCP
 
-In `config.toml`:
+Settings → Tools → MCP servers adds one from a form (name, command, arguments, environment lines): ALICE starts the
+program, asks it for its tools, and only then writes `[mcp.servers.<name>]` to `config.toml`; the tools are usable
+in open chats at once, without a restart. A token goes in `.env`, and the environment line names it
+(`GITHUB_TOKEN=${GITHUB_TOKEN}`); the form refuses a secret-looking value written as it is. Remove stops the program
+and takes its table out of the file. Or write it in `config.toml` yourself:
 
 ```toml
 [mcp.servers.files]
