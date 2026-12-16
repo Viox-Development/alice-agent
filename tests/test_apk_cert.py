@@ -35,7 +35,9 @@ def _plain_zip() -> bytes:
     return raw.getvalue()
 
 
-@pytest.mark.parametrize("data", [b"", b"not a zip at all", _plain_zip()])
+# Named ids: the zip carries the time it was built, and a raw-bytes id made pytest-xdist workers that collected a
+# second apart see different tests and stop the run (#1168).
+@pytest.mark.parametrize("data", [b"", b"not a zip at all", _plain_zip()], ids=["empty", "not-a-zip", "unsigned-zip"])
 def test_unsigned_or_garbage_is_not_signed(data):
     with pytest.raises(apk_cert.NotSigned):
         apk_cert.signer_sha256(data)
