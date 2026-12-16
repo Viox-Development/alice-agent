@@ -579,7 +579,9 @@ SX_DRAW.account = async () => {
   const page = sxPage(_("Phone and devices"), _("Your phone on the same Wi-Fi, and one ALICE account for this PC, your phone and ALICE in the cloud."));
   const phone = el("div");
   page.appendChild(phone);
-  await sxPhoneBridge(phone);
+  // On the phone the bridge is the line it talks through: turning it off or making a new key there would cut it off.
+  if (SX_PHONE) sxSection(phone, _("Phone")).appendChild(sxLine(_("This phone"), _("Connected to the computer at {host}. The phone bridge and its key are changed on the PC.", { host: location.host }), null));
+  else await sxPhoneBridge(phone);
   // the account asks its server for devices and codes: not while the search index is built off screen
   if (SX.indexing) { sxSection(page, _("ALICE account")); return page; }
   await sxAccount(page);

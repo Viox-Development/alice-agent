@@ -92,12 +92,15 @@ SX_DRAW.system = async () => {
         : _("Could not install {name}: {error}", { name: last.name, error: last.error || _("unknown error") }), last.ok ? "" : "bad"));
     }
     // optional features and the Windows shortcut were on Setup (#1154)
-    const feat = sxSection(body, _("Features"));
-    feat.appendChild(sxLine(_("Optional features"), _("Voice, computer control, browser, background core, phone app: install what you need."),
-      sxActions(sxBtn(_("Manage features"), () => openFeatures().then(() => setTimeout(load, 300)), "p"), sxBtn(_("Setup wizard"), () => openWizard(0)))));
-    if (setup.windows) {
-      feat.appendChild(sxLine(_("Desktop and Start menu"), _("Open ALICE by pressing the Windows key and typing \"ALICE\"."),
-        sxBtn(_("Create the shortcut"), () => sxSetup("shortcut").then(sxDone(_("shortcut created"))))));
+    // the features dialog, the wizard and the Start menu shortcut are the computer's own
+    if (!SX_PHONE) {
+      const feat = sxSection(body, _("Features"));
+      feat.appendChild(sxLine(_("Optional features"), _("Voice, computer control, browser, background core, phone app: install what you need."),
+        sxActions(sxBtn(_("Manage features"), () => openFeatures().then(() => setTimeout(load, 300)), "p"), sxBtn(_("Setup wizard"), () => openWizard(0)))));
+      if (setup.windows) {
+        feat.appendChild(sxLine(_("Desktop and Start menu"), _("Open ALICE by pressing the Windows key and typing \"ALICE\"."),
+          sxBtn(_("Create the shortcut"), () => sxSetup("shortcut").then(sxDone(_("shortcut created"))))));
+      }
     }
     if ((d.events || []).length) {
       const ev = sxSection(body, _("Recent events"));

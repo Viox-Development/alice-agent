@@ -104,6 +104,26 @@ async function phone() {
       }
     } catch (e) { errors.push(`phone ${theme}: ${e.message}`); }
   }
+  // the computer's Settings pages on the phone (More → Settings, m-settings.js), in the light theme only: the dark one is
+  // the same pages in the colours already seen above, and the log carries every picture
+  await setTheme(page, "light");
+  await page.evaluate(() => show("more"));
+  await page.waitForTimeout(500);
+  for (const tab of ["", ...TABS]) {
+    try {
+      const ok = await page.evaluate((t) => {
+        if (typeof openSettings !== "function") return false;
+        if (t) sxPhoneOpen(t); else openSettings();
+        return true;
+      }, tab);
+      if (!ok) break;
+      await page.waitForTimeout(1200);
+      const sub = (await page.$("#v-more .page.push:last-child .scroll")) ? "#v-more .page.push:last-child .scroll" : "#v-more";
+      await shotScroll(page, sub, `phone-settings-${tab || "list"}`);
+      await page.evaluate(() => popAll("more"));
+      await page.waitForTimeout(300);
+    } catch (e) { errors.push(`phone settings ${tab}: ${e.message}`); }
+  }
   await ctx.close();
 }
 

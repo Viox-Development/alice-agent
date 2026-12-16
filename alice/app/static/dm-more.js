@@ -171,6 +171,8 @@ function drawMoreTop() {
   const checks = (S.assist && S.assist.checks) || [];
   const bad = checks.filter((c) => c.status === "fail" || c.status === "warn").length;
   mxGo(alice, _("Health"), checks.length ? (bad ? _("{n} warnings", { n: bad }) : _("no problems")) : "", openHealth, { warn: !!bad });
+  // every page of the computer's Settings window, with the same names (m-settings.js, #1154)
+  mxGo(alice, _("Settings"), "", openSettings);
   mxGo(alice, _("Chat history"), String(S.sessions.length || ""), () => { show("chat"); historySheet(); });
   const wfBusy = [...WFM.runs.values()].filter((x) => x.status === "running").length;
   if (WFM.runs.size) mxGo(alice, _("Workflows"), wfBusy ? _("{n} running", { n: wfBusy }) : String(WFM.runs.size), () => openWorkflows("more"));
