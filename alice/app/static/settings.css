@@ -101,3 +101,52 @@
 #setRows .st-page > p.st-note { font-size: var(--at-fs-small); color: var(--at-text-2); margin-top: 0; }
 #setRows .at-row-t .at-mono { word-break: break-all; }
 #setRows .at-row.is-warn { box-shadow: inset 3px 0 0 var(--at-yellow); }
+
+/* ================================================================== the pages' own parts
+   Rows and cards that a page adds later (after it loads) or builds itself wear the design language too: rows that
+   follow one another read as one rounded group, cards are ghost panels, risks and filters are chips. */
+#setRows :is(.at-row, .list-row):not(.at-group > *) { background: var(--at-ghost); border-radius: 0; }
+#setRows :is(.at-row, .list-row):not(.at-group > *):not(:is(.at-row, .list-row) + *) { border-top-left-radius: var(--at-r-lg); border-top-right-radius: var(--at-r-lg); }
+#setRows :is(.at-row, .list-row):not(.at-group > *):not(:has(+ :is(.at-row, .list-row))) { border-bottom-left-radius: var(--at-r-lg); border-bottom-right-radius: var(--at-r-lg); }
+#setRows :is(.at-row, .list-row):not(.at-group > *) + :is(.at-row, .list-row) { border-top: 1px solid var(--at-line); }
+#setRows .list-row { display: flex; align-items: center; gap: var(--at-s-3); min-height: var(--at-h-row, 48px); padding: 10px 14px; box-sizing: border-box;
+  font-size: var(--at-fs-row); color: var(--at-text); border-left: 0; border-right: 0; border-bottom: 0; margin: 0; }
+#setRows .list-row > .l { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+#setRows .list-row > .l > b { font-weight: 400; font-size: var(--at-fs-row); }
+#setRows .list-row > .l > small, #setRows .list-row > small { font-size: var(--at-fs-small); color: var(--at-text-2); overflow-wrap: anywhere; white-space: normal; }
+#setRows .list-row.warn { box-shadow: inset 3px 0 0 var(--at-yellow); }
+#setRows .list-row.off > :not(.btn):not(.at-switch):not(.switch) { opacity: .55; }
+#setRows .list-row .r { color: var(--at-text-2); font-size: var(--at-fs-small); }
+#setRows .list-row .r.ok { color: var(--at-green); }
+#setRows .list-row small.err { color: var(--at-red); }
+
+#setRows :is(.enroll, .key-card) { border: 0; border-radius: var(--at-r-lg); background: var(--at-ghost); padding: 14px 16px; margin: 0 0 var(--at-s-2); }
+#setRows .enroll-head small, #setRows .enroll-note, #setRows .kc-hint { color: var(--at-text-2); font-size: var(--at-fs-small); }
+#setRows .enroll-result.good { color: var(--at-green); }
+#setRows .enroll-result.bad, #setRows .cp-err { color: var(--at-red); }
+#setRows .auto-line { border-top: 1px solid var(--at-line); padding: 8px 0; }
+#setRows .enroll-meter { height: 6px; border-radius: var(--at-r-full); background: var(--at-line); overflow: hidden; }
+#setRows .enroll-meter > i { display: block; height: 100%; border-radius: inherit; background: var(--at-blue); }
+
+#setRows .tool-grid, #setRows .key-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--at-s-2); }
+#setRows :is(.tool-card, .voice-card) { border: 0; border-radius: var(--at-r-lg); background: var(--at-ghost); padding: 12px 14px; }
+#setRows .tool-card p { color: var(--at-text-2); font-size: var(--at-fs-small); line-height: 1.45; margin: 6px 0 0; }
+#setRows .tl-mcp-group > summary { cursor: pointer; padding: 8px 2px; color: var(--at-text-2); font-size: var(--at-fs-small); }
+
+#setRows .risk { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--at-r-full); font-size: var(--at-fs-tiny); font-weight: 500;
+  background: color-mix(in srgb, var(--k) 16%, transparent); color: color-mix(in srgb, var(--k) 80%, var(--at-text)); --k: var(--at-tint-gray); }
+#setRows .risk.read { --k: var(--at-tint-green); }
+#setRows :is(.risk.write, .risk.exec, .risk.computer) { --k: var(--at-tint-orange); }
+#setRows .risk.send { --k: var(--at-tint-blue); }
+#setRows .risk.danger { --k: var(--at-tint-red); }
+
+#setRows .chip-btn { height: 28px; padding: 0 11px; border-radius: var(--at-r-full); border: 0; background: var(--at-ghost); color: var(--at-text-2); font-size: var(--at-fs-small); }
+#setRows .chip-btn:hover { color: var(--at-text); }
+#setRows .chip-btn.on { background: var(--at-primary); color: var(--at-on-primary); }
+#setRows .chip-btn.on .n { color: inherit; opacity: .75; }
+#setRows .tl-bar input { width: 100%; }
+/* the pages' own on/off switch (switchEl) looks like the design language's */
+#setRows .switch { width: 38px; height: 22px; border-radius: 11px; background: var(--at-line); }
+#setRows .switch::after { top: 3px; left: 3px; }
+#setRows .switch.on { background: var(--at-primary); }
+#setRows .switch.on::after { transform: translateX(16px); background: var(--at-on-primary); }

@@ -969,7 +969,7 @@ function toolsPage(pane, tools) {
   pane.append(el("h2", "", _("Tools")),
     el("p", "", _("ALICE can use {n} tools. You can add MCP servers under [mcp.servers] in config.toml.", { n: tools.length })));
   const bar = el("div", "tl-bar");
-  const f = el("input"); f.type = "search"; f.placeholder = _("Search tools");
+  const f = el("input", "at-field"); f.type = "search"; f.placeholder = _("Search tools");
   f.setAttribute("aria-label", f.placeholder);
   bar.appendChild(f);
   const chips = el("div", "tl-chips");
@@ -1516,6 +1516,8 @@ function systemPane(pane) {
     clearTimeout(timer);
     api("/api/system").then((d) => {
       if (!d || (shown && !body.isConnected)) return;
+      // A redraw while a control has the keyboard focus would drop it (Tab or the arrows on Mode); wait for it to move on.
+      if (shown && !(d.core || {}).busy && body.contains(document.activeElement)) { timer = setTimeout(load, 1500); return; }
       shown = true;
       const busy = draw(d);
       timer = setTimeout(() => { if (body.isConnected) load(); }, busy ? 800 : 5000);
