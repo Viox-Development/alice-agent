@@ -899,6 +899,7 @@ class Router:
                              "status": _("no longer offered") if gone else reason_text(why), "ok": ok and not gone,
                              "hidden": ref in hidden or (_hidden_match(ref, hidden) and name == "cliproxy"),
                              "quality": r.get("quality", ranking.quality(ref)), "retired": gone,
+                             "vision": self.supports_vision(ref),
                              "latency": round(float(r.get("latency") or 0), 1), "tested": bool(r)})
             rows.sort(key=lambda x: (-x["quality"], x["latency"] or 99, x["ref"]))
             entry = {"name": name, "enabled": bool(pc.enabled), "hidden": name in hidden,
