@@ -1246,31 +1246,6 @@ function assistantPane(pane, data) {
     }
     pane.appendChild(row);
   }
-  pane.appendChild(el("div", "sec", _("Gmail accounts")));
-  for (const g of d.gmail || []) {
-    const b = el("button", "btn", _("Sign out"));
-    const row = setRow(g.account, g.email || "", b);
-    b.addEventListener("click", () => api("/api/assistant/action", { action: "gmail_logout", account: g.account })
-      .then((x) => { if (x && x.ok) row.remove(); }));
-    pane.appendChild(row);
-  }
-  if (d.google_ready) {
-    const inp = el("input", "at-field");
-    inp.type = "text";
-    inp.placeholder = _("Account name, e.g. school");
-    inp.setAttribute("aria-label", _("Add a Gmail account"));
-    inp.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter" || !inp.value.trim()) return;
-      api("/api/assistant/action", { action: "gmail_connect", account: inp.value.trim() })
-        .then((x) => toast(x && x.ok ? _("The permission page opened in the browser") : (x && x.error) || _("could not start")));
-      inp.value = "";
-    });
-    pane.appendChild(setRow(_("Add a Gmail account"), _("Type a name for it and press Enter, then pick that account in the browser"), inp));
-  } else {
-    const gb = el("button", "btn primary", _("Go to setup"));
-    gb.addEventListener("click", () => showSettings("setup"));
-    pane.appendChild(setRow(_("Google isn't set up"), _("Step-by-step setup for Calendar and Gmail; it opens the pages itself."), gb));
-  }
   pane.appendChild(el("div", "sec", _("Skills and subagents")));
   pane.appendChild(el("p", "st-note", _("Each description is the one written in that skill's or subagent's own file, in the language it was written in.")));
   const items = [...(d.skills || []).map((x) => [_("skill"), x]), ...(d.agents || []).map((x) => [_("subagent"), x])];
@@ -2720,7 +2695,36 @@ function keyRow(parts) {
   return card;
 }
 /* Connections: service states, OAuth connect/disconnect and the feeds that watch them. */
-function connectPane(pane, data) {
+/* Connections > Gmail accounts: the accounts ALICE reads mail from. They were on the Assistant page, away from the
+   other connected services (#1095). The data is /api/assistant's gmail and google_ready. */
+function gmailAccounts(pane, d) {
+  pane.appendChild(el("div", "sec", _("Gmail accounts")));
+  for (const g of d.gmail || []) {
+    const b = el("button", "btn", _("Sign out"));
+    const row = setRow(g.account, g.email || "", b);
+    b.addEventListener("click", () => api("/api/assistant/action", { action: "gmail_logout", account: g.account })
+      .then((x) => { if (x && x.ok) row.remove(); }));
+    pane.appendChild(row);
+  }
+  if (d.google_ready) {
+    const inp = el("input", "at-field");
+    inp.type = "text";
+    inp.placeholder = _("Account name, e.g. school");
+    inp.setAttribute("aria-label", _("Add a Gmail account"));
+    inp.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || !inp.value.trim()) return;
+      api("/api/assistant/action", { action: "gmail_connect", account: inp.value.trim() })
+        .then((x) => toast(x && x.ok ? _("The permission page opened in the browser") : (x && x.error) || _("could not start")));
+      inp.value = "";
+    });
+    pane.appendChild(setRow(_("Add a Gmail account"), _("Type a name for it and press Enter, then pick that account in the browser"), inp));
+  } else {
+    const gb = el("button", "btn primary", _("Go to setup"));
+    gb.addEventListener("click", () => showSettings("setup"));
+    pane.appendChild(setRow(_("Google isn't set up"), _("Step-by-step setup for Calendar and Gmail; it opens the pages itself."), gb));
+  }
+}
+function connectPane(pane, data, assistant) {
   const d = data || {};
   pane.append(el("h2", "", _("Connections")),
     el("p", "", _("Connects services to ALICE. Keys stay in ~/.alice/.env; to add a new service, use ")
@@ -2756,24 +2760,14 @@ function connectPane(pane, data) {
     row.title = (c.actions || []).join(", ") + (c.help ? "\n" + c.help : "");
     pane.appendChild(row);
   }
-  pane.appendChild(el("div", "sec", _("Feeds")));
-  pane.appendChild(el("p", "", _("ALICE tells you when something new happens on a connected service (~/.alice/feeds.toml, ")
-    + _("checked while the core runs).")));
-  if (!(d.feeds || []).length) pane.appendChild(el("div", "list-row", _("No feeds defined.")));
-  for (const f of d.feeds || []) {
-    const row = el("div", "list-row");
-    const l = el("span", "l");
-    l.append(el("b", "", f.name), el("small", "", f.describe || `${f.connector}.${f.action}`));
-    // The error text may be long; in the right column it would squeeze the name on the left to one letter wide.
-    if (f.error) l.appendChild(el("small", "err", f.error));
-    const st = f.error ? _("error") : !f.enabled ? _("off") : f.held ? _("{n} items waiting for the summary", { n: f.held }) : _("on");
-    row.append(l, el("span", "r" + (f.error ? "" : " ok"), st));
-    pane.appendChild(row);
-  }
-  pane.appendChild(el("div", "sec", _("Sent on your behalf")));
-  pane.appendChild(el("p", "", _("Every message to someone else, including the ones you denied (in a terminal: alice log).")));
-  if (!(d.actions || []).length) pane.appendChild(el("div", "list-row", _("Nothing sent yet.")));
-  for (const a of d.actions || []) pane.appendChild(el("div", "list-row" + (a.outcome === "sent" ? "" : " warn"), a.text));
+  gmailAccounts(pane, assistant || {});
+  // Feeds and the list of what was sent used to be repeated here; each now lives on one page (#1095).
+  pane.appendChild(el("div", "sec", _("Elsewhere")));
+  const go = (label, tab) => { const b = el("button", "btn", label); b.addEventListener("click", () => showSettings(tab)); return b; };
+  pane.append(
+    setRow(_("Feeds"), _("{n} defined; what ALICE watches on connected services, with a Try button for each", { n: (d.feeds || []).length }),
+      go(_("Rules and tasks"), "auto")),
+    setRow(_("Sent on your behalf"), _("Every message ALICE sent to someone else, including the ones you denied"), go(_("Logs"), "logs")));
 }
 
 /* Settings > Account: this PC's ALICE account (#1054). Sign up or in to an ALICE server, approve new devices with the
@@ -3059,7 +3053,7 @@ async function showSettings(tab) {
   const want = {
     models: tab === "models" && "/api/models", all: tab === "models" && "/api/models/all", tools: tab === "tools" && "/api/tools",
     usage: tab === "usage" && "/api/usage", connect: tab === "connect" && "/api/connect",
-    assistant: (tab === "assistant" || tab === "health") && "/api/assistant", apikeys: tab === "apikeys" && "/api/keys",
+    assistant: (tab === "assistant" || tab === "health" || tab === "connect") && "/api/assistant", apikeys: tab === "apikeys" && "/api/keys",
     voice: tab === "voice" && "/api/voice", account: tab === "account" && "/api/account",
   };
   const data = Object.fromEntries(await Promise.all(Object.entries(want).map(async ([k, u]) => [k, u ? await api(u) : null])));
@@ -3138,7 +3132,7 @@ async function showSettings(tab) {
     } else if (tab === "apikeys") {
       keysPane(pane, data.apikeys);
     } else if (tab === "connect") {
-      connectPane(pane, data.connect);
+      connectPane(pane, data.connect, data.assistant);
     } else if (tab === "account") {
       await accountPane(pane, data.account);
     } else if (tab === "usage") {

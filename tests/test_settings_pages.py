@@ -81,3 +81,20 @@ def test_notes_and_rules_build_their_sentences_whole():
     assert '_("The definitions are in ")' not in UI
     for sel in ("pre.mem", ".chk", ".sched-wd", ".auto-preview", ".icon-btn"):
         assert re.search(r"#setRows (?::is\([^)]*)?" + re.escape(sel) + r"\b", CSS), sel
+
+
+def test_gmail_accounts_are_with_the_other_connections():
+    assistant = UI[UI.index("function assistantPane(") :]
+    assistant = assistant[: assistant.index("\n}\n")]
+    assert "gmail_connect" not in assistant and "Gmail accounts" not in assistant
+    connect = UI[UI.index("function connectPane(") :]
+    connect = connect[: connect.index("\n}\n")]
+    assert "gmailAccounts(pane, assistant || {})" in connect
+    assert 'tab === "connect") && "/api/assistant"' in UI
+
+
+def test_feeds_and_the_sent_list_each_live_on_one_page():
+    connect = UI[UI.index("function connectPane(") :]
+    connect = connect[: connect.index("\n}\n")]
+    assert "d.actions" not in connect and "for (const f of d.feeds" not in connect
+    assert 'showSettings(tab)' in connect and '"auto")' in connect and '"logs")' in connect
