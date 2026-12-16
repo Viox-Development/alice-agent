@@ -149,34 +149,53 @@ function sxCoreParts(parts, v) {
 }
 
 /* ================================================================== Usage */
+/* Today or the last seven days, picked at the top (#1158); this week also has a bar per day. The subscription quotas
+   (sxQuotas, settings-connect.js) are shown here too, read only, since "how much is left" is a usage question. */
+let SX_USAGE_SPAN = "today";
 SX_DRAW.usage = async () => {
   const data = await api("/api/usage");
-  const page = sxPage(_("Usage today"), _("Requests per model today, and how much of the input came from the cache, which is cheaper and faster."));
-  const entries = Object.entries((data && data.today) || {}).sort(([, a], [, b]) => (b.requests || 0) - (a.requests || 0));
-  if (!entries.length) { page.appendChild(sxEmpty(_("No requests today yet."))); return page; }
+  const week = SX_USAGE_SPAN === "week";
+  const page = sxPage(week ? _("Usage this week") : _("Usage today"), _("Requests per model, and how much of the input came from the cache, which is cheaper and faster."));
+  page.appendChild(sxOptions([["today", _("Today")], ["week", _("Last 7 days")]], SX_USAGE_SPAN, (v) => { SX_USAGE_SPAN = v; sxRedraw(); }, _("Period")));
+  const entries = Object.entries((data && (week ? data.week : data.today)) || {}).sort(([, a], [, b]) => (b.requests || 0) - (a.requests || 0));
   const k = (n) => decimal(((n || 0) / 1000).toFixed(1));
   const pct = (r) => (r.prompt_tokens ? Math.round((100 * (r.cached_tokens || 0)) / r.prompt_tokens) : 0);
-  const sum = entries.reduce((a, [, r]) => {
-    for (const f of ["requests", "errors", "prompt_tokens", "cached_tokens", "cache_write_tokens", "completion_tokens"]) a[f] += r[f] || 0;
-    return a;
-  }, { requests: 0, errors: 0, prompt_tokens: 0, cached_tokens: 0, cache_write_tokens: 0, completion_tokens: 0 });
-  const figs = sxFigures([[sum.requests, _("requests")], [sum.errors, _("errors"), sum.errors ? "warn" : ""],
-    [k(sum.prompt_tokens) + "k", _("input")], [k(sum.completion_tokens) + "k", _("output")], [pct(sum) + "%", _("from the cache")]]);
-  figs.title = _("The share of input read from the cache. Expected to be high in long chats; it drops when the model changes often.");
-  page.appendChild(figs);
-  if (sum.cache_write_tokens) page.appendChild(sxNote(_("{k}k tokens were written to the cache for the next requests.", { k: k(sum.cache_write_tokens) })));
-  const s = sxSection(page, _("By model"));
-  const max = Math.max(1, ...entries.map(([, r]) => r.requests || 0));
-  for (const [ref, r] of entries) {
-    const meter = el("span", "sx-quality");
-    meter.appendChild(sxMeter((r.requests || 0) / max));
-    s.appendChild(sxItem(ref, _("{requests} requests · {errors} errors · {k}k input", { requests: r.requests || 0, errors: r.errors || 0, k: k(r.prompt_tokens) })
-      + (r.cached_tokens ? _(" (cache {pct}%)", { pct: pct(r) }) : "") + _(" · {k}k output", { k: k(r.completion_tokens) }), [meter],
-    { mono: true, dot: r.errors ? "warn" : "" }));
+  if (!entries.length) page.appendChild(sxEmpty(week ? _("No requests in the last 7 days.") : _("No requests today yet.")));
+  else {
+    const sum = entries.reduce((a, [, r]) => {
+      for (const f of ["requests", "errors", "prompt_tokens", "cached_tokens", "cache_write_tokens", "completion_tokens"]) a[f] += r[f] || 0;
+      return a;
+    }, { requests: 0, errors: 0, prompt_tokens: 0, cached_tokens: 0, cache_write_tokens: 0, completion_tokens: 0 });
+    const figs = sxFigures([[sum.requests, _("requests")], [sum.errors, _("errors"), sum.errors ? "warn" : ""],
+      [k(sum.prompt_tokens) + "k", _("input")], [k(sum.completion_tokens) + "k", _("output")], [pct(sum) + "%", _("from the cache")]]);
+    figs.title = _("The share of input read from the cache. Expected to be high in long chats; it drops when the model changes often.");
+    page.appendChild(figs);
+    if (sum.cache_write_tokens) page.appendChild(sxNote(_("{k}k tokens were written to the cache for the next requests.", { k: k(sum.cache_write_tokens) })));
+    if (week) {
+      const byDay = sxSection(page, _("By day"));
+      const days = (data && data.days) || [];
+      const top = Math.max(1, ...days.map((x) => x.requests || 0));
+      for (const x of days) {
+        const meter = el("span", "sx-quality");
+        meter.appendChild(sxMeter((x.requests || 0) / top));
+        const name = new Date(x.day + "T12:00:00").toLocaleDateString(ALICE_LOCALE, { weekday: "short", day: "numeric", month: "short" });
+        byDay.appendChild(sxItem(name, _("{requests} requests · {errors} errors · {k}k input", { requests: x.requests || 0, errors: x.errors || 0, k: k(x.prompt_tokens) }), [meter],
+          { dot: x.errors ? "warn" : "" }));
+      }
+    }
+    const s = sxSection(page, _("By model"));
+    const max = Math.max(1, ...entries.map(([, r]) => r.requests || 0));
+    for (const [ref, r] of entries) {
+      const meter = el("span", "sx-quality");
+      meter.appendChild(sxMeter((r.requests || 0) / max));
+      s.appendChild(sxItem(ref, _("{requests} requests · {errors} errors · {k}k input", { requests: r.requests || 0, errors: r.errors || 0, k: k(r.prompt_tokens) })
+        + (r.cached_tokens ? _(" (cache {pct}%)", { pct: pct(r) }) : "") + _(" · {k}k output", { k: k(r.completion_tokens) }), [meter],
+      { mono: true, dot: r.errors ? "warn" : "" }));
+    }
   }
+  await sxQuotas(page);
   return page;
 };
-
 /* ================================================================== Activity */
 /* What ALICE did on your behalf: what it sent to other people and the answers you didn't like. They were on Automations >
    Logs; they are a record, not settings, so they are here, with the developer's test set folded under Advanced (#1154). */

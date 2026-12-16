@@ -393,6 +393,40 @@ function sxService(key, name, accs, refresh) {
   return wrap;
 }
 
+/* Each subscription's quota windows as this page shows them, read only, for Usage (#1158), with a way back here. */
+async function sxQuotas(page) {
+  const [cp0, setup] = await Promise.all([api("/api/cliproxy"), api("/api/setup")]);
+  const cp = cp0 || {};
+  const cg = (setup && setup.chatgpt) || {};
+  const bar = (label, used, reset, stale) => {
+    const p = Math.max(0, Math.min(100, Math.round(used || 0)));
+    const q = el("div", "sx-quota" + (p >= 100 ? " is-bad" : p >= 85 ? " is-warn" : ""));
+    q.append(sxMeter(p / 100), sxText("span", "", label + " · " + _("{pct}%", { pct: p }) + (reset ? " · " + cpUntil(reset) : stale ? _(" · reset") : "")));
+    return q;
+  };
+  const rows = [];
+  for (const a of cp.accounts || []) {
+    const wins = (a.quota && a.quota.windows) || (a.quota && a.quota.percent != null ? [a.quota] : []);
+    if (!wins.length) continue;
+    const meta = el("div");
+    for (const w of wins) meta.appendChild(bar(w.label || _("quota"), w.percent, w.reset, w.stale));
+    rows.push(sxItem((a.email || a.name) + " · " + (a.provider || ""), meta, [], { dot: wins.some((w) => w.percent >= 100) ? "bad" : "ok" }));
+  }
+  const lim = cg.limits || {};
+  if (cg.logged_in && (lim.primary || lim.secondary)) {
+    const meta = el("div");
+    for (const w of [lim.primary, lim.secondary].filter(Boolean)) {
+      const name = !w.window_minutes ? _("limit") : w.window_minutes >= 60 * 24 * 6 ? _("weekly") : w.window_minutes >= 60 ? _("{h}-hour", { h: Math.round(w.window_minutes / 60) }) : _("{m}-minute", { m: w.window_minutes });
+      meta.appendChild(bar(name, w.used_percent, w.reset_at));
+    }
+    rows.push(sxItem((cg.email || _("account")) + " · ChatGPT", meta, [], { dot: [lim.primary, lim.secondary].some((w) => w && w.used_percent >= 100) ? "bad" : "ok" }));
+  }
+  const sec = sxSection(page, _("Quotas"), _("How much of each subscription's limit is used. They are measured on Model keys and accounts."));
+  for (const r of rows) sec.appendChild(r);
+  if (!rows.length) sec.appendChild(sxEmpty(_("No subscription has measured a quota yet.")));
+  sec.appendChild(sxActions(sxBtn(_("Open Model keys and accounts"), () => showSettings("apikeys"), "q")));
+}
+
 /* The ChatGPT account (Codex limit; free plan included): sign in, its limits, saved accounts. Refreshed while a sign-in
    or a model list is on its way. */
 function chatgptSection(pane) {

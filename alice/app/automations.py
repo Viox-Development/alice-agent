@@ -166,7 +166,36 @@ class Automations:
 
     def _rule_add(self, d: dict[str, Any]) -> dict[str, Any]:
         rule = Rule.from_dict(dict(d.get("rule") or {}))
-        RuleSet(self.rules_path).add(rule)
+        return self._save("rule", rule, d.get("replace"))
+
+    def _save(self, kind: str, item: Rule | ScheduledTask, replace: Any) -> dict[str, Any]:
+        """Save a new rule or task, or one edited from a row (#1158): replace = {kind, id} of the row. The same kind
+        takes the old one's place; the other kind is added and only then is the old one removed, so a save that fails
+        loses nothing."""
+        rules, tasks = RuleSet(self.rules_path), TaskStore(self.tasks_path)
+        old_kind, old_id = "", ""
+        if replace:
+            old_kind, old_id = str(dict(replace).get("kind", "")), str(dict(replace).get("id", ""))
+            if old_kind not in ("rule", "task"):
+                return {"ok": False, "error": _("unknown kind: {kind}", kind=old_kind)}
+            old = rules.get(old_id) if old_kind == "rule" else tasks.get(old_id)
+            if old is None:
+                return {"ok": False, "error": _("no such rule") if old_kind == "rule" else _("no such task")}
+            item.enabled = old.enabled
+        if isinstance(item, Rule):
+            if old_kind == "rule":
+                rules.replace(old_id, item)
+            else:
+                rules.add(item)
+        elif old_kind == "task":
+            tasks.replace(old_id, item)
+        else:
+            tasks.add(item)
+        if old_kind and old_kind != kind:
+            if old_kind == "rule":
+                rules.remove(old_id)
+            else:
+                tasks.remove(old_id)
         return {"ok": True}
 
     def _rule_rm(self, d: dict[str, Any]) -> dict[str, Any]:
@@ -196,9 +225,7 @@ class Automations:
 
     def _task_add(self, d: dict[str, Any]) -> dict[str, Any]:
         task = ScheduledTask.from_dict(dict(d.get("task") or {}))
-        ts = TaskStore(self.tasks_path)
-        ts.add(task)
-        return {"ok": True}
+        return self._save("task", task, d.get("replace"))
 
     def _task_rm(self, d: dict[str, Any]) -> dict[str, Any]:
         if TaskStore(self.tasks_path).remove(str(d.get("id", ""))):

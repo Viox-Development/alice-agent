@@ -2,34 +2,60 @@
    Memory page (kasa.js) and the logs on System > Activity since #1154. */
 
 /* ================================================================== Rules and tasks */
-/* A rule ("tell me if the GPU goes over 85"), a scheduled task ("every morning at 9 ...") is written as a plain sentence;
-   ALICE shows what it understood and saves it once you approve. */
-function sxUnderstood(placeholder, example, parse, preview, save) {
+/* A rule ("tell me if the GPU goes over 85") or a scheduled task ("every morning at 9 ...") is written as a plain sentence
+   in one box, as on the phone: ALICE works out which kind it is, shows what it understood and saves it once you
+   approve (#1158). A row's Edit puts its sentence back in the box; saving then replaces that row, in its place. */
+function sxUnderstood(call) {
   const box = el("div", "sx-new");
-  const field = sxField(placeholder, "");
+  const field = sxField(_("What should I tell you about, or do, and when?"), "");
   const out = el("div");
+  const editing = el("div", "sx-editing");
+  editing.hidden = true;
+  let target = null; // { kind, id } of the row being edited
+  const stopEditing = () => { target = null; editing.hidden = true; editing.replaceChildren(); };
   const go = sxBtn(_("Add"), async () => {
     const text = field.value.trim();
     if (!text) return;
     go.textContent = _("understanding…");
-    const r = await parse(text);
-    go.textContent = _("Add");
+    const r = await call("parse", { text });
+    go.textContent = target ? _("Update") : _("Add");
     out.replaceChildren();
     if (!r || !r.ok) { toast((r && r.error) || _("not understood")); return; }
+    const isTask = r.kind === "task";
+    const v = r.view || {};
+    const lines = isTask
+      ? [[_("When"), v.when], [_("First run"), v.next], [_("What to do"), v.prompt], [_("If missed"), v.catch_up ? _("made up for on start") : _("skipped")]]
+      : [[_("Condition"), v.condition], [_("Message"), v.message], [_("Severity"), v.severity], [_("Modes"), (v.modes || []).join(", ")],
+        [_("Asks first"), v.confirm], [_("What ALICE does"), v.agent]];
     const card = el("div", "sx-understood");
-    card.appendChild(sxText("h3", "sx-sub-t", _("What I understood")));
+    card.appendChild(sxText("h3", "sx-sub-t", isTask ? _("What I understood: a scheduled task") : _("What I understood: a rule")));
+    if (target && target.kind !== r.kind) card.appendChild(sxNote(isTask ? _("This now reads as a task, so it moves from the rules to the tasks.") : _("This now reads as a rule, so it moves from the tasks to the rules.")));
     const dl = el("dl", "sx-dl");
-    for (const [k, v] of preview(r.view)) if (v) dl.append(sxText("dt", "", k), sxText("dd", "", v));
+    for (const [k, val] of lines) if (val) dl.append(sxText("dt", "", k), sxText("dd", "", val));
     card.append(dl, sxActions(
       sxBtn(_("Save"), async () => {
-        const x = await save(r);
-        if (x && x.ok) { field.value = ""; out.replaceChildren(); toast(_("saved")); sxRedraw(); }
+        const body = isTask ? { task: r.task } : { rule: r.rule };
+        if (target) body.replace = target;
+        const x = await call(isTask ? "task_add" : "rule_add", body);
+        if (x && x.ok) { field.value = ""; out.replaceChildren(); stopEditing(); toast(_("saved")); sxRedraw(); }
         else toast((x && x.error) || _("didn't work"));
       }, "p"),
       sxBtn(_("Cancel"), () => out.replaceChildren(), "q")));
     out.appendChild(card);
   }, "p");
-  box.append(sxEntry(field, go), sxText("p", "sx-hint", _("Example: ") + example), out);
+  box.append(editing, sxEntry(field, go), sxText("p", "sx-hint", _("Example: ") + _("\"tell me if the GPU stays over 85 degrees for 2 minutes\", \"summarize the Discord messages every morning at 9\"")), out);
+  // Edit on a row: its sentence goes back in the box, and Save replaces it
+  box.edit = (kind, item) => {
+    target = { kind, id: item.id };
+    field.value = item.text;
+    out.replaceChildren();
+    go.textContent = _("Update");
+    editing.replaceChildren(sxText("span", "sx-item-m", kind === "task" ? _("Editing the task: {text}", { text: item.text }) : _("Editing the rule: {text}", { text: item.text })),
+      sxBtn(_("Cancel"), () => { stopEditing(); field.value = ""; out.replaceChildren(); go.textContent = _("Add"); }, "q"));
+    editing.hidden = false;
+    field.focus();
+    if (box.scrollIntoView) box.scrollIntoView({ block: "nearest" });
+  };
   return box;
 }
 // The morning summary and the weekly report are scheduled tasks with these ids (alice/app/journal.py): they get a line of
@@ -53,24 +79,18 @@ SX_DRAW.auto = async () => {
       sxBtn(_("Go to the core"), () => showSettings("system")), { state: "warn" }));
   }
 
+  const one = sxUnderstood(call);
+  sxSection(page, _("Add")).appendChild(one);
   const rules = sxSection(page, _("Rules ({n})", { n: d.rules.length }));
-  rules.appendChild(sxUnderstood(_("What should I tell you about?"), _("\"tell me if the GPU stays over 85 degrees for 2 minutes\", \"warn me when the disk is 90% full\""),
-    (text) => call("rule_parse", { text }),
-    (v) => [[_("Condition"), v.condition], [_("Message"), v.message], [_("Severity"), v.severity], [_("Modes"), (v.modes || []).join(", ")],
-      [_("Asks first"), v.confirm], [_("What ALICE does"), v.agent]],
-    (r) => call("rule_add", { rule: r.rule })));
   for (const r of d.rules) {
     rules.appendChild(sxItem(r.text, r.condition + " · " + r.message + (r.agent ? _(" · ALICE looks into it") : "") + (r.enabled ? "" : _(" · off")), [
+      sxBtn(_("Edit"), () => one.edit("rule", r), "q"),
       sxSwitch(r.enabled, (on) => call("rule_enable", { id: r.id, on }).then(after()), r.enabled ? _("Turn the rule off") : _("Turn the rule on")),
       sxBtn(_("Delete"), () => call("rule_rm", { id: r.id }).then(after(_("rule deleted"))), "d"),
     ], { off: !r.enabled }));
   }
 
   const tasks = sxSection(page, _("Scheduled tasks ({n})", { n: d.tasks.length }));
-  tasks.appendChild(sxUnderstood(_("What should I do, and when?"), _("\"summarize the Discord messages every morning at 9\", \"weekly report on Friday at 18:00\""),
-    (text) => call("task_parse", { text }),
-    (v) => [[_("When"), v.when], [_("First run"), v.next], [_("What to do"), v.prompt], [_("If missed"), v.catch_up ? _("made up for on start") : _("skipped")]],
-    (r) => call("task_add", { task: r.task })));
   const out = el("div", "sx-report");
   const show = (label, action) => {
     const b = sxBtn(label, async () => {
@@ -96,6 +116,7 @@ SX_DRAW.auto = async () => {
     w.appendChild(meta);
     if (t.result) w.appendChild(sxDisclose(_("last result"), (b) => b.appendChild(sxText("p", "sx-result", t.result))));
     tasks.appendChild(sxItem(t.text, w, [
+      sxBtn(_("Edit"), () => one.edit("task", t), "q"),
       sxBtn(_("Run now"), () => call("task_run", { id: t.id }).then(after(d.core_running ? _("runs on the next core tick") : _("runs when the core starts"))), "q"),
       sxSwitch(t.enabled, (on) => call("task_enable", { id: t.id, on }).then(after()), t.enabled ? _("Turn the task off") : _("Turn the task on")),
       sxBtn(_("Delete"), () => call("task_rm", { id: t.id }).then(after(_("task deleted"))), "d"),

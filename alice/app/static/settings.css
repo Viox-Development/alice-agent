@@ -279,6 +279,8 @@ textarea.sx-field { height: auto; min-height: 80px; padding: 8px 10px; resize: v
 .sx-understood > .sx-sub-t { margin-top: 0; }
 .sx-new { margin: 12px 0 4px; }
 .sx-new > .sx-entry:first-child { margin-top: 0; }
+.sx-editing { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.sx-editing[hidden] { display: none; }
 .sx-result, .sx-verdicts { margin: 6px 0 0; font-size: var(--at-fs-small); white-space: pre-wrap; overflow-wrap: anywhere; }
 .sx-verdict-l { margin: 6px 0 0; padding: 0; list-style: none; }
 .sx-verdict-l > li { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; font-size: var(--at-fs-small); }
