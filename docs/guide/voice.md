@@ -39,7 +39,8 @@ alice voice test      # try the microphone
 alice voice on        # start with the core (turn off: alice voice off)
 ```
 
-- **Push-to-talk:** hold the key, speak, release. The key is `[voice] ptt_key`.
+- **Push-to-talk:** hold the key, speak, release. The key is `[voice] ptt_key` (Settings → ALICE → Voice → Keys and
+  volume in the app; the voice takes it when the core starts again).
 - **"Hey Alice":** hands-free. If you give it a model you trained with
   [openWakeWord](https://github.com/dscripka/openWakeWord) (`wake_model`), it listens fully locally. Otherwise, when
   speech is detected, the start of the sentence is transcribed with a small Whisper model on your computer

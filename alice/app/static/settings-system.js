@@ -38,18 +38,16 @@ SX_DRAW.health = async () => {
 
 /* ================================================================== Core */
 const SX_CORE_MODES = { auto: _("Automatic"), normal: _("Normal"), dev: _("Development"), flight: _("Flight"), quiet: _("Quiet") };
-// "<scroll_lock>" -> "Scroll Lock", "<ctrl>+<alt>+a" -> "Ctrl + Alt + A"
-function keyName(k) {
-  return String(k).split("+").map((p) => p.replace(/[<>]/g, "").split("_")
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ")).join(" + ");
-}
 SX_DRAW.system = async () => {
   const page = sxPage(_("Core"), _("The part of ALICE that runs in the background: listening for \"Hey Alice\", notifications, scheduled tasks, ")
     + _("rules. It is the ALICE icon in the tray. It keeps running when you close this window."));
   const body = el("div");
-  page.appendChild(body);
+  const parts = el("div");  // drawn once: the state above is drawn again every few seconds
+  page.append(body, parts);
   let busy = false;
-  const setup = (await api("/api/setup")) || {};
+  const [setup0, v] = await Promise.all([api("/api/setup"), sxValues()]);
+  const setup = setup0 || {};
+  sxCoreParts(parts, v);
   const act = async (action, extra, msg) => {
     const r = await api("/api/system/action", Object.assign({ action }, extra || {}));
     if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return false; }
@@ -114,6 +112,31 @@ SX_DRAW.system = async () => {
   sxPoll(body, load, () => (busy ? 800 : 5000));
   return page;
 };
+
+/* What the core starts besides itself (config.toml [hud] and [timeline], #1158). It reads these when it starts. */
+function sxCoreParts(parts, v) {
+  const restart = _("The core reads these when it starts: restart it above after a change.");
+  const hud = sxSection(parts, _("On-screen HUD"), _("Threat arrows, edge glow and cards over the game and the desktop. Clicks go through it and it takes no focus. A game in exclusive fullscreen hides it: use a borderless window.") + " " + restart);
+  const pct = [["0.6", "60%"], ["0.75", "75%"], ["0.92", "92%"], ["1", "100%"]];
+  hud.append(
+    sxLine(_("Show the HUD"), _("The core starts it and starts it again if it stops"), sxOnOff(v, "hud", "enabled", _("Show the HUD"))),
+    sxLine(_("What it shows"), _("Automatic: in a game only threats and warnings, on the desktop everything"),
+      sxOptions([["auto", _("Automatic")], ["all", _("Everything")], ["game", _("Game")], ["quiet", _("Only critical")]], v["hud.mode"] || "auto",
+        (x) => sxSet("hud", "mode", x, _("What it shows")), _("What it shows")), { stack: true }),
+    sxLine(_("Screen"), "", sxOptions([["0", _("Main")], ["1", _("Second")], ["2", _("Third")]], String(v["hud.monitor"] ?? 0),
+      (x) => sxSet("hud", "monitor", Number(x), _("Screen")), _("Screen"))),
+    sxLine(_("Opacity"), "", sxOptions(pct, String(v["hud.opacity"] ?? 0.92), (x) => sxSet("hud", "opacity", Number(x), _("Opacity")), _("Opacity"))),
+    sxLine(_("Hide or bring back"), "", sxHotkey(v, "hud", "hotkey", _("Hide or bring back"))),
+    sxLine(_("Next view"), _("Goes through what it shows"), sxHotkey(v, "hud", "mode_hotkey", _("Next view"))),
+    sxLine(_("Missed notifications"), _("Shows the last ones it didn't show"), sxHotkey(v, "hud", "history_hotkey", _("Missed notifications"))));
+  const tl = sxSection(parts, _("Screen text timeline"), _("Keeps the text on your screen, encrypted, so you can ask \"find the link shared on Discord last week\". No pictures are kept; nothing in games, password managers and private browser windows.") + " " + restart);
+  tl.append(
+    sxLine(_("Keep a timeline"), "", sxOnOff(v, "timeline", "enabled", _("Keep a timeline"))),
+    sxLine(_("Every"), _("Seconds between two reads of the screen"),
+      sxOwn(v, "timeline", "every", _("Every"), [["15", "15"], ["30", "30"], ["60", "60"], ["120", "120"]], 30, 5, 3600), { stack: true }),
+    sxLine(_("Keep for"), _("Days; older text is deleted"),
+      sxOwn(v, "timeline", "keep_days", _("Keep for"), [["7", "7"], ["30", "30"], ["90", "90"]], 30, 1, 365), { stack: true }));
+}
 
 /* ================================================================== Usage */
 SX_DRAW.usage = async () => {

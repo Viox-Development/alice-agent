@@ -1877,25 +1877,72 @@ class AppState:
         return str(updater.settings(self.cfg).get("mode", "auto"))
 
     # ------------------------------------------------------------------ Assistant tab
-    ASSISTANT_SETTINGS = {  # (section, key) -> allowed values; only these can be changed from the UI
+    # (section, key) -> the values the Settings window may save; only these can be changed from the UI. A tuple is one of
+    # those values; a word is a kind alice/app/setting_kinds.py checks (a span of hours, a key, a short text, a subset).
+    ASSISTANT_SETTINGS: dict[tuple[str, str], tuple[Any, ...] | str] = {
         ("agent", "sandbox"): ("off", "auto", "on"),
         ("agent", "taint_guard"): (True, False),
+        ("agent", "confirm_outward"): (True, False),
         ("agent", "search_grounding"): (True, False),
         ("agent", "turn_token_budget"): (0, 200_000, 500_000, 1_000_000, 2_000_000),
         ("agent", "max_steps"): (80, 150, 300, 500),
         ("agent", "session_max_steps"): (200, 400, 800, 1500),
+        ("agent", "resume_after_limit"): (True, False),
+        ("core", "task_permission_mode"): ("ask", "auto", "yolo"),
+        ("core", "quiet_hours"): "hours",
+        ("core", "desktop_notifications"): (True, False),
+        ("notify", "replies"): (True, False),
+        ("notify", "tasks"): (True, False),
+        ("notify", "reply_min_seconds"): (0, 10, 30, 60),
+        ("notify", "phone_away_minutes"): (0, 5, 15, 30),
         ("greeting", "enabled"): (True, False),
         ("greeting", "away_minutes"): (60, 90, 120, 180),
+        ("greeting", "quiet_hours"): "hours",
         ("gmail", "notify"): (True, False),
         ("buddy", "enabled"): (True, False),
         ("buddy", "chatter"): (True, False),
+        ("thinking", "default"): ("off", "low", "medium", "high", "default"),
+        ("thinking", "fast"): ("off", "low", "medium", "high", "default"),
+        ("thinking", "voice"): ("off", "low", "medium", "high", "default"),
+        ("thinking", "vision"): ("off", "low", "medium", "high", "default"),
+        ("voice", "volume"): (0.25, 0.5, 0.75, 1.0),
+        ("voice", "alert_volume"): (0.25, 0.5, 0.75, 1.0),
+        ("voice", "ptt_key"): "key or off",
+        ("voice", "follow_up"): (0, 3, 5),
+        ("images", "providers"): "subset",
+        ("kairos", "daily_wakes"): (8, 16, 24, 48),
+        ("kairos", "daily_tokens"): (0, 200_000, 400_000, 1_000_000),
+        ("kairos", "quiet_hours"): "hours",
+        ("kairos", "sources"): "subset",
+        ("night", "enabled"): (True, False),
+        ("brief", "city"): "text",
+        ("quick", "enabled"): (True, False),
+        ("quick", "hotkey"): "hotkey",
+        ("quick", "region_hotkey"): "hotkey",
+        ("quick", "clipboard_hotkey"): "hotkey",
+        ("hud", "enabled"): (True, False),
+        ("hud", "mode"): ("auto", "all", "game", "quiet"),
+        ("hud", "monitor"): (0, 1, 2),
+        ("hud", "opacity"): (0.6, 0.75, 0.92, 1.0),
+        ("hud", "hotkey"): "hotkey",
+        ("hud", "mode_hotkey"): "hotkey",
+        ("hud", "history_hotkey"): "hotkey",
+        ("timeline", "enabled"): (True, False),
+        ("timeline", "every"): (15, 30, 60, 120),
+        ("timeline", "keep_days"): (7, 30, 90),
     }
     # Numbers that may also be a value of your own (Settings, #1095): any whole number in this range
     ASSISTANT_RANGES = {
         ("agent", "turn_token_budget"): (10_000, 20_000_000),
         ("agent", "max_steps"): (10, 2000),
         ("agent", "session_max_steps"): (20, 10_000),
+        ("notify", "reply_min_seconds"): (1, 600),
+        ("notify", "phone_away_minutes"): (1, 240),
         ("greeting", "away_minutes"): (5, 1440),
+        ("kairos", "daily_wakes"): (1, 200),
+        ("kairos", "daily_tokens"): (10_000, 20_000_000),
+        ("timeline", "every"): (5, 3600),
+        ("timeline", "keep_days"): (1, 365),
     }
 
     def assistant_values(self) -> dict[str, Any]:
@@ -1966,24 +2013,38 @@ class AppState:
         return {"ok": True, **self.kairos_view()}
 
     def assistant_set(self, section: str, key: str, value: Any) -> bool:
+        from alice.app import setting_kinds
         from alice.config import set_config_value
 
         allowed = self.ASSISTANT_SETTINGS.get((section, key))
-        if allowed is None or isinstance(value, bool) != isinstance(allowed[0], bool):
+        if allowed is None:
             return False
-        span = self.ASSISTANT_RANGES.get((section, key))
-        own = span is not None and type(value) is int and span[0] <= value <= span[1]
-        if value not in allowed and not own:
-            return False
+        if isinstance(allowed, str):
+            value = setting_kinds.check(allowed, value, setting_kinds.CHOICES.get((section, key), ()))
+            if value is None:
+                return False
+        else:
+            if isinstance(value, bool) != isinstance(allowed[0], bool):
+                return False
+            span = self.ASSISTANT_RANGES.get((section, key))
+            own = span is not None and type(value) is int and span[0] <= value <= span[1]
+            if value not in allowed and not own:
+                return False
+            if isinstance(allowed[0], float):
+                value = float(value)  # the page's 1 is the volume 1.0; config.toml keeps the kind it had
         self.cfg.data.setdefault(section, {})[key] = value
         set_config_value(section, key, value)
         return True
 
     def assistant_refusal(self, section: str, key: str, value: Any) -> str:
         """Why assistant_set refused this value, in words the Settings window shows (#1145)."""
+        from alice.app import setting_kinds
+
         allowed = self.ASSISTANT_SETTINGS.get((section, key))
         if allowed is None:
             return _("unknown setting: {name}", name=f"{section}.{key}")
+        if isinstance(allowed, str):
+            return setting_kinds.refusal(allowed, setting_kinds.CHOICES.get((section, key), ()))
         if isinstance(allowed[0], bool):
             return _("this setting is on or off")
         span = self.ASSISTANT_RANGES.get((section, key))

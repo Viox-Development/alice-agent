@@ -40,6 +40,11 @@ To add a new OpenAI-compatible provider, write `base_url`, `api_key_env`, `visio
 `[providers.<name>]`. Keys and providers can also be added from Connections → Model keys and accounts in the app
 ([keys.md](keys.md)).
 
+Most everyday settings are also in the app's Settings window, which writes them to this file. The running core picks
+up a change to KAIROS, notifications and quiet hours, the night review, the morning summary's city, effort per job and
+the background tasks' permission mode on its next tick (a file that no longer parses is left alone until it does). The voice, the HUD, the quick bar and the screen text timeline read their
+settings when the core starts: restart the core after changing them (Settings → System → Core).
+
 ## Instructions and notes
 
 - An `ALICE.md` (or `CLAUDE.md` / `AGENTS.md`) in the project folder is read as that project's instructions;

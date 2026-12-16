@@ -79,7 +79,8 @@ def test_every_range_belongs_to_a_number_setting_and_holds_its_presets():
         assert all(p == 0 or low <= p <= high for p in presets), (section, key)
 
 
-PAGE = (STATIC / "settings-alice.js").read_text(encoding="utf-8")
+# every settings page: the numbers are on the page they belong to (notifications, KAIROS, the core)
+PAGE = "\n".join(p.read_text(encoding="utf-8") for p in sorted(STATIC.glob("settings-*.js")))
 KIT = (STATIC / "settings.js").read_text(encoding="utf-8")
 
 
@@ -89,6 +90,10 @@ def test_the_page_offers_the_same_ranges_as_the_server():
         m = re.search(rf'sxOwn\(\w+, "{section}", "{key}", .*?\]\], (\d+), (\d+), (\d+)\)', PAGE, re.S)
         assert m, key
         assert (int(m.group(2)), int(m.group(3))) == (low, high), key
+        # every preset the page offers is one the server takes
+        presets = re.findall(r'\["(\d+)", ', m.group(0))
+        allowed = AppState.ASSISTANT_SETTINGS[(section, key)]
+        assert presets and all(int(x) in allowed for x in presets), key
 
 
 NODE = shutil.which("node")
@@ -163,8 +168,11 @@ def test_kairos_codes_are_put_in_words():
         assert code in wake, code
     block = PAGE[PAGE.index("function kairosBlock(") : PAGE.index("SX_DRAW.kairos = async")]
     for field in ("k.core_running", "k.running", "k.last", "k.daily_wakes", "k.daily_tokens", 'r.reason === "off"',
-                  "k.sources", "k.forced"):
+                  "k.forced"):
         assert field in block, field
+    # where it looks is a switch per source now, saved in [kairos] sources (#1158)
+    page = PAGE[PAGE.index("SX_DRAW.kairos = async") : PAGE.index("SX_DRAW.permissions = async")]
+    assert 'sxSubset(v, "kairos", "sources"' in page
 
 
 @pytest.mark.skipif(NODE is None, reason="needs node")
