@@ -205,6 +205,50 @@ def load_feeds(path: Path | None = None) -> tuple[list[Feed], list[str]]:
     return out, errors
 
 
+def set_feed_enabled(name: str, on: bool, path: Path | None = None) -> None:
+    """Turn one feed on or off in feeds.toml (Settings → Rules and tasks, #1158). The file is the user's, with their
+    comments, so only that feed's `enabled` line changes (or one is added under its name); the result is read back
+    and nothing is written unless it says what was asked. Raises ValueError when it can't."""
+    p = path or feeds_path()
+    text = p.read_bytes().decode("utf-8-sig")  # bytes: read_text would fold the file's CRLF line ends into LF
+    lines = text.splitlines(keepends=True)
+    heads = [i for i, line in enumerate(lines) if line.lstrip().startswith("[")] + [len(lines)]
+
+    def key(line: str) -> tuple[str, str]:
+        k, sep, v = line.partition("=")
+        return (k.strip(), v.split("#", 1)[0].strip().strip("\"'")) if sep else ("", "")
+
+    start = end = -1
+    for n, i in enumerate(heads[:-1]):
+        # a feed's own keys sit between its [[feed]] and the next table ([feed.when] or the next feed)
+        if lines[i].strip() == "[[feed]]" and ("name", name) in (key(x) for x in lines[i + 1 : heads[n + 1]]):
+            start, end = i, heads[n + 1]
+            break
+    if start < 0:
+        raise ValueError(_("no such feed"))
+    value = "true" if on else "false"
+    nl = "\r\n" if "\r\n" in text else "\n"
+    for j in range(start + 1, end):
+        if key(lines[j])[0] == "enabled":
+            lines[j] = f"enabled = {value}{nl}"
+            break
+    else:
+        at = next(j for j in range(start + 1, end) if key(lines[j])[0] == "name")
+        if not lines[at].endswith(("\n", "\r")):
+            lines[at] += nl
+        lines.insert(at + 1, f"enabled = {value}{nl}")
+    new = "".join(lines)
+    try:
+        raws = tomllib.loads(new).get("feed") or []
+    except tomllib.TOMLDecodeError as e:
+        raise ValueError(_("could not change {name}: {error}", name=p.name, error=e)) from e
+    if [bool(r.get("enabled", True)) for r in raws if isinstance(r, dict) and r.get("name") == name] != [on]:
+        raise ValueError(_("could not change {name}: {error}", name=p.name, error=_("no such feed")))
+    tmp = p.with_suffix(".toml.tmp")
+    tmp.write_bytes(new.encode("utf-8"))
+    tmp.replace(p)
+
+
 def _read_state() -> dict[str, Any]:
     try:
         data = json.loads(state_path().read_text(encoding="utf-8"))
