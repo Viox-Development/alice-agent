@@ -1,0 +1,105 @@
+// Screenshots of the Settings window (desktop) and the More screen (phone), in light and dark, for checking a design
+// change by eye. Run scripts/ui_shots_server.py first and pass its URL:
+//   node scripts/ui_shots.mjs "http://127.0.0.1:PORT/?t=TOKEN" out/
+// Needs playwright-core and an installed Chrome (CI: ubuntu-latest has one). Not part of the test suite.
+import { chromium } from "playwright-core";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const [url, out = "ui-shots"] = process.argv.slice(2);
+if (!url) { console.error("usage: node scripts/ui_shots.mjs URL [outdir]"); process.exit(2); }
+mkdirSync(out, { recursive: true });
+const u = new URL(url);
+const token = u.searchParams.get("t");
+const base = u.origin;
+const TABS = (process.env.SHOTS_TABS || "general,models,voice,tools,assistant,keys,auto,notes,logs,connect,apikeys,account,health,system,setup,usage").split(",");
+const THEMES = ["light", "dark"];
+const errors = [];
+
+const browser = await chromium.launch({ channel: process.env.SHOTS_CHANNEL || "chrome" });
+
+async function setTheme(page, theme) {
+  await page.evaluate((t) => {
+    try { localStorage.setItem("alice-theme", t); } catch (e) { /* ignore */ }
+    document.documentElement.dataset.theme = t;
+    document.documentElement.dataset.mode = t;
+  }, theme);
+  await page.waitForTimeout(150);
+}
+
+// A scrolling box is shot once per screenful, so a long page is seen whole.
+async function shotScroll(page, sel, name) {
+  const files = [];
+  const h = await page.evaluate((s) => { const n = document.querySelector(s); return n ? [n.scrollHeight, n.clientHeight] : [0, 0]; }, sel);
+  const [total, view] = h;
+  const steps = view ? Math.min(6, Math.max(1, Math.ceil(total / Math.max(1, view - 80)))) : 1;
+  for (let i = 0; i < steps; i++) {
+    await page.evaluate(([s, y]) => { const n = document.querySelector(s); if (n) n.scrollTop = y; }, [sel, i * Math.max(1, view - 80)]);
+    await page.waitForTimeout(120);
+    const f = join(out, `${name}${steps > 1 ? "-" + (i + 1) : ""}.png`);
+    await page.screenshot({ path: f });
+    files.push(f);
+  }
+  return files;
+}
+
+async function desktop() {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, reducedMotion: "reduce" });
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => errors.push(`desktop: ${e.message}`));
+  page.on("console", (m) => { if (m.type() === "error") errors.push(`desktop console: ${m.text()}`); });
+  await page.goto(`${base}/?desktop&t=${token}`, { waitUntil: "networkidle" });
+  await page.waitForFunction(() => typeof showSettings === "function");
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    for (const tab of TABS) {
+      try {
+        await page.evaluate((t) => showSettings(t), tab);
+        await page.waitForTimeout(500);
+        const box = (await page.$("#setRows")) ? "#setRows" : "#pageView";
+        await shotScroll(page, box, `desktop-${theme}-${tab}`);
+      } catch (e) { errors.push(`desktop ${theme} ${tab}: ${e.message}`); }
+    }
+  }
+  await ctx.close();
+}
+
+async function phone() {
+  const ctx = await browser.newContext({
+    viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, reducedMotion: "reduce",
+    userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36",
+  });
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => errors.push(`phone: ${e.message}`));
+  await page.goto(`${base}/m?t=${token}`, { waitUntil: "networkidle" });
+  await page.waitForFunction(() => typeof show === "function");
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    try {
+      await page.evaluate(() => show("more"));
+      await page.waitForTimeout(700);
+      const box = (await page.$("#v-more .scroll")) ? "#v-more .scroll" : "#v-more";
+      await shotScroll(page, box, `phone-${theme}-more`);
+      // the pages More opens, one by one (each is a global function of the phone page)
+      for (const fn of (process.env.SHOTS_PHONE_PAGES || "openAutomations,openNotes,openHealth,openPhoneSettings").split(",")) {
+        const ok = await page.evaluate((f) => { if (typeof window[f] !== "function") return false; window[f](); return true; }, fn);
+        if (!ok) continue;
+        await page.waitForTimeout(700);
+        const sub = (await page.$("#v-more .page.push:last-child .scroll")) ? "#v-more .page.push:last-child .scroll" : "#v-more";
+        await shotScroll(page, sub, `phone-${theme}-more-${fn}`);
+        await page.evaluate(() => { if (typeof popAll === "function") popAll("more"); });
+        await page.waitForTimeout(300);
+      }
+    } catch (e) { errors.push(`phone ${theme}: ${e.message}`); }
+  }
+  await ctx.close();
+}
+
+try {
+  await desktop();
+  await phone();
+} finally {
+  await browser.close();
+  writeFileSync(join(out, "errors.txt"), errors.join("\n") + "\n");
+  console.log(errors.length ? errors.join("\n") : "no page errors");
+}
