@@ -191,9 +191,16 @@ class ChatListPusher:
         self._last_written = 0.0
         self._last_sig = ""
         self._last_host = ""
+        # tick() and forget() never overlap: a pass that was writing when the user signed out would otherwise put
+        # the list back right after forget() removed it, and no device would ever remove it again.
+        self._lock = threading.Lock()
 
     def tick(self, io: items.VaultIO, device: str, name: str) -> bool:
         """Write the list if it changed and MIN_INTERVAL has passed. Returns True when it wrote."""
+        with self._lock:
+            return self._tick(io, device, name)
+
+    def _tick(self, io: items.VaultIO, device: str, name: str) -> bool:
         from alice import hosts
 
         now = self.clock()
@@ -214,5 +221,7 @@ class ChatListPusher:
         """Remove this PC's list (on sign-out)."""
         from alice import hosts
 
-        items.remove(io, item_name(hosts.this_host()))
-        self._last_sig = ""
+        with self._lock:
+            # reset first: after signing in again the list is written at the next tick even if nothing changed
+            self._last_written, self._last_sig, self._last_host = 0.0, "", ""
+            items.remove(io, item_name(hosts.this_host()))

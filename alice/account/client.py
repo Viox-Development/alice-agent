@@ -305,6 +305,7 @@ class AccountClient:
                 self._request("POST", "/v1/signout", {})
         finally:
             self._tokens = {}
+            self._held = None
             self._save()
 
     # ---------------------------------------------------------------------------------------------------- devices

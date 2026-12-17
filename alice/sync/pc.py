@@ -40,7 +40,9 @@ class PcSync:
                  running: Callable[[], list[str]] | None = None):
         self.client = client
         self.clock = clock
-        self.chats = chats.ChatListPusher(clock, running)
+        # the core's job (no clock or running list given) uses the pusher forget() resets; tests get their own
+        default = running is None and clock is time.time
+        self.chats = PUSHER if default else chats.ChatListPusher(clock, running)
         self._thread: threading.Thread | None = None
         self._last = 0.0
         self._errors: dict[str, float] = {}
@@ -81,6 +83,11 @@ class PcSync:
             self._error("pass", e)
 
 
+# The pusher the core's sync job uses, shared with forget(): signing out waits for a pass that is writing, and resets
+# what the job last wrote, so the list is written again after the next sign-in.
+PUSHER = chats.ChatListPusher()
+
+
 def forget(client: Any) -> None:
     """Before signing out: remove what only this PC keeps up to date (its chat list)."""
-    chats.ChatListPusher().forget(items.ClientIO(client, "devices"))
+    PUSHER.forget(items.ClientIO(client, "devices"))

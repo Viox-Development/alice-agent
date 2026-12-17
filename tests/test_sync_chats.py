@@ -161,6 +161,30 @@ def test_the_list_is_written_on_change_and_at_most_every_30_seconds(server, tmp_
     assert len(chats.read_all(io)[0]["chats"]) == 3
 
 
+def test_after_sign_out_the_list_is_written_again_at_the_next_sign_in(server, tmp_path):
+    sign_up(server, tmp_path)
+    io = items.MemoryIO("devices")
+    pusher = chats.ChatListPusher(server.clock)
+    save_chat("20261217-170000-aaaa", "bir")
+    assert pusher.tick(io, "d", "pc")
+    pusher.forget(io)  # signing out removes the list
+    assert chats.read_all(io) == []
+    assert pusher.tick(io, "d", "pc")  # nothing changed since, but the list is gone: written again at once
+    assert len(chats.read_all(io)) == 1
+
+
+def test_the_newest_chat_is_picked_by_time_within_one_second():
+    import os
+    import time
+
+    sess.save("20261217-170000-zzzz", [{"role": "user", "content": "eski"}], tmp_cwd := Path("."))
+    sess.save("20261217-170000-aaaa", [{"role": "user", "content": "yeni"}], tmp_cwd)
+    old = sess.sessions_dir() / "20261217-170000-zzzz.json"
+    os.utime(old, (time.time() - 10, time.time() - 10))
+    assert sess.load()[0] == "20261217-170000-aaaa"
+    assert sess.list_sessions()[0][0] == "20261217-170000-aaaa"
+
+
 def test_a_list_that_names_another_host_is_dropped():
     io = items.MemoryIO("devices")
     items.write_json(io, "chats.pc:aaaaaaaaaaaa", {"v": 1, "host": "pc:bbbbbbbbbbbb", "chats": [{"id": "x"}]})
