@@ -65,7 +65,9 @@ def test_a_failed_resume_status_raises():
 @pytest.mark.skipif(sys.platform != "win32", reason="Job Objects are Windows-only")
 def test_real_child_is_in_the_job_and_runs(tmp_path):
     import ctypes
-    from ctypes import wintypes as w
+    import ctypes.wintypes
+
+    w = ctypes.wintypes
 
     out = tmp_path / "ran.txt"
     proc = procgroup.popen([sys.executable, "-c", f"open({str(out)!r}, 'w').write('ok')"],

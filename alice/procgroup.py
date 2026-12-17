@@ -28,15 +28,16 @@ KILL_ON_JOB_CLOSE = 0x2000
 DIE_ON_UNHANDLED_EXCEPTION = 0x400
 BREAKAWAY_OK = 0x800
 
-_job: int | None = None
 _lock = threading.Lock()
-_failed = False
+# The job handle once made; "failed" once Windows refused, so it isn't asked again for every helper.
+_state: dict[str, Any] = {"job": None, "failed": False}
 
 
 def _kernel32():
     import ctypes
-    from ctypes import wintypes as w
+    import ctypes.wintypes
 
+    w = ctypes.wintypes
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.CreateJobObjectW.restype = w.HANDLE
     k.CreateJobObjectW.argtypes = [ctypes.c_void_p, w.LPCWSTR]
@@ -48,14 +49,15 @@ def _kernel32():
 
 def job() -> int | None:
     """This process's ALICE job (made on first use); None off Windows or if Windows refused."""
-    global _job, _failed
-    if sys.platform != "win32" or _failed:
+    if sys.platform != "win32" or _state["failed"]:
         return None
     with _lock:
-        if _job is not None:
-            return _job
+        if _state["job"] is not None:
+            return _state["job"]
         import ctypes
-        from ctypes import wintypes as w
+        import ctypes.wintypes
+
+        w = ctypes.wintypes
 
         class Basic(ctypes.Structure):
             _fields_ = [("process_time", w.LARGE_INTEGER), ("job_time", w.LARGE_INTEGER), ("flags", w.DWORD),
@@ -71,20 +73,20 @@ def job() -> int | None:
             k = _kernel32()
             handle = k.CreateJobObjectW(None, None)  # unnamed: no other process can open it and change its rules
             if not handle:
-                _failed = True
+                _state["failed"] = True
                 return None
             info = Extended()
             # A helper may still start a program meant to outlive ALICE by asking for breakaway.
             info.basic.flags = KILL_ON_JOB_CLOSE | DIE_ON_UNHANDLED_EXCEPTION | BREAKAWAY_OK
             if not k.SetInformationJobObject(handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
                 k.CloseHandle(handle)
-                _failed = True
+                _state["failed"] = True
                 return None
         except (AttributeError, OSError):
-            _failed = True
+            _state["failed"] = True
             return None
-        _job = handle  # never closed: it goes when this process ends, and the helpers with it
-        return _job
+        _state["job"] = handle  # never closed: it goes when this process ends, and the helpers with it
+        return handle
 
 
 def _resume(handle: int) -> None:
