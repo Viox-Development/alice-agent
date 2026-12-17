@@ -48,7 +48,7 @@ async function setThinking(level) {
 async function setMode(mode) { applyStatus(await api("/api/mode", { mode, sid: S.sid })); }
 async function pinModel(ref, role = "brain") {
   await api("/api/model", { role, ref, sid: S.sid });
-  applyStatus(await api("/api/state"));
+  applyStatus(await api(stateUrl()));
   toast(ref === "reset" ? _("Automatic model choice") : _("Model pinned: {model}", { model: shortModel(ref) }));
 }
 async function hideModel(name, hidden, label) {
