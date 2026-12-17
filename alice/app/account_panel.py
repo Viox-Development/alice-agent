@@ -38,13 +38,57 @@ def _saved_url() -> str:
     return url if isinstance(url, str) else ""
 
 
+class _Holder:
+    """The panel's state. Panels without a test transport in one ALICE_HOME share one (shared()), so the app's page,
+    the gateway bridge and the core's sync job (alice/sync/pc.py) use one AccountClient: a refresh token works once,
+    and two clients refreshing it would end the PC's sign-in."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.client: cl.AccountClient | None = None
+        self.signup: tuple[str, bytes] | None = None  # (server URL, TOTP secret) between "totp" and "sign_up"
+
+
+_holders: dict[str, _Holder] = {}
+_holders_lock = threading.Lock()
+
+
+def _shared_holder() -> _Holder:
+    key = str(cl.session_file())
+    with _holders_lock:
+        return _holders.setdefault(key, _Holder())
+
+
+def shared() -> "AccountPanel":
+    """The panel this process's app page uses, for code outside the app (the core's sync job)."""
+    return AccountPanel()
+
+
 class AccountPanel:
     def __init__(self, transport: Any = None, clock: Any = None):
         self._transport = transport  # tests: url -> a callable that stands in for HTTP (see client.Transport)
         self._clock = clock
-        self._lock = threading.Lock()
-        self._client: cl.AccountClient | None = None
-        self._signup: tuple[str, bytes] | None = None  # (server URL, TOTP secret) between "totp" and "sign_up"
+        self._h = _Holder() if transport is not None or clock is not None else _shared_holder()
+
+    @property
+    def _lock(self) -> threading.Lock:
+        return self._h.lock
+
+    @property
+    def _client(self) -> cl.AccountClient | None:
+        return self._h.client
+
+    @_client.setter
+    def _client(self, value: cl.AccountClient | None) -> None:
+        self._h.client = value
+
+    @property
+    def _signup(self) -> tuple[str, bytes] | None:
+        return self._h.signup
+
+    @_signup.setter
+    def _signup(self, value: tuple[str, bytes] | None) -> None:
+        self._h.signup = value
 
     # ---------------------------------------------------------------------------------------------------- helpers
     def _make(self, url: str) -> cl.AccountClient:
@@ -169,8 +213,20 @@ class AccountPanel:
 
             gatewaybridge.set_enabled(d.get("on") is True)
             return {"enabled": gatewaybridge.enabled()}
+        if action == "chats":
+            from alice.sync import chats, items
+
+            lists = chats.read_all(items.ClientIO(self._need(), "devices"))
+            return {"pcs": [{k: p[k] for k in ("host", "name", "updated")} | {"count": len(p["chats"])} for p in lists],
+                    "chats": chats.merged(lists)}
         if action == "sign_out":
             c = self._need()
+            try:  # this PC's chat list goes with it (alice/sync/chats.py)
+                from alice.sync import pc
+
+                pc.forget(c)
+            except Exception:  # noqa: BLE001 - signing out must work even when the server can't be reached
+                pass
             c.sign_out()
             return {}
         raise cl.AccountClientError(_("Unknown action."))

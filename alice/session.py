@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -20,15 +21,20 @@ _issued: set[str] = set()
 _issued_lock = threading.Lock()
 
 
+_SUFFIX = "abcdefghijklmnopqrstuvwxyz0123456789"
+
+
 def new_session_id() -> str:
-    """Timestamp to the second. Chats opened in the same second (one running in the background while a new one
-    starts) get -2, -3 appended when needed, so they don't write to the same file."""
+    """Timestamp to the second and a random suffix: 20261217-170000-k3f9. The account's chat list (#1050) shows the
+    chats of every PC and of the cloud together, so an id must not be taken on another host that opened a chat in the
+    same second; the suffix makes that practically impossible, and a clash here (a chat running in the background while
+    a new one starts) just draws again. Ids still sort by time, and older ids (no suffix, or -2, -3) stay valid."""
     base = datetime.now().strftime("%Y%m%d-%H%M%S")
     with _issued_lock:
-        sid, n = base, 1
-        while sid in _issued or (sessions_dir() / f"{sid}.json").exists():
-            n += 1
-            sid = f"{base}-{n}"
+        while True:
+            sid = f"{base}-" + "".join(secrets.choice(_SUFFIX) for _ in range(4))
+            if sid not in _issued and not (sessions_dir() / f"{sid}.json").exists():
+                break
         _issued.add(sid)
     return sid
 

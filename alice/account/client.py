@@ -37,6 +37,9 @@ from alice.config import alice_home
 SESSION_VERSION = 1
 TIMEOUT = 30
 POLL_WAIT = 20  # seconds one gateway poll waits; under TIMEOUT
+MAX_ANSWER = 4 * api.MAX_BODY  # an answer may be larger than a request: a whole vault comes back from /items
+GET_BATCH = 2 * 1024 * 1024  # sealed bytes asked for in one /v1/vaults/get, well under the server's 3 MB
+KEY_TTL = 60.0  # seconds the opened vault keys are reused before they are fetched again
 LOOPBACK = api.LOOPBACK
 
 Transport = Callable[[str, str, dict[str, str], bytes], tuple[int, dict[str, Any]]]
@@ -100,9 +103,9 @@ def http_transport(base: str, timeout: float = TIMEOUT) -> Transport:
                                          headers={**headers, "Content-Type": "application/json"})
         try:
             with opener.open(request, timeout=timeout) as response:
-                status, raw = response.status, response.read(api.MAX_BODY + 1)
+                status, raw = response.status, response.read(MAX_ANSWER + 1)
         except urllib.error.HTTPError as e:
-            status, raw = e.code, e.read(api.MAX_BODY + 1)
+            status, raw = e.code, e.read(MAX_ANSWER + 1)
         except (urllib.error.URLError, OSError) as e:
             raise AccountClientError(f"Can't reach the account server: {getattr(e, 'reason', e)}") from None
         try:
@@ -135,6 +138,7 @@ class AccountClient:
         self._pin: tuple[int, str] | None = None  # (seq, head) of the device log this device last checked
         self._lock = threading.RLock()  # the PC's gateway bridge and its Account page share one client
         self._seen = ev.Seen()
+        self._held: tuple[float, dict[str, vault.VaultKey]] | None = None  # (when, keys) for put/get in a row
         self._load()
 
     # ------------------------------------------------------------------------------------------------ session file
@@ -459,31 +463,104 @@ class AccountClient:
                 held[n] = vault.unwrap(self.keys, self.account, n, int(v["generation"]), crypto.unb64(v["key"]))
         if not held:
             raise AccountClientError("This device can't open the vaults yet; approve it from another device first.")
+        self._held = (self._clock(), held)
         return held
 
-    def _key(self, name: str) -> vault.VaultKey:
+    def _key(self, name: str, fresh: bool = False) -> vault.VaultKey:
+        """The vault's key; the one opened in the last KEY_TTL seconds is reused, so syncing many items doesn't ask
+        the server for the keys before each one."""
         if name not in vault.VAULTS:
             raise AccountClientError(f"Unknown vault {name!r}.")
+        cached = self._held
+        if not fresh and cached is not None and 0 <= self._clock() - cached[0] < KEY_TTL and name in cached[1]:
+            return cached[1][name]
         key = self._vault_keys().get(name)
         if key is None:
             raise AccountClientError(f"This device can't open the {name} vault.")
         return key
 
+    def _open(self, name: str, stored: dict[str, Any]) -> dict[str, bytes]:
+        """Items as the server sent them, opened. An item under a newer generation than the cached key (another
+        device rotated the vault meanwhile) makes this fetch the key once more."""
+        key = self._key(name)
+        blobs = {k: crypto.unb64(v) for k, v in stored.items()}
+        if any(vault.item_generation(b) != key.generation for b in blobs.values() if len(b) >= 4):
+            key = self._key(name, fresh=True)
+        return {k: vault.open_item(key, self.account, k, b) for k, b in blobs.items()}
+
     def items(self, name: str) -> dict[str, bytes]:
         """Every item of a vault, opened."""
-        key = self._key(name)
-        stored = self._request("POST", "/v1/vaults/items", {"vault": name})["items"]
-        return {k: vault.open_item(key, self.account, k, crypto.unb64(v)) for k, v in stored.items()}
+        self._key(name)
+        return self._open(name, self._request("POST", "/v1/vaults/items", {"vault": name})["items"])
+
+    def list_items(self, name: str) -> dict[str, dict[str, Any]]:
+        """{item: {"size": sealed bytes, "updated": time, "by": device id}} of a vault, without the values. A server
+        without /v1/vaults/list sends the whole vault instead, and the sizes are taken from that."""
+        self._key(name)
+        try:
+            listed = self._request("POST", "/v1/vaults/list", {"vault": name})["items"]
+        except AccountClientError as e:
+            if e.status != 404:
+                raise
+            stored = self._request("POST", "/v1/vaults/items", {"vault": name})["items"]
+            return {k: {"size": len(crypto.unb64(v)), "updated": 0.0, "by": ""} for k, v in stored.items()}
+        return {str(k): {"size": int(v.get("size") or 0), "updated": float(v.get("updated") or 0),
+                         "by": str(v.get("by") or "")} for k, v in listed.items() if isinstance(v, dict)}
+
+    def get_items(self, name: str, names: list[str], sizes: dict[str, int] | None = None) -> dict[str, bytes]:
+        """Some items of a vault, opened; names that aren't there are left out. They are asked for in batches of
+        at most 64 names and about GET_BATCH sealed bytes (sizes: from list_items), so no answer gets too large."""
+        self._key(name)
+        wanted = [vault.check_name(n) for n in dict.fromkeys(names)]
+        out: dict[str, bytes] = {}
+        batch: list[str] = []
+        total = 0
+
+        def flush() -> bool:
+            if not batch:
+                return True
+            try:
+                got = self._request("POST", "/v1/vaults/get", {"vault": name, "names": list(batch)})["items"]
+            except AccountClientError as e:
+                if e.status != 404:
+                    raise
+                return False
+            out.update(self._open(name, got))
+            batch.clear()
+            return True
+
+        for n in wanted:
+            size = int((sizes or {}).get(n) or 0)
+            if batch and (len(batch) >= 64 or total + size > GET_BATCH):
+                if not flush():
+                    break
+                total = 0
+            batch.append(n)
+            total += size
+        else:
+            if flush():
+                return out
+        # an older server: one /items call has everything
+        everything = self.items(name)
+        return {n: everything[n] for n in wanted if n in everything}
 
     def get(self, name: str, item: str) -> bytes | None:
-        return self.items(name).get(item)
+        return self.get_items(name, [item]).get(item)
 
     def put(self, name: str, item: str, value: bytes) -> None:
         """Seal value here and store it in the vault. After a device was removed the server refuses writes to a vault
         until rotate() has moved it to its next key."""
-        key = self._key(name)
-        sealed = vault.seal_item(key, self.account, vault.check_name(item), value)
-        self._request("POST", "/v1/vaults/put", {"vault": name, "name": item, "data": crypto.b64(sealed)})
+        vault.check_name(item)
+        for fresh in (False, True):
+            key = self._key(name, fresh=fresh)
+            sealed = vault.seal_item(key, self.account, item, value)
+            try:
+                self._request("POST", "/v1/vaults/put", {"vault": name, "name": item, "data": crypto.b64(sealed)})
+                return
+            except AccountClientError as e:
+                # another device may have rotated the vault since the key was cached: once more with the current key
+                if fresh or e.status in (401, 403, 413) or self._vault_keys().get(name) == key:
+                    raise
 
     def delete(self, name: str, item: str) -> None:
         self._request("POST", "/v1/vaults/delete", {"vault": name, "name": vault.check_name(item)})
