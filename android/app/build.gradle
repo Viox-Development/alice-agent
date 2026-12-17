@@ -33,8 +33,13 @@ def bundlePhoneUi = tasks.register("bundlePhoneUi", BundlePhoneUi) {
     outputDir = layout.buildDirectory.dir("generated/phone-ui")
 }
 
-// Version: the run number in CI (each build installs over the previous one), 1 locally.
+// Version: the run number in CI (each build installs over the previous one), 1 locally. The name is ALICE's own
+// version (#1214): the release tag for a release build (v0.7.2 -> 0.7.2), else alice/__init__.py's with the build
+// number. The core's hello compares it with its min_app_version, and the update screen shows it.
 def ciBuild = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
+def coreVersion = (rootProject.file("../alice/__init__.py").text =~ /__version__\s*=\s*"([^"]+)"/)[0][1]
+def tag = System.getenv("TAG") ?: ""
+def appVersionName = tag ==~ /v\d+\.\d+\.\d+.*/ ? tag.substring(1) : "${coreVersion}-ci.${ciBuild}"
 
 android {
     namespace "com.hayatexe.alice"
@@ -46,7 +51,7 @@ android {
         // With 35 Android forces edge-to-edge drawing; 34, because the page doesn't handle the safe areas itself.
         targetSdk 34
         versionCode ciBuild
-        versionName "0.2.${ciBuild}"
+        versionName appVersionName
     }
 
     signingConfigs {
