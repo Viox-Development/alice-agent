@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 _RUN = r"""
 import runpy, sys, types
 from alice.app import host, window
-host.attach = lambda: URL
+tries = []
+host.attach = lambda: tries.append(1) or URL
 host.follow = lambda url: "watcher"
 opened = []
 window.open_window = lambda url, watch: opened.append(url)
@@ -34,6 +35,7 @@ except SystemExit as e:
 print("opened", opened)
 print("cli loaded", sys.modules.get("alice.cli") not in (None, fake))
 print("agent loaded", "alice.agent" in sys.modules)
+print("tries", len(tries))
 """
 
 
@@ -58,6 +60,16 @@ def test_without_the_core_the_full_command_line_sets_the_app_up(tmp_path):
     out = _run(tmp_path, "", ["app"], fake_cli=True)
     assert "FULL CLI" in out and "exit 7" in out
     assert "opened []" in out
+
+
+def test_the_command_line_does_not_try_the_core_a_second_time(tmp_path):
+    # the real alice.cli this time: attach fails once in __main__, app_cmd must not start and wait for the core again
+    code = _RUN.replace("URL", "''").replace("ARGS", "['app']").replace("FAKE", "False").replace(
+        "runpy.run_module", "import alice.cli; alice.cli.app_cmd = lambda argv: print('OLD WAY', alice.cli._attach_to_core()) or 0; runpy.run_module")
+    p = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                       env={**os.environ, "ALICE_HOME": str(tmp_path), "PYTHONUTF8": "1"}, timeout=120)
+    assert p.returncode == 0, p.stderr[-2000:]
+    assert "OLD WAY None" in p.stdout and "tries 1" in p.stdout
 
 
 def test_app_with_options_goes_through_the_command_line(tmp_path):
@@ -93,5 +105,6 @@ def test_under_pythonw_the_fallback_gets_the_real_streams_back(monkeypatch, tmp_
     monkeypatch.setattr(sys, "stdout", None)
     monkeypatch.setattr(sys, "stderr", None)
     monkeypatch.setattr(attach, "open_attached", lambda **k: None)
+    monkeypatch.setattr(attach, "TRIED", False)
     assert attach.main() is None
     assert sys.stdout is None and sys.stderr is None  # alice.cli.main sees pythonw and sets its own streams up

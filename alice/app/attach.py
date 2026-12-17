@@ -15,6 +15,10 @@ import traceback
 from collections.abc import Callable
 from typing import Any
 
+# Set by main() once it has tried: when the core couldn't serve the app, alice.cli doesn't try (start the core and wait
+# for it) a second time before it sets the app up in this process.
+TRIED = False
+
 
 def open_attached(load: Callable[[], Any] | None = None, echo: Callable[[str], None] | None = None) -> int | None:
     """Open the window on the core's app (starting the core if needed). None when that isn't possible: the caller
@@ -77,6 +81,8 @@ def main() -> int | None:
             print(line, flush=True)
         except (OSError, UnicodeEncodeError):
             pass  # a console that can't show it: the window still opens
+    global TRIED
+    TRIED = True
     try:
         rc = open_attached(echo=echo)
     except Exception:

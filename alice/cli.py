@@ -1026,9 +1026,11 @@ def _attach_to_core() -> int | None:
     """If app is open in core, open window to it (starting core if needed). Returns None if unavailable: app is set up
     in its own process as before. Closing window does not stop core; window closes when core stops. `python -m alice
     app` without options does the same from alice.app.attach without loading this module (#1175)."""
-    from alice.app.attach import open_attached
+    from alice.app import attach
 
-    return open_attached(load=load_config, echo=lambda url: console.print(
+    if attach.TRIED:  # `python -m alice app` already tried in this process (alice/__main__.py)
+        return None
+    return attach.open_attached(load=load_config, echo=lambda url: console.print(
         _("[bold magenta]ALICE[/] app (in the core): {url}", url=url)))
 
 
