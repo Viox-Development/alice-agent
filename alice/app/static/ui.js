@@ -76,9 +76,38 @@ function thinkOptions(st) {
 }
 function thinkLabel(st) {
   st = st || S.status;
+  if (st.thinking_modes) return thinkSummary(st);
   const k = st.thinking_effective || st.thinking;
   const table = st.thinking_kind === "binary" ? THINK_BINARY : THINK;
   return table[k] || THINK[k] || null;
+}
+// Thinking and effort are two settings: whether the model thinks, and how much it spends.
+const THINK_MODE = {
+  off: [_("Off"), _("Answers right away without thinking")],
+  auto: [_("Adaptive"), _("The model decides when to think")],
+  on: [_("On"), _("Thinks before answering")],
+  default: [_("Auto"), _("The model's own setting")],
+};
+// Is an effort sent with this mode? (On Claude effort also counts with thinking off.)
+function effortApplies(st) {
+  return (st.effort_levels || []).length > 0 && (st.thinking_mode !== "off" || !!st.effort_when_off);
+}
+// [label, description] of what the selected model really gets, e.g. "On · High".
+function thinkSummary(st) {
+  st = st || S.status;
+  const modes = st.thinking_modes || [], efforts = st.effort_levels || [];
+  if (!modes.length && !efforts.length) return [_("no thinking setting"), _("This model has no thinking setting")];
+  const parts = [], subs = [];
+  if (modes.length) {
+    const m = THINK_MODE[st.thinking_mode] || THINK_MODE.default;
+    parts.push(m[0]); subs.push(m[1]);
+  }
+  if (effortApplies(st) && st.effort && st.effort !== "default") {
+    const e = THINK[st.effort] || [st.effort, ""];
+    parts.push(e[0]); subs.push(e[1]);
+  }
+  if (!parts.length) parts.push(THINK.default[0]);
+  return [parts.join(" · "), subs.join(" · ") || THINK.default[1]];
 }
 const ULTRA_TEXT = _("For big jobs ALICE writes workflows: many agents work in parallel and check each other, at any effort. Uses a lot of quota; on until ALICE restarts");
 async function setUltracode(on) {
@@ -102,51 +131,74 @@ async function setThinking(level) {
   applyStatus(await api("/api/thinking", { level }));
   toast(_("Effort: {level}", { level: (thinkLabel() || THINK[level] || [level])[0] }));
 }
+// One axis at a time: { mode } or { effort }; the server keeps the other one.
+async function setThinkAxis(body) {
+  applyStatus(await api("/api/thinking", body));
+  toast(_("Thinking: {level}", { level: thinkSummary()[0] }));
+}
 
-/* Effort menu (as in Claude Code and Codex): one slider from fast to smart, with "Auto" below it. */
+/* Thinking menu: whether the model thinks (only the modes it supports), then the effort (a slider from fast to
+   smart, only the levels it accepts). A part the model has no choice for is not shown. */
 function thinkMenu() {
   openMenu($("#thinkBtn"), (m) => {
-    const opts = thinkOptions();
-    const cur = S.status.thinking_effective || S.status.thinking;
-    if (S.status.thinking_kind === "none") {
+    const st = S.status;
+    const modes = st.thinking_modes || [];
+    const steps = (st.effort_levels || []).filter((k) => k !== "default" && THINK[k]).map((k) => [k, THINK[k]]);
+    if (!modes.length && !steps.length) {
       m.appendChild(el("div", "menu-title", _("Effort")));
       m.appendChild(el("div", "menu-note", _("This model has no thinking setting; it works its own way.")));
       return ultraRow(m);
     }
-    const steps = opts.filter(([k]) => k !== "default");
-    if (S.status.thinking_kind === "binary" || steps.length < 3) {
-      m.appendChild(el("div", "menu-title", _("Effort")));
-      for (const [k, [label, sub]] of opts) menuItem(m, null, label, sub, () => setThinking(k), cur === k);
-      return ultraRow(m);
+    const stored = String(st.thinking || "default");
+    const [chosenMode, chosenEffort] = stored.includes("+") ? stored.split("+")
+      : (THINK_MODE[stored] && stored !== "default" ? [stored, "default"] : ["default", THINK[stored] ? stored : "default"]);
+    if (modes.length) {
+      m.appendChild(el("div", "menu-title", _("Thinking mode")));
+      for (const k of modes) {
+        const [label, sub] = THINK_MODE[k] || [k, ""];
+        const shown = k === "default" && THINK_MODE[st.thinking_mode] && st.thinking_mode !== "default"
+          ? _("Default ({value})", { value: THINK_MODE[st.thinking_mode][0] }) : label;
+        menuItem(m, null, shown, sub, () => setThinkAxis({ mode: k }), chosenMode === k);
+      }
     }
-    const at = steps.findIndex(([k]) => k === cur);
-    const box = el("div", "effort");
-    const head = el("div", "ef-head"), name = el("b"), desc = el("small", "ef-desc");
-    head.append(el("span", "", _("Effort")), name);
-    const track = el("div", "ef-track"), input = el("input");
-    input.type = "range"; input.min = 0; input.max = steps.length - 1; input.step = 1;
-    input.value = at < 0 ? Math.min(1, steps.length - 1) : at;
-    input.setAttribute("aria-label", _("Effort"));
-    const dots = el("div", "ef-dots");
-    steps.forEach(() => dots.appendChild(el("i")));
-    const show = (auto) => {
-      const [, [label, sub]] = steps[+input.value];
-      name.textContent = auto ? THINK.default[0] : label;
-      desc.textContent = auto ? THINK.default[1] : sub;
-      input.setAttribute("aria-valuetext", name.textContent);
-      box.style.setProperty("--at", (+input.value / (steps.length - 1)) * 100 + "%");
-      $$("i", dots).forEach((d, i) => d.classList.toggle("on", i <= +input.value));
-    };
-    input.addEventListener("input", () => show(false));
-    input.addEventListener("change", () => setThinking(steps[+input.value][0]));
-    track.append(dots, input);
-    const ends = el("div", "ef-ends");
-    ends.append(el("span", "", _("Faster")), el("span", "", _("Smarter")));
-    box.append(head, track, ends, desc);
-    m.appendChild(box);
-    show(cur === "default");
-    m.appendChild(el("div", "menu-sep"));
-    menuItem(m, null, THINK.default[0], THINK.default[1], () => setThinking("default"), cur === "default");
+    if (steps.length && effortApplies(st)) {
+      if (modes.length) m.appendChild(el("div", "menu-sep"));
+      const cur = st.effort || "default";
+      if (steps.length < 3) {
+        m.appendChild(el("div", "menu-title", _("Effort")));
+        for (const [k, [label, sub]] of steps) menuItem(m, null, label, sub, () => setThinkAxis({ effort: k }), cur === k);
+      } else {
+        const at = steps.findIndex(([k]) => k === cur);
+        const box = el("div", "effort");
+        const head = el("div", "ef-head"), name = el("b"), desc = el("small", "ef-desc");
+        head.append(el("span", "", _("Effort")), name);
+        const track = el("div", "ef-track"), input = el("input");
+        input.type = "range"; input.min = 0; input.max = steps.length - 1; input.step = 1;
+        input.value = at < 0 ? Math.min(1, steps.length - 1) : at;
+        input.setAttribute("aria-label", _("Effort"));
+        const dots = el("div", "ef-dots");
+        steps.forEach(() => dots.appendChild(el("i")));
+        const show = (auto) => {
+          const [, [label, sub]] = steps[+input.value];
+          name.textContent = auto ? THINK.default[0] : label;
+          desc.textContent = auto ? THINK.default[1] : sub;
+          input.setAttribute("aria-valuetext", name.textContent);
+          box.style.setProperty("--at", (+input.value / (steps.length - 1)) * 100 + "%");
+          $$("i", dots).forEach((d, i) => d.classList.toggle("on", i <= +input.value));
+        };
+        input.addEventListener("input", () => show(false));
+        input.addEventListener("change", () => setThinkAxis({ effort: steps[+input.value][0] }));
+        track.append(dots, input);
+        const ends = el("div", "ef-ends");
+        ends.append(el("span", "", _("Faster")), el("span", "", _("Smarter")));
+        box.append(head, track, ends, desc);
+        m.appendChild(box);
+        show(at < 0);
+      }
+      menuItem(m, null, THINK.default[0], THINK.default[1], () => setThinkAxis({ effort: "default" }), chosenEffort === "default");
+    } else if (steps.length) {
+      m.appendChild(el("div", "menu-note", _("Turn thinking on to choose an effort.")));
+    }
     ultraRow(m);
   }, "right");
 }
@@ -620,7 +672,7 @@ function renderPanel() {
     const kv = el("dl", "kv");
     const mins = Math.floor((Date.now() - S.started) / 60000);
     const { a, d, n } = changeTotals();
-    for (const [k, v] of [[_("Model"), st.model || _("none")], [_("Effort"), (THINK[st.thinking] || [st.thinking || "?"])[0]],
+    for (const [k, v] of [[_("Model"), st.model || _("none")], [_("Effort"), (thinkLabel(st) || [st.thinking || "?"])[0]],
       [_("Permission mode"), (MODES[st.mode] || [st.mode])[0]], [_("Decider"), st.decider || "-"], [_("Folder"), st.cwd || ""],
       [_("Git branch"), st.branch || "-"], [_("Session"), st.session || ""], [_("Open for"), mins < 1 ? _("under 1 min") : _("{m} min", { m: mins })],
       [_("Today"), _("{n} requests", { n: st.today_requests || 0 })], [_("Changes"), n ? _("{n} files", { n }) + ` +${a} −${d}` : _("none")]]) {

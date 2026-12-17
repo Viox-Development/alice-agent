@@ -20,9 +20,9 @@ def test_thinking_follows_api_format_not_provider_name():
     router, prov = _router("off")
     router.chat("brain", [{"role": "user", "content": "a"}], cache={"ttl": "1h", "mode": "write"})
     extra = prov.calls[-1]["extra"]
-    # Claude API rule: thinking cannot be switched off, "off" becomes the lowest effort (cliproxy's OpenAI endpoint
-    # would get "none" instead, which the Claude format does not know).
-    assert extra["reasoning_effort"] == "low"
+    # Claude API rule: "off" is thinking {"type": "disabled"}, not reasoning_effort "none" (what cliproxy's OpenAI
+    # endpoint gets, and which the Claude format does not know); no effort was chosen, so none is sent.
+    assert extra["thinking"] == {"type": "disabled"} and "reasoning_effort" not in extra
     assert extra["_cache_ttl"] == "1h" and extra["_cache_mode"] == "write"
 
 

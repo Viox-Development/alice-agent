@@ -515,18 +515,24 @@ def handle_slash(text: str, agent: Agent, router: Router, ctx: ToolContext, cfg:
                 router.role_overrides[role] = [ref]
         print_status(router)
     elif cmd == "/think":
-        from alice.providers.thinking import LEVELS
+        from alice.providers.thinking import LEVELS, valid
 
         if args and args[-1] == "ultracode":  # a switch, whatever the level
             router.ultracode = not router.ultracode
             console.print("Ultracode: " + (_("On") if router.ultracode else _("Off")))
-        elif args and args[-1] in LEVELS:
+        elif args and valid(args[-1]):  # a level, or thinking and effort apart: "on+high", "off+low", "auto"
+            from alice.providers import reasoning_caps
+            from alice.providers.thinking import chosen
+
             role = args[0] if len(args) >= 2 else "*"
-            router.thinking_overrides[role] = args[-1]
+            ref = router.first_available("brain" if role == "*" else role) or ""
+            # "/think high" on a model whose thinking is off by default means thinking on at high (as in the app).
+            router.thinking_overrides[role] = chosen(reasoning_caps.caps(router, ref), args[-1]) if ref else args[-1]
         roles = ["brain", "fast", "voice", "vision"]
         console.print(_("Thinking: {levels}", levels=", ".join(f"{r}={router.thinking_level(r)}" for r in roles))
                       + "  [dim]" + _("(to keep it, use {section} in config.toml; options: {options})",
-                                     section=escape("[thinking]"), options=" | ".join(LEVELS)) + "[/]")
+                                     section=escape("[thinking]"), options=" | ".join(LEVELS)
+                                     + " | on+high | auto+low ...") + "[/]")
     elif cmd == "/usage":
         print_usage(router)
     elif cmd == "/tools":

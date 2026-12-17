@@ -266,16 +266,16 @@ def test_ultracode_prepares_the_providers_model_list_in_the_background(state, mo
 def test_thinking_levels_of_a_claude_style_endpoint_and_of_a_model_that_refused_them(state, monkeypatch):
     from alice.providers import thinking
 
-    asked = []
-    real = thinking.levels_for
-    monkeypatch.setattr(thinking, "levels_for", lambda provider, model: asked.append(provider) or real(provider, model))
     state.chat.router.role_overrides["brain"] = ["a:m"]
     monkeypatch.setattr(state.chat.router.providers_cfg["a"], "kind", "anthropic", raising=False)
-    state._thinking_options()
-    assert asked == ["anthropic"]
+    opts = state._thinking_options()
+    claude = thinking.static_caps("anthropic", "m")
+    assert opts["thinking_levels"] == thinking.legacy_levels(claude)[0]
+    assert opts["thinking_modes"] == ["default", "off", "auto"] and opts["effort_when_off"] is True
     monkeypatch.setattr(state.router, "no_thinking", {"a:m"}, raising=False)
     opts = state._thinking_options()
     assert opts["thinking_levels"] == ["default"] and opts["thinking_kind"] == "none"
+    assert opts["thinking_modes"] == [] and opts["effort_levels"] == []
 
 
 # -- workflows -------------------------------------------------------------------------------------------------

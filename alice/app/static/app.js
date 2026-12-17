@@ -1207,7 +1207,8 @@ function applyStatus(s) {
       const ultra = !!merged.ultracode;
       $("#thinkLabel").textContent = (merged.thinking_kind === "none" ? (ultra ? "" : _("no thinking setting")) : lab[0])
         + (ultra ? (merged.thinking_kind === "none" ? "" : " · ") + "Ultracode" : "");
-      $("#thinkIcon").innerHTML = (merged.thinking_effective || st.thinking) === "off" ? IC.bolt : IC.brain;
+      const off = merged.thinking_modes ? merged.thinking_mode === "off" : (merged.thinking_effective || st.thinking) === "off";
+      $("#thinkIcon").innerHTML = off ? IC.bolt : IC.brain;
       $("#thinkBtn").title = merged.thinking_kind === "none" ? _("This model has no thinking setting")
         : _("Thinking: {level}", { level: lab[1] });
       $("#thinkBtn").classList.toggle("dim", merged.thinking_kind === "none" && !ultra);

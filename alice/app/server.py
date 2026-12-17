@@ -1959,20 +1959,33 @@ class AppState:
         return out
 
     def _thinking_options(self) -> dict[str, Any]:
-        """Thinking levels supported by the selected (or last responding) brain model: menu only displays these."""
-        from alice.providers import thinking
+        """Thinking modes and effort levels the selected (or last responding) brain model really accepts, detected
+        per model (alice/providers/reasoning_caps.py): the menus only show these. thinking_levels / thinking_kind /
+        thinking_effective are the older single-axis view (phone app, settings page)."""
+        from alice.providers import reasoning_caps, thinking
 
-        ref = ((self.chat.router.role_overrides.get("brain") or [None])[0] or self.chat.router.last_ref.get("brain")
-               or self.chat.router.first_available("brain") or "")
-        provider, _sep, model = ref.partition(":")
-        pc = self.chat.router.providers_cfg.get(provider)
-        if pc is not None and getattr(pc, "kind", "") == "anthropic":
-            provider = "anthropic"  # same levels as the Claude API (e.g. cliproxy's native Claude endpoint)
-        levels, kind = thinking.levels_for(provider, model) if ref else (list(thinking.LEVELS), "graded")
+        router = self.chat.router
+        ref = ((router.role_overrides.get("brain") or [None])[0] or router.last_ref.get("brain")
+               or router.first_available("brain") or "")
+        value = router.thinking_level("brain")
+        if not ref:
+            levels, kind = list(thinking.LEVELS), "graded"
+            return {"thinking_levels": levels, "thinking_kind": kind, "thinking_effective": thinking.fit(value, levels),
+                    "thinking_modes": ["default", *thinking.MODES], "effort_levels": ["default", *thinking.EFFORTS],
+                    "thinking_mode": thinking.split(value)[0], "effort": thinking.split(value)[1],
+                    "effort_when_off": True}
+        caps = reasoning_caps.caps(router, ref)  # never waits: a detection it starts shows up on the next status
         if ref in getattr(self.router, "no_thinking", set()):
-            levels, kind = ["default"], "none"  # model rejected the setting (learned at runtime)
-        return {"thinking_levels": levels, "thinking_kind": kind,
-                "thinking_effective": thinking.fit(self.chat.router.thinking_level("brain"), levels)}
+            caps = thinking.ReasoningCaps(source="rejected")  # model rejected the setting (learned at runtime)
+        levels, kind = thinking.legacy_levels(caps)
+        mode, effort = thinking.resolve(caps, value)
+        legacy = "off" if mode == "off" and "off" in levels else (effort or ("high" if mode == "on" else "default"))
+        info = reasoning_caps.describe(caps)
+        return {"thinking_levels": levels, "thinking_kind": kind, "thinking_effective": thinking.fit(legacy, levels),
+                "thinking_modes": info["modes"], "effort_levels": info["efforts"],
+                # What is sent ("default" = nothing, the model's own); the stored choice is "thinking".
+                "thinking_mode": mode or "default", "effort": effort or "default",
+                "effort_when_off": info["effort_when_off"], "thinking_source": info["source"]}
 
     # ----------------------------------------------------------------- connections
     def connections(self) -> dict[str, Any]:
@@ -4666,7 +4679,7 @@ def make_handler(state: AppState):
                     state.publish_status()
                     return self._json({"ok": True, **state.status()})
                 if p == "/api/thinking":
-                    from alice.providers.thinking import LEVELS
+                    from alice.providers import thinking
 
                     level = str(d.get("level", ""))
                     sid = str(d.get("sid") or "")
@@ -4674,11 +4687,29 @@ def make_handler(state: AppState):
                         state.set_ultracode(True, sid)
                         state.publish_status()
                         return self._json({"ok": True, **state.status()})
-                    if level not in LEVELS:
-                        return self._json({"ok": False, "error": _("level: {levels}", levels=" | ".join(LEVELS))}, 400)
+                    mode, effort = d.get("mode"), d.get("effort")  # the two menus send one axis at a time
+                    if level and not thinking.valid(level) or mode is not None and mode not in (
+                            "default", *thinking.MODES) or effort is not None and effort not in (
+                            "default", *thinking.EFFORTS):
+                        return self._json({"ok": False, "error": _("level: {levels}", levels=" | ".join(
+                            thinking.LEVELS))}, 400)
                     # The chats the two devices show (not the default for new chats: that is [thinking] brain).
                     for c in state.setting_chats(sid):
-                        c.router.thinking_overrides["brain"] = level
+                        if level:
+                            value = level
+                            if level in thinking.EFFORTS:
+                                # A single-axis menu (phone app) picked an effort: see thinking.chosen.
+                                from alice.providers import reasoning_caps
+
+                                ref = ((c.router.role_overrides.get("brain") or [None])[0]
+                                       or c.router.last_ref.get("brain") or c.router.first_available("brain") or "")
+                                if ref:
+                                    value = thinking.chosen(reasoning_caps.caps(c.router, ref), level)
+                        else:
+                            m0, e0 = thinking.split(c.router.thinking_level("brain"))
+                            value = thinking.join(str(mode) if mode is not None else m0,
+                                                  str(effort) if effort is not None else e0)
+                        c.router.thinking_overrides["brain"] = value
                         c.save()
                     state.publish_status()
                     return self._json({"ok": True, **state.status()})

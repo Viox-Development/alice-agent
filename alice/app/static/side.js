@@ -359,7 +359,7 @@ function ldContextPage() {
   const mins = Math.floor((Date.now() - S.started) / 60000);
   const { a, d, n } = changeTotals();
   const dl = el("dl", "ld-facts");
-  for (const [k, v, mono] of [[_("Model"), st.model || _("none"), !!st.model], [_("Effort"), (THINK[st.thinking] || [st.thinking || "?"])[0]],
+  for (const [k, v, mono] of [[_("Model"), st.model || _("none"), !!st.model], [_("Effort"), (thinkLabel(st) || [st.thinking || "?"])[0]],
     [_("Permission mode"), (MODES[st.mode] || [st.mode])[0]], [_("Decider"), st.decider || _("none")], [_("Folder"), st.cwd || "", true],
     [_("Git branch"), st.branch || _("none"), true], [_("Session"), st.session || "", true],
     [_("Open for"), mins < 1 ? _("under 1 min") : _("{m} min", { m: mins })],
