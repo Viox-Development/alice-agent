@@ -589,6 +589,10 @@ Works in a browser or Android WebView with Ed25519 and X25519 in WebCrypto, and 
       const answer = await this._request("POST", "/v1/signin", {
         name, password, totp_code: totpCode, device: this.keys.public.toDict(), device_name: this.name, kind: this.kind,
       }, { auth: false });
+      return this._acceptSignIn(answer);
+    }
+
+    async _acceptSignIn(answer) {
       if (answer.account !== this.account) this._pin = null;
       this.account = answer.account;
       this.state = answer.device.state;

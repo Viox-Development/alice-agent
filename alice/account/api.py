@@ -17,12 +17,15 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from alice.account import crypto, passwords, store, vault
+from alice.account import crypto, passkey_page, passwords, store, vault
 from alice.account import envelope as ev
 from alice.account import gateway as gw
 from alice.localhttp import LocalThreadingHTTPServer
+
+if TYPE_CHECKING:
+    from alice.account.passkeys import Passkeys
 
 MAX_BODY = 4 * 1024 * 1024
 MAX_GET_ITEMS = 64  # items per /v1/vaults/get
@@ -110,6 +113,7 @@ class AccountAPI:
         self._seen: dict[bytes, float] = {}  # proofs already used, until they are too old to be accepted anyway
         self._signups: dict[str, list[float]] = {}
         self._lock = threading.Lock()
+        self.passkeys: Passkeys | None = None  # set by passkeys.enable() when the server has a public_host
 
     # -------------------------------------------------------------------------------------------------- plumbing
 
@@ -135,7 +139,10 @@ class AccountAPI:
             return Response(400, {"error": "Bad request."})
 
     def _routes(self) -> dict[tuple[str, str], Callable[..., dict[str, Any]]]:
+        from alice.account import passkeys
+
         return {
+            **passkeys.routes(self),
             ("GET", "/v1/server"): self._server,
             ("POST", "/v1/totp"): self._new_totp,
             ("POST", "/v1/signup"): self._signup,
@@ -396,6 +403,8 @@ def _handler(api: AccountAPI, trust_proxy: bool) -> type[BaseHTTPRequestHandler]
         sys_version = ""
 
         def _run(self) -> None:
+            if self.command == "GET" and api.passkeys and passkey_page.serve(self, api.passkeys):
+                return
             length = int(self.headers.get("Content-Length") or 0)
             if length > MAX_BODY:
                 self._send(Response(413, {"error": "The request is too large."}))

@@ -17,6 +17,7 @@ dependencies = [
     "pypdf>=4",
     "pillow>=10",
     "cryptography>=44",  # ALICE account: device keys, signatures, vaults (alice/account)
+    "webauthn>=2.7,<4",  # passkeys: WebAuthn verification on the account server (py_webauthn)
     "keyring>=24; sys_platform != 'win32'",  # keeps this device's private keys in the OS keyring
     # Windows screen reading (OCR): always ships with ALICE (reflex and screen tasks read the text on screen)
     "winrt-Windows.Media.Ocr>=2; sys_platform == 'win32'",

@@ -772,6 +772,22 @@ async function sxAccount(page) {
       ], { mono: false, dot: x.state === "pending" || odd ? "warn" : "ok" }));
   }
   await sxAccountSecrets(page);
+  const pk = await acctAct("passkeys");
+  if (pk.ok && pk.available) {
+    const ps = sxSection(page, _("Passkeys"), _("Sign in with your phone's or computer's screen lock instead of a password and a code. A new device still needs approval from one you already have."));
+    for (const k of pk.passkeys || []) {
+      const when = new Date(k.created * 1000).toLocaleDateString();
+      ps.appendChild(sxItem(_("Passkey {id}", { id: String(k.id).slice(0, 8) }),
+        _("added {date}", { date: when }) + (k.last_used ? " · " + _("last used {date}", { date: new Date(k.last_used * 1000).toLocaleDateString() }) : "") + (k.synced ? " · " + _("synced") : ""), [
+          sxBtn(_("Remove"), async () => {
+            if (!(await confirmDialog(_("Remove this passkey?"), _("It can't sign in any more. Your devices stay as they are."), _("Remove")))) return;
+            const a = await acctAct("remove_passkey", { id: k.id });
+            if (a.ok) sxRedraw();
+          }, "d"),
+        ], { mono: false, dot: "ok" }));
+    }
+    ps.appendChild(sxLine(_("Add a passkey"), _("Open this address in the browser on your phone or computer, sign in there and choose Add a passkey."), sxCode(pk.page)));
+  }
   sxSection(page, _("Recovery")).appendChild(sxLine(_("Recovery code"), _("Lost it, or someone else saw it? Make a new one."), sxBtn(_("New recovery code"), async () => {
     if (!(await confirmDialog(_("Make a new recovery code?"), _("The old code stops working at once."), _("Make a new one")))) return;
     const a = await acctAct("new_recovery");

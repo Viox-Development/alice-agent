@@ -1,0 +1,8 @@
+body { color: var(--at-text); background: var(--at-surface); font: var(--at-fs-body) var(--at-font); }
+main { max-width: 30rem; margin: 8vh auto; padding: var(--at-s-4); }
+main [hidden] { display: none; }
+header, section, details, form, label, #keys { margin-block: var(--at-s-4); }
+label { display: grid; gap: var(--at-s-2); }
+summary { cursor: pointer; }
+#approval { display: block; margin-block: var(--at-s-3); white-space: pre-line; }
+#status { color: var(--at-red); }

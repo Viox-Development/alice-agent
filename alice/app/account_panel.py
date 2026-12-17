@@ -191,6 +191,13 @@ class AccountPanel:
                      "fingerprint": x.get("fingerprint", ""), "last_seen": x.get("last_seen"),
                      "this": x["id"] == own} for x in c.devices()]
             return {"devices": rows, "account_fingerprint": c.account_fingerprint()}
+        if action == "passkeys":
+            c = self._need()
+            keys = c.passkeys()
+            return {"available": keys is not None, "passkeys": keys or [], "page": c.url.rstrip("/") + "/passkeys"}
+        if action == "remove_passkey":
+            self._need().remove_passkey(text("id"))
+            return {}
         if action == "signins":
             return {"signins": self._need().sign_ins()}
         if action == "approve":

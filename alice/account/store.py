@@ -323,28 +323,32 @@ class AccountStore:
                 " WHERE id = ?",
                 (step, rehash, account),
             )
-            known = db.execute("SELECT account, state FROM devices WHERE id = ?", (device.device_id,)).fetchone()
-            if known is None:
-                self._insert_device(db, account, device, device_name, kind, "pending", None, now)
-            elif known[0] != account or known[1] == "revoked":
-                raise _ForeignDevice
-            db.execute("UPDATE devices SET last_seen = ? WHERE id = ?", (now, device.device_id))
-            tokens = self._issue(db, account, device.device_id, secrets.token_hex(16), now)
-            self._log(db, now, account, device.device_id, "password", True, address)
+            return self._admit(db, account, device, device_name, kind, address, now, "password")
+
+    def _admit(self, db, account, device, device_name, kind, address, now, method):
+        """Both strong sign-in methods enter here, inside the transaction that accepted the factor."""
+        known = db.execute("SELECT account, state, sign, box FROM devices WHERE id = ?", (device.device_id,)).fetchone()
+        if known is None:
+            self._insert_device(db, account, device, device_name, kind, "pending", None, now)
+        elif known[0] != account or known[1] == "revoked" or known[2:] != (device.sign, device.box):
+            raise _ForeignDevice
+        db.execute("UPDATE devices SET last_seen = ? WHERE id = ?", (now, device.device_id))
+        tokens = self._issue(db, account, device.device_id, secrets.token_hex(16), now)
+        self._log(db, now, account, device.device_id, method, True, address)
         return account, self._device(device.device_id), tokens
 
-    def _failed(self, account: str | None, device: str, address: str, now: float) -> None:
+    def _failed(self, account: str | None, device: str, address: str, now: float, method: str = "password") -> None:
         with self._tx() as db:
             if account is not None:
                 failures = db.execute("SELECT failures FROM accounts WHERE id = ?", (account,)).fetchone()[0] + 1
                 locked = 0.0
                 if failures >= LOCK_AFTER:
-                    locked = now + min(LOCK_MAX, LOCK_FIRST * 2 ** (failures - LOCK_AFTER))
+                    locked = now + min(LOCK_MAX, LOCK_FIRST * 2 ** min(10, failures - LOCK_AFTER))
                 db.execute(
                     "UPDATE accounts SET failures = ?, locked_until = MAX(locked_until, ?) WHERE id = ?",
                     (failures, locked, account),
                 )
-            self._log(db, now, account, device, "password", False, address)
+            self._log(db, now, account, device, method, False, address)
 
     def sign_ins(self, account: str, limit: int = 50) -> list[SignIn]:
         """The account's sign-ins, newest first, failed ones included: the app shows them."""
