@@ -37,6 +37,7 @@ ATTACH_WAIT = 60.0    # s: timeout waiting for the app server to be ready after 
 
 
 OPEN_WINDOW_ENV = "ALICE_OPEN_WINDOW"  # set for a core that should open the window as soon as the app is ready
+REPLACE_WINDOW_ENV = "ALICE_REPLACE_WINDOW"  # pid of the previous core's window, ended once ours has started
 REQUEST_ACK_WAIT = 6.0                # s: how long `alice app` waits for the core to take its request
 
 
@@ -298,6 +299,16 @@ def failed_path() -> Path:
     return alice_home() / "open-window.failed"
 
 
+def own_url() -> str:
+    """The app address only if this process published it (a restarting core must not open a window on the address
+    the previous core left behind)."""
+    try:
+        data = json.loads(info_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return str(data.get("url") or "") if isinstance(data, dict) and data.get("pid") == os.getpid() else ""
+
+
 def _owns_windows() -> bool:
     """Does the running core open the window itself (it says so in app.json)?"""
     try:
@@ -346,6 +357,10 @@ class WindowOwner:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._want = os.environ.pop(OPEN_WINDOW_ENV, "") == "1"  # not inherited by the window or a later restart
+        try:
+            self._replace = int(os.environ.pop(REPLACE_WINDOW_ENV, "") or 0)
+        except ValueError:
+            self._replace = 0
 
     def start(self) -> "WindowOwner":
         global OWNER
@@ -369,6 +384,8 @@ class WindowOwner:
         with self._lock:
             from alice import winident
 
+            if self._replace:
+                return self._open_replacing()
             if self.alive():
                 pid = self.proc.pid
                 if not winident.focus_window("ALICE", owner=lambda p: p == pid):
@@ -381,20 +398,40 @@ class WindowOwner:
             if not read_url():
                 self._want = True  # the app isn't up yet: open as soon as it is
                 return True
-            import subprocess
+            return self._spawn()
 
-            popen = self._popen or subprocess.Popen
-            from alice import runtime
+    def _open_replacing(self) -> bool:
+        """After an update restart: open our window, then end the previous core's (it followed us here)."""
+        if not own_url():
+            self._want = True  # our app isn't published yet
+            return True
+        old, self._replace = self._replace, 0
+        ok = self._spawn()
+        if ok and same_home_window(old):
+            try:
+                import psutil
 
-            # ALICE.exe first; if it can't start (an antivirus took the copy, it was just remade), plain pythonw
-            for argv in (window_argv(), [str(runtime.python()), "-m", "alice", "app", "--child"]):
-                try:
-                    self.proc = popen(argv, cwd=str(Path.home()), stdin=subprocess.DEVNULL,
-                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    return True
-                except OSError:
-                    continue
-            return False
+                psutil.Process(old).terminate()
+            except Exception:  # noqa: BLE001 - already gone
+                pass
+        return ok
+
+    def _spawn(self) -> bool:
+        """Start the window process: ALICE.exe first; if it can't start (an antivirus took the copy, it was just
+        remade), plain pythonw."""
+        import subprocess
+
+        from alice import runtime
+
+        popen = self._popen or subprocess.Popen
+        for argv in (window_argv(), [str(runtime.python()), "-m", "alice", "app", "--child"]):
+            try:
+                self.proc = popen(argv, cwd=str(Path.home()), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL)
+                return True
+            except OSError:
+                continue
+        return False
 
     def close(self) -> bool:
         """End the window (a core restarting for an update; the new core opens a new one). True if one was open."""
@@ -421,7 +458,7 @@ class WindowOwner:
         try:
             req.replace(taken)  # claim it; `alice app` waits until we answer
         except OSError:
-            if self._want and read_url():
+            if self._want and own_url():
                 self._want = False
                 self.open()
             return

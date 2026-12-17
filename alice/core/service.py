@@ -772,19 +772,19 @@ class Core:
         self.store.add_event("core", _("The core is restarting with the new version"), topic="core")
         mark_restarting()  # keep the open window from closing; it moves to the new core's address
         env = {"ALICE_RESTARTED": "1"}
-        # The window is this core's child (#1198): once the new core has started, it goes with this core and the new
-        # core opens a new one, so the window stays in the core's process tree instead of under a dead parent. If the
-        # new core can't start, the window stays and follows as before.
+        # The window is this core's child (#1198): the new core opens a new one under itself and only then ends this
+        # one, so the window stays in the core's process tree. If the new core never comes up, this window stays,
+        # follows as before and can revive it.
         owner = host.OWNER
         if owner is not None and owner.alive():
             env[host.OPEN_WINDOW_ENV] = "1"
+            env[host.REPLACE_WINDOW_ENV] = str(owner.proc.pid)
         release_lock()
         try:
             state_path().unlink()
         except OSError:
             pass  # already gone
-        updater.restart([sys.executable, "-m", "alice", *sys.argv[1:]], env=env,
-                        spawned=owner.close if owner is not None else None)
+        updater.restart([sys.executable, "-m", "alice", *sys.argv[1:]], env=env)
 
     def _task_notify(self, title: str, body: str, severity: str = "info", kind: str = "task") -> None:
         """A task's notification: desktop toast + event. Approvals are warnings, so the phone app's poller pushes

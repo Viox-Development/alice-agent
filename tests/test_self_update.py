@@ -278,7 +278,7 @@ def test_cekirdek_yeniden_baslarken_kilidi_birakir(core, monkeypatch):
 
     service.acquire_lock()
     seen = {}
-    monkeypatch.setattr(updater, "restart", lambda argv, env=None, delay=0.3, spawned=None: seen.update(
+    monkeypatch.setattr(updater, "restart", lambda argv, env=None, delay=0.3: seen.update(
         lock_free=not (service.alice_home() / "core.pid").exists(), env=env, argv=argv))
     core._restart_process()
     assert seen["lock_free"] and seen["env"] == {"ALICE_RESTARTED": "1"}

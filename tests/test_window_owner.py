@@ -160,7 +160,7 @@ def test_start_detached_passes_the_window_request(monkeypatch, tmp_path):
     assert seen[1][1]["env"][host.OPEN_WINDOW_ENV] == "1"
 
 
-def test_a_restart_closes_the_window_and_the_new_core_reopens_it(monkeypatch):
+def test_a_restart_hands_the_window_over_to_the_new_core(monkeypatch):
     from alice import updater
     from alice.core import service
 
@@ -169,30 +169,33 @@ def test_a_restart_closes_the_window_and_the_new_core_reopens_it(monkeypatch):
     owner.open()
     monkeypatch.setattr(host, "OWNER", owner)
     restarted = []
-
-    def restart(argv, env=None, spawned=None, **k):
-        restarted.append(env)
-        assert not owner.proc.terminated  # the window stays until the new core has started
-        spawned()
-
-    monkeypatch.setattr(updater, "restart", restart)
-    core = SimpleNamespace(store=SimpleNamespace(add_event=lambda *a, **k: None))
-    service.Core._restart_process(core)  # type: ignore[arg-type]
-    assert owner.proc.terminated
-    assert restarted == [{"ALICE_RESTARTED": "1", host.OPEN_WINDOW_ENV: "1"}]
-
-
-def test_if_the_new_core_cannot_start_the_window_stays(monkeypatch):
-    from alice import updater
-    from alice.core import service
-
-    _publish()
-    owner, _started = _owner(monkeypatch)
-    owner.open()
-    monkeypatch.setattr(host, "OWNER", owner)
-    monkeypatch.setattr(updater, "restart", lambda argv, env=None, spawned=None, **k: None)  # Popen failed
+    monkeypatch.setattr(updater, "restart", lambda argv, env=None, **k: restarted.append(env))
     service.Core._restart_process(SimpleNamespace(store=SimpleNamespace(add_event=lambda *a, **k: None)))  # type: ignore[arg-type]
+    # this core doesn't end its window: the new one does, once its own window started (if it never comes up, the
+    # old window stays and can revive it)
     assert not owner.proc.terminated
+    assert restarted == [{"ALICE_RESTARTED": "1", host.OPEN_WINDOW_ENV: "1", host.REPLACE_WINDOW_ENV: "4242"}]
+
+
+def test_the_new_core_opens_its_window_then_ends_the_old_one(monkeypatch):
+    import psutil
+
+    monkeypatch.setenv(host.OPEN_WINDOW_ENV, "1")
+    monkeypatch.setenv(host.REPLACE_WINDOW_ENV, "777")
+    owner, started = _owner(monkeypatch)
+    assert os.environ.get(host.REPLACE_WINDOW_ENV) is None
+    ended = []
+    monkeypatch.setattr(host, "same_home_window", lambda pid: pid == 777)
+    monkeypatch.setattr(psutil, "Process", lambda pid: SimpleNamespace(terminate=lambda: ended.append(pid)))
+    _publish(url="http://old/")  # still the previous core's address (another pid)
+    host.info_path().write_text(json.dumps({"url": "http://old/", "pid": 1, "window_owner": True}))
+    owner._step()
+    assert started == [] and ended == []  # not on the old address
+    _publish()  # ours now
+    owner._step()
+    assert len(started) == 1 and ended == [777]
+    owner._step()
+    assert len(started) == 1  # once
 
 
 def test_a_restart_without_a_window_opens_none(monkeypatch):
