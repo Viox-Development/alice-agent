@@ -114,3 +114,45 @@ def test_ensure_in_a_venv_makes_working_launchers_and_remakes_them_for_a_new_pyt
     (scripts / winlauncher.STAMP).write_text(stamp.replace('"version": [', '"version": [0, '))  # Python updated
     assert real_path("core") is None  # stale until remade
     assert real_ensure(check=False) == made and real_path("core") is not None
+
+
+def test_a_failed_rebuild_points_the_shortcuts_back_at_pythonw(monkeypatch, tmp_path):
+    venv = tmp_path / "venv"
+    scripts = venv / "Scripts"
+    scripts.mkdir(parents=True)
+    src = tmp_path / "base"
+    src.mkdir()
+    (src / "pythonw.exe").write_bytes(b"MZ")
+    monkeypatch.setattr(winlauncher.sys, "platform", "win32")
+    monkeypatch.setattr(winlauncher.sys, "prefix", str(venv))
+    monkeypatch.setattr(winlauncher.sys, "base_prefix", str(src))
+    monkeypatch.setattr(winlauncher, "brand", lambda p, d, icon=None, original="": None)
+    monkeypatch.setattr(winlauncher, "_starts", lambda p: False)  # e.g. an antivirus blocks the new copies
+    restored = []
+    monkeypatch.setattr(winlauncher, "restore_shortcuts", lambda: restored.append(1))
+    monkeypatch.setattr(winlauncher, "_folder_lock", lambda folder: _NoLock())
+    assert winlauncher._ensure(check=True) == {}
+    assert not (scripts / "ALICE.exe").exists() and restored == [1]
+
+
+class _NoLock:
+    def __enter__(self):
+        return True
+
+    def __exit__(self, *a):
+        return None
+
+
+def test_the_restart_uses_a_current_launcher_or_the_real_python(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from alice import updater
+    from alice.core import service
+
+    (tmp_path / "pythonw.exe").write_text("")
+    monkeypatch.setattr(service.sys, "executable", str(tmp_path / "alice-core.exe"))
+    seen = []
+    monkeypatch.setattr(updater, "restart", lambda argv, env=None, **k: seen.append(argv[0]))
+    core = SimpleNamespace(store=SimpleNamespace(add_event=lambda *a, **k: None))
+    service.Core._restart_process(core)  # type: ignore[arg-type]
+    assert seen == [str(tmp_path / "pythonw.exe")]  # the copy is stale for this Python (path() is None): real one

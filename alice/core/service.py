@@ -784,7 +784,11 @@ class Core:
             state_path().unlink()
         except OSError:
             pass  # already gone
-        updater.restart([sys.executable, "-m", "alice", *sys.argv[1:]], env=env)
+        from alice import winlauncher
+
+        # alice-core.exe when it is current for this Python, else the real pythonw (never a stale copy)
+        exe = winlauncher.exe("core", winlauncher.real_python(sys.executable))
+        updater.restart([str(exe), "-m", "alice", *sys.argv[1:]], env=env)
 
     def _task_notify(self, title: str, body: str, severity: str = "info", kind: str = "task") -> None:
         """A task's notification: desktop toast + event. Approvals are warnings, so the phone app's poller pushes

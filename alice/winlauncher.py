@@ -175,6 +175,7 @@ def _ensure(check: bool) -> dict[str, Path]:
             made[role] = dest
         if check and not all(_starts(p) for p in made.values()):
             remove(folder)
+            restore_shortcuts()  # shortcuts pointed at the launchers would start nothing now
             return {}
         (folder / STAMP).write_text(json.dumps(want), encoding="utf-8")
         return made
@@ -280,6 +281,36 @@ def retarget_shortcuts() -> bool:
     except OSError:
         pass  # done again next start; harmless
     return True
+
+
+def restore_shortcuts() -> None:
+    """Point ALICE's shortcuts that start one of our launchers back at pythonw.exe (the launchers are gone)."""
+    from alice import winident
+    from alice.core import service
+
+    pyw = target_dir() / "pythonw.exe"
+    if not pyw.is_file():
+        pyw = base_dir() / "pythonw.exe"
+    links = [*winident.shortcut_paths(), service.autostart_path()]
+    ours = sorted(str(target_dir() / n).lower() for n, _d in ROLES.values())
+
+    def q(x: object) -> str:
+        return "'" + str(x).replace("'", "''") + "'"
+
+    script = "$w=New-Object -ComObject WScript.Shell;" + "".join(
+        f"if(Test-Path -LiteralPath {q(lnk)}){{$s=$w.CreateShortcut({q(lnk)});"
+        f"if(@({','.join(q(o) for o in ours)}) -contains $s.TargetPath.ToLower()){{$s.TargetPath={q(pyw)};$s.Save()}}}};"
+        for lnk in links)
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
+                       timeout=60)
+        winident.stamp_shortcut([lnk for lnk in links if lnk.name == "ALICE.lnk" and lnk.is_file()])
+    except (OSError, subprocess.SubprocessError):
+        pass  # nothing more to do; the next successful ensure points them at the launchers again
+    try:
+        _marker().unlink()  # so a later successful ensure retargets them again
+    except OSError:
+        pass  # none
 
 
 # ------------------------------------------------------------------ resources

@@ -299,6 +299,15 @@ def failed_path() -> Path:
     return alice_home() / "open-window.failed"
 
 
+def _tree_pids(pid: int) -> set[int]:
+    try:
+        import psutil
+
+        return {pid, *(c.pid for c in psutil.Process(pid).children(recursive=True))}
+    except Exception:  # noqa: BLE001 - gone or unreadable
+        return {pid}
+
+
 def own_url() -> str:
     """The app address only if this process published it (a restarting core must not open a window on the address
     the previous core left behind)."""
@@ -387,8 +396,8 @@ class WindowOwner:
             if self._replace:
                 return self._open_replacing()
             if self.alive():
-                pid = self.proc.pid
-                if not winident.focus_window("ALICE", owner=lambda p: p == pid):
+                pids = _tree_pids(self.proc.pid)  # pythonw in a venv is a redirector: the window is its child's
+                if not winident.focus_window("ALICE", owner=lambda p: p in pids):
                     winident.focus_window("ALICE", owner=same_home_window)  # still starting: nothing to focus yet
                 return True
             # A window this core didn't start: one that outlived a crashed core and restarted this one, or the window
