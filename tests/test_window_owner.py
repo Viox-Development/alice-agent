@@ -26,9 +26,9 @@ class _Proc:
         self.code = 1
 
 
-def _publish(url="http://127.0.0.1:9/?t=x"):
+def _publish(url="http://127.0.0.1:9/?t=x", owner=True):
     host.info_path().parent.mkdir(parents=True, exist_ok=True)
-    host.info_path().write_text(json.dumps({"url": url, "pid": os.getpid()}), encoding="utf-8")
+    host.info_path().write_text(json.dumps({"url": url, "pid": os.getpid(), "window_owner": owner}), encoding="utf-8")
 
 
 def _owner(monkeypatch, focused=None):
@@ -268,3 +268,23 @@ def test_focus_prefers_the_cores_own_window(monkeypatch):
     monkeypatch.setattr(winident, "focus_window", lambda title, owner=None: seen.append(owner(4321)) or True)
     owner.open()
     assert seen == [True]  # only the child's pid matches
+
+
+def test_an_old_core_is_not_asked_at_all(monkeypatch):
+    _publish(owner=False)  # app.json without the flag: a core from before #1198
+    t = time.monotonic()
+    assert host.request_window(wait=5) is False and time.monotonic() - t < 1
+    assert not host.window_request_path().exists()
+
+
+def test_a_request_taken_at_the_last_moment_counts(monkeypatch):
+    _publish()
+    real_sleep = time.sleep
+
+    def sleep(s):
+        host.window_request_path().unlink(missing_ok=True)  # the core takes it while we are about to give up
+        real_sleep(0)
+
+    monkeypatch.setattr(host.time, "sleep", sleep)
+    monkeypatch.setattr(host.time, "monotonic", iter([0.0, 0.0, 99.0, 99.0, 99.0]).__next__)
+    assert host.request_window(wait=1) is True

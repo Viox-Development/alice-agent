@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -208,7 +209,8 @@ class AppHost:
             if self.server is None or self._stopped:
                 return
             try:
-                info_path().write_text(json.dumps({"url": self.server.url, "pid": os.getpid()}), encoding="utf-8")
+                info_path().write_text(json.dumps({"url": self.server.url, "pid": os.getpid(),
+                                                   "window_owner": sys.platform == "win32"}), encoding="utf-8")
                 restarting_path().unlink(missing_ok=True)
             except OSError:
                 pass  # the window finds the server by port instead
@@ -244,8 +246,8 @@ class AppHost:
 def request_window(wait: float = REQUEST_ACK_WAIT) -> bool:
     """Ask the running core to open (or bring forward) the window. True once the core took the request; False if no
     core with an app is running, or it didn't answer (an older core): the caller then opens the window itself."""
-    if not read_url():
-        return False
+    if not read_url() or not _owns_windows():
+        return False  # no core, or one from before #1198 that would never answer: no 6 s wait for nothing
     req = window_request_path()
     try:
         req.write_text(str(os.getpid()), encoding="utf-8")
@@ -258,9 +260,19 @@ def request_window(wait: float = REQUEST_ACK_WAIT) -> bool:
         time.sleep(0.1)
     try:
         req.unlink()  # not taken: don't let a core started later open a second window from it
+    except FileNotFoundError:
+        return True  # taken just now: the core's window is on its way
     except OSError:
-        pass  # taken just now
+        pass  # can't tell: open it here
     return False
+
+
+def _owns_windows() -> bool:
+    """Does the running core open the window itself (it says so in app.json)?"""
+    try:
+        return bool(json.loads(info_path().read_text(encoding="utf-8")).get("window_owner"))
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def window_argv() -> list[str]:
