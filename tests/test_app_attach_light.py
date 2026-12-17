@@ -84,3 +84,14 @@ def test_open_attached_follows_the_config_and_falls_back(monkeypatch):
     seen = []
     assert attach.open_attached(load=lambda: SimpleNamespace(data={}), echo=seen.append) == 0
     assert opened == ["http://z/?t=1"] and seen == ["http://z/"]
+
+
+def test_under_pythonw_the_fallback_gets_the_real_streams_back(monkeypatch, tmp_path):
+    from alice.app import attach
+
+    monkeypatch.setenv("ALICE_HOME", str(tmp_path))
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    monkeypatch.setattr(attach, "open_attached", lambda **k: None)
+    assert attach.main() is None
+    assert sys.stdout is None and sys.stderr is None  # alice.cli.main sees pythonw and sets its own streams up

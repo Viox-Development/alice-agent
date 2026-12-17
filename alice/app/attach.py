@@ -60,13 +60,16 @@ def main() -> int | None:
     from alice.config import alice_home
     from alice.i18n import _
 
+    saved = (sys.stdout, sys.stderr)
+    opened = []
     if sys.stdout is None or sys.stderr is None:  # pythonw: as alice.cli.main, errors go to core.log
         try:
-            err = open(alice_home() / "core.log", "a", encoding="utf-8", buffering=1)
+            opened.append(open(alice_home() / "core.log", "a", encoding="utf-8", buffering=1))
         except OSError:
-            err = open(os.devnull, "w", encoding="utf-8")
-        sys.stderr = sys.stderr or err
-        sys.stdout = sys.stdout or open(os.devnull, "w", encoding="utf-8")
+            opened.append(open(os.devnull, "w", encoding="utf-8"))
+        opened.append(open(os.devnull, "w", encoding="utf-8"))
+        sys.stderr = sys.stderr or opened[0]
+        sys.stdout = sys.stdout or opened[1]
 
     def echo(url: str) -> None:
         line = re.sub(r"\[/?[^\]]*\]", "", _("[bold magenta]ALICE[/] app (in the core): {url}", url=url))
@@ -75,7 +78,12 @@ def main() -> int | None:
         except (OSError, UnicodeEncodeError):
             pass  # a console that can't show it: the window still opens
     try:
-        return open_attached(echo=echo)
+        rc = open_attached(echo=echo)
     except Exception:
         _log_error()
         raise
+    if rc is None:  # alice.cli.main sets the app up and does its own pythonw handling on the real streams
+        sys.stdout, sys.stderr = saved
+        for f in opened:
+            f.close()
+    return rc
