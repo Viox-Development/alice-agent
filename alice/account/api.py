@@ -17,6 +17,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from alice.account import crypto, passkey_page, passwords, store, vault
@@ -38,7 +39,8 @@ LOOPBACK = ("127.0.0.1", "::1", "localhost")
 @dataclass(frozen=True)
 class Response:
     status: int
-    body: dict[str, Any]
+    body: Any
+    stream: Any = None  # only signed cloud app events; closed by the HTTP writer
 
 
 class _Fail(Exception):
@@ -102,6 +104,8 @@ def _keys(body: dict) -> crypto.PublicKeys:
 
 
 class AccountAPI:
+    app_root: Path | None = None
+
     def __init__(self, accounts: store.AccountStore, server_keys: crypto.PublicKeys,
                  clock: Callable[[], float] = time.time, on_signup: Callable[[str], Any] | None = None,
                  gateway: gw.Gateway | None = None):
@@ -122,6 +126,16 @@ class AccountAPI:
         try:
             if len(body) > MAX_BODY:
                 raise _Fail(413, "The request is too large.")
+            if path.startswith("/v1/app/"):
+                account, device = self._approved(method, path, headers, body)
+                from alice.account.cloud_app import dispatch
+
+                token = headers["authorization"][7:]
+                try:
+                    return dispatch(self.app_root, account, method.upper(), path, body,
+                                    lambda: self.store.check_access(token) == (account, device.id))
+                except Exception:  # noqa: BLE001 - a bug in the chat bridge answers 500, never a dropped connection
+                    return Response(500, {"ok": False, "error": "Something went wrong on the server.", "code": "internal"})
             route = self._routes().get((method.upper(), path))
             if route is None:
                 raise _Fail(404, "Not found.")
@@ -416,6 +430,11 @@ def _handler(api: AccountAPI, trust_proxy: bool) -> type[BaseHTTPRequestHandler]
             self._send(api.handle(self.command, self.path, dict(self.headers.items()), body, address))
 
         def _send(self, response: Response) -> None:
+            if self.path.startswith("/v1/app/"):
+                from alice.account.cloud_app import write_response
+
+                write_response(self, response)
+                return
             data = json.dumps(response.body).encode()
             self.send_response(response.status)
             self.send_header("Content-Type", "application/json")

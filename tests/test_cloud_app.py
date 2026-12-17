@@ -1,0 +1,627 @@
+"""The signed phone chat API: a phone -> the account server (real HTTP) -> the account core's private listener -> a
+real Agent with a synthetic provider. No running ALICE, no accounts, no keys or network needed.
+
+  python -m pytest -q -p no:cacheprovider tests/test_cloud_app.py
+"""
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import socket
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from alice import cloud, hosts
+from alice.account import api, cloud_app, cloud_chat, crypto, device, passwords, serve
+from alice.config import Config, alice_home
+from alice.providers.openai_compat import ChatResult, ProviderError
+
+BASE = "/v1/app/api/v1/"
+
+
+class Phone:
+    """A device: its own keys and tokens, signing every request like alice.account.client does."""
+
+    def __init__(self, server):
+        self.server = server
+        self.keys = crypto.DeviceKeys.generate()
+        self.token = ""
+        self.account = ""
+
+    def signup(self, name, secret=None):
+        signup = secret is None
+        secret = secret or passwords.new_totp_secret()
+        step = int(time.time() // passwords.TOTP_STEP) + (0 if signup else 1)  # a code is good once: the next one
+        data = {"name": name, "password": "correct horse battery staple", "totp_code": passwords.totp_at(secret, step),
+                "kind": "phone", "device_name": "Test", "device": self.keys.public.to_dict()}
+        if signup:
+            data["totp_secret"] = crypto.b64(secret)
+        result = self.call("/v1/signup" if signup else "/v1/signin", data)
+        self.token, self.account = result["tokens"]["access"], result["account"]
+        return secret
+
+    def open(self, rest, data=None, *, signed=True, headers=None, token=True):
+        path = rest if rest.startswith("/") else BASE + rest
+        method, body = ("GET", b"") if data is None else ("POST", json.dumps(data).encode())
+        h = api.sign_request(self.keys, method, path, body) if signed else {}
+        if self.token and token:
+            h["Authorization"] = "Bearer " + self.token
+        h.update(headers or {})
+        conn = http.client.HTTPConnection(*self.server.server_address, timeout=10)
+        conn.request(method, path, body, h)
+        return conn, conn.getresponse(), path
+
+    def call(self, rest, data=None, expected=200, **kw):
+        conn, r, path = self.open(rest, data, **kw)
+        try:
+            body = r.read()
+            assert r.status == expected, (rest, r.status, body)
+            if path.startswith(BASE):
+                assert r.getheader("X-Alice-Api-Version") == "1" and r.getheader("Cache-Control") == "no-store"
+            return json.loads(body)
+        finally:
+            conn.close()
+
+    def events(self, rest="events"):
+        conn, r, _ = self.open(rest)
+        assert r.status == 200, r.read()
+        assert r.getheader("Content-Type").startswith("text/event-stream") and r.getheader("X-Accel-Buffering") == "no"
+        return Stream(conn, r)
+
+
+class Stream:
+    def __init__(self, conn, response):
+        self.conn, self.r = conn, response
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.conn.close()
+
+    def next(self):
+        """The next event; ": ping" keepalives are skipped."""
+        while True:
+            line = self.r.readline()
+            assert line, "the stream ended"
+            if line.startswith(b"data: "):
+                assert self.r.readline() == b"\n"
+                return json.loads(line[6:])
+            assert line == b": ping\n" and self.r.readline() == b"\n", line
+
+    def until(self, kind, limit=60):
+        seen = []
+        for _ in range(limit):
+            ev = self.next()
+            seen.append(ev)
+            if ev["type"] == kind:
+                return seen
+        raise AssertionError(f"no {kind} in {[e['type'] for e in seen]}")
+
+
+class Synthetic:
+    """A provider that answers by script: text, or a callable(model, messages, on_delta, cancel)."""
+
+    def __init__(self, state):
+        self.state = state
+
+    def chat_stream(self, model, messages, on_delta, cancel=None, **kw):
+        assert not kw.get("tools") or all(t["function"]["name"] in cloud_chat.TOOLS_WITHOUT_WORKSPACE
+                                          for t in kw["tools"])
+        self.state.prompts.append(messages)
+        last = messages[-1]["content"].split("\n\n[")[0]  # the app adds a time line to the message
+        if last in self.state.script:
+            return self.state.script[last](model, messages, on_delta, cancel)
+        on_delta("Hello ")
+        on_delta("world!")
+        return ChatResult({"role": "assistant", "content": "Hello world!"}, "test", model)
+
+    chat = chat_stream
+
+
+@pytest.fixture
+def app(tmp_path, monkeypatch):
+    root = alice_home()
+    assert tmp_path in root.parents or root.is_relative_to(Path(os.environ["ALICE_HOME"]))
+    monkeypatch.delenv("ALICE_KEY_FILE", raising=False)
+    monkeypatch.setattr(passwords, "MEMORY_KIB", 64)
+    monkeypatch.setattr(passwords, "ITERATIONS", 1)
+    monkeypatch.setattr(passwords, "LANES", 1)
+    monkeypatch.setattr(cloud_chat, "KEEPALIVE", 0.2)
+    # The Unix socket is tested on its own (test_listen_makes_the_unix_socket...): a test's folder is too deep for its
+    # 108-character path limit. Everything else runs over the loopback listener, the same protocol.
+    monkeypatch.setattr(cloud_app, "UNIX", False)
+    monkeypatch.setattr(cloud_app, "LIVE_CHECK", 0.0)
+    keys = {}
+    device.forget_cache()
+    account_api = serve.build(root, SimpleNamespace(name="fake", save=keys.__setitem__, load=keys.__getitem__))
+    server = api.make_server(account_api, port=0)
+    http_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    http_thread.start()
+    cfg = Config({"providers": {"test": {"base_url": "https://provider.invalid"}}, "roles": {"brain": ["test:fake"]},
+                  "agent": {"auto_models": False, "max_steps": 4}})
+    state = SimpleNamespace(prompts=[], script={}, cores={}, listeners=[], cfg=cfg, root=root, server=server)
+
+    def start(phone, config=None):
+        """The account's core: its chats and its private listener, as alice.account.cloud_chat.listen makes them."""
+        stop(phone)
+        home = cloud.add_account(phone.account, root)
+        chats = cloud_chat.Chats(phone.account, home, config or cfg, provider_factory=lambda pc: Synthetic(state))
+        listener = cloud_chat._bind(home, chats)
+        threading.Thread(target=listener.serve_forever, daemon=True).start()
+        state.cores[phone.account] = (chats, listener, home)
+        return chats
+
+    def stop(phone):
+        core = state.cores.pop(phone.account, None)
+        if core:
+            core[1].shutdown()
+            core[1].server_close()
+            core[0].close()
+            for name in (cloud_app.SOCKET_NAME, cloud_app.PORT_NAME):
+                (core[2] / name).unlink(missing_ok=True)
+
+    state.start, state.stop = start, stop
+    try:
+        yield state
+    finally:
+        for account in list(state.cores):
+            chats, listener, home = state.cores.pop(account)
+            listener.shutdown()
+            listener.server_close()
+            chats.close()
+        server.shutdown()
+        http_thread.join()
+        server.server_close()
+        account_api.store.close()
+        device.forget_cache()
+
+
+def turn(phone, sid, text, stream, mid=None):
+    mid = mid or str(uuid.uuid4())
+    assert phone.call("send", {"sid": sid, "text": text, "client_message_id": mid})["ok"]
+    return mid, stream.until("turn_done")
+
+
+# ---------------------------------------------------------------------------------------------------- the happy path
+def test_chat_end_to_end(app):
+    phone = Phone(app.server)
+    phone.signup("synthetic")
+    app.start(phone)
+    hello = phone.call("hello")
+    assert hello["host"] == "cloud" and hello["api_version"] == 1 and hello["min_app_version"]
+    assert phone.call("sessions") == []
+    made = phone.call("new", {"detached": True})
+    sid = made["sid"]
+    assert made["ok"] and made["session"] == sid and made["host"] == "cloud" and made["busy"] is False
+    assert phone.call("state?sid=" + sid)["session"] == sid
+    assert phone.call("history?brief=1&sid=" + sid) == []
+    assert phone.call("sessions") == []  # an empty chat isn't listed until it has a message
+
+    with phone.events("events?sid=" + sid) as stream:
+        first = stream.next()
+        assert first["type"] == "status" and first["session"] == sid
+        mid, seen = turn(phone, sid, "Merhaba", stream)
+    kinds = [e["type"] for e in seen]
+    assert kinds[:2] == ["user", "busy"] and seen[0]["text"] == "Merhaba" and seen[0]["client_message_id"] == mid
+    assert kinds.index("stream_start") < kinds.index("delta") < kinds.index("stream_end") < kinds.index("turn_done")
+    assert "".join(e["text"] for e in seen if e["type"] == "delta") == "Hello world!"
+    assert next(e for e in seen if e["type"] == "stream_end")["text"] == "Hello world!"
+    assert all(e["sid"] == sid for e in seen) and seen[-1]["outcome"] == "done"
+
+    # the history has the PC's shape: {type: user|assistant, text}
+    time.sleep(0.2)
+    history = phone.call("history?brief=1&sid=" + sid)
+    assert [(i["type"], i["text"]) for i in history] == [("user", "Merhaba"), ("assistant", "Hello world!")]
+    rows = phone.call("sessions")
+    assert [(r["id"], r["title"], r["host"]) for r in rows] == [(sid, "Merhaba", "cloud")] and rows[0]["updated"] > 0
+    opened = phone.call("resume", {"id": sid, "detached": True})
+    assert opened["ok"] and opened["sid"] == sid and opened["history"] == history and opened["session"] == sid
+    # the chat is a saved ALICE chat of host "cloud" in the account's home, not something of the server's
+    saved = json.loads((alice_home() / "sessions" / f"{sid}.json").read_text(encoding="utf-8"))
+    assert saved["account"] == phone.account and [m["role"] for m in saved["messages"]] == ["user", "assistant"]
+
+
+def test_a_second_message_sees_the_first(app):
+    phone = Phone(app.server)
+    phone.signup("conversation")
+    app.start(phone)
+    sid = phone.call("new", {})["sid"]
+    with phone.events() as stream:
+        stream.next()
+        turn(phone, sid, "one", stream)
+        turn(phone, sid, "two", stream)
+    roles = [(m["role"], m["content"].split("\n\n[")[0]) for m in app.prompts[-1][1:]]  # the app adds a time line
+    assert roles == [("user", "one"), ("assistant", "Hello world!"), ("user", "two")]
+    assert "no tools" not in str(app.prompts[-1][0])  # a real chat with the app's own system prompt
+
+
+def test_the_stream_streams(app):
+    """A reply's words reach the phone while the model is still writing, not when the turn ends."""
+    phone = Phone(app.server)
+    phone.signup("streaming")
+    app.start(phone)
+    sid = phone.call("new", {})["sid"]
+    release = threading.Event()
+
+    def slow(model, messages, on_delta, cancel):
+        on_delta("first ")
+        assert release.wait(10)
+        on_delta("second")
+        return ChatResult({"role": "assistant", "content": "first second"}, "test", model)
+
+    app.script["slow"] = slow
+    with phone.events("events?sid=" + sid) as stream:
+        stream.next()
+        phone.call("send", {"sid": sid, "text": "slow", "client_message_id": str(uuid.uuid4())})
+        seen = stream.until("delta")
+        assert seen[-1]["text"] == "first " and not release.is_set()
+        assert phone.call("state?sid=" + sid)["busy"] is True
+        release.set()
+        seen = stream.until("turn_done")
+        assert [e["text"] for e in seen if e["type"] == "delta"] == ["second"]
+        assert phone.call("state?sid=" + sid)["busy"] is False
+
+
+def test_send_is_idempotent(app):
+    phone = Phone(app.server)
+    phone.signup("idempotent")
+    app.start(phone)
+    sid = phone.call("new", {})["sid"]
+    mid = str(uuid.uuid4())
+    msg = {"sid": sid, "text": "once", "client_message_id": mid}
+    with phone.events() as stream:
+        stream.next()
+        with ThreadPoolExecutor(6) as pool:  # a flaky phone retrying at once
+            results = list(pool.map(lambda _: phone.call("send", msg), range(6)))
+        assert sum(not r["duplicate"] for r in results) == 1 and all(r["ok"] for r in results)
+        stream.until("turn_done")
+    assert phone.call("send", msg)["duplicate"]
+    phone.call("send", {**msg, "text": "changed"}, 409)  # an id is for one message
+    phone.call("send", {**msg, "sid": phone.call("new", {})["sid"]}, 409)
+    app.start(phone)  # the core restarts: the ledger is on disk, nothing runs again
+    assert phone.call("send", msg)["duplicate"]
+    time.sleep(0.3)
+    assert len(app.prompts) == 1
+    assert [i["text"] for i in phone.call("history?sid=" + sid)] == ["once", "Hello world!"]
+
+
+def test_messages_run_in_order_and_survive_a_restart(app):
+    phone = Phone(app.server)
+    phone.signup("ordered")
+    app.start(phone)
+    sid = phone.call("new", {})["sid"]
+    gate = threading.Event()
+    app.script["a"] = lambda model, m, on_delta, cancel: (gate.wait(10), ChatResult(
+        {"role": "assistant", "content": "A"}, "test", model))[1]
+    ids = [str(uuid.uuid4()) for _ in range(2)]
+    phone.call("send", {"sid": sid, "text": "a", "client_message_id": ids[0]})
+    deadline = time.time() + 10
+    while not app.prompts and time.time() < deadline:
+        time.sleep(0.02)
+    phone.call("send", {"sid": sid, "text": "b", "client_message_id": ids[1]})
+    queued = phone.call("history?sid=" + sid)
+    assert [i["text"] for i in queued if i["type"] == "user"] == ["a", "b"]  # both show, b as waiting
+    assert phone.call("state")["running"] == [sid]
+    gate.set()
+    deadline = time.time() + 10
+    while len(app.prompts) < 2 and time.time() < deadline:
+        time.sleep(0.05)
+    assert [p[-1]["content"].split("\n\n[")[0] for p in app.prompts] == ["a", "b"]
+
+
+def test_a_turn_cut_off_by_a_restart_is_not_run_twice(app):
+    phone = Phone(app.server)
+    phone.signup("restarted")
+    app.start(phone)
+    sid = phone.call("new", {})["sid"]
+    mid = str(uuid.uuid4())
+    started, hold = threading.Event(), threading.Event()
+
+    def hang(model, messages, on_delta, cancel):
+        started.set()
+        while not cancel() and not hold.wait(0.05):
+            pass
+        raise ProviderError("unreachable", "gone")
+
+    app.script["hang"] = hang
+    phone.call("send", {"sid": sid, "text": "hang", "client_message_id": mid})
+    assert started.wait(10)
+    app.stop(phone)  # the core goes away mid-turn
+    app.start(phone)
+    assert phone.call("send", {"sid": sid, "text": "hang", "client_message_id": mid})["duplicate"]
+    history = phone.call("history?sid=" + sid)
+    assert any(i["type"] == "info" and cloud_chat.INTERRUPTED in i["text"] for i in history)
+    assert len(app.prompts) == 1
+
+
+def test_stop(app):
+    phone = Phone(app.server)
+    phone.signup("stopper")
+    app.start(phone)
+    sid = phone.call("new", {})["sid"]
+    started = threading.Event()
+
+    def forever(model, messages, on_delta, cancel):
+        on_delta("thinking...")
+        started.set()
+        while not cancel():
+            time.sleep(0.02)
+        raise ProviderError("unreachable", "cancelled")
+
+    app.script["forever"] = forever
+    with phone.events() as stream:
+        stream.next()
+        phone.call("send", {"sid": sid, "text": "forever", "client_message_id": str(uuid.uuid4())})
+        assert started.wait(10)
+        phone.call("send", {"sid": sid, "text": "after", "client_message_id": str(uuid.uuid4())})
+        assert phone.call("stop", {"sid": sid}) == {"ok": True}
+        seen = stream.until("turn_done")
+        assert seen[-1]["outcome"] == "stopped"
+        time.sleep(0.3)
+    assert phone.call("state?sid=" + sid)["busy"] is False
+    assert len(app.prompts) == 1  # the waiting message was dropped, not run
+    phone.call("stop", {})  # nothing running is fine
+
+
+# ------------------------------------------------------------------------------------------------ models that fail
+def test_without_a_model_the_chat_says_so(app):
+    phone = Phone(app.server)
+    phone.signup("nomodel")
+    app.start(phone, Config({"providers": {}, "roles": {"brain": ["auto"]}, "agent": {"auto_models": False}}))
+    sid = phone.call("new", {})["sid"]
+    assert phone.call("state?sid=" + sid)["model_ready"] is False
+    with phone.events() as stream:
+        stream.next()
+        _mid, seen = turn(phone, sid, "merhaba", stream)
+    errors = [e for e in seen if e["type"] == "error"]
+    assert [e["code"] for e in errors] == ["no_model"] and "No AI model" in errors[0]["text"]
+    assert seen[-1]["outcome"] == "no_model"
+    assert any(e["type"] == "stream_end" and "No AI model" in e["text"] for e in seen)
+    history = phone.call("history?sid=" + sid)
+    assert [i["type"] for i in history] == ["user", "assistant"] and "No AI model" in history[1]["text"]
+    assert not app.prompts  # no provider was called
+
+
+def test_a_provider_that_fails_ends_the_turn(app):
+    phone = Phone(app.server)
+    phone.signup("failing")
+    app.start(phone)
+    sid = phone.call("new", {})["sid"]
+
+    def refuse(model, messages, on_delta, cancel):
+        raise ProviderError("auth", "PROVIDER_SAYS_NO", status=401)
+
+    def explode(model, messages, on_delta, cancel):
+        raise RuntimeError("PRIVATE_DIAGNOSTIC /srv/secret")
+
+    app.script["refuse"], app.script["explode"] = refuse, explode
+    with phone.events() as stream:
+        stream.next()
+        _mid, seen = turn(phone, sid, "refuse", stream)
+        assert seen[-1]["outcome"] == "model_failed"
+        assert [e["code"] for e in seen if e["type"] == "error"] == ["model_failed"]
+    app.start(phone)  # a refused key puts the provider out for a while; a fresh core tries again
+    with phone.events() as stream:
+        stream.next()
+        _mid, seen = turn(phone, sid, "explode", stream)
+        assert seen[-1]["outcome"] == "error"
+        assert "PRIVATE_DIAGNOSTIC" not in json.dumps(seen) and any(e["type"] == "error" for e in seen)
+        _mid, seen = turn(phone, sid, "fine", stream)  # the chat is still usable
+        assert seen[-1]["outcome"] == "done"
+    assert "PRIVATE_DIAGNOSTIC" not in json.dumps(phone.call("history?sid=" + sid))
+
+
+# ----------------------------------------------------------------------------------------------- who may do what
+def test_auth_and_the_vocabulary(app):
+    phone = Phone(app.server)
+    phone.call("hello", expected=401)  # no account at all
+    secret = phone.signup("demo")
+    phone.call("hello", expected=503)  # signed in, but its core isn't running
+    phone.call("events", expected=503)
+    phone.call("hello", expected=401, signed=False)  # a token without the device's signature
+    phone.call("hello", expected=401, token=False)  # a signature without a token
+    app.start(phone)
+    assert phone.call("hello")["host"] == "cloud"
+
+    pending = Phone(app.server)  # the same account on a device nobody approved
+    pending.signup("demo", secret)
+    pending.call("hello", expected=403)
+    pending.call("events", expected=403)
+
+    proof = api.sign_request(phone.keys, "GET", BASE + "state", b"")
+    phone.call("state", headers=proof)
+    phone.call("state", headers=proof, expected=401)  # a replayed request
+    other = api.sign_request(phone.keys, "GET", BASE + "state", b"")
+    phone.call("state?sid=", headers=other, expected=401)  # a signature for another target
+
+    for path in ("config", "remote/screen", "hello/x", "../state", "%2e%2e/config", "sessions/", "api/v1/state", ""):
+        phone.call(path, expected=404)
+    phone.call("new", expected=404)  # GET on a POST op
+    phone.call("state", {}, 404)  # POST on a GET op
+    for path in ("state?sid=../", "state?sid=1", "state?sid=" + "a" * 64, "history?sid=&sid=", "events?t=foo",
+                 "sessions?account=local", "history?brief=2", "state?sid=20261217-170000&x=1", "state?%"):
+        phone.call(path, expected=400)
+    sid = phone.call("new", {})["sid"]
+    assert phone.call("new", {})["sid"] == sid  # an empty chat is reused, not piled up
+    for body in ({"cwd": "root"}, {"detached": "yes"}, {"account": "local"}):
+        phone.call("new", body, 400)
+    msg = {"sid": sid, "text": "test", "client_message_id": str(uuid.uuid4())}
+    for change in ({"client_message_id": "bad"}, {"client_message_id": None}, {"client_message_id": "x" * 36},
+                   {"sid": ""}, {"sid": "../x"}, {"account": "local"}, {"host": "pc"}, {"model": "gpt"},
+                   {"text": ""}, {"text": "   "}, {"text": 7}, {"images": ["abc"]}, {"files": [{"name": "a"}]},
+                   {"text": "x" * 32769}, {"text": "bad \ud800 text"}):
+        phone.call("send", {**msg, **change}, 400)
+    phone.call("send", {**{k: v for k, v in msg.items() if k != "client_message_id"}}, 400)
+    phone.call("resume", {"detached": True}, 400)
+    phone.call("resume", {"id": "20261217-170000-zzzz"}, 404)
+    phone.call("send", {**msg, "sid": "20261217-170000-zzzz"}, 404)
+    phone.call("history?sid=20261217-170000-zzzz", expected=404)
+    phone.call("events?sid=20261217-170000-zzzz", expected=404)
+    conn, r, _ = phone.open(BASE + "send", {"x": "y" * 70_000})  # over the body limit
+    assert r.status == 413
+    conn.close()
+    assert not app.prompts
+
+
+def test_an_account_reaches_only_its_own_core(app):
+    a, b = Phone(app.server), Phone(app.server)
+    for phone, name in ((a, "alpha"), (b, "beta")):
+        phone.signup(name)
+        app.start(phone)
+    sid = a.call("new", {})["sid"]
+    msg = {"text": "mine", "sid": sid, "client_message_id": str(uuid.uuid4())}
+    with a.events() as stream:
+        stream.next()
+        a.call("send", msg)
+        stream.until("turn_done")
+    assert [r["id"] for r in a.call("sessions")] == [sid] and b.call("sessions") == []
+    for op in (f"history?sid={sid}", f"state?sid={sid}", f"events?sid={sid}"):
+        b.call(op, expected=404)
+    b.call("send", msg, 404)
+    b.call("resume", {"id": sid}, 404)
+    b.call("stop", {"sid": sid}, 404)  # nothing of A's stops
+    assert not b.call("send", {**msg, "sid": b.call("new", {})["sid"]})["duplicate"]  # B's ids are B's own
+    # the core itself refuses another account's command, whatever socket it came in on
+    core = app.cores[a.account][0]
+    assert core.request({"op": "sessions", "account": b.account, "sid": ""})[0] == 403
+    assert core.request({"op": "history", "account": "local", "sid": ""})[0] == 403
+    # the account server never builds a path from anything but the account it authenticated
+    assert cloud_app.account_home(app.root, a.account) == app.root / "accounts" / a.account
+    with pytest.raises(ValueError):
+        cloud_app.account_home(app.root, hosts.LOCAL_ACCOUNT)
+    with pytest.raises(ValueError):
+        cloud_app.account_home(app.root, "../escape")
+
+
+def test_core_down_is_a_clear_503(app):
+    phone = Phone(app.server)
+    phone.signup("lonely")
+    for op, data in (("hello", None), ("sessions", None), ("state", None), ("events", None),
+                     ("new", {}), ("send", {"sid": "20261217-170000-abcd", "text": "x",
+                                            "client_message_id": str(uuid.uuid4())})):
+        body = phone.call(op, data, 503)
+        assert body["ok"] is False and body["code"] == "core_down" and "cloud ALICE" in body["error"]
+    app.start(phone)
+    phone.call("hello")
+    app.stop(phone)
+    body = phone.call("sessions", expected=503)  # it went away again
+    assert body["code"] == "core_down"
+    assert cloud_app.dispatch(None, "x", "GET", BASE + "hello", b"", lambda: True).status == 503
+
+
+def test_a_stream_ends_when_the_device_signs_out(app):
+    phone = Phone(app.server)
+    phone.signup("leaving")
+    app.start(phone)
+    watcher = Phone(app.server)
+    watcher.keys, watcher.token, watcher.account = phone.keys, phone.token, phone.account
+    with phone.events() as stream:
+        stream.next()
+        phone.call("/v1/signout", {})
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            if not stream.r.readline():
+                break
+        else:
+            raise AssertionError("the stream outlived the sign-out")
+    watcher.call("events", expected=401)
+
+
+# --------------------------------------------------------------------------------- the listener and the wire format
+def test_commands(tmp_path):
+    ok = cloud_app.command
+    assert ok("GET", BASE + "hello", b"") == {"op": "hello", "sid": ""}
+    assert ok("GET", BASE + "history?brief=1&sid=20261217-170000-k3f9", b"") == {
+        "op": "history", "sid": "20261217-170000-k3f9", "brief": True}
+    assert ok("GET", BASE + "state?sid=", b"")["sid"] == ""
+    assert ok("POST", BASE + "new", b"") == {"op": "new", "sid": ""}
+    assert ok("POST", BASE + "resume", b'{"id":"20261217-170000"}')["sid"] == "20261217-170000"
+    mid = str(uuid.uuid4())
+    sent = ok("POST", BASE + "send", json.dumps({"sid": "20261217-170000-2", "text": "hi", "client_message_id": mid.upper(),
+                                                 "images": [], "files": []}).encode())
+    assert sent == {"op": "send", "sid": "20261217-170000-2", "text": "hi", "client_message_id": mid}
+    for method, path in (("GET", "/v1/vaults"), ("GET", "/v1/app/api/state"), ("GET", BASE + "remote/screen"),
+                         ("DELETE", BASE + "state"), ("PUT", BASE + "new"), ("POST", BASE + "events")):
+        assert ok(method, path, b"") is None
+    for method, path, body in (("GET", BASE + "state?sid=x", b""), ("GET", BASE + "hello", b"{}"),
+                               ("POST", BASE + "new?x=1", b"{}"), ("POST", BASE + "new", b"[]"),
+                               ("POST", BASE + "new", b"{"), ("POST", BASE + "new", b"{" * 5000)):
+        with pytest.raises(cloud_app.BadRequest):
+            ok(method, path, body)
+
+
+def test_the_listener_is_private(app, tmp_path):
+    phone = Phone(app.server)
+    phone.signup("private")
+    app.start(phone)
+    home = app.cores[phone.account][2]
+    if cloud_app.UNIX:
+        assert (home / cloud_app.SOCKET_NAME).stat().st_mode & 0o777 == 0o600
+    else:  # no Unix sockets on Windows: a loopback port that answers only a command that carries its key
+        info = json.loads((home / cloud_app.PORT_NAME).read_text(encoding="utf-8"))
+        assert len(info["key"]) >= 32
+        if os.name == "posix":
+            assert (home / cloud_app.PORT_NAME).stat().st_mode & 0o777 == 0o600
+        with socket.create_connection(("127.0.0.1", info["port"]), timeout=5) as s:
+            s.sendall(json.dumps({"op": "sessions", "account": phone.account, "sid": ""}).encode() + b"\n")
+            assert s.makefile("rb").readline() == b""  # no key: closed, nothing said
+    # a command that doesn't fit one line, or isn't JSON, gets nothing
+    sock, key = cloud_app.connect(home)
+    with sock:
+        sock.sendall(b"not json\n")
+        assert sock.makefile("rb").readline() == b""
+
+
+@pytest.mark.skipif(not hasattr(socket, "AF_UNIX") or os.name != "posix", reason="Linux deployment")
+def test_listen_makes_the_unix_socket_in_the_account_home(tmp_path, monkeypatch):
+    import tempfile
+
+    with tempfile.TemporaryDirectory(dir="/tmp") as folder:  # a Unix socket's path is short
+        root = Path(folder).resolve()
+        home = cloud.add_account("alpha", root)
+        for k, v in hosts.account_env("alpha", root).items():
+            monkeypatch.setenv(k, v)
+        monkeypatch.setenv("ALICE_SERVER_ROOT", str(root))
+        cfg = Config({"providers": {}, "roles": {"brain": ["auto"]}, "agent": {"auto_models": False}})
+        with cloud_chat.listen("alpha", cfg) as chats:
+            assert chats is not None
+            assert (home / "chat.sock").stat().st_mode & 0o777 == 0o600
+            result = cloud_app.dispatch(root, "alpha", "POST", BASE + "new", b"{}", lambda: True)
+            assert result.status == 200 and result.body["ok"] and result.body["sid"]
+            assert cloud_app.dispatch(root, "beta", "GET", BASE + "hello", b"", lambda: True).status == 503
+        assert not (home / "chat.sock").exists()
+
+
+def test_listen_refuses_a_core_that_is_not_the_accounts_own(tmp_path, monkeypatch, capsys):
+    root = tmp_path / "server"
+    cloud.add_account("alpha", root)
+    cfg = Config({"providers": {}})
+    monkeypatch.delenv("ALICE_SERVER_ROOT", raising=False)
+    with cloud_chat.listen("alpha", cfg) as chats:  # a PC's ALICE, or a core started by hand
+        assert chats is None
+    monkeypatch.setenv("ALICE_SERVER_ROOT", str(root))
+    with cloud_chat.listen("alpha", cfg) as chats:  # the server's root is not the account's home
+        assert chats is None
+    assert "not serving chats" in capsys.readouterr().err
+
+
+def test_cloud_chats_get_only_tools_that_need_no_pc(app):
+    from alice.tools.placement import ANYWHERE_TOOLS
+
+    cfg = cloud_chat.cloud_config(Config({"providers": {"test": {"base_url": "https://provider.invalid"},
+                                                         "ollama": {"base_url": "http://localhost:11434/v1"}},
+                                           "roles": {"brain": ["test:fake"]}}))
+    tools = {t.name for t in cloud_chat.cloud_tools(cfg)}
+    assert tools <= ANYWHERE_TOOLS and tools <= cloud_chat.TOOLS_WITHOUT_WORKSPACE | ANYWHERE_TOOLS
+    assert not tools & {"run_command", "write_file", "computer", "browser", "http_request", "read_file"} \
+        or cloud_chat.workspace() is not None
+    assert set(cfg.providers()) == {"test"}  # the server's own loopback is no provider of an account
+    assert cfg.data["buddy"]["enabled"] is False and cfg.data["agent"]["quick_replies"] is False
