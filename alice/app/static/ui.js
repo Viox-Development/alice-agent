@@ -137,6 +137,49 @@ async function setThinkAxis(body) {
   toast(_("Thinking: {level}", { level: thinkSummary()[0] }));
 }
 
+// Where the thinking setting shown comes from (reasoning_caps.py source values), and how it can be set by hand (#1227).
+const THINK_SOURCE = {
+  "probe": _("found with a few test requests"), "seen in answer": _("seen in its answers"),
+  "server": _("read from the server"), "llama.cpp /props": _("read from the server"),
+  "ollama /api/show": _("read from the server"), "openrouter catalog": _("read from the server"),
+  "database": _("from ALICE's model table"), "manual": _("set by you"), "table": _("built in"),
+};
+const THINK_STYLES = [
+  ["", _("Automatic"), _("What ALICE detected")],
+  ["effort_none", _("Effort, none turns it off"), "reasoning_effort"],
+  ["template_toggle", _("Chat template switch"), "chat_template_kwargs.enable_thinking"],
+  ["thinking_type", _("Thinking type (DeepSeek, GLM)"), "thinking.type"],
+  ["effort_low", _("Effort only, always thinks"), "reasoning_effort"],
+  ["none", _("No thinking setting"), _("Send nothing")],
+];
+// Under the thinking menu: why it looks this way, where it comes from, and Detect again / Set by hand.
+function thinkInfo(m, st) {
+  if (st.thinking_checking) m.appendChild(el("div", "menu-note", _("Checking what this model supports…")));
+  if (st.thinking_note) m.appendChild(el("div", "menu-note", st.thinking_note));
+  const from = THINK_SOURCE[st.thinking_source];
+  if (from) m.appendChild(el("div", "menu-note", _("Thinking setting: {source}", { source: from })));
+  m.appendChild(el("div", "menu-sep"));
+  menuItem(m, null, _("Detect again"), _("Look at this model's thinking setting again"), async () => {
+    applyStatus(await api("/api/thinking/detect", {}));
+    toast(_("Checking what this model supports…"));
+  });
+  menuItem(m, null, _("Set by hand"), _("When ALICE got this model wrong"), () => setTimeout(thinkStyleMenu, 0));
+}
+function thinkStyleMenu() {
+  openMenu($("#thinkBtn"), (m) => {
+    m.appendChild(el("div", "menu-title", _("How this model takes thinking")));
+    const cur = S.status.thinking_style || "";
+    for (const [k, label, sub] of THINK_STYLES) {
+      menuItem(m, null, label, sub, async () => {
+        const r = await api("/api/thinking/style", { style: k });
+        if (r && r.ok === false) { toast(r.error || _("could not save")); return; }
+        applyStatus(r);
+        toast(_("Thinking: {level}", { level: label }));
+      }, cur === k);
+    }
+  }, "right");
+}
+
 /* Thinking menu: whether the model thinks (only the modes it supports), then the effort (a slider from fast to
    smart, only the levels it accepts). A part the model has no choice for is not shown. */
 function thinkMenu() {
@@ -147,6 +190,7 @@ function thinkMenu() {
     if (!modes.length && !steps.length) {
       m.appendChild(el("div", "menu-title", _("Effort")));
       m.appendChild(el("div", "menu-note", _("This model has no thinking setting; it works its own way.")));
+      thinkInfo(m, st);
       return ultraRow(m);
     }
     const stored = String(st.thinking || "default");
@@ -199,6 +243,7 @@ function thinkMenu() {
     } else if (steps.length) {
       m.appendChild(el("div", "menu-note", _("Turn thinking on to choose an effort.")));
     }
+    thinkInfo(m, st);
     ultraRow(m);
   }, "right");
 }

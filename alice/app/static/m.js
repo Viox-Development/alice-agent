@@ -492,7 +492,9 @@ async function modeSheet() {
   if (v) applyStatus(await api("/api/mode", { mode: v, sid: S.sid }));
 }
 async function thinkSheet() {
-  const note = S.status.thinking_kind === "none" ? _("This model has no thinking setting.") : "";
+  // why it looks this way (#1227): not confirmed yet, could not be detected, or the server rejected it
+  const note = [S.status.thinking_kind === "none" ? _("This model has no thinking setting.") : "",
+    S.status.thinking_note || ""].filter(Boolean).join(" ");
   const opts = [...(S.status.thinking_kind === "none" ? [] : thinkOpts()), ["ultracode",
     "Ultracode · " + (S.status.ultracode ? _("On") : _("Off")),
     _("For big jobs ALICE writes workflows: many agents work in parallel and check each other, at any effort. Uses a lot of quota; on until ALICE restarts")]];

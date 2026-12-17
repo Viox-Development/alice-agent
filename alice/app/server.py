@@ -2080,6 +2080,37 @@ class AppState:
         if sid and sid != self.chat.sid and self._SID_RX.fullmatch(sid):
             self.bus.publish({"type": "status", **self.status(sid), "sid": sid})
 
+    def detect_thinking_again(self, sid: str = "") -> None:
+        """Forget what was learned about the thinking setting of the chat's model and detect it again (#1227)."""
+        from alice.providers import reasoning_caps
+
+        for c in self.setting_chats(sid):
+            ref = c.router.model_for("brain")
+            if ref:
+                reasoning_caps.clear(ref)
+                c.router.no_thinking.discard(ref)
+                reasoning_caps.caps(c.router, ref)  # starts the detection; the status shows it as checking
+
+    def set_thinking_style(self, style: str, sid: str = "") -> str:
+        """Say by hand how the chat's model takes its thinking setting ([models."ref"] thinking_style, #1227); "" goes
+        back to what is detected. Returns an error, or ""."""
+        from alice.config import set_config_value
+        from alice.providers import thinking
+
+        if style and style not in thinking.STYLES:
+            return _("unknown thinking style")
+        for c in self.setting_chats(sid):
+            ref = c.router.model_for("brain")
+            if not ref:
+                continue
+            set_config_value(f"models.{json.dumps(ref)}", "thinking_style", style)
+            self.cfg.data.setdefault("models", {}).setdefault(ref, {})["thinking_style"] = style
+            data = getattr(getattr(c.router, "config", None), "data", None)
+            if isinstance(data, dict) and data is not self.cfg.data:
+                data.setdefault("models", {}).setdefault(ref, {})["thinking_style"] = style
+            c.router.no_thinking.discard(ref)
+        return ""
+
     def set_ultracode(self, on: bool, sid: str = "") -> None:
         """The switch next to the effort: any effort works with it. It belongs to the chat and is saved with it."""
         for c in self.setting_chats(sid):
@@ -2208,7 +2239,8 @@ class AppState:
                 "thinking_mode": mode or "default", "effort": effort or "default",
                 "effort_when_off": info["effort_when_off"], "thinking_source": info["source"],
                 "thinking_note": self._thinking_note(router, ref, info["note"]),
-                "thinking_checking": reasoning_caps.checking(ref)}
+                "thinking_checking": reasoning_caps.checking(ref),
+                "thinking_style": str(reasoning_caps.override(router, ref).get("thinking_style") or "")}
 
     @staticmethod
     def _thinking_note(router: Any, ref: str, note: str) -> str:
@@ -5062,6 +5094,19 @@ def make_handler(state: AppState):
                                                   str(effort) if effort is not None else e0)
                         c.router.thinking_overrides["brain"] = value
                         state.keep_pick(c)
+                    state.publish_status(sid)
+                    return self._json({"ok": True, **state.status(sid)})
+                if p == "/api/thinking/detect":
+                    # "Detect again" (#1227): forget what was detected, seen or rejected, and look at the model again.
+                    sid = str(d.get("sid") or "")
+                    state.detect_thinking_again(sid)
+                    state.publish_status(sid)
+                    return self._json({"ok": True, **state.status(sid)})
+                if p == "/api/thinking/style":
+                    sid = str(d.get("sid") or "")
+                    err = state.set_thinking_style(str(d.get("style") or ""), sid)
+                    if err:
+                        return self._json({"ok": False, "error": err}, 400)
                     state.publish_status(sid)
                     return self._json({"ok": True, **state.status(sid)})
                 if p == "/api/models/hide":
