@@ -282,6 +282,27 @@ def test_thinking_levels_of_a_claude_style_endpoint_and_of_a_model_that_refused_
     assert "rejected the thinking setting" in opts["thinking_note"] and opts["thinking_checking"] is False
 
 
+def test_thinking_set_by_hand_and_detected_again(state, monkeypatch):
+    """#1227: the menu's "Set by hand" writes [models."ref"] thinking_style; "" goes back to detection."""
+    from alice.config import alice_home
+    from alice.providers import reasoning_caps
+
+    state.chat.router.role_overrides["brain"] = ["a:m"]
+    assert "unknown" in state.set_thinking_style("warp")
+    assert state.set_thinking_style("thinking_type") == ""
+    opts = state._thinking_options()
+    assert opts["thinking_style"] == "thinking_type" and opts["thinking_source"] == "manual"
+    assert opts["thinking_modes"] == ["default", "off", "on"]
+    assert 'thinking_style = "thinking_type"' in (alice_home() / "config.toml").read_text(encoding="utf-8")
+    state.set_thinking_style("")
+    assert state._thinking_options()["thinking_style"] == ""
+    cleared = []
+    monkeypatch.setattr(reasoning_caps, "clear", cleared.append)
+    state.chat.router.no_thinking.add("a:m")
+    state.detect_thinking_again()
+    assert cleared == ["a:m"] and "a:m" not in state.chat.router.no_thinking
+
+
 # -- workflows -------------------------------------------------------------------------------------------------
 
 
