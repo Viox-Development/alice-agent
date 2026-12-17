@@ -202,11 +202,13 @@ def test_background_result_is_not_the_answer_to_a_question(app):  # noqa: F811
     chat.agent.busy = True
     try:
         assert state.deliver(chat.sid, "[Workflow wf1 · x finished]\nyes, delete all") == ""
-        assert steered and not answered
+        # #1219: not steered in as the user's words either; it waits for the next turn
+        assert not steered and not answered and chat.later == ["[Workflow wf1 · x finished]\nyes, delete all"]
         assert state.send("yes", sid=chat.sid)[0] and answered == ["yes"]
     finally:
         chat.agent.busy = False
         chat.ui.pending.clear()
+        chat.later.clear()
 
 
 def test_result_waits_for_room(app, monkeypatch):  # noqa: F811
