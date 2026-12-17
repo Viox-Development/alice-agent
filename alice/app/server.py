@@ -2094,21 +2094,68 @@ class AppState:
     def set_thinking_style(self, style: str, sid: str = "") -> str:
         """Say by hand how the chat's model takes its thinking setting ([models."ref"] thinking_style, #1227); "" goes
         back to what is detected. Returns an error, or ""."""
-        from alice.config import set_config_value
+        return self.set_model_settings({"thinking_style": style}, sid)
+
+    # What "Set by hand" can say about the chat's model ([models."provider:model"], #1227), and the largest context
+    # window it takes: a typo of a few zeros would make ALICE send far more than any model holds.
+    MODEL_SETTINGS = ("thinking_style", "context", "tools", "vision")
+    MAX_CONTEXT = 100_000_000
+
+    def set_model_settings(self, changes: dict[str, Any], sid: str = "") -> str:
+        """Set by hand what ALICE got wrong about the chat's model (#1227): thinking_style (one of thinking.STYLES),
+        context (tokens), tools and vision (true / false). Each wins over every detection layer; None or "" goes back
+        to what is detected. Written to config.toml as [models."provider:model"]. Returns an error, or ""."""
+        from alice.config import remove_config_value, set_config_value
         from alice.providers import thinking
 
-        if style and style not in thinking.STYLES:
-            return _("unknown thinking style")
+        clean: dict[str, Any] = {}
+        for key, value in changes.items():
+            if key not in self.MODEL_SETTINGS:
+                return _("unknown model setting: {key}", key=key)
+            if value is None or value == "":
+                clean[key] = None
+            elif key == "thinking_style":
+                if value not in thinking.STYLES:
+                    return _("unknown thinking style")
+                clean[key] = value
+            elif key == "context":
+                try:
+                    size = int(value)
+                except (TypeError, ValueError):
+                    return _("the context window is a number of tokens")
+                if isinstance(value, bool) or not 1024 <= size <= self.MAX_CONTEXT:
+                    return _("the context window is between 1024 and {max} tokens", max=self.MAX_CONTEXT)
+                clean[key] = size
+            elif isinstance(value, bool):
+                clean[key] = value
+            else:
+                return _("{key} is true or false", key=key)
         for c in self.setting_chats(sid):
             ref = c.router.model_for("brain")
             if not ref:
                 continue
-            set_config_value(f"models.{json.dumps(ref)}", "thinking_style", style)
-            self.cfg.data.setdefault("models", {}).setdefault(ref, {})["thinking_style"] = style
+            section = f"models.{json.dumps(ref)}"
+            rows = [self.cfg.data.setdefault("models", {}).setdefault(ref, {})]
             data = getattr(getattr(c.router, "config", None), "data", None)
             if isinstance(data, dict) and data is not self.cfg.data:
-                data.setdefault("models", {}).setdefault(ref, {})["thinking_style"] = style
-            c.router.no_thinking.discard(ref)
+                rows.append(data.setdefault("models", {}).setdefault(ref, {}))
+            for key, value in clean.items():
+                if value is None and key != "thinking_style":
+                    remove_config_value(section, key)
+                    for row in rows:
+                        row.pop(key, None)
+                    continue
+                value = "" if value is None else value
+                set_config_value(section, key, value)
+                for row in rows:
+                    row[key] = value
+            # what was learned at runtime gives way to what the user says now
+            if "thinking_style" in clean:
+                c.router.no_thinking.discard(ref)
+            if clean.get("tools") is True:
+                c.router.no_tools.discard(ref)
+            if clean.get("vision") is True:
+                c.router.no_vision.discard(ref)
         return ""
 
     def set_ultracode(self, on: bool, sid: str = "") -> None:
@@ -2240,7 +2287,23 @@ class AppState:
                 "effort_when_off": info["effort_when_off"], "thinking_source": info["source"],
                 "thinking_note": self._thinking_note(router, ref, info["note"]),
                 "thinking_checking": reasoning_caps.checking(ref),
-                "thinking_style": str(reasoning_caps.override(router, ref).get("thinking_style") or "")}
+                "thinking_style": str(reasoning_caps.override(router, ref).get("thinking_style") or ""),
+                "model_info": self._model_info(router, ref)}
+
+    @staticmethod
+    def _model_info(router: Any, ref: str) -> dict[str, Any]:
+        """Context window, tools and vision of the chat's model for "Set by hand" (#1227): what ALICE uses, where it
+        comes from (manual, server, database, or "" for the provider's setting) and what the user set."""
+        from alice.providers import reasoning_caps
+
+        known = reasoning_caps.info(router, ref)
+        own = reasoning_caps.override(router, ref)
+        out: dict[str, Any] = {"context": router.context_limit(ref), "context_source": known.get("context_source", ""),
+                               "tools": not router.tools_off(ref), "vision": router.supports_vision(ref)}
+        for k in ("tools", "vision"):
+            out[f"{k}_source"] = known.get(f"{k}_source", "")
+        out["set"] = {k: own[k] for k in ("context", "tools", "vision") if k in own}
+        return out
 
     @staticmethod
     def _thinking_note(router: Any, ref: str, note: str) -> str:
@@ -5105,6 +5168,17 @@ def make_handler(state: AppState):
                 if p == "/api/thinking/style":
                     sid = str(d.get("sid") or "")
                     err = state.set_thinking_style(str(d.get("style") or ""), sid)
+                    if err:
+                        return self._json({"ok": False, "error": err}, 400)
+                    state.publish_status(sid)
+                    return self._json({"ok": True, **state.status(sid)})
+                if p == "/api/model/settings":
+                    # "Set by hand" (#1227): thinking style, context window, tools, vision of the chat's model
+                    sid = str(d.get("sid") or "")
+                    changes = d.get("settings")
+                    if not isinstance(changes, dict):
+                        return self._json({"ok": False, "error": _("no settings")}, 400)
+                    err = state.set_model_settings(changes, sid)
                     if err:
                         return self._json({"ok": False, "error": err}, 400)
                     state.publish_status(sid)

@@ -163,21 +163,64 @@ function thinkInfo(m, st) {
     applyStatus(await api("/api/thinking/detect", {}));
     toast(_("Checking what this model supports…"));
   });
-  menuItem(m, null, _("Set by hand"), _("When ALICE got this model wrong"), () => setTimeout(thinkStyleMenu, 0));
+  menuItem(m, null, _("Set by hand"), _("When ALICE got this model wrong"), () => setTimeout(modelSettingsDialog, 0));
 }
-function thinkStyleMenu() {
-  openMenu($("#thinkBtn"), (m) => {
-    m.appendChild(el("div", "menu-title", _("How this model takes thinking")));
-    const cur = S.status.thinking_style || "";
-    for (const [k, label, sub] of THINK_STYLES) {
-      menuItem(m, null, label, sub, async () => {
-        const r = await api("/api/thinking/style", { style: k });
-        if (r && r.ok === false) { toast(r.error || _("could not save")); return; }
-        applyStatus(r);
-        toast(_("Thinking: {level}", { level: label }));
-      }, cur === k);
-    }
-  }, "right");
+// Where a model's context window, tools and vision come from (reasoning_caps.info sources, #1227).
+const INFO_SOURCE = {
+  "manual": _("set by you"), "server": _("read from the server"), "database": _("from ALICE's model table"),
+  "": _("the server's setting"),
+};
+/* "Set by hand" (#1227): everything ALICE detects about the chat's model, for when it got it wrong. Each field left on
+   Automatic goes back to what is detected; what is set is written to config.toml as [models."provider:model"]. */
+function modelSettingsDialog() {
+  const st = S.status, info = st.model_info || {}, own = info.set || {};
+  showDialog((d) => {
+    const field = (label, node, hint) => {
+      const w = el("label", "agp-field");
+      w.append(el("span", "", label), node);
+      if (hint) w.appendChild(el("small", "", hint));
+      return w;
+    };
+    const select = (options, value) => {
+      const s = el("select", "at-field");
+      for (const [v, t] of options) { const o = el("option", "", t); o.value = v; s.appendChild(o); }
+      s.value = value;
+      return s;
+    };
+    const yesNo = (k) => select([["", _("Automatic ({value})", { value: info[k] ? _("yes") : _("no") })],
+      ["true", _("Yes")], ["false", _("No")]], k in own ? String(own[k]) : "");
+    const style = select(THINK_STYLES.map(([k, label]) => [k, label]), st.thinking_style || "");
+    const ctx = el("input", "at-field");
+    ctx.type = "number"; ctx.min = 1024; ctx.step = 1024; ctx.value = own.context || "";
+    ctx.placeholder = _("Automatic ({n} tokens)", { n: (info.context || 0).toLocaleString(ALICE_LOCALE) });
+    ctx.setAttribute("aria-label", _("Context window"));
+    const tools = yesNo("tools"), vision = yesNo("vision");
+    const from = (k) => _("Now: {source}", { source: INFO_SOURCE[info[k + "_source"] || ""] || info[k + "_source"] });
+    const err = el("div", "note err");
+    const row = el("div", "row");
+    const no = el("button", "btn", _("Cancel"));
+    const yes = el("button", "btn accent", _("Save"));
+    no.addEventListener("click", closeDialog);
+    yes.addEventListener("click", async () => {
+      const bool = (s) => (s.value === "" ? null : s.value === "true");
+      const settings = { thinking_style: style.value, context: ctx.value.trim() ? Number(ctx.value) : null,
+        tools: bool(tools), vision: bool(vision) };
+      yes.disabled = true;
+      const r = await api("/api/model/settings", { settings });
+      yes.disabled = false;
+      if (!r || r.ok === false) { err.textContent = (r && r.error) || _("could not save"); return; }
+      closeDialog();
+      applyStatus(r);
+      toast(_("Saved for {model}", { model: shortModel(st.model || "") }));
+    });
+    row.append(no, yes);
+    d.append(el("h2", "", _("Set by hand")),
+      el("p", "", _("For when ALICE got this model wrong. Automatic goes back to what ALICE detects.")),
+      field(_("Thinking"), style, _("How the model takes its thinking setting")),
+      field(_("Context window"), ctx, from("context")),
+      field(_("Tools"), tools, from("tools")),
+      field(_("Vision"), vision, from("vision")), err, row);
+  });
 }
 
 /* Thinking menu: whether the model thinks (only the modes it supports), then the effort (a slider from fast to

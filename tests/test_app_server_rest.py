@@ -303,6 +303,46 @@ def test_thinking_set_by_hand_and_detected_again(state, monkeypatch):
     assert cleared == ["a:m"] and "a:m" not in state.chat.router.no_thinking
 
 
+def test_model_set_by_hand_context_tools_and_vision(state):
+    """#1227: "Set by hand" also covers the context window, tools and vision; Automatic removes the line again."""
+    from alice.config import alice_home
+
+    state.chat.router.role_overrides["brain"] = ["a:m"]
+    cfg = alice_home() / "config.toml"
+    assert "unknown model setting" in state.set_model_settings({"price": 1})
+    assert "between 1024" in state.set_model_settings({"context": 12})
+    assert "number of tokens" in state.set_model_settings({"context": "lots"})
+    assert "true or false" in state.set_model_settings({"vision": "maybe"})
+    assert state.set_model_settings({"context": 200_000, "tools": False, "vision": True}) == ""
+    info = state._thinking_options()["model_info"]
+    assert info["context"] == 200_000 and info["context_source"] == "manual"
+    assert info["tools"] is False and info["tools_source"] == "manual"
+    assert info["vision_source"] == "manual" and info["set"] == {"context": 200_000, "tools": False, "vision": True}
+    assert state.chat.router.context_limit("a:m") == 200_000 and state.chat.router.tools_off("a:m")
+    text = cfg.read_text(encoding="utf-8").split('[models."a:m"]')[1]
+    assert "context = 200000" in text and "tools = false" in text and "vision = true" in text
+    state.chat.router.no_tools.add("a:m")
+    assert state.set_model_settings({"context": None, "tools": True, "vision": ""}) == ""
+    assert "a:m" not in state.chat.router.no_tools and not state.chat.router.tools_off("a:m")
+    text = cfg.read_text(encoding="utf-8").split('[models."a:m"]')[1]
+    assert "context =" not in text and "vision =" not in text and "tools = true" in text
+    info = state._thinking_options()["model_info"]
+    assert info["set"] == {"tools": True} and info["context_source"] != "manual"
+
+
+def test_remove_config_value_keeps_the_rest_of_the_section():
+    from alice.config import alice_home, remove_config_value, set_config_value
+
+    set_config_value('models."a:m"', "context", 4096)
+    set_config_value('models."a:m"', "extra", {"x": 1})
+    assert remove_config_value('models."a:m"', "context")
+    assert not remove_config_value('models."a:m"', "context")
+    assert not remove_config_value('models."b:m"', "context")
+    text = (alice_home() / "config.toml").read_text(encoding="utf-8")
+    section = text.split('[models."a:m"]')[1]
+    assert "extra" in section and "context" not in section
+
+
 # -- workflows -------------------------------------------------------------------------------------------------
 
 
