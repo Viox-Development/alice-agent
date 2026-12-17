@@ -332,6 +332,19 @@ class AccountClient:
     def sign_ins(self) -> list[dict[str, Any]]:
         return self._request("GET", "/v1/signins")["signins"]
 
+    def passkeys(self) -> list[dict[str, Any]] | None:
+        """The account's passkeys on this server (id, created, last_used, transports, synced), or None when the server
+        has passkeys off or isn't reached by its public name. Adding one needs a browser: <server>/passkeys."""
+        try:
+            return self._request("GET", "/v1/passkeys")["passkeys"]
+        except AccountClientError as e:
+            if e.status in (403, 404) and self.state == "approved":
+                return None
+            raise
+
+    def remove_passkey(self, passkey_id: str) -> None:
+        self._request("POST", "/v1/passkeys/remove", {"id": passkey_id})
+
     def approval_code(self) -> tuple[str, str]:
         """On a new (pending) device: (the code, this device's fingerprint), both to show on its screen."""
         return self._request("POST", "/v1/devices/code", {})["code"], fingerprint(self.keys.public)

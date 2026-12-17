@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from alice import cloud
-from alice.account import api, device, store
+from alice.account import api, device, passkeys, store
 from alice.config import alice_home
 from alice.i18n import _
 
@@ -52,8 +52,10 @@ def build(root: Path, keys: device.Store | None = None) -> api.AccountAPI:
     keys = keys or device.default_store()
     accounts = store.AccountStore(database(root), server_secret(keys))
     # A new account gets its folder at once; `alice server run` starts its core at its next look.
-    return api.AccountAPI(accounts, device.this_device(keys).public,
-                          on_signup=lambda account: cloud.add_account(account, root))
+    account_api = api.AccountAPI(accounts, device.this_device(keys).public,
+                                 on_signup=lambda account: cloud.add_account(account, root))
+    passkeys.enable(account_api, root)  # when [server] public_host is set
+    return account_api
 
 
 def start_sync(account_api: api.AccountAPI, root: Path, keys: device.Store | None = None) -> Any:

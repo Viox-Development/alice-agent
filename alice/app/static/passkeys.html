@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ALICE · WebAuthn</title>
+  <link rel="stylesheet" href="/passkeys/atelier.css">
+  <link rel="stylesheet" href="/passkeys/passkeys.css">
+  <script type="application/json" id="alice-i18n">{}</script>
+  <script defer src="/passkeys/i18n.js"></script>
+  <script defer src="/passkeys/account.js"></script>
+  <script defer src="/passkeys/passkeys.js"></script>
+  <script defer src="/passkeys/passkey-page.js"></script>
+</head>
+<body>
+<main>
+  <header class="at-hero" data-tint="aqua"><span class="at-muted">ALICE</span>
+    <h1 class="at-display" data-i18n>Passkeys</h1>
+    <div class="at-hero-p" id="host"></div>
+  </header>
+  <section id="login" hidden>
+    <button class="at-btn is-p" id="use" data-i18n>Sign in with a passkey</button>
+    <details><summary data-i18n>Password</summary>
+      <form id="fallback" method="post">
+        <label><span data-i18n>Account</span><input class="at-field" id="user" autocomplete="username" required></label>
+        <label><span data-i18n>Password</span><input class="at-field" id="password" type="password" autocomplete="current-password" required></label>
+        <label><span data-i18n>6-digit code from your authenticator app</span><input class="at-field" id="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required></label>
+        <button class="at-btn" data-i18n>Sign in</button>
+      </form>
+    </details>
+  </section>
+  <section id="pending" hidden>
+    <h2 class="at-title" data-i18n>Waiting for approval</h2>
+    <p class="at-note" data-i18n>Approve this browser from another device using the code and fingerprint below.</p>
+    <output class="at-mono" id="approval"></output>
+    <button class="at-btn" id="code" data-i18n>Code</button>
+    <button class="at-btn is-p" id="check" data-i18n>Approved elsewhere?</button>
+  </section>
+  <section id="manage" hidden>
+    <button class="at-btn is-p" id="add" data-i18n>Add a passkey</button>
+    <div class="at-group" id="keys"></div>
+  </section>
+  <button class="at-btn" id="out" hidden data-i18n>Sign out</button>
+  <p id="status" role="status"></p>
+</main>
+</body>
+</html>

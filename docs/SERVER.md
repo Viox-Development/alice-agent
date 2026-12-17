@@ -47,6 +47,29 @@ its own CLIProxyAPI yet, so cloud chats can't use those logins until it does. It
 is in `accounts/<id>/sync/`; files it deletes or replaces go to `accounts/<id>/sync/memory-trash/<day>/` for 30
 days. Problems show in `journalctl -u alice-api` as `sync for account ... failed`, at most once an hour per account.
 
+## Passkeys
+
+With `[server] public_host` set, the account API also signs people in with a passkey (WebAuthn, checked with
+py_webauthn). Without it, `/v1/passkeys/*` answers 404 saying why.
+
+| Setting | Meaning |
+|---|---|
+| `[server] public_host` | The passkey's relying party id and the one allowed web origin, `https://<public_host>`. Read from `<ALICE_SERVER_ROOT or ALICE_HOME>/config.toml`; `ALICE_PUBLIC_HOST` (set by the deploy) is the fallback. |
+| `[server] android_cert_sha256` | Optional. SHA-256 of the APK signing certificate (hex, `:` allowed; `python -m alice.app.apk_cert ALICE.apk` prints it). Adds the origin `android:apk-key-hash:<base64url>` and serves `/.well-known/assetlinks.json` for `com.hayatexe.alice`. |
+
+| Endpoint | Who |
+|---|---|
+| `GET /v1/passkeys` | approved device (signed request): the account's passkeys |
+| `POST /v1/passkeys/register/begin`, `/register/finish` | approved device: adds a passkey (resident key, user verification required) |
+| `POST /v1/passkeys/remove` `{id}` | approved device |
+| `POST /v1/passkeys/login/begin`, `/login/finish` | any device that signs the request with its own keys; answers like `/v1/signin` (tokens, device `pending` until approved) |
+| `GET /passkeys` | the browser page (strict CSP) to add a passkey or sign in from a phone or computer browser |
+
+A passkey never approves a device: a device the account doesn't know yet stays `pending` until an approved device
+approves it, as after a password sign-in. Challenges live in memory, are single use, last five minutes and belong to the
+device that asked. Failures count like a wrong password (account lock, per-address limit) and show in the sign-in log
+(`passkey`, `passkey-register`, `passkey-remove`). Changing `public_host` makes the old passkeys useless.
+
 ## Backups
 
 `alice-backup.timer` runs every night at 04:30: a consistent copy of the account database plus the rest of
