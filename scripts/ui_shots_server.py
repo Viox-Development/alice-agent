@@ -1,29 +1,127 @@
 """Starts the ALICE app with a throwaway home and a fake model, for taking pictures of the interface
-(scripts/ui_shots.mjs, .github/workflows/ui-shots.yml). Prints the desktop address on the first line and keeps running
-until it is stopped. Nothing here reaches a real account or model."""
+(scripts/ui_shots.mjs, .github/workflows/ui-shots.yml, scripts/readme_shots.mjs). Prints the desktop address on the
+first line and keeps running until it is stopped. Nothing here reaches a real account or model.
+
+SHOTS_DEMO=1 gives the README pictures something to show (#230): a small project with a failing test in the working
+folder, and a scripted model that, when asked, runs the test, reads the code, fixes it and runs the test again. The
+tools really run (the test really fails and then passes); only the model's words are scripted."""
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ["ALICE_HOME"] = tempfile.mkdtemp(prefix="alice-shots-")
 os.environ["ALICE_KASA"] = "0"
 os.environ.setdefault("ALICE_LANG", os.environ.get("SHOTS_LANG", "en"))
+# The pictures show a made-up user, not whoever takes them (the app greets and labels the account by the login name)
+if os.environ.get("SHOTS_DEMO") == "1":
+    for var in ("LOGNAME", "USER", "LNAME", "USERNAME"):
+        os.environ[var] = os.environ.get("SHOTS_USER", "ada")
+# `python` in the demo's shell commands is this Python, the one with pytest
+os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", "")
 
 from alice.app.server import AppServer, AppState  # noqa: E402
 from tests.conftest import FakeProvider, make_config  # noqa: E402
+
+DATES = '''from datetime import date
+
+
+def days_between(start: date, end: date) -> int:
+    """Days from start to end, counting both days."""
+    return (end - start).days
+'''
+TEST = '''from datetime import date
+
+from dates import days_between
+
+
+def test_same_day_counts_once():
+    assert days_between(date(2026, 1, 1), date(2026, 1, 1)) == 1
+
+
+def test_a_week():
+    assert days_between(date(2026, 1, 1), date(2026, 1, 7)) == 7
+'''
+FIX = "    return (end - start).days + 1\n"
+
+# What the scripted model says in each step after the user's message, in the interface language.
+WORDS = {
+    "en": {
+        "title": "Fix the failing date test",
+        "run": "Let me run the tests first to see what fails.",
+        "read": "Both failures are one day short. Looking at the function:",
+        "edit": "The docstring says both days count, but the subtraction leaves out the last one. Adding it:",
+        "again": "Running the tests again:",
+        "done": "Fixed. `days_between` counted the days *between* the two dates, but its docstring (and the tests) "
+                "count both ends.\n\n| | Before | After |\n|---|---|---|\n| Same day | 0 | 1 |\n| Jan 1 to Jan 7 "
+                "| 6 | 7 |\n\nThe change is one line in `dates.py`:\n\n```python\nreturn (end - start).days + 1\n```\n\n"
+                "Both tests pass now.",
+    },
+    "tr": {
+        "title": "Kırılan tarih testini düzelt",
+        "run": "Önce testleri çalıştırıp neyin kırıldığına bakıyorum.",
+        "read": "İki hata da bir gün eksik. Fonksiyona bakıyorum:",
+        "edit": "Docstring iki günün de sayıldığını söylüyor ama çıkarma son günü dışarıda bırakıyor. Ekliyorum:",
+        "again": "Testleri yeniden çalıştırıyorum:",
+        "done": "Düzeldi. `days_between` iki tarihin *arasındaki* günleri sayıyordu; docstring'i (ve testler) iki "
+                "ucu da sayıyor.\n\n| | Önce | Sonra |\n|---|---|---|\n| Aynı gün | 0 | 1 |\n| 1 Ocak – 7 Ocak "
+                "| 6 | 7 |\n\nDeğişiklik `dates.py` içinde tek satır:\n\n```python\nreturn (end - start).days + 1\n```"
+                "\n\nİki test de geçiyor.",
+    },
+}
+
+
+def _call(text: str, name: str, args: dict[str, Any], n: int) -> dict[str, Any]:
+    return {"content": text, "tool_calls": [{"id": f"demo{n}", "type": "function",
+                                             "function": {"name": name, "arguments": json.dumps(args)}}]}
+
+
+def demo_model(lang: str):
+    w = WORDS.get(lang, WORDS["en"])
+    test = "python -m pytest -q -p no:cacheprovider test_dates.py"
+    steps = [
+        _call(w["run"], "run_command", {"command": test}, 1),
+        _call(w["read"], "read_file", {"path": "dates.py"}, 2),
+        _call(w["edit"], "edit_file", {"path": "dates.py", "old_string": "    return (end - start).days\n",
+                                       "new_string": FIX}, 3),
+        _call(w["again"], "run_command", {"command": test}, 4),
+        {"content": w["done"]},
+    ]
+
+    def script(model: str, messages: list[dict[str, Any]], tools: Any = None, **kw: Any) -> Any:
+        if not tools:  # a title or another side request: a short line
+            return w["title"]
+        last_user = max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=0)
+        done = sum(1 for m in messages[last_user:] if m.get("role") == "assistant")
+        return steps[min(done, len(steps) - 1)]
+
+    return script
 
 
 def main() -> None:
     work = Path(tempfile.mkdtemp(prefix="alice-shots-work-"))
     cfg = make_config({"brain": ["a:m"], "fast": ["a:m"], "vision": ["a:m"]})
-    state = AppState(cfg, work, "auto", provider_factory=lambda pc: FakeProvider("a", []))
+    if os.environ.get("SHOTS_DEMO") == "1":
+        # SHOTS_WORK: a short folder of your own, so the pictures don't show this machine's temp path
+        work = Path(os.environ.get("SHOTS_WORK") or work) / "dates"
+        work.mkdir(parents=True, exist_ok=True)
+        (work / "dates.py").write_text(DATES, encoding="utf-8")
+        (work / "test_dates.py").write_text(TEST, encoding="utf-8")
+        script = demo_model(os.environ["ALICE_LANG"])
+        factory = lambda pc: FakeProvider("a", script)  # noqa: E731
+        mode = "yolo"  # the demo's commands run without a question in the pictures
+    else:
+        factory = lambda pc: FakeProvider("a", [])  # noqa: E731
+        mode = "auto"
+    state = AppState(cfg, work, mode, provider_factory=factory)
     srv = AppServer(state, port=int(os.environ.get("SHOTS_PORT", "0"))).start()
     print(srv.url, flush=True)
     try:

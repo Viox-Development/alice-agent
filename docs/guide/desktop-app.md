@@ -15,7 +15,7 @@ type "ALICE"). Double-clicking it opens the app without a console window.
 - Without a folder, ALICE opens `[app] workspace` from `config.toml`, else the last folder used, else
   `Documents\ALICE` (created if missing).
 
-![Start screen](../app-baslangic.png)
+![Start screen](../screenshots/en/start.png)
 
 ## Look
 
@@ -135,8 +135,8 @@ else Edge or Chrome in app mode without an address bar, else the default browser
 `127.0.0.1` and requires a random token that changes on every start, so another site open in the browser can't send
 ALICE commands. Model output is cleaned with DOMPurify before it is shown.
 
-![Chat](../app-acik.png)
+![Chat: ALICE runs a failing test, fixes the code and runs it again](../screenshots/en/chat-light.png)
 
-![Command palette](../app-palet.png)
+![Command palette](../screenshots/en/palette.png)
 
-![Automations](../app-ayarlar.png)
+![Settings](../screenshots/en/settings.png)
