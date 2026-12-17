@@ -37,6 +37,9 @@ turn_token_budget = 0                    # tokens a turn may spend (input withou
 # auto = allows everything except dangerous commands and writing to system folders
 # yolo = asks nothing, full access
 permission_mode = "auto"
+# The mode last picked in the app (desktop, phone, settings); the app opens with it after a restart. Empty = the
+# permission_mode above. The terminal and voice keep using permission_mode.
+app_permission_mode = ""
 # Ask before messages/posts/emails that go to someone else (Discord, WhatsApp, Gmail...) in auto mode too?
 # A sent message can't be taken back; think twice before setting this to false.
 confirm_outward = true
