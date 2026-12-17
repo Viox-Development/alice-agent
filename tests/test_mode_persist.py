@@ -99,12 +99,10 @@ def test_the_kept_mode_stays_on_this_computer():
 
 
 def test_a_failed_write_keeps_the_mode_for_this_run(cfg, workdir, monkeypatch):
-    import alice.config
-
     def boom(*a, **kw):
         raise OSError("read-only")
 
-    monkeypatch.setattr(alice.config, "set_config_value", boom)
+    monkeypatch.setattr("alice.config.set_config_value", boom)
     state = _state(cfg, workdir)
     state.set_mode("yolo")
     assert state.agent.permissions.mode == "yolo"
