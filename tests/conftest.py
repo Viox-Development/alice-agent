@@ -14,6 +14,20 @@ import pytest
 os.environ["ALICE_HOME"] = tempfile.mkdtemp(prefix="alice-tests-")
 os.environ["ALICE_KASA"] = "0"  # no memory vault install per test (tests/test_kasa.py turns it on)
 
+# socketserver's serve_forever checks for shutdown() every 0.5 s, so every test that stopped a server (the app server,
+# the site preview, login callbacks) waited up to half a second in its teardown: about 250 tests, two minutes of the
+# suite. Tests poll every 50 ms instead; the servers themselves keep their own interval.
+import socketserver  # noqa: E402
+
+_real_serve_forever = socketserver.BaseServer.serve_forever
+
+
+def _serve_forever_quick_stop(self, poll_interval=0.05):
+    return _real_serve_forever(self, min(poll_interval, 0.05))
+
+
+socketserver.BaseServer.serve_forever = _serve_forever_quick_stop  # type: ignore[method-assign]
+
 from alice.config import Config, default_config_dict  # noqa: E402
 from alice.providers.openai_compat import ChatResult, ProviderError, normalize_message  # noqa: E402
 

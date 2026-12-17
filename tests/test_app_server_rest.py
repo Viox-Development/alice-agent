@@ -195,6 +195,9 @@ def test_a_running_chat_is_moved_to_the_background_even_if_it_cant_be_saved(stat
     assert state._make_room() == ""
     assert state.chat.sid in state.background
     state.chat.queued = False
+    # _make_room alone leaves the chat both in front and in the background (the swap that follows it is not called
+    # here): the fixture's shutdown would close it twice and wait 10 s on its ended worker.
+    del state.background[state.chat.sid]
 
 
 def test_deleting_a_chat_removes_its_file(state):
