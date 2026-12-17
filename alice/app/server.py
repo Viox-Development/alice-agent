@@ -63,6 +63,39 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';
        "media-src 'self' data: blob:; "
        "connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
        "frame-src 'self' blob:; worker-src 'self' blob:")
+# The phone app's own interface (#1214) is bundled into the APK and runs from APP_ORIGIN (Android's
+# WebViewAssetLoader), so it reaches this core across origins, through the versioned API: /api/v1/<x> is /api/<x>.
+# The hello (/api/v1/hello) says which API versions this core speaks and the oldest app it works with; the app compares
+# them with its own and asks for an update instead of failing. Raise MIN_APP_VERSION when /api/v1 changes in a way an
+# older app breaks on; a new API version goes into API_VERSIONS next to the old one while apps catch up.
+API_VERSION = 1
+API_VERSIONS = (1,)
+MIN_APP_VERSION = "0.7.0"
+API_V1 = "/api/v1/"
+APP_ORIGIN = "https://appassets.androidplatform.net"
+# What the app's requests carry: the key, where a message came from, the account tunnel's body tag, the content type.
+CORS_ALLOW_HEADERS = "X-Alice-Token, X-Alice-Client, X-Alice-Body, Authorization, Content-Type, Range"
+CORS_EXPOSE_HEADERS = "X-Alice-Api-Version, Content-Disposition, Content-Length, Content-Range"
+
+
+def app_origins() -> frozenset[str]:
+    """Origins allowed to call /api/v1 from another origin: the app's bundled UI, plus ALICE_APP_ORIGINS (comma
+    separated) for a development copy of the bundle and the UI screenshots (scripts/ui_shots_server.py). The key is
+    still required: an allowed origin only lets the page read the answers its keyed requests get."""
+    extra = os.environ.get("ALICE_APP_ORIGINS", "")
+    return frozenset({APP_ORIGIN, *(o.strip().rstrip("/") for o in extra.split(",") if o.strip())})
+
+
+def hello() -> dict[str, Any]:
+    """The handshake of /api/v1/hello: what this core speaks and needs, so the app can say "update" in plain words."""
+    from alice.i18n import languages, locale
+
+    lang = ui_language()
+    return {"ok": True, "app": "alice", "api_version": API_VERSION, "api_versions": list(API_VERSIONS),
+            "min_app_version": MIN_APP_VERSION, "core_version": __version__, "lang": lang, "locale": locale(lang),
+            "languages": [[c, m["name"], bool(m["voice"])] for c, m in languages().items()]}
+
+
 # frame-src blob: In file preview, a PDF opens in an iframe from a blob: URL; 'self' does not cover blob:, so the PDF
 # preview stayed blank. Only the page itself can generate blob: URLs.
 # worker-src blob: G2Plot (Memory charts) starts its label-layout worker from a blob: URL; without it the
@@ -3707,11 +3740,42 @@ def make_handler(state: AppState):
 
         def _origin_ok(self) -> bool:
             """If the browser sends an Origin, it must come from an allowed address (companion to Host check; prevents
-            site page from using API even if token leaks). Origin-less clients (watch automations) unaffected."""
+            site page from using API even if token leaks). Origin-less clients (watch automations) unaffected. The
+            phone app's bundled UI (app_origins) may call the versioned API only."""
             origin = self.headers.get("Origin")
             if origin is None:
                 return True
+            if self._app_origin():
+                return True
             return (urlparse(origin).hostname or "") in state.allowed_hosts
+
+        api_v1 = False  # this request came as /api/v1/...
+
+        def _v1(self) -> None:
+            """/api/v1/<x> is answered as /api/<x> (#1214); the answer then says its version (X-Alice-Api-Version)."""
+            if self.path.startswith(API_V1):
+                self.path = "/api/" + self.path[len(API_V1):]
+                self.api_v1 = True
+
+        def _app_origin(self) -> str:
+            """The phone app's origin when this is its versioned API request, else ""."""
+            origin = self.headers.get("Origin") or ""
+            if not self.api_v1:
+                return ""
+            # the allowed list's own string, never the request's: nothing from the request goes into a header
+            return next((o for o in sorted(app_origins()) if o == origin), "")
+
+        def _cors(self) -> dict[str, str]:
+            """Headers that let the app's bundled UI read the answer (no cookies across origins: the key is a header)."""
+            out: dict[str, str] = {}
+            if self.api_v1:
+                out["X-Alice-Api-Version"] = str(API_VERSION)
+            origin = self._app_origin()
+            if origin:
+                out["Access-Control-Allow-Origin"] = origin
+                out["Access-Control-Expose-Headers"] = CORS_EXPOSE_HEADERS
+                out["Vary"] = "Origin"
+            return out
 
         def _token_ok(self, query: dict[str, list[str]]) -> bool:
             tok = self.headers.get("X-Alice-Token") or (query.get("t") or [""])[0]
@@ -3725,7 +3789,10 @@ def make_handler(state: AppState):
             self.send_header("Cache-Control", cache)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")  # URL contains key, prevent leaking to external links
-            for k, v in (extra or {}).items():
+            headers = dict(extra or {})
+            for k, v in self._cors().items():
+                headers[k] = f"{headers[k]}, {v}" if k == "Vary" and k in headers else v
+            for k, v in headers.items():
                 self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
@@ -3877,7 +3944,28 @@ def make_handler(state: AppState):
                 pass  # the client is gone; nothing to answer
 
         # --------------------------------------------------------------- GET
+        def do_OPTIONS(self) -> None:  # noqa: N802
+            """The CORS preflight of the app's bundled UI (#1214), for the versioned API only; anything else is denied."""
+            self._v1()
+            origin = self._app_origin()
+            if not origin or not self._host_ok():
+                return self._deny()
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", CORS_ALLOW_HEADERS)
+            self.send_header("Access-Control-Max-Age", "600")
+            # A page on a public origin asking a private address (Chrome's Private Network Access): allowed here, the
+            # key still guards every request.
+            if (self.headers.get("Access-Control-Request-Private-Network") or "").lower() == "true":
+                self.send_header("Access-Control-Allow-Private-Network", "true")
+            self.send_header("Vary", "Origin")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return None
+
         def do_GET(self) -> None:  # noqa: N802
+            self._v1()
             try:
                 self._get()
             except (BrokenPipeError, ConnectionResetError):
@@ -3939,6 +4027,8 @@ def make_handler(state: AppState):
                 return self._deny()
             if u.path == "/api/events":
                 return self._events()
+            if u.path == "/api/hello":  # the versioned API's handshake (#1214)
+                return self._json(hello())
             if u.path == "/api/phone/app":  # latest version of mobile app on PC
                 from alice.app import phone_apk
 
@@ -4282,6 +4372,8 @@ def make_handler(state: AppState):
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Connection", "keep-alive")
+            for k, v in self._cors().items():
+                self.send_header(k, v)
             self.end_headers()
             try:
                 self.wfile.write(f"data: {json.dumps({'type': 'status', **state.status()})}\n\n".encode())
@@ -4300,6 +4392,7 @@ def make_handler(state: AppState):
 
         # -------------------------------------------------------------- POST
         def do_POST(self) -> None:  # noqa: N802
+            self._v1()
             u = urlparse(self.path)
             if not self._host_ok() or not self._origin_ok() or not self._token_ok({}):
                 return self._deny()
