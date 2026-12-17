@@ -260,7 +260,9 @@ function renderCur(c) {
 
 /* ================================================================== olaylar */
 const handlers = {
-  status: (ev) => applyStatus(ev),
+  // A status about another chat (the computer's front chat) must not paint its model and mode on this chat's pills
+  // (#1207, #1213): it only says something changed, so the phone asks for its own chat's.
+  status: (ev) => (S.sid && ev.session && ev.session !== S.sid ? refreshOwnState() : applyStatus(ev)),
   // /clear on another page (the computer) emptied the chat open here: empty it too.
   cleared: (ev) => { if (ev.sid && ev.sid === S.sid) showCleared(); loadSessions(); },
   user: (ev) => { if (S.chatBuilt) addUser(ev.text, ev.images); },
@@ -340,7 +342,15 @@ function setSid(sid) {
   const changed = S.sid !== (sid || "");
   S.sid = sid || "";
   if (changed) wfReset();  // another chat has other workflows
+  if (changed && S.sid) refreshOwnState();  // and its own model and mode
   try { localStorage.setItem("alice.sid", S.sid); } catch (e) { /* gizli sekme */ }
+}
+// The state as the chat open here sees it: its model, mode and effort are its own (#1207, #1213).
+function stateUrl() { return "/api/state" + (S.sid ? "?sid=" + encodeURIComponent(S.sid) : ""); }
+let ownStateTimer = 0;
+function refreshOwnState() {
+  clearTimeout(ownStateTimer);
+  ownStateTimer = setTimeout(() => api(stateUrl()).then((st) => { if (st && st.session !== undefined) applyStatus(st); }), 120);
 }
 function applyStatus(st) {
   if (!st) return;
@@ -491,7 +501,7 @@ async function thinkSheet() {
   if (v) applyStatus(await api("/api/thinking", { level: v, sid: S.sid }));
 }
 async function modelSheet(full) {
-  const all = await api("/api/models/all");
+  const all = await api("/api/models/all" + (S.sid ? "?sid=" + encodeURIComponent(S.sid) : ""));  // this chat's pick
   let rest = 0;
   const opts = [["reset", _("Automatic"), _("The first suitable model; the next one at the limit")]];
   for (const p of (all && all.providers) || []) {
@@ -507,7 +517,7 @@ async function modelSheet(full) {
   if (!v) return;
   if (v === "more") return modelSheet(true);
   await api("/api/model", { role: "brain", ref: v, sid: S.sid });
-  applyStatus(await api("/api/state"));
+  applyStatus(await api(stateUrl()));
   toast(v === "reset" ? _("Automatic choice") : _("Model: {name}", { name: shortModel(v) }));
 }
 async function newChat() {
@@ -726,7 +736,7 @@ async function phoneCommand(text) {
       const ref = arg.includes(":") ? arg : "reset";
       const r = await api("/api/model", { role: "brain", ref, sid: S.sid });
       if (!r || r.ok === false) { toast((r && r.error) || _("could not change")); return false; }
-      applyStatus(await api("/api/state"));
+      applyStatus(await api(stateUrl()));
       toast(ref === "reset" ? _("Automatic choice") : _("Model: {name}", { name: shortModel(ref) }));
       return true;
     }
@@ -2556,7 +2566,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   if (CALL && CALL.state === "ringing" && CALL.outbound) { try { NATIVE && NATIVE.ring && NATIVE.ring(true); } catch (e) { /* yok */ } }
   if (S.tab === "pc") { refreshPc(); grabShot(); }
-  api("/api/state").then(applyStatus);
+  api(stateUrl()).then(applyStatus);
   loadProjects();
   loadTaskAsks();
   loadWorkflows();
@@ -2568,7 +2578,7 @@ loadTaskAsks();
 applyTheme();
 connect();
 (async () => {
-  const st = await api("/api/state");
+  const st = await api(stateUrl());
   if (st && st.session !== undefined) applyStatus(st);
   await Promise.all([loadSessions(), loadProjects(), api("/api/remote/status").then((r) => { if (r && r.ok !== false) S.remote = r; })]);
   let saved = "chat";

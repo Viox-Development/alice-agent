@@ -123,7 +123,7 @@ def test_large_body_with_images_is_not_dropped(app, monkeypatch):
 def test_get_exception_returns_json_500_without_traceback(app, monkeypatch):
     state, srv, client = app
 
-    def boom():
+    def boom(sid=""):
         raise RuntimeError("gizli-ayrinti C:\\Users\\x\\secret")
 
     monkeypatch.setattr(state, "status", boom)

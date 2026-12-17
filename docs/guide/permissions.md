@@ -13,10 +13,13 @@ checked against `alice/permissions.py`, `alice/actionlog.py` and `alice/cli.py`.
 
 Switch with `--mode`, `/mode`, Shift+Tab, or `permission_mode` in `config.toml`.
 
-The mode you pick in the app (the pill on the computer or the phone, `/mode`, or Settings) is the same on every
-device and stays after a restart or an update: it is saved as `app_permission_mode` under `[agent]` on this computer
-only, and the app opens with it. Plan mode is not kept; after a restart you are back in the mode you had before it. The
-terminal and voice keep starting with `permission_mode`.
+In the app every chat has its own mode. The mode you pick in a chat (its pill on the computer or the phone, or `/mode`)
+changes only that chat, is saved in the chat's session file and stays after a restart or an update; the computer and
+the phone show and use the same mode for the same chat. The chat's tasks follow it: a task without a mode of its own
+has the chat's, and one ALICE picked a mode for stays capped by it. New chats start with Settings → Permissions →
+Default permission mode (`default_permission_mode` under `[agent]`, kept on this computer only; when it is empty, the
+older `app_permission_mode`, then `permission_mode`). Plan mode is not kept; after a restart the chat is back in the
+mode it had before it. The terminal and voice keep starting with `permission_mode`.
 
 ## Messages to other people are always asked about (except in yolo)
 

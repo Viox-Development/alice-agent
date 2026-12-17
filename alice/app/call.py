@@ -175,7 +175,8 @@ class CallManager:
         from alice.app.server import Chat
         from alice.voice.assistant import voice_prompt
 
-        chat = Chat(self.app, self.app.ctx.cwd, self.app.agent.permissions.mode)
+        # a call is a new chat: the default mode for new chats, not the computer's front chat's (#1207)
+        chat = Chat(self.app, self.app.ctx.cwd, self.app.new_mode())
         prompt = call_prompt(c.live)
         chat.agent.messages[0]["content"] += "\n\n" + voice_prompt() + "\n\n" + prompt
         if "voice" in self.app.cfg.roles:

@@ -1,8 +1,9 @@
-"""The permission mode, model, effort and ultracode follow the user across the computer and the phone (#1058).
+"""The permission mode, model, effort and ultracode belong to the chat they are picked in, and both devices show the
+chat's own (#1207, #1213).
 
-Before: the endpoints changed only the computer's front chat and answered only the caller. A pick on the phone landed on
-the PC's chat while the phone's own chat kept answering with the old one, a chat open in the background kept the mode it
-was opened with, and the other screen kept its old pills."""
+Before (#1058), a pick reached the computer's front chat and the phone's chat both, the phone was told the front chat's
+status whatever chat it had open, and a message from the phone copied the front chat's model and mode into the phone's
+chat: two chats couldn't keep two models, and a chat set to full access dropped to whatever the computer's chat had."""
 from __future__ import annotations
 
 import queue
@@ -55,29 +56,29 @@ def _statuses(bus_q):
             out.append(ev)
 
 
-def test_a_model_picked_on_the_phone_reaches_both_chats(app):
+def test_a_model_picked_on_the_phone_stays_in_the_phones_chat(app):
     state, client = app
     phone = _phone_chat(state)
     assert client.post("/api/model", json={"role": "brain", "ref": "a:other", "sid": phone.sid}).json()["ok"]
     assert phone.router.role_overrides["brain"] == ["a:other"]
-    assert state.chat.router.role_overrides["brain"] == ["a:other"]
-    assert state.router.role_overrides["brain"] == ["a:other"]  # still the default for new chats
+    assert "brain" not in state.chat.router.role_overrides  # the computer's chat keeps its own
+    assert "brain" not in state.router.role_overrides  # and new chats the default
     client.post("/api/model", json={"role": "brain", "ref": "reset", "sid": phone.sid})
-    assert "brain" not in phone.router.role_overrides and "brain" not in state.chat.router.role_overrides
+    assert "brain" not in phone.router.role_overrides
 
 
-def test_effort_and_ultracode_from_either_device_reach_both_chats(app):
+def test_effort_and_ultracode_stay_in_their_chat(app):
     state, client = app
     phone = _phone_chat(state)
     st = client.post("/api/thinking", json={"level": "high", "sid": phone.sid}).json()
-    assert st["ok"] and st["thinking"] == "high"
-    assert phone.router.thinking_level("brain") == "high" and state.chat.router.thinking_level("brain") == "high"
+    assert st["ok"] and st["thinking"] == "high" and st["session"] == phone.sid
+    assert phone.router.thinking_level("brain") == "high" and state.chat.router.thinking_level("brain") != "high"
     assert client.post("/api/ultracode", json={"on": True, "sid": phone.sid}).json()["ultracode"]
-    assert phone.router.ultracode and state.chat.router.ultracode
-    # The old menu value "ultracode" on the effort list still turns the switch on for both.
+    assert phone.router.ultracode and not state.chat.router.ultracode
+    # The old menu value "ultracode" on the effort list still turns the switch on.
     client.post("/api/ultracode", json={"on": False, "sid": phone.sid})
     client.post("/api/thinking", json={"level": "ultracode", "sid": phone.sid})
-    assert phone.router.ultracode and state.chat.router.ultracode
+    assert phone.router.ultracode and not state.chat.router.ultracode
 
 
 def test_a_request_without_sid_changes_only_the_front_chat(app):
@@ -88,14 +89,14 @@ def test_a_request_without_sid_changes_only_the_front_chat(app):
     assert phone.router.thinking_overrides.get("brain") != "low"
 
 
-def test_the_permission_mode_reaches_every_live_chat(app):
+def test_the_permission_mode_stays_in_its_chat(app):
     state, client = app
     phone = _phone_chat(state)
     st = client.post("/api/mode", json={"mode": "yolo", "sid": phone.sid}).json()
-    assert st["ok"] and st["mode"] == "yolo"
-    assert phone.agent.permissions.mode == "yolo" and state.agent.permissions.mode == "yolo"
+    assert st["ok"] and st["mode"] == "yolo" and st["session"] == phone.sid
+    assert phone.agent.permissions.mode == "yolo" and state.agent.permissions.mode == "auto"
     client.post("/api/mode", json={"mode": "plan"})  # from the computer, no sid
-    assert phone.agent.permissions.mode == "plan"
+    assert state.agent.permissions.mode == "plan" and phone.agent.permissions.mode == "yolo"
 
 
 @pytest.mark.parametrize("path, body", [
@@ -106,44 +107,79 @@ def test_the_permission_mode_reaches_every_live_chat(app):
 ])
 def test_every_change_tells_the_other_screen(app, path, body):
     state, client = app
-    bus_q = state.bus.subscribe()
-    seen: list[dict] = []
-    try:
-        assert client.post(path, json=body).json()["ok"]
-        assert _wait(lambda: bool(seen.extend(_statuses(bus_q)) or seen), 5)
-    finally:
-        state.bus.unsubscribe(bus_q)
-    last = seen[-1]
-    if path == "/api/mode":
-        assert last["mode"] == "ask"
-    elif path == "/api/model":
-        assert last["model"] == "a:other"
-    elif path == "/api/thinking":
-        assert last["thinking"] == "high"
-    else:
-        assert last["ultracode"]
+    phone = _phone_chat(state)
+    for sid, marked in (("", False), (phone.sid, True)):
+        bus_q = state.bus.subscribe()
+        seen: list[dict] = []
+        want = sid or state.sid
+
+        def about(want=want, seen=seen, bus_q=bus_q):
+            seen.extend(_statuses(bus_q))
+            return [e for e in seen if e["session"] == want]
+
+        try:
+            assert client.post(path, json={**body, "sid": sid}).json()["ok"]
+            assert _wait(lambda: bool(about()), 5)
+        finally:
+            state.bus.unsubscribe(bus_q)
+        last = about()[-1]
+        # the front chat's status has no sid (the computer's window and the quick bar take it); another chat's has
+        assert ("sid" in last) is marked
+        if path == "/api/mode":
+            assert last["mode"] == "ask"
+        elif path == "/api/model":
+            assert last["model"] == "a:other"
+        elif path == "/api/thinking":
+            assert last["thinking"] == "high"
+        else:
+            assert last["ultracode"]
 
 
-def test_a_message_from_the_phone_uses_the_choices_its_pills_show(app):
+def test_both_devices_see_the_same_chat_the_same(app):
+    state, client = app
+    phone = _phone_chat(state)
+    client.post("/api/model", json={"role": "brain", "ref": "a:other", "sid": phone.sid})
+    client.post("/api/mode", json={"mode": "yolo", "sid": phone.sid})
+    st = client.get("/api/state", params={"sid": phone.sid}).json()
+    assert (st["model"], st["mode"], st["session"]) == ("a:other", "yolo", phone.sid)
+    front = client.get("/api/state").json()
+    assert (front["model"], front["mode"], front["session"]) == ("a:m", "auto", state.sid)
+    assert client.get("/api/models/all", params={"sid": phone.sid}).json()["pinned"] == "a:other"
+    # the phone opens the chat that is in front on the computer: the same state
+    assert client.get("/api/state", params={"sid": state.sid}).json()["mode"] == front["mode"]
+
+
+def test_a_message_from_the_phone_keeps_its_chats_own_choices(app):
+    """The root of the yolo -> auto drops: the phone's message copied the computer's front chat's mode and model."""
     state, client = app
     phone = _phone_chat(state)
     phone.router.role_overrides["brain"] = ["a:old"]
     phone.router.thinking_overrides["brain"] = "max"
+    phone.agent.permissions.mode = "yolo"
     state.chat.router.role_overrides["brain"] = ["a:m"]
-    state.chat.router.thinking_overrides.pop("brain", None)
     state.chat.router.ultracode = True
+    assert state.agent.permissions.mode == "auto"
     assert client.post("/api/send", json={"text": "selam", "sid": phone.sid}).json()["ok"]
-    assert phone.router.role_overrides["brain"] == ["a:m"]
-    assert "brain" not in phone.router.thinking_overrides and phone.router.ultracode
+    assert phone.router.role_overrides["brain"] == ["a:old"] and phone.router.thinking_overrides["brain"] == "max"
+    assert phone.agent.permissions.mode == "yolo" and not phone.router.ultracode
     assert _wait(lambda: not phone.busy)
 
 
-def test_a_task_alice_started_keeps_its_own_choices(app):
+def test_a_new_chat_on_the_phone_starts_with_the_defaults(app):
     state, client = app
-    task = _phone_chat(state)
-    task.ctx.state["report_to"] = state.sid
-    task.router.role_overrides["brain"] = ["a:task"]
-    state.chat.router.role_overrides["brain"] = ["a:m"]
-    assert client.post("/api/send", json={"text": "devam", "sid": task.sid}).json()["ok"]
-    assert task.router.role_overrides["brain"] == ["a:task"]
-    assert _wait(lambda: not task.busy)
+    state.chat.agent.permissions.mode = "yolo"
+    state.chat.router.role_overrides["brain"] = ["a:front"]
+    st = client.post("/api/new", json={"detached": True}).json()
+    assert st["ok"] and st["session"] == st["sid"] != state.sid
+    assert st["mode"] == "auto" and st["model"] == "a:m"
+
+
+def test_a_pick_in_a_new_phone_chat_waits_for_its_first_message(app):
+    """A chat with no message has no file to keep a pick in: it stays open, and isn't listed as an empty chat."""
+    state, client = app
+    sid = client.post("/api/new", json={"detached": True}).json()["sid"]
+    client.post("/api/mode", json={"mode": "yolo", "sid": sid})
+    assert not (sess.sessions_dir() / f"{sid}.json").exists()
+    assert client.get("/api/state", params={"sid": sid}).json()["mode"] == "yolo"
+    assert client.post("/api/send", json={"text": "selam", "sid": sid}).json()["ok"]
+    assert _wait(lambda: sess.load_extra(sid).get("permission_mode") == "yolo")
