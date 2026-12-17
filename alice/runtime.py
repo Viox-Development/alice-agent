@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 REEXEC_ENV = "ALICE_REEXEC"  # restarted process should not redirect again (prevent loop)
+LAUNCHERS = ("alice.exe", "alice-core.exe", "alice-helper.exe")  # alice.winlauncher.ROLES, lower case
 
 
 def _path() -> Path:
@@ -24,7 +25,8 @@ def _path() -> Path:
 
 
 def gui_python(exe: str | Path) -> Path:
-    """The counterpart that doesn't open a console window (pythonw.exe on Windows)."""
+    """The counterpart that doesn't open a console window (pythonw.exe on Windows). A named launcher (alice-core.exe)
+    maps back to pythonw.exe too: that is what gets recorded, the launchers are derived from it."""
     exe = Path(exe)
     if sys.platform == "win32":
         w = exe.with_name("pythonw.exe")
@@ -43,6 +45,8 @@ def console_python(exe: str | Path | None = None) -> Path:
     started with CREATE_NO_WINDOW, the child gets a hidden console of its own and its children share it.
     Default: the running interpreter."""
     exe = Path(exe or sys.executable)
+    if exe.name.lower() in LAUNCHERS:  # ALICE's named copies of pythonw.exe (alice.winlauncher) are GUI programs too
+        exe = exe.with_name("pythonw.exe")
     if exe.name.lower() == "pythonw.exe":
         con = exe.with_name("python.exe")
         if con.is_file():

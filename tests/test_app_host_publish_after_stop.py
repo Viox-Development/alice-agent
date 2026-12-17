@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import types
 
 from alice.app import host
@@ -73,5 +74,5 @@ def test_publish_still_works_while_running(monkeypatch, tmp_path):
     h = _setup(monkeypatch, tmp_path).start(background=False)
     host.info_path().unlink()
     h.publish()
-    assert json.loads(host.info_path().read_text(encoding="utf-8")) == {"url": FakeServer.url, "pid": os.getpid()}
+    assert json.loads(host.info_path().read_text(encoding="utf-8")) == {"url": FakeServer.url, "pid": os.getpid(), "window_owner": sys.platform == "win32"}
     h.stop()

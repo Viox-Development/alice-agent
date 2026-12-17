@@ -240,9 +240,12 @@ def ensure_bridge(port: int, wait: float = 8.0) -> bool:
     import subprocess
     import time
 
+    from alice import winlauncher
+
     exe = Path(sys.executable)
     if sys.platform == "win32" and (exe.parent / "pythonw.exe").exists():
         exe = exe.parent / "pythonw.exe"  # do not open a console window
+    exe = winlauncher.path("helper") or exe  # named "ALICE helper" in Task Manager (#1198)
     from alice import procgroup
 
     flags = 0

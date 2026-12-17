@@ -18,7 +18,12 @@ EXIT_UNSUPPORTED = 4    # window.EXIT_UNSUPPORTED: not imported, so the core doe
 
 
 def python_exe() -> str:
-    """Python that opens no console window (pythonw.exe); otherwise the running Python."""
+    """Python that opens no console window: ALICE's named alice-helper.exe (#1198), pythonw.exe; else the running one."""
+    from alice import winlauncher
+
+    named = winlauncher.path("helper")
+    if named is not None:
+        return str(named)
     exe = Path(sys.executable)
     if sys.platform == "win32" and exe.name.lower() == "python.exe":
         w = exe.with_name("pythonw.exe")

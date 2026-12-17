@@ -5,14 +5,15 @@ import sys
 # barely does; 4 threads keeps it near 100 MB. Set before anything imports numpy; a user's own value wins.
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "4")
 
-if sys.argv[1:] == ["app"]:
+if sys.argv[1:] in (["app"], ["app", "--child"]):
     # Only the window when the core serves the app: the full command line (agent, providers, tools) isn't loaded
     # into a process that stays open all day (#1175). None: the core can't, the app is set up the old way below.
     from alice.app.attach import main as attached
 
-    rc = attached()
-    if rc is not None:
-        sys.exit(rc)
+    child = sys.argv[2:] == ["--child"]
+    rc = attached(child=child)
+    if rc is not None or child:  # the core's window never sets the app up itself (#1198)
+        sys.exit(1 if rc is None else rc)
 
 from alice.cli import main  # noqa: E402
 

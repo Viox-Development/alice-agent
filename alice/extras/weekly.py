@@ -23,7 +23,9 @@ GAP_CAP = 120.0    # a gap between two samples longer than this means the comput
 
 # On screen but not counted as "ne yaptın" (what you did)
 IGNORED_APPS = {"explorer.exe", "searchhost.exe", "lockapp.exe", "shellexperiencehost.exe", "startmenuexperiencehost.exe",
-                "applicationframehost.exe", "textinputhost.exe", "pythonw.exe", "python.exe", ""}  # ALICE itself
+                "applicationframehost.exe", "textinputhost.exe", "pythonw.exe", "python.exe", "",
+                # ALICE itself, also under its named launchers (#1198)
+                "alice.exe", "alice-core.exe", "alice-helper.exe"}
 APP_NAMES = {"aces.exe": "War Thunder", "dcs.exe": "DCS", "opera.exe": "Opera", "chrome.exe": "Chrome",
              "msedge.exe": "Edge", "discord.exe": "Discord", "code.exe": "VS Code", "claude.exe": "Claude",
              "spotify.exe": "Spotify", "steam.exe": "Steam", "blender.exe": "Blender", "windowsterminal.exe": "Terminal",
