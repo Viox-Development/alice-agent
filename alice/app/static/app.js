@@ -1266,7 +1266,8 @@ const HISTORY_WINDOW = 120;
 const HIST = { items: [], shown: HISTORY_WINDOW, more: false };
 // Where the drawn part starts: back to the user message that opens the turn when it is close, so a turn isn't cut.
 function historyStart(items, shown) {
-  let start = Math.max(0, items.length - shown);
+  const start = Math.max(0, items.length - shown);
+  if (start === 0) return 0;  // drawn whole (an empty chat too)
   for (let i = start; i >= 0 && start - i < 40; i--) {
     if (items[i].type === "user") return i;
   }

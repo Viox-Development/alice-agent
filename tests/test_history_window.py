@@ -176,6 +176,18 @@ out.last = last.ai; out.rows = rows.filter((x) => !x.tag).length;
 
 
 @needs_node
+def test_an_empty_chat_draws_nothing_and_says_it_is_empty(tmp_path):
+    out = _run(tmp_path, """
+renderHistory([]);
+out.rows = rows.length;
+renderHistory(null);
+out.rows2 = rows.length;
+""")
+    assert out["rows"] == 0 and out["rows2"] == 0
+    assert out["calls"].count(["empty", True]) == 2
+
+
+@needs_node
 def test_the_first_item_can_open_the_drawn_part(tmp_path):
     out = _run(tmp_path, """
 const items = [{ type: "user", text: "u0" }];
