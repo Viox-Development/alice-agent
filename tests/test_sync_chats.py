@@ -210,6 +210,7 @@ def test_the_account_page_lists_the_pc_chats(server, tmp_path, monkeypatch):
     key = tmp_path / "secrets" / "device.key"
     key.parent.mkdir()
     key.write_bytes(os.urandom(32))
+    key.chmod(0o600)
     monkeypatch.setenv("ALICE_KEY_FILE", str(key))
     from alice.account import device
 

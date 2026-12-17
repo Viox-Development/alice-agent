@@ -72,7 +72,7 @@ def _count(path: Path) -> int:
                         or '"role": "assistant"' in line or '"role":"assistant"' in line:
                     n += 1
     except OSError:
-        pass
+        pass  # no archive file yet, or not readable
     return n
 
 
