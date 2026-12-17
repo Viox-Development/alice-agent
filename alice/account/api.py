@@ -25,6 +25,8 @@ from alice.account import gateway as gw
 from alice.localhttp import LocalThreadingHTTPServer
 
 MAX_BODY = 4 * 1024 * 1024
+MAX_GET_ITEMS = 64  # items per /v1/vaults/get
+MAX_GET_BYTES = 3 * 1024 * 1024  # sealed bytes per /v1/vaults/get: their base64 stays under MAX_BODY
 CLOCK_SKEW = 60  # seconds a signed request may be early or late
 SIGNUPS_PER_HOUR = 5  # per address
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
@@ -149,6 +151,8 @@ class AccountAPI:
             ("POST", "/v1/vaults/create"): self._create_vaults,
             ("POST", "/v1/vaults/keys"): self._add_keys,
             ("POST", "/v1/vaults/items"): self._items,
+            ("POST", "/v1/vaults/list"): self._item_list,
+            ("POST", "/v1/vaults/get"): self._get_items,
             ("POST", "/v1/vaults/put"): self._put,
             ("POST", "/v1/vaults/delete"): self._delete,
             ("POST", "/v1/vaults/rotate"): self._rotate,
@@ -323,12 +327,33 @@ class AccountAPI:
         self.store.add_vault_keys(account, device.id, _text(data, "device", 64), _blobs(data.get("keys")))
         return {}
 
-    def _items(self, method, path, headers, body, data, address) -> dict[str, Any]:
+    def _held_vault(self, method, path, headers, body, data) -> tuple[str, str]:
         account, device = self._auth(method, path, headers, body)
         name = _text(data, "vault", 16)
         if name not in self.store.vault_keys(account, device.id):
             raise _Fail(403, "This device doesn't hold that vault.")
+        return account, name
+
+    def _items(self, method, path, headers, body, data, address) -> dict[str, Any]:
+        account, name = self._held_vault(method, path, headers, body, data)
         return {"items": {k: crypto.b64(v) for k, v in self.store.items(account, name).items()}}
+
+    def _item_list(self, method, path, headers, body, data, address) -> dict[str, Any]:
+        """What a vault holds, without the items: a big vault (memory in many chunks) is then read a few at a time."""
+        account, name = self._held_vault(method, path, headers, body, data)
+        return {"items": {k: {"size": size, "updated": updated, "by": by}
+                          for k, (size, updated, by) in self.store.item_index(account, name).items()}}
+
+    def _get_items(self, method, path, headers, body, data, address) -> dict[str, Any]:
+        account, name = self._held_vault(method, path, headers, body, data)
+        names = data.get("names")
+        if not isinstance(names, list) or not 1 <= len(names) <= MAX_GET_ITEMS \
+                or not all(isinstance(n, str) and len(n) <= 200 for n in names):
+            raise _Fail(400, "Bad data.")
+        found = self.store.items(account, name, names)
+        if sum(len(v) for v in found.values()) > MAX_GET_BYTES:
+            raise _Fail(413, "Too much at once; ask for fewer items.")
+        return {"items": {k: crypto.b64(v) for k, v in found.items()}}
 
     def _put(self, method, path, headers, body, data, address) -> dict[str, Any]:
         account, device = self._auth(method, path, headers, body)

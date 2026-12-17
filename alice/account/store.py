@@ -22,7 +22,7 @@ import secrets
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 from dataclasses import dataclass
 from pathlib import Path
@@ -665,10 +665,26 @@ class AccountStore:
                 (account, name, item, data, self._clock(), by),
             )
 
-    def items(self, account: str, name: str) -> dict[str, bytes]:
-        rows = self._rows("SELECT name, data FROM vault_items WHERE account = ? AND vault = ?",
+    def items(self, account: str, name: str, names: Iterable[str] | None = None) -> dict[str, bytes]:
+        """The vault's sealed items; only those in names when it's given (a missing one is just absent)."""
+        if names is None:
+            rows = self._rows("SELECT name, data FROM vault_items WHERE account = ? AND vault = ?",
+                              (account, name))
+            return {r[0]: r[1] for r in rows}
+        wanted = list(dict.fromkeys(str(n) for n in names))
+        found: dict[str, bytes] = {}
+        for i in range(0, len(wanted), 200):  # well under SQLite's limit on parameters
+            part = wanted[i:i + 200]
+            rows = self._rows("SELECT name, data FROM vault_items WHERE account = ? AND vault = ? AND name IN ("
+                              + ", ".join("?" * len(part)) + ")", (account, name, *part))
+            found.update({r[0]: r[1] for r in rows})
+        return found
+
+    def item_index(self, account: str, name: str) -> dict[str, tuple[int, float, str]]:
+        """What the vault holds, without the items: {item: (sealed size, updated, by device)}."""
+        rows = self._rows("SELECT name, length(data), updated, by FROM vault_items WHERE account = ? AND vault = ?",
                           (account, name))
-        return {r[0]: r[1] for r in rows}
+        return {r[0]: (int(r[1] or 0), float(r[2] or 0), str(r[3] or "")) for r in rows}
 
     def delete_item(self, account: str, by: str, name: str, item: str) -> None:
         if by != SERVER:
