@@ -83,6 +83,7 @@ class ChatResult:
     usage: dict[str, Any] = field(default_factory=dict)
     latency: float = 0.0
     finish: str = ""  # "length": the response hit the output limit and was cut short
+    reasoned: bool = False  # the answer carried reasoning (reasoning_content, reasoning, <think>): the model thinks
 
     @property
     def text(self) -> str:
@@ -386,6 +387,7 @@ class OpenAICompatProvider:
             usage=data.get("usage") if isinstance(data.get("usage"), dict) else {},
             latency=latency,
             finish=str(choices[0].get("finish_reason") or ""),
+            reasoned=has_reasoning(msg),
         )
 
     def chat_stream(
@@ -434,6 +436,7 @@ class OpenAICompatProvider:
         served_model = model
         finish = None
         think = ThinkFilter()
+        reasoned = False
         last_data = time.monotonic()
         got_data = False
         chunks = 0  # number of decodable SSE chunks
@@ -496,15 +499,19 @@ class OpenAICompatProvider:
                             on_first()  # time to first token (for model ranking)
                             on_first = None
                         thought = delta.get("reasoning_content") or delta.get("reasoning")
-                        if thought and on_reasoning and isinstance(thought, str):
-                            on_reasoning(thought)
+                        if thought and isinstance(thought, str):
+                            reasoned = True
+                            if on_reasoning:
+                                on_reasoning(thought)
                         piece = delta.get("content")
                         if not isinstance(piece, str):  # some providers send it as a list
                             piece = _text_of(piece)
                         if piece:
                             piece, thought = think.feed(piece)
-                            if thought and on_reasoning:
-                                on_reasoning(thought)
+                            if thought:
+                                reasoned = True
+                                if on_reasoning:
+                                    on_reasoning(thought)
                         if piece:
                             text_parts.append(piece)
                             on_delta(piece)
@@ -536,7 +543,7 @@ class OpenAICompatProvider:
         if not text and not calls and finish == "length":
             raise ProviderError("too_large", "the answer hit max_tokens, no content")
         return ChatResult(normalize_message(msg), self.name, served_model, usage, time.monotonic() - t0,
-                          finish=str(finish or ""))
+                          finish=str(finish or ""), reasoned=reasoned)
 
     def list_models(self) -> list[dict[str, Any]]:
         try:
@@ -673,6 +680,15 @@ def _partial_suffix(text: str, tag: str) -> int:
         if text.endswith(tag[:n]):
             return n
     return 0
+
+
+def has_reasoning(msg: dict[str, Any]) -> bool:
+    """A non-streamed message carries the model's reasoning: in its own field or as a <think> block."""
+    for k in ("reasoning_content", "reasoning"):
+        if isinstance(msg.get(k), str) and msg[k].strip():
+            return True
+    content = msg.get("content")
+    return isinstance(content, str) and "</think>" in content
 
 
 def strip_think(text: str) -> str:

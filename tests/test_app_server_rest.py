@@ -279,6 +279,7 @@ def test_thinking_levels_of_a_claude_style_endpoint_and_of_a_model_that_refused_
     opts = state._thinking_options()
     assert opts["thinking_levels"] == ["default"] and opts["thinking_kind"] == "none"
     assert opts["thinking_modes"] == [] and opts["effort_levels"] == []
+    assert "rejected the thinking setting" in opts["thinking_note"] and opts["thinking_checking"] is False
 
 
 # -- workflows -------------------------------------------------------------------------------------------------

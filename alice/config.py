@@ -764,7 +764,11 @@ undercover = "off"                       # undercover mode: off | on | auto (pub
                                          # commits, PRs and comments go unsigned and without mentioning ALICE/AI
 undercover_words = []                    # extra words that must not appear in writing in undercover mode (code names etc.)
 
-# Extra parameters per model (added to the request body).
+# Extra parameters per model (added to the request body). The same table can also say how the model's thinking is
+# set, when ALICE detected it wrong (it reads a provider's model list, a shipped model table and the answers):
+# thinking_style = "thinking_type"        # effort_none | effort_low | template_toggle | thinking_type | none | ...
+# thinking_efforts = ["low", "high"]      # the effort values the model takes
+# thinking_off = true                     # thinking can be switched off
 [models."groq:openai/gpt-oss-20b"]
 extra = { reasoning_effort = "low" }
 

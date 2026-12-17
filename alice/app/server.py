@@ -2184,8 +2184,9 @@ class AppState:
                     "thinking_mode": thinking.split(value)[0], "effort": thinking.split(value)[1],
                     "effort_when_off": True}
         caps = reasoning_caps.caps(router, ref)  # never waits: a detection it starts shows up on the next status
-        if ref in getattr(self.router, "no_thinking", set()):
-            caps = thinking.ReasoningCaps(source="rejected")  # model rejected the setting (learned at runtime)
+        if ref in getattr(router, "no_thinking", set()):
+            # model rejected the setting (learned at runtime)
+            caps = thinking.ReasoningCaps(source="rejected", note=reasoning_caps.NOTE_REJECTED)
         levels, kind = thinking.legacy_levels(caps)
         mode, effort = thinking.resolve(caps, value)
         legacy = "off" if mode == "off" and "off" in levels else (effort or ("high" if mode == "on" else "default"))
@@ -2194,7 +2195,25 @@ class AppState:
                 "thinking_modes": info["modes"], "effort_levels": info["efforts"],
                 # What is sent ("default" = nothing, the model's own); the stored choice is "thinking".
                 "thinking_mode": mode or "default", "effort": effort or "default",
-                "effort_when_off": info["effort_when_off"], "thinking_source": info["source"]}
+                "effort_when_off": info["effort_when_off"], "thinking_source": info["source"],
+                "thinking_note": self._thinking_note(router, ref, info["note"]),
+                "thinking_checking": reasoning_caps.checking(ref)}
+
+    @staticmethod
+    def _thinking_note(router: Any, ref: str, note: str) -> str:
+        """Why the thinking menu looks the way it does, in the interface language (reasoning_caps.NOTE_*)."""
+        from alice.providers import reasoning_caps
+
+        if note == reasoning_caps.NOTE_UNCONFIRMED:
+            return _("This model thinks, but how its server takes the setting is not confirmed yet.")
+        if note == reasoning_caps.NOTE_UNDETECTED:
+            return _("Could not detect how this model's thinking is set; you can set it by hand.")
+        if note == reasoning_caps.NOTE_REJECTED:
+            pc = getattr(router, "providers_cfg", {}).get(ref.partition(":")[0])
+            rej = reasoning_caps.rejected(ref, str(getattr(pc, "base_url", "") or "")) if pc is not None else None
+            text = _("The server rejected the thinking setting, so it is no longer sent.")
+            return f"{text} ({rej['reason']})" if rej and rej.get("reason") else text
+        return ""
 
     # ----------------------------------------------------------------- connections
     def connections(self) -> dict[str, Any]:

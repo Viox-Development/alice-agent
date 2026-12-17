@@ -118,6 +118,7 @@ class ReasoningCaps:
     effort_when_off: bool = False
     source: str = "table"
     detect: bool = False  # the table is only a guess: detect the real capabilities (reasoning_caps.py)
+    note: str = ""  # why there is no setting, or that it could not be confirmed (shown next to the menu)
 
     @property
     def none(self) -> bool:
@@ -126,7 +127,7 @@ class ReasoningCaps:
     def to_json(self) -> dict[str, Any]:
         return {"modes": list(self.modes), "efforts": list(self.efforts), "style": self.style,
                 "default_mode": self.default_mode, "default_effort": self.default_effort,
-                "effort_when_off": self.effort_when_off, "source": self.source}
+                "effort_when_off": self.effort_when_off, "source": self.source, "note": self.note}
 
     @classmethod
     def from_json(cls, d: dict[str, Any]) -> "ReasoningCaps | None":
@@ -137,7 +138,7 @@ class ReasoningCaps:
             if style not in STYLES:
                 return None
             return cls(modes, efforts, style, str(d.get("default_mode") or ""), str(d.get("default_effort") or ""),
-                       bool(d.get("effort_when_off")), str(d.get("source") or "cache"))
+                       bool(d.get("effort_when_off")), str(d.get("source") or "cache"), note=str(d.get("note") or ""))
         except (AttributeError, TypeError):
             return None
 
@@ -155,7 +156,7 @@ def _c(modes: str, efforts: str, style: str, **kw: Any) -> ReasoningCaps:
 
 
 _GPT = ("gpt-", "codex", "o3", "o4")
-_OPEN_THINKERS = ("glm", "qwen3", "deepseek", "nemotron", "kimi", "magistral")
+OPEN_THINKERS = ("glm", "qwen3", "deepseek", "nemotron", "kimi", "magistral")
 # Fallback capabilities, first match wins. Only first-party APIs whose capabilities cannot be queried are
 # authoritative here (ChatGPT/Codex, the Claude API, CLIProxy's Claude/GPT/Gemini/Kimi, Gemini, and hosted families
 # whose switch is known); rows with detect=True are a starting guess until reasoning_caps.py reads the provider's
@@ -185,10 +186,13 @@ RULES: tuple[_Rule, ...] = (
     _Rule(("openrouter",), _c("off on", "low medium high", "openrouter", detect=True)),
     _Rule(("ollama",), _c("off on", "low medium high", "effort_none", detect=True)),
     _Rule(("groq",), _c("off on", "", "groq_qwen"), contains=("qwen",)),
-    _Rule(("nvidia", "sambanova", "cerebras"), _c("off on", "", "template_toggle"), contains=_OPEN_THINKERS),
+    _Rule(("nvidia", "sambanova", "cerebras"), _c("off on", "", "template_toggle"), contains=OPEN_THINKERS),
     _Rule(("cliproxy",), _c("off on", "", "effort_none"), prefixes=("kimi-",)),
+    # Z.ai's own API switches GLM's thinking with thinking.type, like DeepSeek's (#1227).
+    _Rule(("zai",), _c("off on", "", "thinking_type", detect=True), contains=("glm",)),
 )
-STYLES = ("none", "effort_none", "effort_low", "anthropic", "openrouter", "groq_qwen", "template_toggle", "llamacpp")
+STYLES = ("none", "effort_none", "effort_low", "anthropic", "openrouter", "groq_qwen", "template_toggle", "llamacpp",
+          "thinking_type")
 UNKNOWN = ReasoningCaps(detect=True)
 
 
@@ -196,7 +200,7 @@ def static_caps(provider: str, model: str) -> ReasoningCaps:
     """Capabilities from the table above; UNKNOWN (no setting, detect) when no row matches."""
     m = model.lower()
     for r in RULES:
-        if r.providers and provider not in r.providers:
+        if (r.providers and provider not in r.providers):
             continue
         if r.prefixes and not m.startswith(r.prefixes):
             continue
@@ -306,6 +310,10 @@ def request_fields(caps: ReasoningCaps, mode: str, effort: str) -> dict[str, Any
             return {}
         on = mode != "off"
         return {"chat_template_kwargs": {"enable_thinking": on, "thinking": on}}
+    if s == "thinking_type":  # DeepSeek, Z.ai: thinking.type "enabled" / "disabled"
+        if not mode:
+            return {}
+        return {"thinking": {"type": "disabled" if mode == "off" else "enabled"}}
     if s == "llamacpp":
         # llama-server passes chat_template_kwargs to the jinja template as is and they win over the server's
         # --reasoning flag; a top-level reasoning_effort with --reasoning off makes the template raise (HTTP 500).

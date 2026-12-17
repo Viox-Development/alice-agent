@@ -1300,6 +1300,7 @@ class Router:
                         stream.on_delta(r.text)
                     return r
 
+                refused: tuple[list[str], str] | None = None
                 try:
                     try:
                         res = call()
@@ -1309,6 +1310,7 @@ class Router:
                         if think and e.kind == "bad_request":
                             # Provider rejected the thinking parameter: don't send it again, retry without it.
                             self.no_thinking.add(ref)
+                            refused = (list(think), str(e).removeprefix(f"[{e.kind}] "))
                             self._log(f"{ref} rejected the thinking setting ({e}); retrying without it")
                             kw["extra"] = {k: v for k, v in extra.items() if k not in think} or None
                         elif (e.kind == "too_large" and "max_tokens" in str(e) and out
@@ -1322,6 +1324,13 @@ class Router:
                         else:
                             raise
                         res = call()
+                        if refused and self._real_clients:
+                            # The same request without the fields went through: it was the setting, not the input.
+                            # Remember that past a restart, so a model behind a strict server is not asked again.
+                            reasoning_caps.reject(ref, pc.base_url, *refused)
+                    if (self._real_clients and getattr(res, "reasoned", False) and rcaps.none
+                            and not rcaps.note and ref not in self.no_thinking):
+                        reasoning_caps.seen(self, ref)  # it thinks after all: offer the switch, find out how it works
                     if looks_garbled(res.text):
                         raise ProviderError("garbled", "the model produced garbled text mixing several languages")
                 except ProviderError as e:
