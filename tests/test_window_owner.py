@@ -39,8 +39,13 @@ def _owner(monkeypatch, focused=None):
 
     from alice import winident
 
-    monkeypatch.setattr(winident, "focus_window", lambda title: (focused if focused is not None else []).append(title)
-                        or True)
+    def focus(title, owner=None):
+        if owner is not None:
+            return False  # no stray ALICE window of this home
+        (focused if focused is not None else []).append(title)
+        return True
+
+    monkeypatch.setattr(winident, "focus_window", focus)
     return WindowOwner(SimpleNamespace(), popen=popen), started
 
 
@@ -178,3 +183,35 @@ def test_a_restart_without_a_window_opens_none(monkeypatch):
     monkeypatch.setattr(updater, "restart", lambda argv, env=None, **k: restarted.append(env))
     service.Core._restart_process(SimpleNamespace(store=SimpleNamespace(add_event=lambda *a, **k: None)))  # type: ignore[arg-type]
     assert restarted == [{"ALICE_RESTARTED": "1"}]
+
+
+def test_a_window_left_by_a_crashed_core_is_brought_forward_not_doubled(monkeypatch):
+    _publish()
+    owner, started = _owner(monkeypatch)
+    from alice import winident
+
+    asked = []
+    monkeypatch.setattr(winident, "focus_window", lambda title, owner=None: asked.append(owner) or owner is not None)
+    assert owner.open() is True and started == []
+    assert asked == [host.same_home_window]
+
+
+def test_same_home_window_checks_the_command_and_the_home(monkeypatch, tmp_path):
+    import psutil
+
+    class P:
+        def __init__(self, cmd, home):
+            self._cmd, self._home = cmd, home
+
+        def cmdline(self):
+            return self._cmd
+
+        def environ(self):
+            return {"ALICE_HOME": self._home} if self._home else {}
+
+    procs = {1: P(["ALICE.exe", "-m", "alice", "app", "--child"], str(host.alice_home())),
+             2: P(["ALICE.exe", "-m", "alice", "app"], str(tmp_path / "other")),
+             3: P(["notepad.exe"], str(host.alice_home()))}
+    monkeypatch.setattr(psutil, "Process", lambda pid: procs[pid])
+    assert host.same_home_window(1) and not host.same_home_window(2) and not host.same_home_window(3)
+    assert not host.same_home_window(99)  # KeyError: unreadable, not ours

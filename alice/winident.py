@@ -212,8 +212,9 @@ def toast(title: str, body: str = "", on_click: Callable[[], None] | None = None
         return False
 
 
-def focus_window(title: str) -> bool:
-    """Restore and bring forward the visible top-level window whose title is exactly `title`. False if there is none.
+def focus_window(title: str, owner: Callable[[int], bool] | None = None) -> bool:
+    """Restore and bring forward the visible top-level window whose title is exactly `title` (and whose process
+    `owner(pid)` accepts, when given). False if there is none.
     (A toast click hands its app the right to take the foreground, so SetForegroundWindow works here.)"""
     if sys.platform != "win32":
         return False
@@ -231,8 +232,11 @@ def focus_window(title: str) -> bool:
                 buf = ctypes.create_unicode_buffer(64)
                 user32.GetWindowTextW(hwnd, buf, 64)
                 if buf.value == title:
-                    found.append(hwnd)
-                    return False
+                    pid = wintypes.DWORD()
+                    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                    if owner is None or owner(int(pid.value)):
+                        found.append(hwnd)
+                        return False
             return True
 
         user32.EnumWindows(each, 0)

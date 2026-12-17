@@ -111,9 +111,48 @@ ICON = Path(__file__).resolve().parent / "app" / "static" / "alice.ico"
 
 # ------------------------------------------------------------------ make
 def ensure(check: bool = True) -> dict[str, Path]:
-    """Make or refresh the launchers. Returns {role: path} of the ones ready to use ({} off Windows or on failure)."""
+    """Make or refresh the launchers. Returns {role: path} of the ones ready to use ({} off Windows or on failure).
+    One process at a time per folder (the core at start and `alice shortcut` may run together): the others wait,
+    then find the stamp current and do nothing."""
     if sys.platform != "win32":
         return {}
+    with _folder_lock(target_dir()) as locked:
+        return _ensure(check) if locked else {}
+
+
+class _folder_lock:
+    """A named mutex for the launcher folder, shared by every process of this user. Waits up to two minutes."""
+
+    def __init__(self, folder: Path):
+        import hashlib
+
+        self.name = "Local\\alice-launchers-" + hashlib.sha1(str(folder).lower().encode()).hexdigest()[:16]
+        self.handle = None
+
+    def __enter__(self) -> bool:
+        import ctypes
+        from ctypes import wintypes as w
+
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateMutexW.restype = w.HANDLE
+        k.CreateMutexW.argtypes = [ctypes.c_void_p, w.BOOL, w.LPCWSTR]
+        k.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
+        self.handle = k.CreateMutexW(None, False, self.name)
+        if not self.handle:
+            return False
+        got = k.WaitForSingleObject(self.handle, 120_000)
+        return got in (0, 0x80)  # WAIT_OBJECT_0, WAIT_ABANDONED (a holder died: the files are checked anyway)
+
+    def __exit__(self, *exc) -> None:
+        import ctypes
+
+        if self.handle:
+            k = ctypes.windll.kernel32  # type: ignore[attr-defined]
+            k.ReleaseMutex(ctypes.c_void_p(self.handle))
+            k.CloseHandle(ctypes.c_void_p(self.handle))
+
+
+def _ensure(check: bool) -> dict[str, Path]:
     base, folder = base_dir(), target_dir()
     src = base / "pythonw.exe"
     if not src.is_file():
@@ -151,7 +190,7 @@ def _replace(src: Path, dest: Path, edit) -> None:
             old.unlink()
         except OSError:
             pass  # still running: next time
-    tmp = dest.with_name(dest.name + ".new")
+    tmp = dest.with_name(f"{dest.name}.new{os.getpid()}")
     shutil.copy2(src, tmp)
     edit(tmp)
     if dest.exists():
@@ -181,7 +220,7 @@ def _starts(exe_path: Path) -> bool:
 def remove(folder: Path | None = None) -> None:
     folder = folder or target_dir()
     for name, _d in ROLES.values():
-        for f in (folder / name, folder / (name + ".new")):
+        for f in (folder / name, *folder.glob(name + ".new*")):
             try:
                 f.unlink()
             except OSError:

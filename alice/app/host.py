@@ -270,6 +270,20 @@ def window_argv() -> list[str]:
     return [str(winlauncher.exe("app", runtime.python())), "-m", "alice", "app", "--child"]
 
 
+def same_home_window(pid: int) -> bool:
+    """Is `pid` an ALICE window process of this ALICE home (not another install's, nor a test instance's)?"""
+    try:
+        import psutil
+
+        p = psutil.Process(pid)
+        cmd = [c.lower() for c in p.cmdline()]
+        if not ("alice" in cmd and "app" in cmd):
+            return False
+        return Path(p.environ().get("ALICE_HOME") or Path.home() / ".alice") == alice_home()
+    except Exception:  # noqa: BLE001 - unreadable: not ours
+        return False
+
+
 OWNER: "WindowOwner | None" = None  # the core's window owner (tray and toast clicks open the window through it)
 
 
@@ -305,10 +319,14 @@ class WindowOwner:
     def open(self) -> bool:
         """Open the window, or bring the open one forward. False if it couldn't be started."""
         with self._lock:
-            if self.alive():
-                from alice import winident
+            from alice import winident
 
+            if self.alive():
                 winident.focus_window("ALICE")
+                return True
+            # A window this core didn't start: one that outlived a crashed core and restarted this one, or the window
+            # of an older version. Bring it forward rather than open a second one.
+            if winident.focus_window("ALICE", owner=same_home_window):
                 return True
             if not read_url():
                 self._want = True  # the app isn't up yet: open as soon as it is
