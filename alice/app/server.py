@@ -1922,12 +1922,14 @@ class AppState:
         lift it past what ALICE picked."""
         from alice.subagents import ChildPermissions
 
+        # Under one lock with the save: two picks at once (the computer and the phone) must not leave the chats on one
+        # mode and config.toml on the other.
         with self._chats_lock:
             chats = [self.chat, *self.background.values()]
-        for c in chats:
-            if not isinstance(c.agent.permissions, ChildPermissions):
-                c.agent.permissions.mode = mode
-        self.keep_mode(mode)
+            for c in chats:
+                if not isinstance(c.agent.permissions, ChildPermissions):
+                    c.agent.permissions.mode = mode
+            self.keep_mode(mode)
 
     def keep_mode(self, mode: str) -> None:
         """Save the pick so the next core opens with it (#1207). Plan is one job's step, not a choice to keep: the mode

@@ -106,3 +106,42 @@ def test_a_failed_write_keeps_the_mode_for_this_run(cfg, workdir, monkeypatch):
     state = _state(cfg, workdir)
     state.set_mode("yolo")
     assert state.agent.permissions.mode == "yolo"
+
+
+def test_settings_written_at_the_same_time_are_all_kept(monkeypatch):
+    """The app serves the computer and the phone on threads: two settings saved at once must both land in config.toml.
+    set_config_value read, changed and rewrote the whole file without a lock, so one write could drop the other."""
+    import threading
+    import time
+
+    from alice import config
+
+    real_read = config.Path.read_text
+
+    def slow_read(self, *a, **kw):  # widen the gap between reading and writing the file, as a busy disk does
+        text = real_read(self, *a, **kw)
+        if self.name == "config.toml":
+            time.sleep(0.02)
+        return text
+
+    monkeypatch.setattr(config.Path, "read_text", slow_read)
+    keys = [f"race_key_{i}" for i in range(8)]
+    threads = [threading.Thread(target=config.set_config_value, args=("agent", k, "x")) for k in keys]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    saved = _saved()
+    assert [k for k in keys if saved.get(k) != "x"] == []
+
+
+def test_two_picks_at_once_leave_the_chats_and_the_saved_mode_the_same(cfg, workdir):
+    import threading
+
+    state = _state(cfg, workdir)
+    for _ in range(20):
+        a = threading.Thread(target=state.set_mode, args=("yolo",))
+        b = threading.Thread(target=state.set_mode, args=("ask",))
+        a.start(), b.start()
+        a.join(), b.join()
+        assert _saved()[APP_MODE_KEY] == state.agent.permissions.mode

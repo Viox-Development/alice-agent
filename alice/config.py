@@ -11,6 +11,7 @@ import fnmatch
 import os
 import re
 import sys
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -1306,8 +1307,18 @@ def agent_setting(cfg: "Config", key: str, default: Any = None) -> Any:
     return cfg.agent.get(key, default)
 
 
+# set_config_value reads, changes and rewrites the whole file: the app serves the computer and the phone on threads, so
+# two settings saved at once could drop one of them (#1207 review). One write at a time in this process.
+_WRITE_LOCK = threading.RLock()
+
+
 def set_config_value(section: str, key: str, value: Any) -> Path:
     """Write key under [section] in ~/.alice/config.toml (add if missing). value is converted to TOML."""
+    with _WRITE_LOCK:
+        return _set_config_value(section, key, value)
+
+
+def _set_config_value(section: str, key: str, value: Any) -> Path:
     import json
 
     init_home()
