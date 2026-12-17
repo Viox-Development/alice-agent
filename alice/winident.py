@@ -211,8 +211,9 @@ def _focus_window(title: str) -> bool:
         return False
     try:
         import ctypes
-        from ctypes import wintypes
+        import ctypes.wintypes
 
+        wintypes = ctypes.wintypes
         user32 = ctypes.windll.user32  # type: ignore[attr-defined]
         found: list[int] = []
 
