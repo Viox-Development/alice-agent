@@ -57,8 +57,9 @@ final class Prefs {
     static String token(Context c) { return sp(c).getString("token", ""); }
     static boolean configured(Context c) { return (!lan(c).isEmpty() && !token(c).isEmpty()) || AccountHome.ready(c); }
 
-    /** The PC's ALICE answered /api/v1/hello last time it was asked (PhoneUi): the bundled UI can talk to it. */
-    static boolean coreV1(Context c) { return sp(c).getBoolean("core_v1", true); }
+    /** The PC's ALICE answered /api/v1/hello last time it was asked (PhoneUi): the bundled UI can talk to it. Unknown
+     *  until a hello came back: an older ALICE has no /api/v1, and the bundled UI couldn't talk to it. */
+    static boolean coreV1(Context c) { return sp(c).getBoolean("core_v1", false); }
     static void setCoreV1(Context c, boolean on) { sp(c).edit().putBoolean("core_v1", on).apply(); }
 
     static boolean notifications(Context c) { return sp(c).getBoolean("notify", true); }
@@ -83,6 +84,7 @@ final class Prefs {
         if (r != null && !r.startsWith("https://")) r = null;  // the relay only over an encrypted connection
         if (r != null) while (r.endsWith("/")) r = r.substring(0, r.length() - 1);
         SharedPreferences.Editor e = sp(c).edit().putString("base", base).putString("token", t);
+        if (!t.equals(token(c))) e.remove("core_v1");  // another PC: ask it again
         if (r != null) e.putString("relay", r);
         else if (!base.startsWith("https://")) e.remove("relay");
         e.apply();
@@ -90,7 +92,7 @@ final class Prefs {
         return true;
     }
 
-    static void clear(Context c) { sp(c).edit().remove("base").remove("token").remove("relay").apply(); active = null; }
+    static void clear(Context c) { sp(c).edit().remove("base").remove("token").remove("relay").remove("core_v1").apply(); active = null; }
 
     static String appUrl(Context c) {
         if (viaAccount(c)) return AccountHome.ORIGIN + "/m";  // the PC adds the phone key itself
