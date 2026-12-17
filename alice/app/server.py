@@ -3675,7 +3675,10 @@ def make_handler(state: AppState):
         def _app_origin(self) -> str:
             """The phone app's origin when this is its versioned API request, else ""."""
             origin = self.headers.get("Origin") or ""
-            return origin if self.api_v1 and origin in app_origins() else ""
+            if not self.api_v1:
+                return ""
+            # the allowed list's own string, never the request's: nothing from the request goes into a header
+            return next((o for o in sorted(app_origins()) if o == origin), "")
 
         def _cors(self) -> dict[str, str]:
             """Headers that let the app's bundled UI read the answer (no cookies across origins: the key is a header)."""
