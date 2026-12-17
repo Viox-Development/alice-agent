@@ -2764,10 +2764,14 @@ class AppState:
         providers = {pc.api_key_env: name for name, pc in cfgs.items() if pc.api_key_env}
         catalog = env_catalog()
         known = {e["key"] for e in catalog}
+        keyless = self._keyless_servers()
+        providers.update(keyless)
         for name, pc in cfgs.items():  # custom providers added via UI
-            if pc.custom and pc.api_key_env and pc.api_key_env not in known:
-                catalog.append({"key": pc.api_key_env, "label": name, "url": "", "help": pc.base_url, "group": "model",
-                                "part_of": pc.api_key_env, "field": "Anahtar"})
+            # a server added without a key gets its row too, under the key name it would use (#1231)
+            env = pc.api_key_env or self._server_key_env(name)
+            if pc.custom and env not in known and (pc.api_key_env or env in keyless):
+                catalog.append({"key": env, "label": name, "url": "", "help": pc.base_url, "group": "model",
+                                "part_of": env, "field": "Anahtar"})
         pools = self.router.key_status()
         rows = []
         for e in catalog:
@@ -2784,12 +2788,33 @@ class AppState:
                 row["custom"] = pc.custom
                 if pc.custom:
                     row["context"] = self._server_context(row["provider"])
+                if key in keyless and not row["set"]:
+                    row["keyless"] = True  # it works without a key; one can still be added later
                 row["extra"] = [{"key": k, "preview": mask_secret(os.environ.get(k, "")),
                                  "source": "file" if k in in_file else "env"} for k in self._extra_keys(key)]
                 row["pool"] = pools.get(row["provider"], [])
             rows.append(row)
         return {"path": str(env_path()), "keys": rows,
                 "strategy": str(self.cfg.agent.get("key_strategy") or "round-robin")}
+
+    @staticmethod
+    def _server_key_env(name: str) -> str:
+        """The .env name of an added server's key: LMSTUDIO_API_KEY for lmstudio."""
+        return re.sub(r"[^A-Z0-9]", "_", name.upper()) + "_API_KEY"
+
+    def _keyless_servers(self) -> dict[str, str]:
+        """Servers added from the interface without a key (#1231): the key name each would use -> the server. Only
+        names no other provider or catalog key already uses, so a key typed on that row can't land on another one."""
+        from alice.config import env_catalog
+
+        cfgs = self.router.providers_cfg
+        taken = {e["key"] for e in env_catalog()} | {pc.api_key_env for pc in cfgs.values() if pc.api_key_env}
+        out: dict[str, str] = {}
+        for name, pc in cfgs.items():
+            env = self._server_key_env(name)
+            if pc.custom and not pc.api_key_env and env not in taken and env not in out:
+                out[env] = name
+        return out
 
     def _server_context(self, provider: str) -> dict[str, int]:
         """The context window ALICE uses for an added server's models (#1226, #1227): the smallest and the largest, since
@@ -2814,6 +2839,9 @@ class AppState:
         known = {e["key"] for e in env_catalog()}
         bases = {pc.api_key_env: name for name, pc in self.router.providers_cfg.items() if pc.api_key_env}
         known |= {k for k, n in bases.items() if self.router.providers_cfg[n].custom}
+        keyless = self._keyless_servers()  # a key added later to a server added without one (#1231)
+        bases.update(keyless)
+        known |= set(keyless)
         if key in known:
             return key, bases.get(key, "")
         m = re.fullmatch(r"(.+)_(\d+)", key)
@@ -2837,6 +2865,14 @@ class AppState:
             set_env_value(key, value)
         except (ValueError, OSError) as e:
             return {"ok": False, "error": str(e)}
+        server = self._keyless_servers().get(key)
+        if server and value.strip():
+            # a server added without a key now has one: it reads it from here on (#1231)
+            from alice.config import set_config_value
+
+            set_config_value(f"providers.{server}", "api_key_env", key)
+            self.cfg.data.setdefault("providers", {}).setdefault(server, {})["api_key_env"] = key
+            self.router.reload_providers(server)
         if check:
             self._key_checks[key] = check
         else:
@@ -2950,7 +2986,7 @@ class AppState:
             return {"ok": False, "error": _("the context window must be a number of tokens, e.g. 128000")}
         if not re.fullmatch(r"https?://[^\s\"']+", base_url):
             return {"ok": False, "error": _("the address must start with http:// or https:// (e.g. http://localhost:1234/v1)")}
-        env = re.sub(r"[^A-Z0-9]", "_", name.upper()) + "_API_KEY"
+        env = self._server_key_env(name)
         found: list[str] = []
         try:
             client = OpenAICompatProvider(ProviderConfig(name=name, base_url=base_url, key_override=key), timeout=15)

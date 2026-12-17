@@ -143,8 +143,10 @@ SX_DRAW.apikeys = async () => {
     if (!groups.has(id)) groups.set(id, []);
     groups.get(id).push(k);
   }
-  const list = [...groups.values()].sort((a, b) => b.every((p) => p.set) - a.every((p) => p.set));
-  const done = list.filter((parts) => parts.every((p) => p.set)).length;
+  // a server added without a key counts as connected (#1231)
+  const ready = (parts) => parts.every((p) => p.set) || !!parts[0].keyless;
+  const list = [...groups.values()].sort((a, b) => ready(b) - ready(a));
+  const done = list.filter(ready).length;
   const s = sxSection(page, _("Model providers"), _("{done} of {total} connected.", { done, total: list.length }));
   s.appendChild(sxLine(_("When a provider has more than one key"), "",
     sxOptions([["round-robin", _("Use them in turn")], ["fill-first", _("Switch when one runs out")]], d.strategy || "round-robin",
@@ -175,6 +177,8 @@ function sxKey(parts, o) {
   let sub = all ? (many ? _("connected") : (k.preview || _("connected")) + (k.source === "env" ? _(" · environment variable") : ""))
     : some ? _("missing: {fields}", { fields: parts.filter((p) => !p.set).map((p) => p.field).join(", ") }) : (k.help || note || _("no key"));
   if (pooled && (k.pool || []).length > 1) sub = _("{n} keys · {ready} ready", { n: k.pool.length, ready: k.pool.filter((x) => x.state === "ready").length });
+  // a server added without a key (#1231): it works as it is; a key can still be added later
+  if (k.keyless) sub = _("no key needed") + (k.help ? " · " + k.help : "");
   // the last try of the saved key (#1147): a key that couldn't be tried isn't shown as plainly connected
   const tried = parts.map((p) => p.check).find(Boolean);
   if (all && tried) sub += tried.state === "works" ? _(" · works") : _(" · not tried: {error}", { error: tried.error || "" });
@@ -199,14 +203,14 @@ function sxKey(parts, o) {
     toast(r && r.ok ? _("{name} removed", { name: k.label }) : (r && r.error) || _("could not remove"));
     sxRedraw();
   }, "d"));
-  const edit = sxBtn(all ? _("Change") : _("Add"), () => {
+  const edit = sxBtn(all ? _("Change") : k.keyless ? _("Add a key") : _("Add"), () => {
     form.hidden = !form.hidden;
     edit.setAttribute("aria-expanded", form.hidden ? "false" : "true");
     if (!form.hidden) setTimeout(() => (form.querySelector("input") || form).focus(), 0);
-  }, all ? "" : "p");
+  }, all || k.keyless ? "" : "p");
   edit.setAttribute("aria-expanded", "false");
   acts.push(edit);
-  const item = sxItem(o.title || title, o.sub || sub, acts, { dot: o.dot || (all ? (tried && tried.state !== "works" ? "warn" : "ok") : some ? "warn" : "off") });
+  const item = sxItem(o.title || title, o.sub || sub, acts, { dot: o.dot || (all ? (tried && tried.state !== "works" ? "warn" : "ok") : some ? "warn" : k.keyless ? "ok" : "off") });
   item.title = k.label + (k.help ? "\n" + k.help : "");
   wrap.append(item, form);
 
