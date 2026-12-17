@@ -1,0 +1,86 @@
+"""`python -m alice app` opens the window on the core's app without loading the command line (#1175).
+
+The window process stays open all day. Going through alice.cli imported the agent, the providers and every tool,
+~22 MB of resident memory (43 MB against 21 MB measured on Windows) the window never uses. When the core can't serve
+the app, the full command line still sets it up the old way.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[1]
+
+_RUN = r"""
+import runpy, sys, types
+from alice.app import host, window
+host.attach = lambda: URL
+host.follow = lambda url: "watcher"
+opened = []
+window.open_window = lambda url, watch: opened.append(url)
+fake = types.ModuleType("alice.cli")
+fake.main = lambda: print("FULL CLI") or 7
+if FAKE:
+    sys.modules["alice.cli"] = fake
+sys.argv = ["alice"] + ARGS
+try:
+    runpy.run_module("alice", run_name="__main__")
+except SystemExit as e:
+    print("exit", e.code)
+print("opened", opened)
+print("cli loaded", sys.modules.get("alice.cli") not in (None, fake))
+print("agent loaded", "alice.agent" in sys.modules)
+"""
+
+
+def _run(tmp_path, url: str, args: list[str], fake_cli: bool) -> str:
+    code = _RUN.replace("URL", repr(url)).replace("ARGS", repr(args)).replace("FAKE", repr(fake_cli))
+    env = {**os.environ, "ALICE_HOME": str(tmp_path), "PYTHONUTF8": "1"}
+    p = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                       env=env, timeout=120)
+    assert p.returncode == 0, p.stderr[-2000:]
+    return p.stdout
+
+
+def test_the_window_opens_without_the_command_line(tmp_path):
+    out = _run(tmp_path, "http://127.0.0.1:5/?t=secret", ["app"], fake_cli=False)
+    assert "exit 0" in out
+    assert "opened ['http://127.0.0.1:5/?t=secret']" in out
+    assert "cli loaded False" in out and "agent loaded False" in out
+    assert "http://127.0.0.1:5/" in out and "secret" not in out.split("opened")[0]  # the address, never the token
+
+
+def test_without_the_core_the_full_command_line_sets_the_app_up(tmp_path):
+    out = _run(tmp_path, "", ["app"], fake_cli=True)
+    assert "FULL CLI" in out and "exit 7" in out
+    assert "opened []" in out
+
+
+def test_app_with_options_goes_through_the_command_line(tmp_path):
+    out = _run(tmp_path, "http://127.0.0.1:5/?t=x", ["app", "--standalone"], fake_cli=True)
+    assert "FULL CLI" in out and "exit 7" in out and "opened []" in out
+
+
+def test_open_attached_follows_the_config_and_falls_back(monkeypatch):
+    from alice.app import attach, host, window
+
+    opened = []
+    monkeypatch.setattr(window, "open_window", lambda url, watch: opened.append(url))
+    monkeypatch.setattr(host, "follow", lambda url: "watcher")
+    monkeypatch.setattr(host, "attach", lambda: "http://z/?t=1")
+    off = lambda: SimpleNamespace(data={"app": {"in_core": False}})  # noqa: E731
+    assert attach.open_attached(load=off) is None and opened == []
+
+    def boom():
+        raise ConnectionError("core down")
+
+    monkeypatch.setattr(host, "attach", boom)
+    assert attach.open_attached(load=lambda: SimpleNamespace(data={})) is None
+    monkeypatch.setattr(host, "attach", lambda: "http://z/?t=1")
+    seen = []
+    assert attach.open_attached(load=lambda: SimpleNamespace(data={}), echo=seen.append) == 0
+    assert opened == ["http://z/?t=1"] and seen == ["http://z/"]
