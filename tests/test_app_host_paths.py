@@ -237,7 +237,7 @@ def test_build_uses_default_workspace_and_permission_mode(fakes, monkeypatch, tm
     assert h.cwd == tmp_path and h.state.cwd == tmp_path.resolve() and h.state.mode == "ask"
     assert h.state.restart_hook is restart and h.state.watched == [None]
     assert json.loads(host.info_path().read_text(encoding="utf-8")) == {"url": fakes["server"].url,
-                                                                        "pid": os.getpid()}
+                                                                        "pid": os.getpid(), "window_owner": sys.platform == "win32"}
     h.stop()
     assert fakes["server"].stopped == 1 and not host.info_path().exists()
 
