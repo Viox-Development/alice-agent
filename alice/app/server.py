@@ -79,6 +79,23 @@ _STATIC_CACHE: dict[str, tuple[int, int, str, bytes, bytes | None]] = {}
 _STATIC_LOCK = threading.Lock()
 
 
+# The permission mode the user last picked in the app (#1207). It belongs to the user, like the pinned models: before,
+# it lived only in the running chats, and the core restarts by itself (an update pulled while idle, a tray restart), so
+# a chat set to full access was back on auto minutes later, on the computer and on the phone, though nobody changed it.
+# Its own key, not [agent] permission_mode: that one stays the terminal's and voice's default, set by hand.
+APP_MODE_KEY = "app_permission_mode"
+
+
+def start_mode(cfg: Config) -> str:
+    """The mode the app opens with: the user's last pick in the app, else [agent] permission_mode. Plan is never kept
+    (it is one job's step: the mode under it is), so a hand-edited "plan" here is ignored."""
+    picked = str(cfg.agent.get(APP_MODE_KEY) or "")
+    if picked in MODES and picked != "plan":
+        return picked
+    default = str(cfg.agent.get("permission_mode") or "")
+    return default if default in MODES else "auto"
+
+
 def short_description(text: str, limit: int = 220) -> str:
     """A tool's description for Settings: its first line, cut after a whole sentence or a whole word, never inside one."""
     line = (text or "").strip().split("\n")[0].strip()
@@ -1905,11 +1922,30 @@ class AppState:
         lift it past what ALICE picked."""
         from alice.subagents import ChildPermissions
 
+        # Under one lock with the save: two picks at once (the computer and the phone) must not leave the chats on one
+        # mode and config.toml on the other.
         with self._chats_lock:
             chats = [self.chat, *self.background.values()]
-        for c in chats:
-            if not isinstance(c.agent.permissions, ChildPermissions):
-                c.agent.permissions.mode = mode
+            for c in chats:
+                if not isinstance(c.agent.permissions, ChildPermissions):
+                    c.agent.permissions.mode = mode
+            self.keep_mode(mode)
+
+    def keep_mode(self, mode: str) -> None:
+        """Save the pick so the next core opens with it (#1207). Plan is one job's step, not a choice to keep: the mode
+        under it stays saved, so a restart in the middle of a plan comes back in that mode."""
+        if mode == "plan" or mode not in MODES:
+            return
+        agent_cfg = self.cfg.data.setdefault("agent", {})
+        if agent_cfg.get(APP_MODE_KEY) == mode:
+            return
+        agent_cfg[APP_MODE_KEY] = mode
+        from alice import config
+
+        try:
+            config.set_config_value("agent", APP_MODE_KEY, mode)
+        except OSError:
+            pass  # kept for this run only
 
     def adopt_choices(self, chat: Chat) -> None:
         """A chat the user writes to from the other device takes the choices the pills show (the front chat's model,

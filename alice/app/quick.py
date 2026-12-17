@@ -131,13 +131,13 @@ def read_clipboard() -> str:
 
 class QuickBar:
     def __init__(self, cfg: Config, cwd: Path | None = None, state=None):
-        from alice.app.server import AppServer, AppState
+        from alice.app.server import AppServer, AppState, start_mode
 
         self.cfg = cfg
         q = cfg.data.get("quick", {})
         self.hotkeys = {"open": q.get("hotkey", "<ctrl>+<alt>+a"), "region": q.get("region_hotkey", "<ctrl>+<alt>+s"),
                         "clipboard": q.get("clipboard_hotkey", "<ctrl>+<alt>+c")}
-        self.state = state or AppState(cfg, cwd or Path.home(), cfg.agent.get("permission_mode", "auto"))
+        self.state = state or AppState(cfg, cwd or Path.home(), start_mode(cfg))
         self.server = AppServer(self.state, owns_state=state is None).start()
         self.last_open = 0.0
         self._listener = None

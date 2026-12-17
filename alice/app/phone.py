@@ -173,11 +173,11 @@ def phone_handler(base: type, state) -> type:
 
 class PhoneServer:
     def __init__(self, cfg: Config, store=None, port: int | None = None, new_token: bool = False, state=None):
-        from alice.app.server import AppServer, AppState
+        from alice.app.server import AppServer, AppState, start_mode
         from alice.core.store import Store
 
         self.ip = lan_ip()
-        self.state = state or AppState(cfg, Path.home(), cfg.agent.get("permission_mode", "auto"))
+        self.state = state or AppState(cfg, Path.home(), start_mode(cfg))
         self.state.token = token(new_token)
         self.state.allowed_hosts = {"127.0.0.1", "localhost", self.ip}
         from alice.app import relay

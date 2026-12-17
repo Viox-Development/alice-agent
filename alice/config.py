@@ -11,6 +11,7 @@ import fnmatch
 import os
 import re
 import sys
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -37,6 +38,9 @@ turn_token_budget = 0                    # tokens a turn may spend (input withou
 # auto = allows everything except dangerous commands and writing to system folders
 # yolo = asks nothing, full access
 permission_mode = "auto"
+# The mode last picked in the app (desktop, phone, settings); the app opens with it after a restart. Empty = the
+# permission_mode above. The terminal and voice keep using permission_mode.
+app_permission_mode = ""
 # Ask before messages/posts/emails that go to someone else (Discord, WhatsApp, Gmail...) in auto mode too?
 # A sent message can't be taken back; think twice before setting this to false.
 confirm_outward = true
@@ -1303,8 +1307,18 @@ def agent_setting(cfg: "Config", key: str, default: Any = None) -> Any:
     return cfg.agent.get(key, default)
 
 
+# set_config_value reads, changes and rewrites the whole file: the app serves the computer and the phone on threads, so
+# two settings saved at once could drop one of them (#1207 review). One write at a time in this process.
+_WRITE_LOCK = threading.RLock()
+
+
 def set_config_value(section: str, key: str, value: Any) -> Path:
     """Write key under [section] in ~/.alice/config.toml (add if missing). value is converted to TOML."""
+    with _WRITE_LOCK:
+        return _set_config_value(section, key, value)
+
+
+def _set_config_value(section: str, key: str, value: Any) -> Path:
     import json
 
     init_home()

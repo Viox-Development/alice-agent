@@ -1060,7 +1060,7 @@ Eklenti araçları kendi grubunda durur, mesajdaki anahtar kelimelerle ya da `lo
 
 Onay sorusunda `a` dersen o araca oturum boyunca izin veriyorsun (tehlikeli kalıplar hariç).
 
-Varsayılanı `auto` yaptım çünkü tam erişim istedin ama bir free modelin yanlış anlayıp yanlış klasörü silmesi geri alınamıyor; `auto` normal işte neredeyse hiç soru sormuyor. Tamamen sorusuz istiyorsan `--yolo` ya da config'te `permission_mode = "yolo"`.
+Varsayılanı `auto` yaptım çünkü tam erişim istedin ama bir free modelin yanlış anlayıp yanlış klasörü silmesi geri alınamıyor; `auto` normal işte neredeyse hiç soru sormuyor. Tamamen sorusuz istiyorsan `--yolo` ya da config'te `permission_mode = "yolo"`. Uygulamada (bilgisayarda, telefonda, `/mode` ile ya da Ayarlar'da) seçtiğin mod her cihazda aynı ve yeniden başlatma ya da güncellemeden sonra da kalıyor: bu bilgisayarda `[agent]` altında `app_permission_mode` olarak saklanıyor. Plan modu saklanmıyor; yeniden başlayınca ondan önceki moddasın.
 
 **Acil durdurma:** çalışırken `Ctrl+C` mevcut işi keser. Fareyi ekranın **sol üst köşesine** götürmek fare/klavye kontrolünü anında durdurur (pyautogui failsafe).
 

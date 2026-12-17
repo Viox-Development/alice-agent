@@ -13,6 +13,11 @@ checked against `alice/permissions.py`, `alice/actionlog.py` and `alice/cli.py`.
 
 Switch with `--mode`, `/mode`, Shift+Tab, or `permission_mode` in `config.toml`.
 
+The mode you pick in the app (the pill on the computer or the phone, `/mode`, or Settings) is the same on every
+device and stays after a restart or an update: it is saved as `app_permission_mode` under `[agent]` on this computer
+only, and the app opens with it. Plan mode is not kept; after a restart you are back in the mode you had before it. The
+terminal and voice keep starting with `permission_mode`.
+
 ## Messages to other people are always asked about (except in yolo)
 
 Sending a Discord message, writing on WhatsApp, an Instagram DM or a Gmail email are in their own risk class

@@ -182,14 +182,14 @@ class AppHost:
         return self
 
     def _build(self) -> None:
-        from alice.app.server import AppServer, AppState
+        from alice.app.server import AppServer, AppState, start_mode
 
         try:
             if self.cwd is None:
                 from alice.cli import default_workspace
 
                 self.cwd = default_workspace()
-            state = AppState(self.cfg, Path(self.cwd).resolve(), self.cfg.agent.get("permission_mode", "auto"))
+            state = AppState(self.cfg, Path(self.cwd).resolve(), start_mode(self.cfg))
             state.restart_hook = self.restart  # UI "Update": restarts the core, not just the app
             server = AppServer(state).start()
         except Exception as e:  # noqa: BLE001 - if the app fails to initialize, let the core keep running

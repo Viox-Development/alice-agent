@@ -1035,7 +1035,7 @@ def _attach_to_core() -> int | None:
 
 
 def app_cmd(argv: list[str]) -> int:
-    from alice.app.server import AppServer, AppState
+    from alice.app.server import AppServer, AppState, start_mode
     from alice.app.window import open_window
 
     ap = TrArgumentParser(prog="alice app", description=_("Open the desktop app."))
@@ -1066,7 +1066,7 @@ def app_cmd(argv: list[str]) -> int:
     updater.mark_running()  # if new code hits the disk after this, we suggest "restart"
     updater.watch_health()  # if we stay up for 90s, the new version is healthy
     updater.mark_app()      # prevent core from pulling on its own while app is open
-    state = AppState(cfg, cwd, a.mode or cfg.agent.get("permission_mode", "auto"))
+    state = AppState(cfg, cwd, a.mode or start_mode(cfg))  # --mode, else the last pick in the app (#1207)
     state.watch_updates(pending)
     added = refresh_home()  # key lines for new providers from the update are added to .env
     if added:
