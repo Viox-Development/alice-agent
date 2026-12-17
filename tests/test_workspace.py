@@ -191,7 +191,7 @@ def test_backend_choice():
     assert isinstance(workspace.backend(workspace.Settings(workspace_backend="windows")), workspace.WindowsStub)
     assert isinstance(workspace.backend(workspace.Settings(workspace_backend="podman")), workspace.LinuxPodman)
     auto = workspace.backend(workspace.Settings())
-    assert isinstance(auto, workspace.WindowsStub if sys.platform == "win32" else workspace.LinuxPodman)
+    assert isinstance(auto, workspace.LinuxPodman if sys.platform == "linux" else workspace.WindowsStub)
     with pytest.raises(ValueError):
         workspace.backend(workspace.Settings(workspace_backend="docker"))
 
