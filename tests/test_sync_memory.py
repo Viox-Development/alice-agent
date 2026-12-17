@@ -1,0 +1,525 @@
+"""Memory sync through the cloud vault (alice/sync/memory.py, #1050 step 8): a PC and the server end with the same
+memory, conflicts are kept as files, nothing is lost."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+
+from alice.sync import items
+from alice.sync import memory as mem
+from tests.test_account_client import fast_argon as fast_argon  # noqa: F401  (autouse fixture)
+
+
+def files(folder):
+    out = {}
+    for p in sorted(folder.rglob("*")):
+        rel = p.relative_to(folder).as_posix()
+        if p.is_file() and not mem.skipped(rel):
+            out[rel] = p.read_bytes()
+    return out
+
+
+def write(folder, rel, text, mtime=None):
+    p = folder / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+    if mtime is not None:
+        os.utime(p, (mtime, mtime))
+
+
+def sides(tmp_path, **kw):
+    io = items.MemoryIO("cloud")
+    pc = mem.MemorySync(tmp_path / "pc" / "kasa", tmp_path / "pc" / "sync", "pc:aaaaaaaaaaaa", **kw)
+    cloud = mem.MemorySync(tmp_path / "cloud" / "kasa", tmp_path / "cloud" / "sync", "cloud", **kw)
+    return io, pc, cloud
+
+
+def both(io, *syncs, rounds=2):
+    for _ in range(rounds):
+        for s in syncs:
+            s.run(io)
+
+
+def test_the_first_pass_is_a_dry_run_that_only_lists(tmp_path, caplog):
+    io, pc, _ = sides(tmp_path)
+    write(pc.folder, "notes/a.md", "merhaba")
+    write(pc.folder, ".claude/scripts/x.py", "engine")
+    caplog.set_level("INFO")
+    r = pc.run(io)
+    assert r.dry_run and io.data == {}
+    listing = (pc.home / "memory-dry-run.txt").read_text(encoding="utf-8")
+    assert "notes/a.md" in listing and ".claude" not in listing and "dry run" in caplog.text
+    r = pc.run(io)
+    assert not r.dry_run and r.uploaded == 1 and r.wrote_manifest
+    assert set(io.data) == {mem.MANIFEST + "pc:aaaaaaaaaaaa", mem.BLOB + mem._sha("merhaba".encode())}
+
+
+def test_pc_and_server_end_with_the_same_memory(tmp_path):
+    io, pc, cloud = sides(tmp_path)
+    write(pc.folder, "🔮 850-Companion/Core.md", "Hayat, 16")
+    write(pc.folder, "knowledge/index.md", "- a")
+    write(pc.folder, ".agents/skills-local/beyin.md", "kendi notum")
+    for runtime in (".agents/skills/beyin/SKILL.md", "beyin.py", ".beyin-version", "AGENTS.md",
+                    "knowledge/__pycache__/x.pyc", ".beyin-note-write/backups/a.md", "x.lock"):
+        write(pc.folder, runtime, "runtime")
+    write(cloud.folder, "beyin.py", "server's own engine")
+    both(io, pc, cloud, rounds=3)
+    assert files(pc.folder) == files(cloud.folder)
+    assert set(files(cloud.folder)) == {"🔮 850-Companion/Core.md", "knowledge/index.md",
+                                        ".agents/skills-local/beyin.md"}
+    assert (cloud.folder / "beyin.py").read_text(encoding="utf-8") == "server's own engine"
+    # an edit on the server comes back, a delete on the PC goes there
+    write(cloud.folder, "knowledge/index.md", "- a\n- b", mtime=time.time() + 5)
+    os.remove(pc.folder / "🔮 850-Companion/Core.md")
+    both(io, pc, cloud, rounds=2)
+    assert (pc.folder / "knowledge/index.md").read_text(encoding="utf-8") == "- a\n- b"
+    assert not (cloud.folder / "🔮 850-Companion/Core.md").exists()
+    assert list((cloud.home / "memory-trash").rglob("Core.md"))  # moved aside, not gone
+    assert files(pc.folder) == files(cloud.folder)
+
+
+def test_both_sides_changing_a_note_keeps_both_versions(tmp_path):
+    io, pc, cloud = sides(tmp_path)
+    write(pc.folder, "notes/plan.md", "v0")
+    both(io, pc, cloud, rounds=2)
+    now = time.time()
+    write(pc.folder, "notes/plan.md", "pc version", mtime=now + 10)
+    write(cloud.folder, "notes/plan.md", "cloud version", mtime=now + 20)
+    both(io, pc, cloud, rounds=3)
+    assert files(pc.folder) == files(cloud.folder)
+    got = files(pc.folder)
+    assert got["notes/plan.md"] == b"cloud version"  # the newer one stays at the path
+    kept = [k for k in got if ".conflict-" in k]
+    assert len(kept) == 1 and got[kept[0]] == b"pc version" and kept[0].startswith("notes/plan.conflict-pc-")
+    assert pc.status()["conflicts"] == kept == cloud.status()["conflicts"]
+
+
+def test_a_delete_against_an_edit_keeps_the_edit(tmp_path):
+    io, pc, cloud = sides(tmp_path)
+    write(pc.folder, "a.md", "v0")
+    both(io, pc, cloud, rounds=2)
+    os.remove(pc.folder / "a.md")
+    write(cloud.folder, "a.md", "edited on the server", mtime=time.time() + 5)
+    both(io, pc, cloud, rounds=3)
+    assert (pc.folder / "a.md").read_text(encoding="utf-8") == "edited on the server"
+    assert files(pc.folder) == files(cloud.folder)
+
+
+def test_a_large_memory_goes_up_over_several_passes_without_looking_deleted(tmp_path):
+    io, pc, cloud = sides(tmp_path, max_pass_upload=3000)
+    for i in range(6):
+        write(pc.folder, f"n/{i}.md", os.urandom(1000).hex())  # 2000 bytes each
+    pc.run(io)  # dry runs
+    cloud.run(io)
+    r = pc.run(io)
+    assert r.uploaded == 2 and r.pending == 4
+    cloud.run(io)
+    assert len(files(cloud.folder)) == 2
+    for _ in range(3):
+        pc.run(io)
+    cloud.run(io)
+    assert files(pc.folder) == files(cloud.folder) and len(files(cloud.folder)) == 6
+
+
+def test_a_big_file_is_split_into_items_under_the_vault_limit(tmp_path, monkeypatch):
+    io, pc, cloud = sides(tmp_path)
+    write(pc.folder, "big.md", os.urandom(1_500_000).hex())  # 3 MB of text, compresses to ~1.6 MB
+    both(io, pc, cloud, rounds=2)
+    assert files(pc.folder) == files(cloud.folder)
+    assert all(len(v) <= 1024 * 1024 for v in io.data.values())
+
+
+def test_a_manifest_cant_write_outside_the_folder(tmp_path):
+    io, pc, cloud = sides(tmp_path)
+    pc.run(io)
+    pc.run(io)
+    sha = mem._sha(b"evil")
+    items.write(io, mem.BLOB + sha, b"evil")
+    bad = {"v": 1, "side": "pc:bbbbbbbbbbbb", "updated": 1,
+           "files": {"../escape.md": [sha, 4, 1.0], "C:/x.md": [sha, 4, 1.0], ".claude/settings.json": [sha, 4, 1.0],
+                     "ok.md": [sha, 4, 1.0]}}
+    items.write_json(io, mem.MANIFEST + "pc:bbbbbbbbbbbb", bad)
+    pc.run(io)
+    assert not (tmp_path / "pc" / "escape.md").exists() and not (pc.folder / ".claude").exists()
+    assert (pc.folder / "ok.md").read_bytes() == b"evil"
+
+
+def test_unused_blobs_are_collected_after_a_day(tmp_path):
+    io, pc, _ = sides(tmp_path)
+    write(pc.folder, "a.md", "one")
+    pc.run(io)
+    pc.run(io)
+    write(pc.folder, "a.md", "two")
+    pc.run(io)
+    old = mem.BLOB + mem._sha(b"one")
+    assert old in io.data
+    now = time.time()
+    assert mem.collect_garbage(io, {old: now - 10}, now) == 0
+    assert mem.collect_garbage(io, {old: now - mem.GARBAGE_AGE - 1}, now) == 1
+    assert old not in io.data and mem.BLOB + mem._sha(b"two") in io.data
+
+
+def test_state_survives_a_restart(tmp_path):
+    io, pc, cloud = sides(tmp_path)
+    write(pc.folder, "a.md", "v0")
+    both(io, pc, cloud)
+    again = mem.MemorySync(pc.folder, pc.home, pc.side)
+    r = again.run(io)
+    assert not r.dry_run and not r.changed()
+    assert json.loads((pc.home / "memory.json").read_text(encoding="utf-8"))["side"] == pc.side
+
+
+def test_two_pcs_and_the_server_converge_with_one_conflict_file(tmp_path):
+    io, pc, cloud = sides(tmp_path)
+    laptop = mem.MemorySync(tmp_path / "lap" / "kasa", tmp_path / "lap" / "sync", "pc:bbbbbbbbbbbb")
+    write(pc.folder, "notes/plan.md", "v0")
+    both(io, pc, cloud, laptop, rounds=2)
+    now = time.time()
+    write(pc.folder, "notes/plan.md", "pc wins: newest", mtime=now + 30)
+    write(laptop.folder, "notes/plan.md", "laptop version", mtime=now + 10)
+    write(cloud.folder, "notes/new.md", "from a cloud chat", mtime=now + 5)
+    both(io, laptop, cloud, pc, rounds=4)
+    a, b, c = files(pc.folder), files(laptop.folder), files(cloud.folder)
+    assert a == b == c
+    assert a["notes/plan.md"] == b"pc wins: newest" and a["notes/new.md"] == b"from a cloud chat"
+    kept = [k for k in a if ".conflict-" in k]
+    assert len(kept) == 1 and a[kept[0]] == b"laptop version"
+    for s_ in (pc, cloud, laptop):  # settled: another pass changes nothing anywhere
+        assert not s_.run(io).changed()
+
+
+def test_an_edit_after_taking_the_other_sides_version_is_not_a_conflict(tmp_path):
+    io, pc, cloud = sides(tmp_path)
+    write(cloud.folder, "a.md", "from the cloud")
+    both(io, cloud, pc, rounds=2)
+    write(pc.folder, "a.md", "edited on the pc", mtime=time.time() + 5)
+    both(io, pc, cloud, rounds=2)
+    write(cloud.folder, "a.md", "edited again on the server", mtime=time.time() + 10)
+    both(io, cloud, pc, rounds=2)
+    assert files(pc.folder) == files(cloud.folder) == {"a.md": b"edited again on the server"}
+
+
+def test_a_pc_client_and_the_server_end_with_the_same_memory_through_the_account(tmp_path):
+    from alice import hosts
+    from alice.sync import server as sync_server
+    from tests.test_account_client import Server, add, sign_up
+
+    server = Server(tmp_path)
+    try:
+        phone, secret, _ = sign_up(server, tmp_path)
+        laptop = add(server, tmp_path, phone, secret, "laptop", kind="pc")
+        root = tmp_path / "server-home"
+        (root / "accounts" / phone.account).mkdir(parents=True)
+        pc = mem.MemorySync(tmp_path / "pc" / "kasa", tmp_path / "pc" / "sync", "pc:aaaaaaaaaaaa")
+        write(pc.folder, "🔮 850-Companion/Core.md", "Hayat'ın notu")
+        write(pc.folder, "knowledge/x.md", "bilgi")
+        io = items.ClientIO(laptop, "cloud")
+        cloud_kasa = hosts.account_home(phone.account, root) / "kasa"
+        for _ in range(3):
+            pc.run(io)
+            sync_server.run_account(server.store, root, server.keys, phone.account, collect=True)
+        assert files(cloud_kasa) == files(pc.folder) and len(files(pc.folder)) == 2
+        write(cloud_kasa, "knowledge/x.md", "bulutta düzeltildi", mtime=time.time() + 5)
+        sync_server.run_account(server.store, root, server.keys, phone.account)
+        pc.run(io)
+        assert (pc.folder / "knowledge/x.md").read_text(encoding="utf-8") == "bulutta düzeltildi"
+        # the server keeps only sealed items; the plain notes are nowhere in what it stores
+        stored = b"".join(server.store.items(phone.account, "cloud").values())
+        assert "Hayat'ın notu".encode() not in stored and "bulutta".encode() not in stored
+        # an account the server holds no cloud key for is skipped
+        assert sync_server.run_account(server.store, root, server.keys, "nobody") == {"skipped": True}
+        syncer = sync_server.ServerSync(server.store, root, server.keys)
+        assert phone.account in syncer.run_once()
+        started = sync_server.start(server.api, root, server.keys)  # as serve.start_sync calls it
+        assert started is not None
+        started.stop()
+        assert not started._thread.is_alive()
+        assert sync_server.start(object(), root, server.keys) is None  # no store: nothing to run
+    finally:
+        server.store.close()
+
+
+def test_a_link_inside_the_folder_cant_send_a_write_elsewhere(tmp_path):
+    import pytest
+
+    io, pc, cloud = sides(tmp_path)
+    write(pc.folder, "notes/a.md", "v0")
+    both(io, pc, cloud, rounds=2)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (cloud.folder / "notes" / "a.md").unlink()
+    (cloud.folder / "notes").rmdir()
+    try:
+        (cloud.folder / "notes").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("no symlinks here")
+    write(pc.folder, "notes/a.md", "v1", mtime=time.time() + 5)
+    both(io, pc, cloud, rounds=2)
+    assert not (outside / "a.md").exists()
+
+
+def test_the_pc_job_syncs_the_memory_once_a_minute(tmp_path):
+    from alice.sync import pc as pcsync
+
+    io, pc, _ = sides(tmp_path)
+    write(pc.folder, "a.md", "v0")
+
+    class Client:  # what PcSync needs of the account client, over an in-memory vault
+        state = "approved"
+
+        class keys:
+            device_id = "dev"
+
+        def list_items(self, name):
+            return {} if name == "devices" else {k: {"size": v} for k, v in io.list().items()}
+
+        def get_items(self, name, names, sizes=None):
+            return io.get(names) if name == "cloud" else {}
+
+        def put(self, name, item, value):
+            if name == "cloud":
+                io.put(item, value)
+
+        def delete(self, name, item):
+            if name == "cloud":
+                io.delete(item)
+
+    now = [1000.0]
+    job = pcsync.PcSync(client=Client, clock=lambda: now[0], memory=lambda: pc)
+    assert job.run_once()["memory"]["dry_run"]
+    now[0] += 10
+    assert "memory" not in job.run_once()  # 10 s later: not yet
+    now[0] += pcsync.MEMORY_EVERY
+    assert job.run_once()["memory"]["uploaded"] == 1
+    assert mem.MANIFEST + pc.side in io.data
+    write(pc.folder, "b.md", "v1")
+    now[0] += pcsync.MEMORY_EVERY
+    assert job.run_once()["memory"]["uploaded"] == 1  # reads the listing back through the client
+    off = pcsync.PcSync(client=Client, clock=lambda: now[0], memory=lambda: None)
+    assert off.run_once()["memory"] is None  # memory off on this PC: nothing synced
+
+
+# ------------------------------------------------------------------------------------------- a hostile other side
+def hostile(io, files_, side="pc:bbbbbbbbbbbb", hist=None):
+    items.write_json(io, mem.MANIFEST + side, {"v": 1, "side": side, "updated": 1, "files": files_,
+                                                "hist": hist or {}})
+
+
+def test_no_manifest_path_can_name_another_file_than_it_says(tmp_path):
+    io, pc, _ = sides(tmp_path)
+    pc.run(io)
+    pc.run(io)
+    sha = mem._sha(b"evil")
+    items.write(io, mem.BLOB + sha, b"evil")
+    e = [sha, 4, 1.0]
+    bad = ["/etc/passwd", "C:x.md", "c:/x.md", "a\\..\\..\\x.md", "notes/../../x.md", "./x.md", "a//b.md",
+           ".CLAUDE/settings.json", ".Claude/hooks.json", "BEYIN.PY", "Agents.md", ".agents/Skills/x.md",
+           ".Obsidian/plugins/p/main.js", "notes.md:stream", "con.md", "NUL", "aux", "com1.txt", "LPT9.md",
+           "x.md.", "x.md ", "dir./x.md", " lead.md", "CLAUDE~1/settings.json", "tab\tname.md", "new\nline.md",
+           "run.ps1", "run.BAT", "tool.py", "x.lnk", "a" * 300 + ".md", "/".join(["d"] * 40) + "/x.md",
+           "", ".", "..", 'q"uote.md', "p|pe.md", "a?.md", "a*.md", "<x>.md"]
+    hostile(io, {**{b: e for b in bad}, "ok.md": e})
+    r = pc.run(io)
+    assert r.taken == ["ok.md"]
+    assert {p.name for p in pc.folder.iterdir()} == {"ok.md"}
+    assert not (tmp_path / "pc" / "x.md").exists() and not (tmp_path / "x.md").exists()
+    for b in bad:
+        assert mem.safe_rel(b) is None or mem.skipped(b), b
+
+
+def test_hostile_entries_and_manifests_are_left_out_without_breaking_the_pass(tmp_path):
+    io, pc, _ = sides(tmp_path)
+    write(pc.folder, "mine.md", "kept")
+    pc.run(io)
+    pc.run(io)
+    sha = mem._sha(b"x")
+    items.write(io, mem.BLOB + sha, b"x")
+    # mtimes os.utime can't take, wrong types, an oversized declared size: the entry is dropped, the rest syncs
+    raw = ('{"v":1,"side":"pc:bbbbbbbbbbbb","updated":1,"hist":{"a.md":["zz",1]},"files":{'
+           f'"nan.md":["{sha}",1,NaN],"inf.md":["{sha}",1,Infinity],"neg.md":["{sha}",1,-5],'
+           f'"far.md":["{sha}",1,1e300],"bool.md":["{sha}",true,1],"big.md":["{sha}",{mem.MAX_FILE + 1},1],'
+           f'"short.md":["abc",1,1],"good.md":["{sha}",1,1700000000]}}}}').encode()
+    items.write(io, mem.MANIFEST + "pc:bbbbbbbbbbbb", raw)
+    # a side name that isn't a host, and a manifest whose "side" doesn't match its name: never merged
+    items.write_json(io, mem.MANIFEST + "../../x", {"v": 1, "side": "../../x", "files": {"s1.md": [sha, 1, 1]}})
+    hostile(io, {"s2.md": [sha, 1, 1]}, side="pc:cccccccccccc")
+    items.write_json(io, mem.MANIFEST + "pc:dddddddddddd", {"v": 1, "side": "pc:cccccccccccc",
+                                                              "files": {"s3.md": [sha, 1, 1]}})
+    r = pc.run(io)
+    assert sorted(r.taken) == ["good.md", "s2.md"]
+    assert (pc.folder / "mine.md").read_text(encoding="utf-8") == "kept"
+
+
+def test_a_manifest_with_too_many_files_is_refused_whole(tmp_path, monkeypatch):
+    monkeypatch.setattr(mem, "MAX_FILES", 5)
+    sha = mem._sha(b"x")
+    assert mem.parse_manifest({"v": 1, "files": {f"{i}.md": [sha, 1, 1] for i in range(6)}}) is None
+    assert len(mem.parse_manifest({"v": 1, "files": {f"{i}.md": [sha, 1, 1] for i in range(5)}})) == 5
+
+
+def test_one_blob_named_by_many_paths_cant_fill_the_disk(tmp_path, monkeypatch):
+    monkeypatch.setattr(mem, "MAX_TOTAL", 10_000)
+    io, pc, _ = sides(tmp_path)
+    pc.run(io)
+    pc.run(io)
+    blob = os.urandom(1000)
+    items.write(io, mem.BLOB + mem._sha(blob), blob)
+    hostile(io, {f"copy/{i}.bin": [mem._sha(blob), 1000, 1.0] for i in range(500)})
+    r = pc.run(io)
+    assert len(r.taken) == 10 and len(r.refused) == 490
+    assert sum(p.stat().st_size for p in pc.folder.rglob("*") if p.is_file()) <= 10_000
+
+
+def test_a_zip_bomb_blob_or_manifest_is_refused(tmp_path, monkeypatch):
+    import zlib
+
+    io, pc, _ = sides(tmp_path)
+    pc.run(io)
+    pc.run(io)
+    bomb = b"\0" * (mem.MAX_FILE + 1)  # compresses to ~8 KB
+    sha = mem._sha(bomb)
+    io.put(mem.BLOB + sha, b"Z" + zlib.compress(bomb, 9))
+    hostile(io, {"bomb.md": [sha, 1, 1.0]})
+    r = pc.run(io)
+    assert r.taken == [] and not (pc.folder / "bomb.md").exists()
+    assert items.read(io, mem.BLOB + sha, limit=mem.MAX_FILE) is None
+    # a head that says it has more parts than its limit allows isn't even followed
+    io.put("mem.b.big", b"C" + json.dumps({"ver": "abc", "n": 4000, "sha": "0" * 64, "size": 5}).encode())
+    assert items.read(io, "mem.b.big", limit=mem.MAX_FILE) is None
+    monkeypatch.setattr(mem, "MAX_MANIFEST", 1000)
+    hostile(io, {f"{i}-padding-padding.md": [mem._sha(b"x"), 1, 1.0] for i in range(200)}, side="pc:cccccccccccc")
+    assert "pc:cccccccccccc" not in str(pc.run(io).taken)
+
+
+def test_a_conflict_never_overwrites_an_earlier_conflict_file(tmp_path):
+    io, pc, cloud = sides(tmp_path)
+    write(pc.folder, "a.md", "v0")
+    both(io, pc, cloud, rounds=2)
+    frozen = [time.time()]
+    pc.clock = lambda: frozen[0]
+    existing = mem.conflict_name("a.md", pc.side, frozen[0])
+    write(pc.folder, existing, "an older conflict the user hasn't merged yet")
+    write(pc.folder, "a.md", "pc edit", mtime=frozen[0] - 50)
+    write(cloud.folder, "a.md", "cloud edit", mtime=frozen[0] + 50)
+    cloud.run(io)
+    pc.run(io)
+    got = files(pc.folder)
+    assert got["a.md"] == b"cloud edit"
+    assert got[existing] == b"an older conflict the user hasn't merged yet"
+    assert b"pc edit" in got.values()
+
+
+def test_a_file_that_grows_too_large_is_not_deleted_elsewhere(tmp_path, monkeypatch):
+    io, pc, cloud = sides(tmp_path)
+    write(pc.folder, "a.md", "small")
+    both(io, pc, cloud, rounds=2)
+    monkeypatch.setattr(mem, "MAX_FILE", 10)
+    write(pc.folder, "a.md", "now far larger than ten bytes", mtime=time.time() + 5)
+    both(io, pc, cloud, rounds=2)
+    assert (cloud.folder / "a.md").read_text(encoding="utf-8") == "small"  # not trashed there
+    assert pc.run(io).too_large == ["a.md"]
+
+
+def test_deleted_files_go_to_the_trash_and_old_trash_is_pruned(tmp_path):
+    io, pc, cloud = sides(tmp_path)
+    laptop = mem.MemorySync(tmp_path / "lap" / "kasa", tmp_path / "lap" / "sync", "pc:bbbbbbbbbbbb")
+    write(pc.folder, "n/a.md", "one")
+    write(pc.folder, "n/b.md", "two")
+    both(io, pc, cloud, laptop, rounds=2)
+    assert files(laptop.folder) == files(pc.folder)
+    os.remove(laptop.folder / "n/a.md")
+    both(io, laptop, cloud, pc, rounds=2)
+    assert set(files(pc.folder)) == set(files(cloud.folder)) == {"n/b.md"}
+    trashed = list((pc.home / "memory-trash").rglob("a.md"))
+    assert len(trashed) == 1 and trashed[0].read_bytes() == b"one"
+    later = time.time() + (mem.TRASH_DAYS + 2) * 86400
+    pc.clock = lambda: later
+    assert pc.prune_trash() == 1 and not list((pc.home / "memory-trash").rglob("a.md"))
+
+
+def test_the_server_copy_is_owner_only(tmp_path):
+    import pytest
+
+    if os.name != "posix":
+        pytest.skip("POSIX file modes")
+    io, pc, _ = sides(tmp_path)
+    cloud = mem.MemorySync(tmp_path / "srv" / "kasa", tmp_path / "srv" / "sync", "cloud", private=True)
+    write(pc.folder, "deep/er/a.md", "x")
+    both(io, pc, cloud, rounds=2)
+    for p in [cloud.folder, *cloud.folder.rglob("*")]:
+        assert (p.stat().st_mode & 0o777) == (0o700 if p.is_dir() else 0o600), p
+    assert (cloud.state_path.stat().st_mode & 0o777) == 0o600
+
+
+def test_a_hard_link_to_a_file_outside_is_never_sent(tmp_path):
+    import pytest
+
+    if os.name != "posix":
+        pytest.skip("hard link counts are checked on POSIX")
+    io, pc, _ = sides(tmp_path)
+    secret = tmp_path / "device.key"
+    secret.write_bytes(b"server private key")
+    pc.folder.mkdir(parents=True)
+    os.link(secret, pc.folder / "key.md")
+    write(pc.folder, "ok.md", "fine")
+    pc.run(io)
+    pc.run(io)
+    assert all(b"server private key" not in items.read(io, n) for n in io.data if n.startswith(mem.BLOB))
+    assert mem.BLOB + mem._sha(b"fine") in io.data
+
+
+def test_sides_are_checked():
+    import pytest
+
+    for bad in ("", "pc:", "../x", "PC:aaaaaaaaaaaa", "cloud2"):
+        with pytest.raises(ValueError):
+            mem.MemorySync("k", "s", bad)
+
+
+def test_the_server_never_opens_the_devices_vault(tmp_path):
+    import pytest
+
+    from alice.account import vault
+    from alice.sync import server as sync_server
+    from tests.test_account_client import Server, add, sign_up
+
+    server = Server(tmp_path)
+    try:
+        phone, secret, _ = sign_up(server, tmp_path)
+        laptop = add(server, tmp_path, phone, secret, "laptop", kind="pc")
+        laptop.put("devices", "chats.pc", b"private chat titles")
+        with pytest.raises(items.SyncError):
+            items.StoreIO(server.store, phone.account, server.keys, "devices")
+        held = server.store.vault_keys(phone.account, "server")
+        assert "devices" not in held and "cloud" in held
+        sealed = server.store.items(phone.account, "devices")["chats.pc"]
+        assert b"private chat titles" not in sealed
+        with pytest.raises(vault.VaultError):  # the cloud key the server holds doesn't open a devices item
+            vault.open_item(items.StoreIO(server.store, phone.account, server.keys).key(), phone.account,
+                            "chats.pc", sealed)
+        root = tmp_path / "server-home"
+        (root / "accounts" / phone.account).mkdir(parents=True)
+        sync_server.run_account(server.store, root, server.keys, phone.account)
+        assert not list(root.rglob("chats*"))
+    finally:
+        server.store.close()
+
+
+def test_another_account_starts_over_instead_of_reading_the_old_bases_as_deletes(tmp_path):
+    io, pc, cloud = sides(tmp_path)
+    write(pc.folder, "a.md", "mine")
+    for _ in range(2):
+        pc.run(io, scope="acc_one")
+        cloud.run(io, scope="acc_one")
+    # the PC signs into another account whose server copy has other files
+    other = items.MemoryIO("cloud")
+    stranger = mem.MemorySync(tmp_path / "s" / "kasa", tmp_path / "s" / "sync", "cloud")
+    write(stranger.folder, "b.md", "theirs")
+    stranger.run(other)
+    stranger.run(other)
+    assert pc.run(other, scope="acc_two").dry_run
+    r = pc.run(other, scope="acc_two")
+    assert r.deleted == [] and r.taken == ["b.md"]
+    assert set(files(pc.folder)) == {"a.md", "b.md"}

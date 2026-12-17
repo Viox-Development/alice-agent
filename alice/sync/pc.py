@@ -1,7 +1,8 @@
 """The PC's side of the account sync, run by the core (alice/core/service.py) while the PC is signed in.
 
-One job, at most one run at a time in a background thread: it writes the chat list (chats.py) when it changed. It
-uses the account client the app's Settings → Account page and the gateway bridge use (account_panel.shared()), so the PC
+One job, at most one run at a time in a background thread: it writes the chat list (chats.py) when it changed and
+syncs the memory (memory.py) when the beyin vault is on, every MEMORY_EVERY seconds. It uses
+the account client the app's Settings → Account page and the gateway bridge use (account_panel.shared()), so the PC
 refreshes its sign-in in one place only. Nothing runs when the PC isn't signed in and approved.
 """
 
@@ -14,10 +15,12 @@ import time
 from typing import Any, Callable
 
 from alice.sync import chats, items
+from alice.sync import memory as mem
 
 log = logging.getLogger(__name__)
 
 EVERY = 15.0  # seconds between two looks; each part keeps its own pace
+MEMORY_EVERY = 60.0
 
 
 def signed_in_client() -> Any:
@@ -31,18 +34,32 @@ def signed_in_client() -> Any:
     return c if c is not None and c.state == "approved" else None
 
 
+def memory_sync() -> mem.MemorySync | None:
+    """The PC's memory sync, or None when the memory (beyin vault) is off here."""
+    from alice import hosts, kasa
+    from alice.config import alice_home
+
+    host = hosts.this_host()
+    if not hosts.is_pc(host) or not kasa.enabled() or not kasa.vault_dir().is_dir():
+        return None  # an account core on the server: the account API process syncs its memory (alice.sync.server)
+    return mem.MemorySync(kasa.vault_dir(), alice_home() / "sync", host)
+
+
 def _name() -> str:
     return (platform.node() or "PC")[:60]
 
 
 class PcSync:
     def __init__(self, client: Callable[[], Any] = signed_in_client, clock: Callable[[], float] = time.time,
-                 running: Callable[[], list[str]] | None = None):
+                 running: Callable[[], list[str]] | None = None,
+                 memory: Callable[[], mem.MemorySync | None] = memory_sync):
         self.client = client
         self.clock = clock
         # the core's job (no clock or running list given) uses the pusher forget() resets; tests get their own
         default = running is None and clock is time.time
         self.chats = PUSHER if default else chats.ChatListPusher(clock, running)
+        self.memory = memory
+        self._memory_last = 0.0
         self._thread: threading.Thread | None = None
         self._last = 0.0
         self._errors: dict[str, float] = {}
@@ -58,6 +75,16 @@ class PcSync:
         except Exception as e:  # noqa: BLE001 - logged once an hour, tried again next time
             self._error("chats", e)
             out["chats"] = "error"
+        now = self.clock()
+        if not self._memory_last or not 0 <= now - self._memory_last < MEMORY_EVERY:
+            self._memory_last = now
+            try:
+                sync = self.memory()
+                out["memory"] = (sync.run(items.ClientIO(c, "cloud"), scope=getattr(c, "account", None)).as_dict()
+                                 if sync is not None else None)
+            except Exception as e:  # noqa: BLE001
+                self._error("memory", e)
+                out["memory"] = "error"
         return out
 
     def _error(self, part: str, e: Exception) -> None:
