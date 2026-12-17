@@ -65,13 +65,20 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]" pytest-cov
-      # Tests run in parallel (pytest-xdist, one worker per core on the machine). Coverage measurement slows the tests;
-      # it is enabled only in the job that uploads the report.
+      # Tests run in parallel (pytest-xdist). The suite mostly waits (subprocesses, local servers, short sleeps) rather
+      # than computes, so one worker per core left the cores half idle: two per core (on 4 cores, 79 s instead of
+      # 110 s). `-n auto` reads this number.
+      - name: Workers (two per core)
+        run: python -c "import os; open(os.environ['GITHUB_ENV'], 'a').write(f'PYTEST_XDIST_AUTO_NUM_WORKERS={2 * (os.cpu_count() or 1)}\n')"
+      # Coverage measurement slows the tests; it is enabled only in the job that uploads the report.
       - name: Tests
         if: ${{ !(matrix.os == 'ubuntu-latest' && matrix.python == '3.13') }}
         run: python -m pytest -q -n auto --durations=25
       - name: Tests (with coverage)
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
+        # Python 3.12+ lets coverage use sys.monitoring instead of a trace function: same report, about 20% faster.
+        env:
+          COVERAGE_CORE: sysmon
         run: python -m pytest -q -n auto --durations=25 --cov=alice --cov-report=term --cov-report=xml
       # Coverage table in the job summary (#452), reusing the XML from the step above.
       - name: Coverage summary
