@@ -2142,7 +2142,10 @@ class Agent:
 
     # ----------------------------------------------------------------- vision
     def _brain_sees_images(self) -> bool:
-        ref = self.router.first_available(self.role)
+        # The model serving this chat (picked for it, else the one that answered last), not the first of the global
+        # chain: a local pinned model without vision made a Claude chat look blind (#1211).
+        ref = ((self.router.role_overrides.get(self.role) or [None])[0]
+               or self.router.last_ref.get(self.role) or self.router.first_available(self.role))
         return bool(ref and self.router.supports_vision(ref))
 
     def _describe_images(self, images: list[str]) -> str:
