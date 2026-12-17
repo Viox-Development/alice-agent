@@ -1260,9 +1260,48 @@ $("#upLater").addEventListener("click", () => {
 });
 
 /* ============================================================ history/session */
+// A long chat draws only its last messages: every row stays in the page, and a chat of 500 messages held ~25,000
+// elements and ~170 MB more in the window's renderer than its last 120 (#1175). "Load earlier messages" draws more.
+const HISTORY_WINDOW = 120;
+const HIST = { items: [], shown: HISTORY_WINDOW, more: false, drawn: 0 };
+// Where the drawn part starts: back to the user message that opens the turn when it is close, so a turn isn't cut.
+function historyStart(items, shown) {
+  const start = Math.max(0, items.length - shown);
+  if (start === 0) return 0;  // drawn whole (an empty chat too)
+  for (let i = start; i >= 0 && start - i < 40; i--) {
+    if (items[i].type === "user") return i;
+  }
+  return start;
+}
+function earlierButton(hidden) {
+  const b = el("button", "hist-earlier", _("Load earlier messages ({n})", { n: hidden }));
+  b.addEventListener("click", async () => {
+    if (S.busy) { toast(_("Wait until the reply finishes")); return; }  // a redraw would drop the running rows
+    const drawn = HIST.drawn;
+    // Fetched again: messages sent and answered since the chat was drawn are only on the page, not in HIST.items.
+    const fresh = await api("/api/history");
+    if (!Array.isArray(fresh)) { toast(_("Could not load the earlier messages")); return; }  // keep what is on the page
+    if (HIST.drawn !== drawn) return;  // another chat was drawn meanwhile
+    if (S.busy) { toast(_("Wait until the reply finishes")); return; }
+    const fromBottom = scroller.scrollHeight - scroller.scrollTop;
+    HIST.shown += HISTORY_WINDOW;
+    HIST.more = true;  // a flag, not an argument: duet.js wraps renderHistory(items)
+    try { renderHistory(fresh); } finally { HIST.more = false; }
+    const keep = () => { scroller.scrollTop = scroller.scrollHeight - fromBottom; updateJump(); };
+    keep();
+    setTimeout(keep, 0);  // after the steps fold
+  });
+  return b;
+}
 function renderHistory(items) {
   clearChat();
-  for (const it of items || []) {
+  HIST.items = items || [];
+  if (!HIST.more) HIST.shown = HISTORY_WINDOW;
+  HIST.more = false;
+  HIST.drawn++;
+  const start = historyStart(HIST.items, HIST.shown);
+  if (start > 0) add(earlierButton(start), true);
+  for (const it of HIST.items.slice(start)) {
     if (it.type === "user") { const row = addUser(it.text, it.mi); remember(it.text); if (it.reactions) showReactions(row, it.reactions); }
     else if (it.type === "assistant") addAiStatic(it.text, it);
     else if (it.type === "info") addNote(it.text);
