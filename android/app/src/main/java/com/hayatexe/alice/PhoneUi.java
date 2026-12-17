@@ -89,7 +89,8 @@ final class PhoneUi {
         return yes;
     }
 
-    /** 1: the core speaks /api/v1; 0: it answered without it (an older ALICE); -1: no answer. */
+    /** 1: the core speaks /api/v1; 0: it answered without it (an older ALICE); -1: no answer, or the key was
+     *  refused (401/403: the PC's page then says so, and the last known answer stays). */
     static int probe(String base, String token) {
         if (base == null || base.isEmpty()) return -1;
         HttpURLConnection h = null;

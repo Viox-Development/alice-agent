@@ -74,21 +74,34 @@
       tx.onerror = () => no(tx.error);
     });
   }
+  // Entries are keyed by the PC they came from (a short hash of its key), so pairing another PC never shows this one's
+  // chats. Keeps the newest CACHE_KEEP answers (each open chat is one), trimmed in the same transaction as the write.
   const cache = {
-    get: (k) => store("readonly", (s) => s.get(k)).catch(() => null),
-    async put(k, body) {
+    get: (owner, k) => store("readonly", (s) => s.get(owner + " " + k)).catch(() => null),
+    async put(owner, k, body) {
       try {
-        await store("readwrite", (s) => s.put({ at: Date.now(), body }, k));
-        // keep the newest CACHE_KEEP answers (each open chat is one)
-        const all = await store("readonly", (s) => s.getAll());
-        const keys = await store("readonly", (s) => s.getAllKeys());
-        if (keys.length > CACHE_KEEP) {
-          const old = keys.map((k2, i) => [k2, all[i].at]).sort((a, b) => a[1] - b[1]).slice(0, keys.length - CACHE_KEEP);
-          await store("readwrite", (s) => { for (const [k2] of old) s.delete(k2); });
-        }
+        await store("readwrite", (s) => {
+          s.put({ at: Date.now(), body }, owner + " " + k);
+          const rows = [];
+          const cur = s.openCursor();
+          cur.onsuccess = () => {
+            const c = cur.result;
+            if (c) { rows.push([c.primaryKey, (c.value && c.value.at) || 0]); c.continue(); return; }
+            if (rows.length <= CACHE_KEEP) return;
+            rows.sort((a, b) => a[1] - b[1]);
+            for (const [old] of rows.slice(0, rows.length - CACHE_KEEP)) s.delete(old);
+          };
+          return null;
+        });
       } catch (e) { /* no copy this time */ }
     },
   };
+  // FNV-1a of the key, as text: names the PC in the cache without storing its key there
+  function owner(token) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < token.length; i++) { h ^= token.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return "pc-" + h.toString(36);
+  }
 
   /* ----------------------------------------------------------- served by the computer */
   function served() {
@@ -115,6 +128,7 @@
   /* ----------------------------------------------------------- the PC's core, from the app */
   function pc(cfg) {
     const token = String(cfg.token || "");
+    const who = owner(token);
     const bases = [...new Set([cfg.active, cfg.lan, cfg.relay].filter(Boolean).map((b) => String(b).replace(/\/+$/, "")))];
     let cur = bases[0] || "";
     let lastPick = 0;
@@ -161,18 +175,20 @@
         try {
           r = await fetch(abs(cur, path, false), o);
         } catch (e) {
-          if (await repick() && method === "GET") {
+          // The other address answers now (home Wi-Fi left, or back): send it there. The first address didn't answer
+          // the hello either, so the request most likely never reached the PC; a send isn't doubled by this.
+          if (await repick()) {
             try { r = await fetch(abs(cur, path, false), o); } catch (e2) { r = null; }
           }
           if (!r) {
-            const hit = keep ? await cache.get(path) : null;
+            const hit = keep ? await cache.get(who, path) : null;
             if (hit) {
               return new Response(hit.body, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "X-Alice-Cached": String(hit.at) } });
             }
             throw e;
           }
         }
-        if (keep && r.ok) r.clone().text().then((t) => cache.put(path, t)).catch(() => {});
+        if (keep && r.ok) r.clone().text().then((t) => cache.put(who, path, t)).catch(() => {});
         return r;
       },
       events: () => new EventSource(abs(cur, "/api/events", true)),
