@@ -178,6 +178,12 @@ function sxKey(parts, o) {
   // the last try of the saved key (#1147): a key that couldn't be tried isn't shown as plainly connected
   const tried = parts.map((p) => p.check).find(Boolean);
   if (all && tried) sub += tried.state === "works" ? _(" · works") : _(" · not tried: {error}", { error: tried.error || "" });
+  // an added server: the context window its models get, read from the server or ALICE's model table (#1227)
+  const cx = k.context || {};
+  // short token counts (128k, 1M); the phone page has no app.js, so not its formatter
+  const tok = (n) => (n >= 1e6 ? +(n / 1048576).toFixed(1) + "M" : Math.round(n / 1000) + "k");
+  if (cx.max) sub += " · " + (cx.min === cx.max ? _("context {size}", { size: tok(cx.max) })
+    : _("context {low} to {high}", { low: tok(cx.min), high: tok(cx.max) }));
   const wrap = el("div", "sx-key");
   const form = el("div", "sx-sub");
   form.hidden = true;

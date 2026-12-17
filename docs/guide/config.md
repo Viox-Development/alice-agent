@@ -48,7 +48,15 @@ thinking_style = "thinking_type"   # effort_none, effort_low, template_toggle, t
                                    # openrouter, groq_qwen, or "none" for no thinking setting
 thinking_efforts = ["low", "high"] # the effort values it takes
 thinking_off = true                # thinking can be switched off
+context = 128000                   # its context window in tokens
+tools = false                      # it can't take tools
+vision = true                      # it reads pictures (false: never send it any)
 ```
+
+The context window comes from the same places: the provider's model list first, then ALICE's own table of well known
+models, then the model table, then the provider's `max_input_tokens`. Vision is taken from the provider's list or
+`vision_models`, never from the model table alone, since a server can run a text-only build of a model. The Settings
+row of a server you added shows the window its models get.
 
 To add a new OpenAI-compatible provider, write `base_url`, `api_key_env`, `vision_models` and `max_input_tokens` under
 `[providers.<name>]`. Keys and providers can also be added from Connections → Model keys and accounts in the app

@@ -1116,7 +1116,14 @@ class Router:
     def supports_vision(self, ref: str) -> bool:
         p, m = parse_ref(ref)
         pc = self.providers_cfg.get(p)
-        return bool(pc and pc.supports_vision(m)) and ref not in self.no_vision
+        if pc is None or ref in self.no_vision:
+            return False
+        known = reasoning_caps.info(self, ref)
+        if known.get("vision_source") == "manual":
+            return bool(known["vision"])  # the user's [models."ref"] vision wins over the patterns
+        # vision_models patterns, or the provider's own model list (#1227). The shipped table alone is not enough:
+        # it knows the model, and a server can run a text-only build of it.
+        return pc.supports_vision(m) or (known.get("vision_source") == "server" and bool(known.get("vision")))
 
     def available(self, ref: str, now: float | None = None, pinned: bool = False) -> tuple[bool, str]:
         """pinned: the user picked this model by hand. Cooldown and per-session disabling only affect the automatic
@@ -1148,8 +1155,15 @@ class Router:
         """The model's context window: its own value if known, else the provider setting (see context.py)."""
         p, model = parse_ref(ref)
         pc = self.providers_cfg.get(p)
+        known = reasoning_caps.info(self, ref)  # detected from the provider's model list, or the shipped table (#1227)
+        size = {known.get("context_source"): known.get("context")}
         return context.context_limit(pc.max_input_tokens if pc else 32000, model, self.size_limit.get(ref),
-                                     provider_set=pc.max_input_tokens_set if pc else True)
+                                     provider_set=pc.max_input_tokens_set if pc else True, listed=size.get("server"),
+                                     table=size.get("database"), manual=size.get("manual"))
+
+    def tools_off(self, ref: str) -> bool:
+        """The model can't take tools: it rejected them this session, or the user said so ([models."ref"] tools)."""
+        return ref in self.no_tools or reasoning_caps.override(self, ref).get("tools") is False
 
     def first_available(self, role: str) -> str | None:
         # The model picked for this chat counts even while it cools down, as in chat(): otherwise a vision check
@@ -1215,7 +1229,7 @@ class Router:
                 if est > limit:
                     errors.append(f"{ref}: request ~{est} tokens, model limit {limit}")
                     continue
-                if tools and ref in self.no_tools:
+                if tools and self.tools_off(ref):
                     errors.append(f"{ref}: does not support tools")
                     continue
                 if est > self.size_limit.get(ref, 10**9):
