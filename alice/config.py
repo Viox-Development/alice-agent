@@ -1154,6 +1154,9 @@ class ProviderConfig:
     first_data_timeout: float = 0.0
     # In keypool, client for a single key is set up with this field (alice/providers/keypool.py).
     key_override: str = ""
+    # False when max_input_tokens is only the 32000 default (no value in config.toml, or a server added from Settings
+    # before the form had a context field): then it doesn't clamp known 1M-window models (context.context_limit, #1226).
+    max_input_tokens_set: bool = True
 
     @property
     def api_keys(self) -> list[str]:
@@ -1263,11 +1266,20 @@ class Config:
                 kind=str(p.get("kind", "")),
                 custom=bool(p.get("custom", False)),
                 first_data_timeout=float(p.get("first_data_timeout", 0) or 0),
+                max_input_tokens_set=_max_input_tokens_set(p),
             )
         return out
 
     def model_extra(self, ref: str) -> dict[str, Any]:
         return dict(self.data.get("models", {}).get(ref, {}).get("extra", {}))
+
+
+def _max_input_tokens_set(p: dict[str, Any]) -> bool:
+    """Whether the provider's max_input_tokens was chosen by someone. Servers added from Settings were written with
+    the 32000 default when the form had no context field (#1226), so that value on a custom server counts as unset."""
+    if "max_input_tokens" not in p:
+        return False
+    return not (bool(p.get("custom", False)) and int(p.get("max_input_tokens") or 0) == 32000)
 
 
 def _section_header(text: str, section: str) -> re.Match[str] | None:

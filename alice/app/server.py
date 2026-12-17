@@ -2870,6 +2870,12 @@ class AppState:
             return {"ok": False, "error": _("the name must use lowercase letters, digits, - or _ (e.g. lmstudio)")}
         if name in self.router.providers_cfg and not self.router.providers_cfg[name].custom:
             return {"ok": False, "error": _("{name} is already a built-in provider", name=name)}
+        try:
+            ctx = int(str(d.get("max_input_tokens") or "").replace("_", "").replace(",", "").strip() or 0)
+        except ValueError:
+            ctx = -1
+        if ctx and not 1000 <= ctx <= 10_000_000:
+            return {"ok": False, "error": _("the context window must be a number of tokens, e.g. 128000")}
         if not re.fullmatch(r"https?://[^\s\"']+", base_url):
             return {"ok": False, "error": _("the address must start with http:// or https:// (e.g. http://localhost:1234/v1)")}
         env = re.sub(r"[^A-Z0-9]", "_", name.upper()) + "_API_KEY"
@@ -2887,7 +2893,10 @@ class AppState:
         set_config_value(sec, "base_url", base_url)
         set_config_value(sec, "api_key_env", env if key else "")
         set_config_value(sec, "custom", True)
-        set_config_value(sec, "max_input_tokens", int(d.get("max_input_tokens") or 32000))
+        # Left empty: known models use their own window, others the 32000 default (#1226). Adding the same server
+        # again empty overwrites an earlier value with 32000, which config reads as unset on a custom server.
+        if ctx or "max_input_tokens" in (self.cfg.data.get("providers", {}).get(name) or {}):
+            set_config_value(sec, "max_input_tokens", ctx or 32000)
         set_config_value(sec, "auto", bool(d.get("auto", True)))
         if models:
             set_config_value(sec, "models", models)
@@ -2895,7 +2904,7 @@ class AppState:
             set_env_value(env, key)
         self.cfg.data.setdefault("providers", {})[name] = {
             "base_url": base_url, "api_key_env": env if key else "", "custom": True,
-            "max_input_tokens": int(d.get("max_input_tokens") or 32000), "auto": bool(d.get("auto", True)),
+            "auto": bool(d.get("auto", True)), **({"max_input_tokens": ctx} if ctx else {}),
             **({"models": models} if models else {})}
         self.router.reload_providers(name)
         from alice.providers import ranking

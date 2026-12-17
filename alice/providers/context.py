@@ -28,12 +28,16 @@ def model_window(model: str) -> int | None:
     return None
 
 
-def context_limit(provider_max: int, model: str, learned: int | None = None) -> int:
-    """The maximum request size (tokens) that can be sent to this model."""
+def context_limit(provider_max: int, model: str, learned: int | None = None, provider_set: bool = True) -> int:
+    """The maximum request size (tokens) that can be sent to this model.
+
+    provider_set=False: nobody chose provider_max (a server added from Settings without a value gets the 32000 default),
+    so it is only the fallback for unknown models and never clamps a known model's window as a free tier would (#1226).
+    """
     win = model_window(model)
     if win is None:
         limit = provider_max
-    elif provider_max < TPM_LIMITED_BELOW:
+    elif provider_set and provider_max < TPM_LIMITED_BELOW:
         limit = min(win, provider_max)
     else:
         limit = win

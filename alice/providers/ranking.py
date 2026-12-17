@@ -28,7 +28,7 @@ from typing import Any, Callable
 
 from alice.i18n import _
 from alice.config import alice_home
-from alice.providers import arena
+from alice.providers import arena, context
 
 # Quality score (0-100): the first pattern found in the model ID wins. Order matters: specific patterns come first.
 # Scores are for agent work (tool use, Turkish, code); new families are added here as they appear.
@@ -513,6 +513,9 @@ def context_of(ref: str, providers_cfg: dict[str, Any] | None, catalog: int | No
     """The model's usable context: the smaller of the catalog value and the limit ALICE sends to that provider."""
     pc = (providers_cfg or {}).get(ref.partition(":")[0])
     limit = int(getattr(pc, "max_input_tokens", 0) or 0)
+    if limit and not getattr(pc, "max_input_tokens_set", True):
+        # only the 32000 default: ALICE sends known models their own window (#1226)
+        limit = context.context_limit(limit, ref.partition(":")[2], provider_set=False)
     vals = [v for v in (catalog, limit) if v]
     return min(vals) if vals else 0
 
