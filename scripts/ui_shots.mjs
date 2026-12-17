@@ -227,7 +227,8 @@ async function phoneCloud() {
     try { localStorage.setItem("alice.hello", JSON.stringify({ lang: "tr", locale: "tr-TR" })); } catch (e) { /* none */ }
   }, [cloudBase]);
   const flip = async (down) => { const r = await fetch(`${cloudBase}/../__down?on=${down ? 1 : 0}`); if (!r.ok) errors.push("phone cloud: fake cloud switch failed"); };
-  const stats = async () => (await (await fetch(`${cloudBase}/../__stats`)).json()).sent;
+  // only numbers leave this function: errors.txt never carries what the fake cloud or the page said
+  const stats = async () => { const sent = (await (await fetch(`${cloudBase}/../__stats`)).json()).sent || {}; const n = Object.values(sent).map(Number); return { ids: n.length, most: Math.max(0, ...n) }; };
   await flip(false);
   await page.goto(bundle, { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => typeof show === "function" && document.readyState === "complete", null, { timeout: 30000 });
@@ -236,7 +237,7 @@ async function phoneCloud() {
   const shown = await page.evaluate(() => { show("chat"); return document.querySelectorAll("#msgs .turn-user, #msgs .u").length; });
   await page.waitForTimeout(800);
   const turns = await page.evaluate(() => document.querySelectorAll("#msgs .turn-user").length);
-  if (kind !== "cloud" || turns < 1) errors.push(`phone cloud: the bundled UI did not show the cloud chat (kind ${kind}, user rows ${turns}, ${shown})`);
+  if (kind !== "cloud" || turns < 1) errors.push(`phone cloud: the bundled UI did not show the cloud chat (kind ${String(kind).slice(0, 12)}, user rows ${Number(turns)}, ${Number(shown)})`);
   for (const theme of THEMES) {
     await setTheme(page, theme);
     await page.screenshot({ path: join(out, `phone-cloud-${theme}-chat.jpg`), type: "jpeg", quality: 80 });
@@ -249,9 +250,10 @@ async function phoneCloud() {
   await page.waitForSelector("#msgs [data-queued]", { timeout: 15000 }).catch(() => errors.push("phone cloud: the unsent message was not queued"));
   await page.waitForTimeout(2200);  // the offline banner shows after 1.5 s
   const queued = await page.evaluate(() => ({ rows: document.querySelectorAll("#msgs [data-queued]").length,
-    text: (document.querySelector("#msgs [data-queued] .q-meta") || {}).textContent || "", banner: (document.getElementById("offline") || {}).textContent || "" }));
-  if (queued.rows !== 1 || !/sırada · gönderilecek/.test(queued.text)) errors.push(`phone cloud: expected one queued message marked "sırada · gönderilecek", got ${JSON.stringify(queued)}`);
-  if (!/Buluta bağlı değil · bu telefondaki sohbetler gösteriliyor/.test(queued.banner)) errors.push(`phone cloud: the offline banner says ${JSON.stringify(queued.banner)}`);
+    marked: /sırada · gönderilecek/.test((document.querySelector("#msgs [data-queued] .q-meta") || {}).textContent || ""),
+    banner: /Buluta bağlı değil · bu telefondaki sohbetler gösteriliyor/.test((document.getElementById("offline") || {}).textContent || "") }));
+  if (queued.rows !== 1 || !queued.marked) errors.push(`phone cloud: expected one queued message marked "sırada · gönderilecek" (rows ${queued.rows}, marked ${queued.marked})`);
+  if (!queued.banner) errors.push("phone cloud: the offline banner does not say the cloud is not connected");
   for (const theme of THEMES) {
     await setTheme(page, theme);
     await page.screenshot({ path: join(out, `phone-cloud-${theme}-queued.jpg`), type: "jpeg", quality: 80 });
@@ -263,8 +265,7 @@ async function phoneCloud() {
   await page.waitForFunction(() => !document.querySelector("#msgs [data-queued]"), null, { timeout: 15000 }).catch(() => errors.push("phone cloud: the queued message stayed after the cloud was back"));
   await page.waitForTimeout(1500);
   const sent = await stats();
-  const ids = Object.keys(sent);
-  if (ids.length !== 1 || sent[ids[0]] !== 1) errors.push(`phone cloud: expected one message sent once, the cloud saw ${JSON.stringify(sent)}`);
+  if (sent.ids !== 1 || sent.most !== 1) errors.push(`phone cloud: expected one message sent once, the cloud saw ${sent.ids} ids, the most-repeated ${sent.most} times`);
   await page.screenshot({ path: join(out, "phone-cloud-light-sent.jpg"), type: "jpeg", quality: 80 });
   await ctx.close();
 }

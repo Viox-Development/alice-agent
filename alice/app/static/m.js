@@ -990,12 +990,13 @@ async function send() {
   }
   if (S.busy && text.startsWith("/")) return toast(_("A command starts new work; send it when ALICE finishes, or stop it"));
   const images = S.images.slice(), files = S.files.slice();
-  const cloud = AliceBackend.kind === "cloud";
+  const AB = typeof AliceBackend === "undefined" ? {} : AliceBackend;  // (the tests run send() alone)
+  const cloud = AB.kind === "cloud";
   if (cloud && (images.length || files.length)) return toast(_("Only text can be sent to the cloud for now"));
   // The outbox (backend.js) keeps a text message that couldn't go out; earlier ones waiting there go first.
-  const OB = !images.length && !files.length ? AliceBackend.outbox : null;
+  const OB = !images.length && !files.length ? AB.outbox : null;
   const waiting = OB ? (await OB.list()).length : 0;
-  const mid = AliceBackend.newId ? AliceBackend.newId() : undefined;
+  const mid = AB.newId ? AB.newId() : undefined;
   let r = waiting ? { unreachable: true } : null;
   if (!r && cloud && !S.sid) {  // the first cloud chat
     const n = await api("/api/new", { detached: true });
