@@ -147,4 +147,4 @@ def _discard(proc: subprocess.Popen) -> None:
             try:
                 pipe.close()
             except OSError:
-                pass
+                pass  # already closed or broken: nothing left to release
