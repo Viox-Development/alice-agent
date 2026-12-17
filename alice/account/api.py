@@ -350,9 +350,10 @@ class AccountAPI:
         if not isinstance(names, list) or not 1 <= len(names) <= MAX_GET_ITEMS \
                 or not all(isinstance(n, str) and len(n) <= 200 for n in names):
             raise _Fail(400, "Bad data.")
-        found = self.store.items(account, name, names)
-        if sum(len(v) for v in found.values()) > MAX_GET_BYTES:
+        index = self.store.item_index(account, name)  # sizes first: nothing big is read just to be refused
+        if sum(index[n][0] for n in set(names) if n in index) > MAX_GET_BYTES:
             raise _Fail(413, "Too much at once; ask for fewer items.")
+        found = self.store.items(account, name, names)
         return {"items": {k: crypto.b64(v) for k, v in found.items()}}
 
     def _put(self, method, path, headers, body, data, address) -> dict[str, Any]:
