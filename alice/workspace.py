@@ -142,6 +142,7 @@ class Sandbox(Protocol):
     def release(self, account: str, chat_id: str) -> None: ...
     def gc(self, idle_seconds: int | None = None) -> str: ...
     def stop(self, account: str) -> None: ...
+    def remove(self, account: str) -> None: ...
     def status(self, account: str | None = None) -> list[dict[str, Any]]: ...
 
 
@@ -223,6 +224,9 @@ class LinuxPodman:
     def stop(self, account: str) -> None:
         self._helper("stop", check_account(account), timeout=60)
 
+    def remove(self, account: str) -> None:
+        self._helper("remove", check_account(account), timeout=300)
+
     def status(self, account: str | None = None) -> list[dict[str, Any]]:
         out = self._helper("status", *([check_account(account)] if account else []))
         rows = []
@@ -286,6 +290,9 @@ class WindowsStub:
     def stop(self, account: str) -> None:
         self._no()
 
+    def remove(self, account: str) -> None:
+        self._no()
+
     def status(self, account: str | None = None) -> list[dict[str, Any]]:
         return self._no()
 
@@ -339,6 +346,11 @@ def release(account: str, chat_id: str) -> None:
 def stop(account: str | None = None) -> None:
     """Stop the account's container now (this process's account by default); it starts again with the next command."""
     backend().stop(check_account(account) if account is not None else _process_account())
+
+
+def remove(account: str) -> None:
+    """Delete the account's whole workspace (container, every chat folder, its quota): when the account is deleted."""
+    backend().remove(check_account(account))
 
 
 def chat_cwd(chat_id: str) -> Path:

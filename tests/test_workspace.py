@@ -477,6 +477,20 @@ def test_helper_gc_skips_a_busy_workspace(helper):
 
 
 @linux_only
+def test_helper_remove_deletes_the_workspace_without_following_links(helper):
+    outside = helper.tmp / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+    assert helper("exec", "acc1", "c1", "--", "true").returncode == 0
+    (helper.tmp / "ws" / "acc1" / "c1" / "link").symlink_to(outside)
+    r = helper("remove", "acc1")
+    assert r.returncode == 0 and r.stdout == "removed acc1\n", r.stderr
+    assert not (helper.tmp / "ws" / "acc1").exists() and not (helper.state / "c-alice-ws-acc1").exists()
+    assert (outside / "keep.txt").read_text() == "keep"
+    assert helper("remove", "../x").returncode == 2
+
+
+@linux_only
 def test_helper_admission_waits_for_a_slot(helper):
     helper.conf(max_running=1)
     first = helper("exec", "acc1", "c1", "--", "sleep", "3", background=True)

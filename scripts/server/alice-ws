@@ -9,6 +9,7 @@
 #   alice-ws touch <account> <chat>                         mark the chat as used now
 #   alice-ws release <account> <chat>                       mark the chat idle: the next gc removes its folder
 #   alice-ws stop <account>                                 stop and remove the account's container
+#   alice-ws remove <account>                               delete the account's workspace (container, files, state)
 #   alice-ws gc [IDLE_SECONDS]                              stop idle containers, remove idle chat folders
 #   alice-ws status [account]                               one JSON object per account (+ one for the pool)
 #   alice-ws egress                                         (root only) load the egress filter for the alice-ws user
@@ -28,6 +29,7 @@
 # commands from the config without switching users, and lets ALICE_WS_NOW fix the clock.
 set -euo pipefail
 umask 022
+cd /  # the caller's folder may be one the workspace user can't enter
 export LC_ALL=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 die() { echo "alice-ws: $*" >&2; exit 2; }
@@ -304,20 +306,34 @@ egress_loaded() {
   [[ -f $run_dir/egress.sha && $actual == "$(<"$run_dir/egress.sha")" ]]
 }
 
+# The effective (strictest) value of a cgroup v2 limit file from the container's own cgroup up to its scope: crun puts
+# cpu and memory on the scope and swap and pids on the inner "container" group, and a limit holds for everything below.
+effective() {
+  local f=$1 d=$2 top=$3 v m=max
+  while :; do
+    v=$(<"$d/$f"); v=${v%% *}
+    if [[ $v != max ]] && { [[ $m == max ]] || ((v < m)); }; then m=$v; fi
+    [[ $d == "$top" ]] && break
+    d=${d%/*}
+  done
+  echo "$m"
+}
+
 verify_limits() {
   [[ $TEST == 0 ]] || return 0
-  local pid path dir quota_us period want
+  local pid path leaf scope want period
   pid=$(pm container inspect -f '{{.State.Pid}}' "$(ctr "$1")")
   [[ $pid =~ ^[1-9][0-9]*$ ]] || die 'container not running'
   path=$(awk -F: '$1=="0" {print $3}' "/proc/$pid/cgroup")
-  [[ /sys/fs/cgroup$path == "$cg/"libpod-*.scope* ]] || die 'wrong cgroup'
-  dir=${path%%.scope*}.scope
-  dir=/sys/fs/cgroup$dir
-  read -r quota_us period <"$dir/cpu.max"
+  [[ /sys/fs/cgroup$path == "$cg/"libpod-*.scope* && $path != *..* ]] || die 'wrong cgroup'
+  leaf=/sys/fs/cgroup$path
+  scope=/sys/fs/cgroup${path%%.scope*}.scope
+  read -r _ period <"$scope/cpu.max"
   want=$(awk -v c="$cpus" -v p="$period" 'BEGIN {printf "%d", c * p}')
-  [[ $quota_us == "$want" && $quota_us != max && $(<"$dir/cpu.weight") == 100 &&
-     $(<"$dir/memory.max") == "$(bytes "$memory")" && $(<"$dir/memory.swap.max") == 0 &&
-     $(<"$dir/pids.max") == "$pids" ]] || die 'container limits not enforced'
+  [[ $(effective cpu.max "$leaf" "$scope") == "$want" && $(<"$scope/cpu.weight") == 100 &&
+     $(effective memory.max "$leaf" "$scope") == "$(bytes "$memory")" &&
+     $(effective memory.swap.max "$leaf" "$scope") == 0 &&
+     $(effective pids.max "$leaf" "$scope") == "$pids" ]] || die 'container limits not enforced'
 }
 
 start_container() {
@@ -403,6 +419,28 @@ cmd_exec() {
   set -e
   stamp "$acc" "$chat"
   exit "$rc"
+}
+
+# -------------------------------------------------------------------------------------------------------- remove
+cmd_remove() {
+  local acc=$1 dir=$root/$1 lk id
+  mkdir -p "$run_dir/active"
+  exec {lk}>"$run_dir/active/$acc.lock"
+  flock -w 60 -x "$lk" || die "remove: $acc is still running a command"
+  cmd_stop "$acc"
+  if [[ -d $dir && ! -L $dir ]]; then
+    # The contents as the workspace user (links inside are removed, never followed), the empty folder as root.
+    as_ws chmod -R u+rwX -- "$dir" 2>/dev/null || true
+    as_ws find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf --one-file-system -- {} + || die "remove: could not empty $dir"
+    rmdir -- "$dir"
+  fi
+  rm -rf -- "${state:?}/$acc"
+  if [[ $quota == xfs && $TEST == 0 ]]; then
+    id=$(awk -F: -v a="$acc" '$1 == a {print $2}' "$state/projects" 2>/dev/null)
+    [[ -z $id ]] || xfs_quota -x -c "limit -p bhard=0 ihard=0 $id" "$root" >/dev/null
+  fi
+  exec {lk}>&-
+  echo "removed $acc"
 }
 
 # ------------------------------------------------------------------------------------------------------------ gc
@@ -540,8 +578,9 @@ case $cmd in
   release) (($# == 2)) || die "usage: release <account> <chat>"; valid_account "$1"; valid_chat "$2"
     mkdir -p "$state/$1"; touch -d @0 "$state/$1/$2" ;;
   stop) (($# == 1)) || die "usage: stop <account>"; valid_account "$1"; cmd_stop "$1" ;;
+  remove) (($# == 1)) || die "usage: remove <account>"; valid_account "$1"; cmd_remove "$1" ;;
   gc) (($# <= 1)) || die "usage: gc [IDLE_SECONDS]"; cmd_gc "$@" ;;
   status) (($# <= 1)) || die "usage: status [account]"; cmd_status "$@" ;;
   egress) (($# == 0)) || die "usage: egress"; cmd_egress ;;
-  *) die "usage: alice-ws prepare|exec|touch|release|stop|gc|status|egress (see the header of $0)" ;;
+  *) die "usage: alice-ws prepare|exec|touch|release|stop|remove|gc|status|egress (see the header of $0)" ;;
 esac
