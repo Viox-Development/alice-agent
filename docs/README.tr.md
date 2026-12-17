@@ -24,7 +24,7 @@ Neler yapabiliyor:
 * **Otomatik güncelleme:** `main`'e bir şey birleşince açılışta kendini günceller ve en son sürümle açılır
 * **İki arayüz:** masaüstü uygulaması (Claude Code / Codex masaüstü gibi) ve terminal. İkisinde de akışlı cevap, renkli diff, durum çubuğu ve çok satırlı yazma var
 
-![ALICE uygulaması](app-koyu.png)
+![ALICE uygulaması](screenshots/tr/chat-dark.png)
 
 ## Mimari
 
@@ -348,7 +348,7 @@ Tek seferlik kapatmak için `ALICE_UPDATE_MODE=off` ya da `ALICE_NO_UPDATE=1` or
 
 `install.ps1` masaüstüne ve Başlat menüsüne **ALICE** kısayolu koyuyor (Windows tuşuna basıp "ALICE" yazarak da bulunur), çift tıklayınca konsol penceresi olmadan uygulama açılıyor. Elle açmak için `alice app`, kısayolu yeniden oluşturmak için `alice shortcut`. `alice app --cwd <klasör>` başlangıç klasörünü, `--mode` izin modunu, `--window none` pencere açmadan sadece adresi yazmayı seçer. Klasör verilmezse sırayla `config.toml` `[app] workspace`, son kullanılan klasör ya da `Belgeler\ALICE` açılır.
 
-![Başlangıç](app-baslangic.png)
+![Başlangıç](screenshots/tr/start.png)
 
 **Görünüm (Grafit):** nötr gri yüzeyler, tek mavi vurgu, her yerde Geist yazı tipi (kod ve yollar Geist Mono). Renk, köşe, boşluk ve yazı boyutları `app.css`'in başındaki değişkenlerden geliyor; telefon arayüzü, hızlı giriş penceresi ve HUD aynı paleti kullanıyor. Yeni sohbette selamlama ve yazma kutusu ortada duruyor. Tema Windows ayarını izliyor ya da Ayarlar'dan açık/koyu sabitlenebiliyor.
 
@@ -395,11 +395,11 @@ Tek seferlik kapatmak için `ALICE_UPDATE_MODE=off` ya da `ALICE_NO_UPDATE=1` or
 
 **Pencere ve güvenlik:** Pencere sırasıyla şöyle açılıyor: pywebview kuruluysa gerçek bir uygulama penceresi (Windows'ta Edge WebView2), değilse Edge/Chrome'un adres çubuğu olmayan uygulama modu, o da yoksa varsayılan tarayıcı. Arayüz sadece `127.0.0.1`'de çalışıyor ve her açılışta değişen rastgele bir token istiyor. Böylece tarayıcıda açık başka bir site ALICE'e komut gönderemiyor. Model çıktısı ekrana basılmadan önce DOMPurify ile temizleniyor.
 
-![Sohbet](app-acik.png)
+![Sohbet](screenshots/tr/chat-light.png)
 
-![Komut paleti](app-palet.png)
+![Komut paleti](screenshots/tr/palette.png)
 
-![Otomasyonlar](app-ayarlar.png)
+![Ayarlar](screenshots/tr/settings.png)
 
 ## Projeler: otonom ajan takımları
 

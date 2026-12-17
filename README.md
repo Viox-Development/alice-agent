@@ -301,6 +301,14 @@ In the REPL: `/help`, `/plan`, `/mode plan|ask|auto|yolo` (or Shift+Tab), `/mode
 The desktop app (`alice app`): windows, shortcuts, rewinding and the side panel are described in
 [docs/guide/desktop-app.md](docs/guide/desktop-app.md).
 
+| | |
+|---|---|
+| ![ALICE runs a failing test, reads the code, fixes it and runs the test again](docs/screenshots/en/chat-dark.png) | ![The command palette](docs/screenshots/en/palette.png) |
+| ![The start screen](docs/screenshots/en/start.png) | ![Settings](docs/screenshots/en/settings.png) |
+
+The pictures are taken from the real app with a scripted model and a small demo project
+([scripts/readme_shots.mjs](scripts/readme_shots.mjs)); the tools in them really ran.
+
 ## Safety
 
 - **Permission modes:** `plan` only reads; `ask` confirms everything except reading; `auto` (default) allows edits,
