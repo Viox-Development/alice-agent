@@ -2142,8 +2142,19 @@ class Agent:
 
     # ----------------------------------------------------------------- vision
     def _brain_sees_images(self) -> bool:
-        ref = self.router.first_available(self.role)
+        ref = self._serving_ref()  # the chat's own model (#1213), not a global pin or a fallback in the order
         return bool(ref and self.router.supports_vision(ref))
+
+    def _serving_ref(self) -> str | None:
+        """The model that serves this agent's role: the chat's own model, else the last one that answered, else the
+        first ready one (Router.model_for)."""
+        try:
+            pick = getattr(self.router, "model_for", None)
+            if callable(pick):
+                return pick(self.role) or None
+            return self.router.last_ref.get(self.role) or self.router.first_available(self.role)
+        except KeyError:
+            return None
 
     def _describe_images(self, images: list[str]) -> str:
         task = next((m["content"] for m in reversed(self.messages)
@@ -2342,10 +2353,7 @@ class Agent:
             auto_max = AUTO_COMPACT_MAX
         if auto_max > 0:
             cap = min(cap, max(16000, auto_max))
-        try:
-            ref = self.router.last_ref.get(self.role) or self.router.first_available(self.role)
-        except KeyError:
-            ref = None
+        ref = self._serving_ref()
         if not ref:
             return min(LEGACY_COMPACT_AT, cap)
         return min(max(16000, int(self.router.context_limit(ref) * AUTO_COMPACT_RATIO)), cap)

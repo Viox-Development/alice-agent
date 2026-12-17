@@ -259,7 +259,7 @@ def test_abandoning_a_stuck_chat_logs_a_failed_save_and_aborts_its_browser(state
 def test_ultracode_prepares_the_providers_model_list_in_the_background(state, monkeypatch):
     asked = threading.Event()
     monkeypatch.setattr(state.router, "_real_clients", True, raising=False)
-    monkeypatch.setattr(type(state.chat.router), "_catalog_refs",
+    monkeypatch.setattr(type(state.router), "_catalog_refs",
                         lambda self, providers: asked.set() if providers == ["a"] else None)
     state.chat.router.role_overrides["brain"] = ["a:m"]
     state.set_ultracode(True)
@@ -487,9 +487,13 @@ def test_the_update_watch_is_off_or_shows_the_first_result_and_survives_a_failed
 
 
 def test_context_window_is_zero_when_no_model_is_available(state, monkeypatch):
-    monkeypatch.setattr(state.router, "last_ref", {})
-    monkeypatch.setattr(state.router, "first_available", lambda role: (_ for _ in ()).throw(KeyError(role)))
-    assert state._ctx_window() == 0
+    from alice.providers.router import Router
+
+    monkeypatch.setattr(Router, "first_available", lambda self, role: (_ for _ in ()).throw(KeyError(role)))
+    state.chat.router.role_overrides.pop("brain", None)
+    state.chat.router.last_ref.clear()
+    assert state.chat.router.model_for("brain") == ""
+    assert state._choices(state.chat.router)["ctx_window"] == 0
 
 
 def test_sending_to_a_new_chat_when_the_background_is_full(state):
@@ -575,10 +579,10 @@ def test_a_pinned_model_is_kept_for_this_run_when_the_config_cant_be_written(sta
     try:
         monkeypatch.setattr(config, "set_config_value", lambda *a: (_ for _ in ()).throw(OSError("read-only")))
         conn = http.client.HTTPConnection("127.0.0.1", srv.httpd.server_address[1], timeout=10)
-        conn.request("POST", "/api/model", body=json.dumps({"role": "brain", "ref": "a:m"}),
+        conn.request("POST", "/api/model", body=json.dumps({"role": "brain", "ref": "a:m", "default": True}),
                      headers={"X-Alice-Token": state.token, "Content-Type": "application/json"})
         res = conn.getresponse()
         assert res.status == 200 and json.loads(res.read())["ok"]
-        assert state.cfg.agent["pinned_brain"] == "a:m"
+        assert state.cfg.agent["default_model"] == "a:m" and state.router.role_overrides["brain"] == ["a:m"]
     finally:
         srv.stop()

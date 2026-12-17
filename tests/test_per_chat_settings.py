@@ -55,8 +55,8 @@ def test_model_effort_and_ultracode_stay_with_their_chat(app):
     state.chat.save()
 
     st = client.post("/api/new", json={}).json()
-    # A new chat: the model picked last is the default, the effort and ultracode are not carried over.
-    assert st["model"] == "a:other" and st["thinking"] != "high" and not st["ultracode"]
+    # A new chat starts with the defaults: a model, effort or ultracode picked in another chat is not carried over.
+    assert st["model"] == "a:m" and st["thinking"] != "high" and not st["ultracode"]
     client.post("/api/model", json={"role": "brain", "ref": "a:third"})
     client.post("/api/thinking", json={"level": "low"})
     _say(state, client)
@@ -67,7 +67,8 @@ def test_model_effort_and_ultracode_stay_with_their_chat(app):
     st = client.post("/api/resume", json={"id": b}).json()
     assert st["model"] == "a:third" and st["thinking"] == "low" and not st["ultracode"]
     # The effort menu no longer rewrites the default in the config file.
-    assert 'brain = "low"' not in (alice_home() / "config.toml").read_text(encoding="utf-8")
+    path = alice_home() / "config.toml"
+    assert not path.exists() or 'brain = "low"' not in path.read_text(encoding="utf-8")
 
 
 def test_automatic_picked_in_one_chat_stays_there(app):
@@ -134,12 +135,15 @@ def test_chat_router_shares_everything_else(app):
     assert child.cooldown_until is base.cooldown_until and child.usage is base.usage
 
 
-def test_restore_ignores_bad_or_unknown_values(app):
+def test_restore_ignores_bad_values_and_keeps_a_model_that_is_gone(app):
     state, _client = app
     view = state.chat.router
-    view.restore({"model": ["nope:x"], "thinking": "turbo", "ultracode": 1})
-    assert view.role_overrides.get("brain") != ["nope:x"] and view.thinking_level("brain") != "turbo"
+    view.restore({"model": ["no-colon"], "thinking": "turbo", "ultracode": 1})
+    assert view.role_overrides.get("brain") != ["no-colon"] and view.thinking_level("brain") != "turbo"
     assert view.ultracode is True
+    # A model whose provider is gone now (key removed) stays the chat's choice; a turn goes to the default (#1213).
+    view.restore({"model": ["nope:x"]})
+    assert view.role_overrides.get("brain") == ["nope:x"]
     view.restore(None)  # a chat saved before choices were kept
     view.restore({"model": []})
     assert "brain" not in view.role_overrides
