@@ -11,6 +11,7 @@ import threading
 import time
 from pathlib import Path
 
+from alice import procgroup
 from alice.hud import supervisor
 from alice.hud.supervisor import BURST, BURST_WINDOW, CREATE_NO_WINDOW, HudSupervisor, python_exe
 
@@ -76,7 +77,7 @@ def run_spawn(monkeypatch, platform):
 
 def test_spawn_runs_from_the_project_root_without_a_window(monkeypatch):
     argv, kw = run_spawn(monkeypatch, "win32")
-    assert argv == ["py", "-m", "alice", "hud"] and kw["creationflags"] == CREATE_NO_WINDOW
+    assert argv == ["py", "-m", "alice", "hud"] and kw["creationflags"] & ~procgroup.CREATE_SUSPENDED == CREATE_NO_WINDOW
     assert Path(kw["cwd"]) == Path(supervisor.__file__).resolve().parent.parent.parent
     assert (Path(kw["cwd"]) / "alice" / "hud" / "supervisor.py").exists()
     assert kw["stdin"] is kw["stdout"] is kw["stderr"] is subprocess.DEVNULL

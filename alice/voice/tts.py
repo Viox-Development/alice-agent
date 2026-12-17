@@ -496,7 +496,9 @@ class Chatterbox:
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
             device = "cuda" if self.allow_gpu() else "cpu"
             with open(log, "a", encoding="utf-8") as out:  # the child gets its own copy; ours must not leak into it
-                self._proc = subprocess.Popen(
+                from alice import procgroup
+
+                self._proc = procgroup.popen(
                     [self.python, str(Path(__file__).with_name("tts_server.py")), "--port", str(self.port),
                      "--device", device, "--preload"], stdout=out, stderr=subprocess.STDOUT, creationflags=flags)
             end = time.monotonic() + 30

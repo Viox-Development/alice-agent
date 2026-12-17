@@ -326,8 +326,10 @@ class BuiltinBrowser:
                 "--disable-features=Translate,MediaRouter",
                 *(["--no-sandbox", "--disable-gpu"] if self.no_sandbox else []),
                 *os.environ.get("ALICE_BROWSER_FLAGS", "").split(), "about:blank"]
-        self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                     stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        from alice import procgroup
+
+        self.proc = procgroup.popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
             try:

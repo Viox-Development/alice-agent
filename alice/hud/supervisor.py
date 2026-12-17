@@ -50,8 +50,10 @@ class HudSupervisor:
     def _spawn(argv: list[str]):
         root = Path(__file__).resolve().parent.parent.parent  # so `-m alice` finds the core's code
         flags = CREATE_NO_WINDOW if sys.platform == "win32" else 0
-        return subprocess.Popen(argv, cwd=str(root), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, creationflags=flags)
+        from alice import procgroup
+
+        return procgroup.popen(argv, cwd=str(root), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, creationflags=flags)
 
     def start(self) -> "HudSupervisor":
         self.check()

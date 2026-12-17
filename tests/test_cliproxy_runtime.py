@@ -14,6 +14,7 @@ from typing import Any, Callable
 import httpx
 import pytest
 
+from alice import procgroup
 from alice.app import cliproxy
 
 # conftest swaps start_in_background for a no-op in every test; keep the real one, taken at import time.
@@ -233,13 +234,14 @@ def test_start_reports_a_launch_failure_and_runs_without_a_log(proxy_home, proce
     assert process["popen"][0][1]["stdout"] is subprocess.DEVNULL
 
 
-def test_start_detaches_on_windows(proxy_home, process, monkeypatch):
+def test_start_is_alices_child_on_windows(proxy_home, process, monkeypatch):
     monkeypatch.setattr(cliproxy.os, "name", "nt")
     exe = proxy_home / "cli-proxy-api.exe"
     exe.write_bytes(b"")
     process["up"] = [False, False, True]
     assert cliproxy.start()["ok"] is True
-    assert process["popen"][0][1]["creationflags"] == 0x00000008 | 0x00000200 | 0x08000000
+    # No DETACHED_PROCESS: the proxy ALICE starts ends with ALICE (#1198); one already running is left alone.
+    assert process["popen"][0][1]["creationflags"] & ~procgroup.CREATE_SUSPENDED == 0x08000000
 
 
 def test_ensure_started(proxy_home, monkeypatch):

@@ -131,8 +131,10 @@ class MCPServer:
         if sys.platform == "win32":
             kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
         with open(alice_home() / f"mcp-{self.name}.log", "ab") as err_log:  # the child gets its own copy
-            self.proc = subprocess.Popen(self._argv(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=err_log, env=_child_env(self.env), **kwargs)
+            from alice import procgroup
+
+            self.proc = procgroup.popen(self._argv(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=err_log, env=_child_env(self.env), **kwargs)
         threading.Thread(target=self._reader, daemon=True, name=f"mcp-{self.name}").start()
         res = self.request("initialize", {"protocolVersion": PROTOCOL_VERSION, "capabilities": {},
                                           "clientInfo": {"name": "alice", "version": __version__}})

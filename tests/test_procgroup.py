@@ -1,0 +1,81 @@
+"""#1198: ALICE's helpers are ordinary children in one kill-on-close job, so they end with ALICE."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from alice import procgroup
+
+
+def test_off_windows_it_is_plain_popen(monkeypatch):
+    seen = []
+    monkeypatch.setattr(procgroup.sys, "platform", "linux")
+    monkeypatch.setattr(procgroup.subprocess, "Popen", lambda args, **kw: seen.append((args, kw)) or "proc")
+    assert procgroup.popen(["x"], creationflags=8) == "proc"
+    assert seen == [(["x"], {"creationflags": 8})]
+
+
+def test_detached_and_breakaway_are_dropped_and_the_child_starts_suspended(monkeypatch):
+    seen = []
+    monkeypatch.setattr(procgroup.sys, "platform", "win32")
+    monkeypatch.setattr(procgroup, "job", lambda: 1)
+    monkeypatch.setattr(procgroup.subprocess, "Popen",
+                        lambda args, **kw: seen.append(kw) or SimpleNamespace(_handle=None))
+    procgroup.popen(["x"], creationflags=0x08 | 0x200 | 0x08000000 | 0x01000000)
+    assert seen[0]["creationflags"] == 0x200 | 0x08000000 | procgroup.CREATE_SUSPENDED
+
+
+def test_no_job_means_unchanged_flags(monkeypatch):
+    seen = []
+    monkeypatch.setattr(procgroup.sys, "platform", "win32")
+    monkeypatch.setattr(procgroup, "job", lambda: None)
+    monkeypatch.setattr(procgroup.subprocess, "Popen", lambda args, **kw: seen.append(kw) or "p")
+    procgroup.popen(["x"], creationflags=8)
+    assert seen == [{"creationflags": 8}]
+
+
+def test_a_child_that_cannot_resume_is_killed(monkeypatch):
+    killed = []
+    proc = SimpleNamespace(_handle=5, kill=lambda: killed.append(1))
+    monkeypatch.setattr(procgroup.sys, "platform", "win32")
+    monkeypatch.setattr(procgroup, "job", lambda: 1)
+    monkeypatch.setattr(procgroup, "adopt", lambda p: True)
+    monkeypatch.setattr(procgroup.subprocess, "Popen", lambda args, **kw: proc)
+
+    def fail(handle):
+        raise OSError("no")
+
+    monkeypatch.setattr(procgroup, "_resume", fail)
+    with pytest.raises(OSError):
+        procgroup.popen(["x"])
+    assert killed == [1]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Job Objects are Windows-only")
+def test_real_child_is_in_the_job_and_runs(tmp_path):
+    import ctypes
+    from ctypes import wintypes as w
+
+    out = tmp_path / "ran.txt"
+    proc = procgroup.popen([sys.executable, "-c", f"open({str(out)!r}, 'w').write('ok')"],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        in_job = w.BOOL()
+        k = ctypes.WinDLL("kernel32")
+        k.IsProcessInJob.argtypes = [w.HANDLE, w.HANDLE, ctypes.POINTER(w.BOOL)]
+        assert k.IsProcessInJob(ctypes.c_void_p(int(proc._handle)), ctypes.c_void_p(procgroup.job()),
+                                ctypes.byref(in_job))
+        assert in_job.value  # in ALICE's job
+        assert proc.wait(timeout=30) == 0  # and resumed: it really ran
+        deadline = time.monotonic() + 5
+        while not out.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert out.read_text() == "ok"
+    finally:
+        if proc.poll() is None:
+            proc.kill()

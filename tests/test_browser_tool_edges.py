@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from alice import procgroup
 from alice.tools import browser
 from alice.tools.base import ToolContext, ToolError
 from tests.conftest import make_config
@@ -101,7 +102,7 @@ def test_default_browser_exe(monkeypatch):
     assert browser.default_browser_exe() is None
 
 
-def test_ensure_bridge_on_windows_starts_detached_without_a_console(monkeypatch, tmp_path):
+def test_ensure_bridge_on_windows_starts_as_alices_child_without_a_console(monkeypatch, tmp_path):
     import time
 
     (tmp_path / "python.exe").write_text("")
@@ -118,7 +119,8 @@ def test_ensure_bridge_on_windows_starts_detached_without_a_console(monkeypatch,
     assert browser.ensure_bridge(9339) is True
     cmd, kw = started[0]
     assert Path(cmd[0]).name == "pythonw.exe" and cmd[1:] == ["-m", "alice.tools.browser_bridge", "--port", "9339"]
-    assert kw["creationflags"] == 8 | 512 | (1 << 27) and kw["start_new_session"] is False
+    # Not detached any more: a child of ALICE in its job, ending with ALICE (#1198); suspended only until it joins.
+    assert kw["creationflags"] & ~procgroup.CREATE_SUSPENDED == 512 | (1 << 27) and kw["start_new_session"] is False
 
 
 # ------------------------------------------------------------------------------ session setup
