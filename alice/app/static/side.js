@@ -822,6 +822,14 @@ function ldWorkPage(r, host) {
   const kicker = [_("Task"), w.updated ? _("updated {ago}", { ago: dAgo(w.updated) }) : ""].filter(Boolean).join(" · ");
   host.appendChild(ldIn(ldHead(kicker, r.title, state, ldLabel(state), wvSummary(said.ask || w.summary || "", 260)), 1));
   const acts = [ldBtn(_("Open the chat"), "is-sm", () => { closeTaskPage(); resume(w.id); })];
+  // stopped on an error or waiting for the usage limit: the chat only hears it from ALICE's reply, the task goes on
+  // from here (#1219)
+  if (w.state !== "running" && !r.done && (state === "stopped" || state === "wait")) {
+    acts.push(ldBtn(_("Continue"), "is-p is-sm", () => api("/api/send", { text: _("Continue"), sid: w.id }).then((x) => {
+      if (!x || !x.ok) toast((x && x.error) || _("Could not send"));
+      dWorkSoon();
+    })));
+  }
   if (w.state === "running") acts.push(ldBtn(_("Stop"), "is-sm", () => api("/api/stop", { sid: w.id }).then(dWorkSoon)));
   else if (r.done) acts.push(ldBtn(_("Mark as not done"), "is-sm", () => dWorkReopen(w)));
   else acts.push(ldBtn(_("Mark as done"), "is-p is-sm", () => dWorkDone(w).then(() => closeTaskPage())));

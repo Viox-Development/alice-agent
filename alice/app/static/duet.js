@@ -1419,8 +1419,8 @@ drawProjects = function (...a) { const out = dDrawProjectsBase.apply(this, a); t
 // that task's label on top (title · state, tied to the bubble by a curve); the label opens the task. ALICE works the same
 // way: from the main chat she starts sessions, subagents, workflows and commands, and their results come back to the
 // chat as "[Session finished] 'title' (id): …", "[Subagent id · label finished]", "[Workflow id · name finished]",
-// "[Command pid=… finished: …]". Such a report is not the user's message: it becomes the label over ALICE's answer
-// to it, and the report itself opens from the label.
+// "[Command pid=… finished: …]". Such a report is not the user's message and never shows as one (#1219): the core
+// sends it as a report item, it becomes the label over ALICE's answer to it, and the report itself opens from the label.
 const D_ROUTES = [
   [/^\[Session finished\] '([\s\S]*?)' \(([^)]*)\):\n?([\s\S]*)$/, (m) => ({ kind: "session", id: m[2], title: m[1], ok: true, body: m[3] })],
   [/^\[Subagent (\S+) · ([^\n]*?) (finished|failed)\]\n?([\s\S]*)$/, (m) => ({ kind: "subagent", id: m[1], title: m[2], ok: m[3] === "finished", body: m[4] })],
@@ -1489,12 +1489,19 @@ function dRouteLabel(root, routes) {
   const head = root.querySelector("[data-message-head]");
   if (head) head.dataset.rowGap = "labels";
 }
-// a report waits for ALICE's answer; an empty answer leaves the label on its own (with the report's own text if any)
+// the user's own message: a label still waiting belongs to no answer of theirs
 const _dAddUser = addUser;
 // eslint-disable-next-line no-func-assign
 addUser = function (text, mi, images) {
-  const r = dRoute(text);
-  if (!r) { DUET.routes = null; return _dAddUser(text, mi, images); }
+  DUET.routes = null;
+  return _dAddUser(text, mi, images);
+};
+// a report waits for ALICE's answer; an empty answer leaves the label on its own (with the report's own text if any).
+// A system note (a watch event, a continuation check) has no label: only ALICE's reply to it shows.
+// eslint-disable-next-line no-func-assign
+addReport = function (it) {
+  const r = it && it.kind === "task_result" ? dRoute(it.text) : null;
+  if (!r) return null;
   // the same work reporting again with nothing to say: count it on the label already shown
   const last = DUET.routeLone;
   if (r.empty && last && last.r.title === r.title && last.r.empty && last.root.isConnected && last.root === list.lastElementChild) {
@@ -1590,7 +1597,7 @@ renderHistory = function (items) {
   for (let i = 0; i < list.length; i++) {
     out.push(list[i]);
     const it = list[i], nx = list[i + 1];
-    if (it.type === "user" && dRoute(it.text) && !(nx && nx.type === "assistant")) out.push({ type: "assistant", text: "" });
+    if (it.type === "report" && it.kind === "task_result" && dRoute(it.text) && !(nx && nx.type === "assistant")) out.push({ type: "assistant", text: "" });
   }
   return _dRenderHistory(out);
 };

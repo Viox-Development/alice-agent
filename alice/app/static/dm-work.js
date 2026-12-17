@@ -131,6 +131,14 @@ function dmWorkPage(w) {
       if (nav) body.appendChild(dmwIn(nav, 0));
       const acts = [dmwBtn(_("Open the chat"), "is-sm", "chat", () => { pop("bell"); dmResume(w.id); })];
       if (w.state === "running") acts.push(dmwBtn(_("Stop"), "is-sm", "x", async () => { await api("/api/stop", { sid: w.id }); dmLoadTasks(); }));
+      // stopped on an error or waiting for the usage limit: the task goes on from here (#1219)
+      else if (state === "stopped" || state === "wait") {
+        acts.push(dmwBtn(_("Continue"), "is-p is-sm", null, async () => {
+          const x = await api("/api/send", { text: _("Continue"), sid: w.id });
+          if (!x || !x.ok) return toast((x && x.error) || _("Could not send"));
+          dmLoadTasks();
+        }));
+      }
       body.appendChild(dmwIn(dmwOpen(state, _("Task"), w.title, wvSummary(said.ask || w.summary || "", 200),
         [w.updated ? _("updated {ago}", { ago: rel(w.updated) }) : ""], acts), 1));
       if (!items) { body.appendChild(el("span", "at-skel")); return; }

@@ -1004,6 +1004,9 @@ class Agent:
         if notes:
             content_text += "\n\n[" + "; ".join(notes) + "]"
         client = str(self.ctx.state.pop("msg_client", "") or "")
+        # A task's result or a system note the app put in the chat (#1219): kept with the message so the chat never
+        # draws it as the user's bubble, while the model still reads it.
+        kind = str(self.ctx.state.pop("msg_kind", "") or "")
         if not self.is_child and self.role != "voice" and self.config.agent.get("message_clock", True):
             # The time used to sit in the system prompt and changed it in every new chat (prompt cache rewritten);
             # now it rides at the end of the user's message, which is new anyway, with the date, the UTC offset, where
@@ -1026,6 +1029,8 @@ class Agent:
             selfaware.mark_shown(self, msg)
         if content_text != user_text:
             msg["_display"] = user_text
+        if kind:
+            msg["_kind"] = kind
         if images:
             msg["_user_images"] = len(images)
         self.messages.append(msg)

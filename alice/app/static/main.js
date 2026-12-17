@@ -14,6 +14,7 @@ const handlers = {
   project_note: onProjectNote,
   subagent: onSubagentEvent,
   user: (ev) => addUser(ev.text, ev.mi, ev.images),
+  report: (ev) => addReport(ev),
   btw: (ev) => addBtw(ev),
   // a message written while ALICE works is answered at once; the work goes on
   reply: (ev) => addAiStatic(ev.text),

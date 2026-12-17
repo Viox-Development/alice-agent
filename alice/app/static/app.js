@@ -220,6 +220,11 @@ function greet() {
 }
 
 /* ================================================================== mesajlar */
+// A turn ALICE put in the chat herself (#1219): a task's result or a system note ({type: "report", kind, text}). It
+// goes to the model only and is never the user's bubble: the chat shows ALICE's reply to it. Duet hangs a task's
+// result on that reply as the task's label (duet.js).
+// eslint-disable-next-line no-unused-vars
+function addReport(it) { return null; }
 function addUser(text, mi, images) {
   const wrap = el("div", "turn-user");
   wrap.dataset.say = text;  // when the answer gets a 👎, know which request it answered
@@ -1303,6 +1308,7 @@ function renderHistory(items) {
   if (start > 0) add(earlierButton(start), true);
   for (const it of HIST.items.slice(start)) {
     if (it.type === "user") { const row = addUser(it.text, it.mi); remember(it.text); if (it.reactions) showReactions(row, it.reactions); }
+    else if (it.type === "report") addReport(it);
     else if (it.type === "assistant") addAiStatic(it.text, it);
     else if (it.type === "info") addNote(it.text);
     else if (it.type === "tool") finishTool(toolRow(null, it.name, it.summary, false), { is_error: it.is_error, text: it.text,
