@@ -477,7 +477,9 @@ def test_alice_git_ignores_planted_hooks_and_fsmonitor(repo):
     (work / "c.txt").write_text("c\n", encoding="utf-8")
     git(work, "-c", "core.fsmonitor=false", "add", "c.txt")
     git(work, "-c", "core.fsmonitor=false", "commit", "-m", "c")
-    git(work, "status")
+    # update-index --refresh asks the fsmonitor as status does, but it is a write: a git wrapper first on PATH that
+    # runs read commands (status, diff, log) without hooks and fsmonitor, as some sandboxes do, leaves it alone (#1229)
+    git(work, "update-index", "--refresh")
     assert hit.exists() and fsmon.exists()
 
 
