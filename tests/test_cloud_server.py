@@ -262,13 +262,14 @@ def test_server_is_a_subcommand():
 
 def test_a_core_never_gets_the_servers_keys(tmp_path):
     base = {"PATH": "/usr/bin", "LANG": "tr_TR.UTF-8", "OPENAI_API_KEY": "sk-server", "GITHUB_TOKEN": "ghp_x",
-            "HOME": "/root", "ALICE_HOME": "/srv/alice", "ALICE_ACCOUNT": "other"}
+            "HOME": "/root", "ALICE_HOME": "/srv/alice", "ALICE_ACCOUNT": "other", "ALICE_KEY_FILE": "/etc/alice/k"}
     env = cloud.child_env("ayse", tmp_path, base=base)
-    assert "OPENAI_API_KEY" not in env and "GITHUB_TOKEN" not in env
+    assert "OPENAI_API_KEY" not in env and "GITHUB_TOKEN" not in env and "ALICE_KEY_FILE" not in env
     assert env["PATH"] == "/usr/bin" and env["LANG"] == "tr_TR.UTF-8"
     home = str(tmp_path / "accounts" / "ayse")
     assert env["ALICE_HOME"] == env["HOME"] == home
     assert env["ALICE_ACCOUNT"] == "ayse" and env["ALICE_HOST"] == "cloud"
+    assert env["ALICE_SERVER_ROOT"] == str(tmp_path)  # where the core finds the server's config.toml
 
 
 def test_a_real_child_refuses_to_run_outside_its_account(tmp_path):

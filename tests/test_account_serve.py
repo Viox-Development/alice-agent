@@ -75,6 +75,40 @@ def test_a_sign_up_makes_the_account_folder_for_the_server(tmp_path):
     account_api.store.close()
 
 
+def test_the_sync_starts_with_the_api_and_stops_before_the_store_closes(monkeypatch):
+    import sys
+    import types
+
+    events = []
+
+    class Syncer:
+        def stop(self):
+            events.append("stop")
+
+    def start(account_api, root, keys):
+        events.append(("start", root, keys))
+        return Syncer()
+
+    fake = types.ModuleType("alice.sync.server")
+    fake.start = start
+    package = types.ModuleType("alice.sync")
+    package.server = fake
+    monkeypatch.setitem(sys.modules, "alice.sync", package)
+    monkeypatch.setitem(sys.modules, "alice.sync.server", fake)
+    keys = MemoryStore()
+    syncer = serve.start_sync(object(), alice_home(), keys)
+    assert events == [("start", alice_home(), keys)]
+    syncer.stop()
+    assert events[-1] == "stop"
+
+
+def test_a_build_without_the_sync_just_has_none(monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "alice.sync.server", None)  # an import of it fails
+    assert serve.start_sync(object(), alice_home(), MemoryStore()) is None
+
+
 def test_the_command_checks_its_options(capsys):
     code = cloud.server_cmd(["api", "--port", "x"])
     assert code == 2

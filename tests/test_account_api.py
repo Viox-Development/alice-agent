@@ -245,3 +245,60 @@ def test_it_serves_json_over_http_on_loopback(server):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def _vault_with_items(server, names):
+    phone = Client(server)
+    account, _ = signup(server, phone)
+    key = vt.new_key("cloud")
+    wrap = {"devices": {phone.keys.device_id: crypto.b64(vt.wrap_for(vt.new_key("devices"), account, phone.keys.public,
+                                                                     "phone"))},
+            "cloud": {phone.keys.device_id: crypto.b64(vt.wrap_for(key, account, phone.keys.public, "phone")),
+                      st.SERVER: crypto.b64(vt.wrap_for(key, account, server.keys.public, "server"))}}
+    recovery = crypto.new_key()
+    phone.ok("POST", "/v1/log/start", {"record": dl.root(account, phone.keys, "phone")})
+    state = dl.replay(account, phone.ok("GET", "/v1/log")["log"])
+    rec = dl.make(state, phone.keys, phone.keys.device_id, "recovery", keys=crypto.recovery_signer(recovery).public)
+    phone.ok("POST", "/v1/vaults/create", {
+        "keys": wrap, "recovery": {n: crypto.b64(vt.recovery_wrap(vt.new_key(n), account, recovery)) for n in vt.VAULTS},
+        "verifier": crypto.b64(vt.recovery_verifier(recovery)), "record": rec})
+    for n in names:
+        phone.ok("POST", "/v1/vaults/put", {"vault": "cloud", "name": n,
+                                            "data": crypto.b64(vt.seal_item(key, account, n, b"v-" + n.encode()))})
+    return phone, account, key
+
+
+def test_a_vault_is_listed_without_its_items_and_read_a_few_at_a_time(server):
+    phone, account, key = _vault_with_items(server, ["a", "b", "c"])
+    listed = phone.ok("POST", "/v1/vaults/list", {"vault": "cloud"})["items"]
+    assert set(listed) == {"a", "b", "c"}
+    assert all(set(v) == {"size", "updated", "by"} and v["size"] > 0 for v in listed.values())
+    assert listed["a"]["by"] == phone.keys.device_id
+    got = phone.ok("POST", "/v1/vaults/get", {"vault": "cloud", "names": ["a", "c", "missing"]})["items"]
+    assert set(got) == {"a", "c"}  # a missing one is just absent
+    assert vt.open_item(key, account, "c", crypto.unb64(got["c"])) == b"v-c"
+
+
+def test_list_and_get_need_a_device_that_holds_the_vault(server):
+    _vault_with_items(server, ["a"])
+    stranger = Client(server)
+    signup(server, stranger, name="other")
+    for path, data in (("/v1/vaults/list", {"vault": "cloud"}), ("/v1/vaults/get", {"vault": "cloud", "names": ["a"]})):
+        status, _ = stranger.call("POST", path, data)
+        assert status == 403  # never another account's vault
+        status, _ = Client(server).call("POST", path, data)
+        assert status == 401
+
+
+def test_get_checks_what_it_is_asked_for(server):
+    phone, *_ = _vault_with_items(server, ["a"])
+    for names in (None, [], "a", [1], ["x" * 201], [f"n{i}" for i in range(ap.MAX_GET_ITEMS + 1)]):
+        status, _ = phone.call("POST", "/v1/vaults/get", {"vault": "cloud", "names": names})
+        assert status == 400, names
+
+
+def test_get_refuses_more_than_the_byte_limit(server, monkeypatch):
+    phone, *_ = _vault_with_items(server, ["a", "b"])
+    monkeypatch.setattr(ap, "MAX_GET_BYTES", 10)
+    status, body = phone.call("POST", "/v1/vaults/get", {"vault": "cloud", "names": ["a", "b"]})
+    assert status == 413, body
