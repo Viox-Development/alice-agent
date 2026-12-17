@@ -39,7 +39,8 @@ from alice.i18n import language as ui_language
 from alice.notes import level_of
 from alice.localhttp import LocalThreadingHTTPServer
 from alice.permissions import MODES, Permissions
-from alice.providers.router import PINNABLE_ROLES, ChatRouter, Router, parse_ref, pin_key
+from alice.providers.router import (DEFAULT_MODEL_KEY, PINNABLE_ROLES, ChatRouter, Router, default_model, parse_ref,
+                                   pin_key)
 from alice.tools import ToolContext, all_tools, attach_mcp, cleanup, shell
 from alice.tools import sessions as sessions_tool
 from alice.tools.base import DesktopLock, ToolResult
@@ -79,21 +80,33 @@ _STATIC_CACHE: dict[str, tuple[int, int, str, bytes, bytes | None]] = {}
 _STATIC_LOCK = threading.Lock()
 
 
-# The permission mode the user last picked in the app (#1207). It belongs to the user, like the pinned models: before,
-# it lived only in the running chats, and the core restarts by itself (an update pulled while idle, a tray restart), so
-# a chat set to full access was back on auto minutes later, on the computer and on the phone, though nobody changed it.
-# Its own key, not [agent] permission_mode: that one stays the terminal's and voice's default, set by hand.
-APP_MODE_KEY = "app_permission_mode"
+# The permission mode new chats in the app start with (#1207), set in Settings. Each chat keeps its own mode in its
+# session file (Chat.save), so a restart, an update or opening the chat on the other device gives it back as it was.
+# Before, the mode lived only in the running chats and every restart (an update pulled while idle, a tray restart)
+# opened them with [agent] permission_mode: a chat set to full access was on auto minutes later. Its own key, not
+# [agent] permission_mode: that one stays the terminal's and voice's default, set by hand.
+DEFAULT_MODE_KEY = "default_permission_mode"
+APP_MODE_KEY = "app_permission_mode"  # older (#1209): the last pick in the app, read as the default when none is set
 
 
 def start_mode(cfg: Config) -> str:
-    """The mode the app opens with: the user's last pick in the app, else [agent] permission_mode. Plan is never kept
-    (it is one job's step: the mode under it is), so a hand-edited "plan" here is ignored."""
-    picked = str(cfg.agent.get(APP_MODE_KEY) or "")
-    if picked in MODES and picked != "plan":
-        return picked
+    """The mode a new chat in the app starts with: [agent] default_permission_mode, else the older app_permission_mode,
+    else permission_mode. Plan is never a default (it is one job's step), so a hand-edited "plan" here is ignored."""
+    for key in (DEFAULT_MODE_KEY, APP_MODE_KEY):
+        picked = str(cfg.agent.get(key) or "")
+        if picked in MODES and picked != "plan":
+            return picked
     default = str(cfg.agent.get("permission_mode") or "")
     return default if default in MODES else "auto"
+
+
+def kept_mode(perms: Any) -> str:
+    """The mode a chat saves (#1207): its own pick (for a task, the one before its parent's cap), the one under plan
+    while it plans; "" when there is nothing to keep."""
+    own = str(getattr(perms, "_mode", "") or getattr(perms, "mode", ""))
+    if own == "plan":
+        own = str(getattr(perms, "before_plan", "") or "")
+    return own if own in MODES and own != "plan" else ""
 
 
 def short_description(text: str, limit: int = 220) -> str:
@@ -919,6 +932,7 @@ class Chat:
             from alice.tools import workflow
 
             extra = {**self.agent.export_stats(), "started": self.started, "settings": self.router.export(),
+                     "permission_mode": kept_mode(self.agent.permissions),
                      "subagents": subagents.export(self.ctx), "workflows": workflow.export(self.ctx)}
             sess.save(self.sid, self.agent.messages, self.ctx.cwd, extra)
             cps = self.agent.checkpoints
@@ -937,6 +951,10 @@ class Chat:
         opens in its own folder; a new one starts in the folder the previous chat was in."""
         self.agent.reset()
         self.router.reset()
+        # A new chat starts in the default mode and a saved one in its own (_restore_extra); the chat in front before
+        # doesn't lend it its mode, nor a task's link to its parent (#1207).
+        self.agent.permissions = Permissions(self.app.new_mode())
+        self.ui.task_parent, self.ui.task_who, self.ui.task_job = None, "", ""
         self.agent.stats = {k: 0 for k in self.agent.stats}
         self.agent.usage_models, self.agent.usage_tools = {}, {}
         self.agent.checkpoints = {}
@@ -982,6 +1000,9 @@ class Chat:
             extra = sess.load_extra(self.sid)
             self.agent.import_stats(extra)
             self.router.restore(extra.get("settings"))
+            mode = str(extra.get("permission_mode") or "")
+            if mode in MODES and mode != "plan":  # a chat saved before modes were kept opens in the default mode
+                self.agent.permissions.mode = mode
             self.started = float(extra.get("started") or self.started)
             subagents.restore(self.ctx, extra.get("subagents") or [])
             workflow.restore(self.ctx, extra.get("workflows") or [])
@@ -1096,38 +1117,55 @@ QUIET_AFTER = 15 * 60  # s: a running task with no step for this long is shown a
 
 class _ParentPermissions:
     """The permissions of the chat that started a task, read when asked: that chat may have been closed or brought to
-    the front since, and the user's mode is the one it has now (a closed one falls back to the front chat's)."""
+    the front since, and its mode is the one it has now. A closed parent's mode is the one saved with it (#1207);
+    before, the front chat stood in, so a task followed whatever chat the computer happened to show."""
 
-    def __init__(self, agent: Callable[[], Any]):
+    def __init__(self, agent: Callable[[], Any], saved_mode: Callable[[], str] | None = None):
         self._agent = agent
+        self._saved_mode = saved_mode
 
     @property
     def mode(self) -> str:
-        return self._agent().permissions.mode
+        agent = self._agent()
+        if agent is None:
+            return self._saved_mode() if self._saved_mode is not None else "ask"
+        return agent.permissions.mode
 
     @property
     def rules(self) -> Any:
-        return self._agent().permissions.rules
+        agent = self._agent()
+        return agent.permissions.rules if agent is not None else None
 
     @property
     def always_allow(self) -> set[str]:
-        return self._agent().permissions.always_allow
+        agent = self._agent()
+        return agent.permissions.always_allow if agent is not None else set()
 
 
 def link_task(app: "AppState", chat: "Chat", parent_sid: str, title: str, job: str = "", mode: str = "") -> None:
     """Make `chat` a task of the chat `parent_sid` (#1059): its permission questions go to that chat's agent first
-    (alice/child_permissions.py), and a permission mode ALICE picked for it stays capped by that agent's mode as it is
-    now. The parent is looked up when needed; when it is no longer open, the front chat (the user's mode) stands in."""
+    (alice/child_permissions.py), and its mode follows that chat's mode as it is now (#1207): a mode ALICE picked for
+    it stays capped by the parent's, and with none picked it is the parent's, so raising or lowering the chat's mode
+    reaches its running tasks. Before, a task without a pick kept the mode its parent had when it started. The parent
+    is looked up when needed; when it is no longer open, its saved mode counts (the front chat answers questions)."""
     from alice.subagents import ChildPermissions
 
-    def parent_agent() -> Any:
+    def live_parent() -> Any:
         live = app.find_chat(parent_sid)
-        return (live or app.chat).agent
+        return live.agent if live is not None else None
+
+    def parent_agent() -> Any:
+        return live_parent() or app.chat.agent
+
+    def saved_mode() -> str:
+        mode = str(sess.load_extra(parent_sid).get("permission_mode") or "")
+        return mode if mode in MODES and mode != "plan" else app.new_mode()
 
     chat.ui.task_parent = parent_agent
     chat.ui.task_who, chat.ui.task_job = f"task '{title}'", job or title
-    if mode:
-        chat.agent.permissions = ChildPermissions(_ParentPermissions(parent_agent), mode)  # type: ignore[arg-type]
+    parent = _ParentPermissions(live_parent, saved_mode)
+    # no pick: "yolo" capped by the parent is exactly the parent's mode
+    chat.agent.permissions = ChildPermissions(parent, mode or "yolo")  # type: ignore[arg-type]
 
 
 class SessionsAPI:
@@ -1282,8 +1320,9 @@ class AppState:
                              on_event=lambda s: self.bus.publish({"type": "route", "text": str(s), "level": level_of(s)}))
         # Models picked by hand persist across restarts: previously they reverted to Automatic on every update. The
         # main model always did; the other roles (quick tasks, voice, images) only lasted until a restart.
+        # The main model's is the default for new chats (#1213): [agent] default_model, else the older pinned_brain.
         for role in PINNABLE_ROLES:
-            pin = str(cfg.agent.get(pin_key(role)) or "")
+            pin = default_model(cfg.agent) if role == "brain" else str(cfg.agent.get(pin_key(role)) or "")
             if pin.partition(":")[0] in self.router.providers_cfg and pin.partition(":")[2]:
                 self.router.role_overrides[role] = [pin]
         self.decider = Decider.from_config(cfg, self.router)
@@ -1300,6 +1339,9 @@ class AppState:
         # Deleted chats: prevent a Chat still in memory from saving them back to disk (a deleted chat used to reappear
         # on startup).
         self.deleted_sids: set[str] = set()
+        # A mode given for this run (`alice app --mode yolo`) is what new chats start with until the app closes; the
+        # usual start (the hosts pass start_mode) reads Settings' default each time, so a change there counts at once.
+        self._mode_override = mode if mode in MODES and mode != start_mode(cfg) else ""
         self.chat = Chat(self, cwd, mode)
         self.token = secrets.token_urlsafe(24)
         # Preview URL key is separate: even if site code inspects it, it can only read project files.
@@ -1494,6 +1536,10 @@ class AppState:
     # if different from foreground, it runs in the background without changing the PC screen.
     _SID_RX = re.compile(r"[\w-]{6,64}")
 
+    def new_mode(self) -> str:
+        """The permission mode a new chat starts with (#1207): the mode given for this run, else the default."""
+        return self._mode_override or start_mode(self.cfg)
+
     def find_chat(self, sid: str) -> "Chat | None":
         with self._chats_lock:
             if sid == self.chat.sid:
@@ -1514,8 +1560,9 @@ class AppState:
             # A saved chat opens in its own directory: even if the user switched to another project, PR watch tasks
             # are executed in that chat's repository.
             cwd = (sess.saved_cwd(sid) if loaded else None) or self.ctx.cwd
-            chat = Chat(self, cwd, self.agent.permissions.mode, sid=sid,
-                        messages=loaded[1] if loaded else [])
+            # Its own mode and model come back from its file; a new one starts with the defaults, not with whatever the
+            # computer's front chat has (#1207, #1213).
+            chat = Chat(self, cwd, self.new_mode(), sid=sid, messages=loaded[1] if loaded else [])
             # A task chat reopened from disk still reports to the chat that started it: after a "message" to a
             # finished task (or an app restart) its next result used to go nowhere (#966).
             meta = sess.load_meta().get(sid) or {}
@@ -1523,7 +1570,8 @@ class AppState:
             if isinstance(task, dict) and task.get("parent") and task["parent"] != sid:
                 chat.ctx.state["report_to"] = task["parent"]
                 chat.ctx.state["report_title"] = str(meta.get("title") or sid)
-                picked = str(task.get("permission_mode") or "")
+                # the mode saved with it (a pick on its own pill), else the one ALICE picked when it started it
+                picked = str(sess.load_extra(sid).get("permission_mode") or task.get("permission_mode") or "")
                 link_task(self, chat, str(task["parent"]), str(meta.get("title") or sid),
                           mode=picked if picked in MODES else "")
             self.background[sid] = chat
@@ -1564,8 +1612,7 @@ class AppState:
     def _swap_in(self, chat: Chat, old_busy: bool) -> None:
         """Bring new chat to front. If old front is idle, close it; if running, _make_room moved it to background."""
         old = self.chat
-        chat.agent.permissions.mode = old.agent.permissions.mode  # permission mode belongs to the user, not the chat
-        self.chat = chat
+        self.chat = chat  # it keeps its own permission mode and model (#1207, #1213)
         if not old_busy and old is not chat:
             old.close()
 
@@ -1627,7 +1674,7 @@ class AppState:
                 self.ctx.state.pop("team", None)  # team continues running as a project (Projects page)
                 self.chat.switch_to(sess.new_session_id())
                 return None
-            self._swap_in(Chat(self, self.ctx.cwd, self.agent.permissions.mode), old_busy=True)
+            self._swap_in(Chat(self, self.ctx.cwd, self.new_mode()), old_busy=True)
         return None
 
     def resume(self, sid: str) -> bool:
@@ -1654,7 +1701,7 @@ class AppState:
             if err is None:
                 self.chat.switch_to(sid, msgs)
                 return True
-            self._swap_in(Chat(self, sess.saved_cwd(sid) or self.ctx.cwd, self.agent.permissions.mode, sid=sid,
+            self._swap_in(Chat(self, sess.saved_cwd(sid) or self.ctx.cwd, self.new_mode(), sid=sid,
                                messages=msgs), old_busy=True)
             self.chat.apply_channel()
             return True
@@ -1777,22 +1824,19 @@ class AppState:
 
         close_all(self._mcp_servers)
 
-    def status(self) -> dict[str, Any]:
+    def status(self, sid: str = "") -> dict[str, Any]:
+        """The app's state as the chat `sid` sees it (the computer's front chat without one). Each device asks for the
+        chat it shows, so the computer and the phone show the same model and mode for the same chat (#1207, #1213);
+        before, the phone was told the front chat's, whatever chat it had open."""
         a = self.agent
         from alice import work
 
-        return {
+        out = {
             "main": work.main_sid(),
             "version": __version__,
-            # Selected model button (pinned model immediately); bottom bar shows model that actually served response.
-            # Previously both were the serving model: newly selected model was not visible until the next response.
-            "model": ((self.chat.router.role_overrides.get("brain") or [None])[0] or self.chat.router.last_ref.get("brain")
-                      or self.chat.router.first_available("brain") or ""),
-            "served_model": self.chat.router.last_ref.get("brain") or "",
             "mode": a.permissions.mode,
             "ctx_tokens": a.context_tokens(),
             "ctx_limit": a.compact_at,
-            "ctx_window": self._ctx_window(),
             "today_requests": sum(r["requests"] for r in self.router.usage.today().values()),
             "decider": self.decider.names[0] if self.decider.names else "",
             "cwd": str(self.ctx.cwd),
@@ -1804,11 +1848,7 @@ class AppState:
             # Includes chat ID of prompt: UI shouldn't draw background card in foreground. list(): iterating
             # over the dictionary while prompts were added/removed in agent thread caused RuntimeError.
             "pending": [{**p, "sid": ui.sid} for ui in self.all_uis() for p in list(ui.pending.values())],
-            "brain_chain": self.chat.router.chain("brain"),
-            "brain_pinned": "brain" in self.chat.router.role_overrides,
-            "thinking": self.chat.router.thinking_level("brain"),
-            "ultracode": bool(self.chat.router.ultracode),
-            **self._thinking_options(),
+            **self._choices(self.chat.router),
             "stats": self.agent.stats_view(),
             "user": _user_name(),
             "checkpoints": sorted(self.agent.checkpoints),
@@ -1816,6 +1856,58 @@ class AppState:
             "update": self.update.as_dict() if self._update_shown() else None,
             "update_mode": self._update_mode(),
             "language": ui_language(),
+            # what new chats start with (Settings)
+            "default_model": (self.router.role_overrides.get("brain") or [""])[0],
+            "default_mode": self.new_mode(),
+        }
+        if not sid or sid == self.chat.sid or not self._SID_RX.fullmatch(sid):
+            return out
+        live = self.find_chat(sid)
+        if live is not None:
+            la = live.agent
+            out.update(self._choices(live.router), mode=la.permissions.mode, ctx_tokens=la.context_tokens(),
+                       ctx_limit=la.compact_at, cwd=str(live.ctx.cwd), branch=git_branch(live.ctx.cwd),
+                       busy=bool(la.busy or live.queued), session=sid, started=live.started,
+                       stats=la.stats_view(), checkpoints=sorted(la.checkpoints))
+            return out
+        # A chat that isn't open (the phone's, between messages): its saved choices, without opening it.
+        router, mode = self._saved_choices(sid)
+        cwd = sess.saved_cwd(sid)
+        out.update(self._choices(router), mode=mode, busy=False, session=sid, ctx_tokens=0, checkpoints=[],
+                   **({"cwd": str(cwd), "branch": git_branch(cwd)} if cwd is not None else {}))
+        return out
+
+    def _saved_choices(self, sid: str, depth: int = 0) -> tuple[ChatRouter, str]:
+        """The model, effort and mode a chat that isn't open has: from its file, else the defaults (a new chat)."""
+        from alice.subagents import capped
+
+        router = ChatRouter(self.router)
+        extra = sess.load_extra(sid)
+        router.restore(extra.get("settings"))
+        mode = str(extra.get("permission_mode") or "")
+        mode = mode if mode in MODES and mode != "plan" else self.new_mode()
+        task = (sess.load_meta().get(sid) or {}).get("task")
+        if isinstance(task, dict) and task.get("parent") and task["parent"] != sid and depth < 5:  # a task: capped
+            parent = self.find_chat(str(task["parent"]))
+            ceiling = (parent.agent.permissions.mode if parent is not None
+                       else self._saved_choices(str(task["parent"]), depth + 1)[1])
+            mode = capped(mode, ceiling)
+        return router, mode
+
+    def _choices(self, router: Any) -> dict[str, Any]:
+        """One chat's model, effort and ultracode as the pills show them."""
+        ref = router.model_for("brain")
+        return {
+            # Selected model button (pinned model immediately); bottom bar shows model that actually served response.
+            # Previously both were the serving model: newly selected model was not visible until the next response.
+            "model": (router.role_overrides.get("brain") or [None])[0] or ref,  # the chat's pick, even while it stands down
+            "served_model": router.last_ref.get("brain") or "",
+            "ctx_window": router.context_limit(ref) if ref else 0,
+            "brain_chain": router.chain("brain"),
+            "brain_pinned": "brain" in router.role_overrides,
+            "thinking": router.thinking_level("brain"),
+            "ultracode": bool(router.ultracode),
+            **self._thinking_options(router),
         }
 
     def _skill_where(self, folder: Path | None, kind: str) -> str:
@@ -1901,84 +1993,75 @@ class AppState:
             return {"ok": False, "error": str(e)[:300]}, 400
         return {"ok": False, "error": _("unknown action")}, 404
 
-    # ------------------------------------------------------------------ the user's choices on every device
-    # The computer and the phone each show their own chat, but the pills for the permission mode, the model, the effort
-    # and ultracode are the user's choices: a change on one device shows on the other (#1058). Before, the endpoints
-    # changed only the computer's front chat and told only the caller: a pick on the phone landed on the PC's chat, the
-    # phone's own chat kept answering with the old one, and the other screen kept its old pills.
+    # ------------------------------------------------------------------ one chat's choices
+    # The permission mode, the model, the effort and ultracode belong to the chat they are picked in (#1207, #1213):
+    # saved in its session file, given back when it is reopened (after a restart or an update too) and shown the same
+    # on the computer and the phone, which each ask for the chat they show (status(sid)). What new chats start with is
+    # set in Settings (default_model, default_permission_mode). Before, a pick reached the computer's front chat and the
+    # phone's chat both (#1058), and a message from the phone copied the front chat's choices into the phone's chat: two
+    # chats couldn't keep two models, and a chat in full access dropped to whatever the computer's chat had.
     def setting_chats(self, sid: str = "") -> list[Chat]:
-        """The chats a model, effort or ultracode change applies to: the computer's front chat and the chat the request
-        came from (the phone's own chat), if that one is open."""
-        chats = [self.chat]
-        other = self.find_chat(sid) if sid else None
-        if other is not None and other is not self.chat:
-            chats.append(other)
-        return chats
+        """The chat a pick applies to: the chat `sid` (the phone's), opened from its file when it isn't open, else the
+        computer's front chat. A list for the callers' loops; empty when it can't be opened."""
+        if not sid or sid == self.chat.sid:
+            return [self.chat]
+        chat = self.chat_for(sid)
+        return [chat] if chat is not None else []
 
-    def set_mode(self, mode: str) -> None:
-        """The permission mode belongs to the user: every live chat gets it, the phone's chat and a chat left running in
-        the background too (they kept the mode they were opened with). A task whose mode ALICE picked keeps it: it is
-        already capped by its parent's mode as that is now (#1059), so a lower mode reaches it and a higher one doesn't
-        lift it past what ALICE picked."""
-        from alice.subagents import ChildPermissions
-
-        # Under one lock with the save: two picks at once (the computer and the phone) must not leave the chats on one
-        # mode and config.toml on the other.
-        with self._chats_lock:
-            chats = [self.chat, *self.background.values()]
-            for c in chats:
-                if not isinstance(c.agent.permissions, ChildPermissions):
-                    c.agent.permissions.mode = mode
-            self.keep_mode(mode)
-
-    def keep_mode(self, mode: str) -> None:
-        """Save the pick so the next core opens with it (#1207). Plan is one job's step, not a choice to keep: the mode
-        under it stays saved, so a restart in the middle of a plan comes back in that mode."""
-        if mode == "plan" or mode not in MODES:
+    def keep_pick(self, chat: Chat) -> None:
+        """Save a pick with its chat. A chat opened only for the pick is closed again; a new chat with no message yet
+        isn't written (it would show in the list as an empty chat) and stays open, so its first message finds it."""
+        if len(chat.agent.messages) <= 1 and not (sess.sessions_dir() / f"{chat.sid}.json").exists():
             return
-        agent_cfg = self.cfg.data.setdefault("agent", {})
-        if agent_cfg.get(APP_MODE_KEY) == mode:
-            return
-        agent_cfg[APP_MODE_KEY] = mode
-        from alice import config
-
         try:
-            config.set_config_value("agent", APP_MODE_KEY, mode)
+            chat.save()
         except OSError:
-            pass  # kept for this run only
+            pass  # saved with the next step
+        if chat is not self.chat:
+            self._drop_if_idle(chat)
 
-    def adopt_choices(self, chat: Chat) -> None:
-        """A chat the user writes to from the other device takes the choices the pills show (the front chat's model,
-        effort and ultracode), so the model that answers is the one on the phone's pill. A task ALICE started keeps the
-        choices it was started with."""
-        if chat is self.chat or chat.ctx.state.get("report_to"):
-            return
-        src, dst = self.chat.router, chat.router
-        for table in ("role_overrides", "thinking_overrides"):
-            have, want = getattr(dst, table), getattr(src, table)
-            if "brain" in want:
-                have["brain"] = list(want["brain"]) if isinstance(want["brain"], list) else want["brain"]
-            else:
-                have.pop("brain", None)
-        dst.ultracode = bool(src.ultracode)
-        chat.agent.permissions.mode = self.agent.permissions.mode
+    def set_mode(self, mode: str, sid: str = "") -> None:
+        """The chat's own permission mode (the front chat's without `sid`); other chats keep theirs. Its tasks follow it
+        as it is now (link_task): a task ALICE picked a mode for stays capped by it, a task without one has it."""
+        with self._chats_lock:
+            for c in self.setting_chats(sid):
+                c.agent.permissions.mode = mode
+                self.keep_pick(c)
 
-    def publish_status(self) -> None:
-        """Tell every screen (the computer and the phone) the new status, not only the one that made the change."""
+    def publish_status(self, sid: str = "") -> None:
+        """Tell every screen the new status, not only the one that made the change: the front chat's (no sid, as the
+        computer's window and the quick bar expect it) and, when the change was in another chat (the phone's), that
+        chat's too, marked with its sid so the computer doesn't draw it into its front chat."""
         self.bus.publish({"type": "status", **self.status()})
+        if sid and sid != self.chat.sid and self._SID_RX.fullmatch(sid):
+            self.bus.publish({"type": "status", **self.status(sid), "sid": sid})
 
     def set_ultracode(self, on: bool, sid: str = "") -> None:
-        """The switch next to the effort: any effort works with it. It belongs to the chat and is saved with it; the
-        computer's front chat and the chat the request came from get it (see setting_chats)."""
-        for c in self.setting_chats(sid)[1:]:
+        """The switch next to the effort: any effort works with it. It belongs to the chat and is saved with it."""
+        for c in self.setting_chats(sid):
             c.router.ultracode = on
-            c.save()
-        self.chat.router.ultracode = on
-        ref = ((self.chat.router.role_overrides.get("brain") or [None])[0] or self.chat.router.last_ref.get("brain") or "")
-        if on and ":" in ref and getattr(self.router, "_real_clients", False):
-            # The agent names the provider's other models to the model: have the list ready.
-            threading.Thread(target=self.chat.router._catalog_refs, args=([ref.partition(":")[0]],), daemon=True,
-                             name="alice-catalog").start()
+            ref = ((c.router.role_overrides.get("brain") or [None])[0] or c.router.last_ref.get("brain") or "")
+            self.keep_pick(c)
+            if on and ":" in ref and getattr(self.router, "_real_clients", False):
+                # The agent names the provider's other models to the model: have the list ready.
+                threading.Thread(target=self.router._catalog_refs, args=([ref.partition(":")[0]],), daemon=True,
+                                 name="alice-catalog").start()
+
+    def set_default_model(self, ref: str) -> None:
+        """Settings → Default model: what new chats start with (#1213). Open chats keep theirs."""
+        if ref == "reset":
+            self.router.role_overrides.pop("brain", None)
+        else:
+            parse_ref(ref)
+            self.router.role_overrides["brain"] = [ref]
+        value = "auto" if ref == "reset" else ref  # "" would fall back to the older pinned_brain
+        self.cfg.data.setdefault("agent", {})[DEFAULT_MODEL_KEY] = value
+        from alice.config import set_config_value
+
+        try:
+            set_config_value("agent", DEFAULT_MODEL_KEY, value)  # persist across restarts
+        except OSError:
+            pass  # the default for this run only
 
     def workflows_view(self, sid: str = "") -> dict[str, Any]:
         """Workflow runs of the foreground chat (or of sid), newest first."""
@@ -2052,15 +2135,14 @@ class AppState:
                 pass
         return out
 
-    def _thinking_options(self) -> dict[str, Any]:
-        """Thinking modes and effort levels the selected (or last responding) brain model really accepts, detected
-        per model (alice/providers/reasoning_caps.py): the menus only show these. thinking_levels / thinking_kind /
-        thinking_effective are the older single-axis view (phone app, settings page)."""
+    def _thinking_options(self, router: Any = None) -> dict[str, Any]:
+        """Thinking modes and effort levels the chat's model (the front chat's without `router`) really accepts,
+        detected per model (alice/providers/reasoning_caps.py): the menus only show these. thinking_levels /
+        thinking_kind / thinking_effective are the older single-axis view (phone app, settings page)."""
         from alice.providers import reasoning_caps, thinking
 
-        router = self.chat.router
-        ref = ((router.role_overrides.get("brain") or [None])[0] or router.last_ref.get("brain")
-               or router.first_available("brain") or "")
+        router = router or self.chat.router
+        ref = router.model_for("brain")
         value = router.thinking_level("brain")
         if not ref:
             levels, kind = list(thinking.LEVELS), "graded"
@@ -2165,6 +2247,7 @@ class AppState:
         ("agent", "session_max_steps"): (200, 400, 800, 1500),
         ("agent", "resume_after_limit"): (True, False),
         ("core", "task_permission_mode"): ("ask", "auto", "yolo"),
+        ("agent", "default_permission_mode"): ("ask", "auto", "yolo"),  # new chats (#1207); plan is never a default
         ("core", "quiet_hours"): "hours",
         ("core", "desktop_notifications"): (True, False),
         ("notify", "replies"): (True, False),
@@ -3056,14 +3139,6 @@ class AppState:
             return _("deleted")
         raise ToolError(_("unknown action: {action}", action=action))
 
-    def _ctx_window(self) -> int:
-        """Context window of the current brain model (limit displayed in the UI)."""
-        try:
-            ref = self.router.last_ref.get("brain") or self.router.first_available("brain")
-        except KeyError:
-            ref = None
-        return self.router.context_limit(ref) if ref else 0
-
     def send(self, text: str, images: list[str] | None = None, sid: str = "",
              background: bool = False, files: list[dict[str, str]] | None = None,
              client: str = "") -> tuple[bool, str | None]:
@@ -3073,8 +3148,11 @@ class AppState:
         act as if the user could see this computer's screen."""
         chat = self.chat if not sid or sid == self.chat.sid else self.chat_for(sid)
         if chat is not None and not background:
-            self.resumer.cancel(chat.sid)  # the user writes to a chat waiting for a usage limit: they take over
-            self.adopt_choices(chat)  # from the phone: answer with the model and effort its pills show
+            # The user writes to a chat waiting for a usage limit: they take over. The chat answers with its own model
+            # and mode, the ones both devices show for it: before (#1058), a message from the phone copied the
+            # computer's front chat's model and mode into the phone's chat, so a chat in full access dropped to
+            # whatever the computer's chat had (#1207).
+            self.resumer.cancel(chat.sid)
         if chat is None:
             return False, _("the limit of {n} background chats is reached; try again when one finishes",
                             n=self.MAX_BACKGROUND)
@@ -3458,6 +3536,11 @@ class AppState:
                 pub({"type": "busy", "value": True})
                 start = len(agent.messages)
                 chat.outcome, chat.last_final, chat.last_error = "", "", ""
+                # The chat's own model unavailable (key removed, server down): the default answers this turn, said in
+                # one line, and the chat keeps its choice (#1213).
+                note = chat.router.begin_turn() if isinstance(chat.router, ChatRouter) else ""
+                if note:
+                    chat.ui.info(note, "warn")
                 chat.last_final = agent.run_turn(prompt, images=images or None) or ""
                 chat.outcome = agent.halt_reason or ("stopped" if agent.cancel.is_set() else "done")
                 if prompt != text:  # for custom commands, display what the user actually typed (not injected text)
@@ -3470,6 +3553,8 @@ class AppState:
                 chat.outcome, chat.last_error = "error", f"{type(e).__name__}: {e}"
                 log_error()
             finally:
+                if isinstance(chat.router, ChatRouter):
+                    chat.router.end_turn()
                 if (chat.last_final or "").strip():
                     self._drop_looking(chat)
                 try:
@@ -3877,8 +3962,8 @@ def make_handler(state: AppState):
             if u.path == "/api/quick/pending":
                 pending, state.quick_pending = state.quick_pending, None
                 return self._json(pending or {})
-            if u.path == "/api/state":
-                return self._json(state.status())
+            if u.path == "/api/state":  # sid: the chat the page shows (the phone's); none: the computer's front chat
+                return self._json(state.status((q.get("sid") or [""])[0]))
             if u.path == "/api/remote/status":
                 from alice.app import remote
 
@@ -4167,11 +4252,21 @@ def make_handler(state: AppState):
             if u.path == "/api/kairos":
                 return self._json(state.kairos_view())
             if u.path == "/api/models/all":
-                r = state.chat.router
+                # pinned / brain: the chat's own model (sid: the phone's chat); pins / retired: what Settings sets, the
+                # default model for new chats and the other jobs' models (#1213)
+                sid = (q.get("sid") or [""])[0]
+                live = state.find_chat(sid) if sid else state.chat
+                if live is not None:
+                    r = live.router
+                elif state._SID_RX.fullmatch(sid):
+                    r = state._saved_choices(sid)[0]
+                else:
+                    r = state.chat.router
+                base = state.router
                 return self._json({"providers": r.catalog_view(), "brain": r.chain("brain"),
                                    "pinned": r.role_overrides.get("brain", [None])[0],
-                                   "pins": {role: refs[0] for role, refs in r.role_overrides.items() if refs},
-                                   "retired": r.retired_pins(),
+                                   "pins": {role: refs[0] for role, refs in base.role_overrides.items() if refs},
+                                   "retired": base.retired_pins(),
                                    # a stale catalog is being read: the page asks once more to show the fresh list
                                    "refreshing": r.catalogs_refreshing()})
             if u.path == "/api/models":
@@ -4514,9 +4609,10 @@ def make_handler(state: AppState):
                     mode = d.get("mode")
                     if mode not in MODES:
                         return self._json({"ok": False}, 400)
-                    state.set_mode(mode)
-                    state.publish_status()
-                    return self._json({"ok": True, **state.status()})
+                    sid = str(d.get("sid") or "")  # the chat the page shows; none: the computer's front chat
+                    state.set_mode(mode, sid)
+                    state.publish_status(sid)
+                    return self._json({"ok": True, **state.status(sid)})
                 # Switching chats does not stop running work: that chat continues in background (see Chat).
                 if p == "/api/clear":  # /clear: the chat it was typed in is emptied in place (sid: the phone's chat)
                     r = state.clear_session(str(d.get("sid") or ""))
@@ -4525,7 +4621,8 @@ def make_handler(state: AppState):
                     return self._json({**r, **state.status()})
                 if p == "/api/new":
                     if d.get("detached"):  # phone: new chat should not change the PC screen
-                        return self._json({"ok": True, "sid": sess.new_session_id(), **state.status()})
+                        new = sess.new_session_id()  # it starts with the default model and mode (#1207, #1213)
+                        return self._json({"ok": True, **state.status(new), "sid": new})
                     err = state.new_session()
                     return self._json({"ok": not err, "error": err, **state.status()}, 409 if err else 200)
                 if p in ("/api/kasa/care/undo", "/api/kasa/care/run"):
@@ -4786,9 +4883,10 @@ def make_handler(state: AppState):
                         state.chat.save()  # prevent archived messages in session file from appearing twice
                     return self._json({"ok": ok, **state.status()})
                 if p == "/api/ultracode":
-                    state.set_ultracode(bool(d.get("on")), str(d.get("sid") or ""))
-                    state.publish_status()
-                    return self._json({"ok": True, **state.status()})
+                    sid = str(d.get("sid") or "")
+                    state.set_ultracode(bool(d.get("on")), sid)
+                    state.publish_status(sid)
+                    return self._json({"ok": True, **state.status(sid)})
                 if p == "/api/thinking":
                     from alice.providers import thinking
 
@@ -4796,15 +4894,15 @@ def make_handler(state: AppState):
                     sid = str(d.get("sid") or "")
                     if level == "ultracode":  # an interface that was loaded before it became a switch
                         state.set_ultracode(True, sid)
-                        state.publish_status()
-                        return self._json({"ok": True, **state.status()})
+                        state.publish_status(sid)
+                        return self._json({"ok": True, **state.status(sid)})
                     mode, effort = d.get("mode"), d.get("effort")  # the two menus send one axis at a time
                     if level and not thinking.valid(level) or mode is not None and mode not in (
                             "default", *thinking.MODES) or effort is not None and effort not in (
                             "default", *thinking.EFFORTS):
                         return self._json({"ok": False, "error": _("level: {levels}", levels=" | ".join(
                             thinking.LEVELS))}, 400)
-                    # The chats the two devices show (not the default for new chats: that is [thinking] brain).
+                    # The chat the page shows (not the default for new chats: that is [thinking] brain).
                     for c in state.setting_chats(sid):
                         if level:
                             value = level
@@ -4812,8 +4910,7 @@ def make_handler(state: AppState):
                                 # A single-axis menu (phone app) picked an effort: see thinking.chosen.
                                 from alice.providers import reasoning_caps
 
-                                ref = ((c.router.role_overrides.get("brain") or [None])[0]
-                                       or c.router.last_ref.get("brain") or c.router.first_available("brain") or "")
+                                ref = c.router.model_for("brain")
                                 if ref:
                                     value = thinking.chosen(reasoning_caps.caps(c.router, ref), level)
                         else:
@@ -4821,9 +4918,9 @@ def make_handler(state: AppState):
                             value = thinking.join(str(mode) if mode is not None else m0,
                                                   str(effort) if effort is not None else e0)
                         c.router.thinking_overrides["brain"] = value
-                        c.save()
-                    state.publish_status()
-                    return self._json({"ok": True, **state.status()})
+                        state.keep_pick(c)
+                    state.publish_status(sid)
+                    return self._json({"ok": True, **state.status(sid)})
                 if p == "/api/models/hide":
                     from alice.config import set_config_value
 
@@ -4834,16 +4931,29 @@ def make_handler(state: AppState):
                     return self._json({"ok": True, **state.status()})
                 if p == "/api/model":
                     role, ref = str(d.get("role", "")), str(d.get("ref", ""))
-                    # The chats the two devices show, and the default for new chats; other chats keep their model.
-                    chats = state.setting_chats(str(d.get("sid") or ""))
-                    for r in [c.router for c in chats] + [state.router]:
+                    sid = str(d.get("sid") or "")
+                    if ref != "reset":
+                        parse_ref(ref)
+                    if role == "brain" and d.get("default"):  # Settings → Default model: new chats only (#1213)
+                        state.set_default_model(ref)
+                        state.publish_status()
+                        return self._json({"ok": True})
+                    if role == "brain":
+                        # The chat's own model (the chat the page shows): other chats and the default keep theirs.
+                        for c in state.setting_chats(sid):
+                            if ref == "reset":
+                                c.router.role_overrides.pop(role, None)
+                            else:
+                                c.router.role_overrides[role] = [ref]
+                            state.keep_pick(c)
+                        state.publish_status(sid)
+                        return self._json({"ok": True})
+                    # The other jobs (quick tasks, voice, images) have one model for the whole app, kept in config.
+                    for r in [c.router for c in [state.chat, *state.background.values()]] + [state.router]:
                         if ref == "reset":
                             r.role_overrides.pop(role, None)
                         else:
-                            parse_ref(ref)
                             r.role_overrides[role] = [ref]
-                    for c in chats:
-                        c.save()
                     if key := pin_key(role):
                         from alice.config import set_config_value
 

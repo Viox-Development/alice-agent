@@ -38,9 +38,16 @@ turn_token_budget = 0                    # tokens a turn may spend (input withou
 # auto = allows everything except dangerous commands and writing to system folders
 # yolo = asks nothing, full access
 permission_mode = "auto"
-# The mode last picked in the app (desktop, phone, settings); the app opens with it after a restart. Empty = the
+# The mode new chats in the app (desktop, phone) start with: ask, auto or yolo. Each chat keeps its own mode in its
+# session file, and picking a mode in a chat changes only that chat. Empty = app_permission_mode, else the
 # permission_mode above. The terminal and voice keep using permission_mode.
+default_permission_mode = ""
+# Older (#1209): the mode last picked in the app. Only read when default_permission_mode is empty.
 app_permission_mode = ""
+# The model new chats start with ("provider:model"); "auto" = the automatic order. Each chat keeps its own model in
+# its session file, and picking a model in a chat changes only that chat. Empty = pinned_brain (the older setting),
+# else automatic.
+default_model = ""
 # Ask before messages/posts/emails that go to someone else (Discord, WhatsApp, Gmail...) in auto mode too?
 # A sent message can't be taken back; think twice before setting this to false.
 confirm_outward = true

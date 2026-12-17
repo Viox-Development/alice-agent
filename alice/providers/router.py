@@ -154,6 +154,19 @@ def pin_key(role: str) -> str:
     return f"pinned_{role}" if role in PINNABLE_ROLES else ""
 
 
+# The model new chats start with (#1213). Each chat keeps its own model in its session file; this is only the default.
+DEFAULT_MODEL_KEY = "default_model"
+
+
+def default_model(agent_cfg: dict[str, Any]) -> str:
+    """The default model for new chats: [agent] default_model, else the older pinned_brain (read as the default, never
+    rewritten: before #1213 a pick in any chat wrote it). "auto" means the automatic order; returns "" for it."""
+    value = str(agent_cfg.get(DEFAULT_MODEL_KEY) or "").strip()
+    if not value:
+        value = str(agent_cfg.get(pin_key("brain")) or "").strip()
+    return value if ":" in value and value.partition(":")[2] else ""
+
+
 def parse_ref(ref: str) -> tuple[str, str]:
     provider, sep, model = ref.partition(":")
     if not sep or not model:
@@ -1146,6 +1159,18 @@ class Router:
                 return ref
         return None
 
+    def model_for(self, role: str = "brain") -> str:
+        """The model that serves `role` here (#1213): the one picked for it (in a chat, the chat's own model), else the
+        one that answered last, else the first ready one of its order. Whatever asks "which model serves this chat"
+        (the vision check, the context limit, the effort levels, the prompt budget) reads this."""
+        try:
+            picked = self.role_overrides.get(role)
+            if picked:
+                return picked[0]
+            return self.last_ref.get(role) or self.first_available(role) or ""
+        except KeyError:
+            return ""
+
     # --------------------------------------------------------------------- chat
     def chat(
         self,
@@ -1369,14 +1394,18 @@ class Router:
         base = self.__dict__.get("_base")
         if base is not None and (base.role_overrides.get(role) or [None])[0] == ref:
             base.role_overrides.pop(role, None)
-        key = pin_key(role)
-        if key and str(self.config.agent.get(key) or "") == ref:
-            self.config.agent[key] = ""
+        keys = [pin_key(role)] + ([DEFAULT_MODEL_KEY] if role == "brain" else [])
+        for key in keys:
+            if not key or str(self.config.agent.get(key) or "") != ref:
+                continue
+            # the default model goes to Automatic in so many words: "" would fall back to the older pinned_brain
+            value = "auto" if key == DEFAULT_MODEL_KEY else ""
+            self.config.agent[key] = value
             if self._real_clients:
                 try:
                     from alice.config import set_config_value
 
-                    set_config_value("agent", key, "")
+                    set_config_value("agent", key, value)
                 except OSError:
                     pass
 
@@ -1482,7 +1511,11 @@ class ChatRouter(Router):
 
     A copy (copy.copy, as subagents and workflow agents make) stays a view of the same shared router."""
 
-    OWN = frozenset({"role_overrides", "thinking_overrides", "ultracode", "last_ref", "last_settings", "on_event"})
+    OWN = frozenset({"role_overrides", "thinking_overrides", "ultracode", "last_ref", "last_settings", "on_event",
+                     "turn_brain"})
+    # Why a chat's model can't serve a turn, beyond a missing provider or key (#1213): its server is down, its sign-in
+    # failed, or its quota is spent. A short rate limit is not on the list: a model picked by hand is retried.
+    UNAVAILABLE_KINDS = frozenset({"unreachable", "auth", "quota"})
 
     def __init__(self, base: Router) -> None:  # noqa: D107 - the shared router is not built again
         self.__dict__["_base"] = base
@@ -1490,7 +1523,7 @@ class ChatRouter(Router):
         self.reset()
 
     def reset(self) -> None:
-        """Back to the defaults for a new chat: the shared router's choices (the model kept from the menu)."""
+        """Back to the defaults for a new chat: the shared router's choices (the default model, #1213)."""
         base = self.__dict__["_base"]
         d = self.__dict__
         d["role_overrides"] = {k: list(v) for k, v in base.role_overrides.items()}
@@ -1498,6 +1531,53 @@ class ChatRouter(Router):
         d["ultracode"] = bool(base.ultracode)
         d["last_ref"] = {}
         d["last_settings"] = {}
+        # The model that stands in for this turn when the chat's own one is unavailable (begin_turn): None = none, a
+        # list = the default model's order ([] = the automatic order). The chat's choice itself is never overwritten.
+        d["turn_brain"] = None
+
+    def chain(self, role: str) -> list[str]:
+        if role == "brain" and self.turn_brain is not None:
+            return list(self.turn_brain) or self._role_chain(role)
+        return Router.chain(self, role)
+
+    def model_for(self, role: str = "brain") -> str:
+        if role == "brain" and self.turn_brain is not None:
+            return self.turn_brain[0] if self.turn_brain else (self.first_available(role) or "")
+        return Router.model_for(self, role)
+
+    def unavailable(self, ref: str) -> str:
+        """Why `ref` can't serve a turn now (unknown provider, no key, sign-in failed, server down, quota spent); "" if
+        it can."""
+        ok, why = self.available(ref, pinned=True)
+        if not ok:
+            return reason_text(why)
+        provider = ref.partition(":")[0]
+        if provider in self.dead_providers:
+            return reason_text("provider off (auth)")
+        if ref in self.dead_models:
+            return reason_text("model not found")
+        left = self.cooldown_until.get(ref, 0.0) - time.monotonic()
+        if left > 0 and self.cooldown_kind.get(ref) in self.UNAVAILABLE_KINDS:
+            return reason_text(f"cooling down ({int(left)} s)")
+        return ""
+
+    def begin_turn(self) -> str:
+        """Before a turn: when the chat's own model is unavailable, the default model serves this turn and the chat
+        keeps its choice (#1213). Returns the one line the chat shows then, else ""."""
+        self.turn_brain = None
+        picked = (self.role_overrides.get("brain") or [""])[0]
+        why = self.unavailable(picked) if picked else ""
+        if not why:
+            return ""
+        default = [r for r in (self.__dict__["_base"].role_overrides.get("brain") or []) if r != picked]
+        if default and self.unavailable(default[0]):
+            return ""  # the default can't answer either: the chat's model is tried and the error says why
+        self.turn_brain = default
+        return _("This chat's model {model} isn't available ({why}); {other} answers this turn. The chat keeps "
+                 "{model}.", model=picked, why=why, other=default[0] if default else _("the automatic choice"))
+
+    def end_turn(self) -> None:
+        self.turn_brain = None
 
     def __getattr__(self, name: str) -> Any:
         base = self.__dict__.get("_base")
@@ -1524,9 +1604,11 @@ class ChatRouter(Router):
 
         model = [str(r) for r in saved.get("model") or [] if isinstance(r, str) and ":" in r]
         if "model" in saved:
-            if model and model[0].partition(":")[0] in self.providers_cfg:
+            if model:
+                # Kept even when its provider is gone now (a key removed, a server off): the chat's choice stays, and
+                # a turn it can't serve goes to the default model with a note (begin_turn, #1213).
                 self.role_overrides["brain"] = model[:1]
-            elif not model:
+            elif not saved.get("model"):
                 self.role_overrides.pop("brain", None)  # Automatic was picked in this chat
         level = str(saved.get("thinking") or "")
         if level and thinking.valid(level):

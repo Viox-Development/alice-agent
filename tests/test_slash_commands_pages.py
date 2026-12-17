@@ -85,6 +85,7 @@ global.clearChat = async () => { calls.push(["clearChat", S.sid]); return NEW_OK
 const MODES = { plan: ["Plan"], ask: ["Ask"], auto: ["Automatic"], yolo: ["Full access"] };
 const THINK = { off: ["Off"], low: ["Low"], high: ["High"], default: ["Auto"] };
 for (const n of ["modeSheet", "thinkSheet", "modelSheet", "applyStatus"]) global[n] = rec(n);
+global.stateUrl = () => "/api/state?sid=" + S.sid;
 global.shortModel = (r) => r;
 global.pickSheet = async (title, sub, opts) => { calls.push(["pickSheet", opts.map((o) => o[1]).join(",")]); return "clear"; };
 """

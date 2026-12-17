@@ -65,8 +65,9 @@ function updateHelp(mode) {
 }
 
 /* ================================================================== Models */
+// The main model's row is the default for new chats (#1213): a model picked in a chat stays with that chat.
 const SX_ROLES = [
-  ["brain", _("Main model"), _("Answers your messages and does the work")],
+  ["brain", _("Default model"), _("New chats start with it; a model you pick in a chat stays with that chat")],
   ["fast", _("Quick tasks"), _("Titles, summaries and other small jobs in the background")],
   ["voice", _("Voice"), _("Spoken replies when you talk to ALICE")],
   ["vision", _("Images"), _("Reads pictures and screenshots you send")],
@@ -92,9 +93,16 @@ function sxModelChoices(role, all) {
   }
   return out;
 }
+// Settings picks what new chats start with; the chat's own pill picks the chat's model (#1213).
+async function sxDefaultModel(ref) {
+  const r = await api("/api/model", { role: "brain", ref, default: true });
+  if (!r || r.ok === false) return toast((r && r.error) || _("Could not save"));
+  toast(ref === "reset" ? _("New chats: automatic model choice") : _("New chats: {model}", { model: shortModel(ref) }));
+}
+const sxPinRole = (ref, role) => (role === "brain" ? sxDefaultModel(ref) : pinModel(ref, role));
 function sxModelMenu(anchor, role, models, all) {
   const cur = sxModelNow(role, models, all);
-  const pick = async (ref) => { await pinModel(ref, role); sxRedraw(); };
+  const pick = async (ref) => { await sxPinRole(ref, role); sxRedraw(); };
   openMenu(anchor, (m) => {
     m.appendChild(el("div", "menu-title", sxRoleName(role)));
     const find = el("input", "menu-find");
@@ -149,8 +157,8 @@ SX_DRAW.models = async () => {
       const fix = el("div", "sx-fix");
       fix.appendChild(sxNote(_("{role}: {model} is no longer offered by its provider.", { role: name, model: shortModel(gone.ref) }), "warn"));
       fix.appendChild(sxActions(
-        gone.suggest && sxBtn(_("Use {model}", { model: shortModel(gone.suggest) }), async () => { await pinModel(gone.suggest, role); sxRedraw(); }, "p"),
-        sxBtn(_("Back to automatic"), async () => { await pinModel("reset", role); sxRedraw(); })));
+        gone.suggest && sxBtn(_("Use {model}", { model: shortModel(gone.suggest) }), async () => { await sxPinRole(gone.suggest, role); sxRedraw(); }, "p"),
+        sxBtn(_("Back to automatic"), async () => { await sxPinRole("reset", role); sxRedraw(); })));
       jobs.appendChild(fix);
     }
   }
@@ -677,10 +685,16 @@ SX_DRAW.permissions = async () => {
   const v = d.settings || {};
   const page = sxPage(_("Permissions and safety"), _("What ALICE may do without asking you, how careful it is after reading outside content, and how far one answer may go."));
   const mode = sxSection(page, _("Permission mode"));
-  mode.appendChild(sxLine(_("Permission mode"), (MODES[S.status.mode] || ["", ""])[1],
-    sxSelect(Object.entries(MODES).map(([k, [l]]) => [k, l]), S.status.mode, (x) => setMode(x).then(() => sxRedraw()))));
   // Background work has no one to ask: Plan would only write a plan, so it isn't offered (#1158)
   const taskModes = Object.entries(MODES).filter(([k]) => k !== "plan").map(([k, [l]]) => [k, l]);
+  // What new chats start with (#1207); each chat keeps the mode picked in it, after a restart and on the phone too.
+  const startMode = v["agent.default_permission_mode"] || S.status.default_mode || "auto";
+  mode.append(
+    sxLine(_("Default permission mode"), _("New chats start with it; a mode you pick in a chat stays with that chat"),
+      sxSelect(taskModes, startMode, (x) => sxSet("agent", "default_permission_mode", x, _("Default permission mode"))
+        .then((ok) => { if (ok) S.status.default_mode = x; }), _("Default permission mode"))),
+    sxLine(_("This chat"), (MODES[S.status.mode] || ["", ""])[1],
+      sxSelect(Object.entries(MODES).map(([k, [l]]) => [k, l]), S.status.mode, (x) => setMode(x).then(() => sxRedraw()))));
   mode.append(
     sxLine(_("Background tasks"), _("Scheduled tasks and research rules run while you are away; a step that needs approval is refused"),
       sxSelect(taskModes, v["core.task_permission_mode"] || "auto", (x) => sxSet("core", "task_permission_mode", x, _("Background tasks")))),
