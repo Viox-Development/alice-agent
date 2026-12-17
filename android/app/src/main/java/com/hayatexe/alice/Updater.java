@@ -5,44 +5,53 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
 import android.net.Uri;
 import android.os.Build;
-import android.os.Handler;
-import android.os.Looper;
 import android.provider.Settings;
-import android.widget.Toast;
+import android.util.Log;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 
 /**
- * Self-update. The computer downloads the latest APK from GitHub and serves it at /api/phone/app.apk
- * (alice/app/phone_apk.py); when the computer has nothing newer (off, away, or its own download failed), the app reads
- * the same android-apk branch from GitHub itself. Now and then the app asks for the version; if it is newer it
- * downloads it (continuing a broken download), checks its checksum (SHA-256) and installs it with Android's package
- * installer. On Android 12 and later the app can update itself without asking; on older versions, or if Android asks,
- * an "Update" confirmation appears. The "Install unknown apps" permission is given once. The decisions are in
- * UpdateFlow (unit tested); this class does the Android and network side.
+ * Self-update from GitHub Releases (#1214): works with the PC off or out of reach. The app reads the latest published
+ * release (GitHub's releases/latest never returns a draft or a pre-release), compares its versionCode
+ * (ALICE.apk.json) with its own, downloads ALICE.apk straight from GitHub, checks its SHA-256 against the release's
+ * checksum (ALICE.apk.sha256, and GitHub's own digest when given) and installs it with Android's package installer.
+ *
+ * It looks on start and once a day (the background service asks too), or when the user taps Update. A failure is kept
+ * with its reason and shown once; the next automatic look is a day later, never a loop. Every step is written to
+ * update.log in the app's files and to logcat (tag AliceUpdate). The page follows along through AliceNative
+ * (updateState, and window.aliceUpdate on every change). The decisions are in UpdateFlow (unit tested).
  */
 final class Updater {
     static final int ID_UPDATE = 3;
-    private static final long EVERY_MS = 3 * 3600 * 1000L;
-    // The computer was asleep or there was no network: try again in 15 minutes, not 3 hours (#461).
-    private static final long RETRY_MS = 15 * 60 * 1000L;
-    private static final int TRIES = 5;
+    static final String TAG = "AliceUpdate";
+    private static final int TRIES = 4;
+    private static final String PREFS = "alice-update";
     private static volatile boolean busy;
-    private static volatile long lastCheck;
+
+    /** What the update is doing now, for the page: one object, replaced on each step. */
+    private static volatile JSONObject state = new JSONObject();
+    /** MainActivity hands this the page's callback (window.aliceUpdate). */
+    static volatile java.util.function.Consumer<String> listener;
 
     private Updater() {}
 
@@ -55,152 +64,159 @@ final class Updater {
         }
     }
 
-    /** Check in the background. force: ignore the time limit (the user pressed "Update"). */
-    static void check(Context c, boolean force) {
+    static String versionName(Context c) {
+        return MainActivity.BuildConfigVersion.name(c);
+    }
+
+    private static SharedPreferences sp(Context c) {
+        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    /**
+     * Look for an update in the background. interactive: the user tapped Update (now, and install what is found);
+     * otherwise only when a day has passed since the last automatic look.
+     */
+    static void check(Context c, boolean interactive) {
         Context app = c.getApplicationContext();
-        if (!Prefs.configured(app)) return;
-        if (busy) {
-            if (force) toast(app, app.getString(R.string.update_busy));
-            return;
-        }
+        if (busy) return;
         long now = System.currentTimeMillis();
-        if (!force && now - lastCheck < EVERY_MS) return;
-        lastCheck = now;
+        if (!interactive && !UpdateFlow.due(now, sp(app).getLong("last_auto", 0))) return;
+        if (!interactive) sp(app).edit().putLong("last_auto", now).apply();
         busy = true;
         new Thread(() -> {
             try {
-                run(app, force);
+                run(app, interactive);
             } catch (Exception e) {
-                // the computer is off or the download stopped halfway: again in 15 minutes
-                retryIn(RETRY_MS);
-                if (force) toast(app, app.getString(R.string.update_failed, explain(app, e)));
+                fail(app, e, interactive);
             } finally {
                 busy = false;
             }
         }, "alice-update").start();
     }
 
-    private static void retryIn(long ms) {
-        lastCheck = System.currentTimeMillis() - EVERY_MS + ms;
+    /** The page's view of the update (AliceNative.updateState). */
+    static String stateJson(Context c) {
+        JSONObject s = state;
+        try {
+            if (s.length() == 0) {
+                s = new JSONObject().put("state", "idle");
+                String err = sp(c).getString("last_error", "");
+                if (!err.isEmpty()) s.put("state", "failed").put("error", err).put("latest", sp(c).getString("last_target", ""));
+            }
+            s.put("current", versionName(c)).put("current_code", versionCode(c)).put("part", "app")
+                    .put("checked_at", sp(c).getLong("checked_at", 0));
+        } catch (Exception ignored) { }
+        return s.toString();
     }
 
-    /** A new version somewhere: where it is and how to check it. */
-    private static final class Remote {
-        long code;
-        String name = "";
-        String sha256 = "";
-        String url;
-        String token;  // only for the computer
+    private static void set(Context c, String step, UpdateFlow.Release r, Object... kv) {
+        try {
+            JSONObject s = new JSONObject().put("state", step);
+            if (r != null) s.put("latest", r.version).put("size", r.size).put("notes", r.notesUrl);
+            for (int i = 0; i + 1 < kv.length; i += 2) s.put(String.valueOf(kv[i]), kv[i + 1]);
+            state = s;
+            java.util.function.Consumer<String> l = listener;
+            if (l != null) l.accept(stateJson(c));
+        } catch (Exception ignored) { }
     }
 
     private static void run(Context c, boolean interactive) throws Exception {
-        long local = versionCode(c);
-        // 1. The computer. refresh=1: it first looks for a newer APK on GitHub, then answers (#461), but answers within
-        //    ~25 s even when that takes longer ("checking"), so a phone asking through the relay isn't cut off (#1102).
-        JSONObject pc = null;
-        Exception pcError = null;
-        try {
-            // Over the ALICE account the APK would have to come through the tunnel: GitHub serves it instead.
-            if (Prefs.viaAccount(c)) throw new IOException("away from home: the update comes from GitHub");
-            pc = new JSONObject(get(Prefs.base(c) + "/api/phone/app?refresh=1", Prefs.token(c), null, 60000));
-        } catch (Exception e) {
-            pcError = e;
+        long localCode = versionCode(c);
+        String localName = versionName(c);
+        log(c, "check (" + (interactive ? "tapped" : "automatic") + "): app " + localName + " (" + localCode + ")");
+        set(c, "checking", null);
+        JSONObject latest = new JSONObject(get(UpdateFlow.LATEST, "application/vnd.github+json", 20000));
+        UpdateFlow.Release r = UpdateFlow.release(latest);
+        sp(c).edit().putLong("checked_at", System.currentTimeMillis()).apply();
+        long remoteCode = 0;
+        String infoSha = "";
+        if (!r.infoUrl.isEmpty()) {
+            JSONObject info = new JSONObject(get(r.infoUrl, null, 20000));
+            remoteCode = info.optLong("version_code", 0);
+            infoSha = info.optString("sha256", "");
         }
-        Remote fromPc = null;
-        if (pc != null && pc.optLong("version_code", 0) > 0) {
-            fromPc = new Remote();
-            fromPc.code = pc.optLong("version_code", 0);
-            fromPc.name = pc.optString("version_name");
-            fromPc.sha256 = pc.optString("sha256");
-            fromPc.url = Prefs.base(c) + "/api/phone/app.apk";
-            fromPc.token = Prefs.token(c);
-        }
-        // 2. GitHub itself, when the computer has nothing newer: it is off, away, or its own download failed.
-        Remote fromGitHub = fromPc != null && fromPc.code > local ? null : github();
-        UpdateFlow.Source src = UpdateFlow.pick(local, fromPc != null ? fromPc.code : 0, fromGitHub != null ? fromGitHub.code : 0);
-        if (src == UpdateFlow.Source.NONE) {
-            if (pc != null && pc.optBoolean("checking")) retryIn(2 * 60 * 1000L);  // the computer is still downloading it
-            if (interactive) toast(c, upToDate(c, pc, pcError, fromGitHub));
+        log(c, "latest release " + r.tag + ": apk " + r.size + " bytes, versionCode " + remoteCode);
+        if (!UpdateFlow.newer(localCode, localName, remoteCode, r.version)) {
+            log(c, "up to date");
+            sp(c).edit().remove("last_error").remove("last_target").apply();
+            set(c, "current", r);
+            if (interactive) toast(c, c.getString(R.string.update_current, localName));
             return;
         }
-        Remote pick = src == UpdateFlow.Source.PC ? fromPc : fromGitHub;
+        set(c, "available", r);
+        String sum = r.sumUrl.isEmpty() ? "" : UpdateFlow.sumOf(get(r.sumUrl, null, 20000));
+        String sha = UpdateFlow.expectedSha(sum, infoSha, r.digest);
         if (!c.getPackageManager().canRequestPackageInstalls()) {
+            log(c, "install permission missing: asking for \"install unknown apps\"");
             Intent s = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.getPackageName()));
             s.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            set(c, "permission", r, "error", c.getString(R.string.update_permission));
             if (interactive && MainActivity.visible) c.startActivity(s);
-            else notify(c, c.getString(R.string.update_available, pick.name), c.getString(R.string.update_permission), s);
+            else notify(c, c.getString(R.string.update_available, r.version), c.getString(R.string.update_permission), s);
             return;
         }
-        if (interactive) toast(c, c.getString(R.string.update_downloading, pick.name));
-        File apk;
-        try {
-            apk = download(c, pick);
-        } catch (IOException e) {
-            // The computer's copy didn't come through (the relay dropped it, the computer slept): the same version
-            // is on GitHub, so try there before giving up.
-            Remote other = src == UpdateFlow.Source.PC ? github() : null;
-            if (other == null || other.code <= local) throw e;
-            apk = download(c, other);
-        }
-        if (interactive) toast(c, c.getString(R.string.update_installing));
+        File apk = download(c, r, sha);
+        log(c, "checksum ok (" + sha.substring(0, 12) + "…), installing");
+        set(c, "installing", r);
         install(c, apk);
     }
 
-    /** What a tap on "Update" says when there is nothing to install. */
-    private static String upToDate(Context c, JSONObject pc, Exception pcError, Remote github) {
-        if (pc != null && pc.optBoolean("checking")) return c.getString(R.string.update_pc_busy);
-        if (pc == null && github == null) return c.getString(R.string.update_failed, explain(c, pcError));
-        String name = pc != null && !pc.optString("version_name").isEmpty() ? pc.optString("version_name")
-                : github != null ? github.name : "";
-        String current = c.getString(R.string.update_current, name);
-        // The computer couldn't look and GitHub didn't answer either: say why, so "up to date" isn't taken on trust.
-        UpdateFlow.Reason r = pc != null ? UpdateFlow.pcReason(pc.optString("error_code", null)) : null;
-        if (r != null && github == null) return current + ". " + c.getString(R.string.update_check_failed, text(c, r, ""));
-        return current;
-    }
-
-    /** The newest APK on GitHub (the android-apk branch the release workflow fills), or null when GitHub can't say. */
-    private static Remote github() {
+    private static void fail(Context c, Exception e, boolean interactive) {
+        UpdateFlow.Reason why = UpdateFlow.reason(e);
+        String text = text(c, why, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+        log(c, "failed: " + why + " (" + e + ")");
+        JSONObject s = state;
+        String target = s.optString("latest", "");
+        sp(c).edit().putString("last_error", text).putString("last_target", target).apply();
         try {
-            String ref = UpdateFlow.BRANCH;
-            try {
-                String sha = get(UpdateFlow.commitUrl(), null, "application/vnd.github.sha", 15000).trim();
-                if (UpdateFlow.isCommit(sha)) ref = sha;
-            } catch (IOException ignored) {
-                // rate limited or blocked: the branch name works too
-            }
-            long now = System.currentTimeMillis();
-            JSONObject j = new JSONObject(get(UpdateFlow.rawUrl(ref, "version.json", now), null, null, 15000));
-            Remote r = new Remote();
-            r.code = j.optLong("version_code", 0);
-            r.name = j.optString("version_name");
-            r.sha256 = j.optString("sha256");
-            r.url = UpdateFlow.rawUrl(ref, "ALICE.apk", now);
-            // Nothing else vouches for a download from the internet: no checksum, no install.
-            return r.code > 0 && UpdateFlow.isSha256(r.sha256) ? r : null;
-        } catch (Exception e) {
-            return null;
-        }
+            state = new JSONObject(s.toString()).put("state", "failed").put("error", text).put("reason", why.name());
+        } catch (Exception ignored) { }
+        java.util.function.Consumer<String> l = listener;
+        if (l != null) l.accept(stateJson(c));
+        if (interactive) toast(c, c.getString(R.string.update_failed, text));
     }
 
-    private static HttpURLConnection open(String url, String token, int readMs) throws IOException {
+    /** The installer's answer (UpdateReceiver): a failure is kept and shown like any other. */
+    static void installFailed(Context c, String text) {
+        log(c, "install failed: " + text);
+        sp(c).edit().putString("last_error", text).apply();
+        try {
+            state = new JSONObject(state.toString()).put("state", "failed").put("error", text);
+        } catch (Exception ignored) { }
+        java.util.function.Consumer<String> l = listener;
+        if (l != null) l.accept(stateJson(c));
+    }
+
+    /** The new version runs (BootReceiver: MY_PACKAGE_REPLACED): the old error no longer applies. */
+    static void installed(Context c) {
+        log(c, "running " + versionName(c) + " (" + versionCode(c) + ")");
+        sp(c).edit().remove("last_error").remove("last_target").apply();
+        clearDownloads(c);
+    }
+
+    private static HttpURLConnection open(String url, int readMs) throws IOException {
         HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
-        h.setConnectTimeout(10000);
+        h.setConnectTimeout(15000);
         h.setReadTimeout(readMs);
-        if (token != null) h.setRequestProperty("X-Alice-Token", token);
+        h.setInstanceFollowRedirects(true);  // release assets redirect to GitHub's file host (https to https)
+        h.setRequestProperty("User-Agent", "ALICE-Android");
         return h;
     }
 
-    private static String get(String url, String token, String accept, int readMs) throws IOException {
-        HttpURLConnection h = open(url, token, readMs);
+    private static String get(String url, String accept, int readMs) throws IOException {
+        HttpURLConnection h = open(url, readMs);
         if (accept != null) h.setRequestProperty("Accept", accept);
         try {
-            if (h.getResponseCode() != 200) throw new UpdateFlow.HttpError(h.getResponseCode());
+            int code = h.getResponseCode();
+            if (code != 200) throw new UpdateFlow.HttpError(code);
             try (InputStream in = h.getInputStream()) {
-                java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+                ByteArrayOutputStream b = new ByteArrayOutputStream();
                 byte[] buf = new byte[8192];
                 int n;
-                while ((n = in.read(buf)) > 0) b.write(buf, 0, n);
+                while ((n = in.read(buf)) > 0) {
+                    b.write(buf, 0, n);
+                    if (b.size() > 4 * 1024 * 1024) throw new IOException("answer too large");
+                }
                 return b.toString("UTF-8");
             }
         } finally {
@@ -208,57 +224,60 @@ final class Updater {
         }
     }
 
-    /** If the user pressed "Update", tell them the result (from a background thread). */
+    /** If the user tapped Update, tell them the result (from a background thread). */
     static void toast(Context c, String text) {
-        new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(c, text, Toast.LENGTH_LONG).show());
-    }
-
-    /** A failure in words the user can act on, not "HTTP 504" or a Java exception (#1102). */
-    static String explain(Context c, Throwable e) {
-        String raw = e == null ? "" : e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-        return text(c, e == null ? UpdateFlow.Reason.OTHER : UpdateFlow.reason(e), raw);
+        new android.os.Handler(android.os.Looper.getMainLooper())
+                .post(() -> android.widget.Toast.makeText(c, text, android.widget.Toast.LENGTH_LONG).show());
     }
 
     static String text(Context c, UpdateFlow.Reason r, String raw) {
         switch (r) {
             case UNREACHABLE: return c.getString(R.string.update_err_unreachable);
             case TIMEOUT: return c.getString(R.string.update_err_timeout);
-            case OFFLINE: return c.getString(R.string.update_err_offline);
-            case KEY: return c.getString(R.string.update_err_key);
+            case NO_RELEASE: return c.getString(R.string.update_err_no_release);
             case NO_APP: return c.getString(R.string.update_err_no_app);
+            case NO_SUM: return c.getString(R.string.update_err_no_sum);
             case CORRUPT: return c.getString(R.string.update_err_corrupt);
             case STORAGE: return c.getString(R.string.update_err_storage);
-            case PC_GITHUB: return c.getString(R.string.update_err_pc_github);
-            case PC_NO_VERSION: return c.getString(R.string.update_err_pc_no_version);
             case SIGNER: return c.getString(R.string.update_conflict_body);
+            case RATE_LIMIT: return c.getString(R.string.update_err_rate_limit);
             case NETWORK: return c.getString(R.string.update_err_network);
             default: return c.getString(R.string.update_err_other, raw);
         }
     }
 
     /**
-     * Download with resume: a broken connection continues where it stopped (Range) after a short wait, up to TRIES
-     * times. One download used to fail the whole update at the first stall on mobile data or through the relay.
+     * Download with resume: a broken connection continues where it stopped (Range) after a short wait, a few times
+     * within this one attempt; then the attempt fails with its reason.
      */
-    private static File download(Context c, Remote r) throws Exception {
-        boolean checked = UpdateFlow.isSha256(r.sha256);
+    private static File download(Context c, UpdateFlow.Release r, String sha) throws Exception {
         // Named after the checksum, so a half-downloaded older version is never continued into this one.
-        File out = new File(c.getCacheDir(), checked ? "update-" + r.sha256.substring(0, 16).toLowerCase() + ".apk" : "update.apk");
+        File out = new File(c.getCacheDir(), "update-" + sha.substring(0, 16) + ".apk");
         File[] old = c.getCacheDir().listFiles((d, n) -> n.startsWith("update") && n.endsWith(".apk"));
-        if (old != null) for (File f : old) if (!f.equals(out) || !checked) //noinspection ResultOfMethodCallIgnored
+        if (old != null) for (File f : old) if (!f.equals(out)) //noinspection ResultOfMethodCallIgnored
             f.delete();
         boolean restarted = false;
         IOException last = null;
         for (int i = 0; i < TRIES; i++) {
-            if (i > 0) Thread.sleep(UpdateFlow.backoffMs(i - 1));
+            if (i > 0) {
+                log(c, "download try " + (i + 1) + " after: " + last);
+                Thread.sleep(UpdateFlow.backoffMs(i - 1));
+            }
             try {
-                fetch(r, out);
-                if (!checked || r.sha256.equalsIgnoreCase(sha256(out))) return out;
+                log(c, "downloading " + r.apkUrl + (out.length() > 0 ? " from byte " + out.length() : ""));
+                fetch(c, r, out);
+                set(c, "verifying", r, "progress", 1.0);
+                if (sha.equals(sha256(out))) return out;
                 //noinspection ResultOfMethodCallIgnored
                 out.delete();
+                log(c, "checksum mismatch");
                 if (restarted) throw new UpdateFlow.BadHash();
-                restarted = true;  // a resumed file can mix two versions if the source changed: once more from zero
+                restarted = true;  // a resumed file can mix two uploads: once more from zero
                 last = new UpdateFlow.BadHash();
+            } catch (UpdateFlow.HttpError e) {
+                if (e.code == 404) throw new UpdateFlow.Failure(UpdateFlow.Reason.NO_APP, r.tag + ": " + e.getMessage());
+                if (!UpdateFlow.retryable(e)) throw e;
+                last = e;
             } catch (IOException e) {
                 if (!UpdateFlow.retryable(e)) throw e;
                 last = e;
@@ -267,9 +286,9 @@ final class Updater {
         throw last != null ? last : new UpdateFlow.BadHash();
     }
 
-    private static void fetch(Remote r, File out) throws IOException {
+    private static void fetch(Context c, UpdateFlow.Release r, File out) throws IOException {
         long have = out.length();  // 0 when there is no file yet
-        HttpURLConnection h = open(r.url, r.token, 60000);
+        HttpURLConnection h = open(r.apkUrl, 60000);
         String range = UpdateFlow.range(have);
         if (range != null) h.setRequestProperty("Range", range);
         try {
@@ -277,10 +296,19 @@ final class Updater {
             long keep = UpdateFlow.keep(code, have);
             if (keep == UpdateFlow.DONE) return;
             if (keep == UpdateFlow.FAIL) throw new UpdateFlow.HttpError(code);
+            long total = r.size > 0 ? r.size : keep + Math.max(0, h.getContentLengthLong());
+            long done = keep, shown = 0;
             try (InputStream in = h.getInputStream(); OutputStream o = new FileOutputStream(out, keep > 0)) {
                 byte[] buf = new byte[65536];
                 int n;
-                while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
+                while ((n = in.read(buf)) > 0) {
+                    o.write(buf, 0, n);
+                    done += n;
+                    if (total > 0 && done - shown > total / 50) {
+                        shown = done;
+                        set(c, "downloading", r, "progress", Math.min(1.0, done / (double) total), "done", done);
+                    }
+                }
             }
         } finally {
             h.disconnect();
@@ -341,5 +369,35 @@ final class Updater {
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
         }
         nm.notify(ID_UPDATE, b.build());
+    }
+
+    /** One line per step: logcat, and update.log in the app's files (kept under 64 KB). */
+    static void log(Context c, String line) {
+        Log.i(TAG, line);
+        try {
+            File f = new File(c.getFilesDir(), "update.log");
+            if (f.length() > 64 * 1024) {
+                File prev = new File(c.getFilesDir(), "update.log.1");
+                //noinspection ResultOfMethodCallIgnored
+                prev.delete();
+                //noinspection ResultOfMethodCallIgnored
+                f.renameTo(prev);
+            }
+            try (FileWriter w = new FileWriter(f, true)) {
+                w.write(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date()) + " " + line + "\n");
+            }
+        } catch (IOException ignored) { }
+    }
+
+    /** The last lines of update.log, for the page (More → App → log). */
+    static String logTail(Context c) {
+        try {
+            File f = new File(c.getFilesDir(), "update.log");
+            byte[] all = java.nio.file.Files.readAllBytes(f.toPath());
+            int from = Math.max(0, all.length - 6000);
+            return new String(all, from, all.length - from, "UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
     }
 }

@@ -82,6 +82,7 @@ public class MainActivity extends Activity {
             return;
         }
         setupWeb();
+        Updater.listener = (json) -> js("aliceUpdate", json);
         askNotificationPermission();
         EventService.start(this);
         load(getIntent());
@@ -303,6 +304,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        Updater.listener = null;
         if (speech != null) speech.destroy();
         if (mic != null) mic.stop();
         if (tts != null) tts.shutdown();
@@ -455,6 +457,9 @@ public class MainActivity extends Activity {
         @JavascriptInterface public String version() { return BuildConfigVersion.name(MainActivity.this); }
         @JavascriptInterface public long versionCode() { return Updater.versionCode(MainActivity.this); }
         @JavascriptInterface public void checkUpdate() { Updater.check(MainActivity.this, true); }
+        /** The app's update from GitHub Releases (#1214): current → latest, size, notes, progress, the one error. */
+        @JavascriptInterface public String updateState() { return Updater.stateJson(MainActivity.this); }
+        @JavascriptInterface public String updateLog() { return Updater.logTail(MainActivity.this); }
 
         @JavascriptInterface public String network() {
             ConnectivityManager cm = getSystemService(ConnectivityManager.class);

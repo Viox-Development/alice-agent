@@ -95,3 +95,5 @@ body.dm .mx-page .mx-lead { margin-top: 6px; }
 @media (prefers-reduced-motion: reduce) {
   body.dm .mx-sw, body.dm .mx-sw::after, body.dm .mx-entry > input { transition: none; }
 }
+/* the app update's one error (#1214) */
+.mx-err { color: var(--err); }

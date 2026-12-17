@@ -1,10 +1,11 @@
 name: Android
 
 # Builds the phone app (android/). Pull requests and manual runs only build it. A published vX.Y.Z (or vX.Y.Z-beta.N / -rc.N) release attaches
-# ALICE.apk to that release and, when it is the latest release, also puts the APK and its version info on the
-# "android-apk" branch (one commit, overwritten each time). Installed phones update from there: the PC's ALICE pulls
-# that branch and serves the APK over the local network (alice/app/phone_apk.py). So phones, like the PC's stable
-# update channel, only ever get released code, never an unreleased commit from main.
+# ALICE.apk, its checksum (ALICE.apk.sha256, sha256sum's format) and what it is (ALICE.apk.json: version_code,
+# version_name, sha256, size) to that release. Installed apps update themselves from GitHub's latest published release
+# (#1214, android/.../Updater.java): never a draft or a pre-release, so phones only ever get released code.
+# The "android-apk" branch (APK + version.json, one commit) is still written for the latest release: apps from before
+# #1214 read it, so they reach the first app that updates itself from Releases.
 # Signing: Android updates an app only with a build signed by the same key. The key lives in the repo secrets
 # ALICE_KEYSTORE_B64 (base64 .jks), ALICE_KEYSTORE_PASSWORD and ALICE_KEY_ALIAS. Without them the APK is built but not
 # published (every build would have a different key and installed apps could not update).
@@ -82,10 +83,28 @@ jobs:
             grep -q "assets/phone-ui/$f" "$RUNNER_TEMP/apk.txt" || { echo "::error::assets/phone-ui/$f is missing from ALICE.apk"; exit 1; }
           done
           grep -c "assets/phone-ui/" "$RUNNER_TEMP/apk.txt"
+      - name: Checksum and version info
+        # The build's own record of what it made (versionCode, versionName), next to the APK's checksum.
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os
+          meta = json.load(open("app/build/outputs/apk/release/output-metadata.json"))["elements"][0]
+          data = open("ALICE.apk", "rb").read()
+          sha = hashlib.sha256(data).hexdigest()
+          info = {"version_code": meta["versionCode"], "version_name": meta["versionName"], "sha256": sha,
+                  "size": len(data), "tag": os.environ.get("TAG", "")}
+          assert info["version_code"] > 0 and info["version_name"], info
+          open("ALICE.apk.sha256", "w").write(f"{sha}  ALICE.apk\n")
+          open("ALICE.apk.json", "w").write(json.dumps(info) + "\n")
+          print(info)
+          PY
       - uses: actions/upload-artifact@v7
         with:
           name: ALICE-apk
-          path: android/ALICE.apk
+          path: |
+            android/ALICE.apk
+            android/ALICE.apk.sha256
+            android/ALICE.apk.json
       - name: Same signing key as the published app
         # Android refuses an update signed by another key: every phone would fail to update (#1102). Compare with the
         # APK phones have now (the android-apk branch) before this one goes anywhere. No branch yet: nothing to compare.
@@ -105,8 +124,9 @@ jobs:
         if: env.SIGNED == '1' && env.TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" ALICE.apk --repo "$GITHUB_REPOSITORY" --clobber
-      - name: Publish to phones (android-apk branch)
+        # The checksum and the info go up after the APK: an app never sees an info that names a missing APK.
+        run: gh release upload "$TAG" ALICE.apk ALICE.apk.sha256 ALICE.apk.json --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Publish to apps from before self-update from Releases (android-apk branch)
         # Only for the latest release: rebuilding an older release by hand must not send phones back to old code.
         if: env.SIGNED == '1' && env.TAG != ''
         env:
@@ -118,10 +138,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/dist" && cp ALICE.apk "$RUNNER_TEMP/dist/"
           cd "$RUNNER_TEMP/dist"
           SHA=$(sha256sum ALICE.apk | cut -d' ' -f1)
-          printf '{"version_code": %s, "version_name": "0.2.%s", "sha256": "%s", "commit": "%s"}\n' \
-            "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_NUMBER" "$SHA" "$COMMIT" > version.json
+          printf '{"version_code": %s, "version_name": "%s", "sha256": "%s", "commit": "%s"}\n' \
+            "$GITHUB_RUN_NUMBER" "${TAG#v}" "$SHA" "$COMMIT" > version.json
           git init -q -b android-apk
           git add ALICE.apk version.json
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit -q -m "ALICE.apk 0.2.$GITHUB_RUN_NUMBER ($TAG)"
+            commit -q -m "ALICE.apk ${TAG#v} ($GITHUB_RUN_NUMBER)"
           git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" android-apk

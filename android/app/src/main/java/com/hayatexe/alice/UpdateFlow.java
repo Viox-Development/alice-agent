@@ -1,24 +1,52 @@
 package com.hayatexe.alice;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.IOException;
 import java.net.ConnectException;
 import java.net.NoRouteToHostException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * The self-update's decisions, kept free of Android classes so they run as plain JUnit tests (src/test): where to
- * download from, how to continue a broken download, and which plain-words message a failure gets (#1102).
+ * The self-update's decisions, kept free of Android classes so they run as plain JUnit tests (UpdateFlowTest): which
+ * GitHub release counts, what in it is the app, whether it is newer, when to look again, how to continue a broken
+ * download and which plain-words message a failure gets (#1102, #1214). The app updates from GitHub Releases only;
+ * the PC no longer serves the APK.
  */
 final class UpdateFlow {
     static final String REPO = "Viox-Development/alice-agent";
-    static final String BRANCH = "android-apk";
+    /** GitHub's latest release: published only, never a draft or a pre-release. */
+    static final String LATEST = "https://api.github.com/repos/" + REPO + "/releases/latest";
+    static final String APK = "ALICE.apk";
+    /** "<sha256>  ALICE.apk", written by the release workflow next to the APK. */
+    static final String SUM = "ALICE.apk.sha256";
+    /** {"version_code", "version_name", "sha256", "size"}: what the APK is, without downloading it. */
+    static final String INFO = "ALICE.apk.json";
+    /** The automatic check: once a day (on start and from the background service), never a loop. */
+    static final long DAY_MS = 24L * 3600 * 1000;
+
+    // at most 9 digits a part, so every part fits an int
+    private static final Pattern TAG = Pattern.compile("^v(\\d{1,9})\\.(\\d{1,9})\\.(\\d{1,9})$");
+    private static final Pattern VERSION = Pattern.compile("(\\d+)\\.(\\d+)(?:\\.(\\d+))?");
+    private static final Pattern HEX64 = Pattern.compile("\\b([0-9a-fA-F]{64})\\b");
 
     /** Why an update failed, as the user should hear it. Updater turns each one into a strings.xml message. */
-    enum Reason { UNREACHABLE, TIMEOUT, OFFLINE, KEY, NO_APP, CORRUPT, STORAGE, PC_GITHUB, PC_NO_VERSION, SIGNER, NETWORK, OTHER }
+    enum Reason { UNREACHABLE, TIMEOUT, NO_RELEASE, NO_APP, NO_SUM, CORRUPT, STORAGE, SIGNER, NETWORK, RATE_LIMIT, OTHER }
 
-    /** Where the new APK comes from. */
-    enum Source { PC, GITHUB, NONE }
+    /** A failure with its reason already known (a release without the app, no checksum...). */
+    static final class Failure extends IOException {
+        final Reason reason;
+
+        Failure(Reason reason, String detail) {
+            super(detail);
+            this.reason = reason;
+        }
+    }
 
     /** An answer other than the one asked for. */
     static final class HttpError extends IOException {
@@ -37,16 +65,106 @@ final class UpdateFlow {
         }
     }
 
+    /** The app in a published release. */
+    static final class Release {
+        String tag = "", version = "", notesUrl = "", apkUrl = "", sumUrl = "", infoUrl = "";
+        long size;
+        /** GitHub's own checksum of the APK asset ("sha256:<hex>" in the API), or "" when it gives none. */
+        String digest = "";
+    }
+
     private UpdateFlow() {}
 
+    /** The release from GitHub's releases/latest answer, or a Failure saying why it can't update the app. */
+    static Release release(JSONObject j) throws Failure {
+        if (j == null || j.optBoolean("draft") || j.optBoolean("prerelease")) {
+            throw new Failure(Reason.NO_RELEASE, "not a published release");
+        }
+        String tag = j.optString("tag_name", "");
+        Matcher m = TAG.matcher(tag);
+        if (!m.matches()) throw new Failure(Reason.NO_RELEASE, "not a release tag: " + tag);
+        Release r = new Release();
+        r.tag = tag;
+        r.version = tag.substring(1);
+        r.notesUrl = j.optString("html_url", "");
+        JSONArray assets = j.optJSONArray("assets");
+        for (int i = 0; assets != null && i < assets.length(); i++) {
+            JSONObject a = assets.optJSONObject(i);
+            if (a == null || !"uploaded".equals(a.optString("state", "uploaded"))) continue;
+            String name = a.optString("name"), url = a.optString("browser_download_url");
+            if (!url.startsWith("https://")) continue;
+            if (APK.equals(name)) {
+                r.apkUrl = url;
+                r.size = a.optLong("size", 0);
+                String d = a.optString("digest", "");
+                if (d.toLowerCase(Locale.ROOT).startsWith("sha256:") && isSha256(d.substring(7))) {
+                    r.digest = d.substring(7).toLowerCase(Locale.ROOT);
+                }
+            } else if (SUM.equals(name)) {
+                r.sumUrl = url;
+            } else if (INFO.equals(name)) {
+                r.infoUrl = url;
+            }
+        }
+        if (r.apkUrl.isEmpty()) throw new Failure(Reason.NO_APP, tag + " has no " + APK);
+        return r;
+    }
+
+    /** The checksum in a "<sha256>  ALICE.apk" file (sha256sum's format), or "" when there is none. */
+    static String sumOf(String text) {
+        if (text == null) return "";
+        Matcher m = HEX64.matcher(text);
+        return m.find() ? m.group(1).toLowerCase(Locale.ROOT) : "";
+    }
+
     /**
-     * The computer on the home network first: it is fast and works without the phone's own internet. GitHub when the
-     * computer has nothing newer (it is off, its own download failed, or it lags behind GitHub).
+     * The one checksum to verify against: every source that gives one must agree (the checksum file, ALICE.apk.json,
+     * GitHub's digest). None at all is a Failure: nothing else vouches for a file from the internet.
      */
-    static Source pick(long local, long pc, long github) {
-        if (pc > local && pc >= github) return Source.PC;
-        if (github > local) return Source.GITHUB;
-        return Source.NONE;
+    static String expectedSha(String... sources) throws Failure {
+        String want = "";
+        for (String s : sources) {
+            if (s == null || s.isEmpty()) continue;
+            if (!isSha256(s)) throw new Failure(Reason.NO_SUM, "not a checksum: " + s);
+            String v = s.toLowerCase(Locale.ROOT);
+            if (want.isEmpty()) want = v;
+            else if (!want.equals(v)) throw new Failure(Reason.CORRUPT, "the release's checksums disagree");
+        }
+        if (want.isEmpty()) throw new Failure(Reason.NO_SUM, "the release has no checksum for " + APK);
+        return want;
+    }
+
+    /**
+     * Is the release newer than the app? By versionCode when ALICE.apk.json gives one (each build has a higher one), else
+     * by the version name against the release tag.
+     */
+    static boolean newer(long localCode, String localName, long remoteCode, String remoteName) {
+        if (remoteCode > 0 && localCode > 0) return remoteCode > localCode;
+        return compare(remoteName, localName) > 0;
+    }
+
+    /** "0.7.10" > "0.7.9"; "0.7.1-ci.5" counts as 0.7.1; unknown versions compare equal (never update on a guess). */
+    static int compare(String a, String b) {
+        int[] x = parse(a), y = parse(b);
+        if (x == null || y == null) return 0;
+        for (int i = 0; i < 3; i++) if (x[i] != y[i]) return x[i] < y[i] ? -1 : 1;
+        return 0;
+    }
+
+    static int[] parse(String v) {
+        Matcher m = VERSION.matcher(v == null ? "" : v);
+        if (!m.find()) return null;
+        try {
+            return new int[]{Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)),
+                    m.group(3) == null ? 0 : Integer.parseInt(m.group(3))};
+        } catch (NumberFormatException e) {
+            return null;  // a part too long for an int: an unknown version, not a crash
+        }
+    }
+
+    /** The automatic check is due: a day after the last one (a clock set back counts as due). */
+    static boolean due(long now, long last) {
+        return last <= 0 || now < last || now - last >= DAY_MS;
     }
 
     /** The Range header that continues a download from `have` bytes, or null to start from the beginning. */
@@ -67,16 +185,17 @@ final class UpdateFlow {
         return FAIL;
     }
 
-    /** Worth another try: the connection or a server in between failed, not the request itself. */
+    /** Worth another try within the same download: the connection or a server in between failed, not the request. */
     static boolean retryable(Throwable e) {
+        if (e instanceof Failure) return false;
         if (e instanceof HttpError) {
             int c = ((HttpError) e).code;
-            return c == 408 || c == 429 || c >= 500;
+            return c == 408 || c >= 500;
         }
         return e instanceof IOException && reason(e) != Reason.STORAGE && !(e instanceof BadHash);
     }
 
-    /** Wait before try n (0-based) after a failure: 1, 2, 4, 8 seconds. */
+    /** Wait before try n (0-based) after a failure: 1, 2, 4, 8 seconds. A download is tried at most a few times. */
     static long backoffMs(int n) {
         return 1000L << Math.max(0, Math.min(n, 3));
     }
@@ -85,33 +204,15 @@ final class UpdateFlow {
         return s != null && s.matches("[0-9a-fA-F]{64}");
     }
 
-    static boolean isCommit(String s) {
-        return s != null && s.matches("[0-9a-f]{40}");
-    }
-
-    /** GitHub's API answers with just the commit id of the branch (no JSON) for this Accept header. */
-    static String commitUrl() {
-        return "https://api.github.com/repos/" + REPO + "/commits/" + BRANCH;
-    }
-
-    /**
-     * A file on the android-apk branch. Read at the branch's exact commit when known: raw.githubusercontent.com caches
-     * a branch name for minutes, so a stale version.json could come with a fresh APK. Without the commit, a changing
-     * query string asks past that cache.
-     */
-    static String rawUrl(String ref, String name, long now) {
-        String base = "https://raw.githubusercontent.com/" + REPO + "/" + ref + "/" + name;
-        return isCommit(ref) ? base : base + "?t=" + now;
-    }
-
     static Reason reason(Throwable e) {
+        if (e instanceof Failure) return ((Failure) e).reason;
         if (e instanceof BadHash) return Reason.CORRUPT;
         if (e instanceof HttpError) {
             int c = ((HttpError) e).code;
-            if (c == 401 || c == 403) return Reason.KEY;
-            if (c == 404) return Reason.NO_APP;
-            if (c == 502 || c == 503) return Reason.OFFLINE;
+            if (c == 403 || c == 429) return Reason.RATE_LIMIT;  // GitHub's limit for requests without an account
+            if (c == 404) return Reason.NO_RELEASE;
             if (c == 504 || c == 408) return Reason.TIMEOUT;
+            if (c >= 500) return Reason.UNREACHABLE;
             return Reason.OTHER;
         }
         if (e instanceof SocketTimeoutException) return Reason.TIMEOUT;
@@ -122,23 +223,5 @@ final class UpdateFlow {
         if (m.contains("ENOSPC") || m.contains("No space left")) return Reason.STORAGE;
         if (e instanceof IOException) return Reason.NETWORK;
         return Reason.OTHER;
-    }
-
-    /** The computer's "error_code" (alice/app/phone_apk.py), or null when it has none the phone knows. */
-    static Reason pcReason(String code) {
-        if (code == null) return null;
-        switch (code) {
-            case "no_source":
-            case "fetch_failed":
-                return Reason.PC_GITHUB;
-            case "no_version":
-                return Reason.PC_NO_VERSION;
-            case "damaged":
-                return Reason.CORRUPT;
-            case "signer_changed":
-                return Reason.SIGNER;
-            default:
-                return null;
-        }
     }
 }

@@ -1,7 +1,7 @@
 # Smartwatch and phone
 
 Written from the "Akıllı saat ve telefon" section of the Turkish guide ([docs/README.tr.md](../README.tr.md)) and
-checked against `alice/app/phone.py`, `alice/app/phone_apk.py`, `alice/app/call.py`, `alice/core/rules.py` and
+checked against `alice/app/phone.py`, `android/app/src/main/java/com/hayatexe/alice/Updater.java`, `alice/app/call.py`, `alice/core/rules.py` and
 `.github/workflows/android.yml`. The phone app's interface is in Turkish; names are given with their meaning.
 
 ## Smartwatch
@@ -31,8 +31,8 @@ With watch data:
 1. On the computer, open **Connections → Phone and devices → ALICE on your phone** (or run `alice phone`). A QR code and an address
    appear.
 2. Scan the QR code with the phone's camera. The phone and the computer must be on the same Wi-Fi. If the app isn't
-   installed yet, the page opens in the browser: **Daha fazla (More) → Install the Android app** downloads the APK
-   from the computer. Android asks for the "unknown sources" permission once.
+   installed yet, the page opens in the browser: **Daha fazla (More) → Install the Android app** downloads `ALICE.apk`
+   from the latest GitHub release. Android asks for the "unknown sources" permission once.
 3. Open the app and scan the QR code again (or choose "open with ALICE" when the camera reads it).
 
 The app has five tabs:
@@ -99,11 +99,19 @@ plain HTTP, so calls work in the Android app.
 
 ## Updates
 
-The interface itself comes from the computer, so most changes reach the phone without installing anything. When the
-app itself changes, GitHub builds the APK on a change under `android/` and puts it on the `android-apk` branch; ALICE
-on the computer fetches that branch every half hour, and the app on the phone asks every few hours (or when opened)
-and installs the new version itself. On Android 12 and later it installs without asking; the first time, the
-"install apps from this source" permission is asked once. To check by hand: **More → App**.
+The app updates itself from GitHub Releases, without the computer: it reads the latest **published** release (never a
+draft or a pre-release), compares its build number (`ALICE.apk.json`) with its own, downloads `ALICE.apk` straight
+from GitHub, checks its SHA-256 against `ALICE.apk.sha256` (and GitHub's own checksum) and installs it with Android's
+package installer. It looks when it starts and once a day; a failure is kept with its reason and shown once, and the
+next look is the next day (no retry loop). **More → App** shows the current and the new version, the size, a link to
+the release notes, the download's progress or the error, a button to update or try again, and the update log. On
+Android 12 and later it installs without asking; the first time, the "install apps from this source" permission is
+asked once (the button opens that setting). The screens are inside the app, so they update with it; ALICE on the
+computer updates on its own, and says through its hello (`min_app_version`) when it needs a newer app.
+
+The release workflow (`.github/workflows/android.yml`) attaches `ALICE.apk`, `ALICE.apk.sha256` and `ALICE.apk.json`
+to every published `vX.Y.Z` release. It still writes the `android-apk` branch for apps from before this change, which
+read it, so they reach the first app that updates itself from Releases. The computer no longer serves the APK.
 
 Android updates an app only with a version signed by the same key. The key lives in GitHub under Settings → Secrets and
 variables → Actions: `ALICE_KEYSTORE_B64` (base64 .jks) and `ALICE_KEYSTORE_PASSWORD`, plus `ALICE_KEY_ALIAS` if the

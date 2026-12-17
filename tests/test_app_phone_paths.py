@@ -98,7 +98,7 @@ def test_relay_host_is_allowed_and_addresses_carry_the_token(monkeypatch):
     ps = _server(monkeypatch, relay_host="relay.example.com", store=FakeStore())
     tok = ps.state.token
     assert ps.state.allowed_hosts == {"127.0.0.1", "localhost", "10.0.0.7", "relay.example.com"}
-    assert ps.app_url == f"http://10.0.0.7:8765/api/phone/app.apk?t={tok}"
+    assert ps.app_url == "https://github.com/Viox-Development/alice-agent/releases/latest/download/ALICE.apk"
     assert ps.projects_url == f"http://10.0.0.7:8765/?t={tok}#projects"
     ps.stop()
 
