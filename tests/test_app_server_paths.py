@@ -973,6 +973,16 @@ def test_thinking_and_effort_are_set_one_axis_at_a_time(app):
     assert state.chat.router.thinking_overrides["brain"] == "default"
 
 
+def test_model_settings_endpoint_sets_by_hand_and_refuses_bad_values(app):
+    """#1227: POST /api/model/settings is "Set by hand"; a bad value is a 400 and nothing is written."""
+    state, client = app
+    state.chat.router.role_overrides["brain"] = ["a:m"]
+    assert client.post("/api/model/settings", json={"settings": "context"}).status_code == 400
+    assert client.post("/api/model/settings", json={"settings": {"context": 10}}).status_code == 400
+    r = client.post("/api/model/settings", json={"settings": {"context": 65536, "vision": False}})
+    assert r.status_code == 200 and r.json()["model_info"]["set"] == {"context": 65536, "vision": False}
+
+
 # -- chats on disk --------------------------------------------------------------------------------------------------
 
 

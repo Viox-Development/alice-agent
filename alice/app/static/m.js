@@ -498,9 +498,77 @@ async function thinkSheet() {
   const opts = [...(S.status.thinking_kind === "none" ? [] : thinkOpts()), ["ultracode",
     "Ultracode · " + (S.status.ultracode ? _("On") : _("Off")),
     _("For big jobs ALICE writes workflows: many agents work in parallel and check each other, at any effort. Uses a lot of quota; on until ALICE restarts")]];
+  opts.push(["detect", _("Detect again"), _("Look at this model's thinking setting again")],
+    ["byhand", _("Set by hand"), _("When ALICE got this model wrong")]);
   const v = await pickSheet(_("Effort"), note, opts, S.status.thinking_effective || S.status.thinking);
   if (v === "ultracode") { applyStatus(await api("/api/ultracode", { on: !S.status.ultracode, sid: S.sid })); return; }
+  if (v === "detect") {
+    applyStatus(await api("/api/thinking/detect", { sid: S.sid }));
+    toast(_("Checking what this model supports…"));
+    return;
+  }
+  if (v === "byhand") return modelSettingsSheet();
   if (v) applyStatus(await api("/api/thinking", { level: v, sid: S.sid }));
+}
+// "Set by hand" (#1227): the chat's model's thinking style, context window, tools and vision, for when ALICE got
+// them wrong. Automatic goes back to what is detected; what is set is written as [models."provider:model"].
+const M_STYLES = [
+  ["", _("Automatic"), _("What ALICE detected")],
+  ["effort_none", _("Effort, none turns it off"), "reasoning_effort"],
+  ["template_toggle", _("Chat template switch"), "chat_template_kwargs.enable_thinking"],
+  ["thinking_type", _("Thinking type (DeepSeek, GLM)"), "thinking.type"],
+  ["effort_low", _("Effort only, always thinks"), "reasoning_effort"],
+  ["none", _("No thinking setting"), _("Send nothing")],
+];
+const M_INFO_SOURCE = {
+  "manual": _("set by you"), "server": _("read from the server"), "database": _("from ALICE's model table"),
+  "": _("the server's setting"),
+};
+async function saveModelSetting(key, value) {
+  const r = await api("/api/model/settings", { settings: { [key]: value }, sid: S.sid });
+  if (!r || r.ok === false) { toast((r && r.error) || _("could not save")); return false; }
+  applyStatus(r);
+  return true;
+}
+function numberSheet(title, sub, value, placeholder) {
+  return openSheet((c) => {
+    c.append(el("h3", "", title));
+    if (sub) c.appendChild(el("p", "sub", sub));
+    const inp = el("input", "at-field");
+    inp.type = "number"; inp.inputMode = "numeric"; inp.min = 1024; inp.value = value || ""; inp.placeholder = placeholder;
+    inp.setAttribute("aria-label", title);
+    c.appendChild(inp);
+    const row = el("div", "btns");
+    row.append(btn("btn", _("Automatic"), () => closeSheet("")), btn("btn p", _("Save"), () => closeSheet(inp.value.trim() || "")));
+    c.appendChild(row);
+  });
+}
+async function modelSettingsSheet() {
+  const st = S.status, info = st.model_info || {}, own = info.set || {};
+  const yn = (b) => (b ? _("yes") : _("no"));
+  const now = (k, shown) => (k in own ? _("{value}, set by you", { value: shown })
+    : _("{value}, {source}", { value: shown, source: M_INFO_SOURCE[info[k + "_source"] || ""] || "" }));
+  const style = M_STYLES.find(([k]) => k === (st.thinking_style || "")) || M_STYLES[0];
+  const v = await pickSheet(_("Set by hand"), _("For when ALICE got this model wrong. Automatic goes back to what ALICE detects."), [
+    ["thinking", _("Thinking"), style[1]],
+    ["context", _("Context window"), now("context", _("{n} tokens", { n: (info.context || 0).toLocaleString(ALICE_LOCALE) }))],
+    ["tools", _("Tools"), now("tools", yn(info.tools))],
+    ["vision", _("Vision"), now("vision", yn(info.vision))],
+  ], null);
+  if (v === "thinking") {
+    const k = await pickSheet(_("How this model takes thinking"), "", M_STYLES, st.thinking_style || "");
+    if (k !== null && k !== undefined && await saveModelSetting("thinking_style", k)) toast(_("Saved"));
+  } else if (v === "context") {
+    const n = await numberSheet(_("Context window"), _("How many tokens this model takes"), own.context,
+      _("Automatic ({n} tokens)", { n: (info.context || 0).toLocaleString(ALICE_LOCALE) }));
+    if (n !== null && n !== undefined && await saveModelSetting("context", n === "" ? null : Number(n))) toast(_("Saved"));
+  } else if (v === "tools" || v === "vision") {
+    const cur = v in own ? String(own[v]) : "auto";
+    const k = await pickSheet(v === "tools" ? _("Tools") : _("Vision"), "", [
+      ["auto", _("Automatic ({value})", { value: yn(info[v]) }), _("What ALICE detected")],
+      ["true", _("Yes"), ""], ["false", _("No"), ""]], cur);
+    if (k && await saveModelSetting(v, k === "auto" ? null : k === "true")) toast(_("Saved"));
+  }
 }
 async function modelSheet(full) {
   const all = await api("/api/models/all" + (S.sid ? "?sid=" + encodeURIComponent(S.sid) : ""));  // this chat's pick

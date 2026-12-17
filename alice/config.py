@@ -1368,6 +1368,31 @@ def _set_config_value(section: str, key: str, value: Any) -> Path:
     return path
 
 
+def remove_config_value(section: str, key: str) -> bool:
+    """Delete `key` from [section] in ~/.alice/config.toml; the section stays. False if it was not there."""
+    with _WRITE_LOCK:
+        path = alice_home() / "config.toml"
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except OSError:
+            return False
+        sec = _section_header(text, section)
+        if not sec:
+            return False
+        nxt = re.search(r"(?m)^\[", text[sec.end():])
+        end = sec.end() + (nxt.start() if nxt else len(text) - sec.end())
+        body = text[sec.end():end]
+        m = re.compile(rf"(?m)^[ \t]*{re.escape(key)}[ \t]*=").search(body)
+        if not m:
+            return False
+        stop = _value_end(body, m.start())
+        if body[stop:stop + 1] == "\n":
+            stop += 1
+        body = body[:m.start()] + body[stop:]
+        path.write_text(text[:sec.end()] + body + text[end:], encoding="utf-8")
+        return True
+
+
 def remove_config_section(section: str) -> bool:
     """Delete [section] block from ~/.alice/config.toml (up to next section header). False if not found."""
     path = alice_home() / "config.toml"
