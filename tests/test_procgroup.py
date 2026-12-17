@@ -56,6 +56,12 @@ def test_a_child_that_cannot_resume_is_killed(monkeypatch):
     assert killed == [1]
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="ntdll is Windows-only")
+def test_a_failed_resume_status_raises():
+    with pytest.raises(OSError, match="NtResumeProcess failed"):
+        procgroup._resume(0)  # an invalid handle: STATUS_INVALID_HANDLE, not a silent success
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Job Objects are Windows-only")
 def test_real_child_is_in_the_job_and_runs(tmp_path):
     import ctypes

@@ -90,7 +90,11 @@ def job() -> int | None:
 def _resume(handle: int) -> None:
     import ctypes
 
-    ctypes.WinDLL("ntdll").NtResumeProcess(ctypes.c_void_p(handle))
+    resume = ctypes.WinDLL("ntdll").NtResumeProcess
+    resume.restype = ctypes.c_long  # NTSTATUS: ctypes raises nothing on failure, so it is checked here
+    status = resume(ctypes.c_void_p(handle))
+    if status < 0:
+        raise OSError(f"NtResumeProcess failed: 0x{status & 0xFFFFFFFF:08X}")
 
 
 def adopt(proc: subprocess.Popen) -> bool:
