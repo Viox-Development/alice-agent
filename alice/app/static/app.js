@@ -1267,15 +1267,19 @@ const HIST = { items: [], shown: HISTORY_WINDOW, more: false };
 // Where the drawn part starts: back to the user message that opens the turn when it is close, so a turn isn't cut.
 function historyStart(items, shown) {
   let start = Math.max(0, items.length - shown);
-  for (let i = start; i > 0 && start - i < 40; i--) {
+  for (let i = start; i >= 0 && start - i < 40; i--) {
     if (items[i].type === "user") return i;
   }
   return start;
 }
 function earlierButton(hidden) {
   const b = el("button", "hist-earlier", _("Load earlier messages ({n})", { n: hidden }));
-  b.addEventListener("click", () => {
+  b.addEventListener("click", async () => {
     if (S.busy) { toast(_("Wait until the reply finishes")); return; }  // a redraw would drop the running rows
+    // Fetched again: messages sent and answered since the chat was drawn are only on the page, not in HIST.items.
+    const fresh = await api("/api/history");
+    if (Array.isArray(fresh)) HIST.items = fresh;
+    if (S.busy) { toast(_("Wait until the reply finishes")); return; }
     const fromBottom = scroller.scrollHeight - scroller.scrollTop;
     HIST.shown += HISTORY_WINDOW;
     HIST.more = true;  // a flag, not an argument: duet.js wraps renderHistory(items)

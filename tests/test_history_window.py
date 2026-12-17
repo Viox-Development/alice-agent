@@ -66,6 +66,8 @@ function collapseSteps() {}
 function toBottom() { scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight; }
 function updateJump() {}
 function toast(t) { calls.push(["toast", t]); }
+let served = null;  // what /api/history answers; null: the chat as it was drawn
+async function api(path) { calls.push(["api", path]); return served; }
 global.setTimeout = (fn) => fn();
 function chat(turns, tools) {  // turns of: a user message, `tools` tool rows, a reply
   const out = [];
@@ -86,7 +88,8 @@ def _run(tmp_path: Path, main: str) -> dict:
     code = "\n".join([_STUBS, _const(src, "HISTORY_WINDOW"), _const(src, "HIST"), _function(src, "historyStart"),
                       _function(src, "earlierButton"), _function(src, "renderHistory")])
     js = tmp_path / "case.js"
-    js.write_text(code + "\nconst out = {};\n" + main + "\nconsole.log(JSON.stringify({ ...out, calls }));\n",
+    js.write_text(code + "\nconst out = {};\n(async () => {\n" + main
+                  + "\nconsole.log(JSON.stringify({ ...out, calls }));\n})().catch((e) => { console.error(e); process.exit(1); });\n",
                   encoding="utf-8")
     p = subprocess.run(["node", str(js)], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert p.returncode == 0, p.stderr[-1500:]
@@ -129,10 +132,10 @@ def test_load_earlier_draws_more_and_keeps_the_reader_in_place(tmp_path):
 renderHistory(chat(100, 3));
 scroller.scrollTop = 4000;  // reading somewhere in the middle
 const fromBottom = scroller.scrollHeight - scroller.scrollTop;
-button().handlers.click();
+await button().handlers.click();
 out.rows = rows.filter((x) => !x.tag).length; out.label = button().textContent;
 out.kept = scroller.scrollHeight - scroller.scrollTop === fromBottom;
-for (let i = 0; i < 5; i++) if (button()) button().handlers.click();
+for (let i = 0; i < 5; i++) if (button()) await button().handlers.click();
 out.all = rows.filter((x) => !x.tag).length; out.left = !!button();
 renderHistory(chat(100, 3));  // another chat (or the same one reloaded) starts from the last items again
 out.again = rows.filter((x) => !x.tag).length;
@@ -149,11 +152,38 @@ def test_load_earlier_waits_while_alice_is_working(tmp_path):
     out = _run(tmp_path, """
 renderHistory(chat(100, 3));
 S.busy = true;
-button().handlers.click();
+await button().handlers.click();
 out.rows = rows.filter((x) => !x.tag).length;
 """)
     assert out["rows"] == 120
     assert ["toast", "Wait until the reply finishes"] in out["calls"]
+
+
+@needs_node
+def test_load_earlier_keeps_messages_sent_since_the_chat_was_drawn(tmp_path):
+    out = _run(tmp_path, """
+const drawn = chat(100, 3);
+renderHistory(drawn);
+addUser("new question"); addAiStatic("new answer");  // live rows: on the page, not in the drawn history
+served = [...drawn, { type: "user", text: "new question" }, { type: "assistant", text: "new answer" }];
+await button().handlers.click();
+const last = rows[rows.length - 1];
+out.last = last.ai; out.rows = rows.filter((x) => !x.tag).length;
+""")
+    assert ["api", "/api/history"] in out["calls"]
+    assert out["last"] == "new answer"
+    assert out["rows"] == 242  # the last 240 of 502 items start at 262, counted back to u52's message at 260
+
+
+@needs_node
+def test_the_first_item_can_open_the_drawn_part(tmp_path):
+    out = _run(tmp_path, """
+const items = [{ type: "user", text: "u0" }];
+for (let k = 0; k < 124; k++) items.push({ type: "tool", name: "t" + k });
+renderHistory(items);
+out.first = firstText(); out.button = !!button();
+""")
+    assert (out["first"], out["button"]) == ("u0", False)
 
 
 def test_duet_wrappers_keep_the_one_argument_renderhistory():
