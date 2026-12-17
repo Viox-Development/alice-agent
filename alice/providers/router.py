@@ -36,7 +36,7 @@ from urllib.parse import urlsplit
 from alice.config import Config, ProviderConfig, alice_home
 from alice.i18n import _
 from alice.notes import Note
-from alice.mediatype import fix_messages, is_type_mismatch
+from alice.mediatype import fit_messages, fix_messages, is_size_error, is_type_mismatch
 from alice.providers import context, menu, ranking, reasoning_caps, thinking
 from alice.providers.anthropic_api import THINKING_KEY
 from alice.providers.chatgpt import make_client
@@ -1138,8 +1138,11 @@ class Router:
         return context.context_limit(pc.max_input_tokens if pc else 32000, model, self.size_limit.get(ref))
 
     def first_available(self, role: str) -> str | None:
+        # The model picked for this chat counts even while it cools down, as in chat(): otherwise a vision check
+        # could look at a fallback (e.g. a local model without vision) instead of the model that will answer.
+        chosen = set(self.role_overrides.get(role) or [])
         for ref in self.chain(role):
-            if self.available(ref)[0]:
+            if self.available(ref, pinned=ref in chosen)[0]:
                 return ref
         return None
 
@@ -1194,7 +1197,12 @@ class Router:
                                   f"~{self.size_limit[ref]}")
                     continue
                 vision = pc.supports_vision(model) and ref not in self.no_vision
-                msgs = clean_messages(fix_messages(messages) if vision else strip_images(messages),
+                if not vision and _has_images(messages):
+                    # Say why pictures were left out: a whole day of "I can't see it" went unexplained (#1211).
+                    why = ("rejected an image earlier this session" if ref in self.no_vision
+                           else "not in vision_models")
+                    self._log(f"{role} {ref}: images dropped ({why})")
+                msgs = clean_messages(fit_messages(fix_messages(messages)) if vision else strip_images(messages),
                                       gemini=is_gemini(pc), claude=pc.kind == "anthropic")
                 client = self.client(p)
                 # If the model lacks the selected level, use the nearest supported one (survives a model switch).
@@ -1409,6 +1417,10 @@ class Router:
         if e.kind == "bad_request" and images and is_type_mismatch(low):
             # "specified using the image/png media type, but the image appears to be a image/jpeg image": the model
             # can see, only the label was wrong (#966). That is no reason to drop every picture of the session.
+            return
+        if e.kind == "bad_request" and images and is_size_error(low):
+            # "At least one of the image dimensions exceed max allowed size: 8000 pixels": the model can see, the
+            # picture was too big. Marking it blind dropped every later picture of the session (#1211).
             return
         if e.kind == "bad_request" and images and any(w in low for w in ("image", "vision", "multimodal", "modality")):
             # A model believed to support images rejected one: don't send it images this session, move to the next.

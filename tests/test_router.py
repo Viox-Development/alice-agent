@@ -282,6 +282,62 @@ def test_a_wrong_picture_label_is_fixed_and_does_not_cost_the_model_its_vision()
     assert isinstance(b.calls[0]["messages"][-1]["content"], list)  # b got the picture, not a "skipped" note
 
 
+def test_too_big_picture_is_fitted_and_never_blinds_the_model():
+    """#1211: a 40x9000 screenshot got "image dimensions exceed max allowed size: 8000 pixels" from Claude; the router
+    took that for "can't see" and dropped every picture of the session. Now pictures are fitted before sending, and a
+    size error no longer marks the model blind."""
+    import base64
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 9000), "white").save(buf, format="PNG")
+    tall = base64.b64encode(buf.getvalue()).decode()
+    cfg = make_config({"vision": ["a:m", "b:m"]}, providers={
+        "a": {"base_url": "http://a", "api_key_env": "", "vision_models": ["*"]},
+        "b": {"base_url": "http://b", "api_key_env": "", "vision_models": ["*"]},
+    })
+    too_big = ProviderError("bad_request", "messages.0.content.2.image.source.base64.data: At least one of the image "
+                                           "dimensions exceed max allowed size: 8000 pixels", 400)
+    a = FakeProvider("a", [too_big, "a saw it"])
+    b = FakeProvider("b", ["b saw it"])
+    r = router_with(cfg, {"a": a, "b": b})
+    img = [{"role": "user", "content": [{"type": "text", "text": "what is this"},
+                                         {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{tall}"}}]}]
+    assert r.chat("vision", img).text == "b saw it"
+    sent = a.calls[0]["messages"][-1]["content"][1]["image_url"]["url"]
+    with Image.open(io.BytesIO(base64.b64decode(sent.partition(",")[2]))) as im:
+        assert max(im.size) <= 8000  # fitted before it was sent
+    assert img[0]["content"][1]["image_url"]["url"].endswith(tall)  # the history is not rewritten
+    assert "a:m" not in r.no_vision and r.supports_vision("a:m")
+    assert r.chat("vision", img).text == "a saw it"  # the next picture still goes to a, as a picture
+    assert isinstance(a.calls[1]["messages"][-1]["content"], list)
+
+
+def test_vision_check_follows_the_model_picked_for_the_chat():
+    # #1211: the global brain was a local model without vision while the chat ran on Claude.
+    cfg = make_config({"brain": ["local:m"]}, providers={
+        "local": {"base_url": "http://l", "api_key_env": "", "vision_models": []},
+        "c": {"base_url": "http://c", "api_key_env": "", "vision_models": ["claude-*"]},
+    })
+    r = router_with(cfg, {"local": FakeProvider("local", []), "c": FakeProvider("c", [])})
+    assert not r.supports_vision(r.first_available("brain") or "")
+    r.role_overrides["brain"] = ["c:claude-x"]
+    r.cooldown_until["c:claude-x"] = 10**12  # cooling down: still the model that answers this chat
+    assert r.first_available("brain") == "c:claude-x" and r.supports_vision("c:claude-x")
+
+
+def test_dropped_pictures_are_logged_with_the_reason(tmp_path):
+    cfg = make_config({"brain": ["a:m"]}, providers={
+        "a": {"base_url": "http://a", "api_key_env": "", "vision_models": []}})
+    r = router_with(cfg, {"a": FakeProvider("a", ["ok"])})
+    r.log_path = tmp_path / "providers.log"
+    img = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]}]
+    r.chat("brain", img)
+    assert "a:m: images dropped (not in vision_models)" in r.log_path.read_text(encoding="utf-8")
+
+
 def test_hidden_models_and_providers_leave_auto_chain_but_pin_still_works():
     cfg = make_config({"brain": ["a:m1", "a:m2", "b:m3"]}, auto_models=False, hidden_models=["a:m1"])
     r = router_with(cfg, {"a": FakeProvider("a", []), "b": FakeProvider("b", [])}, auto_cache={})
