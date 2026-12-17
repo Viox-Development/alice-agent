@@ -2170,9 +2170,13 @@ details > summary::marker { color: var(--faint); }
 #wfbar .pb-next { flex: none; }
 @media (prefers-reduced-motion: reduce) { .wf .prp-dot.pending, #wfbar .spark { animation: none; }{ }}{
 }
-/* ALICE's emoji reactions on a user message (react tool) */
-.turn-user .reacts { display: flex; justify-content: flex-end; gap: 4px; margin-top: 4px; }
-.turn-user .reacts .react { font-size: 14px; line-height: 1; padding: 3px 7px; border-radius: 999px; background: var(--panel, rgba(127, 127, 127, .14)); border: 1px solid var(--line, rgba(127, 127, 127, .25)); }
+/* ALICE's emoji reactions on a user message (react tool): one pill on the bubble's bottom-left corner, like Messages.
+   Absolute, so adding or taking off 👀 never moves the chat. */
+.turn-user .bubble, .turn-user [data-row-bubble], .u { position: relative; }
+.reacts { position: absolute; left: -6px; bottom: -12px; display: flex; gap: 2px; padding: 2px 5px; border-radius: 999px; z-index: 1;
+  background: var(--panel, Canvas); border: 1px solid var(--line, rgba(127, 127, 127, .3)); box-shadow: 0 1px 3px rgba(0, 0, 0, .18);
+  font-size: 13px; line-height: 1.2; white-space: nowrap; pointer-events: none; }
+.reacts .react { font-size: inherit; line-height: inherit; }
 /* Settings > Account */
 .acct-in { min-width: 260px; }
 
