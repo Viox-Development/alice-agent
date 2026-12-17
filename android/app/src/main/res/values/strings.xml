@@ -112,4 +112,9 @@
     <string name="account_open">Open ALICE</string>
     <string name="account_unreachable">The computer couldn\'t be reached through your ALICE account. Is it on, with \"Let my other devices use this PC\" on?</string>
     <string name="account_fingerprint">Account fingerprint</string>
+    <string name="file_bad">The file didn\'t arrive whole. Try again.</string>
+    <string name="file_save_failed">Couldn\'t write it to Downloads.</string>
+    <string name="file_need_storage">Allow storage access, then tap Download again.</string>
+    <string name="file_open_failed">Couldn\'t open the file.</string>
+    <string name="file_no_app">No app on this phone opens this kind of file. Download it instead.</string>
 </resources>

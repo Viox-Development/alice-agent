@@ -72,6 +72,33 @@ async function shotReacted(page, name, phone) {
   await page.screenshot({ path: join(out, `${name}.jpg`), type: "jpeg", quality: 80 });
 }
 
+// The files ALICE sent, on the phone (#1206): a picture with its preview and an HTML page as cards in the chat (Open and
+// Download apart), then the picture full screen in the app. ui_shots_server.py lists the two files in Create.
+async function shotFiles(page, name) {
+  await page.keyboard.press("Escape");
+  const n = await page.evaluate(async () => {
+    document.querySelectorAll("#msgs .d-files, .d-fview").forEach((x) => x.remove());
+    const rows = await api("/api/created");
+    const files = (Array.isArray(rows) ? rows : []).filter((r) => /^(karsilastirma\.html|onizleme\.png)$/.test(r.name))
+      .map((r) => ({ path: r.path, name: r.name, size: r.size }));
+    addNode(dmFileCards(files));
+    return files.length;
+  });
+  if (n !== 2) errors.push(`${name}: expected 2 sent files from /api/created, got ${n}`);
+  await page.waitForFunction(() => { const i = document.querySelector("#msgs .d-file-pic img"); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 15000 });
+  const cards = await page.evaluate(() => [...document.querySelectorAll("#msgs .d-file")].map((c) => !!c.querySelector(".d-file-open") && !!c.querySelector(".d-file-dl")));
+  if (cards.length !== 2 || cards.some((ok) => !ok)) errors.push(`${name}: a file card lacks its Open or Download button: ${JSON.stringify(cards)}`);
+  await (await page.$("#msgs .d-files")).scrollIntoViewIfNeeded();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(out, `${name}.jpg`), type: "jpeg", quality: 80 });
+  await page.click("#msgs .d-file-pic");
+  await page.waitForFunction(() => { const i = document.querySelector(".d-fview img"); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 15000 });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(out, `${name}-viewer.jpg`), type: "jpeg", quality: 80 });
+  await page.evaluate(() => { const b = document.querySelector(".d-fview .dmc-ib"); if (b) b.click(); });
+  await page.waitForTimeout(300);
+}
+
 async function desktop() {
   // bypassCSP: the pictures check the look, not the CSP; the page's script-src 'self' can refuse Playwright's polling
   // in waitForFunction and skip every desktop picture (#1173)
@@ -145,6 +172,7 @@ async function phone() {
       await page.waitForTimeout(500);
       await shotReacted(page, `phone-${theme}-reactions`, true);
     } catch (e) { errors.push(`phone ${theme} reactions: ${e.message}`); }
+    try { await shotFiles(page, `phone-${theme}-files`); } catch (e) { errors.push(`phone ${theme} files: ${e.message}`); }
   }
   // the computer's Settings pages on the phone (More → Settings, m-settings.js), in the light theme only: the dark one is
   // the same pages in the colours already seen above, and the log carries every picture

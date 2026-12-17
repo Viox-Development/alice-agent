@@ -20,6 +20,8 @@
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <!-- When ALICE calls: a full-screen incoming call on the lock screen -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- Saving a file ALICE sent to Downloads: only Android 8-9 need this (later ones use MediaStore) -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
 
     <queries>
         <intent>
@@ -88,6 +90,17 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Passing the personal assistant's approval requests and alerts from the computer to the phone right away" />
         </service>
+
+        <!-- A file ALICE sent, opened in the phone's viewer or browser (SharedFiles.open): read-only, per opening -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/shared_files" />
+        </provider>
 
         <receiver android:name=".ActionReceiver" android:exported="false" />
         <receiver android:name=".UpdateReceiver" android:exported="false" />

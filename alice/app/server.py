@@ -619,6 +619,64 @@ def sent_path(path: str, allowed: set[str]) -> Path | None:
     return Path(known) if known is not None else None
 
 
+FILE_LINK_TTL = 10 * 60  # seconds a signed /api/file_get link works (#1206)
+FILE_GET_MAX = 50 * 1024 * 1024
+# A sent file opened inline (HTML, SVG) runs in an opaque origin: its scripts can't read the page's cookie or call the
+# API with it (requests from it carry "Origin: null", which _origin_ok refuses).
+FILE_INLINE_CSP = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals"
+
+
+def file_sig(path: str, exp: int, secret: str) -> str:
+    """The signature of a short-lived link to one sent file (#1206): bound to the path and the expiry, keyed with the
+    server's token, so a new token (alice phone --new) ends every link."""
+    import hmac
+
+    msg = f"file_get\0{path}\0{exp}".encode()
+    return hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()[:40]
+
+
+def file_link(path: str, secret: str, now: float | None = None) -> dict[str, Any]:
+    """A short-lived address of a sent file that works without the key header: the phone hands it to its browser or
+    a viewer (LAN or relay), which can't send X-Alice-Token."""
+    from urllib.parse import urlencode
+
+    exp = int((now if now is not None else time.time()) + FILE_LINK_TTL)
+    q = urlencode({"path": path, "e": exp, "k": file_sig(path, exp, secret)})
+    return {"ok": True, "url": "/api/file_get?" + q, "expires": exp}
+
+
+def file_link_ok(path: str, exp: str, sig: str, secret: str, now: float | None = None) -> bool:
+    import hmac
+
+    try:
+        e = int(exp)
+    except ValueError:
+        return False
+    t = now if now is not None else time.time()
+    if e < t or e > t + FILE_LINK_TTL + 60:
+        return False
+    return hmac.compare_digest(file_sig(path, e, secret), sig or "")
+
+
+def file_get_headers(f: Path, inline: bool) -> tuple[str, dict[str, str]]:
+    """Content type and headers of a sent file: attachment (a real download) unless shown inline; inline HTML/SVG is
+    sandboxed (FILE_INLINE_CSP)."""
+    import mimetypes
+    from urllib.parse import quote
+
+    mime = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+    if f.suffix.lower() in (".html", ".htm"):
+        mime = "text/html"
+    if mime.startswith("text/") and "charset" not in mime:
+        mime += "; charset=utf-8"
+    ascii_name = re.sub(r'[^A-Za-z0-9._ -]+', "_", f.name) or "file"
+    disp = "inline" if inline else "attachment"
+    extra = {"Content-Disposition": f"{disp}; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(f.name)}"}
+    if inline:
+        extra["Content-Security-Policy"] = FILE_INLINE_CSP
+    return mime, extra
+
+
 def connect_new(name: str) -> dict[str, Any]:
     """Services → Add a service (#1158, item 7: it was a command line): an empty definition in
     ~/.alice/connect, opened in the editor. One that is already there is opened, never written over."""
@@ -3593,6 +3651,25 @@ def make_handler(state: AppState):
             except OSError:
                 pass  # the client went away: nothing to answer
 
+        def _file_get(self, q: dict[str, list[str]], signed: bool = False) -> None:
+            """The bytes of a file ALICE sent with send_file (the phone saves or shows it: it can't open the computer's
+            folder). Only that list, as for Preview and Open. signed: reached with a /api/file_link signature instead
+            of the key; it must match this path and not be expired. ?inline=1 shows it (sandboxed) instead of a
+            download (Content-Disposition: attachment)."""
+            from alice.tools.meta import SENT_FILES
+
+            raw = str((q.get("path") or [""])[0])
+            if signed and not file_link_ok(raw, str((q.get("e") or [""])[0]), str((q.get("k") or [""])[0]),
+                                           state.token):
+                return self._deny()
+            f = sent_path(raw, SENT_FILES)
+            if f is None or not f.is_file():
+                return self._json({"ok": False, "error": _("file not found")}, 404)
+            if f.stat().st_size > FILE_GET_MAX:
+                return self._json({"ok": False, "error": _("the file is too big")}, 413)
+            mime, extra = file_get_headers(f, (q.get("inline") or [""])[0] == "1")
+            return self._send(200, f.read_bytes(), mime, extra)
+
         def _preview(self, path: str) -> None:
             """/preview/<preview key>/<project>/<path>: serve the site in the project folder in sandbox."""
             from urllib.parse import unquote
@@ -3734,6 +3811,9 @@ def make_handler(state: AppState):
                 if name not in STATIC_FILES:
                     return self._send(404, b"not found", "text/plain")
                 return self._static(name, STATIC_FILES[name])
+            if u.path == "/api/file_get" and "k" in q and not self._token_ok(q):
+                # a signed short-lived link (/api/file_link) instead of the key: the phone's browser or viewer
+                return self._file_get(q, signed=True)
             if not self._token_ok(q):
                 return self._deny()
             if u.path == "/api/events":
@@ -3960,21 +4040,16 @@ def make_handler(state: AppState):
 
                 return self._json(file_preview(str((q.get("path") or [""])[0]), SENT_FILES))
             if u.path == "/api/file_get":
-                # The bytes of a file ALICE sent with send_file (the phone saves or shows it: it can't open the
-                # computer's folder). Only that list, as for Preview and Open.
-                import mimetypes
-                from urllib.parse import quote
-
+                return self._file_get(q)
+            if u.path == "/api/file_link":
+                # A short-lived address of a sent file for the phone's browser or viewer (#1206): they can't send
+                # the key header. Only files on the list, as for file_get.
                 from alice.tools.meta import SENT_FILES
 
                 f = sent_path(str((q.get("path") or [""])[0]), SENT_FILES)
                 if f is None or not f.is_file():
                     return self._json({"ok": False, "error": _("file not found")}, 404)
-                if f.stat().st_size > 50 * 1024 * 1024:
-                    return self._json({"ok": False, "error": _("the file is too big")}, 413)
-                mime = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
-                return self._send(200, f.read_bytes(), mime,
-                                  {"Content-Disposition": "attachment; filename*=UTF-8''" + quote(f.name)})
+                return self._json(file_link(str((q.get("path") or [""])[0]), state.token))
             if u.path == "/api/files":
                 from alice.mentions import complete_paths
 

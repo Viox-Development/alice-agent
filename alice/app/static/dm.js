@@ -804,48 +804,195 @@ const DM_FILE_KIND = [
   [/\.(xlsx?|csv|tsv|ods)$/i, () => _("Spreadsheets"), "aqua"], [/\.(md|markdown|txt|log)$/i, () => _("text"), "gray"],
   [/\.(zip|7z|rar|tar|gz)$/i, () => _("archive"), "yellow"], [/\.(mp3|wav|ogg|flac|mp4|mkv|webm)$/i, () => _("media"), "pink"]];
 function dmSize(n) { return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`; }
+const DM_PIC = /\.(png|jpe?g|gif|webp|bmp)$/i;
+// The Android app's WebView has no downloads, no new windows and no share sheet (#1206: Download did nothing there).
+// Newer apps save and open files themselves (AliceNative.saveFile / openFile, bytes as base64); the bridge carries
+// at most this much (base64 through the JS bridge is copied a few times: kept well under a small phone's heap).
+const DM_NATIVE_MAX = 20 * 1048576;
+function dmNativeHas(fn) { try { return !!(NATIVE && typeof NATIVE[fn] === "function"); } catch (e) { return false; } }
 async function dmFileBlob(f) {
   const r = await fetch("/api/file_get?path=" + encodeURIComponent(f.path), { headers: { "X-Alice-Token": TOKEN } });
-  if (!r.ok) throw new Error(String(r.status));
+  if (!r.ok) throw new Error(r.status === 404 ? _("the file is no longer on the computer") : r.status === 413 ? _("the file is too big") : String(r.status));
   return r.blob();
 }
+function dmB64(blob) {
+  return new Promise((ok, no) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result).slice(String(r.result).indexOf(",") + 1));
+    r.onerror = () => no(r.error || new Error("read"));
+    r.readAsDataURL(blob);
+  });
+}
+// A short-lived signed address of the file (/api/file_link): the phone's browser or viewer opens it without the key.
+async function dmFileLink(f, inline) {
+  const r = await api("/api/file_link?path=" + encodeURIComponent(f.path));
+  if (!r || r.ok === false || !r.url) throw new Error((r && r.error) || _("could not get the file"));
+  return new URL(r.url + (inline ? "&inline=1" : ""), location.href).href;
+}
+async function dmNativeBytes(f) {
+  const b = await dmFileBlob(f);
+  if (b.size > DM_NATIVE_MAX) throw new Error(_("the file is too big"));
+  return [b.type || "application/octet-stream", await dmB64(b)];
+}
+function dmFileFailed(f, e) {
+  toast(_("Could not save {name}: {why}", { name: f.name, why: (e && e.message) || _("could not get the file") }));
+}
+// an app too old to save files: say so, and how to get the new one
+function dmOldApp() {
+  toast(_("This version of the phone app can't save files. Update it in More → App."),
+    dmNativeHas("checkUpdate") ? { label: _("Update"), run: () => { try { NATIVE.checkUpdate(); } catch (e) { /* yok */ } } } : null);
+}
+/* Save: the Android app writes it to Downloads; a browser offers the share sheet when it takes files, otherwise
+   downloads it (Content-Disposition: attachment). Every way ends in a toast: saved, or why not. */
 async function dmFileSave(f) {
   try {
-    const url = URL.createObjectURL(await dmFileBlob(f));
+    if (dmNativeHas("saveFile")) {
+      const [mime, b64] = await dmNativeBytes(f);
+      const err = NATIVE.saveFile(f.name, mime, b64);
+      if (err) throw new Error(err);
+      toast(_("Saved to Downloads"));
+      return;
+    }
+    if (NATIVE) { dmOldApp(); return; }
+    if (navigator.canShare && window.File) {
+      const b = await dmFileBlob(f);
+      const file = new File([b], f.name, { type: b.type || "application/octet-stream" });
+      if (navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], title: f.name }); return; } catch (e) {
+          if (e && e.name === "AbortError") return;  // the user closed the sheet
+          // not allowed (the tap was too long ago) or failed: a download instead
+        }
+      }
+    }
     const a = el("a");
-    a.href = url;
+    a.href = await dmFileLink(f, false);
     a.download = f.name;
+    a.rel = "noopener";
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-  } catch (e) { toast(_("could not get the file")); }
+    toast(_("Saved to Downloads"));
+  } catch (e) { dmFileFailed(f, e); }
+}
+/* Open: a picture over the screen in the app; anything else in the phone's own viewer (Android app: the file is handed
+   to the app that opens its type) or the browser (a signed link, LAN or relay). An older app shows HTML in the app. */
+async function dmFileOpen(f) {
+  if (DM_PIC.test(f.name)) { dmFileViewer(f); return; }
+  if (dmNativeHas("openFile")) {
+    try {
+      const [mime, b64] = await dmNativeBytes(f);
+      const err = NATIVE.openFile(f.name, mime, b64);
+      if (err) throw new Error(err);
+    } catch (e) { toast(_("Could not open {name}: {why}", { name: f.name, why: (e && e.message) || "" })); }
+    return;
+  }
+  if (NATIVE) {
+    if (/\.html?$/i.test(f.name)) { dmFileViewer(f); return; }
+    dmOldApp();
+    return;
+  }
+  const w = window.open("", "_blank");  // before any wait: a window opened later counts as a pop-up
+  try {
+    const url = await dmFileLink(f, true);
+    // pop-ups blocked: never navigate the app itself away; HTML in the in-app viewer, anything else saved
+    if (w) { w.opener = null; w.location.href = url; } else if (/\.html?$/i.test(f.name)) dmFileViewer(f, url);
+    else dmFileSave(f);
+  } catch (e) {
+    if (w) w.close();
+    toast(_("Could not open {name}: {why}", { name: f.name, why: (e && e.message) || "" }));
+  }
+}
+const DM_FV_IC = {
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  dl: '<path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/>',
+};
+function dmFvBtn(ic, label) {
+  const b = el("button", "dmc-ib");
+  b.type = "button";
+  b.setAttribute("aria-label", label);
+  b.innerHTML = `<svg class="dmc-i" viewBox="0 0 24 24" aria-hidden="true">${DM_FV_IC[ic]}</svg>`;
+  return b;
+}
+/* The in-app viewer: a picture, or an HTML page in a sandboxed frame (the server sends it with a sandbox CSP too). */
+function dmFileViewer(f, url) {
+  const v = el("div", "dmc-viewer d-fview");
+  v.setAttribute("role", "dialog");
+  v.setAttribute("aria-label", f.name);
+  const top = el("div", "dmc-viewer-top");
+  const close = dmFvBtn("x", _("Close"));
+  const save = dmFvBtn("dl", _("Download"));
+  top.append(close, el("b", "", f.name), save);
+  v.appendChild(top);
+  let blobUrl = "";
+  if (DM_PIC.test(f.name)) {
+    const img = el("img");
+    img.alt = f.name;
+    v.appendChild(img);
+    dmFileBlob(f).then((b) => { blobUrl = URL.createObjectURL(b); img.src = blobUrl; },
+      (e) => { toast(_("Could not open {name}: {why}", { name: f.name, why: e.message })); shut(); });
+    img.addEventListener("click", shut);
+  } else {
+    const fr = el("iframe", "d-fview-frame");
+    fr.setAttribute("sandbox", "allow-scripts allow-popups allow-popups-to-escape-sandbox");
+    fr.setAttribute("referrerpolicy", "no-referrer");
+    fr.title = f.name;
+    v.appendChild(fr);
+    (url ? Promise.resolve(url) : dmFileLink(f, true)).then((u) => { fr.src = u; },
+      (e) => { toast(_("Could not open {name}: {why}", { name: f.name, why: e.message })); shut(); });
+  }
+  document.body.appendChild(v);
+  requestAnimationFrame(() => v.classList.add("open"));
+  const prevBack = window.aliceBack;
+  // the Android back key closes the viewer first
+  window.aliceBack = () => { shut(); return true; };
+  function shut() {
+    if (!v.isConnected) return;
+    window.aliceBack = prevBack;
+    v.classList.remove("open");
+    document.removeEventListener("keydown", key);
+    setTimeout(() => { v.remove(); if (blobUrl) URL.revokeObjectURL(blobUrl); }, 200);
+  }
+  function key(e) { if (e.key === "Escape") shut(); }
+  document.addEventListener("keydown", key);
+  close.addEventListener("click", () => { haptic(); shut(); });
+  save.addEventListener("click", () => { haptic(); dmFileSave(f); });
+  v.addEventListener("click", (e) => { if (e.target === v) shut(); });
+  return v;
 }
 function dmFileCards(files) {
   const box = el("div", "d-files");
   for (const f of files || []) {
+    if (!f || !f.name) continue;
     let kind = _("file"), tint = "gray";
     for (const [rx, label, t] of DM_FILE_KIND) if (rx.test(f.name)) { kind = label(); tint = t; break; }
-    if (/\.(png|jpe?g|gif|webp|bmp)$/i.test(f.name)) {
+    if (DM_PIC.test(f.name)) {
       const pic = el("button", "d-file-pic");
-      pic.setAttribute("aria-label", f.name);
+      pic.type = "button";
+      pic.setAttribute("aria-label", _("Open") + ": " + f.name);
       const img = el("img");
       img.alt = f.name;
+      img.decoding = "async";
       pic.appendChild(img);
       dmFileBlob(f).then((b) => { img.src = URL.createObjectURL(b); }, () => pic.remove());
-      pic.addEventListener("click", () => img.src && window.open(img.src, "_blank"));
+      pic.addEventListener("click", () => { haptic(); dmFileViewer(f); });
       box.appendChild(pic);
     }
-    const card = el("button", "d-file");
-    card.setAttribute("aria-label", _("Download") + ": " + f.name);
+    const card = el("div", "d-file");
+    const open = el("button", "d-file-open");
+    open.type = "button";
+    open.setAttribute("aria-label", _("Open") + ": " + f.name);
     const tile = el("span", "d-file-tile", (f.name.split(".").pop() || "").slice(0, 4).toUpperCase());
     tile.dataset.tint = tint;
     const meta = el("span", "d-file-meta");
     meta.append(el("b", "", f.name), el("small", "", kind + " · " + dmSize(f.size || 0)));
-    const dl = el("span", "d-file-dl");
+    open.append(tile, meta);
+    open.addEventListener("click", () => { haptic(); dmFileOpen(f); });
+    const dl = el("button", "d-file-dl");
+    dl.type = "button";
+    dl.setAttribute("aria-label", _("Download") + ": " + f.name);
     dl.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v10m0 0-4-4m4 4 4-4M4 16h12"/></svg>';
-    card.append(tile, meta, dl);
-    card.addEventListener("click", () => dmFileSave(f));
+    dl.addEventListener("click", () => { haptic(); dmFileSave(f); });
+    card.append(open, dl);
     box.appendChild(card);
   }
   return box;

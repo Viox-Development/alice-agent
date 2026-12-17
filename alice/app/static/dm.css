@@ -502,8 +502,14 @@ body.dm #msgs .steps.run .steps-h .st-ic::after { content: ""; margin: 0; }
 body.dm .d-files { display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin: 8px 0 10px; }
 body.dm .d-file-pic { align-self: flex-start; padding: 0; border: 0; background: none; border-radius: 14px; overflow: hidden; }
 body.dm .d-file-pic img { display: block; max-width: 100%; max-height: 300px; border-radius: 14px; }
-body.dm .d-file { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border-radius: 14px; text-align: left;
-  border: .5px solid rgba(0, 0, 0, .12); background: transparent; color: inherit; font: inherit; }
+body.dm .d-file { display: flex; align-items: center; gap: 4px; width: 100%; padding: 0 4px 0 0; border-radius: 14px; text-align: left;
+  border: .5px solid rgba(0, 0, 0, .12); background: transparent; color: inherit; font: inherit; overflow: hidden; }
+body.dm .d-file-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px 4px 10px 12px; border: 0;
+  background: none; color: inherit; font: inherit; text-align: left; }
+body.dm .d-file-dl { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: none; color: inherit; }
+body.dm .d-file-open:active, body.dm .d-file-dl:active { background: rgba(127, 127, 127, .14); }
+/* the in-app viewer of a sent HTML page (dm.js dmFileViewer; the picture viewer is dm-create.css .dmc-viewer) */
+.d-fview .d-fview-frame { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; }
 :root[data-mode=dark] body.dm .d-file { border-color: rgba(255, 255, 255, .14); }
 body.dm .d-file-tile { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 9px; font-size: 10.5px; color: #fff; background: #8a8a8a; }
 body.dm .d-file-tile[data-tint=blue] { background: #2c7be5; } body.dm .d-file-tile[data-tint=red] { background: #d9534f; }
