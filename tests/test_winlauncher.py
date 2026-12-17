@@ -156,3 +156,17 @@ def test_the_restart_uses_a_current_launcher_or_the_real_python(monkeypatch, tmp
     core = SimpleNamespace(store=SimpleNamespace(add_event=lambda *a, **k: None))
     service.Core._restart_process(core)  # type: ignore[arg-type]
     assert seen == [str(tmp_path / "pythonw.exe")]  # the copy is stale for this Python (path() is None): real one
+
+
+def test_a_core_in_a_terminal_restarts_in_its_console(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from alice import updater
+    from alice.core import service
+
+    monkeypatch.setattr(service.sys, "executable", str(tmp_path / "python.exe"))
+    monkeypatch.setattr(winlauncher, "path", lambda role: tmp_path / "alice-core.exe")
+    seen = []
+    monkeypatch.setattr(updater, "restart", lambda argv, env=None, **k: seen.append(argv[0]))
+    service.Core._restart_process(SimpleNamespace(store=SimpleNamespace(add_event=lambda *a, **k: None)))  # type: ignore[arg-type]
+    assert seen == [str(tmp_path / "python.exe")]

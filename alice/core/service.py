@@ -786,8 +786,11 @@ class Core:
             pass  # already gone
         from alice import winlauncher
 
-        # alice-core.exe when it is current for this Python, else the real pythonw (never a stale copy)
-        exe = winlauncher.exe("core", winlauncher.real_python(sys.executable))
+        # A console-less core comes back as alice-core.exe when that is current for this Python, else as the real
+        # pythonw (never a stale copy); a core run in a terminal (python.exe) stays in its console.
+        exe = Path(sys.executable)
+        if exe.name.lower() in ("pythonw.exe", *runtime_launchers()):
+            exe = winlauncher.exe("core", winlauncher.real_python(exe))
         updater.restart([str(exe), "-m", "alice", *sys.argv[1:]], env=env)
 
     def _task_notify(self, title: str, body: str, severity: str = "info", kind: str = "task") -> None:
@@ -1004,6 +1007,12 @@ def run_tray(core: Core) -> bool:
 
 
 # ------------------------------------------------------ autostart
+def runtime_launchers() -> tuple[str, ...]:
+    from alice import runtime
+
+    return runtime.LAUNCHERS
+
+
 def start_detached(open_window: bool = False) -> bool:
     """Start the core in the background without a console (does nothing if it is already running).
     True if it was started. open_window: the core opens the app window as its child once the app is up (#1198)."""
