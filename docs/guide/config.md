@@ -36,6 +36,20 @@ min_confidence = 0.55        # reflex decisions below this go to the brain
 extra = { reasoning_effort = "low" }   # extra parameters added to the request
 ```
 
+ALICE finds out how each model's thinking is set by itself: from the provider's model list, from a model table that
+ships with ALICE (built from LiteLLM's, `scripts/update_model_caps.py`), from a few tiny test requests to a server on
+this machine, one you added, or a model you picked, and from the answers (a model that answers with reasoning is
+offered the switch; a setting the server rejects with a 400 is not sent to it again, also after a restart). When it gets
+a model wrong, say it in the same table; this wins over everything it detected:
+
+```toml
+[models."my-server:deepseek-reasoner"]
+thinking_style = "thinking_type"   # effort_none, effort_low, template_toggle, thinking_type, anthropic, llamacpp,
+                                   # openrouter, groq_qwen, or "none" for no thinking setting
+thinking_efforts = ["low", "high"] # the effort values it takes
+thinking_off = true                # thinking can be switched off
+```
+
 To add a new OpenAI-compatible provider, write `base_url`, `api_key_env`, `vision_models` and `max_input_tokens` under
 `[providers.<name>]`. Keys and providers can also be added from Connections → Model keys and accounts in the app
 ([keys.md](keys.md)).

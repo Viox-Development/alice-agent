@@ -158,6 +158,9 @@ def test_stream_callbacks_first_token_and_thinking():
     r = p.chat_stream("m", [], on_delta=text.append, on_reasoning=thoughts.append, on_first=lambda: firsts.append(1))
     assert firsts == [1] and thoughts == ["plan ", "more", "hidden"]
     assert r.text == "Merhaba" and text == ["Merhaba"]
+    assert r.reasoned  # the router learns from this that the model thinks (#1227)
+    plain = stream_of({"choices": [{"delta": {"content": "hi"}}]}).chat_stream("m", [], on_delta=lambda s: None)
+    assert not plain.reasoned
 
 
 def test_stream_announces_finished_calls_and_survives_a_bad_handler():
