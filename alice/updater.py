@@ -55,6 +55,7 @@ from typing import Any, Callable
 from alice import pkgupdate
 from alice.config import alice_home
 from alice.i18n import _
+from alice import runtime
 
 REPO = "Viox-Development/alice-agent"
 API = "https://api.github.com"
@@ -796,7 +797,7 @@ def install_deps(repo: Path, emit: Callable[[str], None] | None = None) -> bool:
     if emit:
         emit(_("installing dependencies: pip install -e {target}", target=target))
     try:
-        r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-e", target], cwd=str(repo),
+        r = subprocess.run([str(runtime.console_python()), "-m", "pip", "install", "-q", "-e", target], cwd=str(repo),
                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900,
                            creationflags=NO_WINDOW)
     except (OSError, subprocess.SubprocessError) as e:  # noqa: BLE001
@@ -868,7 +869,7 @@ def smoke_test(repo: Path, timeout: float = 180.0) -> str:
     """Can the main modules of the new code be imported in a clean process? "" if fine, otherwise a short error."""
     code = "import importlib\nfor m in %r:\n    importlib.import_module(m)\n" % (SMOKE_MODULES,)
     try:
-        r = subprocess.run([sys.executable, "-c", code], cwd=str(repo), capture_output=True, text=True,
+        r = subprocess.run([str(runtime.console_python()), "-c", code], cwd=str(repo), capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=timeout, creationflags=NO_WINDOW,
                            env={**os.environ, "PYTHONPATH": str(repo), "ALICE_NO_UPDATE": "1"})
     except subprocess.TimeoutExpired:

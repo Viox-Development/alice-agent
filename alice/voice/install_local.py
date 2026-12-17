@@ -18,6 +18,7 @@ from typing import Callable
 
 from alice.i18n import _
 from alice.config import alice_home, set_config_value
+from alice import runtime
 
 CUDA_INDEXES = ["cu126", "cu124", "cu128", "cu121"]
 
@@ -55,7 +56,7 @@ def find_python() -> tuple[list[str], str] | None:
     for name in ("python3.11", "python3.12"):
         if shutil.which(name):
             cands.append([name])
-    cands.append([sys.executable])
+    cands.append([str(runtime.console_python())])
     for cmd in cands:
         ver = _out(cmd + ["-c", "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')"])
         if ver in ("3.11", "3.12"):

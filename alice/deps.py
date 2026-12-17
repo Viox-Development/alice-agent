@@ -18,6 +18,8 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 
+from alice import runtime
+
 REPO = Path(__file__).resolve().parent.parent
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
@@ -108,7 +110,7 @@ def heal(log: Callable[[str], None] = lambda s: None, run=subprocess.run) -> lis
     target = f".[{','.join(extras)}]" if extras else "."
     log(f"installing missing packages ({', '.join(names)}): {sys.executable} -m pip install -e {target}")
     try:
-        r = run([sys.executable, "-m", "pip", "install", "-q", "-e", target], cwd=str(REPO), capture_output=True,
+        r = run([str(runtime.console_python()), "-m", "pip", "install", "-q", "-e", target], cwd=str(REPO), capture_output=True,
                 text=True, encoding="utf-8", errors="replace", timeout=900, creationflags=NO_WINDOW)
     except (OSError, subprocess.SubprocessError) as e:
         log(f"could not install the missing packages: {e}")

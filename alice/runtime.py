@@ -33,6 +33,23 @@ def gui_python(exe: str | Path) -> Path:
     return exe
 
 
+def console_python(exe: str | Path | None = None) -> Path:
+    """The console counterpart (python.exe next to pythonw.exe) for code that isn't ALICE's own (#1073).
+
+    pythonw.exe is a GUI program: Windows gives it no console, not even the hidden one CREATE_NO_WINDOW makes. ALICE's
+    own processes import `alice.winconsole`, which hides every console program they start, but a snippet, pip, ruff or
+    pytest run under pythonw does not, so each console program it starts (python, node, git, a compiler) opens a new,
+    visible window; with Windows Terminal as the default terminal that window is a whole Terminal. Under python.exe,
+    started with CREATE_NO_WINDOW, the child gets a hidden console of its own and its children share it.
+    Default: the running interpreter."""
+    exe = Path(exe or sys.executable)
+    if exe.name.lower() == "pythonw.exe":
+        con = exe.with_name("python.exe")
+        if con.is_file():
+            return con
+    return exe
+
+
 def canonical() -> Path | None:
     """The recorded Python (if still present)."""
     try:

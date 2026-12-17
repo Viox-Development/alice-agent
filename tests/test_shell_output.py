@@ -158,3 +158,31 @@ def test_process_output_tail_chars_zero_or_negative_returns_no_output(ctx, tmp_p
     assert po.run(ctx, pid=42, tail_chars=3).text.endswith("SON")
     for n in (0, -5):
         assert po.run(ctx, pid=42, tail_chars=n).text == "pid=42 finished (code 0)"
+
+
+def test_python_snippet_runs_under_console_python_not_pythonw(ctx, tmp_path, monkeypatch):
+    # #1073, caught live: the core (pythonw) ran a background task's snippet as `pythonw -X utf8 -`. pythonw has no
+    # console, so the `python scripts/ui_shots_server.py` and `node` it started each opened a visible Windows Terminal
+    # window. Under python.exe (started with CREATE_NO_WINDOW) the snippet gets a hidden console its children share.
+    import subprocess
+
+    from alice import runtime
+    pyw = tmp_path / "py" / "pythonw.exe"
+    pyw.parent.mkdir()
+    pyw.write_text("")
+    (pyw.parent / "python.exe").write_text("")
+    monkeypatch.setattr(runtime, "python", lambda: pyw)
+    started = []
+
+    class Stop(Exception):
+        pass
+
+    def popen(argv, **kw):
+        started.append(argv)
+        raise Stop
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    with pytest.raises(Stop):
+        RunCommand().run(ctx, python="print(1)")
+    assert started[0][0] == str(pyw.parent / "python.exe")
+    assert started[0][1:] == ["-X", "utf8", "-"]

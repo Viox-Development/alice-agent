@@ -6,11 +6,11 @@ from __future__ import annotations
 import os
 import re
 import subprocess
-import sys
 import time
 
 from alice.tools.base import EXEC, READ, Tool, ToolContext, ToolError, ToolResult, obj, truncate
 from alice.tools.shell import IS_WIN, NO_WINDOW, kill_tree
+from alice import runtime
 
 
 class AppState(Tool):
@@ -209,7 +209,7 @@ class TestRun(Tool):
         env["PYTHONIOENCODING"] = "utf-8"
         
         # Windows PowerShell / forced UTF-8 (similar to the logic in shell.py)
-        argv = [sys.executable, "-m", "pytest"] if command == "pytest" else [command]
+        argv = [str(runtime.console_python()), "-m", "pytest"] if command == "pytest" else [command]
         if command == "pytest" and path:
             argv.append(path)
         elif command != "pytest":

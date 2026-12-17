@@ -400,7 +400,9 @@ class RunCommand(Tool):
             if stdin:
                 raise ToolError("python and stdin can't be given together: the code is already read from stdin; put the input inside the "
                                 "code or read it from a file")
-            argv = [str(runtime.python()), "-X", "utf8", "-"]
+            # python.exe, not the core's pythonw.exe: a snippet that starts `python server.py` or `node` opened a
+            # visible console window for each of them (#1073). See runtime.console_python.
+            argv = [str(runtime.console_python(runtime.python())), "-X", "utf8", "-"]
             stdin = python
             command = "python -"
         else:

@@ -12,13 +12,13 @@ from __future__ import annotations
 
 import importlib
 import subprocess
-import sys
 import threading
 import time
 from typing import Any, Callable
 
 from alice.i18n import _
 from alice.voice import speaker_id as sid
+from alice import runtime
 
 LISTEN_SECONDS = 15.0  # wait for one sentence; if nothing is said, "duyamadım" ("I couldn't hear")
 TRIES = 3  # the same sentence is requested at most this many times
@@ -150,7 +150,7 @@ class EnrollSession:
     @staticmethod
     def _pip_install() -> int:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        return subprocess.run([sys.executable, "-m", "pip", "install", "-q", "sherpa-onnx"], capture_output=True,
+        return subprocess.run([str(runtime.console_python()), "-m", "pip", "install", "-q", "sherpa-onnx"], capture_output=True,
                               timeout=600, creationflags=flags).returncode
 
     def _install(self) -> None:
