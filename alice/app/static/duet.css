@@ -490,6 +490,9 @@ body { color: var(--d-text); }
 #messages > .note { text-align: left; margin: 6px 0; font-size: 12.5px; color: var(--d-text-2); padding-inline: 4px; }
 #messages > .note.warn { color: var(--d-text-2); }
 #messages > .note.err { color: var(--cds-red-500, #d64545); }
+#messages > .hist-earlier { display: block; margin: 8px auto 16px; padding: 4px 12px; border: 0; border-radius: 999px;
+  background: var(--d-fill-control); color: var(--d-text-2); font: inherit; font-size: 12.5px; cursor: pointer; }
+#messages > .hist-earlier:hover { color: var(--d-text); background: var(--d-ghost-hover); }
 .d-thought:not([open]) .tbody { display: none; }
 /* ------------------------------------------------------------------ "This chat": one Duet task page, cards, "‹" pages */
 #panel .panel-head { display: none !important; }
