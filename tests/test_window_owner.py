@@ -277,14 +277,34 @@ def test_an_old_core_is_not_asked_at_all(monkeypatch):
     assert not host.window_request_path().exists()
 
 
-def test_a_request_taken_at_the_last_moment_counts(monkeypatch):
+def test_a_request_claimed_at_the_last_moment_waits_for_the_answer(monkeypatch):
     _publish()
-    real_sleep = time.sleep
+    req, taken = host.window_request_path(), host.taken_path()
+    clock = iter([0.0, 0.0, 99.0, 99.0, 99.0, 99.0, 99.0])
+    steps = []
 
     def sleep(s):
-        host.window_request_path().unlink(missing_ok=True)  # the core takes it while we are about to give up
-        real_sleep(0)
+        steps.append(1)
+        if len(steps) == 1:
+            req.replace(taken)  # the core claims it just as we time out
+        elif taken.exists():
+            taken.unlink()  # and answers: the window is starting
 
     monkeypatch.setattr(host.time, "sleep", sleep)
-    monkeypatch.setattr(host.time, "monotonic", iter([0.0, 0.0, 99.0, 99.0, 99.0]).__next__)
+    monkeypatch.setattr(host.time, "monotonic", lambda: next(clock, 99.0))
     assert host.request_window(wait=1) is True
+
+
+def test_a_claimed_request_the_core_could_not_serve_is_false(monkeypatch):
+    _publish()
+    req, taken = host.window_request_path(), host.taken_path()
+
+    def sleep(s):
+        if req.exists():
+            req.replace(taken)
+        elif taken.exists():
+            taken.replace(host.failed_path())
+
+    monkeypatch.setattr(host.time, "sleep", sleep)
+    assert host.request_window(wait=5) is False
+    assert not host.failed_path().exists()
