@@ -112,4 +112,9 @@
     <string name="account_open">ALICE\'i aç</string>
     <string name="account_unreachable">Bilgisayara ALICE hesabın üzerinden ulaşılamadı. Açık mı, \"Diğer cihazlarım bu PC\'yi kullanabilsin\" açık mı?</string>
     <string name="account_fingerprint">Hesap parmak izi</string>
+    <string name="file_bad">Dosya eksik geldi. Tekrar dene.</string>
+    <string name="file_save_failed">İndirilenler\'e yazılamadı.</string>
+    <string name="file_need_storage">Depolama iznini ver, sonra İndir\'e tekrar dokun.</string>
+    <string name="file_open_failed">Dosya açılamadı.</string>
+    <string name="file_no_app">Bu telefonda bu tür dosyayı açan bir uygulama yok. İndirmeyi dene.</string>
 </resources>

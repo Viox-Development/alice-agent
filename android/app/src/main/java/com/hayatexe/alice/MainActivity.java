@@ -404,6 +404,14 @@ public class MainActivity extends Activity {
             });
         }
 
+        // A file ALICE sent (send_file, #1206): the page fetched it and hands its bytes over; "" = done, else why not.
+        @JavascriptInterface public String saveFile(String name, String mime, String base64) {
+            return SharedFiles.save(MainActivity.this, name, mime, base64);
+        }
+        @JavascriptInterface public String openFile(String name, String mime, String base64) {
+            return SharedFiles.open(MainActivity.this, name, mime, base64);
+        }
+
         @JavascriptInterface public String version() { return BuildConfigVersion.name(MainActivity.this); }
         @JavascriptInterface public long versionCode() { return Updater.versionCode(MainActivity.this); }
         @JavascriptInterface public void checkUpdate() { Updater.check(MainActivity.this, true); }

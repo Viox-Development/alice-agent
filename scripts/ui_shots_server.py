@@ -106,6 +106,35 @@ def demo_model(lang: str):
     return script
 
 
+def _png(w: int, h: int) -> bytes:
+    """A small real PNG (a colour gradient), without Pillow."""
+    import struct
+    import zlib
+
+    rows = b"".join(b"\x00" + bytes(v for x in range(w) for v in (40 + 180 * x // w, 90 + 120 * y // h, 200))
+                    for y in range(h))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def sent_samples(work: Path) -> None:
+    """Files "ALICE sent" for the phone's file card picture (#1206): an HTML page and a picture, listed in Create the
+    way send_file lists them, so /api/created hands their paths to ui_shots.mjs and /api/file_get serves them."""
+    from alice import work as work_list
+
+    out = work / "sent"
+    out.mkdir(parents=True, exist_ok=True)
+    page = out / "karsilastirma.html"
+    page.write_text("<!doctype html><title>Benchmark</title><h1>ALICE Theorem vs Opus</h1>", encoding="utf-8")
+    pic = out / "onizleme.png"
+    pic.write_bytes(_png(320, 200))
+    work_list.record_created([{"path": str(p), "name": p.name, "size": p.stat().st_size} for p in (page, pic)], "")
+
+
 def main() -> None:
     work = Path(tempfile.mkdtemp(prefix="alice-shots-work-"))
     cfg = make_config({"brain": ["a:m"], "fast": ["a:m"], "vision": ["a:m"]})
@@ -121,6 +150,7 @@ def main() -> None:
     else:
         factory = lambda pc: FakeProvider("a", [])  # noqa: E731
         mode = "auto"
+        sent_samples(work)
     state = AppState(cfg, work, mode, provider_factory=factory)
     srv = AppServer(state, port=int(os.environ.get("SHOTS_PORT", "0"))).start()
     print(srv.url, flush=True)
