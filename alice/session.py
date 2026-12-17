@@ -162,6 +162,41 @@ ACK_SUMMARY = "Got the summary, carrying on from where I was."
 OLD_ACK_SUMMARY = "Özeti aldım, kaldığım yerden devam ediyorum."
 
 
+# Turns ALICE puts in a chat herself (#1219): a background task's result and other system notes (a watch event, a PR
+# watch job, a continuation check, a planned resume). The model reads them as user turns, since no other role can
+# carry them, but the user never wrote them: the chat doesn't show them as the user's bubbles, only ALICE's reply to
+# them. New ones carry _kind; chats saved before that are recognized by their heads.
+TASK_RESULT = "task_result"
+SYSTEM_NOTE = "system_note"
+_RESULT_HEADS = ("[Session finished]", "[Oturum bitti]", "[Subagent ", "[Workflow ", "[Command pid=")
+_NOTE_HEADS = (NUDGE_PREFIX.strip(), OLD_NUDGE_PREFIX.strip(), "[Watch #", "[PR watch]", "[PR takibi]")
+
+
+def injected_kind(text: Any) -> str:
+    """TASK_RESULT or SYSTEM_NOTE for a text ALICE's own background work wrote, by its head; "" otherwise."""
+    if not isinstance(text, str):
+        return ""
+    head = text.lstrip()
+    if head.startswith(_RESULT_HEADS):
+        return TASK_RESULT
+    if head.startswith(_NOTE_HEADS):
+        return SYSTEM_NOTE
+    return ""
+
+
+def hidden_kind(m: dict[str, Any]) -> str:
+    """What a user-role message is when the user didn't write it (TASK_RESULT / SYSTEM_NOTE), "" for the user's own."""
+    kind = m.get("_kind")
+    if kind in (TASK_RESULT, SYSTEM_NOTE):
+        return str(kind)
+    if m.get("_nudge"):
+        return SYSTEM_NOTE
+    text = m.get("_display") or m.get("content")
+    if isinstance(text, list):
+        text = next((p.get("text", "") for p in text if isinstance(p, dict) and p.get("type") == "text"), "")
+    return injected_kind(text)
+
+
 def strip_plan_note(text: str) -> str:
     """The user's own text without the plan-mode note put in front of it (new or old wording)."""
     for note in (PLAN_NOTE, OLD_PLAN_NOTE):
@@ -198,7 +233,7 @@ def first_prompt(messages: list[dict[str, Any]]) -> str:
     """The first message the user actually wrote (summaries, reminders and screenshot notes are skipped)."""
     for m in messages:
         # list_sessions passes the file's raw messages: one non-dict entry used to raise and empty the whole sidebar
-        if not isinstance(m, dict) or m.get("role") != "user" or m.get("_nudge") or m.get("_image"):
+        if not isinstance(m, dict) or m.get("role") != "user" or m.get("_nudge") or m.get("_image") or hidden_kind(m):
             continue
         c = m.get("_display") or m.get("content")
         if isinstance(c, list):
@@ -500,7 +535,10 @@ def recap_prompt(messages: list[dict[str, Any]]) -> str:
         return ""
     lines = []
     for m in msgs[-30:]:
+        # a task's result or a system note is not something the user said (#1219)
         who = {"user": "User", "assistant": "ALICE", "tool": "tool"}[m["role"]]
+        if who == "User" and hidden_kind(m):
+            who = "Report"
         lines.append(f"{who}: {' '.join(m['content'].split())[:400]}")
     return ("The user was away for a while and is coming back to the chat. Summarise where the conversation "
             "below left off in at most 3 short sentences, in the language of the conversation: what was being "

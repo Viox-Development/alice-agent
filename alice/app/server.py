@@ -541,6 +541,12 @@ def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None
             if m.get("_image") or m.get("_nudge"):
                 continue
             text = _user_text(m)
+            kind = sess.hidden_kind(m)
+            if kind:
+                # A task's result or a system note (#1219): never the user's bubble. Pages that don't know the type
+                # skip it; Duet hangs a task's result on ALICE's reply as the task's label.
+                items.append({"type": "report", "kind": kind, "text": text})
+                continue
             if sess.is_summary(text):
                 items.append({"type": "info", "text": _("summarized up to here: ALICE remembers the above as a summary")
                               if items else _("the earlier conversation was summarized")})
@@ -941,6 +947,11 @@ class Chat:
         self.agent.on_step = self.save
         self.agent.on_compact = lambda old: sess.archive(self.sid, old)  # keep summarized messages on screen
         self.queued = False
+        # Task results and system notes that arrived while a turn worked (#1219): each starts its own turn after this
+        # one ends. Steered into the running turn they read as "the user wrote this while you were working" and the
+        # chat showed them as the user's pending message.
+        self.later: list[str] = []
+        self.later_lock = threading.Lock()
         self.abandoned = False  # unstoppable job: thread abandoned, no longer saves or writes to the UI
         # How the last turn ended (done | step_limit | budget | denied | error | stopped) and its answer: a task's end
         # is reported to the chat that started it with this, not guessed from the history (#966).
@@ -3205,6 +3216,11 @@ class AppState:
                 return False, _("usage: /btw <question>")
             threading.Thread(target=self._side_question, args=(chat, question), daemon=True, name="alice-btw").start()
             return True, None
+        if background:
+            with chat.later_lock:  # the end of the turn takes the queue under the same lock: nothing falls in between
+                if chat.busy:
+                    chat.later.append(text)
+                    return True, None
         if chat.busy and files:
             # A steered message carries no files, and the chat would show their whole content: the page queues it.
             return False, _("ALICE is running right now; send the file when the work is done")
@@ -3212,8 +3228,7 @@ class AppState:
             # If ALICE is waiting for an answer on a question card, the sent message is the answer to that question.
             # Previously message went to inbox; since agent waited in question tool, inbox unread, message was "lost".
             choice = next((p for p in list(chat.ui.pending.values()) if p.get("type") == "ask_choice"), None)
-            # Not a background result: it can be outside content, and it would close the question as "the user's answer".
-            if choice and not background and not text.startswith("/") and chat.ui.answer_choice(choice["id"], text):
+            if choice and not text.startswith("/") and chat.ui.answer_choice(choice["id"], text):
                 chat.ui.publish({"type": "user", "text": text, "mi": None, "images": [], "steer": True})
                 return True, None
             if not text.startswith("/") and chat.agent.steer(text, images):
@@ -3223,7 +3238,7 @@ class AppState:
                                  "steer": True})
                 # The user also gets an answer now, not when the work ends: a question is answered, an instruction
                 # acknowledged, like a coordinator who keeps talking while the job runs (quick reply).
-                if not background and self.cfg.agent.get("quick_replies", True):
+                if self.cfg.agent.get("quick_replies", True):
                     threading.Thread(target=self._quick_reply, args=(chat, text), daemon=True,
                                      name="alice-quick-reply").start()
                 return True, None
@@ -3260,7 +3275,8 @@ class AppState:
         """User's likely next message after turn ends (up to 2 short suggestions). Displayed as buttons in UI; clicking
         populates the input box for the user to edit and send. No suggestions if not confident."""
         msgs = [m for m in chat.agent.messages[1:] if m.get("role") in ("user", "assistant")
-                and isinstance(m.get("content"), str) and m["content"].strip() and not m.get("_nudge")]
+                and isinstance(m.get("content"), str) and m["content"].strip()
+                and not (m.get("role") == "user" and sess.hidden_kind(m))]  # a task's report isn't the user (#1219)
         if len(msgs) < 2 or msgs[-1].get("role") != "assistant":
             return []
         lines = [f"{'User' if m['role'] == 'user' else 'ALICE'}: {' '.join(m['content'].split())[:600]}"
@@ -3567,6 +3583,8 @@ class AppState:
 
     def _start_turn(self, chat: Chat, text: str, prompt: str, images: list[str], background: bool = False) -> None:
         agent, pub = chat.agent, chat.ui.publish
+        # Background work's text is a task's result or a system note, never the user's message (#1219)
+        kind = (sess.injected_kind(text) or sess.SYSTEM_NOTE) if background else ""
         chat.queued = True
         if getattr(chat, "turn_since", None) is None:  # a turn that takes the messages left in the inbox keeps the first start
             chat.turn_since, chat.turn_background = time.monotonic(), background
@@ -3574,7 +3592,11 @@ class AppState:
         def run() -> None:
             try:
                 self._tell_cards(chat)
-                pub({"type": "user", "text": text, "mi": len(agent.messages), "images": images[:6]})
+                if kind:  # only ALICE's reply shows; the page may hang the task's label on it (duet.js addReport)
+                    pub({"type": "report", "kind": kind, "text": text})
+                else:
+                    pub({"type": "user", "text": text, "mi": len(agent.messages), "images": images[:6]})
+                chat.ctx.state["msg_kind"] = kind
                 pub({"type": "busy", "value": True})
                 start = len(agent.messages)
                 chat.outcome, chat.last_final, chat.last_error = "", "", ""
@@ -3617,6 +3639,7 @@ class AppState:
                     self._report_to_parent(chat)
                     self._notify_done(chat)
                     self._finished(chat)
+                    self._deliver_later(chat)
                     chat.ui.publish({"type": "busy", "value": False})
                     self.bus.publish({"type": "status", **self.status()})
                     if not agent.cancel.is_set() and self.cfg.agent.get("suggestions", True):
@@ -3624,6 +3647,15 @@ class AppState:
                                          name="alice-suggest").start()
 
         chat.run(run)
+
+    def _deliver_later(self, chat: Chat) -> None:
+        """The turn is over: the results and notes that waited for it go in, each as a turn of its own (#1219). Also
+        after a Stop: the user stopped this turn, not the task whose result was waiting."""
+        with chat.later_lock:
+            later, chat.later = chat.later, []
+        if later and not chat.abandoned:
+            threading.Thread(target=lambda: [self.deliver(chat.sid, t) for t in later], daemon=True,
+                             name="alice-later").start()
 
     def _notify_done(self, chat: Chat) -> None:
         """The chat's work ended: a notification if you are not looking (alice/app/reply_notify.py, #1018). Not for a

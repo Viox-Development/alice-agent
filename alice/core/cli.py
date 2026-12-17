@@ -215,7 +215,7 @@ def _start_app(cfg, core):
         chat = st.find_chat(sid)
         if chat is not None and chat.busy:
             return "meşgul"
-        ok, err = st.send(text, sid=sid)
+        ok, err = st.send(text, sid=sid, background=True)  # ALICE's own job, not the user's message (#1219)
         return "" if ok else (err or _("could not send"))
 
     core.chat_delivery = deliver

@@ -428,7 +428,8 @@ def test_chat_delivery(monkeypatch):
         def find_chat(self, sid):
             return chats.get(sid)
 
-        def send(self, text, sid):
+        def send(self, text, sid, background=False):
+            assert background  # the PR watch's job is ALICE's own work, not the user's message (#1219)
             sent.append((sid, text))
             return (sid != "broken", "" if sid != "broken" else "socket closed")
 
