@@ -110,7 +110,7 @@ def adopt(proc: subprocess.Popen) -> bool:
         import ctypes
 
         return bool(_kernel32().AssignProcessToJobObject(j, ctypes.c_void_p(int(handle))))
-    except (AttributeError, OSError, ValueError):
+    except Exception:  # noqa: BLE001 - ctypes.ArgumentError, TypeError...: never lose the child over its grouping
         return False
 
 
