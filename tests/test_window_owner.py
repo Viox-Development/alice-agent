@@ -54,7 +54,8 @@ def test_open_starts_the_window_as_a_child_once(monkeypatch):
     _publish()
     focused: list = []
     owner, started = _owner(monkeypatch, focused)
-    assert owner.open() and owner.open()
+    first, second = owner.open(), owner.open()
+    assert first and second
     assert len(started) == 1  # the second request brings the open window forward instead of a second window
     argv, kw = started[0]
     assert argv[-4:] == ["-m", "alice", "app", "--child"]
@@ -71,7 +72,8 @@ def test_the_named_launcher_is_used_when_there_is_one(monkeypatch, tmp_path):
 
 def test_before_the_app_is_up_the_window_waits_for_it(monkeypatch):
     owner, started = _owner(monkeypatch)
-    assert owner.open() and started == []  # no app.json yet
+    ok = owner.open()
+    assert ok and started == []  # no app.json yet
     assert owner._want
 
 
@@ -87,9 +89,11 @@ def test_a_closed_window_is_opened_again(monkeypatch):
 def test_close_ends_the_window_for_a_restart(monkeypatch):
     _publish()
     owner, _started = _owner(monkeypatch)
-    assert owner.close() is False
+    ok = owner.close()
+    assert ok is False
     owner.open()
-    assert owner.close() is True and owner.proc.terminated
+    ok = owner.close()
+    assert ok is True and owner.proc.terminated
 
 
 def test_the_request_file_is_answered(monkeypatch):
@@ -114,12 +118,14 @@ def test_the_request_file_is_answered(monkeypatch):
 
 def test_a_request_nobody_takes_is_withdrawn(monkeypatch):
     _publish()
-    assert host.request_window(wait=0.2) is False
+    ok = host.request_window(wait=0.2)
+    assert ok is False
     assert not host.window_request_path().exists()  # a core started later must not open a window from it
 
 
 def test_no_core_no_request():
-    assert host.request_window(wait=0.1) is False
+    ok = host.request_window(wait=0.1)
+    assert ok is False
     assert not host.window_request_path().exists()
 
 
@@ -215,7 +221,8 @@ def test_a_window_left_by_a_crashed_core_is_brought_forward_not_doubled(monkeypa
 
     asked = []
     monkeypatch.setattr(winident, "focus_window", lambda title, owner=None: asked.append(owner) or owner is not None)
-    assert owner.open() is True and started == []
+    ok = owner.open()
+    assert ok is True and started == []
     assert asked == [host.same_home_window]
 
 
@@ -256,7 +263,8 @@ def test_if_alice_exe_cannot_start_pythonw_opens_the_window(monkeypatch, tmp_pat
     monkeypatch.setattr(winlauncher, "path", lambda role: tmp_path / "ALICE.exe")
     monkeypatch.setattr(runtime, "python", lambda: tmp_path / "pythonw.exe")
     owner = WindowOwner(SimpleNamespace(), popen=popen)
-    assert owner.open() is True
+    ok = owner.open()
+    assert ok is True
     assert tried == [str(tmp_path / "ALICE.exe"), str(tmp_path / "pythonw.exe")]
 
 
@@ -273,7 +281,8 @@ def test_a_request_the_core_cannot_serve_is_not_acknowledged(monkeypatch):
     monkeypatch.setattr(WindowOwner, "POLL", 0.02)
     owner.start()
     try:
-        assert host.request_window(wait=0.5) is False  # `alice app` then opens the window the old way
+        ok = host.request_window(wait=0.5)
+        assert ok is False  # `alice app` then opens the window the old way
         assert not host.window_request_path().exists()
     finally:
         owner.stop()
@@ -295,7 +304,8 @@ def test_focus_prefers_the_cores_own_window(monkeypatch):
 def test_an_old_core_is_not_asked_at_all(monkeypatch):
     _publish(owner=False)  # app.json without the flag: a core from before #1198
     t = time.monotonic()
-    assert host.request_window(wait=5) is False and time.monotonic() - t < 1
+    ok = host.request_window(wait=5)
+    assert ok is False and time.monotonic() - t < 1
     assert not host.window_request_path().exists()
 
 
@@ -314,7 +324,8 @@ def test_a_request_claimed_at_the_last_moment_waits_for_the_answer(monkeypatch):
 
     monkeypatch.setattr(host.time, "sleep", sleep)
     monkeypatch.setattr(host.time, "monotonic", lambda: next(clock, 99.0))
-    assert host.request_window(wait=1) is True
+    ok = host.request_window(wait=1)
+    assert ok is True
 
 
 def test_a_claimed_request_the_core_could_not_serve_is_false(monkeypatch):
@@ -328,7 +339,8 @@ def test_a_claimed_request_the_core_could_not_serve_is_false(monkeypatch):
             taken.replace(host.failed_path())
 
     monkeypatch.setattr(host.time, "sleep", sleep)
-    assert host.request_window(wait=5) is False
+    ok = host.request_window(wait=5)
+    assert ok is False
     assert not host.failed_path().exists()
 
 
@@ -345,7 +357,8 @@ def test_leftovers_of_an_earlier_core_are_cleared_and_a_stale_claim_ignored(monk
     host.taken_path().write_text("1")
     old = time.time() - 120
     _os.utime(host.taken_path(), (old, old))
-    assert host.request_window(wait=0.2) is False  # no core polling here; the stale claim doesn't make it wait 15 s
+    ok = host.request_window(wait=0.2)
+    assert ok is False  # no core polling here; the stale claim doesn't make it wait 15 s
     assert not host.taken_path().exists()
 
 
@@ -359,7 +372,8 @@ def test_a_claim_never_answered_gives_up(monkeypatch):
             req.replace(taken)  # claimed, then the core dies: no answer ever
 
     monkeypatch.setattr(host.time, "sleep", sleep)
-    assert host.request_window(wait=0.2) is False
+    ok = host.request_window(wait=0.2)
+    assert ok is False
 
 
 def test_a_crash_in_one_step_keeps_the_owner_serving(monkeypatch):
@@ -378,6 +392,7 @@ def test_a_crash_in_one_step_keeps_the_owner_serving(monkeypatch):
     monkeypatch.setattr(WindowOwner, "POLL", 0.02)
     owner.start()
     try:
-        assert host.request_window(wait=5) is True and len(calls) > 1
+        ok = host.request_window(wait=5)
+        assert ok is True and len(calls) > 1
     finally:
         owner.stop()

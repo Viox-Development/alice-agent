@@ -131,7 +131,9 @@ class _folder_lock:
 
     def __enter__(self) -> bool:
         import ctypes
-        from ctypes import wintypes as w
+        import ctypes.wintypes
+
+        w = ctypes.wintypes
 
         k = ctypes.WinDLL("kernel32", use_last_error=True)
         k.CreateMutexW.restype = w.HANDLE
@@ -359,7 +361,9 @@ def icon_resources(ico: bytes, first_id: int = 1) -> tuple[list[tuple[int, bytes
 def _existing(exe_path: Path) -> list[tuple[int, object, int]]:
     """(type, name, language) of the icons and version info already in the exe, to delete before adding ours."""
     import ctypes
-    from ctypes import wintypes as w
+    import ctypes.wintypes
+
+    w = ctypes.wintypes
 
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.LoadLibraryExW.restype = w.HMODULE
@@ -401,7 +405,9 @@ def _existing(exe_path: Path) -> list[tuple[int, object, int]]:
 def brand(exe_path: Path, description: str, icon: Path | None = None, original: str = "") -> None:
     """Give a copied interpreter ALICE's name and icon: its icons and version info are replaced."""
     import ctypes
-    from ctypes import wintypes as w
+    import ctypes.wintypes
+
+    w = ctypes.wintypes
 
     from alice import __version__
 
