@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
@@ -203,6 +203,7 @@ dependencies = [
     { name = "psutil" },
     { name = "pypdf" },
     { name = "rich" },
+    { name = "winrt-windows-data-xml-dom", marker = "sys_platform == 'win32'" },
     { name = "winrt-windows-foundation", marker = "sys_platform == 'win32'" },
     { name = "winrt-windows-foundation-collections", marker = "sys_platform == 'win32'" },
     { name = "winrt-windows-globalization", marker = "sys_platform == 'win32'" },
@@ -210,6 +211,7 @@ dependencies = [
     { name = "winrt-windows-media-control", marker = "sys_platform == 'win32'" },
     { name = "winrt-windows-media-ocr", marker = "sys_platform == 'win32'" },
     { name = "winrt-windows-storage-streams", marker = "sys_platform == 'win32'" },
+    { name = "winrt-windows-ui-notifications", marker = "sys_platform == 'win32'" },
 ]
 
 [package.optional-dependencies]
@@ -312,14 +314,14 @@ requires-dist = [
     { name = "prompt-toolkit", specifier = ">=3" },
     { name = "psutil", specifier = ">=5.9" },
     { name = "pyautogui", marker = "extra == 'computer'", specifier = ">=0.9.54" },
-    { name = "pygetwindow", marker = "(sys_platform == 'darwin' and extra == 'computer') or (sys_platform == 'win32' and extra == 'computer')", specifier = ">=0.0.9" },
+    { name = "pygetwindow", marker = "(sys_platform == 'darwin' or sys_platform == 'win32') and extra == 'computer'", specifier = ">=0.0.9" },
     { name = "pynput", marker = "extra == 'voice'", specifier = ">=1.7" },
     { name = "pypdf", specifier = ">=4" },
     { name = "pyperclip", marker = "extra == 'computer'", specifier = ">=1.8" },
     { name = "pystray", marker = "extra == 'core'", specifier = ">=0.19" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3" },
-    { name = "pywebview", marker = "(sys_platform == 'darwin' and extra == 'app') or (sys_platform == 'win32' and extra == 'app')", specifier = ">=5.1" },
+    { name = "pywebview", marker = "(sys_platform == 'darwin' or sys_platform == 'win32') and extra == 'app'", specifier = ">=5.1" },
     { name = "pywinauto", marker = "sys_platform == 'win32' and extra == 'computer'", specifier = ">=0.6.8" },
     { name = "rich", specifier = ">=13" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
@@ -329,6 +331,7 @@ requires-dist = [
     { name = "websockets", marker = "extra == 'dev'", specifier = ">=13" },
     { name = "websockets", marker = "extra == 'home'", specifier = ">=13" },
     { name = "websockets", marker = "extra == 'voice'", specifier = ">=13" },
+    { name = "winrt-windows-data-xml-dom", marker = "sys_platform == 'win32'", specifier = ">=2" },
     { name = "winrt-windows-foundation", marker = "sys_platform == 'win32'", specifier = ">=2" },
     { name = "winrt-windows-foundation-collections", marker = "sys_platform == 'win32'", specifier = ">=2" },
     { name = "winrt-windows-globalization", marker = "sys_platform == 'win32'", specifier = ">=2" },
@@ -336,6 +339,7 @@ requires-dist = [
     { name = "winrt-windows-media-control", marker = "sys_platform == 'win32'", specifier = ">=2" },
     { name = "winrt-windows-media-ocr", marker = "sys_platform == 'win32'", specifier = ">=2" },
     { name = "winrt-windows-storage-streams", marker = "sys_platform == 'win32'", specifier = ">=2" },
+    { name = "winrt-windows-ui-notifications", marker = "sys_platform == 'win32'", specifier = ">=2" },
 ]
 provides-extras = ["computer", "browser", "app", "core", "voice", "home", "timeline", "claude", "voice-local", "all", "dev"]
 
@@ -3825,6 +3829,21 @@ wheels = [
 ]
 
 [[package]]
+name = "winrt-windows-data-xml-dom"
+version = "4!10.0.28000.3231"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "winrt-runtime" },
+    { name = "winrt-windows-foundation" },
+    { name = "winrt-windows-foundation-collections" },
+    { name = "winrt-windows-storage-streams" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/46/93/89b4ea660f659a4c9a7c906a0f54b34db923a79c21cd24f43f6297e54a60/winrt_windows_data_xml_dom-4!10.0.28000.3231.tar.gz", hash = "sha256:f37fb4bdbc39fd6e2afb494cf0a217abee5770472c5d5f35af67a37003eca823", size = 16892, upload-time = "2026-12-12T19:16:04.56Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/fe/e2/c63f79410957395529701d8d9a955945b722b71a67233b3dbf2178165011/winrt_windows_data_xml_dom-4!10.0.28000.3231-py3-none-any.whl", hash = "sha256:ab0e9542802e92ffd0235a02b9cfc043d2c93b5d1d705c55b9ce0a47186273d5", size = 21697, upload-time = "2026-12-12T19:11:41.684Z" },
+]
+
+[[package]]
 name = "winrt-windows-foundation"
 version = "4!10.0.28000.3231"
 source = { registry = "https://pypi.org/simple" }
@@ -3920,6 +3939,20 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/a8/07/43edc29599cec2de481aabd623102ccc0f57af9e51c89ac91191b58d3fea/winrt_windows_storage_streams-4!10.0.28000.3231.tar.gz", hash = "sha256:e50fe31d3e4613ebacb1247e6f9b26483ed0220a7fe900fa363c908066707fbc", size = 16650, upload-time = "2026-12-12T19:17:54.737Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/0d/b3/28db333a97719943051dfd3fab36867ef63ba960b3ee39170d60d99bc502/winrt_windows_storage_streams-4!10.0.28000.3231-py3-none-any.whl", hash = "sha256:b6ac387a83520ee3c4f27ee728612c108751fcbeaa1af7cddc75e786ec8fe7c3", size = 18827, upload-time = "2026-12-12T19:14:04.406Z" },
+]
+
+[[package]]
+name = "winrt-windows-ui-notifications"
+version = "4!10.0.28000.3231"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "winrt-runtime" },
+    { name = "winrt-windows-foundation" },
+    { name = "winrt-windows-foundation-collections" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/e5/ec/d3fd92c7e1df0072ae9d2cea65eefa28dcdf43db87868ddaeeddb962c6da/winrt_windows_ui_notifications-4!10.0.28000.3231.tar.gz", hash = "sha256:6a20e33a25bb0eb09e61378a8f45edab67540edf8ef408b1d722ad4aa07063b2", size = 27119, upload-time = "2026-12-12T19:18:22.494Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d6/00/f65b599312fdad08832ccc346947e436e035bc4cffbc3eeaf3b20d436173/winrt_windows_ui_notifications-4!10.0.28000.3231-py3-none-any.whl", hash = "sha256:80b9e4f8c352488a20818f6182ff2b262b0f1a5bd22593116cadd763981f27bf", size = 30926, upload-time = "2026-12-12T19:14:41.085Z" },
 ]
 
 [[package]]
