@@ -1,0 +1,139 @@
+"""The account server's side of the sync: for every account, the server copy of the memory (accounts/<id>/kasa) is
+synced through the account's CLOUD vault (memory.py), and later the provider logins (logins.py).
+
+It runs in the account API process (`alice server api`), the only process with the server's device keys: the account
+cores see neither the keys nor the store. serve.run_api starts it:
+
+    from alice.sync import server as sync_server
+    syncer = sync_server.start(account_api, root, keys)   # keys: crypto.DeviceKeys or device.Store
+    ...
+    if syncer: syncer.stop()
+
+An account is synced once the server holds a key of its cloud vault (a device of the account has wrapped one for it);
+accounts without a folder under root are skipped (alice/cloud.py makes the folder). Each account is visited every
+EVERY seconds; a failure is logged at most once an hour per account and retried on the next visit.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+from alice.sync import items
+from alice.sync import memory as mem
+
+log = logging.getLogger(__name__)
+
+EVERY = 30.0
+SIDE = "cloud"
+
+
+def _device_keys(keys: Any) -> Any:
+    from alice.account import crypto
+
+    if isinstance(keys, crypto.DeviceKeys):
+        return keys
+    from alice.account import device
+
+    return device.this_device(keys)
+
+
+def _updated(store: Any, account: str) -> dict[str, float]:
+    index = getattr(store, "item_index", None)
+    if index is None:
+        return {}
+    out = {}
+    for name, v in index(account, "cloud").items():
+        try:
+            out[name] = float(v[1])
+        except (TypeError, ValueError, IndexError):
+            pass
+    return out
+
+
+def has_cloud_key(store: Any, account: str) -> bool:
+    from alice.account import store as st
+
+    try:
+        return "cloud" in store.vault_keys(account, st.SERVER)
+    except Exception:  # noqa: BLE001 - an unknown account: nothing to sync
+        return False
+
+
+def run_account(store: Any, root: Path, keys: Any, account: str, clock: Callable[[], float] = time.time,
+                collect: bool = False) -> dict[str, Any]:
+    """One pass for one account. Returns what each part did."""
+    from alice import hosts
+
+    home = hosts.account_home(account, root)
+    if not home.is_dir() or not has_cloud_key(store, account):
+        return {"skipped": True}
+    io = items.StoreIO(store, account, _device_keys(keys), "cloud")
+    out: dict[str, Any] = {}
+    report = mem.MemorySync(home / "kasa", home / "sync", SIDE, clock=clock, private=True).run(io, scope=account)
+    out["memory"] = report.as_dict()
+    if collect:
+        out["garbage"] = mem.collect_garbage(io, _updated(store, account), clock())
+    return out
+
+
+class ServerSync:
+    def __init__(self, store: Any, root: Path, keys: Any, every: float = EVERY,
+                 clock: Callable[[], float] = time.time):
+        self.store, self.root, self.keys, self.every, self.clock = store, Path(root), keys, every, clock
+        self._stop = threading.Event()
+        self._errors: dict[str, float] = {}
+        self._collected: dict[str, float] = {}
+        self._thread = threading.Thread(target=self._loop, daemon=True, name="alice-sync-server")
+
+    def start(self) -> "ServerSync":
+        self._thread.start()
+        return self
+
+    def stop(self, timeout: float = 10.0) -> None:
+        self._stop.set()
+        if self._thread.is_alive():
+            self._thread.join(timeout)
+
+    def run_once(self) -> dict[str, dict[str, Any]]:
+        from alice import hosts
+
+        done = {}
+        for account in hosts.accounts(self.root):
+            if self._stop.is_set():
+                break
+            now = self.clock()
+            collect = now - self._collected.get(account, 0.0) > 3600
+            try:
+                done[account] = run_account(self.store, self.root, self.keys, account, self.clock, collect)
+                if collect:
+                    self._collected[account] = now
+            except Exception as e:  # noqa: BLE001 - one account's trouble mustn't stop the others
+                if now - self._errors.get(account, 0.0) > 3600:
+                    self._errors[account] = now
+                    log.warning("sync for account %s failed: %s", account, e)
+                done[account] = {"error": str(e)[:200]}
+        return done
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self.every):
+            try:
+                self.run_once()
+            except Exception as e:  # noqa: BLE001 - the loop must keep going
+                log.warning("sync pass failed: %s", e)
+
+
+def start(account_api: Any, root: Path, keys: Any) -> ServerSync | None:
+    """Start the server side for the account API's store. None when it can't run (no store, no keys)."""
+    store = getattr(account_api, "store", None)
+    if store is None or keys is None:
+        return None
+    try:
+        _device_keys(keys)
+    except Exception as e:  # noqa: BLE001 - no device keys: the API still runs, without sync
+        log.warning("account sync is off: no server keys (%s)", e)
+        return None
+    return ServerSync(store, root, keys).start()

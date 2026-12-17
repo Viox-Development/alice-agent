@@ -171,13 +171,15 @@ def parts_of(name: str, listing: Iterable[str]) -> list[str]:
     return [n for n in listing if n.startswith(prefix)]
 
 
-def _inflate(data: bytes) -> bytes:
+def _inflate(data: bytes, limit: int = MAX_VALUE) -> bytes:
+    """data unpacked, refused when it would open to more than limit bytes (it stops there: a zip bomb never gets
+    further than limit + 1 bytes into memory)."""
     d = zlib.decompressobj()
     try:
-        out = d.decompress(data, MAX_VALUE + 1)
+        out = d.decompress(data, limit + 1)
     except zlib.error:
         raise SyncError("a sync item doesn't decompress") from None
-    if len(out) > MAX_VALUE or d.unconsumed_tail:
+    if len(out) > limit or d.unconsumed_tail:
         raise SyncError("a sync item is too large")
     return out
 
@@ -205,8 +207,11 @@ def write(io: VaultIO, name: str, value: bytes, listing: Iterable[str] | None = 
     return len(pieces) + 1
 
 
-def read_many(io: VaultIO, names: list[str], sizes: dict[str, int] | None = None) -> dict[str, bytes]:
-    """The values under names (missing ones and ones that don't check out are left out)."""
+def read_many(io: VaultIO, names: list[str], sizes: dict[str, int] | None = None,
+              limit: int = MAX_VALUE) -> dict[str, bytes]:
+    """The values under names (missing ones, ones that don't check out and ones larger than limit are left out)."""
+    limit = min(limit, MAX_VALUE)
+    most_parts = limit // CHUNK + 2  # zlib never grows data by more than a few bytes per 16 KB
     heads = io.get(list(names), sizes)
     out: dict[str, bytes] = {}
     want: dict[str, dict[str, Any]] = {}
@@ -214,11 +219,14 @@ def read_many(io: VaultIO, names: list[str], sizes: dict[str, int] | None = None
         tag, body = raw[:1], raw[1:]
         try:
             if tag == b"Z":
-                out[name] = _inflate(body)
+                out[name] = _inflate(body, limit)
             elif tag == b"C":
                 head = json.loads(body)
-                if not (isinstance(head, dict) and isinstance(head.get("n"), int) and 0 < head["n"] <= 4096
-                        and isinstance(head.get("ver"), str) and isinstance(head.get("sha"), str)):
+                if not (isinstance(head, dict) and isinstance(head.get("n"), int) and 0 < head["n"] <= most_parts
+                        and isinstance(head.get("ver"), str) and isinstance(head.get("sha"), str)
+                        and isinstance(head.get("size"), int) and 0 <= head["size"] <= limit):
+                    continue
+                if not (head["ver"].isalnum() and len(head["ver"]) <= 64):
                     continue
                 want[name] = head
         except (SyncError, ValueError):
@@ -231,7 +239,7 @@ def read_many(io: VaultIO, names: list[str], sizes: dict[str, int] | None = None
             if any(p is None or p[:1] != b"P" for p in pieces):
                 continue
             try:
-                value = _inflate(b"".join(p[1:] for p in pieces))  # type: ignore[index]
+                value = _inflate(b"".join(p[1:] for p in pieces), limit)  # type: ignore[index]
             except SyncError:
                 continue
             if hashlib.sha256(value).hexdigest() == head["sha"]:
@@ -239,8 +247,8 @@ def read_many(io: VaultIO, names: list[str], sizes: dict[str, int] | None = None
     return out
 
 
-def read(io: VaultIO, name: str, sizes: dict[str, int] | None = None) -> bytes | None:
-    return read_many(io, [name], sizes).get(name)
+def read(io: VaultIO, name: str, sizes: dict[str, int] | None = None, limit: int = MAX_VALUE) -> bytes | None:
+    return read_many(io, [name], sizes, limit).get(name)
 
 
 def remove(io: VaultIO, name: str, listing: Iterable[str] | None = None) -> None:
@@ -257,9 +265,10 @@ def write_json(io: VaultIO, name: str, value: Any, listing: Iterable[str] | None
                  listing)
 
 
-def read_json(io: VaultIO, names: list[str], sizes: dict[str, int] | None = None) -> dict[str, Any]:
+def read_json(io: VaultIO, names: list[str], sizes: dict[str, int] | None = None,
+              limit: int = MAX_VALUE) -> dict[str, Any]:
     out = {}
-    for name, raw in read_many(io, names, sizes).items():
+    for name, raw in read_many(io, names, sizes, limit).items():
         try:
             out[name] = json.loads(raw)
         except ValueError:

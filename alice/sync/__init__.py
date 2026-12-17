@@ -2,7 +2,10 @@
 
 Everything goes through the account's two vaults (alice/account/vault.py), so the server stores only ciphertext:
 
-* chats.py   - the PC's chat list (titles, host, status), in the DEVICES vault: the server can't read it.
+* chats.py   - the PC's chat list (titles, host, status), in the DEVICES vault: the server can't read it;
+* memory.py  - the beyin vault (ALICE_HOME/kasa), in the CLOUD vault: the server reads it to run cloud chats.
 
-items.py has the plumbing the parts share (compressed, chunked items over a VaultIO) and pc.py the PC's periodic job.
+items.py has the plumbing the parts share (compressed, chunked items over a VaultIO), pc.py the PC's periodic job and
+server.py the server's side, which runs in the account API process (serve.start_sync): only it holds the server's
+device keys.
 """
