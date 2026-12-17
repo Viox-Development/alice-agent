@@ -1024,25 +1024,14 @@ def default_workspace() -> Path:
 
 def _attach_to_core() -> int | None:
     """If app is open in core, open window to it (starting core if needed). Returns None if unavailable: app is set up
-    in its own process as before. Closing window does not stop core; window closes when core stops."""
-    from alice.app import host
-    from alice.app.window import open_window
+    in its own process as before. Closing window does not stop core; window closes when core stops. `python -m alice
+    app` without options does the same from alice.app.attach without loading this module (#1175)."""
+    from alice.app import attach
 
-    try:
-        cfg = load_config()
-        if not (cfg.data.get("app", {}) or {}).get("in_core", True):
-            return None
-        url = host.attach()
-    except Exception:  # noqa: BLE001 - if connection fails, open using the legacy path
+    if attach.TRIED:  # `python -m alice app` already tried in this process (alice/__main__.py)
         return None
-    if not url:
-        return None
-    console.print(_("[bold magenta]ALICE[/] app (in the core): {url}", url=url.split("?")[0]))
-    try:
-        open_window(url, watch=host.follow(url))
-    except KeyboardInterrupt:
-        pass  # Ctrl+C closes the window
-    return 0
+    return attach.open_attached(load=load_config, echo=lambda url: console.print(
+        _("[bold magenta]ALICE[/] app (in the core): {url}", url=url)))
 
 
 def app_cmd(argv: list[str]) -> int:
