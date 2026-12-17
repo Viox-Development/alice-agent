@@ -1,5 +1,6 @@
-"""The account server's side of the sync: for every account, the server copy of the memory (accounts/<id>/kasa) is
-synced through the account's CLOUD vault (memory.py), and later the provider logins (logins.py).
+"""The account server's side of the sync: for every account, the server copy of the memory (accounts/<id>/kasa,
+memory.py) and of the provider logins and marked API keys (accounts/<id>/cliproxy/auths and accounts/<id>/.env,
+logins.py) are synced through the account's CLOUD vault.
 
 It runs in the account API process (`alice server api`), the only process with the server's device keys: the account
 cores see neither the keys nor the store. serve.run_api starts it:
@@ -23,6 +24,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from alice.sync import items
+from alice.sync import logins as lg
 from alice.sync import memory as mem
 
 log = logging.getLogger(__name__)
@@ -73,10 +75,24 @@ def run_account(store: Any, root: Path, keys: Any, account: str, clock: Callable
         return {"skipped": True}
     io = items.StoreIO(store, account, _device_keys(keys), "cloud")
     out: dict[str, Any] = {}
-    report = mem.MemorySync(home / "kasa", home / "sync", SIDE, clock=clock, private=True).run(io, scope=account)
-    out["memory"] = report.as_dict()
+    errors = []
+    try:
+        report = mem.MemorySync(home / "kasa", home / "sync", SIDE, clock=clock, private=True).run(io, scope=account)
+        out["memory"] = report.as_dict()
+    except Exception as e:  # noqa: BLE001 - one part's trouble mustn't stop the other
+        errors.append(f"memory: {e}")
+    try:
+        # TODO(#1050 step 9): the account's core doesn't start a CLIProxyAPI of its own yet (it needs its own port and
+        # config.yaml next to these files); until it does, cloud chats can't use these logins.
+        sync = lg.LoginSync(home / "cliproxy" / "auths", home / "sync", SIDE, clock=clock, server=True,
+                            env_file=home / ".env")
+        out["logins"] = sync.run({"cloud": io}, scope=account).as_dict()
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"logins: {e}")
     if collect:
         out["garbage"] = mem.collect_garbage(io, _updated(store, account), clock())
+    if errors:
+        raise items.SyncError("; ".join(errors))
     return out
 
 

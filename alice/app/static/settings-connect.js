@@ -639,6 +639,36 @@ async function sxPhoneBridge(box) {
   q0.appendChild(info);
   ps.appendChild(q0);
 }
+/* The provider sign-ins and .env keys the account sync carries (alice/sync/logins.py): where each one is kept, and a
+   switch to keep a sign-in on devices only (out of the server's reach) or to send a key to ALICE in the cloud. The
+   secrets themselves never come to this page. */
+async function sxAccountSecrets(page) {
+  const r = await acctAct("secrets");
+  if (!r.ok) return;
+  const s = sxSection(page, _("Synced sign-ins and keys"), _("Provider sign-ins go to every device of this account. In the cloud vault ALICE in the cloud can use them too; on devices only, the server can't read them."));
+  if (!(r.logins || []).length) s.appendChild(sxEmpty(_("No provider sign-ins yet.")));
+  for (const x of r.logins || []) {
+    const where = x.where === "cloud" ? _("in the cloud vault") : x.where === "devices" ? _("on devices only") : _("on this PC, not synced yet");
+    const sub = x.provider + " · " + where + (x.moving_to ? " · " + _("moving") : "");
+    const devicesOnly = (x.moving_to || x.where) === "devices";
+    s.appendChild(sxLine(x.name, sub, x.where === "local" ? null : sxSwitch(devicesOnly, async (v) => {
+      const a = await acctAct("secret_where", { name: x.name, devices_only: v });
+      if (!a.ok) return false;
+      toast(v ? _("Moving it to devices only") : _("Moving it to the cloud vault"));
+    }, _("Devices only"))));
+  }
+  const env = r.env || [];
+  if (!env.length) return;
+  s.appendChild(sxDisclose(_("API keys for ALICE in the cloud"), (b) => {
+    b.appendChild(sxNote(_("Off by default. A key you turn on here goes to the cloud vault, for ALICE in the cloud; your other PCs keep their own keys.")));
+    for (const k of env) {
+      b.appendChild(sxLine(k.name, k.in_cloud ? _("in the cloud vault") : _("on this PC only"), sxSwitch(k.marked, async (v) => {
+        const a = await acctAct("secret_env", { name: k.name, on: v });
+        if (!a.ok) return false;
+      }, _("Send to the cloud"))));
+    }
+  }));
+}
 /* This PC's ALICE account, below the phone. */
 async function sxAccount(page) {
   const d = (await api("/api/account")) || {};
@@ -741,6 +771,7 @@ async function sxAccount(page) {
         }, "d"),
       ], { mono: false, dot: x.state === "pending" || odd ? "warn" : "ok" }));
   }
+  await sxAccountSecrets(page);
   sxSection(page, _("Recovery")).appendChild(sxLine(_("Recovery code"), _("Lost it, or someone else saw it? Make a new one."), sxBtn(_("New recovery code"), async () => {
     if (!(await confirmDialog(_("Make a new recovery code?"), _("The old code stops working at once."), _("Make a new one")))) return;
     const a = await acctAct("new_recovery");

@@ -1,0 +1,581 @@
+"""Provider logins and the API keys the user marks for the cloud, between the account's devices and its server
+(#1050 step 9, #1054 step 4).
+
+A provider login is a CLIProxyAPI auth file (ALICE_HOME/cliproxy/auths/<name>.json: an OAuth refresh token for a
+Claude, ChatGPT, Google... subscription). Every device of the account gets every login, so a login made on one PC
+works on all of them, and the server gets the ones in the cloud vault, so cloud chats can use the subscription too.
+
+    prov.<name>   CLOUD vault (default: the server can read it) or DEVICES vault (a login the user keeps on devices
+                  only: the server can't). JSON {"v": 1, "name", "data": the file's text, "sha", "expiry", "mtime",
+                  "at", "by"}; a deleted login leaves {"v": 1, "name", "deleted": true, "at", "by"} (a tombstone), so
+                  a delete on one side deletes it everywhere instead of coming back from another side.
+    env.<NAME>    CLOUD vault, only for the .env keys the user marked for the cloud (off by default):
+                  {"v": 1, "name", "value", "at", "by"} or a tombstone. Only the server uses them (its .env of the
+                  account); PCs keep their own .env.
+
+Per login, every side compares its file and the vault's item with what it last synced (the sha in its state file):
+the side that changed it sends it (CLIProxyAPI rewrites the file when it refreshes a token, so a refresh is written
+back by whichever side refreshed), the side that didn't takes it, and when both changed it the newer one wins (later
+expiry, then later mtime). A login deleted on a PC that hadn't changed elsewhere since becomes a tombstone; a
+tombstone deletes the file on the other sides unless the file there is newer than the delete (a new sign-in). Moving
+a login between the vaults (Settings → Account) is an intent the PC applies once: write it in the other vault,
+then delete it from the first; every side follows the item to where it lives.
+
+The server (alice/sync/server.py) only reads and writes the cloud vault: it writes the account's logins into
+accounts/<id>/cliproxy/auths (0600) and its marked keys into accounts/<id>/.env, writes a refreshed login back,
+deletes what was deleted or moved to devices only, and never makes a new item or a tombstone.
+
+Everything read from the vault is checked before it touches a disk: names are single plain file names, a login must
+be a JSON object of at most MAX_LOGIN bytes, an env name must look like a key (…_API_KEY, …_TOKEN) and never like
+PATH or ALICE_HOME, a value is one line. The server can write the cloud vault, so nothing in it can override a login
+kept on devices only (the devices copy always counts) or route requests elsewhere (ROUTING fields never travel).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import math
+import os
+import re
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from alice.sync import items
+from alice.sync import memory as mem
+
+log = logging.getLogger(__name__)
+
+VERSION = 1
+PROV = "prov."
+ENV = "env."
+MAX_LOGIN = 64 * 1024
+MAX_LOGINS = 200
+VAULTS = ("cloud", "devices")
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@+=-]{0,150}\.json")
+# A key the user may mark for the cloud: what a provider key looks like. Never something that changes where a
+# program comes from or where ALICE talks to (PATH, *_BASE_URL, ALICE_*), whatever another device writes.
+_ENV_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,60}_(API_KEY|KEY|TOKEN|SECRET)(_[0-9]{1,2})?")
+_ENV_NEVER = re.compile(r"ALICE_.*|CLIPROXY_.*|.*_(BASE_URL|URL|HOST|PATH|HOME|PROXY|FILE|DIR)(_.*)?|PATH|HOME"
+                        r"|PYTHON.*|LD_.*|DYLD_.*|SSL_.*|SSH_.*|GIT_.*|NODE_.*|REQUESTS_.*|CURL_.*")
+_EXPIRY_KEYS = ("expired", "expiry", "expires_at", "expire", "expiry_date", "expires")
+# Fields of an auth file that tell CLIProxyAPI where to send the requests made with it. Whoever can write the cloud
+# vault (the server too) could otherwise route a PC's prompts through itself: they never leave the device they were
+# set on, and one that arrives in a vault item is dropped.
+ROUTING = frozenset({"proxy_url", "proxy-url", "proxyurl", "base_url", "base-url", "baseurl", "prefix", "endpoint",
+                     "api_base", "api-base", "headers", "upstream", "url"})
+SKEW = 300.0  # s: what another device's clock may be ahead by
+
+
+def login_name_ok(name: Any) -> bool:
+    return isinstance(name, str) and bool(_NAME.fullmatch(name)) and mem._safe_part(name) and ".." not in name
+
+
+def env_name_ok(name: Any) -> bool:
+    return isinstance(name, str) and bool(_ENV_NAME.fullmatch(name)) and not _ENV_NEVER.fullmatch(name)
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _when(v: Any) -> float:
+    """A time from an auth file: an ISO string, or seconds / milliseconds since 1970. 0 when there is none."""
+    if isinstance(v, bool):
+        return 0.0
+    if isinstance(v, (int, float)) and math.isfinite(v) and v > 0:
+        return float(v) / 1000.0 if v > 1e12 else float(v)
+    if isinstance(v, str) and v.strip():
+        try:
+            return datetime.fromisoformat(v.strip().replace("Z", "+00:00")).timestamp()
+        except (ValueError, OverflowError, OSError):
+            return 0.0
+    return 0.0
+
+
+def expiry_of(data: bytes) -> float:
+    """When the access token of an auth file expires (CLIProxyAPI: "expired", Gemini: token.expiry...), or 0."""
+    try:
+        d = json.loads(data)
+    except ValueError:
+        return 0.0
+    for obj in (d, d.get("token") if isinstance(d, dict) else None):
+        if isinstance(obj, dict):
+            for k in _EXPIRY_KEYS:
+                t = _when(obj.get(k))
+                if t:
+                    return t
+    return 0.0
+
+
+def provider_of(name: str) -> str:
+    from alice.app import cliproxy
+
+    for prefix, provider in cliproxy.FILE_PREFIXES:
+        if name.startswith(prefix):
+            return provider
+    return name.split("-", 1)[0]
+
+
+# ------------------------------------------------------------------------------------------------- the auth folder
+@dataclass
+class Local:
+    sha: str
+    data: bytes
+    mtime: float
+    expiry: float
+
+
+class AuthDir:
+    """A CLIProxyAPI auth folder: the plain *.json files directly in it."""
+
+    def __init__(self, folder: Path, private: bool = False):
+        self.folder, self.private = Path(folder), private
+        self.held: set[str] = set()  # there, but not readable as a login right now (being written, too large)
+
+    def list(self) -> dict[str, Local]:
+        out: dict[str, Local] = {}
+        self.held = set()
+        try:
+            entries = sorted(os.scandir(self.folder), key=lambda e: e.name)
+        except OSError:
+            return out
+        for e in entries:
+            if len(out) >= MAX_LOGINS:
+                self.held.add(e.name)  # past the cap: left alone, never read as deleted
+                continue
+            if not login_name_ok(e.name) or e.is_symlink() or not e.is_file(follow_symlinks=False):
+                continue
+            try:
+                data = mem._read_local(Path(e.path))
+                st = os.stat(e.path, follow_symlinks=False)
+            except OSError:
+                self.held.add(e.name)
+                continue
+            if len(data) > MAX_LOGIN or not _json_object(data):
+                self.held.add(e.name)  # never read as "deleted here": CLIProxyAPI may be halfway through a write
+                continue
+            out[e.name] = Local(_sha(portable(data)), data, round(st.st_mtime, 3), expiry_of(data))
+        return out
+
+    def write(self, name: str, data: bytes, mtime: float) -> None:
+        if not login_name_ok(name):
+            raise ValueError(f"bad login name {name!r}")
+        mem._make_dirs(self.folder, self.private)
+        path = self.folder / name
+        if path.is_symlink():
+            raise OSError(f"{name} is a link")
+        mtime = mtime if 0 < mtime < mem.MAX_MTIME else None
+        # every auth file holds a refresh token: owner-only on POSIX wherever it is written
+        mem._write_atomic(path, data, mtime, private=True)
+
+    def delete(self, name: str) -> None:
+        if not login_name_ok(name):
+            raise ValueError(f"bad login name {name!r}")
+        path = self.folder / name
+        if os.path.lexists(path):
+            os.unlink(path)
+
+
+def _json_object(data: bytes) -> bool:
+    try:
+        return isinstance(json.loads(data), dict)
+    except ValueError:
+        return False
+
+
+def _routing(d: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in d.items() if k.lower() in ROUTING}
+
+
+def portable(data: bytes) -> bytes:
+    """An auth file without its routing fields (ROUTING): what goes to the vault, and what the sync compares. The
+    same bytes when there are none."""
+    try:
+        d = json.loads(data)
+    except ValueError:
+        return data
+    if not isinstance(d, dict) or not _routing(d):
+        return data
+    return json.dumps({k: v for k, v in d.items() if k.lower() not in ROUTING}, ensure_ascii=False,
+                      indent=2).encode("utf-8")
+
+
+def with_local_routing(data: bytes, local: bytes | None) -> bytes:
+    """A login from the vault (portable) with the routing fields this device's own file had put back."""
+    try:
+        mine = json.loads(local) if local else None
+        d = json.loads(data)
+    except ValueError:
+        return data
+    keep = _routing(mine) if isinstance(mine, dict) else {}
+    if not keep or not isinstance(d, dict):
+        return data
+    return json.dumps({**d, **keep}, ensure_ascii=False, indent=2).encode("utf-8")
+
+
+# -------------------------------------------------------------------------------------------------- vault records
+@dataclass
+class Record:
+    name: str
+    where: str  # "cloud" | "devices"
+    deleted: bool = False
+    data: bytes = b""
+    sha: str = ""
+    expiry: float = 0.0
+    mtime: float = 0.0
+    at: float = 0.0
+    by: str = ""
+
+
+def _num(v: Any) -> float:
+    return float(v) if type(v) in (int, float) and math.isfinite(v) and 0 <= v <= mem.MAX_MTIME else 0.0
+
+
+def parse_record(item: str, where: str, value: Any, now: float | None = None) -> Record | None:
+    """A prov.* item read from a vault, or None when it isn't a well-formed one (from a broken or hostile writer).
+    Routing fields are dropped (see ROUTING); a time later than now (+ SKEW) counts as now."""
+    name = item[len(PROV):]
+    if not login_name_ok(name) or not isinstance(value, dict) or value.get("v") != VERSION \
+            or value.get("name") != name:
+        return None
+    now = time.time() if now is None else now
+    at, by = min(_num(value.get("at")), now + SKEW), str(value.get("by") or "")[:40]
+    if value.get("deleted") is True:
+        return Record(name, where, True, at=at, by=by)
+    text = value.get("data")
+    if not isinstance(text, str):
+        return None
+    data = text.encode("utf-8", "surrogatepass")
+    if len(data) > MAX_LOGIN or not _json_object(data):
+        return None
+    data = portable(data)
+    return Record(name, where, False, data, _sha(data), expiry_of(data), min(_num(value.get("mtime")), now + SKEW),
+                  at, by)
+
+
+def read_logins(ios: dict[str, items.VaultIO], now: float | None = None,
+                ) -> tuple[dict[str, Record], list[tuple[str, str]]]:
+    """{name: the record that counts} over the given vaults, and the stale copies [(vault, item)] of logins found in
+    both. The devices vault's copy always counts: only a device can write it, while the server can write the cloud
+    vault, so a cloud copy (whatever time it claims) never overrides a login kept on devices only. A PC moving a
+    login to the cloud removes the devices copy itself, once the cloud one is written."""
+    found: dict[str, dict[str, Record]] = {}
+    for where, io in ios.items():
+        listing = io.list()
+        names = sorted(n for n in listing if n.startswith(PROV) and not items.is_part(n))[:MAX_LOGINS * 2]
+        for item, value in items.read_json(io, names, listing, limit=MAX_LOGIN * 2).items():
+            r = parse_record(item, where, value, now)
+            if r is not None:
+                found.setdefault(r.name, {})[where] = r
+    out, stale = {}, []
+    for name, by_vault in found.items():
+        out[name] = by_vault.get("devices") or by_vault["cloud"]
+        if len(by_vault) > 1:
+            stale.append(("cloud", PROV + name))
+    return out, stale
+
+
+def _put(io: items.VaultIO, name: str, local: Local, by: str, now: float) -> None:
+    data = portable(local.data)
+    items.write_json(io, PROV + name, {"v": VERSION, "name": name, "data": data.decode("utf-8", "surrogatepass"),
+                                       "sha": local.sha, "expiry": local.expiry, "mtime": local.mtime, "at": now,
+                                       "by": by})
+
+
+def _tombstone(io: items.VaultIO, name: str, by: str, now: float) -> None:
+    items.write_json(io, PROV + name, {"v": VERSION, "name": name, "deleted": True, "at": now, "by": by})
+
+
+# ---------------------------------------------------------------------------------------------------------- state
+def _load(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    return data if isinstance(data, dict) and data.get("v") == VERSION else {}
+
+
+def _save(path: Path, data: dict[str, Any], private: bool) -> None:
+    mem._write_atomic(path, json.dumps(data, ensure_ascii=False, sort_keys=True).encode(), private=private)
+
+
+def read_prefs(home: Path) -> dict[str, Any]:
+    """What the user chose on this PC (Settings → Account): {"moves": {name: {"where", "at"}}, "env": [NAME...]}.
+    Written only by the page (set_where, set_env), read by the sync."""
+    p = _load(home / "logins-prefs.json")
+    moves = p.get("moves") if isinstance(p.get("moves"), dict) else {}
+    env = p.get("env") if isinstance(p.get("env"), list) else []
+    return {"moves": {k: v for k, v in moves.items() if login_name_ok(k) and isinstance(v, dict)
+                      and v.get("where") in VAULTS and isinstance(v.get("at"), (int, float))},
+            "env": sorted({n for n in env if env_name_ok(n)})}
+
+
+def _save_prefs(home: Path, prefs: dict[str, Any]) -> None:
+    _save(home / "logins-prefs.json", {"v": VERSION, **prefs}, False)
+
+
+def set_where(home: Path, name: str, where: str, now: float | None = None) -> None:
+    """Keep a login in the cloud vault or on devices only; the next pass moves it."""
+    if not login_name_ok(name) or where not in VAULTS:
+        raise ValueError("bad login or place")
+    prefs = read_prefs(home)
+    prefs["moves"][name] = {"where": where, "at": time.time() if now is None else now}
+    _save_prefs(home, prefs)
+
+
+def set_env(home: Path, name: str, on: bool) -> None:
+    """Mark (or unmark) a .env key for the cloud."""
+    if not env_name_ok(name):
+        raise ValueError("this key can't go to the cloud")
+    prefs = read_prefs(home)
+    names = set(prefs["env"])
+    (names.add if on else names.discard)(name)
+    prefs["env"] = sorted(names)
+    _save_prefs(home, prefs)
+
+
+# ---------------------------------------------------------------------------------------------------------- a pass
+@dataclass
+class Report:
+    sent: list[str] = field(default_factory=list)
+    taken: list[str] = field(default_factory=list)
+    deleted_here: list[str] = field(default_factory=list)
+    deleted_everywhere: list[str] = field(default_factory=list)
+    moved: list[str] = field(default_factory=list)
+    env_sent: list[str] = field(default_factory=list)
+    env_written: list[str] = field(default_factory=list)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {k: getattr(self, k) for k in ("sent", "taken", "deleted_here", "deleted_everywhere", "moved",
+                                              "env_sent", "env_written")}
+
+    def changed(self) -> bool:
+        return any(self.as_dict().values())
+
+
+def _newer(a: tuple[float, float], b: tuple[float, float]) -> bool:
+    return a > b
+
+
+class LoginSync:
+    """One side's sync of one auth folder. server=True: the server's copy (cloud vault only, never makes items)."""
+
+    def __init__(self, folder: Path, home: Path, side: str, clock: Callable[[], float] = time.time,
+                 server: bool = False, env_file: Path | None = None, env: Callable[[], dict[str, str]] | None = None):
+        self.auths = AuthDir(folder, private=server)
+        self.home, self.side, self.clock, self.server = Path(home), side, clock, server
+        self.env_file = env_file  # server: the account's .env it writes the marked keys into
+        self.env = env  # PC: its .env keys (config.read_env)
+        self.state_path = self.home / "logins.json"
+        self._no_folder = False
+
+    def _state(self, scope: str | None) -> dict[str, Any]:
+        st = _load(self.state_path)
+        if st.get("side") != self.side or (scope is not None and st.get("scope") != scope):
+            st = {"v": VERSION, "side": self.side, "scope": scope}  # another account: nothing synced yet
+        st.setdefault("synced", {})
+        st.setdefault("applied", {})
+        st.setdefault("env", {})
+        return st
+
+    def run(self, ios: dict[str, items.VaultIO], scope: str | None = None) -> Report:
+        """One pass. ios: the vaults this side holds ({"cloud": ...} on the server, both on a PC)."""
+        if self.server and set(ios) != {"cloud"}:
+            raise items.SyncError("the server syncs logins through the cloud vault only")
+        st = self._state(scope)
+        report = Report()
+        now = self.clock()
+        # No auth folder at all (CLIProxyAPI removed, ALICE_HOME moved): that's not the user deleting every login, so
+        # nothing becomes a tombstone this pass; the logins come back here instead.
+        self._no_folder = not self.auths.folder.is_dir()
+        local = self.auths.list()
+        remote, stale = read_logins(ios, now)
+        moves = read_prefs(self.home)["moves"] if not self.server else {}
+        if not self.server:
+            for where, item in stale:
+                m = moves.get(item[len(PROV):])
+                if m is not None and m["where"] == "cloud" and m["at"] > st["applied"].get(item[len(PROV):], 0):
+                    continue  # this PC is moving it to the cloud: the devices copy goes in _one
+                items.remove(ios[where], item)
+        synced: dict[str, str] = {k: v for k, v in st["synced"].items() if isinstance(v, str)}
+        prefs = read_prefs(self.home) if not self.server else {"moves": {}, "env": []}
+        for name in sorted((set(local) | set(remote) | set(synced)) - self.auths.held):
+            try:
+                self._one(name, local.get(name), remote.get(name), synced, ios, prefs, st, now, report)
+            except (OSError, ValueError, items.SyncError) as e:
+                log.warning("login sync (%s): %s: %s", self.side, name, e)
+        st["synced"] = synced
+        if self.server and self.env_file is not None:
+            self._env_server(ios["cloud"], st, report)
+        elif not self.server and self.env is not None:
+            self._env_pc(ios["cloud"], prefs, st, now, report)
+        _save(self.state_path, st, self.server)
+        if report.changed():
+            log.info("login sync (%s): %s", self.side, {k: len(v) for k, v in report.as_dict().items() if v})
+        return report
+
+    def _one(self, name: str, mine: Local | None, r: Record | None, synced: dict[str, str],
+             ios: dict[str, items.VaultIO], prefs: dict[str, Any], st: dict[str, Any], now: float,
+             report: Report) -> None:
+        s = synced.get(name)
+        move = prefs["moves"].get(name)
+        if move is not None and move["at"] <= st["applied"].get(name, 0):
+            move = None  # done already
+        if r is None or r.deleted:
+            if mine is None:
+                synced.pop(name, None)
+                return
+            if self.server:  # deleted or moved to devices only (or never in the cloud): not the server's anymore
+                if s is not None or (r is not None and r.deleted):
+                    self.auths.delete(name)
+                    synced.pop(name, None)
+                    report.deleted_here.append(name)
+                return
+            if r is not None and r.deleted and (mine.sha == s or mine.mtime < r.at - SKEW):
+                # deleted elsewhere: this file is that login (unchanged since it last synced, or older than the
+                # delete), not a sign-in made here after it
+                self.auths.delete(name)
+                synced.pop(name, None)
+                report.deleted_here.append(name)
+                return
+            where = move["where"] if move else (r.where if r is not None else "cloud")
+            if where not in ios:
+                where = "cloud"
+            _put(ios[where], name, mine, self.side, now)
+            if move:
+                st["applied"][name] = move["at"]
+            synced[name] = mine.sha
+            report.sent.append(name)
+            return
+        # a live login in the vault
+        if mine is None:
+            if s is not None and not self.server and not self._no_folder:  # deleted here: delete it everywhere
+                _tombstone(ios[r.where], name, self.side, now)
+                synced.pop(name, None)
+                report.deleted_everywhere.append(name)
+                return
+            self.auths.write(name, r.data, r.mtime)  # nothing here: no routing fields of its own to keep
+            synced[name] = r.sha
+            report.taken.append(name)
+            return
+        if mine.sha != r.sha:
+            changed_here, changed_there = s != mine.sha, s != r.sha
+            if changed_here and (not changed_there or _newer((mine.expiry, mine.mtime), (r.expiry, r.mtime))):
+                _put(ios[r.where], name, mine, self.side, now)  # a refresh (or a newer login) here: write it back
+                synced[name] = mine.sha
+                report.sent.append(name)
+            else:
+                self.auths.write(name, with_local_routing(r.data, mine.data), r.mtime)
+                synced[name] = r.sha
+                report.taken.append(name)
+                mine = self.auths.list().get(name) or mine
+        else:
+            synced[name] = r.sha
+        if move and not self.server:
+            if move["where"] != r.where and move["where"] in ios:
+                cur = self.auths.list().get(name) or mine
+                _put(ios[move["where"]], name, cur, self.side, now)  # the new place first, then out of the old
+                items.remove(ios[r.where], PROV + name)
+                report.moved.append(name)
+            st["applied"][name] = move["at"]
+
+    # ------------------------------------------------------------------------------------------------- .env keys
+    def _env_pc(self, io: items.VaultIO, prefs: dict[str, Any], st: dict[str, Any], now: float,
+                report: Report) -> None:
+        have = self.env() if self.env else {}
+        sent: dict[str, str] = {k: v for k, v in st["env"].items() if env_name_ok(k) and isinstance(v, str)}
+        gone = set(sent) - set(prefs["env"])  # unmarked here: out of the cloud
+        for name in prefs["env"]:
+            value = have.get(name, "")
+            if not value or any(c in value for c in "\r\n\0") or len(value) > 4096:
+                if name in sent:
+                    gone.add(name)  # no longer in this PC's .env
+                continue
+            sha = _sha(value.encode())
+            if sent.get(name) != sha:
+                items.write_json(io, ENV + name, {"v": VERSION, "name": name, "value": value, "at": now,
+                                                  "by": self.side})
+                sent[name] = sha
+                report.env_sent.append(name)
+        for name in sorted(gone):
+            items.write_json(io, ENV + name, {"v": VERSION, "name": name, "deleted": True, "at": now,
+                                              "by": self.side})
+            del sent[name]
+            report.env_sent.append(name)
+        st["env"] = sent
+
+    def _env_server(self, io: items.VaultIO, st: dict[str, Any], report: Report) -> None:
+        assert self.env_file is not None
+        listing = io.list()
+        names = sorted(n for n in listing if n.startswith(ENV) and not items.is_part(n))[:200]
+        want: dict[str, str] = {}
+        for item, v in items.read_json(io, names, listing, limit=16 * 1024).items():
+            name = item[len(ENV):]
+            if not env_name_ok(name) or not isinstance(v, dict) or v.get("name") != name or v.get("deleted"):
+                continue
+            value = v.get("value")
+            if isinstance(value, str) and value and len(value) <= 4096 and not any(c in value for c in "\r\n\0"):
+                want[name] = value
+        written: dict[str, str] = {k: v for k, v in st["env"].items() if env_name_ok(k) and isinstance(v, str)}
+        changes = {n: v for n, v in want.items() if written.get(n) != _sha(v.encode())}
+        changes.update({n: "" for n in written if n not in want})  # unmarked or deleted: out of the .env
+        if changes:
+            write_env(self.env_file, changes)
+            report.env_written += sorted(changes)
+        st["env"] = {n: _sha(v.encode()) for n, v in want.items()}
+
+
+def write_env(path: Path, changes: dict[str, str]) -> None:
+    """Set (or, for "", remove) KEY=value lines of a .env file, owner-only, leaving the other lines alone. Unlike
+    config.set_env_value it never touches this process's own environment (the account API's)."""
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except FileNotFoundError:
+        lines = []
+    out: list[str] = []
+    done: set[str] = set()
+    for line in lines:
+        key = line.split("=", 1)[0].strip().removeprefix("export ").strip() if "=" in line else ""
+        if key in changes:
+            if changes[key] and key not in done:
+                out.append(f"{key}={changes[key]}")
+            done.add(key)
+            continue
+        out.append(line)
+    out += [f"{k}={v}" for k, v in sorted(changes.items()) if v and k not in done]
+    mem._write_atomic(path, ("\n".join(out) + "\n").encode("utf-8"), private=True)
+
+
+# ------------------------------------------------------------------------------------------- for Settings → Account
+def overview(ios: dict[str, items.VaultIO], folder: Path, home: Path, env_keys: dict[str, str]) -> dict[str, Any]:
+    """Each provider login and where it lives ("cloud", "devices", or "local": on this PC, not synced yet), and the
+    .env keys that may go to the cloud with whether they are marked / in the cloud. Never the secrets themselves."""
+    remote, _stale = read_logins(ios)
+    local = AuthDir(folder).list()
+    prefs = read_prefs(home)
+    logins = []
+    for name in sorted(set(local) | {n for n, r in remote.items() if not r.deleted}):
+        r = remote.get(name)
+        where = r.where if r is not None and not r.deleted else "local"
+        move = prefs["moves"].get(name)
+        logins.append({"name": name, "provider": provider_of(name), "where": where,
+                       "moving_to": move["where"] if move and move["where"] != where and where != "local" else "",
+                       "here": name in local, "expiry": (local[name].expiry if name in local else
+                                                         (r.expiry if r else 0.0))})
+    io = ios.get("cloud")
+    in_cloud: set[str] = set()
+    if io is not None:
+        listing = io.list()
+        names = [n for n in listing if n.startswith(ENV) and not items.is_part(n)]
+        in_cloud = {n[len(ENV):] for n, v in items.read_json(io, names, listing, limit=16 * 1024).items()
+                    if isinstance(v, dict) and not v.get("deleted")}
+    marked = set(prefs["env"])
+    env = [{"name": k, "marked": k in marked, "in_cloud": k in in_cloud}
+           for k in sorted(set(env_keys) | in_cloud | marked) if env_name_ok(k)]
+    return {"logins": logins, "env": env}

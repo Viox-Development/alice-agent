@@ -219,6 +219,8 @@ class AccountPanel:
             lists = chats.read_all(items.ClientIO(self._need(), "devices"))
             return {"pcs": [{k: p[k] for k in ("host", "name", "updated")} | {"count": len(p["chats"])} for p in lists],
                     "chats": chats.merged(lists)}
+        if action in ("secrets", "secret_where", "secret_env"):
+            return self._secrets(action, d)
         if action == "sign_out":
             c = self._need()
             try:  # this PC's chat list goes with it (alice/sync/chats.py)
@@ -230,3 +232,22 @@ class AccountPanel:
             c.sign_out()
             return {}
         raise cl.AccountClientError(_("Unknown action."))
+
+    def _secrets(self, action: str, d: dict[str, Any]) -> dict[str, Any]:
+        """The provider logins and .env keys the account sync carries (alice/sync/logins.py): where each one is, and the
+        user's choices. Never the secrets themselves."""
+        from alice.app import cliproxy
+        from alice.config import alice_home, read_env
+        from alice.sync import items
+        from alice.sync import logins as lg
+
+        home = alice_home() / "sync"
+        try:
+            if action == "secret_where":
+                lg.set_where(home, str(d.get("name") or ""), "devices" if d.get("devices_only") is True else "cloud")
+            elif action == "secret_env":
+                lg.set_env(home, str(d.get("name") or ""), d.get("on") is True)
+        except ValueError as e:
+            raise cl.AccountClientError(str(e)) from None
+        c = self._need()
+        return lg.overview({v: items.ClientIO(c, v) for v in lg.VAULTS}, cliproxy.home() / "auths", home, read_env())
