@@ -13,6 +13,7 @@ import signal
 import sys
 import threading
 from pathlib import Path
+from typing import Any
 
 from alice import cloud
 from alice.account import api, device, store
@@ -55,9 +56,20 @@ def build(root: Path, keys: device.Store | None = None) -> api.AccountAPI:
                           on_signup=lambda account: cloud.add_account(account, root))
 
 
+def start_sync(account_api: api.AccountAPI, root: Path, keys: device.Store | None = None) -> Any:
+    """Start the server's end-to-end sync of the accounts' vaults (alice.sync.server), when this build has it.
+    Returns what it started (it has stop()), or None."""
+    try:
+        from alice.sync import server as sync_server
+    except ImportError:
+        return None
+    return sync_server.start(account_api, root, keys or device.default_store())
+
+
 def run_api(host: str, port: int, cert: str, key: str, trust_proxy: bool) -> int:
     root = alice_home()
     account_api = None
+    syncer = None
     try:
         account_api = build(root)
         httpd = api.make_server(account_api, host, port, cert, key, trust_proxy)
@@ -71,11 +83,14 @@ def run_api(host: str, port: int, cert: str, key: str, trust_proxy: bool) -> int
     print(_("Account server listening on {host}:{port}. Ctrl+C to stop", host=host, port=httpd.server_address[1]),
           flush=True)
     try:
+        syncer = start_sync(account_api, root)
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass  # Ctrl+C is the normal way to stop; the finally below closes everything
     finally:
         httpd.server_close()
+        if syncer is not None:
+            syncer.stop()  # before the store closes: it reads the vaults
         account_api.store.close()
     return 0
 

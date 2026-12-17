@@ -70,6 +70,9 @@ def child_env(account: str, root: Path, base: Mapping[str, str] | None = None) -
     env = {k: base[k] for k in PASS_ENV if k in base}
     env = hosts.account_env(account, root, base=env)
     env["HOME"] = env["USERPROFILE"] = env["ALICE_HOME"]
+    # Where the server's own config.toml is: a core reads its [server] settings from there. Nothing secret lives
+    # at this path that a core could use; the server's keys stay in ALICE_KEY_FILE and are never handed down.
+    env["ALICE_SERVER_ROOT"] = str(root)
     env["PYTHONUNBUFFERED"] = "1"
     return env
 
