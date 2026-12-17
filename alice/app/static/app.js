@@ -1263,7 +1263,7 @@ $("#upLater").addEventListener("click", () => {
 // A long chat draws only its last messages: every row stays in the page, and a chat of 500 messages held ~25,000
 // elements and ~170 MB more in the window's renderer than its last 120 (#1175). "Load earlier messages" draws more.
 const HISTORY_WINDOW = 120;
-const HIST = { items: [], shown: HISTORY_WINDOW, more: false };
+const HIST = { items: [], shown: HISTORY_WINDOW, more: false, drawn: 0 };
 // Where the drawn part starts: back to the user message that opens the turn when it is close, so a turn isn't cut.
 function historyStart(items, shown) {
   const start = Math.max(0, items.length - shown);
@@ -1277,14 +1277,16 @@ function earlierButton(hidden) {
   const b = el("button", "hist-earlier", _("Load earlier messages ({n})", { n: hidden }));
   b.addEventListener("click", async () => {
     if (S.busy) { toast(_("Wait until the reply finishes")); return; }  // a redraw would drop the running rows
+    const drawn = HIST.drawn;
     // Fetched again: messages sent and answered since the chat was drawn are only on the page, not in HIST.items.
     const fresh = await api("/api/history");
-    if (Array.isArray(fresh)) HIST.items = fresh;
+    if (!Array.isArray(fresh)) { toast(_("Could not load the earlier messages")); return; }  // keep what is on the page
+    if (HIST.drawn !== drawn) return;  // another chat was drawn meanwhile
     if (S.busy) { toast(_("Wait until the reply finishes")); return; }
     const fromBottom = scroller.scrollHeight - scroller.scrollTop;
     HIST.shown += HISTORY_WINDOW;
     HIST.more = true;  // a flag, not an argument: duet.js wraps renderHistory(items)
-    renderHistory(HIST.items);
+    try { renderHistory(fresh); } finally { HIST.more = false; }
     const keep = () => { scroller.scrollTop = scroller.scrollHeight - fromBottom; updateJump(); };
     keep();
     setTimeout(keep, 0);  // after the steps fold
@@ -1296,6 +1298,7 @@ function renderHistory(items) {
   HIST.items = items || [];
   if (!HIST.more) HIST.shown = HISTORY_WINDOW;
   HIST.more = false;
+  HIST.drawn++;
   const start = historyStart(HIST.items, HIST.shown);
   if (start > 0) add(earlierButton(start), true);
   for (const it of HIST.items.slice(start)) {

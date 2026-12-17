@@ -67,7 +67,7 @@ function toBottom() { scroller.scrollTop = scroller.scrollHeight - scroller.clie
 function updateJump() {}
 function toast(t) { calls.push(["toast", t]); }
 let served = null;  // what /api/history answers; null: the chat as it was drawn
-async function api(path) { calls.push(["api", path]); return served; }
+let api = async (path) => { calls.push(["api", path]); return served === null ? HIST.items : served; };
 global.setTimeout = (fn) => fn();
 function chat(turns, tools) {  // turns of: a user message, `tools` tool rows, a reply
   const out = [];
@@ -196,6 +196,35 @@ renderHistory(items);
 out.first = firstText(); out.button = !!button();
 """)
     assert (out["first"], out["button"]) == ("u0", False)
+
+
+@needs_node
+def test_load_earlier_keeps_the_page_when_the_history_cannot_be_fetched(tmp_path):
+    out = _run(tmp_path, """
+renderHistory(chat(100, 3));
+addUser("new question"); addAiStatic("new answer");
+served = { ok: false, error: "offline" };
+const before = rows.length;
+await button().handlers.click();
+out.same = rows.length === before; out.last = rows[rows.length - 1].ai;
+""")
+    assert out["same"] is True and out["last"] == "new answer"
+    assert ["toast", "Could not load the earlier messages"] in out["calls"]
+
+
+@needs_node
+def test_load_earlier_does_nothing_when_another_chat_was_drawn_meanwhile(tmp_path):
+    out = _run(tmp_path, """
+renderHistory(chat(100, 3));
+const other = chat(3, 1);
+api = async (path) => { renderHistory(other); return chat(100, 3); };  // the user switched chats during the fetch
+await button().handlers.click();
+out.rows = rows.length; out.first = firstText();
+renderHistory(chat(100, 3));
+out.again = rows.filter((x) => !x.tag).length;
+""")
+    assert out["rows"] == 9 and out["first"] == "u0"
+    assert out["again"] == 120  # the flag didn't stay on
 
 
 def test_duet_wrappers_keep_the_one_argument_renderhistory():

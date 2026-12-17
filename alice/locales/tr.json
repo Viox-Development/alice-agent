@@ -747,6 +747,7 @@
  "Could not get the status.": "Durum alınamadı.",
  "Could not install the DCS data script": "DCS veri betiği kurulamadı",
  "Could not install {name}: {error}": "{name} kurulamadı: {error}",
+ "Could not load the earlier messages": "Önceki mesajlar yüklenemedi",
  "Could not load the session": "Oturum yüklenemedi",
  "Could not open a new chat": "Yeni sohbet açılamadı",
  "Could not open the call": "Görüşme açılamadı",
