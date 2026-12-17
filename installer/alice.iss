@@ -53,6 +53,16 @@ Type: filesandordirs; Name: "{app}\.update-new"
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[Registry]
+; ALICE's AppUserModelID (#1198): toasts and Settings > Notifications show "ALICE" with its icon. install.ps1's
+; `alice shortcut` puts the same ID on the Start menu and desktop shortcuts; uninstall removes the key.
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Viox.ALICE"; ValueType: string; ValueName: "DisplayName"; \
+  ValueData: "ALICE"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Viox.ALICE"; ValueType: string; ValueName: "IconUri"; \
+  ValueData: "{app}\alice\app\static\alice.png"
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Viox.ALICE"; ValueType: string; \
+  ValueName: "IconBackgroundColor"; ValueData: "0"
+
 [Run]
 ; Points the bundled venv at this folder's Python and makes the shortcut (a few seconds, offline).
 Filename: "powershell.exe"; \

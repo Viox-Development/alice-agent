@@ -148,6 +148,15 @@ def isolated_home(tmp_path, monkeypatch):
     from alice.tools import outcome
 
     monkeypatch.setattr(outcome, "IS_WIN", False)  # the post-action check must not look at real desktop windows
+    from alice import winident
+
+    # No real toast on the desktop, no write to the user's registry or shortcuts, and the test process keeps its own
+    # AppUserModelID; tests of winident call the real functions they imported before this patch.
+    monkeypatch.setattr(winident, "toast", lambda title, body="", on_click=None: False)
+    monkeypatch.setattr(winident, "register", lambda icon=None: False)
+    monkeypatch.setattr(winident, "stamp_shortcut", lambda paths, aumid=winident.AUMID: False)
+    monkeypatch.setattr(winident, "set_process_id", lambda aumid=winident.AUMID: False)
+    monkeypatch.setattr(winident, "open_alice", lambda: None)
     from alice.app import phone_apk
 
     monkeypatch.setattr(phone_apk, "refresh_async", lambda: None)  # no APK download from GitHub in tests

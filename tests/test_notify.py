@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from alice import winident
 from alice.core import notify
 from alice.core.notify import Notification, desktop_notify
 
@@ -25,9 +26,20 @@ def runs(monkeypatch):
     return SimpleNamespace(calls=calls, set_code=lambda c: setattr(fake_run, "code", c))
 
 
-def on(monkeypatch, platform: str, notify_send: bool = True) -> None:
+def on(monkeypatch, platform: str, notify_send: bool = True, winrt: bool = False, registered: bool = False) -> list:
+    """Pretend to be on `platform`. On Windows the WinRT toast and the AUMID registration are faked too (no real toast,
+    no registry write); returns the WinRT toasts asked for."""
+    toasts: list = []
+
+    def fake_toast(title, body="", on_click=None):
+        toasts.append((title, body, on_click))
+        return winrt
+
     monkeypatch.setattr(notify.sys, "platform", platform)
+    monkeypatch.setattr(winident, "toast", fake_toast)
+    monkeypatch.setattr(winident, "register", lambda icon=None: registered)
     monkeypatch.setattr(notify.shutil, "which", lambda name: "/usr/bin/notify-send" if notify_send else None)
+    return toasts
 
 
 # ------------------------------------------------------------------------------ Windows
@@ -35,6 +47,27 @@ def test_ps_quote_doubles_single_quotes():
     assert notify._ps_quote("ALICE") == "'ALICE'"
     assert notify._ps_quote("it's") == "'it''s'"
     assert notify._ps_quote("''") == "''''''"
+
+
+def test_windows_toast_goes_through_winrt_as_alice(monkeypatch, runs):
+    toasts = on(monkeypatch, "win32", winrt=True)
+    assert desktop_notify(Notification("disk full", "C: 95%")) is True
+    assert runs.calls == []  # no PowerShell
+    ((title, body, on_click),) = toasts
+    assert (title, body, on_click) == ("disk full", "C: 95%", winident.open_alice)  # a click opens ALICE
+
+
+def test_windows_fallback_keeps_alices_aumid_when_registered(monkeypatch, runs):
+    on(monkeypatch, "win32", registered=True)
+    assert desktop_notify(Notification("t", "b")) is True
+    script = runs.calls[0]["cmd"][3]
+    assert "$app='Viox.ALICE';" in script and "WindowsPowerShell" not in script
+
+
+def test_windows_fallback_uses_powershells_aumid_only_as_a_last_resort(monkeypatch, runs):
+    on(monkeypatch, "win32", registered=False)
+    desktop_notify(Notification("t", "b"))
+    assert "WindowsPowerShell\\v1.0\\powershell.exe" in runs.calls[0]["cmd"][3]
 
 
 def test_windows_toast_runs_powershell_with_quoted_text(monkeypatch, runs):

@@ -1314,6 +1314,10 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
         except (AttributeError, OSError):
             pass  # the console stays in its own encoding
+        if argv[:1] in (["app"], ["core"]):
+            from alice import winident
+
+            winident.claim()  # windows, toasts and the shortcut are "ALICE", not python.exe / PowerShell (#1198)
     try:
         return _dispatch(argv)
     except ModuleNotFoundError as e:

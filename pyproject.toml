@@ -27,6 +27,9 @@ dependencies = [
     # What's playing + controlling the player app (Spotify, Sonora, browser...): Windows media sessions
     "winrt-Windows.Media.Control>=2; sys_platform == 'win32'",
     "winrt-Windows.Foundation.Collections>=2; sys_platform == 'win32'",
+    # Toasts sent as ALICE (its own AppUserModelID) instead of through PowerShell (#1198)
+    "winrt-Windows.UI.Notifications>=2; sys_platform == 'win32'",
+    "winrt-Windows.Data.Xml.Dom>=2; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]

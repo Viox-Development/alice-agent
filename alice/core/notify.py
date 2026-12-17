@@ -30,6 +30,10 @@ class Notification:
     spoken: bool = True     # False: shown only, never read aloud (a finished reply is already on screen, #1018)
 
 
+# PowerShell's own AUMID: the last resort, the toast then says "Windows PowerShell".
+_PS_AUMID = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe"
+
+
 def _ps_quote(s: str) -> str:
     return "'" + s.replace("'", "''") + "'"
 
@@ -44,6 +48,13 @@ def desktop_notify(n: Notification) -> bool:
     """Show the operating system's notification toast. False if failed."""
     try:
         if sys.platform == "win32":
+            # As ALICE (its own AppUserModelID, name and icon; a click opens ALICE) through WinRT in this process (#1198).
+            from alice import winident
+
+            if winident.toast(n.title, n.body, on_click=winident.open_alice):
+                return True
+            # WinRT missing or refused: PowerShell shows it, still under ALICE's AUMID when that could be registered.
+            app = winident.AUMID if winident.register() else _PS_AUMID
             script = (
                 "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]"
                 " | Out-Null;"
@@ -51,7 +62,7 @@ def desktop_notify(n: Notification) -> bool:
                 "[Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
                 f"$x=$t.GetElementsByTagName('text');$x.Item(0).InnerText={_ps_quote(n.title)};"
                 f"$x.Item(1).InnerText={_ps_quote(n.body)};"
-                "$app='{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';"
+                f"$app={_ps_quote(app)};"
                 "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show("
                 "[Windows.UI.Notifications.ToastNotification]::new($t))"
             )

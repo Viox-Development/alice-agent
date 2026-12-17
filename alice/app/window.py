@@ -469,9 +469,16 @@ def create_shortcut() -> list[Path]:
         f"$s.IconLocation='{icon}';$s.Description='ALICE';$s.Save();Write-Output $p}}"
     )
     r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True, capture_output=True, text=True)
+    links = [Path(line.strip()) for line in r.stdout.splitlines() if line.strip()]
+    # ALICE's AppUserModelID on the shortcut and in the registry: toasts and Settings > Notifications say "ALICE"
+    # (#1198). Without it the shortcut still opens ALICE, so a failure here is not an error.
+    from alice import winident
+
+    winident.register()
+    winident.stamp_shortcut(links)
     # Windows caches icons; if we do not refresh, the Start menu keeps showing the old icon.
     try:
         subprocess.run(["ie4uinit.exe", "-show"], capture_output=True, check=False, timeout=15)
     except (OSError, subprocess.SubprocessError):
         pass  # the old icon stays until the cache refreshes
-    return [Path(line.strip()) for line in r.stdout.splitlines() if line.strip()]
+    return links
