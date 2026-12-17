@@ -60,6 +60,17 @@ changes it; then scan again from **More → Connection** in the app). The connec
 network, so open it only on a network you trust. Without the app the same page opens in the phone's browser; there,
 voice input uses the phone's recorder.
 
+### The interface inside the app
+
+The app carries the phone interface itself (`scripts/bundle_phone_ui.py` copies `m.html`, its scripts, styles, fonts
+and translations into the APK when it is built), so it opens at once, even with the computer off. It loads from the
+app's own origin `https://appassets.androidplatform.net` and reaches its data through one `Backend` object
+(`alice/app/static/backend.js`): today that is ALICE on the computer, at home directly and away through the relay;
+later it can be a cloud backend without changing the screens. The chat list, the chats you opened and the last state
+are kept on the phone, so they stay readable when the computer can't be reached ("Not connected to the PC"); sending
+waits for the connection and says so, and the text stays in the box. When the computer's ALICE is older than the
+versioned API below, or the phone goes through the ALICE account, the app opens the computer's page as before.
+
 ### The app's API
 
 The app talks to the computer through a versioned API: `/api/v1/<name>` answers exactly as `/api/<name>` and adds an

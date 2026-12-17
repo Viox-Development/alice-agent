@@ -1,13 +1,15 @@
 // Screenshots of the Settings window (desktop) and the More screen (phone), in light and dark, for checking a design
 // change by eye. Run scripts/ui_shots_server.py first and pass its URL:
-//   node scripts/ui_shots.mjs "http://127.0.0.1:PORT/?t=TOKEN" out/
+//   node scripts/ui_shots.mjs "http://127.0.0.1:PORT/?t=TOKEN" out/ [BUNDLE_URL]
+// BUNDLE_URL (the server's second line with SHOTS_BUNDLE set): the phone pictures come from the UI bundled in the
+// Android app (scripts/bundle_phone_ui.py, #1214), not from the page the computer serves.
 // Needs playwright-core and an installed Chrome (CI: ubuntu-latest has one). Not part of the test suite.
 // Any error ends the run with exit code 1, so a job that took no pictures is red, not green with nothing to see (#1173).
 import { chromium } from "playwright-core";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const [url, out = "ui-shots"] = process.argv.slice(2);
+const [url, out = "ui-shots", bundle = ""] = process.argv.slice(2);
 if (!url) { console.error("usage: node scripts/ui_shots.mjs URL [outdir]"); process.exit(2); }
 mkdirSync(out, { recursive: true });
 const u = new URL(url);
@@ -142,9 +144,21 @@ async function phone() {
   });
   const page = await ctx.newPage();
   page.on("pageerror", (e) => errors.push(`phone: ${e.message}`));
-  await page.goto(`${base}/m?t=${token}`, { waitUntil: "domcontentloaded" });
+  if (bundle) {
+    // The UI the Android app carries, from its own origin, talking to the server's /api/v1 the way the app does: the
+    // app sets window.ALICE_BACKEND before any page script, and so does this.
+    await ctx.addInitScript(([b, t]) => { window.ALICE_BACKEND = { kind: "pc", lan: b, active: b, token: t, app_version: "99.0.0" }; }, [base, token]);
+    await page.goto(bundle, { waitUntil: "domcontentloaded" });
+  } else {
+    await page.goto(`${base}/m?t=${token}`, { waitUntil: "domcontentloaded" });
+  }
   await page.waitForFunction(() => typeof show === "function" && document.readyState === "complete", null, { timeout: 30000 });
   await page.waitForTimeout(1500);
+  if (bundle) {
+    const kind = await page.evaluate(() => (window.AliceBackend || {}).kind);
+    const sessions = await page.evaluate(async () => Array.isArray(await api("/api/sessions")));
+    if (kind !== "pc" || !sessions) errors.push(`phone: the bundled UI did not reach the server through its backend (kind ${kind}, sessions ${sessions})`);
+  }
   for (const theme of THEMES) {
     await setTheme(page, theme);
     try {

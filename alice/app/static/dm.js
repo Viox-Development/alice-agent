@@ -811,7 +811,7 @@ const DM_PIC = /\.(png|jpe?g|gif|webp|bmp)$/i;
 const DM_NATIVE_MAX = 20 * 1048576;
 function dmNativeHas(fn) { try { return !!(NATIVE && typeof NATIVE[fn] === "function"); } catch (e) { return false; } }
 async function dmFileBlob(f) {
-  const r = await fetch("/api/file_get?path=" + encodeURIComponent(f.path), { headers: { "X-Alice-Token": TOKEN } });
+  const r = await AliceBackend.fetch("/api/file_get?path=" + encodeURIComponent(f.path));
   if (!r.ok) throw new Error(r.status === 404 ? _("the file is no longer on the computer") : r.status === 413 ? _("the file is too big") : String(r.status));
   return r.blob();
 }
@@ -827,7 +827,7 @@ function dmB64(blob) {
 async function dmFileLink(f, inline) {
   const r = await api("/api/file_link?path=" + encodeURIComponent(f.path));
   if (!r || r.ok === false || !r.url) throw new Error((r && r.error) || _("could not get the file"));
-  return new URL(r.url + (inline ? "&inline=1" : ""), location.href).href;
+  return new URL(AliceBackend.url(r.url + (inline ? "&inline=1" : "")), location.href).href;
 }
 async function dmNativeBytes(f) {
   const b = await dmFileBlob(f);

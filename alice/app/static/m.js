@@ -1,14 +1,15 @@
 "use strict";
 /* ALICE phone app: Chat, Projects, Computer, Notifications, More.
-   The same server and APIs as the desktop; the key is embedded in the page (alice phone). The Android app opens this page and
-   provides the phone's speech recognition, vibration and notifications through window.AliceNative; it also works in a browser without it. */
+   The same server and APIs as the desktop, reached through window.AliceBackend (backend.js): served by the computer, or
+   bundled in the Android app and talking to the computer's /api/v1 (#1214). The app provides the phone's speech
+   recognition, vibration and notifications through window.AliceNative; the page also works in a browser without it. */
 
-const TOKEN = document.querySelector('meta[name="alice-token"]').content;
+const TOKEN = AliceBackend.token;
 const NATIVE = window.AliceNative || null;
 /* Page errors are written on the computer (~/.alice/phone-errors.log), to find errors that don't show on the phone. */
 function reportError(text) {
   try {
-    fetch("/api/client_error", { method: "POST", headers: { "X-Alice-Token": TOKEN, "Content-Type": "application/json" },
+    AliceBackend.fetch("/api/client_error", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text: String(text).slice(0, 1500) + " | " + navigator.userAgent.slice(0, 120) }) }).catch(() => {});
   } catch (e) { /* yok */ }
 }
@@ -27,19 +28,20 @@ const S = {
 /* ================================================================== helpers */
 async function api(path, body) {
   // X-Alice-Client: ALICE is told a message came from the phone (the user is not at the computer).
-  const opts = { headers: { "X-Alice-Token": TOKEN, "X-Alice-Client": "phone" } };
+  const opts = { headers: { "X-Alice-Client": "phone" } };
   if (body !== undefined) {
     opts.method = "POST";
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
   }
   try {
-    const r = await fetch(path, opts);
-    setOnline(true);
+    const r = await AliceBackend.fetch(path, opts);
+    setOnline(!r.headers.get("X-Alice-Cached"));  // the phone's own copy: the computer is not reachable
     return await r.json();
   } catch (e) {
     setOnline(false);
-    return { ok: false, error: _("could not reach the computer") };
+    // In the app, nothing waits to be sent later: the text stays in the box to send again (#1214).
+    return { ok: false, error: AliceBackend.bundled && body !== undefined ? _("Not connected to the PC: not sent") : _("could not reach the computer") };
   }
 }
 function el(tag, cls, text) {
@@ -317,7 +319,7 @@ const CHAT_EVENTS = new Set(["user", "busy", "stream_start", "delta", "stream_re
 let es = null;
 function connect() {
   // The key is not in the address: requests are verified with the HttpOnly cookie set when the page opens (alice/app/phone.py phone_handler).
-  es = new EventSource("/api/events");
+  es = AliceBackend.events();
   es.onopen = () => { setOnline(true); loadWorkflows(); };
   es.onerror = () => {
     setOnline(false);
@@ -332,6 +334,8 @@ function connect() {
     if (h) h(ev);
   };
 }
+// home address or relay: when the app's backend moves, the event stream follows it
+AliceBackend.onChange(() => { if (es) es.close(); connect(); });
 /* The phone keeps its own open chat (S.sid). It used to follow the computer's front chat: starting a new chat on the phone
    switched the computer to it too, and switching chats on the computer sent the phone's message there. */
 function setSid(sid) {
@@ -1539,7 +1543,7 @@ function drawCmdActs() {
 }
 async function grabShot(target) {
   try {
-    const r = await fetch("/api/remote/screen", { headers: { "X-Alice-Token": TOKEN } });
+    const r = await AliceBackend.fetch("/api/remote/screen");
     if (!r.ok) throw new Error(String(r.status));
     const url = URL.createObjectURL(await r.blob());
     const imgs = [$("#hero img"), target].filter(Boolean);
@@ -2006,7 +2010,8 @@ function playNext() {
   if (seg.audio) {
     c.audio.onended = next;
     c.audio.onerror = () => speakText(seg.text, next);
-    c.audio.src = `/api/call/audio?id=${encodeURIComponent(c.id)}&n=${seg.n}`;  // verified by cookie
+    // verified by cookie when served by the computer; the app's backend puts the key in the address
+    c.audio.src = AliceBackend.url(`/api/call/audio?id=${encodeURIComponent(c.id)}&n=${seg.n}`, { key: true });
     c.audio.play().catch(() => speakText(seg.text, next));
   } else speakText(seg.text, next);
 }
