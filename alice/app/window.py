@@ -460,6 +460,10 @@ def create_shortcut() -> list[Path]:
         raise RuntimeError(_("creating a shortcut works on Windows, Linux and macOS for now"))
     pyw = Path(sys.executable).with_name("pythonw.exe")
     target = pyw if pyw.exists() else Path(sys.executable)
+    from alice import winlauncher
+
+    # ALICE.exe: a pythonw.exe copy named "ALICE" with its icon (#1198); made here for the installer and source installs
+    target = winlauncher.ensure().get("app") or target
     icon = Path(__file__).parent / "static" / "alice.ico"
     ps = (
         "foreach($f in 'Desktop','Programs'){"

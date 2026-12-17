@@ -766,16 +766,22 @@ class Core:
         process says 'already running'."""
         from alice import updater
 
+        from alice.app import host
         from alice.app.host import mark_restarting
 
         self.store.add_event("core", _("The core is restarting with the new version"), topic="core")
         mark_restarting()  # keep the open window from closing; it moves to the new core's address
+        env = {"ALICE_RESTARTED": "1"}
+        # The window is this core's child (#1198): it goes with this core and the new core opens a new one, so the
+        # window stays in the same process tree as the core instead of being left behind under a dead parent.
+        if host.OWNER is not None and host.OWNER.close():
+            env[host.OPEN_WINDOW_ENV] = "1"
         release_lock()
         try:
             state_path().unlink()
         except OSError:
             pass  # already gone
-        updater.restart([sys.executable, "-m", "alice", *sys.argv[1:]], env={"ALICE_RESTARTED": "1"})
+        updater.restart([sys.executable, "-m", "alice", *sys.argv[1:]], env=env)
 
     def _task_notify(self, title: str, body: str, severity: str = "info", kind: str = "task") -> None:
         """A task's notification: desktop toast + event. Approvals are warnings, so the phone app's poller pushes
@@ -949,6 +955,10 @@ def run_tray(core: Core) -> bool:
         return lambda item: core.modes.forced == mode
 
     def open_app(icon, item):
+        from alice.app import host
+
+        if host.OWNER is not None and host.OWNER.open():  # the window as the core's child (#1198)
+            return
         import subprocess
 
         exe = Path(sys.executable)
@@ -987,20 +997,26 @@ def run_tray(core: Core) -> bool:
 
 
 # ------------------------------------------------------ autostart
-def start_detached() -> bool:
+def start_detached(open_window: bool = False) -> bool:
     """Start the core in the background without a console (does nothing if it is already running).
-    True if it was started."""
+    True if it was started. open_window: the core opens the app window as its child once the app is up (#1198)."""
     import subprocess
 
     if read_state().get("running"):
         return False
-    from alice import runtime
+    from alice import runtime, winlauncher
+    from alice.app.host import OPEN_WINDOW_ENV
 
-    exe = runtime.python()  # always the same environment (see alice.runtime)
+    # Always the same environment (see alice.runtime), as alice-core.exe when there is one (#1198)
+    exe = winlauncher.exe("core", runtime.python())
     # Error output goes to core.log: it used to go to DEVNULL, so no trace was left when the core crashed.
     err = _open_core_log()
+    env = {k: v for k, v in os.environ.items() if k != OPEN_WINDOW_ENV}
+    if open_window:
+        env[OPEN_WINDOW_ENV] = "1"
     kwargs: dict[str, Any] = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
-                              "stderr": err if err is not None else subprocess.DEVNULL, "cwd": str(Path.home())}
+                              "stderr": err if err is not None else subprocess.DEVNULL, "cwd": str(Path.home()),
+                              "env": env}
     if sys.platform == "win32":
         kwargs["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     else:
@@ -1070,7 +1086,10 @@ def install_autostart() -> Path:
 
     path = autostart_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    exe = runtime.python()  # autostart should use the same Python as a manual start (see alice.runtime)
+    from alice import winlauncher
+
+    # autostart should use the same Python as a manual start (see alice.runtime), as alice-core.exe (#1198)
+    exe = winlauncher.exe("core", runtime.python())
     if sys.platform == "win32":
         target = exe
         icon = Path(__file__).resolve().parent.parent / "app" / "static" / "alice.ico"

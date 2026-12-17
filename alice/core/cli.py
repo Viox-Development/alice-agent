@@ -81,6 +81,7 @@ def core_cmd(argv: list[str]) -> int:
             "--once" not in argv else None
         # Desktop app, quick bar, and phone share single app state: all three see the same chat, tools and
         # MCP servers are initialized once.
+        windows = _start_windows(host)
         shared = getattr(host, "state", None)
         phone = _start_phone(cfg, core, shared) if cfg.data.get("phone", {}).get("enabled") and \
             "--once" not in argv else None
@@ -102,6 +103,8 @@ def core_cmd(argv: list[str]) -> int:
         except KeyboardInterrupt:
             core.stop()
         finally:
+            if windows is not None:
+                windows.stop()
             if host is not None:
                 host.stop()  # open window detects this and closes
             if voice is not None:
@@ -183,6 +186,15 @@ def _start_phone(cfg, core, state=None):
         return None
     console.print(_("phone: {url}", url=ps.url))
     return ps
+
+
+def _start_windows(host):
+    """Windows: the app window is opened as this core's child, so Task Manager shows one ALICE (#1198)."""
+    if host is None or sys.platform != "win32":
+        return None
+    from alice.app.host import WindowOwner
+
+    return WindowOwner(host).start()
 
 
 def _start_app(cfg, core):

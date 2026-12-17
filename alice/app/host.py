@@ -12,6 +12,12 @@ left the window open). Now:
   it switches to the new core's address.
 
 `alice app --standalone` (or config [app] in_core = false) is the legacy behavior: the app in its own process.
+
+One ALICE in Task Manager (#1198): on Windows the window is a child of the core, so the core, the window (and its
+WebView2) and the helpers are one process tree, one group. `alice app` (the shortcut) doesn't open the window
+itself: it asks the running core (`request_window`), or starts the core with ALICE_OPEN_WINDOW=1 so the core opens it
+once the app server is up. The core's `WindowOwner` starts the window (`alice app --child`) or brings an open one
+to the front; a core that restarts for an update closes its window and the new core opens a new one.
 """
 
 from __future__ import annotations
@@ -29,8 +35,16 @@ RESTART_GRACE = 90.0  # s: the window waits this long for the new address while 
 ATTACH_WAIT = 60.0    # s: timeout waiting for the app server to be ready after launching an inactive core
 
 
+OPEN_WINDOW_ENV = "ALICE_OPEN_WINDOW"  # set for a core that should open the window as soon as the app is ready
+REQUEST_ACK_WAIT = 6.0                # s: how long `alice app` waits for the core to take its request
+
+
 def info_path() -> Path:
     return alice_home() / "app.json"
+
+
+def window_request_path() -> Path:
+    return alice_home() / "open-window"
 
 
 def restarting_path() -> Path:
@@ -224,3 +238,112 @@ class AppHost:
                 server.stop()
             except Exception:  # noqa: BLE001 - shutdown errors should not prevent the core from stopping
                 pass
+
+
+# ------------------------------------------------------------------ the window as the core's child (#1198)
+def request_window(wait: float = REQUEST_ACK_WAIT) -> bool:
+    """Ask the running core to open (or bring forward) the window. True once the core took the request; False if no
+    core with an app is running, or it didn't answer (an older core): the caller then opens the window itself."""
+    if not read_url():
+        return False
+    req = window_request_path()
+    try:
+        req.write_text(str(os.getpid()), encoding="utf-8")
+    except OSError:
+        return False
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        if not req.exists():
+            return True
+        time.sleep(0.1)
+    try:
+        req.unlink()  # not taken: don't let a core started later open a second window from it
+    except OSError:
+        pass  # taken just now
+    return False
+
+
+def window_argv() -> list[str]:
+    """The command of the window process: the named ALICE.exe when there is one (#1198), else pythonw."""
+    from alice import runtime, winlauncher
+
+    return [str(winlauncher.exe("app", runtime.python())), "-m", "alice", "app", "--child"]
+
+
+OWNER: "WindowOwner | None" = None  # the core's window owner (tray and toast clicks open the window through it)
+
+
+class WindowOwner:
+    """In the core: starts the app window as this process's child, or brings it forward if it is open.
+
+    The window is a plain child, not in the helpers' job (alice.procgroup): if the core crashes, the window stays and
+    restarts it (`revive_crashed`), as before. A clean quit closes it through `follow`; ending the ALICE group in
+    Task Manager ends the whole tree."""
+
+    POLL = 0.25
+
+    def __init__(self, host: "AppHost", popen: Callable[..., Any] | None = None):
+        self.host = host
+        self.proc: Any = None
+        self._popen = popen
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._want = os.environ.pop(OPEN_WINDOW_ENV, "") == "1"  # not inherited by the window or a later restart
+
+    def start(self) -> "WindowOwner":
+        global OWNER
+        OWNER = self
+        threading.Thread(target=self._run, daemon=True, name="alice-window-owner").start()
+        return self
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def alive(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def open(self) -> bool:
+        """Open the window, or bring the open one forward. False if it couldn't be started."""
+        with self._lock:
+            if self.alive():
+                from alice import winident
+
+                winident.focus_window("ALICE")
+                return True
+            if not read_url():
+                self._want = True  # the app isn't up yet: open as soon as it is
+                return True
+            import subprocess
+
+            popen = self._popen or subprocess.Popen
+            try:
+                self.proc = popen(window_argv(), cwd=str(Path.home()), stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError:
+                return False
+            return True
+
+    def close(self) -> bool:
+        """End the window (a core restarting for an update; the new core opens a new one). True if one was open."""
+        with self._lock:
+            if not self.alive():
+                return False
+            try:
+                self.proc.terminate()
+            except OSError:
+                pass  # already gone
+            return True
+
+    def _run(self) -> None:
+        req = window_request_path()
+        while not self._stop.wait(self.POLL):
+            asked = False
+            if req.exists():
+                try:
+                    req.unlink()  # the ack: `alice app` stops waiting
+                    asked = True
+                except OSError:
+                    pass  # another core took it (should not happen: one core per home)
+            if asked or (self._want and read_url()):
+                self._want = False
+                self.open()

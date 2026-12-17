@@ -157,6 +157,20 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setattr(winident, "stamp_shortcut", lambda paths, aumid=winident.AUMID: False)
     monkeypatch.setattr(winident, "set_process_id", lambda aumid=winident.AUMID: False)
     monkeypatch.setattr(winident, "open_alice", lambda: None)
+    from alice import winlauncher
+    from alice.app import host as app_host
+
+    # No ALICE.exe copies made next to the test interpreter, and none found from a developer's own install: every
+    # test sees plain pythonw. Tests of winlauncher use the real functions they imported before this patch.
+    monkeypatch.setattr(winlauncher, "ensure", lambda check=True: {})
+    monkeypatch.setattr(winlauncher, "path", lambda role: None)
+    monkeypatch.setattr(app_host, "OWNER", None)
+    from alice.app import attach as app_attach
+
+    # `alice app` on Windows hands the window to the core and starts one when none runs (#1198): a test must never
+    # start a real core. Tests of handed_to_core call the real function they imported before this patch.
+    monkeypatch.setattr(app_attach, "handed_to_core", lambda: False)
+    monkeypatch.delenv("ALICE_OPEN_WINDOW", raising=False)
     from alice.app import phone_apk
 
     monkeypatch.setattr(phone_apk, "refresh_async", lambda: None)  # no APK download from GitHub in tests

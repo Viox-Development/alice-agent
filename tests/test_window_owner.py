@@ -1,0 +1,180 @@
+"""#1198: the app window is the core's child, so the core, the window and the helpers are one ALICE in Task Manager."""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from types import SimpleNamespace
+
+from alice.app import host
+from alice.app.host import WindowOwner
+
+
+class _Proc:
+    def __init__(self):
+        self.code = None
+        self.terminated = False
+
+    def poll(self):
+        return self.code
+
+    def terminate(self):
+        self.terminated = True
+        self.code = 1
+
+
+def _publish(url="http://127.0.0.1:9/?t=x"):
+    host.info_path().parent.mkdir(parents=True, exist_ok=True)
+    host.info_path().write_text(json.dumps({"url": url, "pid": os.getpid()}), encoding="utf-8")
+
+
+def _owner(monkeypatch, focused=None):
+    started = []
+
+    def popen(argv, **kw):
+        started.append((argv, kw))
+        return _Proc()
+
+    from alice import winident
+
+    monkeypatch.setattr(winident, "focus_window", lambda title: (focused if focused is not None else []).append(title)
+                        or True)
+    return WindowOwner(SimpleNamespace(), popen=popen), started
+
+
+def test_open_starts_the_window_as_a_child_once(monkeypatch):
+    _publish()
+    focused: list = []
+    owner, started = _owner(monkeypatch, focused)
+    assert owner.open() and owner.open()
+    assert len(started) == 1  # the second request brings the open window forward instead of a second window
+    argv, kw = started[0]
+    assert argv[-4:] == ["-m", "alice", "app", "--child"]
+    assert "creationflags" not in kw  # a plain child: not detached, not in the helpers' job
+    assert focused == ["ALICE"]
+
+
+def test_the_named_launcher_is_used_when_there_is_one(monkeypatch, tmp_path):
+    from alice import winlauncher
+
+    monkeypatch.setattr(winlauncher, "path", lambda role: tmp_path / "ALICE.exe" if role == "app" else None)
+    assert host.window_argv()[0] == str(tmp_path / "ALICE.exe")
+
+
+def test_before_the_app_is_up_the_window_waits_for_it(monkeypatch):
+    owner, started = _owner(monkeypatch)
+    assert owner.open() and started == []  # no app.json yet
+    assert owner._want
+
+
+def test_a_closed_window_is_opened_again(monkeypatch):
+    _publish()
+    owner, started = _owner(monkeypatch)
+    owner.open()
+    owner.proc.code = 0  # the user closed it
+    owner.open()
+    assert len(started) == 2
+
+
+def test_close_ends_the_window_for_a_restart(monkeypatch):
+    _publish()
+    owner, _started = _owner(monkeypatch)
+    assert owner.close() is False
+    owner.open()
+    assert owner.close() is True and owner.proc.terminated
+
+
+def test_the_request_file_is_answered(monkeypatch):
+    _publish()
+    owner, started = _owner(monkeypatch)
+    monkeypatch.setattr(WindowOwner, "POLL", 0.02)
+    owner.start()
+    try:
+        assert host.OWNER is owner
+        ok = []
+        t = threading.Thread(target=lambda: ok.append(host.request_window(wait=5)))
+        t.start()
+        t.join(10)
+        assert ok == [True] and not host.window_request_path().exists()
+        deadline = time.monotonic() + 5
+        while not started and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert len(started) == 1
+    finally:
+        owner.stop()
+
+
+def test_a_request_nobody_takes_is_withdrawn(monkeypatch):
+    _publish()
+    assert host.request_window(wait=0.2) is False
+    assert not host.window_request_path().exists()  # a core started later must not open a window from it
+
+
+def test_no_core_no_request():
+    assert host.request_window(wait=0.1) is False
+    assert not host.window_request_path().exists()
+
+
+def test_a_core_started_for_the_window_opens_it_when_the_app_is_up(monkeypatch):
+    monkeypatch.setenv(host.OPEN_WINDOW_ENV, "1")
+    owner, started = _owner(monkeypatch)
+    assert os.environ.get(host.OPEN_WINDOW_ENV) is None  # read once, not passed to the window or a restart
+    monkeypatch.setattr(WindowOwner, "POLL", 0.02)
+    owner.start()
+    try:
+        time.sleep(0.1)
+        assert started == []  # the app isn't published yet
+        _publish()
+        deadline = time.monotonic() + 5
+        while not started and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert len(started) == 1
+    finally:
+        owner.stop()
+
+
+def test_start_detached_passes_the_window_request(monkeypatch, tmp_path):
+    import subprocess
+
+    from alice import runtime, winlauncher
+    from alice.core import service
+
+    seen = []
+    monkeypatch.setattr(service, "read_state", lambda: {})
+    monkeypatch.setattr(runtime, "python", lambda: tmp_path / "pythonw.exe")
+    monkeypatch.setattr(winlauncher, "path", lambda role: tmp_path / "alice-core.exe" if role == "core" else None)
+    monkeypatch.setattr(subprocess, "Popen", lambda argv, **kw: seen.append((argv, kw)))
+    monkeypatch.setenv(host.OPEN_WINDOW_ENV, "1")  # inherited from somewhere: must not leak into a plain start
+    assert service.start_detached() is True
+    assert seen[0][0][0] == str(tmp_path / "alice-core.exe")  # named "ALICE core"
+    assert host.OPEN_WINDOW_ENV not in seen[0][1]["env"]
+    assert service.start_detached(open_window=True) is True
+    assert seen[1][1]["env"][host.OPEN_WINDOW_ENV] == "1"
+
+
+def test_a_restart_closes_the_window_and_the_new_core_reopens_it(monkeypatch):
+    from alice import updater
+    from alice.core import service
+
+    _publish()
+    owner, _started = _owner(monkeypatch)
+    owner.open()
+    monkeypatch.setattr(host, "OWNER", owner)
+    restarted = []
+    monkeypatch.setattr(updater, "restart", lambda argv, env=None, **k: restarted.append(env))
+    core = SimpleNamespace(store=SimpleNamespace(add_event=lambda *a, **k: None))
+    service.Core._restart_process(core)  # type: ignore[arg-type]
+    assert owner.proc.terminated
+    assert restarted == [{"ALICE_RESTARTED": "1", host.OPEN_WINDOW_ENV: "1"}]
+
+
+def test_a_restart_without_a_window_opens_none(monkeypatch):
+    from alice import updater
+    from alice.core import service
+
+    restarted = []
+    monkeypatch.setattr(updater, "restart", lambda argv, env=None, **k: restarted.append(env))
+    service.Core._restart_process(SimpleNamespace(store=SimpleNamespace(add_event=lambda *a, **k: None)))  # type: ignore[arg-type]
+    assert restarted == [{"ALICE_RESTARTED": "1"}]

@@ -154,12 +154,20 @@ def _stamp_existing() -> None:
 
 def claim() -> None:
     """At the start of the app or the core: this process is ALICE (AUMID), the AUMID is registered with its name and
-    icon, and existing shortcuts carry it (in the background; it takes a PowerShell start once)."""
+    icon, existing shortcuts carry it, and the named launchers exist and match this Python (in the background)."""
     if sys.platform != "win32":
         return
     set_process_id()
     register()
-    threading.Thread(target=_stamp_existing, name="alice-aumid", daemon=True).start()
+    threading.Thread(target=_background_setup, name="alice-aumid", daemon=True).start()
+
+
+def _background_setup() -> None:
+    _stamp_existing()
+    from alice import winlauncher
+
+    if winlauncher.ensure() and not winlauncher.shortcuts_current():
+        winlauncher.retarget_shortcuts()
 
 
 def toast_xml(title: str, body: str = "", launch: str = "open") -> str:
@@ -204,7 +212,7 @@ def toast(title: str, body: str = "", on_click: Callable[[], None] | None = None
         return False
 
 
-def _focus_window(title: str) -> bool:
+def focus_window(title: str) -> bool:
     """Restore and bring forward the visible top-level window whose title is exactly `title`. False if there is none.
     (A toast click hands its app the right to take the foreground, so SetForegroundWindow works here.)"""
     if sys.platform != "win32":
@@ -239,12 +247,14 @@ def _focus_window(title: str) -> bool:
 
 
 def open_alice() -> None:
-    """Toast click: bring ALICE's window to the front, or open it if none is open."""
-    if _focus_window("ALICE"):
-        return
-    from alice import runtime
+    """Toast click: bring ALICE's window to the front, or open it if none is open (as the core's child, #1198)."""
+    from alice.app import host
 
-    exe = Path(runtime.python())
-    pyw = exe.with_name("pythonw.exe")
-    subprocess.Popen([str(pyw if pyw.exists() else exe), "-m", "alice", "app"], cwd=str(Path.home()),
+    if host.OWNER is not None and host.OWNER.open():
+        return
+    if focus_window("ALICE"):
+        return
+    from alice import runtime, winlauncher
+
+    subprocess.Popen([str(winlauncher.exe("app", runtime.python())), "-m", "alice", "app"], cwd=str(Path.home()),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
