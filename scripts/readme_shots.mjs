@@ -14,9 +14,7 @@ mkdirSync(out, { recursive: true });
 const u = new URL(url);
 const token = u.searchParams.get("t");
 const base = u.origin;
-const ask = process.env.SHOTS_ASK || (process.env.SHOTS_LANG === "tr"
-  ? "test_dates.py kırılıyor, düzeltir misin?"
-  : "test_dates.py is failing, can you fix it?");
+const ASK = { en: "test_dates.py is failing, can you fix it?", tr: "test_dates.py kırılıyor, düzeltir misin?" };
 const errors = [];
 
 const browser = await chromium.launch({ channel: process.env.SHOTS_CHANNEL || "chrome" });
@@ -56,21 +54,28 @@ try {
   await theme("dark");
   await shot("start");
 
-  // 2. the demo task, end to end: ALICE runs the test, reads the code, fixes it, runs the test again
+  // 2. the demo task, end to end: ALICE runs the test, reads the code, fixes it, runs the test again. The question is
+  // in the page's own language (the server's ALICE_LANG), so it matches ALICE's answers.
+  const lang = await page.evaluate(() => document.documentElement.lang || "en");
+  const ask = process.env.SHOTS_ASK || ASK[lang.slice(0, 2)] || ASK.en;
   const sent = await api("/api/send", { text: ask });
   if (!sent || sent.ok === false) throw new Error(`send failed: ${JSON.stringify(sent)}`);
+  // done when the chat holds the question, two test runs and a last answer, and ALICE is no longer busy
   const until = Date.now() + 120000;
   for (;;) {
     await new Promise((r) => setTimeout(r, 1000));
+    const h = await api("/api/history");
+    const items = Array.isArray(h) ? h : [];
+    const tools = items.filter((x) => x.type === "tool").length;
     const st = await api("/api/state");
-    if (st && st.busy === false) break;
+    if (tools >= 4 && items.length && items[items.length - 1].type === "assistant" && st && st.busy === false) break;
     if (Date.now() > until) throw new Error("the demo task did not finish in 2 minutes");
   }
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => document.querySelectorAll("#messages > *").length > 2, null, { timeout: 30000 });
   await page.waitForTimeout(1500);
   // the steps open, so the commands, the file and the test run show
-  await page.evaluate(() => document.querySelectorAll("#messages .steps:not(.open) > :first-child, #messages [data-steps-toggle]")
+  await page.evaluate(() => document.querySelectorAll("#messages .steps:not(.open) > :first-child")
     .forEach((n) => { try { n.click(); } catch (e) { /* ignore */ } }));
   await page.waitForTimeout(600);
   await page.evaluate(() => { const s = document.getElementById("scroller"); if (s) s.scrollTop = 0; });
