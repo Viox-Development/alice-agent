@@ -138,7 +138,8 @@ def test_every_end_is_reported_with_how_it_ended(monkeypatch, workdir):
     a, _ = api.start("limit", "Long job", fork=False)
     assert _wait(lambda: len(reports) == 1)
     assert "stopped at the step limit, the work is not done" in reports[0] and a in reports[0]
-    assert "stopped at the step limit" in api.linked()[0]["state"]
+    # the report can reach the parent a moment before the task's row says how it ended (flaky on Windows CI)
+    assert _wait(lambda: "stopped at the step limit" in api.linked()[0]["state"]), api.linked()[0]["state"]
     b, _ = api.start("boom", "Broken job", fork=False)
     assert _wait(lambda: len(reports) == 2)
     assert "stopped on an error" in reports[1] and "auth_unavailable" in reports[1]
