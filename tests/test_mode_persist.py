@@ -20,10 +20,28 @@ from alice.config_scope import HOST, scope
 from tests.conftest import FakeProvider, make_config
 
 
-def _state(cfg, workdir):
+_STATES: list = []
+
+
+def _state(cfg, workdir, served=False):
+    """served: an AppServer is started on it, and its stop() closes the state."""
     prov = FakeProvider("a", [])
     prov.script = lambda model, messages, tools, **kw: "tamam"
-    return AppState(cfg, workdir, start_mode(cfg), provider_factory=lambda pc: prov)
+    state = AppState(cfg, workdir, start_mode(cfg), provider_factory=lambda pc: prov)
+    return state if served else _keep(state)
+
+
+def _keep(state):
+    _STATES.append(state)
+    return state
+
+
+@pytest.fixture(autouse=True)
+def _shut_down_states():
+    """A state left running saves its chats after the test, into the next test's home: close each one."""
+    yield
+    while _STATES:
+        _STATES.pop().shutdown()
 
 
 @pytest.fixture
@@ -61,7 +79,7 @@ def _saved() -> dict:
 
 def test_full_access_survives_a_core_restart_and_the_phone(cfg, workdir):
     """Done when (#1207): set yolo, restart the core, reopen from the phone: still yolo."""
-    state = _state(cfg, workdir)
+    state = _state(cfg, workdir, served=True)
     srv = AppServer(state).start()
     try:
         client = _client(state, srv)
@@ -73,7 +91,7 @@ def test_full_access_survives_a_core_restart_and_the_phone(cfg, workdir):
     assert sess.load_extra(sid)["permission_mode"] == "yolo"
     assert DEFAULT_MODE_KEY not in _saved() and APP_MODE_KEY not in _saved()  # a pick is the chat's, not a default
     # The core restarts: a new app state from the same config, as alice/app/host.py builds it.
-    again = _state(cfg, workdir)
+    again = _state(cfg, workdir, served=True)
     srv = AppServer(again).start()
     try:
         client = _client(again, srv)
@@ -118,7 +136,7 @@ def test_yolo_set_on_the_computer_is_shown_and_used_on_the_phone(cfg, workdir):
 
 
 def test_two_chats_keep_two_modes(cfg, workdir):
-    state = _state(cfg, workdir)
+    state = _state(cfg, workdir, served=True)
     srv = AppServer(state).start()
     try:
         client = _client(state, srv)
@@ -136,7 +154,7 @@ def test_two_chats_keep_two_modes(cfg, workdir):
 
 
 def test_new_chats_start_with_the_default_from_settings(cfg, workdir):
-    state = _state(cfg, workdir)
+    state = _state(cfg, workdir, served=True)
     srv = AppServer(state).start()
     try:
         client = _client(state, srv)
@@ -212,7 +230,7 @@ def test_a_task_follows_its_chats_mode_up_and_down(cfg, workdir):
     hold = threading.Event()
     prov = FakeProvider("a", [])
     prov.script = lambda model, messages, tools, **kw: (hold.wait(10), "tamam")[1]
-    state = AppState(cfg, workdir, "auto", provider_factory=lambda pc: prov)
+    state = _keep(AppState(cfg, workdir, "auto", provider_factory=lambda pc: prov))
     try:
         api = state.chat.ctx.state["sessions"]
         sid, err = api.start("bir iş", "İş", False, subagents.Options())
@@ -225,7 +243,7 @@ def test_a_task_follows_its_chats_mode_up_and_down(cfg, workdir):
         assert task.agent.permissions.mode == "ask"
     finally:
         hold.set()
-    _wait(lambda: state.find_chat(sid) is None)
+    _wait(lambda: state.find_chat(sid) is None and not state.chat.busy)
 
 
 def test_a_task_of_a_closed_chat_follows_its_saved_mode(cfg, workdir):
