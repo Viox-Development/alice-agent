@@ -601,12 +601,10 @@ async function sxPhoneBridge(box) {
   // As an image: the app's icon rule (svg { fill: none; stroke }) would repaint an inline SVG.
   if (ph.qr) { const q = el("img", "sx-qr"); q.alt = _("QR code"); q.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(ph.qr); q0.appendChild(q); }
   const info = el("div", "sx-phone-w");
-  const app = ph.app || {};
   info.append(
     sxText("p", "", _("Scan the QR code with the phone's camera. If the app is installed choose \"Open with ALICE\"; otherwise the page opens in the browser and offers to install the app.")),
     sxCode(ph.url || ""),
-    sxText("p", "", app.available ? _("Android app {version} is ready on the computer. When a new version comes out, the app on the phone updates itself.", { version: app.version_name })
-      : _("The Android app hasn't downloaded to the computer yet") + (app.error ? ` (${app.error})` : "") + _(". It downloads by itself once it's built on GitHub.")));
+    sxText("p", "", _("The Android app comes from GitHub Releases ({url}) and updates itself from there, also with this computer off.", { url: ph.app_download || "" })));
   // the QR code's package installs here, as on Core, not with a pip command (#1158, item 7)
   if (!ph.qr_lib) {
     const get = sxBtn(_("Install the QR code package"), async () => {

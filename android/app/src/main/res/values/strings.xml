@@ -35,30 +35,21 @@
     <string name="update_ready_title">ALICE update ready</string>
     <string name="update_ready_body">Tap to install.</string>
     <string name="update_failed_title">ALICE couldn\'t update</string>
-    <string name="update_conflict_body">The new version is signed with a different key. Uninstall the app once and reinstall it from the QR code on the computer.</string>
+    <string name="update_conflict_body">The new version is signed with a different key. Uninstall the app once and install ALICE.apk from the latest GitHub release.</string>
     <string name="update_cancelled_title">ALICE update cancelled</string>
     <string name="update_cancelled_body">You can start it again from Settings → App.</string>
     <string name="update_install_failed" formatted="true">Android didn\'t finish the install (%1$s).</string>
-    <string name="update_busy">Already checking for an update…</string>
     <string name="update_failed" formatted="true">Couldn\'t update. %1$s</string>
     <string name="update_current" formatted="true">The app is up to date (%1$s)</string>
-    <string name="update_check_failed" formatted="true">The computer couldn\'t check for a new version: %1$s</string>
     <string name="update_available" formatted="true">ALICE update available (%1$s)</string>
     <string name="update_permission">Allow it once so the app can update itself: tap, then turn on \"Allow from this source\".</string>
-    <string name="update_downloading" formatted="true">Downloading the update (%1$s)…</string>
-    <string name="update_installing">Installing the update…</string>
-    <string name="update_pc_busy">The computer is still downloading the new version. Try again in a minute.</string>
-    <string name="update_err_unreachable">The phone couldn\'t connect. Check that it is online and that ALICE is running on the computer, then try again.</string>
+    <string name="update_err_unreachable">The phone couldn\'t reach GitHub. Check that it is online, then try again.</string>
     <string name="update_err_timeout">The connection was too slow and timed out. Try again on Wi-Fi or with a better signal: the download continues where it stopped.</string>
-    <string name="update_err_offline">The computer is offline. Turn it on or start ALICE on it, then try again.</string>
-    <string name="update_err_key">The computer didn\'t accept this phone\'s key. Scan the QR code on the computer again (alice phone).</string>
-    <string name="update_err_no_app">The computer hasn\'t downloaded the phone app yet. Try again in a minute.</string>
+    <string name="update_err_no_app">The latest release has no phone app (ALICE.apk) yet. It usually follows a few minutes after the release.</string>
     <string name="update_err_corrupt">The download arrived damaged. Try again: it will be downloaded from the start.</string>
     <string name="update_err_storage">The phone is out of storage. Free up some space and try again.</string>
-    <string name="update_err_pc_github">the computer couldn\'t reach GitHub, check its internet connection</string>
-    <string name="update_err_pc_no_version">the new release has no phone app yet, it usually follows a few minutes after the release</string>
     <string name="update_err_network">The connection dropped. Try again: the download continues where it stopped.</string>
-    <string name="update_err_other" formatted="true">Something unexpected went wrong (%1$s). Try again, and if it keeps happening, restart ALICE on the computer.</string>
+    <string name="update_err_other" formatted="true">Something unexpected went wrong (%1$s). Try again later.</string>
     <string name="update_install_blocked">The phone\'s security settings blocked the install. Allow ALICE to install unknown apps in the phone\'s settings, then try again.</string>
     <string name="crash_title">ALICE crashed the last time it opened</string>
     <string name="crash_body">If you copy the error details and send them to ALICE (or the developer), the cause can be found.</string>
@@ -117,4 +108,7 @@
     <string name="file_need_storage">Allow storage access, then tap Download again.</string>
     <string name="file_open_failed">Couldn\'t open the file.</string>
     <string name="file_no_app">No app on this phone opens this kind of file. Download it instead.</string>
+    <string name="update_err_no_release">There is no published ALICE release on GitHub yet.</string>
+    <string name="update_err_no_sum">The release has no checksum for the app, so it isn\'t installed. It usually follows a few minutes after the release.</string>
+    <string name="update_err_rate_limit">GitHub is limiting requests from this network for now. It will look again tomorrow, or tap Update later.</string>
 </resources>

@@ -35,30 +35,21 @@
     <string name="update_ready_title">ALICE güncellemesi hazır</string>
     <string name="update_ready_body">Kurmak için dokun.</string>
     <string name="update_failed_title">ALICE güncellenemedi</string>
-    <string name="update_conflict_body">Yeni sürüm farklı bir anahtarla imzalanmış. Uygulamayı bir kez silip bilgisayardaki QR\'den yeniden kur.</string>
+    <string name="update_conflict_body">Yeni sürüm farklı bir anahtarla imzalanmış. Uygulamayı bir kez silip son GitHub sürümündeki ALICE.apk\'yı kur.</string>
     <string name="update_cancelled_title">ALICE güncellemesi iptal edildi</string>
     <string name="update_cancelled_body">Ayarlar → Uygulama\'dan yeniden başlatabilirsin.</string>
     <string name="update_install_failed" formatted="true">Android kurulumu tamamlamadı (%1$s).</string>
-    <string name="update_busy">Güncellemeye zaten bakılıyor…</string>
     <string name="update_failed" formatted="true">Güncellenemedi. %1$s</string>
     <string name="update_current" formatted="true">Uygulama güncel (%1$s)</string>
-    <string name="update_check_failed" formatted="true">Bilgisayar yeni sürüme bakamadı: %1$s</string>
     <string name="update_available" formatted="true">ALICE güncellemesi var (%1$s)</string>
     <string name="update_permission">Kendini güncelleyebilmesi için bir kez izin ver: dokun, \"Bu kaynaktan izin ver\"i aç.</string>
-    <string name="update_downloading" formatted="true">Güncelleme indiriliyor (%1$s)…</string>
-    <string name="update_installing">Güncelleme kuruluyor…</string>
-    <string name="update_pc_busy">Bilgisayar yeni sürümü hâlâ indiriyor. Bir dakika sonra yeniden dene.</string>
-    <string name="update_err_unreachable">Telefon bağlanamadı. İnternete bağlı olduğunu ve bilgisayarda ALICE\'in açık olduğunu kontrol edip yeniden dene.</string>
+    <string name="update_err_unreachable">Telefon GitHub\'a ulaşamadı. İnternete bağlı olduğunu kontrol edip yeniden dene.</string>
     <string name="update_err_timeout">Bağlantı çok yavaş kaldı ve zaman aşımına uğradı. Kablosuz ağda ya da çekim daha iyiyken yeniden dene, indirme kaldığı yerden devam eder.</string>
-    <string name="update_err_offline">Bilgisayar çevrimdışı. Bilgisayarı aç ya da orada ALICE\'i başlat, sonra yeniden dene.</string>
-    <string name="update_err_key">Bilgisayar bu telefonun anahtarını kabul etmedi. Bilgisayardaki QR kodunu yeniden okut (alice phone).</string>
-    <string name="update_err_no_app">Bilgisayar telefon uygulamasını henüz indirmedi. Bir dakika sonra yeniden dene.</string>
+    <string name="update_err_no_app">Son sürümde telefon uygulaması (ALICE.apk) henüz yok. Genelde yayından birkaç dakika sonra gelir.</string>
     <string name="update_err_corrupt">İndirilen dosya bozuk geldi. Yeniden dene, baştan indirilecek.</string>
     <string name="update_err_storage">Telefonda yer kalmadı. Biraz yer açıp yeniden dene.</string>
-    <string name="update_err_pc_github">bilgisayar GitHub\'a ulaşamadı, internet bağlantısını kontrol et</string>
-    <string name="update_err_pc_no_version">yeni sürümün telefon uygulaması henüz hazır değil, genelde yayından birkaç dakika sonra gelir</string>
     <string name="update_err_network">Bağlantı koptu. Yeniden dene, indirme kaldığı yerden devam eder.</string>
-    <string name="update_err_other" formatted="true">Beklenmedik bir sorun çıktı (%1$s). Yeniden dene, tekrarlarsa bilgisayarda ALICE\'i yeniden başlat.</string>
+    <string name="update_err_other" formatted="true">Beklenmedik bir sorun çıktı (%1$s). Biraz sonra yeniden dene.</string>
     <string name="update_install_blocked">Telefonun güvenlik ayarları kurulumu engelledi. Telefon ayarlarında ALICE\'e bilinmeyen uygulama yükleme izni ver, sonra yeniden dene.</string>
     <string name="crash_title">ALICE son açılışta çöktü</string>
     <string name="crash_body">Hatanın ayrıntısını kopyalayıp ALICE\'e (ya da geliştiriciye) gönderirsen sebebi bulunur.</string>
@@ -117,4 +108,7 @@
     <string name="file_need_storage">Depolama iznini ver, sonra İndir\'e tekrar dokun.</string>
     <string name="file_open_failed">Dosya açılamadı.</string>
     <string name="file_no_app">Bu telefonda bu tür dosyayı açan bir uygulama yok. İndirmeyi dene.</string>
+    <string name="update_err_no_release">GitHub\'da henüz yayınlanmış bir ALICE sürümü yok.</string>
+    <string name="update_err_no_sum">Sürümde uygulamanın sağlama toplamı yok, bu yüzden kurulmadı. Genelde yayından birkaç dakika sonra gelir.</string>
+    <string name="update_err_rate_limit">GitHub şu an bu ağdan gelen istekleri sınırlıyor. Yarın yeniden bakılacak, ya da biraz sonra Güncelle\'ye dokun.</string>
 </resources>

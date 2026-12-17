@@ -103,6 +103,14 @@ def test_a_development_origin_from_the_environment(app, monkeypatch):
     assert r.status_code == 200 and r.headers["Access-Control-Allow-Origin"] == "http://127.0.0.1:9999"
 
 
+def test_the_pc_no_longer_serves_the_phone_app(app):
+    """The app updates itself from GitHub Releases (#1214): the PC's old APK routes are gone."""
+    st, c = app
+    k = {"X-Alice-Token": st.token}
+    for path in ("/api/phone/app", "/api/phone/app.apk", "/api/v1/phone/app", "/api/v1/phone/app.apk"):
+        assert c.get(path, headers=k).status_code == 404, path
+
+
 def test_event_stream_over_v1_is_readable_by_the_app(app):
     st, c = app
     with c.stream("GET", "/api/v1/events", params={"t": st.token}, headers={"Origin": APP}) as r:

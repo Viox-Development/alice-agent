@@ -13,9 +13,9 @@ someone on the same network can sniff traffic. No built-in TLS (`cryptography` n
 an ALICE dependency and Android WebView does not accept self-signed certificates without extra code); for access
 outside the home or from untrusted networks, use the HTTPS relay server (relay.py, `alice relay`).
 
-The Android app (android/) opens the same page; adds speech recognition, notifications, calling, and QR pairing.
-The computer provides the APK (/api/phone/app.apk, see phone_apk.py); the app updates itself from there when a new
-version is released. In the browser over plain HTTP, the microphone cannot open; voice input there uses the phone's
+The Android app (android/) carries the same interface (bundled, #1214) and adds speech recognition, notifications,
+calling, and QR pairing. The APK comes from GitHub Releases (APP_DOWNLOAD), and the app updates itself from there; the
+computer no longer serves it. In the browser over plain HTTP, the microphone cannot open; voice input there uses the phone's
 audio recorder.
 """
 
@@ -100,6 +100,8 @@ def _relay_log(line: str) -> None:
         pass  # logging must not break the relay
 
 
+# The latest published release's APK (drafts and pre-releases are never "latest").
+APP_DOWNLOAD = "https://github.com/Viox-Development/alice-agent/releases/latest/download/ALICE.apk"
 COOKIE = "alice_phone"
 COOKIE_MAX_AGE = 400 * 24 * 3600  # longest duration allowed by browsers: allows phone bookmark to work without QR
 ENTRY_PAGES = ("/m", "/")  # QR/bookmark URLs: ?t= is accepted once here and converted to a cookie
@@ -193,9 +195,6 @@ class PhoneServer:
         if getattr(httpd, "RequestHandlerClass", None) is not None:  # can be a mock server in tests
             httpd.RequestHandlerClass = phone_handler(httpd.RequestHandlerClass, self.state)
         self.server.start()
-        from alice.app import phone_apk
-
-        phone_apk.refresh_async()  # ensure the latest version of the phone app is ready on computer
         self.relay = relay.start_for(self.server.httpd.server_address[1], log=_relay_log)
         self.gateway = None
         if hasattr(type(self.state), "account"):  # a real AppState: tests often pass a stand-in
@@ -216,7 +215,7 @@ class PhoneServer:
 
     @property
     def app_url(self) -> str:
-        return f"http://{self.ip}:{self.server.httpd.server_address[1]}/api/phone/app.apk?t={self.state.token}"
+        return APP_DOWNLOAD
 
     @property
     def projects_url(self) -> str:

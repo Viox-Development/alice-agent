@@ -4,34 +4,119 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.io.IOException;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.Test;
 
-/** The self-update's decisions (#1102). Plain JVM: `./gradlew testDebugUnitTest`. */
+/** The self-update's decisions (#1102, #1214). Plain JVM: `./gradlew testDebugUnitTest`. */
 public class UpdateFlowTest {
-    @Test
-    public void computerFirstWhenItHasTheNewVersion() {
-        assertEquals(UpdateFlow.Source.PC, UpdateFlow.pick(60, 67, 0));
-        assertEquals(UpdateFlow.Source.PC, UpdateFlow.pick(60, 67, 67));
+    private static final String SHA = "95a26401d19c8d28188134ab863d7999768aa5f5c23a62aa146419d3475bc608";
+    private static final String DL = "https://github.com/Viox-Development/alice-agent/releases/download/v0.7.2/";
+
+    private static JSONObject asset(String name, long size, String digest) throws Exception {
+        JSONObject a = new JSONObject().put("name", name).put("size", size).put("state", "uploaded")
+                .put("browser_download_url", DL + name);
+        if (digest != null) a.put("digest", digest);
+        return a;
+    }
+
+    private static JSONObject release(boolean draft, boolean pre, String tag, JSONObject... assets) throws Exception {
+        JSONArray a = new JSONArray();
+        for (JSONObject x : assets) a.put(x);
+        return new JSONObject().put("draft", draft).put("prerelease", pre).put("tag_name", tag)
+                .put("html_url", "https://github.com/Viox-Development/alice-agent/releases/tag/" + tag).put("assets", a);
+    }
+
+    private static UpdateFlow.Reason failure(JSONObject j) {
+        try {
+            UpdateFlow.release(j);
+        } catch (UpdateFlow.Failure f) {
+            return f.reason;
+        }
+        fail("expected a failure");
+        return null;
     }
 
     @Test
-    public void githubWhenTheComputerHasNothingNewer() {
-        assertEquals(UpdateFlow.Source.GITHUB, UpdateFlow.pick(60, 0, 67));   // computer off or failed
-        assertEquals(UpdateFlow.Source.GITHUB, UpdateFlow.pick(60, 60, 67));  // computer's own download failed
-        assertEquals(UpdateFlow.Source.GITHUB, UpdateFlow.pick(60, 65, 67));  // computer lags behind
+    public void aPublishedReleaseWithTheApp() throws Exception {
+        UpdateFlow.Release r = UpdateFlow.release(release(false, false, "v0.7.2",
+                asset("ALICE-Setup.exe", 9, null), asset("ALICE.apk", 3600845, "sha256:" + SHA.toUpperCase()),
+                asset("ALICE.apk.sha256", 76, null), asset("ALICE.apk.json", 120, null)));
+        assertEquals("0.7.2", r.version);
+        assertEquals(DL + "ALICE.apk", r.apkUrl);
+        assertEquals(DL + "ALICE.apk.sha256", r.sumUrl);
+        assertEquals(DL + "ALICE.apk.json", r.infoUrl);
+        assertEquals(3600845, r.size);
+        assertEquals(SHA, r.digest);
+        assertTrue(r.notesUrl.endsWith("/tag/v0.7.2"));
     }
 
     @Test
-    public void nothingWhenUpToDate() {
-        assertEquals(UpdateFlow.Source.NONE, UpdateFlow.pick(67, 67, 67));
-        assertEquals(UpdateFlow.Source.NONE, UpdateFlow.pick(67, 0, 0));
-        assertEquals(UpdateFlow.Source.NONE, UpdateFlow.pick(68, 67, 0));  // never back to an older build
+    public void draftsAndPrereleasesAreNeverOffered() throws Exception {
+        assertEquals(UpdateFlow.Reason.NO_RELEASE, failure(release(true, false, "v0.7.3", asset("ALICE.apk", 1, null))));
+        assertEquals(UpdateFlow.Reason.NO_RELEASE, failure(release(false, true, "v0.7.3", asset("ALICE.apk", 1, null))));
+        assertEquals(UpdateFlow.Reason.NO_RELEASE, failure(release(false, false, "v0.7.3-beta.1", asset("ALICE.apk", 1, null))));
+        assertEquals(UpdateFlow.Reason.NO_RELEASE, failure(release(false, false, "windows", asset("ALICE.apk", 1, null))));
+        assertEquals(UpdateFlow.Reason.NO_RELEASE, failure(null));
+    }
+
+    @Test
+    public void aReleaseWithoutTheAppSaysSo() throws Exception {
+        assertEquals(UpdateFlow.Reason.NO_APP, failure(release(false, false, "v0.7.2", asset("ALICE-Setup.exe", 9, null))));
+        // an upload still running doesn't count
+        JSONObject half = asset("ALICE.apk", 1, null).put("state", "starter");
+        assertEquals(UpdateFlow.Reason.NO_APP, failure(release(false, false, "v0.7.2", half)));
+    }
+
+    @Test
+    public void checksums() throws Exception {
+        assertEquals(SHA, UpdateFlow.sumOf(SHA + "  ALICE.apk\n"));
+        assertEquals("", UpdateFlow.sumOf("nothing here"));
+        assertEquals(SHA, UpdateFlow.expectedSha(SHA, "", SHA.toUpperCase()));
+        assertEquals(SHA, UpdateFlow.expectedSha("", null, SHA));
+        try {
+            UpdateFlow.expectedSha("", "", "");
+            fail("no checksum must refuse the install");
+        } catch (UpdateFlow.Failure f) {
+            assertEquals(UpdateFlow.Reason.NO_SUM, f.reason);
+        }
+        try {
+            UpdateFlow.expectedSha(SHA, SHA.replace('9', '8'));
+            fail("disagreeing checksums must refuse the install");
+        } catch (UpdateFlow.Failure f) {
+            assertEquals(UpdateFlow.Reason.CORRUPT, f.reason);
+        }
+    }
+
+    @Test
+    public void newerByVersionCodeElseByName() {
+        assertTrue(UpdateFlow.newer(213, "0.7.1", 220, "0.7.2"));
+        assertFalse(UpdateFlow.newer(220, "0.7.2", 220, "0.7.2"));
+        assertFalse(UpdateFlow.newer(221, "0.7.2-ci.221", 220, "0.7.2"));  // never back to an older build
+        // no ALICE.apk.json: the tag against the app's version name
+        assertTrue(UpdateFlow.newer(213, "0.7.1", 0, "0.7.2"));
+        assertTrue(UpdateFlow.newer(213, "0.7.9", 0, "0.7.10"));
+        assertFalse(UpdateFlow.newer(213, "0.7.2-ci.9", 0, "0.7.2"));
+        assertFalse(UpdateFlow.newer(213, "?", 0, "0.7.2"));  // unknown: never update on a guess
+        assertEquals(-1, UpdateFlow.compare("0.7.0", "0.7.1"));
+        assertNull(UpdateFlow.parse("x"));
+    }
+
+    @Test
+    public void theAutomaticCheckRunsOnceADay() {
+        long day = UpdateFlow.DAY_MS;
+        assertTrue(UpdateFlow.due(1000, 0));
+        assertFalse(UpdateFlow.due(10 * day, 10 * day - 1000));
+        assertFalse(UpdateFlow.due(10 * day, 9 * day + 1));
+        assertTrue(UpdateFlow.due(10 * day, 9 * day));
+        assertTrue(UpdateFlow.due(5 * day, 9 * day));  // the clock went back
     }
 
     @Test
@@ -53,48 +138,27 @@ public class UpdateFlowTest {
         assertTrue(UpdateFlow.retryable(new UpdateFlow.HttpError(504)));
         assertTrue(UpdateFlow.retryable(new UpdateFlow.HttpError(502)));
         assertFalse(UpdateFlow.retryable(new UpdateFlow.HttpError(404)));
-        assertFalse(UpdateFlow.retryable(new UpdateFlow.HttpError(403)));
+        assertFalse(UpdateFlow.retryable(new UpdateFlow.HttpError(403)));  // rate limited: tomorrow, not now
+        assertFalse(UpdateFlow.retryable(new UpdateFlow.HttpError(429)));
         assertFalse(UpdateFlow.retryable(new IOException("write failed: ENOSPC (No space left on device)")));
         assertFalse(UpdateFlow.retryable(new UpdateFlow.BadHash()));
+        assertFalse(UpdateFlow.retryable(new UpdateFlow.Failure(UpdateFlow.Reason.NO_APP, "x")));
         assertEquals(1000, UpdateFlow.backoffMs(0));
         assertEquals(8000, UpdateFlow.backoffMs(9));
     }
 
     @Test
     public void failuresGetWordsTheUserCanActOn() {
-        assertEquals(UpdateFlow.Reason.TIMEOUT, UpdateFlow.reason(new UpdateFlow.HttpError(504)));  // relay gave up
-        assertEquals(UpdateFlow.Reason.OFFLINE, UpdateFlow.reason(new UpdateFlow.HttpError(503)));
-        assertEquals(UpdateFlow.Reason.KEY, UpdateFlow.reason(new UpdateFlow.HttpError(403)));
-        assertEquals(UpdateFlow.Reason.NO_APP, UpdateFlow.reason(new UpdateFlow.HttpError(404)));
+        assertEquals(UpdateFlow.Reason.TIMEOUT, UpdateFlow.reason(new UpdateFlow.HttpError(504)));
+        assertEquals(UpdateFlow.Reason.RATE_LIMIT, UpdateFlow.reason(new UpdateFlow.HttpError(403)));
+        assertEquals(UpdateFlow.Reason.NO_RELEASE, UpdateFlow.reason(new UpdateFlow.HttpError(404)));
         assertEquals(UpdateFlow.Reason.TIMEOUT, UpdateFlow.reason(new SocketTimeoutException("timeout")));
         assertEquals(UpdateFlow.Reason.UNREACHABLE, UpdateFlow.reason(new ConnectException("failed to connect")));
-        assertEquals(UpdateFlow.Reason.UNREACHABLE, UpdateFlow.reason(new UnknownHostException("raw.githubusercontent.com")));
+        assertEquals(UpdateFlow.Reason.UNREACHABLE, UpdateFlow.reason(new UnknownHostException("api.github.com")));
         assertEquals(UpdateFlow.Reason.STORAGE, UpdateFlow.reason(new IOException("ENOSPC")));
         assertEquals(UpdateFlow.Reason.CORRUPT, UpdateFlow.reason(new UpdateFlow.BadHash()));
         assertEquals(UpdateFlow.Reason.NETWORK, UpdateFlow.reason(new IOException("unexpected end of stream")));
+        assertEquals(UpdateFlow.Reason.NO_SUM, UpdateFlow.reason(new UpdateFlow.Failure(UpdateFlow.Reason.NO_SUM, "x")));
         assertEquals(UpdateFlow.Reason.OTHER, UpdateFlow.reason(new IllegalStateException("x")));
-    }
-
-    @Test
-    public void computerErrorCodesMapToReasons() {
-        assertEquals(UpdateFlow.Reason.PC_GITHUB, UpdateFlow.pcReason("fetch_failed"));
-        assertEquals(UpdateFlow.Reason.PC_GITHUB, UpdateFlow.pcReason("no_source"));
-        assertEquals(UpdateFlow.Reason.PC_NO_VERSION, UpdateFlow.pcReason("no_version"));
-        assertEquals(UpdateFlow.Reason.CORRUPT, UpdateFlow.pcReason("damaged"));
-        assertEquals(UpdateFlow.Reason.SIGNER, UpdateFlow.pcReason("signer_changed"));
-        assertNull(UpdateFlow.pcReason("something_new"));
-        assertNull(UpdateFlow.pcReason(null));
-    }
-
-    @Test
-    public void githubUrlsPinTheCommitWhenKnown() {
-        String commit = "85613f17d19319dec5dcc9a6952b3c5e502591b2";
-        assertEquals("https://raw.githubusercontent.com/Viox-Development/alice-agent/" + commit + "/ALICE.apk",
-                UpdateFlow.rawUrl(commit, "ALICE.apk", 5));
-        assertEquals("https://raw.githubusercontent.com/Viox-Development/alice-agent/android-apk/version.json?t=5",
-                UpdateFlow.rawUrl("android-apk", "version.json", 5));
-        assertTrue(UpdateFlow.isSha256("95a26401d19c8d28188134ab863d7999768aa5f5c23a62aa146419d3475bc608"));
-        assertFalse(UpdateFlow.isSha256(""));
-        assertFalse(UpdateFlow.isCommit("android-apk"));
     }
 }

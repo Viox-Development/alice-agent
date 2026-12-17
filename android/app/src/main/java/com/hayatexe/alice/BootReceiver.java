@@ -8,6 +8,7 @@ import android.content.Intent;
 public class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent i) {
+        if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(i.getAction())) Updater.installed(c);  // the update went in
         EventService.start(c);
     }
 }

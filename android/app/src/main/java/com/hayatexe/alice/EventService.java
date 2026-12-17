@@ -269,7 +269,7 @@ public class EventService extends Service {
                     }
                 }
                 first = false;
-                Updater.check(this, false);  // update itself if a new version reached the computer (checks every 3 hours)
+                Updater.check(this, false);  // a new release on GitHub? (looks once a day, #1214)
             } catch (Exception ignored) {
                 // the computer is asleep or there's no network: again next round
             }

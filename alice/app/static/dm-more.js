@@ -112,12 +112,12 @@ function renderMore() {
   v.append(hd, body);
   drawMoreTop();
   const t0 = performance.now();
-  Promise.all([api("/api/remote/status"), api("/api/state"), api("/api/system"), api("/api/automations"), api("/api/assistant"),
-    api("/api/phone/app")]).then(([r, st, sys, au, as, app]) => {
+  Promise.all([api("/api/remote/status"), api("/api/state"), api("/api/system"), api("/api/automations"), api("/api/assistant")])
+    .then(([r, st, sys, au, as]) => {
     rtt = Math.round(performance.now() - t0);
     if (r && r.ok !== false) S.remote = r;
     if (st && st.session) applyStatus(st);
-    S.sys = sys; S.auto = au; S.assist = as; S.app = app;
+    S.sys = sys; S.auto = au; S.assist = as;
     drawMoreTop();
   });
 }
@@ -185,21 +185,99 @@ function drawMoreTop() {
 
   body.appendChild(el("p", "mx-foot", "ALICE " + (S.status.version || "") + (NATIVE && NATIVE.version ? _(" · app {version}", { version: NATIVE.version() }) : "")));
 }
-/* Android app: version and updates inside the app, installation in the phone's browser. */
+/* The phone app and its update (#1214). The app updates itself from GitHub Releases (the latest published release,
+   never a draft), with the PC off too: it looks on start and once a day, and a tap here shows what it found. The screens
+   are inside the app, so updating the app updates them; ALICE on the computer updates on its own. */
+const APP_DOWNLOAD = "https://github.com/Viox-Development/alice-agent/releases/latest/download/ALICE.apk";
+function appUpdate() {
+  try { return NATIVE && NATIVE.updateState ? JSON.parse(NATIVE.updateState()) : null; } catch (e) { return null; }
+}
+const APP_WAITING = new Set(["available", "permission", "downloading", "verifying", "installing"]);
 function appRow(parent) {
-  const app = S.app || {};
   if (NATIVE && NATIVE.versionCode) {
-    const newer = app.available && app.version_code > NATIVE.versionCode();
-    // The computer may not have fetched a new release yet, so "up to date" can be stale: a tap always checks, and the
-    // app says what happened (up to date, downloading, or why it failed) (#461).
-    mxGo(parent, _("App"), newer ? app.version_name : NATIVE.version(), () => { NATIVE.checkUpdate(); toast(_("Checking for updates…")); },
-      { warn: !!newer, help: newer ? _("An update is ready. Tap to install it.") : _("Tap to check for updates.") });
-  } else if (/Android/i.test(navigator.userAgent) && app.available) {
-    mxGo(parent, _("Install the Android app"), app.version_name, () => {
-      location.href = "/api/phone/app.apk";  // verified by cookie: the key doesn't end up in the download history
+    const u = appUpdate();
+    if (!u) {  // an app from before #1214: its own check, as before
+      mxGo(parent, _("App"), NATIVE.version(), () => { NATIVE.checkUpdate(); toast(_("Checking for updates…")); },
+        { help: _("Tap to check for updates.") });
+      return;
+    }
+    const waiting = APP_WAITING.has(u.state);
+    mxGo(parent, _("App"), waiting && u.latest ? `v${u.current} → v${u.latest}` : "v" + u.current, appUpdateSheet,
+      { warn: waiting || u.state === "failed",
+        help: u.state === "failed" ? _("The last update failed. Tap to see why.") : waiting ? _("An update is ready. Tap to install it.") : _("Tap to check for updates.") });
+  } else if (/Android/i.test(navigator.userAgent)) {
+    mxGo(parent, _("Install the Android app"), "GitHub", () => {
+      location.href = APP_DOWNLOAD;
       toast(_("When it downloads, open and install it. Then scan the QR code again in the app."));
     });
   }
+}
+function appSize(n) { return n ? (n / 1048576).toFixed(1) + " MB" : ""; }
+// What the sheet says for each step of the app's update (Updater.java's states)
+function appUpdateBody(c, u) {
+  c.append(el("h3", "", _("Phone app")));
+  const parts = el("dl", "mx-dl");
+  parts.append(el("dt", "", _("This app (with its screens)")), el("dd", "", "v" + (u.current || "?")));
+  if (S.status && S.status.version) parts.append(el("dt", "", _("ALICE on the computer")), el("dd", "", "v" + S.status.version));
+  c.appendChild(parts);
+  if (u.latest && u.state !== "current") {
+    const line = el("p", "sub", `v${u.current} → v${u.latest}` + (u.size ? " · " + appSize(u.size) : ""));
+    c.appendChild(line);
+  }
+  if (u.notes) {
+    const a = el("a", "sub", _("Release notes"));
+    a.href = u.notes;  // outside links open in the phone's browser
+    a.rel = "noopener";
+    c.appendChild(a);
+  }
+  const say = {
+    idle: _("The app looks for a new release on GitHub when it starts and once a day."),
+    checking: _("Looking at GitHub…"),
+    current: _("Up to date."),
+    available: _("A new version is ready to install."),
+    permission: u.error || _("Allow ALICE to install apps, then tap Update again."),
+    downloading: _("Downloading from GitHub… {pct}%", { pct: Math.round((u.progress || 0) * 100) }),
+    verifying: _("Checking the download…"),
+    installing: _("Installing… Android may ask you to confirm."),
+    failed: u.error || _("The update failed."),
+  }[u.state] || "";
+  if (say) c.appendChild(el("p", u.state === "failed" ? "sub mx-err" : "sub", say));
+  if (u.state === "downloading") {
+    const bar = el("progress");
+    bar.max = 1;
+    bar.value = u.progress || 0;
+    bar.style.width = "100%";
+    c.appendChild(bar);
+  }
+  if (u.checked_at) c.appendChild(el("p", "sub", _("Last checked {when}", { when: new Date(u.checked_at).toLocaleString(ALICE_LOCALE) })));
+  const busy = ["checking", "downloading", "verifying", "installing"].includes(u.state);
+  const label = u.state === "failed" ? _("Try again") : APP_WAITING.has(u.state) ? _("Update") : _("Check for updates");
+  const row = el("div", "btns");
+  const go = btn("btn p", label, () => { try { NATIVE.checkUpdate(); } catch (e) { /* none */ } });
+  go.disabled = busy;
+  row.append(btn("btn", _("Close"), () => closeSheet(null)), go);
+  c.appendChild(row);
+  if (NATIVE.updateLog) {
+    const log = el("details", "sub");
+    log.append(el("summary", "", _("Update log")));
+    const pre = el("pre", "");
+    pre.style.cssText = "white-space:pre-wrap;font-size:11px;max-height:30vh;overflow:auto";
+    pre.textContent = NATIVE.updateLog() || "—";
+    log.appendChild(pre);
+    c.appendChild(log);
+  }
+}
+function appUpdateSheet() {
+  const u = appUpdate();
+  if (!u) return;
+  let card = null;
+  openSheet((c) => { card = c; appUpdateBody(c, u); });
+  // the app reports each step (window.aliceUpdate): the open sheet follows it
+  window.aliceUpdate = (s) => {
+    if (card && !$("#sheet").hidden && card.isConnected) { card.replaceChildren(); appUpdateBody(card, s); }
+    if (S.tab === "more") drawMoreTop();
+  };
+  onSheetClosed = () => { card = null; onSheetClosed = null; };
 }
 async function themeSheet() {
   const v = await pickSheet(_("Appearance"), "", [["system", _("System"), _("Follows the phone's setting")], ["light", _("Light")], ["dark", _("Dark")]], theme());

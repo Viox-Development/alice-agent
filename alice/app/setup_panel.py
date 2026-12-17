@@ -110,14 +110,12 @@ class SetupPanel:
         }
 
     def _phone(self) -> dict[str, Any]:
-        from alice.app import phone_apk
-        from alice.app.phone import lan_ip, pair_url, token
+        from alice.app.phone import APP_DOWNLOAD, lan_ip, pair_url, token
 
         p = self.cfg.data.get("phone", {})
-        out: dict[str, Any] = {"enabled": bool(p.get("enabled")), "url": "", "qr": "", "app": phone_apk.view(),
+        out: dict[str, Any] = {"enabled": bool(p.get("enabled")), "url": "", "qr": "", "app_download": APP_DOWNLOAD,
                                "qr_lib": importlib.util.find_spec("qrcode") is not None}
         if out["enabled"]:
-            phone_apk.refresh_async()
             # Phone app address: Android app recognizes this QR (…/m?t=…); if no app, the page
             # opens in the browser and offers to download and install the app from the computer.
             url = pair_url(lan_ip(), int(p.get('port', 8765)), token())

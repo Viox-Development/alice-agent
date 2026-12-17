@@ -657,8 +657,8 @@ function dmAccount() {
     item("hist", _("Activity"), dmActivity);
     item("bolt", _("Automations"), () => { show("more"); openAutomations(); });
     item("heart", _("Health"), () => { show("more"); openHealth(); });
-    if (S.app && S.app.available && /Android/i.test(navigator.userAgent) && !(NATIVE && NATIVE.versionCode)) {
-      item("dl", _("Install the Android app"), () => { location.href = "/api/phone/app.apk"; });
+    if (/Android/i.test(navigator.userAgent) && !(NATIVE && NATIVE.versionCode)) {
+      item("dl", _("Install the Android app"), () => { location.href = APP_DOWNLOAD; });  // GitHub's latest release
     }
     c.appendChild(el("hr", "dm-mi-sep"));
     item("phone", _("Call ALICE"), () => startCall());

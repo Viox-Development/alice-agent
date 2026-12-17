@@ -3,7 +3,7 @@
 Android only installs an update over the app on the phone when both are signed by the same key. A release signed by
 another key makes every phone update fail with a signature conflict, so the release workflow
 (.github/workflows/android.yml) compares the new APK's signer with the one phones already have before publishing it,
-and the PC (alice/app/phone_apk.py) refuses to hand a phone an APK whose signer changed.
+before a release's APK goes out (.github/workflows/android.yml).
 
 Standard library only: CI runs it with a bare `python3 -m alice.app.apk_cert a.apk [b.apk]`.
 """
