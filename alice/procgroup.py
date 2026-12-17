@@ -16,6 +16,7 @@ at once (Chromium's renderers) are in the job. Off Windows `popen()` is plain `s
 
 from __future__ import annotations
 
+import logging
 import subprocess
 import sys
 import threading
@@ -25,9 +26,9 @@ CREATE_SUSPENDED = 0x00000004
 DETACHED_PROCESS = 0x00000008
 CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 KILL_ON_JOB_CLOSE = 0x2000
-DIE_ON_UNHANDLED_EXCEPTION = 0x400
 BREAKAWAY_OK = 0x800
 
+log = logging.getLogger(__name__)
 _lock = threading.Lock()
 # The job handle once made; "failed" once Windows refused, so it isn't asked again for every helper.
 _state: dict[str, Any] = {"job": None, "failed": False}
@@ -77,7 +78,7 @@ def job() -> int | None:
                 return None
             info = Extended()
             # A helper may still start a program meant to outlive ALICE by asking for breakaway.
-            info.basic.flags = KILL_ON_JOB_CLOSE | DIE_ON_UNHANDLED_EXCEPTION | BREAKAWAY_OK
+            info.basic.flags = KILL_ON_JOB_CLOSE | BREAKAWAY_OK
             if not k.SetInformationJobObject(handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
                 k.CloseHandle(handle)
                 _state["failed"] = True
@@ -122,11 +123,28 @@ def popen(args: Any, **kw: Any) -> subprocess.Popen:
     if getattr(proc, "_handle", None) is None:
         return proc  # not a real Windows process (a test's stand-in): nothing to join or resume
     try:
-        adopt(proc)
+        if not adopt(proc):
+            # Runs anyway (a helper matters more than its grouping), but it won't end with ALICE: say so.
+            log.warning("could not add %s (pid %s) to ALICE's job; it may outlive ALICE", args, proc.pid)
     finally:
         try:
             _resume(int(proc._handle))  # type: ignore[attr-defined]
         except (AttributeError, OSError, ValueError):
-            proc.kill()  # a child that can't be resumed would hang forever, suspended
+            _discard(proc)  # a child that can't be resumed would hang forever, suspended
             raise
     return proc
+
+
+def _discard(proc: subprocess.Popen) -> None:
+    """End a child that never ran and release its handle and pipes now, not whenever the GC gets to them."""
+    try:
+        proc.kill()
+        proc.wait(timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        pass  # already gone; the pipes below are closed either way
+    for pipe in (proc.stdin, proc.stdout, proc.stderr):
+        if pipe is not None:
+            try:
+                pipe.close()
+            except OSError:
+                pass

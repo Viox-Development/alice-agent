@@ -40,8 +40,10 @@ def test_no_job_means_unchanged_flags(monkeypatch):
 
 
 def test_a_child_that_cannot_resume_is_killed(monkeypatch):
-    killed = []
-    proc = SimpleNamespace(_handle=5, kill=lambda: killed.append(1))
+    killed, closed = [], []
+    pipe = SimpleNamespace(close=lambda: closed.append(1))
+    proc = SimpleNamespace(_handle=5, kill=lambda: killed.append(1), wait=lambda timeout=None: killed.append("waited"),
+                           stdin=pipe, stdout=pipe, stderr=None)
     monkeypatch.setattr(procgroup.sys, "platform", "win32")
     monkeypatch.setattr(procgroup, "job", lambda: 1)
     monkeypatch.setattr(procgroup, "adopt", lambda p: True)
@@ -53,7 +55,20 @@ def test_a_child_that_cannot_resume_is_killed(monkeypatch):
     monkeypatch.setattr(procgroup, "_resume", fail)
     with pytest.raises(OSError):
         procgroup.popen(["x"])
-    assert killed == [1]
+    assert killed == [1, "waited"] and closed == [1, 1]  # ended, reaped, and its pipes closed at once
+
+
+def test_a_child_outside_the_job_still_runs_and_is_logged(monkeypatch, caplog):
+    resumed = []
+    proc = SimpleNamespace(_handle=5, pid=42)
+    monkeypatch.setattr(procgroup.sys, "platform", "win32")
+    monkeypatch.setattr(procgroup, "job", lambda: 1)
+    monkeypatch.setattr(procgroup, "adopt", lambda p: False)
+    monkeypatch.setattr(procgroup, "_resume", resumed.append)
+    monkeypatch.setattr(procgroup.subprocess, "Popen", lambda args, **kw: proc)
+    with caplog.at_level("WARNING", logger="alice.procgroup"):
+        assert procgroup.popen(["helper.exe"]) is proc
+    assert resumed == [5] and "may outlive ALICE" in caplog.text
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="ntdll is Windows-only")
