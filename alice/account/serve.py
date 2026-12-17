@@ -84,6 +84,9 @@ def run_api(host: str, port: int, cert: str, key: str, trust_proxy: bool) -> int
           flush=True)
     try:
         syncer = start_sync(account_api, root)
+        if syncer is not None:
+            print(_("Account sync running: memory and logins of every account, every {seconds} s",
+                    seconds=int(syncer.every)), flush=True)
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass  # Ctrl+C is the normal way to stop; the finally below closes everything

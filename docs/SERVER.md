@@ -35,12 +35,15 @@ certificate and for passkeys (their RP ID is this name). To move to a real domai
 deploy once with `-PublicHost the.domain`; devices then need the new address (and passkeys made for the old name stop
 working, since a passkey belongs to its name).
 
-## Sync of the accounts' memory
+## Sync of the accounts' memory and logins
 
 `alice-api` also runs the server's side of the account sync (`alice/sync/server.py`): it is the only process with
 the server's device keys, so it alone opens each account's cloud vault. About every 30 s it visits each account that
 has a folder in `accounts/` and whose cloud-vault key the server holds, and merges the memory (beyin vault) the
-user's PCs put in the vault into `accounts/<id>/kasa` (files 0600, folders 0700), and the other way round. Its state
+user's PCs put in the vault into `accounts/<id>/kasa` (files 0600, folders 0700), and the other way round. The
+provider logins in the cloud vault go to `accounts/<id>/cliproxy/auths/` (0600; a token the server side refreshes is
+written back) and the API keys the user marked for the cloud to `accounts/<id>/.env`. The account's core doesn't start
+its own CLIProxyAPI yet, so cloud chats can't use those logins until it does. Its state
 is in `accounts/<id>/sync/`; files it deletes or replaces go to `accounts/<id>/sync/memory-trash/<day>/` for 30
 days. Problems show in `journalctl -u alice-api` as `sync for account ... failed`, at most once an hour per account.
 
