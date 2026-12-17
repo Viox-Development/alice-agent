@@ -30,7 +30,8 @@ final class UpdateFlow {
     /** The automatic check: once a day (on start and from the background service), never a loop. */
     static final long DAY_MS = 24L * 3600 * 1000;
 
-    private static final Pattern TAG = Pattern.compile("^v(\\d+)\\.(\\d+)\\.(\\d+)$");
+    // at most 9 digits a part, so every part fits an int
+    private static final Pattern TAG = Pattern.compile("^v(\\d{1,9})\\.(\\d{1,9})\\.(\\d{1,9})$");
     private static final Pattern VERSION = Pattern.compile("(\\d+)\\.(\\d+)(?:\\.(\\d+))?");
     private static final Pattern HEX64 = Pattern.compile("\\b([0-9a-fA-F]{64})\\b");
 
@@ -153,7 +154,12 @@ final class UpdateFlow {
     static int[] parse(String v) {
         Matcher m = VERSION.matcher(v == null ? "" : v);
         if (!m.find()) return null;
-        return new int[]{Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)), m.group(3) == null ? 0 : Integer.parseInt(m.group(3))};
+        try {
+            return new int[]{Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)),
+                    m.group(3) == null ? 0 : Integer.parseInt(m.group(3))};
+        } catch (NumberFormatException e) {
+            return null;  // a part too long for an int: an unknown version, not a crash
+        }
     }
 
     /** The automatic check is due: a day after the last one (a clock set back counts as due). */

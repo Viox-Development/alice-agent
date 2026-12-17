@@ -64,6 +64,7 @@ public class UpdateFlowTest {
         assertEquals(UpdateFlow.Reason.NO_RELEASE, failure(release(false, true, "v0.7.3", asset("ALICE.apk", 1, null))));
         assertEquals(UpdateFlow.Reason.NO_RELEASE, failure(release(false, false, "v0.7.3-beta.1", asset("ALICE.apk", 1, null))));
         assertEquals(UpdateFlow.Reason.NO_RELEASE, failure(release(false, false, "windows", asset("ALICE.apk", 1, null))));
+        assertEquals(UpdateFlow.Reason.NO_RELEASE, failure(release(false, false, "v0.7.99999999999", asset("ALICE.apk", 1, null))));
         assertEquals(UpdateFlow.Reason.NO_RELEASE, failure(null));
     }
 
@@ -107,6 +108,8 @@ public class UpdateFlowTest {
         assertFalse(UpdateFlow.newer(213, "?", 0, "0.7.2"));  // unknown: never update on a guess
         assertEquals(-1, UpdateFlow.compare("0.7.0", "0.7.1"));
         assertNull(UpdateFlow.parse("x"));
+        assertNull(UpdateFlow.parse("0.7.99999999999"));  // too long for an int: unknown, not a crash
+        assertEquals(0, UpdateFlow.compare("0.7.99999999999", "0.7.1"));
     }
 
     @Test

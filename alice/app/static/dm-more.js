@@ -267,18 +267,19 @@ function appUpdateBody(c, u) {
     c.appendChild(log);
   }
 }
+let appUpdateCard = null;  // the open update sheet's card
 function appUpdateSheet() {
   const u = appUpdate();
   if (!u) return;
-  let card = null;
-  openSheet((c) => { card = c; appUpdateBody(c, u); });
-  // the app reports each step (window.aliceUpdate): the open sheet follows it
-  window.aliceUpdate = (s) => {
-    if (card && !$("#sheet").hidden && card.isConnected) { card.replaceChildren(); appUpdateBody(card, s); }
-    if (S.tab === "more") drawMoreTop();
-  };
-  onSheetClosed = () => { card = null; onSheetClosed = null; };
+  openSheet((c) => { appUpdateCard = c; appUpdateBody(c, u); });
+  onSheetClosed = () => { appUpdateCard = null; onSheetClosed = null; };
 }
+// The app reports each step of its update (Updater.java): the More tab's App row and an open update sheet follow it,
+// also for the daily check that runs without a tap.
+window.aliceUpdate = (s) => {
+  if (appUpdateCard && appUpdateCard.isConnected && !$("#sheet").hidden) { appUpdateCard.replaceChildren(); appUpdateBody(appUpdateCard, s); }
+  if (S.tab === "more") drawMoreTop();
+};
 async function themeSheet() {
   const v = await pickSheet(_("Appearance"), "", [["system", _("System"), _("Follows the phone's setting")], ["light", _("Light")], ["dark", _("Dark")]], theme());
   if (!v) return;
