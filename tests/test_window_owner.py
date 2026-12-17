@@ -16,6 +16,7 @@ class _Proc:
     def __init__(self):
         self.code = None
         self.terminated = False
+        self.pid = 4242
 
     def poll(self):
         return self.code
@@ -40,7 +41,7 @@ def _owner(monkeypatch, focused=None):
     from alice import winident
 
     def focus(title, owner=None):
-        if owner is not None:
+        if owner is None or not owner(4242):
             return False  # no stray ALICE window of this home
         (focused if focused is not None else []).append(title)
         return True
@@ -215,3 +216,55 @@ def test_same_home_window_checks_the_command_and_the_home(monkeypatch, tmp_path)
     monkeypatch.setattr(psutil, "Process", lambda pid: procs[pid])
     assert host.same_home_window(1) and not host.same_home_window(2) and not host.same_home_window(3)
     assert not host.same_home_window(99)  # KeyError: unreadable, not ours
+
+
+def test_if_alice_exe_cannot_start_pythonw_opens_the_window(monkeypatch, tmp_path):
+    from alice import runtime, winident, winlauncher
+
+    _publish()
+    tried = []
+
+    def popen(argv, **kw):
+        tried.append(argv[0])
+        if argv[0].endswith("ALICE.exe"):
+            raise PermissionError("quarantined")
+        return _Proc()
+
+    monkeypatch.setattr(winident, "focus_window", lambda title, owner=None: False)
+    monkeypatch.setattr(winlauncher, "path", lambda role: tmp_path / "ALICE.exe")
+    monkeypatch.setattr(runtime, "python", lambda: tmp_path / "pythonw.exe")
+    owner = WindowOwner(SimpleNamespace(), popen=popen)
+    assert owner.open() is True
+    assert tried == [str(tmp_path / "ALICE.exe"), str(tmp_path / "pythonw.exe")]
+
+
+def test_a_request_the_core_cannot_serve_is_not_acknowledged(monkeypatch):
+    from alice import winident
+
+    _publish()
+    monkeypatch.setattr(winident, "focus_window", lambda title, owner=None: False)
+
+    def popen(argv, **kw):
+        raise OSError("no")
+
+    owner = WindowOwner(SimpleNamespace(), popen=popen)
+    monkeypatch.setattr(WindowOwner, "POLL", 0.02)
+    owner.start()
+    try:
+        assert host.request_window(wait=0.5) is False  # `alice app` then opens the window the old way
+        assert not host.window_request_path().exists()
+    finally:
+        owner.stop()
+
+
+def test_focus_prefers_the_cores_own_window(monkeypatch):
+    from alice import winident
+
+    _publish()
+    owner, _started = _owner(monkeypatch)
+    owner.open()
+    owner.proc.pid = 4321
+    seen = []
+    monkeypatch.setattr(winident, "focus_window", lambda title, owner=None: seen.append(owner(4321)) or True)
+    owner.open()
+    assert seen == [True]  # only the child's pid matches

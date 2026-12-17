@@ -322,7 +322,9 @@ class WindowOwner:
             from alice import winident
 
             if self.alive():
-                winident.focus_window("ALICE")
+                pid = self.proc.pid
+                if not winident.focus_window("ALICE", owner=lambda p: p == pid):
+                    winident.focus_window("ALICE", owner=same_home_window)  # still starting: nothing to focus yet
                 return True
             # A window this core didn't start: one that outlived a crashed core and restarted this one, or the window
             # of an older version. Bring it forward rather than open a second one.
@@ -334,12 +336,17 @@ class WindowOwner:
             import subprocess
 
             popen = self._popen or subprocess.Popen
-            try:
-                self.proc = popen(window_argv(), cwd=str(Path.home()), stdin=subprocess.DEVNULL,
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except OSError:
-                return False
-            return True
+            from alice import runtime
+
+            # ALICE.exe first; if it can't start (an antivirus took the copy, it was just remade), plain pythonw
+            for argv in (window_argv(), [str(runtime.python()), "-m", "alice", "app", "--child"]):
+                try:
+                    self.proc = popen(argv, cwd=str(Path.home()), stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    return True
+                except OSError:
+                    continue
+            return False
 
     def close(self) -> bool:
         """End the window (a core restarting for an update; the new core opens a new one). True if one was open."""
@@ -354,14 +361,24 @@ class WindowOwner:
 
     def _run(self) -> None:
         req = window_request_path()
+        failed: str = ""  # a request this core couldn't serve: left for `alice app` to withdraw and open itself
         while not self._stop.wait(self.POLL):
-            asked = False
             if req.exists():
                 try:
-                    req.unlink()  # the ack: `alice app` stops waiting
-                    asked = True
+                    who = req.read_text(encoding="utf-8")
                 except OSError:
-                    pass  # another core took it (should not happen: one core per home)
-            if asked or (self._want and read_url()):
+                    who = ""
+                if who and who == failed:
+                    continue
+                self._want = False
+                if self.open():
+                    try:
+                        req.unlink()  # the ack, only once the window is on its way: `alice app` stops waiting
+                    except OSError:
+                        pass  # withdrawn just now
+                else:
+                    failed = who
+                continue
+            if self._want and read_url():
                 self._want = False
                 self.open()
