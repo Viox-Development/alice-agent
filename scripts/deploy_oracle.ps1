@@ -1,0 +1,54 @@
+<#
+Deploy or update the ALICE server from this PC (#1050 step 12).
+
+Copies scripts/deploy_oracle.sh to the server and runs it there as a background systemd unit with its output in a
+log file, then follows the log with short calls, so a slow step (apt, pip, the certificate) never leaves an ssh
+session hanging. The server must be reachable as an ssh alias with passwordless sudo.
+
+  scripts/deploy_oracle.ps1 [-Server alice-oracle] [-Ref main] [-PublicHost 204-216-213-242.sslip.io] [-Email you@x]
+
+-PublicHost is needed only the first time or to change the name; the server keeps it.
+#>
+param(
+    [string]$Server = "alice-oracle",
+    [string]$Ref = "main",
+    [string]$PublicHost = "",
+    [string]$Email = "",
+    [int]$TimeoutMinutes = 30
+)
+$ErrorActionPreference = "Stop"
+$script = Join-Path $PSScriptRoot "deploy_oracle.sh"
+$stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+$unit = "alice-deploy-$stamp"
+$log = "/var/log/alice-deploy-$stamp.log"
+
+function Remote([string]$cmd) {
+    # -n: no stdin, so nothing on the server can wait for input
+    $out = & ssh -n -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 $Server $cmd
+    if ($LASTEXITCODE -ne 0) { throw "ssh failed ($LASTEXITCODE): $cmd" }
+    return $out
+}
+
+& scp -q -o BatchMode=yes $script "${Server}:/tmp/alice-deploy.sh"
+if ($LASTEXITCODE -ne 0) { throw "scp failed" }
+$opts = "--ref '$Ref'"
+if ($PublicHost) { $opts += " --host '$PublicHost'" }
+if ($Email) { $opts += " --email '$Email'" }
+Remote "sudo install -m 0700 /tmp/alice-deploy.sh /root/alice-deploy.sh && sudo systemd-run --unit=$unit --collect --property=StandardInput=null --property=StandardOutput=append:$log --property=StandardError=append:$log --property=RuntimeMaxSec=$($TimeoutMinutes*60) bash /root/alice-deploy.sh $opts" | Out-Null
+Write-Host "deploy started on ${Server}: unit $unit, log $log"
+
+$shown = 0
+$deadline = (Get-Date).AddMinutes($TimeoutMinutes + 1)
+while ((Get-Date) -lt $deadline) {
+    Start-Sleep -Seconds 5
+    $state = (Remote "systemctl show -p ActiveState --value $unit 2>/dev/null || echo gone") -join ""
+    $lines = @(Remote "sudo cat $log 2>/dev/null || true")
+    if ($lines.Count -gt $shown) { $lines[$shown..($lines.Count - 1)] | ForEach-Object { Write-Host $_ }; $shown = $lines.Count }
+    if ($state -notin @("active", "activating", "reloading")) {
+        $result = (Remote "sudo journalctl -u $unit -n 5 --no-pager -o cat 2>/dev/null | tail -n 3") -join "`n"
+        if ($lines -match "== .* done at ") { Write-Host "deploy finished"; exit 0 }
+        Write-Host $result
+        throw "deploy failed (unit $unit is $state); full log: ssh $Server sudo cat $log"
+    }
+}
+throw "deploy still running after $TimeoutMinutes min; follow it with: ssh $Server sudo tail -f $log"
