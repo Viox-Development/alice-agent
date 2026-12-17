@@ -950,7 +950,7 @@ def consume_rollback(who: str) -> dict[str, Any] | None:
 
 
 def restart(argv: list[str] | None = None, delay: float = 0.3, env: dict[str, str] | None = None,
-            spawned: Callable[[], None] | None = None) -> None:
+            spawned: Callable[[], object] | None = None) -> None:
     """Start a new process with the same command and end this one. Does not return. `spawned` runs only once the new
     process has started (the core closes its window there: the new core opens one, #1198)."""
     args = argv if argv is not None else [sys.executable, "-m", "alice", *sys.argv[1:]]
