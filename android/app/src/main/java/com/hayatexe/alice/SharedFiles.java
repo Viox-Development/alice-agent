@@ -84,7 +84,9 @@ final class SharedFiles {
 
     static byte[] decode(String base64) {
         if (base64 == null) throw new IllegalArgumentException("no data");
-        byte[] b = Base64.getMimeDecoder().decode(base64);
+        // strict: a garbled payload is an error, not a quietly shorter file (readAsDataURL has no line breaks)
+        byte[] b = Base64.getDecoder().decode(base64.trim());
+        if (b.length == 0 && !base64.trim().isEmpty()) throw new IllegalArgumentException("garbled");
         if (b.length > MAX_BYTES) throw new IllegalArgumentException("too big");
         return b;
     }
@@ -97,6 +99,8 @@ final class SharedFiles {
             data = decode(base64);
         } catch (IllegalArgumentException e) {
             return a.getString(R.string.file_bad);
+        } catch (OutOfMemoryError e) {
+            return a.getString(R.string.file_save_failed);
         }
         try {
             if (Build.VERSION.SDK_INT >= 29) {
@@ -132,7 +136,7 @@ final class SharedFiles {
                 o.write(data);
             }
             return "";
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
             return a.getString(R.string.file_save_failed);
         }
     }
@@ -145,6 +149,8 @@ final class SharedFiles {
             data = decode(base64);
         } catch (IllegalArgumentException e) {
             return a.getString(R.string.file_bad);
+        } catch (OutOfMemoryError e) {
+            return a.getString(R.string.file_open_failed);
         }
         try {
             File dir = new File(a.getCacheDir(), DIR);
@@ -162,7 +168,7 @@ final class SharedFiles {
             return "";
         } catch (ActivityNotFoundException e) {
             return a.getString(R.string.file_no_app);
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
             return a.getString(R.string.file_open_failed);
         }
     }

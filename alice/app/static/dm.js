@@ -807,8 +807,8 @@ function dmSize(n) { return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).to
 const DM_PIC = /\.(png|jpe?g|gif|webp|bmp)$/i;
 // The Android app's WebView has no downloads, no new windows and no share sheet (#1206: Download did nothing there).
 // Newer apps save and open files themselves (AliceNative.saveFile / openFile, bytes as base64); the bridge carries
-// at most this much.
-const DM_NATIVE_MAX = 30 * 1048576;
+// at most this much (base64 through the JS bridge is copied a few times: kept well under a small phone's heap).
+const DM_NATIVE_MAX = 20 * 1048576;
 function dmNativeHas(fn) { try { return !!(NATIVE && typeof NATIVE[fn] === "function"); } catch (e) { return false; } }
 async function dmFileBlob(f) {
   const r = await fetch("/api/file_get?path=" + encodeURIComponent(f.path), { headers: { "X-Alice-Token": TOKEN } });
@@ -894,8 +894,9 @@ async function dmFileOpen(f) {
   const w = window.open("", "_blank");  // before any wait: a window opened later counts as a pop-up
   try {
     const url = await dmFileLink(f, true);
+    // pop-ups blocked: never navigate the app itself away; HTML in the in-app viewer, anything else saved
     if (w) { w.opener = null; w.location.href = url; } else if (/\.html?$/i.test(f.name)) dmFileViewer(f, url);
-    else location.href = url;
+    else dmFileSave(f);
   } catch (e) {
     if (w) w.close();
     toast(_("Could not open {name}: {why}", { name: f.name, why: (e && e.message) || "" }));
