@@ -236,6 +236,24 @@ def test_cloud_helpers(cloud, monkeypatch):
     assert argv[-6:] == ["acc1", "chat1", "--", "/bin/bash", "-lc", "pytest -q"]
 
 
+def test_tool_arguments_named_ctx_and_kwargs_reach_the_worker_flat(cloud, monkeypatch):
+    from alice.tools.base import Tool
+
+    class Echo(Tool):
+        name = "read_file"
+
+        def run(self, ctx, /, path="", **kw):
+            return ("pc", path, kw)
+
+    seen = []
+    monkeypatch.setattr(workspace, "invoke", lambda ctx, name, args: seen.append((name, args)) or "cloud")
+    assert Echo().run(_ctx(cloud), "a.txt", ctx=None, limit=3) == "cloud"
+    assert seen == [("read_file", {"path": "a.txt", "ctx": None, "limit": 3})]
+    monkeypatch.delenv("ALICE_HOST")
+    monkeypatch.delenv("ALICE_SERVER_ROOT", raising=False)
+    assert Echo().run(_ctx(cloud), path="b", ctx=None) == ("pc", "b", {"ctx": None})
+
+
 def test_runtime_contract(cloud, monkeypatch):
     """What the cloud chat runtime calls: chat_dir(account, chat) for a chat's cwd, touch/release/stop."""
     fake = FakeRun()

@@ -108,6 +108,21 @@ class DesktopLock:
                 self._cond.notify_all()
 
 
+def _call_args(run: Any, args: tuple, kw: dict[str, Any]) -> dict[str, Any]:
+    """The arguments of a tool call by name (what the workspace worker gets): positional ones mapped to run()'s
+    parameters after (self, ctx), and keyword ones as given, so **kwargs-style tools aren't nested."""
+    params = [p for p in inspect.signature(run).parameters.values()
+              if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)][2:]
+    if len(args) > len(params):
+        raise ToolError("too many arguments")
+    out = {p.name: a for p, a in zip(params, args)}
+    for k, v in kw.items():
+        if k in out:
+            raise ToolError(f"argument {k} given twice")
+        out[k] = v
+    return out
+
+
 class Tool:
     # Enforce at the call boundary as well as discovery. Direct calls (including
     # fallback tools instantiated outside all_tools) must use the same policy.
@@ -120,7 +135,7 @@ class Tool:
             return
 
         @wraps(run)
-        def guarded(self, ctx, *args, **kw):
+        def guarded(self, ctx, /, *args, **kw):  # positional-only: a tool argument may itself be called "ctx"
             if self.cloud_only or os.environ.get("ALICE_HOST") or os.environ.get("ALICE_SERVER_ROOT"):
                 from alice import workspace
                 from alice.tools.placement import CHAT_CONTROLS
@@ -129,8 +144,7 @@ class Tool:
                     raise ToolError("cloud tool requires an account process")
                 workspace.account()
                 if self.name not in CHAT_CONTROLS:
-                    bound = inspect.signature(run).bind(self, ctx, *args, **kw)
-                    return workspace.invoke(ctx, self.name, dict(list(bound.arguments.items())[2:]))
+                    return workspace.invoke(ctx, self.name, _call_args(run, args, kw))
             return run(self, ctx, *args, **kw)
 
         cls.run = guarded
