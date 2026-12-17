@@ -610,3 +610,20 @@ def test_unverified_gives_up_when_the_check_runs_out_of_time(workdir):
         assert seen["stream"].cancelled()  # the provider request is told to stop, not left running
     finally:
         release.set()
+
+
+def test_brain_sees_images_follows_the_model_serving_this_chat(workdir):
+    # #1211: a local pinned brain without vision made a Claude chat look blind; screenshots then went to the
+    # describe-model path. The check now uses the chat's chosen model, else the one that answered last.
+    agent, _, _ = make_agent(workdir, providers={
+        "a": {"base_url": "http://a", "api_key_env": "", "vision_models": []},
+        "c": {"base_url": "http://c", "api_key_env": "", "vision_models": ["claude-*"]},
+    })
+    r = agent.router
+    assert not agent._brain_sees_images()  # global brain a:m has no vision
+    r.last_ref[agent.role] = "c:claude-x"
+    assert agent._brain_sees_images()  # the model that answered this chat sees
+    r.role_overrides[agent.role] = ["a:m"]
+    assert not agent._brain_sees_images()  # a model picked for the chat wins over last_ref
+    r.role_overrides[agent.role] = ["c:claude-x"]
+    assert agent._brain_sees_images()
