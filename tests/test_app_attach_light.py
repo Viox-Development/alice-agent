@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+from alice.app import attach as attach_mod
 from alice.app.attach import handed_to_core as real_handed_to_core  # before conftest replaces it
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -157,17 +158,42 @@ def test_handed_to_core_starts_a_stopped_core_with_the_window(monkeypatch):
     monkeypatch.setattr(host, "request_window", lambda: False)
     monkeypatch.setattr(service, "read_state", lambda: {})
     monkeypatch.setattr(service, "start_detached", lambda **k: started.append(k) or True)
+    urls = iter(["", "", "http://z/"])  # not up when asked, then published by the new core
+    monkeypatch.setattr(host, "read_url", lambda: next(urls, "http://z/"))
+    monkeypatch.setattr(attach_mod.time, "sleep", lambda s: None)
     assert real_handed_to_core() is True and started == [{"open_window": True}]
 
 
-def test_handed_to_core_falls_back_for_an_old_core(monkeypatch):
-    # a running core that doesn't take the request (from before #1198): the window opens here, the old way
+def test_a_core_that_never_comes_up_falls_back(monkeypatch):
     from alice.app import host
     from alice.core import service
 
     monkeypatch.setattr(host, "request_window", lambda: False)
+    monkeypatch.setattr(host, "read_url", lambda: "")
+    monkeypatch.setattr(host, "ATTACH_WAIT", 0.0)
+    monkeypatch.setattr(service, "read_state", lambda: {})
+    monkeypatch.setattr(service, "start_detached", lambda **k: True)
+    assert real_handed_to_core() is False  # the old way opens the window instead of nothing at all
+
+
+def test_handed_to_core_falls_back_for_an_old_core(monkeypatch):
+    # a running core that doesn't take the request (from before #1198): the window opens here, the old way, after one
+    # request wait only
+    from alice.app import host
+    from alice.core import service
+
+    asked = []
+    monkeypatch.setattr(host, "request_window", lambda: asked.append(1) and False)
     monkeypatch.setattr(host, "read_url", lambda: "http://z/")
     monkeypatch.setattr(host, "_alive", lambda pid: True)
     monkeypatch.setattr(service, "read_state", lambda: {"running": True, "pid": 5})
     monkeypatch.setattr(service, "start_detached", lambda **k: 1 / 0)
-    assert real_handed_to_core() is False
+    assert real_handed_to_core() is False and asked == [1]
+
+
+def test_the_cores_window_ends_when_there_is_no_app(monkeypatch):
+    from alice.app import attach, host
+
+    monkeypatch.setattr(host, "read_url", lambda: "")
+    monkeypatch.setattr(attach, "CHILD_WAIT", 0.0)
+    assert attach.open_attached(load=lambda: SimpleNamespace(data={}), child=True) == 1  # never None: no CLI fallback

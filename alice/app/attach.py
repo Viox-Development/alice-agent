@@ -38,11 +38,15 @@ def open_attached(load: Callable[[], Any] | None = None, echo: Callable[[str], N
             return None
         if not child and sys.platform == "win32" and handed_to_core():
             return 0
-        url = host.read_url() if child else host.attach()
+        url = _wait_url(CHILD_WAIT) if child else host.attach()
     except Exception:  # noqa: BLE001 - if connecting fails, the old way opens the app
+        if child:
+            return 1
         return None
     if not url:
-        return None
+        # The core's own window never sets the app up itself: the core is gone or restarting (its next core opens
+        # a new window), so just end. Falling through to the command line would fail on --child anyway.
+        return 1 if child else None
     if echo:
         echo(url.split("?")[0])  # never the token
     try:
@@ -54,23 +58,43 @@ def open_attached(load: Callable[[], Any] | None = None, echo: Callable[[str], N
 
 def handed_to_core() -> bool:
     """Have the core open the window as its child (#1198). True when the core took it over: running, it got the
-    request; stopped, it was started and opens the window when its app is up. False: open it here as before (a core
-    from before this change doesn't answer the request)."""
+    request; stopped, it was started and its app came up (it then opens the window itself). False: open it here as
+    before (a core from before this change doesn't answer the request; a core that didn't come up)."""
     from alice.app import host
     from alice.core import service
 
+    published = bool(host.read_url())
     if host.request_window():
         return True
+    if published:
+        return False  # a core with its app up that didn't take the request: one from before this change
     st = service.read_state()
     if st.get("running") and host._alive(st.get("pid")):
-        end = time.monotonic() + 20  # starting up: its app server isn't published yet
-        while time.monotonic() < end and not host.read_url():
-            time.sleep(0.3)
-        return host.request_window()
+        # Starting up: its app server isn't published yet. Ask once it is.
+        return bool(_wait_url(STARTING_WAIT)) and host.request_window()
     try:
-        return bool(service.start_detached(open_window=True))
+        if not service.start_detached(open_window=True):
+            return False
     except Exception:  # noqa: BLE001 - the old way opens the window
         return False
+    # The new core opens the window as soon as its app is published; if it never comes up (a bad config, a broken
+    # install) the old way gets its chance instead of nothing happening at all.
+    return bool(_wait_url(host.ATTACH_WAIT))
+
+
+STARTING_WAIT = 20.0  # s: a running core that hasn't published its app yet
+CHILD_WAIT = 30.0     # s: the core's window waits this long for the app address (a restart in between)
+
+
+def _wait_url(wait: float) -> str:
+    from alice.app import host
+
+    end = time.monotonic() + wait
+    while True:
+        url = host.read_url()
+        if url or time.monotonic() >= end:
+            return url
+        time.sleep(0.3)
 
 
 def _log_error() -> None:
