@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import io
+import threading
+import time
 from alice.config import tomllib
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +16,9 @@ from rich.console import Console
 from alice.config import alice_home, init_home
 from alice.voice import cli as vcli
 from alice.voice import tts as tts_mod
+
+# Taken at import, before any test patches time.monotonic, so a fake clock can hand other threads the real one.
+_REAL_MONOTONIC = time.monotonic
 
 
 @pytest.fixture
@@ -390,15 +395,54 @@ def test_mic_test_failure_to_open(monkeypatch, out):
 
 
 def _clock(*ticks: float):
-    """A fake time.monotonic that walks through ticks, then stays at the last one."""
+    """A fake time.monotonic for the calling thread only: it walks through ticks, then keeps moving forward.
+
+    time.monotonic is global, and the same pytest-xdist worker can still have background threads from earlier
+    tests (speaker loops, the app server's worker, rich's live display) reading it. If they shared the ticks they
+    used them up before the test read its start time, and a clock that then stood still never let the 5-second
+    recording loop of `_test` end (#1192). Other threads get the real clock, and past its last tick the test's own
+    thread still sees time pass, so a loop waiting on it always ends.
+    """
+    owner = threading.get_ident()
     it = iter(ticks)
     last = [ticks[0]]
 
     def now() -> float:
-        last[0] = next(it, last[0])
+        if threading.get_ident() != owner:
+            return _REAL_MONOTONIC()
+        nxt = next(it, None)
+        last[0] = last[0] + 1.0 if nxt is None else nxt
         return last[0]
 
     return now
+
+
+def test_fake_clock_is_only_the_test_threads():
+    clock = _clock(0.0, 6.0)
+    seen = []
+    t = threading.Thread(target=lambda: seen.extend(clock() for _ in range(50)))
+    t.start()
+    t.join()
+    real = _REAL_MONOTONIC()
+    assert all(0 < v <= real for v in seen)  # other threads read the real clock ...
+    assert [clock(), clock(), clock(), clock()] == [0.0, 6.0, 7.0, 8.0]  # ... and use none of the ticks
+
+
+def test_mic_test_survives_other_threads_reading_the_clock(monkeypatch, out):
+    """#1192: a background thread calling time.monotonic during the mic test used to hang it forever."""
+    stop = threading.Event()
+
+    def busy():
+        while not stop.is_set():
+            time.monotonic()
+
+    t = threading.Thread(target=busy, daemon=True)
+    t.start()
+    try:
+        test_mic_test_records_and_transcribes(monkeypatch, out)
+    finally:
+        stop.set()
+        t.join()
 
 
 def test_mic_test_records_and_transcribes(monkeypatch, out):
@@ -418,11 +462,8 @@ def test_mic_test_records_and_transcribes(monkeypatch, out):
         def read(self):
             return b"\x00\x10" * 160
 
-    # time.monotonic is global: anything else reading it during the test (rich's live display, a pytest-xdist
-    # worker's background thread) used to exhaust a fixed list and raise StopIteration at random. The clock keeps
-    # returning its last value instead.
-    clock = _clock(0.0, 1.0, 2.0, 6.0, 10.0, 10.5)
-    monkeypatch.setattr(_time, "monotonic", clock)
+    # time.monotonic is global; _clock fakes it for this thread only (see its docstring).
+    monkeypatch.setattr(_time, "monotonic", _clock(0.0, 1.0, 2.0, 6.0, 10.0, 10.5))
     monkeypatch.setattr(audio, "Microphone", Mic)
     heard = []
 
