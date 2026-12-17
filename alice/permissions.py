@@ -401,7 +401,9 @@ class Permissions:
         cfg = getattr(ctx, "config", None)
         data = getattr(cfg, "data", None)
         base = (data.get("permissions") if isinstance(data, dict) else None) or {}
-        proj = project_rules(getattr(ctx, "cwd", None))
+        from alice import workspace
+
+        proj = {} if workspace.active() else project_rules(getattr(ctx, "cwd", None))
         return {k: [str(r) for r in base.get(k, []) or []] + proj.get(k, []) for k in ("allow", "ask", "deny")}
 
     @staticmethod

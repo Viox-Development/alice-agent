@@ -1,0 +1,547 @@
+#!/bin/bash
+# alice-ws: root helper for ALICE cloud workspaces (#1052).
+#
+# Installed root-owned 0755 as /usr/local/sbin/alice-ws; the server user may run it through sudo:
+#   alice ALL=(root) NOPASSWD: /usr/local/sbin/alice-ws
+#
+#   alice-ws prepare <account>                              make the account folder (+ 3 GB project quota)
+#   alice-ws exec <account> <chat> [--cwd REL] -- ARGV...   run ARGV in the account's container, cwd /ws/<chat>/REL
+#   alice-ws touch <account> <chat>                         mark the chat as used now
+#   alice-ws release <account> <chat>                       mark the chat idle: the next gc removes its folder
+#   alice-ws stop <account>                                 stop and remove the account's container
+#   alice-ws gc [IDLE_SECONDS]                              stop idle containers, remove idle chat folders
+#   alice-ws status [account]                               one JSON object per account (+ one for the pool)
+#   alice-ws egress                                         (root only) load the egress filter for the alice-ws user
+#
+# One rootless Podman container per ACCOUNT (alice-ws-<account>), run by the dedicated user alice-ws; a chat is the
+# folder /ws/<chat> inside it. Only the account folder is mounted. Limits come from the root-owned config
+# /etc/alice-ws/alice-ws.conf (written by workspace-setup.sh from the server's [server] config); nothing a caller
+# passes can change them. User strings never go through a shell: account and chat ids are checked against strict
+# patterns and ARGV is handed to podman as separate arguments.
+#
+# Admission (owner's resource policy): before a command starts, if the workspace pool uses more than pool_memory or
+# max_running workspaces are already running commands, the command waits (flock, across processes) and prints
+#   [alice-ws] queued (sırada): <reason>
+# once to stderr, then "[alice-ws] started after N s" when it is admitted. Waiting is not a failure.
+#
+# Test mode (CI, never as root): ALICE_WS_TEST=1 with ALICE_WS_CONF=<file> uses that config, runs podman/xfs
+# commands from the config without switching users, and lets ALICE_WS_NOW fix the clock.
+set -euo pipefail
+umask 022
+export LC_ALL=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+die() { echo "alice-ws: $*" >&2; exit 2; }
+
+TEST=0
+CONF=/etc/alice-ws/alice-ws.conf
+if [[ "${ALICE_WS_TEST:-}" == 1 ]]; then
+  [[ $EUID -ne 0 && -z "${SUDO_USER:-}" ]] || die "test mode is not allowed as root"
+  TEST=1
+  CONF=${ALICE_WS_CONF:?ALICE_WS_CONF must name the test config}
+elif [[ $EUID -ne 0 ]]; then
+  die "run as root (sudo -n $0 ...)"
+fi
+
+# The helper runs under sudo; if ALICE kills sudo (SIGKILL is not relayed), the parent-death signal still reaches
+# this script, which then stops the command inside the container instead of leaving it running.
+if [[ $TEST == 0 && -z "${_ALICE_WS_PDEATH:-}" ]] && command -v setpriv >/dev/null; then
+  export _ALICE_WS_PDEATH=1
+  exec setpriv --pdeathsig TERM -- "$0" "$@"
+fi
+
+# ------------------------------------------------------------------------------------------------ configuration
+root=/srv/alice-ws
+image=localhost/alice-ws:latest
+memory=3g
+cpus=1
+pids=512
+disk=3g
+idle=1800
+pool_memory=9g
+pool_disk=100g
+public_ips=
+max_running=4
+dns=1.1.1.1,9.9.9.9
+tmp_size=512m
+ws_user=alice-ws
+server_user=alice
+slice=workspaces.slice  # in alice-ws's user manager (a '-' in a slice name would nest it)
+run_dir=/run/alice-ws
+podman=/usr/bin/podman
+mem_file=
+quota=xfs
+
+declare -A PATTERN=(
+  [root]='^/[A-Za-z0-9._/-]+$' [image]='^[A-Za-z0-9._/:@-]+$' [memory]='^[0-9]+[kmg]?$' [cpus]='^[0-9]+(\.[0-9]+)?$'
+  [pids]='^[0-9]+$' [disk]='^[0-9]+[kmgt]?$' [idle]='^[0-9]+$' [pool_memory]='^[0-9]+[kmgt]?$'
+  [pool_disk]='^[0-9]+[kmgt]?$' [public_ips]='^[0-9.,]*$'
+  [max_running]='^[0-9]+$' [dns]='^[0-9A-Fa-f.:,]*$' [tmp_size]='^[0-9]+[kmg]?$' [ws_user]='^[a-z_][a-z0-9_-]*$'
+  [server_user]='^[a-z_][a-z0-9_-]*$' [slice]='^[A-Za-z0-9_-]+\.slice$' [run_dir]='^/[A-Za-z0-9._/-]+$'
+  [podman]='^/[A-Za-z0-9._/-]+$' [mem_file]='^(/[A-Za-z0-9._/@-]+)?$' [quota]='^(xfs|none)$'
+)
+
+[[ -f $CONF && ! -L $CONF ]] || die "missing configuration"
+if [[ -e $CONF ]]; then
+  if [[ $TEST == 0 ]]; then
+    [[ $(stat -c '%u:%a' "$CONF") == 0:644 ]] || die "unsafe configuration permissions"
+  fi
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%%#*}
+    [[ $line =~ ^[[:space:]]*$ ]] && continue
+    [[ $line =~ ^[[:space:]]*([a-z_]+)[[:space:]]*=[[:space:]]*\"?([^\"]*)\"?[[:space:]]*$ ]] || die "bad line in $CONF: $line"
+    key=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
+    [[ -n ${PATTERN[$key]:-} ]] || die "unknown key in $CONF: $key"
+    [[ $value =~ ${PATTERN[$key]} ]] || die "bad value for $key in $CONF: $value"
+    printf -v "$key" '%s' "$value"
+  done <"$CONF"
+fi
+[[ $root != *..* && $run_dir != *..* ]] || die "bad root"
+state=$root/.state
+
+# --------------------------------------------------------------------------------------------------- validation
+valid_account() { [[ $1 =~ ^[a-z0-9][a-z0-9_-]{0,63}$ && $1 != local ]] || die "invalid account: $1"; }
+valid_chat() { [[ $1 =~ ^[A-Za-z0-9_-]{1,80}$ ]] || die "invalid chat: $1"; }
+valid_rel() {
+  # A folder below the chat folder: relative, no '..' or '.' parts, no control characters.
+  local rel=$1 part
+  [[ -z $rel ]] && return 0
+  [[ ${#rel} -le 1024 && $rel != /* && ! $rel =~ [[:cntrl:]] ]] || die "invalid cwd: $rel"
+  IFS=/ read -r -a parts <<<"$rel"
+  for part in "${parts[@]}"; do
+    [[ $part != .. && $part != . ]] || die "invalid cwd: $rel"
+  done
+}
+bytes() {  # 3g -> 3221225472
+  local n=${1%[kKmMgGtT]} u=${1: -1}
+  case $u in
+    k|K) echo $((n * 1024)) ;; m|M) echo $((n * 1024 ** 2)) ;; g|G) echo $((n * 1024 ** 3)) ;;
+    t|T) echo $((n * 1024 ** 4)) ;; *) echo "$n" ;;
+  esac
+}
+now() { if [[ $TEST == 1 && -n "${ALICE_WS_NOW:-}" ]]; then echo "$ALICE_WS_NOW"; else date +%s; fi; }
+mtime() { stat -c %Y "$1" 2>/dev/null || echo 0; }
+
+# ------------------------------------------------------------------------------------------- the alice-ws user
+if [[ $TEST == 0 ]]; then
+  ws_uid=$(id -u "$ws_user" 2>/dev/null) || die "user $ws_user is missing (run workspace-setup.sh)"
+else
+  ws_uid=$(id -u)
+fi
+
+# podman as the rootless workspace user, from a folder it can enter, with its own systemd user session.
+pm() {
+  if [[ $TEST == 1 ]]; then
+    "$podman" "$@"
+  else
+    (cd / && exec runuser -u "$ws_user" -- env -i PATH="$PATH" HOME="$(getent passwd "$ws_user" | cut -d: -f6)" \
+      LANG=C.UTF-8 XDG_RUNTIME_DIR="/run/user/$ws_uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$ws_uid/bus" \
+      "$podman" "$@")
+  fi
+}
+as_ws() {  # run a plain command as the workspace user (folders it must own)
+  if [[ $TEST == 1 ]]; then "$@"; else runuser -u "$ws_user" -- "$@"; fi
+}
+
+ctr() { echo "alice-ws-$1"; }
+running() { [[ $(pm container inspect -f '{{.State.Running}}' "$(ctr "$1")" 2>/dev/null) == true ]]; }
+
+# ------------------------------------------------------------------------------------------------------ folders
+# No shared ACL: all IO, including file tools, happens in the container.
+check_pool() {
+  [[ $TEST == 0 ]] || return 0
+  local dev backing mem_b disk_b
+  # The config is written by root (workspace-setup.sh), but from values the server user can edit: keep them sane.
+  [[ $quota == xfs && $ws_uid != 0 && $ws_user == alice-ws && -z $mem_file ]] || die 'invalid isolation settings'
+  mem_b=$(bytes "$memory") disk_b=$(bytes "$disk")
+  [[ $root != / && $cpus =~ ^(0\.[1-9][0-9]*|1(\.[0-9]+)?|2(\.0+)?)$ ]] || die 'invalid workspace limits'
+  (( mem_b >= 256*1024**2 && mem_b <= 8*1024**3 && disk_b >= 256*1024**2 && disk_b <= 64*1024**3 )) || die 'invalid workspace limits'
+  (( max_running > 0 && max_running <= 8 && pids >= 64 && pids <= 4096 )) || die 'unsafe pool limits'
+  dev=$(findmnt -n -t xfs -o SOURCE --mountpoint "$root") || die 'missing XFS pool'
+  backing=$(losetup -n -O BACK-FILE "$dev")
+  [[ $backing == /var/lib/alice-ws.img ]] && (( $(blockdev --getsize64 "$dev") >= disk_b )) || die 'wrong pool device or size'
+  findmnt -n -o OPTIONS --mountpoint "$root" | grep -Eq '(^|,)(prjquota|pquota)(,|$)' || die 'missing project quota'
+  xfs_quota -x -c 'state -p' "$root" | grep -Eq 'Enforcement:[[:space:]]+ON' || die 'project quota not enforced'
+}
+prepare_account() {
+  local acc=$1 dir=$root/$1 lock
+  mkdir -p "$run_dir/active"
+  exec {lock}>"$run_dir/prepare-$acc.lock"
+  flock -x "$lock"
+  mkdir -p "$state/$acc"
+  if [[ $TEST == 0 ]]; then
+    chown root:root "$root" "$state" "$state/$acc"
+    chmod 0711 "$root"
+    chmod 0700 "$state" "$state/$acc"
+  fi
+  [[ ! -L $dir ]] || die "$dir is a symlink"
+  if [[ ! -d $dir ]]; then
+    mkdir -m 0700 "$dir"
+  fi
+  set_quota "$acc"
+  if [[ $TEST == 0 ]]; then
+    setfacl -bk "$dir"
+    chmod 0700 "$dir"
+    chown "$ws_user:$(id -gn "$ws_user")" "$dir"
+  fi
+  [[ ! -L $dir/.home ]] || die 'invalid workspace home'
+  if [[ ! -d $dir/.home ]]; then as_ws mkdir "$dir/.home"; fi
+  exec {lock}>&-
+}
+
+project_id() {  # a stable XFS project id per account, kept in $state/projects
+  local acc=$1 file=$state/projects id
+  exec {pl}>"$state/projects.lock"
+  flock -x "$pl"
+  touch "$file"
+  id=$(awk -F: -v a="$acc" '$1 == a {print $2}' "$file")
+  if [[ -z $id ]]; then
+    id=$(($(awk -F: 'BEGIN {m = 999} $2 > m {m = $2} END {print m}' "$file") + 1))
+    echo "$acc:$id" >>"$file"
+  fi
+  exec {pl}>&-
+  echo "$id"
+}
+
+set_quota() {
+  [[ $quota == xfs && $TEST == 0 ]] || return 0
+  local acc=$1 dir=$root/$1 id hard
+  id=$(project_id "$acc")
+  [[ $id =~ ^[1-9][0-9]+$ ]] || die 'bad project id'
+  # Never recursively walk an existing tenant tree as root. Only initialize an empty directory.
+  if [[ $(stat -c %u "$dir") == 0 ]]; then
+    [[ -z $(find "$dir" -mindepth 1 -maxdepth 1 -print -quit) ]] || die 'unexpected workspace contents'
+    xfs_quota -x -c "project -s -p $dir $id" "$root" >/dev/null
+  fi
+  xfs_quota -x -c "limit -p bhard=$disk ihard=200000 $id" "$root"
+  # xfs_quota may exit successfully after a command error. Read back both the hard limit and PROJINHERIT.
+  hard=$(xfs_quota -x -c 'report -p -n -N -b' "$root" | awk -v key="#$id" '$1 == key {print $4}')
+  [[ $hard == "$(( $(bytes "$disk") / 1024 ))" ]] || die 'workspace quota not installed'
+  python3 -I - "$dir" "$id" <<'PY'
+import fcntl, os, struct, sys
+fd = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+# Linux FS_IOC_FSGETXATTR: xflags, extsize, nextents, projid, cowextsize, pad[8].
+flags, _, _, project = struct.unpack_from('=IIII', fcntl.ioctl(fd, 0x801c581f, bytes(28)))
+if project != int(sys.argv[2]) or not flags & 0x200:
+    raise SystemExit('missing project inheritance')
+PY
+}
+
+ensure_chat() {
+  local dir=$root/$1/$2
+  [[ ! -L $dir ]] || die "$dir is a symlink"
+  [[ -d $dir ]] || as_ws mkdir -- "$dir" || [[ -d $dir && ! -L $dir ]]
+}
+
+stamp() { touch "$state/$1/$2" "$state/$1/.container"; }
+chat_time() {  # last use of a chat: its stamp, or the folder's own time when it has none
+  local s=$state/$1/$2
+  if [[ -e $s ]]; then mtime "$s"; else mtime "$root/$1/$2"; fi
+}
+
+# ---------------------------------------------------------------------------------------------------- admission
+# A workspace is busy while an exec of it holds a shared lock on $run_dir/active/<account>.lock; the check and the
+# taking of that lock happen under one global lock, so two accounts can't both slip in as the fourth.
+is_busy() { ! flock -n -x "$run_dir/active/$1.lock" true 2>/dev/null; }
+
+cg=/sys/fs/cgroup/user.slice/user-$ws_uid.slice/user@$ws_uid.service/$slice
+pool_mem() {
+  local f=${mem_file:-$cg/memory.current} cur
+  [[ -r $f ]] || die 'pool memory accounting unavailable'
+  cur=$(<"$f")
+  [[ $cur =~ ^[0-9]+$ ]] || die 'invalid pool memory reading'
+  echo "$cur"
+}
+
+busy_count() {  # workspaces other than $1 running commands
+  local f other n=0
+  for f in "$run_dir"/active/*.lock; do
+    [[ -e $f ]] || continue
+    other=$(basename "$f" .lock)
+    [[ $other != "$1" ]] || continue
+    if is_busy "$other"; then n=$((n + 1)); fi
+  done
+  echo "$n"
+}
+
+ACTIVE_FD=
+admit() {
+  local acc=$1 g reason mem busy limit queued=0 t0=$SECONDS
+  limit=$(bytes "$pool_memory")
+  mkdir -p "$run_dir/active"
+  while :; do
+    exec {g}>"$run_dir/admit.lock"
+    flock -x "$g"
+    reason=
+    mem=$(pool_mem)
+    if ((mem > limit)); then
+      reason="workspace memory $((mem / 1048576)) MB > $((limit / 1048576)) MB"
+    elif ! is_busy "$acc"; then
+      busy=$(busy_count "$acc")
+      if ((busy >= max_running)); then reason="$busy workspaces busy"; fi
+    fi
+    if [[ -z $reason ]]; then
+      exec {ACTIVE_FD}>"$run_dir/active/$acc.lock"
+      flock -s "$ACTIVE_FD"
+      exec {g}>&-
+      break
+    fi
+    exec {g}>&-
+    if ((!queued)); then
+      echo "[alice-ws] queued (sırada): $reason" >&2
+      queued=1
+    fi
+    sleep 2
+  done
+  if ((queued)); then echo "[alice-ws] started after $((SECONDS - t0)) s" >&2; fi
+  return 0
+}
+
+# ---------------------------------------------------------------------------------------------------- container
+egress_loaded() {
+  [[ $TEST == 1 || -z $public_ips ]] && return 0
+  local actual
+  actual=$(nft -s -n list table inet alice_ws | sha256sum) || return 1
+  [[ -f $run_dir/egress.sha && $actual == "$(<"$run_dir/egress.sha")" ]]
+}
+
+verify_limits() {
+  [[ $TEST == 0 ]] || return 0
+  local pid path dir quota_us period want
+  pid=$(pm container inspect -f '{{.State.Pid}}' "$(ctr "$1")")
+  [[ $pid =~ ^[1-9][0-9]*$ ]] || die 'container not running'
+  path=$(awk -F: '$1=="0" {print $3}' "/proc/$pid/cgroup")
+  [[ /sys/fs/cgroup$path == "$cg/"libpod-*.scope* ]] || die 'wrong cgroup'
+  dir=${path%%.scope*}.scope
+  dir=/sys/fs/cgroup$dir
+  read -r quota_us period <"$dir/cpu.max"
+  want=$(awk -v c="$cpus" -v p="$period" 'BEGIN {printf "%d", c * p}')
+  [[ $quota_us == "$want" && $quota_us != max && $(<"$dir/cpu.weight") == 100 &&
+     $(<"$dir/memory.max") == "$(bytes "$memory")" && $(<"$dir/memory.swap.max") == 0 &&
+     $(<"$dir/pids.max") == "$pids" ]] || die 'container limits not enforced'
+}
+
+start_container() {
+  local acc=$1 name s lk
+  name=$(ctr "$acc")
+  egress_loaded || die 'egress policy missing or changed'
+  if running "$acc"; then return 0; fi
+  exec {lk}>"$run_dir/start-$acc.lock"
+  flock -x "$lk"
+  if ! running "$acc"; then
+    egress_loaded || die "the egress filter is not loaded (systemctl restart alice-ws-egress)"
+    pm rm -f "$name" >/dev/null 2>&1 || true
+    local -a net=(--network=none)
+    if [[ -n $public_ips || $TEST == 1 ]]; then
+      net=(--network=slirp4netns:allow_host_loopback=false,enable_ipv6=false --no-hosts)
+      IFS=, read -r -a servers <<<"$dns"
+      for s in "${servers[@]}"; do [[ -z $s ]] || net+=(--dns "$s"); done
+    fi
+    pm run -d --pull=never --http-proxy=false --name "$name" --hostname workspace --label "alice-ws.account=$acc" \
+      --init --userns=keep-id:uid=1000,gid=1000 --user 1000:1000 \
+      --memory "$memory" --memory-swap "$memory" --cpus "$cpus" --pids-limit "$pids" --cgroup-parent "$slice" \
+      --read-only --read-only-tmpfs=false \
+      --tmpfs "/tmp:rw,size=$tmp_size,nosuid,nodev,mode=1777" --tmpfs "/var/tmp:rw,size=$tmp_size,nosuid,nodev,mode=1777" \
+      --cap-drop=ALL --security-opt=no-new-privileges \
+      "${net[@]}" \
+      --volume "$root/$acc:/ws:rw,nosuid,nodev" \
+      --env HOME=/ws/.home --env LANG=C.UTF-8 --workdir /ws --log-driver=none --stop-timeout=5 \
+      "$image" sleep infinity >/dev/null
+  fi
+  exec {lk}>&-
+}
+
+cmd_stop() {
+  local name
+  name=$(ctr "$1")
+  pm stop -t 5 "$name" >/dev/null 2>&1 || true
+  pm rm -f --ignore "$name" >/dev/null
+}
+
+# ---------------------------------------------------------------------------------------------------------- exec
+EXEC_ACC='' CHILD=''
+abort() {
+  # Stop the command's process group inside the container (killing the podman client alone leaves it running).
+  trap - TERM INT HUP
+  if [[ -n $EXEC_ACC ]]; then
+    # A process group or a pidfile in tenant-controlled /tmp cannot reliably stop descendants.
+    cmd_stop "$EXEC_ACC" || true
+  fi
+  [[ -z $CHILD ]] || kill "$CHILD" 2>/dev/null || true
+  exit 143
+}
+
+cmd_exec() {
+  local acc=$1 chat=$2 rel='' rc
+  shift 2
+  while (($#)); do
+    case $1 in
+      --cwd) (($# >= 2)) || die "exec: --cwd needs a folder"; rel=$2; shift 2 ;;
+      --) shift; break ;;
+      *) die "usage: exec <account> <chat> [--cwd REL] -- ARGV..." ;;
+    esac
+  done
+  (($#)) || die "exec: no command"
+  valid_account "$acc"; valid_chat "$chat"; valid_rel "$rel"
+  admit "$acc"
+  prepare_account "$acc"
+  ensure_chat "$acc" "$chat"
+  stamp "$acc" "$chat"
+  (exec {ACTIVE_FD}>&-; start_container "$acc") </dev/null
+  verify_limits "$acc"
+  egress_loaded || die 'egress policy not enforced'
+  EXEC_ACC=$acc
+  trap 'abort' TERM INT HUP
+  exec 3<&0
+  echo '[alice-ws] ready' >&2
+  pm exec -i --workdir "/ws/$chat${rel:+/$rel}" --env HOME=/ws/.home --env ALICE_CHAT="$chat" "$(ctr "$acc")" \
+    /usr/bin/timeout --kill-after=5 1800 "$@" \
+    <&3 3<&- {ACTIVE_FD}>&- &
+  CHILD=$!
+  set +e
+  wait "$CHILD"
+  rc=$?
+  set -e
+  stamp "$acc" "$chat"
+  exit "$rc"
+}
+
+# ------------------------------------------------------------------------------------------------------------ gc
+cmd_gc() {
+  local idle_s=${1:-$idle} t acc dir cdir chat s last c lk
+  [[ $idle_s =~ ^[0-9]+$ ]] || die "gc: idle seconds must be a number"
+  t=$(now)
+  [[ -d $root ]] || return 0
+  mkdir -p "$run_dir/active"
+  for dir in "$root"/*/; do
+    acc=$(basename "$dir")
+    [[ $acc =~ ^[a-z0-9][a-z0-9_-]{0,63}$ && ! -L ${dir%/} ]] || continue
+    # Hold the account's lock exclusively: no command of it runs, and none can start while folders go away.
+    exec {lk}>"$run_dir/active/$acc.lock"
+    if ! flock -n -x "$lk"; then exec {lk}>&-; continue; fi
+    last=0
+    for cdir in "$dir"*/; do
+      [[ -d $cdir && ! -L ${cdir%/} ]] || continue
+      chat=$(basename "$cdir")
+      [[ $chat =~ ^[A-Za-z0-9_-]{1,80}$ ]] || continue
+      s=$(chat_time "$acc" "$chat")
+      if ((t - s > idle_s)); then
+        # As the workspace user, not root: a link swapped in by the tenant can only reach what alice-ws owns.
+        if ! as_ws rm -rf --one-file-system -- "${cdir%/}" 2>/dev/null; then
+          as_ws chmod -R u+rwX -- "${cdir%/}" 2>/dev/null || true
+          as_ws rm -rf --one-file-system -- "${cdir%/}" || { echo "could not remove $acc/$chat" >&2; continue; }
+        fi
+        rm -f -- "$state/$acc/$chat"
+        echo "removed $acc/$chat"
+      elif ((s > last)); then
+        last=$s
+      fi
+    done
+    c=$(mtime "$state/$acc/.container")
+    if ((c > last)); then last=$c; fi
+    if running "$acc" && ((t - last > idle_s)); then
+      cmd_stop "$acc"
+      echo "stopped $acc"
+    fi
+    exec {lk}>&-
+  done
+  return 0
+}
+
+# -------------------------------------------------------------------------------------------------------- status
+ctr_mem() {
+  local path
+  path=$(pm container inspect -f '{{.State.CgroupPath}}' "$(ctr "$1")" 2>/dev/null) || { echo 0; return 0; }
+  if [[ -n $path && -r /sys/fs/cgroup$path/memory.current ]]; then cat "/sys/fs/cgroup$path/memory.current"; else echo 0; fi
+}
+
+disk_used() {
+  if [[ $quota == xfs && $TEST == 0 ]]; then
+    local id
+    id=$(awk -F: -v a="$1" '$1 == a {print $2}' "$state/projects" 2>/dev/null)
+    if [[ -n $id ]]; then
+      xfs_quota -x -c "quota -p -N -b $id" "$root" 2>/dev/null | awk '{n = $2 * 1024} END {print n + 0}'
+      return 0
+    fi
+  fi
+  du -sxb "$root/$1" 2>/dev/null | awk '{print $1}'
+}
+
+cmd_status() {
+  local -a accs=()
+  local acc chats cdir r b
+  if (($#)); then
+    valid_account "$1"
+    accs=("$1")
+  elif [[ -d $root ]]; then
+    for dir in "$root"/*/; do
+      acc=$(basename "$dir")
+      [[ $acc =~ ^[a-z0-9][a-z0-9_-]{0,63}$ ]] && accs+=("$acc")
+    done
+  fi
+  mkdir -p "$run_dir/active"
+  for acc in "${accs[@]}"; do
+    chats=
+    if [[ -d $root/$acc ]]; then
+      for cdir in "$root/$acc"/*/; do
+        [[ -d $cdir ]] || continue
+        chat=$(basename "$cdir")
+        [[ $chat =~ ^[A-Za-z0-9_-]{1,80}$ ]] && chats+="${chats:+,}{\"id\":\"$chat\",\"used\":$(chat_time "$acc" "$chat")}"
+      done
+    fi
+    if running "$acc"; then r=true; else r=false; fi
+    if is_busy "$acc"; then b=true; else b=false; fi
+    printf '{"account":"%s","exists":%s,"running":%s,"busy":%s,"memory":%s,"memory_limit":%s,"disk_used":%s,"disk_limit":%s,"chats":[%s]}\n' \
+      "$acc" "$([[ -d $root/$acc ]] && echo true || echo false)" "$r" "$b" "$(ctr_mem "$acc")" "$(bytes "$memory")" \
+      "$(disk_used "$acc" || echo 0)" "$(bytes "$disk")" "$chats"
+  done
+  printf '{"pool":true,"memory":%s,"memory_limit":%s,"busy":%s,"max_running":%s}\n' \
+    "$(pool_mem)" "$(bytes "$pool_memory")" "$(busy_count "")" "$max_running"
+}
+
+# -------------------------------------------------------------------------------------------------------- egress
+# Commands in a workspace reach the internet, never the cloud metadata service, private networks, the host's own
+# addresses or its loopback. slirp4netns opens the real sockets on the host as the alice-ws user, so an owner match
+# on that uid covers every container, with no exception: containers use public resolvers (--dns) and can't reach the
+# host's loopback (allow_host_loopback=false), and the image is built by root podman (workspace-setup.sh), so
+# alice-ws itself never needs the host's resolver.
+cmd_egress() {
+  [[ -z ${SUDO_USER:-} ]] || die "egress is root-only"
+  local rules own=""
+  # Local addresses are dynamic; public NAT addresses must be supplied by the operator.
+  [[ -z $public_ips ]] || own="    ip daddr { $public_ips } reject"$'\n'
+  rules="table inet alice_ws
+delete table inet alice_ws
+table inet alice_ws {
+  chain output {
+    type filter hook output priority filter; policy accept;
+    meta skuid != $ws_uid accept
+    fib daddr type local reject
+    meta nfproto ipv6 reject
+    ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } counter reject with icmpx type admin-prohibited
+    ip daddr { 192.0.2.0/24, 192.88.99.0/24, 198.51.100.0/24, 203.0.113.0/24 } reject
+${own}  }
+}"
+  if [[ $TEST == 1 ]]; then printf '%s\n' "$rules"; return 0; fi
+  mkdir -p "$run_dir"
+  printf '%s\n' "$rules" | nft -f -
+  nft -s -n list table inet alice_ws | sha256sum >"$run_dir/egress.sha"
+}
+
+# ------------------------------------------------------------------------------------------------------ dispatch
+cmd=${1:-}
+(($#)) && shift
+if [[ $cmd != egress ]]; then check_pool; fi
+case $cmd in
+  prepare) (($# == 1)) || die "usage: prepare <account>"; valid_account "$1"; prepare_account "$1" ;;
+  exec) (($# >= 2)) || die "usage: exec <account> <chat> [--cwd REL] -- ARGV..."; cmd_exec "$@" ;;
+  touch) (($# == 2)) || die "usage: touch <account> <chat>"; valid_account "$1"; valid_chat "$2"
+    mkdir -p "$run_dir/active"; exec {lk}>"$run_dir/active/$1.lock"; flock -s "$lk"
+    prepare_account "$1"; ensure_chat "$1" "$2"; stamp "$1" "$2" ;;
+  release) (($# == 2)) || die "usage: release <account> <chat>"; valid_account "$1"; valid_chat "$2"
+    mkdir -p "$state/$1"; touch -d @0 "$state/$1/$2" ;;
+  stop) (($# == 1)) || die "usage: stop <account>"; valid_account "$1"; cmd_stop "$1" ;;
+  gc) (($# <= 1)) || die "usage: gc [IDLE_SECONDS]"; cmd_gc "$@" ;;
+  status) (($# <= 1)) || die "usage: status [account]"; cmd_status "$@" ;;
+  egress) (($# == 0)) || die "usage: egress"; cmd_egress ;;
+  *) die "usage: alice-ws prepare|exec|touch|release|stop|gc|status|egress (see the header of $0)" ;;
+esac

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import inspect
 import json
+import os
 import re
+from functools import wraps
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
@@ -53,6 +56,12 @@ class ToolContext:
         p = Path(path).expanduser()
         if not p.is_absolute():
             p = self.cwd / p
+        root = self.state.get("workspace_root")
+        if root is not None:
+            real = p.resolve()
+            if not real.is_relative_to(root):
+                raise ToolError("path outside workspace")
+            return real
         return p.resolve()
 
 
@@ -100,6 +109,32 @@ class DesktopLock:
 
 
 class Tool:
+    # Enforce at the call boundary as well as discovery. Direct calls (including
+    # fallback tools instantiated outside all_tools) must use the same policy.
+    cloud_only = False
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        run = cls.__dict__.get("run")
+        if not run:
+            return
+
+        @wraps(run)
+        def guarded(self, ctx, *args, **kw):
+            if self.cloud_only or os.environ.get("ALICE_HOST") or os.environ.get("ALICE_SERVER_ROOT"):
+                from alice import workspace
+                from alice.tools.placement import CHAT_CONTROLS
+
+                if not workspace.active():
+                    raise ToolError("cloud tool requires an account process")
+                workspace.account()
+                if self.name not in CHAT_CONTROLS:
+                    bound = inspect.signature(run).bind(self, ctx, *args, **kw)
+                    return workspace.invoke(ctx, self.name, dict(list(bound.arguments.items())[2:]))
+            return run(self, ctx, *args, **kw)
+
+        cls.run = guarded
+
     name: str = ""
     description: str = ""
     parameters: dict[str, Any] = {"type": "object", "properties": {}}

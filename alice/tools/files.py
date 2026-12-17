@@ -254,6 +254,8 @@ def restore_reads(ctx: ToolContext, messages: list[dict[str, Any]], saved_at: fl
     after ALICE restarted (update, crash) a model that wanted to edit a file it had just read got a "not read in this
     session" error and had to read it again. Only files unchanged on disk since the chat's last save (saved_at) count
     as read; if one changed, editing against the old content is still rejected."""
+    if os.environ.get("ALICE_HOST"):
+        return 0  # never stat user-supplied paths in the server process
     ok = {m.get("tool_call_id") for m in messages
           if m.get("role") == "tool" and not str(m.get("content") or "").startswith(("ERROR:", "HATA:"))}
     n = 0
@@ -668,7 +670,7 @@ class ListDir(Tool):
         return str(args.get("path") or ".")
 
     def run(self, ctx: ToolContext, path: str = ".", sort: str = "name", limit: int | None = None) -> ToolResult:
-        p = known_folder(path) or ctx.resolve(path)
+        p = (None if "workspace_root" in ctx.state else known_folder(path)) or ctx.resolve(path)
         if not p.is_dir():
             raise ToolError(f"folder not found: {p}")
         newest = sort == "newest"
@@ -897,6 +899,8 @@ class Grep(Tool):
             if glob and not _glob_match(f.name, glob, f.relative_to(base).as_posix() if base.is_dir() else f.name):
                 continue
             try:
+                if "workspace_root" in ctx.state and not f.resolve().is_relative_to(ctx.state["workspace_root"]):
+                    continue
                 if f.stat().st_size > SEARCH_MAX_BYTES or _is_binary(f):
                     continue
                 text = _read_text(f).replace("\r\n", "\n")  # CRLF: multiline "\\n" patterns match Windows files too

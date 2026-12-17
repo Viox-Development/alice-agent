@@ -1,0 +1,6 @@
+[Unit]
+Description=ALICE workspaces: stop idle containers, remove idle chat folders
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/alice-ws gc

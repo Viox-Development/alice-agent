@@ -181,8 +181,10 @@ def prune_scratch(days: int = SCRATCH_DAYS) -> int:
 def environment(cwd: Path, config: Any = None) -> str:
     """The Environment block: where ALICE runs and what it is (alice/selfaware.py adds the version, time zone,
     features and services)."""
-    from alice import selfaware
+    from alice import selfaware, workspace
 
+    if workspace.active():
+        return "# Environment\nCloud workspace: Linux, bash. Use relative paths. No PC or server access."
     shell = shell_name()
     if shell == "powershell":
         shell += (" (Windows PowerShell 5.1: no `&&`/`||`; separate commands with `;`, use `if ($?) { ... }`. "
@@ -214,6 +216,10 @@ def build_system_prompt(cwd: Path, personality: bool = True, config: Any = None)
 
     text = SYSTEM_PROMPT.format(untrusted_rule=PROMPT_RULE).rstrip()
     env = environment(cwd, config)
+    from alice import workspace
+
+    if workspace.active():
+        return "\n\n".join([text, DYNAMIC_HEADING, env])  # no host project files or skills
     extras = []
     body = personality_text() if personality else ""
     if body:

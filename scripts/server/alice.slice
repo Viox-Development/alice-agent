@@ -1,0 +1,9 @@
+# Slice of the ALICE server's own services (alice-api, alice-server): a higher CPU weight than the workspaces
+# (user.slice, weight 100), so the account API stays responsive while workspaces compile. Use Slice=alice.slice.
+[Unit]
+Description=ALICE server services
+Before=slices.target
+
+[Slice]
+CPUWeight=1000
+IOWeight=1000

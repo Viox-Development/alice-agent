@@ -1,0 +1,2 @@
+# The helper, units and Containerfile run on Linux: keep LF endings in Windows checkouts too.
+* text eol=lf

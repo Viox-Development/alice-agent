@@ -17,6 +17,7 @@ the safe side. tests/test_placement.py checks that every built-in tool is listed
 from __future__ import annotations
 
 from collections.abc import Iterable
+from copy import copy
 
 from alice.tools.base import ANYWHERE, PC, Tool
 
@@ -64,6 +65,24 @@ def place(tool: Tool) -> str:
     return PC
 
 
+# Placement is necessary, not sufficient. Only these UI/state-only operations
+# run in the account process. No plugins, general-purpose host RPC, monitors,
+# hooks, host file cards, credentials, process control or nested agents.
+CHAT_CONTROLS = frozenset({"ask_user", "todo_write", "next_step", "load_tools", "task_note", "task_ask"})
+WORKER_TOOLS = frozenset({
+    "apply_patch", "code_intel", "edit_file", "file_ops", "glob", "grep", "list_dir", "multi_edit",
+    "notebook_edit", "read_file", "write_file", "git", "github", "test_run", "web_fetch", "web_search",
+    "http_request", "web_crawl",
+})
+CLOUD_ENABLED = CHAT_CONTROLS | WORKER_TOOLS | {"run_command"}
+
+
 def for_cloud(tools: Iterable[Tool]) -> list[Tool]:
-    """The tools a cloud chat gets: everything that doesn't need the PC, in the given order."""
-    return [t for t in tools if place(t) == ANYWHERE]
+    """Copy the instances: an explicit cloud registry must never run as a PC registry."""
+    allowed = []
+    for tool in tools:
+        if place(tool) == ANYWHERE and tool.name in CLOUD_ENABLED:
+            instance = copy(tool)
+            instance.cloud_only = True
+            allowed.append(instance)
+    return allowed

@@ -491,6 +491,10 @@ class Triggers:
         return Fire(_("{n} new records in {repo}", n=len(new), repo=t["repo"]), lines)
 
     def _folder(self, task: Task, t: dict, st: dict, now: float) -> Fire | None:
+        from alice import workspace
+
+        if workspace.active():
+            return None  # host folder watches are PC-only
         if not self._due_poll({"every_minutes": t.get("every_minutes", 1)}, st, now):
             return None
         self.book.set_state(task.id, polled=now)
@@ -613,9 +617,14 @@ def make_task_agent(cfg: Any, router_factory: Callable[[], Any] | None = None) -
 
         router = router_factory() if router_factory else Router(cfg, background=True)
         decider = Decider.from_config(cfg, router)
-        cwd = Path(str(task.trigger.get("path") or "")).expanduser() if task.trigger.get("type") == "folder" else None
-        ctx = ToolContext(cwd=cwd if cwd and cwd.is_dir() else Path.home(), config=cfg, router=router,
-                          decider=decider)
+        from alice import workspace
+
+        if workspace.active():
+            cwd = workspace.chat_cwd(f"task-{task.id}")
+        else:
+            folder = Path(str(task.trigger.get("path") or "")).expanduser() if task.trigger.get("type") == "folder" else None
+            cwd = folder if folder and folder.is_dir() else Path.home()
+        ctx = ToolContext(cwd=cwd, config=cfg, router=router, decider=decider)
         allowed = set(task.tools) | {"notify"}
         ctx.state["tool_groups"] = set(allowed)
         ctx.state.update(state)
