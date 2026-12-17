@@ -266,7 +266,7 @@ def _write_atomic(path: Path, data: bytes, mtime: float | None = None, private: 
     _make_dirs(path.parent, private)
     tmp = path.with_name(f".{secrets.token_hex(8)}.sync-tmp")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(tmp, flags, 0o600 if private else 0o666)
+    fd = os.open(tmp, flags, 0o600 if private else 0o644)
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
