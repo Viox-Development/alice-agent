@@ -949,8 +949,10 @@ def consume_rollback(who: str) -> dict[str, Any] | None:
     return rb
 
 
-def restart(argv: list[str] | None = None, delay: float = 0.3, env: dict[str, str] | None = None) -> None:
-    """Start a new process with the same command and end this one. Does not return."""
+def restart(argv: list[str] | None = None, delay: float = 0.3, env: dict[str, str] | None = None,
+            spawned: Callable[[], None] | None = None) -> None:
+    """Start a new process with the same command and end this one. Does not return. `spawned` runs only once the new
+    process has started (the core closes its window there: the new core opens one, #1198)."""
     args = argv if argv is not None else [sys.executable, "-m", "alice", *sys.argv[1:]]
     time.sleep(delay)
     try:
@@ -960,6 +962,11 @@ def restart(argv: list[str] | None = None, delay: float = 0.3, env: dict[str, st
         else:
             kw["start_new_session"] = True
         subprocess.Popen(args, cwd=str(Path.cwd()), **kw)
+        if spawned is not None:
+            try:
+                spawned()
+            except Exception:  # noqa: BLE001 - nothing should block the exit
+                pass
     except (OSError, subprocess.SubprocessError):
         pass  # could not start the new process; this one still exits as asked
     _before_exit()

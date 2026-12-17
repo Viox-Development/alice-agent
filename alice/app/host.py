@@ -256,6 +256,8 @@ def request_window(wait: float = REQUEST_ACK_WAIT) -> bool:
     failed = failed_path()
     try:
         failed.unlink(missing_ok=True)
+        if taken.exists() and time.time() - taken.stat().st_mtime > CLAIMED_WAIT:
+            taken.unlink()  # left by a core that died while answering
         req.write_text(str(os.getpid()), encoding="utf-8")
     except OSError:
         return False
@@ -266,24 +268,22 @@ def request_window(wait: float = REQUEST_ACK_WAIT) -> bool:
             return False
         return True
 
-    end = time.monotonic() + wait
+    deadline, extended = time.monotonic() + wait, False
     while True:
         if not req.exists() and not taken.exists():
             return answered()  # claimed and answered
-        if time.monotonic() >= end:
-            if taken.exists() and time.monotonic() < end + CLAIMED_WAIT:
-                time.sleep(0.1)  # claimed: the core is starting the window right now, its answer is coming
-                continue
-            try:
-                req.unlink()  # never claimed: withdraw, so a core started later doesn't open a second window
-                return False
-            except FileNotFoundError:
-                if not taken.exists():
-                    return answered()  # claimed and answered just now
-                end = time.monotonic()  # claimed just now: wait for its answer
-                continue
-            except OSError:
-                return False
+        if time.monotonic() >= deadline:
+            if req.exists():
+                try:
+                    req.unlink()  # never claimed: withdraw, so a core started later doesn't open a second window
+                    return False
+                except FileNotFoundError:
+                    pass  # claimed just now: wait for its answer below
+                except OSError:
+                    return False
+            if extended:
+                return False  # claimed but never answered (the core died in between): open it here
+            deadline, extended = time.monotonic() + CLAIMED_WAIT, True
         time.sleep(0.1)
 
 
@@ -350,6 +350,11 @@ class WindowOwner:
     def start(self) -> "WindowOwner":
         global OWNER
         OWNER = self
+        for f in (window_request_path(), taken_path(), failed_path()):
+            try:
+                f.unlink()  # left by an earlier core: a request from before this core started is not answered
+            except OSError:
+                pass  # none
         threading.Thread(target=self._run, daemon=True, name="alice-window-owner").start()
         return self
 
@@ -403,24 +408,32 @@ class WindowOwner:
             return True
 
     def _run(self) -> None:
-        req, taken = window_request_path(), taken_path()
         while not self._stop.wait(self.POLL):
             try:
-                req.replace(taken)  # claim it; `alice app` waits until we answer
-                claimed = True
-            except OSError:
-                claimed = False  # no request (or withdrawn just now)
-            if claimed:
-                self._want = False
-                ok = self.open()
-                try:
-                    if ok:
-                        taken.unlink()  # the answer: the window is starting
-                    else:
-                        taken.replace(failed_path())  # `alice app` opens it itself
-                except OSError:
-                    pass  # gone already
-                continue
+                self._step()
+            except Exception:  # noqa: BLE001 - one bad step must not end the thread: later requests still get served
+                import traceback
+
+                traceback.print_exc()
+
+    def _step(self) -> None:
+        req, taken = window_request_path(), taken_path()
+        try:
+            req.replace(taken)  # claim it; `alice app` waits until we answer
+        except OSError:
             if self._want and read_url():
                 self._want = False
                 self.open()
+            return
+        self._want = False
+        ok = False
+        try:
+            ok = self.open()
+        finally:
+            try:
+                if ok:
+                    taken.unlink()  # the answer: the window is starting
+                else:
+                    taken.replace(failed_path())  # `alice app` opens it itself
+            except OSError:
+                pass  # gone already

@@ -169,11 +169,30 @@ def test_a_restart_closes_the_window_and_the_new_core_reopens_it(monkeypatch):
     owner.open()
     monkeypatch.setattr(host, "OWNER", owner)
     restarted = []
-    monkeypatch.setattr(updater, "restart", lambda argv, env=None, **k: restarted.append(env))
+
+    def restart(argv, env=None, spawned=None, **k):
+        restarted.append(env)
+        assert not owner.proc.terminated  # the window stays until the new core has started
+        spawned()
+
+    monkeypatch.setattr(updater, "restart", restart)
     core = SimpleNamespace(store=SimpleNamespace(add_event=lambda *a, **k: None))
     service.Core._restart_process(core)  # type: ignore[arg-type]
     assert owner.proc.terminated
     assert restarted == [{"ALICE_RESTARTED": "1", host.OPEN_WINDOW_ENV: "1"}]
+
+
+def test_if_the_new_core_cannot_start_the_window_stays(monkeypatch):
+    from alice import updater
+    from alice.core import service
+
+    _publish()
+    owner, _started = _owner(monkeypatch)
+    owner.open()
+    monkeypatch.setattr(host, "OWNER", owner)
+    monkeypatch.setattr(updater, "restart", lambda argv, env=None, spawned=None, **k: None)  # Popen failed
+    service.Core._restart_process(SimpleNamespace(store=SimpleNamespace(add_event=lambda *a, **k: None)))  # type: ignore[arg-type]
+    assert not owner.proc.terminated
 
 
 def test_a_restart_without_a_window_opens_none(monkeypatch):
@@ -181,7 +200,7 @@ def test_a_restart_without_a_window_opens_none(monkeypatch):
     from alice.core import service
 
     restarted = []
-    monkeypatch.setattr(updater, "restart", lambda argv, env=None, **k: restarted.append(env))
+    monkeypatch.setattr(updater, "restart", lambda argv, env=None, spawned=None, **k: restarted.append(env))
     service.Core._restart_process(SimpleNamespace(store=SimpleNamespace(add_event=lambda *a, **k: None)))  # type: ignore[arg-type]
     assert restarted == [{"ALICE_RESTARTED": "1"}]
 
@@ -308,3 +327,54 @@ def test_a_claimed_request_the_core_could_not_serve_is_false(monkeypatch):
     monkeypatch.setattr(host.time, "sleep", sleep)
     assert host.request_window(wait=5) is False
     assert not host.failed_path().exists()
+
+
+def test_leftovers_of_an_earlier_core_are_cleared_and_a_stale_claim_ignored(monkeypatch):
+    import os as _os
+
+    _publish()
+    for f in (host.window_request_path(), host.taken_path(), host.failed_path()):
+        f.write_text("1")
+    owner, _started = _owner(monkeypatch)
+    owner.start()
+    owner.stop()
+    assert not any(f.exists() for f in (host.window_request_path(), host.taken_path(), host.failed_path()))
+    host.taken_path().write_text("1")
+    old = time.time() - 120
+    _os.utime(host.taken_path(), (old, old))
+    assert host.request_window(wait=0.2) is False  # no core polling here; the stale claim doesn't make it wait 15 s
+    assert not host.taken_path().exists()
+
+
+def test_a_claim_never_answered_gives_up(monkeypatch):
+    _publish()
+    req, taken = host.window_request_path(), host.taken_path()
+    monkeypatch.setattr(host, "CLAIMED_WAIT", 0.3)
+
+    def sleep(s):
+        if req.exists():
+            req.replace(taken)  # claimed, then the core dies: no answer ever
+
+    monkeypatch.setattr(host.time, "sleep", sleep)
+    assert host.request_window(wait=0.2) is False
+
+
+def test_a_crash_in_one_step_keeps_the_owner_serving(monkeypatch):
+    _publish()
+    owner, started = _owner(monkeypatch)
+    calls = []
+    real = owner._step
+
+    def step():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("psutil said no")
+        real()
+
+    owner._step = step
+    monkeypatch.setattr(WindowOwner, "POLL", 0.02)
+    owner.start()
+    try:
+        assert host.request_window(wait=5) is True and len(calls) > 1
+    finally:
+        owner.stop()
