@@ -356,6 +356,10 @@ def test_context_counts_in_score():
                                       "small": {"base_url": "http://b", "api_key_env": "", "max_input_tokens": 8000}}).providers()
     assert ranking.context_of("big:m", pcs, 32000) == 32000 and ranking.context_of("big:m", pcs) == 128000
     assert ranking.context_of("small:m", pcs, 200000) == 8000  # ALICE never sends that provider more than 8K
+    # #1226: a Settings server without a context value isn't scored as 32K for a model with a 1M window.
+    gw = make_config({"brain": []}, {"gw": {"base_url": "http://g", "api_key_env": "", "custom": True}}).providers()
+    assert ranking.context_of("gw:glm-5.3", gw, 1_000_000) == 1_000_000
+    assert ranking.context_of("gw:unknown-model", gw, 200000) == 32000
     same = {"quality": 85, "latency": 2, "ttft": 0.5, "tps": 100}
     big = ranking.with_context(same, "big:m", pcs)
     small = ranking.with_context(same, "small:m", pcs)

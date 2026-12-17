@@ -300,9 +300,11 @@ function sxServer() {
   const url = field(_("Address"), "http://localhost:1234/v1");
   const key = field(_("Key"), _("leave empty if none"), "password");
   const models = field(_("Models"), _("read from the server when empty (comma-separated)"));
+  // empty: known models use their own window (1M on GLM 5.x, Gemini), unknown ones 32K (#1226)
+  const ctx = field(_("Context window"), _("tokens; automatic when empty (e.g. 128000)"));
   let force = false;
   const save = sxBtn(_("Try and add"), async () => {
-    const r = await api("/api/providers/add", { name: name.value.trim(), base_url: url.value.trim(), key: key.value.trim(), models: models.value.trim(), force });
+    const r = await api("/api/providers/add", { name: name.value.trim(), base_url: url.value.trim(), key: key.value.trim(), models: models.value.trim(), max_input_tokens: ctx.value.trim(), force });
     if (r && r.ok) { toast(_("{name} added", { name: r.name }) + (r.models && r.models.length ? _(" · {n} models", { n: r.models.length }) : "")); sxRedraw(); return; }
     if (r && r.can_force) { force = true; save.textContent = _("Add anyway"); }
     toast((r && r.error) || _("could not add"));

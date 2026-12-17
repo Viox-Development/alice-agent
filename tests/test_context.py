@@ -90,3 +90,28 @@ def test_no_resummarize_when_summary_cannot_shrink_context():
     assert len(calls) == 1
     a.context_tokens = lambda: 20000 + 9000  # grown by more than the margin: summarizing is allowed again
     assert a._maybe_compact()
+
+
+def test_default_provider_limit_does_not_clamp_known_models():
+    # #1226: a server added from Settings without a context value had 32000 written and every 1M model was cut to it.
+    assert context_limit(32_000, "glm-5.3", provider_set=False) == 1_048_576
+    assert context_limit(32_000, "gemini-3-pro", provider_set=False) == 1_048_576
+    assert context_limit(32_000, "bilinmeyen", provider_set=False) == 32_000  # unknown model: the fallback stays
+    assert context_limit(32_000, "glm-5.3", learned=200_000, provider_set=False) == 200_000
+
+
+def test_custom_server_context_from_config():
+    def router(**p):
+        cfg = make_config({"brain": ["proxy:glm-5.3"]}, providers={"proxy": {"base_url": "http://p", "api_key_env": "", **p}},
+                          auto_models=False)
+        return Router(cfg, provider_factory=lambda pc: None, sleep=lambda s: None)
+
+    # Written by the old Settings form (custom, 32000 default) or no value at all: the model's own window.
+    assert router(custom=True, max_input_tokens=32000).context_limit("proxy:glm-5.3") == 1_048_576
+    assert router(custom=True).context_limit("proxy:glm-5.3") == 1_048_576
+    assert router(custom=True).context_limit("proxy:unknown-model") == 32_000
+    # A value the user chose still applies, also a small free-tier one.
+    assert router(custom=True, max_input_tokens=128000).context_limit("proxy:glm-5.3") == 1_048_576
+    assert router(custom=True, max_input_tokens=8000).context_limit("proxy:glm-5.3") == 8_000
+    # A hand-written provider in config.toml with 32000 keeps acting as a per-minute limit.
+    assert router(max_input_tokens=32000).context_limit("proxy:glm-5.3") == 32_000

@@ -1148,7 +1148,8 @@ class Router:
         """The model's context window: its own value if known, else the provider setting (see context.py)."""
         p, model = parse_ref(ref)
         pc = self.providers_cfg.get(p)
-        return context.context_limit(pc.max_input_tokens if pc else 32000, model, self.size_limit.get(ref))
+        return context.context_limit(pc.max_input_tokens if pc else 32000, model, self.size_limit.get(ref),
+                                     provider_set=pc.max_input_tokens_set if pc else True)
 
     def first_available(self, role: str) -> str | None:
         # The model picked for this chat counts even while it cools down, as in chat(): otherwise a vision check

@@ -447,6 +447,26 @@ def test_add_and_remove_openai_compatible_server(state, monkeypatch):
     assert not state.remove_provider("gemini")["ok"]
 
 
+def test_add_server_context_window(state, monkeypatch):
+    # #1226: the form's context field is optional; empty must not cap 1M-window models at 32K.
+    from alice.config import alice_home, load_config
+    from alice.providers import openai_compat
+
+    monkeypatch.setattr(openai_compat.OpenAICompatProvider, "list_models", lambda self: [{"id": "glm-5.3"}])
+    assert state.add_provider({"name": "gw", "base_url": "http://10.0.0.3/v1"})["ok"]
+    assert "max_input_tokens" not in load_config().data["providers"]["gw"]
+    assert state.router.context_limit("gw:glm-5.3") == 1_048_576
+    assert state.router.context_limit("gw:unknown-model") == 32000
+    assert state.add_provider({"name": "gw", "base_url": "http://10.0.0.3/v1", "max_input_tokens": "16000"})["ok"]
+    assert state.router.context_limit("gw:glm-5.3") == 16000
+    # Added again empty: the earlier value doesn't stay as a hidden cap.
+    assert state.add_provider({"name": "gw", "base_url": "http://10.0.0.3/v1"})["ok"]
+    assert state.router.context_limit("gw:glm-5.3") == 1_048_576
+    assert "max_input_tokens = 32000" in (alice_home() / "config.toml").read_text(encoding="utf-8")
+    for bad in ("abc", "12", "999999999"):
+        assert not state.add_provider({"name": "gw", "base_url": "http://10.0.0.3/v1", "max_input_tokens": bad})["ok"]
+
+
 def test_unreachable_server_needs_force(state, monkeypatch):
     from alice.providers import openai_compat
 
