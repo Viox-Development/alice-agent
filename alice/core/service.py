@@ -250,6 +250,7 @@ class Core:
         # PR tracking (alice/prwatch.py): the watched PRs are checked in the background every few minutes.
         self._prwatch_last = 0.0
         self._prwatch_thread: threading.Thread | None = None
+        self._account_sync: Any = None  # alice/sync/pc.py, made on the first tick that needs it
         # When the app connects to the core: (chat id, message) -> "" or the reason it could not be delivered
         # (alice/core/cli.py).
         self.chat_delivery: Callable[[str, str], str] | None = None
@@ -300,6 +301,7 @@ class Core:
         ]
         if not self.cloud:
             steps.append((_("update check"), lambda: self._maybe_update(now)))
+            steps.append((_("account"), self._maybe_account_sync))
         steps += [
             (_("memory job"), self._maybe_memory),
             (_("PR watch"), lambda: self._maybe_prwatch(now)),
@@ -467,6 +469,18 @@ class Core:
                 n.channels.remove(n._desktop)
 
     # ---------------------------------------------------------- memory
+    def _maybe_account_sync(self) -> None:
+        """While this PC is signed in to the ALICE account, keep its chat list in the account's vault (alice/sync/).
+        Only when the app runs inside this core (the default): it owns the one account client of the PC, and a second
+        client in another process would refresh the same single-use token."""
+        if (self.cfg.data.get("app") or {}).get("in_core", True) is False:
+            return
+        if self._account_sync is None:
+            from alice.sync.pc import PcSync
+
+            self._account_sync = PcSync()
+        self._account_sync.maybe_start()
+
     def _maybe_memory(self) -> None:
         if self.memory_every <= 0 or time.monotonic() - self._last_memory < self.memory_every:
             return

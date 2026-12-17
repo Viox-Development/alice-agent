@@ -80,9 +80,14 @@ def test_session_load_latest_or_by_id():
 
 
 def test_new_session_id_format():
+    import re
+
     sid = session.new_session_id()
-    base = sid[:15]  # if another chat opens in the same second, -2/-3 is appended
-    assert base[8] == "-" and base.replace("-", "").isdigit() and (sid == base or sid[15] == "-")
+    base = sid[:15]  # the second the chat started, then a random suffix (#1050: ids unique across hosts)
+    assert base[8] == "-" and base.replace("-", "").isdigit() and re.fullmatch(r"-[a-z0-9]{4}", sid[15:])
+    many = {session.new_session_id() for _ in range(200)}
+    assert len(many) == 200 and all(re.fullmatch(r"[\w-]{6,64}", s) for s in many)  # the app's _SID_RX
+    assert sorted(["20260101-000000", "20260101-000000-2", sid]) [-1] == sid  # newer ids sort after older ones
 
 
 def test_session_load_skips_corrupt_latest_file():

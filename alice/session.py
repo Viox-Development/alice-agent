@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -20,15 +21,21 @@ _issued: set[str] = set()
 _issued_lock = threading.Lock()
 
 
+_SUFFIX = "abcdefghijklmnopqrstuvwxyz0123456789"
+
+
 def new_session_id() -> str:
-    """Timestamp to the second. Chats opened in the same second (one running in the background while a new one
-    starts) get -2, -3 appended when needed, so they don't write to the same file."""
+    """Timestamp to the second and a random suffix: 20261217-170000-k3f9. The account's chat list (#1050) shows the
+    chats of every PC and of the cloud together, so an id must not be taken on another host that opened a chat in the
+    same second; the suffix makes that practically impossible, and a clash here (a chat running in the background while
+    a new one starts) just draws again. Ids sort by time to the second only (the newest chat is picked by its file's
+    time, not its id), and older ids (no suffix, or -2, -3) stay valid."""
     base = datetime.now().strftime("%Y%m%d-%H%M%S")
     with _issued_lock:
-        sid, n = base, 1
-        while sid in _issued or (sessions_dir() / f"{sid}.json").exists():
-            n += 1
-            sid = f"{base}-{n}"
+        while True:
+            sid = f"{base}-" + "".join(secrets.choice(_SUFFIX) for _ in range(4))
+            if sid not in _issued and not (sessions_dir() / f"{sid}.json").exists():
+                break
         _issued.add(sid)
     return sid
 
@@ -281,9 +288,20 @@ def _file_sig(path: Path) -> tuple[int, int]:
     return (st.st_mtime_ns, st.st_size)
 
 
+def _newest_first(files: Any) -> list[Path]:
+    """Session files, newest first: by the start second in the id, and within one second by the file's time (the
+    random suffix of new_session_id says nothing about order)."""
+    def key(f: Path) -> tuple[str, float]:
+        try:
+            return f.stem[:15], f.stat().st_mtime
+        except OSError:
+            return f.stem[:15], 0.0
+    return sorted(files, key=key, reverse=True)
+
+
 def list_sessions(limit: int = 15) -> list[tuple[str, str, str]]:
     out = []
-    for p in sorted(sessions_dir().glob("*.json"), reverse=True)[:limit]:
+    for p in _newest_first(sessions_dir().glob("*.json"))[:limit]:
         sig = _file_sig(p) + _file_sig(archive_path(p.stem))
         with _list_lock:
             hit = _list_cache.get(str(p))
@@ -312,7 +330,7 @@ def _saved_note(m: dict[str, Any]) -> dict[str, Any]:
 
 
 def load(session_id: str | None = None) -> tuple[str, list[dict[str, Any]]] | None:
-    files = sorted(sessions_dir().glob("*.json"), reverse=True)
+    files = _newest_first(sessions_dir().glob("*.json"))
     if session_id:
         files = [f for f in files if f.stem == session_id]
     # A corrupt or half-written file (also skipped by list_sessions) must not break resuming: go to the next one.
