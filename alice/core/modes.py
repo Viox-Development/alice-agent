@@ -37,6 +37,13 @@ DEFAULT_POLICIES: dict[str, dict[str, Any]] = {
 PRIORITY = ("flight", "dev", "quiet", "normal")
 
 
+def program_name(name: str) -> str:
+    """A program's name as the mode list compares it: lower case, without ".exe". On Linux and macOS a process has no
+    ".exe" (War Thunder runs as "aces", VS Code as "code"), so "aces.exe" in the list matches it there too (#550)."""
+    n = name.strip().lower()
+    return n[:-4] if n.endswith(".exe") else n
+
+
 @dataclass
 class Policy:
     mode: str
@@ -86,12 +93,12 @@ class ModeManager:
     def detect(self, processes: Iterable[str], now: datetime | None = None) -> str:
         if self.forced:
             return self.forced
-        names = {p.lower() for p in processes}
+        names = {program_name(p) for p in processes}
         for mode in PRIORITY:
             if mode == "quiet":
                 if self.quiet_hours and in_hours(now or datetime.now(), self.quiet_hours):
                     return "quiet"
-            elif mode in self.programs and names & set(self.programs[mode]):
+            elif mode in self.programs and names & {program_name(p) for p in self.programs[mode]}:
                 return mode
         return "normal"
 

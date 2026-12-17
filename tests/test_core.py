@@ -74,6 +74,19 @@ def test_mode_detection_priority_and_quiet_hours():
     assert mm.detect(["DCS.exe"], noon) == "dev"
 
 
+def test_mode_programs_match_without_exe_on_linux_and_macos():
+    """War Thunder runs natively on Linux as "aces" and VS Code as "code": the Windows names in the list match them
+    (#550). A user's own entry without ".exe" matches the Windows process too."""
+    mm = ModeManager({"quiet_hours": ""})
+    noon = datetime(2026, 1, 1, 12)
+    assert mm.detect(["systemd", "aces"], noon) == "flight"
+    assert mm.detect(["code"], noon) == "dev"
+    assert mm.detect(["acesx", "aces.exe.bak"], noon) == "normal"
+    mine = ModeManager({"quiet_hours": "", "modes": {"flight": {"programs": ["IL-2"]}}})
+    assert mine.detect(["Il-2.exe"], noon) == "flight"
+    assert mine.detect(["aces"], noon) == "normal"
+
+
 def test_flight_mode_silences_non_flight(store):
     n, sent, _ = make_notifier(store, "flight")
     assert not n.send(Notification("disk", severity="warn", topic="pc"))
