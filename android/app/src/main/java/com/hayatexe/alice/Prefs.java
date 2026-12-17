@@ -57,6 +57,10 @@ final class Prefs {
     static String token(Context c) { return sp(c).getString("token", ""); }
     static boolean configured(Context c) { return (!lan(c).isEmpty() && !token(c).isEmpty()) || AccountHome.ready(c); }
 
+    /** The PC's ALICE answered /api/v1/hello last time it was asked (PhoneUi): the bundled UI can talk to it. */
+    static boolean coreV1(Context c) { return sp(c).getBoolean("core_v1", true); }
+    static void setCoreV1(Context c, boolean on) { sp(c).edit().putBoolean("core_v1", on).apply(); }
+
     static boolean notifications(Context c) { return sp(c).getBoolean("notify", true); }
     static void setNotifications(Context c, boolean on) { sp(c).edit().putBoolean("notify", on).apply(); }
 

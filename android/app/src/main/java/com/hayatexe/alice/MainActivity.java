@@ -37,14 +37,22 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import androidx.webkit.ScriptHandler;
+import androidx.webkit.WebViewAssetLoader;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Locale;
 
 /**
- * The ALICE phone app: opens the phone interface (/m) of ALICE on the computer full screen and gives the page the
- * window.AliceNative bridge (speech recognition, vibration, notifications, theme, connection settings).
+ * The ALICE phone app: opens the phone interface full screen and gives the page the window.AliceNative bridge (speech
+ * recognition, vibration, notifications, theme, connection settings). The interface is the one bundled in the app
+ * (PhoneUi, #1214), talking to the PC's ALICE through its versioned API; the PC's own page (/m) when the bundle can't
+ * be used (PhoneUi.use says when).
  */
 public class MainActivity extends Activity {
     private static final int REQ_FILE = 11, REQ_MIC = 12, REQ_NOTIFY = 13, REQ_LIVE_MIC = 14;
@@ -60,6 +68,8 @@ public class MainActivity extends Activity {
     private boolean ttsReady;
     private String pendingSpeech;
     private String pendingCall;  // a call opened from a notification: handed to the page once it loads
+    private WebViewAssetLoader assets;
+    private ScriptHandler backendScript;  // window.ALICE_BACKEND for the bundled UI
 
     @Override
     protected void onCreate(Bundle state) {
@@ -101,20 +111,46 @@ public class MainActivity extends Activity {
                 pendingCall = new JSONObject().put("id", callId).put("action", i.getStringExtra("call_action")).toString();
             } catch (Exception ignored) { }
             i.removeExtra("call_id");
-            if (web.getUrl() != null && web.getUrl().startsWith(Prefs.base(this)) && !pageFailed) { deliverCall(); return; }
+            if (onOurPage() && !pageFailed) { deliverCall(); return; }
         }
         String tab = i != null ? i.getStringExtra("tab") : null;
-        if (tab != null && web.getUrl() != null && web.getUrl().startsWith(Prefs.base(this))) {
+        if (tab != null && onOurPage()) {
             web.evaluateJavascript("window.show && show(" + JSONObject.quote(tab) + ")", null);
             return;
         }
         pageFailed = false;
         // At home straight to the computer, otherwise through the relay server (Prefs.pick makes a network request).
+        open(tab);
+    }
+
+    /** Pick the address, then the bundled UI or the PC's page (network requests: off the main thread). */
+    private void open(String tab) {
         new Thread(() -> {
             Prefs.pick(this);
-            String url = Prefs.appUrl(this) + (tab != null ? "#" + tab : "");
-            ui.post(() -> { if (web != null) web.loadUrl(url); });
+            boolean bundled = PhoneUi.use(this);
+            String url = (bundled ? PhoneUi.ENTRY : Prefs.appUrl(this)) + (tab != null ? "#" + tab : "");
+            ui.post(() -> {
+                if (web == null) return;
+                pageFailed = false;
+                web.getSettings().setAllowFileAccess(false);
+                if (bundled && !setBackend()) { web.loadUrl(Prefs.appUrl(this) + (tab != null ? "#" + tab : "")); return; }
+                web.loadUrl(url);
+            });
         }, "alice-pick").start();
+    }
+
+    /** Hand the bundled UI its backend before any of its scripts run, for the app's own origin only. */
+    private boolean setBackend() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return false;
+        if (backendScript != null) backendScript.remove();
+        backendScript = WebViewCompat.addDocumentStartJavaScript(web, PhoneUi.script(this), Collections.singleton(PhoneUi.ORIGIN));
+        return true;
+    }
+
+    /** The page now open is ALICE's: the bundled UI or the PC's page. */
+    private boolean onOurPage() {
+        String u = web == null ? null : web.getUrl();
+        return u != null && (PhoneUi.ours(u) || u.startsWith(Prefs.base(this)));
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
@@ -129,6 +165,9 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setTextZoom(100);
         s.setUserAgentString(s.getUserAgentString() + " ALICEApp/" + BuildConfigVersion.name(this));
+        // The bundled UI is https (its own origin); the PC at home answers over plain http on the local network.
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        assets = PhoneUi.loader(this);
         web.addJavascriptInterface(new Bridge(), "AliceNative");
         tunnelWeb = new TunnelWeb(this);
         web.addJavascriptInterface(tunnelWeb.bodies, "AliceTunnel");
@@ -136,6 +175,7 @@ public class MainActivity extends Activity {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 // Away from home over the ALICE account: the page's requests go to the PC through the tunnel.
+                if (PhoneUi.ours(r.getUrl().toString())) return assets.shouldInterceptRequest(r.getUrl());
                 return tunnelWeb.intercept(r, () -> ui.post(() -> showOffline(getString(R.string.account_unreachable))));
             }
 
@@ -143,14 +183,14 @@ public class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
                 // ALICE's own pages open in the app, outside links in the browser.
-                if (u.toString().startsWith(Prefs.base(MainActivity.this))) return false;
+                if (PhoneUi.ours(u.toString()) || u.toString().startsWith(Prefs.base(MainActivity.this))) return false;
                 try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) { }
                 return true;
             }
 
             @Override
             public void onPageFinished(WebView v, String url) {
-                if (url != null && url.startsWith(Prefs.base(MainActivity.this))) ui.postDelayed(MainActivity.this::deliverCall, 600);
+                if (url != null && (PhoneUi.ours(url) || url.startsWith(Prefs.base(MainActivity.this)))) ui.postDelayed(MainActivity.this::deliverCall, 600);
             }
 
             @Override
@@ -445,10 +485,7 @@ public class MainActivity extends Activity {
 
         // From the offline page: retry.
         @JavascriptInterface public void retry() {
-            new Thread(() -> {
-                Prefs.pick(MainActivity.this);
-                ui.post(() -> { pageFailed = false; web.getSettings().setAllowFileAccess(false); web.loadUrl(Prefs.appUrl(MainActivity.this)); });
-            }, "alice-pick").start();
+            ui.post(() -> open(null));
         }
     }
 

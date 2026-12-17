@@ -135,6 +135,30 @@ def sent_samples(work: Path) -> None:
     work_list.record_created([{"path": str(p), "name": p.name, "size": p.stat().st_size} for p in (page, pic)], "")
 
 
+def serve_bundle(folder: str) -> str:
+    """SHOTS_BUNDLE=<folder made by scripts/bundle_phone_ui.py>: serve the phone UI the Android app carries from its own
+    origin, the way the app does (#1214), and let that origin call this server's /api/v1. Returns the page's address
+    (printed on the second line), or "" without a bundle."""
+    if not folder:
+        return ""
+    import functools
+    import threading
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+    class Quiet(SimpleHTTPRequestHandler):
+        extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".woff2": "font/woff2", ".webp": "image/webp",
+                          ".js": "text/javascript"}
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=folder))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    origin = f"http://127.0.0.1:{httpd.server_address[1]}"
+    os.environ["ALICE_APP_ORIGINS"] = origin
+    return origin + "/ui/index.html"
+
+
 def main() -> None:
     work = Path(tempfile.mkdtemp(prefix="alice-shots-work-"))
     cfg = make_config({"brain": ["a:m"], "fast": ["a:m"], "vision": ["a:m"]})
@@ -152,8 +176,9 @@ def main() -> None:
         mode = "auto"
         sent_samples(work)
     state = AppState(cfg, work, mode, provider_factory=factory)
+    bundle = serve_bundle(os.environ.get("SHOTS_BUNDLE", ""))
     srv = AppServer(state, port=int(os.environ.get("SHOTS_PORT", "0"))).start()
-    print(srv.url, flush=True)
+    print(srv.url + (f"\n{bundle}" if bundle else ""), flush=True)
     try:
         while True:
             time.sleep(3600)

@@ -13,7 +13,9 @@ on:
   release:
     types: [published]
   pull_request:
-    paths: ["android/**", ".github/workflows/android.yml"]
+    # The APK carries the phone UI (#1214): a change to it, its translations or the bundling rebuilds the app too.
+    paths: ["android/**", ".github/workflows/android.yml", "alice/app/static/**", "alice/locales/**",
+            "alice/__init__.py", "scripts/bundle_phone_ui.py"]
   workflow_dispatch:
     inputs:
       tag:
@@ -73,6 +75,13 @@ jobs:
       - name: Test and build the APK
         run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
       - run: cp app/build/outputs/apk/release/app-release.apk ALICE.apk
+      - name: The phone UI is in the APK
+        run: |
+          unzip -l ALICE.apk > "$RUNNER_TEMP/apk.txt"
+          for f in ui/index.html static/m.js static/backend.js static/bundle-boot.js static/i18n/tr.js static/Geist.woff2; do
+            grep -q "assets/phone-ui/$f" "$RUNNER_TEMP/apk.txt" || { echo "::error::assets/phone-ui/$f is missing from ALICE.apk"; exit 1; }
+          done
+          grep -c "assets/phone-ui/" "$RUNNER_TEMP/apk.txt"
       - uses: actions/upload-artifact@v7
         with:
           name: ALICE-apk

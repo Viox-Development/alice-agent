@@ -1,5 +1,36 @@
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
+
 plugins {
     id "com.android.application"
+}
+
+// The phone UI bundled in the APK (#1214): scripts/bundle_phone_ui.py copies the interface the core serves (m.html and
+// what it loads, the fonts, the translations) into the app's assets, so it opens instantly and without the PC.
+// PYTHON names the interpreter; otherwise python3 (python on Windows).
+abstract class BundlePhoneUi extends DefaultTask {
+    @InputDirectory @PathSensitive(PathSensitivity.RELATIVE) abstract DirectoryProperty getStaticDir()
+    @InputDirectory @PathSensitive(PathSensitivity.RELATIVE) abstract DirectoryProperty getLocalesDir()
+    @InputFile @PathSensitive(PathSensitivity.RELATIVE) abstract RegularFileProperty getScript()
+    @InputFile @PathSensitive(PathSensitivity.RELATIVE) abstract RegularFileProperty getVersionFile()
+    @OutputDirectory abstract DirectoryProperty getOutputDir()
+    @Inject abstract ExecOperations getExecOps()
+
+    @TaskAction
+    void bundle() {
+        def py = System.getenv("PYTHON") ?: (System.getProperty("os.name").toLowerCase().contains("win") ? "python" : "python3")
+        def out = outputDir.get().dir("phone-ui").asFile.absolutePath
+        execOps.exec { it.commandLine(py, script.get().asFile.absolutePath, out) }
+    }
+}
+
+def repoRoot = rootProject.layout.projectDirectory.dir("..")
+def bundlePhoneUi = tasks.register("bundlePhoneUi", BundlePhoneUi) {
+    staticDir = repoRoot.dir("alice/app/static")
+    localesDir = repoRoot.dir("alice/locales")
+    script = repoRoot.file("scripts/bundle_phone_ui.py")
+    versionFile = repoRoot.file("alice/__init__.py")
+    outputDir = layout.buildDirectory.dir("generated/phone-ui")
 }
 
 // Version: the run number in CI (each build installs over the previous one), 1 locally.
@@ -47,7 +78,16 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+
+    sourceSets {
+        main {
+            assets.srcDir(layout.buildDirectory.dir("generated/phone-ui"))
+        }
+    }
 }
+
+// Every build and the unit tests (UiAssetsTest checks the bundle) bundle the UI first.
+tasks.named("preBuild") { dependsOn bundlePhoneUi }
 
 dependencies {
     implementation "com.journeyapps:zxing-android-embedded:4.3.0"
@@ -57,6 +97,9 @@ dependencies {
     // The ALICE account's cryptography (account/AccountCrypto): Ed25519 and X25519, which Android itself has only
     // from API 33. Tink is Google's, kept up to date, and only its plain primitives are used (#1126).
     implementation "com.google.crypto.tink:tink-android:1.24.0"
+    // The bundled phone UI (#1214): WebViewAssetLoader serves it from https://appassets.androidplatform.net, and a
+    // document-start script hands it its backend for that origin only.
+    implementation "androidx.webkit:webkit:1.12.1"
     // Plain JVM tests of the self-update's decisions (src/test, UpdateFlowTest): run in CI before the APK is built.
     testImplementation "junit:junit:4.13.2"
     // The account tests parse JSON; android.jar's org.json is only stubs in plain JVM tests.

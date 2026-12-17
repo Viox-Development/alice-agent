@@ -180,7 +180,7 @@ function drawMoreTop() {
   const phone = mxSec(body, _("This phone"));
   mxGo(phone, _("Model"), shortModel(S.status.model), modelSheet);
   mxGo(phone, _("Appearance"), { system: _("System"), light: _("Light"), dark: _("Dark") }[theme()] || _("System"), themeSheet);
-  mxGo(phone, _("Connection"), location.host, () => (NATIVE && NATIVE.reconfigure ? NATIVE.reconfigure() : toast(_("Address: {host}", { host: location.host }))));
+  mxGo(phone, _("Connection"), AliceBackend.host(), () => (NATIVE && NATIVE.reconfigure ? NATIVE.reconfigure() : toast(_("Address: {host}", { host: AliceBackend.host() }))));
   appRow(phone);
 
   body.appendChild(el("p", "mx-foot", "ALICE " + (S.status.version || "") + (NATIVE && NATIVE.version ? _(" · app {version}", { version: NATIVE.version() }) : "")));
