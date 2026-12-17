@@ -288,7 +288,7 @@ def test_test_run_pytest_uses_this_python_with_the_path(ctx, fake_proc, monkeypa
     fake_proc.out = b"========================= 3 passed in 0.50s =========================\n"
     res = TestRun().run(ctx, path="tests/test_a.py")
     (call,) = fake_proc.calls
-    assert call["argv"] == [diagnostics.sys.executable, "-m", "pytest", "tests/test_a.py"]
+    assert call["argv"] == [str(diagnostics.runtime.console_python()), "-m", "pytest", "tests/test_a.py"]
     assert call["cwd"] == ctx.cwd and call["creationflags"] == 0
     assert call["env"]["PYTHONIOENCODING"] == "utf-8"
     assert not res.is_error

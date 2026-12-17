@@ -22,7 +22,6 @@ import os
 import re
 import stat
 import subprocess
-import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -89,11 +88,10 @@ def installed_version() -> str:
 
 
 def _python() -> str:
-    """The interpreter for beyin's scripts: python.exe next to pythonw.exe, so the pipes behave the same."""
-    exe = Path(sys.executable)
-    if exe.name.lower() == "pythonw.exe" and (exe.parent / "python.exe").is_file():
-        return str(exe.parent / "python.exe")
-    return str(exe)
+    """The interpreter for beyin's scripts: python.exe next to pythonw.exe, so the pipes behave the same (#1073)."""
+    from alice import runtime
+
+    return str(runtime.console_python())
 
 
 def _env(session_id: str = "") -> dict[str, str]:

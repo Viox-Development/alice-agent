@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from alice.config import alice_home
+from alice import runtime
 
 NAME = re.compile(r"^[a-z][a-z0-9_]{1,30}$")
 MAX_ERRORS = 3
@@ -228,7 +229,7 @@ def run_tests(name: str, source: str, test: str, ctx: Any, timeout: float = TEST
     # The temp folder sits in the test's own folder with its real path resolved: when the user folder showed up under
     # two names, pytest's tmp_path crashed saying the path was not normalized and relative.
     basetemp = (d / "tmp").resolve()
-    argv = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--basetemp={basetemp}",
+    argv = [str(runtime.console_python()), "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--basetemp={basetemp}",
             f"test_{name}.py"]
     try:
         argv, env_extra = sandbox.wrap(argv, d, ctx)

@@ -117,11 +117,10 @@ def set_wizard_state(**changes: Any) -> dict[str, Any]:
 
 # ---------------------------------------------------------------------------------------------------- install
 def _python() -> str:
-    """The venv's console python (the app may run under pythonw, whose pip output goes nowhere)."""
-    exe = Path(sys.executable)
-    if exe.name.lower() == "pythonw.exe" and (exe.parent / "python.exe").exists():
-        return str(exe.parent / "python.exe")
-    return str(exe)
+    """The venv's console python: under pythonw, pip output goes nowhere and its children open windows (#1073)."""
+    from alice import runtime
+
+    return str(runtime.console_python())
 
 
 def pip_command(extras: list[str]) -> list[str]:

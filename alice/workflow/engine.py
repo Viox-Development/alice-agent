@@ -29,6 +29,7 @@ from typing import Any, Callable
 from alice.config import alice_home
 from alice.workflow import host, schema, script
 from alice.workflow.script import Meta, ScriptError, parse
+from alice import runtime
 
 __all__ = ["AgentCall", "AgentResult", "Meta", "Run", "ScriptError", "Spawn", "launch", "parse"]
 
@@ -370,7 +371,7 @@ class Run:
 
     def _open(self) -> subprocess.Popen[bytes]:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        return subprocess.Popen([sys.executable, "-I", "-S", "-B", "-X", "utf8", host.__file__], cwd=str(self.folder),
+        return subprocess.Popen([str(runtime.console_python()), "-I", "-S", "-B", "-X", "utf8", host.__file__], cwd=str(self.folder),
                                 env=_environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, creationflags=flags, start_new_session=os.name != "nt")
 

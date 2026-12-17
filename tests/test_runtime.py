@@ -36,3 +36,24 @@ def test_same_environment_is_not_redirected(monkeypatch):
     runtime.remember(Path(sys.executable))
     assert not runtime.redirect_core(["run"], popen=lambda *a, **k: (_ for _ in ()).throw(AssertionError))
     assert runtime.python() == runtime.canonical()
+
+
+def test_console_python_is_python_exe_next_to_pythonw(tmp_path):
+    # #1073: pythonw.exe is a GUI program, so it never gets a console, not even a hidden one from CREATE_NO_WINDOW.
+    # Every console program it starts (python, node, git) then opens a new visible window. Code that isn't ALICE's own
+    # runs under python.exe instead, whose hidden console its children share.
+    pyw = tmp_path / "pythonw.exe"
+    pyw.write_text("")
+    assert runtime.console_python(pyw) == pyw  # no python.exe beside it: nothing better to start
+    (tmp_path / "python.exe").write_text("")
+    assert runtime.console_python(pyw) == tmp_path / "python.exe"
+    assert runtime.console_python(tmp_path / "python.exe") == tmp_path / "python.exe"
+    assert runtime.console_python(tmp_path / "PythonW.EXE") == tmp_path / "python.exe"
+
+
+def test_console_python_defaults_to_the_running_interpreter(monkeypatch, tmp_path):
+    pyw = tmp_path / "pythonw.exe"
+    pyw.write_text("")
+    (tmp_path / "python.exe").write_text("")
+    monkeypatch.setattr(sys, "executable", str(pyw))
+    assert runtime.console_python() == tmp_path / "python.exe"

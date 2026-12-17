@@ -16,11 +16,11 @@ import json
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
 from alice.tools.base import EXEC, READ, Tool, ToolContext, ToolError, ToolResult, obj
+from alice import runtime
 
 _FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -269,7 +269,7 @@ def _diagnose(path: Path, root: Path) -> tuple[str, list[str]]:
         except SyntaxError as e:
             return "python", [f"{path.name}:{e.lineno}:{e.offset}: syntax error: {e.msg}"]
         used.append("python")
-        code, out = _run([sys.executable, "-m", "ruff", "check", "--output-format=concise", "--no-cache", str(path)],
+        code, out = _run([str(runtime.console_python()), "-m", "ruff", "check", "--output-format=concise", "--no-cache", str(path)],
                          root)
         if code != 127 and "No module named ruff" not in out:
             used.append("ruff")

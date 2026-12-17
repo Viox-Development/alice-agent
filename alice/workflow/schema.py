@@ -10,8 +10,9 @@ import json
 import math
 import re
 import subprocess
-import sys
 from typing import Any
+
+from alice import runtime
 
 MAX_PROBLEMS = 20
 MAX_DEPTH = 64
@@ -134,7 +135,7 @@ def _matches(pattern: str, text: str) -> bool | None:
         pattern = _python(pattern)
         if _cost(pattern, len(text)) <= 1e6:
             return re.search(pattern, text, re.ASCII) is not None
-        done = subprocess.run([sys.executable, "-I", "-S", "-c", _SEARCH], input=json.dumps([pattern, text]).encode(),
+        done = subprocess.run([str(runtime.console_python()), "-I", "-S", "-c", _SEARCH], input=json.dumps([pattern, text]).encode(),
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=PATTERN_SECONDS,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError, re.error, RecursionError, OverflowError):
