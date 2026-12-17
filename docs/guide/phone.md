@@ -60,6 +60,17 @@ changes it; then scan again from **More → Connection** in the app). The connec
 network, so open it only on a network you trust. Without the app the same page opens in the phone's browser; there,
 voice input uses the phone's recorder.
 
+### The app's API
+
+The app talks to the computer through a versioned API: `/api/v1/<name>` answers exactly as `/api/<name>` and adds an
+`X-Alice-Api-Version` header. `GET /api/v1/hello` is the handshake: `api_version`, `api_versions`, `min_app_version`
+(the oldest app this ALICE works with), `core_version` and the interface language. An app older than
+`min_app_version`, or one that speaks none of `api_versions`, asks to be updated instead of failing. The app's own
+interface (`https://appassets.androidplatform.net`) may call `/api/v1` across origins with its key in a header
+(`X-Alice-Token` or `Authorization: Bearer`); other sites can't, even with the key, and the unversioned `/api` stays
+same-origin, for the computer's own pages. `ALICE_APP_ORIGINS` (comma separated) allows more origins, for a
+development copy of the bundled interface.
+
 ## Calls
 
 The phone button at the top of the chat screen calls ALICE, and ALICE can call you too ("call me in half an hour", a
