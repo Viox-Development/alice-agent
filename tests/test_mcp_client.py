@@ -16,6 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from alice import procgroup
 from alice import mcp
 from alice.config import alice_home
 from alice.tools.base import DANGER, EXEC, READ, WRITE, ToolError
@@ -247,7 +248,7 @@ def test_start_hides_the_console_window_on_windows(monkeypatch, tmp_path):
     monkeypatch.setattr(mcp.subprocess, "Popen", popen)
     with pytest.raises(OSError):
         mcp.MCPServer("w", "srv.exe").start()
-    assert seen["creationflags"] == 0x08000000
+    assert seen["creationflags"] & ~procgroup.CREATE_SUSPENDED == 0x08000000
 
 
 def test_env_values_are_filled_from_the_environment(monkeypatch, make_server):

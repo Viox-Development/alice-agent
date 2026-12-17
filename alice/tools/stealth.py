@@ -205,7 +205,9 @@ def _launch() -> None:
             "--password-store=basic", "--use-mock-keychain", "about:blank"]
     if os.environ.get("ALICE_RENDER_NO_SANDBOX"):
         args[1:1] = ["--no-sandbox", "--disable-gpu"]
-    _proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+    from alice import procgroup
+
+    _proc = procgroup.popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     deadline = time.monotonic() + 15
     info: dict[str, Any] = {}

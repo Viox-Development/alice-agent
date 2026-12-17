@@ -19,6 +19,7 @@ from urllib.parse import quote
 
 import httpx
 
+from alice import procgroup
 from alice.config import alice_home
 
 from alice.i18n import _
@@ -301,7 +302,7 @@ def ensure_routing_retry(path: Any) -> bool:
 
 
 def start(wait_seconds: float = 8.0) -> dict[str, Any]:
-    """If proxy is down, start it in the background (independent of ALICE) and wait until endpoint responds."""
+    """If proxy is down, start it in the background as ALICE's helper and wait until endpoint responds."""
     global _last_start
     s = settings()
     if not s["installed"]:
@@ -327,11 +328,11 @@ def start(wait_seconds: float = 8.0) -> dict[str, Any]:
         kwargs: dict[str, Any] = {"cwd": str(s["dir"]), "stdout": log, "stderr": subprocess.STDOUT,
                                   "stdin": subprocess.DEVNULL, "close_fds": True}
         if os.name == "nt":
-            # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW: keep running even if ALICE exits,
-            # do not open a console window.
-            kwargs["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000
+            kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW: no console window
         try:
-            subprocess.Popen([str(exe), "-config", str(s["dir"] / "config.yaml")], **kwargs)
+            # ALICE's child, in its job: it ends with ALICE (#1198). A proxy that was already running (started by
+            # hand or by another program) answered running() above and is never touched.
+            procgroup.popen([str(exe), "-config", str(s["dir"] / "config.yaml")], **kwargs)
         except OSError as e:
             return {"ok": False, "error": _("could not start: {error}", error=e)}
         finally:

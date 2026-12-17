@@ -234,7 +234,7 @@ def bridge_alive(port: int, timeout: float = 0.4) -> bool:
 
 
 def ensure_bridge(port: int, wait: float = 8.0) -> bool:
-    """If the browser bridge is not running, start it as a process independent of the core (detached)."""
+    """If the browser bridge is not running, start it as ALICE's helper (it ends with ALICE, #1198)."""
     if bridge_alive(port):
         return True
     import subprocess
@@ -243,11 +243,13 @@ def ensure_bridge(port: int, wait: float = 8.0) -> bool:
     exe = Path(sys.executable)
     if sys.platform == "win32" and (exe.parent / "pythonw.exe").exists():
         exe = exe.parent / "pythonw.exe"  # do not open a console window
+    from alice import procgroup
+
     flags = 0
     if sys.platform == "win32":
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
     try:
-        subprocess.Popen([str(exe), "-m", "alice.tools.browser_bridge", "--port", str(port)], creationflags=flags,
+        procgroup.popen([str(exe), "-m", "alice.tools.browser_bridge", "--port", str(port)], creationflags=flags,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          close_fds=True, start_new_session=sys.platform != "win32")
     except OSError:
