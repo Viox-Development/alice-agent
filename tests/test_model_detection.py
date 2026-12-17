@@ -326,3 +326,69 @@ def test_router_tells_detection_when_a_model_without_a_setting_thinks(tmp_path, 
                      thinking.ReasoningCaps(source="probe", note=rc.NOTE_UNDETECTED))
     r.chat("gemini:gemini-x", [{"role": "user", "content": "hi"}])
     assert seen == []
+
+
+# ------------------------------------------------------------------ context window, tools, vision (#1227 part 2)
+def test_context_limit_order():
+    from alice.providers import context
+
+    # the provider's own list beats WINDOWS, which beats the shipped table
+    assert context.context_limit(32000, "glm-5.3", provider_set=False, listed=200000, table=128000) == 200000
+    assert context.context_limit(32000, "glm-5.3", provider_set=False, table=128000) == 1_048_576
+    assert context.context_limit(32000, "mystery-7b", provider_set=False, table=65536) == 65536
+    assert context.context_limit(32000, "mystery-7b", provider_set=False) == 32000
+    # a small limit the user set stays a free-tier cap
+    assert context.context_limit(8000, "mystery-7b", provider_set=True, listed=131072) == 8000
+    # the user's own value wins, except over a limit learned from a "too large" answer
+    assert context.context_limit(32000, "glm-5.3", manual=50000) == 50000
+    assert context.context_limit(32000, "glm-5.3", learned=40000, manual=50000) == 40000
+
+
+def _cfg_router(tmp_path, monkeypatch, toml):
+    from alice.config import load_config
+    from alice.providers.router import Router
+
+    monkeypatch.setenv("CORP_API_KEY", "sk-test-0000")
+    path = tmp_path / "c.toml"
+    path.write_text(toml, encoding="utf-8")
+    return Router(load_config(path), provider_factory=lambda pc: Server(), usage_path=tmp_path / "u.json",
+                  auto_cache={})
+
+
+CORP = '''
+[providers.corp]
+base_url = "https://llm.example.com/v1"
+api_key_env = "CORP_API_KEY"
+custom = true
+'''
+
+
+def test_router_uses_the_detected_window(tmp_path, monkeypatch):
+    r = _cfg_router(tmp_path, monkeypatch, CORP + '\n[models."corp:pinned-model"]\ncontext = 40000\n')
+    base = "https://llm.example.com/v1"
+    rc.remember("corp:gateway-model", thinking.ReasoningCaps(source="probe"), base, rc.PROBE_TTL,
+                info={"context": 400000, "info_source": "server"})
+    assert r.context_limit("corp:gateway-model") == 400000  # from the server's model list, not the 32000 default
+    assert r.context_limit("corp:deepseek-reasoner") == 131072  # WINDOWS
+    assert r.context_limit("corp:mystery-7b") == 32000
+    assert r.context_limit("corp:pinned-model") == 40000
+
+
+def test_router_vision_and_tools_follow_the_list_and_the_user(tmp_path, monkeypatch):
+    toml = CORP + '\n[models."corp:no-tools"]\ntools = false\n\n[models."corp:blind-vl"]\nvision = false\n'
+    r = _cfg_router(tmp_path, monkeypatch, toml)
+    base = "https://llm.example.com/v1"
+    rc.remember("corp:seer", thinking.ReasoningCaps(source="probe"), base, rc.PROBE_TTL,
+                info={"vision": True, "info_source": "server"})
+    assert r.supports_vision("corp:seer")
+    assert not r.supports_vision("corp:mistral-medium-latest")  # the table knows it sees, but not whether this server does
+    assert not r.supports_vision("corp:blind-vl")
+    assert r.tools_off("corp:no-tools") and not r.tools_off("corp:seer")
+
+
+def test_settings_row_shows_the_window_of_an_added_server(tmp_path, monkeypatch):
+    from alice.app.server import AppState
+
+    r = _cfg_router(tmp_path, monkeypatch, CORP + 'models = ["glm-5.3", "mystery-7b"]\n')
+    state = types.SimpleNamespace(router=r)
+    assert AppState._server_context(state, "corp") == {"min": 32000, "max": 1_048_576, "models": 2}

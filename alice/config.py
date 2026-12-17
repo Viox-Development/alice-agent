@@ -769,6 +769,9 @@ undercover_words = []                    # extra words that must not appear in w
 # thinking_style = "thinking_type"        # effort_none | effort_low | template_toggle | thinking_type | none | ...
 # thinking_efforts = ["low", "high"]      # the effort values the model takes
 # thinking_off = true                     # thinking can be switched off
+# context = 128000                        # its context window in tokens (beats the detected one)
+# tools = false                           # it can't take tools
+# vision = true                           # it reads pictures (false: never send it any)
 [models."groq:openai/gpt-oss-20b"]
 extra = { reasoning_effort = "low" }
 

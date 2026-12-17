@@ -2750,12 +2750,22 @@ class AppState:
             if row["provider"]:
                 pc = cfgs[row["provider"]]
                 row["custom"] = pc.custom
+                if pc.custom:
+                    row["context"] = self._server_context(row["provider"])
                 row["extra"] = [{"key": k, "preview": mask_secret(os.environ.get(k, "")),
                                  "source": "file" if k in in_file else "env"} for k in self._extra_keys(key)]
                 row["pool"] = pools.get(row["provider"], [])
             rows.append(row)
         return {"path": str(env_path()), "keys": rows,
                 "strategy": str(self.cfg.agent.get("key_strategy") or "round-robin")}
+
+    def _server_context(self, provider: str) -> dict[str, int]:
+        """The context window ALICE uses for an added server's models (#1226, #1227): the smallest and the largest, since
+        each model has its own. Empty while its models are not known yet."""
+        pc = self.router.providers_cfg[provider]
+        ids = list(pc.models or []) or sorted(self.router.current_models(provider) or [])
+        sizes = [self.router.context_limit(f"{provider}:{m}") for m in ids[:200]]
+        return {"min": min(sizes), "max": max(sizes), "models": len(sizes)} if sizes else {}
 
     @staticmethod
     def _extra_keys(base: str) -> list[str]:

@@ -3313,6 +3313,8 @@
  "console.cloud.google.com, YouTube Data API v3 -> API key": "console.cloud.google.com, YouTube Data API v3 -> API anahtarı",
  "contested": "çekişmeli",
  "context (how long a conversation, file or page fits)": "bağlam (ne kadar uzun konuşma, dosya, sayfa sığar)",
+ "context {low} to {high}": "bağlam {low} ile {high} arası",
+ "context {size}": "bağlam {size}",
  "continue the last session (or the one with the given id)": "son (ya da verilen id'li) oturumu devam ettir",
  "continuing": "devam ediyor",
  "conversation digest": "konuşma özeti",
