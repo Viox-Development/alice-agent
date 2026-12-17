@@ -2142,7 +2142,9 @@ class Agent:
 
     # ----------------------------------------------------------------- vision
     def _brain_sees_images(self) -> bool:
-        ref = self._serving_ref()  # the chat's own model (#1213), not a global pin or a fallback in the order
+        # The model serving this chat (the chat's own model, #1213, else the one that answered last), not the first of
+        # the global chain: a local pinned model without vision made a Claude chat look blind (#1211).
+        ref = self._serving_ref()
         return bool(ref and self.router.supports_vision(ref))
 
     def _serving_ref(self) -> str | None:
