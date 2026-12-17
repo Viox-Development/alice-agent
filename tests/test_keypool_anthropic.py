@@ -467,6 +467,43 @@ def test_add_server_context_window(state, monkeypatch):
         assert not state.add_provider({"name": "gw", "base_url": "http://10.0.0.3/v1", "max_input_tokens": bad})["ok"]
 
 
+def test_server_added_without_a_key_has_a_row_and_can_get_a_key_later(state, monkeypatch):
+    """#1231: a server added with the Key field empty shows in Settings (address, context, Remove), and a key added
+    on its row later is used for it."""
+    from alice.config import alice_home, load_config
+    from alice.providers import openai_compat
+
+    monkeypatch.setattr(openai_compat.OpenAICompatProvider, "list_models", lambda self: [{"id": "glm-5.3"}])
+    assert state.add_provider({"name": "lmstudio", "base_url": "http://192.168.1.5:1234/v1", "models": "glm-5.3"})["ok"]
+    assert state.router.providers_cfg["lmstudio"].api_key_env == ""
+    row = next(x for x in state.keys()["keys"] if x["provider"] == "lmstudio")
+    assert row["key"] == "LMSTUDIO_API_KEY" and row["keyless"] and row["custom"] and not row["set"]
+    assert row["help"] == "http://192.168.1.5:1234/v1" and row["context"]["max"] == 1_048_576
+    # a key added later: written to .env and to the server's settings, used right away
+    assert state.set_key("LMSTUDIO_API_KEY", "lm-test-0000")["ok"]
+    assert state.router.providers_cfg["lmstudio"].api_key_env == "LMSTUDIO_API_KEY"
+    assert load_config().providers()["lmstudio"].api_key_env == "LMSTUDIO_API_KEY"
+    row = next(x for x in state.keys()["keys"] if x["provider"] == "lmstudio")
+    assert row["set"] and "keyless" not in row
+    assert state.remove_provider("lmstudio")["ok"]
+    assert "lmstudio" not in (alice_home() / "config.toml").read_text(encoding="utf-8")
+
+
+def test_a_keyless_server_row_never_takes_another_providers_key_name(state, monkeypatch):
+    """A keyless server whose key name another provider already uses gets no key row: a key typed there would land
+    on that provider."""
+    from alice.providers import openai_compat
+
+    monkeypatch.setattr(openai_compat.OpenAICompatProvider, "list_models", lambda self: [])
+    assert state.add_provider({"name": "gw", "base_url": "http://10.0.0.3/v1", "key": "gw-test-0000"})["ok"]
+    assert state.add_provider({"name": "gw-2", "base_url": "http://10.0.0.4/v1"})["ok"]  # GW_2_API_KEY: free
+    state.router.providers_cfg["gw-2"].api_key_env = ""
+    assert state._keyless_servers() == {"GW_2_API_KEY": "gw-2"}
+    state.router.providers_cfg["gw"].api_key_env = "GW_2_API_KEY"  # now taken by gw
+    assert state._keyless_servers() == {}
+    assert state._key_owner("GW_2_API_KEY") == ("GW_2_API_KEY", "gw")
+
+
 def test_unreachable_server_needs_force(state, monkeypatch):
     from alice.providers import openai_compat
 
