@@ -4,7 +4,9 @@ import static com.hayatexe.alice.account.AccountCrypto.b64;
 import static com.hayatexe.alice.account.AccountCrypto.unb64;
 import static com.hayatexe.alice.account.AccountCrypto.utf8;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -47,6 +49,36 @@ public final class AccountClient {
         Answer call(String method, String url, Map<String, String> headers, byte[] body, int timeoutMs) throws IOException;
     }
 
+    /** One streaming HTTP call (an event stream): the status and headers, then the body as it arrives. */
+    public interface StreamTransport {
+        Stream open(String method, String url, Map<String, String> headers, byte[] body, int readTimeoutMs) throws IOException;
+    }
+
+    /** An answer whose body is read as it comes. close() ends the call. */
+    public static final class Stream implements Closeable {
+        public final int status;
+        public final Map<String, String> headers;
+        public final InputStream body;
+        private final Runnable onClose;
+
+        public Stream(int status, Map<String, String> headers, InputStream body, Runnable onClose) {
+            this.status = status;
+            this.headers = headers;
+            this.body = body;
+            this.onClose = onClose;
+        }
+
+        @Override
+        public void close() {
+            try {
+                body.close();
+            } catch (IOException ignored) {
+                // closing anyway
+            }
+            if (onClose != null) onClose.run();
+        }
+    }
+
     public static final class Answer {
         public final int status;
         public final byte[] body;
@@ -74,6 +106,7 @@ public final class AccountClient {
     public final String name;
     private final Store store;
     private final Transport transport;
+    private StreamTransport streams = AccountClient::httpStream;
     private final Envelope.Seen seen = new Envelope.Seen();
 
     private String account = "";
@@ -175,6 +208,74 @@ public final class AccountClient {
             return new Answer(status, in == null ? new byte[0] : readAll(in, 8 * 1024 * 1024));
         } finally {
             c.disconnect();
+        }
+    }
+
+    /** For tests: replace the streaming HTTP call. */
+    public void useStreams(StreamTransport t) { streams = t; }
+
+    /** The streaming call: no redirects (a redirect is an answer the caller sees as such), TLS as the platform checks it. */
+    static Stream httpStream(String method, String url, Map<String, String> headers, byte[] body, int readTimeoutMs)
+            throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        boolean opened = false;
+        try {
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(15_000);
+            c.setReadTimeout(readTimeoutMs);
+            c.setUseCaches(false);
+            c.setRequestMethod(method);
+            for (Map.Entry<String, String> h : headers.entrySet()) c.setRequestProperty(h.getKey(), h.getValue());
+            if (body.length > 0) {
+                c.setDoOutput(true);
+                c.setFixedLengthStreamingMode(body.length);
+                try (OutputStream out = c.getOutputStream()) {
+                    out.write(body);
+                }
+            }
+            int status = c.getResponseCode();
+            InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
+            Map<String, String> got = new HashMap<>();
+            for (Map.Entry<String, List<String>> e : c.getHeaderFields().entrySet()) {
+                if (e.getKey() != null && !e.getValue().isEmpty()) got.put(e.getKey(), e.getValue().get(0));
+            }
+            Stream s = new Stream(status, got, in == null ? new ByteArrayInputStream(new byte[0]) : in, c::disconnect);
+            opened = true;
+            return s;
+        } finally {
+            if (!opened) c.disconnect();
+        }
+    }
+
+    /**
+     * A signed, authorized request whose answer is streamed (the cloud chat's event stream, its JSON answers): the same
+     * headers as every account call (sign_request over the method, the path with its query, the time, a nonce and the
+     * body), a new access token and one more try after a 401. path is what goes after the server's address, e.g.
+     * "/v1/app/api/v1/state?sid=...". Whatever the server answers comes back as it is, the caller reads status and body.
+     */
+    public Stream open(String method, String path, byte[] body, int readTimeoutMs) throws AccountError {
+        byte[] data = body == null ? new byte[0] : body;
+        for (int attempt = 1; ; attempt++) {
+            Map<String, String> headers = AccountCrypto.signRequest(keys, method, path, data, now());
+            String access;
+            synchronized (this) {
+                access = tokens.optString("access");
+            }
+            if (access.isEmpty()) throw new AccountError("This device isn't signed in.", 401);
+            headers.put("Authorization", "Bearer " + access);
+            headers.put("Accept-Encoding", "identity");  // an event stream must not wait in a compressor
+            if (data.length > 0) headers.put("Content-Type", "application/json");
+            Stream s;
+            try {
+                s = streams.open(method, url + path, headers, data, readTimeoutMs);
+            } catch (IOException e) {
+                throw new AccountError("Can't reach the account server.");
+            }
+            if (s.status == 401 && attempt == 1 && refresh(access)) {
+                s.close();
+                continue;
+            }
+            return s;
         }
     }
 

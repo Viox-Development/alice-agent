@@ -177,7 +177,22 @@ public class AccountActivity extends Activity {
                 Map<String, String> names = a.deviceNames();
                 ui.post(() -> {
                     fp.setText(f);
-                    if (pcs.isEmpty()) status.setText(getString(R.string.account_no_pc));
+                    // The cloud works with every computer off: always offered, and the default when there is no computer.
+                    Button cloud = button(getString(R.string.account_cloud), pcs.isEmpty());
+                    cloud.setOnClickListener(v -> {
+                        AccountHome.chooseCloud(this);
+                        openApp();
+                    });
+                    LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+                    cl.bottomMargin = dp(4);
+                    list.addView(cloud, cl);
+                    TextView ch = text(getString(R.string.account_cloud_help), 13, false, R.color.muted);
+                    ch.setPadding(0, 0, 0, dp(16));
+                    list.addView(ch);
+                    if (pcs.isEmpty()) {
+                        if (AccountHome.pc(this).isEmpty()) AccountHome.chooseCloud(this);
+                        status.setText(getString(R.string.account_no_pc) + " " + getString(R.string.account_cloud_default));
+                    }
                     for (AccountClient.Computer pc : pcs) {
                         String n = names.containsKey(pc.id) ? names.get(pc.id) : pc.id;
                         Button b = button(n + " · " + getString(pc.online ? R.string.account_pc_online : R.string.account_pc_offline), pc.online);
@@ -200,6 +215,7 @@ public class AccountActivity extends Activity {
     private void showSignedIn() {
         reset(R.string.account_title);
         col.addView(text(getString(R.string.account_signed_in, AccountHome.server(this)), 15, false, R.color.muted));
+        col.addView(text(getString(AccountHome.cloud(this) ? R.string.account_chosen_cloud : R.string.account_chosen_pc), 14, false, R.color.muted));
         Button open = button(getString(R.string.account_open), true);
         open.setOnClickListener(v -> openApp());
         Button pick = button(getString(R.string.account_pick_pc), false);

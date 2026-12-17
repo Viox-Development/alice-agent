@@ -592,3 +592,9 @@ body.dm .dm-prose pre, body.dm .dm-prose table { max-width: 100%; }
 /* a page pushed over a tab goes back the way it came */
 body.dm .page.push.is-leaving { pointer-events: none; animation: at-slide-out var(--at-out) var(--at-ease-in) both; }
 @media (prefers-reduced-motion: reduce) { body.dm .page.push { animation: none; } }
+
+/* A message waiting in the phone's outbox (backend.js, m.js drawQueued): dimmed, with "queued" and a Cancel under it */
+.queued { opacity: .72; }
+.queued .q-meta { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 2px 4px 0;
+  font-size: 12px; color: var(--cds-text-secondary, var(--muted, #888)); }
+.queued .q-cancel { background: none; border: 0; padding: 4px 2px; font: inherit; text-decoration: underline; color: inherit; cursor: pointer; }

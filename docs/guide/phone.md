@@ -65,11 +65,23 @@ voice input uses the phone's recorder.
 The app carries the phone interface itself (`scripts/bundle_phone_ui.py` copies `m.html`, its scripts, styles, fonts
 and translations into the APK when it is built), so it opens at once, even with the computer off. It loads from the
 app's own origin `https://appassets.androidplatform.net` and reaches its data through one `Backend` object
-(`alice/app/static/backend.js`): today that is ALICE on the computer, at home directly and away through the relay;
-later it can be a cloud backend without changing the screens. The chat list, the chats you opened and the last state
-are kept on the phone, so they stay readable when the computer can't be reached ("Not connected to the PC"); sending
-waits for the connection and says so, and the text stays in the box. When the computer's ALICE is older than the
-versioned API below, or the phone goes through the ALICE account, the app opens the computer's page as before.
+(`alice/app/static/backend.js`): ALICE on the computer, at home directly and away through the relay, or the ALICE
+cloud (below), without changing the screens. The chat list, the chats you opened and the last state are kept on the
+phone, so they stay readable when the backend can't be reached ("Not connected to the PC" / "...the cloud"). A text
+message written then waits in the phone's outbox ("queued · will be sent", with a Cancel) and goes out by itself, once
+and in order, when the backend is back; each carries a `client_message_id` so the server never takes it twice. When the
+computer's ALICE is older than the versioned API below, or the phone goes through the ALICE account to a computer, the
+app opens the computer's page as before.
+
+### The cloud
+
+After signing in to the ALICE account and being approved, the phone asks which to use: "Cloud — works with every
+computer off" or one of the account's computers (the cloud is the default when the account has no computer yet; the
+choice is in Account → Choose the computer). The bundled UI then gets `window.ALICE_BACKEND = {kind: "cloud", ...}` and
+asks `https://cloud.alice.invalid/api/v1/<op>`, an address the app answers itself (`CloudWeb.java`): it signs each
+request with the phone's device keys, like every account call, and sends it to `<server>/v1/app/api/v1/<op>`
+(`hello`, `sessions`, `state`, `history`, `events`; `new`, `resume`, `send`, `stop`). The keys and tokens never reach the
+page. Text chats only for now: attachments, projects, calls and the computer's other pages aren't in the cloud yet.
 
 ### The app's API
 

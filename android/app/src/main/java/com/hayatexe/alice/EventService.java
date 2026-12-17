@@ -16,6 +16,7 @@ import android.os.IBinder;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import com.hayatexe.alice.account.AccountClient;
 import com.hayatexe.alice.account.Tunnel;
 
 import java.io.BufferedReader;
@@ -37,6 +38,8 @@ import java.util.Set;
  *  - important alerts on the computer (the GPU got hot, the disk is full...): from the core's event log
  *  - when ALICE finished a reply or a background task while you were away from the computer (#1018)
  * It stays connected to the computer's event stream (/api/events); if that drops, it retries at growing intervals.
+ * Set to the ALICE cloud (CloudWeb) it stays on the cloud's signed event stream instead and tells you when a cloud reply
+ * is done while the app isn't in front; the cloud has no permissions, projects or calls to hear about.
  */
 public class EventService extends Service {
     static final String CH_STATUS = "status", CH_ASK = "ask", CH_ALERT = "alert";
@@ -164,10 +167,15 @@ public class EventService extends Service {
         while (running) {
             HttpURLConnection h = null;
             Tunnel.Response t = null;
+            AccountClient.Stream cloud = null;
             try {
                 Prefs.pick(this);  // the right address if the network changed (home Wi-Fi / mobile data)
                 InputStream in;
-                if (Prefs.viaAccount(this)) {
+                if (Prefs.cloud(this)) {
+                    cloud = AccountHome.client(this).open("GET", CloudWeb.EVENTS_PATH, null, 60_000);
+                    if (cloud.status != 200) throw new IOException("HTTP " + cloud.status);
+                    in = cloud.body;
+                } else if (Prefs.viaAccount(this)) {
                     // Through the ALICE account: the same event stream, signed and end-to-end encrypted.
                     Map<String, String> head = new HashMap<>();
                     head.put("Accept", "text/event-stream");
@@ -183,7 +191,8 @@ public class EventService extends Service {
                     in = h.getInputStream();
                 }
                 try (BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
-                    setStatus(getString(Prefs.viaAccount(this) ? R.string.status_connected_account
+                    setStatus(getString(Prefs.cloud(this) ? R.string.status_connected_cloud
+                            : Prefs.viaAccount(this) ? R.string.status_connected_account
                             : Prefs.viaRelay(this) ? R.string.status_connected_relay : R.string.status_connected));
                     wait = 2000;
                     String line;
@@ -196,6 +205,7 @@ public class EventService extends Service {
             } finally {
                 if (h != null) h.disconnect();
                 if (t != null) t.close();
+                if (cloud != null) cloud.close();
             }
             try { Thread.sleep(wait); } catch (InterruptedException e) { return; }
             wait = Math.min(wait * 2, 60000);
@@ -206,6 +216,15 @@ public class EventService extends Service {
         try {
             JSONObject ev = new JSONObject(data);
             String type = ev.optString("type");
+            if (Prefs.cloud(this)) {
+                // A cloud reply is complete (stream_end carries the whole text): say so unless the app is in front.
+                if ("stream_end".equals(type) && !MainActivity.visible && !ev.optString("text").isEmpty()) {
+                    String text = ev.optString("text").trim();
+                    notifyAlert(this, "ALICE", text.length() > 240 ? text.substring(0, 240) + "…" : text,
+                            "reply-" + ev.optString("sid"), null, null);
+                }
+                return;
+            }
             if ("permission".equals(type)) {
                 boolean send = "send".equals(ev.optString("risk"));
                 String name = ev.optString("name");
@@ -241,6 +260,11 @@ public class EventService extends Service {
     private void pollLoop() {
         boolean first = Prefs.lastEventTs(this) == 0;
         while (running) {
+            if (Prefs.cloud(this)) {  // nothing to poll in the cloud: no alerts or projects; only the app's own update check
+                try { Updater.check(this, false); } catch (Exception ignored) { }
+                try { Thread.sleep(60000); } catch (InterruptedException e) { return; }
+                continue;
+            }
             try {
                 JSONObject st = new JSONObject(Api.get(this, "/api/remote/status"));
                 JSONArray evs = st.optJSONArray("events");
