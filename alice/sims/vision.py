@@ -1,6 +1,6 @@
 """Screen-based missile vision: War Thunder does not expose missile or RWR data in its API, but shows it on screen.
 
-Only in flight, the small screen region containing just the RWR indicator is captured 10 times per second in the process
+Only in flight, the small screen region containing just the RWR indicator is captured 6 times per second in the process
 (mss). Recognition is rule-based: a color threshold for red/orange markers, and clock direction from the angle
 around the circle's center. A blinking warning is verified over a few frames, so a single-frame false alarm does
 not count. The result is added to the contact list as `missile: True`, so the existing "Füze! Saat 4" announcement
