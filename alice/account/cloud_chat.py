@@ -37,7 +37,6 @@ import sqlite3
 import sys
 import threading
 import time
-import tomllib
 import traceback
 from collections import OrderedDict
 from collections.abc import Iterator
@@ -64,7 +63,61 @@ NO_MODEL = ("No AI model is set up for your cloud ALICE yet, so I couldn't answe
             "keys will come over from your PC with the account's settings sync; until then this account's model has "
             "to be set up on the server. Send the message again once it is.")
 INTERRUPTED = "This message was cut off when the server restarted; send it again."
-_LOOPBACK = ("localhost", "127.0.0.1", "::1")
+def _addresses(host: str) -> list[Any]:
+    """Every address host resolves to (an IP literal is itself); [] when it doesn't resolve."""
+    import ipaddress
+
+    try:
+        return [ipaddress.ip_address(host.strip("[]"))]
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+    except (OSError, UnicodeError):
+        return []
+    out = []
+    for info in infos:
+        try:
+            out.append(ipaddress.ip_address(str(info[4][0]).split("%", 1)[0]))
+        except ValueError:
+            continue
+    return out
+
+
+def _own_proxy_ports(home: Path | None) -> set[int]:
+    """Ports of this account's own CLIProxyAPI on the server's loopback (accounts/<id>/cliproxy/config.yaml)."""
+    import re
+
+    if home is None:
+        return set()
+    try:
+        text = (home / "cliproxy" / "config.yaml").read_text(encoding="utf-8")
+    except OSError:
+        return set()
+    m = re.search(r"(?m)^port:\s*(\d{1,5})\s*$", text)
+    return {int(m.group(1))} if m else set()
+
+
+def provider_allowed(base_url: str, own_ports: set[int]) -> bool:
+    """Can a cloud chat's model client call base_url? Only public addresses (https or http), or the account's own
+    CLIProxyAPI on loopback. Cloud metadata (169.254.169.254), private networks, the server's other loopback services
+    and names that don't resolve are refused, so an account's settings can't make the server call them. (The alice
+    service user is also blocked from those ranges in the kernel by the deploy, which covers a name that resolves
+    differently later.)"""
+    parts = urlsplit(base_url.strip())
+    host = parts.hostname or ""
+    if parts.scheme not in ("http", "https") or not host or parts.username or parts.password:
+        return False
+    addrs = _addresses(host)
+    if not addrs:
+        return False
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        return False
+    if all(a.is_loopback for a in addrs):
+        return port in own_ports
+    return all(a.is_global and not a.is_multicast for a in addrs)
 
 
 def workspace() -> Any:
@@ -93,15 +146,6 @@ def chat_folder(account: str, home: Path, sid: str) -> tuple[Path, bool]:
     return folder, False
 
 
-def _own_providers(path: Path | None) -> set[str]:
-    try:
-        data = tomllib.loads(path.read_text(encoding="utf-8-sig")) if path else {}
-    except (OSError, ValueError):
-        return set()
-    table = data.get("providers")
-    return set(table) if isinstance(table, dict) else set()
-
-
 def cloud_config(cfg: Config) -> Config:
     """The account's config as a cloud chat uses it: no BUDDY comments, reply suggestions or quick replies (each an
     extra model call), and no provider on the server's own loopback (the default ollama) unless the account's own
@@ -109,11 +153,14 @@ def cloud_config(cfg: Config) -> Config:
     data = copy.deepcopy(cfg.data)
     data["buddy"] = {**(data.get("buddy") or {}), "enabled": False}
     data["agent"] = {**(data.get("agent") or {}), "suggestions": False, "quick_replies": False}
-    own = _own_providers(cfg.path)
+    home = cfg.path.parent if cfg.path else None
+    ports = _own_proxy_ports(home)
     providers = data.get("providers") or {}
+    # Every provider with an address must point at the public internet or the account's own CLIProxyAPI, whoever named
+    # it (the account's config.toml or the defaults); one without base_url uses its built-in public endpoint.
     data["providers"] = {name: p for name, p in providers.items()
-                         if name in own or not isinstance(p, dict)
-                         or (urlsplit(str(p.get("base_url") or "")).hostname or "") not in _LOOPBACK}
+                         if not isinstance(p, dict) or not p.get("base_url")
+                         or provider_allowed(str(p["base_url"]), ports)}
     return Config(data, cfg.path)
 
 
@@ -169,7 +216,7 @@ class CloudChat:
     def __init__(self, hub: Chats, sid: str):
         from alice.agent import Agent
         from alice.hooks import Hooks
-        from alice.permissions import MODES, Permissions
+        from alice.permissions import Permissions
         from alice.providers.router import ChatRouter
         from alice.tools import ToolContext
 
@@ -181,9 +228,8 @@ class CloudChat:
         self.ctx = ToolContext(cwd=folder, config=hub.cfg, router=self.router, decider=hub.decider, emit=self.ui.info)
         self.ctx.state["session_id"] = sid
         extra = sess.load_extra(sid)
-        mode = str(extra.get("permission_mode") or "")
-        self.agent = Agent(hub.cfg, self.router, tools, self.ctx,
-                           Permissions(mode if mode in MODES and mode != "plan" else MODE), self.ui, hub.decider)
+        # Always the cloud mode: a mode saved in the chat file (synced or edited) never loosens what the server runs.
+        self.agent = Agent(hub.cfg, self.router, tools, self.ctx, Permissions(MODE), self.ui, hub.decider)
         self.agent.hooks = Hooks([], folder)  # the account's config.toml can't make the server run shell hooks
         self.ui.agent = self.agent
         loaded = sess.load(sid) if (sess.sessions_dir() / f"{sid}.json").is_file() else None

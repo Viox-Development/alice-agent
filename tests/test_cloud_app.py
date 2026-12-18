@@ -145,7 +145,7 @@ def app(tmp_path, monkeypatch):
     server = api.make_server(account_api, port=0)
     http_thread = threading.Thread(target=server.serve_forever, daemon=True)
     http_thread.start()
-    cfg = Config({"providers": {"test": {"base_url": "https://provider.invalid"}}, "roles": {"brain": ["test:fake"]},
+    cfg = Config({"providers": {"test": {"base_url": "https://1.1.1.1/v1"}}, "roles": {"brain": ["test:fake"]},
                   "agent": {"auto_models": False, "max_steps": 4}})
     state = SimpleNamespace(prompts=[], script={}, cores={}, listeners=[], cfg=cfg, root=root, server=server)
 
@@ -616,7 +616,7 @@ def test_listen_refuses_a_core_that_is_not_the_accounts_own(tmp_path, monkeypatc
 def test_cloud_chats_get_only_tools_that_need_no_pc(app):
     from alice.tools.placement import ANYWHERE_TOOLS
 
-    cfg = cloud_chat.cloud_config(Config({"providers": {"test": {"base_url": "https://provider.invalid"},
+    cfg = cloud_chat.cloud_config(Config({"providers": {"test": {"base_url": "https://1.1.1.1/v1"},
                                                          "ollama": {"base_url": "http://localhost:11434/v1"}},
                                            "roles": {"brain": ["test:fake"]}}))
     tools = {t.name for t in cloud_chat.cloud_tools(cfg)}
@@ -625,3 +625,21 @@ def test_cloud_chats_get_only_tools_that_need_no_pc(app):
         or cloud_chat.workspace() is not None
     assert set(cfg.providers()) == {"test"}  # the server's own loopback is no provider of an account
     assert cfg.data["buddy"]["enabled"] is False and cfg.data["agent"]["quick_replies"] is False
+
+
+def test_a_cloud_chat_calls_only_public_providers_or_its_own_proxy(tmp_path):
+    allowed = cloud_chat.provider_allowed
+    assert allowed("https://1.1.1.1/v1", set())
+    for url in ("http://169.254.169.254/latest/", "http://127.0.0.1:8445/v1", "http://127.1:8445", "http://0.0.0.0:80",
+                "http://10.0.0.146/v1", "http://[::1]:8445", "http://[fe80::1]/", "http://192.168.1.1/",
+                "https://name.invalid/v1", "file:///etc/passwd", "https://user:pw@1.1.1.1/"):
+        assert not allowed(url, set()), url
+    assert allowed("http://127.0.0.1:8317/v1", {8317})  # the account's own CLIProxyAPI
+    assert not allowed("http://127.0.0.1:8445/v1", {8317})
+    home = tmp_path / "acct"
+    (home / "cliproxy").mkdir(parents=True)
+    (home / "cliproxy" / "config.yaml").write_text("host: 127.0.0.1\nport: 8317\n", encoding="utf-8")
+    cfg = cloud_chat.cloud_config(Config({"providers": {
+        "cliproxy": {"base_url": "http://127.0.0.1:8317/v1"}, "meta": {"base_url": "http://169.254.169.254/"},
+        "gemini": {"api_key_env": "GEMINI_API_KEY"}}}, home / "config.toml"))
+    assert set(cfg.data["providers"]) == {"cliproxy", "gemini"}

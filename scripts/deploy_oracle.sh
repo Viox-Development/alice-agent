@@ -261,6 +261,52 @@ Persistent=true
 WantedBy=timers.target
 EOF
 
+step "egress filter for the alice user"
+# The API and the account cores (user alice) call model providers, git hosts and the like on the internet; they never
+# need the cloud metadata service or private networks. Blocking those in the kernel for that uid means no account
+# setting (a provider address, a connection URL) can make the server reach them, whatever a name resolves to later.
+# Loopback stays open: each account's own CLIProxyAPI and the account API listen there.
+apt-get install -y -qq -o=Dpkg::Use-Pty=0 nftables >/dev/null
+ALICE_UID=$(id -u alice)
+cat > /usr/local/sbin/alice-egress <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+nft -f - <<'NFT'
+table inet alice_srv
+delete table inet alice_srv
+table inet alice_srv {
+  chain output {
+    type filter hook output priority filter; policy accept;
+    meta skuid != $ALICE_UID accept
+    ip daddr 127.0.0.0/8 accept
+    ip6 daddr ::1 accept
+    ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15 } counter reject with icmpx type admin-prohibited
+    ip6 daddr { fc00::/7, fe80::/10 } counter reject with icmpx type admin-prohibited
+  }
+}
+NFT
+EOF
+chmod 0700 /usr/local/sbin/alice-egress
+cat > /etc/systemd/system/alice-egress.service <<'EOF'
+[Unit]
+Description=ALICE server: no cloud metadata or private networks for the alice user
+Wants=network-online.target
+After=network-online.target nftables.service ufw.service
+Before=alice-api.service alice-server.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/alice-egress
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable --quiet alice-egress.service
+systemctl restart alice-egress.service
+nft list table inet alice_srv >/dev/null
+
 step "caddy (HTTPS)"
 {
   echo "{"
