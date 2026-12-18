@@ -222,6 +222,12 @@ def test_session_tool_stop_and_message_reply(workdir):
         Session().run(ctx, "stop")
 
 
+def _idle(state, sid) -> bool:
+    """The wait for the limit is planned while the first turn is still winding down; a model switch is only allowed
+    once that turn is over, so tests that switch the model wait for it."""
+    return _wait(lambda: (c := state.find_chat(sid)) is None or not c.busy)
+
+
 def _limit_app(monkeypatch, workdir, release: threading.Event, prompts: list[tuple[str, str]]):
     """A task whose first turn stops at a short usage limit; later turns record (prompt, model) and wait for release."""
     reset = time.time() + 3600
@@ -292,6 +298,7 @@ def test_resume_a_stopped_task_with_another_model_keeps_one_task(monkeypatch, wo
         api = state.chat.ctx.state["sessions"]
         sid, _ = api.start("big job", "Deploy", fork=False)
         assert _wait(lambda: state.resumer.planned(sid) > 0)
+        assert _idle(state, sid)
         res = Session().run(state.chat.ctx, "message", id=sid, prompt="continue", model="b:m2")
         assert "started a new turn with model b:m2 in the same task" in res.text
         assert state.resumer.planned(sid) == 0  # the wait is over: it won't wake up a second time
@@ -317,8 +324,7 @@ def test_resume_with_model_mine_and_unknown_models(monkeypatch, workdir):
         api = state.chat.ctx.state["sessions"]
         sid, _ = api.start("big job", "Deploy", fork=False)
         assert _wait(lambda: state.resumer.planned(sid) > 0)
-        # the wait is planned while the first turn is still winding down; a model switch is only allowed once idle
-        assert _wait(lambda: (c := state.find_chat(sid)) is None or not c.busy)
+        assert _idle(state, sid)
         assert "no model 'nope:x'" in api.message(sid, "continue", model="nope:x")
         assert state.resumer.planned(sid) > 0  # a refused switch leaves the wait as it was
         state.chat.router.role_overrides["brain"] = ["b:astra"]  # the user switched this chat's model
