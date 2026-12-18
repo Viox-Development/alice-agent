@@ -643,3 +643,23 @@ def test_a_cloud_chat_calls_only_public_providers_or_its_own_proxy(tmp_path):
         "cliproxy": {"base_url": "http://127.0.0.1:8317/v1"}, "meta": {"base_url": "http://169.254.169.254/"},
         "gemini": {"api_key_env": "GEMINI_API_KEY"}}}, home / "config.toml"))
     assert set(cfg.data["providers"]) == {"cliproxy", "gemini"}
+
+
+def test_a_key_synced_into_the_account_env_works_without_a_core_restart(tmp_path, monkeypatch):
+    monkeypatch.delenv("ALICE_E2E_TEST_KEY", raising=False)
+    home = cloud.add_account("envacct", alice_home())
+    cfg = Config({"providers": {"test": {"base_url": "https://1.1.1.1/v1"}}, "roles": {"brain": ["test:fake"]}})
+    chats = cloud_chat.Chats("envacct", home, cfg, provider_factory=lambda pc: None)
+    try:
+        router = chats.router
+        assert not chats.refresh_settings()  # nothing changed
+        (home / ".env").write_text("ALICE_E2E_TEST_KEY=one\n", encoding="utf-8")
+        assert chats.refresh_settings()
+        assert os.environ["ALICE_E2E_TEST_KEY"] == "one" and chats.router is not router
+        (home / ".env").write_text("# removed\n", encoding="utf-8")
+        os.utime(home / ".env", ns=(1, 1))  # a different stamp even on a coarse clock
+        assert chats.refresh_settings()
+        assert "ALICE_E2E_TEST_KEY" not in os.environ
+    finally:
+        chats.close()
+        monkeypatch.delenv("ALICE_E2E_TEST_KEY", raising=False)

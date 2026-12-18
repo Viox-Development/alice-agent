@@ -259,18 +259,12 @@ class Chats:
     runs the turns."""
 
     def __init__(self, account: str, home: Path, cfg: Config, provider_factory: Any = None):
-        from alice.decider import Decider
-        from alice.providers.router import Router
-
         self.account, self.home = account, home
-        self.cfg = cloud_config(cfg)
-        # provider_factory: tests give a synthetic provider; the server uses the real clients.
-        self.router = Router(self.cfg, provider_factory=provider_factory,
-                             auto_cache={} if provider_factory else None)
-        # No daily model measurement from an account core: it would call every provider the account has a key for.
-        self.router._probe_checked = True
-        self.decider = Decider.from_config(self.cfg, self.router)
-        self.tools = cloud_tools(self.cfg)
+        self.provider_factory = provider_factory
+        self._env_keys: set[str] = set()  # names this process took from the account's .env
+        self._settings_sig = self._settings_stamp()
+        self._apply_env()
+        self._build(cfg)
         self.key = ""  # the loopback listener's key (cloud_app.UNIX false); empty for the Unix socket
         self.lock = threading.RLock()
         self.wake = threading.Event()
@@ -557,9 +551,82 @@ class Chats:
             if not more:
                 self.publish(sid, "busy", value=False)
 
+    # Settings ----------------------------------------------------------------------------------------------------
+    # The account's config.toml and .env change while the core runs: the account sync writes provider keys and logins
+    # there (alice/sync/logins.py). Before each turn, a change is picked up, so a key put in the vault on the PC works
+    # in the next cloud message without restarting the core.
+
+    def _settings_stamp(self) -> tuple:
+        out = []
+        for name in ("config.toml", ".env"):
+            try:
+                st = (self.home / name).stat()
+                out.append((name, st.st_mtime_ns, st.st_size))
+            except OSError:
+                out.append((name, 0, 0))
+        return tuple(out)
+
+    def _apply_env(self) -> None:
+        """Put the account's .env into this process's environment: new and changed values win over the old ones,
+        and a key that was removed from the file is removed here too. (The process belongs to this account only.)"""
+        values: dict[str, str] = {}
+        try:
+            text = (self.home / ".env").read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            text = ""
+        for raw in text.splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _sep, value = line.partition("=")
+            key = key.strip().removeprefix("export ").strip()
+            value = value.strip().strip('"').strip("'")
+            if key.isidentifier() and key.upper() == key and value:
+                values[key] = value
+        for key in self._env_keys - set(values):
+            os.environ.pop(key, None)
+        os.environ.update(values)
+        self._env_keys = set(values)
+
+    def _build(self, cfg: Config) -> None:
+        from alice.decider import Decider
+        from alice.providers.router import Router
+
+        self.cfg = cloud_config(cfg)
+        # provider_factory: tests give a synthetic provider; the server uses the real clients.
+        self.router = Router(self.cfg, provider_factory=self.provider_factory,
+                             auto_cache={} if self.provider_factory else None)
+        # No daily model measurement from an account core: it would call every provider the account has a key for.
+        self.router._probe_checked = True
+        self.decider = Decider.from_config(self.cfg, self.router)
+        self.tools = cloud_tools(self.cfg)
+
+    def refresh_settings(self) -> bool:
+        """Rebuild the models and tools when config.toml or .env changed. Runs in the worker between turns; chats open
+        in memory are closed so they reopen with the new settings. True when something changed."""
+        stamp = self._settings_stamp()
+        if stamp == self._settings_sig:
+            return False
+        self._settings_sig = stamp
+        from alice.config import load_config
+
+        try:
+            self._apply_env()
+            cfg = load_config()
+            self._build(cfg)
+        except Exception:  # noqa: BLE001 - a broken file keeps the last good settings
+            _log()
+            return False
+        with self.lock:
+            stale, self.live = list(self.live.values()), OrderedDict()
+        for chat in stale:
+            chat.close()
+        return True
+
     def _turn(self, mid: str, sid: str, text: str) -> str:
         """Run one message; returns how it ended: done, stopped, no_model, model_failed, step_limit, budget, denied
         or error."""
+        self.refresh_settings()
         try:
             chat = self._chat(sid)
         except Exception:  # noqa: BLE001 - a chat that can't open (a broken file, no workspace) fails this turn only
