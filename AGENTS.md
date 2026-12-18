@@ -38,6 +38,10 @@ Coverage of one module: `python -m pytest tests/test_x.py --cov=alice.x --cov-re
   `tests/test_i18n.py` checks this, also for strings in `alice/app/static/*.js`.
 - **Model-facing text** (prompts, tool descriptions, tool results) is English and not translated.
 - **Config defaults** live in `DEFAULT_CONFIG_TOML` in `alice/config.py`, with a comment for each new setting.
+- **Docs follow the code.** A new or changed feature, config section, `alice` command or Settings page gets its
+  entry in [docs/features.toml](docs/features.toml) and its doc page updated; then run
+  `python scripts/docs_check.py --write`. `tests/test_docs.py` fails on a section or command that belongs to no
+  feature, a stale generated page or a broken link. See [CONTRIBUTING.md](CONTRIBUTING.md#documentation).
 - **Security-sensitive files** (see [CONTRIBUTING.md](CONTRIBUTING.md#security-sensitive-areas)) get a stricter
   review: keep changes small and add tests for the failure paths.
 - No secrets anywhere, not even in tests: use obviously fake values like `sk-test-0000`.

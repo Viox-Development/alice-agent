@@ -1,0 +1,124 @@
+"""The docs stay in step with the code: the feature registry, the generated pages and every link (scripts/docs_check.py)."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "docs_check.py"
+
+
+@pytest.fixture(scope="module")
+def dc():
+    spec = importlib.util.spec_from_file_location("docs_check", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["docs_check"] = mod  # dataclasses look their module up here
+    try:
+        spec.loader.exec_module(mod)
+        yield mod
+    finally:
+        sys.modules.pop("docs_check", None)
+
+
+def test_registry_matches_the_code(dc):
+    problems = dc.check_registry(dc.load_registry(), dc.collect_facts())
+    assert not problems, "docs/features.toml is out of step with the code:\n" + "\n".join(problems)
+
+
+def test_generated_pages_are_current(dc):
+    problems = dc.check_generated()
+    assert not problems, "\n".join(problems)
+
+
+def test_every_relative_link_resolves(dc):
+    problems = dc.check_links()
+    assert not problems, "broken links in the docs:\n" + "\n".join(problems)
+
+
+def _feature(**kw):
+    base = {"id": "x", "name": "X", "area": "Extras", "summary": "s", "code": ["alice/cli.py"], "docs": []}
+    base.update(kw)
+    return base
+
+
+def _facts(dc, **kw):
+    facts = dict(config_sections={"voice"}, commands=("voice",), pages={"ALICE → Voice"}, extras={"voice"},
+                 guide_pages=set())
+    facts.update(kw)
+    return dc.Facts(**facts)
+
+
+def test_a_complete_entry_passes(dc):
+    f = _feature(config=["voice"], commands=["voice"], settings=["ALICE → Voice"], extra="voice",
+                 docs=["docs/guide/voice.md"])
+    assert dc.check_registry([f], _facts(dc)) == []
+
+
+@pytest.mark.parametrize("change, expected", [
+    ({"code": ["alice/no_such_module.py"]}, "code path alice/no_such_module.py does not exist"),
+    ({"config": ["nope"]}, "[nope] is not in DEFAULT_CONFIG_TOML"),
+    ({"commands": ["nope"]}, "`alice nope` is not in SUBCOMMANDS"),
+    ({"settings": ["ALICE → Nope"]}, "Settings page 'ALICE → Nope' is not in settings.js"),
+    ({"extra": "nope"}, "pip extra 'nope' is not in pyproject.toml"),
+    ({"docs": ["docs/guide/nope.md"]}, "doc page docs/guide/nope.md is broken"),
+    ({"docs": ["docs/guide/voice.md#no-such-heading"]}, "has no heading with that anchor"),
+    ({"area": "Nope"}, "area must be one of"),
+    ({"platforms": ["amiga"]}, "platform 'amiga'"),
+    ({"colour": "red"}, "unknown field 'colour'"),
+])
+def test_a_wrong_entry_is_reported(dc, change, expected):
+    f = _feature(config=["voice"], commands=["voice"])
+    f.update(change)
+    problems = dc.check_registry([f], _facts(dc))
+    assert any(expected in p for p in problems), problems
+
+
+def test_a_section_command_or_guide_page_without_a_feature_is_reported(dc):
+    facts = _facts(dc, config_sections={"voice", "newthing"}, commands=("voice", "newcmd"),
+                   guide_pages={"docs/guide/voice.md", "docs/guide/new.md"})
+    f = _feature(config=["voice"], commands=["voice"], docs=["docs/guide/voice.md"])
+    problems = "\n".join(dc.check_registry([f], facts))
+    assert "[newthing] belongs to no feature" in problems
+    assert "`alice newcmd` belongs to no feature" in problems
+    assert "docs/guide/new.md belongs to no feature" in problems
+
+
+def test_two_features_cannot_claim_one_section_or_share_a_heading(dc):
+    a = _feature(id="a", name="Same", config=["voice"], commands=["voice"])
+    b = _feature(id="a", name="Same", config=["voice"])
+    problems = "\n".join(dc.check_registry([a, b], _facts(dc)))
+    assert "the id is used twice" in problems
+    assert "[voice] is already listed by a" in problems
+    assert "share the heading anchor #same" in problems
+
+
+def test_slug_follows_github(dc):
+    assert dc.slug("Install (Windows)") == "install-windows"
+    assert dc.slug("Go to (Ctrl+K)") == "go-to-ctrlk"
+    assert dc.slug("KAIROS: the background watch") == "kairos-the-background-watch"
+    assert dc.slug("`[voice]` and [the guide](x.md)") == "voice-and-the-guide"
+    assert dc.slug("Ev: bilgisayar, Wi-Fi, TV ve telefon") == "ev-bilgisayar-wi-fi-tv-ve-telefon"
+
+
+def test_broken_links_and_anchors_are_found(dc, tmp_path):
+    (tmp_path / "other.md").write_text("# Title\n\n## Two words\n", encoding="utf-8")
+    page = tmp_path / "page.md"
+    page.write_text("[ok](other.md#two-words) [web](https://example.com) [self](#here)\n\n## Here\n\n"
+                    "[gone](missing.md) [bad anchor](other.md#nope)\n\n```\n[in code](also-missing.md)\n```\n"
+                    "`[inline](inline-missing.md)`\n", encoding="utf-8")
+    problems = "\n".join(dc.check_links([page]))
+    assert "missing.md, which does not exist" in problems
+    assert "other.md#nope, but other.md has no heading" in problems
+    assert "also-missing" not in problems and "inline-missing" not in problems
+    assert "two-words" not in problems and "example.com" not in problems and "#here" not in problems
+
+
+def test_config_chunks_keep_comments_with_their_section(dc):
+    text = "# header\n\n# about a\n[a]\nx = 1\n\n[a.sub]\ny = 2\n# about b\n[b]\nz = 3\n"
+    chunks = dict(dc.config_chunks(text))
+    assert chunks[""] == "# header"
+    assert chunks["a"].startswith("# about a\n[a]") and "[a.sub]" in chunks["a"]
+    assert chunks["b"] == "# about b\n[b]\nz = 3"

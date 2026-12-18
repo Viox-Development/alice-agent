@@ -13,7 +13,8 @@ https://github.com/user-attachments/assets/4b67b5c5-4148-49cb-9195-05c788c51b02
 
 > ALICE started as a Turkish-speaking assistant. The prompts are in English, and the interface and spoken replies
 > come in English or Turkish (Settings → General → Language, or `[ui] language`). The full guide is in
-> [docs/guide/](docs/guide/README.md); the Turkish guide is [docs/README.tr.md](docs/README.tr.md).
+> [docs/guide/](docs/guide/README.md); the Turkish guide is [docs/README.tr.md](docs/README.tr.md). Every feature,
+> with its code, settings and page, is listed in [docs/FEATURES.md](docs/FEATURES.md).
 
 ## What it can do
 
@@ -366,6 +367,7 @@ Everything lives in `~/.alice/` (`config.toml`, `.env`, sessions, memory, projec
 read and change `config.toml` from the command line (values whose key looks secret are shown as `***`).
 A project's `ALICE.md` (or `CLAUDE.md` / `AGENTS.md`) is read as project instructions; `~/.alice/instructions.md`
 holds your own instructions for every project, and `~/.alice/personality.md` ALICE's personality.
+Every setting with its default and comment is in [docs/reference/config.md](docs/reference/config.md).
 
 ```toml
 [agent]
