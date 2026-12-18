@@ -548,3 +548,14 @@ def test_helper_status_and_egress_rules(helper):
     for net in ("169.254.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "127.0.0.0/8"):
         assert net in rules
     assert f"meta skuid != {os.getuid()} accept" in rules
+
+
+def test_workspace_images_must_be_inline_pictures():
+    import base64
+
+    png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 32).decode()
+    assert workspace._checked_images([png]) == [png]
+    for bad in (["/var/lib/alice/.env"], ["https://example.com/a.png"], [base64.b64encode(b"hello").decode()],
+                "x", [png] * (workspace.MAX_IMAGES + 1), [1]):
+        with pytest.raises(workspace.WorkspaceError):
+            workspace._checked_images(bad)

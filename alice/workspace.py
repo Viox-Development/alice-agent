@@ -509,6 +509,33 @@ def _exchange(ctx, argv, data, timeout):
                     pop.wait()
 
 
+
+MAX_IMAGES = 8
+MAX_IMAGE_B64 = 8 * 1024 * 1024  # characters of base64 per picture
+
+
+def _checked_images(images: Any) -> list[str]:
+    """Pictures a workspace tool sends back: only inline base64 PNG/JPEG/GIF/WebP data, at most MAX_IMAGES and
+    MAX_IMAGE_B64 each. The worker runs in the container, so anything else (a path, a URL) is refused instead of
+    being opened on the server."""
+    import base64
+    import binascii
+
+    if not isinstance(images, list) or len(images) > MAX_IMAGES:
+        raise WorkspaceError("invalid workspace images")
+    for s in images:
+        if not isinstance(s, str) or not s or len(s) > MAX_IMAGE_B64:
+            raise WorkspaceError("invalid workspace images")
+        try:
+            head = base64.b64decode(s[:64] + "=" * (-len(s[:64]) % 4), validate=True)
+        except (binascii.Error, ValueError):
+            raise WorkspaceError("invalid workspace images") from None
+        if not (head.startswith(b"\x89PNG") or head.startswith(b"\xff\xd8\xff") or head.startswith(b"GIF8")
+                or (head[:4] == b"RIFF" and head[8:12] == b"WEBP")):
+            raise WorkspaceError("invalid workspace images")
+    return images
+
+
 def invoke(ctx, name: str, args: dict[str, Any]):
     """Only command argv or a narrow JSON request crosses into the account container.
     Replies are data: no file cards, host paths, arbitrary state, pickle or callbacks.
@@ -560,9 +587,7 @@ def invoke(ctx, name: str, args: dict[str, Any]):
                 reads[path] = stamp
         while len(reads) > 512:
             reads.pop(next(iter(reads)), None)
-        images = reply.get("images", [])
-        if not isinstance(images, list) or not all(isinstance(s, str) for s in images):
-            raise WorkspaceError("invalid workspace images")
+        images = _checked_images(reply.get("images", []))
         return ToolResult((reply["text"][:limit] + "\n" + note).rstrip(), images=images,
                           diff=str(reply.get("diff", ""))[:limit], is_error=bool(reply.get("failed")))
     except (ValueError, OSError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError) as e:
