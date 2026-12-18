@@ -969,7 +969,7 @@ function showProjects() {
       const r = el("button", "card-row");
       const l = el("span", "l");
       l.append(el("b", "", p.title || _("(untitled)")), el("small", "", p.goal || ""));
-      r.append(el("i", "dot st-" + p.status), l, el("span", "r", `${PROJ_ST[p.status] || p.status} · ${_("{n} agents", { n: (p.members || []).length })} · ${relTime(p.updated || p.created)}`));
+      r.append(el("i", "dot st-" + p.status), l, el("span", "r", `${PROJ_ST[p.status] || p.status} · ${wvTeamLine(p.members) || _("no agents yet")} · ${relTime(p.updated || p.created)}`));
       r.addEventListener("click", () => openProject(p.id));
       list.appendChild(r);
     }

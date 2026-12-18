@@ -315,7 +315,7 @@ renderBell = function () {
     const kind = p.questions ? "needs" : p.status === "failed" ? "err" : p.status === "done" ? "ready" : p.active ? "run" : "idle";
     const lead = { needs: _("Needs your reply"), err: _("Error"), ready: _("Ready for review"), run: _("Working"), idle: _("Stopped") }[kind];
     (kind === "needs" || kind === "run" ? now : later).push(dmRow(p.title, dmAgo(p.updated), lead, kind,
-      _("{n} agents", { n: (p.members || []).length }), () => dmTeamPage(p)));
+      wvTeamLine(p.members), () => dmTeamPage(p)));
   }
   if (now.length) { ul.appendChild(dmSec(_("Important"), now.length)); now.forEach((li) => ul.appendChild(li)); }
   if (later.length) { ul.appendChild(dmSec(_("Can wait"), later.length)); later.forEach((li) => ul.appendChild(li)); }

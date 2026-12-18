@@ -200,4 +200,63 @@ function wvPrWord(w) {
   if (x.mergeable === false) return _("Conflicts");
   return { failure: _("Checks failing"), pending: _("Checks running"), success: _("Checks pass") }[x.ci] || _("No checks");
 }
+// A project's agents (#1223). The count shows who is at work now, not every agent the project ever made: a finished,
+// stopped or replaced agent is no longer running a model. Replaced agents point at the one that took over their job.
+const WV_TEAM_ENDED = ["done", "failed", "stopped"];
+function wvAgentEnded(m) { return WV_TEAM_ENDED.includes((m || {}).status); }
+function wvTeamCounts(members) {
+  const c = { working: 0, queued: 0, review: 0, ended: 0, done: 0, stopped: 0, total: 0 };
+  for (const m of members || []) {
+    c.total++;
+    if (wvAgentEnded(m)) {
+      c.ended++;
+      if (m.status === "done") c.done++;
+      else if (!m.replaced_by) c.stopped++;  // a replaced one's job goes on in its successor
+    } else if (m.status === "queued") c.queued++;
+    else if (m.status === "review") c.review++;
+    else c.working++;
+  }
+  return c;
+}
+// "3 working · 1 queued"; with nobody at work, how the agents ended ("4 done · 1 stopped"); "" with no agents.
+function wvTeamLine(members) {
+  const c = wvTeamCounts(members), out = [];
+  if (c.working) out.push(_("{n} working", { n: c.working }));
+  if (c.review) out.push(_("{n} awaiting review", { n: c.review }));
+  if (c.queued) out.push(_("{n} queued", { n: c.queued }));
+  if (!out.length) {
+    if (c.done) out.push(_("{n} done", { n: c.done }));
+    if (c.stopped) out.push(_("{n} stopped", { n: c.stopped }));
+  }
+  return out.join(" · ");
+}
+// The agents in the order a page lists them: those still in play, then the ended ones (shown folded, muted).
+function wvTeamGroups(members) {
+  const live = [], ended = [];
+  for (const m of members || []) (wvAgentEnded(m) ? ended : live).push(m);
+  return { live, ended };
+}
+// The model an agent runs on, short: "glm-5.3", "claude-opus-4-5"; "" when it was left to auto and not picked yet.
+function wvAgentModel(m) {
+  const x = m || {};
+  if (x.picked) return String(x.picked).split(" · ").pop().trim();
+  const ref = String(x.model || "").trim();
+  if (!ref || ref === "auto") return "";
+  return ref.split(":").pop().split("/").pop();
+}
+// Why an ended agent ended, in a few words; "" for one still in play.
+function wvAgentEnd(m) {
+  const x = m || {};
+  if (x.replaced_by) return _("replaced by {name}", { name: x.replaced_by });
+  return { done: _("Done"), failed: _("Failed"), stopped: _("Stopped") }[x.status] || "";
+}
+// The team as timeline steps for a task page: agents still in play first, then the ended ones with why they ended.
+// stateOf maps an agent's status to the timeline's state key.
+function wvTeamSteps(members, stateOf) {
+  const { live, ended } = wvTeamGroups(members);
+  return [...live, ...ended].map((m) => ({
+    text: [m.name || m.role || _("Agent"), wvAgentModel(m), wvAgentEnd(m), m.task || ""].filter(Boolean).join(" · "),
+    state: stateOf(m.status),
+  }));
+}
 /* pure:end */

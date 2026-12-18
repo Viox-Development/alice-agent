@@ -32,7 +32,8 @@ def test_a_project_file_that_is_not_an_object_is_skipped(content):
 def test_members_of_the_wrong_shape_are_left_out(members):
     write("p", json.dumps({"id": "p", "members": members}))
     (row,) = team_store.list_projects()
-    expected = [{"name": "kod", "status": "done"}] if isinstance(members, list) and len(members) == 2 else []
+    kod = {"name": "kod", "status": "done", "model": "", "picked": "", "replaces": "", "replaced_by": ""}
+    expected = [kod] if isinstance(members, list) and len(members) == 2 else []
     assert row["members"] == expected
 
 

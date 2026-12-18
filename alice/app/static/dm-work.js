@@ -226,11 +226,10 @@ function dmTeamPage(pr) {
     const n = (pr.members || []).length;
     const acts = [dmwBtn(_("Open the team"), "is-sm", DMWORK_IC.team, () => { pop("bell"); show("proj"); openProject(pr); })];
     body.appendChild(dmwIn(dmwOpen(state, _("Team"), pr.title, wvSummary(pr.goal || "", 200),
-      [n ? _("{n} agents", { n }) : "", pr.updated ? _("updated {ago}", { ago: rel(pr.updated) }) : ""], acts), 0));
+      [n ? wvTeamLine(pr.members) : "", pr.updated ? _("updated {ago}", { ago: rel(pr.updated) }) : ""], acts), 0));
     if (n) {
       const st = (s) => ({ done: "done", stopped: "error", failed: "error", running: "doing", review: "done" }[s] || "");
-      const steps = pr.members.map((m) => ({ text: [m.name || m.role || _("Agent"), m.task || ""].filter(Boolean).join(" · "), state: st(m.status) }));
-      body.appendChild(dmwIn(dmwSec(_("The team"), dmwTimeline(steps, true, null)), 1));
+      body.appendChild(dmwIn(dmwSec(_("The team"), dmwTimeline(wvTeamSteps(pr.members, st), true, null)), 1));
     }
   });
 }
