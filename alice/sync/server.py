@@ -82,8 +82,8 @@ def run_account(store: Any, root: Path, keys: Any, account: str, clock: Callable
     except Exception as e:  # noqa: BLE001 - one part's trouble mustn't stop the other
         errors.append(f"memory: {e}")
     try:
-        # TODO(#1050 step 9): the account's core doesn't start a CLIProxyAPI of its own yet (it needs its own port and
-        # config.yaml next to these files); until it does, cloud chats can't use these logins.
+        # The account's core runs a CLIProxyAPI of its own on this folder (alice/cloud_proxy.py); it loads new and
+        # changed logins by itself, so nothing here has to tell it.
         sync = lg.LoginSync(home / "cliproxy" / "auths", home / "sync", SIDE, clock=clock, server=True,
                             env_file=home / ".env")
         out["logins"] = sync.run({"cloud": io}, scope=account).as_dict()

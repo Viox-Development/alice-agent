@@ -200,20 +200,23 @@ def _find_checksums(release: dict[str, Any]) -> str:
 _install_lock = threading.Lock()  # the Install button and the startup install can run at the same time
 
 
-def install(version: str = "", force: bool = False, log: Callable[[str], None] | None = None) -> dict[str, Any]:
+def install(version: str = "", force: bool = False, log: Callable[[str], None] | None = None,
+            dest: Path | None = None) -> dict[str, Any]:
     """Download, verify, and install CLIProxyAPI into `~/.alice/cliproxy`. Existing config/accounts are preserved.
-    One install at a time: a second one waits, then finds the proxy installed."""
+    One install at a time: a second one waits, then finds the proxy installed. dest: install the program alone into
+    this folder (the server's shared bin folder, alice/cloud_proxy.py): no config.yaml, keys.txt or .env is made."""
     with _install_lock:
-        return _install(version, force, log)
+        return _install(version, force, log, dest)
 
 
-def _install(version: str, force: bool, log: Callable[[str], None] | None) -> dict[str, Any]:
+def _install(version: str, force: bool, log: Callable[[str], None] | None, dest: Path | None = None) -> dict[str, Any]:
     emit = log or _log
-    home = cliproxy.home()
+    home = dest if dest is not None else cliproxy.home()
     binary = home / cliproxy.binary_name()
     # No api_key in result: UI does not use it (key is in keys.txt and .env), prevent leaking to logging/display.
     if binary.exists() and not force:
-        ensure_config()
+        if dest is None:
+            ensure_config()
         return {"ok": True, "already": True, "path": str(home)}
     version = (version or PINNED_VERSION).strip()
     if version.lower() in ("", "latest"):
@@ -236,7 +239,8 @@ def _install(version: str, force: bool, log: Callable[[str], None] | None) -> di
         return {"ok": False, "error": "cli-proxy-api not found in the archive"}
     if os.name != "nt":
         binary.chmod(binary.stat().st_mode | 0o111)
-    ensure_config()
+    if dest is None:
+        ensure_config()
     emit(_("Install complete"))
     return {"ok": True, "version": version, "path": str(home)}
 
