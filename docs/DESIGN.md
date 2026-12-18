@@ -166,7 +166,10 @@ nothing (`done` runs at once). A screen that adds an animation of its own turns 
 ## Settings
 
 Settings reads like a document, not a dashboard. The desktop window (`settings*.js`, `settings.css`, the `sx-`
-pieces) and the phone's More screen (`dm-more.js`, `dm-more.css`, the `mx-` pieces) follow the same rules:
+pieces) draws its pages in four groups (ALICE, Automations, Connections, System; `SX_PAGES` in `settings.js`). The
+phone shows the same pages, with the same names, inside its More screen: `m-settings.js` gives the same builders what
+they need on the phone and `m-settings.css` fits them in, so a page is written once. The More screen's own pages
+(`dm-more.js`, `dm-more.css`, the `mx-` pieces) follow the same rules:
 
 * A serif title and one plain sentence under it. Figures go in that sentence ("12 requests today, no warnings."),
   not in stat boxes.

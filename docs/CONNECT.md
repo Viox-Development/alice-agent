@@ -12,6 +12,10 @@ alice connect mysite --new         # create a template: ~/.alice/connect/mysite.
 alice connect spotify --logout     # delete the stored token
 ```
 
+In the app the same list is Settings → Connections → Services: each service shows whether it is ready, its key
+fields, a Connect / Sign out button for OAuth services, and at the bottom "Add a service", which writes an empty
+definition and opens it (the same as `--new`).
+
 Built-in definitions live in `alice/connect/builtin/*.toml`; yours go in `~/.alice/connect/*.toml` (if a name
 exists in both, yours wins). In `config.toml`:
 
@@ -42,14 +46,14 @@ docs = "https://steamcommunity.com/dev"
 | `none` | open API without credentials | — |
 | `api_key` | puts the key in the query or a header | `env`, `place` (query/header), `name`, `prefix` |
 | `bearer` | `Authorization: Bearer <key>` | `env` |
-| `oauth2` | consent in the browser, token storage and refresh | `client_id_env`, `authorize_url`, `token_url`, `scopes`, `redirect_port` |
+| `oauth2` | consent in the browser, token storage and refresh | `client_id_env`, `authorize_url`, `token_url`; optional `scopes`, `redirect_port`, `client_secret_env`, `extra_authorize` |
 
 Keys are read from `.env` (`env = "STEAM_API_KEY"`) and are not copied anywhere. Put where to get the key in the
 `help` field; ALICE shows it when the key is missing.
 
 The OAuth2 flow: ALICE opens a one-time server on a port on `127.0.0.1`, opens the consent page in the browser,
 exchanges the returned code for a token and writes it to `~/.alice/connect.json` (chmod 600). Because PKCE is used,
-no client secret is needed. If the service requires the redirect address to be registered in advance (Spotify),
+most services need no client secret; for one that does (Google), name its variable in `client_secret_env`. If the service requires the redirect address to be registered in advance (Spotify),
 set `redirect_port` and register `http://127.0.0.1:<port>/callback` in the service's dashboard.
 
 ### Actions: `[actions.<name>]`
@@ -73,10 +77,13 @@ cache_seconds = 300                       # a reading action's response is remem
 type = "string"        # string | integer | number | boolean | array
 required = true
 description = "SteamID64"
-into = "query"         # query | path | body | header (empty: query for GET, body for POST)
+into = "query"         # query | path | body | header | template (empty: query for GET, body for POST)
 enum = ["a", "b"]
 default = "a"
 ```
+
+`into = "template"` fills a `"{name}"` placeholder inside the fixed `body` (for nested bodies), keeping the value's
+type.
 
 The model calls the tool with the `action` parameter: `steam(action="library", steamid="765...")`.
 
@@ -87,8 +94,12 @@ The model calls the tool with the `action` parameter: `steam(action="library", s
 | `steam` | `STEAM_API_KEY` | library, playtime, friends, player status, game news |
 | `youtube_api` | `YOUTUBE_API_KEY` | video/channel search, video statistics, comments |
 | `discord` | `DISCORD_BOT_TOKEN` | servers, channels, recent messages, sending messages (with a bot account) |
-| `spotify` | OAuth2 + `SPOTIFY_CLIENT_ID` | current track, play/pause/next, search, devices, playlists |
-| `google_calendar` | OAuth2 + `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | upcoming events, search, adding in natural language ("Cuma 15:00 dişçi", i.e. "Friday 3 pm dentist"), deleting. When connected, the core turns events in the next two days such as exams, matches or appointments into follow-ups; the next day ALICE asks how it went |
+| `spotify` | OAuth2 + `SPOTIFY_CLIENT_ID` | current track, search and play, pause, next/previous, volume, devices, playlists |
+| `google_calendar` | OAuth2 + `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | upcoming events, search, adding in natural language ("Cuma 15:00 dişçi", i.e. "Friday 3 pm dentist"), deleting, listing calendars. When connected, the core turns events in the next two days such as exams, matches or appointments into follow-ups; the next day ALICE asks how it went |
+| `google_workspace` | OAuth2 + the same `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Drive search and reading files, creating a Google Doc and appending text, creating a spreadsheet and reading, appending or changing its cells (enable the Drive, Docs and Sheets APIs in the Google project) |
+
+The Google client ID and secret are set up once with `alice setup google` (or the Google section of Settings →
+Connections → Services), which walks through the Google Cloud steps and writes them to `~/.alice/.env`.
 
 ## Sites without an official API
 

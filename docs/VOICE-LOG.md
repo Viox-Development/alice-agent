@@ -11,7 +11,7 @@ accident, read the reader that uses it and run its tests.**
 
 - Written by `voice_log()` in `alice/voice/assistant.py`. A few writers append to the same file directly or through a
   `log=` callback: `alice/computer_agent.py` (`log_line`), the Live sessions in `alice/voice/live.py` and
-  `alice/voice/live_chatgpt.py`, phone calls in `alice/app/call.py`, and the voice start-up in `alice/core/cli.py`.
+  `alice/voice/live_chatgpt.py`, phone calls in `alice/app/call.py`, and the voice start-up in `alice/core/cli.py` and `alice/voice/cli.py`.
 - UTF-8, one event per line, appended. When the file passes 2 MB it is renamed to `voice.log.1` (the previous
   `voice.log.1` is replaced) and a new file starts. Readers only look at `voice.log`.
 - Logging never raises: an `OSError` while writing is ignored, so the assistant keeps running.
@@ -54,7 +54,7 @@ logs), so they are read like `realtime` lines.
 
 ## The readers
 
-### `alice/evals.py`: `sayings_from_log()` (`alice eval --from-log N`, Journal > "add from voice.log")
+### `alice/evals.py`: `sayings_from_log()` (`alice eval --from-log N`, Settings → System → Activity → Advanced: the test set → "Add from voice.log")
 
 Reads the whole file from the end and keeps sentences of at least two words, using `_LOG_RX`:
 

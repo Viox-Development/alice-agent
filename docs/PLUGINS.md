@@ -27,7 +27,7 @@ class SpotifyPlay(Tool):
                    "Use the media tool for pause/resume and volume.")  # the model reads this to decide when to call it
     parameters = obj({"query": {"type": "string", "description": "Song or artist, e.g. 'Coldplay Yellow'."}},
                      ["query"])
-    risk = NETWORK                              # permission system: READ, WRITE, EXEC, COMPUTER, NETWORK, DANGER
+    risk = NETWORK                              # permission system: READ, WRITE, EXEC, COMPUTER, NETWORK, SEND, DANGER
 
     def run(self, ctx: ToolContext, query: str) -> ToolResult:
         if not query:
@@ -80,7 +80,7 @@ A module defines `PLUGIN` for a single plugin, `PLUGINS = [...]` for several, or
 
 ## Where plugins are loaded from
 
-1. `~/.alice/plugins/*.py` and `~/.alice/plugins/<folder>/__init__.py` (names starting with `_` are skipped),
+1. `~/.alice/plugins/*.py` and `~/.alice/plugins/<folder>/__init__.py` (names starting with `_` or `.` are skipped),
 2. `[plugins] paths = ["C:/path/plugin.py"]` in the config,
 3. pip packages: `[project.entry-points."alice.plugins"] spotify = "package.module"` in `pyproject.toml`.
 
@@ -99,7 +99,7 @@ startup messages. A plugin whose name clashes with a built-in tool or group is s
 
 If ALICE has no tool for a job, it can write one itself (`make_tool`, details in `alice/selftools.py`):
 
-1. It says what is missing and writes the plugin, its test and its **manifest**. The manifest says what the tool will access: internet addresses, folders, programs. Code that uses an address, folder or program not in the manifest is refused. `eval`, `exec` and `ctypes` are forbidden.
+1. It says what is missing and writes the plugin, its test and its **manifest**. The manifest says what the tool will access: internet addresses, folders, programs. Code that uses an address, folder or program not in the manifest is refused. `eval`, `exec`, `compile`, `__import__` and the `ctypes`, `winreg`, `importlib`, `marshal` and `pickle` modules are forbidden.
 2. The test runs in a sandbox. On Windows this means a low integrity level: the test can only write to a temporary folder and has a time limit.
 3. ALICE says in one sentence what the tool does and what it will access, and **always** asks for approval. Without approval, no file gets into that folder.
 4. After approval the tool is added as `~/.alice/plugins/<name>.py` and can be used in the same conversation. Its test lives under `_tests/`.
