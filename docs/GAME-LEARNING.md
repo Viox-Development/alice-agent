@@ -28,16 +28,23 @@ At the end of every `turn`:
 - **The code extracts evidence** (no LLM): for each step, the action, whether the screen changed, and the text that
   appeared and disappeared at that step; wasted actions (ones that changed nothing twice) and loops. These are hard facts.
 - **The model updates the lessons**: it gets the current lessons plus the evidence, and returns ExpeL-style operations:
-  `add` (when, do), `edit`, `drop`, `confirm`. A lesson must rest on the evidence; the model can't make up a game event
-  it didn't see.
-- Lessons live in `~/.alice/games/<game>/lessons.jsonl`: `when` (the trigger: text or state visible on screen), `do`,
-  `kind` (ui | rule | strategy), `score` (confirm +1, contradiction −1; it drops out at ≤ −2), `source` (seen | prior).
+  `add` (trigger, do, kind; at most 3 a turn), `edit`, `confirm`, `contradict`. A lesson must rest on the evidence; the
+  model can't make up a game event it didn't see, and a new lesson whose trigger isn't text seen on screen this turn is
+  not taken.
+- Lessons live in `~/.alice/games/<game>/lessons.jsonl`: `trigger` (text visible on screen when it applies, or empty
+  for a general lesson), `do`, `kind` (ui | rule | strategy), `score` (an observed lesson starts at 1, a prior one at 0;
+  confirm +1, contradict −2; it drops out below 0), `source` (seen | prior). At most 80 are kept; the lowest scored,
+  oldest ones go first.
+- A lesson that would have the game sign in, accept terms or consent, buy something or watch an ad is never saved; a
+  game session leaves those screens to the user.
+- After each turn a short summary goes to `turns.jsonl`; `notes.md` in the same folder holds notes written by the user
+  or the brain model, always sent.
 
 ### 2. No ready-made notes; explore on the first launch
 In a game with no notes, `start` gives the model the text on the first screen (OCR) and the game's name; the model writes
 starting lessons from what it knows about the game and from the screen. These are marked `source: prior` (unverified);
-they get stronger with `confirm` when the game bears them out, and drop out when it contradicts them. The Unciv notes in
-the code go away.
+they get stronger with `confirm` when the game bears them out, and drop out when it contradicts them. The Unciv notes are
+gone from the code: `alice/reflex/game.py` holds no game knowledge.
 
 ### 3. Tell "done?" from what changed
 In diff mode the agent compares the screen at the start of the step or turn with the current one, and adds a
@@ -46,8 +53,8 @@ included). A turn counter, a year or the gold count shows up there whatever the 
 question refers to this field.
 
 ### Selective retrieval
-At each step the `notes` sent to Jev are: lessons whose `when` matches the text on screen, plus general (trigger-free)
-lessons, highest score first, up to a limit. The next turn also gets a summary of the last three turns.
+At each step the `notes` sent to Jev are: lessons whose `trigger` matches the text on screen (at least 60% of its words
+visible), plus general (trigger-free) lessons, highest score first, at most 10. The next turn also gets a summary of the last three turns.
 
 ### Change without text (after Solitaire)
 The first version answered "did the screen change?" from the text it read alone. In Solitaire it clicked the right spot

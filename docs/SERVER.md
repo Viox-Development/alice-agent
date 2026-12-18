@@ -12,11 +12,13 @@ From a PC that reaches the server as an ssh alias with passwordless sudo:
 scripts/deploy_oracle.ps1 -Server alice-oracle -PublicHost 204-216-213-242.sslip.io   # first time
 scripts/deploy_oracle.ps1                                                             # every update (main)
 scripts/deploy_oracle.ps1 -Ref some-branch                                            # a branch or tag
+scripts/deploy_oracle.ps1 -Email you@example.com                                      # Let's Encrypt contact (optional)
 ```
 
 It copies `scripts/deploy_oracle.sh` over and runs it as a background systemd unit with its output in
 `/var/log/alice-deploy-*.log`, then follows the log. On the server itself: `sudo bash scripts/deploy_oracle.sh [--ref
-main] [--host NAME]`. Running it again is safe: it updates `/opt/alice` to the ref, reinstalls the venv and restarts.
+main] [--host NAME] [--email ADDRESS]`. Running it again is safe: it updates `/opt/alice` to the ref, reinstalls the
+venv, runs `scripts/server/workspace-setup.sh` (the cloud workspaces, below) and restarts.
 
 | What | Where |
 |---|---|
@@ -26,6 +28,8 @@ main] [--host NAME]`. Running it again is safe: it updates `/opt/alice` to the r
 | Settings | `/var/lib/alice/config.toml`, `[server] public_host` and the workspace limits |
 | Services | `alice-api` (account server on 127.0.0.1:8445), `alice-server` (one core per account), both in `alice.slice` |
 | HTTPS | Caddy, Let's Encrypt for `public_host`; only 22, 80 and 443 are open (ufw and the cloud's security list) |
+| Egress filter | `alice-egress.service` (nftables): the `alice` user can't reach the cloud metadata service or private networks; loopback stays open |
+| Health check | `curl -s 127.0.0.1:8445/v1/server` on the server, `https://<public_host>/v1/server` from outside |
 | Logs | `journalctl -u alice-api -u alice-server -u caddy` |
 
 ### The host name
@@ -97,8 +101,10 @@ fixed vocabulary on to **that account's own core** over a private socket, `accou
 mode 0600 in the 0700 account folder; no TCP port). It is never an HTTP proxy, and there is no way to name another
 account. The core runs the chat as an ordinary ALICE chat on host `cloud` (only the tools that need no PC) with the model
 set in the account's own `accounts/<id>/config.toml` and `.env` (the provider sign-ins and marked keys the sync puts
-there). With no model set up, a message is answered at once with a clear error instead of hanging. Without
-the cloud workspace (#1052) a cloud chat has no file, shell or code tools.
+there). With no model set up, a message is answered at once with a clear error instead of hanging. A cloud chat gets
+only a fixed list of tools (`CLOUD_ENABLED` in `alice/tools/placement.py`): the chat controls, files, search, git,
+GitHub, tests, web and `run_command`; no plugins, MCP servers or PC tools. Its files and commands live in the cloud
+workspace below; without it a cloud chat has no file, shell or code tools.
 
 Try it from a PC (the account is a throwaway test account; its device files stay in `--home`):
 
@@ -110,6 +116,29 @@ python scripts/cloud_client.py --server https://HOST --home ~/.alice-test/dev1 c
 A 503 `core_down` from the API means the account's core isn't running (`journalctl -u alice-server`,
 `accounts/<id>/core.log`). The event stream needs no buffering on the way: Caddy's `flush_interval -1` is set, and the
 API sends `X-Accel-Buffering: no`.
+
+## Cloud workspaces
+
+`scripts/server/workspace-setup.sh` (#1052, run by the deploy; root, safe to run again, `--rebuild` rebuilds the
+image) gives every account one workspace: a folder `<workspace_root>/<account>` (default `/srv/alice-ws`, an XFS pool
+with project quotas) and one rootless Podman container, run as the user `alice-ws`, that sees only that folder as
+`/ws`. A chat works in `/ws/<chat_id>`. The ALICE server user never runs a container itself: every operation goes
+through the root helper `/usr/local/sbin/alice-ws` with `sudo -n` (`alice/workspace.py`).
+
+The container starts on the first command and stops when the account is idle (`alice-ws-gc.timer`, every 5 minutes);
+chat folders idle longer than `workspace_idle` are removed, so work is kept by pushing it with git. When the pool is
+busy, a new command waits its turn instead of failing.
+
+| `[server]` setting | Default |
+|---|---|
+| `workspace_memory`, `workspace_cpus`, `workspace_disk`, `workspace_pids` (each workspace) | `3g`, `1`, `3g`, `512` |
+| `workspace_pool_memory`, `workspace_max_running`, `workspace_pool_disk` (all of them) | `9g`, `4`, `100g` |
+| `workspace_idle` (seconds before an idle chat folder is removed) | `1800` |
+| `workspace_root`, `workspace_image`, `workspace_dns` | `/srv/alice-ws`, `localhost/alice-ws:latest`, `1.1.1.1,9.9.9.9` |
+
+They are read from the `[server]` table of `/var/lib/alice/config.toml`, then `ALICE_WS_<KEY>` variables, then
+`key=value` arguments of the setup script, which writes them to `/etc/alice-ws/alice-ws.conf` for the helper; limits
+can't be raised from inside an account.
 
 ## Backups
 

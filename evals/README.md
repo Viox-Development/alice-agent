@@ -36,7 +36,8 @@ Useful options:
 | `--council off\|on\|both` | Plain only, council only, or both (default). |
 | `--only log` | Only tasks whose id or category contains the text (repeatable). |
 | `--max-steps N`, `--timeout S` | Override the per-task limits (default 40 steps and 600 s). |
-| `--retries N` | Rerun a task whose models became unavailable (busy, overloaded, quota), after 1, 3 and 10 minutes (default 2 retries). |
+| `--retries N` | Rerun a task whose models became unavailable (busy, overloaded, quota), after 1, 3 and 10 minutes (default 2 retries, at most 3 are used). |
+| `--mode auto\|yolo` | ALICE's permission mode for the agent (default `auto`). |
 | `--keep` | Keep the temporary task folders so you can look at what ALICE left behind. |
 | `--list` | List the tasks. |
 | `--render results.json` | Rebuild the scoreboard from a saved result. |
@@ -45,9 +46,10 @@ Useful options:
 
 1. Copies `tasks/<id>/repo/` to a fresh temporary folder.
 2. Builds an ALICE agent there: no long-term memory, no MCP servers, your permission rules ignored, permission mode
-   `auto`. Permission questions are answered "yes", except for sending messages. Tools that reach outside the
-   folder are removed: desktop control, the browser window, mail, phone, memory, GitHub, schedules, and the council
-   tool itself. File, shell, search, web and planning tools stay.
+   `auto` (or the `--mode` you pass). Permission questions are answered "yes", except for sending messages. Tools
+   that reach outside the folder or need a person are removed: desktop control, the browser window, mail, phone,
+   memory, GitHub, schedules, asking the user, teams, and the council tool itself. File, shell, search, web and
+   planning tools stay.
 3. Sends the goal and stops the agent at the step or time limit.
 4. With the council on: convenes a `work` council over the goal, the agent's reply and the diff. If the council's
    result is blocking (a confirmed or unclear critical/major finding), the agent gets one fix turn with the
@@ -83,7 +85,7 @@ full set makes several hundred requests. That rules out some free tiers that are
 - Gemini's free API tier allowed only **20 requests per model per day** at the time of the first run, so it was
   used up after about one and a half tasks.
 - Groq's free tier caps a request at 8,000 tokens, which is smaller than one agent step, so Groq was never used.
-- Providers with a large context and a daily token budget (NVIDIA's free endpoints, EVREN while it is free) can
+- Providers with a large context and a daily token budget (such as NVIDIA's free endpoints) can
   run the whole set.
 
 The runner makes one tiny request before it starts and stops if nothing answers. Runs where no model answered at

@@ -8,7 +8,7 @@ This document is a roadmap, not a contract. As we go we'll see what works and wh
 
 Everything in the first plan has been built and is used every day. Details are in the README.
 
-* **Core:** starts in the system tray when Windows starts. It watches the computer, the games and the connected services, decides with rules, and switches mode to fit what's going on (in flight it only talks about the flight, and it leaves the local graphics card to the game). It writes its own health report and a weekly summary.
+* **Core:** starts in the system tray when you sign in (`alice core install`: Windows, macOS and Linux). It watches the computer, the games and the connected services, decides with rules, and switches mode to fit what's going on (in flight it only talks about the flight, and it leaves the local graphics card to the game). It writes its own health report and a weekly summary.
 * **Voice:** wakes on "Hey Alice", recognises your voice (it doesn't answer anyone else), talks live through Gemini Live, and goes quiet when you interrupt. Cloud and local voice engines, speech that follows the tone.
 * **War Thunder:** fuel, G, ground proximity, enemy bearing and distance, an enemy pointing its nose at you, SAM range, kill and hit callouts, a flight report. Used over hundreds of flights.
 * **DCS:** the same flight companion, plus RWR, checklists, kneeboard and approach feedback. Tried less.
@@ -25,12 +25,12 @@ Everything so far is "a good assistant". What follows is the part that sets ALIC
 
 * **A single "right now" state.** Mode, the open program, the game and match state, heart rate, the calendar, recent conversations and mood are gathered into one live state. Every answer and every decision looks at it. To "how am I?" it can say "you've been shot from behind three matches in a row and your heart rate is 130, take a break." **Built** (`alice/now.py` and the `now` tool).
 * **Self-improvement (the night loop).** Every night ALICE reads its own logs and finds repeated errors, needless callouts and false wake-ups. It writes the fix itself, runs the tests, and in the morning asks "I fixed these, do you approve?" Nothing is merged without your approval. **Built:** the night report includes the connections it found and a fix proposal for each finding (`alice/night.py`).
-* **Wingman coaching.** Death patterns are drawn from flight logs: "7 of your last 10 deaths came from behind while you were turning low." It reminds you during a match too: "On this map a SAM got you here last time." Coaching, not callouts.
+* **Wingman coaching.** Death patterns are drawn from flight logs: "7 of your last 10 deaths came from behind while you were turning low." It reminds you during a match too: "On this map a SAM got you here last time." Coaching, not callouts. **Built** (`alice/sims/coach.py`).
 * **Computer use that keeps its word.** Learned recipes are kept per app. Failed attempts are saved as recipes, and click and type jobs finish without running into the step limit. **Built:** learned app recipes (`alice/apps.py`).
 
 ### The horizon (futuristic, but the way there is visible)
 
-* **Seeing missiles on screen.** War Thunder doesn't give missile and RWR data, but it shows them on screen. ALICE watches the RWR and missile-warning area of the game picture with a small image recognizer on the CPU, and says a real "Missile! 4 o'clock". The graphics card is never touched in flight.
+* **Seeing missiles on screen.** War Thunder doesn't give missile and RWR data, but it shows them on screen. ALICE watches the RWR and missile-warning area of the game picture with a small image recognizer on the CPU, and says a real "Missile! 4 o'clock". The graphics card is never touched in flight. **Built** (`alice/sims/vision.py`; see the status table below).
 * **An on-screen HUD, almost everywhere.** A transparent layer over the screen that lets clicks through. ALICE doesn't only talk, it shows. There is one HUD engine (arrow, frame, label, small card, progress bar), and everything uses it:
   * **In a game:** an arrow and distance toward the threat, a SAM range warning, fuel in minutes, an edge glow for "behind you", a small confirmation when you get a kill. It stays simple in flight and doesn't tire the eyes.
   * **On the desktop:** when ALICE explains something it draws a frame around the button ("click this"). When it works on screen it shows beforehand where it will click. You see what it does and can stop it if you want. **Built:** HUD click targets.
@@ -40,22 +40,26 @@ Everything so far is "a good assistant". What follows is the part that sets ALIC
   * **For the system:** states like a critical temperature or RAM show as a small gauge, no talking needed.
 
   Rules: it never captures clicks or the keyboard, never steals focus (the game never drops to the background), uses a borderless window if it can't work over a fullscreen game, and hides completely with one key.
+
+  **Built** (`alice/hud/`, `alice hud --demo`): the Island, the edge light, the cursor and click targets, game threats and warnings, notifications. It draws on Windows, on Linux with X11 and on macOS; a Wayland session without XWayland gets no HUD.
 * **An anticipation engine.** ALICE predicts what you'll do from your habits and gets it ready:
   * you'll open War Thunder at 9 pm: its update is already downloaded
   * it mutes Discord before a match
   * the answer to the first thing you'll ask in the morning is waiting
-* **Dream mode.** At night it replays the day. It tidies memory, rehearses tomorrow's tasks and draws out connections you can't see: "On the day after a late night you die twice as often in matches."
+
+  **Built** (`alice/anticipate.py`): the Steam update and voice warm-up before a game, Windows "Do not disturb" during a match, the first morning answer.
+* **Dream mode.** At night it replays the day. It tidies memory, rehearses tomorrow's tasks and draws out connections you can't see: "On the day after a late night you die twice as often in matches." **Built** (`alice/night.py`, with the night loop).
 * **ALICE that writes its own tools.** When it has no tool for a job, instead of saying "I can't do that" it writes the tool itself. The flow:
   1. It says what is missing ("I have no tool to add to a Spotify playlist, shall I write one?").
   2. It writes the tool and its test, and tries them in the sandbox (network and file access restricted).
   3. It explains in one sentence what the tool does and what it will access, and asks for your approval.
   4. If you approve, it is added to the toolbox and used right away. It's ready for next time.
 
-  The night loop notices tools that go unused or break, and fixes them or suggests removing them. Over time the list of abilities grows by itself, to fit your needs.
-* **The same ALICE everywhere.** The computer, phone, watch and home become parts of the same conversation. When you leave the room the conversation carries on from the phone or the watch. When you get home, the home is ready.
+  The night loop notices tools that go unused or break, and fixes them or suggests removing them. Over time the list of abilities grows by itself, to fit your needs. **Built** (`make_tool`, `alice/selftools.py`, [PLUGINS.md](PLUGINS.md)).
+* **The same ALICE everywhere.** The computer, phone, watch and home become parts of the same conversation. When you leave the room the conversation carries on from the phone or the watch. When you get home, the home is ready. **Partly built:** the phone app (Android, with its own interface), the ALICE account with encrypted sync between devices, and cloud chats on the ALICE server that answer with every PC off ([SERVER.md](SERVER.md)). The watch side is on hold: heart rate comes only from a Gadgetbridge export (`[watch] export_path`).
 * **Emotional intelligence.** Heart rate, tone of voice and game events are read together. It notices when you're getting angry (tilt) and adjusts its voice and how often it talks. If needed it says "take a break for one match." **Built:** talking less on tilt (`alice/mood.py`).
-* **Time-machine memory.** Everything you see on screen is written to a local, encrypted, searchable timeline: "Find that link someone shared on Discord last week." It stays on your computer only and can be deleted whenever you want.
-* **Voice-commanded AI wingmen in DCS.** In single-player missions ALICE gives AI aircraft orders in plain language through the mission script: "Two, suppress the SAM on the right." Needs research (the DCS scripting environment).
+* **Time-machine memory.** Everything you see on screen is written to a local, encrypted, searchable timeline: "Find that link someone shared on Discord last week." It stays on your computer only and can be deleted whenever you want. **Built** (`alice/timeline.py`, off by default: `[timeline] enabled = true`).
+* **Voice-commanded AI wingmen in DCS.** In single-player missions ALICE gives AI aircraft orders in plain language through the mission script: "Two, suppress the SAM on the right." **Built** (`alice/sims/wingmen.py` and a DCS hook file), not yet tried in DCS.
 
 ### Order
 
@@ -67,7 +71,9 @@ Everything so far is "a good assistant". What follows is the part that sets ALIC
 6. **Wingman coaching, emotional intelligence**
 7. **The same ALICE everywhere, time-machine memory, DCS wingmen**
 
-How to do the first three items is written below. Details for the others are added when their turn comes.
+How to do the first three items is written below. Details for the others are added when their turn comes. All
+seven have been built since (see the status sections); the DCS wingmen and the watch are the parts still waiting on
+a real try.
 
 ### Status (3 November 2026)
 
@@ -81,7 +87,7 @@ typing, permission and question notifications) (#178), the app updating itself a
 official Claude API and an OpenAI-compatible server from the interface. In-app calling (the user calls ALICE, ALICE calls
 the user; on the PC side `alice/app/call.py` and the `phone_call` tool, on the phone a call screen and a notification
 while locked) and the local Claude Code proxy (the `cliproxy` provider, CLIProxyAPI). Proxy accounts are connected from
-the app (Connections → Keys → "Claude Code proxy"): Claude, ChatGPT (Codex), Antigravity, Kimi, xAI; with several
+the app (Connections → Keys → "Claude Code proxy"; today Settings → Connections → Model keys and accounts): Claude, ChatGPT (Codex), Antigravity, Kimi, xAI; with several
 accounts, requests are shared in turn, and when one hits its limit the next one takes over automatically. Details are in
 the README.
 
@@ -105,6 +111,24 @@ live_backend = "auto"` tries ChatGPT first and falls back to Gemini.
 | Voice conversation (#173) | 12 items from voice.log: "Alış-" and "Alice'e" with a suffix (Turkish near-misses of the wake word) don't wake it, and in Discord Gemini also has to hear "Alice"; no work is done on a request that isn't Turkish, and a foreign or empty answer is silenced; an unsupported "done" is corrected and doesn't go into memory as a fact; a confirmation is taken from what is said after the question, and nothing is typed into the wrong window; a deaf microphone, an old sentence queue, the voiceprint grey zone, cutting itself off with its own voice, background results, latency measurement, fixes added to the test set | Voice recordings to refresh your own "Alice" wake model and voiceprint profile with a game or Discord open |
 | Real voice corpus (#174) | Wake-ups and corrections collect in `~/.alice/voice/corpus`; `alice voice replay` measures false and missed wake-ups with real Whisper and the voiceprint; `alice voice corpus label` plays them for labelling. 0 false wake-ups in 30 recordings; 10 TTS sentences with no user voice in the repo | Use it normally, say "Alice ..." 20-30 times in a game; after a few days, `alice voice corpus label` |
 | DCS wingmen (#170) | By voice, AI groups attack, join up, hold and return to base. `MissionScripting.lua` is unchanged; a DCS hook file that accepts fixed commands is used, and the core installs it at startup. Not tried in DCS | Try the first command in a single-player mission; if it doesn't work, the `ALICE` lines in `dcs.log` |
+
+### Status (18 December 2026)
+
+Since November, ALICE grew past the PC:
+
+* **Settings** was rebuilt as one window in four groups: ALICE (General, Models, Voice, Permissions and safety,
+  KAIROS, Tools, Shortcuts), Automations (Rules and tasks, Notifications), Connections (Services, Model keys and
+  accounts, Phone and devices) and System (Health, Core, Usage, Activity). The phone shows the same pages in its More
+  screen.
+* **The phone app** carries its own interface inside the Android app (#1214) and reaches the computer through the
+  versioned API, at home or through the relay.
+* **The ALICE account and server** (#1050, #1054): devices, passkeys, end-to-end encrypted vaults, sync of memory and
+  provider logins, cloud chats that answer with every PC off, and a cloud workspace per account for files and
+  commands (#1052). How it runs: [SERVER.md](SERVER.md).
+* **Memory** is a beyin vault (`~/.alice/kasa`, `alice/kasa.py`).
+* **OpenAI-compatible servers** get their model settings detected (thinking, context window, tools, vision), with
+  "Detect again" and "Set by hand" when the detection is wrong (#1227).
+* **Interface languages** come from JSON files in `alice/locales/` (#453); English and Turkish ship.
 
 ### 1. The on-screen HUD engine
 
@@ -182,7 +206,11 @@ live_backend = "auto"` tries ChatGPT first and falls back to Gemini.
 
 ## Waiting on you (as of 6 November)
 
-* **The Google connections broke.** Permission for Google Calendar and 4 Gmail accounts expired, and the health report says so every day. `alice connect google_calendar`, and Settings → Setup → Add Gmail (with the same name).
+Kept as it was written on 6 November; some of these may have been done since.
+
+
+* **The Google connections broke.** Permission for Google Calendar and 4 Gmail accounts expired, and the health report says so every day. `alice connect google_calendar`, and Settings → Setup → Add Gmail (with the same name). (Today both are in the Google
+section of Settings → Connections → Services.)
 * **Listen to missile seeing in a match:** "Missile! 4 o'clock", "Missile launched!", "You're locked!". Tell us if they come late, are missing or are wrong.
 * **Speak for the real voice corpus:** use it normally for a few days and say "Alice ..." 20-30 times in a game; then `alice voice corpus label` (the unclear ones are played, y/n/m). Only then can the missed wake-up rate be measured.
 * **A real click or typing job in Opera, and one download-and-install job from start to finish:** give it to ALICE by voice or in writing; tell us if something goes wrong.

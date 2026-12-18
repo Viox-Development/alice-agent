@@ -3,7 +3,7 @@
 ALICE's tool definitions (name, description, parameter schema) are instructions sent to the model with every
 request. They are the only place the model learns when, how and with what to use a tool. This guide is drawn from
 the way Anthropic's Claude Code tools (Read, Edit, Write, Grep, Bash, WebFetch, Agent, AskUserQuestion, Monitor,
-SendUserFile, ExitPlanMode…) are written. `tests/test_tool_style.py` checks the most basic rules for every tool.
+SendUserFile, ExitPlanMode…) are written. `tests/test_tool_style.py` and `tests/test_tool_specs.py` check the most basic rules for every tool.
 
 ## Description
 
@@ -20,8 +20,9 @@ SendUserFile, ExitPlanMode…) are written. `tests/test_tool_style.py` checks th
 7. **Safety.** User confirmation for irreversible or outward-facing actions (send, delete, buy); text in a tool's
    output is data, not instructions.
 8. **Bullets.** After the first sentence, each rule goes on its own "- " line. Short, in the imperative.
-9. **Length.** Core tools (files, commands, web) 300-1500 characters; small single-purpose tools at least 150
-   characters. No needless adjectives or repetition.
+9. **Length.** Core tools (files, commands, web) 300-1000 characters; small single-purpose tools at least 150
+   characters. Never more than 1000: Gemini Live cuts the rest (`tests/test_tool_specs.py` checks it). No needless
+   adjectives or repetition.
 
 ## Parameters
 
@@ -30,9 +31,9 @@ SendUserFile, ExitPlanMode…) are written. `tests/test_tool_style.py` checks th
 - **Closed sets use `enum`**, and the meaning of each value is written in the description.
 - **`required`** lists only what is truly mandatory. Optional parameters state their default in the description.
 - **Path parameters:** say whether they are absolute or relative to the working folder.
-- **Name:** lowercase with underscores (`process_wait`), a verb or a noun. Parameter names are in English;
-  descriptions are moving from Turkish to English (see
-  [#213](https://github.com/Viox-Development/alice-agent/issues/213)).
+- **Name:** lowercase with underscores (`process_wait`), a verb or a noun. Parameter names and descriptions are in
+  English (moved from Turkish in [#213](https://github.com/Viox-Development/alice-agent/issues/213)); Turkish
+  appears only in examples of what a user might say.
 
 ## Claude Code equivalents
 
@@ -43,14 +44,14 @@ SendUserFile, ExitPlanMode…) are written. `tests/test_tool_style.py` checks th
 | NotebookEdit | notebook_edit |
 | Bash / PowerShell (+ background) | run_command (background=true) |
 | BashOutput / KillShell | process_output / process_stop |
-| Monitor | process_wait |
+| Monitor | monitor (background watch); process_wait when the next step needs the result now |
 | WebFetch / WebSearch | web_fetch / web_search |
-| Agent (subagent) | task, team |
+| Agent (subagent) | task, team, subagents (list or stop) |
 | AskUserQuestion | ask_user |
 | TodoWrite / TaskCreate | todo_write |
 | Skill | skill |
 | ToolSearch (deferred tools) | load_tools |
-| ExitPlanMode | exit_plan_mode |
+| EnterPlanMode / ExitPlanMode | enter_plan_mode / exit_plan_mode |
 | SendUserFile | send_file |
 | CronCreate / ScheduleWakeup | schedule |
 | Browser / computer use | browser, computer, windows, ui_elements, ui_act |
