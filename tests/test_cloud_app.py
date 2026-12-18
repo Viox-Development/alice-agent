@@ -663,3 +663,14 @@ def test_a_key_synced_into_the_account_env_works_without_a_core_restart(tmp_path
     finally:
         chats.close()
         monkeypatch.delenv("ALICE_E2E_TEST_KEY", raising=False)
+
+
+def test_the_cliproxy_provider_goes_to_the_accounts_own_proxy(tmp_path):
+    home = tmp_path / "acct"
+    (home / "cliproxy").mkdir(parents=True)
+    (home / "cliproxy" / "config.yaml").write_text('host: "127.0.0.1"\nport: 40123\n', encoding="utf-8")
+    cfg = cloud_chat.cloud_config(Config({"providers": {
+        "cliproxy": {"base_url": "http://127.0.0.1:8317/v1"},
+        "cliproxy-claude": {"base_url": "http://localhost:8317", "kind": "anthropic"}}}, home / "config.toml"))
+    assert cfg.data["providers"]["cliproxy"]["base_url"] == "http://127.0.0.1:40123/v1"
+    assert cfg.data["providers"]["cliproxy-claude"]["base_url"] == "http://127.0.0.1:40123"

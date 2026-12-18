@@ -43,7 +43,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from alice import hosts
 from alice import session as sess
@@ -156,6 +156,15 @@ def cloud_config(cfg: Config) -> Config:
     home = cfg.path.parent if cfg.path else None
     ports = _own_proxy_ports(home)
     providers = data.get("providers") or {}
+    if len(ports) == 1:
+        # The account's own CLIProxyAPI (alice/cloud_proxy.py) listens on its own port, not the PC default 8317: the
+        # cliproxy providers on loopback go there, also after the settings are read again (refresh_settings).
+        port = next(iter(ports))
+        for name, p in providers.items():
+            if (name == "cliproxy" or name.startswith("cliproxy-")) and isinstance(p, dict):
+                parts = urlsplit(str(p.get("base_url") or ""))
+                if parts.hostname in ("127.0.0.1", "localhost", "::1"):
+                    p["base_url"] = urlunsplit(("http", f"127.0.0.1:{port}", parts.path, "", ""))
     # Every provider with an address must point at the public internet or the account's own CLIProxyAPI, whoever named
     # it (the account's config.toml or the defaults); one without base_url uses its built-in public endpoint.
     data["providers"] = {name: p for name, p in providers.items()
