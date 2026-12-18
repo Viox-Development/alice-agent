@@ -259,6 +259,7 @@ def test_stop_cancels_a_tasks_wait_for_its_usage_limit(monkeypatch, workdir):
         api = state.chat.ctx.state["sessions"]
         sid, _ = api.start("big job", "Deploy", fork=False)
         assert _wait(lambda: state.resumer.planned(sid) > 0)
+        assert _idle(state, sid)
         row = api.linked()[0]
         assert "continues by itself at" in row["state"] and "model=" in row["state"]
         res = Session().run(state.chat.ctx, "stop", id=sid)
