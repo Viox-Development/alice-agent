@@ -246,12 +246,21 @@ chat_time() {  # last use of a chat: its stamp, or the folder's own time when it
 is_busy() { ! flock -n -x "$run_dir/active/$1.lock" true 2>/dev/null; }
 
 cg=/sys/fs/cgroup/user.slice/user-$ws_uid.slice/user@$ws_uid.service/$slice
+# Memory the workspaces really use: memory.current minus the inactive page cache (files read or written earlier,
+# which the kernel drops at once under pressure). Counting the cache made a few clones and builds look like a full
+# pool long after they ended, and every new command then waited.
 pool_mem() {
-  local f=${mem_file:-$cg/memory.current} cur
+  local f=${mem_file:-$cg/memory.current} cur stat inactive=0
   [[ -r $f ]] || die 'pool memory accounting unavailable'
   cur=$(<"$f")
   [[ $cur =~ ^[0-9]+$ ]] || die 'invalid pool memory reading'
-  echo "$cur"
+  stat="$(dirname "$f")/memory.stat"
+  if [[ -r $stat ]]; then
+    inactive=$(awk '$1 == "inactive_file" {print $2; exit}' "$stat")
+    [[ $inactive =~ ^[0-9]+$ ]] || inactive=0
+  fi
+  if ((inactive > cur)); then inactive=$cur; fi
+  echo "$((cur - inactive))"
 }
 
 busy_count() {  # workspaces other than $1 running commands

@@ -538,6 +538,15 @@ def test_helper_admission_waits_for_memory(helper):
     assert out == "ran\n" and "queued (sırada): workspace memory 10240 MB > 9216 MB" in err and "started after" in err
 
 
+
+@linux_only
+def test_helper_admission_ignores_reclaimable_page_cache(helper):
+    # 10 GB charged, but 7 GB of it is inactive file cache from earlier clones and builds: 3 GB really in use
+    helper.mem.write_text(str(10 * 1024 ** 3))
+    (helper.tmp / "memory.stat").write_text(f"anon 1000\nfile 5\ninactive_file {7 * 1024 ** 3}\n")
+    r = helper("exec", "acc1", "c1", "--", "echo", "ran")
+    assert r.returncode == 0 and r.stdout == "ran\n" and "queued" not in r.stderr
+
 @linux_only
 def test_helper_status_and_egress_rules(helper):
     assert helper("touch", "acc1", "c1").returncode == 0
