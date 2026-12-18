@@ -25,20 +25,36 @@ def started(result: str) -> tuple[str, str] | None:
     return (m.group(1), m.group(2)) if m else None
 
 
+def _waiting_note(api: Any, new_sid: str) -> str:
+    """A task of this chat still waits for its usage limit and will wake up by itself: if the new task took its work
+    over, two would work on the same thing (#1225). The model is told which, so it can stop the old one."""
+    try:
+        rows = api.linked()
+    except Exception:  # noqa: BLE001 - a fake or an old API: no note
+        return ""
+    waiting = [r for r in rows if r.get("id") != new_sid and "usage limit" in str(r.get("state") or "")
+               and "continues by itself" in str(r.get("state") or "")]
+    if not waiting:
+        return ""
+    names = ", ".join(f"{r['id']} ('{r.get('title') or ''}')" for r in waiting)
+    return (f" Note: {names} still waits for its usage limit and resumes by itself. If this new task does its work, "
+            "stop it (action=stop) so they don't both work on it.")
+
+
 class Session(Tool):
     name = "session"
     description = (
         "Starts a job as a TASK: it runs in its own conversation, the user follows it in Tasks, and its result comes "
         "back here as a '[Session finished] ...' message.\n"
         "- Use it for jobs of several steps or that take a while (research, a document or site, code changes, going "
-        "through files or mails) and whenever the user says 'hallet', 'arkada yap', 'do it in the background'. Start "
-        "it, say in one line that it runs as a task, stay free for the user.\n"
+        "through files or mails) and when the user says 'hallet', 'arkada yap', 'do it in the background'. Start "
+        "it, say in one line it runs as a task, stay free for the user.\n"
         "- Not for quick things you answer now, nor a small job whose result you need this turn (task). A big job "
         "split among parallel agents with review: team.\n"
         "action=start: prompt (complete: what, where, what is true when done), title; fork=true also gives it this "
-        "conversation. handoff: hand off unfinished work with the remaining plan when the talk moves on. list: your "
-        "sessions and their status. message: more instructions to session id (a finished one resumes). stop: stop a "
-        "stuck session before taking its work over.")
+        "conversation. handoff: unfinished work with the remaining plan when the talk moves on. list: your "
+        "sessions and their status. message: more to session id (a finished or stopped one resumes; after a limit "
+        "or a model switch, resume it with model=, no new task). stop: a stuck one or one waiting for a limit.")
     parameters = obj({
         "action": {"type": "string", "enum": ["start", "handoff", "list", "message", "stop"], "description": "What to do."},
         "prompt": {"type": "string", "description": "start/handoff/message: the task or instruction text."},
@@ -46,7 +62,10 @@ class Session(Tool):
         "fork": {"type": "boolean", "description": "start: give this conversation's history to the new conversation. "
                                                    "Default false."},
         "id": {"type": "string", "description": "message/stop: session id (from the list output)."},
-        "model": {"type": "string", "description": "start/handoff: the task's model. Prefer small, medium or large: a "
+        "model": {"type": "string", "description": "start/handoff: the task's model. message: resume the task with "
+                                                   "this model instead of its own, keeping its id and conversation "
+                                                   "('mine': the model this chat uses now, e.g. after the user switched "
+                                                   "it and said continue). Prefer small, medium or large: a "
                                                    "model of your own family, small for mechanical work, medium for "
                                                    "ordinary code and writing, large for hard design, debugging or "
                                                    "review. auto (best for the job in any family) or provider:model "
@@ -85,7 +104,8 @@ class Session(Tool):
         if action == "message":
             if not id or not prompt:
                 raise ToolError("message needs id and prompt")
-            err = api.message(id, prompt)
+            # an API from before #1225 (tests' fakes) takes no model
+            err = api.message(id, prompt, model=model.strip()) if model.strip() else api.message(id, prompt)
             if err:
                 raise ToolError(err)
             how = str(getattr(api, "last_send", "") or "")
@@ -99,6 +119,9 @@ class Session(Tool):
             err = stop(id)
             if err:
                 raise ToolError(err)
+            note = str(getattr(api, "last_stop", "") or "")
+            if note:
+                return ToolResult(f"Session {id}: {note}.")
             return ToolResult(f"Session {id} is stopping (its own Stop button). Nothing from it is reported here.")
         if action not in ("start", "handoff"):
             raise ToolError(f"unknown action: {action}")
@@ -127,7 +150,7 @@ class Session(Tool):
         tail += (" Now tell the user in one short, natural line what you started and that you'll let them know when "
                  "it's ready (not the task's id); then end your turn, or answer anything else they asked.")
         how = f" Set up: {'; '.join(setup)}." if setup else ""
-        return ToolResult(f"{START_HEAD}{sid} ('{title}'). It shows in the sidebar.{how}{tail}")
+        return ToolResult(f"{START_HEAD}{sid} ('{title}'). It shows in the sidebar.{how}{tail}{_waiting_note(api, sid)}")
 
 
 TOOLS: list[Tool] = [Session()]

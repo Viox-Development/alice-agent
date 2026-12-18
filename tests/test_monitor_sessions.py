@@ -220,3 +220,109 @@ def test_session_tool_stop_and_message_reply(workdir):
         Session().run(ctx, "stop", id="s2")
     with pytest.raises(ToolError, match="needs id"):
         Session().run(ctx, "stop")
+
+
+def _limit_app(monkeypatch, workdir, release: threading.Event, prompts: list[tuple[str, str]]):
+    """A task whose first turn stops at a short usage limit; later turns record (prompt, model) and wait for release."""
+    reset = time.time() + 3600
+
+    def fake_turn(self, prompt, images=None, max_steps=None):
+        if prompt.startswith("[Session finished]"):
+            return "ok"
+        self.messages.append({"role": "user", "content": prompt})
+        if prompt == "big job":
+            self.halt_reason, self.limit_reset = "limit", reset
+            return "usage limit"
+        self.halt_reason = ""
+        prompts.append((prompt, self.router.model_for("brain")))
+        while not release.is_set() and not self.cancel.is_set():
+            time.sleep(0.02)
+        return "done"
+
+    return _app(monkeypatch, workdir, fake_turn), reset
+
+
+def test_stop_cancels_a_tasks_wait_for_its_usage_limit(monkeypatch, workdir):
+    """#1225: a task waiting for its limit isn't running, but stop must still cancel its automatic resume, or it wakes
+    up later and works next to whoever took its work over."""
+    from alice.tools.sessions import Session
+
+    release, prompts = threading.Event(), []
+    state, reset = _limit_app(monkeypatch, workdir, release, prompts)
+    try:
+        api = state.chat.ctx.state["sessions"]
+        sid, _ = api.start("big job", "Deploy", fork=False)
+        assert _wait(lambda: state.resumer.planned(sid) > 0)
+        row = api.linked()[0]
+        assert "continues by itself at" in row["state"] and "model=" in row["state"]
+        res = Session().run(state.chat.ctx, "stop", id=sid)
+        assert "automatic resume is cancelled" in res.text
+        assert state.resumer.planned(sid) == 0
+        assert api.state_of(sid) == "stopped by hand"
+        assert "not running" in api.stop(sid)  # nothing left to cancel
+    finally:
+        release.set()
+        state.shutdown()
+
+
+def test_a_new_task_is_told_about_an_old_one_waiting_for_its_limit(monkeypatch, workdir):
+    from alice.tools.sessions import Session
+
+    release, prompts = threading.Event(), []
+    state, _reset = _limit_app(monkeypatch, workdir, release, prompts)
+    try:
+        api = state.chat.ctx.state["sessions"]
+        sid, _ = api.start("big job", "Deploy", fork=False)
+        assert _wait(lambda: state.resumer.planned(sid) > 0)
+        text = Session().run(state.chat.ctx, "start", prompt="the deploy again", title="Deploy 2").text
+        assert f"{sid} ('Deploy') still waits for its usage limit" in text and "action=stop" in text
+    finally:
+        release.set()
+        state.shutdown()
+
+
+def test_resume_a_stopped_task_with_another_model_keeps_one_task(monkeypatch, workdir):
+    """#1225: stop on quota, pick another model, resume twice in quick succession: one task, one running turn, the
+    same history, the picked model honored."""
+    from alice.tools.sessions import Session
+
+    release, prompts = threading.Event(), []
+    state, _reset = _limit_app(monkeypatch, workdir, release, prompts)
+    try:
+        api = state.chat.ctx.state["sessions"]
+        sid, _ = api.start("big job", "Deploy", fork=False)
+        assert _wait(lambda: state.resumer.planned(sid) > 0)
+        res = Session().run(state.chat.ctx, "message", id=sid, prompt="continue", model="b:m2")
+        assert "started a new turn with model b:m2 in the same task" in res.text
+        assert state.resumer.planned(sid) == 0  # the wait is over: it won't wake up a second time
+        assert _wait(lambda: len(prompts) == 1)
+        assert prompts[0] == ("continue", "b:m2")
+        # a second resume right after: it joins the running turn, no second task and no second turn
+        with pytest.raises(ToolError, match="can't change in the middle of a turn"):
+            Session().run(state.chat.ctx, "message", id=sid, prompt="continue", model="b:m2")
+        assert [r["id"] for r in api.linked()] == [sid]
+        chat = state.find_chat(sid)
+        assert chat.router.role_overrides["brain"] == ["b:m2"]
+        assert [m["content"] for m in chat.agent.messages if m.get("role") == "user"][:2] == ["big job", "continue"]
+        assert len(prompts) == 1
+    finally:
+        release.set()
+        state.shutdown()
+
+
+def test_resume_with_model_mine_and_unknown_models(monkeypatch, workdir):
+    release, prompts = threading.Event(), []
+    state, _reset = _limit_app(monkeypatch, workdir, release, prompts)
+    try:
+        api = state.chat.ctx.state["sessions"]
+        sid, _ = api.start("big job", "Deploy", fork=False)
+        assert _wait(lambda: state.resumer.planned(sid) > 0)
+        assert "no model 'nope:x'" in api.message(sid, "continue", model="nope:x")
+        assert state.resumer.planned(sid) > 0  # a refused switch leaves the wait as it was
+        state.chat.router.role_overrides["brain"] = ["b:astra"]  # the user switched this chat's model
+        assert api.message(sid, "continue", model="mine") == ""
+        assert _wait(lambda: len(prompts) == 1)
+        assert prompts[0] == ("continue", "b:astra")
+    finally:
+        release.set()
+        state.shutdown()

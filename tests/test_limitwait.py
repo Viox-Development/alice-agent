@@ -199,6 +199,43 @@ def test_the_app_plans_a_resume_and_a_user_message_cancels_it(workdir, monkeypat
         state.send("never mind, do this instead")
         assert state.resumer.planned(sid) == 0
         card = next(c for c in work.feed_for(sid) if c.get("kind") == "resume")
-        assert card.get("answer") == "Cancelled"  # the card no longer offers its buttons
+        # the card no longer offers its buttons, and says the user went on themselves: they never pressed Cancel (#1225)
+        assert card.get("answer") == "Continued with your message"
+    finally:
+        state.shutdown()
+
+
+def test_turns_that_hit_the_limit_again_keep_one_card(workdir, monkeypatch):
+    """#1225: the same usage-limit card came five times within a second; one stop has one card, moved in place."""
+    from alice.agent import Agent
+    from alice.app.server import AppState
+    from tests.conftest import make_config
+
+    resets = [time.time() + 3600, time.time() + 3700]
+
+    def fake_turn(self, prompt, images=None, max_steps=None):
+        self.halt_reason, self.limit_reset = "limit", resets[0] if prompt == "one" else resets[1]
+        return "x"
+
+    monkeypatch.setattr(Agent, "run_turn", fake_turn)
+    state = AppState(make_config({"brain": ["a:m"], "fast": ["a:m"]}), workdir, "auto", provider_factory=lambda pc: None)
+    try:
+        from alice import work
+
+        sid = state.chat.sid
+        state.send("one")
+        end = time.time() + 10
+        while not any(c.get("kind") == "resume" for c in work.feed_for(sid)) and time.time() < end:
+            time.sleep(0.05)
+        while state.chat.busy and time.time() < end:
+            time.sleep(0.05)
+        state.send("[Session finished] 'x' (y): a task's report", background=True)  # it hits the limit again
+        moved = int(resets[1] + limitwait.MARGIN)
+        while not any(c.get("at") == moved for c in work.feed_for(sid)) and time.time() < end:
+            time.sleep(0.05)
+        cards = [c for c in work.feed_for(sid) if c.get("kind") == "resume"]
+        assert len(cards) == 1 and cards[0]["at"] == int(resets[1] + limitwait.MARGIN)
+        assert state.resume_answer(sid, "cancel")
+        assert work.feed_for(sid)[-1].get("answer") == "Cancelled"  # its own Cancel button still says Cancelled
     finally:
         state.shutdown()

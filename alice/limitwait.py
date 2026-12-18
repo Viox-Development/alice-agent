@@ -127,7 +127,7 @@ class Resumer:
     def __init__(self, send: Callable[[str, str], bool], busy: Callable[[str], bool] = lambda sid: False,
                  path: Path | None = None, tick: float = TICK,
                  on_done: Callable[[str, str], None] = lambda sid, how: None):
-        """on_done(sid, how): the plan ended ("continued", "cancelled"); the app updates the chat's card."""
+        """on_done(sid, how): the plan ended ("continued", "cancelled", "taken_over"); the app updates the chat's card."""
         self.send, self.busy, self.tick, self.on_done = send, busy, tick, on_done
         self.path = path or _path()
         self._lock = threading.Lock()
@@ -171,10 +171,12 @@ class Resumer:
                 self._save(data)
         return gone
 
-    def cancel(self, sid: str) -> bool:
+    def cancel(self, sid: str, how: str = "cancelled") -> bool:
+        """Drop the plan. how: what the card says it ended with ("cancelled" by its button or a stop,
+        "taken_over" when the user wrote to the chat themselves)."""
         gone = self._drop(sid)
         if gone:
-            self.on_done(sid, "cancelled")
+            self.on_done(sid, how)
         return gone
 
     def _run(self, sid: str) -> bool:

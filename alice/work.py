@@ -262,6 +262,18 @@ def card(cid: str) -> dict[str, Any] | None:
     return next((r for r in _load("feed.json") if r.get("id") == cid), None)
 
 
+def update_card(cid: str, data: dict[str, Any]) -> dict[str, Any] | None:
+    """Change an open card's data in place (the same id, so the chat redraws it instead of adding another)."""
+    with _lock:
+        rows = _load("feed.json")
+        row = next((r for r in rows if r.get("id") == cid), None)
+        if row is None:
+            return None
+        row.update(data)
+        _save("feed.json", rows)
+        return row
+
+
 def answer_card(cid: str, choice: str) -> dict[str, Any] | None:
     with _lock:
         rows = _load("feed.json")
