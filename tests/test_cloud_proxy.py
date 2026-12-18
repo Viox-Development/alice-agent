@@ -127,7 +127,8 @@ def test_the_accounts_cliproxy_providers_point_at_its_port(tmp_path):
     assert prov["cliproxy-far"].base_url == "https://proxy.example.com/v1"
 
 
-def test_check_installs_once_and_starts_the_proxy(tmp_path):
+def test_check_installs_once_and_starts_the_proxy(tmp_path, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "secret-of-the-account")
     p = make(tmp_path)
     p.prepare(cfg())
     p.check()
@@ -139,6 +140,7 @@ def test_check_installs_once_and_starts_the_proxy(tmp_path):
     cmd = p.spawned[0].cmd
     assert cmd[0] == str(p.binary()) and cmd[1:] == ["-config", str(p.config_path)]
     assert p.spawned[0].env["MANAGEMENT_PASSWORD"] == p.keys()["management_key"]
+    assert "GEMINI_API_KEY" not in p.spawned[0].env  # the proxy never gets the account's other keys
     p.check()
     assert len(p.spawned) == 1  # running: left alone
     p2 = make(tmp_path / "other", bin_root=p.bin_root)

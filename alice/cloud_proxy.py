@@ -45,6 +45,8 @@ LOG_MAX = 2_000_000  # bytes of cliproxy.log before it is rotated
 LOOK = 5.0  # seconds between two looks at the process
 PORT_RX = re.compile(r"(?m)^port:\s*(\d{1,5})\s*$")  # the same line alice/account/cloud_chat.py reads
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
+PROXY_ENV = ("PATH", "LANG", "LC_ALL", "TZ", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTPS_PROXY", "HTTP_PROXY",
+             "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "SYSTEMROOT")  # what the proxy inherits
 
 
 def _private_dir(path: Path) -> None:
@@ -222,7 +224,9 @@ class AccountProxy:
             self._install(exe.parent)
         _private_dir(self.auths)
         self._rotate()
-        env = dict(os.environ)
+        # Only what the program needs: never the account's provider keys (.env) or anything else the core holds.
+        env = {k: os.environ[k] for k in PROXY_ENV if k in os.environ}
+        env["HOME"] = str(self.dir)
         env["MANAGEMENT_PASSWORD"] = self.keys()["management_key"]
         with self._lock:
             if self._stop.is_set():  # the core ended while the download ran
@@ -340,7 +344,11 @@ class AccountProxy:
         try:
             if log.stat().st_size <= LOG_MAX:
                 return
-            shutil.copyfile(log, log.with_suffix(".log.1"))
+            old = log.with_suffix(".log.1")
+            old.unlink(missing_ok=True)
+            fd = os.open(old, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as dst, open(log, "rb") as src:
+                shutil.copyfileobj(src, dst)
             with open(log, "r+b") as f:
                 f.truncate(0)
         except OSError:
