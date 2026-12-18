@@ -1366,19 +1366,20 @@ function dTeamPage(r) {
   const row = $("#tpOvMetaRow");
   row.replaceChildren(dMeta(r.meta[0], D_RING[r.kind]));
   const n = (p.members || []).length;
-  if (n) row.appendChild(dMeta(_("{n} agents", { n })));
+  if (n) row.appendChild(dMeta(wvTeamLine(p.members)));
   if (p.updated) row.appendChild(dMeta(_("updated {ago}", { ago: dAgo(p.updated) })));
   $("#tpOvBody").textContent = p.goal || "";
   const steps = $("#tpSteps");
   steps.replaceChildren();
   const box = $("#tpStepsBox");
   for (const b of box.querySelectorAll(".d-steps-more")) b.remove();
-  for (const m of p.members || []) {
+  const { live, ended } = wvTeamGroups(p.members);
+  for (const m of [...live, ...ended]) {  // the ones still in play first; ended ones say why they ended (#1223)
     const li = dClone("tplStepLi");
     const t = li.querySelector(".text-footnote");
-    const st = { done: _("Done"), stopped: _("Stopped"), running: _("Working"), failed: _("Failed"), review: _("Ready for review") }[m.status]
-      || PROJ_ST[m.status] || m.status;
-    if (t) t.textContent = [m.name || m.role || _("Agent"), st, m.task || ""].filter(Boolean).join(" · ");
+    const st = wvAgentEnd(m) || { running: _("Working"), review: _("Ready for review") }[m.status] || PROJ_ST[m.status] || m.status;
+    if (t) t.textContent = [m.name || m.role || _("Agent"), wvAgentModel(m), st, m.task || ""].filter(Boolean).join(" · ");
+    if (wvAgentEnded(m)) li.style.opacity = ".62";
     const res = li.querySelector('[data-part="step-result"]');
     if (res) res.remove();
     for (const sr of li.querySelectorAll(".sr-only")) sr.textContent = t ? t.textContent : "";

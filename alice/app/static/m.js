@@ -1266,8 +1266,9 @@ async function drawProjects() {
     if (mem.length && p.status !== "done") { const bar = el("div", "bar"); const i = el("i"); i.style.width = Math.round(100 * done / mem.length) + "%"; bar.appendChild(i); card.appendChild(bar); }
     const meta = el("div", "meta");
     const avs = el("span", "avs");
-    for (const m of mem.slice(0, 5)) { const a = el("i", "", m.name[0].toUpperCase()); a.style.background = colorOf(m.name); avs.appendChild(a); }
-    meta.append(avs, el("span", "", mem.length ? _("{done}/{total} jobs approved", { done: done, total: mem.length }) : _("no agents")), el("span", "", "· " + rel(p.updated || p.created)));
+    for (const m of wvTeamGroups(mem).live.slice(0, 5)) { const a = el("i", "", m.name[0].toUpperCase()); a.style.background = colorOf(m.name); avs.appendChild(a); }
+    // who is at work now, not every agent the project ever made (#1223)
+    meta.append(avs, el("span", "", wvTeamLine(mem) || _("no agents")), el("span", "", "· " + rel(p.updated || p.created)));
     card.appendChild(meta);
     card.addEventListener("click", (e) => { if (!e.target.closest(".ask")) { haptic(); openProject(p); } });
     body.appendChild(card);
@@ -1339,16 +1340,28 @@ function openProject(p) {
       lead.append(la, ll);
       lead.addEventListener("click", () => openMember(p, { name: "alice", status: d.lead && d.lead.status, task: _("Lead") }));
       body.appendChild(lead);
-      for (const m of d.members || []) {
-        const r = el("button", "mem");
+      const memRow = (m, host) => {
+        const ended = wvAgentEnded(m);
+        const r = el("button", "mem" + (ended ? " ended" : ""));
         const a = el("span", "av", m.name[0].toUpperCase());
         a.style.background = colorOf(m.name);
         a.appendChild(el("i", "dot s-" + m.status));
         const l = el("span", "l");
-        l.append(el("b", "", m.name), el("small", "", m.last || m.task || ""));
-        r.append(a, l, el("span", "s s-" + m.status, MST[m.status] || m.status));
+        const model = wvAgentModel(m);
+        l.append(el("b", "", model ? `${m.name} · ${model}` : m.name), el("small", "", ended ? m.task || "" : m.last || m.task || ""));
+        r.append(a, l, el("span", "s s-" + m.status, ended ? wvAgentEnd(m) : MST[m.status] || m.status));
         r.addEventListener("click", () => { haptic(); openMember(p, m); });
-        body.appendChild(r);
+        host.appendChild(r);
+      };
+      const groups = wvTeamGroups(d.members);
+      for (const m of groups.live) memRow(m, body);
+      if (groups.ended.length) {  // ended agents fold away: they no longer run a model
+        const fold = el("details", "mem-ended");
+        fold.open = !!entry.endedOpen;
+        fold.addEventListener("toggle", () => { entry.endedOpen = fold.open; });
+        fold.appendChild(el("summary", "lbl", _("Ended ({n})", { n: groups.ended.length })));
+        for (const m of groups.ended) memRow(m, fold);
+        body.appendChild(fold);
       }
       const acts = el("div", "btns");
       if (d.active) acts.appendChild(btn("btn d", _("Stop"), async () => { if (await confirmSheet(_("Stop the project?"), _("The running agents stop; you can resume them later."), _("Stop"), true)) projAct(p.id, "stop", ""); }));

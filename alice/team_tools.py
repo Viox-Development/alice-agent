@@ -362,6 +362,9 @@ class LeadAssign(Tool):
         "after": {"type": "array", "items": {"type": "string"},
                   "description": "Start when these agents are approved (e.g. tests after the backend)."},
         "max_steps": {"type": "integer", "description": "At most this many tool steps. Default 60."},
+        "replaces": {"type": "string", "description": "To give an agent's job to a new one (another model, a fresh "
+                                                      "start): that agent's name. It stops and does not resume; "
+                                                      "agents waiting for it wait for the new one."},
     }, ["name", "task"])
     risk = READ
 
@@ -369,12 +372,13 @@ class LeadAssign(Tool):
         self.team = team
 
     def summary(self, args: dict[str, Any]) -> str:
-        return f"{args.get('name')}: {str(args.get('task', ''))[:110]}"
+        return f"{args.get('name')}: {str(args.get('task', ''))[:110]}" + (f" (replaces {args['replaces']})" if args.get("replaces") else "")
 
     def run(self, ctx: ToolContext, **spec: Any) -> ToolResult:
         m = self.team.add_member(spec)
         when = f"; starts when {', '.join(m.after)} is approved" if m.status == "queued" and m.after else ""
-        return ToolResult(f"{m.name} eklendi ({m.status}{when})")
+        took = f"; {m.replaces} stopped, its job is {m.name}'s now" if m.replaces else ""
+        return ToolResult(f"{m.name} eklendi ({m.status}{when}{took})")
 
 
 class LeadReview(Tool):

@@ -3233,10 +3233,12 @@ class AppState:
 
     @staticmethod
     def _project_row(t) -> dict[str, Any]:
+        from alice.team_store import ROW_FIELDS
+
         return {"id": t.id, "title": t.title, "goal": t.goal, "created": t.created, "updated": time.time(),
                 "origin": t.origin, "cwd": str(t.cwd), "active": t.active(), "status": t.status(),
                 "questions": sum(1 for q in t.questions if not q.get("answer")),
-                "members": [{"name": m.name, "status": m.status} for m in t.members.values()]}
+                "members": [{k: getattr(m, k) for k in ROW_FIELDS} for m in list(t.members.values())]}
 
     def project_detail(self, pid: str, member: str = "") -> dict[str, Any]:
         team = self.get_team(pid)

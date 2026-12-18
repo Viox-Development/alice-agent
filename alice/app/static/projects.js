@@ -136,7 +136,7 @@ function drawProjects() {
   if (!rows.length) { nav.appendChild(el("div", "side-empty small", _("No projects yet"))); return; }
   for (const p of rows.slice(0, 30)) {
     const b = el("button", "proj-row" + (S.proj && S.proj.id === p.id ? " active" : ""));
-    b.title = `${p.goal || p.title}\n${PROJ_ST[p.status] || p.status} · ${_("{n} agents", { n: (p.members || []).length })}`;
+    b.title = `${p.goal || p.title}\n${PROJ_ST[p.status] || p.status} · ${wvTeamLine(p.members) || _("no agents yet")}`;
     b.append(el("i", "dot st-" + p.status), el("span", "pt", p.title || _("(untitled)")));
     const rev = (p.members || []).filter((m) => m.status === "review").length;
     if (p.questions) b.appendChild(el("span", "badge ask", "?"));
@@ -398,9 +398,10 @@ function renderProject() {
   list.appendChild(lh);
   const lead = { name: "alice", status: d.lead.state, task: d.status === "planning" ? _("Planning the work and setting up the agents") : _("Plans, leads, reviews"),
     model: d.lead.model, last: d.lead.last };
-  const section = (key, title, items, cls) => {
+  // ended agents are folded until opened once: they no longer run a model (#1223)
+  const section = (key, title, items, cls, folded) => {
     if (!items.length) return;
-    const closed = !!ui.closed[key];
+    const closed = key in ui.closed ? !!ui.closed[key] : !!folded;
     const sh = el("button", "th-sec" + (cls ? " " + cls : "") + (closed ? " closed" : ""));
     sh.append(svg(IC.chev, "chev"), el("span", "", title), el("small", "", String(items.length)));
     sh.addEventListener("click", () => { ui.closed[key] = !closed; projUI({ closed: ui.closed }); renderProject(); });
@@ -418,8 +419,7 @@ function renderProject() {
   section("review", _("Awaiting review"), by(["review"]), "rev");
   section("running", _("Working"), by(["running", "waiting"]));
   section("queued", _("Queued"), by(["queued"]));
-  section("done", _("Done"), by(["done"]), "ok");
-  section("failed", _("Stopped / failed"), by(["stopped", "failed"]), "err");
+  section("ended", _("Ended"), wvTeamGroups(d.members).ended.map((m) => threadItem(m)), "", true);
   const grip = el("div", "pv-grip"); grip.title = _("Drag: list width");
   grip.addEventListener("pointerdown", (e) => {
     if (ui.rail) return;
@@ -462,7 +462,7 @@ function usageText(u) {
 }
 // Project screen preferences (list width, collapsed groups) are remembered in this browser.
 function projUI(patch) {
-  let ui = { w: 288, rail: false, closed: { done: false } };
+  let ui = { w: 288, rail: false, closed: {} };
   try { ui = { ...ui, ...JSON.parse(localStorage.getItem("alice.projUI") || "{}") }; } catch {}
   if (patch) { ui = { ...ui, ...patch }; try { localStorage.setItem("alice.projUI", JSON.stringify(ui)); } catch {} }
   return ui;
@@ -492,16 +492,21 @@ function navItem(key, title, sub, icon, count) {
 }
 function threadItem(m, isLead) {
   const pr = S.proj;
-  const b = el("button", "th" + (pr.sel === m.name ? " sel" : "") + (isLead ? " lead" : ""));
+  const ended = !isLead && wvAgentEnded(m);
+  const b = el("button", "th" + (pr.sel === m.name ? " sel" : "") + (isLead ? " lead" : "") + (ended ? " ended" : ""));
   const st = isLead ? (m.status === "running" ? "running" : m.status === "done" ? "done" : "idle") : m.status;
-  b.title = isLead ? _("Alice · lead") : m.name;
+  const model = isLead ? "" : wvAgentModel(m);
+  b.title = isLead ? _("Alice · lead") : [m.name, model].filter(Boolean).join(" · ");
   const tx = el("div", "th-tx");
   const top = el("div", "th-top");
-  top.append(el("b", "", isLead ? "Alice" : m.name), el("small", "st-" + st, TEAM_ST[st] || st));
+  top.appendChild(el("b", "", isLead ? "Alice" : m.name));
+  if (model) top.appendChild(el("small", "th-model", model));  // the model at a glance: it is what the agent costs
+  top.appendChild(el("small", "st-" + st, ended ? wvAgentEnd(m) : TEAM_ST[st] || st));
   tx.appendChild(top);
   // One line: what it is doing while working, what it waits for while waiting; otherwise its task.
   let line;
-  if (m.status === "queued" && m.after && m.after.length) line = _("starts when {names} finish", { names: m.after.join(", ") });
+  if (ended) line = m.task || "";
+  else if (m.status === "queued" && m.after && m.after.length) line = _("starts when {names} finish", { names: m.after.join(", ") });
   else if (m.status === "asking" && m.question) line = m.question;
   else if (m.council_running) line = m.council && m.council.state === "running" ? councilLine(m.council) : _("The council is meeting");
   else if (m.status === "review" && m.council && m.council.decision) line = _("Council: {decision}", { decision: DEC_TR[m.council.decision] || m.council.decision });

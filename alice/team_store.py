@@ -11,6 +11,11 @@ from typing import Any
 from alice.tools.base import ToolError
 
 
+# What a project list row keeps of each agent: enough for the screens to count who works now, name each agent's model and
+# say why an ended one ended (#1223).
+ROW_FIELDS = ("name", "status", "model", "picked", "replaces", "replaced_by")
+
+
 def projects_dir() -> Path:
     from alice.config import alice_home
 
@@ -78,9 +83,15 @@ def list_projects() -> list[dict[str, Any]]:
                     "origin": data.get("origin", "alice"), "cwd": data.get("cwd", ""),
                     "status": status if status in ("done", "stopped") else "stopped",
                     "questions": sum(1 for q in questions if not q.get("answer")),
-                    "members": [{"name": m.get("name"), "status": m.get("status")} for m in members]})
+                    "members": [_member_row(m) for m in members]})
         _list_cache[str(f)] = (sig, dict(out[-1]))
     return sorted(out, key=lambda x: -_stamp(x.get("updated") or x.get("created")))
+
+
+def _member_row(m: dict[str, Any]) -> dict[str, Any]:
+    """An agent as a list row; a project saved before #1223 has no model fields: they read as empty."""
+    return {"name": m.get("name"), "status": m.get("status"),
+            **{k: str(m.get(k) or "") for k in ROW_FIELDS if k not in ("name", "status")}}
 
 
 def _list(value: Any) -> list[Any]:

@@ -869,13 +869,12 @@ function ldProjectPage(r, host) {
   const state = { needs: "needs", err: "stopped", ready: "review", off: "paused", run: "run" }[r.kind] || "idle";
   const n = (p.members || []).length;
   const kicker = [_("Team"), p.updated ? _("updated {ago}", { ago: dAgo(p.updated) }) : ""].filter(Boolean).join(" · ");
-  const line = [ldLabel(state), n ? _("{n} agents", { n }) : ""].filter(Boolean).join(" · ");
+  const line = [ldLabel(state), n ? wvTeamLine(p.members) : ""].filter(Boolean).join(" · ");
   host.appendChild(ldIn(ldHead(kicker, r.title, state, line, wvSummary(p.goal || "", 260)), 1));
   host.appendChild(ldIn(ldActs([ldBtn(_("Open the team"), "is-sm", () => { closeTaskPage(); openProject(p.id); })]), 2));
   if (n) {
     const st = (s) => ({ done: "done", stopped: "error", failed: "error", running: "doing", review: "done" }[s] || "");
-    const steps = p.members.map((m) => ({ text: [m.name || m.role || _("Agent"), m.task || ""].filter(Boolean).join(" · "), state: st(m.status) }));
-    host.appendChild(ldSection(_("The team"), ldTimeline(steps, true, null), 3));
+    host.appendChild(ldSection(_("The team"), ldTimeline(wvTeamSteps(p.members, st), true, null), 3));
   }
   if (p.summary || p.result) host.appendChild(ldSection(_("The answer"), ldAnswer(p.summary || p.result), 4));
 }

@@ -248,7 +248,8 @@ def test_project_is_saved_loaded_and_resumed(workdir):
     team.save()
     rows = list_projects()
     assert rows[0]["id"] == team.id and rows[0]["title"] == "Kaydedilen hedef"
-    assert rows[0]["members"] == [{"name": "backend", "status": "review"}]
+    assert rows[0]["members"] == [{"name": "backend", "status": "review", "model": "auto",
+                                   "picked": team.members["backend"].picked, "replaces": "", "replaced_by": ""}]
 
     # app reopened: the project is loaded from disk (stopped), conversation and diff are kept, resumes with a message
     loaded = Team.load(team.id, ctx)

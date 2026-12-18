@@ -258,6 +258,8 @@ textarea.field { resize: none; min-height: 110px; line-height: 1.45; }
 .mem .s.s-review, .mem .s.s-asking { color: var(--warn); font-weight: 600; }
 .mem .s.s-running { color: var(--accent); }
 .mem .s.s-done { color: var(--ok); }
+.mem.ended { opacity: .62; }
+.mem-ended > summary { cursor: pointer; list-style: none; }
 .goal { color: var(--muted); font-size: 14px; line-height: 1.45; margin: 0 2px 4px; }
 .review { margin-top: 12px; border: 1px solid color-mix(in srgb, var(--warn) 30%, var(--line)); border-radius: 14px; padding: 12px; background: color-mix(in srgb, var(--warn) 6%, var(--card)); }
 .review p { margin: 0 0 10px; font-size: 14px; }

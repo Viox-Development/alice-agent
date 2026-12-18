@@ -168,6 +168,8 @@ class Member:
     resume_note: str = ""  # note to give the agent on its next resume
     picked: str = ""  # with auto selection: "tasarım · glm-5.3"
     stop_requested: bool = False  # the agent was asked to stop before it was set up: it checks this on start and stops
+    replaces: str = ""  # the agent this one took over from (a model switch or a fresh start), shown as one line (#1223)
+    replaced_by: str = ""  # the agent that took over this one's job: this one has ended and does not resume
 
     def snapshot(self) -> dict[str, Any]:
         now = self.ended or time.time()
@@ -177,7 +179,8 @@ class Member:
                 "constraints": self.constraints, "after": self.after, "question": self.question,
                 "reviews": self.reviews, "limit_hit": self.limit_hit, "council_running": self.council_running,
                 "council": _council_brief(self.councils[-1]) if self.councils else None,
-                "councils_n": len(self.councils), "secs": int(now - self.started) if self.started else 0}
+                "councils_n": len(self.councils), "secs": int(now - self.started) if self.started else 0,
+                "replaces": self.replaces, "replaced_by": self.replaced_by}
 
     def messages(self) -> list[dict[str, Any]]:
         """Conversation without the system prompt: from the live agent or from disk."""
@@ -541,13 +544,39 @@ class Team:
         if bad:
             raise ToolError(_("{name}: unknown agent in after: {bad} (add them first)", name=name, bad=", ".join(bad)))
         scope = [str(s) for s in spec.get("scope") or [] if str(s).strip()]
+        replaces = str(spec.get("replaces") or "").strip().lower()
+        if replaces and replaces not in self.members:
+            raise ToolError(_("{name}: unknown agent in replaces: {old}", name=name, old=replaces))
+        if replaces and self.members[replaces].replaced_by:
+            raise ToolError(_("{name}: {old} was already replaced by {new}", name=name, old=replaces,
+                              new=self.members[replaces].replaced_by))
         m = Member(name=name, task=task, constraints=str(spec.get("constraints") or "").strip(), scope=scope,
                    model=model, thinking=think, isolation=iso, after=after,
-                   max_steps=max(5, min(int(spec.get("max_steps") or 60), 200)))
+                   max_steps=max(5, min(int(spec.get("max_steps") or 60), 200)), replaces=replaces)
         m.cwd = self._workdir(m)
         self.members[name] = m
         self.inbox[name] = []
+        if replaces:
+            self._retire(self.members[replaces], m)
         return m
+
+    def _retire(self, old: Member, new: Member) -> None:
+        """new takes over old's job (#1223): old stops for good and does not resume with the project, and agents that
+        waited for old wait for new. The screens show old under the ended ones, with "replaced by new"."""
+        old.replaced_by = new.name
+        old.resume_wanted = False
+        if old.status in ("queued", "review"):
+            old.status = "stopped"
+            old.ended = old.ended or time.time()
+        if old.status in ACTIVE:
+            old.stop_requested = True
+            old.recovering = False
+            if old.agent is not None:
+                old.agent.stop()
+        for o in list(self.members.values()):
+            if o is not new and old.name in o.after:
+                o.after = [new.name if a == old.name else a for a in o.after]
+        self.mark(LEAD, "replace", f"{old.name} → {new.name}")
 
     def _check_model(self, model: str, who: str) -> None:
         if model == "auto":
@@ -1824,7 +1853,8 @@ How to do it:
                        files=list(d.get("files") or []), originals=dict(d.get("originals") or {}),
                        saved_messages=list(d.get("messages") or []),
                        councils=[c for c in d.get("councils") or [] if c.get("state") != "running"],
-                       council_cycles=int(d.get("council_cycles") or 0))
+                       council_cycles=int(d.get("council_cycles") or 0), picked=str(d.get("picked") or ""),
+                       replaces=str(d.get("replaces") or ""), replaced_by=str(d.get("replaced_by") or ""))
             # Work cut off during shutdown counts as stopped; finished, under-review and failed ones stay as they are.
             m.status = d.get("status") if d.get("status") in ("done", "failed", "review") else "stopped"
             m.ended = m.ended or team.created
@@ -1859,6 +1889,8 @@ How to do it:
         if announce and len(self.members) > 1:
             others = [n for n in list(self.members) if n != m.name]
             note = f"a new agent joined the team: {m.name}: {m.task[:200]}" + (f" (writes to: {', '.join(m.scope)})" if m.scope else "")
+            if m.replaces:
+                note += f" It takes over {m.replaces}'s job; {m.replaces} has stopped."
             with self.cond:
                 msg = Message(SYSTEM, "all", note)
                 self.log.append(msg)
@@ -1943,7 +1975,7 @@ How to do it:
         self.stopped = False
         self._nudges = 0
         for m in list(self.members.values()):
-            if m.status == "stopped":
+            if m.status == "stopped" and not m.replaced_by:  # a replaced agent's job went to its successor
                 if m.agent is None and not m.saved_messages:
                     m.status = "queued"
                     self._launch(m)

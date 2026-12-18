@@ -123,7 +123,7 @@ def test_list_projects_fills_defaults_and_counts_open_questions():
         "cwd": "",
         "status": "stopped",
         "questions": 2,
-        "members": [{"name": "kod", "status": "done"}],
+        "members": [{"name": "kod", "status": "done", "model": "", "picked": "", "replaces": "", "replaced_by": ""}],
     }
 
 
