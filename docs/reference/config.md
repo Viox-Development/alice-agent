@@ -82,6 +82,8 @@ handoff_after_steps = 8
 # How many times to nudge ALICE to continue when it stops before the job is done ("now I'll run the tests" and then
 # silence). 0 = off.
 finish_nudges = 2
+# Take a screenshot when a teammate task finishes so visual checks have the final screen. false: skip screenshots.
+team_screenshots = true
 # If an answer that states a result ("done/downloaded/not found") isn't backed by this turn's tool results (checked
 # with the fast model), ALICE is sent back once to verify. After screen actions, a new window/error box is added to the
 # result (observe_outcomes).
@@ -415,7 +417,7 @@ gemini_tts_models = ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts", "gemin
 # Speech recognition chain: groq:<model>, local:<faster-whisper model>
 stt = ["groq:whisper-large-v3-turbo", "local:large-v3-turbo"]
 stt_cpu_model = "small"
-# With ELEVENLABS_API_KEY, speech is first transcribed with ElevenLabs Scribe (much better at Turkish), then "stt".
+# With ELEVENLABS_API_KEY, ElevenLabs Scribe acts as a second ear alongside "stt" (e.g. for Turkish), rather than running first on every utterance.
 stt_eleven = "scribe_v2"
 # Speech language (recognition and speaking): "auto" = the interface language ([ui] language), or a code
 # such as "tr" or "en".
@@ -840,8 +842,8 @@ models = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fa
 
 # Claude Code proxy (local CLIProxyAPI): turns subscriptions like Claude Pro/Max, ChatGPT (Codex) and Antigravity into
 # an OpenAI-compatible endpoint on this computer (default http://127.0.0.1:8317/v1). Accounts are added from the
-# "Claude Code proxy" card in the app's Connections → Model keys and accounts; it uses up the quota, so it doesn't enter the automatic
-# chain and is picked from the model menu. Setup: README → "Claude Code proxy (CLIProxyAPI)".
+# "Claude Code proxy" card in the app's Connections → Model keys and accounts; subscription_chain() puts active
+# subscription models at the head of each role's automatic order. Setup: README → "Claude Code proxy (CLIProxyAPI)".
 [providers.cliproxy]
 base_url = "http://127.0.0.1:8317/v1"
 api_key_env = "CLIPROXY_API_KEY"
@@ -943,7 +945,7 @@ Feature: [GitHub](../FEATURES.md#github)
 
 ```toml
 [github]
-protected_branches = ["main", "master"]  # pushing to these (and the repository's default branch) always asks
+protected_branches = ["main", "master"]  # pushing to these (and the repository's default branch) is refused unless called again with protected=true, which then asks for approval
 merge_method = "squash"                  # merging PRs: merge | squash | rebase
 require_checks = true                    # a PR isn't merged while CI is red or still running
 clone_dir = ""                           # repositories opened from GitHub; empty = ~/GitHub/<owner>/<repo>
