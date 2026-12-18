@@ -19,7 +19,7 @@ Python 3.11+. Linux, macOS and Windows all work for development; nothing needs a
 
 ```bash
 pip install -e ".[dev]" pytest-cov
-ruff check alice tests                        # lint (CI fails on any finding)
+ruff check alice tests evals examples         # lint (CI fails on any finding)
 pyright                                       # type check (alice/core only, see [tool.pyright])
 python -m pytest -q -n auto                   # the whole suite, ~2 minutes in parallel
 python -m pytest tests/test_router.py -q      # or the tests for the part you changed

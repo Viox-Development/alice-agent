@@ -5,3 +5,4 @@
 - **Security problems:** report them privately as described in [SECURITY.md](SECURITY.md).
 
 Before asking, `alice doctor` checks your providers, keys, and missing packages, and often points at the problem.
+For a bug report, `alice doctor --json` prints the same checks without keys or tokens, ready to paste into the form.
