@@ -11,13 +11,13 @@ https://github.com/user-attachments/assets/4b67b5c5-4148-49cb-9195-05c788c51b02
 
 *ALICE fixes a bug and runs the tests, then keeps going on another model when the first one hits its rate limit.*
 
-> ALICE started as a Turkish-speaking assistant. The prompts are in English and the interface is being translated
-> (#214). The full guide is in [docs/guide/](docs/guide/README.md); the original Turkish guide is
-> [docs/README.tr.md](docs/README.tr.md).
+> ALICE started as a Turkish-speaking assistant. The prompts are in English, and the interface and spoken replies
+> come in English or Turkish (Settings → General → Language, or `[ui] language`). The full guide is in
+> [docs/guide/](docs/guide/README.md); the Turkish guide is [docs/README.tr.md](docs/README.tr.md).
 
 ## What it can do
 
-ALICE ships with about 90 tools. The main groups:
+ALICE ships with about 100 tools. The main groups:
 
 **Coding agent**
 - Read, write, and edit files, multi-file edits and patches, `grep`/`glob`, code intelligence, notebooks, and test runs.
@@ -60,19 +60,24 @@ ALICE ships with about 90 tools. The main groups:
 - Details: [docs/guide/core.md](docs/guide/core.md).
 
 **Memory and awareness**
-- Notes, past conversations, and follow-ups across sessions, with a page to review, edit, or delete what it knows
-  ([docs/guide/memory.md](docs/guide/memory.md)).
+- A memory vault of plain Markdown notes on your computer (`~/.alice/kasa`, run by the bundled beyin engine) that
+  ALICE reads and writes as it works, a Memory page to browse, search and edit it like Obsidian, and a nightly tidy-up
+  you can undo ([docs/guide/memory.md](docs/guide/memory.md)).
 - **Time machine** (off by default): text seen on screen goes into a local, encrypted, searchable timeline
   ("find the link someone shared on Discord last week").
 - An on-screen HUD that draws arrows, cards, and highlights over games, the desktop, and the browser.
 
 **Phone and remote access**
-- Android app to talk to ALICE, get notifications, share permission prompts, and place calls.
-- Smartwatch support (heart rate) and remote access from outside your home network through a relay.
+- Android app to talk to ALICE, follow tasks, get notifications, answer permission prompts, and call ALICE (or be
+  called). It shows the same Settings pages as the desktop.
+- Smartwatch data (heart rate, steps) and remote access from outside your home network through a relay.
+- An optional ALICE server keeps your account and cloud chats, so the phone works while every PC is off
+  ([docs/SERVER.md](docs/SERVER.md)).
 - Details: [docs/guide/phone.md](docs/guide/phone.md).
 
 **Connections**
-- Gmail, GitHub, Spotify, Steam, Discord, YouTube, Blender, and any HTTP API you describe in TOML
+- Gmail, Google Calendar, Google Drive/Docs/Sheets, GitHub, Spotify, Steam, Discord, YouTube, Blender, and any
+  HTTP API you describe in TOML; most are set up on Settings → Connections → Services
   ([docs/guide/connections.md](docs/guide/connections.md)).
 - Plugins that add their own tools.
 
@@ -142,11 +147,11 @@ wizard:
 1. **Language**: English or Turkish.
 2. **Connect a model**: paste a free API key (Gemini recommended; the wizard links to the page and tests the key) or
    sign in with ChatGPT.
-3. **Pick features**: voice, offline speech recognition, computer control, browser automation, the background core
-   (with start at sign-in) and the phone app. Only what you pick is downloaded; each card shows its size.
+3. **Pick features**: voice (with offline speech recognition), computer control, browser automation, the background
+   core (with start at sign-in) and the phone app. Only what you pick is downloaded; each card shows its size.
 
-You can add features later in Settings → System → Core → Manage features. The Android APK is attached to the same
-release.
+You can add features later in Settings → System → Core → Manage features (or reopen the Setup wizard there). The
+Android APK is attached to the same release, and Settings → Connections → Phone and devices links to it.
 
 From source:
 
@@ -225,13 +230,13 @@ Optional extras (`pip install -e ".[extra1,extra2]"`):
 | `browser` | Playwright browser control |
 | `app` | native desktop window (pywebview); without it the app opens in Edge or Chrome app mode |
 | `core` | tray icon for the background core |
-| `voice` | microphone, push-to-talk, voice activity detection, local Whisper ("Hey Alice"), Edge voices, live conversation |
-| `voice-local` | openWakeWord, for a custom wake word model (`[voice] wake_model`) |
+| `voice` | microphone, push-to-talk, voice activity detection, local Whisper (speech recognition and "Hey Alice"), Edge and local (sherpa-onnx) voices, live conversation |
+| `voice-local` | openWakeWord, only for a custom wake word model (`[voice] wake_model`) |
 | `home` | smart home and TV connections |
 | `timeline` | time machine encryption on Linux/macOS (OS keyring) |
 | `claude` | official Anthropic SDK |
 | `all` | `computer`, `browser`, `app`, `core`, `voice`, `home`, `claude`, `timeline` |
-| `dev` | pytest, pytest-xdist, ruff |
+| `dev` | pytest, pytest-xdist, ruff, pre-commit |
 
 If a command needs a missing extra, ALICE tells you which one to install instead of printing a traceback.
 
@@ -242,20 +247,33 @@ If a command needs a missing extra, ALICE tells you which one to install instead
 | Variable | Where to get it |
 |---|---|
 | `GEMINI_API_KEY` | https://aistudio.google.com/apikey (most important) |
-| `GROQ_API_KEY` | https://console.groq.com/keys (reflex and quick tasks) |
+| `GROQ_API_KEY` | https://console.groq.com/keys (quick tasks, reflex decisions, speech-to-text) |
 | `OPENROUTER_API_KEY` | https://openrouter.ai/keys |
-| `NVIDIA_API_KEY` | https://build.nvidia.com |
+| `NVIDIA_API_KEY` | https://build.nvidia.com (the key starts with `nvapi-`) |
 | `MISTRAL_API_KEY`, `SAMBANOVA_API_KEY`, `ZAI_API_KEY`, `COHERE_API_KEY`, `CEREBRAS_API_KEY` | each provider's console |
+| `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | https://dash.cloudflare.com/profile/api-tokens (Workers AI) |
+| `AI_GATEWAY_API_KEY` | Vercel AI Gateway (credit-based, used only when selected) |
 | `ANTHROPIC_API_KEY` | https://console.anthropic.com (paid, used only when selected) |
+| `ELEVENLABS_API_KEY` | optional, ALICE's ElevenLabs voice |
 | `GITHUB_TOKEN` | optional, for git and GitHub tools |
 
-You can also paste keys in the app under **Connections → Model keys and accounts**; they are saved to `.env` and used immediately.
-Several keys per provider are supported and rotated automatically. Any OpenAI-compatible server (LM Studio, vLLM,
-LiteLLM) can be added from the same page. Details: [docs/guide/keys.md](docs/guide/keys.md).
+`.env` also holds the keys for connections (Steam, YouTube, Discord, Spotify, Google) and the local subscription
+proxy (`CLIPROXY_API_KEY`, created for you).
+
+You can also paste keys in the app under **Settings → Connections → Model keys and accounts**; each key is tested,
+saved to `.env` and used immediately. Several keys per provider are supported and rotated automatically.
+
+**Your own server.** Any OpenAI-compatible server (LM Studio, vLLM, LiteLLM, llama.cpp, a hosted endpoint) can be
+added from the same page: a name, the address, a key (or none: a server without a key still gets its own row), the
+models, and optionally its context window. ALICE then detects what each model supports (thinking and its levels, the
+context window, tool calling, images) from the server's model list, a built-in model table and small probes. If it
+guesses wrong, **Detect again** asks once more and **Set by hand** stores your values in `config.toml`
+(`[models."<server>:<model>"]`). Details: [docs/guide/keys.md](docs/guide/keys.md).
 
 **Subscriptions (recommended).** Sign in with Claude Pro/Max, ChatGPT (Codex) or Google Antigravity in the setup
-wizard or under **Connections → Model keys and accounts**. ALICE installs [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI), a
-local proxy, for the sign-in. Subscriptions have much higher limits than free tiers, so their models head every chain;
+wizard or in the Subscriptions section of **Settings → Connections → Model keys and accounts**. ALICE installs
+[CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI), a local proxy, for the sign-in and runs it while ALICE
+is open. Subscriptions have much higher limits than free tiers, so their models head every chain;
 free keys stay as the fallback. Background work (the core, standing tasks) skips a subscription once 80% of its quota
 is used, so the rest stays for you. Connecting an account is your choice; check the provider's terms. You can also
 skip it and use only API keys, or any provider you like.
@@ -276,15 +294,16 @@ alice "find and fix the jump bug in PlayerController"
 alice -p "list the 5 processes using the most RAM"    # one-shot, prints and exits
 alice --mode plan --cwd ~/projects/game                # permission mode and working folder
 alice --resume                                         # continue the last session
-alice core install                                     # start the background core with Windows
+alice core install                                     # start the background core when you log in
 alice rules add "tell me if the GPU stays above 80°C for 5 minutes"
 alice tasks add "every Sunday night zip D:\Unity into E:\Backup"
 alice update --check                                   # is a new release available?
 ```
 
-Other commands: `alice voice`, `alice phone`, `alice watch`, `alice connect`, `alice feeds`, `alice notes`,
-`alice brief`, `alice report`, `alice log`, `alice hud`, `alice timeline`, `alice night`, `alice relay`,
-`alice plugins`, `alice reflex`, `alice dcs`, `alice eval`. Every command accepts `--help`. More in
+Other commands: `alice init`, `alice models`, `alice config`, `alice setup google`, `alice connect`, `alice voice`,
+`alice quick`, `alice phone`, `alice watch`, `alice feeds`, `alice notes`, `alice brief`, `alice report`, `alice log`,
+`alice hud`, `alice timeline`, `alice night`, `alice relay`, `alice server`, `alice plugins`, `alice reflex`,
+`alice vision`, `alice dcs`, `alice eval`, `alice shortcut`. Every command accepts `--help`. More in
 [docs/guide/terminal.md](docs/guide/terminal.md).
 
 Shell completion for the `alice` command:
@@ -295,15 +314,18 @@ source <(alice completion zsh)                           # zsh: add it to ~/.zsh
 alice completion powershell | Out-String | Invoke-Expression   # PowerShell: add it to $PROFILE
 ```
 
-In the REPL: `/help`, `/plan`, `/mode plan|ask|auto|yolo` (or Shift+Tab), `/model`, `/think`, `/memory`, `/mcp`,
-`/tools`, `/usage`, `/sessions`, `/resume`, `/rewind`, `/compact`, `/update`.
+In the REPL: `/help`, `/plan`, `/mode plan|ask|auto|yolo` (or Shift+Tab), `/model`, `/think`, `/init`, `/review`,
+`/simplify`, `/kurul` (the review council), `/memory`, `/mcp`, `/tools`, `/usage`, `/context`, `/status`, `/diff`,
+`/sessions`, `/resume`, `/rewind`, `/compact`, `/export`, `/update`, `/exit`. Custom commands live in
+`~/.alice/commands/` or a project's `.alice/commands/`.
 
-The desktop app (`alice app`): windows, shortcuts, rewinding and the side panel are described in
-[docs/guide/desktop-app.md](docs/guide/desktop-app.md).
+The desktop app (`alice app`): the left rail (Everything, Tasks, Create, Memory, Channels, Sessions), Go to
+(Ctrl+K), Settings (Ctrl+,) with its four groups (ALICE, Automations, Connections, System), shortcuts, rewinding and
+the side panel are described in [docs/guide/desktop-app.md](docs/guide/desktop-app.md).
 
 | | |
 |---|---|
-| ![ALICE runs a failing test, reads the code, fixes it and runs the test again](docs/screenshots/en/chat-dark.png) | ![The command palette](docs/screenshots/en/palette.png) |
+| ![ALICE runs a failing test, reads the code, fixes it and runs the test again](docs/screenshots/en/chat-dark.png) | ![Go to (Ctrl+K): commands, chats and settings](docs/screenshots/en/palette.png) |
 | ![The start screen](docs/screenshots/en/start.png) | ![Settings](docs/screenshots/en/settings.png) |
 
 The pictures are taken from the real app with a scripted model and a small demo project
@@ -342,7 +364,8 @@ require_green_ci = true
 Everything lives in `~/.alice/` (`config.toml`, `.env`, sessions, memory, projects); set `ALICE_HOME` to move it.
 `alice config get agent.permission_mode`, `alice config set core.interval 30` and `alice config list [section]`
 read and change `config.toml` from the command line (values whose key looks secret are shown as `***`).
-A project's `ALICE.md` (or `CLAUDE.md` / `AGENTS.md`) is read as project instructions.
+A project's `ALICE.md` (or `CLAUDE.md` / `AGENTS.md`) is read as project instructions; `~/.alice/instructions.md`
+holds your own instructions for every project, and `~/.alice/personality.md` ALICE's personality.
 
 ```toml
 [agent]
@@ -356,10 +379,10 @@ fast   = ["auto", "ollama:qwen3:8b"]
 vision = ["auto", "gemini:gemini-flash-lite-latest"]
 
 [thinking]
-default = "low"   # off | low | medium | high
+default = "low"   # off | auto | on, or an effort: low | medium | high | xhigh | max ("on+high" sets both)
 
 [ui]
-language = "en"  # or "tr": the app's and the CLI's messages (being translated, #214)
+language = "en"  # or "tr": the app's and the CLI's messages ([voice] language "auto" follows it)
 ```
 
 More: [configuration](docs/guide/config.md), [connections](docs/CONNECT.md), [plugins](docs/PLUGINS.md),
@@ -386,17 +409,18 @@ runs on Windows, Linux and macOS in CI.
 | Installer and app menu shortcut | ✅ (`ALICE-Setup.exe`) | ✅ (`install.sh`, tested in CI; `ALICE-x86_64.AppImage`) | ✅ (`ALICE-macOS.dmg`, unsigned) |
 | Flight-sim integration (DCS, War Thunder) | ✅ | ❌ | ❌ |
 
-Bringing Linux and macOS closer to Windows is tracked in
-[#239](https://github.com/Viox-Development/alice-agent/issues/239); most items
-have their own issue and are good places to start contributing.
+Bringing Linux and macOS closer to Windows was tracked in
+[#239](https://github.com/Viox-Development/alice-agent/issues/239); what is left has its own issue and is a good place
+to start contributing.
 
 ## Known limitations
 
 - Games such as DCS and War Thunder are invisible to UI Automation; ALICE uses screenshots and key presses there.
 - Free models are weaker at tool calling than top paid models; long, complex tasks work best with Gemini Flash or a
   model you choose.
-- Several "control the computer" features are Windows-only for now (see Platform support).
-- Parts of the interface and prompts are still in Turkish.
+- The flight-sim integration is Windows-only, and a few desktop features have limits on Wayland and macOS (see
+  Platform support).
+- The memory vault's folder and note names are Turkish (beyin's own layout); the app shows them translated.
 
 ## Ideas and feedback
 
@@ -412,8 +436,8 @@ and report security problems privately as described in [SECURITY.md](SECURITY.md
 
 ```bash
 pip install -e ".[dev]"
-ruff check alice tests
-python -m pytest -q
+ruff check alice tests evals examples
+python -m pytest -q -n auto
 ```
 
 ## License

@@ -10,7 +10,7 @@ Please do **not** open a public issue for security problems. Report them private
 
 Include what you can:
 
-- the affected file or feature and the ALICE version (commit),
+- the affected file or feature and the ALICE version (`alice --version`) or commit,
 - steps to reproduce or a proof of concept,
 - what an attacker could do with it (for example: run commands without approval, read secrets, escape the
   sandbox).
