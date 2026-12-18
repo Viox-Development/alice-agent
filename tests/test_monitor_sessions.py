@@ -317,6 +317,8 @@ def test_resume_with_model_mine_and_unknown_models(monkeypatch, workdir):
         api = state.chat.ctx.state["sessions"]
         sid, _ = api.start("big job", "Deploy", fork=False)
         assert _wait(lambda: state.resumer.planned(sid) > 0)
+        # the wait is planned while the first turn is still winding down; a model switch is only allowed once idle
+        assert _wait(lambda: (c := state.find_chat(sid)) is None or not c.busy)
         assert "no model 'nope:x'" in api.message(sid, "continue", model="nope:x")
         assert state.resumer.planned(sid) > 0  # a refused switch leaves the wait as it was
         state.chat.router.role_overrides["brain"] = ["b:astra"]  # the user switched this chat's model
