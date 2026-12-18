@@ -21,6 +21,8 @@ from alice.app import cliproxy, cliproxy_setup
 from alice.config import Config, default_config_dict
 
 posix = pytest.mark.skipif(sys.platform == "win32", reason="a shebang program and file modes")
+# The account proxy runs on the Linux server; these tests read /proc to see the child end.
+linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the account proxy runs on the Linux server")
 
 
 class Proc:
@@ -354,7 +356,7 @@ def wait_for(fn, seconds=10.0):
     return False
 
 
-@posix
+@linux
 def test_a_real_child_answers_models_with_the_accounts_key_and_ends_with_it(tmp_path, monkeypatch):
     home = tmp_path / "accounts" / "ayse"
     home.mkdir(parents=True)
@@ -381,7 +383,7 @@ def test_a_real_child_answers_models_with_the_accounts_key_and_ends_with_it(tmp_
     assert not (p.dir / "cliproxy.pid").exists()
 
 
-@posix
+@linux
 def test_a_proxy_left_by_a_killed_core_is_ended_at_the_next_start(tmp_path, monkeypatch):
     home = tmp_path / "accounts" / "ayse"
     home.mkdir(parents=True)
