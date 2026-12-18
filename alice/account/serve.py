@@ -55,6 +55,7 @@ def build(root: Path, keys: device.Store | None = None) -> api.AccountAPI:
     account_api = api.AccountAPI(accounts, device.this_device(keys).public,
                                  on_signup=lambda account: cloud.add_account(account, root))
     passkeys.enable(account_api, root)  # when [server] public_host is set
+    account_api.app_root = root
     return account_api
 
 

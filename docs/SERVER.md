@@ -70,6 +70,29 @@ approves it, as after a password sign-in. Challenges live in memory, are single 
 device that asked. Failures count like a wrong password (account lock, per-address limit) and show in the sign-in log
 (`passkey`, `passkey-register`, `passkey-remove`). Changing `public_host` makes the old passkeys useless.
 
+## Cloud chats for the phone
+
+A phone (or `scripts/cloud_client.py`) signed in to an account lists, opens, writes to and follows its cloud chats with
+every PC off. Each request is signed by the device like every account call and goes to
+`/v1/app/api/v1/<op>`; `alice-api` checks the device (approved, signature, one-time proof, token) and passes a small,
+fixed vocabulary on to **that account's own core** over a private socket, `accounts/<id>/chat.sock` (a Unix socket,
+mode 0600 in the 0700 account folder; no TCP port). It is never an HTTP proxy, and there is no way to name another
+account. The core runs the chat as an ordinary ALICE chat on host `cloud` (only the tools that need no PC) with the model
+set in the account's own `accounts/<id>/config.toml` and `.env` (the provider sign-ins and marked keys the sync puts
+there). With no model set up, a message is answered at once with a clear error instead of hanging. Without
+the cloud workspace (#1052) a cloud chat has no file, shell or code tools.
+
+Try it from a PC (the account is a throwaway test account; its device files stay in `--home`):
+
+```bash
+python scripts/cloud_client.py --server https://HOST --home ~/.alice-test/dev1 signup smoke-ab12cd
+python scripts/cloud_client.py --server https://HOST --home ~/.alice-test/dev1 chat "merhaba"
+```
+
+A 503 `core_down` from the API means the account's core isn't running (`journalctl -u alice-server`,
+`accounts/<id>/core.log`). The event stream needs no buffering on the way: Caddy's `flush_interval -1` is set, and the
+API sends `X-Accel-Buffering: no`.
+
 ## Backups
 
 `alice-backup.timer` runs every night at 04:30: a consistent copy of the account database plus the rest of

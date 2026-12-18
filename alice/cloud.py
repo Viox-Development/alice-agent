@@ -222,7 +222,10 @@ def run_account(account: str, once: bool = False) -> int:
             return 0
         if threading.current_thread() is threading.main_thread():
             signal.signal(signal.SIGTERM, lambda *_a: core.stop())
-        core.run_forever()
+        from alice.account.cloud_chat import listen
+
+        with listen(account, cfg):
+            core.run_forever()
         return 0
     finally:
         service.release_lock()

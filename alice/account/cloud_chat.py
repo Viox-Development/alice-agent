@@ -1,0 +1,758 @@
+"""Cloud chats (#1050, #1214 step 2): the account core's side of the phone chat API.
+
+`alice server account <id>` serves its account's cloud chats here, next to its scheduled work, so a phone signed in
+to the account can list, open, write to and follow its chats with every PC off. The account server
+(alice/account/cloud_app.py) checks the device and the request and sends one command per connection over a private
+listener in the account's home:
+
+  Linux (the server): <home>/chat.sock, a Unix socket with mode 0600 in the 0700 account folder. Nothing else listens.
+  Elsewhere (development on Windows, whose Python has no AF_UNIX): 127.0.0.1 on a random port; every command must
+  carry the random key written next to it in <home>/chat.port (0600).
+
+  -> {"op": ..., "account": ..., "sid": ..., ...}\n
+  <- [status, body]\n            then, for "events", one JSON event per line; an empty line is a keepalive
+
+A cloud chat is a real ALICE chat (alice.agent.Agent) on host "cloud". The model comes from the account's own
+config.toml and .env in its home (provider sign-ins sync there later, #1050 step 9); with none set up, a message gets
+a clear "no_model" error at once instead of hanging. It gets only the tools that don't need a PC
+(alice/tools/placement.py), and until the cloud workspace (#1052, alice/workspace.py) confines files and commands,
+only the few that touch neither (TOOLS_WITHOUT_WORKSPACE). Its messages are saved like a PC chat's (alice/session.py)
+with host "cloud" and the account, so its history has the PC's shape.
+
+Turns run one at a time per account, in the order they came. Every message carries a client_message_id: the same id
+again (a phone retrying after a dropped connection) is acknowledged without a second turn. That ledger is SQLite in
+the account's home; a turn that was running when the core stopped is marked interrupted, never run twice.
+"""
+from __future__ import annotations
+
+import copy
+import hmac
+import json
+import os
+import queue
+import secrets
+import socket
+import socketserver
+import sqlite3
+import sys
+import threading
+import time
+import traceback
+from collections import OrderedDict
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from alice import hosts
+from alice import session as sess
+from alice.account import cloud_app
+from alice.account.cloud_app import KEEPALIVE, MAX_FRAME, MAX_REQUEST, MAX_TEXT, PORT_NAME, SID_RX, SOCKET_NAME, TIMEOUT
+from alice.config import Config, alice_home
+
+# Without the workspace a cloud chat's files and commands would run unconfined in the server's process, next to the
+# other accounts' homes: until alice/workspace.py lands, a cloud chat gets only these (no files, shell, code, hooks,
+# self-made tools or raw HTTP to arbitrary addresses).
+TOOLS_WITHOUT_WORKSPACE = frozenset({"web_search", "weather", "todo_write", "notes"})
+MODE = "auto"  # nobody is at the PC to answer a permission card; steps that would ask are refused (CloudUI)
+MAX_LIVE = 8  # chats kept open in memory; others are loaded from their file when they get a message
+MAX_STREAMS = 8  # event streams per account
+MAX_QUEUED = 32  # messages waiting per account
+NO_MODEL = ("No AI model is set up for your cloud ALICE yet, so I couldn't answer this. Your provider sign-ins and "
+            "keys will come over from your PC with the account's settings sync; until then this account's model has "
+            "to be set up on the server. Send the message again once it is.")
+INTERRUPTED = "This message was cut off when the server restarted; send it again."
+def _addresses(host: str) -> list[Any]:
+    """Every address host resolves to (an IP literal is itself); [] when it doesn't resolve."""
+    import ipaddress
+
+    try:
+        return [ipaddress.ip_address(host.strip("[]"))]
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+    except (OSError, UnicodeError):
+        return []
+    out = []
+    for info in infos:
+        try:
+            out.append(ipaddress.ip_address(str(info[4][0]).split("%", 1)[0]))
+        except ValueError:
+            continue
+    return out
+
+
+def _own_proxy_ports(home: Path | None) -> set[int]:
+    """Ports of this account's own CLIProxyAPI on the server's loopback (accounts/<id>/cliproxy/config.yaml)."""
+    import re
+
+    if home is None:
+        return set()
+    try:
+        text = (home / "cliproxy" / "config.yaml").read_text(encoding="utf-8")
+    except OSError:
+        return set()
+    m = re.search(r"(?m)^port:\s*(\d{1,5})\s*$", text)
+    return {int(m.group(1))} if m else set()
+
+
+def provider_allowed(base_url: str, own_ports: set[int]) -> bool:
+    """Can a cloud chat's model client call base_url? Only public addresses (https or http), or the account's own
+    CLIProxyAPI on loopback. Cloud metadata (169.254.169.254), private networks, the server's other loopback services
+    and names that don't resolve are refused, so an account's settings can't make the server call them. (The alice
+    service user is also blocked from those ranges in the kernel by the deploy, which covers a name that resolves
+    differently later.)"""
+    parts = urlsplit(base_url.strip())
+    host = parts.hostname or ""
+    if parts.scheme not in ("http", "https") or not host or parts.username or parts.password:
+        return False
+    addrs = _addresses(host)
+    if not addrs:
+        return False
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        return False
+    if all(a.is_loopback for a in addrs):
+        return port in own_ports
+    return all(a.is_global and not a.is_multicast for a in addrs)
+
+
+def workspace() -> Any:
+    """alice.workspace (#1052) once it is merged, else None. (Another change is adding it; the import is guarded so
+    this works before and after.)"""
+    try:
+        from alice import workspace as ws  # type: ignore[attr-defined]
+    except ImportError:
+        return None
+    return ws if callable(getattr(ws, "chat_dir", None)) else None
+
+
+def chat_folder(account: str, home: Path, sid: str) -> tuple[Path, bool]:
+    """(the chat's working folder, whether it is a confined workspace). The folder is alice.workspace.chat_dir(account,
+    chat_id) once that module exists (#1052). Until then, or on a host where its sandbox isn't set up, it is
+    <account home>/workspace/<chat>: only a cwd, and the chat gets no tool that touches files or runs commands
+    (TOOLS_WITHOUT_WORKSPACE), so nothing can leave it."""
+    ws = workspace()
+    if ws is not None:
+        try:
+            return Path(ws.chat_dir(account, sid)), True
+        except Exception:  # noqa: BLE001 - no sandbox backend here: the chat goes on without file and shell tools
+            _log()
+    folder = home / "workspace" / sid
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return folder, False
+
+
+def cloud_config(cfg: Config) -> Config:
+    """The account's config as a cloud chat uses it: no BUDDY comments, reply suggestions or quick replies (each an
+    extra model call), and no provider on the server's own loopback (the default ollama) unless the account's own
+    config.toml names it."""
+    data = copy.deepcopy(cfg.data)
+    data["buddy"] = {**(data.get("buddy") or {}), "enabled": False}
+    data["agent"] = {**(data.get("agent") or {}), "suggestions": False, "quick_replies": False}
+    home = cfg.path.parent if cfg.path else None
+    ports = _own_proxy_ports(home)
+    providers = data.get("providers") or {}
+    # Every provider with an address must point at the public internet or the account's own CLIProxyAPI, whoever named
+    # it (the account's config.toml or the defaults); one without base_url uses its built-in public endpoint.
+    data["providers"] = {name: p for name, p in providers.items()
+                         if not isinstance(p, dict) or not p.get("base_url")
+                         or provider_allowed(str(p["base_url"]), ports)}
+    return Config(data, cfg.path)
+
+
+def cloud_tools(cfg: Config) -> list[Any]:
+    from alice.tools import all_tools
+
+    tools = all_tools(cfg, host=hosts.CLOUD)  # the "anywhere" tools (alice/tools/placement.py)
+    if workspace() is None:
+        tools = [t for t in tools if t.name in TOOLS_WITHOUT_WORKSPACE]
+    return tools
+
+
+class CloudUI:
+    """The agent's UI contract as events on the account's streams, in the shapes of the PC app's (AppUI)."""
+
+    def __init__(self, hub: Chats, sid: str):
+        self.hub, self.sid = hub, sid
+        self.agent: Any = None
+
+    def _pub(self, kind: str, **fields: Any) -> None:
+        self.hub.publish(self.sid, kind, **fields)
+
+    def stream_start(self) -> None:
+        self._pub("stream_start")
+
+    def stream_delta(self, text: str) -> None:
+        self._pub("delta", text=text)
+
+    def stream_reset(self) -> None:
+        self._pub("stream_reset")
+
+    def stream_end(self, text: str, source: str) -> None:
+        self._pub("stream_end", text=text, source=source)
+
+    def tool_start(self, call_id: str, name: str, summary: str) -> None:
+        self._pub("tool_start", id=call_id, name=name, summary=summary)
+
+    def tool_end(self, call_id: str, name: str, result: Any) -> None:
+        self._pub("tool_end", id=call_id, name=name, text=str(result.text)[:4000], is_error=bool(result.is_error))
+
+    def ask_permission(self, name: str, summary: str, risk: str) -> str:
+        self._pub("info", level="warn", text=f"{name}: this step needs your approval, and cloud chats can't ask for it "
+                                             "yet, so it was skipped.")
+        return "n"
+
+    def info(self, msg: Any, level: str = "") -> None:
+        self._pub("info", text=str(msg), level=level)
+
+
+class CloudChat:
+    """One cloud chat: its agent, saved to sessions/<sid>.json in the account's home after every step."""
+
+    def __init__(self, hub: Chats, sid: str):
+        from alice.agent import Agent
+        from alice.hooks import Hooks
+        from alice.permissions import Permissions
+        from alice.providers.router import ChatRouter
+        from alice.tools import ToolContext
+
+        self.sid, self.account = sid, hub.account
+        self.ui = CloudUI(hub, sid)
+        self.router = ChatRouter(hub.router)
+        folder, confined = chat_folder(hub.account, hub.home, sid)
+        tools = list(hub.tools) if confined else [t for t in hub.tools if t.name in TOOLS_WITHOUT_WORKSPACE]
+        self.ctx = ToolContext(cwd=folder, config=hub.cfg, router=self.router, decider=hub.decider, emit=self.ui.info)
+        self.ctx.state["session_id"] = sid
+        extra = sess.load_extra(sid)
+        # Always the cloud mode: a mode saved in the chat file (synced or edited) never loosens what the server runs.
+        self.agent = Agent(hub.cfg, self.router, tools, self.ctx, Permissions(MODE), self.ui, hub.decider)
+        self.agent.hooks = Hooks([], folder)  # the account's config.toml can't make the server run shell hooks
+        self.ui.agent = self.agent
+        loaded = sess.load(sid) if (sess.sessions_dir() / f"{sid}.json").is_file() else None
+        if loaded:
+            self.agent.messages = self.agent.messages[:1] + loaded[1]
+            self.router.restore(extra.get("settings"))
+            self.agent.import_stats(extra)
+        self.started = float(extra.get("started") or time.time())
+        self.agent.on_step = self.save
+
+    def save(self) -> None:
+        sess.save(self.sid, self.agent.messages, self.ctx.cwd,
+                  {**self.agent.export_stats(), "started": self.started, "settings": self.router.export(),
+                   "permission_mode": self.agent.permissions.mode}, account=self.account)
+
+    def close(self) -> None:
+        from alice.tools import cleanup
+
+        try:
+            cleanup(self.ctx)
+        except Exception:  # noqa: BLE001 - closing must not fail
+            pass
+
+
+class Chats:
+    """An account's cloud chats: the message ledger, the chats open in memory, the event streams and the worker that
+    runs the turns."""
+
+    def __init__(self, account: str, home: Path, cfg: Config, provider_factory: Any = None):
+        from alice.decider import Decider
+        from alice.providers.router import Router
+
+        self.account, self.home = account, home
+        self.cfg = cloud_config(cfg)
+        # provider_factory: tests give a synthetic provider; the server uses the real clients.
+        self.router = Router(self.cfg, provider_factory=provider_factory,
+                             auto_cache={} if provider_factory else None)
+        # No daily model measurement from an account core: it would call every provider the account has a key for.
+        self.router._probe_checked = True
+        self.decider = Decider.from_config(self.cfg, self.router)
+        self.tools = cloud_tools(self.cfg)
+        self.key = ""  # the loopback listener's key (cloud_app.UNIX false); empty for the Unix socket
+        self.lock = threading.RLock()
+        self.wake = threading.Event()
+        self.closing = False
+        self.live: OrderedDict[str, CloudChat] = OrderedDict()
+        self.subs: dict[queue.Queue, str] = {}
+        self.active: tuple[str, str, CloudChat] | None = None  # (sid, client_message_id, chat) of the running turn
+        self.stopped: set[str] = set()  # client_message_ids whose turn was stopped
+        self.db = sqlite3.connect(home / "cloud-chats.sqlite3", check_same_thread=False)
+        with self.db:
+            self.db.executescript("""
+                CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, created REAL NOT NULL, updated REAL NOT NULL,
+                                                  title TEXT NOT NULL DEFAULT '');
+                CREATE TABLE IF NOT EXISTS turns (mid TEXT PRIMARY KEY, sid TEXT NOT NULL, text TEXT NOT NULL,
+                                                  state TEXT NOT NULL, created REAL NOT NULL);
+                CREATE INDEX IF NOT EXISTS turns_sid ON turns(sid);
+                UPDATE turns SET state = 'interrupted' WHERE state = 'running';
+            """)
+        self.worker = threading.Thread(target=self._work, daemon=True, name="cloud-chat")
+        self.worker.start()
+        self.wake.set()  # messages queued before a restart run now
+
+    # ------------------------------------------------------------------------------------------------- plumbing
+    def close(self) -> None:
+        with self.lock:
+            self.closing = True
+            active = self.active
+            self.wake.set()
+        if active is not None:
+            active[2].agent.stop()
+        self.worker.join(timeout=10)
+        with self.lock:
+            for chat in self.live.values():
+                chat.close()
+            self.live.clear()
+            self.db.close()
+
+    def publish(self, sid: str, kind: str, **fields: Any) -> None:
+        event = {"type": kind, "sid": sid, **fields}
+        with self.lock:
+            for q, want in list(self.subs.items()):
+                if want and want != sid:
+                    continue
+                try:
+                    q.put_nowait(event)
+                except queue.Full:
+                    del self.subs[q]  # a stream that can't keep up ends (the phone reconnects and reloads), no gaps
+
+    def _known(self, sid: str) -> bool:
+        return self.db.execute("SELECT 1 FROM chats WHERE id = ?", (sid,)).fetchone() is not None
+
+    def _create(self) -> str:
+        """A new chat; the newest one is reused while it is still empty, so "new chat" pressed again and again (or a
+        client in a loop) can't fill the account's disk with empty chats."""
+        empty = self.db.execute("SELECT id FROM chats c WHERE NOT EXISTS (SELECT 1 FROM turns t WHERE t.sid = c.id) "
+                                "ORDER BY created DESC LIMIT 1").fetchone()
+        if empty is not None:
+            return empty[0]
+        sid = sess.new_session_id()
+        now = time.time()
+        with self.db:
+            self.db.execute("INSERT INTO chats (id, created, updated) VALUES (?, ?, ?)", (sid, now, now))
+        return sid
+
+    def _latest(self) -> str:
+        """The chat most recently written to; a new one when there is none (so the phone always has a chat open)."""
+        row = self.db.execute("SELECT id FROM chats ORDER BY updated DESC, created DESC LIMIT 1").fetchone()
+        return row[0] if row else self._create()
+
+    def _running(self) -> list[str]:
+        rows = self.db.execute("SELECT DISTINCT sid FROM turns WHERE state IN ('queued', 'running')").fetchall()
+        return [r[0] for r in rows]
+
+    # ------------------------------------------------------------------------------------------------- the ops
+    def request(self, args: dict[str, Any], events: queue.Queue | None = None) -> tuple[int, Any]:
+        """One command from the account server. The account was checked there; it is checked again here."""
+        op, sid = args.get("op"), args.get("sid") or ""
+        if args.get("account") != self.account:
+            return 403, {"ok": False, "error": "Wrong account.", "code": "wrong_account"}
+        if not isinstance(sid, str) or (sid and not SID_RX.fullmatch(sid)):
+            return 400, {"ok": False, "error": "Bad chat id.", "code": "bad_request"}
+        if op == "hello":
+            from alice.app.server import hello
+
+            return 200, {**hello(), "host": hosts.CLOUD, "account": self.account,
+                         "capabilities": ["chat", "events", "client_message_id"]}
+        if op == "sessions":
+            return 200, self.sessions()
+        with self.lock:
+            if op == "new":
+                sid = self._create()
+            elif not sid and op in ("state", "history", "events"):
+                sid = self._latest()
+            elif sid and not self._known(sid):
+                return 404, {"ok": False, "error": "No such chat.", "code": "no_chat"}
+        if op == "new":
+            return 200, {"ok": True, **self.status(sid), "sid": sid}
+        if op == "state":
+            return 200, self.status(sid)
+        if op == "history":
+            return 200, self.history(sid, bool(args.get("brief")))
+        if op == "resume":
+            return 200, {"ok": True, "error": None, "sid": sid, "history": self.history(sid, True), **self.status(sid)}
+        if op == "stop":
+            self.stop(sid)
+            return 200, {"ok": True}
+        if op == "send":
+            text, mid = args.get("text"), args.get("client_message_id")
+            if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8", "replace")) > MAX_TEXT \
+                    or not isinstance(mid, str) or len(mid) != 36:
+                return 400, {"ok": False, "error": "Bad message.", "code": "bad_request"}
+            return self.send(sid, text, mid)
+        if op == "events" and events is not None:
+            return self.subscribe(sid if args.get("sid") else "", sid, events)
+        return 404, {"ok": False, "error": "Not found.", "code": "not_found"}
+
+    def sessions(self) -> list[dict[str, Any]]:
+        meta = sess.load_meta()
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT c.id, c.title, c.updated FROM chats c WHERE EXISTS (SELECT 1 FROM turns t WHERE t.sid = c.id) "
+                "ORDER BY c.updated DESC LIMIT 100").fetchall()
+        out = []
+        for sid, title, updated in rows:
+            m = meta.get(sid) or {}
+            out.append({"id": sid, "title": m.get("title") or m.get("auto_title") or title, "updated": updated,
+                        "cwd": "cloud", "pinned": bool(m.get("pinned")), "host": hosts.CLOUD})
+        return out
+
+    def _router_for(self, sid: str) -> Any:
+        from alice.providers.router import ChatRouter
+
+        chat = self.live.get(sid)
+        if chat is not None:
+            return chat.router, chat
+        router = ChatRouter(self.router)
+        router.restore(sess.load_extra(sid).get("settings"))
+        return router, None
+
+    def status(self, sid: str) -> dict[str, Any]:
+        """The chat's state in the shape of the PC's /api/state (the fields the phone reads)."""
+        from alice import __version__
+        from alice.i18n import language
+
+        router, chat = self._router_for(sid)
+        try:
+            ref = router.model_for("brain")
+            window = router.context_limit(ref) if ref else 0
+        except Exception:  # noqa: BLE001 - a broken model setting shows as "no model"
+            ref, window = "", 0
+        with self.lock:
+            running = self._running()
+        agent = chat.agent if chat is not None else None
+        return {"host": hosts.CLOUD, "account": self.account, "main": "", "version": __version__,
+                "mode": agent.permissions.mode if agent else MODE, "ctx_tokens": agent.context_tokens() if agent else 0,
+                "ctx_limit": agent.compact_at if agent else 0, "cwd": "cloud", "branch": "",
+                "busy": sid in running, "session": sid, "started": chat.started if chat else 0, "running": running,
+                "pending": [], "model": ref, "served_model": router.last_ref.get("brain") or "", "ctx_window": window,
+                "brain_chain": [], "brain_pinned": "brain" in router.role_overrides, "model_ready": bool(ref),
+                "thinking": router.thinking_level("brain"), "ultracode": False,
+                "stats": agent.stats_view() if agent else {}, "user": "", "checkpoints": [], "team": None,
+                "update": None, "update_mode": "", "language": language(), "default_model": "", "default_mode": MODE}
+
+    def history(self, sid: str, brief: bool) -> list[dict[str, Any]]:
+        from alice.app.server import display_history
+
+        chat = self.live.get(sid)
+        if chat is not None:
+            messages, tools = list(chat.agent.messages), chat.agent.tools
+        else:
+            loaded = sess.load(sid) if (sess.sessions_dir() / f"{sid}.json").is_file() else None
+            messages = [{"role": "system", "content": ""}, *(loaded[1] if loaded else [])]
+            tools = {t.name: t for t in self.tools}
+        items = display_history(messages, tools, sess.load_archive(sid))
+        if brief:  # as the PC's brief: tool calls without their results
+            items = [{k: v for k, v in it.items() if k != "text"} if it.get("type") == "tool" else it for it in items]
+        with self.lock:
+            rows = self.db.execute("SELECT mid, text, state FROM turns WHERE sid = ? AND state IN "
+                                   "('queued', 'running', 'interrupted') ORDER BY rowid", (sid,)).fetchall()
+        for mid, text, state in rows:
+            if state == "queued":
+                items.append({"type": "user", "text": text, "mi": None, "client_message_id": mid, "queued": True})
+            elif state == "running":  # its message is in the chat once the agent has taken it
+                last = next((i for i in reversed(items) if i.get("type") == "user"), None)
+                if last is None or last.get("text") != text:
+                    items.append({"type": "user", "text": text, "mi": None, "client_message_id": mid})
+            else:
+                items.append({"type": "user", "text": text, "mi": None, "client_message_id": mid})
+                items.append({"type": "info", "level": "warn", "text": INTERRUPTED, "client_message_id": mid})
+        return items
+
+    def send(self, sid: str, text: str, mid: str) -> tuple[int, Any]:
+        ok = {"ok": True, "error": None, "sid": sid, "client_message_id": mid}
+        with self.lock, self.db:
+            old = self.db.execute("SELECT sid, text FROM turns WHERE mid = ?", (mid,)).fetchone()
+            if old is not None:
+                if tuple(old) != (sid, text):
+                    return 409, {"ok": False, "error": "That client_message_id was already used for another message.",
+                                 "code": "id_reused"}
+                return 200, {**ok, "duplicate": True}
+            if self.db.execute("SELECT count(*) FROM turns WHERE state = 'queued'").fetchone()[0] >= MAX_QUEUED:
+                return 429, {"ok": False, "error": "Too many messages are waiting; try again when ALICE is done.",
+                             "code": "queue_full"}
+            now = time.time()
+            self.db.execute("INSERT INTO turns (mid, sid, text, state, created) VALUES (?, ?, ?, 'queued', ?)",
+                            (mid, sid, text, now))
+            self.db.execute("UPDATE chats SET updated = ?, title = CASE WHEN title = '' THEN ? ELSE title END "
+                            "WHERE id = ?", (now, " ".join(text.split())[:70], sid))
+        # Only a message that is safely in the ledger is shown and acknowledged.
+        self.publish(sid, "user", text=text, mi=None, images=[], client_message_id=mid)
+        self.publish(sid, "busy", value=True)
+        self.wake.set()
+        return 200, {**ok, "duplicate": False}
+
+    def stop(self, sid: str) -> None:
+        """Stop the chat's running turn and drop its waiting messages; no sid: everything of the account."""
+        with self.lock, self.db:
+            dropped = self.db.execute(
+                "SELECT mid, sid FROM turns WHERE state = 'queued' AND (sid = ? OR ? = '')", (sid, sid)).fetchall()
+            self.db.execute("UPDATE turns SET state = 'stopped' WHERE state = 'queued' AND (sid = ? OR ? = '')",
+                            (sid, sid))
+            active = self.active if self.active and (not sid or self.active[0] == sid) else None
+            self.stopped.update(r[0] for r in self.db.execute(
+                "SELECT mid FROM turns WHERE state = 'running' AND (sid = ? OR ? = '')", (sid, sid)))
+            running = self._running()
+        if active is not None:
+            active[2].agent.stop()
+        for mid, chat in dropped:
+            self.publish(chat, "turn_done", client_message_id=mid, outcome="stopped")
+        for chat in {c for _m, c in dropped} | ({sid} if sid else set()):
+            if chat not in running:
+                self.publish(chat, "busy", value=False)
+
+    def subscribe(self, want: str, sid: str, events: queue.Queue) -> tuple[int, Any]:
+        """An event stream: want = the one chat it follows, "" for all of the account's chats (as the PC's)."""
+        status = {"type": "status", **self.status(sid)}
+        with self.lock:
+            if len(self.subs) >= MAX_STREAMS:
+                return 429, {"ok": False, "error": "Too many open event streams.", "code": "too_many_streams"}
+            self.subs[events] = want
+            events.put_nowait(status)
+        return 200, {"ok": True}
+
+    # ------------------------------------------------------------------------------------------------- the turns
+    def _chat(self, sid: str) -> CloudChat:
+        with self.lock:
+            chat = self.live.get(sid)
+            if chat is not None:
+                self.live.move_to_end(sid)
+                return chat
+        chat = CloudChat(self, sid)
+        with self.lock:
+            chat = self.live.setdefault(sid, chat)
+            self.live.move_to_end(sid)
+            for old in list(self.live)[:-MAX_LIVE]:
+                if not (self.active and self.active[0] == old):
+                    self.live.pop(old).close()
+        return chat
+
+    def _work(self) -> None:
+        while True:
+            self.wake.wait()
+            with self.lock:
+                if self.closing:
+                    return
+                row = self.db.execute("SELECT rowid, mid, sid, text FROM turns WHERE state = 'queued' "
+                                      "ORDER BY rowid LIMIT 1").fetchone()
+                if row is None:
+                    self.wake.clear()
+                    continue
+                with self.db:
+                    self.db.execute("UPDATE turns SET state = 'running' WHERE rowid = ?", (row[0],))
+            n, mid, sid, text = row
+            outcome = self._turn(mid, sid, text)
+            with self.lock:
+                if self.closing:
+                    return  # the core is stopping: the turn stays "running", so it is marked interrupted next start
+                with self.db:
+                    self.db.execute("UPDATE turns SET state = ? WHERE rowid = ?", (outcome, n))
+                self.active = None
+                self.stopped.discard(mid)
+                more = sid in self._running()
+            self.publish(sid, "turn_done", client_message_id=mid, outcome=outcome)
+            if not more:
+                self.publish(sid, "busy", value=False)
+
+    def _turn(self, mid: str, sid: str, text: str) -> str:
+        """Run one message; returns how it ended: done, stopped, no_model, model_failed, step_limit, budget, denied
+        or error."""
+        try:
+            chat = self._chat(sid)
+        except Exception:  # noqa: BLE001 - a chat that can't open (a broken file, no workspace) fails this turn only
+            _log()
+            self.publish(sid, "info", level="err", text="This chat couldn't be opened on the server.")
+            self.publish(sid, "error", code="internal", text="This chat couldn't be opened on the server.")
+            return "error"
+        with self.lock:
+            self.active = (sid, mid, chat)
+        agent = chat.agent
+        agent.stop_check = lambda: mid in self.stopped
+        if mid in self.stopped:
+            return "stopped"
+        try:
+            configured = any(pc.enabled for pc in chat.router.providers_cfg.values()) \
+                and bool(chat.router.chain("brain"))
+        except Exception:  # noqa: BLE001 - a broken role setting is the same as no model
+            configured = False
+        if not configured:  # (a model that is set up but failing answers with its own reasons below)
+            self._no_model(chat, text)
+            return "no_model"
+        note = chat.router.begin_turn()
+        if note:
+            chat.ui.info(note, "warn")
+        agent.halt_reason = ""
+        raised = False
+        try:
+            agent.run_turn(text)
+            outcome = "stopped" if agent.cancel.is_set() else (agent.halt_reason or "done")
+        except Exception:  # noqa: BLE001 - never put a traceback, provider URL or key on the wire
+            _log()
+            raised, outcome = True, "error"
+            chat.ui.info("Something went wrong in this turn on the server, and it was stopped.", "err")
+            self.publish(sid, "error", code="internal", text="Something went wrong in this turn on the server.")
+        finally:
+            chat.router.end_turn()
+            try:
+                chat.save()
+            except OSError:
+                _log()
+        if not raised and outcome in ("error", "limit"):
+            outcome = "model_failed"
+            self.publish(sid, "error", code="model_failed",
+                         text="None of this account's models could answer; the reason is in the reply.")
+        if outcome == "done":
+            self._title(chat)
+        return outcome
+
+    def _no_model(self, chat: CloudChat, text: str) -> None:
+        """No model can answer at all: say so at once, as the reply and as an error event, and keep both in the chat
+        (the notice is never sent to a model later: _error)."""
+        chat.agent.messages.append({"role": "user", "content": text})
+        chat.agent.messages.append({"role": "assistant", "content": NO_MODEL, "_notice": True, "_error": True})
+        chat.ui.stream_start()
+        chat.ui.stream_delta(NO_MODEL)
+        chat.ui.stream_end(NO_MODEL, "")
+        self.publish(chat.sid, "error", code="no_model", text=NO_MODEL)
+        try:
+            chat.save()
+        except OSError:
+            _log()
+
+    def _title(self, chat: CloudChat) -> None:
+        msgs = list(chat.agent.messages[1:6])
+
+        def work() -> None:
+            try:
+                sess.ensure_title(chat.router, chat.sid, msgs)
+            except Exception:  # noqa: BLE001 - the list shows the first message instead
+                pass
+
+        threading.Thread(target=work, daemon=True, name="cloud-chat-title").start()
+
+    # ------------------------------------------------------------------------------------------------- the socket
+    def serve(self, sock: socket.socket) -> None:
+        """One connection from the account server: one command, one answer, and for "events" the stream."""
+        events: queue.Queue = queue.Queue(maxsize=2000)
+        sock.settimeout(TIMEOUT)
+        try:
+            with sock.makefile("rb") as reader:
+                line = reader.readline(MAX_REQUEST + 1)
+                if not line.endswith(b"\n") or len(line) > MAX_REQUEST:
+                    return
+                args = json.loads(line)
+                if not isinstance(args, dict):
+                    return
+                if self.key and not hmac.compare_digest(str(args.get("key") or "").encode(), self.key.encode()):
+                    return  # not the account server
+                status, body = self.request(args, events)
+                frame = json.dumps([status, body], ensure_ascii=False).encode("utf-8", "replace") + b"\n"
+                if len(frame) > MAX_FRAME:
+                    frame = b'[413, {"ok": false, "error": "That is too large to send.", "code": "too_large"}]\n'
+                sock.sendall(frame)
+                if args.get("op") != "events" or status != 200:
+                    return
+                for event in self._stream(events):
+                    sock.sendall(event)
+        except (OSError, ValueError, TypeError, sqlite3.Error):
+            pass  # fail closed: the account server answers 503
+        except Exception:  # noqa: BLE001
+            _log()
+        finally:
+            with self.lock:
+                self.subs.pop(events, None)
+
+    def _stream(self, events: queue.Queue) -> Iterator[bytes]:
+        while not self.closing:
+            with self.lock:
+                if events not in self.subs and events.empty():
+                    return
+            try:
+                event = events.get(timeout=KEEPALIVE)
+            except queue.Empty:
+                yield b"\n"
+                continue
+            yield json.dumps(event, ensure_ascii=False).encode("utf-8", "replace") + b"\n"
+
+
+def _log() -> None:
+    print(f"[cloud chat] {time.strftime('%Y-%m-%d %H:%M:%S')}\n{traceback.format_exc()}", file=sys.stderr, flush=True)
+
+
+def _write_private(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def _bind(home: Path, chats: Chats) -> socketserver.BaseServer:
+    class Handler(socketserver.BaseRequestHandler):
+        def handle(self) -> None:
+            chats.serve(self.request)
+
+    if cloud_app.UNIX:
+        path = home / SOCKET_NAME
+        if path.is_symlink() or path.exists():
+            path.unlink()  # left by a core that crashed; this one holds the account's core lock
+        old = os.umask(0o177)  # the socket is 0600 from its first moment
+        try:
+            server: socketserver.BaseServer = socketserver.ThreadingUnixStreamServer(str(path), Handler)
+        finally:
+            os.umask(old)
+        os.chmod(path, 0o600)
+    else:
+        server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+        chats.key = secrets.token_hex(32)
+        _write_private(home / PORT_NAME, json.dumps({"port": server.server_address[1], "key": chats.key}))
+    server.daemon_threads = True  # type: ignore[attr-defined]
+    return server
+
+
+@contextmanager
+def listen(account: str, cfg: Config) -> Iterator[Chats | None]:
+    """Serve the account's cloud chats while the core runs (alice/cloud.py run_account). Only in an account core
+    that the server started (ALICE_SERVER_ROOT, ALICE_HOST=cloud, ALICE_HOME = that account's home); anything else
+    runs on without chats, with the reason in core.log."""
+    root = os.environ.get("ALICE_SERVER_ROOT", "").strip()
+    chats: Chats | None = None
+    server: socketserver.BaseServer | None = None
+    home = alice_home().resolve()
+    try:
+        if not root:
+            raise LookupError("")
+        expected = cloud_app.account_home(Path(root).resolve(), account).resolve()
+        if home != expected or hosts.account_id() != account or hosts.this_host() != hosts.CLOUD:
+            raise LookupError("this core isn't the account's own core on the server")
+        if os.name == "posix" and home.stat().st_mode & 0o077:
+            raise LookupError("the account folder must be readable by the server's user only (0700)")
+        chats = Chats(account, home, cfg)
+        server = _bind(home, chats)
+    except Exception as e:  # noqa: BLE001 - the core's scheduled work must go on without chats, whatever went wrong
+        if str(e):
+            print(f"[cloud chat] not serving chats: {e}", file=sys.stderr, flush=True)
+        if not isinstance(e, (LookupError, ValueError, OSError)):
+            _log()
+        if chats is not None:
+            chats.close()
+        yield None
+        return
+    thread = threading.Thread(target=server.serve_forever, daemon=True, name="cloud-chat-rpc")
+    thread.start()
+    print(f"[cloud chat] serving {account}'s chats", flush=True)
+    try:
+        yield chats
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+        chats.close()
+        for name in (SOCKET_NAME, PORT_NAME):
+            try:
+                (home / name).unlink()
+            except OSError:
+                pass
