@@ -62,7 +62,11 @@ def _write_private(path: Path, text: str) -> None:
 
 
 def _free(port: int) -> bool:
+    """Can a server listen on this port now? SO_REUSEADDR like the proxy's own listener, so connections of a proxy that
+    just ended (TIME_WAIT) don't count as taken."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        if sys.platform != "win32":  # on Windows the flag would let two servers share a port
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             s.bind(("127.0.0.1", port))
         except OSError:
@@ -198,6 +202,11 @@ class AccountProxy:
             port = int(m.group(1)) if m else 0
         except OSError:
             pass
+        if 1024 <= port <= 65535 and not _free(port):
+            # a proxy ended just now (a killed core's, ended above) may hold it for a moment while it closes
+            end = time.monotonic() + 5
+            while time.monotonic() < end and not _free(port):
+                time.sleep(0.1)
         if not (1024 <= port <= 65535 and _free(port)):
             port = _new_port()
         self.port = port
