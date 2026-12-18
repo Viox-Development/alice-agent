@@ -215,19 +215,29 @@ def run_account(account: str, once: bool = False) -> int:
     if not service.acquire_lock():
         print(_("The core of this account is already running."), file=sys.stderr)
         return 1
+    proxy = None
     try:
+        if not once:
+            # The account's own CLIProxyAPI (alice/cloud_proxy.py): its subscription logins answer the cloud chats.
+            from alice import cloud_proxy
+
+            proxy = cloud_proxy.for_account(cfg, alice_home())
         core = _make_core(cfg)
         if once:
             core.tick()
             return 0
         if threading.current_thread() is threading.main_thread():
             signal.signal(signal.SIGTERM, lambda *_a: core.stop())
+        if proxy is not None:
+            proxy.start()
         from alice.account.cloud_chat import listen
 
         with listen(account, cfg):
             core.run_forever()
         return 0
     finally:
+        if proxy is not None:
+            proxy.stop()
         service.release_lock()
 
 

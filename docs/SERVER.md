@@ -42,10 +42,28 @@ the server's device keys, so it alone opens each account's cloud vault. About ev
 has a folder in `accounts/` and whose cloud-vault key the server holds, and merges the memory (beyin vault) the
 user's PCs put in the vault into `accounts/<id>/kasa` (files 0600, folders 0700), and the other way round. The
 provider logins in the cloud vault go to `accounts/<id>/cliproxy/auths/` (0600; a token the server side refreshes is
-written back) and the API keys the user marked for the cloud to `accounts/<id>/.env`. The account's core doesn't start
-its own CLIProxyAPI yet, so cloud chats can't use those logins until it does. Its state
+written back) and the API keys the user marked for the cloud to `accounts/<id>/.env`. Its state
 is in `accounts/<id>/sync/`; files it deletes or replaces go to `accounts/<id>/sync/memory-trash/<day>/` for 30
 days. Problems show in `journalctl -u alice-api` as `sync for account ... failed`, at most once an hour per account.
+
+## Subscription models in the cloud (CLIProxyAPI per account)
+
+Each account's core (`alice/cloud_proxy.py`) runs a CLIProxyAPI of its own on the account's synced logins, so cloud chats
+answer with the user's subscription models while every PC is off.
+
+| What | Where |
+|---|---|
+| Program | the release for the server's platform (linux aarch64 on the Oracle box), SHA-256 checked, downloaded once into `<ALICE_SERVER_ROOT>/bin/cliproxy-<version>/` (the core's first start does it; `[cliproxy] version` pins another one, `auto_install = false` forbids the download, `auto_start = false` turns the proxy off) |
+| Config | `accounts/<id>/cliproxy/config.yaml` (0600), written on every start: `host: "127.0.0.1"`, a plain `port: N` line (the cloud chat reads the port from it to allow the provider), `auth-dir` = `accounts/<id>/cliproxy/auths`, the client key from `keys.txt` |
+| Port | a free port on 127.0.0.1, chosen once and kept while it is free |
+| Log | `accounts/<id>/cliproxy/cliproxy.log` (0600), rotated at 2 MB to `cliproxy.log.1` |
+| Provider | the account's `cliproxy` providers point at `http://127.0.0.1:<port>/v1` with that key, as on a PC; an empty model list until a login is synced |
+
+The process is a child of the core: started when the core starts, started again after a wait that doubles from 2 s to
+5 min when it dies, ended with the core (a left-over one from a killed core is ended at the next start). CLIProxyAPI
+watches `auths/` and loads new, changed and removed logins by itself; it is only restarted if the folder itself is
+replaced. Check one account: `sudo ss -ltnp | grep cli-proxy`, then
+`curl -s -H "Authorization: Bearer $(sed -n s/^api_key=//p accounts/<id>/cliproxy/keys.txt)" 127.0.0.1:<port>/v1/models`.
 
 ## Passkeys
 

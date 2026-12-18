@@ -145,6 +145,13 @@ def live_models(fetch: Any = None, _now: bool = False) -> list[str]:
     return list(_models_cache["ids"])
 
 
+def refresh_models() -> None:
+    """Forget the cached model list and account state: the next question goes to the proxy (its accounts changed, or it
+    has just started)."""
+    _models_cache["at"] = 0.0
+    _ready_cache["at"] = 0.0
+
+
 def model_owners() -> dict[str, str]:
     """model ID -> credential/provider that owns it (e.g. "antigravity", "claude"). Populated by live_models().
     Antigravity accounts serve Claude & GPT models under Antigravity's own quota; this mapping lets model_group()
