@@ -300,6 +300,12 @@ def test_concurrency_cap():
         with lock:
             now[0] += 1
             peak[0] = max(peak[0], now[0])
+        deadline = time.time() + 2  # hold until the cap is reached, so a slow runner can't under-fill it
+        while time.time() < deadline:
+            with lock:
+                if now[0] >= 3:
+                    break
+            time.sleep(0.005)
         time.sleep(0.03)
         with lock:
             now[0] -= 1
