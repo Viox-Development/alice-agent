@@ -1,8 +1,9 @@
 # Desktop app
 
 Written from the "Masaüstü uygulaması" section of the Turkish guide ([docs/README.tr.md](../README.tr.md)) and checked
-against `alice/cli.py` and `alice/app/static/`. The interface itself is still in Turkish (#214), so the names of
-buttons and sections are given in Turkish with their meaning.
+against `alice/cli.py`, `alice/app/host.py` and `alice/app/static/`. The interface is written in English and also
+comes in Turkish: pick it in Settings → General → **Language / Dil** (`[ui] language` in `config.toml`). The names
+below are the English ones.
 
 ## Opening it
 
@@ -10,8 +11,13 @@ buttons and sections are given in Turkish with their meaning.
 type "ALICE"). Double-clicking it opens the app without a console window.
 
 - `alice app` opens it by hand, `alice shortcut` recreates the shortcut.
-- `alice app --cwd <folder>` picks the starting folder, `--mode` the permission mode, and `--window none` only prints
-  the address without opening a window.
+- The app lives inside the background core (`alice core run`): `alice app` opens a window on the running core, and
+  starts the core first if it isn't running. So the window opens at once and the chat is where you left it. Closing
+  the window doesn't stop the core; when the core stops, the window closes, and when the core restarts for an update,
+  the window comes back on the new core.
+- `alice app --standalone` (or `[app] in_core = false` in `config.toml`) runs the app in its own process, the old way.
+  `--cwd <folder>` (starting folder), `--mode` (permission mode), `--port` (fixed port) and `--window none` (only print
+  the address, no window) also start it that way.
 - Without a folder, ALICE opens `[app] workspace` from `config.toml`, else the last folder used, else
   `Documents\ALICE` (created if missing).
 
@@ -19,29 +25,35 @@ type "ALICE"). Double-clicking it opens the app without a console window.
 
 ## Look
 
-The "Grafit" (graphite) theme: neutral gray surfaces, a single blue accent and the Geist typeface everywhere (code and
-paths in Geist Mono). Colors, corners, spacing and font sizes come from the variables at the top of `app.css`; the
-phone interface, the quick bar and the HUD use the same palette. In a new chat the greeting and the input box sit in
-the middle. The theme follows Windows, or can be fixed to light or dark in Settings.
+Neutral surfaces, the Geist typeface for text, Source Serif 4 for page titles and large figures, and Geist Mono for
+code and paths. Settings → General → Appearance sets the **Theme** (System, which follows your computer's light or dark
+setting, Light or Dark) and the **Text size** of the chat. On a phone that opens the desktop address, ALICE switches to
+the phone interface by itself.
 
 ## Getting started
 
-If no key has been entered or the core is not running, an empty chat shows a three-step card: connect a model,
-measure the models, start the core. Each step is read from the real state, and the card disappears when all three
+If no key has been entered or the core is not running, an empty chat shows a three-step card: Connect a model,
+Measure the models, Start the core. Each step is read from the real state, and the card disappears when all three
 are done.
 
 ## Choosing a folder
 
-Click the folder label in the top bar. Home, desktop, documents, downloads, GitHub and the drives are on the left, with
-recently used folders below them. Click through folders and press "Burada çalış" (work here); no typing of paths. The
-same window can create a new folder, and its GitHub tab can clone a repository. The Folder field of the new project
-window has a "Seç" (choose) button too.
+Click the **Working folder** pill under the input box. The **Computer** tab has Places on the left (home, desktop,
+documents, downloads, GitHub and the drives) with Recent folders below them. Click through folders and press **Work
+here**; no typing of paths. The same window can search the open folder, show hidden folders and create a **New
+folder**, and its **GitHub** tab can clone a repository.
 
 ## Left rail
 
-Sohbetler (chats), Projeler (projects), Görevler (standing tasks and the approvals inbox), Otomasyonlar (rules,
-scheduled jobs, notes, logs), Sistem (health, core, assistant, voice, setup, usage), Bağlantılar (services, API keys)
-and Ayarlar (settings) at the bottom. Each section opens as a full page with its tabs in the sidebar.
+- **Everything:** the main chat that ALICE opens at start.
+- **Tasks:** standing tasks and what waits for you.
+- **Create:** documents, presentations, spreadsheets, web pages, designs and data analyses that ALICE makes.
+- **Memory:** ALICE's memory vault ([memory.md](memory.md)).
+- **Channels:** chats with a name, a purpose and a colour; **New channel** makes one.
+- **Sessions:** past chats, with **Show all** and a filter (All chats, Working now, Pinned, This folder).
+
+The **⋯** menu on the rail opens Automations (rules, scheduled tasks, notifications), System (health, core, usage,
+activity) and Connections (services and keys). The gear (Ctrl+,) opens Settings, and the account sits at the bottom.
 
 On Settings → Automations → Rules and tasks one box takes both: write what to watch for or what to do and when, and
 ALICE shows whether it understood a rule or a scheduled task before you save it. Edit on a rule or a task puts its
@@ -59,64 +71,83 @@ or the voiceprint can't be put back, so Settings asks first.
 - `/` opens the command list, `@` opens file and folder suggestions. With `@src/main.py` the file's content goes to
   the model together with the message.
 - Paste an image (Ctrl+V), drag and drop it, or add it with `+`.
-- A message written while ALICE is working is **queued** and sent automatically when the job is done.
-- The box holds the permission mode (Shift+Tab cycles it) and the model picker.
+- A message written while ALICE is working goes into the running job: ALICE reads it at its next step, without
+  stopping, and answers at once with a short reply (`[agent] quick_replies`). A slash command or a file waits until
+  the job is done. `/btw <question>` asks a side question that neither interrupts the job nor goes into the chat.
+- Under the box sit the **Working folder**, **Model**, **Thinking** and **Permissions** pills (Shift+Tab cycles the
+  permission mode: Plan, Ask, Automatic, Full access), and the microphone for dictation.
+- In the Thinking menu, the line of the model in use has **Detect again** and **Set by hand** for that model's
+  thinking, context window, tools and images ([keys.md](keys.md)).
 - The model, the effort and the ultracode switch belong to the chat: changing them in one chat leaves the others
-  as they are, and a reopened chat gets its own back, in its own folder. A new chat starts with the model picked
-  last, the effort from `[thinking] brain` in the config, and in the folder the previous chat was in.
+  as they are, and a reopened chat gets its own back, in its own folder. A new chat starts with the **Default model**
+  (Settings → Models, `[agent] default_model`; empty means the automatic order) and the permission mode in
+  `[agent] default_permission_mode`, in the folder the previous chat was in.
 - Throwaway files ALICE makes for itself (helper scripts, commit messages, logs) go to `~/.alice/tmp`, not your
   folder; files there older than two weeks are deleted when ALICE starts.
 
 ## Chat
 
-- Answers stream in. If the model sends reasoning text, it appears as a collapsible "düşündü" (thought) section.
-- Tools that run one after another are grouped in a single "adımlar" (steps) card with a summary in its title
-  ("5 adım · 2 dosya · 1,2 sn"). When the job ends, cards with three or more steps and no errors collapse; click to
-  open them. Each row shows a spinner and a live timer while it runs, then a green or red dot, the duration and the
-  first lines of the result.
-- **Editing a message:** press Düzenle (edit) under a message you sent, or double-click it. The message turns back
+- Answers stream in. If the model sends reasoning text, it appears as a collapsible "Thinking" section.
+- Tools that run one after another are grouped under a single "N steps" line; click it to open the steps. Ctrl+O
+  shows tool details expanded (also in Settings → General → Chat).
+- **Editing a message:** press Edit under a message you sent, or double-click it. The message turns back
   into an input box; Enter or Send rewinds the conversation to before that message and sends the new text. If ALICE
   is working, it is stopped first. Changes made by the file tools after that message are undone. Esc cancels.
 - File edits open as colored diffs with line numbers. Commands are shown in a terminal view with their exit code.
 - Code blocks are syntax highlighted (Python, JS/TS, PowerShell, bash, JSON, CSS, Lua, SQL, the C family...).
 - When ALICE keeps a plan, the task list is drawn with a progress bar, and the current task sits above the input box
   while the job runs.
-- An action that needs approval shows a card in the chat: "İzin ver" (allow), "Bu oturumda hep izin ver" (always in
-  this session), "Bu projede hep izin ver" (always in this project) and "Reddet" (deny); keys 1-4 answer it too.
+- An action that needs approval shows a card in the chat: **Allow**, **Always allow in this session**, **Always allow
+  in this project** and **Deny**; keys 1-4 answer it too. A question card's answers take keys 1-6.
   "Always in this project" writes a lasting rule (`.alice/permissions.toml`, e.g. `run_command(git status*)`); it is
   not offered for dangerous actions or ones that reach other people.
 - Every job ends with a one-line summary: duration, number of tools and changed files.
-- Code blocks and answers have a copy button.
+- Code blocks and answers have a copy button; an answer also has "Didn't like it".
 
-## Side panel (Ctrl+J)
+## Right pane
 
-- **Plan:** the current task list.
-- **Değişiklikler (changes):** every file changed in this session with its +/− counts. Each file's diff can be opened
-  and undone file by file. The `+12 −3` button in the top bar opens this tab.
-- **Bağlam (context):** context usage, model, mode, folder, git branch and session.
+The pane on the right has two tabs; Ctrl+J shows or hides it on the tab used last.
 
-## Command palette (Ctrl+K)
+- **Tasks:** All, Suggested and Scheduled tasks, with "Add a task, ALICE handles it" at the bottom.
+- **This chat:** the plan, **Changes** (every file changed in this session with its +/− counts; each file's
+  diff can be opened and undone file by file), **Context** (how full the model's window is, model, mode, folder, git
+  branch), the browser, pull requests and the agents working in the chat.
 
-Actions, permission modes, thinking levels, models, slash commands and past chats in one search box.
+## Go to (Ctrl+K)
+
+One search window for chats, channels, tasks and pages, Settings pages included; once you type, it also finds
+commands (theme, model, permission mode, compact and the like). Ctrl+Shift+P opens the same window.
 
 ## Settings (Ctrl+,)
 
-Genel (general: theme, font size, tool details, side panel, permission mode, folder, updates), Modeller (models),
-Araçlar (tools), Hafıza (memory) and Kısayollar (shortcuts).
+The Settings window has four groups:
+
+- **ALICE:** General (language, theme, text size, working folder, tool details, side panel, BUDDY, updates), Models,
+  Voice, Permissions and safety, KAIROS, Tools and Shortcuts.
+- **Automations:** Rules and tasks, Notifications.
+- **Connections:** Services, Model keys and accounts ([keys.md](keys.md)), Phone and devices.
+- **System:** Health, Core, Usage, Activity.
+
+On the phone, the same pages are under More.
+
+## Shortcuts
+
+Ctrl+K or Ctrl+Shift+P Go to, Ctrl+, Settings, Ctrl+B sidebar, Ctrl+Shift+O new chat, Ctrl+J right pane, Ctrl+O tool
+details, Ctrl+Shift+E widen or narrow the chat, Ctrl+Shift+B move the running command to the background, Ctrl +/−
+zoom (Ctrl+0 resets), ↑/↓ earlier messages when the box is empty, Esc stop or close a menu. Settings → Shortcuts lists
+them with the quick bar's keys and every slash command.
 
 ## Rewinding
 
-- Every message has **Düzenle** (edit) and **Geri sar** (rewind) under it. The conversation goes back to before that
+- Every message has **Edit** and **Rewind** under it. The conversation goes back to before that
   message.
 - Files ALICE changed or created with its file tools after that message return to their earlier state. Changes made
   by shell commands can't be tracked.
 
 ## Sidebar
 
-In the chats section: new chat, search, and the history grouped as Bugün / Dün / Bu hafta (today / yesterday / this
-week). Each row's "⋯" menu can rename (F2 or double-click), pin (pinned chats stay on top under "Sabitlenenler") and
-delete. The open chat's name is also in the top bar and can be changed there. In the other sections the sidebar holds
-that section's tabs. Ctrl+B hides and shows it.
+New chat (Ctrl+Shift+O), search and the Sessions list. Each chat's "⋯" menu can rename (F2 or double-click), pin or
+unpin, export as Markdown and delete. Ctrl+B hides and shows the sidebar.
 
 A running command shows up in the status bar: a click (or Ctrl+Shift+B) moves it to the background, and ALICE goes on
 working. Stop, a message you send and the command's timeout do the same instead of killing it; the chat is told when the

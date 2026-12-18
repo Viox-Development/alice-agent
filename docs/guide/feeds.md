@@ -29,6 +29,10 @@ ask  = "Bu mesaj bana bir şey soruyor ya da acil bir şey mi?"   # decided by m
 regex = '\b(acil|hemen)\b'
 ```
 
+Other optional keys: `every_minutes` (default 10, at least 1), `id_field` (what tells items apart, default `id`),
+`severity` (default `info`), `topic`, `metric` (counts the items that pass, usable as a metric in rules) and
+`enabled = false` to keep a feed without polling it.
+
 ## The condition language
 
 `[feed.when]` and `[feed.escalate]` are checked from the cheapest to the most expensive, and the first test that fails
@@ -85,4 +89,9 @@ A feed that wakes ALICE up when it notifies (`agent`) runs unattended, so ALICE 
 - At most 5 notifications are sent per round; the rest are summed up as "3 more new items".
 - Notifications go through the mode policy: in flight or quiet mode they are muted and logged. If voice mode is on,
   they are also spoken.
-- The Connections page in the app lists the feeds and how many items are waiting for a digest.
+- **Settings → Automations → Rules and tasks → Feeds** in the app lists the feeds with what each one does, has an
+  on/off switch per feed (it writes `enabled = true/false` into that feed's block of `feeds.toml`), a **Try** button
+  that polls now and shows the verdict for each item without notifying, and **Open the file** (or **Create a sample
+  file** when there is none yet).
+- A feed whose `args` still holds an unfilled sample value (like `KANAL_ID`) counts as off: it is listed with a
+  warning but not polled.

@@ -2,7 +2,7 @@
 
 Written from the "Ev: bilgisayar, Wi-Fi, TV ve telefon" section of the Turkish guide
 ([docs/README.tr.md](../README.tr.md)) and checked against `alice/tools/home.py` and `alice/home/`. The Turkish
-section is written for Windows; this page adds the Linux backends that were added since (#239).
+section is written for Windows; this page adds the Linux (#239) and macOS backends that were added since.
 
 ALICE also manages things outside the computer, all by chat or voice: "turn off the screen", "switch to performance
 mode", "set brightness to 40 percent", "who is on the network", "open Netflix on the TV", "how much charge does my
@@ -15,13 +15,17 @@ brightness. On an external monitor brightness is set over DDC/CI, which must be 
 a laptop screen WMI is used. Sleep, hibernate and restart ask for approval.
 
 On Linux the same actions use loginctl, systemctl, the display server's DPMS command (xset on X11; KDE, GNOME, Sway
-and Hyprland on Wayland), powerprofilesctl and brightnessctl, whichever is installed.
+and Hyprland on Wayland), powerprofilesctl and brightnessctl, whichever is installed. On macOS they use pmset, a
+Control-Command-Q keystroke through osascript for locking and the `brightness` command (Homebrew); macOS has no
+power plans to switch and doesn't hibernate on request. Volume and the shutdown timer are in the `media` tool.
 
 ## Wi-Fi and the home network (`wifi`)
 
 Connection status and signal, nearby networks, saved networks, connecting to a network (with a password if it isn't
-saved) and disconnecting. "Who is on the network" lists the devices on the subnet with IP, MAC and name where known.
-Windows uses `netsh wlan` and reads it the same on Turkish or English Windows; Linux uses NetworkManager (`nmcli`).
+saved) and disconnecting; on Linux and macOS also turning the Wi-Fi radio on and off. "Who is on the network" lists
+the devices on the subnet with IP, MAC and name where known. Windows uses `netsh wlan` and reads it the same on
+Turkish or English Windows; Linux uses NetworkManager (`nmcli`); macOS uses `networksetup` and `system_profiler`
+(it has no disconnect command: turn the radio off instead).
 
 ## Turning the computer on remotely (Wake-on-LAN)
 
@@ -40,8 +44,8 @@ another device on the network with `wifi wake`.
 - **Phone (Android 11+):** Developer options > Wireless debugging > "Pair device with pairing code". `pair` once with
   the IP:port and code on the screen, then `connect` with the IP:port on the Wireless debugging main screen. The port
   changes every time; ALICE finds the same IP's new port over mDNS by itself.
-- Both can: power on/off, keys (volume, play/pause, arrows, home), open apps (by name, e.g. "exxen"), open a YouTube
-  video, type text, take a screenshot. On the phone also: battery status, reading notifications and sending a file from
+- Both can: power on/off, keys (volume, play/pause, arrows, home), open apps (by name, e.g. "exxen"), list the
+  installed apps, open a YouTube video or any address, type text, take a screenshot. On the phone also: battery status, reading notifications and sending a file from
   the computer to the Downloads folder.
 
 ## Samsung TV (`tv`)
@@ -49,8 +53,8 @@ another device on the network with `wifi wake`.
 Uses Samsung's local remote control API, so nothing needs installing on the TV (`pip install websockets` or
 `alice-harness[home]`). With the TV on, say "Alice, find the TV" and then connect; choose "Allow" in the permission
 question on the TV. The token, IP and MAC address are saved under `[samsung_tv]`. It can: power on/off, volume,
-channels, arrow keys, source/HDMI, open any app installed on the TV by name, open a YouTube video and type into an open
-keyboard. When the TV is off its network card sleeps too, so turning it on uses Wake-on-LAN; for that, enable Settings
+channels, arrow keys, source/HDMI, open any app installed on the TV by name (and list them), open a YouTube video,
+type into an open keyboard and report its status. When the TV is off its network card sleeps too, so turning it on uses Wake-on-LAN; for that, enable Settings
 > General > Network > Expert Settings > "Power On with Mobile" on the TV.
 
 ## Modem (`wifi modem`)

@@ -22,17 +22,17 @@ describes the current behavior and the Turkish section has a note. The short ove
 - [Configuration, image support, limitations and development](config.md)
 
 **Always on**
-- [Background core](core.md): data, modes, rules, scheduled jobs
-- [Memory, projects and follow-ups](memory.md)
+- [Background core](core.md): data, modes, rules, scheduled jobs, KAIROS
+- [Memory and projects](memory.md): the memory vault, the Memory page, projects
 - [Welcome back, Gmail and protection](assistant.md): `alice doctor`, sandbox, prompt injection protection
-- [Voice](voice.md)
+- [Voice](voice.md): choosing a voice, talking, live backends, voiceprint
 
 **Connecting things**
 - [Connections](connections.md) (writing your own: [docs/CONNECT.md](../CONNECT.md))
-- [Feeds](feeds.md)
-- [App recipes](apps.md)
+- [Feeds](feeds.md): ALICE speaking up when a connection has news
+- [App recipes](apps.md): which way (API, web, desktop app) to do which job
 - [Plugins](plugins.md) (writing your own: [docs/PLUGINS.md](../PLUGINS.md))
-- [Smartwatch and phone](phone.md)
+- [Smartwatch and phone](phone.md): the Android app, phone interface, calls, watch
 - [Home: computer, Wi-Fi, TV and phone](home.md)
-- [DCS and War Thunder](sims.md)
+- [DCS and War Thunder](sims.md): flight callouts, checklists, kneeboard, DCS voice commands
 - [Small extras](extras.md): notes, morning brief, weekly report, music and volume

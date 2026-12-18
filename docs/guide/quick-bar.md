@@ -1,7 +1,8 @@
 # Quick bar
 
 Written from the "Hızlı bar" section of the Turkish guide ([docs/README.tr.md](../README.tr.md)) and checked against
-`alice/app/quick.py`, `alice/app/static/quick.js` and the `[quick]` defaults in `alice/config.py`.
+`alice/app/quick.py`, `alice/app/static/quick.js`, `alice/hotkeys.py` and the `[quick]` defaults in
+`alice/config.py`.
 
 Whatever program you are in:
 
@@ -13,8 +14,9 @@ Whatever program you are in:
 
 It starts with the core (`[quick] enabled = true`); to run it on its own, use `alice quick`. The shortcuts are in the
 `[quick]` section (`hotkey`, `region_hotkey`, `clipboard_hotkey`), or Settings → ALICE → Shortcuts → Quick bar in
-the app (the core takes a new key when it starts again). If it isn't used for 10 minutes, the next time it
-opens with a new conversation. Esc closes it; while ALICE is working, Esc stops the job.
+the app (the core takes a new key when it starts again; the switch there turns the quick bar off). If it isn't used
+for 10 minutes, the next time it opens with a new conversation; Ctrl+N starts a new one at once. Esc closes it; while
+ALICE is working, Esc stops the job. A link under the box opens Projects in the full app.
 
 On Linux the shortcuts work on X11. Wayland doesn't allow global shortcuts: bind a desktop shortcut to
-`alice quick --open` instead (#239).
+`alice quick --open` instead (#239). On macOS they work once the terminal or app has the Accessibility permission.

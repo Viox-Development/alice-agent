@@ -23,11 +23,11 @@ the current token order and undercover mode; this page describes both.
 | Reading PDF and Jupyter | `read_file` reads a PDF as text (with `pages`) and an `.ipynb` with its cells and outputs |
 | WebFetch | `web_fetch`: smart trimming (menus, ads and footers dropped), Markdown, numbered links, JSON/PDF; a hidden browser fallback when a site blocks or needs JS; `prompt` gives a BM25-focused summary from a small model |
 | WebCrawl | `web_crawl` (net group): research across many pages of a site, opening the most relevant link first, stopping at saturation, respecting robots.txt |
-| WebSearch | `web_search`: Google first (Gemini grounding, `GEMINI_API_KEY`) for a current summary with sources. On quota or errors, DuckDuckGo and Bing; Brave with `BRAVE_SEARCH_API_KEY`; `allowed_domains` / `blocked_domains` |
+| WebSearch | `web_search`: Google first (Gemini grounding, `GEMINI_API_KEY`) for a current summary with sources. On quota or errors, or when `allowed_domains` / `blocked_domains` are given, the classic engines: Brave first when `BRAVE_SEARCH_API_KEY` is set, then DuckDuckGo and Bing |
 | HTTP requests | `http_request` (net group): REST APIs, webhooks, file downloads; with `${env:NAME}` in a header the key is never visible to the model |
-| Parallel tool calls | When the model asks for several reads or searches in one reply (`read_file`, `grep`, `glob`, `list_dir`, `web_search`, `web_fetch`, read-only MCP tools), they run at once; results return to the model in order |
-| Tool grouping | Consecutive reads become one collapsible line in the app ("read 2 files, ran 1 search"); one line each in the terminal |
-| Hooks | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`; the command runs in a shell, the event comes as JSON on stdin, exit code 2 blocks or gives the model feedback. See below |
+| Parallel tool calls | When the model asks for several reads or searches in one reply (`read_file`, `grep`, `glob`, `list_dir`, `web_search`, `web_fetch`, `system_info`, `process_list`, read-only MCP tools and other read-only tools; several `task` subagents too), they run at once; results return to the model in order |
+| Tool grouping | Consecutive reads become one collapsible line in the app ("3 files read, 2 searches"); one line each in the terminal |
+| Hooks | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`; the command runs in a shell, the event comes as JSON on stdin, exit code 2 blocks or gives the model feedback; Settings → Tools → Hooks lists them. See below |
 | Permission rules | `[permissions] allow / ask / deny` patterns (`run_command(git status*)`), `.alice/permissions.toml` in the project; deny applies in every mode |
 | Skills | `~/.alice/skills/<name>/SKILL.md` (and `.alice/skills`, `.claude/skills` in the project): only the description is in the prompt; the whole skill and its files are read with the `skill` tool when needed |
 | Custom subagents | `~/.alice/agents/<name>.md` (and in the project): their own prompt, tool list, model and step limit; `agent=<name>` in the `task` tool |
@@ -35,7 +35,8 @@ the current token order and undercover mode; this page describes both.
 | Multiple-choice questions | `ask_user`: a clickable card in the app (keys 1-6), a numbered list in the terminal, buttons in the quick bar; a plain question in voice |
 | Headless | `alice -p "..."` (also reads stdin), `--output-format json` or `stream-json` |
 | Notebook editing | `notebook_edit`: replace, insert or delete a cell in an .ipynb (other cells and outputs are untouched) |
-| `/review`, `/security-review` | Reviews the change (or a given PR/branch) for bugs or security without changing anything; your own command with the same name wins |
+| `/review`, `/security-review`, `/simplify` | `/review` and `/security-review` review the change (or a given PR/branch) for bugs or security without changing anything (`/review deep` runs separate reviewer agents through `code_review`); `/simplify` cleans up the changed code and does change files; your own command with the same name wins |
+| Code checks | `code_intel`: errors and warnings in a file (ruff/pyright, tsc, go vet, cargo check...), a file's symbols, where a symbol is defined and used, without a language server; `test_run` runs the tests and reports only the failures |
 | Eval | `alice eval`: a test set from real conversations (below) |
 | Review council | `/kurul <topic>` and in projects: critic, advocate, checker and experts debate and decide with a reasoned, weighted vote ([council.md](council.md)) |
 | git and GitHub | `git` (status, diff, log, branches, commit, pull, push) and `github` (repositories, cloning, open/review/merge PRs, comments, issues, CI status) tools; see below |
@@ -58,9 +59,13 @@ command = "python C:/Users/you/.alice/no_force_push.py"   # reads the command fr
 command = "pytest -q -x || (echo tests are broken 1>&2 && exit 2)"
 ```
 
-With exit code 2, `PreToolUse` blocks the tool, and `PostToolUse` and `Stop` give stderr to the model as feedback (on
-Stop the agent keeps working, at most 3 times). The stdout of `UserPromptSubmit` and `SessionStart` is added to the
-message as context. Hooks are read only from your own config; a file in a repository you cloned can't run commands.
+With exit code 2, `PreToolUse` blocks the tool, `UserPromptSubmit` blocks the message, and `PostToolUse` and `Stop`
+give stderr to the model as feedback (on Stop the agent keeps working, at most 3 times). The stdout of
+`UserPromptSubmit` and `SessionStart` is added to the message as context. As in Claude Code, a `PreToolUse` hook that
+exits 0 can print JSON to change the tool's arguments (`updatedInput`), decide the permission (`permissionDecision`)
+or add context (`additionalContext`); a `PostToolUse` hook can replace the output with `updatedToolOutput`. A hook that
+breaks (timeout, exit code other than 0 or 2) is ignored, unless it has `on_failure = "block"`. Hooks are read only
+from your own config; a file in a repository you cloned can't run commands.
 
 ## Permission rules
 
@@ -225,9 +230,10 @@ The window behind the working-folder button has an **Open from GitHub** list: cl
 `~/GitHub/<owner>/<repo>` (or updates it if it is already there) and makes it the working folder (`[github]
 clone_dir` changes the place). Saying "open the alice repository" in the chat does the same.
 
-The token is taken in this order: `gh auth token` (your login on this computer), `GITHUB_TOKEN` (or `GH_TOKEN`) in
-`.env`, the key of `[mcp.servers.github]`, and last `GITHUB_MODELS_TOKEN`. It is given to git only in that command's
-environment and is never written to the remote URL or a file. Cloning, pushing and pull requests need write
+The token is taken in this order: `gh auth token` (your login on this computer), `GITHUB_TOKEN` (or `GH_TOKEN`,
+`GITHUB_PERSONAL_ACCESS_TOKEN`, `GITHUB_PAT`) in `.env`, the key of `[mcp.servers.github]`, and last
+`GITHUB_MODELS_TOKEN`. It is given to git only in that command's environment and is never written to the remote URL or
+a file. Cloning, pushing and pull requests need write
 permission for repository contents and pull requests.
 
 Rules (`[github]` in `config.toml`):
@@ -237,9 +243,9 @@ Rules (`[github]` in `config.toml`):
   they are refused in plan mode.
 - A direct push to `protected_branches` (default `main`, `master`) or the repository's default branch is refused; ALICE
   opens a new branch and a PR instead. If you explicitly ask for it, it does it but asks first. A force push asks too.
-- Merging and closing a PR always ask ("always allow" doesn't cover them). It won't merge while CI is red or running,
-  the PR is a draft or there is a conflict (`require_checks = false` turns that off). The method is `merge_method`
-  (default `squash`).
+- Merging and closing a PR always ask, except in yolo ("always allow" doesn't cover them). It won't merge a draft PR or
+  one with a conflict, nor while CI is red or running (`require_checks = false` turns the CI check off; if you
+  explicitly ask, it merges past it, with approval). The method is `merge_method` (default `squash`).
 - A commit containing `.env`, a private key file or a line that looks like a key is refused.
 - Merge / delete / close tools of MCP servers (`merge_*`, `delete_*`...) ask in auto mode too.
 - **Undercover mode** (`undercover = "off" | "on" | "auto"`, auto = public repositories only): commits, PRs and

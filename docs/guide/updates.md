@@ -4,8 +4,13 @@ The detailed version of the "Updates" part of the [README](../../README.md), wri
 section of the Turkish guide ([docs/README.tr.md](../README.tr.md)) and checked against `alice/updater.py`. The
 Turkish section predates update channels; this page describes the current behavior.
 
-ALICE updates itself from its GitHub repository. Updates work only in an ALICE installed with `git clone` (the
-installers do this); a zip download has no git repository, and `alice update` says so.
+ALICE updates itself from its GitHub repository. How depends on how it was installed:
+
+- **`git clone`** (the install scripts do this): updates are pulled with git, as described below.
+- **ALICE-Setup.exe (Windows):** an install that carries its own Python and packages has no git; it follows releases
+  and updates from the release's files. See [Installs from ALICE-Setup.exe](#installs-from-alice-setupexe).
+- **A zip download** has no git repository and can't update; `alice update` says so and points you to `git clone` or
+  the latest ALICE-Setup.exe.
 
 ## Channels
 
@@ -17,17 +22,24 @@ The check is a single `git ls-remote` round trip with no fetch, so it doesn't ho
 
 ## When ALICE updates
 
-- **At startup:** `alice app` checks before it opens. If there is a new version, it pulls it with a fast-forward,
-  installs dependencies if `pyproject.toml` (or another dependency file) changed, restarts itself and opens the new
-  version. The startup check waits at most `startup_timeout` seconds.
-- **While the app is open:** it checks in the background every `check_every_minutes`. When a new version is out, a
-  "Yeni sürüm hazır · Güncelle ve yeniden başlat" (new version ready, update and restart) bar appears above the chat.
-  If the agent is in the middle of a job, stop it first so nothing is left half done.
+An update is a fast-forward pull; if `pyproject.toml` (or another dependency file) changed, dependencies are installed
+too, and then ALICE restarts on the new version.
+
+- **The app (default: inside the core).** `alice app` runs inside the background core ([desktop-app.md](desktop-app.md)).
+  The window checks about 10 seconds after it opens and then every `check_every_minutes`. When a new version is out, an
+  "A new version is ready · N changes" bar appears above the chat with **Update and restart** and **Later**; a version
+  you put off with Later doesn't come back until a newer one is out. Update and restart pulls and restarts the core,
+  and the window moves to the new core. If the agent is in the middle of a job, stop it first so nothing is left half
+  done.
+- **The core.** It can run for days, so it checks every `check_every_minutes` too, the first time one interval after
+  it starts. With `mode = "auto"` it pulls by itself and restarts quietly when no task is running.
+- **An app started on its own** (`alice app --standalone`, `[app] in_core = false`, or `alice app` with `--cwd`,
+  `--port`, `--mode` or `--window none`) checks before it opens: with
+  `mode = "auto"` it pulls a new version, restarts itself and opens the new version, waiting at most
+  `startup_timeout` seconds for the check. While it is open, the core leaves the update to it.
 - **In the terminal:** `alice update --check` shows what changed and whether CI is green, `alice update` pulls, and
-  `alice update --restart` pulls and opens the app. In the REPL, `/update` and `/update apply` do the same.
-- **The background core stays current too.** It can run for days, so it also checks every hour. If the app is open,
-  the core leaves the update to the app; if the app is closed, the core pulls by itself and restarts quietly when no
-  task is running.
+  `alice update --restart` pulls and opens the app. In the REPL, `/update` shows what's new and `/update apply` pulls
+  (`/update apply --force` skips the warnings).
 
 Dependencies are installed with the same optional extras that are already installed (detected from the installed
 packages), so an update doesn't drop features.
@@ -38,15 +50,15 @@ packages), so an update doesn't drop features.
   `alice update --force` pulls anyway; the fast-forward keeps your uncommitted changes, and a rollback keeps them too.
 - **Red CI blocks automatic updates.** With `require_green_ci = true`, a version whose CI is red or still running isn't
   pulled automatically. CI status is read with the keyless GitHub API; if the API can't be reached, the status counts
-  as unknown and the update goes ahead. To skip the wait: `alice update --force`, or "Yine de güncelle" (update
-  anyway) on the bar.
+  as unknown and the update goes ahead. To skip the wait: `alice update --force`, or **Update anyway** on the bar.
 - **One process updates at a time.** `~/.alice/update.lock` keeps the app and the core from running git at the same
   time; a process that waited for the lock doesn't pull again if the other already did.
 - **A stale process notices.** If the code on disk is newer than the running process (the core pulled it, or you ran
-  `git pull` by hand), the app shows "Yeni sürüm indirildi · yeniden başlatınca açılır" (downloaded, opens on
-  restart), and an idle core restarts itself, so an old process doesn't run a mix of old and new files.
-- **What changed is told once.** The first start after an update shows a note with the commit titles at the top of the
-  chat; if the app is closed, the core sends a desktop notification.
+  `git pull` by hand), the app shows "New version downloaded · it opens after a restart" with a **Restart** button, so
+  an old process doesn't run a mix of old and new files. An idle core restarts itself after an update ALICE pulled;
+  after a `git pull` or branch switch by hand, restarting is left to you.
+- **What changed is told once.** After an update the core sends a desktop notification with the commit titles; an
+  app started on its own shows them as a note at the top of the chat instead.
 
 ## Rollback
 
@@ -60,19 +72,34 @@ A broken version must not leave ALICE unable to start:
 - A commit marked broken isn't pulled again automatically; the next new commit is tried as usual, and `alice update
   --force` still pulls it. The rollback is reported once.
 
+## Installs from ALICE-Setup.exe
+
+ALICE-Setup.exe installs the source together with its own Python and packages. Such an install has no git and needs
+nothing installed on your PC to update: it always follows published releases (the stable channel). Each release
+carries a small `alice-update.json`, the source as `alice-src.zip` and the full `ALICE-Setup.exe`. If no package
+changed since your version, only the source is downloaded and swapped in; if packages changed, the new installer is
+downloaded and run silently, and it reopens ALICE. Every download is checked against the SHA-256 in
+`alice-update.json`, and a source update gets the same smoke test and boot-health rollback as a git update.
+
+An older install from the exe that has a `.alice-build` file but no `.git` folder re-creates its git history from
+that commit the first time it updates (your files are not touched) and then updates with git. If Git is missing, ALICE
+installs it for you with `winget` in the background (at most one try a day).
+
 ## Settings
 
-Settings → General → Update in the app, or `config.toml`:
+Settings → General → Updates in the app ("When a new version is out": Automatic, Notify or Off, plus the current
+version and **Check now**), or `config.toml`; the channel is set only in the file:
 
 ```toml
 [update]
-mode = "auto"               # auto: update at startup | notify: only tell me | off: never check
+mode = "auto"               # auto: update by itself | notify: only tell me | off: never check
 channel = "stable"          # stable: releases only | main: every commit on branch
 branch = "main"
 check_every_minutes = 60    # background check while the app is open
 require_green_ci = true     # no automatic update while CI is red or running
-startup_timeout = 12        # the startup check waits at most this many seconds
-startup_check = true        # false: check only while the app is open, or by hand
+startup_timeout = 12        # the startup check (app started on its own) waits at most this many seconds
+startup_check = true        # false: an app started on its own doesn't check before it opens
 ```
 
-For a single run, set `ALICE_UPDATE_MODE=off` (or `notify`/`auto`), `ALICE_UPDATE_CHANNEL=main`, or `ALICE_NO_UPDATE=1`.
+For a single run, set `ALICE_UPDATE_MODE=off` (or `notify`/`auto`) or `ALICE_UPDATE_CHANNEL=main`;
+`ALICE_NO_UPDATE=1` skips only the startup check.

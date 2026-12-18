@@ -1,8 +1,11 @@
 # Smartwatch and phone
 
 Written from the "Akıllı saat ve telefon" section of the Turkish guide ([docs/README.tr.md](../README.tr.md)) and
-checked against `alice/app/phone.py`, `android/app/src/main/java/com/hayatexe/alice/Updater.java`, `alice/app/call.py`, `alice/core/rules.py` and
-`.github/workflows/android.yml`. The phone app's interface is in Turkish; names are given with their meaning.
+checked against `alice/app/phone.py`, `android/app/src/main/java/com/hayatexe/alice/Updater.java`, `alice/app/call.py`, `alice/core/rules.py`,
+`.github/workflows/android.yml`, `alice/app/apk_cert.py`, the phone interface (`alice/app/static/m.html`, `m*.js` and
+`dm*.js`) and the Settings → Connections → Phone and devices page. The phone interface uses ALICE's interface
+language (`[ui] language`, English or Turkish; before the first connection, the phone's own); the Android app's own
+texts (notifications, setup) follow the phone's language.
 
 ## Smartwatch
 
@@ -28,32 +31,46 @@ With watch data:
 
 ## ALICE on the phone (Android app)
 
-1. On the computer, open **Connections → Phone and devices → ALICE on your phone** (or run `alice phone`). A QR code and an address
-   appear.
+1. On the computer, open **Settings → Connections → Phone and devices** and turn on **ALICE on your phone** (or run
+   `alice phone`; `[phone] enabled = true` starts it with ALICE, on port `[phone] port = 8765`). A QR code and an
+   address appear, with **New key** under them. Without the small `qrcode` package the page offers **Install the QR
+   code package**; until then type the address on the phone.
 2. Scan the QR code with the phone's camera. The phone and the computer must be on the same Wi-Fi. If the app isn't
-   installed yet, the page opens in the browser: **Daha fazla (More) → Install the Android app** downloads `ALICE.apk`
-   from the latest GitHub release. Android asks for the "unknown sources" permission once.
-3. Open the app and scan the QR code again (or choose "open with ALICE" when the camera reads it).
+   installed yet, the page opens in the browser: **More → This phone → Install the Android app** (also in the menu
+   behind your avatar) downloads `ALICE.apk` from the latest GitHub release
+   (`https://github.com/Viox-Development/alice-agent/releases/latest/download/ALICE.apk`). Android asks for the
+   "unknown sources" permission once.
+3. Open the app and scan the QR code again (or choose "Open with ALICE" when the camera reads it).
 
-The app has five tabs:
+The screens:
 
-- **Chat:** past chats (long press: rename, pin, delete), the steps card, adding images, mode/model/thinking choice.
-  Tapping the microphone turns on the phone's speech recognition; what you say is transcribed live and sent when you
-  stop.
-- **Projects:** cards, answering an agent's question from its card, the agents' conversation, review (approve / ask
-  for changes), new project.
-- **Computer:** live screen (tap: full size), CPU/RAM/GPU/temperature with small charts of the last 10 minutes, the
-  song playing, open windows (tap: bring to front), type/open/copy to clipboard on the computer, lock/sleep/HUD/shut
-  down.
-- **Notifications:** actions ALICE asks permission for, its multiple-choice questions and the projects' questions; a
-  timeline of events on the computer.
-- **More:** today's summary, Do Not Disturb and "Hey Alice" switches, automations, notes, health, model, appearance,
-  connection.
+- **Chat / Tasks / Create** at the bottom, with the **Sessions and the computer** button beside them.
+- **Chat:** the conversation with ALICE: adding images and files, the steps ALICE takes, files it sends as cards.
+  Tapping the microphone (**Dictate**) turns on the phone's speech recognition; what you say is transcribed live and
+  sent when you stop.
+- **Tasks:** **All** (what waits for your reply and the work ALICE runs for you, agent teams and their projects
+  included, as "Important" and "Can wait"), **Suggested** (jobs ALICE proposes; nothing starts until you start one),
+  **Scheduled** (scheduled tasks) and **Waiting** (actions ALICE asks permission for, its multiple-choice questions
+  and the projects' questions).
+- **Create:** ask ALICE to make something (a document, a web page, a spreadsheet, a presentation, a data analysis or
+  a design) and browse the files it made (sort, filter, search, list or grid).
+- **Sessions and the computer:** two parts. **Computer:** live screen (tap: full size), lock/sleep/HUD/shut down
+  right under it, CPU/RAM/GPU/temperature with small charts, the song playing, type/open/copy to clipboard on the
+  computer and the open windows (tap: bring to front). **Sessions:** a new session, this chat's settings (permission
+  mode, model, effort) and the earlier chats (long press: rename, pin, delete).
+- **The drawer** (the button at the top left): **Everything** (your main chat, the same one as on the computer), your
+  channels, **New channel** and **Archived** (tasks marked done).
+- **The header:** ALICE's picture in the middle calls ALICE; **More** and your avatar (**Account and settings**:
+  Settings, Appearance, Activity (the timeline of events on the computer), Automations, Health, Call ALICE, New chat)
+  are on the right.
+- **More:** today's summary; **Right now** with the Do Not Disturb and "Hey Alice" switches; **ALICE** with
+  Automations, Notes, Health, **Settings** (the same pages as the computer's Settings window, with the same names),
+  Chat history and Workflows; **This phone** with Model, Appearance, Connection and App.
 
 Even when the app is closed, you get a notification when ALICE asks for permission, and **Allow / Deny** in the
 notification answers it without opening the app. Important warnings from the computer (GPU too hot, disk full) and
 projects' questions arrive as notifications too. For this the app stays connected in the background with a quiet
-"ALICE connected" notification.
+notification ("Connected · approvals and alerts show up here").
 
 The address can't be used without its long token, which is kept in `~/.alice/phone-token` (`alice phone --new-token`
 changes it; then scan again from **More → Connection** in the app). The connection is plain HTTP on the local
@@ -96,7 +113,7 @@ development copy of the bundled interface.
 
 ## Calls
 
-The phone button at the top of the chat screen calls ALICE, and ALICE can call you too ("call me in half an hour", a
+ALICE's picture at the top of the screen (or **Call ALICE** in the avatar menu) calls ALICE, and ALICE can call you too ("call me in half an hour", a
 reminder, a job it should tell you about when done). On an incoming call, if the app is open, the call screen opens
 and rings; if it is closed, a full-screen "ALICE is calling" notification appears on the lock screen (**Answer /
 Decline**); unanswered after 45 seconds, it becomes a missed call. During the call the phone's speech recognition
@@ -122,8 +139,12 @@ asked once (the button opens that setting). The screens are inside the app, so t
 computer updates on its own, and says through its hello (`min_app_version`) when it needs a newer app.
 
 The release workflow (`.github/workflows/android.yml`) attaches `ALICE.apk`, `ALICE.apk.sha256` and `ALICE.apk.json`
-to every published `vX.Y.Z` release. It still writes the `android-apk` branch for apps from before this change, which
-read it, so they reach the first app that updates itself from Releases. The computer no longer serves the APK.
+to every published `vX.Y.Z` release (also `-alpha.N`, `-beta.N`, `-rc.N`; apps only take the latest release that
+isn't a pre-release); pull requests that touch the app, the phone interface or its translations only build and test
+it. Before attaching, it checks with `python -m alice.app.apk_cert` that the new APK is signed by the same key as the
+published one, so phones can't be handed an update they would refuse. For the latest release it still writes the
+`android-apk` branch for apps from before this change, which read it, so they reach the first app that updates itself
+from Releases. The computer no longer serves the APK.
 
 Android updates an app only with a version signed by the same key. The key lives in GitHub under Settings → Secrets and
 variables → Actions: `ALICE_KEYSTORE_B64` (base64 .jks) and `ALICE_KEYSTORE_PASSWORD`, plus `ALICE_KEY_ALIAS` if the
