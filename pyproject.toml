@@ -56,7 +56,7 @@ claude = ["anthropic>=2.6"]
 # openWakeWord: only for a custom wake word model ([voice] wake_model).
 voice-local = ["faster-whisper>=1.0", "openwakeword>=0.6"]
 all = ["alice-harness[computer,browser,app,core,voice,home,claude,timeline]"]
-dev = ["pre-commit>=3", "pytest>=8", "pytest-xdist>=3", "ruff>=0.6", "websockets>=13", "keyring>=24", "cryptography>=42",
+dev = ["pre-commit>=3", "pytest>=8", "pytest-xdist>=3", "ruff>=0.6", "pyright==1.1.414", "websockets>=13", "keyring>=24", "cryptography>=42",
        "numpy>=1.24"]
 
 [project.scripts]

@@ -47,7 +47,7 @@ comment. You only sign once.
 pip install -e ".[dev]"
 pre-commit install                    # ruff and gitleaks on every commit
 ruff check alice tests evals examples
-pyright                               # type check (`pip install "pyright==1.1.414"`, as CI): packages under [tool.pyright]
+pyright                               # type check: packages under [tool.pyright]
 python -m pytest -q -n auto
 ```
 
