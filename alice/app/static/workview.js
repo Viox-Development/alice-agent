@@ -259,4 +259,42 @@ function wvTeamSteps(members, stateOf) {
     state: stateOf(m.status),
   }));
 }
+// "Continue with another model" on a stopped task (#1225): the models that can take it over, from /api/models/all for
+// that task's chat. Only ones that answer now (the task usually stopped because its model didn't); the one it stopped on
+// is marked, so the pick reads as the same task changing model.
+function wvResumeChoices(all, max = 12) {
+  const x = all || {};
+  const now = x.pinned || (x.brain || [])[0] || "";
+  const out = [];
+  for (const p of x.providers || []) {
+    if (!p.enabled || p.hidden) continue;
+    for (const m of p.models || []) {
+      if (m.hidden || m.twin || m.chat === false || m.main === false || m.ok === false) continue;
+      out.push({ ref: m.ref, provider: p.label || p.name || "", now: m.ref === now });
+    }
+  }
+  return out.slice(0, max);
+}
 /* pure:end */
+
+// The menu itself, the same on the desktop task page (side.js) and the phone's (dm-work.js): a pick pins the model on
+// the task's own chat, as its model menu would, then the task continues in that same chat: no second task (#1225).
+async function wvResumeWithModel(anchor, sid, done) {
+  const all = await api("/api/models/all?sid=" + encodeURIComponent(sid));
+  const rows = wvResumeChoices(all);
+  openMenu(anchor, (m) => {
+    m.appendChild(el("div", "menu-title", _("Continue with")));
+    if (!rows.length) menuItem(m, null, _("No model can take it over right now"), _("Add a key or an account in Settings"), () => {});
+    for (const x of rows) {
+      menuItem(m, null, shortModel(x.ref), x.now ? _("It stopped on this one") : x.provider, () => wvResumeOn(sid, x.ref, done), x.now);
+    }
+  }, "right", true);
+}
+async function wvResumeOn(sid, ref, done) {
+  const r = await api("/api/model", { role: "brain", ref, sid });
+  if (!r || r.ok === false) return toast((r && r.error) || _("Could not change the model"));
+  const x = await api("/api/send", { text: _("Continue"), sid });
+  if (!x || !x.ok) return toast((x && x.error) || _("Could not send"));
+  toast(_("Continuing with {model}", { model: shortModel(ref) }));
+  if (done) done();
+}

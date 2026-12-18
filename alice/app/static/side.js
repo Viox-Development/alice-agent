@@ -829,6 +829,9 @@ function ldWorkPage(r, host) {
       if (!x || !x.ok) toast((x && x.error) || _("Could not send"));
       dWorkSoon();
     })));
+    // the same task on another model, when the one it stopped on can't go on (#1225)
+    const other = ldBtn(_("Another model"), "is-sm", () => wvResumeWithModel(other, w.id, dWorkSoon));
+    acts.push(other);
   }
   if (w.state === "running") acts.push(ldBtn(_("Stop"), "is-sm", () => api("/api/stop", { sid: w.id }).then(dWorkSoon)));
   else if (r.done) acts.push(ldBtn(_("Mark as not done"), "is-sm", () => dWorkReopen(w)));

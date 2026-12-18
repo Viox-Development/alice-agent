@@ -138,6 +138,9 @@ function dmWorkPage(w) {
           if (!x || !x.ok) return toast((x && x.error) || _("Could not send"));
           dmLoadTasks();
         }));
+        // the same task on another model, when the one it stopped on can't go on (#1225)
+        const other = dmwBtn(_("Another model"), "is-sm", null, () => wvResumeWithModel(other, w.id, dmLoadTasks));
+        acts.push(other);
       }
       body.appendChild(dmwIn(dmwOpen(state, _("Task"), w.title, wvSummary(said.ask || w.summary || "", 200),
         [w.updated ? _("updated {ago}", { ago: rel(w.updated) }) : ""], acts), 1));
