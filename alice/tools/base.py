@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import inspect
 import json
+import os
 import re
+from functools import wraps
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
@@ -53,6 +56,12 @@ class ToolContext:
         p = Path(path).expanduser()
         if not p.is_absolute():
             p = self.cwd / p
+        root = self.state.get("workspace_root")
+        if root is not None:
+            real = p.resolve()
+            if not real.is_relative_to(root):
+                raise ToolError("path outside workspace")
+            return real
         return p.resolve()
 
 
@@ -99,7 +108,47 @@ class DesktopLock:
                 self._cond.notify_all()
 
 
+def _call_args(run: Any, args: tuple, kw: dict[str, Any]) -> dict[str, Any]:
+    """The arguments of a tool call by name (what the workspace worker gets): positional ones mapped to run()'s
+    parameters after (self, ctx), and keyword ones as given, so **kwargs-style tools aren't nested."""
+    params = [p for p in inspect.signature(run).parameters.values()
+              if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)][2:]
+    if len(args) > len(params):
+        raise ToolError("too many arguments")
+    out = {p.name: a for p, a in zip(params, args)}
+    for k, v in kw.items():
+        if k in out:
+            raise ToolError(f"argument {k} given twice")
+        out[k] = v
+    return out
+
+
 class Tool:
+    # Enforce at the call boundary as well as discovery. Direct calls (including
+    # fallback tools instantiated outside all_tools) must use the same policy.
+    cloud_only = False
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        run = cls.__dict__.get("run")
+        if not run:
+            return
+
+        @wraps(run)
+        def guarded(self, ctx, /, *args, **kw):  # positional-only: a tool argument may itself be called "ctx"
+            if self.cloud_only or os.environ.get("ALICE_HOST") or os.environ.get("ALICE_SERVER_ROOT"):
+                from alice import workspace
+                from alice.tools.placement import CHAT_CONTROLS
+
+                if not workspace.active():
+                    raise ToolError("cloud tool requires an account process")
+                workspace.account()
+                if self.name not in CHAT_CONTROLS:
+                    return workspace.invoke(ctx, self.name, _call_args(run, args, kw))
+            return run(self, ctx, *args, **kw)
+
+        cls.run = guarded
+
     name: str = ""
     description: str = ""
     parameters: dict[str, Any] = {"type": "object", "properties": {}}

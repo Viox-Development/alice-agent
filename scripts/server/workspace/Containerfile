@@ -1,0 +1,32 @@
+# Image of the cloud workspaces (#1052): one container per account runs it, built by workspace-setup.sh as the
+# rootless user alice-ws. The command runs as the non-root user "ws" (uid 1000, mapped to alice-ws on the host);
+# the root filesystem is read-only at run time, so anything to keep goes to /ws (the account folder).
+FROM docker.io/library/ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      git ca-certificates curl python3 python3-venv python3-pip build-essential nodejs npm \
+      util-linux procps less nano unzip xz-utils openssh-client ripgrep python3-pytest \
+ && rm -rf /var/lib/apt/lists/* \
+ && usermod -l ws -d /ws/.home ubuntu \
+ && groupmod -n ws ubuntu \
+ && rm -rf /home/ubuntu \
+ && mkdir -p /ws
+
+# The worker (alice.workspace_worker runs the file, git and web tools of a cloud chat in here). Its dependencies get
+# their own layer, so an update of ALICE's code only rebuilds the last one.
+COPY worker-requirements.txt /opt/worker-requirements.txt
+RUN python3 -m venv --system-site-packages /opt/worker \
+ && /opt/worker/bin/pip install --no-cache-dir -q -r /opt/worker-requirements.txt setuptools
+# Only the package source (no server state, environment or git metadata).
+COPY worker /opt/src
+RUN /opt/worker/bin/pip install --no-cache-dir -q --no-deps --no-build-isolation /opt/src \
+ && /opt/worker/bin/python -I -c 'import alice.workspace_worker' \
+ && rm -rf /opt/src
+
+USER 1000:1000
+ENV ALICE_HOME=/ws/.home/.alice ALICE_KASA=0
+ENV HOME=/ws/.home PIP_DISABLE_PIP_VERSION_CHECK=1 npm_config_update_notifier=false
+WORKDIR /ws
+CMD ["sleep", "infinity"]

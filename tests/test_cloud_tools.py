@@ -1,4 +1,4 @@
-"""A cloud chat gets only the tools that don't need the PC, plus the connections (#1050)."""
+"""Cloud chats only get tools with a confined implementation (#1050, #1052)."""
 
 from __future__ import annotations
 
@@ -15,7 +15,8 @@ def test_a_pc_chat_gets_every_tool():
 def test_a_cloud_chat_gets_no_pc_tool():
     names = {t.name for t in all_tools(host="cloud")}
     assert names & placement.PC_TOOLS == set()
-    assert {"web_search", "memory", "run_command", "read_file"} <= names
+    assert {"web_search", "run_command", "read_file", "git", "test_run"} <= names
+    assert not names & {"memory", "hooks", "monitor", "make_tool", "process_kill", "send_file", "workflow"}
     builtin = {t.name for t in builtin_tools()}
     assert names & builtin == {t.name for t in placement.for_cloud(builtin_tools())}
 
@@ -25,13 +26,13 @@ def test_the_host_comes_from_this_machine_by_default(monkeypatch):
     assert {t.name for t in all_tools()} & placement.PC_TOOLS == set()
 
 
-def test_connections_work_in_a_cloud_chat():
+def test_no_host_connectors_without_a_scoped_broker():
     from alice.connect import connector_tools
     from alice.connect.tool import ConnectTool
 
     assert ConnectTool.where == ANYWHERE
     conns = {t.name for t in connector_tools(None, lambda s: None, reserved=set())}
-    assert conns and conns <= {t.name for t in all_tools(host="cloud")}
+    assert conns and not conns & {t.name for t in all_tools(host="cloud")}
 
 
 def test_plugins_are_not_loaded_in_a_cloud_chat(monkeypatch):

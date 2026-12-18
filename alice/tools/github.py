@@ -58,6 +58,8 @@ def _token_candidates(cfg: Any = None):
     3. the key of the GitHub MCP server in the config,
     4. GITHUB_MODELS_TOKEN.
     """
+    if os.environ.get("ALICE_HOST") or os.environ.get("ALICE_SERVER_ROOT"):
+        return  # no server keyring, .env or MCP fallback in an account core
     # Priority: gh CLI session (user's keyring preference)
     gh = shutil.which("gh")
     if gh:
@@ -128,7 +130,7 @@ def github_token(cfg: Any = None) -> str | None:
 def token_source(cfg: Any, token: str | None) -> str:
     """Find where the chosen key came from, in the same order as _token_candidates (gh, environment, MCP, Models).
     So the audit report doesn't say 'Auth: unknown': a key from the MCP server shows up by name too."""
-    if not token:
+    if not token or os.environ.get("ALICE_HOST"):
         return "none"
     gh = shutil.which("gh")
     if gh:
@@ -176,6 +178,8 @@ def git_env(token: str | None) -> dict[str, str]:
 
 def run_git(args: list[str], cwd: Path, token: str | None = None, timeout: int = 120,
             check: bool = True) -> tuple[int, str]:
+    if os.environ.get("ALICE_HOST") or os.environ.get("ALICE_SERVER_ROOT"):
+        raise ToolError("git outside the workspace worker is disabled")
     git = shutil.which("git")
     if not git:
         raise ToolError("git is not installed (https://git-scm.com/download/win)")
@@ -324,6 +328,8 @@ def clone_root(cfg: Any) -> Path:
 
 def clone_or_update(cfg: Any, repo: str, branch: str = "", token: str | None = None) -> tuple[Path, str]:
     """Clone the repo under ~/GitHub/<owner>/<repo>; update it if it already exists. Returns (folder, what was done)."""
+    if os.environ.get("ALICE_HOST") or os.environ.get("ALICE_SERVER_ROOT"):
+        raise ToolError("clone outside the workspace worker is disabled")
     repo = parse_remote(repo) or repo.strip().strip("/")
     if not REPO_RX.fullmatch(repo):
         raise ToolError(f"the repo name must look like 'owner/repo': {repo}")

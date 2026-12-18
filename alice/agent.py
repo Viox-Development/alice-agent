@@ -417,6 +417,13 @@ class Agent:
         system_prompt: str | None = None,
         is_child: bool = False,
     ):
+        from alice import workspace
+
+        self.cloud = workspace.active()
+        if self.cloud:
+            from alice.tools.placement import CLOUD_ENABLED
+
+            tools = [t for t in tools if t.name in CLOUD_ENABLED]
         self.config = config
         self.router = router
         self.tools = {t.name: t for t in tools if not (is_child and t.name in ("task", "subagents", "workflow"))}
@@ -463,7 +470,7 @@ class Agent:
         try:
             from alice.hooks import Hooks
 
-            self.hooks = Hooks.from_config(config, ctx.cwd)  # the user's hooks (config.toml / hooks.toml)
+            self.hooks = Hooks([], ctx.cwd) if self.cloud else Hooks.from_config(config, ctx.cwd)
         except Exception:  # noqa: BLE001 - a broken hook setting must not make the agent unable to start
             from alice.hooks import Hooks
 
@@ -957,7 +964,7 @@ class Agent:
     def _run_turn(self, user_text: str, max_steps: int | None, images: list[str] | None, recall: str) -> str:
         from alice.mentions import expand_mentions
 
-        content_text = expand_mentions(user_text, self.ctx.cwd)
+        content_text = user_text if self.cloud else expand_mentions(user_text, self.ctx.cwd)
         if recall:
             content_text += "\n\n" + recall
         if self.kasa and not self.is_child:
@@ -1961,7 +1968,7 @@ class Agent:
                                   "needed and why.", is_error=True)
             if ans == "a":
                 self.permissions.always_allow.add(name)
-            elif ans == "p" and risk in (DANGER, SEND):
+            elif ans == "p" and (self.cloud or risk in (DANGER, SEND)):
                 # No permanent permission is written for irreversible or outward actions: it counts as yes for this time only.
                 self.ui.info(_("permanent permission is not given for dangerous or outgoing actions; allowed just this once"))
             elif ans == "p":  # always in this project: written as a permanent rule, not asked again in later sessions
@@ -2005,9 +2012,9 @@ class Agent:
             seen = watch.note()
             if seen:  # what really happened on screen: a new window, an error box, UAC, a program that didn't open
                 result = replace(result, text=result.text + seen)
-        if self.kasa and not self.is_child and tool.name == "run_command":
+        if not self.cloud and self.kasa and not self.is_child and tool.name == "run_command":
             self._kasa_command(call["id"], args, started, time.time())  # a failed command may still have written
-        elif self.kasa and not self.is_child and not result.is_error:
+        elif not self.cloud and self.kasa and not self.is_child and not result.is_error:
             self._kasa_edit(tool.name, args)
         if self.hooks.has("PostToolUse"):
             from dataclasses import replace
@@ -2029,7 +2036,7 @@ class Agent:
     def _note_read(self, tool: Tool, args: dict[str, Any], result: ToolResult) -> None:
         """Register a magic doc that was read (# MAGIC DOC:). Called on the sequential, parallel and early-start paths
         alike: since read_file is parallel-safe it mostly goes through those, and the doc was never registered."""
-        if tool.name != "read_file" or result.is_error or not args.get("path"):
+        if self.cloud or tool.name != "read_file" or result.is_error or not args.get("path"):
             return
         try:
             from alice import magicdocs

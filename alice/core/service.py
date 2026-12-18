@@ -133,7 +133,11 @@ def make_agent_runner(cfg: Config, cwd: Path | None = None) -> Callable[[str], s
 
         router = Router(cfg, background=True)
         decider = Decider.from_config(cfg, router)
-        ctx = ToolContext(cwd=cwd or Path.home(), config=cfg, router=router, decider=decider)
+        from alice import workspace
+        from uuid import uuid4
+
+        folder = workspace.chat_cwd(f"job-{uuid4().hex}") if workspace.active() else cwd or Path.home()
+        ctx = ToolContext(cwd=folder, config=cfg, router=router, decider=decider)
         mode = cfg.data.get("core", {}).get("task_permission_mode", "auto")
         agent = Agent(cfg, router, all_tools(cfg), ctx, Permissions(mode), NullUI(approve="n"), decider)
         try:

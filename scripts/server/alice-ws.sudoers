@@ -1,0 +1,4 @@
+# ALICE cloud workspaces (#1052): the server user runs commands in workspaces only through the root helper.
+# No pty (output is piped), no per-command log lines (every tool call would be logged with the user's command).
+Defaults!/usr/local/sbin/alice-ws !use_pty, !requiretty, !log_allowed, !pam_session, env_reset
+alice ALL=(root) NOPASSWD: /usr/local/sbin/alice-ws

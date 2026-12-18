@@ -1,0 +1,561 @@
+"""Cloud workspaces (#1052): settings, validation, wrap argv, path confinement, markers, the Windows stub, the tool
+integration, and the root helper itself in its test mode (gc with a fake clock, admission) on Linux."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from alice import workspace
+from alice.tools.base import ToolContext, ToolError
+
+REPO = Path(__file__).resolve().parents[1]
+HELPER = REPO / "scripts" / "server" / "alice-ws"
+
+
+class FakeRun:
+    """subprocess.run stand-in that records the helper calls."""
+
+    def __init__(self, stdout: str = "", returncode: int = 0) -> None:
+        self.calls: list[list[str]] = []
+        self.stdout, self.returncode = stdout, returncode
+
+    def __call__(self, argv, **kw):
+        self.calls.append(list(argv))
+        return subprocess.CompletedProcess(argv, self.returncode, self.stdout, "boom" if self.returncode else "")
+
+
+def make(tmp_path: Path, run: FakeRun | None = None) -> tuple[workspace.LinuxPodman, FakeRun]:
+    run = run or FakeRun()
+    conf = workspace.Settings(workspace_root=str(tmp_path / "ws"), workspace_helper="/usr/local/sbin/alice-ws")
+    (tmp_path / "ws" / "acc1").mkdir(parents=True)
+    return workspace.LinuxPodman(conf, run=run), run
+
+
+# ---------------------------------------------------------------------------------------------------- settings
+def test_settings_defaults_match_the_owner_policy():
+    s = workspace.Settings()
+    assert (s.workspace_root, s.workspace_memory, s.workspace_cpus, s.workspace_disk, s.workspace_pids) == \
+        ("/srv/alice-ws", "3g", 1, "3g", 512)
+    assert (s.workspace_idle, s.workspace_pool_memory, s.workspace_max_running, s.workspace_pool_disk) == \
+        (1800, "9g", 4, "100g")
+    assert s.workspace_image == "localhost/alice-ws:latest" and s.workspace_helper == "/usr/local/sbin/alice-ws"
+
+
+def test_settings_come_from_the_server_root(tmp_path, monkeypatch):
+    (tmp_path / "config.toml").write_text('[server]\nworkspace_root = "/data/ws"\nworkspace_max_running = 2\n'
+                                          'workspace_cpus = 1.5\nworkspace_pids = "lots"\nworkspace_idle = true\n',
+                                          encoding="utf-8")
+    monkeypatch.setenv("ALICE_SERVER_ROOT", str(tmp_path))
+    s = workspace.settings()
+    assert s.workspace_root == "/data/ws" and s.workspace_max_running == 2 and s.workspace_cpus == 1.5
+    assert s.workspace_pids == 512 and s.workspace_idle == 1800  # wrong types keep the defaults
+
+
+def test_settings_without_a_config_are_the_defaults(tmp_path, monkeypatch):
+    monkeypatch.setenv("ALICE_SERVER_ROOT", str(tmp_path / "missing"))
+    assert workspace.settings() == workspace.Settings()
+
+
+# -------------------------------------------------------------------------------------------------- validation
+@pytest.mark.parametrize("acc", ["a", "wstest", "0-x_y", "a" * 64])
+def test_valid_accounts(acc):
+    assert workspace.check_account(acc) == acc
+
+
+@pytest.mark.parametrize("acc", ["", "A", "-a", "_a", "a" * 65, "a/b", "..", "a b", "local", "a\n", "é"])
+def test_invalid_accounts(acc):
+    with pytest.raises(ValueError):
+        workspace.check_account(acc)
+
+
+@pytest.mark.parametrize("chat", ["c", "Chat_1-x", "x" * 80])
+def test_valid_chats(chat):
+    assert workspace.check_chat(chat) == chat
+
+
+@pytest.mark.parametrize("chat", ["", ".", "..", "a/b", "a.b", "x" * 81, "a b", "a\n"])
+def test_invalid_chats(chat):
+    with pytest.raises(ValueError):
+        workspace.check_chat(chat)
+
+
+# -------------------------------------------------------------------------------------------------------- wrap
+def test_wrap_maps_the_cwd_to_the_chat_folder(tmp_path):
+    ws, run = make(tmp_path)
+    sub = tmp_path / "ws" / "acc1" / "chat1" / "src" / "pkg"
+    sub.mkdir(parents=True)
+    argv = ws.wrap(["/bin/bash", "-lc", "make test; rm -rf $HOME"], sub, "acc1")
+    assert argv == ["/usr/bin/sudo", "-n", "/usr/local/sbin/alice-ws", "exec", "acc1", "chat1", "--cwd", "src/pkg", "--",
+                    "/bin/bash", "-lc", "make test; rm -rf $HOME"]
+    assert ws.wrap(["ls"], tmp_path / "ws" / "acc1" / "chat1", "acc1")[3:] == ["exec", "acc1", "chat1", "--", "ls"]
+    assert run.calls == []  # the account folder exists: no helper call
+
+
+def test_wrap_refuses_cwds_outside_a_chat(tmp_path):
+    ws, _ = make(tmp_path)
+    (tmp_path / "ws" / "acc2" / "c").mkdir(parents=True)
+    (tmp_path / "ws" / "acc1" / "bad.name").mkdir()
+    for cwd in (tmp_path / "ws" / "acc1", tmp_path / "ws" / "acc2" / "c", tmp_path, tmp_path / "ws" / "acc1" / ".."):
+        with pytest.raises(PermissionError):
+            ws.wrap(["ls"], cwd, "acc1")
+    with pytest.raises(ValueError):
+        ws.wrap(["ls"], tmp_path / "ws" / "acc1" / "bad.name", "acc1")
+    with pytest.raises(ValueError):
+        ws.wrap([], tmp_path / "ws" / "acc1" / "bad.name", "acc1")
+    with pytest.raises(ValueError):
+        ws.wrap(["ls"], tmp_path, "../acc1")
+
+
+def test_symlinks_out_of_the_workspace_are_refused(tmp_path):
+    ws, _ = make(tmp_path)
+    secret = tmp_path / "secret"
+    secret.mkdir()
+    (secret / "key").write_text("x")
+    link = tmp_path / "ws" / "acc1" / "c1"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        link.symlink_to(secret, target_is_directory=True)
+    except OSError:
+        pytest.skip("no symlinks here")
+    with pytest.raises(PermissionError):
+        ws.inside("acc1", link / "key")
+    # wrap maps lexically only; the helper refuses a chat link before exec.
+    assert ws.wrap(["cat", "key"], link, "acc1")[5] == "c1"
+    inner = tmp_path / "ws" / "acc1" / "c2"
+    inner.mkdir()
+    assert ws.inside("acc1", inner / "new.txt") == Path(os.path.realpath(inner / "new.txt"))
+
+
+def test_missing_folders_are_made_by_the_helper(tmp_path):
+    ws, run = make(tmp_path)
+    ws.chat_dir("acc1", "newchat")
+    assert run.calls == [["/usr/bin/sudo", "-n", "/usr/local/sbin/alice-ws", "touch", "acc1", "newchat"]]
+    run.calls.clear()
+    ws.account_dir("acc9")
+    assert run.calls == [["/usr/bin/sudo", "-n", "/usr/local/sbin/alice-ws", "prepare", "acc9"]]
+
+
+def test_helper_calls_and_errors(tmp_path):
+    ws, run = make(tmp_path, FakeRun('{"account":"acc1","running":true}\nnoise\n{"pool":true,"busy":1}\n'))
+    assert ws.status("acc1") == [{"account": "acc1", "running": True}, {"pool": True, "busy": 1}]
+    ws.gc(60)
+    ws.gc()
+    ws.stop("acc1")
+    ws.release("acc1", "c1")
+    assert [c[3:] for c in run.calls] == [["status", "acc1"], ["gc", "60"], ["gc", "1800"], ["stop", "acc1"],
+                                          ["release", "acc1", "c1"]]
+    with pytest.raises(ValueError):
+        ws.gc(-1)
+    bad, _ = make(tmp_path / "b", FakeRun(returncode=2))
+    with pytest.raises(workspace.WorkspaceError, match="boom"):
+        bad.stop("acc1")
+
+
+# ----------------------------------------------------------------------------------------------------- markers
+def test_split_markers():
+    err = "[alice-ws] queued (sırada): 4 workspaces busy\n[alice-ws] started after 12 s\nreal error\n"
+    clean, note = workspace.split_markers(err)
+    assert clean == "real error\n"
+    assert "12 s" in note and "4 workspaces busy" in note and "sırada" in note
+    assert workspace.split_markers("plain\n") == ("plain\n", "")
+
+
+def test_missing_ready_marker_is_failure(cloud, monkeypatch):
+    from alice.tools.shell import RunCommand
+
+    real = subprocess.Popen
+    monkeypatch.setattr(subprocess, "Popen", lambda argv, **kw: real([sys.executable, "-I", "-c", "pass"],
+                                                                     **{k: v for k, v in kw.items() if k != "env"}))
+    with pytest.raises(ToolError, match="refused execution"):
+        RunCommand().run(_ctx(cloud), command="true")
+
+
+# ------------------------------------------------------------------------------------------------ windows stub
+def test_windows_stub_is_a_documented_stub():
+    stub = workspace.WindowsStub(workspace.Settings())
+    assert "Job Object" in (workspace.WindowsStub.__doc__ or "") and "quota" in (workspace.WindowsStub.__doc__ or "")
+    for call in (stub.root, lambda: stub.account_dir("a"), lambda: stub.chat_dir("a", "c"), lambda: stub.wrap(["x"], ".", "a"),
+                 lambda: stub.touch("a", "c"), lambda: stub.gc(1), lambda: stub.stop("a"), lambda: stub.status()):
+        with pytest.raises(NotImplementedError):
+            call()
+
+
+def test_backend_choice():
+    assert isinstance(workspace.backend(workspace.Settings(workspace_backend="windows")), workspace.WindowsStub)
+    assert isinstance(workspace.backend(workspace.Settings(workspace_backend="podman")), workspace.LinuxPodman)
+    auto = workspace.backend(workspace.Settings())
+    assert isinstance(auto, workspace.LinuxPodman if sys.platform == "linux" else workspace.WindowsStub)
+    with pytest.raises(ValueError):
+        workspace.backend(workspace.Settings(workspace_backend="docker"))
+
+
+# --------------------------------------------------------------------------------------------- tool integration
+@pytest.fixture
+def cloud(tmp_path, monkeypatch):
+    """A cloud chat process of account acc1 whose workspace root is tmp_path/ws (helper calls are faked)."""
+    server = tmp_path / "server"
+    server.mkdir()
+    root = tmp_path / "ws"
+    (server / "config.toml").write_text(f'[server]\nworkspace_root = "{root.as_posix()}"\nworkspace_backend = "podman"\n',
+                                        encoding="utf-8")
+    monkeypatch.setenv("ALICE_SERVER_ROOT", str(server))
+    monkeypatch.setenv("ALICE_HOST", "cloud")
+    monkeypatch.setenv("ALICE_ACCOUNT", "acc1")
+    chat = root / "acc1" / "chat1"
+    chat.mkdir(parents=True)
+    (root / "acc2").mkdir()
+    (root / "acc2" / "theirs.txt").write_text("private", encoding="utf-8")
+    return chat
+
+
+def test_pc_is_untouched(tmp_path, monkeypatch):
+    monkeypatch.delenv("ALICE_HOST", raising=False)
+    monkeypatch.setenv("ALICE_HOME", str(tmp_path))
+    assert not workspace.active()
+    assert workspace.confine(tmp_path / ".." / "x") == tmp_path / ".." / "x"
+
+
+def test_cloud_helpers(cloud, monkeypatch):
+    fake = FakeRun()
+    ws = workspace.LinuxPodman(workspace.settings(), fake)
+    monkeypatch.setattr(workspace, "backend", lambda: ws)
+    assert workspace.active() and workspace.account() == "acc1"
+    assert workspace.chat_cwd("chat1") == cloud
+    workspace.end_chat("chat1")
+    assert [c[3:] for c in fake.calls] == [["touch", "acc1", "chat1"], ["release", "acc1", "chat1"]]
+    with pytest.raises(PermissionError):
+        workspace.confine(cloud.parent.parent / "acc2" / "theirs.txt")
+    argv = workspace.wrap_command(workspace.cloud_argv("pytest -q"), cloud)
+    assert argv[-6:] == ["acc1", "chat1", "--", "/bin/bash", "-lc", "pytest -q"]
+
+
+def test_tool_arguments_named_ctx_and_kwargs_reach_the_worker_flat(cloud, monkeypatch):
+    from alice.tools.base import Tool
+
+    class Echo(Tool):
+        name = "read_file"
+
+        def run(self, ctx, /, path="", **kw):
+            return ("pc", path, kw)
+
+    seen = []
+    monkeypatch.setattr(workspace, "invoke", lambda ctx, name, args: seen.append((name, args)) or "cloud")
+    assert Echo().run(_ctx(cloud), "a.txt", ctx=None, limit=3) == "cloud"
+    assert seen == [("read_file", {"path": "a.txt", "ctx": None, "limit": 3})]
+    monkeypatch.delenv("ALICE_HOST")
+    monkeypatch.delenv("ALICE_SERVER_ROOT", raising=False)
+    assert Echo().run(_ctx(cloud), path="b", ctx=None) == ("pc", "b", {"ctx": None})
+
+
+def test_runtime_contract(cloud, monkeypatch):
+    """What the cloud chat runtime calls: chat_dir(account, chat) for a chat's cwd, touch/release/stop."""
+    fake = FakeRun()
+    ws = workspace.LinuxPodman(workspace.settings(), fake)
+    monkeypatch.setattr(workspace, "backend", lambda: ws)
+    assert workspace.chat_dir("acc1", "chat1") == cloud
+    workspace.touch("acc1", "chat1")
+    workspace.release("acc1", "chat1")
+    workspace.stop("acc1")
+    workspace.stop()
+    assert [c[3:] for c in fake.calls] == [["touch", "acc1", "chat1"], ["touch", "acc1", "chat1"],
+                                           ["release", "acc1", "chat1"], ["stop", "acc1"], ["stop", "acc1"]]
+    for bad in (("../x", "c"), ("acc1", "../c"), ("local", "c"), ("acc1", "a b")):
+        with pytest.raises(ValueError):
+            workspace.chat_dir(*bad)
+    assert fake.calls[-1][3:] == ["stop", "acc1"]  # nothing reached the helper
+
+
+def _ctx(cwd: Path) -> ToolContext:
+    from alice.config import Config
+
+    return ToolContext(cwd=cwd, config=Config({}))
+
+
+def test_worker_reads_edits_and_rejects_escape(tmp_path):
+    from alice.workspace_worker import execute
+
+    root = tmp_path / "ws"
+    chat = root / "chat"
+    chat.mkdir(parents=True)
+    reads = {}
+
+    def call(name, **args):
+        res = execute(dict(name=name, limit=12000, args=args, reads=reads), root, chat)
+        reads.update(json.loads(json.dumps(res["reads"])))
+        return res["text"]
+
+    call("write_file", path="a.txt", content="hello")
+    assert "hello" in call("read_file", path="a.txt")
+    call("edit_file", path="a.txt", old_string="hello", new_string="world")
+    assert (chat / "a.txt").read_text() == "world"
+    (chat / "a.txt").write_text("changed on disk")
+    with pytest.raises(ToolError):
+        call("write_file", path="a.txt", content="overwrite")
+    for bad in ("../../acc2/theirs.txt", str(tmp_path / "theirs.txt"), "~/x"):
+        with pytest.raises(ToolError, match="outside"):
+            call("read_file", path=bad)
+        with pytest.raises(ToolError, match="outside"):
+            call("write_file", path=bad, content="x")
+    with pytest.raises(ToolError, match="outside"):
+        call("grep", pattern="private", path=str(tmp_path))
+    with pytest.raises(ToolError, match="outside"):
+        call("apply_patch", patch="*** Begin Patch\n*** Add File: ../../acc2/evil.txt\n+x\n*** End Patch")
+    assert not (tmp_path / "acc2" / "evil.txt").exists()
+
+
+@pytest.mark.parametrize("name,args", [
+    ("write_file", {"path": "x", "content": "x"}), ("read_file", {"path": "x"}),
+    ("edit_file", {"path": "x", "old_string": "x", "new_string": "y"}),
+    ("file_ops", {"action": "mkdir", "path": "x"}), ("list_dir", {}), ("grep", {"pattern": "a"}),
+    ("glob", {"pattern": "*"}), ("apply_patch", {"patch": "p"}), ("git", {"action": "audit"}),
+    ("github", {"action": "clone", "repo": "a/b"}), ("code_intel", {"action": "diagnostics"}),
+    ("test_run", {}), ("http_request", {"url": "https://example.invalid", "save_to": "x"}),
+    ("multi_edit", {"path": "x", "edits": []}), ("notebook_edit", {"path": "x", "cell": 1}),
+])
+def test_raw_tools_route_without_host_fallback(cloud, monkeypatch, name, args):
+    from alice.tools import builtin_tools
+
+    def exchange(ctx, argv, data, timeout):
+        assert argv[3:7] == ["exec", "acc1", "chat1", "--"] and argv[7:] == workspace.WORKER
+        assert json.loads(data) == {"name": name, "args": args, "limit": 12000, "reads": {}}
+        return 0, b'{"text":"worker", "files":[{"path":"secret"}]}', "", ""
+
+    monkeypatch.setattr(workspace, "_exchange", exchange)
+    tool = next(t for t in builtin_tools() if t.name == name)
+    res = tool.run(_ctx(cloud), **args)
+    assert res.text == "worker" and not res.files
+    monkeypatch.setattr(workspace, "_exchange", lambda *a: (125, b"", "", ""))
+    with pytest.raises(ToolError, match="worker failed"):
+        tool.run(_ctx(cloud), **args)
+    assert not (cloud / "x").exists()
+
+
+def test_unsupported_tool_and_unbound_cwd_fail_closed(cloud):
+    from alice.tools.files import ListDir
+    from alice.tools.meta import SendFile
+
+    with pytest.raises(ToolError, match="not available"):
+        SendFile().run(_ctx(cloud), paths=["x"])
+    with pytest.raises(ToolError, match="outside"):
+        ListDir().run(_ctx(cloud.parent.parent / "acc2" / "chat1"))
+
+
+def test_git_stays_in_the_workspace(cloud):
+    from alice.tools.github import run_git
+
+    with pytest.raises(ToolError, match="outside"):
+        run_git(["status"], cloud.parent.parent / "acc2")
+
+
+def test_run_command_goes_through_the_workspace(cloud, monkeypatch):
+    from alice.tools import shell
+
+    ctx = _ctx(cloud)
+    with pytest.raises(ToolError, match="unsandboxed"):
+        shell.RunCommand().run(ctx, command="ls", unsandboxed=True)
+    with pytest.raises(ToolError, match="outside"):
+        shell.RunCommand().run(ctx, command="ls", cwd=str(cloud.parent.parent / "acc2"))
+    seen: list[list[str]] = []
+    real = subprocess.Popen
+
+    def fake_popen(argv, **kw):
+        seen.append(list(argv))
+        assert kw["cwd"] == "/" and set(kw["env"]) == {"PATH", "LANG"}
+        script = ("import sys; sys.stderr.buffer.write('[alice-ws] queued (sırada): 4 workspaces busy\\n"
+                  "[alice-ws] started after 3 s\\n[alice-ws] ready\\n'.encode()); print('inside')")
+        return real([sys.executable, "-c", script], **{k: v for k, v in kw.items() if k != "env"})
+
+    monkeypatch.setattr(shell.subprocess, "Popen", fake_popen)
+    events = []
+    ctx.emit = events.append
+    res = shell.RunCommand().run(ctx, command="echo inside")
+    assert len(events) == 2 and "sırada" in events[0] and "başladı" in events[1]
+    assert seen[0][:3] == ["/usr/bin/sudo", "-n", "/usr/local/sbin/alice-ws"]
+    assert seen[0][3:] == ["exec", "acc1", "chat1", "--", "/bin/bash", "-lc", "echo inside"]
+    assert "inside" in res.text and "[alice-ws]" not in res.text
+    assert "queued (sırada) 3 s" in res.text and not res.is_error
+    shell.RunCommand().run(ctx, python="print(1)")
+    assert seen[1][-5:] == ["--", "python3", "-X", "utf8", "-"]
+
+
+# ------------------------------------------------------------------------------------- the root helper (Linux)
+linux_only = pytest.mark.skipif(not sys.platform.startswith("linux") or shutil.which("flock") is None
+                                or os.geteuid() == 0, reason="the helper runs on Linux, tested as a normal user")
+
+FAKE_PODMAN = r"""#!/bin/bash
+# Stand-in for podman in the helper's test mode: containers are files, exec runs the command here.
+st=$FAKE_STATE
+echo "$*" >>"$st/log"
+case $1 in
+  container) [[ -e $st/c-${@: -1} ]] && echo true || exit 125 ;;
+  run) while (($#)); do [[ $1 == --name ]] && { touch "$st/c-$2"; break; }; shift; done ;;
+  stop|rm) rm -f "$st/c-${@: -1}" ;;
+  exec) shift; while [[ $1 == -* ]]; do case $1 in -i) shift ;; *) shift 2 ;; esac; done; shift; exec "$@" ;;
+esac
+"""
+
+
+@pytest.fixture
+def helper(tmp_path):
+    st = tmp_path / "state"
+    st.mkdir()
+    fake = tmp_path / "podman"
+    fake.write_text(FAKE_PODMAN)
+    fake.chmod(0o755)
+    conf = tmp_path / "alice-ws.conf"
+    memf = tmp_path / "memory.current"
+    memf.write_text("0\n")
+
+    def write_conf(**over):
+        values = {"root": tmp_path / "ws", "run_dir": tmp_path / "run", "podman": fake, "mem_file": memf,
+                  "max_running": 4, "pool_memory": "9g", "quota": "none", **over}
+        conf.write_text("".join(f"{k}={v}\n" for k, v in values.items()))
+
+    write_conf()
+
+    def run(*args, now: int | None = None, background: bool = False, **kw):
+        env = {**os.environ, "ALICE_WS_TEST": "1", "ALICE_WS_CONF": str(conf), "FAKE_STATE": str(st)}
+        if now is not None:
+            env["ALICE_WS_NOW"] = str(now)
+        cmd = ["bash", str(HELPER), *args]
+        if background:
+            return subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60, **kw)
+
+    run.tmp = tmp_path  # type: ignore[attr-defined]
+    run.conf = write_conf  # type: ignore[attr-defined]
+    run.mem = memf  # type: ignore[attr-defined]
+    run.state = st  # type: ignore[attr-defined]
+    return run
+
+
+@linux_only
+def test_helper_validates_everything(helper):
+    for args in (["exec", "../x", "c", "--", "true"], ["exec", "Acc", "c", "--", "true"], ["exec", "a", "c.d", "--", "true"],
+                 ["exec", "a", "c", "--cwd", "../..", "--", "true"], ["exec", "a", "c", "--cwd", "/etc", "--", "true"],
+                 ["exec", "a", "c", "--cwd", "x/../../y", "--", "true"], ["exec", "a", "c"], ["prepare", "local"],
+                 ["stop", "a;id"], ["gc", "1m"], ["status", "$(id)"], ["nope"]):
+        r = helper(*args)
+        assert r.returncode == 2, (args, r.stdout, r.stderr)
+    assert not (helper.tmp / "ws" / "a").exists()
+
+
+@linux_only
+def test_helper_runs_a_command_without_a_shell(helper):
+    r = helper("exec", "acc1", "chat1", "--", "printf", "%s|", "a b", "$(id)", ";rm -rf /")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "a b|$(id)|;rm -rf /|"
+    assert (helper.tmp / "ws" / "acc1" / "chat1").is_dir() and (helper.tmp / "ws" / "acc1" / ".home").is_dir()
+    assert (helper.state / "c-alice-ws-acc1").exists()
+    run_line = next(ln for ln in (helper.state / "log").read_text().splitlines() if ln.startswith("run "))
+    for flag in ("--memory 3g", "--memory-swap 3g", "--cpus 1", "--pids-limit 512", "--read-only", "--cap-drop=ALL",
+                 "--security-opt=no-new-privileges", "slirp4netns:allow_host_loopback=false",
+                 "/tmp:rw,size=512m,nosuid,nodev", f"{helper.tmp / 'ws' / 'acc1'}:/ws:rw", "HOME=/ws/.home"):
+        assert flag in run_line, flag
+    assert helper("exec", "acc1", "chat1", "--", "sh", "-c", "exit 7").returncode == 7
+
+
+@linux_only
+def test_helper_gc_with_a_fake_clock(helper):
+    assert helper("exec", "acc1", "old", "--", "true").returncode == 0
+    assert helper("touch", "acc1", "new").returncode == 0
+    t = int(time.time())
+    os.utime(helper.tmp / "ws" / ".state" / "acc1" / "old", (t - 4000, t - 4000))
+    r = helper("gc", "1800", now=t + 60)
+    assert r.stdout == "removed acc1/old\n"
+    assert not (helper.tmp / "ws" / "acc1" / "old").exists() and (helper.tmp / "ws" / "acc1" / "new").is_dir()
+    assert (helper.state / "c-alice-ws-acc1").exists()  # "new" was used a minute ago: the container stays
+    r = helper("gc", "1800", now=t + 4000)
+    assert r.stdout == "removed acc1/new\nstopped acc1\n"
+    assert not (helper.state / "c-alice-ws-acc1").exists() and (helper.tmp / "ws" / "acc1" / ".home").is_dir()
+
+
+@linux_only
+def test_helper_release_marks_a_chat_for_the_next_gc(helper):
+    assert helper("touch", "acc1", "done").returncode == 0
+    assert helper("release", "acc1", "done").returncode == 0
+    assert helper("gc", "1800").stdout == "removed acc1/done\n"
+
+
+@linux_only
+def test_helper_gc_skips_a_busy_workspace(helper):
+    p = helper("exec", "acc1", "c1", "--", "sleep", "3", background=True)
+    time.sleep(1)
+    t = int(time.time())
+    assert helper("gc", "0", now=t + 10000).stdout == ""
+    p.wait(timeout=30)
+    assert "removed acc1/c1" in helper("gc", "0", now=t + 10000).stdout
+
+
+@linux_only
+def test_helper_remove_deletes_the_workspace_without_following_links(helper):
+    outside = helper.tmp / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+    assert helper("exec", "acc1", "c1", "--", "true").returncode == 0
+    (helper.tmp / "ws" / "acc1" / "c1" / "link").symlink_to(outside)
+    r = helper("remove", "acc1")
+    assert r.returncode == 0 and r.stdout == "removed acc1\n", r.stderr
+    assert not (helper.tmp / "ws" / "acc1").exists() and not (helper.state / "c-alice-ws-acc1").exists()
+    assert (outside / "keep.txt").read_text() == "keep"
+    assert helper("remove", "../x").returncode == 2
+
+
+@linux_only
+def test_helper_admission_waits_for_a_slot(helper):
+    helper.conf(max_running=1)
+    first = helper("exec", "acc1", "c1", "--", "sleep", "3", background=True)
+    time.sleep(1)
+    t0 = time.monotonic()
+    r = helper("exec", "acc2", "c1", "--", "echo", "ran")
+    assert r.returncode == 0 and r.stdout == "ran\n"
+    assert "[alice-ws] queued (sırada): 1 workspaces busy" in r.stderr
+    assert "[alice-ws] started after" in r.stderr and time.monotonic() - t0 >= 1
+    first.wait(timeout=30)
+    # The same workspace running a second command doesn't count as another one.
+    again = helper("exec", "acc1", "c1", "--", "sleep", "2", background=True)
+    time.sleep(0.5)
+    r = helper("exec", "acc1", "c2", "--", "true")
+    assert r.returncode == 0 and "queued" not in r.stderr
+    again.wait(timeout=30)
+
+
+@linux_only
+def test_helper_admission_waits_for_memory(helper):
+    helper.mem.write_text(str(10 * 1024 ** 3))
+    p = helper("exec", "acc1", "c1", "--", "echo", "ran", background=True)
+    time.sleep(1.5)
+    assert p.poll() is None
+    helper.mem.write_text("0\n")
+    out, err = p.communicate(timeout=30)
+    assert out == "ran\n" and "queued (sırada): workspace memory 10240 MB > 9216 MB" in err and "started after" in err
+
+
+@linux_only
+def test_helper_status_and_egress_rules(helper):
+    assert helper("touch", "acc1", "c1").returncode == 0
+    lines = helper("status").stdout.splitlines()
+    rows = [json.loads(ln) for ln in lines]
+    assert rows[0]["account"] == "acc1" and rows[0]["chats"][0]["id"] == "c1" and rows[-1]["pool"] is True
+    rules = helper("egress").stdout
+    for net in ("169.254.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "127.0.0.0/8"):
+        assert net in rules
+    assert f"meta skuid != {os.getuid()} accept" in rules
+
+
+def test_workspace_images_must_be_inline_pictures():
+    import base64
+
+    png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 32).decode()
+    assert workspace._checked_images([png]) == [png]
+    for bad in (["/var/lib/alice/.env"], ["https://example.com/a.png"], [base64.b64encode(b"hello").decode()],
+                "x", [png] * (workspace.MAX_IMAGES + 1), [1]):
+        with pytest.raises(workspace.WorkspaceError):
+            workspace._checked_images(bad)

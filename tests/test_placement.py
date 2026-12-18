@@ -65,6 +65,7 @@ def test_cloud_chat_gets_no_pc_tools():
     tools = builtin_tools()
     cloud = placement.for_cloud(tools)
     names = [t.name for t in cloud]
-    assert names == [t.name for t in tools if t.name in placement.ANYWHERE_TOOLS]
+    assert names == [t.name for t in tools if t.name in placement.ANYWHERE_TOOLS & placement.CLOUD_ENABLED]
+    assert all(t.cloud_only for t in cloud) and not any(t.cloud_only for t in tools)
     assert "run_command" in names
     assert not set(names) & placement.PC_TOOLS

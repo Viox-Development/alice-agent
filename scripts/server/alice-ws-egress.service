@@ -1,0 +1,12 @@
+[Unit]
+Description=ALICE workspaces: egress filter for the alice-ws user (no metadata, private ranges or host addresses)
+Wants=network-online.target
+After=network-online.target nftables.service ufw.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/alice-ws egress
+
+[Install]
+WantedBy=multi-user.target
