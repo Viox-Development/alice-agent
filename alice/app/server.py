@@ -43,7 +43,7 @@ from alice.providers.router import (DEFAULT_MODEL_KEY, PINNABLE_ROLES, ChatRoute
                                    pin_key)
 from alice.tools import ToolContext, all_tools, attach_mcp, cleanup, shell
 from alice.tools import sessions as sessions_tool
-from alice.tools.base import DesktopLock, ToolResult
+from alice.tools.base import DesktopLock, ToolError, ToolResult
 
 STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa.css": "text/css", "g2plot.min.js": "text/javascript", "js-yaml.min.js": "text/javascript", "papaparse.min.js": "text/javascript", "projects.js": "text/javascript", "tasks.js": "text/javascript", "procs.js": "text/javascript", "ui.js": "text/javascript", "wizard.js": "text/javascript", "buddy.js": "text/javascript",
@@ -1219,6 +1219,7 @@ class SessionsAPI:
         self.app, self.chat = app, chat
         self.last_send = ""  # what message() did: the session tool tells the model
         self.last_setup: list[str] = []  # what start() set up from the options: the session tool tells the model
+        self.last_stop = ""  # what stop() did when the task wasn't running: the session tool tells the model
 
     def start(self, prompt: str, title: str, fork: bool, opts: Any = None) -> tuple[str, str]:
         """opts: alice.subagents.Options picked by ALICE for the task (model, permission mode, thinking, folder or
@@ -1315,6 +1316,12 @@ class SessionsAPI:
         if not outcome:
             t = (sess.load_meta().get(sid) or {}).get("task")
             outcome = str(t.get("outcome") or "") if isinstance(t, dict) else ""
+        at = self.app.resumer.planned(sid)
+        if at:
+            # Waiting for its usage limit: say when it wakes up and how to take it over, so a model switch resumes this
+            # task instead of starting a stranger next to it that the old one later writes over (#1225).
+            return (f"stopped at a short usage limit; it continues by itself at {time.strftime('%H:%M', time.localtime(at))}"
+                    " (action=message with model= resumes it now with another model; action=stop cancels the wait)")
         return OUTCOME_TEXT.get(outcome, "finished/idle")
 
     def linked(self) -> list[dict[str, str]]:
@@ -1324,26 +1331,91 @@ class SessionsAPI:
             rows.append({"id": sid, "title": str((meta.get(sid) or {}).get("title") or ""), "state": self.state_of(sid)})
         return rows
 
-    def message(self, sid: str, text: str) -> str:
+    def message(self, sid: str, text: str, model: str = "") -> str:
+        """Send more instructions to a task; a finished or stopped one resumes with its own history. model: resume it
+        with another model (#1225): the same task, id, history, folder and branch, only the model changes, so a model
+        switch after a usage limit doesn't start a second task that knows nothing of the first one's work."""
         if sid not in self._ids():
             return "no such session was started from this chat"
         live = self.app.find_chat(sid)
         before = self.state_of(sid)
+        switched = ""
+        if model.strip():
+            if live is not None and live.busy:
+                return ("it is running: its model can't change in the middle of a turn. Message it without model, or "
+                        "stop it first and then resume it with the model")
+            chat = self.app.chat_for(sid)
+            if chat is None:
+                return f"the limit of {self.app.MAX_BACKGROUND} background chats is reached; try again when one finishes"
+            try:
+                switched = self._switch_model(chat, model.strip(), text)
+            except ToolError as e:
+                if chat is not self.app.chat:
+                    self.app._drop_if_idle(chat)  # opened only for the pick: close it again
+                return str(e)
         ok, err = self.app.send(text, sid=sid)
         if not ok:
             return err or "could not send"
+        how = f" with model {switched}" if switched else ""
         self.last_send = ("it was running: the message joins its current work" if live is not None and live.busy
-                          else f"it had {before}; it started a new turn with this message and its result comes here "
-                               "when it ends")
+                          else f"it had {before}; it started a new turn{how} in the same task with this message and its result "
+                               "comes here when it ends")
         return ""
 
+    def _switch_model(self, chat: "Chat", want: str, prompt: str) -> str:
+        """The task chat's own model, as if picked from its model menu; returns the model it starts with. A
+        provider:model is kept as asked (pinned, like a pick by hand); "mine" is this chat's own model order;
+        small/medium/large/auto/a role pick a chain."""
+        from alice import subagents
+
+        if want.lower() == "mine":  # this chat's own model now: the user switched it here and said "continue"
+            try:
+                chain = list(self.chat.router.chain("brain"))
+            except KeyError:
+                chain = []
+            if not chain:
+                raise ToolError("this chat has no model to give the task")
+        elif ":" in want:
+            try:
+                parse_ref(want)
+                known = bool(chat.router.chain(want))
+            except (KeyError, ValueError):
+                known = False
+            if not known:
+                raise ToolError(f"no model '{want}': use small, medium or large, auto, a role name or provider:model")
+            chain = [want]
+        else:
+            try:
+                own = list(chat.router.chain("brain"))
+            except KeyError:
+                own = []
+            chain = subagents.pick_chain(self.chat.agent, chat.router, want, prompt, own)
+        chat.router.role_overrides["brain"] = chain
+        self.app.publish_status(chat.sid)
+        return str(chain[0])
+
     def stop(self, sid: str) -> str:
-        """Stop a session started from this chat (the same as its Stop button). "" if stopped, else why not."""
+        """Stop a session started from this chat (the same as its Stop button). "" if stopped, else why not. A task
+        waiting for its usage limit to reset isn't running, but its automatic resume is cancelled: otherwise it would
+        wake up later and write next to whoever took its work over (#1225)."""
+        self.last_stop = ""
         if sid not in self._ids():
             return "no such session was started from this chat"
         live = self.app.find_chat(sid)
         if live is None or not live.busy:
+            if self.app.resumer.cancel(sid):
+                if live is not None:
+                    live.outcome = "stopped"
+                try:  # its row and the session list say "stopped by hand", not "continues by itself"
+                    t = (sess.load_meta().get(sid) or {}).get("task")
+                    if isinstance(t, dict):
+                        sess.set_meta(sid, task={**t, "outcome": "stopped"})
+                except OSError:
+                    pass
+                self.last_stop = "it was waiting for its usage limit; that automatic resume is cancelled and it stays stopped"
+                return ""
             return f"it is not running ({self.state_of(sid)})"
+        self.app.resumer.cancel(sid)  # a plan made by an earlier turn must not wake it after this Stop
         self.app.stop(sid)
         return ""
 
@@ -3365,7 +3437,8 @@ class AppState:
             # and mode, the ones both devices show for it: before (#1058), a message from the phone copied the
             # computer's front chat's model and mode into the phone's chat, so a chat in full access dropped to
             # whatever the computer's chat had (#1207).
-            self.resumer.cancel(chat.sid)
+            # Not "Cancelled": the user didn't press Cancel, they went on themselves (#1225).
+            self.resumer.cancel(chat.sid, how="taken_over")
         if chat is None:
             return False, _("the limit of {n} background chats is reached; try again when one finishes",
                             n=self.MAX_BACKGROUND)
@@ -3691,9 +3764,14 @@ class AppState:
         from alice import work
 
         at = self.resumer.plan(chat.sid, reset)
+        data = {"at": int(at), "reset": int(reset)}
         try:
-            row = work.add_card(chat.sid, len(chat.agent.messages), "resume",
-                                {"at": int(at), "reset": int(reset)})
+            # One card per stop: the turns that hit the limit again while it waits (a task's report arriving, a retry)
+            # move the open card's time instead of adding a copy; the chat showed five of them within a second (#1225).
+            open_card = next((c for c in reversed(work.feed_for(chat.sid))
+                              if c.get("kind") == "resume" and not c.get("answer")), None)
+            row = (work.update_card(str(open_card["id"]), data) if open_card is not None else None) \
+                or work.add_card(chat.sid, len(chat.agent.messages), "resume", data)
             chat.ui.publish({"type": "card", "card": row})
         except OSError:
             pass  # the plan still runs; only the card is missing
@@ -3711,7 +3789,7 @@ class AppState:
         """A planned resume ended (continued / cancelled): its card in the chat says so instead of offering buttons."""
         from alice import work
 
-        label = _("Continued") if how == "continued" else _("Cancelled")
+        label = {"continued": _("Continued"), "taken_over": _("Continued with your message")}.get(how, _("Cancelled"))
         try:
             open_cards = [c for c in work.feed_for(sid) if c.get("kind") == "resume" and not c.get("answer")]
             for c in open_cards:
