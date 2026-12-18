@@ -5,6 +5,10 @@ The detailed guide, in English. Each page was written from a section of the Turk
 describes the current behavior and the Turkish section has a note. The short overview is the
 [README](../../README.md).
 
+Every feature in one list, with where it lives in the code, its settings and commands: [FEATURES.md](../FEATURES.md).
+Every `config.toml` setting with its default: [reference/config.md](../reference/config.md). How the docs are kept in
+step with the code: [CONTRIBUTING.md](../../CONTRIBUTING.md#documentation).
+
 **Getting started**
 - Install: the [README](../../README.md#install-windows) (Windows installer, Linux, macOS)
 - [API keys and providers](keys.md)
