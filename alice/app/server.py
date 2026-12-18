@@ -1411,7 +1411,7 @@ class SessionsAPI:
                     if isinstance(t, dict):
                         sess.set_meta(sid, task={**t, "outcome": "stopped"})
                 except OSError:
-                    pass
+                    pass  # the row only reads "continues by itself" until the next save; the wait is cancelled either way
                 self.last_stop = "it was waiting for its usage limit; that automatic resume is cancelled and it stays stopped"
                 return ""
             return f"it is not running ({self.state_of(sid)})"
