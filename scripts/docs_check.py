@@ -101,7 +101,12 @@ def slug(heading: str) -> str:
     return text.replace(" ", "-")
 
 
-def anchors(path: Path, _cache: dict[Path, set[str]] = {}) -> set[str]:  # noqa: B006 - a deliberate memo
+_ANCHORS: dict[Path, set[str]] = {}
+
+
+def anchors(path: Path) -> set[str]:
+    """The #anchors a Markdown file has: its headings (GitHub's slugs, numbered when repeated) and <a id> tags."""
+    _cache = _ANCHORS
     if path not in _cache:
         text = path.read_text(encoding="utf-8")
         found: set[str] = set()
@@ -249,9 +254,9 @@ def _md_escape(text: str) -> str:
 
 def render_features(features: list[dict]) -> str:
     out = ["# ALICE features", "", GENERATED_NOTE.format(source="docs/features.toml"), "",
-           "Every feature of ALICE in one list: what it does, where it lives in the code, which settings and commands "
-           "belong to it, and which page describes it. The source is [features.toml](features.toml); "
-           "[CONTRIBUTING.md](../CONTRIBUTING.md#documentation) says how to keep it current.", ""]
+           ("Every feature of ALICE in one list: what it does, where it lives in the code, which settings and commands "
+            "belong to it, and which page describes it. The source is [features.toml](features.toml); "
+            "[CONTRIBUTING.md](../CONTRIBUTING.md#documentation) says how to keep it current."), ""]
     for area in AREAS:
         group = [f for f in features if f.get("area") == area]
         if group:
@@ -316,9 +321,9 @@ def config_chunks(text: str) -> list[tuple[str, str]]:
 def render_config(features: list[dict]) -> str:
     owners = {s: f for f in features for s in f.get("config", [])}
     out = ["# Configuration reference", "", GENERATED_NOTE.format(source="DEFAULT_CONFIG_TOML in alice/config.py"), "",
-           "Every setting of `~/.alice/config.toml` with its default and the comment that explains it, exactly as "
-           "`alice init` writes it. How the file works is in [the configuration guide](../guide/config.md); "
-           "`alice config get|set|list` changes it from the command line.", ""]
+           ("Every setting of `~/.alice/config.toml` with its default and the comment that explains it, exactly as "
+            "`alice init` writes it. How the file works is in [the configuration guide](../guide/config.md); "
+            "`alice config get|set|list` changes it from the command line."), ""]
     chunks = config_chunks(default_config_text())
     out.append("Sections: " + ", ".join(f"[`[{n}]`](#{n})" for n, _ in chunks if n) + ".")
     for name, body in chunks:
