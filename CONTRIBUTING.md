@@ -66,6 +66,37 @@ quota and are not part of CI. See [evals/README.md](evals/README.md).
 - The pull request description says what changed, why, and how you tested it.
 - No secrets: never commit API keys, tokens, `.env` files, cookies, or personal data, not even in tests. Use
   obviously fake values such as `sk-test-0000`.
+- If the change adds, removes or changes something a user sees (a feature, a setting, a command, a Settings page),
+  the docs say so too: see [Documentation](#documentation).
+
+## Documentation
+
+The docs live in three places, each with one job:
+
+- [README.md](README.md): the short overview and install steps. Details go in the guide, not here.
+- [docs/guide/](docs/guide/README.md): one page per feature or area, for people using ALICE.
+- [docs/](docs/): reference pages for people extending ALICE ([CONNECT.md](docs/CONNECT.md),
+  [PLUGINS.md](docs/PLUGINS.md), [SERVER.md](docs/SERVER.md), [DESIGN.md](docs/DESIGN.md), ...).
+
+[docs/features.toml](docs/features.toml) is the feature registry: one entry per feature with its code, config
+sections, `alice` commands, Settings pages and doc pages. Two pages are generated from the code and the registry, so
+they can't drift: [docs/FEATURES.md](docs/FEATURES.md) (every feature in one list) and
+[docs/reference/config.md](docs/reference/config.md) (every setting of `config.toml` with its default and comment,
+from `DEFAULT_CONFIG_TOML`). Don't edit those two by hand.
+
+When you change something a user can see:
+
+1. Update the registry entry (or add one for a new feature, a new config section or a new `alice` command).
+2. Update the doc page the entry lists, and the README if the overview changes.
+3. Run `python scripts/docs_check.py --write`. It regenerates the two pages and checks the registry against the code,
+   every relative link and every `#anchor` in every Markdown file. `tests/test_docs.py` runs the same check in CI, so
+   a config section, command or guide page that belongs to no feature, a stale generated page or a broken link fails
+   the build.
+
+`python scripts/docs_check.py --gaps` also lists the features that have no page of their own yet: a good first docs
+contribution. Write docs in English, describe what the code does now (not what it used to do or will do), and name
+interface labels the way the English app shows them. The Turkish guide ([docs/README.tr.md](docs/README.tr.md)) is
+kept by hand; if you change behavior it describes, update that section too or say so in the pull request.
 
 ## Security-sensitive areas
 

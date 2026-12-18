@@ -1,0 +1,437 @@
+# ALICE feature registry: one entry per feature, the single place that says where each part of ALICE lives.
+#
+# docs/FEATURES.md is generated from this file, and `python scripts/docs_check.py` (run by tests/test_docs.py in CI)
+# checks it against the code: every path exists, every config section is in DEFAULT_CONFIG_TOML, every command is in
+# alice/cli.py, every Settings page is in settings.js, every doc page exists, and every config section, subcommand and
+# guide page belongs to some feature. When you add or change a feature, change its entry here and run
+# `python scripts/docs_check.py --write`. See CONTRIBUTING.md#documentation.
+#
+# Fields
+#   id        short unique name
+#   name      what people call it
+#   area      group on the features page: Core, Using ALICE, Always on, Connecting things, Extras, Server
+#   summary   one sentence, what it does for the user
+#   code      files and folders it lives in (a folder ends with /)
+#   config    config.toml sections it reads ("providers" covers every [providers.*] table)
+#   commands  `alice <command>` subcommands that belong to it
+#   settings  Settings window pages, written "Group → Page" as the window shows them
+#   extra     the pip extra it needs (pip install "alice-harness[<extra>]"), if any
+#   platforms only when it does not work on all three of Windows, macOS and Linux
+#   docs      pages that describe it (a page may carry a #heading); empty = no page yet, listed as a gap
+
+[[feature]]
+id = "agent"
+name = "Agent and tools"
+area = "Core"
+summary = "The agent loop that plans, calls about 100 tools (files, shell, web, browser, computer, git) and answers."
+code = ["alice/agent.py", "alice/tools/", "alice/prompts.py", "alice/session.py", "alice/tool_results.py"]
+config = ["agent"]
+settings = ["ALICE → General", "ALICE → Tools"]
+docs = ["docs/guide/architecture.md", "docs/TOOL-STYLE.md"]
+
+[[feature]]
+id = "models"
+name = "Models, router and providers"
+area = "Core"
+summary = "Picks a model per role from the free providers you have keys for, measures them and fails over automatically."
+code = ["alice/providers/", "alice/decider.py"]
+config = ["roles", "thinking", "routing", "decider", "providers", "models"]
+commands = ["models"]
+settings = ["ALICE → Models", "Connections → Model keys and accounts"]
+docs = ["docs/guide/models.md", "docs/guide/keys.md", "docs/guide/architecture.md"]
+
+[[feature]]
+id = "subscriptions"
+name = "Subscription proxy"
+area = "Core"
+summary = "Uses a Claude, ChatGPT or other subscription through the CLIProxyAPI proxy that ALICE starts while it runs."
+code = ["alice/app/cliproxy.py", "alice/app/cliproxy_setup.py", "alice/quota_watch.py"]
+config = ["cliproxy"]
+settings = ["Connections → Model keys and accounts"]
+docs = ["docs/guide/keys.md"]
+
+[[feature]]
+id = "reflex"
+name = "Reflex (System One)"
+area = "Core"
+summary = "Fast screen loop: turns the screen into a list of candidates and picks one action per step."
+code = ["alice/reflex/"]
+commands = ["reflex"]
+docs = ["docs/guide/architecture.md"]
+
+[[feature]]
+id = "computer"
+name = "Computer control"
+area = "Core"
+summary = "Screenshots, mouse and keyboard, clipboard, app windows and UI Automation."
+code = ["alice/tools/computer.py", "alice/tools/desktop.py", "alice/computer_agent.py"]
+extra = "computer"
+docs = ["README.md#using-it"]
+
+[[feature]]
+id = "browser"
+name = "Browser automation"
+area = "Core"
+summary = "A real browser with a persistent profile, and an extension for working in your own Chrome."
+code = ["alice/tools/browser.py", "alice/tools/browser_ext.py", "alice/extension/"]
+config = ["resources"]
+extra = "browser"
+docs = ["docs/guide/apps.md"]
+
+[[feature]]
+id = "desktop-app"
+name = "Desktop app"
+area = "Using ALICE"
+summary = "The app window: chats, Tasks, Create, Memory, sessions and the Settings window."
+code = ["alice/app/", "alice/app/static/"]
+commands = ["app", "shortcut"]
+extra = "app"
+docs = ["docs/guide/desktop-app.md", "docs/DESIGN.md"]
+
+[[feature]]
+id = "setup"
+name = "First run and optional features"
+area = "Using ALICE"
+summary = "The first-run wizard and Manage features, which install voice, computer control, browser, core and phone."
+code = ["alice/features.py", "alice/app/features_panel.py", "alice/app/setup_panel.py"]
+commands = ["init"]
+settings = ["Connections → Phone and devices"]
+docs = ["README.md#first-run", "docs/guide/desktop-app.md#getting-started"]
+
+[[feature]]
+id = "terminal"
+name = "Terminal"
+area = "Using ALICE"
+summary = "The `alice` REPL, one-shot runs for scripts, slash commands, shell completion and config from the command line."
+code = ["alice/cli.py", "alice/commands.py", "alice/completion.py", "alice/config_cli.py"]
+commands = ["config", "completion"]
+docs = ["docs/guide/terminal.md"]
+
+[[feature]]
+id = "claude-code"
+name = "Plan mode, hooks, skills, subagents, MCP"
+area = "Using ALICE"
+summary = "Claude Code-style features: plan mode, hooks, permission rules, skills, subagents, MCP servers and workflows."
+code = ["alice/hooks.py", "alice/skills.py", "alice/subagents.py", "alice/mcp.py", "alice/workflow/"]
+settings = ["ALICE → Tools"]
+docs = ["docs/guide/features.md"]
+
+[[feature]]
+id = "eval"
+name = "Evals"
+area = "Using ALICE"
+summary = "A test set built from real conversations that shows what is fixed and what broke."
+code = ["alice/evals.py", "evals/"]
+commands = ["eval"]
+docs = ["docs/guide/features.md", "evals/README.md"]
+
+[[feature]]
+id = "github"
+name = "GitHub"
+area = "Using ALICE"
+summary = "git and GitHub tools: branches, pull requests, checks and merges under protected-branch rules."
+code = ["alice/tools/github.py", "alice/prwatch.py", "alice/gitsafe.py"]
+config = ["github"]
+docs = ["docs/guide/features.md"]
+
+[[feature]]
+id = "projects"
+name = "Projects (agent teams)"
+area = "Using ALICE"
+summary = "Autonomous teams of agents that split a project into tasks and work on them in parallel."
+code = ["alice/team.py", "alice/team_pr.py", "alice/team_store.py", "alice/team_tools.py"]
+docs = ["docs/guide/projects.md"]
+
+[[feature]]
+id = "council"
+name = "Review council"
+area = "Using ALICE"
+summary = "Reviewers with different points of view judge plans, work and pull requests, and the independent code review."
+code = ["alice/council.py", "alice/review.py"]
+docs = ["docs/guide/council.md"]
+
+[[feature]]
+id = "permissions"
+name = "Permissions and safety"
+area = "Using ALICE"
+summary = "Permission modes and rules, the sandbox, prompt injection protection and the log of what ALICE sent for you."
+code = ["alice/permissions.py", "alice/guard.py", "alice/sandbox.py", "alice/actionlog.py"]
+config = ["permissions"]
+commands = ["log"]
+settings = ["ALICE → Permissions and safety", "System → Activity"]
+docs = ["docs/guide/permissions.md", "docs/guide/assistant.md"]
+
+[[feature]]
+id = "quick-bar"
+name = "Quick bar"
+area = "Using ALICE"
+summary = "A small ALICE box on a hotkey over any program, plus ask-about-a-screen-region and explain-the-clipboard."
+code = ["alice/app/quick.py"]
+config = ["quick"]
+commands = ["quick"]
+settings = ["ALICE → Shortcuts"]
+docs = ["docs/guide/quick-bar.md"]
+
+[[feature]]
+id = "core"
+name = "Background core"
+area = "Always on"
+summary = "Runs in the tray: modes, alert rules, scheduled tasks, notifications and the parts that start with it."
+code = ["alice/core/"]
+config = ["core", "notify"]
+commands = ["core", "rules", "tasks"]
+settings = ["System → Core", "Automations → Rules and tasks", "Automations → Notifications"]
+extra = "core"
+docs = ["docs/guide/core.md"]
+
+[[feature]]
+id = "kairos"
+name = "KAIROS"
+area = "Always on"
+summary = "The background watch that wakes on its own, looks around and only speaks up when something is useful."
+code = ["alice/kairos.py"]
+config = ["kairos"]
+settings = ["ALICE → KAIROS"]
+docs = ["docs/guide/core.md#kairos-the-background-watch"]
+
+[[feature]]
+id = "night"
+name = "Night review"
+area = "Always on"
+summary = "Overnight ALICE reads its own logs for repeated errors, false wakes and broken tools, and asks in the morning."
+code = ["alice/night.py"]
+config = ["night"]
+commands = ["night"]
+settings = ["Automations → Rules and tasks"]
+docs = ["docs/guide/core.md#at-night"]
+
+[[feature]]
+id = "health"
+name = "Health and resources"
+area = "Always on"
+summary = "The daily health report of ALICE's own parts, usage per model, and giving back memory it is not using."
+code = ["alice/health_report.py", "alice/resources.py"]
+settings = ["System → Health", "System → Usage"]
+docs = ["docs/guide/assistant.md"]
+
+[[feature]]
+id = "memory"
+name = "Memory vault"
+area = "Always on"
+summary = "Plain Markdown notes in ~/.alice/kasa, run by the bundled beyin engine, with the Memory page in the app."
+code = ["alice/kasa.py", "alice/kasa_care.py", "alice/beyin/", "alice/projects.py"]
+config = ["memory"]
+docs = ["docs/guide/memory.md"]
+
+[[feature]]
+id = "greeting"
+name = "Welcome back"
+area = "Always on"
+summary = "A short spoken greeting when you come back to the computer after a long time away."
+code = ["alice/presence.py"]
+config = ["greeting"]
+settings = ["ALICE → Voice"]
+docs = ["docs/guide/assistant.md"]
+
+[[feature]]
+id = "gmail"
+name = "Gmail and Google"
+area = "Always on"
+summary = "Reading, searching, drafting and sending mail in several accounts, new-mail notifications, and the Google setup wizard."
+code = ["alice/tools/gmail.py", "alice/extras/mailwatch.py", "alice/setup_google.py"]
+config = ["gmail"]
+commands = ["setup"]
+settings = ["Automations → Notifications"]
+docs = ["docs/guide/assistant.md", "docs/guide/connections.md"]
+
+[[feature]]
+id = "doctor"
+name = "Doctor"
+area = "Always on"
+summary = "Tests keys, models and optional parts, and makes a report for bug reports without keys in it."
+code = ["alice/doctor.py"]
+commands = ["doctor"]
+docs = ["docs/guide/assistant.md"]
+
+[[feature]]
+id = "voice"
+name = "Voice"
+area = "Always on"
+summary = "\"Hey Alice\", push-to-talk, live voice backends, spoken replies and the voiceprint."
+code = ["alice/voice/"]
+config = ["voice"]
+commands = ["voice"]
+settings = ["ALICE → Voice"]
+extra = "voice"
+docs = ["docs/guide/voice.md", "docs/VOICE-LOG.md", "docs/VOICE-INTEGRATION.md"]
+
+[[feature]]
+id = "connections"
+name = "Connections"
+area = "Connecting things"
+summary = "Service connections (Spotify, Steam, Discord, YouTube, custom APIs) from built-in or your own TOML files."
+code = ["alice/connect/"]
+config = ["connect"]
+commands = ["connect"]
+settings = ["Connections → Services"]
+docs = ["docs/guide/connections.md", "docs/CONNECT.md"]
+
+[[feature]]
+id = "feeds"
+name = "Feeds"
+area = "Connecting things"
+summary = "Watches connected services and tells you when something new happens."
+code = ["alice/core/feeds.py", "alice/core/feedfile.py"]
+commands = ["feeds"]
+docs = ["docs/guide/feeds.md"]
+
+[[feature]]
+id = "apps"
+name = "App recipes"
+area = "Connecting things"
+summary = "Which way (API, deep link, browser or desktop app) to do which job in which app."
+code = ["alice/apps.py", "alice/apps.toml", "alice/tools/apps.py"]
+docs = ["docs/guide/apps.md"]
+
+[[feature]]
+id = "plugins"
+name = "Plugins"
+area = "Connecting things"
+summary = "Python files that add new tools, from ~/.alice/plugins or paths in config."
+code = ["alice/plugins.py", "examples/plugins/"]
+config = ["plugins"]
+commands = ["plugins"]
+docs = ["docs/guide/plugins.md", "docs/PLUGINS.md"]
+
+[[feature]]
+id = "phone"
+name = "Phone app and remote access"
+area = "Connecting things"
+summary = "The Android app and phone interface: chat, notifications, calls and remote control, at home or through the relay."
+code = ["alice/app/phone.py", "alice/app/relay.py", "android/", "relay/"]
+config = ["phone"]
+commands = ["phone", "relay"]
+settings = ["Connections → Phone and devices"]
+extra = "home"
+docs = ["docs/guide/phone.md"]
+
+[[feature]]
+id = "watch"
+name = "Smartwatch"
+area = "Connecting things"
+summary = "Heart rate, steps, stress and SpO2 from a smartwatch through Gadgetbridge."
+code = ["alice/health/"]
+config = ["watch"]
+commands = ["watch"]
+docs = ["docs/guide/phone.md#smartwatch"]
+
+[[feature]]
+id = "home"
+name = "Home: computer, Wi-Fi, TV and phone"
+area = "Connecting things"
+summary = "Power and screen of the computer, Wi-Fi and the modem, Android and Samsung TVs, the phone over ADB."
+code = ["alice/home/", "alice/tools/home.py"]
+config = ["android", "samsung_tv", "modem"]
+docs = ["docs/guide/home.md"]
+
+[[feature]]
+id = "sims"
+name = "DCS and War Thunder"
+area = "Extras"
+summary = "Flight callouts, checklists, kneeboard, DCS voice commands and the missile warning from the screen."
+code = ["alice/sims/"]
+config = ["sims"]
+commands = ["dcs", "vision"]
+platforms = ["windows"]
+docs = ["docs/guide/sims.md", "docs/GAME-LEARNING.md"]
+
+[[feature]]
+id = "extras"
+name = "Notes, morning brief, weekly report, music"
+area = "Extras"
+summary = "Notes, a morning brief, a weekly computer report, and music and volume control."
+code = ["alice/extras/"]
+config = ["brief"]
+commands = ["notes", "brief", "report"]
+docs = ["docs/guide/extras.md"]
+
+[[feature]]
+id = "anticipate"
+name = "Anticipation"
+area = "Extras"
+summary = "Guesses from habit what you will do next (a match, the morning) and prepares it ahead of time."
+code = ["alice/anticipate.py", "alice/now.py", "alice/mood.py"]
+config = ["anticipate"]
+docs = []
+
+[[feature]]
+id = "hud"
+name = "On-screen HUD"
+area = "Extras"
+summary = "A click-through overlay that draws arrows, cards and highlights over games, the desktop and the browser."
+code = ["alice/hud/"]
+config = ["hud"]
+commands = ["hud"]
+settings = ["System → Core"]
+docs = []
+
+[[feature]]
+id = "timeline"
+name = "Timeline memory"
+area = "Extras"
+summary = "Text you see on screen kept locally and encrypted in a searchable timeline (off by default)."
+code = ["alice/timeline.py", "alice/tools/timelinetool.py"]
+config = ["timeline"]
+commands = ["timeline"]
+settings = ["System → Core"]
+extra = "timeline"
+docs = []
+
+[[feature]]
+id = "images"
+name = "Making pictures"
+area = "Extras"
+summary = "The generate_image tool and Create's Image kind, trying the image providers in order."
+code = ["alice/imagegen.py", "alice/tools/images.py"]
+config = ["images"]
+settings = ["ALICE → Tools"]
+docs = ["docs/guide/keys.md"]
+
+[[feature]]
+id = "buddy"
+name = "BUDDY"
+area = "Extras"
+summary = "The little companion next to the chat box."
+code = ["alice/buddy.py"]
+config = ["buddy"]
+settings = ["ALICE → General"]
+docs = ["docs/guide/desktop-app.md#settings-ctrl"]
+
+[[feature]]
+id = "updates"
+name = "Automatic updates"
+area = "Using ALICE"
+summary = "Checks GitHub for a new release (or main) and updates ALICE while it runs."
+code = ["alice/updater.py", "alice/pkgupdate.py"]
+config = ["update"]
+commands = ["update"]
+settings = ["ALICE → General"]
+docs = ["docs/guide/updates.md"]
+
+[[feature]]
+id = "server"
+name = "ALICE server and account"
+area = "Server"
+summary = "A headless server that keeps every account's cloud chats, the ALICE account and end-to-end encrypted sync."
+code = ["alice/cloud.py", "alice/workspace.py", "alice/account/", "alice/sync/"]
+commands = ["server"]
+settings = ["Connections → Phone and devices"]
+docs = ["docs/SERVER.md"]
+
+[[feature]]
+id = "config"
+name = "Configuration"
+area = "Using ALICE"
+summary = "config.toml, .env, personality.md and instruction files under ~/.alice."
+code = ["alice/config.py", "alice/config_scope.py"]
+docs = ["docs/guide/config.md", "docs/reference/config.md"]
