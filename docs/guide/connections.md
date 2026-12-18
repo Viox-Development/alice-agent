@@ -11,24 +11,35 @@ Connecting a site to ALICE needs no code: you write a TOML definition, and ALICE
 ```powershell
 alice connect                       # connections and their status
 alice connect spotify               # OAuth: allow it in the browser, the token is saved
+alice connect spotify --logout      # delete the stored token
 alice connect steam --test library --arg steamid=7656119...
 alice connect mysite --new          # template at ~/.alice/connect/mysite.toml
+alice connect gmail --account personal   # a Gmail account (several: personal, school...)
+alice setup google                  # the Google client for Calendar, Drive and Gmail, step by step
 ```
 
 Built in:
 
 | name | credentials | what it does |
 |---|---|---|
-| `steam` | `STEAM_API_KEY` | library, play time, friends, who is playing what, game news |
-| `youtube_api` | `YOUTUBE_API_KEY` | video/channel search, views and likes, comments |
+| `steam` | `STEAM_API_KEY` | library, play time, profile, friends, who is playing what, game news |
+| `youtube_api` | `YOUTUBE_API_KEY` | video/channel search, views and likes, channel info, comments |
 | `discord` | `DISCORD_BOT_TOKEN` | servers, channels, recent messages, sending messages (as a bot) |
-| `spotify` | OAuth2 + `SPOTIFY_CLIENT_ID` | the current track, play/pause/next, search, choosing a device, playlists |
-| `google_calendar` | OAuth2 + `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | upcoming events, search, adding in plain language ("Friday 15:00 dentist"), deleting. When connected, the core turns events like exams, matches and appointments into follow-ups: the next day ALICE asks how it went |
-| `google_workspace` | the same Google client | Google Drive, Docs and Sheets with the same Google sign-in |
+| `spotify` | OAuth2 + `SPOTIFY_CLIENT_ID` | the current track, play/pause/next/previous, volume, search, choosing a device, playlists |
+| `google_calendar` | OAuth2 + `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | upcoming events, search, adding in plain language ("Friday 15:00 dentist"), deleting, listing calendars. When connected, the core turns events like exams, matches and appointments into follow-ups: the next day ALICE asks how it went |
+| `google_workspace` | the same Google client | Google Drive (find and read files), Docs (create, add text) and Sheets (create, read, add rows, change cells) with the same Google sign-in |
 
-**Connections** in the app shows each service's status, Connect / Sign out buttons for OAuth services, which `.env`
-variable is missing for key-based ones, and the feeds defined below them. In the terminal the same summary is one
-line of `alice doctor`.
+Gmail is not a definition file but its own tool: each account is signed in with `alice connect gmail --account
+<name>` or in the app, and ALICE reads mail from all of them (see [Gmail with several
+accounts](assistant.md#gmail-with-several-accounts)).
+
+**Settings → Connections → Services** in the app shows each service's status, Connect / Sign out buttons for OAuth
+services and a place for the key of key-based ones (keys are saved to `~/.alice/.env`). Google is one section: the
+client setup steps until the client is saved, then Calendar, Drive and the Gmail accounts (**Add a Gmail account**,
+Sign out per account). **Other services** holds the keys no definition names (the GitHub token, ElevenLabs,
+TypeSafe), and **Add a service** writes an empty definition under `~/.alice/connect` and opens it. The feeds that
+watch these services are on **Settings → Automations → Rules and tasks** (see [Feeds](feeds.md)). In the terminal the
+same summary is one line of `alice doctor`.
 
 Slowly changing data (a Steam library, YouTube video details) is remembered for a few minutes, so when the agent asks
 for the same thing again the request doesn't go out; on a rate limit (429) or a gateway error it waits briefly and

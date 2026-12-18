@@ -1,9 +1,10 @@
 # Projects: autonomous agent teams
 
 Written from the "Projeler: otonom ajan takımları" section of the Turkish guide ([docs/README.tr.md](../README.tr.md))
-and checked against `alice/team.py`, `alice/team_store.py`, `alice/providers/picker.py` and the `[agent] team_*`
-defaults in `alice/config.py`. The review council has its own page: [council.md](council.md). Interface labels are in
-Turkish (#214); they are given here in English.
+and checked against `alice/team.py`, `alice/team_store.py`, `alice/team_tools.py`, `alice/team_pr.py`,
+`alice/providers/picker.py`, `alice/app/static/projects.js` and the `[agent] team_*` defaults in `alice/config.py`. The
+review council has its own page: [council.md](council.md). Interface labels are given as the English app shows them
+(the Turkish app translates them).
 
 A big job (several modules in a large codebase, backend + frontend + tests, a wide review) runs as a **project**. Each
 project has a **lead** (Alice) and **agents** that work in parallel. The lead runs in the background, independent of
@@ -28,7 +29,7 @@ the chat, and wakes up as events arrive:
 - If an agent takes no step for a long time (10 minutes by default, `[agent] team_stall_minutes`), the lead and you
   get a "not progressing" notice. If it stays stuck as long again, it is **recovered automatically**: stopped and
   resumed with the next model in the chain (at most twice; then you are told). Time spent while the model writes a big
-  file counts as progress ("Writing file… 12 KB").
+  file counts as progress ("backend is preparing · 12 KB").
 - If the conversation grows long and only narrow-context models are available, the agent doesn't fail: the
   conversation is summarized to fit that model (shortening tool definitions if needed) and continues. If that still
   doesn't work, the reason is written plainly ("conversation too long for glm-5.3; gemini cooling down (opens in ~5
@@ -83,37 +84,47 @@ with the reference sites' screenshots.
 ## Starting a project
 
 Say "do this as a project" in the chat; ALICE starts it with the `team` tool and, if you like, waits for the result in
-the chat. Or use the `+` next to Projects in the side menu:
+the chat. Or use the `+` button (New project) above the chat list in the side rail; **Create** in the rail lists the
+projects:
 
 - Write the **goal**. Templates (add a feature, fix a bug, code review, refactor, write tests) add a "definition of
   done" under it.
 - **Let Alice plan** (recommended) or **I'll define the agents**: name, model, thinking, workplace, task; under
   "Scope, limits, order", where it may write, its limits and which agents must finish before it starts.
 - **Settings:** working folder, the lead's model and thinking level, the **check command** (tests/lint; it looks at
-  the project and suggests one, e.g. `python -m pytest -q` or `npm test`), review and council on/off.
-- **My templates:** save a project with the Template button (goal, settings, agent definitions) and it appears here;
+  the project and suggests one, e.g. `python -m pytest -q` or `npm test`), review and council on/off, and **Make the
+  result a PR** (below).
+- **My templates:** save a project with **Save as a template** (goal, settings, agent definitions) and it appears here;
   one click fills everything. Stored in `~/.alice/project_templates/`.
+
+## The result as a PR
+
+With **Make the result a PR** (the `team` tool's `pr`), the project doesn't touch your copy: it starts a branch
+`alice/proje-<id>` from your current HEAD in its own worktree under `~/.alice/worktrees/proje-<id>`, and all its agents
+work there (your uncommitted changes don't enter it). When it is done, the branch is pushed, a PR is opened and handed
+to PR tracking, so red CI and review comments come back to the chat that started the project.
 
 ## The project page
 
 - At the top: status (planning, working, in review, asking you, done, stopped), an approval progress bar, the lead's
   model and the folder. When the project ends, a **Project summary** card.
-- On the left, threads grouped by status: **Lead** (Alice's own conversation) and **Team chat**, then **Asking**,
-  **Awaiting review**, **Working**, **Queued** ("starts when backend is done"), **Done**, **Stopped / error**.
+- On the left, threads grouped by status: **General** (Alice's own conversation as the lead, **Team chat**,
+  **Timeline**, the **Council** and the **Preview** when there is one), then **Asking**, **Awaiting review**,
+  **Working**, **Queued** ("starts when backend is done") and **Ended** (done, stopped or failed; folded).
 - Selecting an agent streams everything live in its **Conversation** tab: the task and messages it received, its
   answers, tool calls (click for the output). The **Changes** tab shows a colored diff per file.
 - An agent awaiting review has **Approve** / **Request changes** (with feedback). The lead reviews too; you can make
   the call if you want.
 - Write to an agent (if it is working it sees it on its next step; if it finished it continues), **Stop**, **Restart**
-  (with a clean conversation), **Undo changes** (reverts what it did with the file tools).
-- **Add agent** (to a running or finished project; the others are told), **Stop** / **Resume**, **Delete**. Writing to
-  the lead gives a finished project new work.
+  (with a clean conversation), **Undo** (reverts what it did with the file tools).
+- **Add an agent** (to a running or finished project; the others are told), **Stop** / **Resume**, **Delete** (the
+  record and conversations go; changes to files stay). Writing to the lead gives a finished project new work.
 - **Preview:** if the project is a website (`index.html` at the root or under `dist`, `public`, `site`, `src`…), it
   appears in the General group. The site opens in a sandboxed frame on a separate origin with its own preview key: the
   site's code can't reach ALICE or its API, and secret files like `.env` or `.git` are not served. It reloads when
-  files change; **Desktop / Phone** view and **Open in new tab**.
-- **Token tracking:** the project title shows the total tokens (and the money spent on OpenRouter); hovering shows the
-  split between agents, lead and council; each agent's title shows its own usage.
+  files change; **Desktop / Phone** view and **Open in a new tab**.
+- **Token tracking:** the project title shows the total tokens (and the cost, when the provider reports it); hovering
+  shows the split between agents, lead and council; each agent's title shows its own usage.
 - **Timeline:** everything in the project in order: jobs started and finished, check command results, council
   decisions, approvals, questions, messages.
 - In the chat, a small card of the running project (progress, what is happening now) stays visible; questions and

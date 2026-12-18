@@ -2,54 +2,77 @@
 
 Written from the "Ses" section of the Turkish guide ([docs/README.tr.md](../README.tr.md)) and checked against
 `alice/voice/` and the `[voice]` defaults in `alice/config.py`. The Turkish section predates `social_mode = "ptt"`;
-this page describes it. ALICE speaks Turkish, so the spoken examples are Turkish with their meaning.
+this page describes it. ALICE speaks the speech language, `[voice] language`: `"auto"` (the default) follows the
+interface language (`[ui] language`), or set a code such as `"tr"` or `"en"`. The spoken examples below are Turkish
+with their meaning; the hush and closing words are recognized in English too ("shut up", "be quiet", "stop", "thanks").
 
 ALICE's voice and ears. Install the packages first:
 
 ```powershell
-pip install -e ".[voice]"          # microphone, playback, push-to-talk, speech detection, local Whisper ("Hey Alice")
+pip install -e ".[voice]"          # microphone, playback, push-to-talk, speech detection, local Whisper ("Hey Alice"),
+                                   # the voiceprint (sherpa-onnx) and the free Edge voice
 alice voice status                 # shows what is ready
 ```
 
 ## 1. Choose a voice (audition)
 
-The candidate voices read the same Turkish sentences in five tones (calm, cheerful, serious, urgent, playful) and the
+The candidate voices read the same sentences in five tones (calm, happy, serious, urgent, playful) and the
 results open side by side in the browser:
 
 ```powershell
 alice voice audition                                   # Gemini voices (needs GEMINI_API_KEY)
 alice voice audition --local chatterbox               # the local engine too (Chatterbox: alice voice install-local)
-alice voice use gemini:Aoede                           # pick the one you like
+alice voice use gemini:Aoede                           # pick the one you like (sets [voice] tts_cloud)
 alice voice library                                    # build the emotion library with this voice
 alice voice say "Bingo yakıt, eve dön." --emotion urgent
 alice voice models                                     # Gemini voice models on your account (uses no quota)
 alice voice install-local                              # installs Chatterbox in its own environment (~/.alice/tts-venv)
 ```
 
+In the app, **Settings → ALICE → Voice → Voices** lists the Gemini voices: **Listen** plays a sample (needs a Gemini
+key), **Choose** sets the voice for both live conversation (`live_voice`) and spoken answers (`tts_cloud`); it applies
+from the next "Hey Alice".
+
 Local engines clone the voice from the recordings in the emotion library, so whether ALICE speaks from the cloud
 (while DCS is open) or from your computer, it sounds the same. In flight mode ALICE doesn't touch the graphics card:
 the cloud first, and a local engine on the CPU only as a last resort.
+
+Which voice speaks, in order:
+
+- **ElevenLabs** first, when both `ELEVENLABS_API_KEY` and a voice id in `[voice] tts_eleven` are set (in flight
+  too; it doesn't use the graphics card).
+- Then the cloud voice (`tts_cloud`, Gemini) and the local engine (`tts_local`), in the order `[voice] prefer` says
+  (`"cloud"` by default).
+- If those fail (quota, error, hang), the free, keyless Microsoft Edge voice (`tts_edge = "auto"`: the voice of the
+  speech language; empty turns it off).
 
 ## 2. Talk
 
 ```powershell
 alice voice           # voice assistant: push-to-talk (Scroll Lock) and "Hey Alice"  (--ptt <key>, --no-wake)
 alice voice test      # try the microphone
-alice voice on        # start with the core (turn off: alice voice off)
+alice voice on        # start with the core; starts the core if it isn't running (turn off: alice voice off)
 ```
 
+In the app the same switch is **Settings → ALICE → Voice → Talking → Talk with "Hey Alice"**; that page also shows
+whether a microphone was found and which speech recognition is ready, and has a microphone test.
+
 - **Push-to-talk:** hold the key, speak, release. The key is `[voice] ptt_key` (Settings → ALICE → Voice → Keys and
-  volume in the app; the voice takes it when the core starts again).
+  volume in the app; the voice takes it when the core starts again). The same section sets the follow-up window and
+  the speech and alert volumes (`volume`, `alert_volume`).
 - **"Hey Alice":** hands-free. If you give it a model you trained with
   [openWakeWord](https://github.com/dscripka/openWakeWord) (`wake_model`), it listens fully locally. Otherwise, when
   speech is detected, the start of the sentence is transcribed with a small Whisper model on your computer
-  (faster-whisper, `[voice] wake_local = "base"`) to check whether it starts with "Hey Alice"; audio goes to Groq only
-  when the wake word is heard. Without faster-whisper every sentence is sent to Groq. `alice voice on` turns voice on
-  and starts the background core.
-- After ALICE answers you can keep talking without "Hey Alice" for up to 5 seconds (`follow_up`). The time counts
-  from when ALICE goes quiet, and it is the moment you start speaking that matters: a sentence started at second 5
-  is taken, one started at second 6 isn't (so remarks to the people around you aren't taken as commands). Live
-  conversation works the same way: the session closes after 5 seconds of silence (`live_idle`).
+  (faster-whisper: `[voice] wake_local_gpu = "small"` on a graphics card, `wake_local = "base"` on the processor) to
+  check whether it starts with "Hey Alice". A sentence without the wake word isn't sent to the cloud, with one
+  exception: when the local model hears no "Alice" in a short sentence (3 seconds or less), Groq is asked once as a
+  second ear (and ElevenLabs Scribe, if you have a key and it sounds like "Alice"). Without faster-whisper every
+  sentence is sent to Groq. `alice voice on` turns voice on and starts the background core.
+- After ALICE answers you can keep talking without "Hey Alice" for up to 5 seconds (`follow_up`; the app offers
+  off, 3 or 5 seconds). The time counts from when ALICE goes quiet, and it is the moment you start speaking that
+  matters: a sentence started at second 5 is taken, one started at second 6 isn't (so remarks to the people around
+  you aren't taken as commands). Live conversation works the same way: the session closes after 5 seconds of silence
+  (`live_idle`).
 - **"Alice sus"** (Alice, hush) stops the conversation, closes the follow-up window and takes nothing as a command
   until you say "Alice" again; the name must then be at the start of the sentence. Push-to-talk always works. Natural
   Turkish forms are recognized ("sus be", "susar mısın", "şşt", "yeter", "kes", "dur", "sessiz ol", "kapa
@@ -63,8 +86,11 @@ alice voice on        # start with the core (turn off: alice voice off)
 - It doesn't wait for the whole answer; it speaks as soon as the first sentence is ready. If a tool will run, it
   first says it is looking. It doesn't read out code or long paths; it says it put them on the screen.
 - When something needs approval, it asks by voice and does it if you say "evet" (yes).
-- Speech recognition: Groq's `whisper-large-v3-turbo` (GROQ_API_KEY), with `faster-whisper` on your computer as a
-  fallback.
+- Speech recognition: the `[voice] stt` chain, Groq's `whisper-large-v3-turbo` (GROQ_API_KEY) first, with
+  `faster-whisper` on your computer (`local:large-v3-turbo`, `stt_cpu_model = "small"` on the processor) as a
+  fallback. With `ELEVENLABS_API_KEY`, ElevenLabs Scribe (`stt_eleven`) is used only as the second ear for the wake
+  word, not for every sentence.
+- `[voice] end_silence = 0.5` is the silence (seconds) after which your sentence counts as finished.
 
 ## Intelligence in voice conversations
 
@@ -74,34 +100,40 @@ The live voice model is very fast but weak at knowledge and reasoning. So:
   or something current, it hands the question to ALICE's brain model (the brain chain). The brain searches the web,
   memory and projects if needed and returns a short spoken answer, which the live model says in its own voice.
   Greetings, the time and commands like open/close/play stay on the fast path. Turn it off with
-  `[voice] live_think = false`.
+  `[voice] live_think = false`. `live_think_models` sets think's models (empty: the fast models measured for voice,
+  then the brain chain); after `live_think_wait = 12` seconds ALICE says it is still working and tells the result
+  when it is done.
 - The last 30 minutes of conversation (voice, live or typed) go into each new live session as "Recent conversation"
   (`live_history_minutes`), so "open it" and "go on" work.
 - On the regular voice path used without Live (transcribe, model, speech), questions that need thinking ("why",
   "how", "explain", "compare", "make a plan") go to the brain model instead of the fastest one; commands stay on the
   fast model (`smart_route`).
-- Your project names and the names in memory (people, games) are added to the speech recognition hints, so names
-  inside Turkish sentences get garbled less.
+- Your project names and the names in memory (people, games), together with `[voice] vocab`, Start menu programs and
+  browser bookmarks, are added to the speech recognition hints, so names inside Turkish sentences get garbled less.
 
 ## Live conversation backends
 
-After "Hey Alice", speech-to-speech conversation can run on two backends:
+With `[voice] mode = "live"` (the default), speech-to-speech conversation after "Hey Alice" can run on two backends;
+`mode = "classic"` always uses the regular voice path (transcribe → model → speech).
 
 - **ChatGPT Realtime (default):** uses the OpenAI Realtime compatible `/v1/realtime` endpoint with your ChatGPT
   (Codex) account through the local Claude Code proxy (CLIProxyAPI). This sounds the most natural: the microphone
   streams as 24 kHz PCM, the model answers when you stop, and ALICE's tools run through function calling (with the
-  same permission and approval path). If the proxy isn't running, ALICE starts it; if no ChatGPT account is linked,
-  it falls back to Gemini Live.
+  same permission and approval path). The desktop app starts the installed proxy when it opens (`[cliproxy]
+  auto_start`). If the proxy isn't installed or has no client key, ALICE uses Gemini Live instead.
   - **Weak voice model, strong brain:** the live model hands information, planning, code and tool work to ALICE's
     strong model with the `think` tool, then tells the user the strong model's answer (or its question).
   - `[voice] live_backend = "auto" | "chatgpt" | "gemini"` (auto: ChatGPT first, then Gemini).
   - `[voice] live_realtime_model = "gpt-realtime-2.1"`, `live_realtime_voice = "marin"`.
+  - Fast tools the live model calls itself are listed in `live_realtime_tools` (YouTube, media, windows, weather,
+    notes, time, Spotify, memory); everything else goes through `think`. A prepared session is kept waiting
+    (`live_realtime_prewarm`, `live_realtime_keep_warm`) so "Alice" doesn't wait for the connection.
   - After 5 seconds of silence the session and connection close; nothing is sent while nobody is talking. On a quota
     or rate-limit error ALICE goes back to the regular voice path for an hour instead of retrying.
   - Note: this path uses the Codex live voice model. The ChatGPT app's GPT-Live / "Quip" voice isn't offered in the
     API; the conversation is real speech-to-speech, not plain TTS, but not that tone.
-  - Needs `~/.alice/cliproxy` installed and a ChatGPT account linked from Connections → Model keys and accounts → the "Claude Code proxy"
-    card.
+  - Needs `~/.alice/cliproxy` installed and a ChatGPT account linked from Settings → Connections → Model keys and
+    accounts → the "Claude Code proxy" card.
 - **Gemini Live (fallback):** with `GEMINI_API_KEY` the earlier live conversation works as before (Gemini voices,
   `live_models`, `live_voice`).
 
@@ -113,20 +145,29 @@ aloud. In quiet mode notifications are text only.
 
 ## Answer only you, don't wake up by itself
 
-- **Enroll your voice:** `alice voice enroll` has you read six sentences and builds a voiceprint (the offline TitaNet
-  model, about 40 MB, downloaded once). After that, another voice saying "Alice" (a friend on Discord, someone in a
-  video) doesn't wake it. Push-to-talk and "Alice sus" are not checked. Each comparison's score is written to
-  `voice.log`; if it doesn't recognize you, lower `[voice] speaker_threshold` a little. Turn it off with
-  `alice voice enroll --off`.
-- **Selective waking:** while Discord, TeamSpeak, Zoom or Teams is using the microphone (you are in a voice channel),
-  or DCS / War Thunder is open, "Alice" must be at the start of the sentence ("Alice, haritayı aç": open the map) and
-  the follow-up window without "Alice" is closed. Telling a friend "şu an Alice'le uğraşıyorum" (I'm busy with Alice)
-  doesn't wake it. `[voice] social_mode`: `"wake"` (default, as above), `"ptt"` (the microphone is closed to ALICE
-  there, only push-to-talk works) or `false` (off).
-- **An answer you didn't like:** say "bu cevap kötüydü" (that answer was bad) or press **Beğenmedim** under the
-  answer in the app. The request and answer are added to the `alice eval` test set and tried in later updates
-  (`alice eval --feedback`).
-- **System → Voice:** listen to the Gemini voices and pick one; in live conversation it applies from the next
-  "Hey Alice".
-- **Settings → Memory:** see what ALICE knows one by one and delete it. Leftovers from the old "girlfriend" role
-  (pet names) are flagged and can be cleared with one click.
+- **Enroll your voice:** `alice voice enroll` (or **Settings → ALICE → Voice → Voiceprint** in the app) has you read
+  six sentences and builds a voiceprint (the offline TitaNet model, about 40 MB, downloaded once). After that, another
+  voice saying "Alice" (a friend on Discord, someone in a video) doesn't wake it. Push-to-talk and "Alice sus" are not
+  checked. Each comparison's score is written to `voice.log`; if it doesn't recognize you, lower
+  `[voice] speaker_threshold` a little. Turn it off with `alice voice enroll --off`.
+- **Selective waking:** while Discord, TeamSpeak, Zoom, Teams, Skype, WhatsApp or Telegram is using the microphone
+  (you are in a voice channel or a call; on Linux this is read from PulseAudio/PipeWire), or DCS / War Thunder is
+  open, "Alice" must be at the start of the sentence ("Alice, haritayı aç": open the map). Telling a friend "şu an
+  Alice'le uğraşıyorum" (I'm busy with Alice) doesn't wake it. The follow-up window without "Alice" stays open there
+  only on the ChatGPT Realtime path with an enrolled voice: the sentence must be in your voice, and the live model
+  stays silent unless it was said to it. `[voice] social_mode`: `"wake"` (default, as above), `"ptt"` (the
+  microphone is closed to ALICE there, only push-to-talk works) or `false` (off).
+- **An answer you didn't like:** say "bu cevap kötüydü" (that answer was bad) or press **Didn't like it**
+  (Beğenmedim) under the answer in the app. The request and answer are added to the `alice eval` test set and tried
+  in later updates (`alice eval --feedback`).
+- **Settings → ALICE → Voice → Voices:** listen to the Gemini voices and pick one; in live conversation it applies
+  from the next "Hey Alice".
+- **Memory page** (in the app's sidebar): see what ALICE knows note by note, edit and delete it.
+
+## Measuring and tuning
+
+```powershell
+alice voice gecikme --days 7      # latency: time from going quiet to ALICE's first sound (summary)
+alice voice corpus                # the real voice corpus: stats | import | label | rm <id>
+alice voice replay --runs 3       # replay the corpus: false and missed wake-ups, voice trace (--threshold to try one)
+```

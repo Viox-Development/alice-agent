@@ -1,22 +1,25 @@
 # Permission modes and safety
 
 Written from the "İzin modları ve güvenlik" section of the Turkish guide ([docs/README.tr.md](../README.tr.md)) and
-checked against `alice/permissions.py`, `alice/actionlog.py` and `alice/cli.py`.
+checked against `alice/permissions.py`, `alice/guard.py`, `alice/sandbox.py`, `alice/tools/shell.py`,
+`alice/actionlog.py` and `alice/cli.py`.
 
 - **plan:** only reads and researches. Everything that changes files, runs commands or touches the screen is refused;
   ALICE writes a plan and waits for your approval.
 - **ask:** everything except reading asks for approval.
 - **auto** (default): editing files, running commands and mouse/keyboard are allowed. Dangerous patterns such as
-  `rm -r`, `Remove-Item -Recurse`, format, the registry, shutdown, `git push --force` and `curl | sh`, and writing to
-  system folders such as `C:\Windows` or `Program Files`, ask for approval.
-- **yolo:** asks nothing.
+  `rm -r`, `Remove-Item -Recurse`, `del /s`, format, the registry, shutdown/reboot, `git push --force`,
+  `git reset --hard`, `git clean -f` and `curl | sh` (or `irm | iex`), writing to system folders such as `C:\Windows`,
+  `Program Files`, `/etc` or `/usr`, and messages to other people ask for approval. Deleting build output a project
+  makes again (`build`, `dist`, `node_modules` inside the project) doesn't ask.
+- **yolo:** asks nothing; `deny` rules still apply.
 
 Switch with `--mode`, `/mode`, Shift+Tab, or `permission_mode` in `config.toml`.
 
 In the app every chat has its own mode. The mode you pick in a chat (its pill on the computer or the phone, or `/mode`)
-changes only that chat, is saved in the chat's session file and stays after a restart or an update; the computer and
-the phone show and use the same mode for the same chat. The chat's tasks follow it: a task without a mode of its own
-has the chat's, and one ALICE picked a mode for stays capped by it. New chats start with Settings → Permissions →
+changes only that chat, is saved in the chat's session file and stays after a restart or an update; the computer and the
+phone show and use the same mode for the same chat. The chat's tasks follow it: a task without a mode of its own has the
+chat's, and one ALICE picked a mode for stays capped by it. New chats start with Settings → Permissions and safety →
 Default permission mode (`default_permission_mode` under `[agent]`, kept on this computer only; when it is empty, the
 older `app_permission_mode`, then `permission_mode`). Plan mode is not kept; after a restart the chat is back in the
 mode it had before it. The terminal and voice keep starting with `permission_mode`.
@@ -33,14 +36,29 @@ in this class. A connection marks an action with `sends = true`, and an app reci
 ## A log of everything sent on your behalf
 
 Every action that reaches someone else is written to `~/.alice/actions.jsonl` with the message itself: sent, rejected
-by you, blocked in plan mode or failed. `alice log` shows it in the terminal, and "Senin adına gönderilenler" (sent on
-your behalf) under Connections shows it in the app; in a chat you can ask "who did you write to today?". The log never
-leaves your computer.
+by you, blocked in plan mode or failed. `alice log` shows it in the terminal, and Settings → System → Activity shows it
+in the app; in a chat you can ask "who did you write to today?". The log never leaves your computer.
+
+## Outside content
+
+Web pages, emails and messages can carry instructions meant for ALICE. Their text reaches the model marked as outside
+content, and in a turn that read such content, running commands, writing outside the working folder and sending
+messages ask for approval even in `auto` (even with `confirm_outward = false`); a rule without a pattern
+(`"run_command"` alone) doesn't skip that question. Your next message resets it. `[agent] taint_guard = false` turns
+it off (not recommended); Settings → Permissions and safety → Outside content has the switch.
+
+The command sandbox (`[agent] sandbox`, default `auto`) runs commands in such a turn in a sandbox instead of asking:
+the command can read everywhere but writes only to its own folder and the temp folder (Windows: low integrity level;
+Linux: bubblewrap; macOS: sandbox-exec). `on` sandboxes every command, `off` never; `sandbox_network = false` cuts the
+network inside it on Linux and macOS.
 
 ## Approvals in the terminal
 
-Answering `a` to an approval question allows that tool for the rest of the session (except dangerous patterns). The
-desktop app's approval card also offers "always in this project", which writes a rule to `.alice/permissions.toml`.
+Answering `a` to an approval question allows that tool for the rest of the session (except dangerous patterns);
+`p` (and "Always allow in this project" on the desktop app's approval card) writes a rule to the project's
+`.alice/permissions.toml`. The allow rules in that file count only while it is as ALICE wrote it: a file changed by hand
+or by a cloned repository keeps its `ask` and `deny` rules, but its `allow` rules are ignored until you approve them
+again. Settings → Permissions and safety → Permission rules lists them, approves such a file and deletes rules.
 
 ## Agents ALICE starts ask ALICE first
 

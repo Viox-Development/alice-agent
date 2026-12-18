@@ -26,16 +26,17 @@ The big model (brain) plans, writes code and decides. But for jobs like "go to S
 box", asking the big model about every click is slow and burns free-tier quota. So the brain hands such sub-goals to
 the `reflex` tool:
 
-1. The screen is read into a numbered list of items with IDs and positions (the DOM in a browser, UI Automation on
-   Windows, AT-SPI on Linux).
+1. The screen is read into a numbered list of items with IDs and positions: the DOM in a browser; on the desktop, the
+   window's accessibility tree (UI Automation on Windows, AT-SPI on Linux, the Accessibility API on macOS) plus the
+   text read from a screenshot (OCR).
 2. A System One model is asked short typed questions, one per request: what kind of action, which item, which key,
-   whether the goal is done, and whether what to work on is missing from the list.
+   where to drop a dragged item, whether the goal is done, and whether what to work on is missing from the list.
 3. The chosen action is applied; if text has to be typed, it comes from the given inputs or the fast LLM.
 4. After every action ALICE checks whether the screen changed; an action that did nothing is not repeated.
 5. On low confidence, a repeated action or being stuck, it first consults the brain briefly with only the goal and
-   the screen; if that doesn't help, control returns to the brain.
+   the screen (at most twice); if that doesn't help, control returns to the brain.
 
-A goal with several parts is first split into short steps, each verified on its own. Every step is written to
+A goal with several parts is first split into short steps (up to eight), each verified on its own. Every step is written to
 `~/.alice/reflex-trace.jsonl`. This is the same idea as Cua's `jev-use` recipe: Jev is not an agent but a decision
 component.
 
@@ -45,9 +46,15 @@ Each role (brain, fast, vision, voice) has an ordered chain of `provider:model` 
 first suitable one. Depending on the error: a rate limit cools the model down briefly (retry-after or 20 s); a daily
 quota closes it until the provider's quota resets (saved to `~/.alice/cooldowns.json`, otherwise one hour); a wrong
 key closes the provider for the session; a model removed from the catalog is closed; a request too large for a
-provider (like Groq's 8K tokens per minute) skips that provider for that request only; server and network errors get
-30 seconds, doubling on repeated errors up to 6 hours. So ALICE keeps working when a provider goes down. See
-[models.md](models.md) for the providers.
+provider (like Groq's 8K tokens per minute) skips that provider for that request only; a request a model rejects
+because of its tools is retried without tools; a model that times out or a server that can't be reached rests for 10
+minutes; server and network errors get 30 seconds, doubling on repeated errors up to 6 hours. So ALICE keeps working
+when a provider goes down.
+
+The chains themselves are mostly `auto`: subscription models first when you are signed in, then the best measured free
+models, then a fixed fallback. A chain you write by hand gets the measured models appended (`[agent] auto_models`).
+With a TypeSafe key, `[routing]` asks Jev to sort each message into strong, light or normal work before the chain is
+picked. See [models.md](models.md) for the providers and how the order is built.
 
 ## About Jev
 
@@ -61,8 +68,8 @@ up to work without paying:
 - Because TypeSafe paused new sign-ups, Jev is also reached **through OpenRouter** (`~typesafe/jev-latest`, the same
   `OPENROUTER_API_KEY`). There is no `:free` version there either, so the account needs credit; without credit
   OpenRouter returns 402, and ALICE skips Jev for an hour and uses the fallback.
-- Without Jev, or if it fails, the same question format goes as JSON to the free fast model in the `fast` role (Groq
-  gpt-oss-20b with `reasoning_effort=low`).
+- Without Jev, or if it fails, the same question format goes as JSON to the models of the `fast` role (`llm:fast`),
+  in that role's order.
 
 So reflex mode works without any key, just slower: Jev is reported at about 100-350 ms, the Groq fallback at a few
 hundred ms to 1-2 s per step (`alice doctor` prints the decision time). If you get Jev access, one key line is enough.

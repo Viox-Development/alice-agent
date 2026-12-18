@@ -13,7 +13,8 @@ sessions, memory, projects) live in this folder; set the `ALICE_HOME` environmen
 
 ```toml
 [agent]
-permission_mode = "auto"
+permission_mode = "auto"      # ask | auto | yolo (terminal and voice)
+default_permission_mode = ""  # new chats in the app: ask | auto | yolo; empty = last picked in the app, else the above
 compact_at_tokens = "auto"   # "auto": summarize at 60% of the model's context window; or a number of tokens
 keep_images = 2              # screenshots kept in the history
 browser_headless = false
@@ -26,7 +27,9 @@ fast  = ["auto", "ollama:qwen3:8b"]
 vision = ["auto", "gemini:gemini-flash-lite-latest"]
 
 [thinking]
-default = "low"              # off | low | medium | high | default, also per role
+default = "low"              # thinking off | auto | on, effort low | medium | high | xhigh | max,
+fast = "off"                 # or both joined with "+" ("on+high"); "default" leaves it to the model
+voice = "off"
 
 [decider]
 chain = ["jev", "jev-openrouter", "llm:fast"]
@@ -40,7 +43,8 @@ ALICE finds out how each model's thinking is set by itself: from the provider's 
 ships with ALICE (built from LiteLLM's, `scripts/update_model_caps.py`), from a few tiny test requests to a server on
 this machine, one you added, or a model you picked, and from the answers (a model that answers with reasoning is
 offered the switch; a setting the server rejects with a 400 is not sent to it again, also after a restart). When it gets
-a model wrong, say it in the same table; this wins over everything it detected:
+a model wrong, say it in the same table (in the app, **Set by hand** in the Thinking menu writes it for you, and
+**Detect again** asks the model again; see [keys.md](keys.md)); this wins over everything it detected:
 
 ```toml
 [models."my-server:deepseek-reasoner"]
@@ -59,20 +63,25 @@ models, then the model table, then the provider's `max_input_tokens`. Vision is 
 row of a server you added shows the window its models get.
 
 To add a new OpenAI-compatible provider, write `base_url`, `api_key_env`, `vision_models` and `max_input_tokens` under
-`[providers.<name>]`. Keys and providers can also be added from Connections → Model keys and accounts in the app
-([keys.md](keys.md)).
+`[providers.<name>]`; optionally `models` (a fixed list instead of the server's `/models`), `auto = false` (never in the
+automatic order, only when picked by hand) and `first_data_timeout` (seconds to wait for a slow local model's first
+answer). Keys and servers can also be added from Settings → Connections → Model keys and accounts in the app
+([keys.md](keys.md)), which writes the same table.
 
 Most everyday settings are also in the app's Settings window, which writes them to this file. The running core picks
-up a change to KAIROS, notifications and quiet hours, the night review, the morning summary's city, effort per job and
-the background tasks' permission mode on its next tick (a file that no longer parses is left alone until it does). The voice, the HUD, the quick bar and the screen text timeline read their
+up a change to KAIROS, notifications, Gmail notifications, desktop notifications and quiet hours, the welcome back
+message, anticipation, the night review, the morning summary, thinking and effort per role, and the background tasks'
+permission mode on its next tick (a file that no longer parses is left alone until it does). The voice, the HUD, the quick bar and the screen text timeline read their
 settings when the core starts: restart the core after changing them (Settings → System → Core).
 
 ## Instructions and notes
 
 - An `ALICE.md` (or `CLAUDE.md` / `AGENTS.md`) in the project folder is read as that project's instructions;
   `~/.alice/ALICE.md` is read in every session. `/init` creates one for the current project.
-- Notes saved with the `memory` tool are markdown files in `~/.alice/memory/` (and
-  `~/.alice/projects/<repo>/memory/` for one repository); see [memory.md](memory.md).
+- `~/.alice/instructions.md` holds your own standing instructions (who you are, global preferences) and
+  `~/.alice/personality.md` ALICE's personality (how it talks to you); both are read in every session.
+- ALICE's memory is the beyin vault in `~/.alice/kasa` (Markdown notes, tasks and receipts), used through the `memory`
+  tool and shown on the app's Memory page; see [memory.md](memory.md).
 
 ## How image support works
 
@@ -89,15 +98,16 @@ dropped from the context automatically (`keep_images`).
   usually fixes it on the second try, but long and complex jobs go better on the stronger models.
 - Jev's API is in early access; if field names change, `JevEngine._parse` in `alice/decider.py` is tolerant but may
   need an update. If Jev fails, ALICE falls back to an LLM automatically.
-- UI elements by ID use UI Automation on Windows and AT-SPI on Linux; macOS has no backend yet and uses the browser and
-  the `computer` tool. See the platform table in the [README](../../README.md#platform-support).
+- UI elements by ID use UI Automation on Windows, AT-SPI on Linux and the Accessibility API on macOS (ALICE needs the
+  Accessibility permission there). See the platform table in the [README](../../README.md#platform-support).
 
 ## Development
 
 ```bash
 pip install -e ".[dev]"
-ruff check alice tests
-python -m pytest -q
+ruff check alice tests evals examples
+pyright                       # optional type check, as CI (pip install "pyright==1.1.414")
+python -m pytest -q -n auto
 ```
 
 The tests use fake providers to cover router fallbacks, the agent loop (tool calls, permission denials, image routing,

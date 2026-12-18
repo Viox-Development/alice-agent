@@ -5,8 +5,8 @@ Written from the "İnceleme kurulu" part of the projects section of the Turkish 
 `alice/config.py`. See also [projects.md](projects.md).
 
 Work is judged not by a single pair of eyes but by a **council** with different points of view. It is on by default
-in projects (it can be turned off in a new project's Settings); in a chat, `/kurul <topic>` asks it about an idea, a
-file, a decision or a pull request.
+in projects (it can be turned off in a new project's Settings); in a chat, `/kurul <topic>` (or "ask the council")
+has ALICE call the `council` tool about an idea, a file, a decision or a pull request.
 
 ## Plan council
 
@@ -54,7 +54,8 @@ mind) → the vote.
 ## Voting
 
 - Votes: **approve**, **conditional approve** ("fine if these are fixed") or **reject**, each with a reason.
-- A reject vote whose findings were all refuted, or that rests on no finding, **doesn't count**.
+- A reject or conditional vote whose findings were all refuted, or a reject vote that rests on no finding and sets no
+  condition, **doesn't count**.
 - A relevant expert's vote counts **double** (e.g. the security expert on a security-related change). **Your vote
   counts three times.**
 - A verified **critical** finding rejects the work whatever the vote says (**veto**).
@@ -70,7 +71,7 @@ mind) → the vote.
 - **Work council:** whenever an agent finishes. The decision is applied automatically. After a fix, a short **check
   round** runs with only the roles that objected (at most 2 fix rounds; then the lead decides).
 - **Final council:** when all work is done, it reviews the whole project (at most twice).
-- **Ask the council:** at any time, with the button in the project title or on an agent's page.
+- **Ask the council:** at any time, from the project's menu or with the button on an agent's page.
 
 ## What strengthens the evidence
 
@@ -86,10 +87,14 @@ mind) → the vote.
 
 ## Depth and models fit the job
 
-Small work: critic + checker and one round. Normal work: the three roles + the relevant experts and two rounds.
-Critical work (security, data, payments, core architecture) and the final council: the whole council, up to three
-debate rounds, everyone on the strongest model. The critic and checker use the strong model, the advocate and experts
-the fast one. There are no endless loops: the number of rounds, checks and finals is limited.
+Small work: critic + checker (and one relevant expert) and one round. Normal work: the three roles + the relevant
+experts and two rounds. The plan and final councils: the three roles + the relevant experts. Critical work (security,
+data, payments, core architecture; `critical` in the `council` tool): the three roles + every expert. Critical or very
+large work gets three rounds (the independent review and two debate rounds); `depth` in the `council` tool sets it by
+hand. In critical work and the final council everyone uses the strong model (`brain`); otherwise the critic and
+checker use the strong model and the advocate and experts the fast one (the user's-eye expert gets the strong model in
+UI work and the `vision` model when there are screenshots). There are no endless loops: the number of rounds, checks
+and finals is limited.
 
 ## In the interface
 
