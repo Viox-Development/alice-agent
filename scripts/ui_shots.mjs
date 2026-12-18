@@ -1,15 +1,18 @@
 // Screenshots of the Settings window (desktop) and the More screen (phone), in light and dark, for checking a design
 // change by eye. Run scripts/ui_shots_server.py first and pass its URL:
-//   node scripts/ui_shots.mjs "http://127.0.0.1:PORT/?t=TOKEN" out/ [BUNDLE_URL]
+//   node scripts/ui_shots.mjs "http://127.0.0.1:PORT/?t=TOKEN" out/ [BUNDLE_URL [CLOUD_URL]]
 // BUNDLE_URL (the server's second line with SHOTS_BUNDLE set): the phone pictures come from the UI bundled in the
 // Android app (scripts/bundle_phone_ui.py, #1214), not from the page the computer serves.
+// CLOUD_URL (its third line): a fake ALICE cloud chat (scripts/ui_shots_server.py FakeCloud). The bundled UI is opened
+// again as the app opens it with no PC, window.ALICE_BACKEND = {kind: "cloud"}: a cloud chat, then a message written
+// while the cloud can't be reached waiting in the phone's outbox ("sırada · gönderilecek"), then sent once it is back.
 // Needs playwright-core and an installed Chrome (CI: ubuntu-latest has one). Not part of the test suite.
 // Any error ends the run with exit code 1, so a job that took no pictures is red, not green with nothing to see (#1173).
 import { chromium } from "playwright-core";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const [url, out = "ui-shots", bundle = ""] = process.argv.slice(2);
+const [url, out = "ui-shots", bundle = "", cloudBase = ""] = process.argv.slice(2);
 if (!url) { console.error("usage: node scripts/ui_shots.mjs URL [outdir]"); process.exit(2); }
 mkdirSync(out, { recursive: true });
 const u = new URL(url);
@@ -211,9 +214,69 @@ async function phone() {
   await ctx.close();
 }
 
+// The phone with no PC at all (#1214 step 2): the app's cloud kind against a fake cloud, in Turkish, light and dark.
+async function phoneCloud() {
+  const ctx = await browser.newContext({
+    viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, reducedMotion: "reduce", bypassCSP: true,
+    userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36",
+  });
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => errors.push(`phone cloud: ${e.message}`));
+  await ctx.addInitScript(([b]) => {
+    window.ALICE_BACKEND = { kind: "cloud", base: b, account: "shots", server: "https://cloud.example", app_version: "99.0.0" };
+    try { localStorage.setItem("alice.hello", JSON.stringify({ lang: "tr", locale: "tr-TR" })); } catch (e) { /* none */ }
+  }, [cloudBase]);
+  const flip = async (down) => { const r = await fetch(`${cloudBase}/../__down?on=${down ? 1 : 0}`); if (!r.ok) errors.push("phone cloud: fake cloud switch failed"); };
+  // only numbers leave this function: errors.txt never carries what the fake cloud or the page said
+  const stats = async () => { const sent = (await (await fetch(`${cloudBase}/../__stats`)).json()).sent || {}; const n = Object.values(sent).map(Number); return { ids: n.length, most: Math.max(0, ...n) }; };
+  await flip(false);
+  await page.goto(bundle, { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => typeof show === "function" && document.readyState === "complete", null, { timeout: 30000 });
+  await page.waitForTimeout(1500);
+  const kind = await page.evaluate(() => (window.AliceBackend || {}).kind);
+  const shown = await page.evaluate(() => { show("chat"); return document.querySelectorAll("#msgs .turn-user, #msgs .u").length; });
+  await page.waitForTimeout(800);
+  const turns = await page.evaluate(() => document.querySelectorAll("#msgs .turn-user").length);
+  if (kind !== "cloud" || turns < 1) errors.push(`phone cloud: the bundled UI did not show the cloud chat (kind ${String(kind).slice(0, 12)}, user rows ${Number(turns)}, ${Number(shown)})`);
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    await page.screenshot({ path: join(out, `phone-cloud-${theme}-chat.jpg`), type: "jpeg", quality: 80 });
+  }
+  // the cloud can't be reached: the message waits on the phone
+  await setTheme(page, "light");
+  await flip(true);
+  await page.fill("#q", "Remind me to call Ada at 5 pm");
+  await page.evaluate(() => send());
+  await page.waitForSelector("#msgs [data-queued]", { timeout: 15000 }).catch(() => errors.push("phone cloud: the unsent message was not queued"));
+  await page.waitForTimeout(2200);  // the offline banner shows after 1.5 s
+  const queued = await page.evaluate(() => ({ rows: document.querySelectorAll("#msgs [data-queued]").length,
+    marked: /sırada · gönderilecek/.test((document.querySelector("#msgs [data-queued] .q-meta") || {}).textContent || ""),
+    banner: /Buluta bağlı değil · bu telefondaki sohbetler gösteriliyor/.test((document.getElementById("offline") || {}).textContent || "") }));
+  if (queued.rows !== 1 || !queued.marked) errors.push(`phone cloud: expected one queued message marked "sırada · gönderilecek" (rows ${queued.rows}, marked ${queued.marked})`);
+  if (!queued.banner) errors.push("phone cloud: the offline banner does not say the cloud is not connected");
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    await page.screenshot({ path: join(out, `phone-cloud-${theme}-queued.jpg`), type: "jpeg", quality: 80 });
+  }
+  // the cloud is back: it goes out once, and the queue empties
+  await setTheme(page, "light");
+  await flip(false);
+  await page.evaluate(() => AliceBackend.outbox.kick());
+  await page.waitForFunction(() => !document.querySelector("#msgs [data-queued]"), null, { timeout: 15000 }).catch(() => errors.push("phone cloud: the queued message stayed after the cloud was back"));
+  await page.waitForTimeout(1500);
+  const sent = await stats();
+  if (sent.ids !== 1 || sent.most !== 1) errors.push(`phone cloud: expected one message sent once, the cloud saw ${sent.ids} ids, the most-repeated ${sent.most} times`);
+  await page.screenshot({ path: join(out, "phone-cloud-light-sent.jpg"), type: "jpeg", quality: 80 });
+  await ctx.close();
+}
+
 try {
-  try { await desktop(); } catch (e) { errors.push(`desktop: ${e.message}`); }
-  try { await phone(); } catch (e) { errors.push(`phone: ${e.message}`); }
+  const only = process.env.SHOTS_ONLY || "";  // "cloud": just the cloud pictures (a quick local run)
+  if (!only) {
+    try { await desktop(); } catch (e) { errors.push(`desktop: ${e.message}`); }
+    try { await phone(); } catch (e) { errors.push(`phone: ${e.message}`); }
+  }
+  if (bundle && cloudBase) { try { await phoneCloud(); } catch (e) { errors.push(`phone cloud: ${e.message}`); } }
 } finally {
   await browser.close();
   writeFileSync(join(out, "errors.txt"), errors.join("\n") + "\n");

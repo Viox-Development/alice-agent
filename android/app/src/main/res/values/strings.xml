@@ -111,4 +111,11 @@
     <string name="update_err_no_release">There is no published ALICE release on GitHub yet.</string>
     <string name="update_err_no_sum">The release has no checksum for the app, so it isn\'t installed. It usually follows a few minutes after the release.</string>
     <string name="update_err_rate_limit">GitHub is limiting requests from this network for now. It will look again tomorrow, or tap Update later.</string>
+    <string name="status_connected_cloud">Connected (ALICE cloud) · replies show up here</string>
+    <string name="cloud_needs_ui">The cloud needs the app\'s built-in interface and a newer system WebView. Update Android System WebView and try again.</string>
+    <string name="account_cloud">Cloud — works with every computer off</string>
+    <string name="account_cloud_help">Chat with ALICE on the account server, from anywhere. Text only for now; the computer isn\'t needed.</string>
+    <string name="account_cloud_default">This account has no computer yet, so the phone uses the cloud.</string>
+    <string name="account_chosen_cloud">Chatting with: the cloud</string>
+    <string name="account_chosen_pc">Chatting with: a computer</string>
 </resources>

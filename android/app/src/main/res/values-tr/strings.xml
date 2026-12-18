@@ -111,4 +111,11 @@
     <string name="update_err_no_release">GitHub\'da henüz yayınlanmış bir ALICE sürümü yok.</string>
     <string name="update_err_no_sum">Sürümde uygulamanın sağlama toplamı yok, bu yüzden kurulmadı. Genelde yayından birkaç dakika sonra gelir.</string>
     <string name="update_err_rate_limit">GitHub şu an bu ağdan gelen istekleri sınırlıyor. Yarın yeniden bakılacak, ya da biraz sonra Güncelle\'ye dokun.</string>
+    <string name="status_connected_cloud">Bağlı (ALICE bulutu) · yanıtlar burada görünür</string>
+    <string name="cloud_needs_ui">Bulut, uygulamanın yerleşik arayüzünü ve daha yeni bir sistem WebView\'ı ister. Android System WebView\'ı güncelle ve yeniden dene.</string>
+    <string name="account_cloud">Bulut — bilgisayar kapalıyken de çalışır</string>
+    <string name="account_cloud_help">Hesap sunucusundaki ALICE ile her yerden sohbet et. Şimdilik yalnız yazı; bilgisayar gerekmez.</string>
+    <string name="account_cloud_default">Bu hesapta henüz bilgisayar yok, telefon bulutu kullanıyor.</string>
+    <string name="account_chosen_cloud">Sohbet edilen: bulut</string>
+    <string name="account_chosen_pc">Sohbet edilen: bir bilgisayar</string>
 </resources>

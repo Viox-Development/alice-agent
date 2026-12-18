@@ -1,6 +1,8 @@
 name: UI shots
 
 # Screenshots of the Settings window and the phone's More screen, light and dark, for checking a design change by eye.
+# The phone-cloud-* pictures are the app with no PC (#1214 step 2): a cloud chat, a message waiting in the phone's outbox
+# ("sırada · gönderilecek") while the cloud can't be reached, and the same message sent once it is back.
 # Not a required check: it uploads the pictures as an artifact, and goes red when a page error kept pictures from
 # being taken (scripts/ui_shots.mjs exits with 1, #1173).
 on:
@@ -38,13 +40,13 @@ jobs:
       - name: Start the app with a fake model
         run: |
           SHOTS_BUNDLE="$RUNNER_TEMP/phone-ui" python scripts/ui_shots_server.py > url.txt 2> server.log &
-          for i in $(seq 1 60); do [ "$(wc -l < url.txt)" -ge 2 ] && break; sleep 1; done
+          for i in $(seq 1 60); do [ "$(wc -l < url.txt)" -ge 3 ] && break; sleep 1; done
           cat url.txt
       - name: Take the screenshots
         run: |
           mkdir -p /tmp/shots-tool && cd /tmp/shots-tool && npm init -y >/dev/null && npm i --no-audit --no-fund playwright-core@1.50
           cp "$GITHUB_WORKSPACE/scripts/ui_shots.mjs" /tmp/shots-tool/
-          node /tmp/shots-tool/ui_shots.mjs "$(head -1 "$GITHUB_WORKSPACE/url.txt")" "$GITHUB_WORKSPACE/ui-shots" "$(sed -n 2p "$GITHUB_WORKSPACE/url.txt")"
+          node /tmp/shots-tool/ui_shots.mjs "$(head -1 "$GITHUB_WORKSPACE/url.txt")" "$GITHUB_WORKSPACE/ui-shots" "$(sed -n 2p "$GITHUB_WORKSPACE/url.txt")" "$(sed -n 3p "$GITHUB_WORKSPACE/url.txt")"
       - if: always()
         run: cp server.log ui-shots/ 2>/dev/null || true
       # The pictures also go into the log, in pieces, for a reader that can fetch the log but not the artifact.

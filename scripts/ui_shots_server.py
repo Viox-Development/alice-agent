@@ -1,6 +1,7 @@
 """Starts the ALICE app with a throwaway home and a fake model, for taking pictures of the interface
 (scripts/ui_shots.mjs, .github/workflows/ui-shots.yml, scripts/readme_shots.mjs). Prints the desktop address on the
-first line and keeps running until it is stopped. Nothing here reaches a real account or model.
+first line (with SHOTS_BUNDLE: the bundled phone UI's address on the second and a fake ALICE cloud's on the third) and
+keeps running until it is stopped. Nothing here reaches a real account or model.
 
 SHOTS_DEMO=1 gives the README pictures something to show (#230): a small project with a failing test in the working
 folder, and a scripted model that, when asked, runs the test, reads the code, fixes it and runs the test again. The
@@ -159,6 +160,147 @@ def serve_bundle(folder: str) -> str:
     return origin + "/ui/index.html"
 
 
+class FakeCloud:
+    """A stand-in for the ALICE account server's cloud chat (alice/account/cloud_app.py), for the phone's cloud picture.
+    The real one answers signed requests at <server>/v1/app/api/v1/<op>; the Android app signs and forwards them, so the
+    page only sees <base>/api/v1/<op>. This serves that, in memory, with one chat, and a switch (GET /__down?on=1|0) that
+    makes it answer 503 like a server that can't be reached, so the page's outbox has something to wait out.
+    GET /__stats says how many messages arrived, and how many times each client_message_id."""
+
+    def __init__(self) -> None:
+        import queue
+        import threading
+
+        self.lock = threading.Lock()
+        self.down = False
+        self.queue = queue
+        self.subscribers: list = []
+        self.sid = "0123456789abcdef0123456789abcdef"
+        self.sent: dict[str, int] = {}
+        self.turns: list[dict[str, Any]] = [
+            {"type": "user", "text": "What should I plan for the week?"},
+            {"type": "assistant", "text": "A light week: **Monday** deep work, **Wednesday** the review, **Friday** buffer.\n\n"
+                                          "This chat lives on the ALICE cloud, so it answers with every computer off."},
+        ]
+
+    def publish(self, event: dict[str, Any]) -> None:
+        with self.lock:
+            for q in self.subscribers:
+                q.put(event)
+
+    def state(self) -> dict[str, Any]:
+        return {"ok": True, "host": "cloud", "session": self.sid, "sid": self.sid, "busy": False, "running": [],
+                "pending": [], "model": "auto", "mode": "ask"}
+
+    def start(self) -> str:
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from urllib.parse import parse_qs, urlparse
+
+        cloud = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args: Any) -> None:
+                pass
+
+            def reply(self, status: int, body: Any) -> None:
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_OPTIONS(self) -> None:  # noqa: N802
+                self.send_response(204)
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def do_GET(self) -> None:  # noqa: N802
+                u = urlparse(self.path)
+                if u.path == "/__down":
+                    cloud.down = parse_qs(u.query).get("on", ["0"])[0] == "1"
+                    return self.reply(200, {"down": cloud.down})
+                if u.path == "/__stats":
+                    return self.reply(200, {"sent": cloud.sent})
+                op = u.path.removeprefix("/cloud/api/v1/")
+                if not u.path.startswith("/cloud/api/v1/") or cloud.down:
+                    return self.reply(503, {"error": "Cloud chat unavailable."})
+                if op == "hello":
+                    from alice.app.server import hello
+
+                    return self.reply(200, {**hello(), "host": "cloud", "capabilities": ["chat", "events", "client_message_id"]})
+                if op == "sessions":
+                    return self.reply(200, [{"id": cloud.sid, "title": "Plan the week", "host": "cloud", "updated": time.time(),
+                                             "cwd": "cloud"}])
+                if op == "state":
+                    return self.reply(200, cloud.state())
+                if op == "history":
+                    return self.reply(200, list(cloud.turns))
+                if op == "events":
+                    q = cloud.queue.Queue()
+                    with cloud.lock:
+                        cloud.subscribers.append(q)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    try:
+                        event: Any = {"type": "status", **cloud.state()}
+                        while True:
+                            self.wfile.write(b"data: " + json.dumps(event).encode() + b"\n\n" if event else b": ping\n\n")
+                            self.wfile.flush()
+                            try:
+                                event = q.get(timeout=5)
+                            except cloud.queue.Empty:
+                                event = None
+                    except OSError:
+                        pass
+                    finally:
+                        with cloud.lock:
+                            if q in cloud.subscribers:
+                                cloud.subscribers.remove(q)
+                    return None
+                return self.reply(404, {"error": "Not found."})
+
+            def do_POST(self) -> None:  # noqa: N802
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                op = urlparse(self.path).path.removeprefix("/cloud/api/v1/")
+                if cloud.down:
+                    return self.reply(503, {"error": "Cloud chat unavailable."})
+                data = json.loads(body or b"{}")
+                if op == "new":
+                    return self.reply(200, cloud.state())
+                if op == "resume":
+                    return self.reply(200, {**cloud.state(), "ok": True})
+                if op == "stop":
+                    return self.reply(200, {"ok": True})
+                if op == "send":
+                    mid = data.get("client_message_id", "")
+                    duplicate = mid in cloud.sent
+                    cloud.sent[mid] = cloud.sent.get(mid, 0) + 1
+                    if not duplicate:
+                        text = data.get("text", "")
+                        cloud.turns.append({"type": "user", "text": text, "client_message_id": mid})
+                        answer = "Got it. This reply came from the cloud, with every computer off."
+                        cloud.turns.append({"type": "assistant", "text": answer})
+                        cloud.publish({"type": "user", "sid": cloud.sid, "text": text, "client_message_id": mid})
+                        cloud.publish({"type": "stream_end", "sid": cloud.sid, "text": answer})
+                    return self.reply(200, {"ok": True, "sid": cloud.sid, "client_message_id": mid, "duplicate": duplicate})
+                return self.reply(404, {"error": "Not found."})
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        httpd.daemon_threads = True
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        return f"http://127.0.0.1:{httpd.server_address[1]}/cloud"
+
+
 def main() -> None:
     work = Path(tempfile.mkdtemp(prefix="alice-shots-work-"))
     cfg = make_config({"brain": ["a:m"], "fast": ["a:m"], "vision": ["a:m"]})
@@ -178,7 +320,8 @@ def main() -> None:
     state = AppState(cfg, work, mode, provider_factory=factory)
     bundle = serve_bundle(os.environ.get("SHOTS_BUNDLE", ""))
     srv = AppServer(state, port=int(os.environ.get("SHOTS_PORT", "0"))).start()
-    print(srv.url + (f"\n{bundle}" if bundle else ""), flush=True)
+    # With a bundle: the third line is the fake cloud's base address, for the phone's cloud picture (ui_shots.mjs).
+    print(srv.url + (f"\n{bundle}\n{FakeCloud().start()}" if bundle else ""), flush=True)
     try:
         while True:
             time.sleep(3600)

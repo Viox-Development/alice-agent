@@ -40,6 +40,10 @@ final class AccountHome {
     /** Where the page lives while it goes through the account. ".invalid" can never be a real site. */
     static final String ORIGIN = "https://pc.alice.invalid";
     static final String HOST = "pc.alice.invalid";
+    /** The chosen "computer" when the phone chats with the account server's cloud instead (CloudWeb). */
+    static final String CLOUD = "cloud";
+    static final String CLOUD_HOST = CloudWeb.HOST;
+    static final String CLOUD_ORIGIN = "https://" + CLOUD_HOST;
 
     private static final String PREFS = "alice_account";
     private static final String KEY_ALIAS = "alice-account-device-keys";
@@ -57,6 +61,9 @@ final class AccountHome {
     static String server(Context c) { return sp(c).getString("server", ""); }
 
     static String pc(Context c) { return sp(c).getString("pc", ""); }
+
+    /** Signed in to the account and set to chat with its cloud: it works with every PC off. */
+    static boolean cloud(Context c) { return CLOUD.equals(pc(c)); }
 
     /** Signed in, approved by the account and a PC chosen: the account is a way to the PC. */
     static boolean ready(Context c) {
@@ -95,11 +102,14 @@ final class AccountHome {
         tunnel = null;
     }
 
+    static void chooseCloud(Context c) { choosePc(c, CLOUD); }
+
     /** The one tunnel to the chosen PC. The server hands each envelope out once, so the page, notifications and
      *  "Allow" buttons share this one poller. */
     static synchronized Tunnel tunnel(Context c) throws AccountError {
         String pc = pc(c);
         if (pc.isEmpty()) throw new AccountError("No computer chosen for the ALICE account.");
+        if (CLOUD.equals(pc)) throw new AccountError("The ALICE account is set to the cloud, not to a computer.");
         AccountClient a = client(c);
         if (tunnel == null || tunnel.client != a || !tunnel.pc.equals(pc)) tunnel = new Tunnel(a, pc);
         return tunnel;

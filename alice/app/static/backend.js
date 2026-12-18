@@ -7,16 +7,24 @@
    - "pc": the UI is bundled in the Android app (https://appassets.androidplatform.net) and talks to the PC's core over
      its versioned API (/api/v1): at home straight to the computer, away through the relay. The app hands over the
      addresses and the key as window.ALICE_BACKEND, set before any page script and only for the app's own origin.
-   - later "cloud" (#1050, #1052, #1054, #1055, #1126): another object with the same methods; no screen changes.
+   - "cloud" (#1214 step 2, #1126): the UI bundled in the app talks to the ALICE account server's cloud chat, so it
+     works with every PC off. The page asks its own origin (base = <app origin>/cloud) and the app sends each request on
+     to <server>/v1/app/api/v1/<op>, signed with this phone's device keys (CloudWeb.java); the keys never reach the page.
+     Text chats only for now: hello, sessions, state, history, events, new, resume, send, stop.
 
    In the app the chat list, the open chat's messages and the last state are also kept on the phone (IndexedDB), so they
-   stay readable while the PC is off ("Not connected to the PC"); sending is refused with a message until it is back.
+   stay readable while the PC (or the cloud) can't be reached. A message sent then waits in the phone's outbox (below)
+   and goes out, once and in order, when the backend is back.
    The hello says which API versions the core speaks and the oldest app it works with: an app that is too old says
    "update" with one button, instead of failing request by request. */
 (function () {
   const APP_API = 1;  // the /api/v<N> this UI speaks
-  const CACHE_DB = "alice-backend", CACHE_STORE = "kv", CACHE_KEEP = 40;
-  const CACHED = /^\/api\/(sessions$|state$|history\?)/;
+  const CACHE_DB = "alice-backend", CACHE_STORE = "kv", OUTBOX_STORE = "outbox", CACHE_KEEP = 40;
+  const CACHED = /^\/api\/(sessions$|state(\?|$)|history\?)/;
+  // What the cloud chat answers (alice/account/cloud_app.py); anything else is not asked for at all.
+  const CLOUD_OPS = { GET: ["hello", "sessions", "state", "history", "events"], POST: ["new", "resume", "send", "stop"] };
+  // The backend can't be reached: the app's own 502 (no network, server down), or a proxy's.
+  const DOWN = (status) => status === 502 || status === 503 || status === 504;
 
   // "0.7.1", "v0.7.1-beta.2", "0.7.1 (213)" -> [0, 7, 1]; null when there is no version in it
   function parseVersion(v) {
@@ -44,8 +52,95 @@
     }
     return { ok: true };
   }
+
+  // A random (version 4) UUID: the client_message_id the server de-dupes a message by.
+  function uuid4(rand) {
+    const b = rand ? rand(16) : crypto.getRandomValues(new Uint8Array(16));
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  }
+
+  /* The outbox: messages written while the backend couldn't be reached (#1214, #1126). Each keeps the
+     client_message_id it was first sent with, so a send whose answer got lost is not doubled by the server. They go out
+     one at a time, oldest first: when the backend is back (kick: online, hello, the page in front, the event stream
+     open) or on a timer that doubles from `base` up to `max` (about 5 minutes). One that the backend refuses (4xx) is
+     dropped and its error shown; one that can't be delivered stays first in line.
+       store: {load() -> items, save(items)}   send(item) -> {ok} | {down: true} | {error}   timers: {set, clear} */
+  function makeOutbox(o) {
+    const set = (o.timers && o.timers.set) || ((f, ms) => setTimeout(f, ms));
+    const clear = (o.timers && o.timers.clear) || ((t) => clearTimeout(t));
+    const base = o.base || 2000, max = o.max || 300000;
+    const listeners = [];
+    let items = [], loaded = null, running = null, flying = null, timer = null, tries = 0;
+    const ready = () => loaded || (loaded = Promise.resolve().then(() => o.store.load())
+      .then((x) => { if (Array.isArray(x)) items = x.filter((i) => i && i.id).concat(items); }).catch(() => {}));
+    const save = () => Promise.resolve().then(() => o.store.save(items.slice())).catch(() => {});
+    const emit = (ev) => listeners.forEach((f) => { try { f(ev); } catch (e) { /* a listener's own error */ } });
+    function later() {
+      if (timer !== null) clear(timer);
+      const ms = Math.min(max, base * 2 ** tries);
+      tries++;
+      timer = set(() => { timer = null; flush(); }, ms);
+      return ms;
+    }
+    function flush() {
+      if (running) return running;
+      running = (async () => {
+        await ready();
+        while (items.length) {
+          const it = items[0];
+          flying = it.id;
+          let res;
+          try { res = await o.send(it); } catch (e) { res = { down: true }; }
+          flying = null;
+          if (!res || res.down) { later(); return; }
+          items = items.filter((x) => x.id !== it.id);
+          tries = 0;
+          await save();
+          emit(res.ok ? { type: "sent", item: it, result: res } : { type: "dropped", item: it, error: String(res.error || "") });
+        }
+        if (timer !== null) { clear(timer); timer = null; }
+        tries = 0;
+      })().finally(() => { running = null; });
+      return running;
+    }
+    return {
+      async add(item) {
+        await ready();
+        if (!items.some((x) => x.id === item.id)) {
+          items.push(Object.assign({ at: Date.now() }, item));
+          await save();
+          emit({ type: "queued", item });
+        }
+        if (timer === null && !running) later();
+      },
+      async list() { await ready(); return items.slice(); },
+      // false: it is being sent right now (it can't be called back any more)
+      async cancel(id) {
+        await ready();
+        if (flying === id) return false;
+        const before = items.length;
+        items = items.filter((x) => x.id !== id);
+        if (items.length === before) return false;
+        await save();
+        emit({ type: "cancelled", id });
+        return true;
+      },
+      // the backend looks reachable again: try now, and start the waits from the beginning
+      kick() {
+        if (timer !== null) { clear(timer); timer = null; }
+        tries = 0;
+        return flush();
+      },
+      listen(f) { listeners.push(f); },
+      get pending() { return items.length; },
+    };
+  }
+
   if (typeof window === "undefined") {  // node: the tests load the pure parts
-    if (typeof module !== "undefined") module.exports = { compat, cmpVersion, parseVersion, APP_API, CACHED };
+    if (typeof module !== "undefined") module.exports = { compat, cmpVersion, parseVersion, APP_API, CACHED, CLOUD_OPS, DOWN, uuid4, makeOutbox };
     return;
   }
 
@@ -57,19 +152,21 @@
     if (dbp) return dbp;
     dbp = new Promise((ok, no) => {
       if (!window.indexedDB) { no(new Error("no IndexedDB")); return; }
-      const r = indexedDB.open(CACHE_DB, 1);
-      r.onupgradeneeded = () => r.result.createObjectStore(CACHE_STORE);
+      const r = indexedDB.open(CACHE_DB, 2);
+      r.onupgradeneeded = () => {
+        for (const name of [CACHE_STORE, OUTBOX_STORE]) if (!r.result.objectStoreNames.contains(name)) r.result.createObjectStore(name);
+      };
       r.onsuccess = () => ok(r.result);
       r.onerror = () => no(r.error);
     });
     dbp.catch(() => { dbp = null; });
     return dbp;
   }
-  async function store(mode, fn) {
+  async function store(mode, fn, name) {
     const d = await db();
     return new Promise((ok, no) => {
-      const tx = d.transaction(CACHE_STORE, mode);
-      const req = fn(tx.objectStore(CACHE_STORE));
+      const tx = d.transaction(name || CACHE_STORE, mode);
+      const req = fn(tx.objectStore(name || CACHE_STORE));
       tx.oncomplete = () => ok(req && req.result);
       tx.onerror = () => no(tx.error);
     });
@@ -202,15 +299,120 @@
     return be;
   }
 
+  /* ----------------------------------------------------------- the cloud, from the app */
+  function cloud(cfg) {
+    const account = String(cfg.account || "");
+    const who = "cloud-" + account;
+    const base = String(cfg.base || location.origin + "/cloud").replace(/\/+$/, "");
+    const target = (path) => base + "/api/v1/" + path.slice(5);  // "/api/history?sid=x" -> <base>/api/v1/history?sid=x
+    const op = (path) => (path.startsWith("/api/") ? path.slice(5).split(/[?#]/)[0] : "");
+    const json = (status, body, extra) => new Response(JSON.stringify(body), {
+      status, headers: Object.assign({ "Content-Type": "application/json; charset=utf-8" }, extra || {}) });
+    // Android shows the app no request body: it goes to the app first (AliceTunnel.stash, TunnelWeb.Bodies) and the
+    // request names it in the address (_ab). The page's origin isn't the cloud's, so a custom header would need a CORS
+    // preflight and application/json too: the request stays a "simple" one (text/plain, no custom header). In a plain
+    // browser (the UI pictures) the body goes as usual.
+    let n = 0;
+    function stashBody(body) {
+      const T = window.AliceTunnel;
+      if (!T || !T.stash) return "";
+      const bytes = new TextEncoder().encode(body);
+      let s = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      const id = "c" + (++n) + "-" + Date.now().toString(36);
+      if (!T.stash(id, btoa(s))) throw new TypeError("The request is too large.");
+      return id;
+    }
+    return {
+      kind: "cloud", bundled: true, token: "", account,
+      url: (path) => target(path),
+      host: () => String(cfg.server || "").replace(/^https?:\/\//, "").replace(/\/.*$/, "") || _("Cloud"),
+      async fetch(path, init) {
+        const o = Object.assign({}, init || {});
+        const method = String(o.method || "GET").toUpperCase();
+        // Only what the cloud chat answers; the PC's other pages (projects, the screen, settings) say so at once.
+        if (!(CLOUD_OPS[method] || []).includes(op(path))) {
+          return json(404, { ok: false, error: _("Not available in the cloud yet") }, { "X-Alice-Unsupported": "1" });
+        }
+        const req = { method, credentials: "omit", cache: "no-store" };
+        if (o.signal) req.signal = o.signal;
+        let url = target(path);
+        if (method === "POST") {
+          const text = typeof o.body === "string" ? o.body : "{}";
+          const id = stashBody(text);
+          req.headers = { "Content-Type": "text/plain;charset=UTF-8" };
+          if (id) url += (url.includes("?") ? "&" : "?") + "_ab=" + id; else req.body = text;
+        }
+        const keep = method === "GET" && CACHED.test(path);
+        let r = null, err = null;
+        try { r = await fetch(url, req); } catch (e) { err = e; }
+        if (!r || (keep && DOWN(r.status))) {
+          const hit = keep ? await cache.get(who, path) : null;
+          if (hit) {
+            return new Response(hit.body, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "X-Alice-Cached": String(hit.at) } });
+          }
+          if (!r) throw err;
+        }
+        if (keep && r.ok) r.clone().text().then((t) => cache.put(who, path, t)).catch(() => {});
+        return r;
+      },
+      events: () => new EventSource(target("/api/events")),
+      async hello() {
+        const ctl = new AbortController();
+        const t = setTimeout(() => ctl.abort(), 8000);
+        try {
+          const r = await fetch(target("/api/hello"), { credentials: "omit", cache: "no-store", signal: ctl.signal });
+          return r.ok ? await r.json() : null;
+        } catch (e) { return null; } finally { clearTimeout(t); }
+      },
+      onChange() { /* one address */ },
+    };
+  }
+
   const cfg = window.ALICE_BACKEND;
-  const B = cfg && cfg.kind === "pc" ? pc(cfg) : served();
+  const B = cfg && cfg.kind === "pc" ? pc(cfg) : cfg && cfg.kind === "cloud" ? cloud(cfg) : served();
   B.compat = compat;
   B.cmpVersion = cmpVersion;
   B.API = APP_API;
+  B.newId = () => uuid4();
+  // The phone's open chat is kept per backend: a PC's chat id means nothing to the cloud.
+  B.sidKey = B.kind === "cloud" ? "alice.sid.cloud-" + B.account : "alice.sid";
+  B.outbox = null;
   window.AliceBackend = B;
 
   if (!B.bundled) return;
   const app = String(cfg.app_version || "");
+
+  /* The outbox (makeOutbox), kept in IndexedDB per backend, so a PC's queued message never goes to the cloud. */
+  const boxKey = B.kind === "cloud" ? "cloud-" + B.account : owner(B.token);
+  async function deliver(it) {
+    const post = (path, body) => B.fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Alice-Client": "phone" },
+      body: JSON.stringify(body) });
+    let sid = it.sid || "";
+    if (!sid && B.kind === "cloud") {  // written before the first cloud chat existed
+      const r = await post("/api/new", { detached: true });
+      if (DOWN(r.status)) return { down: true };
+      const j = await r.json().catch(() => ({}));
+      sid = String(j.sid || j.session || "");
+      if (!sid) return { error: j.error || "HTTP " + r.status };
+    }
+    const r = await post("/api/send", { text: it.text, sid, client_message_id: it.id, images: [], files: [] });
+    if (DOWN(r.status) || r.status === 408 || r.status === 429) return { down: true };
+    const j = await r.json().catch(() => null);
+    if (r.ok && !(j && j.ok === false)) return { ok: true, sid };
+    return { error: (j && j.error) || "HTTP " + r.status };
+  }
+  B.outbox = makeOutbox({
+    store: {
+      load: () => store("readonly", (s) => s.get(boxKey), OUTBOX_STORE),
+      save: (items) => store("readwrite", (s) => (items.length ? s.put(items, boxKey) : s.delete(boxKey)), OUTBOX_STORE),
+    },
+    send: deliver,
+  });
+  const kick = () => { if (B.outbox.pending) B.outbox.kick(); };
+  window.addEventListener("online", kick);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) kick(); });
+  B.outbox.list().then((l) => { if (l.length) log("outbox:", l.length, "waiting"); });
 
   /* The language and the update check come from the hello. The language is remembered for the next start (the bundle's
      boot script picks the catalog before the page's scripts run) and a change reloads the page once. */
@@ -243,12 +445,14 @@
   }
   function offlineText() {
     const n = document.getElementById("offline");
-    if (n) n.textContent = _("Not connected to the PC · chats saved on this phone are shown");
+    if (n) n.textContent = B.kind === "cloud" ? _("Not connected to the cloud · chats saved on this phone are shown")
+      : _("Not connected to the PC · chats saved on this phone are shown");
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", offlineText); else offlineText();
 
   B.ready = B.hello().then((h) => {
-    if (!h) { log("no hello: the PC is not reachable"); return null; }
+    if (!h) { log("no hello: the backend is not reachable"); return null; }
+    B.outbox.kick();
     try {
       const was = JSON.parse(localStorage.getItem("alice.hello") || "null");
       localStorage.setItem("alice.hello", JSON.stringify({ lang: h.lang, locale: h.locale, languages: h.languages }));

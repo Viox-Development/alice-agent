@@ -27,10 +27,13 @@ final class Prefs {
     static boolean viaRelay(Context c) { String r = relay(c); return !r.isEmpty() && r.equals(active); }
     /** Going through the ALICE account: signed, end-to-end encrypted, from anywhere (AccountHome). */
     static boolean viaAccount(Context c) { return AccountHome.ORIGIN.equals(base(c)); }
+    /** Chatting with the account server's cloud (CloudWeb): the bundled UI and the signed cloud API, no PC. */
+    static boolean cloud(Context c) { return AccountHome.cloud(c); }
 
     /** Which address: the computer directly first (fast on the same network), otherwise the ALICE account if the
      *  phone is signed in to one, otherwise the relay server. Makes a network request: never on the main thread. */
     static String pick(Context c) {
+        if (AccountHome.cloud(c)) { active = AccountHome.CLOUD_ORIGIN; return active; }  // no PC to choose between
         String lan = lan(c), relay = relay(c);
         boolean account = AccountHome.ready(c);
         if (!account && relay.isEmpty()) active = lan;
@@ -95,6 +98,7 @@ final class Prefs {
     static void clear(Context c) { sp(c).edit().remove("base").remove("token").remove("relay").remove("core_v1").apply(); active = null; }
 
     static String appUrl(Context c) {
+        if (cloud(c)) return PhoneUi.ENTRY;  // the cloud has no page of its own: the bundled UI
         if (viaAccount(c)) return AccountHome.ORIGIN + "/m";  // the PC adds the phone key itself
         String r = relay(c);
         return base(c) + "/m?t=" + Uri.encode(token(c)) + (r.isEmpty() ? "" : "&r=" + Uri.encode(r));

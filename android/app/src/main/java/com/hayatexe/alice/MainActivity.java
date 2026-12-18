@@ -59,6 +59,7 @@ public class MainActivity extends Activity {
 
     private WebView web;
     private TunnelWeb tunnelWeb;
+    private CloudWeb cloudWeb;
     private ValueCallback<Uri[]> fileCb;
     private SpeechRecognizer speech;
     private NativeMic mic;
@@ -129,6 +130,10 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             Prefs.pick(this);
             boolean bundled = PhoneUi.use(this);
+            if (Prefs.cloud(this) && !bundled) {  // the cloud has no page of its own to fall back to
+                ui.post(() -> showOffline(getString(R.string.cloud_needs_ui)));
+                return;
+            }
             String url = (bundled ? PhoneUi.ENTRY : Prefs.appUrl(this)) + (tab != null ? "#" + tab : "");
             ui.post(() -> {
                 if (web == null) return;
@@ -172,11 +177,14 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "AliceNative");
         tunnelWeb = new TunnelWeb(this);
         web.addJavascriptInterface(tunnelWeb.bodies, "AliceTunnel");
+        cloudWeb = new CloudWeb(this, tunnelWeb.bodies);
         web.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 // Away from home over the ALICE account: the page's requests go to the PC through the tunnel.
                 if (PhoneUi.ours(r.getUrl().toString())) return assets.shouldInterceptRequest(r.getUrl());
+                // The cloud chat: signed with this phone's keys and sent to the account server (CloudWeb).
+                if (CloudWeb.ours(r.getUrl())) return cloudWeb.intercept(r);
                 return tunnelWeb.intercept(r, () -> ui.post(() -> showOffline(getString(R.string.account_unreachable))));
             }
 

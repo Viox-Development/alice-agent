@@ -76,6 +76,11 @@ final class PhoneUi {
      * reached the last answer counts, so the bundled UI opens offline with the chats kept on the phone.
      */
     static boolean use(Context c) {
+        if (Prefs.cloud(c)) {  // the cloud only has its API: the bundled UI is the only way in
+            boolean yes = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) && bundled(c);
+            Log.i(TAG, yes ? "bundled UI: the cloud" : "the cloud needs the bundled UI and a WebView with document-start scripts");
+            return yes;
+        }
         if (Prefs.viaAccount(c)) { Log.i(TAG, "PC page: through the ALICE account"); return false; }
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             Log.i(TAG, "PC page: this WebView has no document-start scripts");
@@ -109,10 +114,31 @@ final class PhoneUi {
         }
     }
 
+    /** The cloud kind of window.ALICE_BACKEND: where the page's requests go (CloudWeb), the account and the server's name. */
+    static JSONObject cloudConfig(Context c) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("kind", "cloud");
+            o.put("base", AccountHome.CLOUD_ORIGIN);
+            o.put("app_version", MainActivity.BuildConfigVersion.name(c));
+            o.put("app_code", Updater.versionCode(c));
+            String account = "";
+            try {
+                account = AccountHome.client(c).account();
+            } catch (Exception ignored) {
+                // not signed in: the page shows its offline state
+            }
+            o.put("account", account);
+            o.put("server", AccountHome.server(c));
+        } catch (Exception ignored) { }
+        return o;
+    }
+
     /** window.ALICE_BACKEND for the page (backend.js): the PC's addresses and key, and this app's version. */
     static String script(Context c) {
         JSONObject o = new JSONObject();
         try {
+            if (Prefs.cloud(c)) return "window.ALICE_BACKEND = Object.freeze(" + cloudConfig(c) + ");";
             o.put("kind", "pc");
             o.put("lan", Prefs.lan(c));
             o.put("relay", Prefs.relay(c));

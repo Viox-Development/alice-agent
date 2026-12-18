@@ -19,7 +19,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 
 const S = {
-  sid: (() => { try { return localStorage.getItem("alice.sid") || ""; } catch (e) { return ""; } })(),
+  sid: (() => { try { return localStorage.getItem(AliceBackend.sidKey || "alice.sid") || ""; } catch (e) { return ""; } })(),
   tab: "chat", status: {}, sessions: [], busy: false, pending: new Map(), online: true,
   remote: null, projects: [], images: [], files: [], cur: null, steps: null, notifTab: "pending", lastSeenEvent: 0,
   taskAsks: [],
@@ -34,14 +34,18 @@ async function api(path, body) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
   }
+  const offline = () => ({ ok: false, unreachable: true,
+    error: AliceBackend.bundled && body !== undefined ? _("Not connected to the PC: not sent") : _("could not reach the computer") });
   try {
     const r = await AliceBackend.fetch(path, opts);
-    setOnline(!r.headers.get("X-Alice-Cached"));  // the phone's own copy: the computer is not reachable
+    // 502/503/504: the backend (the PC through the relay, or the cloud) can't be reached; a send waits in the outbox
+    const down = r.status === 502 || r.status === 503 || r.status === 504;
+    setOnline(!down && !r.headers.get("X-Alice-Cached"));  // the phone's own copy: the computer is not reachable
+    if (down && body !== undefined) return offline();
     return await r.json();
   } catch (e) {
     setOnline(false);
-    // In the app, nothing waits to be sent later: the text stays in the box to send again (#1214).
-    return { ok: false, error: AliceBackend.bundled && body !== undefined ? _("Not connected to the PC: not sent") : _("could not reach the computer") };
+    return offline();
   }
 }
 function el(tag, cls, text) {
@@ -320,7 +324,7 @@ let es = null;
 function connect() {
   // The key is not in the address: requests are verified with the HttpOnly cookie set when the page opens (alice/app/phone.py phone_handler).
   es = AliceBackend.events();
-  es.onopen = () => { setOnline(true); loadWorkflows(); };
+  es.onopen = () => { setOnline(true); loadWorkflows(); if (AliceBackend.outbox && AliceBackend.outbox.pending) AliceBackend.outbox.kick(); };
   es.onerror = () => {
     setOnline(false);
     if (es.readyState === EventSource.CLOSED) { es.close(); setTimeout(connect, 2500); }
@@ -343,7 +347,7 @@ function setSid(sid) {
   S.sid = sid || "";
   if (changed) wfReset();  // another chat has other workflows
   if (changed && S.sid) refreshOwnState();  // and its own model and mode
-  try { localStorage.setItem("alice.sid", S.sid); } catch (e) { /* gizli sekme */ }
+  try { localStorage.setItem(AliceBackend.sidKey || "alice.sid", S.sid); } catch (e) { /* gizli sekme */ }
 }
 // The state as the chat open here sees it: its model, mode and effort are its own (#1207, #1213).
 function stateUrl() { return "/api/state" + (S.sid ? "?sid=" + encodeURIComponent(S.sid) : ""); }
@@ -469,7 +473,7 @@ function drawChatHead() {
   const s = S.sessions.find((x) => x.id === S.sid);
   const t = el("button", "t");
   t.append(el("b", "", s ? s.title || _("(empty)") : _("New chat")));
-  const conn = el("small", S.online ? "" : "off", (S.remote && S.remote.host ? S.remote.host : _("Computer")) + (S.online ? _(" · connected") : _(" · not connected")));
+  const conn = el("small", S.online ? "" : "off", (AliceBackend.kind === "cloud" ? _("Cloud") : S.remote && S.remote.host ? S.remote.host : _("Computer")) + (S.online ? _(" · connected") : _(" · not connected")));
   t.appendChild(conn);
   if (s) t.addEventListener("click", () => renameSession(s));
   hd.append(iconBtn("hist", _("Past chats"), historySheet), t,
@@ -763,7 +767,44 @@ async function loadHistory() {
   allHistoryItems = Array.isArray(h) ? h : (h.messages || []);
   historyRenderCount = 80;
   renderHistoryBatch(allHistoryItems);
+  await drawQueued();
   stick(true);
+}
+/* The outbox (backend.js): messages written while the backend couldn't be reached wait on the phone, under the open
+   chat, as "queued · will be sent" with a Cancel, and go out by themselves, in order, when it is back. */
+async function drawQueued() {
+  const OB = AliceBackend.outbox, msgs = $("#msgs");
+  if (!OB || !msgs) return;
+  const items = await OB.list();
+  $$("[data-queued]", msgs).forEach((n) => n.remove());
+  for (const it of items) {
+    if (it.sid && it.sid !== S.sid) continue;
+    addUser(it.text);
+    const row = msgs.lastElementChild;
+    if (!row) continue;
+    row.dataset.queued = it.id;
+    row.classList.add("queued");
+    const meta = el("div", "q-meta");
+    meta.appendChild(el("span", "", _("queued · will be sent")));
+    const x = el("button", "q-cancel", _("Cancel"));
+    x.type = "button";
+    x.addEventListener("click", async () => { if (!(await OB.cancel(it.id))) toast(_("It is being sent right now")); drawQueued(); });
+    meta.appendChild(x);
+    row.appendChild(meta);
+  }
+}
+if (AliceBackend.outbox) {
+  AliceBackend.outbox.listen((ev) => {
+    if (ev.type === "dropped") toast(_("Not sent: {error}", { error: ev.error || _("refused") }));
+    if (ev.type === "sent") {
+      if (!S.sid && ev.result && ev.result.sid) setSid(ev.result.sid);
+      loadSessions();
+      // with the event stream open its "user" event draws the message; without it, read the chat again
+      const live = es && es.readyState === EventSource.OPEN;
+      if (!live && S.chatBuilt && (!ev.item.sid || ev.item.sid === S.sid)) { loadHistory(); return; }
+    }
+    drawQueued();
+  });
 }
 // The page's own commands, as on the desktop (ui.js runCommand). The computer only knows the commands that become a
 // message (/init, /kurul, /review, /btw, the user's own); everything else went there and came back "unknown command".
@@ -949,9 +990,25 @@ async function send() {
   }
   if (S.busy && text.startsWith("/")) return toast(_("A command starts new work; send it when ALICE finishes, or stop it"));
   const images = S.images.slice(), files = S.files.slice();
+  const AB = typeof AliceBackend === "undefined" ? {} : AliceBackend;  // (the tests run send() alone)
+  const cloud = AB.kind === "cloud";
+  if (cloud && (images.length || files.length)) return toast(_("Only text can be sent to the cloud for now"));
+  // The outbox (backend.js) keeps a text message that couldn't go out; earlier ones waiting there go first.
+  const OB = !images.length && !files.length ? AB.outbox : null;
+  const waiting = OB ? (await OB.list()).length : 0;
+  const mid = AB.newId ? AB.newId() : undefined;
+  let r = waiting ? { unreachable: true } : null;
+  if (!r && cloud && !S.sid) {  // the first cloud chat
+    const n = await api("/api/new", { detached: true });
+    if (n && n.sid) { setSid(n.sid); applyStatus(n); } else if (!n || !n.unreachable) { toast((n && n.error) || _("Could not open a new chat")); return; } else r = n;
+  }
   // A message sent while working is passed to the work (ALICE sees it at the next step); it doesn't wait for the end.
-  const r = await api("/api/send", { text, images, files, sid: S.sid });
-  if (!r || !r.ok) { toast((r && r.error) || _("could not send")); return; }
+  if (!r) r = await api("/api/send", { text, images, files, sid: S.sid, client_message_id: mid });
+  if (r && r.unreachable && OB && mid) {
+    await OB.add({ id: mid, sid: S.sid, text });
+    if (waiting) OB.kick();
+    else toast(_("Queued: it goes out when the connection is back"));
+  } else if (!r || !r.ok) { toast((r && r.error) || _("could not send")); return; }
   ta.value = "";
   autosize(ta);
   S.images = [];
