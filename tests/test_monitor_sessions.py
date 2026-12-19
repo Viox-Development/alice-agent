@@ -272,6 +272,82 @@ def test_stop_cancels_a_tasks_wait_for_its_usage_limit(monkeypatch, workdir):
         state.shutdown()
 
 
+def _outcome(sid: str) -> str:
+    from alice import session as sess
+
+    return str(((sess.load_meta().get(sid) or {}).get("task") or {}).get("outcome") or "")
+
+
+def test_the_cards_cancel_leaves_the_task_stopped_not_waiting(monkeypatch, workdir):
+    """#1272: the resume card's Cancel dropped the plan but kept the outcome "limit", so the task said "continues by
+    itself" forever, nothing continued it, and stop refused it as not running."""
+    release, prompts = threading.Event(), []
+    state, _reset = _limit_app(monkeypatch, workdir, release, prompts)
+    try:
+        api = state.chat.ctx.state["sessions"]
+        sid, _ = api.start("big job", "Deploy", fork=False)
+        assert _wait(lambda: state.resumer.planned(sid) > 0)
+        assert _idle(state, sid)
+        assert _outcome(sid) == "limit" and state.waits_for_limit(sid)
+        assert state.resume_answer(sid, "cancel")
+        assert state.resumer.planned(sid) == 0 and not state.waits_for_limit(sid)
+        assert _outcome(sid) == "stopped"
+        assert api.state_of(sid) == "stopped by hand"
+        assert "not running" in api.stop(sid)  # nothing left to stop: said so, not a silent success
+        assert prompts == []  # and nothing woke it up
+    finally:
+        release.set()
+        state.shutdown()
+
+
+def test_a_task_left_waiting_with_no_plan_reads_stopped_and_can_be_stopped(monkeypatch, workdir):
+    """#1272: a task already stuck (outcome "limit" kept, its plan gone without the card's callback, as in the rows
+    stuck before this fix or a lost resume.json) is shown as stopped, and stop marks it so instead of refusing."""
+    from alice.tools.sessions import Session
+
+    release, prompts = threading.Event(), []
+    state, _reset = _limit_app(monkeypatch, workdir, release, prompts)
+    try:
+        api = state.chat.ctx.state["sessions"]
+        sid, _ = api.start("big job", "Deploy", fork=False)
+        assert _wait(lambda: state.resumer.planned(sid) > 0)
+        assert _idle(state, sid)
+        assert state.resumer._drop(sid)  # the plan is gone, the kept outcome is not
+        assert _outcome(sid) == "limit"
+        assert "continues by itself" not in api.state_of(sid) and "automatic resume was cancelled" in api.state_of(sid)
+        assert not state.waits_for_limit(sid)
+        res = Session().run(state.chat.ctx, "stop", id=sid)
+        assert "already been cancelled" in res.text and "marked stopped" in res.text
+        assert _outcome(sid) == "stopped" and api.state_of(sid) == "stopped by hand"
+        assert "not running" in api.stop(sid)
+    finally:
+        release.set()
+        state.shutdown()
+
+
+def test_app_stop_ends_the_wait_of_a_chat_that_is_not_live(monkeypatch, workdir):
+    """#1272: /api/stop for a task that isn't live (the core restarted, the chat was closed) was a silent no-op: it
+    neither cancelled its planned resume nor ended a wait whose plan was gone. It does both now and says whether
+    anything stopped."""
+    from alice import session as sess
+
+    state = _app(monkeypatch, workdir, lambda self, prompt, images=None, max_steps=None: "ok")
+    try:
+        waiting, stuck, plain = "20261217-184437", "20261217-184438", "20261217-184439"
+        for sid in (waiting, stuck, plain):
+            sess.set_meta(sid, task={"parent": state.sid, "started": 1.0, "outcome": "limit" if sid != plain else "done"})
+        state.resumer.plan(waiting, time.time() + 3600)
+        assert state.find_chat(waiting) is None and state.waits_for_limit(waiting) and not state.waits_for_limit(stuck)
+        assert state.stop(waiting) is True
+        assert state.resumer.planned(waiting) == 0 and _outcome(waiting) == "stopped"
+        assert state.stop(stuck) is True and _outcome(stuck) == "stopped"
+        assert state.stop(plain) is False and _outcome(plain) == "done"  # a finished task stays finished
+        assert state.stop(stuck) is False  # stopping again does nothing and says so
+        assert state.stop("") is False  # the idle front chat: nothing to stop
+    finally:
+        state.shutdown()
+
+
 def test_a_new_task_is_told_about_an_old_one_waiting_for_its_limit(monkeypatch, workdir):
     from alice.tools.sessions import Session
 

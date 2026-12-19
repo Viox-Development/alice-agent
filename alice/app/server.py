@@ -1156,6 +1156,10 @@ OUTCOME_TEXT = {  # how a task's turn ended, as the session tool and the parent 
     "stopped": "stopped by hand",
     "limit": "stopped at a short usage limit; it continues by itself when the limit resets",
 }
+# "limit" kept with no resume planned: its wait was cancelled (the card's Cancel) or its plan lost, so nothing will
+# continue it; saying "continues by itself" left such a task waiting forever and unstoppable (#1272).
+LIMIT_CANCELLED_TEXT = ("stopped at a short usage limit; its automatic resume was cancelled, so it stays stopped "
+                        "(action=message resumes it)")
 QUIET_AFTER = 15 * 60  # s: a running task with no step for this long is shown as possibly stuck
 
 
@@ -1322,6 +1326,8 @@ class SessionsAPI:
             # task instead of starting a stranger next to it that the old one later writes over (#1225).
             return (f"stopped at a short usage limit; it continues by itself at {time.strftime('%H:%M', time.localtime(at))}"
                     " (action=message with model= resumes it now with another model; action=stop cancels the wait)")
+        if outcome == "limit":  # not busy, so its turn has ended and planned the resume it was going to plan
+            return LIMIT_CANCELLED_TEXT
         return OUTCOME_TEXT.get(outcome, "finished/idle")
 
     def linked(self) -> list[dict[str, str]]:
@@ -1403,19 +1409,14 @@ class SessionsAPI:
             return "no such session was started from this chat"
         live = self.app.find_chat(sid)
         if live is None or not live.busy:
-            if self.app.resumer.cancel(sid):
-                if live is not None:
-                    live.outcome = "stopped"
-                try:  # its row and the session list say "stopped by hand", not "continues by itself"
-                    t = (sess.load_meta().get(sid) or {}).get("task")
-                    if isinstance(t, dict):
-                        sess.set_meta(sid, task={**t, "outcome": "stopped"})
-                except OSError:
-                    pass  # the row only reads "continues by itself" until the next save; the wait is cancelled either way
-                self.last_stop = "it was waiting for its usage limit; that automatic resume is cancelled and it stays stopped"
+            planned = bool(self.app.resumer.planned(sid))
+            if self.app.stop_wait(sid):  # the planned resume, or a wait whose plan was already gone (#1272)
+                self.last_stop = ("it was waiting for its usage limit; that automatic resume is cancelled and it stays "
+                                  "stopped" if planned else
+                                  "its usage-limit wait had already been cancelled, so nothing would continue it; it is "
+                                  "now marked stopped")
                 return ""
             return f"it is not running ({self.state_of(sid)})"
-        self.app.resumer.cancel(sid)  # a plan made by an earlier turn must not wake it after this Stop
         self.app.stop(sid)
         return ""
 
@@ -1862,19 +1863,59 @@ class AppState:
         return {"ok": True}
 
     # ------------------------------------------------------------------ durdurma
-    def stop(self, sid: str = "") -> None:
+    def stop(self, sid: str = "") -> bool:
         """Stop button (foreground chat; if sid is provided, that chat). If a tool fails to terminate despite everything
         (unresponsive window/COM call), chat's thread would remain busy forever: in that case, the chat detaches from that thread
-        (see _abandon).
+        (see _abandon). True if something was stopped: a running turn, or a wait for a usage limit.
 
-        If sid is provided and that chat is not live (phone chat finished or never started), nothing stops: previously
-        it fell back to the foreground chat, and clicking Stop on phone cancelled running work on PC."""
+        If sid is provided and that chat is not live (phone chat finished or never started), no other chat stops:
+        previously it fell back to the foreground chat, and clicking Stop on phone cancelled running work on PC. Its wait
+        for a usage limit does stop, live or not: a plan made by an earlier turn must not wake it after this Stop, and a
+        task still marked as waiting with no plan left was shown as waiting forever and could not be stopped (#1272)."""
         chat = self.find_chat(sid) if sid else self.chat
+        busy = chat is not None and chat.busy
+        waited = self.stop_wait(sid or (chat.sid if chat is not None else ""))
         if chat is None:
-            return
+            return waited
         chat.agent.stop()
-        if chat.busy:
+        if busy:
             threading.Thread(target=self._unstick, args=(chat,), daemon=True, name="alice-unstick").start()
+        return busy or waited
+
+    def stop_wait(self, sid: str) -> bool:
+        """Stop a chat's wait for its usage limit: the planned resume is cancelled (its card says Cancelled and
+        _resume_done marks the task stopped), or, with the plan already gone, the task still marked as waiting is
+        marked stopped. True if there was a wait to stop."""
+        if not sid:
+            return False
+        cancelled = self.resumer.cancel(sid)
+        return self._end_limit_wait(sid) or cancelled
+
+    def _end_limit_wait(self, sid: str) -> bool:
+        """A wait for a usage limit that ended without a resume (its card's Cancel, a Stop, a plan lost) leaves the task
+        stopped, not waiting: its kept outcome "limit" said "continues by itself" forever while nothing would continue
+        it, and Stop refused it as not running (#1272). A running turn is left alone: it writes its own outcome when it
+        ends. True if the task was marked stopped."""
+        live = self.find_chat(sid)
+        if live is not None and live.busy:
+            return False
+        ended = False
+        if live is not None and live.outcome == "limit":
+            live.outcome, ended = "stopped", True
+        try:
+            t = (sess.load_meta().get(sid) or {}).get("task")
+            if isinstance(t, dict) and t.get("outcome") == "limit":
+                sess.set_meta(sid, task={**t, "outcome": "stopped"})
+                ended = True
+        except OSError:
+            pass  # the row reads as stopped anyway (waits_for_limit): only the saved outcome stays behind
+        return ended
+
+    def waits_for_limit(self, sid: str) -> bool:
+        """Whether a task kept as "limit" still waits: only while its resume is planned, as with no plan left nothing
+        continues it. A running turn may not have planned its resume yet: it still counts."""
+        live = self.find_chat(sid)
+        return bool(live is not None and live.busy) or bool(self.resumer.planned(sid))
 
     def _unstick(self, chat: Chat) -> None:
         deadline = time.monotonic() + self.STOP_GRACE
@@ -3791,6 +3832,8 @@ class AppState:
         """A planned resume ended (continued / cancelled): its card in the chat says so instead of offering buttons."""
         from alice import work
 
+        if how == "cancelled":  # nothing continues it now: stopped, not "continues by itself" forever (#1272)
+            self._end_limit_wait(sid)
         label = {"continued": _("Continued"), "taken_over": _("Continued with your message")}.get(how, _("Cancelled"))
         try:
             open_cards = [c for c in work.feed_for(sid) if c.get("kind") == "resume" and not c.get("answer")]
@@ -4408,8 +4451,11 @@ def make_handler(state: AppState):
                 # Tasks marked done in the last 3 days stay reachable, so a wrong click can be undone (#966).
                 recent = [t for t in work.list_tasks(meta, running, sess.sessions_dir(), True)
                           if t["state"] == "done" and time.time() - float(t["archived"] or 0) < 3 * 86400][:8]
-                return self._json({"tasks": work.list_tasks(meta, running, sess.sessions_dir(), archived),
-                                   "suggested": work.list_suggestions(), "done": recent})
+                tasks = work.list_tasks(meta, running, sess.sessions_dir(), archived)
+                for t in tasks:  # a "limit" whose resume is no longer planned is stopped, not waiting (#1272)
+                    if t["outcome"] == "limit" and not state.waits_for_limit(t["id"]):
+                        t["outcome"] = "stopped"
+                return self._json({"tasks": tasks, "suggested": work.list_suggestions(), "done": recent})
             if u.path.startswith("/api/kasa/"):
                 # The Memory page: ALICE's beyin vault (alice/kasa.py)
                 from alice import kasa
@@ -4889,8 +4935,9 @@ def make_handler(state: AppState):
                     r = state.apply_update(force=bool(d.get("force")))
                     return self._json(r, 200 if r.get("ok") else 409)
                 if p == "/api/stop":
-                    state.stop(str(d.get("sid") or ""))
-                    return self._json({"ok": True})
+                    # ok: the request was taken (stopping a chat that already ended is no error); stopped: whether
+                    # anything was running or waiting, so a Stop that did nothing is no longer silent (#1272)
+                    return self._json({"ok": True, "stopped": state.stop(str(d.get("sid") or ""))})
                 if p in ("/api/procs/background", "/api/procs/kill", "/api/procs/output"):
                     return self._json(state.procs_action(p.rsplit("/", 1)[1], d))
                 if p == "/api/permission":
