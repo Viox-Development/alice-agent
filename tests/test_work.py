@@ -125,6 +125,21 @@ def test_cards_sit_after_the_messages_they_followed():
                      ("card", "t")]
 
 
+def test_old_day_cards_keep_their_place_after_history_is_archived():
+    from alice.app.server import display_history
+
+    archive = [{"role": "user", "content": "old"}, {"role": "assistant", "content": "old reply"}]
+    messages = [{"role": "system", "content": ""}, {"role": "user", "content": "new"},
+                {"role": "assistant", "content": "new reply"}]
+    cards = [{"id": "brief", "kind": "brief", "after": 2, "ts": 1},
+             {"id": "tool", "kind": "tool", "after": 99, "ts": 2}]
+
+    items = display_history(messages, archive=archive, cards=cards)
+    kinds = [(it["type"], it.get("text"), it.get("card", {}).get("id")) for it in items]
+    assert kinds == [("user", "old", None), ("assistant", "old reply", None), ("card", None, "brief"),
+                     ("user", "new", None), ("assistant", "new reply", None), ("card", None, "tool")]
+
+
 def test_everything_is_one_main_chat():
     assert work.main_sid() == ""
     meta = {"c1": {"channel": {"purpose": "x"}}, "t1": {"task": {"parent": "m"}}}
