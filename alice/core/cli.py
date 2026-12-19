@@ -288,8 +288,12 @@ def _start_hud(cfg, core):
 
 def _start_timeline(cfg, core):
     """Time machine memory: write foreground window text to encrypted timeline (pauses in flight mode)."""
-    from alice.timeline import Recorder, Timeline
+    from alice.timeline import Recorder, Timeline, recording_supported
 
+    if not recording_supported():
+        core.store.add_event("error", "Timeline recording is unavailable", "Recording foreground windows is supported on Windows only.",
+                             "warn", "core")
+        return None
     try:
         return Recorder(Timeline(), cfg.data.get("timeline", {}) or {}, mode=lambda: core.modes.current).start()
     except Exception as e:  # noqa: BLE001 - let core run even if recording fails to start
