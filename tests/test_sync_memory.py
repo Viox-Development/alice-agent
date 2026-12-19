@@ -231,7 +231,11 @@ def test_a_pc_client_and_the_server_end_with_the_same_memory_through_the_account
         # an account the server holds no cloud key for is skipped
         assert sync_server.run_account(server.store, root, server.keys, "nobody") == {"skipped": True}
         syncer = sync_server.ServerSync(server.store, root, server.keys)
+        collected = []
+        server.store.collect_orphan_parts = lambda: collected.append(1) or 0
         assert phone.account in syncer.run_once()
+        syncer.run_once()
+        assert collected == [1]  # the orphan parts of every account, once an hour
         started = sync_server.start(server.api, root, server.keys)  # as serve.start_sync calls it
         assert started is not None
         started.stop()

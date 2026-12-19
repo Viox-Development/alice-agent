@@ -8,10 +8,12 @@ the same way, never in the database: a copy of the server's data folder alone op
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import signal
 import sys
 import threading
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -48,9 +50,22 @@ def server_secret(keys: device.Store | None = None) -> bytes:
     return secret
 
 
+def vault_limits(root: Path) -> store.VaultLimits:
+    """The [server] vault_* limits from the server's config.toml (<ALICE_SERVER_ROOT or root>). A config that doesn't
+    read keeps the defaults, and says so, rather than stopping the account server or leaving the vaults unlimited."""
+    path = Path(os.environ.get("ALICE_SERVER_ROOT") or root) / "config.toml"
+    try:
+        table = tomllib.loads(path.read_text(encoding="utf-8-sig")).get("server", {}) if path.exists() else {}
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+        print(_("The vault limits are the defaults: {path} doesn't read ({error})", path=path, error=e),
+              file=sys.stderr, flush=True)
+        table = {}
+    return store.VaultLimits.from_table(table if isinstance(table, dict) else {})
+
+
 def build(root: Path, keys: device.Store | None = None) -> api.AccountAPI:
     keys = keys or device.default_store()
-    accounts = store.AccountStore(database(root), server_secret(keys))
+    accounts = store.AccountStore(database(root), server_secret(keys), limits=vault_limits(root))
     # A new account gets its folder at once; `alice server run` starts its core at its next look.
     account_api = api.AccountAPI(accounts, device.this_device(keys).public,
                                  on_signup=lambda account: cloud.add_account(account, root))

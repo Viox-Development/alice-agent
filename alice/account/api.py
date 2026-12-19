@@ -116,6 +116,7 @@ class AccountAPI:
         self._clock = clock
         self._seen: dict[bytes, float] = {}  # proofs already used, until they are too old to be accepted anyway
         self._signups: dict[str, list[float]] = {}
+        self._writes: dict[str, tuple[float, float, float]] = {}  # account: (when, writes left, bytes left)
         self._lock = threading.Lock()
         self.passkeys: Passkeys | None = None  # set by passkeys.enable() when the server has a public_host
 
@@ -147,6 +148,8 @@ class AccountAPI:
             return Response(e.status, {"error": str(e)})
         except store.SignInError as e:
             return Response(401, {"error": str(e)})
+        except store.QuotaError as e:
+            return Response(507, {"error": str(e)})
         except (store.AccountError, vault.VaultError, passwords.PasswordError, gw.GatewayError) as e:
             return Response(400, {"error": str(e)})
         except (json.JSONDecodeError, UnicodeDecodeError):
@@ -377,14 +380,34 @@ class AccountAPI:
         found = self.store.items(account, name, names)
         return {"items": {k: crypto.b64(v) for k, v in found.items()}}
 
+    def _charge_write(self, account: str, size: int) -> None:
+        """Count one vault write of size sealed bytes against the account's budgets (store.VaultLimits), each a
+        bucket that fills up again evenly over its period. The quota caps what an account keeps; this caps how hard
+        it can work the disk by writing and deleting the same items again and again."""
+        limits = self.store.limits
+        most_writes, most_bytes = float(limits.vault_writes_per_minute), float(limits.vault_write_bytes_per_hour)
+        now = self._clock()
+        with self._lock:
+            then, writes, size_left = self._writes.get(account, (now, most_writes, most_bytes))
+            elapsed = max(0.0, now - then)
+            writes = min(most_writes, writes + elapsed * most_writes / 60)
+            size_left = min(most_bytes, size_left + elapsed * most_bytes / 3600)
+            if writes < 1 or size_left < size:
+                self._writes[account] = (now, writes, size_left)
+                raise _Fail(429, "Too many writes to the vaults; try again in a few minutes.")
+            self._writes[account] = (now, writes - 1, size_left - size)
+
     def _put(self, method, path, headers, body, data, address) -> dict[str, Any]:
-        account, device = self._auth(method, path, headers, body)
-        self.store.put_item(account, device.id, _text(data, "vault", 16), _text(data, "name", 200),
-                            _blob(data.get("data")))
+        # Approved first (the store checks it again): a pending device must not spend the account's write budget.
+        account, device = self._approved(method, path, headers, body)
+        sealed = _blob(data.get("data"))
+        self._charge_write(account, len(sealed))
+        self.store.put_item(account, device.id, _text(data, "vault", 16), _text(data, "name", 200), sealed)
         return {}
 
     def _delete(self, method, path, headers, body, data, address) -> dict[str, Any]:
-        account, device = self._auth(method, path, headers, body)
+        account, device = self._approved(method, path, headers, body)
+        self._charge_write(account, 0)
         self.store.delete_item(account, device.id, _text(data, "vault", 16), _text(data, "name", 200))
         return {}
 

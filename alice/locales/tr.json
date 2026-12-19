@@ -2574,6 +2574,7 @@
  "The user stopped the job halfway": "Kullanıcı işi yarıda kesti",
  "The user wasn't happy: \"{text}\"": "Kullanıcı memnun kalmadı: \"{text}\"",
  "The user's-eye expert also looked at the site's {screens} screenshots.": "Kullanıcı gözü sitenin {screens} ekran görüntülerine de baktı.",
+ "The vault limits are the defaults: {path} doesn't read ({error})": "Kasa sınırları varsayılan değerlerde: {path} okunamıyor ({error})",
  "The verifier is checking the findings": "Kontrolcü bulguları doğruluyor",
  "The voice reads these when the core starts: restart it on the Core page after a change.": "Ses bunları çekirdek başlarken okur: değişiklikten sonra Çekirdek sayfasından yeniden başlat.",
  "The voice recognition model downloads the first time (~40 MB).": "İlk seferde ses tanıma modeli indirilir (~40 MB).",
