@@ -65,6 +65,32 @@ def test_panel_install_turns_dcs_on_and_restarts_a_running_core(tmp_path, monkey
     assert _dcs_on() is False and p.system.calls == ["restart", "restart"]
 
 
+def test_dcs_install_uses_the_configured_export_and_wingmen_settings(tmp_path, monkeypatch):
+    monkeypatch.setattr(dcs, "saved_games_dirs", lambda: [tmp_path])
+    p = _panel()
+    p.cfg.data["sims"] = {"dcs_port": 45000, "dcs_wingmen_port": 45001, "dcs_wingmen": ["Uzi 2"]}
+
+    assert p.action("dcs_install", {"on": True})["ok"]
+    export = (tmp_path / "Scripts" / "alice_export.lua").read_text(encoding="utf-8")
+    hook = (tmp_path / "Scripts" / "Hooks" / dcs.HOOK.name).read_text(encoding="utf-8")
+    assert '"127.0.0.1", 45000,' in export
+    assert "local ALICE_PORT = 45001" in hook and '"Uzi 2"' in hook
+
+
+def test_cli_install_uses_the_configured_export_port(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import alice.config as config
+
+    got = {}
+    monkeypatch.setattr(dcs, "saved_games_dirs", lambda: [tmp_path])
+    monkeypatch.setattr(config, "load_config", lambda: SimpleNamespace(data={"sims": {"dcs_port": 45000}}))
+    monkeypatch.setattr(dcs, "set_enabled", lambda on: False)
+    monkeypatch.setattr(dcs, "install", lambda dirs, **kw: got.update(kw) or dirs)
+
+    assert dcs.dcs_cmd(["install"]) == 0
+    assert got["port"] == 45000
+
+
 def test_panel_install_with_the_core_stopped_only_writes_the_setting(tmp_path, monkeypatch):
     from alice.core import service
 

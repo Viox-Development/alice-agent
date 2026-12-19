@@ -572,8 +572,9 @@ def dcs_cmd(argv: list[str]) -> int:
         from alice.config import load_config
         from alice.sims.wingmen import settings as wingmen_settings
 
-        wport, wnames = wingmen_settings(load_config().data.get("sims", {}) or {})
-        for d in install(dirs, wingmen_port=wport, wingmen=wnames):
+        sims = load_config().data.get("sims", {}) or {}
+        wport, wnames = wingmen_settings(sims)
+        for d in install(dirs, port=int(sims.get("dcs_port", PORT)), wingmen_port=wport, wingmen=wnames):
             console.print("[green]" + _("installed:") + f"[/] {d / 'Scripts' / 'alice_export.lua'}")
             console.print("[green]" + _("installed:") + f"[/] {d / 'Scripts' / 'Hooks' / HOOK.name} " + _("(wingman commands)"))
         if set_enabled(True):
