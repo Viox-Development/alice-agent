@@ -22,7 +22,7 @@
   const CACHE_DB = "alice-backend", CACHE_STORE = "kv", OUTBOX_STORE = "outbox", CACHE_KEEP = 40;
   const CACHED = /^\/api\/(sessions$|state(\?|$)|history\?)/;
   // What the cloud chat answers (alice/account/cloud_app.py); anything else is not asked for at all.
-  const CLOUD_OPS = { GET: ["hello", "sessions", "state", "history", "events"], POST: ["new", "resume", "send", "stop"] };
+  const CLOUD_OPS = { GET: ["hello", "sessions", "state", "history", "events"], POST: ["new", "resume", "send", "stop", "session/delete"] };
   // The backend can't be reached: the app's own 502 (no network, server down), or a proxy's.
   const DOWN = (status) => status === 502 || status === 503 || status === 504;
 

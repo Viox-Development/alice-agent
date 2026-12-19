@@ -177,8 +177,10 @@ through the root helper `/usr/local/sbin/alice-ws` with `sudo -n` (`alice/worksp
 system is read-only; `/tmp` and `/var/tmp` (512 MB each) and `/dev/shm` (64 MB, for Python `multiprocessing`,
 pytest-xdist, Chromium) are writable tmpfs mounts counted in the workspace's memory.
 
-The container starts on the first command and stops when the account is idle (`alice-ws-gc.timer`, every 5 minutes);
-chat folders idle longer than `workspace_idle` are removed, so work is kept by pushing it with git. The chat's model
+The container starts on the first command and stops after `workspace_idle` without a command (`alice-ws-gc.timer`,
+every 5 minutes), which frees its memory. A chat's folder stays: it is removed when the chat is deleted on the phone
+(the next gc takes it) or once it has had no command or file step for `workspace_keep` (3 days by default), and the
+account's disk quota bounds what kept folders use. Work that should outlive that is pushed with git. The chat's model
 is told this rule in its environment prompt, and when a turn starts in a chat whose folder was removed meanwhile it gets
 a note with that message (asked through `alice-ws status`, which doesn't count as a use). When the pool is busy, a new
 command waits its turn instead of failing.
@@ -187,7 +189,8 @@ command waits its turn instead of failing.
 |---|---|
 | `workspace_memory`, `workspace_cpus`, `workspace_disk`, `workspace_pids` (each workspace) | `3g`, `1`, `3g`, `512` |
 | `workspace_pool_memory`, `workspace_max_running`, `workspace_pool_disk` (all of them) | `9g`, `4`, `100g` |
-| `workspace_idle` (seconds before an idle chat folder is removed) | `1800` |
+| `workspace_idle` (seconds without a command before the account's container stops) | `1800` |
+| `workspace_keep` (seconds a chat folder is kept after its last use, unless the chat is deleted first; 1 hour to 30 days) | `259200` |
 | `workspace_root`, `workspace_image`, `workspace_dns` | `/srv/alice-ws`, `localhost/alice-ws:latest`, `1.1.1.1,9.9.9.9` |
 
 They are read from the `[server]` table of `/var/lib/alice/config.toml`, then `ALICE_WS_<KEY>` variables, then

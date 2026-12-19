@@ -17,7 +17,7 @@ public class CloudWebTest {
             assertEquals("/v1/app/api/v1/" + op, r.path);
             assertNull(r.bodyId);
         }
-        for (String op : new String[]{"new", "resume", "send", "stop"}) {
+        for (String op : new String[]{"new", "resume", "send", "stop", "session/delete"}) {
             CloudWeb.Route r = CloudWeb.route("POST", "/api/v1/" + op, "_ab=c1-x");
             assertNotNull(op, r);
             assertEquals("/v1/app/api/v1/" + op, r.path);

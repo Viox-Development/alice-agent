@@ -29,7 +29,7 @@ import java.util.Set;
  * phone's device keys (AccountClient.open, like every account call, with the access token and its refresh). The keys and
  * tokens never reach the page. An event stream is handed to the page as it arrives.
  *
- * Only the cloud chat's own operations are sent (hello, sessions, state, history, events; new, resume, send, stop); the
+ * Only the cloud chat's own operations are sent (hello, sessions, state, history, events; new, resume, send, stop, session/delete); the
  * rest of the page's /api/ calls are answered by backend.js without a request. WebView shows no request body, so the page
  * puts a POST's body aside with AliceTunnel.stash and names it in the address (_ab), as assets/tunnel.js does for the PC.
  */
@@ -40,7 +40,7 @@ final class CloudWeb {
     static final String SERVER_PREFIX = "/v1/app/api/v1/";
     static final String EVENTS_PATH = SERVER_PREFIX + "events";
     private static final Set<String> GET_OPS = new HashSet<>(Arrays.asList("hello", "sessions", "state", "history", "events"));
-    private static final Set<String> POST_OPS = new HashSet<>(Arrays.asList("new", "resume", "send", "stop"));
+    private static final Set<String> POST_OPS = new HashSet<>(Arrays.asList("new", "resume", "send", "stop", "session/delete"));
     private static final int MAX_BODY = 256 * 1024;
     private static final String BODY_PARAM = "_ab";
     private static final Map<Integer, String> REASONS = new HashMap<>();

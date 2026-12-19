@@ -7,10 +7,10 @@
 #   alice-ws prepare <account>                              make the account folder (+ 3 GB project quota)
 #   alice-ws exec <account> <chat> [--cwd REL] -- ARGV...   run ARGV in the account's container, cwd /ws/<chat>/REL
 #   alice-ws touch <account> <chat>                         mark the chat as used now
-#   alice-ws release <account> <chat>                       mark the chat idle: the next gc removes its folder
+#   alice-ws release <account> <chat>                       the chat was deleted: the next gc removes its folder
 #   alice-ws stop <account>                                 stop and remove the account's container
 #   alice-ws remove <account>                               delete the account's workspace (container, files, state)
-#   alice-ws gc [IDLE_SECONDS]                              stop idle containers, remove idle chat folders
+#   alice-ws gc [IDLE_SECONDS [KEEP_SECONDS]]               stop idle containers, remove chat folders unused for keep
 #   alice-ws status [account]                               one JSON object per account (+ one for the pool)
 #   alice-ws egress                                         (root only) load the egress filter for the alice-ws user
 #
@@ -24,6 +24,10 @@
 # max_running workspaces are already running commands, the command waits (flock, across processes) and prints
 #   [alice-ws] queued (sırada): <reason>
 # once to stderr, then "[alice-ws] started after N s" when it is admitted. Waiting is not a failure.
+#
+# Cleanup (owner's policy, #1277): an account's container stops after idle seconds without a command, which frees its
+# memory; a chat's folder stays until the chat is deleted (release) or for keep seconds after its last use, so a reply
+# hours later still finds its files. The account's disk quota bounds what the kept folders can use.
 #
 # Test mode (CI, never as root): ALICE_WS_TEST=1 with ALICE_WS_CONF=<file> uses that config, runs podman/xfs
 # commands from the config without switching users, and lets ALICE_WS_NOW fix the clock.
@@ -59,6 +63,7 @@ cpus=1
 pids=512
 disk=3g
 idle=1800
+keep=259200  # 3 days
 pool_memory=9g
 pool_disk=100g
 public_ips=
@@ -76,7 +81,7 @@ quota=xfs
 
 declare -A PATTERN=(
   [root]='^/[A-Za-z0-9._/-]+$' [image]='^[A-Za-z0-9._/:@-]+$' [memory]='^[0-9]+[kmg]?$' [cpus]='^[0-9]+(\.[0-9]+)?$'
-  [pids]='^[0-9]+$' [disk]='^[0-9]+[kmgt]?$' [idle]='^[0-9]+$' [pool_memory]='^[0-9]+[kmgt]?$'
+  [pids]='^[0-9]+$' [disk]='^[0-9]+[kmgt]?$' [idle]='^[0-9]+$' [keep]='^[0-9]+$' [pool_memory]='^[0-9]+[kmgt]?$'
   [pool_disk]='^[0-9]+[kmgt]?$' [public_ips]='^[0-9.,]*$'
   [max_running]='^[0-9]+$' [dns]='^[0-9A-Fa-f.:,]*$' [tmp_size]='^[0-9]+[kmg]?$' [shm_size]='^[0-9]+[kmg]?$'
   [ws_user]='^[a-z_][a-z0-9_-]*$' [server_user]='^[a-z_][a-z0-9_-]*$'
@@ -460,8 +465,9 @@ cmd_remove() {
 
 # ------------------------------------------------------------------------------------------------------------ gc
 cmd_gc() {
-  local idle_s=${1:-$idle} t acc dir cdir chat s last c lk
+  local idle_s=${1:-$idle} keep_s=${2:-$keep} t acc dir cdir chat s last c lk
   [[ $idle_s =~ ^[0-9]+$ ]] || die "gc: idle seconds must be a number"
+  [[ $keep_s =~ ^[0-9]+$ ]] || die "gc: keep seconds must be a number"
   t=$(now)
   [[ -d $root ]] || return 0
   mkdir -p "$run_dir/active"
@@ -477,7 +483,7 @@ cmd_gc() {
       chat=$(basename "$cdir")
       [[ $chat =~ ^[A-Za-z0-9_-]{1,80}$ ]] || continue
       s=$(chat_time "$acc" "$chat")
-      if ((t - s > idle_s)); then
+      if ((t - s > keep_s)); then
         # As the workspace user, not root: a link swapped in by the tenant can only reach what alice-ws owns.
         if ! as_ws rm -rf --one-file-system -- "${cdir%/}" 2>/dev/null; then
           as_ws chmod -R u+rwX -- "${cdir%/}" 2>/dev/null || true
@@ -594,7 +600,7 @@ case $cmd in
     mkdir -p "$state/$1"; touch -d @0 "$state/$1/$2" ;;
   stop) (($# == 1)) || die "usage: stop <account>"; valid_account "$1"; cmd_stop "$1" ;;
   remove) (($# == 1)) || die "usage: remove <account>"; valid_account "$1"; cmd_remove "$1" ;;
-  gc) (($# <= 1)) || die "usage: gc [IDLE_SECONDS]"; cmd_gc "$@" ;;
+  gc) (($# <= 2)) || die "usage: gc [IDLE_SECONDS [KEEP_SECONDS]]"; cmd_gc "$@" ;;
   status) (($# <= 1)) || die "usage: status [account]"; cmd_status "$@" ;;
   egress) (($# == 0)) || die "usage: egress"; cmd_egress ;;
   *) die "usage: alice-ws prepare|exec|touch|release|stop|remove|gc|status|egress (see the header of $0)" ;;

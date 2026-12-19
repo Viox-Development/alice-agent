@@ -44,7 +44,8 @@ PREFIX = "/v1/app/api/v1/"
 GET_OPS: dict[str, set[str]] = {"hello": set(), "sessions": set(), "state": {"sid"}, "history": {"sid", "brief"},
                                 "events": {"sid"}}
 POST_OPS: dict[str, set[str]] = {"new": {"detached"}, "resume": {"id", "detached"}, "stop": {"sid"},
-                                 "send": {"sid", "text", "client_message_id", "images", "files"}}
+                                 "send": {"sid", "text", "client_message_id", "images", "files"},
+                                 "session/delete": {"id"}}
 # Chat ids are alice.session.new_session_id()'s: 20261217-170000-k3f9 (older ones end in -2, -3 or nothing).
 SID_RX = re.compile(r"[0-9]{8}-[0-9]{6}(?:-[a-z0-9]{1,8})?")
 MAX_BODY = 64 * 1024  # a message is at most MAX_TEXT; nothing else in the vocabulary is big
@@ -112,10 +113,10 @@ def command(method: str, path: str, body: bytes) -> dict[str, Any] | None:
         data = _body(op, body)
     else:
         return None
-    sid = data.get("id" if op == "resume" else "sid", "")
+    sid = data.get("id" if op in ("resume", "session/delete") else "sid", "")
     if not isinstance(sid, str) or (sid and not SID_RX.fullmatch(sid)):
         raise BadRequest("Bad chat id.")
-    if not sid and op in ("resume", "send"):
+    if not sid and op in ("resume", "send", "session/delete"):
         raise BadRequest("A chat id is required.")
     args: dict[str, Any] = {"op": op, "sid": sid}
     if op == "history":
