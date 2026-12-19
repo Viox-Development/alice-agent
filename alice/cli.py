@@ -12,7 +12,7 @@
   alice models [--refresh] [--write]  benchmark/rank free models live; --write sets roles to auto
   alice reflex "goal"        run Jev/System One reflex loop standalone
   alice app                  open desktop application
-  alice update [--check]     update to latest release on GitHub (pulls what is merged into main)
+  alice update [--check]     update to the latest release on GitHub ([update] channel = "main": the latest commit on main)
   alice connect [name]       service connections (Spotify, Steam, Discord, YouTube, custom APIs)
   alice feeds                feeds that watch connected services and notify when something new happens
   alice log [n]              what ALICE sent on your behalf (message, DM, email) and rejections

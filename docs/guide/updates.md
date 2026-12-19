@@ -31,12 +31,16 @@ too, and then ALICE restarts on the new version.
   you put off with Later doesn't come back until a newer one is out. Update and restart pulls and restarts the core,
   and the window moves to the new core. If the agent is in the middle of a job, stop it first so nothing is left half
   done.
-- **The core.** It can run for days, so it checks every `check_every_minutes` too, the first time one interval after
-  it starts. With `mode = "auto"` it pulls by itself and restarts quietly when no task is running.
+- **The core.** With `mode = "auto"` and `startup_check = true` it checks about 30 seconds after it starts, so an
+  ALICE whose app runs in the core updates on start too; after that (and in the other modes, first one interval after
+  it starts) it checks every `check_every_minutes`, since it can run for days. With `mode = "auto"` it pulls by itself
+  and restarts quietly when no task is running; the window moves to the new core. A core that was just restarted by an
+  update, or started with `ALICE_NO_UPDATE=1`, skips the check on start.
 - **An app started on its own** (`alice app --standalone`, `[app] in_core = false`, or `alice app` with `--cwd`,
   `--port`, `--mode` or `--window none`) checks before it opens: with
   `mode = "auto"` it pulls a new version, restarts itself and opens the new version, waiting at most
-  `startup_timeout` seconds for the check. While it is open, the core leaves the update to it.
+  `startup_timeout` seconds for the check. While it is open, the core leaves the update to it. Both kinds of app mark
+  themselves open in `~/.alice/app.pid`; a core that serves the app itself does the update.
 - **In the terminal:** `alice update --check` shows what changed and whether CI is green, `alice update` pulls, and
   `alice update --restart` pulls and opens the app. In the REPL, `/update` shows what's new and `/update apply` pulls
   (`/update apply --force` skips the warnings).
@@ -95,11 +99,11 @@ version and **Check now**), or `config.toml`; the channel is set only in the fil
 mode = "auto"               # auto: update by itself | notify: only tell me | off: never check
 channel = "stable"          # stable: releases only | main: every commit on branch
 branch = "main"
-check_every_minutes = 60    # background check while the app is open
+check_every_minutes = 60    # background check by the core and the open app
 require_green_ci = true     # no automatic update while CI is red or running
 startup_timeout = 12        # the startup check (app started on its own) waits at most this many seconds
-startup_check = true        # false: an app started on its own doesn't check before it opens
+startup_check = true        # false: no update on start (core or app started on its own), only the background checks
 ```
 
 For a single run, set `ALICE_UPDATE_MODE=off` (or `notify`/`auto`) or `ALICE_UPDATE_CHANNEL=main`;
-`ALICE_NO_UPDATE=1` skips only the startup check.
+`ALICE_NO_UPDATE=1` skips only the check on start.

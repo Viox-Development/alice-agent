@@ -898,8 +898,8 @@ Feature: [Automatic updates](../FEATURES.md#automatic-updates)
 
 ```toml
 [update]
-# ALICE updates itself from the repository on GitHub.
-# auto   = update quietly on start and open with the latest version (default)
+# ALICE updates itself from the repository on GitHub, to what the channel below names.
+# auto   = update quietly on start (the core, or an app started on its own) and use the latest version (default)
 # notify = only tell you, you start the update
 # off    = never look
 mode = "auto"
@@ -907,10 +907,10 @@ mode = "auto"
 # main   = update to every commit that lands on main (for developers)
 channel = "stable"
 branch = "main"
-check_every_minutes = 60      # how often it looks in the background while the app is open
+check_every_minutes = 60      # how often the core and the open app look in the background
 require_green_ci = true       # no automatic update if the new commit's CI is red
 startup_timeout = 12          # the check on start waits at most this many seconds
-startup_check = true          # false: only while the app is open and by hand
+startup_check = true          # false: no update on start, only the background checks and by hand
 ```
 
 ## kairos
