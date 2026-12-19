@@ -20,6 +20,7 @@ import json
 import re
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Callable
 
@@ -121,8 +122,13 @@ def _path() -> Path:
 
 
 class Resumer:
-    """Planned resumes: {sid: {"at": epoch, "reset": epoch}}. A thread checks them every TICK seconds and calls
-    send(sid, RESUME_TEXT) when one is due; plans survive a restart (resume.json)."""
+    """Planned resumes: {sid: {"at": epoch, "reset": epoch, "gen": str}}. A thread checks them every TICK seconds and
+    calls send(sid, RESUME_TEXT) when one is due; plans survive a restart (resume.json).
+
+    Every plan has a generation ("gen"). A resume is sent only after it claims that generation: the claim takes the
+    row out of the file under the lock, so a tick, Continue now, Cancel and a new plan for the same chat compete for
+    one claim (#1295). A tick that read a plan which was cancelled or replaced meanwhile finds no claim and sends
+    nothing; a failed send puts back only its own plan, and never over a newer one or after a cancel."""
 
     def __init__(self, send: Callable[[str, str], bool], busy: Callable[[str], bool] = lambda sid: False,
                  path: Path | None = None, tick: float = TICK,
@@ -133,15 +139,16 @@ class Resumer:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._sending: dict[str, str] = {}  # sid -> the generation whose resume is being sent right now
 
-    def _load(self) -> dict[str, dict[str, float]]:
+    def _load(self) -> dict[str, dict[str, Any]]:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
         return {str(k): v for k, v in data.items() if isinstance(v, dict) and v.get("at")} if isinstance(data, dict) else {}
 
-    def _save(self, data: dict[str, dict[str, float]]) -> None:
+    def _save(self, data: dict[str, dict[str, Any]]) -> None:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")
@@ -151,11 +158,12 @@ class Resumer:
             pass  # not kept across a restart; the plan in memory still runs
 
     def plan(self, sid: str, reset: float) -> float:
-        """Plan a resume one minute after reset; returns the time it will run."""
+        """Plan a resume one minute after reset; returns the time it will run. A new plan replaces the chat's old one
+        (a new generation): a tick that already read the old one cannot send it any more."""
         at = float(reset) + MARGIN
         with self._lock:
             data = self._load()
-            data[sid] = {"at": at, "reset": float(reset)}
+            data[sid] = {"at": at, "reset": float(reset), "gen": uuid.uuid4().hex}
             self._save(data)
         return at
 
@@ -169,29 +177,59 @@ class Resumer:
             gone = data.pop(sid, None) is not None
             if gone:
                 self._save(data)
+            self._sending.pop(sid, None)  # a resume being sent now may not put its plan back if it fails
         return gone
 
     def cancel(self, sid: str, how: str = "cancelled") -> bool:
         """Drop the plan. how: what the card says it ended with ("cancelled" by its button or a stop,
-        "taken_over" when the user wrote to the chat themselves)."""
+        "taken_over" when the user wrote to the chat themselves). True means no resume of that plan will be sent."""
         gone = self._drop(sid)
         if gone:
             self.on_done(sid, how)
         return gone
 
-    def _run(self, sid: str) -> bool:
-        """Send the resume; the plan is dropped only when that worked (a full app retries at the next tick)."""
+    def _claim(self, sid: str, gen: str | None = None, now: float | None = None) -> dict[str, Any] | None:
+        """Take the plan out of the file for sending: only the plan of that generation (gen None: whatever plan the
+        chat has), only when it is due by now (None: any time), and only when no resume of the chat is being sent."""
+        with self._lock:
+            data = self._load()
+            row = data.get(sid)
+            if row is None or sid in self._sending:
+                return None
+            if gen is not None and str(row.get("gen") or "") != gen:
+                return None
+            if now is not None and float(row.get("at") or 0) > now:
+                return None
+            del data[sid]
+            self._save(data)
+            self._sending[sid] = str(row.get("gen") or "")
+            return row
+
+    def _run(self, sid: str, row: dict[str, Any]) -> bool:
+        """Send the claimed resume. When it fails, the plan goes back for the next tick (a full app retries), unless
+        it was cancelled or a newer plan was made while it was being sent."""
+        gen = str(row.get("gen") or "")
         try:
             ok = bool(self.send(sid, RESUME_TEXT))
         except Exception:  # noqa: BLE001 - kept for the next tick
             ok = False
-        if ok and self._drop(sid):
+        with self._lock:
+            mine = self._sending.get(sid) == gen
+            if mine:
+                del self._sending[sid]
+            newer = sid in self._load()
+            if not ok and mine and not newer:
+                data = self._load()
+                data[sid] = row
+                self._save(data)
+        if ok and not newer:
             self.on_done(sid, "continued")
         return ok
 
     def now(self, sid: str) -> bool:
         """Continue now instead of waiting."""
-        return bool(self.planned(sid)) and self._run(sid)
+        row = self._claim(sid)
+        return row is not None and self._run(sid, row)
 
     def due(self, now: float | None = None) -> list[str]:
         """Send every resume whose time has come (a chat still busy waits for the next tick)."""
@@ -200,7 +238,8 @@ class Resumer:
         for sid, row in list(self._load().items()):
             if float(row.get("at") or 0) > now or self.busy(sid):
                 continue
-            if self._run(sid):
+            claimed = self._claim(sid, gen=str(row.get("gen") or ""), now=now)
+            if claimed is not None and self._run(sid, claimed):
                 sent.append(sid)
         return sent
 
