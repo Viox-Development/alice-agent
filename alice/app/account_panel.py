@@ -1,4 +1,4 @@
-"""Settings → Account: this PC's side of the ALICE account (#1054).
+"""Settings → Connections → Phone and devices: this PC's side of the ALICE account (#1054).
 
 The page signs this PC up or in to an ALICE server, lists the account's devices, approves a new device with the code
 and fingerprint it shows, removes one (moving the vaults to new keys), and handles the recovery code. All of the crypto

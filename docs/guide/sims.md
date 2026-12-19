@@ -7,7 +7,9 @@ speech language (`[voice] language`); the voice command examples below are given
 ALICE mostly reads and talks. It doesn't repeat the F-16's own voice warnings; it acts like a wingman. In DCS it can
 also do a short, fixed list of things by voice (see "Voice commands in DCS" below); it never fires or releases weapons.
 
-Both games are off by default. Turn them on in `config.toml` and restart the core:
+Both games are off by default. For DCS, `alice dcs install` (or Install in Settings) turns `[sims] dcs` on for you,
+and `alice dcs uninstall` (or Remove) turns it off; Settings restarts a running core, the command line tells you to.
+War Thunder, or DCS by hand: turn them on in `config.toml` and restart the core:
 
 ```toml
 [sims]
@@ -16,8 +18,8 @@ warthunder = true   # read War Thunder's local indicators while the game runs
 ```
 
 ```powershell
-alice dcs install        # puts the data script in Saved Games\DCS\Scripts (one line added to Export.lua)
-                         # and the wingman hook in Scripts\Hooks
+alice dcs install        # puts the data script in Saved Games\DCS\Scripts (one line added to Export.lua),
+                         # the wingman hook in Scripts\Hooks, and sets [sims] dcs = true
 alice core run           # flight data is processed while the core runs (already on with alice core install)
 alice dcs status
 alice dcs uninstall      # undo
@@ -27,7 +29,8 @@ The same Install / Remove and "Write the kneeboard" buttons are in Settings → 
 `[sims] dcs = true` the core also installs or updates the script by itself when it starts (restart DCS afterwards).
 
 The script works alongside other export scripts such as SRS, TacView and Helios. It sends the data 10 times a second
-over local UDP (port `[sims] dcs_port`, 41230).
+over local UDP (port `[sims] dcs_port`, 41230) and takes voice cockpit commands on the port after next (`dcs_port` + 2,
+41232).
 
 - **Fuel:** not just "bingo". It says how many minutes are left at the current burn, the distance to base and within
   how many minutes you must leave to make it home. After air-to-air refueling the warnings are set up again.
@@ -66,8 +69,8 @@ while voice runs in the core. Their loudness is `[voice] alert_volume` (Settings
   is not raised on the ground.
 - **Wingmen:** "İkinci, sağdaki SAM'i bastır" (Two, suppress the SAM on the right), "Üçüncü eve dön" (Three, go home),
   "hepsi toplan" (all, rejoin): attack, rejoin, hold and return to base, against SAMs, aircraft, ground targets or
-  ships. The hook listens on 127.0.0.1 on `[sims] dcs_wingmen_port` and works only in single player or when you are
-  the server. Two is the nearest friendly AI flight, Three the next; for a fixed order list the group names in
+  ships. The hook listens on 127.0.0.1 on `[sims] dcs_wingmen_port` (41231) and works only in single player or when
+  you are the server. Two is the nearest friendly AI flight, Three the next; for a fixed order list the group names in
   `[sims] dcs_wingmen = ["Uzi 2", "Uzi 3"]`.
 
 Supported profiles: F-16C (on-speed AoA 11-15°) and F/A-18C (7.4-8.8°). Other aircraft use general values. The

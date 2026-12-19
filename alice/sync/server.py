@@ -103,6 +103,7 @@ class ServerSync:
         self._stop = threading.Event()
         self._errors: dict[str, float] = {}
         self._collected: dict[str, float] = {}
+        self._orphans_collected = 0.0
         self._thread = threading.Thread(target=self._loop, daemon=True, name="alice-sync-server")
 
     def start(self) -> "ServerSync":
@@ -117,6 +118,7 @@ class ServerSync:
     def run_once(self) -> dict[str, dict[str, Any]]:
         from alice import hosts
 
+        self._collect_orphan_parts()
         done = {}
         for account in hosts.accounts(self.root):
             if self._stop.is_set():
@@ -133,6 +135,22 @@ class ServerSync:
                     log.warning("sync for account %s failed: %s", account, e)
                 done[account] = {"error": str(e)[:200]}
         return done
+
+    def _collect_orphan_parts(self) -> None:
+        """Once an hour, the parts of multi-part items whose head never came, in every account and both vaults
+        (AccountStore.collect_orphan_parts): here because this is the account server's only loop."""
+        collect = getattr(self.store, "collect_orphan_parts", None)
+        now = self.clock()
+        if collect is None or now - self._orphans_collected <= 3600:
+            return
+        self._orphans_collected = now
+        try:
+            gone = collect()
+        except Exception as e:  # noqa: BLE001 - the sync goes on; the next hour tries again
+            log.warning("deleting orphan vault parts failed: %s", e)
+            return
+        if gone:
+            log.info("deleted %d orphan vault parts", gone)
 
     def _loop(self) -> None:
         while not self._stop.wait(self.every):

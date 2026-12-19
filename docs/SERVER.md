@@ -29,8 +29,18 @@ venv, runs `scripts/server/workspace-setup.sh` (the cloud workspaces, below) and
 | Services | `alice-api` (account server on 127.0.0.1:8445), `alice-server` (one core per account), both in `alice.slice` |
 | HTTPS | Caddy, Let's Encrypt for `public_host`; only 22, 80 and 443 are open (ufw and the cloud's security list) |
 | Egress filter | `alice-egress.service` (nftables): the `alice` user can't reach the cloud metadata service or private networks; loopback stays open |
+| OS updates | `unattended-upgrades` (`/etc/apt/apt.conf.d/52alice-unattended-upgrades`): security updates daily, a reboot at 04:50 when one needs it (a new kernel), after the 04:30 backup; `rpcbind` is disabled |
 | Health check | `curl -s 127.0.0.1:8445/v1/server` on the server, `https://<public_host>/v1/server` from outside |
 | Logs | `journalctl -u alice-api -u alice-server -u caddy` |
+
+### Security updates and reboots
+
+The deploy makes `unattended-upgrades` reboot the server at 04:50 when an installed update needs it (a kernel fix
+does nothing until then, and the server runs other people's code in containers). Every ALICE unit, the workspace pool's
+mount, the egress filters and the timers are enabled, so they come back by themselves; a cloud chat's command running
+at that moment is cut off. `cat /var/run/reboot-required` shows a pending one; to choose another time, change
+`Automatic-Reboot-Time` in `/etc/apt/apt.conf.d/52alice-unattended-upgrades` (the deploy writes it again, so change the
+script too). `rpcbind` (NFS's port mapper, listening on port 111) is disabled: nothing here uses NFS.
 
 ### The host name
 
@@ -49,6 +59,24 @@ provider logins in the cloud vault go to `accounts/<id>/cliproxy/auths/` (0600; 
 written back) and the API keys the user marked for the cloud to `accounts/<id>/.env`. Its state
 is in `accounts/<id>/sync/`; files it deletes or replaces go to `accounts/<id>/sync/memory-trash/<day>/` for 30
 days. Problems show in `journalctl -u alice-api` as `sync for account ... failed`, at most once an hour per account.
+
+### Vault limits
+
+The account database, every account's folder and the backups share one disk, so each account's vaults are limited.
+A write past the quota is refused with 507 and nothing is stored (rewriting or deleting an item still works); a
+write past the rate is refused with 429 and works again once the budget has filled up. The server's own sync writes
+count toward the quota too, not toward the rate.
+
+| `[server]` setting | Default | Meaning |
+|---|---|---|
+| `vault_max_bytes` | `1073741824` (1 GiB) | sealed bytes of both vaults of one account together |
+| `vault_max_items` | `50000` | items of both vaults of one account together |
+| `vault_writes_per_minute` | `1200` | puts and deletes of one account through the API |
+| `vault_write_bytes_per_hour` | `1073741824` (1 GiB) | sealed bytes one account puts through the API |
+
+They are read from the `[server]` table of `/var/lib/alice/config.toml` when `alice-api` starts; a value that isn't a
+positive whole number keeps the default. Once an hour `alice-api` also deletes the parts of multi-part items whose
+head never came (a write that broke off), once they are a day old.
 
 ## Subscription models in the cloud (CLIProxyAPI per account)
 
@@ -88,7 +116,10 @@ py_webauthn). Without it, `/v1/passkeys/*` answers 404 saying why.
 | `GET /passkeys` | the browser page (strict CSP) to add a passkey or sign in from a phone or computer browser |
 
 A passkey never approves a device: a device the account doesn't know yet stays `pending` until an approved device
-approves it, as after a password sign-in. Challenges live in memory, are single use, last five minutes and belong to the
+approves it, as after a password sign-in. A pending device may only ask for its approval code, read its own entry in
+`GET /v1/devices`, read the signed device log (the recovery code needs it; it holds device ids, public keys, kinds and
+times, no names or addresses) and sign out; `GET /v1/signins` and the rest of the device list are for approved devices.
+Challenges live in memory, are single use, last five minutes and belong to the
 device that asked. Failures count like a wrong password (account lock, per-address limit) and show in the sign-in log
 (`passkey`, `passkey-register`, `passkey-remove`). Changing `public_host` makes the old passkeys useless.
 
@@ -123,7 +154,9 @@ API sends `X-Accel-Buffering: no`.
 image) gives every account one workspace: a folder `<workspace_root>/<account>` (default `/srv/alice-ws`, an XFS pool
 with project quotas) and one rootless Podman container, run as the user `alice-ws`, that sees only that folder as
 `/ws`. A chat works in `/ws/<chat_id>`. The ALICE server user never runs a container itself: every operation goes
-through the root helper `/usr/local/sbin/alice-ws` with `sudo -n` (`alice/workspace.py`).
+through the root helper `/usr/local/sbin/alice-ws` with `sudo -n` (`alice/workspace.py`). The container's root file
+system is read-only; `/tmp` and `/var/tmp` (512 MB each) and `/dev/shm` (64 MB, for Python `multiprocessing`,
+pytest-xdist, Chromium) are writable tmpfs mounts counted in the workspace's memory.
 
 The container starts on the first command and stops when the account is idle (`alice-ws-gc.timer`, every 5 minutes);
 chat folders idle longer than `workspace_idle` are removed, so work is kept by pushing it with git. When the pool is
@@ -142,20 +175,59 @@ can't be raised from inside an account.
 
 ## Backups
 
-`alice-backup.timer` runs every night at 04:30: a consistent copy of the account database plus the rest of
-`/var/lib/alice` and the device key, compressed and encrypted with `/etc/alice/backup.key`, to
+`alice-backup.timer` runs `/usr/local/sbin/alice-backup` (`scripts/server/alice-backup`) every night at 04:30: a copy
+of `/var/lib/alice` (caches left out) and the device key, compressed and encrypted with `/etc/alice/backup.key`, to
 `/var/backups/alice/alice-YYYY-MM-DD.tar.zst.enc`. The last 7 days are kept. Run one now with
 `sudo systemctl start alice-backup`.
 
+* Every SQLite database (each account's `core.db`, `cloud-chats.sqlite3`, `standing-tasks.db`, the server's
+  `accounts.sqlite3`, ...) is copied with SQLite's online backup, a consistent snapshot while the cores write; their
+  `-wal`/`-shm`/`-journal` files are not in the archive.
+* Each new backup is restore-checked before it replaces anything: decrypted, unpacked into a temp folder, and every
+  database must pass `PRAGMA integrity_check`. A file that can't be unpacked is thrown away and the older backups
+  stay; a damaged database is reported (the unit fails) but the backup is kept. `sudo alice-backup verify [FILE]` runs
+  the same check on the newest backup (or FILE), and the deploy runs it at the end.
+
 Keep a copy of `/etc/alice/backup.key` somewhere off the server: without it the backups can't be opened.
 
-Restore:
+### Off-box copy
+
+The backups sit on the same disk as the data, so a lost VM or boot volume takes both. To keep copies elsewhere, give
+`/etc/alice/backup.conf` (root, 0600; the deploy writes it with the copy off) an [rclone](https://rclone.org) remote:
+
+```ini
+rclone_remote=oci:alice-backups        # NAME:PATH of a remote in rclone_config
+rclone_config=/etc/alice/rclone.conf   # the default
+keep_days=14                           # older copies there are deleted (default 14)
+```
+
+Then `sudo apt-get install rclone`, write the remote with `sudo rclone --config /etc/alice/rclone.conf config` (OCI
+Object Storage through its S3-compatible API, any S3 bucket, or SFTP to another machine), and run a backup once to see
+it copied. Each night's encrypted file is copied after the local one is written; a failed copy fails the unit and
+leaves the local backup as it is. Without rclone, pull the files from another machine instead, e.g. a daily
+`scp alice-oracle:/var/backups/alice/alice-*.tar.zst.enc .` from the owner's PC (the files are encrypted; the reading
+user needs access to the folder).
+
+### Restore
+
+Stop the services, set the current data aside (don't restore over it: SQLite would replay a leftover `-wal` onto the
+restored databases), unpack the backup, and give everything back to the `alice` user:
 
 ```bash
-sudo systemctl stop alice-server alice-api
-sudo install -d -m 0700 /tmp/alice-restore
-sudo openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass file:/etc/alice/backup.key \
-     -in /var/backups/alice/alice-2026-12-17.tar.zst.enc | zstd -d | sudo tar -C /tmp/alice-restore -xf -
-# put /tmp/alice-restore/* back in /var/lib/alice (owner alice) and device.key in /etc/alice (owner alice, 0400)
-sudo systemctl start alice-api alice-server
+F=/var/backups/alice/alice-2026-12-17.tar.zst.enc          # the backup to restore
+sudo alice-backup verify "$F"                               # it opens and its databases are intact
+sudo systemctl stop alice-backup.timer alice-server alice-api
+sudo install -d -m 0700 /root/alice-restore
+sudo sh -c "openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass file:/etc/alice/backup.key -in '$F' |
+            zstd -d | tar -C /root/alice-restore -xf -"
+sudo mv /var/lib/alice "/var/lib/alice.before-restore-$(date +%F-%H%M)"
+sudo find /root/alice-restore \( -name '*-wal' -o -name '*-shm' -o -name '*-journal' \) -delete
+sudo install -m 0400 -o alice -g alice /root/alice-restore/device.key /etc/alice/device.key
+sudo rm /root/alice-restore/device.key
+sudo mv /root/alice-restore /var/lib/alice
+sudo chown -R alice:alice /var/lib/alice && sudo chmod 0700 /var/lib/alice
+sudo systemctl start alice-api alice-server alice-backup.timer
 ```
+
+Once the server works again, delete `/var/lib/alice.before-restore-*`. The cloud workspaces (`/srv/alice-ws`) are not
+in the backups: chat folders are temporary by design.

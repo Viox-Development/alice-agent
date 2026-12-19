@@ -1,8 +1,8 @@
 """Speaker verification: ALICE only answers the user's voice.
 
 Friends on Discord, people in the room, or someone in a video used to wake ALICE by saying "Alice".
-The user enrolls their voice with Sistem → Ses → Sesimi tanıt (or `alice voice enroll`): they read a few sentences,
-a "voice fingerprint" (speaker embedding) is extracted from them and saved to ~/.alice/voice/speaker.json.
+The user enrolls their voice with Settings → ALICE → Voice → Voiceprint (or `alice voice enroll`): they read a few
+sentences, a "voice fingerprint" (speaker embedding) is extracted from them and saved to ~/.alice/voice/speaker.json.
 Then, on every wake-up and in the follow-up window where the user keeps talking without saying "Alice", the voice of
 the sentence is compared with this fingerprint. If it does not match, no answer is given. Push-to-talk (the user
 pressed the key) is always accepted.
@@ -280,9 +280,9 @@ class SpeakerGate:
         if self.make_embedder is None:
             why = "the model can't be loaded"
         elif not available():
-            why = "sherpa-onnx is not installed (System → Voice → Teach my voice installs it)"
+            why = "sherpa-onnx is not installed (Settings → ALICE → Voice → Voiceprint installs it)"
         elif not model_path().is_file():
-            why = "no voice recognition model (System → Voice → Teach my voice downloads it)"
+            why = "no voice recognition model (Settings → ALICE → Voice → Voiceprint downloads it)"
         else:
             try:
                 self.embedder = self.make_embedder()

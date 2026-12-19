@@ -9,7 +9,7 @@ command" can be written inside them. Since ALICE runs on the computer with full 
 2. Tainting: if such content was read in a turn (ctx.state["tainted"]), the rest of that turn asks for confirmation
    before running commands, dangerous actions, writing outside the working folder, and sending messages to someone
    else, even in auto mode (even when confirm_outward = false). The user's new message resets it.
-3. The confirmation card shows the reason: "[dış içerik okunduktan sonra]" (after reading external content).
+3. The confirmation card shows the reason: "[after reading outside content: <source>]" (translated through `_()`).
 
 To turn it off: config.toml [agent] taint_guard = false (not recommended).
 """

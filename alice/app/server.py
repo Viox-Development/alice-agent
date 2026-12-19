@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 import traceback
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, Callable
@@ -57,7 +58,7 @@ STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa
                 "alice-ui.css": "text/css", "icons.js": "text/javascript",
                 "SourceSerif4-latin.woff2": "font/woff2", "SourceSerif4-latin-ext.woff2": "font/woff2",
                 "loader.webp": "image/webp", "loader-light.webp": "image/webp"}
-# media-src: "Listen" sample in System → Voice is played from a data: URL. Missing; default-src 'none' caused
+# media-src: "Listen" sample in Settings → ALICE → Voice is played from a data: URL. Missing; default-src 'none' caused
 # the browser was silently blocking audio.
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
        "media-src 'self' data: blob:; "
@@ -1156,6 +1157,10 @@ OUTCOME_TEXT = {  # how a task's turn ended, as the session tool and the parent 
     "stopped": "stopped by hand",
     "limit": "stopped at a short usage limit; it continues by itself when the limit resets",
 }
+# "limit" kept with no resume planned: its wait was cancelled (the card's Cancel) or its plan lost, so nothing will
+# continue it; saying "continues by itself" left such a task waiting forever and unstoppable (#1272).
+LIMIT_CANCELLED_TEXT = ("stopped at a short usage limit; its automatic resume was cancelled, so it stays stopped "
+                        "(action=message resumes it)")
 QUIET_AFTER = 15 * 60  # s: a running task with no step for this long is shown as possibly stuck
 
 
@@ -1322,6 +1327,8 @@ class SessionsAPI:
             # task instead of starting a stranger next to it that the old one later writes over (#1225).
             return (f"stopped at a short usage limit; it continues by itself at {time.strftime('%H:%M', time.localtime(at))}"
                     " (action=message with model= resumes it now with another model; action=stop cancels the wait)")
+        if outcome == "limit":  # not busy, so its turn has ended and planned the resume it was going to plan
+            return LIMIT_CANCELLED_TEXT
         return OUTCOME_TEXT.get(outcome, "finished/idle")
 
     def linked(self) -> list[dict[str, str]]:
@@ -1403,25 +1410,23 @@ class SessionsAPI:
             return "no such session was started from this chat"
         live = self.app.find_chat(sid)
         if live is None or not live.busy:
-            if self.app.resumer.cancel(sid):
-                if live is not None:
-                    live.outcome = "stopped"
-                try:  # its row and the session list say "stopped by hand", not "continues by itself"
-                    t = (sess.load_meta().get(sid) or {}).get("task")
-                    if isinstance(t, dict):
-                        sess.set_meta(sid, task={**t, "outcome": "stopped"})
-                except OSError:
-                    pass  # the row only reads "continues by itself" until the next save; the wait is cancelled either way
-                self.last_stop = "it was waiting for its usage limit; that automatic resume is cancelled and it stays stopped"
+            planned = bool(self.app.resumer.planned(sid))
+            if self.app.stop_wait(sid):  # the planned resume, or a wait whose plan was already gone (#1272)
+                self.last_stop = ("it was waiting for its usage limit; that automatic resume is cancelled and it stays "
+                                  "stopped" if planned else
+                                  "its usage-limit wait had already been cancelled, so nothing would continue it; it is "
+                                  "now marked stopped")
                 return ""
             return f"it is not running ({self.state_of(sid)})"
-        self.app.resumer.cancel(sid)  # a plan made by an earlier turn must not wake it after this Stop
         self.app.stop(sid)
         return ""
 
 
 class AppState:
     MAX_BACKGROUND = 3  # number of chats that can run concurrently in the background
+    # Message ids send_once remembers: the phone's outbox retries its oldest message first, so a lost answer is
+    # retried long before hundreds of newer sends push its id out.
+    SENT_IDS_MAX = 512
     STOP_GRACE = 10.0  # seconds to wait for job abandonment after Stop
 
     def __init__(self, cfg: Config, cwd: Path, mode: str, provider_factory=None):
@@ -1455,6 +1460,9 @@ class AppState:
         # Deleted chats: prevent a Chat still in memory from saving them back to disk (a deleted chat used to reappear
         # on startup).
         self.deleted_sids: set[str] = set()
+        # client_message_id -> digest of the message it carried, for the last SENT_IDS_MAX sends (send_once, #1273).
+        self._sent_ids: OrderedDict[str, str] = OrderedDict()
+        self._sent_ids_lock = threading.Lock()
         # A mode given for this run (`alice app --mode yolo`) is what new chats start with until the app closes; the
         # usual start (the hosts pass start_mode) reads Settings' default each time, so a change there counts at once.
         self._mode_override = mode if mode in MODES and mode != start_mode(cfg) else ""
@@ -1862,19 +1870,59 @@ class AppState:
         return {"ok": True}
 
     # ------------------------------------------------------------------ durdurma
-    def stop(self, sid: str = "") -> None:
+    def stop(self, sid: str = "") -> bool:
         """Stop button (foreground chat; if sid is provided, that chat). If a tool fails to terminate despite everything
         (unresponsive window/COM call), chat's thread would remain busy forever: in that case, the chat detaches from that thread
-        (see _abandon).
+        (see _abandon). True if something was stopped: a running turn, or a wait for a usage limit.
 
-        If sid is provided and that chat is not live (phone chat finished or never started), nothing stops: previously
-        it fell back to the foreground chat, and clicking Stop on phone cancelled running work on PC."""
+        If sid is provided and that chat is not live (phone chat finished or never started), no other chat stops:
+        previously it fell back to the foreground chat, and clicking Stop on phone cancelled running work on PC. Its wait
+        for a usage limit does stop, live or not: a plan made by an earlier turn must not wake it after this Stop, and a
+        task still marked as waiting with no plan left was shown as waiting forever and could not be stopped (#1272)."""
         chat = self.find_chat(sid) if sid else self.chat
+        busy = chat is not None and chat.busy
+        waited = self.stop_wait(sid or (chat.sid if chat is not None else ""))
         if chat is None:
-            return
+            return waited
         chat.agent.stop()
-        if chat.busy:
+        if busy:
             threading.Thread(target=self._unstick, args=(chat,), daemon=True, name="alice-unstick").start()
+        return busy or waited
+
+    def stop_wait(self, sid: str) -> bool:
+        """Stop a chat's wait for its usage limit: the planned resume is cancelled (its card says Cancelled and
+        _resume_done marks the task stopped), or, with the plan already gone, the task still marked as waiting is
+        marked stopped. True if there was a wait to stop."""
+        if not sid:
+            return False
+        cancelled = self.resumer.cancel(sid)
+        return self._end_limit_wait(sid) or cancelled
+
+    def _end_limit_wait(self, sid: str) -> bool:
+        """A wait for a usage limit that ended without a resume (its card's Cancel, a Stop, a plan lost) leaves the task
+        stopped, not waiting: its kept outcome "limit" said "continues by itself" forever while nothing would continue
+        it, and Stop refused it as not running (#1272). A running turn is left alone: it writes its own outcome when it
+        ends. True if the task was marked stopped."""
+        live = self.find_chat(sid)
+        if live is not None and live.busy:
+            return False
+        ended = False
+        if live is not None and live.outcome == "limit":
+            live.outcome, ended = "stopped", True
+        try:
+            t = (sess.load_meta().get(sid) or {}).get("task")
+            if isinstance(t, dict) and t.get("outcome") == "limit":
+                sess.set_meta(sid, task={**t, "outcome": "stopped"})
+                ended = True
+        except OSError:
+            pass  # the row reads as stopped anyway (waits_for_limit): only the saved outcome stays behind
+        return ended
+
+    def waits_for_limit(self, sid: str) -> bool:
+        """Whether a task kept as "limit" still waits: only while its resume is planned, as with no plan left nothing
+        continues it. A running turn may not have planned its resume yet: it still counts."""
+        live = self.find_chat(sid)
+        return bool(live is not None and live.busy) or bool(self.resumer.planned(sid))
 
     def _unstick(self, chat: Chat) -> None:
         deadline = time.monotonic() + self.STOP_GRACE
@@ -2242,7 +2290,7 @@ class AppState:
                                  name="alice-catalog").start()
 
     def set_default_model(self, ref: str) -> None:
-        """Settings → Default model: what new chats start with (#1213). Open chats keep theirs."""
+        """Settings → ALICE → Models → Default model: what new chats start with (#1213). Open chats keep theirs."""
         if ref == "reset":
             self.router.role_overrides.pop("brain", None)
         else:
@@ -2753,7 +2801,7 @@ class AppState:
 
     @property
     def features(self):
-        """First-run wizard and Settings → Features: optional features installed from the app."""
+        """First-run wizard and Settings → System → Core → Manage features: optional features installed from the app."""
         if self._features is None:
             from alice.app.features_panel import FeaturesPanel
 
@@ -2764,7 +2812,7 @@ class AppState:
 
     @property
     def account(self):
-        """Settings → Account: this PC's ALICE account, devices and recovery code."""
+        """Settings → Connections → Phone and devices: this PC's ALICE account, devices and recovery code."""
         if self._account is None:
             from alice.app.account_panel import AccountPanel
 
@@ -2797,7 +2845,7 @@ class AppState:
 
     @property
     def automations(self):
-        """Automations → Automation: rules, scheduled tasks, feeds."""
+        """Automations → Rules and tasks: rules, scheduled tasks, feeds."""
         if self._automations is None:
             from alice.app.automations import Automations
 
@@ -2826,7 +2874,7 @@ class AppState:
 
     @property
     def enroll(self):
-        """System → Voice → Enroll voice (GUI version of alice voice enroll)."""
+        """Settings → ALICE → Voice → Voiceprint (GUI version of alice voice enroll)."""
         if self._enroll is None:
             from alice.voice.enroll import EnrollSession
 
@@ -2906,7 +2954,7 @@ class AppState:
             env = pc.api_key_env or self._server_key_env(name)
             if pc.custom and env not in known and (pc.api_key_env or env in keyless):
                 catalog.append({"key": env, "label": name, "url": "", "help": pc.base_url, "group": "model",
-                                "part_of": env, "field": "Anahtar"})
+                                "part_of": env, "field": _("Key")})
         pools = self.router.key_status()
         rows = []
         for e in catalog:
@@ -3496,6 +3544,34 @@ class AppState:
         self._start_turn(chat, text, prompt, images or [], background=background)
         return True, None
 
+    def send_once(self, mid: str, text: str, images: list[str] | None = None, sid: str = "",
+                  files: list[dict[str, str]] | None = None, client: str = "") -> tuple[int, dict[str, Any]]:
+        """send() for a message carrying a client_message_id (the phone, #1273): the phone's outbox sends a message
+        again with the same id when the answer got lost (a relay timeout, the app killed mid-send), so a second send of
+        the same id and message is answered as done (duplicate) instead of running the turn twice; the same id with
+        another message is refused (409, code id_reused), as the cloud backend does (alice/account/cloud_chat.py).
+        Only an accepted send is remembered: one refused (busy, a limit) can be tried again with the same id."""
+        digest = hashlib.sha256(json.dumps([sid, text, images or [], files or []], ensure_ascii=False,
+                                           sort_keys=True).encode("utf-8", "replace")).hexdigest()
+        # Held across send(): a retry that arrives while the first send is still being taken waits for its outcome.
+        with self._sent_ids_lock:
+            old = self._sent_ids.get(mid)
+            if old is not None:
+                if old != digest:
+                    return 409, {"ok": False, "error": _("this message id was already used for another message"),
+                                 "code": "id_reused"}
+                return 200, {"ok": True, "error": None, "client_message_id": mid, "duplicate": True}
+            kw: dict[str, Any] = {"files": files} if files else {}
+            if client:
+                kw["client"] = client
+            ok, err = self.send(text, images, sid, **kw)
+            if not ok:
+                return 409, {"ok": False, "error": err}
+            self._sent_ids[mid] = digest
+            while len(self._sent_ids) > self.SENT_IDS_MAX:
+                self._sent_ids.popitem(last=False)
+            return 200, {"ok": True, "error": None, "client_message_id": mid, "duplicate": False}
+
     def _drop_if_idle(self, chat: Chat) -> None:
         """Close background chat opened by chat_for if it stalled without starting a turn (unknown command, /btw).
         Background chats only closed on turn finish: if turn never started, thread and agent stayed forever."""
@@ -3791,6 +3867,8 @@ class AppState:
         """A planned resume ended (continued / cancelled): its card in the chat says so instead of offering buttons."""
         from alice import work
 
+        if how == "cancelled":  # nothing continues it now: stopped, not "continues by itself" forever (#1272)
+            self._end_limit_wait(sid)
         label = {"continued": _("Continued"), "taken_over": _("Continued with your message")}.get(how, _("Cancelled"))
         try:
             open_cards = [c for c in work.feed_for(sid) if c.get("kind") == "resume" and not c.get("answer")]
@@ -4408,8 +4486,11 @@ def make_handler(state: AppState):
                 # Tasks marked done in the last 3 days stay reachable, so a wrong click can be undone (#966).
                 recent = [t for t in work.list_tasks(meta, running, sess.sessions_dir(), True)
                           if t["state"] == "done" and time.time() - float(t["archived"] or 0) < 3 * 86400][:8]
-                return self._json({"tasks": work.list_tasks(meta, running, sess.sessions_dir(), archived),
-                                   "suggested": work.list_suggestions(), "done": recent})
+                tasks = work.list_tasks(meta, running, sess.sessions_dir(), archived)
+                for t in tasks:  # a "limit" whose resume is no longer planned is stopped, not waiting (#1272)
+                    if t["outcome"] == "limit" and not state.waits_for_limit(t["id"]):
+                        t["outcome"] = "stopped"
+                return self._json({"tasks": tasks, "suggested": work.list_suggestions(), "done": recent})
             if u.path.startswith("/api/kasa/"):
                 # The Memory page: ALICE's beyin vault (alice/kasa.py)
                 from alice import kasa
@@ -4560,7 +4641,7 @@ def make_handler(state: AppState):
                 return self._json(state.setup.view())
             if u.path == "/api/features":
                 return self._json(state.features.view())
-            if u.path == "/api/account":  # Settings → Account; never through the phone server
+            if u.path == "/api/account":  # Settings → Connections → Phone and devices; never through the phone server
                 if self.phone:
                     return self._json({"ok": False, "error": _("Open this on the PC.")}, 403)
                 return self._json(state.account.view())
@@ -4739,6 +4820,12 @@ def make_handler(state: AppState):
                     sid = str(d.get("sid") or "")
                     # The phone app marks its requests (m.js); the relay passes the header through.
                     client = "phone" if (self.headers.get("X-Alice-Client") or "").strip().lower() == "phone" else ""
+                    mid = d.get("client_message_id")
+                    if mid is not None and (not isinstance(mid, str) or len(mid) > 64):
+                        return self._json({"ok": False, "error": _("bad message id")}, 400)
+                    if mid:  # the phone: a retried send is not run twice (#1273)
+                        status, body = state.send_once(mid, text, images, sid, files=files, client=client)
+                        return self._json(body, status)
                     kw: dict[str, Any] = {"files": files} if files else {}
                     if client:
                         kw["client"] = client
@@ -4889,8 +4976,9 @@ def make_handler(state: AppState):
                     r = state.apply_update(force=bool(d.get("force")))
                     return self._json(r, 200 if r.get("ok") else 409)
                 if p == "/api/stop":
-                    state.stop(str(d.get("sid") or ""))
-                    return self._json({"ok": True})
+                    # ok: the request was taken (stopping a chat that already ended is no error); stopped: whether
+                    # anything was running or waiting, so a Stop that did nothing is no longer silent (#1272)
+                    return self._json({"ok": True, "stopped": state.stop(str(d.get("sid") or ""))})
                 if p in ("/api/procs/background", "/api/procs/kill", "/api/procs/output"):
                     return self._json(state.procs_action(p.rsplit("/", 1)[1], d))
                 if p == "/api/permission":
@@ -5312,7 +5400,8 @@ def make_handler(state: AppState):
                     sid = str(d.get("sid") or "")
                     if ref != "reset":
                         parse_ref(ref)
-                    if role == "brain" and d.get("default"):  # Settings → Default model: new chats only (#1213)
+                    # Settings → ALICE → Models → Default model: new chats only (#1213)
+                    if role == "brain" and d.get("default"):
                         state.set_default_model(ref)
                         state.publish_status()
                         return self._json({"ok": True})

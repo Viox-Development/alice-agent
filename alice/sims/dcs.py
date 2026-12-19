@@ -24,6 +24,9 @@ from alice.i18n import _, speech_language, spoken
 from alice.sims.flight import FT, NM, PROFILES, FlightState, profile_for
 
 PORT = 41230
+# The script's cockpit command socket listens on the data port + 2 (CMD_PORT in alice_export.lua). Not + 1: that is the
+# wingman hook's port (WINGMEN_PORT), and both scripts run in the one DCS process, so they can't share a port.
+COMMAND_OFFSET = 2
 SCRIPT = Path(__file__).with_name("alice_export.lua")
 EXPORT_LINE = ("pcall(function() local aliceLfs = require('lfs'); "
                "dofile(aliceLfs.writedir() .. 'Scripts/alice_export.lua') end) -- ALICE")
@@ -483,13 +486,18 @@ COMMANDS = {"gear": "teker", "hook": "kanca", "flaps": "flap", "airbrake": "hava
 _seq = [0]
 
 
+def command_port(port: int = PORT) -> int:
+    """Port of the export script's cockpit command socket for data port `port`."""
+    return int(port) + COMMAND_OFFSET
+
+
 def send_command(kind: str, arg: str, port: int = PORT) -> int:
-    """Send to the script's command channel (port+1); the returned sequence number arrives in its "ack" field."""
+    """Send to the script's command channel (command_port); the returned sequence number arrives in its "ack" field."""
     if kind == "cmd" and arg not in COMMANDS:
         raise ValueError(f"command not allowed: {arg}")
     _seq[0] += 1
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        sock.sendto(f"{_seq[0]}|{kind}|{arg}".encode(), ("127.0.0.1", port + 1))
+        sock.sendto(f"{_seq[0]}|{kind}|{arg}".encode(), ("127.0.0.1", command_port(port)))
     return _seq[0]
 
 
@@ -532,9 +540,27 @@ def briefing_text(m: MissionInfo) -> str:
 
 
 # ---------------------------------------------------------------- commands
+def set_enabled(on: bool) -> bool:
+    """Write [sims] dcs = on to config.toml: the core starts the DCS listener only when it is true, so installing the
+    scripts without it does nothing (#1257). True if the value changed."""
+    from alice.config import load_config, set_config_value
+
+    if bool((load_config().data.get("sims", {}) or {}).get("dcs", False)) == on:
+        return False
+    set_config_value("sims", "dcs", on)
+    return True
+
+
+def _core_running() -> bool:
+    from alice.core.service import read_state
+
+    return bool(read_state().get("running"))
+
+
 def dcs_cmd(argv: list[str]) -> int:
     """alice dcs install | uninstall | status | kneeboard [mission.miz]"""
     from rich.console import Console
+    from rich.markup import escape
 
     console = Console(highlight=False)
     sub = argv[0] if argv else "status"
@@ -550,11 +576,18 @@ def dcs_cmd(argv: list[str]) -> int:
         for d in install(dirs, wingmen_port=wport, wingmen=wnames):
             console.print("[green]" + _("installed:") + f"[/] {d / 'Scripts' / 'alice_export.lua'}")
             console.print("[green]" + _("installed:") + f"[/] {d / 'Scripts' / 'Hooks' / HOOK.name} " + _("(wingman commands)"))
+        if set_enabled(True):
+            console.print("[green]" + _("DCS turned on:") + "[/] " + escape(_("[sims] dcs = true in config.toml")))
+            if _core_running():
+                console.print(_("The core is already running; for it to listen to DCS, choose Quit on the ALICE tray "
+                                "icon, then alice core run --tray (or restart the computer)."))
         console.print(_("Restart DCS. The data is handled while the core is running (alice core run)."))
         return 0
     if sub == "uninstall":
         for d in uninstall(dirs):
             console.print("[green]" + _("removed:") + f"[/] {d}")
+        if set_enabled(False):  # left on, the core would put the scripts back on its next start
+            console.print("[green]" + _("DCS turned off:") + "[/] " + escape(_("[sims] dcs = false in config.toml")))
         return 0
     if sub == "kneeboard":
         from alice.sims import kneeboard as kb

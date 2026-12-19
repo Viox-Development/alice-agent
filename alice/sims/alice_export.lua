@@ -17,6 +17,9 @@ do
   note("export betigi yuklendi")
 
   local HOST, PORT, HZ = "127.0.0.1", 41230, 10
+  -- Not PORT + 1: that is the wingman hook's default port ([sims] dcs_wingmen_port), and the hook runs in the same
+  -- DCS process, so whichever bound first would leave the other without a socket. Keep in step with command_port().
+  local CMD_PORT = PORT + 2
   local udp, next_send = nil, 0
   local cmd_sock, ack = nil, nil
   -- Allowed LoSetCommand ids (DCS's general command numbers)
@@ -229,7 +232,7 @@ do
     udp:settimeout(0)
     udp:setpeername(HOST, PORT)
     cmd_sock = socket.udp()
-    if cmd_sock and cmd_sock:setsockname("127.0.0.1", PORT + 1) then cmd_sock:settimeout(0) else cmd_sock = nil end
+    if cmd_sock and cmd_sock:setsockname("127.0.0.1", CMD_PORT) then cmd_sock:settimeout(0) else cmd_sock = nil end
     note("veri gonderiliyor: " .. HOST .. ":" .. PORT)
     send({ event = "start" })
   end

@@ -390,8 +390,8 @@ wake_phrase = true
 # If you start talking while ALICE speaks, it goes quiet (except in Discord and in a game).
 barge_in = true
 # While talking in Discord or in a game: "wake" = "Alice" must be at the start of the sentence and the voice must be
-# yours (voice print, System → Voice → Teach my voice); "ptt" = the microphone is fully closed to ALICE, push-to-talk
-# key only.
+# yours (Settings → ALICE → Voice → Voiceprint); "ptt" = the microphone is fully closed to ALICE, push-to-talk key
+# only.
 social_mode = "wake"
 # Turns game/flight alerts (threat, altitude etc. callouts) on/off; voice chat isn't affected. Empty = off.
 # A falling beep plays when it turns off, a rising one when it turns on. Keep it clear of WT's own keys.
@@ -405,6 +405,7 @@ follow_up = 5
 # Flight simulators (run with the core). For DCS first: alice dcs install
 [sims]
 dcs = false
+# The export script sends flight data to this port and takes cockpit commands on this port + 2 (127.0.0.1 only).
 dcs_port = 41230
 # Commanding wingmen by voice ("Two, suppress the SAM on the right"): the hook installed under DCS's Scripts\Hooks
 # listens on this port only on 127.0.0.1; it works only in single player or when you are the server. If wingmen is

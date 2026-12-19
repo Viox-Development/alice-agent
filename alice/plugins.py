@@ -261,7 +261,7 @@ PLUGIN = Plugin(
 
 
 def plugins_cmd(argv: list[str]) -> int:
-    """`alice plugins` (list) | `alice plugins new <ad>` (create a template)."""
+    """`alice plugins` (list) | `alice plugins new <name>` (create a template)."""
     from alice.config import load_config
 
     if argv[:1] == ["new"]:
@@ -273,7 +273,7 @@ def plugins_cmd(argv: list[str]) -> int:
         d.mkdir(parents=True, exist_ok=True)
         path = d / f"{name.replace('-', '_')}.py"
         if path.exists():
-            print(f"zaten var: {path}")
+            print(_("already exists: {path}", path=path))
             return 1
         path.write_text(TEMPLATE.format(name=name.replace("-", "_")), encoding="utf-8")
         print(_("created: {path}\nEdit it, then restart ALICE; check with `alice plugins`.", path=path))
@@ -284,11 +284,11 @@ def plugins_cmd(argv: list[str]) -> int:
     all_tools(load_config())
     print(_("plugin folder: {path}", path=plugin_dir()))
     for p in _ACTIVE:
-        mode = "her zaman" if p.always else f"grup: {p.group}" + (_(" (live voice)") if p.live else "")
+        mode = _("always") if p.always else _("group: {group}", group=p.group) + (_(" (live voice)") if p.live else "")
         ver = f" {p.version}" if p.version else ""
         print(f"  {p.name}{ver}  [{mode}]  {', '.join(sorted(p.tool_names())) or '-'}\n    {p.source}")
     if not _ACTIVE:
         print(_("  (no plugins; start with `alice plugins new <name>`)"))
     for e in _ERRORS:
-        print(f"  HATA {e}")
+        print("  " + _("ERROR {error}", error=e))
     return 1 if _ERRORS else 0

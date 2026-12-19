@@ -415,8 +415,19 @@ class SetupPanel:
         dirs = dcs.saved_games_dirs()
         if not dirs:
             return {"ok": False, "error": _("DCS Saved Games folder not found (DCS must have been opened once)")}
-        done = dcs.install(dirs) if d.get("on", True) else dcs.uninstall(dirs)
-        return {"ok": True, "count": len(done)}
+        on = bool(d.get("on", True))
+        done = dcs.install(dirs) if on else dcs.uninstall(dirs)
+        # The core listens to DCS only with [sims] dcs on, and puts the scripts back while it is on (#1257).
+        self.cfg.data.setdefault("sims", {})["dcs"] = on
+        changed = dcs.set_enabled(on)
+        if changed and self.system is not None:  # the listener starts and stops with the core
+            from alice.core.service import read_state
+
+            if read_state().get("running"):
+                res = self.system.action("restart", {})
+                if not res.get("ok", True):
+                    return res
+        return {"ok": True, "count": len(done), "enabled": on}
 
     def _dcs_kneeboard(self, d: dict[str, Any]) -> dict[str, Any]:
         from alice.sims import dcs

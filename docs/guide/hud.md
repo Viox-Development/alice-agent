@@ -1,0 +1,73 @@
+# On-screen HUD
+
+The HUD is a see-through layer over everything on the screen: games, the desktop and the browser. ALICE draws on it
+what is faster to see than to hear: threat arrows and an edge glow during a flight, notification cards, where it is
+about to click, what it is doing by voice, and short summaries. Clicks go through it, it never takes focus, and it
+shows neither on the taskbar nor in ALICE's own screenshots.
+
+Code: [alice/hud/](../../alice/hud/). The HUD is a separate small process; the rest of ALICE only sends it short
+messages ([alice/hud/client.py](../../alice/hud/client.py)) and never waits for it. It does not inject anything into
+games or read their memory: it only draws its own window, like the Discord or OBS overlays.
+
+## What it shows
+
+- **Notifications** as ALICE's own card in the corner, in place of the desktop's notification balloons. If the HUD
+  has stopped and is restarting, the notification falls back to the desktop's balloon, so nothing is lost.
+- **Flight threats** from [DCS and War Thunder](sims.md): an arrow at the clock position of the threat and a glow on
+  that edge of the screen, next to the spoken callout.
+- **Computer use**: ALICE's cursor slides to the target and a ring spreads where it clicks, a short moment before the
+  real click, and a "Screen task · step N" label while a screen task runs.
+- **The browser**: a frame around the element ALICE works on, and a summary card beside a long page it read.
+- **Voice**: "I'm listening", "I'm thinking", "I'm speaking" or "I'm working" while a [voice](voice.md) session runs,
+  and a written card for a spoken answer that holds a list or several numbers.
+- **Now playing**: the song and artist for a few seconds when the track changes.
+- **System gauges**: a small bar when the CPU or GPU temperature, RAM or graphics memory gets close to its limit,
+  without speaking.
+
+At most six items are on the screen at once, and each disappears after its time.
+
+## How much it shows
+
+`mode` sets how much is drawn: `auto` (the default) shows only threats and warnings in a game and everything on the
+desktop; `all` shows everything; `game` shows only threats, warnings and game items everywhere; `quiet` shows only
+critical items. Notifications it doesn't show are kept, and the history hotkey brings back the last ones.
+
+## Turning it on
+
+The HUD is off by default. Turn it on in Settings → System → Core ("Show the HUD"), or in `config.toml`:
+
+```toml
+[hud]
+enabled = true                      # the core starts it and starts it again if it stops
+port = 41240                        # local UDP port the HUD listens on (127.0.0.1 only)
+monitor = 0                         # 0 the main monitor, 1 the next...
+opacity = 0.92
+hotkey = "<ctrl>+<alt>+h"           # hide or bring back the HUD
+mode = "auto"                       # auto | all | game | quiet
+mode_hotkey = "<ctrl>+<alt>+k"      # go through the modes
+history_hotkey = "<ctrl>+<alt>+j"   # show the last notifications it didn't show
+```
+
+The core reads these when it starts: restart it after a change. If the HUD process crashes, the core starts it again
+(after five crashes within a minute it waits 30 seconds before the next try). Every setting with its default:
+[reference/config.md](../reference/config.md).
+
+From the command line:
+
+```bash
+alice hud                   # start the HUD by hand (the core does this when [hud] enabled = true)
+alice hud --demo            # draw an arrow, an edge glow, a card and a gauge for 30 seconds
+alice hud --preview hud.png # save the demo as a picture without opening a window
+```
+
+If the HUD is already running, `alice hud --demo` sends the demo to it.
+
+## Platform limits
+
+- **Windows**: works as described. A game in exclusive fullscreen hides the HUD: use a borderless window.
+- **Linux**: needs an X11 session (or XWayland) with `libX11` and `libXext`, and a compositor for the see-through
+  items. A Wayland session without XWayland has no HUD.
+- **macOS**: drawn with AppKit.
+- The three hotkeys work on Windows only; elsewhere use the settings.
+- When the HUD can't open, the core writes the reason once to the Activity list ("The HUD is not available") and
+  notifications stay the desktop's own. `alice hud --demo` shows the reason too.
