@@ -430,66 +430,6 @@ def prepare_soon() -> None:
         threading.Thread(target=ensure, name="kasa-install", daemon=True).start()
 
 
-# Beyin's own files and the generated views it rebuilds from its state: an import never copies these.
-IMPORT_SKIP_ROOT = frozenset({"AGENTS.md", "CLAUDE.md", "beyin.py", "Beyni Guncelle.cmd", "receipts"})
-IMPORT_SKIP_PATHS = ("daily/v3/", "knowledge/v3/", "📋 Templates/")
-
-
-def _importable(rel: Path) -> bool:
-    parts = rel.parts
-    if not parts or any(p.startswith(".") for p in parts):  # .claude, .agents, .obsidian, .beyin-*, lock files
-        return False
-    if parts[0] in IMPORT_SKIP_ROOT:
-        return False
-    text = rel.as_posix()
-    return not any(text.startswith(p) for p in IMPORT_SKIP_PATHS)
-
-
-def import_vault(src: str | Path) -> dict[str, Any]:
-    """Copy the user's notes from another beyin (or Obsidian) vault into ALICE's, once.
-
-    Only the person's notes come over: beyin's managed files, other clients' folders and the generated receipt views
-    stay behind (ALICE's vault has its own). A note that already exists here and differs is backed up first, under
-    ~/.alice/backups/kasa-import-<time>/, then replaced. Nothing is deleted. Then the vault is synced."""
-    import shutil
-    import time
-
-    src = Path(src).expanduser().resolve()
-    vault = vault_dir().resolve()
-    if not src.is_dir():
-        raise ValueError(f"not a folder: {src}")
-    if src == vault or src.is_relative_to(vault) or vault.is_relative_to(src):
-        raise ValueError("the source must be a separate vault")
-    if not ensure():
-        raise RuntimeError("the memory vault is not available")
-    backup = alice_home() / "backups" / time.strftime("kasa-import-%Y%m%d-%H%M%S")
-    copied: list[str] = []
-    replaced: list[str] = []
-    same = 0
-    for path in sorted(src.rglob("*")):
-        if path.is_symlink() or not path.is_file():
-            continue
-        rel = path.relative_to(src)
-        if not _importable(rel):
-            continue
-        dest = vault / rel
-        if dest.is_file():
-            if dest.read_bytes() == path.read_bytes():
-                same += 1
-                continue
-            keep = backup / rel
-            keep.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(dest, keep)
-            replaced.append(rel.as_posix())
-        else:
-            copied.append(rel.as_posix())
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(path, dest)
-    code, out = cli(["sync"])
-    return {"source": str(src), "copied": copied, "replaced": replaced, "unchanged": same,
-            "backup": str(backup) if replaced else "", "sync_ok": code == 0, "sync": out[-2000:]}
-
-
 # ------------------------------------------------------------------------------------------- the Memory page
 # Read-side helpers for the app's Obsidian-like Memory page. Reading goes straight to the Markdown files; writing goes
 # through beyin's note-edit (its writer lock, the sha256 check against a parallel edit, the index update).

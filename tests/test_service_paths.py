@@ -54,29 +54,6 @@ def boom(*a, **kw):
     raise RuntimeError("boom")
 
 
-# ------------------------------------------------------------------ calendar
-def test_calendar_followups_without_a_connected_calendar_adds_nothing(monkeypatch):
-    from alice.connect import manifest
-
-    monkeypatch.setattr(manifest, "discover", lambda cfg: ({},))
-    assert service.calendar_followups(None, None) == 0
-
-
-def test_calendar_followups_skips_an_event_with_an_unreadable_date(monkeypatch):
-    from alice.connect import manifest, runner
-
-    m = SimpleNamespace(actions={"upcoming": "list"})
-    monkeypatch.setattr(manifest, "discover", lambda cfg: ({"google_calendar": m},))
-    monkeypatch.setattr(runner, "ready", lambda m: (True, ""))
-    monkeypatch.setattr(runner, "call", lambda *a, **k: {"items": [
-        {"summary": "Final sınavı", "start": {"date": "next friday"}},
-        {"summary": "Final exam", "start": {"date": "2026-12-14"}}]})
-    added = []
-    mem = SimpleNamespace(add_followup=lambda text, due, kind: added.append((text, kind)))
-    assert service.calendar_followups(mem, None) == 1
-    assert added == [("Ask how 'Final exam' on the calendar (14.12) went.", "ask")]
-
-
 # ------------------------------------------------------------------ tick
 def test_tick_survives_a_monitor_whose_failure_cannot_even_be_logged(tmp_path):
     class Broken:
@@ -154,12 +131,11 @@ def test_maybe_memory_starts_one_job_at_a_time(tmp_path, monkeypatch):
 
 
 
-def test_memory_job_without_memory_does_nothing(tmp_path):
+def test_memory_job_with_nothing_to_report_does_nothing(tmp_path):
     core, _ = make_core(tmp_path)
-    core._memory = lambda: None
-    core._send_reminders = boom
     core._health_report = lambda: None  # runs the real doctor: its result depends on the machine, not on memory
-    core._night = lambda mem: None  # the night report runs between 03:00 and 07:00: the test failed at those hours
+    core._night = lambda: None  # the night report runs between 03:00 and 07:00: the test failed at those hours
+    core._weekly = lambda: None  # Sunday evening it would write the week's summary
     core.memory_job()
     assert titles(core) == []
 
@@ -188,28 +164,16 @@ def test_latency_mail_and_health_reports(tmp_path, monkeypatch):
     assert sent[-1].title == "Disk almost full" and sent[-1].severity == "warn"
 
 
-def test_weekly_and_mail_dates_send_through_the_notifier(tmp_path, monkeypatch):
-    from alice.extras import mailwatch, weekly
-    from alice.tools import gmail
+def test_weekly_sends_through_the_notifier_without_the_old_memory(tmp_path, monkeypatch):
+    from alice.extras import weekly
 
     core, sent = make_core(tmp_path)
     core._router = "router"
-    monkeypatch.setattr(weekly, "maybe_send", lambda store, mem, router, send: send("Your week", router))
-    core._weekly("mem")
+    seen = []
+    monkeypatch.setattr(weekly, "maybe_send", lambda store, mem, router, send: seen.append(mem) or send("Your week", router))
+    core._weekly()
+    assert seen == [None]  # the old memory engine is retired (#1262): the summary is made from flights, apps, modes
     assert (sent[-1].title, sent[-1].body, sent[-1].emotion) == ("Your week", "router", "cheerful")
-
-    scans = []
-    monkeypatch.setattr(mailwatch, "scan", lambda cfg, router, mem, notify: scans.append(mem) or notify("Dates", "2"))
-    monkeypatch.setattr(gmail, "accounts", lambda: [])
-    core._mail_dates("mem")
-    assert scans == []
-    monkeypatch.setattr(gmail, "accounts", lambda: ["me@example.com"])
-    core.cfg.data["gmail"] = {"extract_dates": False}
-    core._mail_dates("mem")
-    assert scans == []
-    core.cfg.data["gmail"] = {}
-    core._mail_dates("mem")
-    assert scans == ["mem"] and sent[-1].title == "Dates"
 
 
 def test_processes_merges_every_monitor(tmp_path):

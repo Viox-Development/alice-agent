@@ -325,30 +325,6 @@ def test_a_vault_note_written_through_the_shell_reminds_like_claude_code(vault, 
     assert not list(kasa.state_dir().rglob("*.jsonl")), "the turn's transcript is not kept"
 
 
-def test_import_brings_only_the_persons_notes(vault, tmp_path):
-    src = tmp_path / "eski-kasa"
-    (src / "notes" / "kisiler").mkdir(parents=True)
-    (src / "notes" / "kisiler" / "efe.md").write_text("# Efe\n", encoding="utf-8")
-    (src / "🔮 850-Companion").mkdir()
-    (src / "🔮 850-Companion" / "Core.md").write_text("# Benim Core\n", encoding="utf-8")
-    for junk in (".claude/scripts/x.py", ".obsidian/app.json", "receipts/r.md", "daily/v3/2026.md", "AGENTS.md"):
-        (src / junk).parent.mkdir(parents=True, exist_ok=True)
-        (src / junk).write_text("x", encoding="utf-8")
-    old_core = (vault / "🔮 850-Companion" / "Core.md").read_text(encoding="utf-8")
-    r = kasa.import_vault(src)
-    assert "notes/kisiler/efe.md" in r["copied"]
-    assert r["replaced"] == ["🔮 850-Companion/Core.md"]
-    assert (vault / "🔮 850-Companion" / "Core.md").read_text(encoding="utf-8") == "# Benim Core\n"
-    assert (Path(r["backup"]) / "🔮 850-Companion" / "Core.md").read_text(encoding="utf-8") == old_core
-    assert not (vault / "receipts" / "r.md").exists() and not (vault / "daily" / "v3" / "2026.md").exists()
-    assert (vault / "AGENTS.md").read_text(encoding="utf-8") != "x"
-    assert r["sync_ok"], r["sync"]
-    again = kasa.import_vault(src)  # a second import changes nothing
-    assert again["copied"] == [] and again["replaced"] == []
-    with pytest.raises(ValueError):
-        kasa.import_vault(vault)
-
-
 def test_memory_page_reads_links_searches_and_saves(vault):
     (vault / "notes").mkdir(exist_ok=True)
     a = vault / "notes" / "sayfa-a.md"

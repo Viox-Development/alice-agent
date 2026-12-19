@@ -220,16 +220,18 @@ def test_morning_info_ignores_bad_health_file(morning_sources):
 
 
 # --------------------------------------------------------------------------------- briefing and compose
-def test_briefing_without_memory(monkeypatch):
+def test_briefing_has_calendar_and_mail_only(monkeypatch):
     monkeypatch.setattr(presence, "today_events", lambda c, n: [])
     monkeypatch.setattr(presence, "unread_mail", lambda c: ["okul: proje"])
-    b = presence.briefing(None, None, 7200, datetime(2026, 10, 22, 20))
-    assert b["followups"] == [] and b["greeting"] == "Good evening" and b["away"] == "about 2 hours"
+    b = presence.briefing(None, 7200, datetime(2026, 10, 22, 20))
+    assert "followups" not in b  # the old memory engine's follow-ups are gone (#1262)
+    assert b["greeting"] == "Good evening" and b["away"] == "about 2 hours"
     assert presence.has_news(b)
+    assert not presence.has_news({**b, "mail": []})
 
 
 def base(**kw):
-    return {"greeting": "Good morning", "away": "about 8 hours", "followups": [], "events": [], "mail": [], **kw}
+    return {"greeting": "Good morning", "away": "about 8 hours", "events": [], "mail": [], **kw}
 
 
 class Router:
@@ -246,17 +248,17 @@ class Router:
 def test_compose_morning_prompt_gets_more_room():
     r = Router("Günaydın, bugün kar var.")
     morning = {"weather": "karlı", "program": "", "notes": ["fatura", "kargo"], "health": ""}
-    assert presence.compose(base(morning=morning), None, r) == "Günaydın, bugün kar var."
+    assert presence.compose(base(morning=morning), r) == "Günaydın, bugün kar var."
     prompt, kw = r.calls[0]
     assert kw["max_tokens"] == 380 and "fatura; kargo" in prompt and "Today's schedule: (none)" in prompt
     r2 = Router("Merhaba")
-    presence.compose(base(), None, r2)
+    presence.compose(base(), r2)
     assert r2.calls[0][1]["max_tokens"] == 220 and "first welcome of the day" not in r2.calls[0][0]
 
 
 @pytest.mark.parametrize("router", [Router("   "), Router(error=RuntimeError("model yok"))])
 def test_compose_falls_back_without_model_answer(router):
-    text = presence.compose(base(mail=["a", "b"], morning={"weather": "Ankara: karlı"}), None, router)
+    text = presence.compose(base(mail=["a", "b"], morning={"weather": "Ankara: karlı"}), router)
     assert text.startswith("Good morning") and "Ankara: karlı." in text and "2" in text
 
 
@@ -338,18 +340,14 @@ def test_greet_counts_even_if_state_file_cannot_be_written(tmp_path):
 
 
 
-def test_after_swallows_memory_and_voice_errors():
-    class Mem:
-        def record(self, *a):
-            raise RuntimeError("hafıza kapalı")
-
+def test_after_swallows_voice_errors():
     voice = SimpleNamespace(
         speaker=SimpleNamespace(wait=lambda t: (_ for _ in ()).throw(RuntimeError("ses yok"))), follow_up=5.0
     )
     g = Greeter(cfg(), lambda n: True)
     g.voice = voice
-    g._after(Mem(), base(), "Merhaba")  # nothing escapes
+    g._after()  # nothing escapes
 
 
-def test_after_without_memory_or_voice():
-    Greeter(cfg(), lambda n: True)._after(None, base(), "Merhaba")
+def test_after_without_voice():
+    Greeter(cfg(), lambda n: True)._after()
