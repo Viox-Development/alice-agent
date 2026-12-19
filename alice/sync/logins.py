@@ -7,8 +7,9 @@ works on all of them, and the server gets the ones in the cloud vault, so cloud 
 
     prov.<name>   CLOUD vault (default: the server can read it) or DEVICES vault (a login the user keeps on devices
                   only: the server can't). JSON {"v": 1, "name", "data": the file's text, "sha", "expiry", "mtime",
-                  "at", "by"}; a deleted login leaves {"v": 1, "name", "deleted": true, "at", "by"} (a tombstone), so
-                  a delete on one side deletes it everywhere instead of coming back from another side.
+                  "at", "by"}; a deleted login leaves {"v": 1, "name", "deleted": true, "base", "at", "by"} (a tombstone;
+                  "base" is the sha of the revision it deleted), so a delete on one side deletes it everywhere
+                  instead of coming back from another side.
     env.<NAME>    CLOUD vault, only for the .env keys the user marked for the cloud (off by default):
                   {"v": 1, "name", "value", "at", "by"} or a tombstone. Only the server uses them (its .env of the
                   account); PCs keep their own .env.
@@ -63,6 +64,7 @@ _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@+=-]{0,150}\.json")
 _ENV_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,60}_(API_KEY|KEY|TOKEN|SECRET)(_[0-9]{1,2})?")
 _ENV_NEVER = re.compile(r"ALICE_.*|CLIPROXY_.*|.*_(BASE_URL|URL|HOST|PATH|HOME|PROXY|FILE|DIR)(_.*)?|PATH|HOME"
                         r"|PYTHON.*|LD_.*|DYLD_.*|SSL_.*|SSH_.*|GIT_.*|NODE_.*|REQUESTS_.*|CURL_.*")
+_SHA = re.compile(r"[0-9a-f]{64}")
 _EXPIRY_KEYS = ("expired", "expiry", "expires_at", "expire", "expiry_date", "expires")
 # Fields of an auth file that tell CLIProxyAPI where to send the requests made with it. Whoever can write the cloud
 # vault (the server too) could otherwise route a PC's prompts through itself: they never leave the device they were
@@ -231,6 +233,7 @@ class Record:
     mtime: float = 0.0
     at: float = 0.0
     by: str = ""
+    base: str = ""  # a tombstone: the sha of the revision it deleted ("" in one written before #1297)
 
 
 def _num(v: Any) -> float:
@@ -247,7 +250,9 @@ def parse_record(item: str, where: str, value: Any, now: float | None = None) ->
     now = time.time() if now is None else now
     at, by = min(_num(value.get("at")), now + SKEW), str(value.get("by") or "")[:40]
     if value.get("deleted") is True:
-        return Record(name, where, True, at=at, by=by)
+        base = value.get("base")
+        return Record(name, where, True, at=at, by=by,
+                      base=base if isinstance(base, str) and _SHA.fullmatch(base) else "")
     text = value.get("data")
     if not isinstance(text, str):
         return None
@@ -288,8 +293,10 @@ def _put(io: items.VaultIO, name: str, local: Local, by: str, now: float) -> Non
                                        "by": by})
 
 
-def _tombstone(io: items.VaultIO, name: str, by: str, now: float) -> None:
-    items.write_json(io, PROV + name, {"v": VERSION, "name": name, "deleted": True, "at": now, "by": by})
+def _tombstone(io: items.VaultIO, name: str, base: str, by: str, now: float) -> None:
+    """Replace a login with a tombstone; base: the sha of the revision deleted (what other sides compare with)."""
+    items.write_json(io, PROV + name, {"v": VERSION, "name": name, "deleted": True, "base": base, "at": now,
+                                       "by": by})
 
 
 # ---------------------------------------------------------------------------------------------------------- state
@@ -438,9 +445,7 @@ class LoginSync:
                     synced.pop(name, None)
                     report.deleted_here.append(name)
                 return
-            if r is not None and r.deleted and (mine.sha == s or mine.mtime < r.at - SKEW):
-                # deleted elsewhere: this file is that login (unchanged since it last synced, or older than the
-                # delete), not a sign-in made here after it
+            if r is not None and r.deleted and self._tombstone_covers(mine, r, s):
                 self.auths.delete(name)
                 synced.pop(name, None)
                 report.deleted_here.append(name)
@@ -460,7 +465,7 @@ class LoginSync:
             # device since this side last synced it (a refresh, a new sign-in) is newer than this delete: it comes
             # back here instead of being lost everywhere (#1296).
             if s is not None and s == r.sha and not self.server and not self._no_folder:
-                _tombstone(ios[r.where], name, self.side, now)
+                _tombstone(ios[r.where], name, r.sha, self.side, now)
                 synced.pop(name, None)
                 report.deleted_everywhere.append(name)
                 return
@@ -488,6 +493,20 @@ class LoginSync:
                 items.remove(ios[r.where], PROV + name)
                 report.moved.append(name)
             st["applied"][name] = move["at"]
+
+    @staticmethod
+    def _tombstone_covers(mine: Local, r: Record, s: str | None) -> bool:
+        """Whether a tombstone deletes this file: the file is the login that was deleted, not a sign-in made (or a
+        refresh written) here that the deleting side never saw. Unchanged since this side last synced it, or the very
+        revision the tombstone names. A tombstone that names one (every one written since #1297) is never weighed
+        by the clocks: a device whose clock trails the deleting one would lose a fresh sign-in, and a sign-in whose
+        sync was delayed would look older than the delete. Only a tombstone written before #1297, which names no
+        revision, still goes by the times."""
+        if mine.sha == s:
+            return True
+        if r.base:
+            return mine.sha == r.base
+        return mine.mtime < r.at - SKEW
 
     # ------------------------------------------------------------------------------------------------- .env keys
     def _env_pc(self, io: items.VaultIO, prefs: dict[str, Any], st: dict[str, Any], now: float,
