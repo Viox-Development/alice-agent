@@ -24,12 +24,12 @@ def test_odd_cache_reads_as_empty(cache, data):
     assert pj.load() == (0.0, [])
 
 
-def test_brief_survives_an_odd_cache(cache, monkeypatch):
+def test_names_survive_an_odd_cache(cache, monkeypatch):
     cache.write_text("[]", encoding="utf-8")
     monkeypatch.setattr(pj, "enabled", lambda cfg=None: True)
     monkeypatch.setattr(pj, "_refreshing", threading.Event())  # own flag, so the unstarted refresh can't leak
     monkeypatch.setattr(pj.threading, "Thread", lambda **kw: type("T", (), {"start": lambda self: None})())
-    assert pj.brief() == ""
+    assert pj.names() == []
 
 
 def test_good_cache_still_loads(cache):

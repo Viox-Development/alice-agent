@@ -183,23 +183,18 @@ def test_a_signal_source_that_fails_does_not_stop_the_others(tmp_path):
         def events_after(self, after, limit=200):
             raise RuntimeError("database is locked")
 
+    class W:
+        key, status, sha, finished = "o/r#5", "ci red", "def", False
+
+    k, clock = make(tmp_path, store=Bad(), prs=lambda: [W()])
+    sig = k.signals(clock.t, {"event_id": 3, "prs": {"o/r#5": "watching|abc"}})
+    assert [x.text for x in sig] == ["Watched PR o/r#5 changed: ci red"]
+
     def broken_prs():
         raise RuntimeError("prwatch.json unreadable")
 
-    class F:
-        text, kind = "Ask how the exam went", "ask"
-
-    class Mem:
-        def due_followups(self, now):
-            return [F()]
-
-        def followups(self):
-            raise RuntimeError("db locked")
-
-    k, clock = make(tmp_path, store=Bad(), prs=broken_prs, memory=lambda: Mem())
-    sig = k.signals(clock.t, {"event_id": 3})
-    assert [x.text for x in sig] == ["Follow-up due [ask]: Ask how the exam went"]
-    assert k.signals(clock.t, {"event_id": 3, "seen": {sig[0].key: clock.t}}) == []
+    k, clock = make(tmp_path, store=Bad(), prs=broken_prs)
+    assert k.signals(clock.t, {"event_id": 3}) == []  # every source failed: no signal, no exception
 
 
 # ------------------------------------------------------------------------------------------- gates
@@ -362,23 +357,15 @@ def test_context_without_anything_and_with_failing_parts(tmp_path, monkeypatch):
     assert k2.context(clock.t, {}) == "User: at the computer\n\nMode: game"
 
 
-def test_context_shows_watched_prs_and_coming_follow_ups(tmp_path, monkeypatch):
+def test_context_shows_watched_prs(tmp_path, monkeypatch):
     from alice import prwatch
-
-    class F:
-        def __init__(self, text, due):
-            self.text, self.due = text, due
-
-    class Mem:
-        def followups(self):
-            return [F("Dentist", noon() + 3600), F("Later", noon() + 9 * 86400)]
 
     monkeypatch.setattr(prwatch, "store_path", lambda: tmp_path)  # exists
     monkeypatch.setattr(prwatch, "load", lambda: ["o/r#5"])
     monkeypatch.setattr(prwatch, "describe", lambda: "o/r#5 [F] CI green")
-    k, clock = make(tmp_path, memory=lambda: Mem())
+    k, clock = make(tmp_path)
     text = k.context(clock.t, {})
-    assert "o/r#5 [F] CI green" in text and "Dentist" in text and "Later" not in text
+    assert "o/r#5 [F] CI green" in text and "Coming up" not in text  # no follow-ups since the old memory (#1262)
 
 
 # ------------------------------------------------------------------------------------------- tools

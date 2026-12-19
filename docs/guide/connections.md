@@ -26,7 +26,7 @@ Built in:
 | `youtube_api` | `YOUTUBE_API_KEY` | video/channel search, views and likes, channel info, comments |
 | `discord` | `DISCORD_BOT_TOKEN` | servers, channels, recent messages, sending messages (as a bot) |
 | `spotify` | OAuth2 + `SPOTIFY_CLIENT_ID` | the current track, play/pause/next/previous, volume, search, choosing a device, playlists |
-| `google_calendar` | OAuth2 + `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | upcoming events, search, adding in plain language ("Friday 15:00 dentist"), deleting, listing calendars. When connected, the core turns events like exams, matches and appointments into follow-ups: the next day ALICE asks how it went |
+| `google_calendar` | OAuth2 + `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | upcoming events, search, adding in plain language ("Friday 15:00 dentist"), deleting, listing calendars. When connected, the welcome back names the rest of today's events |
 | `google_workspace` | the same Google client | Google Drive (find and read files), Docs (create, add text) and Sheets (create, read, add rows, change cells) with the same Google sign-in |
 
 Gmail is not a definition file but its own tool: each account is signed in with `alice connect gmail --account

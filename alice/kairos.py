@@ -3,8 +3,8 @@
 How a wake-up is decided (every rule here is code, not something the model is asked to remember):
 
 * **Two clocks.** The core calls ``Kairos.tick()`` every few seconds. A *check* runs every ``check_minutes``: it
-  costs no model call and only looks for new signals (new warning/critical core events, a change on a watched PR, a
-  follow-up whose day has come). A *sweep* is a model run; it happens when a check found something new, when the
+  costs no model call and only looks for new signals (new warning/critical core events, a change on a watched PR).
+  A *sweep* is a model run; it happens when a check found something new, when the
   sweep time the model picked last time has come, or when the user presses "Wake now".
 * **Read-only by construction.** The sweep agent gets its own short list of reading tools (``allowed_tools``) and
   a permission layer (``KairosPermissions``) that denies every call that is not a read of one of them. Config cannot
@@ -352,14 +352,13 @@ def _watched_prs() -> list[Any]:
 class Kairos:
     """Core calls tick() on its turn; when the time comes, it starts a sweep in the background."""
 
-    def __init__(self, cfg: Any, store: Any = None, memory: Callable[[], Any] = lambda: None,
-                 policy: Callable[[], Any] = lambda: None, idle: Callable[[], float | None] | None = None,
+    def __init__(self, cfg: Any, store: Any = None, policy: Callable[[], Any] = lambda: None,
+                 idle: Callable[[], float | None] | None = None,
                  runner: Callable[[str, dict[str, Any]], Outcome] | None = None,
                  clock: Callable[[], float] = time.time, path: Path | None = None,
                  prwatch: Callable[[], list[Any]] = _watched_prs):
         self.cfg = cfg
         self.store = store
-        self.memory = memory
         self.policy = policy
         if idle is None:
             from alice.presence import idle_seconds
@@ -481,13 +480,6 @@ class Kairos:
             st["prs"] = prs
         except Exception:  # noqa: BLE001
             pass
-        mem = self.memory()
-        if mem is not None:
-            try:
-                found += [Signal(_key("followup", f.text), f"Follow-up due [{f.kind}]: {f.text}")
-                          for f in mem.due_followups(now)[:8]]
-            except Exception:  # noqa: BLE001
-                pass
         seen = st.get("seen") or {}
         return [x for x in found if x.key not in seen]
 
@@ -522,14 +514,6 @@ class Kairos:
                 rows.append("Watched PRs (the PR watch reports their failures itself):\n" + prwatch.describe()[:1200])
         except Exception:  # noqa: BLE001
             pass
-        mem = self.memory()
-        if mem is not None:
-            try:
-                soon = [f for f in mem.followups() if f.due and now < f.due <= now + 2 * 86400]
-                if soon:
-                    rows.append("Coming up (2 days):\n" + "\n".join(f"- {_fmt_ts(f.due)} {f.text}" for f in soon[:8]))
-            except Exception:  # noqa: BLE001
-                pass
         sent = sorted((st.get("sent") or {}).items(), key=lambda kv: kv[1])[-10:]
         if sent:
             rows.append("Your earlier notifications (key):\n" + "\n".join(f"- {_fmt_ts(ts)} {k}" for k, ts in sent))

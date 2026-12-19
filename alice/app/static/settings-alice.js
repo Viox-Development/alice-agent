@@ -432,7 +432,7 @@ SX_DRAW.voice = async () => {
   sxSection(page, _("Voiceprint"), _("With your voice enrolled, ALICE answers \"Alice\" only when you say it.")).appendChild(sxEnroll());
   const greet = sxSection(page, _("Spoken welcome"));
   greet.append(
-    sxLine(_("Welcome back"), _("After a long absence, a short spoken briefing with follow-ups, calendar and email"), sxOnOff(vals, "greeting", "enabled", _("Welcome back"))),
+    sxLine(_("Welcome back"), _("After a long absence, a short spoken briefing with the rest of today's calendar and important unread email"), sxOnOff(vals, "greeting", "enabled", _("Welcome back"))),
     sxLine(_("Time away"), _("Coming back after this many minutes away counts as a return"),
       sxOwn(vals, "greeting", "away_minutes", _("Time away"), [["60", "60"], ["90", "90"], ["120", "120"], ["180", "180"]], 90, 5, 1440), { stack: true }),
     sxLine(_("No welcome during"), _("Hours when it stays quiet, like 00:30-07:00; empty for none"), sxHours(vals, "greeting", "quiet_hours", _("No welcome during"))));

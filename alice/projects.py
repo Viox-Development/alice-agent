@@ -5,8 +5,8 @@ ALICE did not know which folder was meant when the user said "Unity projemi aç"
 ("how many commits are in the ALICE repo"). This module shallowly scans the known places in the home folder
 (Masaüstü/Desktop, Belgeler/Documents, GitHub, source/repos, Unity...) and the top folders of other drives on
 Windows; it recognizes a project from markers such as .git, Unity (Assets + ProjectSettings), pyproject/package.json
-or .sln. Cards are kept in ~/.alice/projects.json and refreshed in the background every 12 hours. The most recently
-worked-on ones enter the system prompt; details come from the `projects` tool.
+or .sln. Cards are kept in ~/.alice/projects.json and refreshed in the background every 12 hours. Details come from
+the `projects` tool, and the names help speech recognition (names()).
 
 config.toml:
   [projects]
@@ -334,16 +334,6 @@ def find(query: str, projects: list[Project]) -> list[Project]:
             scored.append((score, p.active, p))
     scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
     return [p for *_, p in scored]
-
-
-def brief(cfg=None, n: int = 8) -> str:
-    """Short list that goes into the system prompt: the n most recently worked-on projects."""
-    projects = get(cfg)[:n]
-    if not projects:
-        return ""
-    return ("# User's projects\nProjects found on this computer, most recently active first. When the user says "
-            "\"projem\", \"oyunum\", \"repo\" or names one, it is probably one of these; use the projects tool for "
-            "details (recent commits, files).\n" + "\n".join(f"- {p.line()}" for p in projects))
 
 
 def names(cfg=None, n: int = 20) -> list[str]:

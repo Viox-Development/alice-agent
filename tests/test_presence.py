@@ -63,7 +63,7 @@ def test_morning_summary_on_startup_once_per_day(tmp_path):
     assert not mk(9).tick()  # ALICE restarted: does not say it again the same day (stored in the file)
     assert not Greeter(cfg(), lambda n: True, idle=lambda: 5.0, clock=lambda: datetime(2026, 10, 23, 15),
                        morning=lambda c, n: info, state_path=st).tick()  # afternoon start: no morning summary
-    b = compose({"greeting": "Günaydın", "away": "", "followups": [], "events": [], "mail": [], "morning": info})
+    b = compose({"greeting": "Günaydın", "away": "", "events": [], "mail": [], "morning": info})
     assert "yağmurlu" in b
 
 

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sys
 import traceback
 import threading
@@ -35,42 +34,6 @@ from alice.i18n import _, pick
 
 # Display names (English keys, translated with _() where shown).
 MODE_NAMES = {"normal": "Normal", "dev": "Development", "flight": "Flight", "quiet": "Quiet"}
-
-
-# When an event containing these words ends, ALICE asks "how did it go?" (not for every meeting).
-CALENDAR_ASK = re.compile(r"sınav|sinav|vize|final|quiz|maç|mac\b|mülakat|mulakat|görüşme|randevu|doktor|dişçi|"
-                          r"hastane|sunum|yarışma|turnuva|uçuş|seyahat|tatil|konser|exam|interview|match|trip|flight",
-                          re.I)
-
-
-def calendar_followups(mem, cfg, now: datetime | None = None, client: Any = None) -> int:
-    """If Google Calendar is connected, turn the important events of the next two days into follow-ups:
-    ALICE asks about them the next day."""
-    from datetime import timedelta
-
-    from alice.connect import runner
-    from alice.connect.manifest import discover
-
-    m = discover(cfg)[0].get("google_calendar")
-    if m is None or not runner.ready(m)[0] or "upcoming" not in m.actions:
-        return 0
-    now = (now or datetime.now()).astimezone()
-    data = runner.call(m, m.actions["upcoming"], {"timeMin": now.isoformat(), "timeMax": (now + timedelta(days=2))
-                       .isoformat(), "maxResults": 20}, client=client, cache=False)
-    added = 0
-    for ev in (runner.pick(data, "items") or [])[:15]:
-        title = str(ev.get("summary") or "")
-        start = (ev.get("start") or {}).get("dateTime") or (ev.get("start") or {}).get("date") or ""
-        if not title or not start or not CALENDAR_ASK.search(title):
-            continue
-        try:
-            day = datetime.fromisoformat(start.replace("Z", "+00:00")).date()
-        except ValueError:
-            continue
-        due = datetime.combine(day + timedelta(days=1), datetime.min.time()).replace(hour=9).timestamp()
-        mem.add_followup(f"Ask how '{title}' on the calendar ({day:%d.%m}) went.", due, "ask")
-        added += 1
-    return added
 
 
 def state_path() -> Path:
@@ -245,8 +208,8 @@ class Core:
         self.restart_pending = False
         self.restart = restart or self._restart_process
         self.busy_hook: Callable[[], bool] | None = None  # is a chat running in the app attached to the core?
-        # Memory job: summarize finished conversations and report reminders due today
-        # (every 10 min, in the background).
+        # Background job: mail, health report, weekly summary, night cycle, memory care, anticipation (every 10 min,
+        # in the background).
         self.memory_every = float(c.get("memory_every_minutes", 10)) * 60
         self._last_memory = time.monotonic()
         self._memory_thread: threading.Thread | None = None
@@ -262,11 +225,11 @@ class Core:
         # Welcome back after a long absence (alice/presence.py); greeter.voice is attached when voice starts.
         from alice.presence import Greeter
 
-        self.greeter = Greeter(cfg, self.notifier.send, memory=self._memory, router=self.router)
+        self.greeter = Greeter(cfg, self.notifier.send, router=self.router)
         # Background watch (alice/kairos.py): wakes up at intervals it chooses itself and keeps an eye on the state.
         from alice.kairos import Kairos
 
-        self.kairos = Kairos(cfg, self.store, memory=self._memory, policy=lambda: self.modes.policy)
+        self.kairos = Kairos(cfg, self.store, policy=lambda: self.modes.policy)
 
     # ------------------------------------------------------------------ tick
     def tick(self, now: float | None = None) -> None:
@@ -501,26 +464,14 @@ class Core:
             self._router = Router(self.cfg, background=True)
         return self._router
 
-    def _memory(self):
-        """The old memory engine (alice.memory) is retired: ALICE's memory is the beyin vault (alice.kasa), which
-        keeps itself; its follow-ups, digests and Dream no longer run."""
-        return None
-
     def memory_job(self) -> None:
-        """Conversations are summarized even while the app is closed; "remind" follow-ups become notifications when
-        their day comes (each one once; ALICE also reminds in the chat, and it stays in the profile).
+        """The core's background steps, even while the app is closed. The old memory engine (alice.memory), with its
+        conversation digests, Dream, follow-ups and their reminders, is retired: ALICE's memory is the beyin vault
+        (alice.kasa), which the "memory care" step tidies (#1262).
 
         The steps are independent: because the calendar returned a 404, no reminder or e-mail notification had gone
         out for two weeks. The same error is not written to the log every hour; it is written once a day."""
-        mem = self._memory()
         steps: list[tuple[str, Callable[[], Any]]] = []
-        if mem is not None:
-            steps += [
-                (_("reminders"), lambda: self._send_reminders(mem)),  # the most important first
-                (_("conversation digest"), mem.digest),
-                (_("memory Dream"), mem.maybe_dream),  # daily, once enough conversation has built up
-                (_("calendar follow-ups"), lambda: calendar_followups(mem, self.cfg)),
-            ]
         cloud = self.cloud
         if not cloud:
             steps.append((_("voice mode latency report"), self._latency_report))
@@ -528,13 +479,8 @@ class Core:
             (_("important e-mails"), self._important_mail),
             (_("health report"), self._health_report),
         ]
-        if mem is not None:
-            steps += [
-                (_("weekly summary"), lambda: self._weekly(mem)),
-                (_("e-mail dates"), lambda: self._mail_dates(mem)),
-            ]
-        if not cloud:
-            steps.append((_("night cycle"), lambda: self._night(mem)))
+        if not cloud:  # the week on this PC: flights, the programs used and the modes (it never needed the old memory)
+            steps += [(_("weekly summary"), self._weekly), (_("night cycle"), self._night)]
         steps.append((_("memory care"), self._kasa_care))
         if not cloud:  # game prep and the spoken morning prep are for the PC
             steps += [
@@ -572,16 +518,6 @@ class Core:
 
         self._prwatch_thread = threading.Thread(target=work, daemon=True, name="alice-prwatch")
         self._prwatch_thread.start()
-
-    def _send_reminders(self, mem) -> None:
-        sent = set(json.loads(mem._meta("reminded") or "[]"))
-        now = time.time()
-        due = [f for f in mem.due_followups(now) if f.kind == "remind" and f.id not in sent and (f.due or 0) <= now]
-        for f in due:
-            self.notifier.send(Notification(_("Reminder"), f.text, "info", "memory", kind="info"))
-            sent.add(f.id)
-        if due:
-            mem._meta("reminded", json.dumps(sorted(sent)[-200:]))
 
     def _latency_report(self) -> None:
         from alice.voice import latency
@@ -643,10 +579,10 @@ class Core:
 
         health_report.report(self.cfg, self.store, send)
 
-    def _weekly(self, mem) -> None:
+    def _weekly(self) -> None:
         from alice.extras import weekly
 
-        weekly.maybe_send(self.store, mem, self.router(), lambda t, b: self.notifier.send(
+        weekly.maybe_send(self.store, None, self.router(), lambda t, b: self.notifier.send(
             Notification(t, b, "info", "memory", kind="info", emotion="cheerful")))
 
     def _kasa_care(self) -> None:
@@ -673,23 +609,14 @@ class Core:
         self._care_thread = threading.Thread(target=go, name="kasa-care", daemon=True)
         self._care_thread.start()
 
-    def _night(self, mem) -> None:
+    def _night(self) -> None:
         """At night, read its own records, find problems and connections, and ask in the morning (alice/night.py)."""
         if not (self.cfg.data.get("night", {}) or {}).get("enabled", True):
             return
         from alice import night
 
-        night.maybe_run(self.store, mem)
+        night.maybe_run(self.store, None)
         night.maybe_tell(lambda t, b: self.notifier.send(Notification(t, b, "info", "night", kind="info")))
-
-    def _mail_dates(self, mem) -> None:
-        from alice.extras import mailwatch
-        from alice.tools import gmail
-
-        if not gmail.accounts() or not ((self.cfg.data.get("gmail") or {}).get("extract_dates", True)):
-            return
-        mailwatch.scan(self.cfg, self.router(), mem, lambda t, b: self.notifier.send(
-            Notification(t, b, "info", "mail", kind="info")))
 
     def _step_error(self, name: str, e: Exception) -> None:
         key = "|".join((name, type(e).__name__, str(e)[:80]))

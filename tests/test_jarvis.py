@@ -69,7 +69,7 @@ def test_projects_cache_brief_and_tool(tmp_path, monkeypatch, workdir):
     monkeypatch.setattr(projects, "enabled", lambda cfg=None: True)
     assert projects.get(None, background=False)[0].name == "discord-bot"
     assert projects.load()[0] > 0  # written to the cache
-    assert "discord-bot" in projects.brief(None) and "SkyFighter" in projects.names(None)
+    assert "discord-bot" in projects.names(None) and "SkyFighter" in projects.names(None)
     agent, _, _ = make_agent([], workdir)
     tool = Projects()
     assert "unity" in tool.run(agent.ctx, "info", query="skyfighter").text.lower()

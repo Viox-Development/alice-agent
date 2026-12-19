@@ -122,10 +122,10 @@ def test_core_runs_night_step(monkeypatch):
     monkeypatch.setattr(night, "maybe_run", lambda store, mem: calls.append("run"))
     monkeypatch.setattr(night, "maybe_tell", lambda send: calls.append("tell"))
     core = SimpleNamespace(cfg=SimpleNamespace(data={}), store=None, notifier=None)
-    service.Core._night(core, None)
+    service.Core._night(core)
     assert calls == ["run", "tell"]
     core.cfg.data = {"night": {"enabled": False}}
-    service.Core._night(core, None)
+    service.Core._night(core)
     assert calls == ["run", "tell"]
 
 

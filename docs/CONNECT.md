@@ -95,7 +95,7 @@ The model calls the tool with the `action` parameter: `steam(action="library", s
 | `youtube_api` | `YOUTUBE_API_KEY` | video/channel search, video statistics, comments |
 | `discord` | `DISCORD_BOT_TOKEN` | servers, channels, recent messages, sending messages (with a bot account) |
 | `spotify` | OAuth2 + `SPOTIFY_CLIENT_ID` | current track, search and play, pause, next/previous, volume, devices, playlists |
-| `google_calendar` | OAuth2 + `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | upcoming events, search, adding in natural language ("Cuma 15:00 dişçi", i.e. "Friday 3 pm dentist"), deleting, listing calendars. When connected, the core turns events in the next two days such as exams, matches or appointments into follow-ups; the next day ALICE asks how it went |
+| `google_calendar` | OAuth2 + `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | upcoming events, search, adding in natural language ("Cuma 15:00 dişçi", i.e. "Friday 3 pm dentist"), deleting, listing calendars. When connected, the welcome back names the rest of today's events |
 | `google_workspace` | OAuth2 + the same `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Drive search and reading files, creating a Google Doc and appending text, creating a spreadsheet and reading, appending or changing its cells (enable the Drive, Docs and Sheets APIs in the Google project) |
 
 The Google client ID and secret are set up once with `alice setup google` (or the Google section of Settings →

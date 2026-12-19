@@ -281,7 +281,7 @@ Reading, searching, drafting and sending mail in several accounts, new-mail noti
 | | |
 |---|---|
 | Docs | [guide/assistant.md](guide/assistant.md), [guide/connections.md](guide/connections.md) |
-| Code | [`alice/tools/gmail.py`](../alice/tools/gmail.py), [`alice/extras/mailwatch.py`](../alice/extras/mailwatch.py), [`alice/setup_google.py`](../alice/setup_google.py) |
+| Code | [`alice/tools/gmail.py`](../alice/tools/gmail.py), [`alice/setup_google.py`](../alice/setup_google.py) |
 | Config | [`[gmail]`](reference/config.md#gmail) |
 | Commands | `alice setup` |
 | Settings | Automations → Notifications |

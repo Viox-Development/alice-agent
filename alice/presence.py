@@ -2,15 +2,15 @@
 
 The core checks keyboard/mouse idle time on every turn. When returning after a long absence (default 90 min),
 if there is something to say, it gives a short spoken briefing:
-  * due follow-ups ("How was your math exam?"), reminders, unfinished work
   * remaining calendar for today (if Google Calendar is connected)
   * unread important emails (if Gmail is connected)
 If there is nothing to say, it just gives a short greeting on the first return; otherwise it stays silent.
 If the first greeting is before noon, it switches to the morning summary: weather, today's schedule ([brief] days), remaining notes from yesterday,
 and pending issues from the health report are also added. When the computer is turned on in the morning (core just started, absence
 could not be measured), this summary is also spoken once; the day it was spoken is kept in a file so ALICE does not repeat it even if restarted. The text is written quickly by the model with your
-personality (fallback sentence if no model). Then you can reply for a few seconds without saying "Hey Alice"; the conversation
-is also written to memory, and Live sees it in "previous conversation". If flight/game mode silences notifications, the greeting is also silenced.
+personality (fallback sentence if no model). Then you can reply for a few seconds without saying "Hey Alice". If flight/game
+mode silences notifications, the greeting is also silenced. (The follow-ups it used to ask about came from the old memory
+engine, retired for the beyin vault: #1262.)
 
 config.toml:
   [greeting]
@@ -192,31 +192,25 @@ def morning_info(cfg, now: datetime) -> dict[str, Any]:
     return out
 
 
-def briefing(mem, cfg, away: float, now: datetime, morning: dict[str, Any] | None = None) -> dict[str, Any]:
-    due = mem.due_followups(now.timestamp()) if mem is not None else []
-    return {"greeting": part_of_day(now), "away": _away_text(away), "followups": due,
-            "events": today_events(cfg, now), "mail": unread_mail(cfg), "morning": morning}
+def briefing(cfg, away: float, now: datetime, morning: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {"greeting": part_of_day(now), "away": _away_text(away), "events": today_events(cfg, now),
+            "mail": unread_mail(cfg), "morning": morning}
 
 
 def has_news(b: dict[str, Any]) -> bool:
-    return bool(b["followups"] or b["events"] or b["mail"])
+    return bool(b["events"] or b["mail"])
 
 
 COMPOSE_PROMPT = """The user is back at the computer (they were away for {away}). Welcome them by voice, short \
 and natural. Your personality is below; speak as that character. Rules: in the user's language, at most 3 short \
 sentences, no lists/markdown/emoji, write times as they are spoken ("at three"). Start with a greeting like \
-"{greeting}" (use their name if you know it). Ask about or remind them of the follow-ups naturally; if there are \
-several things, put the most important first and gather the rest in one sentence. If there is nothing to say, just \
-give a short greeting. Don't make anything up: use only what is below.
+"{greeting}". Mention the calendar and the emails naturally; if there are several things, put the most important \
+first and gather the rest in one sentence. If there is nothing to say, just give a short greeting. Don't make \
+anything up: use only what is below.
 
 Personality (summary):
 {persona}
 
-What is known about the user:
-{profile}
-
-Follow-ups (to ask about / to remind / unfinished):
-{followups}
 The rest of today's calendar:
 {events}
 Unread important emails:
@@ -224,15 +218,14 @@ Unread important emails:
 
 MORNING_PROMPT = """
 
-This is the first welcome of the day: give a short morning summary (at most 5 sentences). Order: weather (one sentence; say if an umbrella or a coat is needed), what is on today (schedule and calendar), then follow-ups and emails, last what is left from yesterday and ALICE's own problem.
+This is the first welcome of the day: give a short morning summary (at most 5 sentences). Order: weather (one sentence; say if an umbrella or a coat is needed), what is on today (schedule and calendar), then emails, last what is left from yesterday and ALICE's own problem.
 Weather: {weather}
 Today's schedule: {program}
 Notes left from yesterday: {notes}
 ALICE's own problem (health report): {health}"""
 
 
-def compose(b: dict[str, Any], mem=None, router=None) -> str:
-    fups = "\n".join(f"- ({f.kind}) {f.text}" for f in b["followups"]) or "(none)"
+def compose(b: dict[str, Any], router=None) -> str:
     events = "\n".join(f"- {e}" for e in b["events"]) or "(none)"
     mail = "\n".join(f"- {m}" for m in b["mail"]) or "(none)"
     mo = b.get("morning")
@@ -243,10 +236,8 @@ def compose(b: dict[str, Any], mem=None, router=None) -> str:
         try:
             from alice.config import personality_text
 
-            profile = mem.profile(chars=1200, recent=0) if mem is not None else ""
             prompt = COMPOSE_PROMPT.format(away=b["away"], greeting=b["greeting"], persona=personality_text()[:1500]
-                                           or "(default: calm, short, warm)", profile=profile[:1500] or "(none)",
-                                           followups=fups, events=events, mail=mail, morning=morning)
+                                           or "(default: calm, short, warm)", events=events, mail=mail, morning=morning)
             res = router.chat("fast", [{"role": "user", "content": prompt}], temperature=0.7,
                               max_tokens=380 if mo else 220)
             text = (res.message.get("content") or "").strip()
@@ -257,13 +248,6 @@ def compose(b: dict[str, Any], mem=None, router=None) -> str:
     parts = [_("{greeting}, welcome back.", greeting=b["greeting"])]
     if mo and mo.get("weather"):
         parts.append(mo["weather"] + ".")
-    # A reminder (from mail) is written for the user and can be read out. An "ask" or unfinished-work note is
-    # ALICE's own note to itself in the model's words ("Ask how ... went."), so the fallback only says one is there.
-    remind = [f for f in b["followups"] if f.kind == "remind"]
-    if remind:
-        parts.append(remind[0].text)
-    elif b["followups"]:
-        parts.append(_("There is something I wanted to ask you about."))
     if b["events"]:
         parts.append(_("You have {n} things on your calendar today, the first is {first}.", n=len(b["events"]), first=b["events"][0]))
     if b["mail"]:
@@ -275,13 +259,11 @@ def compose(b: dict[str, Any], mem=None, router=None) -> str:
 class Greeter:
     """tick() on every core turn; prepares and speaks greeting in the background upon return from long absence."""
 
-    def __init__(self, cfg, notify: Callable[[Any], bool], memory: Callable[[], Any] = lambda: None,
-                 router: Callable[[], Any] = lambda: None, idle: Callable[[], float | None] = idle_seconds,
+    def __init__(self, cfg, notify: Callable[[Any], bool], router: Callable[[], Any] = lambda: None, idle: Callable[[], float | None] = idle_seconds,
                  clock: Callable[[], datetime] = datetime.now,
                  morning: Callable[[Any, datetime], dict[str, Any]] = morning_info, state_path: Any = None):
         self.cfg = cfg
         self.notify = notify
-        self.memory = memory
         self.router = router
         self.idle = idle
         self.clock = clock
@@ -352,7 +334,8 @@ class Greeter:
             pass  # the greeting is still counted for this process
 
     def _greet_bg(self, away: float) -> None:
-        """Background greeting: do not let thread crash silently when memory is closed (core shutting down) or summary cannot be prepared; greeting is skipped this time."""
+        """Background greeting: do not let the thread crash silently when the core is shutting down or the summary cannot be
+        prepared; the greeting is skipped this time."""
         try:
             self.greet(away)
         except Exception:  # noqa: BLE001
@@ -363,7 +346,6 @@ class Greeter:
             return ""
         try:
             now = self.clock()
-            mem = self.memory()
             first_today = self.last_day != now.strftime("%Y-%m-%d")
             mo = None
             if first_today and now.hour < int(settings(self.cfg)["morning_until"]):
@@ -371,10 +353,10 @@ class Greeter:
                     mo = self.morning(self.cfg, now)
                 except Exception:  # noqa: BLE001 - greet even without morning extras
                     mo = None
-            b = briefing(mem, self.cfg, away, now, mo)
+            b = briefing(self.cfg, away, now, mo)
             if not has_news(b) and not first_today:
                 return ""
-            text = compose(b, mem, self.router())
+            text = compose(b, self.router())
             from alice.core.notify import Notification
 
             # The day is recorded before the greeting is shown: notify can take a while (it may be spoken), and an
@@ -386,20 +368,13 @@ class Greeter:
                 self._save_day(before)
                 return ""  # mode silenced: do not count, can be retried later
             self.last_greet = time.time()
-            self._after(mem, b, text)
+            self._after()
             return text
         finally:
             self._busy.release()
 
-    def _after(self, mem, b: dict[str, Any], text: str) -> None:
-        if mem is not None:
-            try:
-                mem.record("(came back to the computer)", text, "greeting")
-                for f in b["followups"]:
-                    if f.kind in ("ask", "remind"):
-                        mem.done_followup(f.id)  # asked; answer comes in conversation
-            except Exception:  # noqa: BLE001
-                pass
+    def _after(self) -> None:
+        """After the greeting: the user can answer for a few seconds without saying "Hey Alice"."""
         va = self.voice
         if va is not None:
             try:
