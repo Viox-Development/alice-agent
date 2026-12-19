@@ -2,7 +2,9 @@
 message, tap again) must not change where the message goes or lose text (#1285).
 
 The page code runs in Node with send() cut out of m.js, a request that answers only when the test says so, and small
-stand-ins for the rest."""
+stand-ins for the rest.
+
+#1286: only the draft that was sent is cleared; one typed while it went out stays."""
 
 from __future__ import annotations
 
@@ -87,3 +89,25 @@ out.open = S.sid;
     assert out["posts"][1] == ["/api/send", "N1", "first", "1"]
     assert out["queued"] == [["1", "N1", "first"]]
     assert out["open"] == "B"  # the chat the user opened stays open
+
+
+@needs_node
+def test_a_new_draft_typed_during_a_slow_send_stays(tmp_path):
+    out = _run(tmp_path, """
+ta.value = "first";
+const p = send(); await settle();
+S.sid = "B"; ta.value = "new draft";  // another chat, and the next message typed while the first is out
+answers[0]({ ok: false, unreachable: true }); await p;
+""")
+    assert out["queued"] == [["1", "A", "first"]]
+    assert out["left"] == "new draft"
+
+
+@needs_node
+def test_the_sent_draft_is_cleared(tmp_path):
+    out = _run(tmp_path, """
+ta.value = "first";
+const p = send(); await settle();
+answers[0]({ ok: true }); await p;
+""")
+    assert out["left"] == ""
