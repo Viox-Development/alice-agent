@@ -416,7 +416,15 @@ class SetupPanel:
         if not dirs:
             return {"ok": False, "error": _("DCS Saved Games folder not found (DCS must have been opened once)")}
         on = bool(d.get("on", True))
-        done = dcs.install(dirs) if on else dcs.uninstall(dirs)
+        sims = self.cfg.data.get("sims", {}) or {}
+        if on:
+            from alice.sims.wingmen import settings as wingmen_settings
+
+            wingmen_port, wingmen = wingmen_settings(sims)
+            done = dcs.install(dirs, port=int(sims.get("dcs_port", dcs.PORT)), wingmen_port=wingmen_port,
+                               wingmen=wingmen)
+        else:
+            done = dcs.uninstall(dirs)
         # The core listens to DCS only with [sims] dcs on, and puts the scripts back while it is on (#1257).
         self.cfg.data.setdefault("sims", {})["dcs"] = on
         changed = dcs.set_enabled(on)
