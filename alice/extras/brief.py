@@ -1,4 +1,5 @@
-"""Morning brief: weather, whether today is internship (staj) or school, leftovers from yesterday, overnight tasks.
+"""Morning brief: weather, whether today is internship (staj) or school, today's Google Calendar (when connected),
+leftovers from yesterday, overnight tasks.
 
 It only gathers the data; ALICE does the telling (once installed as a scheduled task, it arrives in the morning
 as a notification/voice). Weather comes from wttr.in (no key needed).
@@ -46,8 +47,34 @@ def weather(city: str, client: httpx.Client | None = None, auto: bool = False) -
         return _("could not read the weather")
 
 
+def calendar_today(config: Any, now: datetime, client: Any = None) -> list[str] | str | None:
+    """Today's Google Calendar events from now on ("15:00 Dentist"); None when Google Calendar isn't connected, a
+    short text when it is but can't be read (so the brief doesn't say "none" for a calendar it never saw)."""
+    try:
+        from alice.connect import runner
+        from alice.connect.manifest import discover
+
+        m = discover(config)[0].get("google_calendar")
+        if m is None or not runner.ready(m)[0]:
+            return None
+        start = now.astimezone()
+        end = start.replace(hour=23, minute=59, second=59, microsecond=0)
+        data = runner.call(m, m.actions["upcoming"], {"timeMin": start.isoformat(), "timeMax": end.isoformat(),
+                                                       "maxResults": 10}, client=client, cache=False)
+    except Exception as e:  # noqa: BLE001 - the rest of the brief still works without the calendar
+        return _("could not read the calendar ({error})", error=e.__class__.__name__)
+    out = []
+    for ev in (data or {}).get("items") or []:
+        st = (ev.get("start") or {}).get("dateTime") or ""
+        if ev.get("summary"):
+            out.append(f"{st[11:16] if len(st) >= 16 else _('all day')} {ev['summary']}")
+    return out
+
+
 def gather(cfg: dict[str, Any], store=None, tasks=None, now: datetime | None = None,
-           weather_fn=weather) -> dict[str, Any]:
+           weather_fn=weather, config: Any = None, calendar_fn=calendar_today) -> dict[str, Any]:
+    """cfg is the [brief] section. With config (the whole Config), today's Google Calendar is added when it is
+    connected: the Settings text promises the calendar (#1261)."""
     from alice.extras import notes
 
     now = now or datetime.now()
@@ -59,6 +86,10 @@ def gather(cfg: dict[str, Any], store=None, tasks=None, now: datetime | None = N
     yesterday = (now - timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     out: dict[str, Any] = {"date": f"{now:%d.%m.%Y}, {pick(now.strftime('%A'), day)}", "today": today or _("nothing on the schedule"),
                            "tomorrow": tomorrow, "weather": weather_fn(cfg.get("city", ""))}
+    if config is not None:
+        events = calendar_fn(config, now)
+        if events is not None:
+            out["calendar"] = events
     if tasks is not None:
         ran = [t for t in tasks.tasks if t.last_run and t.last_run >= evening and t.last_result
                and "brief" not in t.id]
@@ -73,7 +104,7 @@ def gather(cfg: dict[str, Any], store=None, tasks=None, now: datetime | None = N
 
 
 # Labels for render(): the data keys are English identifiers, shown in the interface language.
-LABELS = {"date": "date", "today": "today", "tomorrow": "tomorrow", "weather": "weather",
+LABELS = {"date": "date", "today": "today", "tomorrow": "tomorrow", "weather": "weather", "calendar": "calendar",
           "tasks_overnight": "tasks that ran overnight", "overnight": "what happened overnight",
           "left_from_yesterday": "left from yesterday"}
 

@@ -71,8 +71,8 @@ class Notes(Tool):
 class Report(Tool):
     name = "report"
     description = ("Returns the data of ready-made summary reports.\n"
-                   "- morning: the morning summary (weather, school/internship today, tasks and alerts from the "
-                   "night, what's left from yesterday). Tell it to the user briefly and warmly; don't read the list "
+                   "- morning: the morning summary (weather, school/internship today, today's Google Calendar events "
+                   "when it is connected, tasks and alerts from the night, what's left from yesterday). Tell it to the user briefly and warmly; don't read the list "
                    "out as it is.\n"
                    "- pc: a computer report for the last days (temperatures, usage, events) and an HTML file; you can "
                    "show the file with send_file.")
@@ -89,7 +89,8 @@ class Report(Tool):
         from alice.tools.core import _store
 
         if kind == "morning":
-            return ToolResult(brief.render(brief.gather(ctx.config.data.get("brief", {}), _store(ctx), TaskStore())))
+            return ToolResult(brief.render(brief.gather(ctx.config.data.get("brief", {}), _store(ctx), TaskStore(),
+                                                       config=ctx.config)))
         r = report.build(_store(ctx), days)
         return ToolResult(f"{report.text(r)}\nRapor: {report.save_html(r)}")
 

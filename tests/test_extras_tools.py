@@ -90,14 +90,15 @@ def test_report_morning_gathers_with_the_brief_settings(ctx, monkeypatch):
     monkeypatch.setattr(tools_core, "_store", lambda c: "STORE")
     monkeypatch.setattr(schedule, "TaskStore", lambda: "TASKS")
 
-    def gather(cfg, store, tasks):
-        seen.update(cfg=cfg, store=store, tasks=tasks)
+    def gather(cfg, store, tasks, config=None):
+        seen.update(cfg=cfg, store=store, tasks=tasks, config=config)
         return {"data": 1}
 
     monkeypatch.setattr(brief, "gather", gather)
     monkeypatch.setattr(brief, "render", lambda d: f"rendered {d}")
     assert Report().run(ctx, kind="morning").text == "rendered {'data': 1}"
-    assert seen == {"cfg": {"city": "Ankara"}, "store": "STORE", "tasks": "TASKS"}
+    # The whole config goes along so the brief can add today's Google Calendar (#1261).
+    assert seen == {"cfg": {"city": "Ankara"}, "store": "STORE", "tasks": "TASKS", "config": ctx.config}
 
 
 def test_report_pc_builds_text_and_html(ctx, monkeypatch, tmp_path):

@@ -59,7 +59,7 @@ def brief_cmd(argv: list[str]) -> int:
         return 0
     cfg = load_config()
     with Store() as st:
-        console.print(escape(brief.render(brief.gather(cfg.data.get("brief", {}), st, TaskStore()))))
+        console.print(escape(brief.render(brief.gather(cfg.data.get("brief", {}), st, TaskStore(), config=cfg))))
     return 0
 
 

@@ -380,8 +380,8 @@ def test_brief_install_and_render(monkeypatch, xout):
     assert TaskStore().get("brief").cron == "0 8 * * 1-5"
 
     real = brief.gather
-    monkeypatch.setattr(brief, "gather", lambda cfg, store, tasks: real(cfg, store, tasks,
-                                                                        weather_fn=lambda city: "güneşli [18°]"))
+    monkeypatch.setattr(brief, "gather", lambda cfg, store, tasks, **kw: real(cfg, store, tasks, **kw,
+                                                                              weather_fn=lambda city: "güneşli [18°]"))
     assert extras_cli.brief_cmd([]) == 0
     text = xout()
     assert "weather: güneşli [18°]" in text and "today:" in text

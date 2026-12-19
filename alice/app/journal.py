@@ -85,7 +85,7 @@ class Journal:
                 from alice.core.store import Store
 
                 with Store() as st:
-                    data = brief.gather(self.cfg.data.get("brief", {}), st, TaskStore())
+                    data = brief.gather(self.cfg.data.get("brief", {}), st, TaskStore(), config=self.cfg)
                 return {"ok": True, "text": brief.render(data)}
             if action == "brief_install":
                 brief.install(_hhmm(d.get("at"), "08:00"), weekdays_only=bool(d.get("weekdays")))
