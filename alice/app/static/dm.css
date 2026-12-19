@@ -598,3 +598,5 @@ body.dm .page.push.is-leaving { pointer-events: none; animation: at-slide-out va
 .queued .q-meta { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 2px 4px 0;
   font-size: 12px; color: var(--cds-text-secondary, var(--muted, #888)); }
 .queued .q-cancel { background: none; border: 0; padding: 4px 2px; font: inherit; text-decoration: underline; color: inherit; cursor: pointer; }
+.queued.failed { opacity: 1; }
+.queued.failed .q-meta span { color: var(--dm-red); }

@@ -785,7 +785,15 @@ async function drawQueued() {
     row.dataset.queued = it.id;
     row.classList.add("queued");
     const meta = el("div", "q-meta");
-    meta.appendChild(el("span", "", _("queued · will be sent")));
+    if (it.failed) {
+      // refused (#1274): the text stays here until it is sent again or cancelled
+      row.classList.add("failed");
+      meta.appendChild(el("span", "", _("Not sent: {error}", { error: it.failed })));
+      const again = el("button", "q-cancel", _("Send again"));
+      again.type = "button";
+      again.addEventListener("click", async () => { await OB.retry(it.id); drawQueued(); });
+      meta.appendChild(again);
+    } else meta.appendChild(el("span", "", _("queued · will be sent")));
     const x = el("button", "q-cancel", _("Cancel"));
     x.type = "button";
     x.addEventListener("click", async () => { if (!(await OB.cancel(it.id))) toast(_("It is being sent right now")); drawQueued(); });
@@ -795,7 +803,8 @@ async function drawQueued() {
 }
 if (AliceBackend.outbox) {
   AliceBackend.outbox.listen((ev) => {
-    if (ev.type === "dropped") toast(_("Not sent: {error}", { error: ev.error || _("refused") }));
+    if (ev.type === "failed") toast(_("Not sent: {error}", { error: ev.error || _("refused") }));
+    if (ev.type === "waiting" && ev.why === "auth") toast(_("Queued messages go out once this phone is signed in again"));
     if (ev.type === "sent") {
       if (!S.sid && ev.result && ev.result.sid) setSid(ev.result.sid);
       loadSessions();
@@ -995,7 +1004,7 @@ async function send() {
   if (cloud && (images.length || files.length)) return toast(_("Only text can be sent to the cloud for now"));
   // The outbox (backend.js) keeps a text message that couldn't go out; earlier ones waiting there go first.
   const OB = !images.length && !files.length ? AB.outbox : null;
-  const waiting = OB ? (await OB.list()).length : 0;
+  const waiting = OB ? (await OB.list()).filter((i) => !i.failed).length : 0;
   const mid = AB.newId ? AB.newId() : undefined;
   let r = waiting ? { unreachable: true } : null;
   if (!r && cloud && !S.sid) {  // the first cloud chat

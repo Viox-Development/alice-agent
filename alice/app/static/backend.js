@@ -26,6 +26,21 @@
   // The backend can't be reached: the app's own 502 (no network, server down), or a proxy's.
   const DOWN = (status) => status === 502 || status === 503 || status === 504;
 
+  /* What a refused send from the outbox means (#1274): wait and try again, or a real refusal. Only an answer that will
+     never change gives {error}; the outbox keeps even those, as failed, for the user to retry or cancel.
+       408, 429, 5xx: the backend or the way to it is in trouble          -> {down}
+       401, 403: signed out or the phone's key no longer valid            -> {down, why: "auth"} (back after sign-in)
+       409 id_reused: this id already carried another message              -> {error}
+       409 otherwise: the PC is busy (a job running, the background limit) -> {down, why: "busy"} (a few tries)
+       anything else (400, 404, 413, ...)                                  -> {error} */
+  function sendResult(status, body) {
+    const error = (body && body.error) || "HTTP " + status;
+    if (DOWN(status) || status === 408 || status === 429 || status >= 500) return { down: true, error };
+    if (status === 401 || status === 403) return { down: true, why: "auth", error };
+    if (status === 409) return body && body.code === "id_reused" ? { error } : { down: true, why: "busy", error };
+    return { error };
+  }
+
   // "0.7.1", "v0.7.1-beta.2", "0.7.1 (213)" -> [0, 7, 1]; null when there is no version in it
   function parseVersion(v) {
     const m = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(String(v || ""));
@@ -65,15 +80,20 @@
   /* The outbox: messages written while the backend couldn't be reached (#1214, #1126). Each keeps the
      client_message_id it was first sent with, so a send whose answer got lost is not doubled by the server. They go out
      one at a time, oldest first: when the backend is back (kick: online, hello, the page in front, the event stream
-     open) or on a timer that doubles from `base` up to `max` (about 5 minutes). One that the backend refuses (4xx) is
-     dropped and its error shown; one that can't be delivered stays first in line.
-       store: {load() -> items, save(items)}   send(item) -> {ok} | {down: true} | {error}   timers: {set, clear} */
+     open) or on a timer that doubles from `base` up to `max` (about 5 minutes). One that can't be delivered now
+     ({down}: unreachable, a server error, signed out, the PC busy) stays first in line; `why` says what it waits for.
+     A PC that stays busy for `busyTries` tries in a row is treated as a refusal. A refused one ({error}) is never
+     deleted (#1274: the outbox may hold the only copy of the text): it stays, marked failed with the reason, until
+     the user sends it again (retry) or cancels it; the ones after it go on.
+       store: {load() -> items, save(items)}   timers: {set, clear}
+       send(item) -> {ok} | {down: true, why?: "auth" | "busy" | ...} | {error} */
   function makeOutbox(o) {
     const set = (o.timers && o.timers.set) || ((f, ms) => setTimeout(f, ms));
     const clear = (o.timers && o.timers.clear) || ((t) => clearTimeout(t));
-    const base = o.base || 2000, max = o.max || 300000;
+    const base = o.base || 2000, max = o.max || 300000, busyTries = o.busyTries || 6;
     const listeners = [];
-    let items = [], loaded = null, running = null, flying = null, timer = null, tries = 0;
+    let items = [], loaded = null, running = null, flying = null, timer = null, tries = 0, busy = 0, held = "";
+    const next = () => items.find((x) => !x.failed);
     const ready = () => loaded || (loaded = Promise.resolve().then(() => o.store.load())
       .then((x) => { if (Array.isArray(x)) items = x.filter((i) => i && i.id).concat(items); }).catch(() => {}));
     const save = () => Promise.resolve().then(() => o.store.save(items.slice())).catch(() => {});
@@ -89,17 +109,30 @@
       if (running) return running;
       running = (async () => {
         await ready();
-        while (items.length) {
-          const it = items[0];
+        for (let it = next(); it; it = next()) {
           flying = it.id;
           let res;
           try { res = await o.send(it); } catch (e) { res = { down: true }; }
           flying = null;
-          if (!res || res.down) { later(); return; }
-          items = items.filter((x) => x.id !== it.id);
-          tries = 0;
-          await save();
-          emit(res.ok ? { type: "sent", item: it, result: res } : { type: "dropped", item: it, error: String(res.error || "") });
+          if (!res) res = { down: true };
+          if (!(res.down && res.why === "busy")) busy = 0;
+          if (res.down && res.why === "busy" && ++busy >= busyTries) res = { error: String(res.error || "") };
+          if (res.down) {
+            const why = String(res.why || "");
+            if (why !== held) { held = why; emit({ type: "waiting", item: it, why }); }
+            later();
+            return;
+          }
+          tries = 0; held = "";
+          if (res.ok) {
+            items = items.filter((x) => x.id !== it.id);
+            await save();
+            emit({ type: "sent", item: it, result: res });
+          } else {
+            it.failed = String(res.error || "") || "refused";
+            await save();
+            emit({ type: "failed", item: it, error: String(res.error || "") });
+          }
         }
         if (timer !== null) { clear(timer); timer = null; }
         tries = 0;
@@ -117,6 +150,19 @@
         if (timer === null && !running) later();
       },
       async list() { await ready(); return items.slice(); },
+      // a failed message (the user's Retry): back in line where it was, and try now
+      async retry(id) {
+        await ready();
+        const it = items.find((x) => x.id === id);
+        if (!it || !it.failed) return false;
+        delete it.failed;
+        await save();
+        emit({ type: "queued", item: it });
+        if (timer !== null) { clear(timer); timer = null; }
+        tries = 0; busy = 0;
+        flush();
+        return true;
+      },
       // false: it is being sent right now (it can't be called back any more)
       async cancel(id) {
         await ready();
@@ -135,12 +181,13 @@
         return flush();
       },
       listen(f) { listeners.push(f); },
-      get pending() { return items.length; },
+      // waiting to go out (failed ones wait for the user, not for the backend)
+      get pending() { return items.filter((x) => !x.failed).length; },
     };
   }
 
   if (typeof window === "undefined") {  // node: the tests load the pure parts
-    if (typeof module !== "undefined") module.exports = { compat, cmpVersion, parseVersion, APP_API, CACHED, CLOUD_OPS, DOWN, uuid4, makeOutbox };
+    if (typeof module !== "undefined") module.exports = { compat, cmpVersion, parseVersion, APP_API, CACHED, CLOUD_OPS, DOWN, sendResult, uuid4, makeOutbox };
     return;
   }
 
@@ -391,16 +438,14 @@
     let sid = it.sid || "";
     if (!sid && B.kind === "cloud") {  // written before the first cloud chat existed
       const r = await post("/api/new", { detached: true });
-      if (DOWN(r.status)) return { down: true };
       const j = await r.json().catch(() => ({}));
-      sid = String(j.sid || j.session || "");
-      if (!sid) return { error: j.error || "HTTP " + r.status };
+      sid = r.ok ? String(j.sid || j.session || "") : "";
+      if (!sid) return sendResult(r.status, j);
     }
     const r = await post("/api/send", { text: it.text, sid, client_message_id: it.id, images: [], files: [] });
-    if (DOWN(r.status) || r.status === 408 || r.status === 429) return { down: true };
     const j = await r.json().catch(() => null);
     if (r.ok && !(j && j.ok === false)) return { ok: true, sid };
-    return { error: (j && j.error) || "HTTP " + r.status };
+    return sendResult(r.status, j);
   }
   B.outbox = makeOutbox({
     store: {
