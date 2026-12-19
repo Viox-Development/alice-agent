@@ -16,6 +16,11 @@ from tests.test_account_api import Server as ApiServer
 from tests.test_account_api import fast_argon  # noqa: F401 (autouse fixture)
 
 
+@pytest.fixture(autouse=True)
+def cores_never_sleep(monkeypatch):
+    monkeypatch.setattr(cloud, "IDLE", 0.0)
+
+
 class FakeProc:
     def __init__(self):
         self.code = None

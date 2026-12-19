@@ -41,6 +41,8 @@ FIRST_WAIT = 2.0  # seconds before the first restart of a core that died
 MAX_WAIT = 300.0  # restarts never wait longer than this
 HEALTHY = 120.0  # a core that stayed up this long counts as healthy again: the next wait is FIRST_WAIT
 SCAN = 10.0  # how often the account folders are looked at
+IDLE = 1800.0  # an account with nothing that runs by itself keeps its core this long after its last request (#1271)
+WAKE_NAME = "wake"  # touched in the account folder by the account API on each cloud app request
 
 # The only variables a core inherits from the server. Keys, tokens and anything else the server was started with
 # stay with the server.
@@ -175,17 +177,101 @@ def remove_account(account: str, root: Path | None = None,
     return left
 
 
+def wake(home: Path) -> None:
+    """Note a request for the account (the account API calls it): its core is started if it sleeps, and kept."""
+    try:
+        (home / WAKE_NAME).touch()
+    except OSError:
+        pass  # no folder: no such account here
+
+
+def _lines(path: Path) -> bool:
+    try:
+        return any(line.strip() and not line.lstrip().startswith("#") for line in
+                   path.read_text(encoding="utf-8", errors="replace").splitlines())
+    except OSError:
+        return False
+
+
+def _json_items(path: Path) -> bool:
+    import json
+
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True  # can't tell: keep the core
+    return any(data.values()) if isinstance(data, dict) else bool(data)
+
+
+def _standing(path: Path) -> bool:
+    import sqlite3
+
+    if not path.exists():
+        return False
+    try:
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2) as db:
+            return bool(db.execute("SELECT COUNT(*) FROM tasks").fetchone()[0])
+    except sqlite3.Error:
+        return True  # can't tell: keep the core
+
+
+def runs_by_itself(home: Path) -> bool:
+    """Whether the account has anything its core does without being asked (#1271): a model to answer with (a
+    subscription login or a key in .env), rules, scheduled or standing tasks, feeds or watched PRs. Such an account
+    keeps its core all the time, as before; one with none of these loses nothing while its core sleeps, because
+    nothing would run in it."""
+    try:
+        if any(p.suffix == ".json" for p in (home / "cliproxy" / "auths").iterdir()):
+            return True
+    except OSError:
+        pass
+    return (_lines(home / ".env") or _lines(home / "feeds.toml") or _json_items(home / "rules.json")
+            or _json_items(home / "tasks.json") or _json_items(home / "prwatch.json")
+            or _standing(home / "standing-tasks.db"))
+
+
+def idle_seconds(root: Path) -> float:
+    """[server] core_idle_minutes from the server's config.toml (30 by default; 0 keeps every core running)."""
+    import tomllib
+
+    try:
+        table = tomllib.loads((root / "config.toml").read_text(encoding="utf-8-sig")).get("server", {})
+        minutes = float(table.get("core_idle_minutes", IDLE / 60))
+    except FileNotFoundError:
+        return IDLE
+    except (OSError, ValueError, TypeError, AttributeError, tomllib.TOMLDecodeError):
+        return IDLE
+    return max(0.0, minutes * 60)
+
+
 class Supervisor:
-    """Keeps one core running for each account folder under root/accounts."""
+    """Keeps one core running for each account folder under root/accounts that needs one: an account with nothing
+    that runs by itself (runs_by_itself) gets its core on a request and loses it after `idle` seconds without one."""
 
     def __init__(self, root: Path, spawn: Callable[[str, Path], Proc] = spawn,
-                 clock: Callable[[], float] = time.monotonic, log: Callable[[str], None] | None = None):
+                 clock: Callable[[], float] = time.monotonic, log: Callable[[str], None] | None = None,
+                 idle: float | None = None, wall: Callable[[], float] = time.time):
         self.root = root
         self.spawn = spawn
         self.clock = clock
+        self.wall = wall  # the wake file's time is a wall-clock time
+        self.idle = idle_seconds(root) if idle is None else idle
         self.log = log or (lambda line: print(line, flush=True))
         self.cores: dict[str, _Core] = {}
         self.stop_event = threading.Event()
+
+    def _needed(self, account: str) -> bool:
+        if self.idle <= 0:
+            return True
+        home = hosts.account_home(account, self.root)
+        try:
+            if self.wall() - (home / WAKE_NAME).stat().st_mtime < self.idle:
+                return True
+        except OSError:
+            pass
+        return runs_by_itself(home)
 
     def running(self) -> list[str]:
         return sorted(a for a, c in self.cores.items() if c.proc is not None and c.proc.poll() is None)
@@ -200,9 +286,14 @@ class Supervisor:
             self.log(f"[server] {account}: folder or account removed, core stopped")
         for account in sorted(wanted):
             core = self.cores.setdefault(account, _Core())
+            needed = self._needed(account)
             if core.proc is not None:
                 code = core.proc.poll()
                 if code is None:
+                    if not needed:
+                        self._end(account, core)
+                        core.fails = 0
+                        self.log(f"[server] {account}: idle with nothing to run, core stopped until a request")
                     continue
                 if now - core.started >= HEALTHY:
                     core.fails = 0
@@ -212,7 +303,7 @@ class Supervisor:
                 self.log(f"[server] {account}: core exited ({code}), starting again in "
                          f"{core.next_try - now:g} s")
                 continue
-            if now < core.next_try:
+            if now < core.next_try or not needed:
                 continue
             try:
                 core.proc = self.spawn(account, self.root)

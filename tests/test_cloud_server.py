@@ -10,6 +10,12 @@ import pytest
 from alice import cloud, hosts
 
 
+@pytest.fixture(autouse=True)
+def cores_never_sleep(monkeypatch):
+    """These tests are about starting and restarting cores; sleeping cores (#1271) are tested on their own."""
+    monkeypatch.setattr(cloud, "IDLE", 0.0)
+
+
 class FakeProc:
     def __init__(self, cmd, env):
         self.cmd, self.env = cmd, env

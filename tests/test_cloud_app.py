@@ -23,6 +23,12 @@ from alice.account import api, cloud_app, cloud_chat, crypto, device, passwords,
 from alice.config import Config, alice_home
 from alice.providers.openai_compat import ChatResult, ProviderError
 
+
+@pytest.fixture(autouse=True)
+def no_wait_for_a_sleeping_core(monkeypatch):
+    """A core that isn't there answers 503 at once here; waiting for a sleeping one (#1271) is tested on its own."""
+    monkeypatch.setattr(cloud_app, "WAKE_WAIT", 0.0)
+
 BASE = "/v1/app/api/v1/"
 
 
