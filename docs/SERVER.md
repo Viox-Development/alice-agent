@@ -123,7 +123,9 @@ API sends `X-Accel-Buffering: no`.
 image) gives every account one workspace: a folder `<workspace_root>/<account>` (default `/srv/alice-ws`, an XFS pool
 with project quotas) and one rootless Podman container, run as the user `alice-ws`, that sees only that folder as
 `/ws`. A chat works in `/ws/<chat_id>`. The ALICE server user never runs a container itself: every operation goes
-through the root helper `/usr/local/sbin/alice-ws` with `sudo -n` (`alice/workspace.py`).
+through the root helper `/usr/local/sbin/alice-ws` with `sudo -n` (`alice/workspace.py`). The container's root file
+system is read-only; `/tmp` and `/var/tmp` (512 MB each) and `/dev/shm` (64 MB, for Python `multiprocessing`,
+pytest-xdist, Chromium) are writable tmpfs mounts counted in the workspace's memory.
 
 The container starts on the first command and stops when the account is idle (`alice-ws-gc.timer`, every 5 minutes);
 chat folders idle longer than `workspace_idle` are removed, so work is kept by pushing it with git. When the pool is
