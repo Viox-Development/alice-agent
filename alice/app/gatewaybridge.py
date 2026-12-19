@@ -1,13 +1,14 @@
 """This PC answers the user's other devices through their ALICE account server (#1050 step 6).
 
-The PC signs in to the account (Settings → Account) and dials out to the server's gateway, so it needs no open port
-and works behind CGNAT; once the account server runs, this replaces the Cloudflare relay (relay.py). Another device
-of the account (the phone) sends a request as a signed, end-to-end encrypted envelope (alice/account/envelope.py);
-this PC opens it, checks that the sender is an approved device in the account's signed device log, runs the request
-against its own phone server on 127.0.0.1 with the phone token, and sends the answer back the same way. The server
-only passes envelopes along: it can't read a request, change it or send one of its own.
+The PC signs in to the account (Settings → Connections → Phone and devices) and dials out to the server's gateway, so it
+needs no open port and works behind CGNAT; once the account server runs, this replaces the Cloudflare relay (relay.py).
+Another device of the account (the phone) sends a request as a signed, end-to-end encrypted envelope
+(alice/account/envelope.py); this PC opens it, checks that the sender is an approved device in the account's signed
+device log, runs the request against its own phone server on 127.0.0.1 with the phone token, and sends the answer back
+the same way. The server only passes envelopes along: it can't read a request, change it or send one of its own.
 
-Off until the user turns it on (Settings → Account), and every request is written to ~/.alice/gateway.log.
+Off until the user turns it on (Settings → Connections → Phone and devices), and every request is written to
+~/.alice/gateway.log.
 
 Payloads (JSON):
 * request, kind "message": {"rid", "m": method, "p": path, "h": headers, "b": base64 body}
@@ -84,7 +85,7 @@ def _log(line: str) -> None:
 
 
 def recent(lines: int = 50) -> list[str]:
-    """The last requests other devices made, newest last, for Settings → Account."""
+    """The last requests other devices made, newest last, for Settings → Connections → Phone and devices."""
     try:
         return log_path().read_text(encoding="utf-8").splitlines()[-lines:]
     except OSError:
@@ -155,7 +156,8 @@ def local_forward(port: int, token: Callable[[], str]) -> Forward:
 
 class GatewayBridge:
     """Collects envelopes for this PC from the account server and answers them. client() gives the account client
-    (or None while signed out); it is shared with Settings → Account, which is why AccountClient locks its tokens."""
+    (or None while signed out); it is shared with Settings → Connections → Phone and devices, which is why AccountClient
+    locks its tokens."""
 
     def __init__(self, client: Callable[[], Any], forward: Forward, is_on: Callable[[], bool] = enabled,
                  log: Callable[[str], None] = _log, sleep: Callable[[float], Any] | None = None):
@@ -315,7 +317,7 @@ class GatewayBridge:
                 close()
 
 
-current: GatewayBridge | None = None  # the running bridge, for Settings → Account
+current: GatewayBridge | None = None  # the running bridge, for Settings → Connections → Phone and devices
 
 
 def start_for(port: int, client: Callable[[], Any], token: Callable[[], str]) -> GatewayBridge:

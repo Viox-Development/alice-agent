@@ -1,4 +1,4 @@
-"""First-run wizard and Settings → Features, behind /api/features.
+"""First-run wizard and the features dialog (Settings → System → Core → Manage features), behind /api/features.
 
 The installer marks a fresh install with `setup.json` {"wizard": "pending"}; the app then opens the wizard: language,
 connect a model (paste a free key and test it, or sign in with ChatGPT), pick optional features, install them.

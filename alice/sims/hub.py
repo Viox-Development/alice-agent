@@ -78,11 +78,16 @@ class SimHub:
     def start(self) -> "SimHub":
         global ACTIVE
         if self.cfg.get("dcs", True):
-            from alice.sims.dcs import PORT, DCSListener, ensure_installed
+            from alice.sims.dcs import PORT, DCSListener, command_port, ensure_installed
             from alice.sims.wingmen import settings as wingmen_settings
 
             try:  # Install the script if it is missing or outdated: DCS sends no data without it
                 wport, wnames = wingmen_settings(self.cfg)
+                if command_port(int(self.cfg.get("dcs_port", PORT))) == wport:
+                    # Both scripts run in the DCS process: only the first to bind the port gets it.
+                    self.store.add_event("error", _("DCS cockpit commands and wingmen use the same port"),
+                                         _("Change [sims] dcs_port or dcs_wingmen_port; port {port} can serve only one.",
+                                           port=wport), "warn", "flight")
                 for d in ensure_installed(port=int(self.cfg.get("dcs_port", PORT)), wingmen_port=wport,
                                           wingmen=wnames):
                     self.store.add_event("info", _("DCS data script installed"), _("{path} (restart DCS)", path=d), "info",

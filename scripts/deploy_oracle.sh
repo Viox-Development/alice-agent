@@ -16,8 +16,10 @@
 #   alice-server.service       one headless core per account (`alice server run`)
 #   alice.slice                both services, with a higher CPU weight than the cloud workspaces
 #   caddy                      HTTPS on 443 (Let's Encrypt) -> 127.0.0.1:8445; 80 only for the certificate and redirect
-#   alice-backup.timer         daily encrypted backup of /var/lib/alice to /var/backups/alice, 7 days kept
+#   alice-backup.timer         daily encrypted, restore-checked backup of /var/lib/alice to /var/backups/alice, 7 days
+#                              kept; an off-box copy when /etc/alice/backup.conf names one
 #   scripts/server/workspace-setup.sh, when present: the cloud workspaces (#1052)
+#   unattended-upgrades        daily security updates with an automatic reboot at 04:50 when one needs it; rpcbind off
 #
 # The public host name is a setting ([server] public_host in /var/lib/alice/config.toml); give --host once and it is
 # kept. Change it (a real domain later) by running this again with the new --host.
@@ -213,31 +215,23 @@ else
 fi
 
 step "backups"
-cat > /usr/local/sbin/alice-backup <<EOF
-#!/usr/bin/env bash
-# Daily backup of the ALICE server's data, encrypted with $ETC/backup.key; the last 7 days are kept.
-set -euo pipefail
-umask 077
-out=$BACKUPS/alice-\$(date +%F).tar.zst.enc
-tmp=\$(mktemp -d)
-trap 'rm -rf "\$tmp"' EXIT
-mkdir -p "\$tmp/server"
-# a consistent copy of the account database, then the rest of the folder as it is
-if [ -f $HOME_DIR/server/accounts.sqlite3 ]; then
-  sqlite3 $HOME_DIR/server/accounts.sqlite3 ".backup '\$tmp/server/accounts.sqlite3'"
+# scripts/server/alice-backup (#1280): consistent SQLite copies of every database, a restore check of each new backup,
+# and an off-box copy once /etc/alice/backup.conf names one.
+if [ -f "$CODE/scripts/server/alice-backup" ]; then
+  install -m 0700 -o root -g root "$CODE/scripts/server/alice-backup" /usr/local/sbin/alice-backup
+else
+  echo "scripts/server/alice-backup not in this version yet: the backup script is left as it is"
 fi
-tar -C $HOME_DIR --exclude=./server/accounts.sqlite3 --exclude=./server/accounts.sqlite3-wal \\
-    --exclude=./server/accounts.sqlite3-shm --exclude='*/cache' -cf "\$tmp/data.tar" .
-tar -C "\$tmp" -rf "\$tmp/data.tar" server/accounts.sqlite3 2>/dev/null || true
-cp $ETC/device.key "\$tmp/device.key"
-tar -C "\$tmp" -rf "\$tmp/data.tar" device.key
-zstd -q -19 -T0 "\$tmp/data.tar" -o "\$tmp/data.tar.zst"
-openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass file:$ETC/backup.key -in "\$tmp/data.tar.zst" -out "\$out.part"
-mv "\$out.part" "\$out"
-find $BACKUPS -name 'alice-*.tar.zst.enc' -mtime +6 -delete
-echo "backup: \$out (\$(du -h "\$out" | cut -f1))"
+if [ ! -e "$ETC/backup.conf" ]; then
+  cat > "$ETC/backup.conf" <<'EOF'
+# Off-box copy of each nightly backup (docs/SERVER.md, Backups). Off while rclone_remote is empty.
+# rclone_remote=NAME:PATH          an rclone remote, e.g. OCI Object Storage, S3 or SFTP on another machine
+# rclone_config=/etc/alice/rclone.conf
+# keep_days=14
+rclone_remote=
 EOF
-chmod 0700 /usr/local/sbin/alice-backup
+fi
+chown root:root "$ETC/backup.conf"; chmod 0600 "$ETC/backup.conf"
 cat > /etc/systemd/system/alice-backup.service <<'EOF'
 [Unit]
 Description=ALICE server data backup (encrypted)
@@ -335,6 +329,33 @@ if ! out=$(caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1
   echo "$out" >&2; exit 1
 fi
 
+step "security updates and unused services"
+# unattended-upgrades installs security updates every day, but a kernel fix only takes effect after a reboot, and this
+# box runs untrusted code in containers (a kernel bug is the way out of one). So it reboots when an update needs it,
+# at 04:50, after the 04:30 backup; every ALICE unit, the workspace mount, the egress filters and the timers are enabled
+# and come back on their own (#1282). Our own file sorts after 50unattended-upgrades and 20auto-upgrades, so its
+# values win and those distro files stay untouched.
+apt-get install -y -qq -o=Dpkg::Use-Pty=0 unattended-upgrades >/dev/null
+cat > /etc/apt/apt.conf.d/52alice-unattended-upgrades <<'EOF'
+// Written by ALICE's deploy_oracle.sh (#1282): install security updates daily, reboot at 04:50 when one needs it.
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-Time "04:50";
+EOF
+chmod 0644 /etc/apt/apt.conf.d/52alice-unattended-upgrades
+apt-config dump | grep -E '^Unattended-Upgrade::Automatic-Reboot(-Time)? ' || true
+# rpcbind (NFS's port mapper) listens on port 111 on every address; nothing here uses NFS, so it doesn't run at all
+# rather than relying on the firewall to hide it.
+for unit in rpcbind.socket rpcbind.service; do
+  if systemctl list-unit-files "$unit" --no-legend 2>/dev/null | grep -q .; then
+    systemctl disable --now --quiet "$unit" || true
+  fi
+done
+if [ -f /var/run/reboot-required ]; then
+  echo "a reboot is pending ($(tr '\n' ' ' 2>/dev/null </var/run/reboot-required.pkgs)): it happens at 04:50"
+fi
+
 step "firewall"
 ufw allow 22/tcp >/dev/null
 ufw allow 80/tcp >/dev/null
@@ -363,4 +384,10 @@ for i in $(seq 1 60); do
   sleep 2
 done
 curl -fsS -m 10 "https://$HOST/v1/server" >/dev/null 2>&1 || echo "https://$HOST not answering yet (certificate still being issued?): journalctl -u caddy"
+# The restore test: the newest backup, decrypted and unpacked into a temp folder, every database PRAGMA integrity_check.
+if compgen -G "$BACKUPS/alice-*.tar.zst.enc" >/dev/null; then
+  /usr/local/sbin/alice-backup verify || echo "backup restore check FAILED: sudo alice-backup verify"
+else
+  echo "no backup yet (the first runs at 04:30; now: sudo systemctl start alice-backup)"
+fi
 step "done at $(git -C "$CODE" rev-parse --short HEAD)"

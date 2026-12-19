@@ -249,7 +249,7 @@ def test_it_serves_json_over_http_on_loopback(server):
 
 def _vault_with_items(server, names):
     phone = Client(server)
-    account, _ = signup(server, phone)
+    account, phone.totp = signup(server, phone)
     key = vt.new_key("cloud")
     wrap = {"devices": {phone.keys.device_id: crypto.b64(vt.wrap_for(vt.new_key("devices"), account, phone.keys.public,
                                                                      "phone"))},
@@ -302,3 +302,60 @@ def test_get_refuses_more_than_the_byte_limit(server, monkeypatch):
     monkeypatch.setattr(ap, "MAX_GET_BYTES", 10)
     status, body = phone.call("POST", "/v1/vaults/get", {"vault": "cloud", "names": ["a", "b"]})
     assert status == 413, body
+
+
+def _put(phone, account, key, name, value=b"v"):
+    return phone.call("POST", "/v1/vaults/put", {"vault": "cloud", "name": name,
+                                                  "data": crypto.b64(vt.seal_item(key, account, name, value))})
+
+
+def test_a_full_account_gets_507_and_keeps_what_it_had(server):
+    phone, account, key = _vault_with_items(server, ["a"])
+    server.store.limits = st.VaultLimits(vault_max_items=1)
+    status, body = _put(phone, account, key, "b")
+    assert status == 507 and "full" in body["error"]
+    assert set(phone.ok("POST", "/v1/vaults/list", {"vault": "cloud"})["items"]) == {"a"}
+    phone.ok("POST", "/v1/vaults/delete", {"vault": "cloud", "name": "a"})
+    assert _put(phone, account, key, "b")[0] == 200
+
+
+def test_vault_writes_are_limited_per_account_and_the_budget_fills_up_again(server):
+    phone, account, key = _vault_with_items(server, [])
+    other = Client(server)
+    signup(server, other, name="other")
+    server.store.limits = st.VaultLimits(vault_writes_per_minute=2)
+    assert _put(phone, account, key, "a")[0] == 200
+    assert phone.ok("POST", "/v1/vaults/delete", {"vault": "cloud", "name": "a"}) == {}  # a delete counts too
+    status, body = _put(phone, account, key, "b")
+    assert status == 429, body
+    assert "b" not in phone.ok("POST", "/v1/vaults/list", {"vault": "cloud"})["items"]
+    assert other.call("POST", "/v1/vaults/delete", {"vault": "cloud", "name": "x"})[0] != 429  # its own budget
+    server.clock.now += 30  # half a minute brings back one write
+    assert _put(phone, account, key, "b")[0] == 200
+    assert _put(phone, account, key, "c")[0] == 429
+
+
+def test_vault_write_bytes_are_limited_per_hour(server):
+    phone, account, key = _vault_with_items(server, [])
+    size = len(vt.seal_item(key, account, "a", b"x" * 1000))
+    server.store.limits = st.VaultLimits(vault_write_bytes_per_hour=size * 2)
+    assert _put(phone, account, key, "a", b"x" * 1000)[0] == 200
+    assert _put(phone, account, key, "b", b"x" * 1000)[0] == 200
+    assert _put(phone, account, key, "c", b"x")[0] == 429
+    server.clock.now += 600  # ten minutes bring back a sixth of the bytes: a small item, not a large one
+    assert _put(phone, account, key, "c", b"x" * 1000)[0] == 429
+    assert _put(phone, account, key, "c", b"x")[0] == 200
+
+
+def test_a_pending_device_cant_spend_the_accounts_write_budget(server):
+    phone, account, key = _vault_with_items(server, [])
+    server.store.limits = st.VaultLimits(vault_writes_per_minute=1)
+    laptop = Client(server, kind="desktop", name="Laptop")
+    body = laptop.ok("POST", "/v1/signin", {"name": "hayat", "password": PASSWORD,
+                                            "totp_code": laptop.code(phone.totp),
+                                            **laptop.device_fields()}, auth=False)
+    laptop.tokens = body["tokens"]
+    for _ in range(3):
+        assert _put(laptop, account, key, "x")[0] == 403
+        assert laptop.call("POST", "/v1/vaults/delete", {"vault": "cloud", "name": "x"})[0] == 403
+    assert _put(phone, account, key, "a")[0] == 200

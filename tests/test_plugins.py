@@ -93,6 +93,10 @@ def test_plugins_new_scaffold_loads(isolated_home, capsys):
     assert plugins.plugins_cmd(["new", "hava_durumu"]) == 0
     assert plugins.plugins_cmd(["new", "hava_durumu"]) == 1
     assert plugins.plugins_cmd([]) == 0
-    assert "hava_durumu_hello" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "hava_durumu_hello" in out
+    # English output stays English (#1258): no Turkish words left outside _()
+    assert "already exists" in out and "[group: " in out
+    assert "zaten var" not in out and "her zaman" not in out and "grup:" not in out
     t = next(t for t in all_tools(cfg()) if t.name == "hava_durumu_hello")
     assert t.run(None, who="Hayat").text == "Hello Hayat!"

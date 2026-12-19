@@ -65,6 +65,7 @@ public_ips=
 max_running=4
 dns=1.1.1.1,9.9.9.9
 tmp_size=512m
+shm_size=64m
 ws_user=alice-ws
 server_user=alice
 slice=workspaces.slice  # in alice-ws's user manager (a '-' in a slice name would nest it)
@@ -77,8 +78,9 @@ declare -A PATTERN=(
   [root]='^/[A-Za-z0-9._/-]+$' [image]='^[A-Za-z0-9._/:@-]+$' [memory]='^[0-9]+[kmg]?$' [cpus]='^[0-9]+(\.[0-9]+)?$'
   [pids]='^[0-9]+$' [disk]='^[0-9]+[kmgt]?$' [idle]='^[0-9]+$' [pool_memory]='^[0-9]+[kmgt]?$'
   [pool_disk]='^[0-9]+[kmgt]?$' [public_ips]='^[0-9.,]*$'
-  [max_running]='^[0-9]+$' [dns]='^[0-9A-Fa-f.:,]*$' [tmp_size]='^[0-9]+[kmg]?$' [ws_user]='^[a-z_][a-z0-9_-]*$'
-  [server_user]='^[a-z_][a-z0-9_-]*$' [slice]='^[A-Za-z0-9_-]+\.slice$' [run_dir]='^/[A-Za-z0-9._/-]+$'
+  [max_running]='^[0-9]+$' [dns]='^[0-9A-Fa-f.:,]*$' [tmp_size]='^[0-9]+[kmg]?$' [shm_size]='^[0-9]+[kmg]?$'
+  [ws_user]='^[a-z_][a-z0-9_-]*$' [server_user]='^[a-z_][a-z0-9_-]*$'
+  [slice]='^[A-Za-z0-9_-]+\.slice$' [run_dir]='^/[A-Za-z0-9._/-]+$'
   [podman]='^/[A-Za-z0-9._/-]+$' [mem_file]='^(/[A-Za-z0-9._/@-]+)?$' [quota]='^(xfs|none)$'
 )
 
@@ -361,11 +363,15 @@ start_container() {
       IFS=, read -r -a servers <<<"$dns"
       for s in "${servers[@]}"; do [[ -z $s ]] || net+=(--dns "$s"); done
     fi
+    # --read-only also makes podman's own /dev/shm read-only, which breaks POSIX shared memory (Python
+    # multiprocessing locks and pools, pytest-xdist, Chromium, PostgreSQL): /dev/shm gets its own small tmpfs,
+    # charged to the container's --memory like /tmp.
     pm run -d --pull=never --http-proxy=false --name "$name" --hostname workspace --label "alice-ws.account=$acc" \
       --init --userns=keep-id:uid=1000,gid=1000 --user 1000:1000 \
       --memory "$memory" --memory-swap "$memory" --cpus "$cpus" --pids-limit "$pids" --cgroup-parent "$slice" \
       --read-only --read-only-tmpfs=false \
       --tmpfs "/tmp:rw,size=$tmp_size,nosuid,nodev,mode=1777" --tmpfs "/var/tmp:rw,size=$tmp_size,nosuid,nodev,mode=1777" \
+      --tmpfs "/dev/shm:rw,size=$shm_size,nosuid,nodev,noexec,mode=1777" \
       --cap-drop=ALL --security-opt=no-new-privileges \
       "${net[@]}" \
       --volume "$root/$acc:/ws:rw,nosuid,nodev" \

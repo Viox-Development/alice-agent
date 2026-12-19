@@ -1,8 +1,8 @@
 """Optional features: what each one needs, whether it is installed, and installing it from the app.
 
 The Windows installer only sets up ALICE itself and the app window. Voice, computer control, the browser, the
-background core and the rest are optional: the first-run wizard and Settings → Features install the ones a person
-picks, with pip in the background, and show the progress.
+background core and the rest are optional: the first-run wizard and the features dialog (Settings → System → Core →
+Manage features) install the ones a person picks, with pip in the background, and show the progress.
 """
 
 from __future__ import annotations

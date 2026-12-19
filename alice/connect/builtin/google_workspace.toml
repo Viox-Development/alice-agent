@@ -2,7 +2,7 @@
 # 1) console.cloud.google.com → in the project you opened for Calendar, enable "Google Drive API", "Google Docs API" and
 #    "Google Sheets API"
 # 2) If GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are already in ~/.alice/.env, nothing more is needed
-# 3) alice connect google_workspace   (or System → Connections → Google Workspace → Connect)
+# 3) alice connect google_workspace   (or Settings → Connections → Services → Google → Connect)
 name = "google_workspace"
 title = "Google Drive, Docs and Sheets"
 description = "Google Drive, Docs and Sheets in the user's account: find and read files, create a document and add text, create a spreadsheet and read or change its cells."

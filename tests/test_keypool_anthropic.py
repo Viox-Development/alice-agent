@@ -479,6 +479,7 @@ def test_server_added_without_a_key_has_a_row_and_can_get_a_key_later(state, mon
     row = next(x for x in state.keys()["keys"] if x["provider"] == "lmstudio")
     assert row["key"] == "LMSTUDIO_API_KEY" and row["keyless"] and row["custom"] and not row["set"]
     assert row["help"] == "http://192.168.1.5:1234/v1" and row["context"]["max"] == 1_048_576
+    assert row["field"] == "Key"  # a translated label, not a Turkish one in English (#1258)
     # a key added later: written to .env and to the server's settings, used right away
     assert state.set_key("LMSTUDIO_API_KEY", "lm-test-0000")["ok"]
     assert state.router.providers_cfg["lmstudio"].api_key_env == "LMSTUDIO_API_KEY"

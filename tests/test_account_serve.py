@@ -122,3 +122,18 @@ def test_it_refuses_to_listen_beyond_this_machine_without_tls(monkeypatch, capsy
     code = cloud.server_cmd(["api", "--host", "0.0.0.0", "--port", "0"])
     assert code == 1
     assert "TLS" in capsys.readouterr().err
+
+
+def test_the_vault_limits_come_from_the_server_config(tmp_path, monkeypatch, capsys):
+    from alice.account import store as st
+
+    monkeypatch.setenv("ALICE_SERVER_ROOT", str(tmp_path))
+    assert serve.vault_limits(alice_home()) == st.VaultLimits()  # no config: the defaults
+    (tmp_path / "config.toml").write_text("[server]\nvault_max_items = 7\nvault_writes_per_minute = -1\n",
+                                          encoding="utf-8")
+    account_api = serve.build(alice_home(), MemoryStore())
+    assert account_api.store.limits == st.VaultLimits(vault_max_items=7)
+    account_api.store.close()
+    (tmp_path / "config.toml").write_text("[server\nvault_max_items = 7\n", encoding="utf-8")
+    assert serve.vault_limits(alice_home()) == st.VaultLimits()  # a broken config never turns the limits off
+    assert "defaults" in capsys.readouterr().err

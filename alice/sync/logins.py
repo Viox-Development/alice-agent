@@ -19,8 +19,8 @@ the side that changed it sends it (CLIProxyAPI rewrites the file when it refresh
 back by whichever side refreshed), the side that didn't takes it, and when both changed it the newer one wins (later
 expiry, then later mtime). A login deleted on a PC that hadn't changed elsewhere since becomes a tombstone; a
 tombstone deletes the file on the other sides unless the file there is newer than the delete (a new sign-in). Moving
-a login between the vaults (Settings → Account) is an intent the PC applies once: write it in the other vault,
-then delete it from the first; every side follows the item to where it lives.
+a login between the vaults (Settings → Connections → Phone and devices) is an intent the PC applies once: write it in
+the other vault, then delete it from the first; every side follows the item to where it lives.
 
 The server (alice/sync/server.py) only reads and writes the cloud vault: it writes the account's logins into
 accounts/<id>/cliproxy/auths (0600) and its marked keys into accounts/<id>/.env, writes a refreshed login back,
@@ -313,8 +313,9 @@ def _save(path: Path, data: dict[str, Any], private: bool) -> None:
 
 
 def read_prefs(home: Path) -> dict[str, Any]:
-    """What the user chose on this PC (Settings → Account): {"moves": {name: {"where", "at"}}, "env": [NAME...]}.
-    Written only by the page (set_where, set_env), read by the sync."""
+    """What the user chose on this PC (Settings → Connections → Phone and devices):
+    {"moves": {name: {"where", "at"}}, "env": [NAME...]}. Written only by the page (set_where, set_env), read by the
+    sync."""
     p = _load(home / "logins-prefs.json")
     moves = p.get("moves") if isinstance(p.get("moves"), dict) else {}
     env = p.get("env") if isinstance(p.get("env"), list) else []
@@ -571,7 +572,7 @@ def write_env(path: Path, changes: dict[str, str]) -> None:
     mem._write_atomic(path, ("\n".join(out) + "\n").encode("utf-8"), private=True)
 
 
-# ------------------------------------------------------------------------------------------- for Settings → Account
+# ------------------------------------------------------------------- for Settings → Connections → Phone and devices
 def overview(ios: dict[str, items.VaultIO], folder: Path, home: Path, env_keys: dict[str, str]) -> dict[str, Any]:
     """Each provider login and where it lives ("cloud", "devices", or "local": on this PC, not synced yet), and the
     .env keys that may go to the cloud with whether they are marked / in the cloud. Never the secrets themselves."""

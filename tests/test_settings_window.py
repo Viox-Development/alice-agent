@@ -177,3 +177,35 @@ const out = (async () => {
     assert out["got"] == ["b"]
     assert out["refused"] == ["true", "false"]
     assert out["lazy"] == ["true", "false"] and out["focus"] == [-1, 0]
+
+
+def _pages_by_group() -> dict[str, set[str]]:
+    block = JS[JS.index("const SX_PAGES = [") : JS.index("\n];", JS.index("const SX_PAGES = ["))]
+    groups = re.findall(r'\[_\("([^"]+)"\), \[(.*?\])\]\]', block, re.S)
+    return {g: set(re.findall(r'\["[a-z]+", _\("([^"]+)"\)\]', body)) for g, body in groups}
+
+
+def test_settings_paths_in_the_code_name_pages_that_exist():
+    """#1259: a "Connections → Services" or "Settings → ALICE → Voice" in a message, a comment or a connection file
+    names a page of SX_PAGES, not one the reorganization (#1154) removed."""
+    from alice.app.server import STATIC as static
+
+    pages = _pages_by_group()
+    assert set(pages) == {"ALICE", "Automations", "Connections", "System"} and "Voice" in pages["ALICE"]
+    every = set(pages).union(*pages.values())
+    starts = lambda rest, names: any(re.match(re.escape(n) + r"(?!\w)", rest) for n in names)  # noqa: E731
+    root = static.parent.parent
+    wrong = []
+    for p in sorted(root.rglob("*")):
+        if p.suffix not in (".py", ".js", ".toml") or "locales" in p.parts or p.name.endswith(".min.js"):
+            continue
+        for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+            where = f"{p.relative_to(root)}:{n}"
+            for m in re.finditer(r"\b(ALICE|Automations|Connections|System) → ", line):
+                if not starts(line[m.end():], pages[m.group(1)]) and "were System → Setup" not in line:
+                    wrong.append(f"{where}: {line[m.start():m.end() + 30]}")
+            for m in re.finditer(r"(?<!System )\bSettings → ", line):
+                # Windows' own Settings app is named the same way
+                if not starts(line[m.end():], every) and "Windows" not in line:
+                    wrong.append(f"{where}: {line[m.start():m.end() + 30]}")
+    assert not wrong, wrong

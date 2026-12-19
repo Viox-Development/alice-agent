@@ -362,7 +362,7 @@ area = "Extras"
 summary = "Guesses from habit what you will do next (a match, the morning) and prepares it ahead of time."
 code = ["alice/anticipate.py", "alice/now.py", "alice/mood.py"]
 config = ["anticipate"]
-docs = []
+docs = ["docs/guide/anticipation.md"]
 
 [[feature]]
 id = "hud"
@@ -373,7 +373,7 @@ code = ["alice/hud/"]
 config = ["hud"]
 commands = ["hud"]
 settings = ["System → Core"]
-docs = []
+docs = ["docs/guide/hud.md"]
 
 [[feature]]
 id = "timeline"
@@ -385,7 +385,7 @@ config = ["timeline"]
 commands = ["timeline"]
 settings = ["System → Core"]
 extra = "timeline"
-docs = []
+docs = ["docs/guide/timeline.md"]
 
 [[feature]]
 id = "images"
