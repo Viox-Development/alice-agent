@@ -146,6 +146,37 @@ def chat_folder(account: str, home: Path, sid: str) -> tuple[Path, bool]:
     return folder, False
 
 
+# The helper's idle stamp is written when an exec ends, a moment before the tool result (workspace_used) is: check a
+# little early rather than miss a folder that was removed.
+IDLE_MARGIN = 60
+
+
+def folder_cleaned(account: str, sid: str, last_used: Any) -> int:
+    """workspace_idle (seconds) when the chat's folder, last used by a tool at last_used, has been removed by the idle
+    cleanup since (scripts/server/alice-ws gc); 0 when it is kept, was never used or the workspace can't say. The
+    helper is asked only once the idle time may have passed."""
+    ws = workspace()
+    if ws is None or not isinstance(last_used, (int, float)) or not last_used:
+        return 0
+    try:
+        idle = int(ws.settings().workspace_idle)
+        if time.time() - float(last_used) <= idle - IDLE_MARGIN:
+            return 0
+        return 0 if ws.chat_kept(account, sid) else idle
+    except Exception:  # noqa: BLE001 - no answer from the workspace: the turn goes on without the note
+        _log()
+        return 0
+
+
+def cleaned_note(idle: int) -> str:
+    """The model-facing note for a turn whose chat folder was removed while the chat stayed open (#1277)."""
+    ws = workspace()
+    words = ws.idle_words(idle) if ws is not None else f"{idle} seconds"
+    return (f"workspace: this chat's folder was deleted after {words} without a command or file tool call, so the "
+            "files, clones and build output from earlier in this chat are gone and the folder is empty; tell the user "
+            "if their request depends on them")
+
+
 def cloud_config(cfg: Config) -> Config:
     """The account's config as a cloud chat uses it: no BUDDY comments, reply suggestions or quick replies (each an
     extra model call), and no provider on the server's own loopback (the default ollama) unless the account's own
@@ -232,11 +263,18 @@ class CloudChat:
         self.sid, self.account = sid, hub.account
         self.ui = CloudUI(hub, sid)
         self.router = ChatRouter(hub.router)
+        extra = sess.load_extra(sid)
+        # Asked before chat_folder(): opening the chat makes its folder again, so afterwards a removed folder can't be
+        # told from a kept one.
+        self.cleaned = folder_cleaned(hub.account, sid, extra.get("workspace_used"))
+        self.opened = True
         folder, confined = chat_folder(hub.account, hub.home, sid)
+        self.confined = confined
         tools = list(hub.tools) if confined else [t for t in hub.tools if t.name in TOOLS_WITHOUT_WORKSPACE]
         self.ctx = ToolContext(cwd=folder, config=hub.cfg, router=self.router, decider=hub.decider, emit=self.ui.info)
         self.ctx.state["session_id"] = sid
-        extra = sess.load_extra(sid)
+        if confined and isinstance(extra.get("workspace_used"), (int, float)):
+            self.ctx.state["workspace_used"] = extra["workspace_used"]
         # Always the cloud mode: a mode saved in the chat file (synced or edited) never loosens what the server runs.
         self.agent = Agent(hub.cfg, self.router, tools, self.ctx, Permissions(MODE), self.ui, hub.decider)
         self.agent.hooks = Hooks([], folder)  # the account's config.toml can't make the server run shell hooks
@@ -252,7 +290,23 @@ class CloudChat:
     def save(self) -> None:
         sess.save(self.sid, self.agent.messages, self.ctx.cwd,
                   {**self.agent.export_stats(), "started": self.started, "settings": self.router.export(),
-                   "permission_mode": self.agent.permissions.mode}, account=self.account)
+                   "permission_mode": self.agent.permissions.mode,
+                   "workspace_used": self.ctx.state.get("workspace_used")}, account=self.account)
+
+    def check_folder(self) -> None:
+        """At the start of a turn: if the idle cleanup removed this chat's folder since its last tool call, the model
+        is told with the user's message (bg_notes), so it doesn't build on files that are gone (#1277)."""
+        if not self.confined:
+            return
+        if self.opened:  # just opened: checked before the folder was made again
+            self.opened, idle = False, self.cleaned
+        else:
+            idle = folder_cleaned(self.account, self.sid, self.ctx.state.get("workspace_used"))
+        if not idle:
+            return
+        self.ctx.state.pop("workspace_used", None)  # told once; the next tool call starts a new folder's clock
+        self.ctx.state.pop("workspace_reads", None)  # what was read before belongs to files that are gone
+        self.ctx.state.setdefault("bg_notes", []).append(cleaned_note(idle))
 
     def close(self) -> None:
         from alice.tools import cleanup
@@ -660,6 +714,7 @@ class Chats:
         note = chat.router.begin_turn()
         if note:
             chat.ui.info(note, "warn")
+        chat.check_folder()
         agent.halt_reason = ""
         raised = False
         try:

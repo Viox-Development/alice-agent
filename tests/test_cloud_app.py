@@ -674,3 +674,84 @@ def test_the_cliproxy_provider_goes_to_the_accounts_own_proxy(tmp_path):
         "cliproxy-claude": {"base_url": "http://localhost:8317", "kind": "anthropic"}}}, home / "config.toml"))
     assert cfg.data["providers"]["cliproxy"]["base_url"] == "http://127.0.0.1:40123/v1"
     assert cfg.data["providers"]["cliproxy-claude"]["base_url"] == "http://127.0.0.1:40123"
+
+
+class _Ws:
+    """alice.workspace as a cloud chat sees it, with folders that the test removes as the idle cleanup would."""
+
+    def __init__(self, root: Path):
+        self.root, self.kept, self.asked = root, set(), []
+
+    def chat_dir(self, account, sid):
+        self.kept.add(sid)  # opening a chat makes its folder (alice-ws touch)
+        return self.root / account / sid
+
+    def settings(self):
+        return SimpleNamespace(workspace_idle=1800)
+
+    def chat_kept(self, account, sid):
+        self.asked.append(sid)
+        return sid in self.kept
+
+    idle_words = staticmethod(lambda s: f"{s // 60} minutes")
+
+
+def test_a_turn_in_a_chat_whose_folder_was_cleaned_tells_the_model(tmp_path, monkeypatch):
+    """#1277: the idle cleanup removes a cloud chat's folder while the chat stays open; the next turn's message carries
+    a note for the model, once, and the helper is asked only after the idle time may have passed."""
+    seen = []
+
+    class Provider:
+        def chat_stream(self, model, messages, on_delta, cancel=None, **kw):
+            seen.append(messages[-1]["content"])
+            on_delta("ok")
+            return ChatResult({"role": "assistant", "content": "ok"}, "test", model)
+
+        chat = chat_stream
+
+    ws = _Ws(tmp_path / "ws")
+    monkeypatch.setattr(cloud_chat, "workspace", lambda: ws)
+    home = cloud.add_account("wsacct", alice_home())
+    cfg = Config({"providers": {"test": {"base_url": "https://1.1.1.1/v1"}}, "roles": {"brain": ["test:fake"]},
+                  "agent": {"auto_models": False, "max_steps": 4}})
+    chats = cloud_chat.Chats("wsacct", home, cfg, provider_factory=lambda pc: Provider())
+    note = "this chat's folder was deleted after 30 minutes"
+    try:
+        sid = chats._create()
+        assert chats._turn("m1", sid, "hi") == "done"
+        assert note not in seen[-1] and ws.asked == []  # no tool has used the folder yet
+        chat = chats.live[sid]
+        chat.ctx.state["workspace_used"] = time.time() - 60  # a tool a minute ago: well inside the idle time
+        assert chats._turn("m2", sid, "again") == "done"
+        assert note not in seen[-1] and ws.asked == []
+        chat.ctx.state["workspace_used"] = time.time() - 4000
+        chat.ctx.state["workspace_reads"] = {"/ws/x": [1, 2]}
+        assert chats._turn("m3", sid, "still here?") == "done"  # past the idle time, but the folder is kept
+        assert note not in seen[-1] and ws.asked == [sid]
+        ws.kept.discard(sid)  # the gc removed it
+        assert chats._turn("m4", sid, "run the tests again") == "done"
+        assert note in seen[-1] and seen[-1].startswith("run the tests again")
+        assert "workspace_used" not in chat.ctx.state and "workspace_reads" not in chat.ctx.state
+        shown = [m for m in chat.agent.messages if m.get("role") == "user"][-1]
+        assert shown["_display"] == "run the tests again"  # the user's bubble doesn't show the note
+        assert chats._turn("m5", sid, "and now?") == "done"
+        assert note not in seen[-1]  # told once
+        # A chat loaded again from its file (no longer in memory) is checked before opening makes its folder again.
+        chat.ctx.state["workspace_used"] = time.time() - 4000
+        chat.save()
+        chats.live.pop(sid).close()
+        ws.kept.discard(sid)
+        assert chats._turn("m6", sid, "back again") == "done"
+        assert note in seen[-1] and sid in ws.kept
+    finally:
+        chats.close()
+
+
+def test_the_folder_check_never_breaks_a_turn(tmp_path, monkeypatch):
+    ws = _Ws(tmp_path / "ws")
+    ws.chat_kept = lambda account, sid: 1 / 0
+    monkeypatch.setattr(cloud_chat, "workspace", lambda: ws)
+    assert cloud_chat.folder_cleaned("acc", "c", time.time() - 4000) == 0
+    assert cloud_chat.folder_cleaned("acc", "c", None) == 0
+    monkeypatch.setattr(cloud_chat, "workspace", lambda: None)
+    assert cloud_chat.folder_cleaned("acc", "c", time.time() - 4000) == 0

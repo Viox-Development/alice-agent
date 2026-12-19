@@ -159,8 +159,10 @@ system is read-only; `/tmp` and `/var/tmp` (512 MB each) and `/dev/shm` (64 MB, 
 pytest-xdist, Chromium) are writable tmpfs mounts counted in the workspace's memory.
 
 The container starts on the first command and stops when the account is idle (`alice-ws-gc.timer`, every 5 minutes);
-chat folders idle longer than `workspace_idle` are removed, so work is kept by pushing it with git. When the pool is
-busy, a new command waits its turn instead of failing.
+chat folders idle longer than `workspace_idle` are removed, so work is kept by pushing it with git. The chat's model
+is told this rule in its environment prompt, and when a turn starts in a chat whose folder was removed meanwhile it gets
+a note with that message (asked through `alice-ws status`, which doesn't count as a use). When the pool is busy, a new
+command waits its turn instead of failing.
 
 | `[server]` setting | Default |
 |---|---|
