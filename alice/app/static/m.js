@@ -1026,11 +1026,12 @@ async function send() {
   // The chat this message was written in. The request, the outbox and its retries all go there, whatever chat is
   // opened while it goes out (#1285): S.sid is read once, here, before anything is awaited.
   let sid = S.sid;
-  const text = ta.value.trim();
+  const draft = ta.value;  // what is cleared once it went out, and only that (#1286)
+  const text = draft.trim();
   if (!text && !S.images.length && !S.files.length) return;
   const done = text.startsWith("/") && !S.images.length && !S.files.length ? await phoneCommand(text) : null;
   if (done !== null) {
-    if (done) { ta.value = ""; autosize(ta); }
+    if (done && ta.value === draft) { ta.value = ""; autosize(ta); }
     return;
   }
   if (S.busy && text.startsWith("/")) return toast(_("A command starts new work; send it when ALICE finishes, or stop it"));
@@ -1057,13 +1058,12 @@ async function send() {
     if (waiting) OB.kick();
     else toast(_("Queued: it goes out when the connection is back"));
   } else if (!r || !r.ok) { toast((r && r.error) || _("could not send")); return; }
-  ta.value = "";
-  autosize(ta);
-  S.images = [];
-  S.files = [];
+  // Only what was sent is cleared: a new draft typed while it went out, or the next chat's text, stays editable.
+  if (ta.value === draft) { ta.value = ""; autosize(ta); ta.blur(); }
+  S.images = S.images.filter((x) => !images.includes(x));
+  S.files = S.files.filter((x) => !files.includes(x));
   drawAttachments();
   updateComposer();
-  ta.blur();
 }
 function drawAttachments() {
   const a = $("#att");
