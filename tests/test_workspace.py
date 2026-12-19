@@ -272,6 +272,44 @@ def test_runtime_contract(cloud, monkeypatch):
     assert fake.calls[-1][3:] == ["stop", "acc1"]  # nothing reached the helper
 
 
+def test_chat_kept_reads_the_status_without_touching_the_chat(cloud, monkeypatch):
+    status = ('{"account":"acc1","exists":true,"running":false,"busy":false,"memory":0,"memory_limit":1,'
+              '"disk_used":0,"disk_limit":1,"chats":[{"id":"chat1","used":100}]}\n'
+              '{"pool":true,"memory":0,"memory_limit":1,"busy":0,"max_running":4}\n')
+    fake = FakeRun(stdout=status)
+    ws = workspace.LinuxPodman(workspace.settings(), fake)
+    monkeypatch.setattr(workspace, "backend", lambda: ws)
+    assert workspace.chat_kept("acc1", "chat1")
+    assert not workspace.chat_kept("acc1", "chat2")
+    # status only: asking must not stamp the chat (that would move the owner's idle rule, #1277)
+    assert [c[3:] for c in fake.calls] == [["status", "acc1"], ["status", "acc1"]]
+    with pytest.raises(ValueError):
+        workspace.chat_kept("acc1", "../x")
+    fake.stdout = ""
+    assert not workspace.chat_kept("acc1", "chat1")  # no row for the account: its folders are gone
+
+
+def test_idle_words():
+    assert workspace.idle_words(1800) == "30 minutes"
+    assert workspace.idle_words(7200) == "2 hours"
+    assert workspace.idle_words(5400) == "90 minutes"
+    assert workspace.idle_words(90) == "90 seconds"
+
+
+def test_the_cloud_environment_states_the_idle_rule(cloud, monkeypatch):
+    from alice import prompts
+
+    env = prompts.environment(cloud)
+    assert env.startswith("# Environment\nCloud workspace:")
+    assert "deleted after 30 minutes without a command or file tool call" in env and "git" in env
+    server = Path(os.environ["ALICE_SERVER_ROOT"])
+    (server / "config.toml").write_text('[server]\nworkspace_idle = 7200\n', encoding="utf-8")
+    assert "deleted after 2 hours" in prompts.environment(cloud)
+    monkeypatch.setattr(workspace, "settings", lambda: 1 / 0)
+    assert prompts.environment(cloud) == ("# Environment\nCloud workspace: Linux, bash. Use relative paths. "
+                                          "No PC or server access.")
+
+
 def _ctx(cwd: Path) -> ToolContext:
     from alice.config import Config
 
@@ -381,6 +419,7 @@ def test_run_command_goes_through_the_workspace(cloud, monkeypatch):
     assert seen[0][3:] == ["exec", "acc1", "chat1", "--", "/bin/bash", "-lc", "echo inside"]
     assert "inside" in res.text and "[alice-ws]" not in res.text
     assert "queued (sırada) 3 s" in res.text and not res.is_error
+    assert time.time() - ctx.state["workspace_used"] < 60  # the chat's last use, for the idle cleanup note (#1277)
     shell.RunCommand().run(ctx, python="print(1)")
     assert seen[1][-5:] == ["--", "python3", "-X", "utf8", "-"]
 
