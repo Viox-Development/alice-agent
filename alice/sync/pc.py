@@ -36,6 +36,13 @@ def signed_in_client() -> Any:
     return c if c is not None and c.state == "approved" else None
 
 
+def account_pcs(client: Any) -> set[str]:
+    """The device ids of the account's PCs, from the signed device log (not the server's word): the only writers
+    whose memory manifests may change this PC's instruction notes (memory.MemorySync.run, #1279). A log that doesn't
+    check out raises, and the memory pass waits for the next one."""
+    return {device for device, (_, kind) in client.log_state().approved.items() if kind == "pc"}
+
+
 def memory_sync() -> mem.MemorySync | None:
     """The PC's memory sync, or None when the memory (beyin vault) is off here."""
     from alice import hosts, kasa
@@ -96,8 +103,8 @@ class PcSync:
             self._memory_last = now
             try:
                 sync = self.memory()
-                out["memory"] = (sync.run(items.ClientIO(c, "cloud"), scope=getattr(c, "account", None)).as_dict()
-                                 if sync is not None else None)
+                out["memory"] = (sync.run(items.ClientIO(c, "cloud"), scope=getattr(c, "account", None),
+                                          pcs=account_pcs(c)).as_dict() if sync is not None else None)
             except Exception as e:  # noqa: BLE001
                 self._error("memory", e)
                 out["memory"] = "error"

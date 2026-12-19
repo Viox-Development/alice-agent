@@ -54,9 +54,12 @@ class ClientIO:
 
     def __init__(self, client: Any, name: str):
         self.client, self.vault = client, name
+        self.by: dict[str, str] = {}  # {item: id of the device that last wrote it, "server", or "" when not told}
 
     def list(self) -> dict[str, int]:
-        return {k: int(v.get("size") or 0) for k, v in self.client.list_items(self.vault).items()}
+        listed = self.client.list_items(self.vault)
+        self.by = {k: str(v.get("by") or "") for k, v in listed.items()}
+        return {k: int(v.get("size") or 0) for k, v in listed.items()}
 
     def get(self, names: list[str], sizes: dict[str, int] | None = None) -> dict[str, bytes]:
         return self.client.get_items(self.vault, list(names), sizes) if names else {}
@@ -137,6 +140,8 @@ class MemoryIO:
     def __init__(self, name: str = "cloud"):
         self.vault = name
         self.data: dict[str, bytes] = {}
+        self.writer = ""  # who put() writes as: tests set it to a device id or "server", as the account store would
+        self.by: dict[str, str] = {}
 
     def list(self) -> dict[str, int]:
         return {k: len(v) + 40 for k, v in self.data.items()}
@@ -149,9 +154,11 @@ class MemoryIO:
         if len(value) > vault.MAX_ITEM:
             raise vault.VaultError("item too large")
         self.data[name] = value
+        self.by[name] = self.writer
 
     def delete(self, name: str) -> None:
         self.data.pop(name, None)
+        self.by.pop(name, None)
 
 
 # ---------------------------------------------------------------------------------------------------- values

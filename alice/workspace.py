@@ -353,6 +353,25 @@ def remove(account: str) -> None:
     backend().remove(check_account(account))
 
 
+def chat_kept(account: str, chat_id: str) -> bool:
+    """Does the chat's folder still exist? Read from the helper's status, which never touches the chat, so asking
+    doesn't move its idle clock (the cleanup rule stays the owner's policy, #1277)."""
+    account, chat_id = check_account(account), check_chat(chat_id)
+    for row in backend().status(account):
+        if row.get("account") == account:
+            return any(isinstance(c, dict) and c.get("id") == chat_id for c in row.get("chats") or [])
+    return False
+
+
+def idle_words(seconds: int) -> str:
+    """workspace_idle in words for the model: "30 minutes", "2 hours"."""
+    if seconds >= 7200 and seconds % 3600 == 0:
+        return f"{seconds // 3600} hours"
+    if seconds >= 120:
+        return f"{round(seconds / 60)} minutes"
+    return f"{seconds} seconds"
+
+
 def chat_cwd(chat_id: str) -> Path:
     """chat_dir() for the account of this process (an account core)."""
     return chat_dir(account(), chat_id)
@@ -568,6 +587,9 @@ def invoke(ctx, name: str, args: dict[str, Any]):
             data = json.dumps({"name": name, "args": args, "limit": limit,
                                "reads": dict(reads)}).encode()
         rc, out, err, note = _exchange(ctx, wrap_command(argv, cwd), data, timeout)
+        # The helper stamps the chat's last use when an exec ends: the cloud chat compares this with workspace_idle to
+        # see whether the idle cleanup may have removed the chat's folder before the next turn (#1277).
+        ctx.state["workspace_used"] = time.time()
         if name == "run_command":
             body = (out.decode(errors="replace") + ("\n" + err if err else ""))[:limit]
             if rc in (137, -9):

@@ -193,6 +193,13 @@
       } catch (e) { /* no copy this time */ }
     },
   };
+  /* A GET the phone keeps a copy of, when the backend can't answer it (no network, or the relay or a proxy answering
+     502/503/504 for a PC that is off): the copy, marked X-Alice-Cached so the page shows it is offline; null when there
+     is no copy. The PC and the cloud share it (#1292: the PC used it only when the request threw). */
+  async function offlineCopy(who, path) {
+    const hit = await cache.get(who, path);
+    return hit ? new Response(hit.body, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "X-Alice-Cached": String(hit.at) } }) : null;
+  }
   // FNV-1a of the key, as text: names the PC in the cache without storing its key there
   function owner(token) {
     let h = 0x811c9dc5;
@@ -278,12 +285,14 @@
             try { r = await fetch(abs(cur, path, false), o); } catch (e2) { r = null; }
           }
           if (!r) {
-            const hit = keep ? await cache.get(who, path) : null;
-            if (hit) {
-              return new Response(hit.body, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "X-Alice-Cached": String(hit.at) } });
-            }
+            const copy = keep ? await offlineCopy(who, path) : null;
+            if (copy) return copy;
             throw e;
           }
+        }
+        if (keep && DOWN(r.status)) {  // the relay answers for a PC that is off: the phone's copy, as when it throws
+          const copy = await offlineCopy(who, path);
+          if (copy) return copy;
         }
         if (keep && r.ok) r.clone().text().then((t) => cache.put(who, path, t)).catch(() => {});
         return r;
@@ -347,10 +356,8 @@
         let r = null, err = null;
         try { r = await fetch(url, req); } catch (e) { err = e; }
         if (!r || (keep && DOWN(r.status))) {
-          const hit = keep ? await cache.get(who, path) : null;
-          if (hit) {
-            return new Response(hit.body, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "X-Alice-Cached": String(hit.at) } });
-          }
+          const copy = keep ? await offlineCopy(who, path) : null;
+          if (copy) return copy;
           if (!r) throw err;
         }
         if (keep && r.ok) r.clone().text().then((t) => cache.put(who, path, t)).catch(() => {});
@@ -402,12 +409,24 @@
     if (r.ok && !(j && j.ok === false)) return { ok: true, sid };
     return { error: (j && j.error) || "HTTP " + r.status };
   }
+  /* Nothing waiting in the outbox goes out before a hello has said that this app and the backend work together
+     (#1293). An app the hello tells to update keeps its queue on the phone; every way a delivery starts (the hello,
+     online, the page in front, the event stream, the retry timer, a new send) passes here. fit: null until a hello
+     answered, then whether it fits. */
+  let fit = null;
+  async function compatible() {
+    if (fit === null) {
+      const h = await B.hello();
+      if (h && fit === null) fit = compat(h, app, APP_API).ok;
+    }
+    return fit === true;
+  }
   B.outbox = makeOutbox({
     store: {
       load: () => store("readonly", (s) => s.get(boxKey), OUTBOX_STORE),
       save: (items) => store("readwrite", (s) => (items.length ? s.put(items, boxKey) : s.delete(boxKey)), OUTBOX_STORE),
     },
-    send: deliver,
+    send: async (it) => ((await compatible()) ? deliver(it) : { down: true }),
   });
   const kick = () => { if (B.outbox.pending) B.outbox.kick(); };
   window.addEventListener("online", kick);
@@ -452,7 +471,6 @@
 
   B.ready = B.hello().then((h) => {
     if (!h) { log("no hello: the backend is not reachable"); return null; }
-    B.outbox.kick();
     try {
       const was = JSON.parse(localStorage.getItem("alice.hello") || "null");
       localStorage.setItem("alice.hello", JSON.stringify({ lang: h.lang, locale: h.locale, languages: h.languages }));
@@ -463,7 +481,9 @@
       }
     } catch (e) { /* private storage */ }
     const c = compat(h, app, APP_API);
+    fit = c.ok;
     log("hello", "api", h.api_version, "core", h.core_version, "min app", h.min_app_version, "app", app, c.ok ? "ok" : c.why);
+    if (c.ok) B.outbox.kick();
     if (c.why === "app_old") {
       const native = window.AliceNative;
       blockWith(_("Update the app for this ALICE version: {from} → {to}", { from: "v" + app, to: "v" + (c.need || "?") }),

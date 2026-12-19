@@ -100,6 +100,11 @@ request with the phone's device keys, like every account call, and sends it to `
 (`hello`, `sessions`, `state`, `history`, `events`; `new`, `resume`, `send`, `stop`). The keys and tokens never reach the
 page. Text chats only for now: attachments, projects, calls and the computer's other pages aren't in the cloud yet.
 
+A cloud chat's files live in its own folder on the server, and that folder is deleted once the chat has had no command
+or file step for the server's `workspace_idle` time (30 minutes by default), while the chat itself stays in the list.
+Push work that should stay with git; when a later message finds the folder emptied, ALICE is told and says so instead
+of building on files that are gone. See [the server's cloud workspaces](../SERVER.md#cloud-workspaces).
+
 ### The app's API
 
 The app talks to the computer through a versioned API: `/api/v1/<name>` answers exactly as `/api/<name>` and adds an

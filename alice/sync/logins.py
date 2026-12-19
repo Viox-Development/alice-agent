@@ -461,7 +461,10 @@ class LoginSync:
             return
         # a live login in the vault
         if mine is None:
-            if s is not None and not self.server and not self._no_folder:  # deleted here: delete it everywhere
+            # deleted here: delete it everywhere, but only the copy this side deleted. A vault copy changed on another
+            # device since this side last synced it (a refresh, a new sign-in) is newer than this delete: it comes
+            # back here instead of being lost everywhere (#1296).
+            if s is not None and s == r.sha and not self.server and not self._no_folder:
                 _tombstone(ios[r.where], name, r.sha, self.side, now)
                 synced.pop(name, None)
                 report.deleted_everywhere.append(name)

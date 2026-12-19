@@ -55,6 +55,11 @@ working, since a passkey belongs to its name).
 the server's device keys, so it alone opens each account's cloud vault. About every 30 s it visits each account that
 has a folder in `accounts/` and whose cloud-vault key the server holds, and merges the memory (beyin vault) the
 user's PCs put in the vault into `accounts/<id>/kasa` (files 0600, folders 0700), and the other way round. The
+notes a PC's agent follows as instructions (`Kurallar*.md`, `Core.md`, `Soul.md`, `.agents/skills-local/`) go one
+way only: a PC takes changes to them from another of the user's PCs (a manifest the vault lists as written by a
+device the signed device log calls a PC), never from the server's copy or a phone, so a change a cloud chat makes to
+them stays on the server and shows in the PC's log as `instruction notes ... were not applied`. `AGENTS.md`,
+`CLAUDE.md` and `GEMINI.md` never sync, at any depth (#1279). The
 provider logins in the cloud vault go to `accounts/<id>/cliproxy/auths/` (0600; a token the server side refreshes is
 written back) and the API keys the user marked for the cloud to `accounts/<id>/.env`. Its state
 is in `accounts/<id>/sync/`; files it deletes or replaces go to `accounts/<id>/sync/memory-trash/<day>/` for 30
@@ -159,8 +164,10 @@ system is read-only; `/tmp` and `/var/tmp` (512 MB each) and `/dev/shm` (64 MB, 
 pytest-xdist, Chromium) are writable tmpfs mounts counted in the workspace's memory.
 
 The container starts on the first command and stops when the account is idle (`alice-ws-gc.timer`, every 5 minutes);
-chat folders idle longer than `workspace_idle` are removed, so work is kept by pushing it with git. When the pool is
-busy, a new command waits its turn instead of failing.
+chat folders idle longer than `workspace_idle` are removed, so work is kept by pushing it with git. The chat's model
+is told this rule in its environment prompt, and when a turn starts in a chat whose folder was removed meanwhile it gets
+a note with that message (asked through `alice-ws status`, which doesn't count as a use). When the pool is busy, a new
+command waits its turn instead of failing.
 
 | `[server]` setting | Default |
 |---|---|

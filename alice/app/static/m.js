@@ -761,14 +761,23 @@ function renderHistoryBatch(items) {
   if (S.busy) showTyping(true);
 }
 
+/* Each read of a chat's messages gets a number. An answer that comes back after a newer read was started, or after
+   another chat was opened, is thrown away before it touches anything: a slow answer for chat A arriving after B was
+   opened used to replace B's messages under B's name (#1291). */
+let historyGen = 0;
 async function loadHistory() {
+  const sid = S.sid || "", gen = ++historyGen;
+  const stale = () => gen !== historyGen || (S.sid || "") !== sid;
   // brief: tool calls come without their results, which the phone never shows
-  const h = await api("/api/history?brief=1&sid=" + encodeURIComponent(S.sid || ""));
-  allHistoryItems = Array.isArray(h) ? h : (h.messages || []);
+  const h = await api("/api/history?brief=1&sid=" + encodeURIComponent(sid));
+  if (stale()) return false;
+  allHistoryItems = Array.isArray(h) ? h : ((h && h.messages) || []);
   historyRenderCount = 80;
   renderHistoryBatch(allHistoryItems);
   await drawQueued();
+  if (stale()) return false;
   stick(true);
+  return true;
 }
 /* The outbox (backend.js): messages written while the backend couldn't be reached wait on the phone, under the open
    chat, as "queued · will be sent" with a Cancel, and go out by themselves, in order, when it is back. */
@@ -1085,7 +1094,9 @@ function addImageBlob(f) {
 // Past chats: pinned ones on top; tap to open, long press to rename/pin/delete.
 async function loadSessions() {
   const r = await api("/api/sessions");
-  S.sessions = Array.isArray(r) ? r : [];
+  // an error (the backend down and no copy on the phone) keeps the list already shown instead of emptying it (#1292)
+  if (Array.isArray(r)) S.sessions = r;
+  else if (!S.sessions) S.sessions = [];
   drawChatHead();
 }
 function historySheet() {

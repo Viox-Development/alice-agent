@@ -184,7 +184,15 @@ def environment(cwd: Path, config: Any = None) -> str:
     from alice import selfaware, workspace
 
     if workspace.active():
-        return "# Environment\nCloud workspace: Linux, bash. Use relative paths. No PC or server access."
+        try:
+            idle = workspace.idle_words(workspace.settings().workspace_idle)
+        except Exception:  # noqa: BLE001 - a broken server config leaves the rule out, never the prompt
+            idle = ""
+        # The chat's folder goes away after the idle time (the owner's policy, #1277): the model must know, so it
+        # pushes work that should stay and doesn't promise files a later reply may not find.
+        rule = (f" This chat's folder is deleted after {idle} without a command or file tool call; push work that "
+                "should stay with git." if idle else "")
+        return "# Environment\nCloud workspace: Linux, bash. Use relative paths. No PC or server access." + rule
     shell = shell_name()
     if shell == "powershell":
         shell += (" (Windows PowerShell 5.1: no `&&`/`||`; separate commands with `;`, use `if ($?) { ... }`. "
