@@ -63,12 +63,24 @@ def vault_limits(root: Path) -> store.VaultLimits:
     return store.VaultLimits.from_table(table if isinstance(table, dict) else {})
 
 
+def max_accounts(root: Path) -> int:
+    """[server] max_accounts from the server's config.toml: the most accounts sign-up may make, 0 (the default) for
+    no limit. A value that doesn't read is no limit, as before (#1271)."""
+    path = Path(os.environ.get("ALICE_SERVER_ROOT") or root) / "config.toml"
+    try:
+        table = tomllib.loads(path.read_text(encoding="utf-8-sig")).get("server", {}) if path.exists() else {}
+        return max(0, int(table.get("max_accounts", 0) or 0)) if isinstance(table, dict) else 0
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, TypeError, ValueError):
+        return 0
+
+
 def build(root: Path, keys: device.Store | None = None) -> api.AccountAPI:
     keys = keys or device.default_store()
     accounts = store.AccountStore(database(root), server_secret(keys), limits=vault_limits(root))
     # A new account gets its folder at once; `alice server run` starts its core at its next look.
     account_api = api.AccountAPI(accounts, device.this_device(keys).public,
                                  on_signup=lambda account: cloud.add_account(account, root))
+    account_api.max_accounts = max_accounts(root)
     passkeys.enable(account_api, root)  # when [server] public_host is set
     account_api.app_root = root
     return account_api

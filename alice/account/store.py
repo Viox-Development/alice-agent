@@ -316,6 +316,9 @@ class AccountStore:
         row = self._row("SELECT name FROM accounts WHERE id = ?", (account,))
         return row[0] if row else None
 
+    def account_count(self) -> int:
+        return int(self._row("SELECT COUNT(*) FROM accounts")[0])
+
     def signups_from(self, address: str, since: float) -> int:
         """Accounts made from this address since then. Read from the sign-in log, so the limit on new accounts
         holds across restarts of the account server (#1271)."""

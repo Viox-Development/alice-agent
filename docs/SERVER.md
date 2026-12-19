@@ -60,7 +60,18 @@ and its CLIProxyAPI and waits for them, deletes `accounts/<id>/`, and removes th
 Whatever it couldn't do is printed with the command to finish it by hand.
 
 New accounts per address are limited to 5 an hour; the count is read from the sign-in log, so a restart of
-`alice-api` doesn't reset it.
+`alice-api` doesn't reset it. Sign-up is open; `[server] max_accounts = N` in `config.toml` caps the number of
+accounts (0, the default, is no cap; `alice-api` reads it at start).
+
+### Sleeping cores
+
+An account with nothing that runs by itself has no core most of the time. "Something that runs by itself" is a
+subscription login in `cliproxy/auths/`, a key in `.env`, rules, scheduled or standing tasks, feeds or watched PRs; an
+account with any of these keeps its core all the time, as before, and a file that doesn't read counts as one. For the
+others, `alice-api` touches `accounts/<id>/wake` on every cloud app request and waits up to 30 s for the core,
+`alice-server` starts it at its next look (every 10 s) and ends it `[server] core_idle_minutes` (30 by default) after
+the last request. Nothing is lost while it sleeps, since there is nothing in it to run. `core_idle_minutes = 0` keeps
+every core running.
 
 ## Sync of the accounts' memory and logins
 

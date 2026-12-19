@@ -200,6 +200,25 @@ class EventStream:
         self.resources.close()
 
 
+WAKE_WAIT = 30.0  # seconds a request waits for a sleeping core to start (alice/cloud.py Supervisor, #1271)
+
+
+def _connect_waking(home: Path) -> tuple[socket.socket, str]:
+    """connect(), after noting the request (cloud.wake): an account whose core sleeps gets it started by the server's
+    next look, and the request waits for it instead of failing."""
+    from alice import cloud
+
+    cloud.wake(home)
+    end = time.monotonic() + WAKE_WAIT
+    while True:
+        try:
+            return connect(home)
+        except OSError:
+            if time.monotonic() >= end:
+                raise
+            time.sleep(0.5)
+
+
 def dispatch(root: Path | None, account: str, method: str, path: str, body: bytes,
              live: Callable[[], bool]) -> Response:
     """One signed, approved request of `account` (alice/account/api.py checked the device) to that account's core."""
@@ -216,7 +235,7 @@ def dispatch(root: Path | None, account: str, method: str, path: str, body: byte
         return down
     with ExitStack() as stack:
         try:
-            sock, key = connect(account_home(root, account))
+            sock, key = _connect_waking(account_home(root, account))
             stack.callback(sock.close)
             reader = sock.makefile("rb")
             stack.callback(reader.close)

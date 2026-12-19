@@ -110,6 +110,7 @@ class AccountAPI:
                  clock: Callable[[], float] = time.time, on_signup: Callable[[str], Any] | None = None,
                  gateway: gw.Gateway | None = None):
         self.store = accounts
+        self.max_accounts = 0  # [server] max_accounts: 0 means no limit (sign-up is open, #1271)
         self.gateway = gateway or gw.Gateway(clock)
         self.server_keys = server_keys
         self._on_signup = on_signup
@@ -281,6 +282,8 @@ class AccountAPI:
         # Tries in memory (a wrong code counts too), and the accounts made, from the sign-in log: those still count
         # after a restart of the account server (#1271).
         made = self.store.signups_from(address, now - 3600)
+        if self.max_accounts and self.store.account_count() >= self.max_accounts:
+            raise _Fail(403, "This server isn't taking new accounts.")
         with self._lock:
             recent = [t for t in self._signups.get(address, []) if t > now - 3600]
             if len(recent) >= SIGNUPS_PER_HOUR or made >= SIGNUPS_PER_HOUR:
