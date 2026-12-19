@@ -11,8 +11,6 @@ Every feature of ALICE in one list: what it does, where it lives in the code, wh
 - [Extras](#extras): [DCS and War Thunder](#dcs-and-war-thunder), [Notes, morning brief, weekly report, music](#notes-morning-brief-weekly-report-music), [Anticipation](#anticipation), [On-screen HUD](#on-screen-hud), [Timeline memory](#timeline-memory), [Making pictures](#making-pictures), [BUDDY](#buddy)
 - [Server](#server): [ALICE server and account](#alice-server-and-account)
 
-Features without a page of their own yet: [Anticipation](#anticipation), [On-screen HUD](#on-screen-hud), [Timeline memory](#timeline-memory).
-
 ## Core
 
 ### Agent and tools
@@ -420,7 +418,7 @@ Guesses from habit what you will do next (a match, the morning) and prepares it 
 
 | | |
 |---|---|
-| Docs | no page yet |
+| Docs | [guide/anticipation.md](guide/anticipation.md) |
 | Code | [`alice/anticipate.py`](../alice/anticipate.py), [`alice/now.py`](../alice/now.py), [`alice/mood.py`](../alice/mood.py) |
 | Config | [`[anticipate]`](reference/config.md#anticipate) |
 
@@ -430,7 +428,7 @@ A click-through overlay that draws arrows, cards and highlights over games, the 
 
 | | |
 |---|---|
-| Docs | no page yet |
+| Docs | [guide/hud.md](guide/hud.md) |
 | Code | [`alice/hud/`](../alice/hud/) |
 | Config | [`[hud]`](reference/config.md#hud) |
 | Commands | `alice hud` |
@@ -442,7 +440,7 @@ Text you see on screen kept locally and encrypted in a searchable timeline (off 
 
 | | |
 |---|---|
-| Docs | no page yet |
+| Docs | [guide/timeline.md](guide/timeline.md) |
 | Code | [`alice/timeline.py`](../alice/timeline.py), [`alice/tools/timelinetool.py`](../alice/tools/timelinetool.py) |
 | Config | [`[timeline]`](reference/config.md#timeline) |
 | Commands | `alice timeline` |
