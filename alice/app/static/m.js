@@ -277,8 +277,10 @@ const handlers = {
     if (!S.chatBuilt) return;
     showTyping(false);
     closeSteps();
-    const fresh = !S.cur;
+    let fresh = !S.cur;
     if (fresh) S.cur = { el: addNode(el("div", "a cursor")), text: "", raf: 0 };
+    // the open chat was drawn again from its history (a reconnect, #1294): the reply so far goes back at the end
+    else if (S.cur.el.isConnected === false) { S.cur.el = addNode(el("div", "a cursor")); fresh = true; }
     const c = S.cur;
     c.text += ev.text;
     if (fresh) renderCur(c);
@@ -321,11 +323,33 @@ const handlers = {
 const CHAT_EVENTS = new Set(["user", "busy", "stream_start", "delta", "stream_reset", "stream_end", "tool_start", "tool_end",
   "reply", "reaction"]);
 let es = null;
+/* The event stream only carries what happens while it is open: a reply that finished while the phone was offline never
+   reaches the open chat as events. So when the stream opens again after it was cut, the open chat is read again from its
+   history and its state (busy or not) asked for, instead of waiting for the next message (#1294). The first opening
+   needs none of this: the chat was just read. */
+let esCut = false;
+async function reconcile() {
+  if (!S.chatBuilt || !S.sid) return;
+  const sid = S.sid;
+  const st = await api(stateUrl());
+  if (S.sid !== sid) return;  // another chat was opened meanwhile: it was read when it opened
+  if (st && st.session !== undefined) {
+    applyStatus(st);
+    if (!S.busy) finishSteps();  // the turn ended while the stream was cut: no "working" dots left behind
+  }
+  await loadHistory();
+}
 function connect() {
   // The key is not in the address: requests are verified with the HttpOnly cookie set when the page opens (alice/app/phone.py phone_handler).
   es = AliceBackend.events();
-  es.onopen = () => { setOnline(true); loadWorkflows(); if (AliceBackend.outbox && AliceBackend.outbox.pending) AliceBackend.outbox.kick(); };
+  es.onopen = () => {
+    setOnline(true);
+    if (esCut) { esCut = false; reconcile(); }
+    loadWorkflows();
+    if (AliceBackend.outbox && AliceBackend.outbox.pending) AliceBackend.outbox.kick();
+  };
   es.onerror = () => {
+    esCut = true;
     setOnline(false);
     if (es.readyState === EventSource.CLOSED) { es.close(); setTimeout(connect, 2500); }
   };
