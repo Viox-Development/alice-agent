@@ -409,12 +409,24 @@
     if (r.ok && !(j && j.ok === false)) return { ok: true, sid };
     return { error: (j && j.error) || "HTTP " + r.status };
   }
+  /* Nothing waiting in the outbox goes out before a hello has said that this app and the backend work together
+     (#1293). An app the hello tells to update keeps its queue on the phone; every way a delivery starts (the hello,
+     online, the page in front, the event stream, the retry timer, a new send) passes here. fit: null until a hello
+     answered, then whether it fits. */
+  let fit = null;
+  async function compatible() {
+    if (fit === null) {
+      const h = await B.hello();
+      if (h && fit === null) fit = compat(h, app, APP_API).ok;
+    }
+    return fit === true;
+  }
   B.outbox = makeOutbox({
     store: {
       load: () => store("readonly", (s) => s.get(boxKey), OUTBOX_STORE),
       save: (items) => store("readwrite", (s) => (items.length ? s.put(items, boxKey) : s.delete(boxKey)), OUTBOX_STORE),
     },
-    send: deliver,
+    send: async (it) => ((await compatible()) ? deliver(it) : { down: true }),
   });
   const kick = () => { if (B.outbox.pending) B.outbox.kick(); };
   window.addEventListener("online", kick);
@@ -459,7 +471,6 @@
 
   B.ready = B.hello().then((h) => {
     if (!h) { log("no hello: the backend is not reachable"); return null; }
-    B.outbox.kick();
     try {
       const was = JSON.parse(localStorage.getItem("alice.hello") || "null");
       localStorage.setItem("alice.hello", JSON.stringify({ lang: h.lang, locale: h.locale, languages: h.languages }));
@@ -470,7 +481,9 @@
       }
     } catch (e) { /* private storage */ }
     const c = compat(h, app, APP_API);
+    fit = c.ok;
     log("hello", "api", h.api_version, "core", h.core_version, "min app", h.min_app_version, "app", app, c.ok ? "ok" : c.why);
+    if (c.ok) B.outbox.kick();
     if (c.why === "app_old") {
       const native = window.AliceNative;
       blockWith(_("Update the app for this ALICE version: {from} → {to}", { from: "v" + app, to: "v" + (c.need || "?") }),
