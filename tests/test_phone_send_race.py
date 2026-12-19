@@ -4,7 +4,8 @@ message, tap again) must not change where the message goes or lose text (#1285).
 The page code runs in Node with send() cut out of m.js, a request that answers only when the test says so, and small
 stand-ins for the rest.
 
-#1286: only the draft that was sent is cleared; one typed while it went out stays."""
+#1286: only the draft that was sent is cleared; one typed while it went out stays.
+#1288: a second tap on the draft already going out does nothing; another draft still goes."""
 
 from __future__ import annotations
 
@@ -111,3 +112,34 @@ const p = send(); await settle();
 answers[0]({ ok: true }); await p;
 """)
     assert out["left"] == ""
+
+
+@needs_node
+def test_a_double_tap_sends_the_draft_once(tmp_path):
+    out = _run(tmp_path, """
+ta.value = "A";
+const p1 = send(); const p2 = send(); await settle();
+answers.forEach((a) => a({ ok: true })); await Promise.all([p1, p2]);
+""")
+    assert out["posts"] == [["/api/send", "A", "A", "1"]]
+
+
+@needs_node
+def test_the_same_text_written_again_after_a_send_still_goes(tmp_path):
+    out = _run(tmp_path, """
+ta.value = "ok";
+let p = send(); await settle(); answers[0]({ ok: true }); await p;
+ta.value = "ok";
+p = send(); await settle(); answers[1]({ ok: true }); await p;
+""")
+    assert [x[2] for x in out["posts"]] == ["ok", "ok"] and out["posts"][0][3] != out["posts"][1][3]
+
+
+@needs_node
+def test_a_failed_send_lets_the_same_draft_be_tried_again(tmp_path):
+    out = _run(tmp_path, """
+ta.value = "again";
+let p = send(); await settle(); answers[0]({ ok: false, error: "no" }); await p;
+p = send(); await settle(); answers[1]({ ok: true }); await p;
+""")
+    assert len(out["posts"]) == 2 and out["left"] == ""

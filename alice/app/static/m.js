@@ -1023,47 +1023,57 @@ async function helpSheet() {
 }
 async function send() {
   const ta = $("#q");
-  // The chat this message was written in. The request, the outbox and its retries all go there, whatever chat is
-  // opened while it goes out (#1285): S.sid is read once, here, before anything is awaited.
-  let sid = S.sid;
-  const draft = ta.value;  // what is cleared once it went out, and only that (#1286)
-  const text = draft.trim();
-  if (!text && !S.images.length && !S.files.length) return;
-  const done = text.startsWith("/") && !S.images.length && !S.files.length ? await phoneCommand(text) : null;
-  if (done !== null) {
-    if (done && ta.value === draft) { ta.value = ""; autosize(ta); }
-    return;
+  // A second tap on the draft that is already going out does nothing (#1288): the draft is claimed at once, before
+  // anything is awaited, and let go when its send ends. Another draft (edited, or typed after) still goes.
+  const claimed = ta.value;
+  if (!S.sending) S.sending = new Set();
+  if (S.sending.has(claimed)) return;
+  S.sending.add(claimed);
+  try {
+    // The chat this message was written in. The request, the outbox and its retries all go there, whatever chat is
+    // opened while it goes out (#1285): S.sid is read once, here, before anything is awaited.
+    let sid = S.sid;
+    const draft = ta.value;  // what is cleared once it went out, and only that (#1286)
+    const text = draft.trim();
+    if (!text && !S.images.length && !S.files.length) return;
+    const done = text.startsWith("/") && !S.images.length && !S.files.length ? await phoneCommand(text) : null;
+    if (done !== null) {
+      if (done && ta.value === draft) { ta.value = ""; autosize(ta); }
+      return;
+    }
+    if (S.busy && text.startsWith("/")) return toast(_("A command starts new work; send it when ALICE finishes, or stop it"));
+    const images = S.images.slice(), files = S.files.slice();
+    const AB = typeof AliceBackend === "undefined" ? {} : AliceBackend;  // (the tests run send() alone)
+    const cloud = AB.kind === "cloud";
+    if (cloud && (images.length || files.length)) return toast(_("Only text can be sent to the cloud for now"));
+    // The outbox (backend.js) keeps a text message that couldn't go out; earlier ones waiting there go first.
+    const OB = !images.length && !files.length ? AB.outbox : null;
+    const waiting = OB ? (await OB.list()).filter((i) => !i.failed).length : 0;
+    const mid = AB.newId ? AB.newId() : undefined;
+    let r = waiting ? { unreachable: true } : null;
+    if (!r && cloud && !sid) {  // the first cloud chat
+      const n = await api("/api/new", { detached: true });
+      if (n && n.sid) {
+        sid = n.sid;
+        if (!S.sid) { setSid(n.sid); applyStatus(n); }  // still on the empty chat: open the one just made
+      } else if (!n || !n.unreachable) { toast((n && n.error) || _("Could not open a new chat")); return; } else r = n;
+    }
+    // A message sent while working is passed to the work (ALICE sees it at the next step); it doesn't wait for the end.
+    if (!r) r = await api("/api/send", { text, images, files, sid, client_message_id: mid });
+    if (r && r.unreachable && OB && mid) {
+      await OB.add({ id: mid, sid, text });
+      if (waiting) OB.kick();
+      else toast(_("Queued: it goes out when the connection is back"));
+    } else if (!r || !r.ok) { toast((r && r.error) || _("could not send")); return; }
+    // Only what was sent is cleared: a new draft typed while it went out, or the next chat's text, stays editable.
+    if (ta.value === draft) { ta.value = ""; autosize(ta); ta.blur(); }
+    S.images = S.images.filter((x) => !images.includes(x));
+    S.files = S.files.filter((x) => !files.includes(x));
+    drawAttachments();
+    updateComposer();
+  } finally {
+    S.sending.delete(claimed);
   }
-  if (S.busy && text.startsWith("/")) return toast(_("A command starts new work; send it when ALICE finishes, or stop it"));
-  const images = S.images.slice(), files = S.files.slice();
-  const AB = typeof AliceBackend === "undefined" ? {} : AliceBackend;  // (the tests run send() alone)
-  const cloud = AB.kind === "cloud";
-  if (cloud && (images.length || files.length)) return toast(_("Only text can be sent to the cloud for now"));
-  // The outbox (backend.js) keeps a text message that couldn't go out; earlier ones waiting there go first.
-  const OB = !images.length && !files.length ? AB.outbox : null;
-  const waiting = OB ? (await OB.list()).filter((i) => !i.failed).length : 0;
-  const mid = AB.newId ? AB.newId() : undefined;
-  let r = waiting ? { unreachable: true } : null;
-  if (!r && cloud && !sid) {  // the first cloud chat
-    const n = await api("/api/new", { detached: true });
-    if (n && n.sid) {
-      sid = n.sid;
-      if (!S.sid) { setSid(n.sid); applyStatus(n); }  // still on the empty chat: open the one just made
-    } else if (!n || !n.unreachable) { toast((n && n.error) || _("Could not open a new chat")); return; } else r = n;
-  }
-  // A message sent while working is passed to the work (ALICE sees it at the next step); it doesn't wait for the end.
-  if (!r) r = await api("/api/send", { text, images, files, sid, client_message_id: mid });
-  if (r && r.unreachable && OB && mid) {
-    await OB.add({ id: mid, sid, text });
-    if (waiting) OB.kick();
-    else toast(_("Queued: it goes out when the connection is back"));
-  } else if (!r || !r.ok) { toast((r && r.error) || _("could not send")); return; }
-  // Only what was sent is cleared: a new draft typed while it went out, or the next chat's text, stays editable.
-  if (ta.value === draft) { ta.value = ""; autosize(ta); ta.blur(); }
-  S.images = S.images.filter((x) => !images.includes(x));
-  S.files = S.files.filter((x) => !files.includes(x));
-  drawAttachments();
-  updateComposer();
 }
 function drawAttachments() {
   const a = $("#att");
