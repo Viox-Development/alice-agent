@@ -226,7 +226,7 @@ def runs_by_itself(home: Path) -> bool:
         if any(p.suffix == ".json" for p in (home / "cliproxy" / "auths").iterdir()):
             return True
     except OSError:
-        pass
+        pass  # no auth folder yet: no login
     return (_lines(home / ".env") or _lines(home / "feeds.toml") or _json_items(home / "rules.json")
             or _json_items(home / "tasks.json") or _json_items(home / "prwatch.json")
             or _standing(home / "standing-tasks.db"))
@@ -270,7 +270,7 @@ class Supervisor:
             if self.wall() - (home / WAKE_NAME).stat().st_mtime < self.idle:
                 return True
         except OSError:
-            pass
+            pass  # no wake file: no request since the folder was made
         return runs_by_itself(home)
 
     def running(self) -> list[str]:
