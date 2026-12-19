@@ -104,7 +104,7 @@ SX_DRAW.auto = async () => {
     return b;
   };
   tasks.append(
-    sxSchedule(_("Morning summary"), _("Every morning: calendar, weather, what happened overnight and notes left from yesterday."), reportInfo.brief, "08:00", true, "brief", show(_("Show now"), "brief_show")),
+    sxSchedule(_("Morning summary"), _("Every morning: the weather, your schedule and Google Calendar (when connected), what happened overnight and notes left from yesterday."), reportInfo.brief, "08:00", true, "brief", show(_("Show now"), "brief_show")),
     sxLine(_("Weather for"), _("The city for the weather; empty: the morning summary leaves the weather out"), sxWords(v, "brief", "city", _("Weather for"), _("City"))),
     sxSchedule(_("Weekly report"), _("Sunday evening: temperatures, disk, the biggest memory users, warnings."), reportInfo.report, "20:00", false, "report", show(_("Show now"), "report_show")),
     out);

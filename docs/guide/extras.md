@@ -15,8 +15,9 @@ alice report --install 20:00                         # every Sunday evening
 
 - **Notes:** kept in `~/.alice/notes.jsonl`. In the desktop app they are under Quick notes on the Memory page; on the
   phone, under More → Notes.
-- **Morning brief:** the weather, what is on your schedule today, the results of jobs that ran overnight, warnings
-  from the night and notes left from yesterday. Put your city and schedule in the `[brief]` section of `config.toml`:
+- **Morning brief:** the weather, what is on your schedule today, today's Google Calendar events (when Google
+  Calendar is connected, `alice connect google_calendar`), the results of jobs that ran overnight, warnings from the
+  night and notes left from yesterday. Put your city and schedule in the `[brief]` section of `config.toml`:
   `city = "Istanbul"`, `days = { pazartesi = "okul", salı = "staj" }` (Turkish day names, or English ones such as
   `monday`; the value is any text, here school and internship). Without a city the brief leaves the weather out.
 - **Weekly report:** temperatures, disk, the biggest memory users and warnings, saved as a page you can open.
