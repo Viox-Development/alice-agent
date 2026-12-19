@@ -96,7 +96,7 @@
     const next = () => items.find((x) => !x.failed);
     const ready = () => loaded || (loaded = Promise.resolve().then(() => o.store.load())
       .then((x) => { if (Array.isArray(x)) items = x.filter((i) => i && i.id).concat(items); }).catch(() => {}));
-    const save = () => Promise.resolve().then(() => o.store.save(items.slice())).catch(() => {});
+    const save = () => Promise.resolve().then(() => o.store.save(items.slice()));
     const emit = (ev) => listeners.forEach((f) => { try { f(ev); } catch (e) { /* a listener's own error */ } });
     function later() {
       if (timer !== null) clear(timer);
@@ -143,8 +143,13 @@
       async add(item) {
         await ready();
         if (!items.some((x) => x.id === item.id)) {
-          items.push(Object.assign({ at: Date.now() }, item));
-          await save();
+          const queued = Object.assign({ at: Date.now() }, item);
+          items.push(queued);
+          try { await save(); }
+          catch (e) {
+            items = items.filter((x) => x !== queued);
+            throw e;
+          }
           emit({ type: "queued", item });
         }
         if (timer === null && !running) later();
