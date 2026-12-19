@@ -457,9 +457,19 @@ def test_helper_runs_a_command_without_a_shell(helper):
     run_line = next(ln for ln in (helper.state / "log").read_text().splitlines() if ln.startswith("run "))
     for flag in ("--memory 3g", "--memory-swap 3g", "--cpus 1", "--pids-limit 512", "--read-only", "--cap-drop=ALL",
                  "--security-opt=no-new-privileges", "slirp4netns:allow_host_loopback=false",
-                 "/tmp:rw,size=512m,nosuid,nodev", f"{helper.tmp / 'ws' / 'acc1'}:/ws:rw", "HOME=/ws/.home"):
+                 "/tmp:rw,size=512m,nosuid,nodev", f"{helper.tmp / 'ws' / 'acc1'}:/ws:rw", "HOME=/ws/.home",
+                 # --read-only would leave /dev/shm read-only: multiprocessing, xdist and Chromium need it writable
+                 "--tmpfs /dev/shm:rw,size=64m,nosuid,nodev,noexec"):
         assert flag in run_line, flag
     assert helper("exec", "acc1", "chat1", "--", "sh", "-c", "exit 7").returncode == 7
+
+
+@linux_only
+def test_helper_refuses_a_bad_shm_size(helper):
+    helper.conf(shm_size="64m,exec")
+    r = helper("exec", "acc1", "chat1", "--", "true")
+    assert r.returncode == 2 and "bad value for shm_size" in r.stderr
+    assert not (helper.state / "c-alice-ws-acc1").exists()
 
 
 @linux_only
