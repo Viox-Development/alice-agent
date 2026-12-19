@@ -56,6 +56,7 @@ def test_settings_come_from_the_server_root(tmp_path, monkeypatch):
     s = workspace.settings()
     assert s.workspace_root == "/data/ws" and s.workspace_max_running == 2 and s.workspace_cpus == 1.5
     assert s.workspace_pids == 512 and s.workspace_idle == 1800  # wrong types keep the defaults
+    assert s.workspace_keep == 259200
 
 
 def test_settings_without_a_config_are_the_defaults(tmp_path, monkeypatch):
@@ -149,10 +150,13 @@ def test_helper_calls_and_errors(tmp_path):
     ws.gc()
     ws.stop("acc1")
     ws.release("acc1", "c1")
-    assert [c[3:] for c in run.calls] == [["status", "acc1"], ["gc", "60"], ["gc", "1800"], ["stop", "acc1"],
+    assert [c[3:] for c in run.calls] == [["status", "acc1"], ["gc", "60", "259200"], ["gc", "1800", "259200"],
+                                          ["stop", "acc1"],
                                           ["release", "acc1", "c1"]]
     with pytest.raises(ValueError):
         ws.gc(-1)
+    with pytest.raises(ValueError):
+        ws.gc(60, -1)
     bad, _ = make(tmp_path / "b", FakeRun(returncode=2))
     with pytest.raises(workspace.WorkspaceError, match="boom"):
         bad.stop("acc1")
@@ -294,6 +298,8 @@ def test_idle_words():
     assert workspace.idle_words(7200) == "2 hours"
     assert workspace.idle_words(5400) == "90 minutes"
     assert workspace.idle_words(90) == "90 seconds"
+    assert workspace.idle_words(259200) == "3 days"
+    assert workspace.idle_words(86400) == "24 hours"
 
 
 def test_the_cloud_environment_states_the_idle_rule(cloud, monkeypatch):
@@ -301,10 +307,11 @@ def test_the_cloud_environment_states_the_idle_rule(cloud, monkeypatch):
 
     env = prompts.environment(cloud)
     assert env.startswith("# Environment\nCloud workspace:")
-    assert "deleted after 30 minutes without a command or file tool call" in env and "git" in env
+    assert "kept for 3 days after the last command or file tool call and is deleted with the chat" in env
+    assert "git" in env
     server = Path(os.environ["ALICE_SERVER_ROOT"])
-    (server / "config.toml").write_text('[server]\nworkspace_idle = 7200\n', encoding="utf-8")
-    assert "deleted after 2 hours" in prompts.environment(cloud)
+    (server / "config.toml").write_text('[server]\nworkspace_keep = 7200\n', encoding="utf-8")
+    assert "kept for 2 hours" in prompts.environment(cloud)
     monkeypatch.setattr(workspace, "settings", lambda: 1 / 0)
     assert prompts.environment(cloud) == ("# Environment\nCloud workspace: Linux, bash. Use relative paths. "
                                           "No PC or server access.")
@@ -517,13 +524,26 @@ def test_helper_gc_with_a_fake_clock(helper):
     assert helper("touch", "acc1", "new").returncode == 0
     t = int(time.time())
     os.utime(helper.tmp / "ws" / ".state" / "acc1" / "old", (t - 4000, t - 4000))
-    r = helper("gc", "1800", now=t + 60)
+    r = helper("gc", "1800", "1800", now=t + 60)
     assert r.stdout == "removed acc1/old\n"
     assert not (helper.tmp / "ws" / "acc1" / "old").exists() and (helper.tmp / "ws" / "acc1" / "new").is_dir()
     assert (helper.state / "c-alice-ws-acc1").exists()  # "new" was used a minute ago: the container stays
-    r = helper("gc", "1800", now=t + 4000)
+    r = helper("gc", "1800", "1800", now=t + 4000)
     assert r.stdout == "removed acc1/new\nstopped acc1\n"
     assert not (helper.state / "c-alice-ws-acc1").exists() and (helper.tmp / "ws" / "acc1" / ".home").is_dir()
+
+
+@linux_only
+def test_helper_keeps_chat_folders_after_the_container_stops(helper):
+    """#1277: idle stops the account's container (memory), but a chat's folder stays for keep (3 days by default)."""
+    assert helper("exec", "acc1", "c1", "--", "true").returncode == 0
+    t = int(time.time())
+    r = helper("gc", now=t + 4000)  # past idle (1800), well inside keep
+    assert r.stdout == "stopped acc1\n"
+    assert (helper.tmp / "ws" / "acc1" / "c1").is_dir() and not (helper.state / "c-alice-ws-acc1").exists()
+    assert helper("gc", now=t + 3 * 86400 - 100).stdout == ""
+    assert helper("gc", now=t + 3 * 86400 + 100).stdout == "removed acc1/c1\n"
+    assert helper("gc", "1800", "x").returncode == 2
 
 
 @linux_only
@@ -538,9 +558,9 @@ def test_helper_gc_skips_a_busy_workspace(helper):
     p = helper("exec", "acc1", "c1", "--", "sleep", "3", background=True)
     time.sleep(1)
     t = int(time.time())
-    assert helper("gc", "0", now=t + 10000).stdout == ""
+    assert helper("gc", "0", "0", now=t + 10000).stdout == ""
     p.wait(timeout=30)
-    assert "removed acc1/c1" in helper("gc", "0", now=t + 10000).stdout
+    assert "removed acc1/c1" in helper("gc", "0", "0", now=t + 10000).stdout
 
 
 @linux_only

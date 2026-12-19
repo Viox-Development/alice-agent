@@ -3,7 +3,8 @@
 Every account gets one workspace: a folder under the workspace root (<root>/<account>, 3 GB project quota) and one
 container that sees only that folder, at /ws. A chat is a folder /ws/<chat_id> in it, its default working folder. The
 container starts on the first command and stops when the account has been idle (gc, every 5 minutes from a timer);
-chat folders idle longer than workspace_idle are removed (work is kept by pushing it with git).
+an account's container stops after workspace_idle without a command; a chat's folder is kept until the chat is deleted
+or for workspace_keep after its last use (#1277).
 
 Resources are shared, not allocated (the owner's policy): each workspace is capped at workspace_cpus cores (cpu.max)
 with the same CPU weight as every other, workspace_memory RAM, workspace_pids processes and workspace_disk of disk;
@@ -56,7 +57,8 @@ class Settings:
     workspace_cpus: float = 1
     workspace_disk: str = "3g"
     workspace_pids: int = 512
-    workspace_idle: int = 1800
+    workspace_idle: int = 1800  # the account's container stops after this long without a command
+    workspace_keep: int = 259200  # a chat folder's life after its last use (3 days), unless the chat is deleted first
     workspace_image: str = "localhost/alice-ws:latest"
     workspace_pool_memory: str = "9g"
     workspace_max_running: int = 4
@@ -140,7 +142,7 @@ class Sandbox(Protocol):
     def wrap(self, argv: Sequence[str], cwd: Path | str, account: str) -> list[str]: ...
     def touch(self, account: str, chat_id: str) -> None: ...
     def release(self, account: str, chat_id: str) -> None: ...
-    def gc(self, idle_seconds: int | None = None) -> str: ...
+    def gc(self, idle_seconds: int | None = None, keep_seconds: int | None = None) -> str: ...
     def stop(self, account: str) -> None: ...
     def remove(self, account: str) -> None: ...
     def status(self, account: str | None = None) -> list[dict[str, Any]]: ...
@@ -215,11 +217,12 @@ class LinuxPodman:
     def release(self, account: str, chat_id: str) -> None:
         self._helper("release", check_account(account), check_chat(chat_id))
 
-    def gc(self, idle_seconds: int | None = None) -> str:
+    def gc(self, idle_seconds: int | None = None, keep_seconds: int | None = None) -> str:
         idle = self.conf.workspace_idle if idle_seconds is None else int(idle_seconds)
-        if idle < 0:
-            raise ValueError("idle seconds must be >= 0")
-        return self._helper("gc", str(idle), timeout=600)
+        keep = self.conf.workspace_keep if keep_seconds is None else int(keep_seconds)
+        if idle < 0 or keep < 0:
+            raise ValueError("idle and keep seconds must be >= 0")
+        return self._helper("gc", str(idle), str(keep), timeout=600)
 
     def stop(self, account: str) -> None:
         self._helper("stop", check_account(account), timeout=60)
@@ -284,7 +287,7 @@ class WindowsStub:
     def release(self, account: str, chat_id: str) -> None:
         self._no()
 
-    def gc(self, idle_seconds: int | None = None) -> str:
+    def gc(self, idle_seconds: int | None = None, keep_seconds: int | None = None) -> str:
         return self._no()
 
     def stop(self, account: str) -> None:
@@ -326,7 +329,7 @@ _process_account = account  # for functions whose `account` parameter hides this
 
 
 # The contract of the cloud chat runtime (#1050): chat_dir() gives a chat its cwd, touch() marks it used, release()
-# ends its session (the folder goes with the next gc), stop() stops the account's container. The returned path is a
+# ends its session when the chat is deleted (the folder goes with the next gc), stop() stops the account's container. The returned path is a
 # routing key for the tools (they map it to /ws/<chat> inside the container), never a folder the server process opens.
 def chat_dir(account: str, chat_id: str) -> Path:
     """The working folder of a chat of account (made on first use): set it as the chat's ToolContext.cwd."""
@@ -339,7 +342,7 @@ def touch(account: str, chat_id: str) -> None:
 
 
 def release(account: str, chat_id: str) -> None:
-    """The chat's session ended: its folder is removed by the next gc (push with git what should stay)."""
+    """The chat was deleted: its folder is removed by the next gc, without waiting for workspace_keep."""
     backend().release(check_account(account), check_chat(chat_id))
 
 
@@ -355,7 +358,7 @@ def remove(account: str) -> None:
 
 def chat_kept(account: str, chat_id: str) -> bool:
     """Does the chat's folder still exist? Read from the helper's status, which never touches the chat, so asking
-    doesn't move its idle clock (the cleanup rule stays the owner's policy, #1277)."""
+    doesn't move its clock (#1277)."""
     account, chat_id = check_account(account), check_chat(chat_id)
     for row in backend().status(account):
         if row.get("account") == account:
@@ -364,7 +367,9 @@ def chat_kept(account: str, chat_id: str) -> bool:
 
 
 def idle_words(seconds: int) -> str:
-    """workspace_idle in words for the model: "30 minutes", "2 hours"."""
+    """A workspace time in words for the model: "30 minutes", "2 hours", "3 days"."""
+    if seconds >= 2 * 86400 and seconds % 86400 == 0:
+        return f"{seconds // 86400} days"
     if seconds >= 7200 and seconds % 3600 == 0:
         return f"{seconds // 3600} hours"
     if seconds >= 120:
@@ -378,7 +383,7 @@ def chat_cwd(chat_id: str) -> Path:
 
 
 def end_chat(chat_id: str) -> None:
-    """release() for the account of this process."""
+    """release() for the account of this process: the chat was deleted."""
     release(account(), chat_id)
 
 
@@ -587,8 +592,8 @@ def invoke(ctx, name: str, args: dict[str, Any]):
             data = json.dumps({"name": name, "args": args, "limit": limit,
                                "reads": dict(reads)}).encode()
         rc, out, err, note = _exchange(ctx, wrap_command(argv, cwd), data, timeout)
-        # The helper stamps the chat's last use when an exec ends: the cloud chat compares this with workspace_idle to
-        # see whether the idle cleanup may have removed the chat's folder before the next turn (#1277).
+        # The helper stamps the chat's last use when an exec ends: the cloud chat compares this with workspace_keep to
+        # see whether the cleanup may have removed the chat's folder before the next turn (#1277).
         ctx.state["workspace_used"] = time.time()
         if name == "run_command":
             body = (out.decode(errors="replace") + ("\n" + err if err else ""))[:limit]

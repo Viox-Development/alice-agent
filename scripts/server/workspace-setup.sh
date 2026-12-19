@@ -9,6 +9,7 @@
 # then ALICE_WS_<KEY> environment variables, then key=value arguments. Defaults:
 #   workspace_root=/srv/alice-ws  workspace_helper=/usr/local/sbin/alice-ws  workspace_image=localhost/alice-ws:latest
 #   workspace_memory=3g  workspace_cpus=1  workspace_disk=3g  workspace_pids=512  workspace_idle=1800
+#   workspace_keep=259200 (a chat folder's life after its last use, until the chat is deleted; 1 hour to 30 days)
 #   workspace_pool_memory=9g  workspace_max_running=4  workspace_pool_disk=100g  workspace_dns=1.1.1.1,9.9.9.9
 #
 # What it sets up: packages (podman, slirp4netns, passt, uidmap, xfsprogs, acl, nftables, catatonit), the users
@@ -25,7 +26,7 @@ log() { echo "[workspace-setup] $*"; }
 # shellcheck disable=SC2054  # the dns default is one comma-separated value
 declare -A C=(
   [workspace_root]=/srv/alice-ws [workspace_helper]=/usr/local/sbin/alice-ws [workspace_image]=localhost/alice-ws:latest
-  [workspace_memory]=3g [workspace_cpus]=1 [workspace_disk]=3g [workspace_pids]=512 [workspace_idle]=1800
+  [workspace_memory]=3g [workspace_cpus]=1 [workspace_disk]=3g [workspace_pids]=512 [workspace_idle]=1800 [workspace_keep]=259200
   [workspace_pool_memory]=9g [workspace_max_running]=4 [workspace_pool_disk]=100g [workspace_dns]=1.1.1.1,9.9.9.9
   [workspace_public_ips]=''
 )
@@ -69,7 +70,9 @@ root=${C[workspace_root]} helper=${C[workspace_helper]} image=${C[workspace_imag
 [[ ${C[workspace_memory]} =~ ^[0-9]+[mMgG]$ && ${C[workspace_disk]} =~ ^[0-9]+[mMgG]$ &&
    ${C[workspace_pool_memory]} =~ ^[0-9]+[mMgG]$ && ${C[workspace_cpus]} =~ ^(0\.[1-9][0-9]*|1(\.[0-9]+)?|2(\.0+)?)$ &&
    ${C[workspace_pids]} =~ ^[0-9]{2,4}$ && ${C[workspace_max_running]} =~ ^[1-8]$ &&
-   ${C[workspace_idle]} =~ ^[1-9][0-9]{1,5}$ ]] || { echo 'invalid workspace limits' >&2; exit 2; }
+   ${C[workspace_idle]} =~ ^[1-9][0-9]{1,5}$ && ${C[workspace_keep]} =~ ^[1-9][0-9]{3,6}$ ]] ||
+  { echo 'invalid workspace limits' >&2; exit 2; }
+((C[workspace_keep] >= 3600 && C[workspace_keep] <= 2592000)) || { echo 'invalid workspace limits' >&2; exit 2; }
 C[workspace_memory]=${C[workspace_memory],,} C[workspace_disk]=${C[workspace_disk],,} C[workspace_pool_memory]=${C[workspace_pool_memory],,}
 mem_b=$(numfmt --from=iec "${C[workspace_memory]^^}") disk_b=$(numfmt --from=iec "${C[workspace_disk]^^}")
 ((mem_b >= 256 * 1024 ** 2 && mem_b <= 8 * 1024 ** 3 && disk_b >= 256 * 1024 ** 2 && disk_b <= 64 * 1024 ** 3 &&
@@ -244,6 +247,7 @@ cpus=${C[workspace_cpus]}
 pids=${C[workspace_pids]}
 disk=${C[workspace_disk]}
 idle=${C[workspace_idle]}
+keep=${C[workspace_keep]}
 pool_memory=${C[workspace_pool_memory]}
 pool_disk=${C[workspace_pool_disk],,}
 public_ips=${C[workspace_public_ips]}

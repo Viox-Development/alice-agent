@@ -371,6 +371,37 @@ def test_stop(app):
     phone.call("stop", {})  # nothing running is fine
 
 
+def test_deleting_a_cloud_chat_removes_it_and_releases_its_folder(app, monkeypatch, tmp_path):
+    """#1277: the phone deletes a cloud chat (long press); its turns, file and title go, and its workspace folder is
+    released so the next cleanup removes it instead of keeping it for workspace_keep."""
+    ws = _Ws(tmp_path / "ws")
+    monkeypatch.setattr(cloud_chat, "workspace", lambda: ws)
+    phone = Phone(app.server)
+    phone.signup("deleter")
+    app.start(phone)
+    sid = phone.call("new", {})["sid"]
+    phone.call("send", {"sid": sid, "text": "hello", "client_message_id": str(uuid.uuid4())})
+    deadline = time.time() + 10
+    while not any(s["id"] == sid for s in phone.call("sessions")) and time.time() < deadline:
+        time.sleep(0.05)
+    assert any(s["id"] == sid for s in phone.call("sessions"))
+    assert phone.call("session/delete", {"id": sid}) == {"ok": True}
+    assert not any(s["id"] == sid for s in phone.call("sessions"))
+    phone.call("history?sid=" + sid, expected=404)
+    assert [c for _a, c in ws.released] == [sid]  # the folder goes with the next gc
+    assert phone.call("session/delete", {"id": sid}) == {"ok": True}  # deleting twice is fine
+    phone.call("session/delete", {}, 400)
+    phone.call("session/delete", {"id": "../x"}, 400)
+
+
+def test_the_delete_command_is_in_the_vocabulary():
+    assert cloud_app.command("POST", cloud_app.PREFIX + "session/delete", b'{"id": "20261219-210000-ab12"}') == \
+        {"op": "session/delete", "sid": "20261219-210000-ab12"}
+    with pytest.raises(cloud_app.BadRequest):
+        cloud_app.command("POST", cloud_app.PREFIX + "session/delete", b'{"sid": "20261219-210000-ab12"}')
+    assert cloud_app.command("GET", cloud_app.PREFIX + "session/delete", b"") is None
+
+
 # ------------------------------------------------------------------------------------------------ models that fail
 def test_without_a_model_the_chat_says_so(app):
     phone = Phone(app.server)
@@ -687,11 +718,14 @@ class _Ws:
         return self.root / account / sid
 
     def settings(self):
-        return SimpleNamespace(workspace_idle=1800)
+        return SimpleNamespace(workspace_keep=1800)
 
     def chat_kept(self, account, sid):
         self.asked.append(sid)
         return sid in self.kept
+
+    def release(self, account, sid):
+        self.released = [*getattr(self, "released", []), (account, sid)]
 
     idle_words = staticmethod(lambda s: f"{s // 60} minutes")
 

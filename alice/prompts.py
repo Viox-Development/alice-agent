@@ -185,13 +185,13 @@ def environment(cwd: Path, config: Any = None) -> str:
 
     if workspace.active():
         try:
-            idle = workspace.idle_words(workspace.settings().workspace_idle)
+            keep = workspace.idle_words(workspace.settings().workspace_keep)
         except Exception:  # noqa: BLE001 - a broken server config leaves the rule out, never the prompt
-            idle = ""
-        # The chat's folder goes away after the idle time (the owner's policy, #1277): the model must know, so it
-        # pushes work that should stay and doesn't promise files a later reply may not find.
-        rule = (f" This chat's folder is deleted after {idle} without a command or file tool call; push work that "
-                "should stay with git." if idle else "")
+            keep = ""
+        # The owner's policy (#1277): a chat's folder stays while the chat lives, up to workspace_keep after its last
+        # command or file tool call. The model must know, so it pushes work that should outlive that.
+        rule = (f" This chat's folder is kept for {keep} after the last command or file tool call and is deleted with "
+                "the chat; push work that should stay longer with git." if keep else "")
         return "# Environment\nCloud workspace: Linux, bash. Use relative paths. No PC or server access." + rule
     shell = shell_name()
     if shell == "powershell":

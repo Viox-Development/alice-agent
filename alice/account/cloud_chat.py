@@ -146,20 +146,20 @@ def chat_folder(account: str, home: Path, sid: str) -> tuple[Path, bool]:
     return folder, False
 
 
-# The helper's idle stamp is written when an exec ends, a moment before the tool result (workspace_used) is: check a
+# The helper's use stamp is written when an exec ends, a moment before the tool result (workspace_used) is: check a
 # little early rather than miss a folder that was removed.
 IDLE_MARGIN = 60
 
 
 def folder_cleaned(account: str, sid: str, last_used: Any) -> int:
-    """workspace_idle (seconds) when the chat's folder, last used by a tool at last_used, has been removed by the idle
+    """workspace_keep (seconds) when the chat's folder, last used by a tool at last_used, has been removed by the
     cleanup since (scripts/server/alice-ws gc); 0 when it is kept, was never used or the workspace can't say. The
-    helper is asked only once the idle time may have passed."""
+    helper is asked only once the keep time may have passed."""
     ws = workspace()
     if ws is None or not isinstance(last_used, (int, float)) or not last_used:
         return 0
     try:
-        idle = int(ws.settings().workspace_idle)
+        idle = int(ws.settings().workspace_keep)
         if time.time() - float(last_used) <= idle - IDLE_MARGIN:
             return 0
         return 0 if ws.chat_kept(account, sid) else idle
@@ -416,6 +416,11 @@ class Chats:
                          "capabilities": ["chat", "events", "client_message_id"]}
         if op == "sessions":
             return 200, self.sessions()
+        if op == "session/delete":
+            if not sid:
+                return 400, {"ok": False, "error": "Bad chat id.", "code": "bad_request"}
+            self.delete(sid)
+            return 200, {"ok": True}
         with self.lock:
             if op == "new":
                 sid = self._create()
@@ -560,6 +565,34 @@ class Chats:
         for chat in {c for _m, c in dropped} | ({sid} if sid else set()):
             if chat not in running:
                 self.publish(chat, "busy", value=False)
+
+    def delete(self, sid: str) -> None:
+        """Delete a chat (the phone's long press, #1277): its turn stops, its rows, file, archive and title go, and its
+        workspace folder is released, so the next cleanup removes it instead of keeping it for workspace_keep. A chat
+        that doesn't exist (deleted twice) is fine."""
+        self.stop(sid)
+        with self.lock:
+            chat = self.live.pop(sid, None)
+            with self.db:
+                self.db.execute("DELETE FROM turns WHERE sid = ?", (sid,))
+                self.db.execute("DELETE FROM chats WHERE id = ?", (sid,))
+        if chat is not None:
+            chat.close()
+        f = sess.sessions_dir() / f"{sid}.json"
+        if f.parent == sess.sessions_dir():
+            f.unlink(missing_ok=True)
+            sess.archive_path(sid).unlink(missing_ok=True)
+            sess.checkpoints_path(sid).unlink(missing_ok=True)
+        try:
+            sess.set_meta(sid, title="", pinned=False, auto_title="")
+        except Exception:  # noqa: BLE001 - a broken title file never keeps the chat
+            _log()
+        ws = workspace()
+        if ws is not None:
+            try:
+                ws.release(self.account, sid)
+            except Exception:  # noqa: BLE001 - no sandbox here: the folder goes with the keep time instead
+                _log()
 
     def subscribe(self, want: str, sid: str, events: queue.Queue) -> tuple[int, Any]:
         """An event stream: want = the one chat it follows, "" for all of the account's chats (as the PC's)."""
