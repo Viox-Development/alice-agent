@@ -2906,7 +2906,7 @@ class AppState:
             env = pc.api_key_env or self._server_key_env(name)
             if pc.custom and env not in known and (pc.api_key_env or env in keyless):
                 catalog.append({"key": env, "label": name, "url": "", "help": pc.base_url, "group": "model",
-                                "part_of": env, "field": "Anahtar"})
+                                "part_of": env, "field": _("Key")})
         pools = self.router.key_status()
         rows = []
         for e in catalog:
