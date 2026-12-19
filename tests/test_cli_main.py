@@ -433,7 +433,7 @@ def test_main_reflex_parses_arguments(monkeypatch):
     assert cli.main(["reflex", "giriş yap", "--target", "desktop", "--title", "Not", "--input", "kullanici=jev",
                      "--input", "sifre=x=y", "--max-steps", "5", "--close"]) == 0
     assert got == {"goal": "giriş yap", "target": "desktop", "url": None, "title": "Not",
-                   "input": ["kullanici=jev", "sifre=x=y"], "max_steps": 5, "close": True}
+                   "input": ["kullanici=jev", "sifre=x=y"], "max_steps": 5, "close": True, "allow_irreversible": False}
 
 
 class _FakeAgent:
@@ -626,32 +626,67 @@ def test_models_cmd_refresh_and_write(monkeypatch, out, isolated_home):
 
 
 def test_reflex_cmd_wires_observer_and_inputs(monkeypatch, out):
-    from alice.reflex import loop, observers
+    from alice.reflex import agent, observers
 
     seen = {}
 
     class Obs:
-        def __init__(self, ctx, title):
-            seen["title"] = title
+        def __init__(self, ctx, title, goal=""):
+            seen.update(title=title, obs_goal=goal)
 
-    class Loop:
-        def __init__(self, observer, decider, writer, min_confidence, emit):
-            seen["min_conf"] = min_confidence
+    class Agent:
+        def __init__(self, observer, decider, writer, translate, emit, trace_path):
+            seen["trace"] = trace_path
             emit("adım 1")
 
         def run(self, goal, max_steps, inputs):
-            seen.update(goal=goal, max_steps=max_steps, inputs=inputs)
+            seen.update(goal=goal, max_steps=max_steps, inputs=inputs, irreversible=self.allow_irreversible,
+                        consult=callable(self.consult), plan=callable(self.plan))
             return SimpleNamespace(status="done", report=lambda: "rapor")
 
     monkeypatch.setattr(observers, "DesktopObserver", Obs)
-    monkeypatch.setattr(loop, "ReflexLoop", Loop)
-    monkeypatch.setattr(loop, "make_text_writer", lambda router: None)
+    monkeypatch.setattr(agent, "ScreenAgent", Agent)
     monkeypatch.setattr(cli, "cleanup", lambda ctx: seen.setdefault("cleaned", True))
     a = SimpleNamespace(target="desktop", url=None, title="Hesap", input=["ad=Jev", "not=a=b"], goal="hedef",
-                        max_steps=3, close=True)
+                        max_steps=3, close=True, allow_irreversible=False)
     assert cli.reflex_cmd(make_config({"fast": ["a:x"]}), a) == 0
     assert seen["inputs"] == {"ad": "Jev", "not": "a=b"} and seen["title"] == "Hesap" and seen["cleaned"]
+    assert seen["obs_goal"] == "hedef" and seen["irreversible"] is False
+    # #1265: the same set-up as the agent's reflex tool (consultant, planner, trace file)
+    assert seen["consult"] and seen["plan"] and str(seen["trace"]).endswith("reflex-trace.jsonl")
     assert "rapor" in out() and "adım 1" in out()
+
+
+def test_reflex_cmd_runs_the_same_engine_as_the_reflex_tool(monkeypatch, out):
+    """#1265: `alice reflex` ran the older ReflexLoop while the agent's tool ran ScreenAgent."""
+    from alice.reflex import agent, loop, observers
+
+    used = []
+
+    class Agent:
+        def __init__(self, *a, **k):
+            used.append("ScreenAgent")
+
+        def run(self, goal, max_steps, inputs):
+            return SimpleNamespace(status="done", report=lambda: "")
+
+    def old_loop(*a, **k):
+        used.append("ReflexLoop")
+        raise AssertionError("alice reflex must not run the old ReflexLoop")
+
+    monkeypatch.setattr(observers, "BrowserObserver", lambda ctx, url: SimpleNamespace(url=url))
+    monkeypatch.setattr(agent, "ScreenAgent", Agent)
+    monkeypatch.setattr(loop, "ReflexLoop", old_loop)
+    monkeypatch.setattr(cli, "cleanup", lambda ctx: None)
+    a = SimpleNamespace(target="browser", url="https://example.com", title=None, input=None, goal="g", max_steps=2,
+                        close=True, allow_irreversible=True)
+    assert cli.reflex_cmd(make_config({"fast": ["a:x"]}), a) == 0
+    assert used == ["ScreenAgent"]
+
+
+def test_reflex_parser_has_allow_irreversible():
+    assert cli._reflex_parser().parse_args(["g"]).allow_irreversible is False
+    assert cli._reflex_parser().parse_args(["g", "--allow-irreversible"]).allow_irreversible is True
 
 
 # -------------------------------------------------------------- app/shortcut

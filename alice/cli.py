@@ -924,7 +924,7 @@ def write_roles(chains: dict[str, list[str]]) -> Path:
 
 # ------------------------------------------------------------------- reflex
 def reflex_cmd(cfg: Config, a: argparse.Namespace) -> int:
-    from alice.reflex.loop import ReflexLoop, make_text_writer
+    from alice.reflex.agent import for_context
     from alice.reflex.observers import BrowserObserver, DesktopObserver
     from alice.tools.base import ToolError
     from alice.tools.browser import NO_SEPARATE
@@ -938,10 +938,10 @@ def reflex_cmd(cfg: Config, a: argparse.Namespace) -> int:
     decider = Decider.from_config(cfg, router, on_event=lambda s: console.print(f"[dim]{s}[/]"))
     ctx = ToolContext(cwd=Path.cwd(), config=cfg, router=router, decider=decider)
     try:
-        observer = BrowserObserver(ctx, a.url) if a.target == "browser" else DesktopObserver(ctx, a.title)
-        loop = ReflexLoop(observer, decider, make_text_writer(router),
-                          min_confidence=float(cfg.decider.get("min_confidence", 0.55)),
-                          emit=lambda s: console.print(f"[cyan]{s}[/]"))
+        # The same screen agent the agent's reflex tool runs (#1265), so the command shows what ALICE would do.
+        observer = BrowserObserver(ctx, a.url) if a.target == "browser" else DesktopObserver(ctx, a.title, a.goal)
+        loop = for_context(ctx, observer, emit=lambda s: console.print(f"[cyan]{escape(s)}[/]"),
+                           allow_irreversible=getattr(a, "allow_irreversible", False))
         res = loop.run(a.goal, max_steps=a.max_steps, inputs=inputs)
         console.print(res.report())
         if a.target == "browser" and not a.close:
@@ -1288,6 +1288,8 @@ def _reflex_parser() -> TrArgumentParser:
     rp.add_argument("--input", action="append", help=_("field=text (can be repeated)"))
     rp.add_argument("--max-steps", type=int, default=25, help=_("most steps (default 25)"))
     rp.add_argument("--close", action="store_true", help=_("close the browser right away when done"))
+    rp.add_argument("--allow-irreversible", action="store_true",
+                    help=_("may press buttons that can't be undone (send, pay, delete); without it reflex stops there"))
     return rp
 
 

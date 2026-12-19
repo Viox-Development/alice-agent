@@ -3835,6 +3835,7 @@
  "master warning": "ana uyarı",
  "matters for the role; the automatic order is built from that (the models aren't measured again).": "ayarla; otomatik sıra buna göre kurulur (modeller tekrar ölçülmez).",
  "mature": "olgun",
+ "may press buttons that can't be undone (send, pay, delete); without it reflex stops there": "geri alınamayan düğmelere (gönder, öde, sil) basabilir; bu olmadan reflex orada durur",
  "measuring models (each with a real tool call, ~1-2 min)...": "modeller ölçülüyor (her biri gerçek bir araç çağrısıyla, ~1-2 dk)...",
  "measuring models... {step}": "modeller ölçülüyor... {step}",
  "measuring the models (in the background, once a day)": "modeller ölçülüyor (arka planda, günde bir)",

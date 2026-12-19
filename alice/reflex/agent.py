@@ -848,6 +848,24 @@ class ScreenAgent:
         return d["target_visible"].value, min(1.0, fx), min(1.0, fy)
 
 
+def for_context(ctx: Any, observer: Any, emit: Callable[[str], None] | None = None,
+                allow_irreversible: bool = False) -> ScreenAgent:
+    """The screen agent as the reflex tool runs it, set up the same way for every caller: the agent's tool
+    (alice/tools/meta.py) and `alice reflex` (#1265: the command ran the older ReflexLoop and behaved differently).
+    Goals are translated to English, a stuck run asks the brain for the next step, multi-part goals are split into
+    steps unless [reflex] plan = false, and every run is traced to ~/.alice/reflex-trace.jsonl."""
+    from alice.config import alice_home
+    from alice.reflex.loop import make_text_writer
+
+    agent = ScreenAgent(observer, ctx.decider, make_text_writer(ctx.router), make_translator(ctx.router),
+                        emit=emit or ctx.emit, trace_path=alice_home() / "reflex-trace.jsonl")
+    agent.allow_irreversible = bool(allow_irreversible)
+    agent.consult = make_consultant(ctx.router)  # when stuck, ask from inside; no full main-model turn
+    if ((getattr(ctx.config, "data", None) or {}).get("reflex", {}) or {}).get("plan", True):
+        agent.plan = make_planner(ctx.router)  # multi-part goals: split into steps, verify each
+    return agent
+
+
 def make_consultant(router) -> Callable[[dict[str, Any]], dict[str, Any]]:
     """One short call for a stuck reflex: no chat history, only the goal and the current screen. Much faster than a
     full turn of the main model with all of its tool definitions."""

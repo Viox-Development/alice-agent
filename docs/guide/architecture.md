@@ -40,6 +40,10 @@ A goal with several parts is first split into short steps (up to eight), each ve
 `~/.alice/reflex-trace.jsonl`. This is the same idea as Cua's `jev-use` recipe: Jev is not an agent but a decision
 component.
 
+`alice reflex "goal"` runs the same screen agent from the command line, set up the same way as the tool, so you can
+try a goal without a chat: `--target browser --url ...` or `--target desktop --title ...`, `--input field=text` for
+fields to fill, and `--allow-irreversible` to let it press send, pay or delete (without it, it stops at such a button).
+
 ## The router
 
 Each role (brain, fast, vision, voice) has an ordered chain of `provider:model` entries, and a request goes to the
