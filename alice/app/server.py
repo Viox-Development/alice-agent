@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 import traceback
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, Callable
@@ -1422,6 +1423,9 @@ class SessionsAPI:
 
 class AppState:
     MAX_BACKGROUND = 3  # number of chats that can run concurrently in the background
+    # Message ids send_once remembers: the phone's outbox retries its oldest message first, so a lost answer is
+    # retried long before hundreds of newer sends push its id out.
+    SENT_IDS_MAX = 512
     STOP_GRACE = 10.0  # seconds to wait for job abandonment after Stop
 
     def __init__(self, cfg: Config, cwd: Path, mode: str, provider_factory=None):
@@ -1455,6 +1459,9 @@ class AppState:
         # Deleted chats: prevent a Chat still in memory from saving them back to disk (a deleted chat used to reappear
         # on startup).
         self.deleted_sids: set[str] = set()
+        # client_message_id -> digest of the message it carried, for the last SENT_IDS_MAX sends (send_once, #1273).
+        self._sent_ids: OrderedDict[str, str] = OrderedDict()
+        self._sent_ids_lock = threading.Lock()
         # A mode given for this run (`alice app --mode yolo`) is what new chats start with until the app closes; the
         # usual start (the hosts pass start_mode) reads Settings' default each time, so a change there counts at once.
         self._mode_override = mode if mode in MODES and mode != start_mode(cfg) else ""
@@ -3496,6 +3503,34 @@ class AppState:
         self._start_turn(chat, text, prompt, images or [], background=background)
         return True, None
 
+    def send_once(self, mid: str, text: str, images: list[str] | None = None, sid: str = "",
+                  files: list[dict[str, str]] | None = None, client: str = "") -> tuple[int, dict[str, Any]]:
+        """send() for a message carrying a client_message_id (the phone, #1273): the phone's outbox sends a message
+        again with the same id when the answer got lost (a relay timeout, the app killed mid-send), so a second send of
+        the same id and message is answered as done (duplicate) instead of running the turn twice; the same id with
+        another message is refused (409, code id_reused), as the cloud backend does (alice/account/cloud_chat.py).
+        Only an accepted send is remembered: one refused (busy, a limit) can be tried again with the same id."""
+        digest = hashlib.sha256(json.dumps([sid, text, images or [], files or []], ensure_ascii=False,
+                                           sort_keys=True).encode("utf-8", "replace")).hexdigest()
+        # Held across send(): a retry that arrives while the first send is still being taken waits for its outcome.
+        with self._sent_ids_lock:
+            old = self._sent_ids.get(mid)
+            if old is not None:
+                if old != digest:
+                    return 409, {"ok": False, "error": _("this message id was already used for another message"),
+                                 "code": "id_reused"}
+                return 200, {"ok": True, "error": None, "client_message_id": mid, "duplicate": True}
+            kw: dict[str, Any] = {"files": files} if files else {}
+            if client:
+                kw["client"] = client
+            ok, err = self.send(text, images, sid, **kw)
+            if not ok:
+                return 409, {"ok": False, "error": err}
+            self._sent_ids[mid] = digest
+            while len(self._sent_ids) > self.SENT_IDS_MAX:
+                self._sent_ids.popitem(last=False)
+            return 200, {"ok": True, "error": None, "client_message_id": mid, "duplicate": False}
+
     def _drop_if_idle(self, chat: Chat) -> None:
         """Close background chat opened by chat_for if it stalled without starting a turn (unknown command, /btw).
         Background chats only closed on turn finish: if turn never started, thread and agent stayed forever."""
@@ -4739,6 +4774,12 @@ def make_handler(state: AppState):
                     sid = str(d.get("sid") or "")
                     # The phone app marks its requests (m.js); the relay passes the header through.
                     client = "phone" if (self.headers.get("X-Alice-Client") or "").strip().lower() == "phone" else ""
+                    mid = d.get("client_message_id")
+                    if mid is not None and (not isinstance(mid, str) or len(mid) > 64):
+                        return self._json({"ok": False, "error": _("bad message id")}, 400)
+                    if mid:  # the phone: a retried send is not run twice (#1273)
+                        status, body = state.send_once(mid, text, images, sid, files=files, client=client)
+                        return self._json(body, status)
                     kw: dict[str, Any] = {"files": files} if files else {}
                     if client:
                         kw["client"] = client
