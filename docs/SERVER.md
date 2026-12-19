@@ -172,20 +172,59 @@ can't be raised from inside an account.
 
 ## Backups
 
-`alice-backup.timer` runs every night at 04:30: a consistent copy of the account database plus the rest of
-`/var/lib/alice` and the device key, compressed and encrypted with `/etc/alice/backup.key`, to
+`alice-backup.timer` runs `/usr/local/sbin/alice-backup` (`scripts/server/alice-backup`) every night at 04:30: a copy
+of `/var/lib/alice` (caches left out) and the device key, compressed and encrypted with `/etc/alice/backup.key`, to
 `/var/backups/alice/alice-YYYY-MM-DD.tar.zst.enc`. The last 7 days are kept. Run one now with
 `sudo systemctl start alice-backup`.
 
+* Every SQLite database (each account's `core.db`, `cloud-chats.sqlite3`, `standing-tasks.db`, the server's
+  `accounts.sqlite3`, ...) is copied with SQLite's online backup, a consistent snapshot while the cores write; their
+  `-wal`/`-shm`/`-journal` files are not in the archive.
+* Each new backup is restore-checked before it replaces anything: decrypted, unpacked into a temp folder, and every
+  database must pass `PRAGMA integrity_check`. A file that can't be unpacked is thrown away and the older backups
+  stay; a damaged database is reported (the unit fails) but the backup is kept. `sudo alice-backup verify [FILE]` runs
+  the same check on the newest backup (or FILE), and the deploy runs it at the end.
+
 Keep a copy of `/etc/alice/backup.key` somewhere off the server: without it the backups can't be opened.
 
-Restore:
+### Off-box copy
+
+The backups sit on the same disk as the data, so a lost VM or boot volume takes both. To keep copies elsewhere, give
+`/etc/alice/backup.conf` (root, 0600; the deploy writes it with the copy off) an [rclone](https://rclone.org) remote:
+
+```ini
+rclone_remote=oci:alice-backups        # NAME:PATH of a remote in rclone_config
+rclone_config=/etc/alice/rclone.conf   # the default
+keep_days=14                           # older copies there are deleted (default 14)
+```
+
+Then `sudo apt-get install rclone`, write the remote with `sudo rclone --config /etc/alice/rclone.conf config` (OCI
+Object Storage through its S3-compatible API, any S3 bucket, or SFTP to another machine), and run a backup once to see
+it copied. Each night's encrypted file is copied after the local one is written; a failed copy fails the unit and
+leaves the local backup as it is. Without rclone, pull the files from another machine instead, e.g. a daily
+`scp alice-oracle:/var/backups/alice/alice-*.tar.zst.enc .` from the owner's PC (the files are encrypted; the reading
+user needs access to the folder).
+
+### Restore
+
+Stop the services, set the current data aside (don't restore over it: SQLite would replay a leftover `-wal` onto the
+restored databases), unpack the backup, and give everything back to the `alice` user:
 
 ```bash
-sudo systemctl stop alice-server alice-api
-sudo install -d -m 0700 /tmp/alice-restore
-sudo openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass file:/etc/alice/backup.key \
-     -in /var/backups/alice/alice-2026-12-17.tar.zst.enc | zstd -d | sudo tar -C /tmp/alice-restore -xf -
-# put /tmp/alice-restore/* back in /var/lib/alice (owner alice) and device.key in /etc/alice (owner alice, 0400)
-sudo systemctl start alice-api alice-server
+F=/var/backups/alice/alice-2026-12-17.tar.zst.enc          # the backup to restore
+sudo alice-backup verify "$F"                               # it opens and its databases are intact
+sudo systemctl stop alice-backup.timer alice-server alice-api
+sudo install -d -m 0700 /root/alice-restore
+sudo sh -c "openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass file:/etc/alice/backup.key -in '$F' |
+            zstd -d | tar -C /root/alice-restore -xf -"
+sudo mv /var/lib/alice "/var/lib/alice.before-restore-$(date +%F-%H%M)"
+sudo find /root/alice-restore \( -name '*-wal' -o -name '*-shm' -o -name '*-journal' \) -delete
+sudo install -m 0400 -o alice -g alice /root/alice-restore/device.key /etc/alice/device.key
+sudo rm /root/alice-restore/device.key
+sudo mv /root/alice-restore /var/lib/alice
+sudo chown -R alice:alice /var/lib/alice && sudo chmod 0700 /var/lib/alice
+sudo systemctl start alice-api alice-server alice-backup.timer
 ```
+
+Once the server works again, delete `/var/lib/alice.before-restore-*`. The cloud workspaces (`/srv/alice-ws`) are not
+in the backups: chat folders are temporary by design.
