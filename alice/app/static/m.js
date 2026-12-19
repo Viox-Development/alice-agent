@@ -1023,6 +1023,9 @@ async function helpSheet() {
 }
 async function send() {
   const ta = $("#q");
+  // The chat this message was written in. The request, the outbox and its retries all go there, whatever chat is
+  // opened while it goes out (#1285): S.sid is read once, here, before anything is awaited.
+  let sid = S.sid;
   const text = ta.value.trim();
   if (!text && !S.images.length && !S.files.length) return;
   const done = text.startsWith("/") && !S.images.length && !S.files.length ? await phoneCommand(text) : null;
@@ -1040,14 +1043,17 @@ async function send() {
   const waiting = OB ? (await OB.list()).filter((i) => !i.failed).length : 0;
   const mid = AB.newId ? AB.newId() : undefined;
   let r = waiting ? { unreachable: true } : null;
-  if (!r && cloud && !S.sid) {  // the first cloud chat
+  if (!r && cloud && !sid) {  // the first cloud chat
     const n = await api("/api/new", { detached: true });
-    if (n && n.sid) { setSid(n.sid); applyStatus(n); } else if (!n || !n.unreachable) { toast((n && n.error) || _("Could not open a new chat")); return; } else r = n;
+    if (n && n.sid) {
+      sid = n.sid;
+      if (!S.sid) { setSid(n.sid); applyStatus(n); }  // still on the empty chat: open the one just made
+    } else if (!n || !n.unreachable) { toast((n && n.error) || _("Could not open a new chat")); return; } else r = n;
   }
   // A message sent while working is passed to the work (ALICE sees it at the next step); it doesn't wait for the end.
-  if (!r) r = await api("/api/send", { text, images, files, sid: S.sid, client_message_id: mid });
+  if (!r) r = await api("/api/send", { text, images, files, sid, client_message_id: mid });
   if (r && r.unreachable && OB && mid) {
-    await OB.add({ id: mid, sid: S.sid, text });
+    await OB.add({ id: mid, sid, text });
     if (waiting) OB.kick();
     else toast(_("Queued: it goes out when the connection is back"));
   } else if (!r || !r.ok) { toast((r && r.error) || _("could not send")); return; }
