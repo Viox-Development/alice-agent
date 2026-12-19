@@ -520,7 +520,7 @@
  "Automatic: in a game only threats and warnings, on the desktop everything": "Otomatik: oyunda yalnızca tehditler ve uyarılar, masaüstünde her şey",
  "Automatic: in a turn that read outside content (web, email), commands run in a sandbox that can't write outside the project": "Otomatik: dış içerik (web, e-posta) okunan turda komutlar proje dışına yazamayan sandbox'ta çalışır",
  "Automatic: it switches by itself while a game, flight or code is open.": "Otomatik: oyun, uçuş ya da kod açıkken kendisi değiştirir.",
- "Automatic: on start it pulls main from GitHub and opens with the latest version": "Otomatik: açılışta GitHub'daki main'den çeker ve en son sürümle açılır",
+ "Automatic: on start it updates to the newest release (on the main channel, the newest commit on main) and opens with it": "Otomatik: açılışta en yeni sürüme (main kanalında main'deki en yeni commit'e) günceller ve onunla açılır",
  "Automations": "Otomasyonlar",
  "Automations: rules, tasks, notes": "Otomasyonlar: kurallar, görevler, notlar",
  "Avg. time to first token (TTFT)": "Ort. ilk kelime süresi (TTFT)",

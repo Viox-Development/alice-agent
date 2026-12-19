@@ -136,7 +136,13 @@ def test_local_log(at_clone):
 def test_uygulama_isareti(monkeypatch):
     assert not updater.app_running()            # no file
     updater.mark_app()
-    # This is pytest: no "alice app" on the command line; act as if the pid now belongs to another program
+    assert not updater.app_running()            # our own marker: this process serves the app (#1263)
+    # The marker of an app in another process; this is pytest, so at first its pid seems to be another program's
+    updater._app_pid_path().write_text(str(os.getpid() + 1), encoding="utf-8")
+    import psutil
+
+    monkeypatch.setattr(psutil, "pid_exists", lambda pid: True)
+    monkeypatch.setattr(psutil, "Process", lambda pid: type("P", (), {"cmdline": lambda self: ["pytest"]})())
     assert not updater.app_running()
 
     class P:
@@ -146,12 +152,10 @@ def test_uygulama_isareti(monkeypatch):
         def cmdline(self):
             return ["pythonw.exe", "-m", "alice", "app"]
 
-    import psutil
-
     monkeypatch.setattr(psutil, "Process", P)
     assert updater.app_running()
-    updater.clear_app()
-    assert not updater.app_running()
+    updater.clear_app()                         # another process's marker: left alone
+    assert updater.app_running()
 
 
 def test_olu_pid_uygulama_sayilmaz():

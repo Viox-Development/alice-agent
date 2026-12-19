@@ -201,7 +201,17 @@ class AppHost:
                 return
             self.state, self.server = state, server
         state.watch_updates(None)
+        self._mark_app()
         self.publish()
+
+    @staticmethod
+    def _mark_app() -> None:
+        """Mark the app as open from the core too (#1263), as a standalone app does, unless a standalone app already
+        holds the marker: then the core leaves the update to it."""
+        from alice import updater
+
+        if not updater.app_running():
+            updater.mark_app()
 
     def publish(self) -> None:
         """Write address to app.json. Called again when the phone bridge replaces the shared state token with its
@@ -236,6 +246,9 @@ class AppHost:
                 info_path().unlink()
         except (OSError, ValueError, AttributeError):
             pass  # already gone or written by another process
+        from alice import updater
+
+        updater.clear_app()  # only if the marker is ours
         if server is not None:
             try:
                 server.stop()

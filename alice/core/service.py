@@ -240,7 +240,11 @@ class Core:
         self._lock = threading.Lock()
         # Self-update: the check runs in a background thread (so the network does not slow down the ticks); restart
         # only when no task is running.
-        self._last_update_check = time.time()  # don't check right at startup: the app already does
+        from alice import updater
+
+        # Update on start: the app runs inside the core by default, so the core does it, shortly after it starts
+        # (#1263). A standalone app does its own on start and the core leaves the update to it while it is open.
+        self._last_update_check = updater.first_core_check(cfg)
         self._update_thread: threading.Thread | None = None
         self.restart_pending = False
         self.restart = restart or self._restart_process

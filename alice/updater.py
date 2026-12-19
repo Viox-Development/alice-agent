@@ -662,9 +662,13 @@ def clear_app() -> None:
 
 
 def app_running() -> bool:
+    """Is an app open in ANOTHER process? The marker may name this very process: a core that serves the app itself
+    (the default, #1263) is the one with the UI, so it does the update."""
     try:
         pid = int(_app_pid_path().read_text(encoding="utf-8").strip())
     except (OSError, ValueError):
+        return False
+    if pid == os.getpid():
         return False
     try:
         import psutil
@@ -674,7 +678,27 @@ def app_running() -> bool:
         cmd = " ".join(psutil.Process(pid).cmdline()).lower()
     except Exception:  # noqa: BLE001 - if unsure, count it as open: the core should not pull for nothing
         return True
-    return "alice" in cmd and "app" in cmd  # the pid may have been reassigned to another program
+    # The pid may have been reassigned to another program. "core": the app served inside the core.
+    return "alice" in cmd and ("app" in cmd or "core" in cmd)
+
+
+STARTUP_DELAY = 30.0  # seconds: the core's update-on-start check waits this long, so it doesn't slow the start down
+
+
+def first_core_check(cfg: Any = None, now: float | None = None) -> float:
+    """The time the core counts as its last check when it starts, so its first check comes STARTUP_DELAY after the
+    start when an update on start is wanted (mode = "auto", startup_check), else one interval later.
+
+    The app runs inside the core by default, and only an app started on its own ran startup_update(): with the app in
+    the core, nothing updated on start (#1263). A core restarted by an update (ALICE_RESTARTED) or with
+    ALICE_NO_UPDATE doesn't check on start, so it can't loop."""
+    now = time.time() if now is None else now
+    s = settings(cfg)
+    if (s.get("mode") != "auto" or not s.get("startup_check", True) or os.environ.get("ALICE_NO_UPDATE")
+            or os.environ.get("ALICE_RESTARTED")):
+        return now
+    every = max(5.0, float(s.get("check_every_minutes") or 60)) * 60
+    return now - every + STARTUP_DELAY
 
 
 def local_log(repo: Path, a: str, b: str, limit: int = 20) -> list[str]:

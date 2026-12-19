@@ -525,13 +525,22 @@ def test_app_marker_lifecycle(monkeypatch):
     assert not updater.app_running()
     updater.mark_app()
     fake_psutil(monkeypatch, alive=(os.getpid(),), cmdline=["python", "-m", "alice", "app"])
+    assert not updater.app_running()  # our own marker: this process serves the app and does the update (#1263)
+    other = os.getpid() + 1
+    updater._app_pid_path().write_text(str(other), encoding="utf-8")  # an app in another process
+    fake_psutil(monkeypatch, alive=(other,), cmdline=["python", "-m", "alice", "app"])
     assert updater.app_running()
-    fake_psutil(monkeypatch, alive=(os.getpid(),), cmdline=["python", "baska.py"])
+    fake_psutil(monkeypatch, alive=(other,), cmdline=["pythonw", "-m", "alice", "core", "run", "--tray"])
+    assert updater.app_running()  # the app served inside another core
+    fake_psutil(monkeypatch, alive=(other,), cmdline=["python", "baska.py"])
     assert not updater.app_running()  # the pid now belongs to another program
     fake_psutil(monkeypatch, alive=())
     assert not updater.app_running()
     monkeypatch.setitem(sys.modules, "psutil", None)
     assert updater.app_running()  # unsure: counted as open
+    updater.clear_app()
+    assert updater._app_pid_path().exists()  # not ours: left alone
+    updater.mark_app()
     updater.clear_app()
     assert not updater._app_pid_path().exists()
 

@@ -58,7 +58,7 @@ SX_DRAW.general = async () => {
 // What each update mode does, said for the one that is chosen (#1153).
 function updateHelp(mode) {
   return {
-    auto: _("Automatic: on start it pulls main from GitHub and opens with the latest version"),
+    auto: _("Automatic: on start it updates to the newest release (on the main channel, the newest commit on main) and opens with it"),
     notify: _("Notify: it tells you when a new version is out and updates when you say so"),
     off: _("Off: it never looks for updates; Check now still works"),
   }[mode] || "";
