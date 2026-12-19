@@ -1,7 +1,9 @@
 """On-screen HUD: a separate small process drawing arrows, cards, frames over games, desktop, and browser.
 
-  alice hud            Start HUD (core starts it automatically if [hud] enabled = true)
-  alice hud --demo     Draw arrow, edge glow, card, and progress bar on desktop (30 s)
+  alice hud                  Start HUD (core starts it automatically if [hud] enabled = true)
+  alice hud --demo           Draw arrow, edge glow, card, and progress bar on desktop (30 s)
+  alice hud --preview FILE   Save the demo as a PNG without opening a window
+  alice hud --port PORT      Command port (default: [hud] port or 41240)
 
 The rest of the code only says "show" (alice.hud.client.show); HUD knows how to draw it. HUD does not inject code into games,
 does not read their memory: it only draws its own transparent window (like Discord or OBS overlay). The window

@@ -1033,7 +1033,7 @@ const SHORTCUTS = [
   ["Ctrl+J", _("Side panel (plan, changes, context)")], ["Ctrl+O", _("Expand/collapse tool details")],
   ["Ctrl+Shift+E", _("Widen / narrow the chat")], ["Ctrl+Shift+B", _("Move the running command to the background")],
   ["Ctrl + / Ctrl −", _("Zoom the interface in / out (Ctrl+0 resets)")],
-  ["Enter", _("Send (queues it while working)")], ["Shift+Enter", _("New line")], ["Ctrl+V", _("Paste an image")],
+  ["Enter", _("Send (while ALICE works it goes to the running work; commands and files wait for the end)")], ["Shift+Enter", _("New line")], ["Ctrl+V", _("Paste an image")],
   ["↑ / ↓", _("Bring back earlier messages (when the box is empty)")], ["Shift+Tab", _("Change the permission mode")],
   ["1 / 2 / 3 / 4", _("Answer the permission card: allow / always in this session / always in this project / deny")],
   ["1 … 6", _("Pick an answer on a question card")], ["Esc", _("Stop / close the menu")],

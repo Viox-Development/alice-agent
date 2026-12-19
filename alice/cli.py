@@ -28,6 +28,11 @@
   alice notes | brief | report         notes, morning brief, weekly computer report
   alice plugins [new <name>] list plugins / create new plugin template
   alice server run|list|add  headless server: one cloud core per account (no PC needed)
+  alice hud [--demo]         on-screen HUD: arrows, cards and frames over games, the desktop and the browser
+  alice vision region|show|record|test   War Thunder missile warnings read from the RWR on screen
+  alice night                run the night loop now: what ALICE found in its own logs, and dream mode
+  alice timeline [status|search|wipe]  the encrypted timeline of text seen on screen
+  alice relay [deploy|status|off]      relay server for reaching the computer from outside the home
 
 For details on each command: alice <command> --help
 """
@@ -70,7 +75,8 @@ HELP = """[bold]Commands[/]
   /rewind                     rewind to an earlier message (files ALICE changed included)
   /init                       create an ALICE.md instruction file for this project
   /usage                      today's requests/token usage
-  /think [role] <level>       thinking level: off | low | medium | high | default, e.g. /think brain off
+  /think [role] <level>       thinking level: off | low | medium | high | xhigh | max | default, or mode+effort
+                              (on+high, auto+low), e.g. /think brain off; /think ultracode turns ultracode on/off
   /kurul <topic>              ask the review council about the topic (critic, advocate, checker, experts)
   /tools, /mcp                tools / tools from MCP servers
   /memory                     show the lasting memory
@@ -581,7 +587,7 @@ def handle_slash(text: str, agent: Agent, router: Router, ctx: ToolContext, cfg:
 
 
 # Commands that need the ALICE window: in the terminal they say so instead of "unknown command".
-WINDOW_ONLY = {"/permissions", "/tasks", "/theme"}
+WINDOW_ONLY = {"/btw", "/permissions", "/tasks", "/theme"}  # /btw: the terminal takes no typing while ALICE works
 
 
 def more_slash(cmd: str, args: list[str], agent: Agent, router: Router, ctx: ToolContext, cfg: Config) -> bool:
@@ -1185,6 +1191,7 @@ _SUB_DOCS: dict[str, tuple[str, str | None]] = {
     "dcs": ("alice.sims.dcs", "dcs_cmd"), "relay": ("alice.app.relay", "relay_cmd"), "vision": ("alice.sims.vision", None),
     "night": ("alice.night", None), "timeline": ("alice.timeline", None), "plugins": ("alice.plugins", "plugins_cmd"), "quick": ("", None),
     "config": ("alice.config_cli", None), "completion": ("alice.completion", None), "server": ("alice.cloud", None),
+    "hud": ("alice.hud", None),
 }
 
 _HELP_ARGS = ("-h", "--help", "help")
