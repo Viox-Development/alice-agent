@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 from alice.i18n import speech_language
 from alice.tools.base import ToolResult
-from alice.voice.live import AudioOut, LiveError, LiveUI, sanitize_schema
+from alice.voice.live import AudioOut, LiveError, LiveUI, ProxyDown, sanitize_schema
 
 REALTIME_PROMPT = """# Live voice conversation
 You are talking with the user live, by voice. ALWAYS SPEAK {language}: natural, warm and short (usually 1-2 sentences).
@@ -383,7 +383,7 @@ class RealtimeSession:
 
     def _secret(self) -> str:
         if not self._proxy:
-            raise LiveError("the local Claude Code proxy (CLIProxyAPI) is not set up")
+            raise ProxyDown("the local Claude Code proxy (CLIProxyAPI) is not set up")
         # CLIProxyAPI's /v1/realtime/client_secrets endpoint accepts a 64 KiB body; when ALICE's instructions and
         # tool schemas exceed it, it returns 413 and the live session never opened (the long, robotic fallback path).
         # Instead, connect with the proxy API key and update the session over the WebSocket: same session,
@@ -409,7 +409,7 @@ class RealtimeSession:
             return connect(self._ws_url(), additional_headers={"Authorization": f"Bearer {secret}"},
                            open_timeout=10, max_size=None)
         except Exception as e:  # noqa: BLE001
-            raise LiveError(f"realtime could not connect: {e}") from e
+            raise ProxyDown(f"realtime could not connect: {e}") from e
 
     def prefetch(self, owner: Any = None) -> None:
         """Warm up the session in advance: connect, get session.created, send the settings (instructions, tools,

@@ -220,6 +220,11 @@ class LiveError(Exception):
         return any(h in low for h in _LIMIT_HINTS)
 
 
+class ProxyDown(LiveError):
+    """The local CLIProxyAPI that ChatGPT Realtime goes through isn't set up or doesn't answer (#1266): nothing was
+    said or heard yet, so the conversation can still go to another backend."""
+
+
 def monitor_layout() -> str:
     """A short description for the model, e.g. '1: main, 3440x1440, right; 2: 3440x1440, left'."""
     try:

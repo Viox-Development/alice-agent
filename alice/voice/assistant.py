@@ -1301,15 +1301,116 @@ def live_text_options(v: dict[str, Any]) -> dict[str, Any]:
             "social_follow": bool(v.get("social_follow", True))}
 
 
+def start_proxy(wait: float = 10.0) -> bool:
+    """Start the local CLIProxyAPI if it is installed and down, and wait until it answers (#1266)."""
+    try:
+        from alice.app import cliproxy
+
+        if not cliproxy.ensure_started().get("ok"):
+            return False
+        end = time.monotonic() + wait
+        while time.monotonic() < end:
+            if cliproxy.running():
+                return True
+            time.sleep(0.25)
+    except Exception as e:  # noqa: BLE001 - no proxy: the caller goes on without it
+        voice_log(f"the Claude Code proxy could not be started: {e}")
+    return False
+
+
+class AutoLive:
+    """[voice] live_backend = "auto" (#1266): ChatGPT Realtime through the local CLIProxyAPI first. When the proxy
+    doesn't answer, it is started and Realtime is tried once more; if it still doesn't answer, this conversation goes
+    to Gemini Live. The next conversation tries Realtime again. Before, an installed proxy that wasn't running made
+    every conversation fail and fall back to the slow non-live path for five minutes, never to Gemini Live."""
+
+    _OWN = frozenset({"primary", "active", "_make_secondary", "_secondary", "_made", "_start_proxy", "_set"})
+
+    def __init__(self, primary, make_secondary, start: Callable[[], bool] = start_proxy):
+        object.__setattr__(self, "primary", primary)
+        object.__setattr__(self, "active", primary)
+        object.__setattr__(self, "_make_secondary", make_secondary)
+        object.__setattr__(self, "_secondary", None)
+        object.__setattr__(self, "_made", False)
+        object.__setattr__(self, "_start_proxy", start)
+        object.__setattr__(self, "_set", {})  # what the assistant set (single_turn): Gemini Live gets it too
+
+    def __getattr__(self, name):
+        return getattr(self.active, name)
+
+    def __setattr__(self, name, value):
+        if name in self._OWN:
+            object.__setattr__(self, name, value)
+            return
+        self._set[name] = value
+        setattr(self.primary, name, value)  # e.g. single_turn: both sessions follow it
+        if self._secondary is not None:
+            setattr(self._secondary, name, value)
+
+    def secondary(self):
+        if not self._made:
+            object.__setattr__(self, "_made", True)
+            try:
+                live = self._make_secondary()
+                object.__setattr__(self, "_secondary", live if live is not None and live.available else None)
+                if self._secondary is not None:
+                    for name, value in self._set.items():
+                        setattr(self._secondary, name, value)
+            except Exception as e:  # noqa: BLE001 - no Gemini Live: only Realtime
+                voice_log(f"Gemini Live cannot be used: {e}")
+        return self._secondary
+
+    @property
+    def available(self) -> bool:
+        return bool(self.primary.available or self.secondary() is not None)
+
+    def prefetch(self, owner: Any = None) -> None:
+        self.primary.prefetch(owner=owner)  # the next conversation tries Realtime first
+
+    def discard(self, owner: Any = None) -> None:
+        self.primary.discard(owner=owner)
+
+    def converse(self, first_text, frames, stop, **kw):
+        from alice.voice.live import ProxyDown
+
+        object.__setattr__(self, "active", self.primary)
+        try:
+            return self.primary.converse(first_text, frames, stop, **kw)
+        except ProxyDown as e:
+            voice_log(f"ChatGPT realtime: {e}; starting the Claude Code proxy")
+            down = e
+        if self._start_proxy():
+            reread = getattr(self.primary, "_read_proxy", None)
+            if callable(reread):
+                self.primary._proxy = reread()  # the port it came up on
+            try:
+                return self.primary.converse(first_text, frames, stop, **kw)
+            except ProxyDown as e:
+                down = e
+        live = self.secondary()
+        if live is None:
+            raise down
+        voice_log("live conversation: Gemini Live for this one (the Claude Code proxy doesn't answer)")
+        object.__setattr__(self, "active", live)
+        kw.pop("check_addressed", None)  # only Realtime has it
+        return live.converse(first_text, frames, stop, **kw)
+
+
 def make_live(cfg, agent):
     """The live conversation session when [voice] mode = "live".
 
-    live_backend = "auto": ChatGPT Realtime first (through the local Claude Code proxy; best voice quality),
-    otherwise Gemini Live. "chatgpt": ChatGPT only. "gemini": Gemini only."""
+    live_backend = "auto": ChatGPT Realtime first (through the local Claude Code proxy; best voice quality); when
+    the proxy doesn't answer it is started, and if it still doesn't, that conversation goes to Gemini Live (AutoLive,
+    #1266). Without the proxy set up at all: Gemini Live. "chatgpt": ChatGPT only. "gemini": Gemini only."""
     v = cfg.data.get("voice", {})
     if str(v.get("mode", "live")) != "live":
         return None
     backend = str(v.get("live_backend", "auto") or "auto").strip().lower()
+    from alice.voice.live import LiveSession
+
+    def gemini():
+        return LiveSession(cfg, agent, log=voice_log)
+
     if backend in ("auto", "chatgpt", "realtime", "openai"):
         try:
             from alice.voice.live_chatgpt import RealtimeSession
@@ -1317,14 +1418,12 @@ def make_live(cfg, agent):
             rt = RealtimeSession(cfg, agent, log=voice_log)
             if rt.available:
                 voice_log(f"live conversation: ChatGPT realtime ({rt.model})")
-                return rt
+                return AutoLive(rt, gemini) if backend == "auto" else rt
         except Exception as e:  # noqa: BLE001 - no realtime endpoint: fall back to Gemini
             voice_log(f"ChatGPT realtime cannot be used: {e}")
         if backend != "auto":
             return None
-    from alice.voice.live import LiveSession
-
-    live = LiveSession(cfg, agent, log=voice_log)
+    live = gemini()
     return live if live.available else None
 
 
