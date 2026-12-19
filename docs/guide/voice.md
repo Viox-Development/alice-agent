@@ -123,7 +123,9 @@ With `[voice] mode = "live"` (the default), speech-to-speech conversation after 
   auto_start`). If the proxy isn't installed or has no client key, ALICE uses Gemini Live instead.
   - **Weak voice model, strong brain:** the live model hands information, planning, code and tool work to ALICE's
     strong model with the `think` tool, then tells the user the strong model's answer (or its question).
-  - `[voice] live_backend = "auto" | "chatgpt" | "gemini"` (auto: ChatGPT first, then Gemini).
+  - `[voice] live_backend = "auto" | "chatgpt" | "gemini"` (auto: ChatGPT first, then Gemini). With auto, when the
+    Claude Code proxy is installed but doesn't answer, ALICE starts it and tries ChatGPT again; if it still doesn't
+    answer, that conversation goes to Gemini Live and the next one tries ChatGPT again.
   - `[voice] live_realtime_model = "gpt-realtime-2.1"`, `live_realtime_voice = "marin"`.
   - Fast tools the live model calls itself are listed in `live_realtime_tools` (YouTube, media, windows, weather,
     notes, time, Spotify, memory); everything else goes through `think`. A prepared session is kept waiting

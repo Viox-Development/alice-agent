@@ -9,6 +9,8 @@ import threading
 import time
 from types import SimpleNamespace as NS
 
+import pytest
+
 from alice.tools.base import ToolResult
 from alice.voice import assistant as voice_assistant
 from alice.voice import live_chatgpt
@@ -516,7 +518,10 @@ def test_make_live_prefers_realtime_and_falls_back(monkeypatch):
     agent = NS(messages=[{"role": "system", "content": "x"}], ui=NS(), tools={})
 
     monkeypatch.setattr(live_chatgpt.RealtimeSession, "available", property(lambda self: True))
-    assert isinstance(voice_assistant.make_live(cfg, agent), live_chatgpt.RealtimeSession)
+    auto = voice_assistant.make_live(cfg, agent)
+    assert isinstance(auto, voice_assistant.AutoLive) and isinstance(auto.primary, live_chatgpt.RealtimeSession)
+    cfg_rt = NS(data={"voice": {"mode": "live", "live_backend": "chatgpt"}, "providers": {}})
+    assert isinstance(voice_assistant.make_live(cfg_rt, agent), live_chatgpt.RealtimeSession)  # no fallback asked
 
     monkeypatch.setattr(live_chatgpt.RealtimeSession, "available", property(lambda self: False))
     from alice.voice.live import LiveSession
@@ -956,3 +961,73 @@ def test_addressed_check_is_logged_in_english(monkeypatch):
     monkeypatch.setattr(addressed, "is_addressed", lambda cfg, text, last, log=None: (False, 0.12))
     assert s._addressed("gel buraya", "x") is False  # noqa: SLF001
     assert logs == ["addressed check: to friends/self, no answer (p=0.12)"]
+
+
+# ------------------------------------------------- #1266: auto with the proxy installed but not running
+
+
+class FakeLive:
+    def __init__(self, fails=(), available=True):
+        self.fails, self.available, self.calls, self.pre = list(fails), available, [], []
+        self.single_turn = False
+
+    def converse(self, first_text, frames, stop, **kw):
+        self.calls.append(kw)
+        if self.fails:
+            raise self.fails.pop(0)
+
+    def prefetch(self, owner=None):
+        self.pre.append(("prefetch", owner))
+
+    def discard(self, owner=None):
+        self.pre.append(("discard", owner))
+
+
+def test_auto_starts_the_proxy_and_tries_realtime_again():
+    from alice.voice.live import ProxyDown
+
+    rt, gem, started = FakeLive([ProxyDown("realtime could not connect: refused")]), FakeLive(), []
+    auto = voice_assistant.AutoLive(rt, lambda: gem, start=lambda: started.append(1) or True)
+    auto.converse("", None, None, check_addressed=True)
+    assert started == [1] and len(rt.calls) == 2 and not gem.calls and auto.active is rt
+
+
+def test_auto_goes_to_gemini_live_when_the_proxy_stays_down():
+    from alice.voice.live import ProxyDown
+
+    rt = FakeLive([ProxyDown("down"), ProxyDown("still down")])
+    gem = FakeLive()
+    auto = voice_assistant.AutoLive(rt, lambda: gem, start=lambda: True)
+    auto.single_turn = True
+    auto.converse("", None, None, check_addressed=True, need_wake=True)
+    assert gem.calls == [{"need_wake": True}]  # Gemini Live has no check_addressed
+    assert auto.active is gem and gem.single_turn is True and rt.single_turn is True
+    auto.prefetch(owner="o")
+    assert rt.pre == [("prefetch", "o")] and not gem.pre  # the next conversation tries Realtime first
+    auto.converse("", None, None)
+    assert auto.active is rt and len(rt.calls) == 3
+
+
+def test_auto_without_gemini_or_with_another_error_raises():
+    from alice.voice.live import LiveError, ProxyDown
+
+    rt = FakeLive([ProxyDown("down")])
+    auto = voice_assistant.AutoLive(rt, lambda: FakeLive(available=False), start=lambda: False)
+    with pytest.raises(ProxyDown):
+        auto.converse("", None, None)
+    other = FakeLive([LiveError("realtime quota/rate limit: 429")])
+    gem = FakeLive()
+    auto = voice_assistant.AutoLive(other, lambda: gem, start=lambda: True)
+    with pytest.raises(LiveError):
+        auto.converse("", None, None)  # a quota or a dropped call is not the proxy being down: no switch
+    assert not gem.calls
+
+
+def test_a_realtime_that_cant_connect_says_the_proxy_is_down():
+    from alice.voice.live import ProxyDown
+
+    s = make_session()
+    s._proxy = None
+    s._connect = None
+    with pytest.raises(ProxyDown):
+        s._secret()
