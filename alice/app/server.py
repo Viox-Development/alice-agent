@@ -523,6 +523,9 @@ def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None
     cards: Everything's day cards (work.feed_for), each placed after the first `after` messages."""
     items: list[dict[str, Any]] = []
     waiting = sorted(cards or [], key=lambda c: (int(c.get("after") or 0), c.get("ts") or 0))
+    # `after` is the agent-history length when the card was made. Summarization moves an old prefix into `archive`,
+    # but must not make those cards look new by comparing their old absolute position against the shortened live list.
+    archived_count = len(archive or [])
     if archive:
         items = [{k: v for k, v in it.items() if k != "mi"} for it in display_history([{"role": "system"}, *archive], tools)]
     results = {m.get("tool_call_id"): m.get("content", "") for m in messages if m.get("role") == "tool"}
@@ -534,7 +537,7 @@ def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None
             SENT_FILES.update(str(f.get("path")) for f in m.get("_files") or [] if f.get("path"))
     task_label: dict[str, str] | None = None  # a task started with no line of its own yet
     for i, m in enumerate(messages):
-        while waiting and int(waiting[0].get("after") or 0) <= i:
+        while waiting and int(waiting[0].get("after") or 0) <= i + archived_count:
             items.append({"type": "card", "card": waiting.pop(0)})
         role = m.get("role")
         content = m.get("content")
