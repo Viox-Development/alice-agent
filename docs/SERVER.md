@@ -56,9 +56,12 @@ the server's device keys, so it alone opens each account's cloud vault. About ev
 has a folder in `accounts/` and whose cloud-vault key the server holds, and merges the memory (beyin vault) the
 user's PCs put in the vault into `accounts/<id>/kasa` (files 0600, folders 0700), and the other way round. The
 notes a PC's agent follows as instructions (`Kurallar*.md`, `Core.md`, `Soul.md`, `.agents/skills-local/`) go one
-way only: a PC takes changes to them from another of the user's PCs (a manifest the vault lists as written by a
-device the signed device log calls a PC), never from the server's copy or a phone, so a change a cloud chat makes to
-them stays on the server and shows in the PC's log as `instruction notes ... were not applied`. `AGENTS.md`,
+way only: a PC takes changes to them from another of the user's PCs, never from the server's copy or a phone. Each
+PC signs its memory manifest with its device key (bound to the manifest's name and the account), and a PC takes
+instruction notes only from a manifest signed by a device the signed device log calls a PC, and not older than the last
+one it took from that PC; the server's own record of who wrote an item doesn't count, so even a compromised server
+can't plant them. A change a cloud chat makes to them stays on the server and shows in the PC's log as
+`instruction notes ... were not applied`; so do rules from a PC still on a version that doesn't sign, until it updates. `AGENTS.md`,
 `CLAUDE.md` and `GEMINI.md` never sync, at any depth (#1279). The
 provider logins in the cloud vault go to `accounts/<id>/cliproxy/auths/` (0600; a token the server side refreshes is
 written back) and the API keys the user marked for the cloud to `accounts/<id>/.env`. Its state

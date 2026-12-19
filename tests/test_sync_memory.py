@@ -7,6 +7,7 @@ import json
 import os
 import time
 
+from alice.account import crypto
 from alice.sync import items
 from alice.sync import memory as mem
 from tests.test_account_client import fast_argon as fast_argon  # noqa: F401  (autouse fixture)
@@ -274,8 +275,7 @@ def test_the_pc_job_syncs_the_memory_once_a_minute(tmp_path):
     class Client:  # what PcSync needs of the account client, over an in-memory vault
         state = "approved"
 
-        class keys:
-            device_id = "dev"
+        keys = KEY_A  # a real device key: the PC signs its manifest with it (#1279)
 
         def list_items(self, name):
             return {} if name == "devices" else {k: {"size": v, "by": io.by.get(k, "")} for k, v in io.list().items()}
@@ -284,7 +284,7 @@ def test_the_pc_job_syncs_the_memory_once_a_minute(tmp_path):
             return io.get(names) if name == "cloud" else {}
 
         def log_state(self):
-            return devicelog.State("acct", approved={"dev": (None, "pc"), "phone-1": (None, "phone")})
+            return devicelog.State("acct", approved={KEY_A.device_id: (KEY_A.public, "pc"), "phone-1": (None, "phone")})
 
         def put(self, name, item, value):
             if name == "cloud":
@@ -534,25 +534,34 @@ def test_another_account_starts_over_instead_of_reading_the_old_bases_as_deletes
 
 
 # ------------------------------------------------------------- instruction notes come only from the user's PCs (#1279)
-PCS = {"dev-a", "dev-b"}  # the account's PCs as the signed device log says
+KEY_A, KEY_B, KEY_PHONE = (crypto.DeviceKeys.generate() for _ in range(3))
+PCS = {KEY_A.device_id: KEY_A.public, KEY_B.device_id: KEY_B.public}  # the account's PCs as the signed log says
 
 
 def guarded(tmp_path):
-    """Two PCs and the server, each writing the vault as the account store records it (io.writer)."""
+    """Two PCs that sign their manifests with their device keys, and the server, each writing the vault as the
+    account store records it (io.writer)."""
     io = items.MemoryIO("cloud")
     a = mem.MemorySync(tmp_path / "a" / "kasa", tmp_path / "a" / "sync", "pc:aaaaaaaaaaaa")
     b = mem.MemorySync(tmp_path / "b" / "kasa", tmp_path / "b" / "sync", "pc:bbbbbbbbbbbb")
     cloud = mem.MemorySync(tmp_path / "cloud" / "kasa", tmp_path / "cloud" / "sync", "cloud", private=True)
     writer = {a.side: "dev-a", b.side: "dev-b", cloud.side: "server"}
+    signer = {a.side: KEY_A, b.side: KEY_B, cloud.side: None}
 
     def run(*syncs, rounds=2):
         reports = {}
         for _ in range(rounds):
             for s in syncs:
                 io.writer = writer[s.side]
-                reports[s.side] = s.run(io, pcs=None if s is cloud else PCS)
+                reports[s.side] = s.run(io, pcs=None if s is cloud else PCS, signer=signer[s.side])
         return reports
     return io, a, b, cloud, run
+
+
+def signed(io, files_, key, side="pc:bbbbbbbbbbbb", hist=None, updated=None, scope=None):
+    value = {"v": 1, "side": side, "updated": time.time() if updated is None else updated, "files": files_,
+             "hist": hist or {}}
+    items.write_json(io, mem.MANIFEST + side, mem.sign_manifest(key, mem.MANIFEST + side, scope, value))
 
 
 RULES = ("🔮 850-Companion/Kurallar.md", "🏰 300-Projects/x/Kurallar.md", "🔮 850-Companion/Core.md",
@@ -635,29 +644,76 @@ def test_the_users_pcs_still_sync_rules_and_skills_between_them(tmp_path):
     assert not (b.folder / ".agents/skills-local/beyin.md").exists()
 
 
-def test_a_pc_manifest_not_written_by_one_of_the_pcs_is_held(tmp_path):
-    """The side name is in the item's name and the manifest, and any writer can pick it: what counts is who the
-    vault says wrote the manifest. A phone of the account, the server, or nobody known (an older server that
-    doesn't say) is not a PC."""
-    for writer in ("server", "phone-1", "", "dev-removed"):
-        io, a, b, cloud, run = guarded(tmp_path / (writer or "none"))
+def test_a_pc_manifest_not_signed_by_one_of_the_pcs_is_held(tmp_path):
+    """The side name is in the item's name and the manifest, and any writer can pick it; so can the server's record
+    of who wrote it. What counts is the signature of one of the account's PCs, as the signed device log lists them:
+    unsigned (the server, an older PC), signed by a phone or a removed device, signed for another side or account,
+    or changed after signing is held."""
+    planted = {"🔮 850-Companion/Kurallar.md": [mem._sha(b"planted"), 7, time.time() + 50], "notes/x.md": [mem._sha(b"planted"), 7, 1.0]}
+    hist = {"🔮 850-Companion/Kurallar.md": [mem._sha(b"mine")]}
+    cases = {
+        "unsigned, the server says a PC wrote it": lambda io: hostile(io, planted, hist=hist),
+        "signed by a phone": lambda io: signed(io, planted, KEY_PHONE, hist=hist),
+        "signed for another side": lambda io: items.write_json(io, mem.MANIFEST + "pc:bbbbbbbbbbbb", {
+            **mem.sign_manifest(KEY_B, mem.MANIFEST + "pc:cccccccccccc", None,
+                                {"v": 1, "side": "pc:bbbbbbbbbbbb", "updated": 1, "files": planted, "hist": hist})}),
+        "signed for another account": lambda io: signed(io, planted, KEY_B, hist=hist, scope="acc_other"),
+        "changed after signing": lambda io: items.write_json(io, mem.MANIFEST + "pc:bbbbbbbbbbbb", {
+            **mem.sign_manifest(KEY_B, mem.MANIFEST + "pc:bbbbbbbbbbbb", None,
+                                {"v": 1, "side": "pc:bbbbbbbbbbbb", "updated": 1, "files": {}, "hist": {}}),
+            "files": planted, "hist": hist}),
+    }
+    for n, (label, plant) in enumerate(cases.items()):
+        io, a, b, cloud, run = guarded(tmp_path / str(n))
         write(a.folder, "🔮 850-Companion/Kurallar.md", "mine")
         run(a)
-        sha = mem._sha(b"planted")
-        io.writer = writer
-        items.write(io, mem.BLOB + sha, b"planted")
-        hostile(io, {"🔮 850-Companion/Kurallar.md": [sha, 7, time.time() + 50], "notes/x.md": [sha, 7, 1.0]},
-                side="pc:bbbbbbbbbbbb", hist={"🔮 850-Companion/Kurallar.md": [mem._sha(b"mine")]})
+        io.writer = "dev-b"  # the server's record says a PC wrote it: not enough any more
+        items.write(io, mem.BLOB + mem._sha(b"planted"), b"planted")
+        plant(io)
         r = run(a, rounds=1)[a.side]
-        assert (a.folder / "🔮 850-Companion/Kurallar.md").read_text(encoding="utf-8") == "mine", writer
-        assert r.held == ["🔮 850-Companion/Kurallar.md"] and r.taken == ["notes/x.md"], writer
-        # the same manifest written by one of the PCs is taken
-        io.writer = "dev-b"
-        hostile(io, {"🔮 850-Companion/Kurallar.md": [sha, 7, time.time() + 50]}, side="pc:bbbbbbbbbbbb",
-                hist={"🔮 850-Companion/Kurallar.md": [mem._sha(b"mine")]})
+        assert (a.folder / "🔮 850-Companion/Kurallar.md").read_text(encoding="utf-8") == "mine", label
+        assert r.held == ["🔮 850-Companion/Kurallar.md"], label
+        if label != "changed after signing":
+            assert r.taken == ["notes/x.md"], label  # ordinary notes still sync
+        # the same manifest signed by one of the PCs is taken
+        signed(io, {"🔮 850-Companion/Kurallar.md": planted["🔮 850-Companion/Kurallar.md"]}, KEY_B, hist=hist)
         r = run(a, rounds=1)[a.side]
-        assert (a.folder / "🔮 850-Companion/Kurallar.md").read_text(encoding="utf-8") == "planted", writer
-        assert r.held == []
+        assert (a.folder / "🔮 850-Companion/Kurallar.md").read_text(encoding="utf-8") == "planted", label
+        assert r.held == [], label
+
+
+def test_an_older_signed_manifest_served_again_is_held(tmp_path):
+    """The server can't hand a PC an old signed manifest of another PC to bring back rules that PC has replaced."""
+    io, a, b, cloud, run = guarded(tmp_path)
+    write(a.folder, "🔮 850-Companion/Kurallar.md", "v1")
+    run(a, rounds=1)
+    sha = mem._sha(b"old rules")
+    items.write(io, mem.BLOB + sha, b"old rules")
+    hist = {"🔮 850-Companion/Kurallar.md": [mem._sha(b"v1")]}
+    new = time.time()
+    signed(io, {"🔮 850-Companion/Kurallar.md": [mem._sha(b"v1"), 2, 1.0]}, KEY_B, updated=new)
+    run(a, rounds=1)
+    signed(io, {"🔮 850-Companion/Kurallar.md": [sha, 9, new + 100]}, KEY_B, hist=hist, updated=new - 1000)
+    r = run(a, rounds=1)[a.side]
+    assert r.held == ["🔮 850-Companion/Kurallar.md"]
+    assert (a.folder / "🔮 850-Companion/Kurallar.md").read_text(encoding="utf-8") == "v1"
+
+
+def test_a_pc_signs_its_own_manifest_and_signs_an_old_unsigned_one_again(tmp_path):
+    io, a, b, cloud, run = guarded(tmp_path)
+    write(a.folder, "notes/x.md", "ok")
+    a.run(io, pcs=PCS, signer=KEY_A)  # the dry run
+    a.run(io, pcs=PCS, signer=KEY_A)
+    name = mem.MANIFEST + a.side
+    assert mem.signed_by_pc(name, None, items.read_json(io, [name])[name], PCS) == KEY_A.device_id
+    # a manifest an older version wrote unsigned is signed again on the next pass, even with nothing changed
+    value = items.read_json(io, [name])[name]
+    items.write_json(io, name, {k: v for k, v in value.items() if k != "sig"})
+    a.state["own_signed"] = False
+    assert a.run(io, pcs=PCS, signer=KEY_A).wrote_manifest
+    assert mem.signed_by_pc(name, None, items.read_json(io, [name])[name], PCS) == KEY_A.device_id
+    assert mem.signed_by_pc(name, None, {"sig": "x"}, PCS) == ""
+    assert mem.signed_by_pc(name, None, {"sig": {"device": KEY_A.device_id, "sig": "not base64!"}}, PCS) == ""
 
 
 def test_a_file_this_version_skips_stays_in_the_manifest_for_sides_on_an_older_version(tmp_path):
@@ -682,9 +738,9 @@ def test_the_pc_job_passes_the_account_pcs_from_the_signed_log():
 
     class Client:
         def log_state(self):
-            return devicelog.State("acct", approved={"d1": (None, "pc"), "d2": (None, "phone"),
-                                                     "d3": (None, "desktop"), "d4": (None, "pc")})
-    assert pcsync.account_pcs(Client()) == {"d1", "d4"}
+            return devicelog.State("acct", approved={"d1": ("k1", "pc"), "d2": ("k2", "phone"),
+                                                     "d3": ("k3", "desktop"), "d4": ("k4", "pc")})
+    assert pcsync.account_pcs(Client()) == {"d1": "k1", "d4": "k4"}
 
 
 def test_the_client_io_keeps_who_wrote_each_item():

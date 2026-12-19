@@ -33,7 +33,9 @@ What syncs is the user's memory, not beyin's engine: every side installs that it
 any depth, locks, caches and temp files are skipped (SKIP_*).
 
 Instruction notes (instructions(): .agents/skills-local, Kurallar*.md, Core.md, Soul.md) change on a PC only through
-another PC's manifest, written by one of the account's PCs: not the server's, not a phone's (MemorySync.run, #1279). A file larger than MAX_FILE is skipped and listed; the whole memory is capped at
+another PC's manifest, signed with the device key of one of the account's PCs as the signed device log lists them: not
+the server's, not a phone's, and not one the server only says a PC wrote (MemorySync.run, #1279). A PC signs its own
+manifest (sign_manifest); a manifest older than one already taken from that side is not trusted either. A file larger than MAX_FILE is skipped and listed; the whole memory is capped at
 MAX_TOTAL.
 
 The first push of a side happens only after a dry run: the first pass merges nothing, uploads nothing and writes the
@@ -54,17 +56,19 @@ import secrets
 import shutil
 import stat
 import time
-from collections.abc import Collection
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
+from alice.account import crypto
 from alice.sync import items
 
 log = logging.getLogger(__name__)
 
 VERSION = 1
 MANIFEST = "mem.m."
+SIGN_CONTEXT = "memory-manifest"  # crypto.sign/verify context of a PC's signed memory manifest (#1279)
 BLOB = "mem.b."
 MAX_FILE = 8 * 1024 * 1024
 MAX_TOTAL = 256 * 1024 * 1024
@@ -188,7 +192,7 @@ class Report:
     conflicts: list[str] = field(default_factory=list)
     too_large: list[str] = field(default_factory=list)
     refused: list[str] = field(default_factory=list)  # other sides' files that would pass MAX_TOTAL / MAX_FILES
-    held: list[str] = field(default_factory=list)  # instruction notes changed by a writer that isn't one of the PCs
+    held: list[str] = field(default_factory=list)  # instruction notes changed by a side whose manifest no PC signed
     wrote_manifest: bool = False
 
     def changed(self) -> bool:
@@ -228,6 +232,36 @@ def parse_manifest(value: Any) -> dict[str, Entry] | None:
         if rel is not None and e is not None and not skipped(rel):
             out[rel] = e
     return out
+
+
+def manifest_message(name: str, scope: str | None, value: dict[str, Any]) -> bytes:
+    """What a PC signs: the manifest without its signature, bound to the item it is stored as and to the account, so
+    a signed manifest can't be replayed under another side's name or in another account's vault."""
+    body = {k: v for k, v in value.items() if k != "sig"}
+    return json.dumps({"name": name, "scope": scope or "", "manifest": body}, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False).encode("utf-8")
+
+
+def sign_manifest(signer: Any, name: str, scope: str | None, value: dict[str, Any]) -> dict[str, Any]:
+    """value with the signature of signer (crypto.DeviceKeys) added."""
+    sig = signer.sign(SIGN_CONTEXT, manifest_message(name, scope, value))
+    return {**value, "sig": {"device": signer.device_id, "sig": crypto.b64(sig)}}
+
+
+def signed_by_pc(name: str, scope: str | None, value: Any, pcs: Mapping[str, Any]) -> str:
+    """The device id of the account PC whose key signed this manifest, or "" when it isn't signed by one of pcs
+    ({device id: crypto.PublicKeys}, from the signed device log)."""
+    sig = value.get("sig") if isinstance(value, dict) else None
+    if not isinstance(sig, dict) or not isinstance(sig.get("device"), str) or not isinstance(sig.get("sig"), str):
+        return ""
+    keys = pcs.get(sig["device"])
+    if keys is None:
+        return ""
+    try:
+        crypto.verify(keys, SIGN_CONTEXT, manifest_message(name, scope, value), crypto.unb64(sig["sig"]))
+    except (crypto.CryptoError, ValueError, TypeError):
+        return ""
+    return sig["device"]
 
 
 def parse_hist(value: Any) -> dict[str, list[str]]:
@@ -663,13 +697,16 @@ class MemorySync:
                       "hashes": self.state.get("hashes") or {}, "bases": {}, "own": None,
                       "hist": self.state.get("hist") or {}, "own_hist": {}, "conflicts": []}
 
-    def run(self, io: items.VaultIO, scope: str | None = None, pcs: Collection[str] | None = None) -> Report:
-        """One pass. scope: the account the vault belongs to (see _rescope). pcs: on a PC, the device ids of the
-        account's PCs as its signed device log says; then the instruction notes (instructions()) change here only
-        through a PC side's manifest that the vault lists as written by one of them. The server can write any item
-        of the cloud vault, and so can every other device of the account: without this, either could plant rules
-        or skills that the PC's agent, which has a shell, follows (#1279). None (the server's own copy, tests):
-        every side may change every note."""
+    def run(self, io: items.VaultIO, scope: str | None = None, pcs: Mapping[str, Any] | None = None,
+            signer: Any = None) -> Report:
+        """One pass. scope: the account the vault belongs to (see _rescope). pcs: on a PC, {device id: public keys}
+        of the account's PCs as its signed device log says; then the instruction notes (instructions()) change here
+        only through a PC side's manifest signed with one of those keys, and not older than the last one taken from
+        that side. The server can write any item of the cloud vault, and so can every other device of the account:
+        without this, either could plant rules or skills that the PC's agent, which has a shell, follows; the
+        signature means the server's own record of who wrote an item isn't trusted for it (#1279). None (the
+        server's own copy, tests): every side may change every note. signer: this PC's device keys; its manifest is
+        signed with them, so the other PCs take its rules and skills."""
         report = Report(self.side)
         if scope is not None:
             self._rescope(scope)
@@ -680,7 +717,6 @@ class MemorySync:
         mine, too_large = self.scan()
         report.too_large = too_large
         listing = io.list()
-        writers = dict(getattr(io, "by", None) or {})
         own_name = MANIFEST + self.side
         if not self.state.get("dry_run"):
             self._dry_run(mine, too_large, listing)
@@ -701,27 +737,29 @@ class MemorySync:
             side = name[len(MANIFEST):]
             if theirs is None or value.get("side") != side:
                 continue
-            # The writer is what the account server records for the item: a server that lies about it is the part
-            # signed manifests would close (#1279).
-            trusted = pcs is None or (side.startswith("pc:") and writers.get(name, "") in pcs)
+            trusted = pcs is None or self._trusted(name, side, scope, value, pcs)
             self._merge(io, side, theirs, parse_hist(value), mine, listing, report, parse_gone(value), trusted)
         files = self._upload(io, mine, listing, report)
         own_hist = self.state.get("own_hist") or {}
         hist = {rel: own_hist.get(rel, []) if e != mine.get(rel) else self._hist(rel) for rel, e in files.items()}
         hist = {k: v for k, v in hist.items() if v}
         gone = self._gone(files)
+        signed = signer is not None
         if files != self._own() or hist != own_hist or gone != self.state.get("own_gone", {}) \
-                or own_name not in listing:
-            items.write_json(io, own_name, {"v": VERSION, "side": self.side, "updated": self.clock(),
-                                            "files": {k: list(v) for k, v in files.items()}, "hist": hist,
-                                            "gone": gone}, listing)
+                or own_name not in listing or signed != bool(self.state.get("own_signed")):
+            value: dict[str, Any] = {"v": VERSION, "side": self.side, "updated": self.clock(),
+                                     "files": {k: list(v) for k, v in files.items()}, "hist": hist, "gone": gone}
+            if signer is not None:
+                value = sign_manifest(signer, own_name, scope, value)
+            items.write_json(io, own_name, value, listing)
+            self.state["own_signed"] = signed
             self.state["own"] = {k: list(v) for k, v in files.items()}
             self.state["own_hist"] = hist
             self.state["own_gone"] = gone
             report.wrote_manifest = True
         held = sorted(set(report.held))
         if held and held != self.state.get("held"):  # once per change, not every minute
-            log.warning("memory sync (%s): %d instruction notes changed by a writer that isn't one of your PCs were "
+            log.warning("memory sync (%s): %d instruction notes changed by a side that isn't one of your PCs were "
                         "not applied: %s", self.side, len(held), ", ".join(held[:20]))
         self.state["held"] = held
         self._save()
@@ -730,6 +768,21 @@ class MemorySync:
                      self.side, len(report.taken), len(report.deleted), len(report.conflicts), report.uploaded,
                      report.uploaded_bytes, report.pending)
         return report
+
+    def _trusted(self, name: str, side: str, scope: str | None, value: dict[str, Any],
+                 pcs: Mapping[str, Any]) -> bool:
+        """May this manifest change instruction notes here? Only a PC side's, signed by one of the account's PCs, and
+        not older than the last one taken from that side (the server could serve an old signed one again, #1279)."""
+        if not side.startswith("pc:") or not signed_by_pc(name, scope, value, pcs):
+            return False
+        updated = value.get("updated")
+        if not isinstance(updated, (int, float)) or isinstance(updated, bool) or not math.isfinite(updated):
+            return False
+        seen = self.state.setdefault("signed_seen", {})
+        if updated < seen.get(side, 0):
+            return False
+        seen[side] = updated
+        return True
 
     def _gone(self, files: dict[str, Entry]) -> dict[str, list[Any]]:
         """{path: [sha256, when]} of the files this side's manifest named before and no longer does, for TRASH_DAYS:
