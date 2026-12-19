@@ -193,6 +193,13 @@
       } catch (e) { /* no copy this time */ }
     },
   };
+  /* A GET the phone keeps a copy of, when the backend can't answer it (no network, or the relay or a proxy answering
+     502/503/504 for a PC that is off): the copy, marked X-Alice-Cached so the page shows it is offline; null when there
+     is no copy. The PC and the cloud share it (#1292: the PC used it only when the request threw). */
+  async function offlineCopy(who, path) {
+    const hit = await cache.get(who, path);
+    return hit ? new Response(hit.body, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "X-Alice-Cached": String(hit.at) } }) : null;
+  }
   // FNV-1a of the key, as text: names the PC in the cache without storing its key there
   function owner(token) {
     let h = 0x811c9dc5;
@@ -278,12 +285,14 @@
             try { r = await fetch(abs(cur, path, false), o); } catch (e2) { r = null; }
           }
           if (!r) {
-            const hit = keep ? await cache.get(who, path) : null;
-            if (hit) {
-              return new Response(hit.body, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "X-Alice-Cached": String(hit.at) } });
-            }
+            const copy = keep ? await offlineCopy(who, path) : null;
+            if (copy) return copy;
             throw e;
           }
+        }
+        if (keep && DOWN(r.status)) {  // the relay answers for a PC that is off: the phone's copy, as when it throws
+          const copy = await offlineCopy(who, path);
+          if (copy) return copy;
         }
         if (keep && r.ok) r.clone().text().then((t) => cache.put(who, path, t)).catch(() => {});
         return r;
@@ -347,10 +356,8 @@
         let r = null, err = null;
         try { r = await fetch(url, req); } catch (e) { err = e; }
         if (!r || (keep && DOWN(r.status))) {
-          const hit = keep ? await cache.get(who, path) : null;
-          if (hit) {
-            return new Response(hit.body, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "X-Alice-Cached": String(hit.at) } });
-          }
+          const copy = keep ? await offlineCopy(who, path) : null;
+          if (copy) return copy;
           if (!r) throw err;
         }
         if (keep && r.ok) r.clone().text().then((t) => cache.put(who, path, t)).catch(() => {});
