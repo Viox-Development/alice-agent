@@ -50,6 +50,24 @@ written back) and the API keys the user marked for the cloud to `accounts/<id>/.
 is in `accounts/<id>/sync/`; files it deletes or replaces go to `accounts/<id>/sync/memory-trash/<day>/` for 30
 days. Problems show in `journalctl -u alice-api` as `sync for account ... failed`, at most once an hour per account.
 
+### Vault limits
+
+The account database, every account's folder and the backups share one disk, so each account's vaults are limited.
+A write past the quota is refused with 507 and nothing is stored (rewriting or deleting an item still works); a
+write past the rate is refused with 429 and works again once the budget has filled up. The server's own sync writes
+count toward the quota too, not toward the rate.
+
+| `[server]` setting | Default | Meaning |
+|---|---|---|
+| `vault_max_bytes` | `1073741824` (1 GiB) | sealed bytes of both vaults of one account together |
+| `vault_max_items` | `50000` | items of both vaults of one account together |
+| `vault_writes_per_minute` | `1200` | puts and deletes of one account through the API |
+| `vault_write_bytes_per_hour` | `1073741824` (1 GiB) | sealed bytes one account puts through the API |
+
+They are read from the `[server]` table of `/var/lib/alice/config.toml` when `alice-api` starts; a value that isn't a
+positive whole number keeps the default. Once an hour `alice-api` also deletes the parts of multi-part items whose
+head never came (a write that broke off), once they are a day old.
+
 ## Subscription models in the cloud (CLIProxyAPI per account)
 
 Each account's core (`alice/cloud_proxy.py`) runs a CLIProxyAPI of its own on the account's synced logins, so cloud chats

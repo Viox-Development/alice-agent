@@ -24,7 +24,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 from typing import Any
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes
@@ -46,6 +46,8 @@ NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{2,31}")
 KINDS = dl.KINDS
 APPROVAL_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O or 1/I to misread
 APPROVAL_LENGTH = 8  # 40 bits: five tries in five minutes can't guess it
+ORPHAN_PART_AGE = 86400.0  # s before the parts of a multi-part item with no head are deleted (a write still going on
+#                            writes its parts first and its head last, so a young headless part may be one)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
@@ -151,6 +153,38 @@ class AccountError(Exception):
     """A request the store refuses; the message is safe to show to the user."""
 
 
+class QuotaError(AccountError):
+    """A write the account's vault limits don't allow (VaultLimits)."""
+
+
+@dataclass(frozen=True)
+class VaultLimits:
+    """How much one account may keep in its vaults and how fast it may write: [server] vault_* in the server's
+    config.toml (serve.vault_limits). The account database, every account's data and the backups share one disk, so
+    without them one account could fill it and stop every other."""
+
+    # Sealed bytes of both vaults together: the memory sync keeps up to 256 MB, old blobs stay a day after they are
+    # replaced, and logins and the chat list come on top.
+    vault_max_bytes: int = 1024 * 1024 * 1024
+    # Items of both vaults together: up to 20,000 memory files, their parts, and the rest.
+    vault_max_items: int = 50_000
+    # Writes (put and delete) per minute through the API; one device writing one item after the other stays under it.
+    vault_writes_per_minute: int = 1200
+    # Sealed bytes written per hour through the API: a first full memory upload fits in it.
+    vault_write_bytes_per_hour: int = 1024 * 1024 * 1024
+
+    @classmethod
+    def from_table(cls, table: dict[str, Any]) -> "VaultLimits":
+        """The known keys of a [server] table; a missing value, or one that isn't a positive whole number, keeps the
+        default (a typo never turns a limit off)."""
+        out: dict[str, int] = {}
+        for f in fields(cls):
+            value = table.get(f.name)
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                out[f.name] = value
+        return cls(**out)
+
+
 class SignInError(AccountError):
     """A failed sign-in. The message is the same whatever was wrong, so it doesn't tell which accounts exist."""
 
@@ -206,9 +240,11 @@ def normalize_code(code: str) -> str:
 
 
 class AccountStore:
-    def __init__(self, path: Path, secret: bytes, clock: Callable[[], float] = time.time):
+    def __init__(self, path: Path, secret: bytes, clock: Callable[[], float] = time.time,
+                 limits: VaultLimits | None = None):
         if len(secret) != 32:
             raise ValueError("the server secret must be 32 bytes")
+        self.limits = limits or VaultLimits()
         self._pepper = _derive(secret, b"password-pepper")
         self._totp_key = _derive(secret, b"totp-at-rest")
         self._clock = clock
@@ -664,10 +700,31 @@ class AccountStore:
                 raise AccountError("The vault's key has to change first: a device was removed.")
             if vault.item_generation(data) != row[0]:
                 raise AccountError("The item is sealed with an old key.")
+            # Counted inside the write's transaction, so two writes at once can't both pass the last free place. The
+            # item this one replaces doesn't count: rewriting an item never needs more room than the difference.
+            items, size = db.execute(
+                "SELECT COUNT(*), COALESCE(SUM(length(data)), 0) FROM vault_items WHERE account = ?"
+                " AND NOT (vault = ? AND name = ?)", (account, name, item)).fetchone()
+            if items + 1 > self.limits.vault_max_items or size + len(data) > self.limits.vault_max_bytes:
+                raise QuotaError("The account's vaults are full; delete something from them first.")
             db.execute(
                 "INSERT OR REPLACE INTO vault_items (account, vault, name, data, updated, by) VALUES (?, ?, ?, ?, ?, ?)",
                 (account, name, item, data, self._clock(), by),
             )
+
+    def collect_orphan_parts(self, older_than: float = ORPHAN_PART_AGE) -> int:
+        """Delete the parts of multi-part items (alice/sync/items.py: "<name>~<ver>.<i>", stored before their head
+        "<name>") whose head isn't in the vault and that were written more than older_than seconds ago: a write that
+        broke off before its head leaves them, and no device would ever delete them. A part whose head names another
+        version is left to the device: the server can't open a head of the devices vault, and the next write of that
+        value deletes it. Every account, both vaults. Returns how many were deleted."""
+        with self._tx() as db:
+            gone = db.execute(
+                "DELETE FROM vault_items WHERE instr(name, '~') > 1 AND updated < ? AND NOT EXISTS ("
+                "SELECT 1 FROM vault_items h WHERE h.account = vault_items.account AND h.vault = vault_items.vault"
+                " AND h.name = substr(vault_items.name, 1, instr(vault_items.name, '~') - 1))",
+                (self._clock() - older_than,))
+            return gone.rowcount
 
     def items(self, account: str, name: str, names: Iterable[str] | None = None) -> dict[str, bytes]:
         """The vault's sealed items; only those in names when it's given (a missing one is just absent)."""

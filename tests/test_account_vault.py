@@ -310,3 +310,88 @@ def test_a_new_recovery_key_replaces_the_old_one(world):
                                   world.recovered(laptop, world.recovery))
     world.store.recovery_keys(world.account, laptop.device_id, vt.recovery_verifier(fresh),
                               world.recovered(laptop, fresh))
+
+
+# Limits (#1278) -----------------------------------------------------------------------------------------------------
+
+def put(world, name, item, value=b"x", by=None):
+    world.store.put_item(world.account, by or world.phone.device_id, name, item,
+                         vt.seal_item(world.keys[name], world.account, item, value))
+
+
+def test_an_account_keeps_at_most_its_item_count_in_both_vaults_together(world):
+    world.store.limits = st.VaultLimits(vault_max_items=2)
+    put(world, "devices", "a")
+    put(world, "cloud", "b", by=st.SERVER)
+    with pytest.raises(st.QuotaError):
+        put(world, "cloud", "c")
+    assert set(world.store.items(world.account, "cloud")) == {"b"}  # the refused write left nothing
+    put(world, "devices", "a", b"rewritten")  # a full account can still change what it has
+    assert world.open(world.phone, "devices", "a") == b"rewritten"
+    world.store.delete_item(world.account, world.phone.device_id, "devices", "a")
+    put(world, "cloud", "c")
+
+
+def test_an_account_keeps_at_most_its_bytes_in_both_vaults_together(world):
+    one = len(vt.seal_item(world.keys["cloud"], world.account, "a", b"x" * 100))
+    world.store.limits = st.VaultLimits(vault_max_bytes=2 * one + 10)
+    put(world, "devices", "a", b"x" * 100)
+    put(world, "cloud", "b", b"x" * 100)
+    with pytest.raises(st.QuotaError):
+        put(world, "cloud", "b", b"x" * 200)  # a rewrite counts only what it adds
+    with pytest.raises(st.QuotaError):
+        put(world, "cloud", "c", b"x" * 100, by=st.SERVER)  # the server's own writes count for the account too
+    put(world, "cloud", "b", b"x" * 105)
+    assert world.open(world.phone, "cloud", "b") == b"x" * 105
+
+
+def test_one_account_full_doesnt_stop_another(world, tmp_path):
+    world.store.limits = st.VaultLimits(vault_max_items=1)
+    put(world, "devices", "a")
+    with pytest.raises(st.QuotaError):
+        put(world, "devices", "b")
+    other = crypto.DeviceKeys.generate()
+    world.clock.now += pw.TOTP_STEP
+    code = pw.totp_at(TOTP, int(world.clock.now // pw.TOTP_STEP))
+    account, _ = world.store.create_account("other", PASSWORD, TOTP, code, other.public, "Phone", "phone", "a")
+    world.store.start_log(account, other.device_id, dl.root(account, other, "phone"))
+    recovery = crypto.new_key()
+    keys = {n: vt.new_key(n) for n in vt.VAULTS}
+    world.store.create_vaults(
+        account, other.device_id,
+        {"devices": {other.device_id: vt.wrap_for(keys["devices"], account, other.public, "phone")},
+         "cloud": {other.device_id: vt.wrap_for(keys["cloud"], account, other.public, "phone"),
+                   st.SERVER: vt.wrap_for(keys["cloud"], account, world.server.public, "server")}},
+        {n: vt.recovery_wrap(k, account, recovery) for n, k in keys.items()}, vt.recovery_verifier(recovery),
+        dl.sign(dl.replay(account, world.store.device_log(account)), other, other.device_id, "recovery",
+                keys=crypto.recovery_signer(recovery).public))
+    world.store.put_item(account, other.device_id, "devices", "a", vt.seal_item(keys["devices"], account, "a", b"x"))
+
+
+def test_limits_come_from_the_server_table_and_a_bad_value_keeps_the_default():
+    default = st.VaultLimits()
+    limits = st.VaultLimits.from_table({"vault_max_bytes": 1000, "vault_max_items": 0, "vault_writes_per_minute": True,
+                                        "vault_write_bytes_per_hour": "lots", "workspace_disk": "3g"})
+    assert limits.vault_max_bytes == 1000
+    assert limits.vault_max_items == default.vault_max_items  # 0 never means "no limit"
+    assert limits.vault_writes_per_minute == default.vault_writes_per_minute
+    assert limits.vault_write_bytes_per_hour == default.vault_write_bytes_per_hour
+
+
+def test_parts_whose_head_never_came_are_collected_once_they_are_old(world):
+    put(world, "cloud", "memory/blob/a~1234.0")  # a write that broke off before its head
+    put(world, "devices", "logins/x~ab.0")
+    put(world, "devices", "logins/x~ab.1")
+    put(world, "cloud", "chats~ff.0")  # a whole value with its head
+    put(world, "cloud", "chats")
+    put(world, "cloud", "plain")
+    world.clock.now += st.ORPHAN_PART_AGE - 60
+    put(world, "cloud", "memory/blob/b~99.0")  # a write still going on
+    assert world.store.collect_orphan_parts() == 0  # nothing is old enough yet
+    world.clock.now += 120
+    assert world.store.collect_orphan_parts() == 3
+    assert set(world.store.items(world.account, "cloud")) == {"chats~ff.0", "chats", "plain", "memory/blob/b~99.0"}
+    assert world.store.items(world.account, "devices") == {}
+    world.clock.now += st.ORPHAN_PART_AGE
+    assert world.store.collect_orphan_parts() == 1
+    assert set(world.store.items(world.account, "cloud")) == {"chats~ff.0", "chats", "plain"}

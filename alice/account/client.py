@@ -573,7 +573,7 @@ class AccountClient:
                 return
             except AccountClientError as e:
                 # another device may have rotated the vault since the key was cached: once more with the current key
-                if fresh or e.status in (401, 403, 413) or self._vault_keys().get(name) == key:
+                if fresh or e.status in (401, 403, 413, 429, 507) or self._vault_keys().get(name) == key:
                     raise
 
     def delete(self, name: str, item: str) -> None:
