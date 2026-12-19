@@ -454,6 +454,7 @@ Feature: [DCS and War Thunder](../FEATURES.md#dcs-and-war-thunder)
 # Flight simulators (run with the core). For DCS first: alice dcs install
 [sims]
 dcs = false
+# The export script sends flight data to this port and takes cockpit commands on this port + 2 (127.0.0.1 only).
 dcs_port = 41230
 # Commanding wingmen by voice ("Two, suppress the SAM on the right"): the hook installed under DCS's Scripts\Hooks
 # listens on this port only on 127.0.0.1; it works only in single player or when you are the server. If wingmen is

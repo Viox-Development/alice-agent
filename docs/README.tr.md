@@ -1019,7 +1019,7 @@ alice dcs status
 alice dcs uninstall      # geri al
 ```
 
-Betik SRS, TacView ve Helios gibi diğer export betikleriyle birlikte çalışır. Veriyi saniyede 10 kez yerel UDP ile (port 41230) gönderir.
+Betik SRS, TacView ve Helios gibi diğer export betikleriyle birlikte çalışır. Veriyi saniyede 10 kez yerel UDP ile (port 41230) gönderir, sesli kokpit komutlarını 41232 portundan alır (kanat adamı hook'u 41231 kullanır).
 
 Uçuş ve oyun uyarılarının sesi (yakıt, yaklaşma, tehdit, irtifa) varsayılan olarak kapalı: `[voice] game_alerts = true` ile ya da oyundayken Windows'ta `[voice] game_mute_key` tuşuyla (varsayılan Ctrl+Shift+M; kapanınca alçalan, açılınca yükselen bip) açılır, son seçim config'e yazılır. Sesli sohbet bundan etkilenmez.
 

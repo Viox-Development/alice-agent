@@ -24,6 +24,9 @@ from alice.i18n import _, speech_language, spoken
 from alice.sims.flight import FT, NM, PROFILES, FlightState, profile_for
 
 PORT = 41230
+# The script's cockpit command socket listens on the data port + 2 (CMD_PORT in alice_export.lua). Not + 1: that is the
+# wingman hook's port (WINGMEN_PORT), and both scripts run in the one DCS process, so they can't share a port.
+COMMAND_OFFSET = 2
 SCRIPT = Path(__file__).with_name("alice_export.lua")
 EXPORT_LINE = ("pcall(function() local aliceLfs = require('lfs'); "
                "dofile(aliceLfs.writedir() .. 'Scripts/alice_export.lua') end) -- ALICE")
@@ -483,13 +486,18 @@ COMMANDS = {"gear": "teker", "hook": "kanca", "flaps": "flap", "airbrake": "hava
 _seq = [0]
 
 
+def command_port(port: int = PORT) -> int:
+    """Port of the export script's cockpit command socket for data port `port`."""
+    return int(port) + COMMAND_OFFSET
+
+
 def send_command(kind: str, arg: str, port: int = PORT) -> int:
-    """Send to the script's command channel (port+1); the returned sequence number arrives in its "ack" field."""
+    """Send to the script's command channel (command_port); the returned sequence number arrives in its "ack" field."""
     if kind == "cmd" and arg not in COMMANDS:
         raise ValueError(f"command not allowed: {arg}")
     _seq[0] += 1
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        sock.sendto(f"{_seq[0]}|{kind}|{arg}".encode(), ("127.0.0.1", port + 1))
+        sock.sendto(f"{_seq[0]}|{kind}|{arg}".encode(), ("127.0.0.1", command_port(port)))
     return _seq[0]
 
 
