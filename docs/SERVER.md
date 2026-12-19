@@ -29,8 +29,18 @@ venv, runs `scripts/server/workspace-setup.sh` (the cloud workspaces, below) and
 | Services | `alice-api` (account server on 127.0.0.1:8445), `alice-server` (one core per account), both in `alice.slice` |
 | HTTPS | Caddy, Let's Encrypt for `public_host`; only 22, 80 and 443 are open (ufw and the cloud's security list) |
 | Egress filter | `alice-egress.service` (nftables): the `alice` user can't reach the cloud metadata service or private networks; loopback stays open |
+| OS updates | `unattended-upgrades` (`/etc/apt/apt.conf.d/52alice-unattended-upgrades`): security updates daily, a reboot at 04:50 when one needs it (a new kernel), after the 04:30 backup; `rpcbind` is disabled |
 | Health check | `curl -s 127.0.0.1:8445/v1/server` on the server, `https://<public_host>/v1/server` from outside |
 | Logs | `journalctl -u alice-api -u alice-server -u caddy` |
+
+### Security updates and reboots
+
+The deploy makes `unattended-upgrades` reboot the server at 04:50 when an installed update needs it (a kernel fix
+does nothing until then, and the server runs other people's code in containers). Every ALICE unit, the workspace pool's
+mount, the egress filters and the timers are enabled, so they come back by themselves; a cloud chat's command running
+at that moment is cut off. `cat /var/run/reboot-required` shows a pending one; to choose another time, change
+`Automatic-Reboot-Time` in `/etc/apt/apt.conf.d/52alice-unattended-upgrades` (the deploy writes it again, so change the
+script too). `rpcbind` (NFS's port mapper, listening on port 111) is disabled: nothing here uses NFS.
 
 ### The host name
 

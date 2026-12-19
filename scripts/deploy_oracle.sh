@@ -18,6 +18,7 @@
 #   caddy                      HTTPS on 443 (Let's Encrypt) -> 127.0.0.1:8445; 80 only for the certificate and redirect
 #   alice-backup.timer         daily encrypted backup of /var/lib/alice to /var/backups/alice, 7 days kept
 #   scripts/server/workspace-setup.sh, when present: the cloud workspaces (#1052)
+#   unattended-upgrades        daily security updates with an automatic reboot at 04:50 when one needs it; rpcbind off
 #
 # The public host name is a setting ([server] public_host in /var/lib/alice/config.toml); give --host once and it is
 # kept. Change it (a real domain later) by running this again with the new --host.
@@ -333,6 +334,33 @@ EOF
 } > /etc/caddy/Caddyfile
 if ! out=$(caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1); then
   echo "$out" >&2; exit 1
+fi
+
+step "security updates and unused services"
+# unattended-upgrades installs security updates every day, but a kernel fix only takes effect after a reboot, and this
+# box runs untrusted code in containers (a kernel bug is the way out of one). So it reboots when an update needs it,
+# at 04:50, after the 04:30 backup; every ALICE unit, the workspace mount, the egress filters and the timers are enabled
+# and come back on their own (#1282). Our own file sorts after 50unattended-upgrades and 20auto-upgrades, so its
+# values win and those distro files stay untouched.
+apt-get install -y -qq -o=Dpkg::Use-Pty=0 unattended-upgrades >/dev/null
+cat > /etc/apt/apt.conf.d/52alice-unattended-upgrades <<'EOF'
+// Written by ALICE's deploy_oracle.sh (#1282): install security updates daily, reboot at 04:50 when one needs it.
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-Time "04:50";
+EOF
+chmod 0644 /etc/apt/apt.conf.d/52alice-unattended-upgrades
+apt-config dump | grep -E '^Unattended-Upgrade::Automatic-Reboot(-Time)? ' || true
+# rpcbind (NFS's port mapper) listens on port 111 on every address; nothing here uses NFS, so it doesn't run at all
+# rather than relying on the firewall to hide it.
+for unit in rpcbind.socket rpcbind.service; do
+  if systemctl list-unit-files "$unit" --no-legend 2>/dev/null | grep -q .; then
+    systemctl disable --now --quiet "$unit" || true
+  fi
+done
+if [ -f /var/run/reboot-required ]; then
+  echo "a reboot is pending ($(tr '\n' ' ' 2>/dev/null </var/run/reboot-required.pkgs)): it happens at 04:50"
 fi
 
 step "firewall"
