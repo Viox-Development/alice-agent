@@ -155,8 +155,21 @@ public class MainActivity extends Activity {
 
     /** The page now open is ALICE's: the bundled UI or the PC's page. */
     private boolean onOurPage() {
-        String u = web == null ? null : web.getUrl();
-        return u != null && (PhoneUi.ours(u) || u.startsWith(Prefs.base(this)));
+        return ours(web == null ? null : web.getUrl());
+    }
+
+    /** ALICE's own address: the bundled UI, or exactly the origin of the address in use (#1275: never a prefix). */
+    private boolean ours(String url) {
+        return url != null && (PhoneUi.ours(url) || Origins.same(Prefs.base(this), url));
+    }
+
+    /** The main frame's address, kept up to date from the WebView's callbacks; the bridge reads it off the UI thread. */
+    private volatile String pageUrl;
+
+    /** The bridge only acts for ALICE's own pages and the bundled offline page, whatever page got loaded (#1275). */
+    private boolean bridgeAllowed() {
+        String u = pageUrl;
+        return ours(u) || Origins.offlinePage(u);
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
@@ -192,14 +205,24 @@ public class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
                 // ALICE's own pages open in the app, outside links in the browser.
-                if (PhoneUi.ours(u.toString()) || u.toString().startsWith(Prefs.base(MainActivity.this))) return false;
+                if (ours(u.toString())) return false;
                 try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) { }
                 return true;
             }
 
             @Override
+            public void onPageStarted(WebView v, String url, android.graphics.Bitmap favicon) {
+                pageUrl = url;
+            }
+
+            @Override
+            public void doUpdateVisitedHistory(WebView v, String url, boolean isReload) {
+                pageUrl = url;
+            }
+
+            @Override
             public void onPageFinished(WebView v, String url) {
-                if (url != null && (PhoneUi.ours(url) || url.startsWith(Prefs.base(MainActivity.this)))) ui.postDelayed(MainActivity.this::deliverCall, 600);
+                if (ours(url)) ui.postDelayed(MainActivity.this::deliverCall, 600);
             }
 
             @Override
@@ -411,11 +434,12 @@ public class MainActivity extends Activity {
 
     /* ---------------------------------------------------------------- the bridge open to the page */
     private class Bridge {
-        @JavascriptInterface public void listen(String lang) { ui.post(() -> startListening(lang)); }
+        @JavascriptInterface public void listen(String lang) { if (!bridgeAllowed()) return; ui.post(() -> startListening(lang)); }
         @JavascriptInterface public void stopListening() { ui.post(() -> { if (speech != null) speech.stopListening(); }); }
         @JavascriptInterface public void cancelListening() { ui.post(() -> { if (speech != null) speech.cancel(); }); }
         /** Live call microphone: chunks arrive through window.aliceMic({pcm, lv}). Without permission, false (permission is asked). */
         @JavascriptInterface public boolean micStart() {
+            if (!bridgeAllowed()) return false;
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 ui.post(() -> requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_LIVE_MIC));
                 return false;
@@ -426,18 +450,21 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void micStop() { if (mic != null) mic.stop(); }
 
         @JavascriptInterface public void vibrate(int ms) {
+            if (!bridgeAllowed()) return;
             Vibrator v = getSystemService(Vibrator.class);
             if (v != null && v.hasVibrator()) v.vibrate(VibrationEffect.createOneShot(Math.max(5, Math.min(ms, 400)), VibrationEffect.DEFAULT_AMPLITUDE));
         }
 
         @JavascriptInterface public void notify(String title, String body, String tag) {
+            if (!bridgeAllowed()) return;
             EventService.notifyAlert(MainActivity.this, title, body, tag, "bell", null);
         }
 
-        @JavascriptInterface public void ring(boolean on) { Calls.ring(MainActivity.this, on); }
-        @JavascriptInterface public void speak(String text) { ui.post(() -> speakNow(text)); }
+        @JavascriptInterface public void ring(boolean on) { if (bridgeAllowed()) Calls.ring(MainActivity.this, on); }
+        @JavascriptInterface public void speak(String text) { if (!bridgeAllowed()) return; ui.post(() -> speakNow(text)); }
         @JavascriptInterface public void stopSpeaking() { ui.post(() -> { if (tts != null) tts.stop(); }); }
         @JavascriptInterface public void keepScreen(boolean on) {
+            if (!bridgeAllowed()) return;
             ui.post(() -> {
                 if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -447,6 +474,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void setBadge(int n) { /* the launcher badge comes from the notification count */ }
 
         @JavascriptInterface public void reconfigure() {
+            if (!bridgeAllowed()) return;
             ui.post(() -> {
                 Intent i = new Intent(MainActivity.this, SetupActivity.class);
                 i.putExtra("change", true);
@@ -456,15 +484,17 @@ public class MainActivity extends Activity {
 
         // A file ALICE sent (send_file, #1206): the page fetched it and hands its bytes over; "" = done, else why not.
         @JavascriptInterface public String saveFile(String name, String mime, String base64) {
+            if (!bridgeAllowed()) return "not allowed";
             return SharedFiles.save(MainActivity.this, name, mime, base64);
         }
         @JavascriptInterface public String openFile(String name, String mime, String base64) {
+            if (!bridgeAllowed()) return "not allowed";
             return SharedFiles.open(MainActivity.this, name, mime, base64);
         }
 
         @JavascriptInterface public String version() { return BuildConfigVersion.name(MainActivity.this); }
         @JavascriptInterface public long versionCode() { return Updater.versionCode(MainActivity.this); }
-        @JavascriptInterface public void checkUpdate() { Updater.check(MainActivity.this, true); }
+        @JavascriptInterface public void checkUpdate() { if (bridgeAllowed()) Updater.check(MainActivity.this, true); }
         /** The app's update from GitHub Releases (#1214): current → latest, size, notes, progress, the one error. */
         @JavascriptInterface public String updateState() { return Updater.stateJson(MainActivity.this); }
         @JavascriptInterface public String updateLog() { return Updater.logTail(MainActivity.this); }
@@ -498,6 +528,7 @@ public class MainActivity extends Activity {
 
         // From the offline page: retry.
         @JavascriptInterface public void retry() {
+            if (!bridgeAllowed()) return;
             ui.post(() -> open(null));
         }
     }
