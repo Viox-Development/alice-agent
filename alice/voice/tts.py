@@ -745,7 +745,8 @@ class TTSRouter:
                  cache: SpeechCache | None = None, backup: TTS | None = None, premium: TTS | None = None):
         # ElevenLabs: if present, it goes first everywhere (in flight too; it doesn't use the GPU)
         self.premium = premium
-        # If the key is entered later (Bağlantılar → Anahtarlar), it takes effect without a restart
+        # If the key is entered later (Settings → Connections → Services → Other services), it takes effect without a
+        # restart
         self.premium_factory: Callable[[], TTS | None] | None = None
         self._premium_checked = 0.0
         self.cloud = cloud

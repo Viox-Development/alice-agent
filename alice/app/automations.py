@@ -1,4 +1,4 @@
-"""Automations → Automation: rules, scheduled tasks and feeds (`alice rules`, `alice tasks`, `alice feeds`).
+"""Automations → Rules and tasks: rules, scheduled tasks and feeds (`alice rules`, `alice tasks`, `alice feeds`).
 
 Rules and tasks are written as plain sentences, as on the command line ("GPU 85 dereceyi 2 dakika geçerse haber ver"
 = notify me if the GPU stays above 85 degrees for 2 minutes, "her sabah 9'da Discord'u özetle" = summarize Discord

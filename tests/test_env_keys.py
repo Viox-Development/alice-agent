@@ -1,4 +1,5 @@
-"""API keys: missing lines are added to .env automatically; keys can be entered in the app (Ayarlar → Anahtarlar)."""
+"""API keys: missing lines are added to .env automatically; keys can be entered in the app (Settings → Connections →
+Model keys and accounts)."""
 
 from __future__ import annotations
 

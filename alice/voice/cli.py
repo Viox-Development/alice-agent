@@ -545,7 +545,7 @@ def _enroll(cfg, argv) -> int:
                       + (_("[green]recognized you[/]") if ok else _("[red]didn't recognize you; enroll again or lower "
                                                                     "[voice] speaker_threshold in the config[/]")))
     console.print(_("A running ALICE uses the new voiceprint right away. To turn it off: alice voice enroll --off (or "
-                    "System → Voice)"))
+                    "Delete my voiceprint in Settings → ALICE → Voice)"))
     return 0
 
 

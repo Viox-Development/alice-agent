@@ -2,9 +2,9 @@
 
 One job, at most one run at a time in a background thread: it writes the chat list (chats.py) when it changed, and
 every MEMORY_EVERY seconds syncs the memory (memory.py) when the beyin vault is on and the provider logins and marked
-.env keys (logins.py). It uses
-the account client the app's Settings → Account page and the gateway bridge use (account_panel.shared()), so the PC
-refreshes its sign-in in one place only. Nothing runs when the PC isn't signed in and approved.
+.env keys (logins.py). It uses the account client the app's Settings → Connections → Phone and devices page and the
+gateway bridge use (account_panel.shared()), so the PC refreshes its sign-in in one place only. Nothing runs when the PC
+isn't signed in and approved.
 """
 
 from __future__ import annotations
