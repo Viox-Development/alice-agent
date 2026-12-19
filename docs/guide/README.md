@@ -40,3 +40,6 @@ step with the code: [CONTRIBUTING.md](../../CONTRIBUTING.md#documentation).
 - [Home: computer, Wi-Fi, TV and phone](home.md)
 - [DCS and War Thunder](sims.md): flight callouts, checklists, kneeboard, DCS voice commands
 - [Small extras](extras.md): notes, morning brief, weekly report, music and volume
+- [Anticipation](anticipation.md): getting ready before a game and for the morning, Do Not Disturb in a match
+- [On-screen HUD](hud.md): arrows, cards and frames over games, the desktop and the browser
+- [Timeline memory](timeline.md): the text you saw on screen, encrypted and searchable
