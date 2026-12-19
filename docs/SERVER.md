@@ -88,7 +88,10 @@ py_webauthn). Without it, `/v1/passkeys/*` answers 404 saying why.
 | `GET /passkeys` | the browser page (strict CSP) to add a passkey or sign in from a phone or computer browser |
 
 A passkey never approves a device: a device the account doesn't know yet stays `pending` until an approved device
-approves it, as after a password sign-in. Challenges live in memory, are single use, last five minutes and belong to the
+approves it, as after a password sign-in. A pending device may only ask for its approval code, read its own entry in
+`GET /v1/devices`, read the signed device log (the recovery code needs it; it holds device ids, public keys, kinds and
+times, no names or addresses) and sign out; `GET /v1/signins` and the rest of the device list are for approved devices.
+Challenges live in memory, are single use, last five minutes and belong to the
 device that asked. Failures count like a wrong password (account lock, per-address limit) and show in the sign-in log
 (`passkey`, `passkey-register`, `passkey-remove`). Changing `public_host` makes the old passkeys useless.
 
