@@ -166,6 +166,7 @@ def test_start_timeline_starts_the_recorder_or_logs_why_it_could_not(monkeypatch
             return self
 
     monkeypatch.setattr(timeline, "Timeline", lambda: "tl")
+    monkeypatch.setattr(timeline, "recording_supported", lambda: True)
     monkeypatch.setattr(timeline, "Recorder", Recorder)
     core = SimpleNamespace(store=Store(":memory:"), modes=SimpleNamespace(current="flight"))
     cfg = Config(default_config_dict())

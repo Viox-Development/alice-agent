@@ -136,6 +136,7 @@ def test_status_with_any_section_shape(monkeypatch, capsys, section, word):
     from alice import config
 
     monkeypatch.setattr(config, "load_config", lambda: SimpleNamespace(data={"timeline": section}))
+    monkeypatch.setattr(timeline, "recording_supported", lambda: True)
     monkeypatch.setattr(timeline, "Timeline", lambda: SimpleNamespace(count=lambda: 0, close=lambda: None))
     assert timeline.timeline_cmd(["status"]) == 0
     assert f"timeline: {word}," in capsys.readouterr().out
