@@ -1085,7 +1085,9 @@ function addImageBlob(f) {
 // Past chats: pinned ones on top; tap to open, long press to rename/pin/delete.
 async function loadSessions() {
   const r = await api("/api/sessions");
-  S.sessions = Array.isArray(r) ? r : [];
+  // an error (the backend down and no copy on the phone) keeps the list already shown instead of emptying it (#1292)
+  if (Array.isArray(r)) S.sessions = r;
+  else if (!S.sessions) S.sessions = [];
   drawChatHead();
 }
 function historySheet() {
