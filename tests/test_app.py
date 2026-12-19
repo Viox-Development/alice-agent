@@ -801,6 +801,27 @@ def test_phone_stop_for_finished_chat_does_not_stop_the_desktop(app):
     assert _wait(lambda: not state.agent.busy)
 
 
+def test_a_task_waiting_with_no_plan_left_is_listed_as_stopped_and_stop_says_what_it_did(app):
+    """#1272: a task kept as "limit" whose resume is no longer planned (the card's Cancel before this fix, a lost
+    resume.json) showed as waiting for its usage limit forever; /api/stop answered ok without doing anything."""
+    from alice import session as sess
+
+    state, srv, client, prov = app
+    waiting, stuck = "20261218-100000", "20261218-100001"
+    for sid in (waiting, stuck):
+        sess.set_meta(sid, task={"parent": state.sid, "started": 1.0, "outcome": "limit"})
+    state.resumer.plan(waiting, time.time() + 3600)
+    rows = {t["id"]: t["outcome"] for t in client.get("/api/work").json()["tasks"]}
+    assert rows == {waiting: "limit", stuck: "stopped"}  # only the planned one waits
+    assert client.post("/api/stop", json={"sid": stuck}).json() == {"ok": True, "stopped": True}
+    assert sess.load_meta()[stuck]["task"]["outcome"] == "stopped"
+    assert client.post("/api/stop", json={"sid": stuck}).json() == {"ok": True, "stopped": False}
+    assert client.post("/api/stop", json={"sid": waiting}).json() == {"ok": True, "stopped": True}
+    assert state.resumer.planned(waiting) == 0
+    assert {t["id"]: t["outcome"] for t in client.get("/api/work").json()["tasks"]} == {waiting: "stopped",
+                                                                                       stuck: "stopped"}
+
+
 def test_phone_message_that_starts_no_turn_does_not_leak_a_chat(app):
     """/btw or an unknown command sent to the phone's non-live chat: the background chat it opened must close."""
     state, srv, client, prov = app
