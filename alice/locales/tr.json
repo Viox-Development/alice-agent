@@ -785,6 +785,7 @@
  "Could not rewind": "Geri sarılamadı",
  "Could not save": "Kaydedilemedi",
  "Could not save the channel": "Kanal kaydedilemedi",
+ "Could not save this message on the phone; the draft was kept": "Bu mesaj telefona kaydedilemedi; taslak korundu",
  "Could not save {name}: {why}": "{name} kaydedilemedi: {why}",
  "Could not send": "Gönderilemedi",
  "Could not send the queued message": "Sıradaki mesaj gönderilemedi",

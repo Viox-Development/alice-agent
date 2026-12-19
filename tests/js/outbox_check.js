@@ -172,6 +172,14 @@ const tests = {
     await box.kick();
     assert.equal(box.pending, 0);
   },
+  async "a storage failure is surfaced and never claims the message was queued (#1287)"() {
+    const events = [], store = { load: () => [], save: () => { throw new Error("storage full"); } };
+    const box = B.makeOutbox({ store, timers: clock(), send: async () => ({ down: true }) });
+    box.listen((e) => events.push(e.type));
+    await assert.rejects(box.add({ id: "a", text: "only copy" }), /storage full/);
+    assert.deepEqual(await box.list(), []);
+    assert.ok(!events.includes("queued"));
+  },
   async "the queue survives a restart, in order"() {
     const store = memory();
     const first = B.makeOutbox({ store, timers: clock(), send: async () => ({ down: true }) });

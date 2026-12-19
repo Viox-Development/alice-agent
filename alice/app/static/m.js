@@ -1061,7 +1061,8 @@ async function send() {
     // A message sent while working is passed to the work (ALICE sees it at the next step); it doesn't wait for the end.
     if (!r) r = await api("/api/send", { text, images, files, sid, client_message_id: mid });
     if (r && r.unreachable && OB && mid) {
-      await OB.add({ id: mid, sid, text });
+      try { await OB.add({ id: mid, sid, text }); }
+      catch (e) { toast(_("Could not save this message on the phone; the draft was kept")); return; }
       if (waiting) OB.kick();
       else toast(_("Queued: it goes out when the connection is back"));
     } else if (!r || !r.ok) { toast((r && r.error) || _("could not send")); return; }
