@@ -205,20 +205,23 @@ function wvPrWord(w) {
 const WV_TEAM_ENDED = ["done", "failed", "stopped"];
 function wvAgentEnded(m) { return WV_TEAM_ENDED.includes((m || {}).status); }
 function wvTeamCounts(members) {
-  const c = { working: 0, queued: 0, review: 0, ended: 0, done: 0, stopped: 0, total: 0 };
+  const c = { working: 0, queued: 0, review: 0, ended: 0, done: 0, failed: 0, stopped: 0, total: 0 };
   for (const m of members || []) {
     c.total++;
     if (wvAgentEnded(m)) {
       c.ended++;
       if (m.status === "done") c.done++;
-      else if (!m.replaced_by) c.stopped++;  // a replaced one's job goes on in its successor
+      else if (m.replaced_by) continue;  // a replaced one's job goes on in its successor
+      else if (m.status === "failed") c.failed++;  // crashed or no model answered: not the user's stop (#1283)
+      else c.stopped++;
     } else if (m.status === "queued") c.queued++;
     else if (m.status === "review") c.review++;
     else c.working++;
   }
   return c;
 }
-// "3 working · 1 queued"; with nobody at work, how the agents ended ("4 done · 1 stopped"); "" with no agents.
+// "3 working · 1 queued"; with nobody at work, how the agents ended ("4 done · 1 failed · 1 stopped"); "" with no
+// agents.
 function wvTeamLine(members) {
   const c = wvTeamCounts(members), out = [];
   if (c.working) out.push(_("{n} working", { n: c.working }));
@@ -226,6 +229,7 @@ function wvTeamLine(members) {
   if (c.queued) out.push(_("{n} queued", { n: c.queued }));
   if (!out.length) {
     if (c.done) out.push(_("{n} done", { n: c.done }));
+    if (c.failed) out.push(_("{n} failed", { n: c.failed }));
     if (c.stopped) out.push(_("{n} stopped", { n: c.stopped }));
   }
   return out.join(" · ");
