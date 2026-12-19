@@ -49,6 +49,19 @@ certificate and for passkeys (their RP ID is this name). To move to a real domai
 deploy once with `-PublicHost the.domain`; devices then need the new address (and passkeys made for the old name stop
 working, since a passkey belongs to its name).
 
+### Removing an account
+
+`alice server remove <account>` deletes an account for good (it asks for the id again; `--yes` skips that). Run it as
+the server's user: `sudo -u alice env ALICE_HOME=/var/lib/alice /opt/alice/venv/bin/alice server remove <id>`. In this
+order, since a running core and the sync write into the folder again within seconds: it writes
+`accounts-removed/<id>` (kept, so `alice-server` and the sync leave the account alone from then on), deletes the
+account's rows from `server/accounts.sqlite3` (devices, tokens, vaults, device log, sign-ins, passkeys), ends the core
+and its CLIProxyAPI and waits for them, deletes `accounts/<id>/`, and removes the cloud workspace (`alice-ws remove`).
+Whatever it couldn't do is printed with the command to finish it by hand.
+
+New accounts per address are limited to 5 an hour; the count is read from the sign-in log, so a restart of
+`alice-api` doesn't reset it.
+
 ## Sync of the accounts' memory and logins
 
 `alice-api` also runs the server's side of the account sync (`alice/sync/server.py`): it is the only process with
@@ -91,7 +104,8 @@ answer with the user's subscription models while every PC is off.
 | Log | `accounts/<id>/cliproxy/cliproxy.log` (0600), rotated at 2 MB to `cliproxy.log.1` |
 | Provider | the account's `cliproxy` providers point at `http://127.0.0.1:<port>/v1` with that key, as on a PC; an empty model list until a login is synced |
 
-The process is a child of the core: started when the core starts, started again after a wait that doubles from 2 s to
+The process is a child of the core: started once the account has a login in `auths/` (an account with none runs no
+proxy) and ended when the last login is gone; started again after a wait that doubles from 2 s to
 5 min when it dies, ended with the core (a left-over one from a killed core is ended at the next start). CLIProxyAPI
 watches `auths/` and loads new, changed and removed logins by itself; it is only restarted if the folder itself is
 replaced. Check one account: `sudo ss -ltnp | grep cli-proxy`, then

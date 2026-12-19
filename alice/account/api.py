@@ -275,9 +275,12 @@ class AccountAPI:
         keys = _keys(data)
         self._check_proof(keys, method, path, headers, body)
         now = self._clock()
+        # Tries in memory (a wrong code counts too), and the accounts made, from the sign-in log: those still count
+        # after a restart of the account server (#1271).
+        made = self.store.signups_from(address, now - 3600)
         with self._lock:
             recent = [t for t in self._signups.get(address, []) if t > now - 3600]
-            if len(recent) >= SIGNUPS_PER_HOUR:
+            if len(recent) >= SIGNUPS_PER_HOUR or made >= SIGNUPS_PER_HOUR:
                 raise _Fail(429, "Too many new accounts from here; try again later.")
             self._signups[address] = recent + [now]
         account, tokens = self.store.create_account(

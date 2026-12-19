@@ -129,15 +129,32 @@ def account_home(account: str, root: Path | None = None) -> Path:
     return root / "accounts" / account
 
 
+def removed_marker(account: str, root: Path | None = None) -> Path:
+    """The file that marks an account as removed (#1271): `alice server remove` writes it before it stops the core
+    and deletes the folder, so nothing starts the core again or writes into the folder meanwhile. It stays."""
+    home = account_home(account, root)
+    if home == (root if root is not None else alice_home()):
+        raise ValueError(f"invalid account: {account!r}")
+    return home.parent.parent / "accounts-removed" / account
+
+
+def is_removed(account: str, root: Path | None = None) -> bool:
+    try:
+        return removed_marker(account, root).exists()
+    except ValueError:
+        return False
+
+
 def accounts(root: Path | None = None) -> list[str]:
-    """The accounts that have a folder under root, sorted; folders with names that aren't account ids, and links to
-    folders elsewhere, are left out."""
-    base = (root if root is not None else alice_home()) / "accounts"
+    """The accounts that have a folder under root, sorted; folders with names that aren't account ids, links to
+    folders elsewhere and removed accounts (removed_marker) are left out."""
+    root = root if root is not None else alice_home()
+    base = root / "accounts"
     try:
         names = [p.name for p in base.iterdir() if p.is_dir() and not p.is_symlink()]
     except OSError:
         return []
-    return sorted(n for n in names if _ACCOUNT.fullmatch(n) and n != LOCAL_ACCOUNT)
+    return sorted(n for n in names if _ACCOUNT.fullmatch(n) and n != LOCAL_ACCOUNT and not is_removed(n, root))
 
 
 def account_env(account: str, root: Path | None = None, base: dict[str, str] | None = None) -> dict[str, str]:
