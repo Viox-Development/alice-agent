@@ -94,16 +94,82 @@ const tests = {
     await box.add({ id: "b", text: "2" });
     assert.equal(t.q.at(-1).ms, 2000);  // starts over
   },
-  async "a refusal (4xx) drops the message, tells why, and the next one goes"() {
-    const events = [], sent = [];
-    const box = B.makeOutbox({ store: memory(), timers: clock(), send: async (i) => {
+  async "a refusal keeps the text as failed, tells why, and the next one goes (#1274)"() {
+    const events = [], sent = [], store = memory();
+    const box = B.makeOutbox({ store, timers: clock(), send: async (i) => {
       sent.push(i.id); return i.id === "a" ? { error: "empty message" } : { ok: true }; } });
     box.listen((e) => events.push(e.type + ":" + (e.item ? e.item.id : e.id) + (e.error ? ":" + e.error : "")));
     await box.add({ id: "a", text: "1" }); await box.add({ id: "b", text: "2" });
     await box.kick();
     assert.deepEqual(sent, ["a", "b"]);
-    assert.ok(events.includes("dropped:a:empty message"));
+    assert.ok(events.includes("failed:a:empty message"));
     assert.ok(events.includes("sent:b"));
+    assert.equal(box.pending, 0);  // nothing waits on the backend
+    const left = await box.list();
+    assert.deepEqual(left.map((i) => [i.id, i.text, i.failed]), [["a", "1", "empty message"]]);
+    assert.deepEqual(store.items.map((i) => i.id), ["a"]);  // kept on the phone, across a restart too
+    await box.kick();
+    assert.deepEqual(sent, ["a", "b"]);  // a failed one is not retried by itself
+  },
+  async "a failed message goes again on retry, or away on cancel"() {
+    const sent = [];
+    let refuse = true;
+    const box = B.makeOutbox({ store: memory(), timers: clock(), send: async (i) => {
+      sent.push(i.id); return refuse ? { error: "no" } : { ok: true }; } });
+    await box.add({ id: "a", text: "1" }); await box.add({ id: "b", text: "2" });
+    await box.kick();
+    refuse = false;
+    assert.equal(await box.retry("a"), true);
+    await settle(); await box.kick();
+    assert.deepEqual(sent, ["a", "b", "a"]);
+    assert.deepEqual((await box.list()).map((i) => i.id), ["b"]);
+    assert.equal(await box.retry("nope"), false);
+    assert.equal(await box.cancel("b"), true);
+    assert.equal((await box.list()).length, 0);
+  },
+  async "the issue's repro: 401, 409 and 500 keep the message and back off (#1274)"() {
+    for (const status of [401, 409, 500]) {
+      const t = clock(), store = memory();
+      const box = B.makeOutbox({ store, timers: t, send: async () => B.sendResult(status, { ok: false, error: "x" }) });
+      await box.add({ id: "a", text: "written offline" }); await box.kick();
+      assert.equal(store.items.length, 1, "stored after HTTP " + status);
+      assert.equal(box.pending, 1, "pending after HTTP " + status);
+      assert.equal(t.q.length, 1, "a retry timer after HTTP " + status);
+    }
+  },
+  async "which answers wait and which refuse"() {
+    const r = (s, b) => B.sendResult(s, b || { ok: false, error: "e" });
+    for (const s of [408, 429, 500, 502, 503, 504]) assert.equal(r(s).down, true, String(s));
+    assert.deepEqual([401, 403].map((s) => r(s).why), ["auth", "auth"]);
+    assert.equal(r(409).why, "busy");
+    assert.deepEqual(r(409, { ok: false, error: "used", code: "id_reused" }), { error: "used" });
+    for (const s of [400, 404, 413]) assert.deepEqual(r(s), { error: "e" }, String(s));
+    assert.equal(B.sendResult(400, null).error, "HTTP 400");
+  },
+  async "a PC that stays busy turns into a failed message, kept for the user"() {
+    const t = clock(), events = [];
+    const box = B.makeOutbox({ store: memory(), timers: t, busyTries: 3, send: async () => ({ down: true, why: "busy", error: "ALICE is running right now" }) });
+    box.listen((e) => events.push(e.type));
+    await box.add({ id: "a", text: "1" });
+    await box.kick(); await t.fire(); await settle();
+    assert.equal(box.pending, 1);
+    await t.fire(); await settle();
+    const left = await box.list();
+    assert.equal(left.length, 1);
+    assert.equal(left[0].failed, "ALICE is running right now");
+    assert.ok(events.includes("failed"));
+  },
+  async "signed out: it waits, says so once, and goes after sign-in"() {
+    const t = clock(), events = [];
+    let signedIn = false;
+    const box = B.makeOutbox({ store: memory(), timers: t, send: async () => (signedIn ? { ok: true } : { down: true, why: "auth" }) });
+    box.listen((e) => events.push(e.type + ":" + (e.why || "")));
+    await box.add({ id: "a", text: "1" });
+    await box.kick(); await t.fire(); await settle(); await t.fire(); await settle();
+    assert.equal(events.filter((e) => e === "waiting:auth").length, 1);
+    assert.equal(box.pending, 1);
+    signedIn = true;
+    await box.kick();
     assert.equal(box.pending, 0);
   },
   async "the queue survives a restart, in order"() {
