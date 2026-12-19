@@ -16,6 +16,7 @@
  "  [dim]… and {n} more commits[/]": "  [dim]… ve {n} commit daha[/]",
  "  [red]decision engine not working: {error}[/]": "  [red]karar motoru çalışmıyor: {error}[/]",
  "  message: {message}": "  mesaj: {message}",
+ "Could not save this message on the phone; the draft was kept": "Bu mesaj telefona kaydedilemedi; taslak korundu",
  "  test decision: next={next} ({confidence}), done={done} [dim]{ms} ms, {engine}[/]": "  test kararı: next={next} ({confidence}), done={done} [dim]{ms} ms, {engine}[/]",
  "  when triggered, ALICE: {prompt}": "  tetiklenince ALICE: {prompt}",
  "  will ask you: {question}": "  sana sorulacak: {question}",
