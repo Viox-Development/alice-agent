@@ -1,7 +1,8 @@
 "use strict";
 
-/* First-run setup wizard (and Settings → Features). The installer only sets up ALICE and the app; this screen picks
-   the language, connects a model and installs the optional features the person wants (/api/features). */
+/* First-run setup wizard (and Settings → System → Core → Manage features). The installer only sets up ALICE and the
+   app; this screen picks the language, connects a model and installs the optional features the person wants
+   (/api/features). */
 
 // English keys translated through alice/locales like the rest of the app, so a new language file covers the
 // wizard too (#453). Picking a language reloads the page to load its catalog.
@@ -416,7 +417,7 @@ function wzDone() {
   ]);
 }
 
-/* Settings → Features: the same cards, installing what is picked. */
+/* Settings → System → Core → Manage features: the same cards, installing what is picked. */
 async function openFeatures() {
   await wzLoad();
   WZ.mode = "settings";

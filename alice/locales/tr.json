@@ -241,7 +241,7 @@
  "A presentation: ": "Bir sunum: ",
  "A reply is ready": "Yanıt hazır",
  "A report, a letter or notes, ready to share": "Rapor, mektup ya da not; paylaşmaya hazır",
- "A running ALICE uses the new voiceprint right away. To turn it off: alice voice enroll --off (or System → Voice)": "Çalışan ALICE yeni ses izini hemen kullanır. Kapatmak için: alice voice enroll --off (ya da Sistem → Ses)",
+ "A running ALICE uses the new voiceprint right away. To turn it off: alice voice enroll --off (or Delete my voiceprint in Settings → ALICE → Voice)": "Çalışan ALICE yeni ses izini hemen kullanır. Kapatmak için: alice voice enroll --off (ya da Ayarlar → ALICE → Ses → Ses izimi sil)",
  "A sample needs a Gemini key": "Örnek için Gemini anahtarı gerekli",
  "A short name": "Kısa bir ad",
  "A short name, e.g. weather": "Kısa bir ad, örn. weather",

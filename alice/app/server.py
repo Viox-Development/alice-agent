@@ -57,7 +57,7 @@ STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa
                 "alice-ui.css": "text/css", "icons.js": "text/javascript",
                 "SourceSerif4-latin.woff2": "font/woff2", "SourceSerif4-latin-ext.woff2": "font/woff2",
                 "loader.webp": "image/webp", "loader-light.webp": "image/webp"}
-# media-src: "Listen" sample in System → Voice is played from a data: URL. Missing; default-src 'none' caused
+# media-src: "Listen" sample in Settings → ALICE → Voice is played from a data: URL. Missing; default-src 'none' caused
 # the browser was silently blocking audio.
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
        "media-src 'self' data: blob:; "
@@ -2242,7 +2242,7 @@ class AppState:
                                  name="alice-catalog").start()
 
     def set_default_model(self, ref: str) -> None:
-        """Settings → Default model: what new chats start with (#1213). Open chats keep theirs."""
+        """Settings → ALICE → Models → Default model: what new chats start with (#1213). Open chats keep theirs."""
         if ref == "reset":
             self.router.role_overrides.pop("brain", None)
         else:
@@ -2753,7 +2753,7 @@ class AppState:
 
     @property
     def features(self):
-        """First-run wizard and Settings → Features: optional features installed from the app."""
+        """First-run wizard and Settings → System → Core → Manage features: optional features installed from the app."""
         if self._features is None:
             from alice.app.features_panel import FeaturesPanel
 
@@ -2764,7 +2764,7 @@ class AppState:
 
     @property
     def account(self):
-        """Settings → Account: this PC's ALICE account, devices and recovery code."""
+        """Settings → Connections → Phone and devices: this PC's ALICE account, devices and recovery code."""
         if self._account is None:
             from alice.app.account_panel import AccountPanel
 
@@ -2797,7 +2797,7 @@ class AppState:
 
     @property
     def automations(self):
-        """Automations → Automation: rules, scheduled tasks, feeds."""
+        """Automations → Rules and tasks: rules, scheduled tasks, feeds."""
         if self._automations is None:
             from alice.app.automations import Automations
 
@@ -2826,7 +2826,7 @@ class AppState:
 
     @property
     def enroll(self):
-        """System → Voice → Enroll voice (GUI version of alice voice enroll)."""
+        """Settings → ALICE → Voice → Voiceprint (GUI version of alice voice enroll)."""
         if self._enroll is None:
             from alice.voice.enroll import EnrollSession
 
@@ -4560,7 +4560,7 @@ def make_handler(state: AppState):
                 return self._json(state.setup.view())
             if u.path == "/api/features":
                 return self._json(state.features.view())
-            if u.path == "/api/account":  # Settings → Account; never through the phone server
+            if u.path == "/api/account":  # Settings → Connections → Phone and devices; never through the phone server
                 if self.phone:
                     return self._json({"ok": False, "error": _("Open this on the PC.")}, 403)
                 return self._json(state.account.view())
@@ -5312,7 +5312,8 @@ def make_handler(state: AppState):
                     sid = str(d.get("sid") or "")
                     if ref != "reset":
                         parse_ref(ref)
-                    if role == "brain" and d.get("default"):  # Settings → Default model: new chats only (#1213)
+                    # Settings → ALICE → Models → Default model: new chats only (#1213)
+                    if role == "brain" and d.get("default"):
                         state.set_default_model(ref)
                         state.publish_status()
                         return self._json({"ok": True})
