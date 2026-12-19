@@ -229,6 +229,9 @@ class AccountAPI:
 
     # ------------------------------------------------------------------------------------------------- device log
     def _device_log(self, method, path, headers, body, data, address) -> dict[str, Any]:
+        # A pending device may read the signed log (#1281): the recovery code approves it by adding a log entry
+        # that follows the log's head, and the log holds only device ids, public keys, kinds and times, no names
+        # and no addresses.
         account, _ = self._auth(method, path, headers, body)
         return {"log": self.store.device_log(account)}
 
@@ -307,7 +310,11 @@ class AccountAPI:
         return {}
 
     def _devices(self, method, path, headers, body, data, address) -> dict[str, Any]:
-        account, _ = self._auth(method, path, headers, body)
+        account, device = self._auth(method, path, headers, body)
+        if device.state != "approved":
+            # A pending device only learns its own state, to see when it gets approved (#1281): the account's
+            # device names and times are for approved devices.
+            return {"devices": [_device(device)]}
         return {"devices": [_device(d) for d in self.store.devices(account)]}
 
     def _approval_code(self, method, path, headers, body, data, address) -> dict[str, Any]:
@@ -328,7 +335,7 @@ class AccountAPI:
         return {}
 
     def _signins(self, method, path, headers, body, data, address) -> dict[str, Any]:
-        account, _ = self._auth(method, path, headers, body)
+        account, _ = self._approved(method, path, headers, body)  # the addresses of every sign-in (#1281)
         return {"signins": [s.__dict__ for s in self.store.sign_ins(account)]}
 
     def _vaults(self, method, path, headers, body, data, address) -> dict[str, Any]:
