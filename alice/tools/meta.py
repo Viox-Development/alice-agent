@@ -343,10 +343,7 @@ class Reflex(Tool):
             inputs: dict[str, str] | None = None, notes: str = "", max_steps: int = 20, text: str = "",
             keys: list[str] | None = None, hold_seconds: float | None = None,
             press_first: list[str] | None = None, allow_irreversible: bool = False) -> ToolResult:
-        from alice.config import alice_home
-        from alice.reflex.agent import (ScreenAgent, make_consultant, make_planner, make_translator,
-                                        multi_part_goal)
-        from alice.reflex.loop import make_text_writer
+        from alice.reflex.agent import for_context, multi_part_goal
         from alice.reflex.observers import BrowserObserver, DesktopObserver
 
         if ctx.decider is None or ctx.router is None:
@@ -355,14 +352,9 @@ class Reflex(Tool):
             observer = BrowserObserver(ctx, url)
         else:
             observer = DesktopObserver(ctx, title, goal, echoes=_last_user_text(ctx))
-        loop = ScreenAgent(observer, ctx.decider, make_text_writer(ctx.router), make_translator(ctx.router),
-                           emit=ctx.emit, trace_path=alice_home() / "reflex-trace.jsonl")
+        loop = for_context(ctx, observer, allow_irreversible=allow_irreversible)
         if hold_seconds:
             observer.hold_seconds = max(0.05, min(float(hold_seconds), 10.0))
-        loop.allow_irreversible = bool(allow_irreversible)
-        loop.consult = make_consultant(ctx.router)  # when stuck, ask from inside; no full main-model turn
-        if ((getattr(ctx.config, "data", None) or {}).get("reflex", {}) or {}).get("plan", True):
-            loop.plan = make_planner(ctx.router)  # multi-part goals: split into steps, verify each
         extra = {k: v for k, v in (("text", text), ("keys", keys), ("press_first", press_first)) if v}
         res = loop.run(goal, max_steps=max_steps, inputs=inputs, notes=notes or "", **extra)
         status = getattr(res, "status", "")

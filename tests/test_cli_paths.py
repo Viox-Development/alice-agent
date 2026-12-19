@@ -219,19 +219,18 @@ def test_doctor_shows_provider_errors_and_a_working_decision(monkeypatch, out):
 
 # ------------------------------------------------------------------ reflex
 def _reflex(monkeypatch, run):
-    from alice.reflex import loop, observers
+    from alice.reflex import agent, observers
 
     monkeypatch.setattr(observers, "BrowserObserver", lambda ctx, url: SimpleNamespace(url=url))
 
-    class Loop:
+    class Agent:
         def __init__(self, *a, **k):
             pass
 
         def run(self, goal, max_steps, inputs):
             return run()
 
-    monkeypatch.setattr(loop, "ReflexLoop", Loop)
-    monkeypatch.setattr(loop, "make_text_writer", lambda router: None)
+    monkeypatch.setattr(agent, "ScreenAgent", Agent)
     monkeypatch.setattr(cli, "cleanup", lambda ctx: None)
     return SimpleNamespace(target="browser", url="https://example.com", title=None, input=None, goal="sign in",
                            max_steps=3, close=False)
