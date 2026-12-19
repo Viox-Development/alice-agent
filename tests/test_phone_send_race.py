@@ -1,0 +1,89 @@
+"""The phone's send() while its request is still out: what the user does meanwhile (open another chat, type the next
+message, tap again) must not change where the message goes or lose text (#1285).
+
+The page code runs in Node with send() cut out of m.js, a request that answers only when the test says so, and small
+stand-ins for the rest."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+STATIC = Path(__file__).resolve().parents[1] / "alice" / "app" / "static"
+
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+
+
+def _function(src: str, name: str) -> str:
+    m = re.search(rf"^(?:async )?function {name}\(.*?\) {{\n.*?^}}\n", src, re.M | re.S)
+    assert m, name
+    return m.group(0)
+
+
+_STUBS = r"""
+const out = { posts: [], queued: [], toasts: [] };
+const S = { sid: "A", busy: false, images: [], files: [] };
+const ta = { value: "", blur() {}, focus() {} };
+global.$ = (sel) => (sel === "#q" ? ta : null);
+global._ = (s) => s;
+global.toast = (t) => out.toasts.push(t);
+global.autosize = () => {}; global.drawAttachments = () => {}; global.updateComposer = () => {};
+global.phoneCommand = async () => null;
+global.setSid = (sid) => { S.sid = sid; };
+global.applyStatus = () => {};
+const answers = [];  // each request waits here until the test answers it
+global.api = (path, body) => new Promise((resolve) => {
+  out.posts.push([path, body && body.sid, body && body.text, body && body.client_message_id]);
+  answers.push(resolve);
+});
+let ids = 0;
+const box = [];
+global.AliceBackend = {
+  kind: KIND, newId: () => String(++ids),
+  outbox: { list: async () => box.slice(), add: async (it) => { box.push(it); out.queued.push([it.id, it.sid, it.text]); }, kick() {} },
+};
+const settle = () => new Promise((r) => setTimeout(r, 5));
+"""
+
+
+def _run(tmp_path: Path, main: str, kind: str = "pc") -> dict:
+    src = (STATIC / "m.js").read_text(encoding="utf-8")
+    js = tmp_path / "case.js"
+    js.write_text(_STUBS.replace("KIND", json.dumps(kind)) + _function(src, "send")
+                  + "\n(async () => {\n" + main + "\nout.left = ta.value;\nconsole.log(JSON.stringify(out));\n})()"
+                  ".catch((e) => { console.error(e); process.exit(1); });\n", encoding="utf-8")
+    p = subprocess.run(["node", str(js)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert p.returncode == 0, p.stderr[-1500:]
+    return json.loads(p.stdout)
+
+
+@needs_node
+def test_a_chat_switch_during_the_request_keeps_the_retry_in_the_first_chat(tmp_path):
+    out = _run(tmp_path, """
+ta.value = "for A";
+const p = send(); await settle();
+S.sid = "B";                          // the user opens chat B while the message is out
+answers[0]({ ok: false, unreachable: true }); await p;
+""")
+    assert out["posts"] == [["/api/send", "A", "for A", "1"]]
+    assert out["queued"] == [["1", "A", "for A"]]
+
+
+@needs_node
+def test_the_first_cloud_chat_is_bound_once_and_the_send_goes_there(tmp_path):
+    out = _run(tmp_path, """
+S.sid = ""; ta.value = "first";
+const p = send(); await settle();
+S.sid = "B";                          // another chat opened while the new one was being made
+answers[0]({ ok: true, sid: "N1" }); await settle();
+answers[1]({ ok: false, unreachable: true }); await p;
+out.open = S.sid;
+""", kind="cloud")
+    assert out["posts"][1] == ["/api/send", "N1", "first", "1"]
+    assert out["queued"] == [["1", "N1", "first"]]
+    assert out["open"] == "B"  # the chat the user opened stays open

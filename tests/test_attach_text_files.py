@@ -239,7 +239,7 @@ def test_phone_plus_offers_a_text_file_and_sends_it():
     assert out["files"] == [{"name": "liste.csv", "text": "a,b"}] and out["images"] == ["foto.jpg"]
     assert len(out["toasts"]) == 1 and "arşiv.zip" in out["toasts"][0]
     send = _part(m, "async function send() {", "\n}\n")
-    assert "files, sid: S.sid" in send and "S.files = [];" in send
+    assert "{ text, images, files, sid, " in send and "S.files = [];" in send
 
 
 def test_phone_page_has_the_file_picker_and_both_plus_buttons_open_the_menu():
