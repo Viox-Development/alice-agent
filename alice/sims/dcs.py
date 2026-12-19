@@ -532,9 +532,27 @@ def briefing_text(m: MissionInfo) -> str:
 
 
 # ---------------------------------------------------------------- commands
+def set_enabled(on: bool) -> bool:
+    """Write [sims] dcs = on to config.toml: the core starts the DCS listener only when it is true, so installing the
+    scripts without it does nothing (#1257). True if the value changed."""
+    from alice.config import load_config, set_config_value
+
+    if bool((load_config().data.get("sims", {}) or {}).get("dcs", False)) == on:
+        return False
+    set_config_value("sims", "dcs", on)
+    return True
+
+
+def _core_running() -> bool:
+    from alice.core.service import read_state
+
+    return bool(read_state().get("running"))
+
+
 def dcs_cmd(argv: list[str]) -> int:
     """alice dcs install | uninstall | status | kneeboard [mission.miz]"""
     from rich.console import Console
+    from rich.markup import escape
 
     console = Console(highlight=False)
     sub = argv[0] if argv else "status"
@@ -550,11 +568,18 @@ def dcs_cmd(argv: list[str]) -> int:
         for d in install(dirs, wingmen_port=wport, wingmen=wnames):
             console.print("[green]" + _("installed:") + f"[/] {d / 'Scripts' / 'alice_export.lua'}")
             console.print("[green]" + _("installed:") + f"[/] {d / 'Scripts' / 'Hooks' / HOOK.name} " + _("(wingman commands)"))
+        if set_enabled(True):
+            console.print("[green]" + _("DCS turned on:") + "[/] " + escape(_("[sims] dcs = true in config.toml")))
+            if _core_running():
+                console.print(_("The core is already running; for it to listen to DCS, choose Quit on the ALICE tray "
+                                "icon, then alice core run --tray (or restart the computer)."))
         console.print(_("Restart DCS. The data is handled while the core is running (alice core run)."))
         return 0
     if sub == "uninstall":
         for d in uninstall(dirs):
             console.print("[green]" + _("removed:") + f"[/] {d}")
+        if set_enabled(False):  # left on, the core would put the scripts back on its next start
+            console.print("[green]" + _("DCS turned off:") + "[/] " + escape(_("[sims] dcs = false in config.toml")))
         return 0
     if sub == "kneeboard":
         from alice.sims import kneeboard as kb
