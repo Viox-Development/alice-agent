@@ -125,13 +125,22 @@ def test_the_count_shows_who_is_at_work_now():
         counts: wvTeamCounts(m), line: wvTeamLine(m),
         review: wvTeamLine([{{name: "a", status: "review"}}, {{name: "b", status: "waiting"}}]),
         over: wvTeamLine(done), none: wvTeamLine([]), missing: wvTeamLine(undefined),
+        crashed: wvTeamLine([{{name: "a", status: "failed"}}, {{name: "b", status: "failed"}}]),
+        mixed: wvTeamLine([{{name: "a", status: "failed"}}, {{name: "b", status: "done"}}, {{name: "c", status: "stopped"}},
+                           {{name: "d", status: "failed", replaced_by: "e"}}, {{name: "e", status: "done"}}]),
+        failedCounts: wvTeamCounts([{{name: "a", status: "failed"}}, {{name: "b", status: "stopped"}}]),
       }};
     """)
-    assert out["counts"] == {"working": 3, "queued": 1, "review": 0, "ended": 2, "done": 1, "stopped": 0, "total": 6}
+    assert out["counts"] == {"working": 3, "queued": 1, "review": 0, "ended": 2, "done": 1, "failed": 0, "stopped": 0,
+                             "total": 6}
     assert out["line"] == "3 working · 1 queued"
     assert out["review"] == "1 working · 1 awaiting review"
     # with nobody at work it says how they ended; a replaced agent's job went on in its successor, so it is not counted
-    assert out["over"] == "2 done · 1 stopped"
+    assert out["over"] == "2 done · 1 failed"
+    # a failed agent is not one the user stopped (#1283); a replaced one is counted in neither
+    assert out["crashed"] == "2 failed"
+    assert out["mixed"] == "2 done · 1 failed · 1 stopped"
+    assert out["failedCounts"]["failed"] == 1 and out["failedCounts"]["stopped"] == 1
     assert out["none"] == out["missing"] == ""
 
 
