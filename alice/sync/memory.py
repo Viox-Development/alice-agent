@@ -29,8 +29,11 @@ its own manifest, so two sides syncing at the same time never overwrite each oth
   4. writes its manifest when it changed.
 
 What syncs is the user's memory, not beyin's engine: every side installs that itself (kasa.ensure), so its folders
-(.claude, .codex, .kiro, .agents except .agents/skills-local), beyin.py, .beyin-*, AGENTS.md/CLAUDE.md, locks, caches
-and temp files are skipped (SKIP_*). A file larger than MAX_FILE is skipped and listed; the whole memory is capped at
+(.claude, .codex, .kiro, .agents except .agents/skills-local), beyin.py, .beyin-*, AGENTS.md/CLAUDE.md/GEMINI.md at
+any depth, locks, caches and temp files are skipped (SKIP_*).
+
+Instruction notes (instructions(): .agents/skills-local, Kurallar*.md, Core.md, Soul.md) change on a PC only through
+another PC's manifest, written by one of the account's PCs: not the server's, not a phone's (MemorySync.run, #1279). A file larger than MAX_FILE is skipped and listed; the whole memory is capped at
 MAX_TOTAL.
 
 The first push of a side happens only after a dry run: the first pass merges nothing, uploads nothing and writes the
@@ -51,6 +54,7 @@ import secrets
 import shutil
 import stat
 import time
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
@@ -76,7 +80,10 @@ HIST = 16
 
 # Compared in lower case: on Windows and macOS ".CLAUDE/x" is the same folder as ".claude/x".
 SKIP_TOP = {".claude", ".codex", ".kiro", ".gemini", ".cursor", ".beyin-note-write", ".git", ".trash", ".obsidian",
-            ".vscode", ".idea", "beyin.py", "agents.md", "claude.md", "gemini.md"}
+            ".vscode", ".idea", "beyin.py"}
+# Files coding agents load as their instructions wherever they are (a project folder's AGENTS.md too): beyin installs
+# the top-level ones itself, and one synced from another side would be instructions planted on this PC (#1279).
+SKIP_EVERYWHERE = {"agents.md", "agents.override.md", "claude.md", "claude.local.md", "gemini.md"}
 SKIP_DIRS = {"__pycache__", ".git", "node_modules", ".pytest_cache"}
 SKIP_SUFFIXES = (".pyc", ".tmp", ".lock", ".swp", ".part", ".sync-tmp")
 # Files something could run: the memory is notes, and another device must never be able to drop a program here.
@@ -86,6 +93,9 @@ RUN_SUFFIXES = (".py", ".pyw", ".pyz", ".exe", ".dll", ".sys", ".bat", ".cmd", "
                 ".so", ".dylib", ".appref-ms", ".scf", ".application", ".gadget", ".xll", ".pif", ".service")
 SKIP_NAMES = {".ds_store", "thumbs.db", "desktop.ini", "workspace.json", "workspace-mobile.json"}
 KEEP_UNDER_AGENTS = {"skills-local"}  # the user's own skill notes; .agents/skills is beyin's
+# Notes the agent on a PC reads as its rules, identity or skills (kasa.py's chat start, beyin's skills): a PC takes
+# changes to them only from another of the user's PCs (see instructions() and MemorySync.run).
+INSTRUCTION_NAMES = {"core.md", "soul.md"}
 _RESERVED = re.compile(r"(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$|clock\$)(\..*)?", re.I)
 _BAD_CHARS = set('<>:"|?*\\')
 _SIDE = re.compile(r"cloud|pc:[0-9a-f]{12}")  # alice.hosts: the server, or a PC
@@ -107,8 +117,18 @@ def skipped(rel: str) -> bool:
     if any(p in SKIP_DIRS for p in parts[:-1]):
         return True
     name = parts[-1]
-    return (name in SKIP_NAMES or name.endswith(SKIP_SUFFIXES) or name.endswith(RUN_SUFFIXES)
-            or name.startswith("~$"))
+    return (name in SKIP_NAMES or name in SKIP_EVERYWHERE or name.endswith(SKIP_SUFFIXES)
+            or name.endswith(RUN_SUFFIXES) or name.startswith("~$"))
+
+
+def instructions(rel: str) -> bool:
+    """Whether a path that syncs is one the agent follows as instructions: .agents/skills-local/*, Kurallar*.md (the
+    companion's and every project's), Core.md and Soul.md, and conflict copies of them. Compared in lower case."""
+    parts = rel.lower().split("/")
+    if len(parts) > 2 and parts[0] == ".agents" and parts[1] in KEEP_UNDER_AGENTS:
+        return True
+    name = _CONFLICT.sub("", parts[-1])
+    return name in INSTRUCTION_NAMES or (name.startswith("kurallar") and name.endswith(".md"))
 
 
 def skipped_dir(rel: str) -> bool:
@@ -168,6 +188,7 @@ class Report:
     conflicts: list[str] = field(default_factory=list)
     too_large: list[str] = field(default_factory=list)
     refused: list[str] = field(default_factory=list)  # other sides' files that would pass MAX_TOTAL / MAX_FILES
+    held: list[str] = field(default_factory=list)  # instruction notes changed by a writer that isn't one of the PCs
     wrote_manifest: bool = False
 
     def changed(self) -> bool:
@@ -175,7 +196,8 @@ class Report:
 
     def as_dict(self) -> dict[str, Any]:
         return {k: getattr(self, k) for k in ("side", "dry_run", "uploaded", "uploaded_bytes", "pending", "taken",
-                                              "deleted", "conflicts", "too_large", "refused", "wrote_manifest")}
+                                              "deleted", "conflicts", "too_large", "refused", "held",
+                                              "wrote_manifest")}
 
 
 def _key(e: Entry | None) -> str | None:
@@ -470,7 +492,8 @@ class MemorySync:
     # ------------------------------------------------------------------------------------------------- merge
     def _merge(self, io: items.VaultIO, side: str, theirs: dict[str, Entry], their_hist: dict[str, list[str]],
                mine: dict[str, Entry], sizes: dict[str, int], report: Report,
-               their_gone: dict[str, tuple[str, float]] | None = None) -> None:
+               their_gone: dict[str, tuple[str, float]] | None = None, trusted: bool = True) -> None:
+        """trusted: the manifest may change instruction notes (written by one of the user's PCs, see run)."""
         base = self._base(side)
         new_base = dict(base)
         gone = {k: v for k, v in (their_gone or {}).items() if k not in theirs}
@@ -478,6 +501,11 @@ class MemorySync:
         for rel in sorted(set(base) | set(theirs) | (set(gone) & set(mine))):
             b, t, m = base.get(rel), theirs.get(rel), mine.get(rel)
             kb, kt, km = _key(b), _key(t), _key(m)
+            if not trusted and kt != km and instructions(rel):
+                # Not taken, deleted or kept as a conflict copy here, and the base stays: the day a PC writes the
+                # same version, it is merged as usual.
+                report.held.append(rel)
+                continue
             if t is None:  # gone there, after this side last saw it there, or deleted there in a version this side
                 #            has unchanged since (the file here is no newer than the delete)
                 g = gone.get(rel)
@@ -594,10 +622,13 @@ class MemorySync:
                 report: Report) -> dict[str, Entry]:
         """The manifest to write: every file whose blob is in the vault (uploaded now if the pass budget allows),
         and for the rest the version last synced. A file this side still has but can't send (it grew past MAX_FILE,
-        it can't be read now) also keeps its last synced version, so no other side reads it as deleted."""
+        it can't be read now) also keeps its last synced version, so no other side reads it as deleted; so does a
+        file an earlier version synced and this one skips (a project's AGENTS.md, #1279), so a side still on that
+        version doesn't delete its copy."""
         own = self._own() or {}
         have = {n[len(BLOB):] for n in listing if n.startswith(BLOB) and not items.is_part(n)}
-        files: dict[str, Entry] = {rel: own[rel] for rel in self._held if rel in own and rel not in mine}
+        files: dict[str, Entry] = {rel: e for rel, e in own.items()
+                                   if (rel in self._held or skipped(rel)) and rel not in mine}
         budget = self.max_pass_upload
         for rel, e in sorted(mine.items()):
             if e[0] not in have and budget > 0:
@@ -632,8 +663,13 @@ class MemorySync:
                       "hashes": self.state.get("hashes") or {}, "bases": {}, "own": None,
                       "hist": self.state.get("hist") or {}, "own_hist": {}, "conflicts": []}
 
-    def run(self, io: items.VaultIO, scope: str | None = None) -> Report:
-        """One pass. scope: the account the vault belongs to (see _rescope)."""
+    def run(self, io: items.VaultIO, scope: str | None = None, pcs: Collection[str] | None = None) -> Report:
+        """One pass. scope: the account the vault belongs to (see _rescope). pcs: on a PC, the device ids of the
+        account's PCs as its signed device log says; then the instruction notes (instructions()) change here only
+        through a PC side's manifest that the vault lists as written by one of them. The server can write any item
+        of the cloud vault, and so can every other device of the account: without this, either could plant rules
+        or skills that the PC's agent, which has a shell, follows (#1279). None (the server's own copy, tests):
+        every side may change every note."""
         report = Report(self.side)
         if scope is not None:
             self._rescope(scope)
@@ -644,6 +680,7 @@ class MemorySync:
         mine, too_large = self.scan()
         report.too_large = too_large
         listing = io.list()
+        writers = dict(getattr(io, "by", None) or {})
         own_name = MANIFEST + self.side
         if not self.state.get("dry_run"):
             self._dry_run(mine, too_large, listing)
@@ -664,7 +701,10 @@ class MemorySync:
             side = name[len(MANIFEST):]
             if theirs is None or value.get("side") != side:
                 continue
-            self._merge(io, side, theirs, parse_hist(value), mine, listing, report, parse_gone(value))
+            # The writer is what the account server records for the item: a server that lies about it is the part
+            # signed manifests would close (#1279).
+            trusted = pcs is None or (side.startswith("pc:") and writers.get(name, "") in pcs)
+            self._merge(io, side, theirs, parse_hist(value), mine, listing, report, parse_gone(value), trusted)
         files = self._upload(io, mine, listing, report)
         own_hist = self.state.get("own_hist") or {}
         hist = {rel: own_hist.get(rel, []) if e != mine.get(rel) else self._hist(rel) for rel, e in files.items()}
@@ -679,6 +719,11 @@ class MemorySync:
             self.state["own_hist"] = hist
             self.state["own_gone"] = gone
             report.wrote_manifest = True
+        held = sorted(set(report.held))
+        if held and held != self.state.get("held"):  # once per change, not every minute
+            log.warning("memory sync (%s): %d instruction notes changed by a writer that isn't one of your PCs were "
+                        "not applied: %s", self.side, len(held), ", ".join(held[:20]))
+        self.state["held"] = held
         self._save()
         if report.changed():
             log.info("memory sync (%s): %d taken, %d deleted, %d conflicts, %d blobs up (%d bytes), %d pending",
