@@ -77,7 +77,8 @@ REPL commands:
 | `/exit` | quit (also `/quit`, `/q`) |
 
 Other names work too: `/cost` and `/stats` (`/usage`), `/undo` and `/checkpoint` (`/rewind`), `/effort` (`/think`),
-`/cd` (`/cwd`), `/settings` (`/config`). `/permissions`, `/tasks` and `/theme` work only in the app window.
+`/cd` (`/cwd`), `/settings` (`/config`). `/btw`, `/permissions`, `/tasks` and `/theme` work only in the app window (the
+terminal takes no typing while ALICE works; Ctrl+C stops the job).
 
 Custom commands work in the terminal too: Markdown files in `~/.alice/commands/`, or `.alice/commands/` (and
 `.claude/commands/`) in the project, with `$ARGUMENTS` for what you type after the name. Writing `@path/to/file` in a

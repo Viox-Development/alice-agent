@@ -30,7 +30,8 @@ BUILTINS: dict[str, str] = {
     "mode": "Permission mode: plan | ask | auto | yolo",
     "plan": "Switch to plan mode (only reads, writes a plan)",
     "model": "Role chains / pin the model",
-    "think": "Thinking level: off | low | medium | high | default (a role can be given: /think brain off; also /effort)",
+    "think": "Thinking level: off | low | medium | high | xhigh | max | default, or mode+effort such as on+high (a role "
+             "can be given: /think brain off; also /effort)",
     "rewind": "Rewind to the previous message, files included (also /undo)",
     "usage": "Today's requests and token usage (also /cost, /stats)",
     "cwd": "Show/change the working folder (also /cd)",
