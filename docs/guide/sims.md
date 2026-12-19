@@ -27,7 +27,8 @@ The same Install / Remove and "Write the kneeboard" buttons are in Settings → 
 `[sims] dcs = true` the core also installs or updates the script by itself when it starts (restart DCS afterwards).
 
 The script works alongside other export scripts such as SRS, TacView and Helios. It sends the data 10 times a second
-over local UDP (port `[sims] dcs_port`, 41230).
+over local UDP (port `[sims] dcs_port`, 41230) and takes voice cockpit commands on the port after next (`dcs_port` + 2,
+41232).
 
 - **Fuel:** not just "bingo". It says how many minutes are left at the current burn, the distance to base and within
   how many minutes you must leave to make it home. After air-to-air refueling the warnings are set up again.
@@ -66,8 +67,8 @@ while voice runs in the core. Their loudness is `[voice] alert_volume` (Settings
   is not raised on the ground.
 - **Wingmen:** "İkinci, sağdaki SAM'i bastır" (Two, suppress the SAM on the right), "Üçüncü eve dön" (Three, go home),
   "hepsi toplan" (all, rejoin): attack, rejoin, hold and return to base, against SAMs, aircraft, ground targets or
-  ships. The hook listens on 127.0.0.1 on `[sims] dcs_wingmen_port` and works only in single player or when you are
-  the server. Two is the nearest friendly AI flight, Three the next; for a fixed order list the group names in
+  ships. The hook listens on 127.0.0.1 on `[sims] dcs_wingmen_port` (41231) and works only in single player or when
+  you are the server. Two is the nearest friendly AI flight, Three the next; for a fixed order list the group names in
   `[sims] dcs_wingmen = ["Uzi 2", "Uzi 3"]`.
 
 Supported profiles: F-16C (on-speed AoA 11-15°) and F/A-18C (7.4-8.8°). Other aircraft use general values. The

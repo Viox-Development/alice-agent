@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import time
 import zipfile
@@ -155,19 +156,34 @@ def test_listener_handles_without_a_socket():
 
 
 # ------------------------------------------------------------------------------ commands
-def test_send_command_uses_the_port_after_the_data_port():
+def test_send_command_uses_the_command_port():
     rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     rx.bind(("127.0.0.1", 0))
     rx.settimeout(2)
+    data_port = rx.getsockname()[1] - dcs.COMMAND_OFFSET
     try:
-        seq = dcs.send_command("cmd", "gear", port=rx.getsockname()[1] - 1)
+        seq = dcs.send_command("cmd", "gear", port=data_port)
         assert rx.recv(100).decode() == f"{seq}|cmd|gear"
-        assert dcs.send_command("freq", "251.000", port=rx.getsockname()[1] - 1) == seq + 1
+        assert dcs.send_command("freq", "251.000", port=data_port) == seq + 1
         assert rx.recv(100).decode() == f"{seq + 1}|freq|251.000"
     finally:
         rx.close()
     with pytest.raises(ValueError, match="command not allowed: eject"):
         dcs.send_command("cmd", "eject")
+
+
+def test_default_command_port_differs_from_the_wingman_port():
+    """Both sockets live in the one DCS process: on a shared port one of them silently gets nothing (#1256)."""
+    from alice.config import default_config_dict
+    from alice.sims import wingmen
+
+    sims = default_config_dict()["sims"]
+    assert dcs.command_port(sims["dcs_port"]) != sims["dcs_wingmen_port"]
+    assert dcs.command_port() not in (dcs.WINGMEN_PORT, wingmen.PORT, dcs.PORT)
+    # The installed script binds the same port send_command() sends to, for a custom data port too.
+    lua = dcs._export_lua(5000)
+    assert '"127.0.0.1", 5000,' in lua and "local CMD_PORT = PORT + 2" in lua and dcs.COMMAND_OFFSET == 2
+    assert re.findall(r"setsockname\(([^)]*)\)", lua) == ['"127.0.0.1", CMD_PORT']
 
 
 def test_dcs_cmd_install_status_and_kneeboard(tmp_path, monkeypatch, capsys):

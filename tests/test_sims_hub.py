@@ -172,6 +172,19 @@ def fake_sims(monkeypatch):
     return SimpleNamespace(installs=installs)
 
 
+def test_start_warns_when_the_command_and_wingman_ports_collide(fake_sims):
+    hb = SimHub({"dcs_port": 5000, "dcs_wingmen_port": 5002, "warthunder": False}, FakeStore(), FakeNotifier())
+    hb.start()
+    hb.stop()
+    clash = [e for e in hb.store.events if e[1] == "DCS cockpit commands and wingmen use the same port"]
+    assert len(clash) == 1 and "5002" in clash[0][2] and clash[0][3] == "warn"
+
+    hb = SimHub({"warthunder": False}, FakeStore(), FakeNotifier())    # the defaults don't collide
+    hb.start()
+    hb.stop()
+    assert not [e for e in hb.store.events if "same port" in e[1]]
+
+
 def test_start_both_sources_and_stop(fake_sims):
     procs = {"explorer.exe"}
     hb = SimHub({"dcs_port": "5555"}, FakeStore(), FakeNotifier(), processes=lambda: procs)
