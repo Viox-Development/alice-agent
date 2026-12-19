@@ -312,6 +312,33 @@ class AccountStore:
         row = self._row("SELECT id FROM accounts WHERE name = ?", (name.strip().lower(),))
         return row[0] if row else None
 
+    def account_name(self, account: str) -> str | None:
+        row = self._row("SELECT name FROM accounts WHERE id = ?", (account,))
+        return row[0] if row else None
+
+    def signups_from(self, address: str, since: float) -> int:
+        """Accounts made from this address since then. Read from the sign-in log, so the limit on new accounts
+        holds across restarts of the account server (#1271)."""
+        row = self._row("SELECT COUNT(*) FROM signins WHERE method = 'sign-up' AND ok = 1 AND address = ? AND at > ?",
+                        (address[:64], since))
+        return int(row[0])
+
+    def remove_account(self, account: str) -> bool:
+        """Delete every row of the account: its devices and their tokens, the vaults and their items, the device log,
+        the recovery key, its sign-ins (they hold addresses) and its passkeys. Returns False when there was no such
+        account. Its folder, core and workspace are alice/cloud.py remove_account's to end."""
+        with self._tx() as db:
+            if not db.execute("SELECT 1 FROM accounts WHERE id = ?", (account,)).fetchone():
+                return False
+            tables = ["tokens", "approvals", "vault_keys", "vault_items", "vaults", "recovery", "device_log",
+                      "signins"]
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'passkeys'").fetchone():
+                tables.append("passkeys")  # made only on a server with passkeys on
+            for table in tables + ["devices", "accounts"]:
+                db.execute(f"DELETE FROM {table} WHERE {'id' if table == 'accounts' else 'account'} = ?",  # noqa: S608
+                           (account,))
+        return True
+
     def sign_in(
         self, name: str, password: str, totp_code: str, device: crypto.PublicKeys, device_name: str, kind: str,
         address: str,

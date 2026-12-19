@@ -12,7 +12,7 @@ writes the account's provider logins into accounts/<id>/cliproxy/auths (alice/sy
   PC). The flat layout keeps `port: N` on a line of its own, where alice/account/cloud_chat.py looks for it.
   CLIProxyAPI never rewrites the file: the management key reaches it in the environment (MANAGEMENT_PASSWORD).
 - The process is a child of the core, looked after by a thread of the core (a download must not hold up the core's
-  ticks): started at once, started again after a wait that doubles up to five minutes when it dies, and stopped
+  ticks): started once the account has a login in the auth folder (an account with none runs no proxy, #1271), started again after a wait that doubles up to five minutes when it dies, and stopped
   with the core. Its output goes to cliproxy.log, rotated at 2 MB.
 - CLIProxyAPI watches the auth folder and loads new, changed and removed logins by itself; if the folder itself is
   replaced (the watch is lost with it), the proxy is started again.
@@ -276,10 +276,25 @@ class AccountProxy:
         except OSError:
             return False
 
+    def has_logins(self) -> bool:
+        """Whether the auth folder holds a login (a CLIProxyAPI auth file, *.json): without one the proxy answers
+        nothing, so it isn't run (#1271)."""
+        try:
+            return any(p.suffix == ".json" and not p.name.startswith(".") and p.is_file() for p in self.auths.iterdir())
+        except OSError:
+            return False
+
     def check(self) -> None:
-        """One look: start it, start it again after a crash when its wait is over, restart it when the auth folder was
-        replaced, rotate its log."""
+        """One look: start it once the account has a login, start it again after a crash when its wait is over,
+        restart it when the auth folder was replaced, end it when the last login is gone, rotate its log."""
         now = self.clock()
+        if not self.has_logins():
+            # An account with no subscription login doesn't pay for a proxy (about 55 MB each, #1271); the next look
+            # after the sync writes a login starts it.
+            if self.proc is not None:
+                self.log("[cliproxy] no logins left: stopped")
+                self._end()
+            return
         if self.running():
             if self._auth_id() != self._watched:
                 self.log("[cliproxy] the auth folder changed: starting again")

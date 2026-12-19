@@ -53,9 +53,12 @@ class Clock:
         return self.t
 
 
-def make(tmp_path, **kw):
+def make(tmp_path, login=True, **kw):
     home = tmp_path / "accounts" / "ayse"
     home.mkdir(parents=True)
+    if login:  # the proxy runs only for an account with a login (#1271)
+        (home / "cliproxy" / "auths").mkdir(parents=True)
+        (home / "cliproxy" / "auths" / "gemini-a@b.c.json").write_text("{}", encoding="utf-8")
     spawned, installs = [], []
     clock = Clock()
 
@@ -221,6 +224,7 @@ def test_a_replaced_auth_folder_restarts_the_proxy(tmp_path):
     old = p.dir / "auths.old"
     os.rename(p.auths, old)
     p.auths.mkdir()
+    (p.auths / "codex-a@b.c.json").write_text("{}", encoding="utf-8")
     p.clock_.t += 1
     p.check()
     assert first.terminated
@@ -360,6 +364,8 @@ def wait_for(fn, seconds=10.0):
 def test_a_real_child_answers_models_with_the_accounts_key_and_ends_with_it(tmp_path, monkeypatch):
     home = tmp_path / "accounts" / "ayse"
     home.mkdir(parents=True)
+    (home / "cliproxy" / "auths").mkdir(parents=True)
+    (home / "cliproxy" / "auths" / "gemini-a@b.c.json").write_text("{}", encoding="utf-8")
     monkeypatch.setenv("ALICE_HOME", str(home))
     p = cloud_proxy.AccountProxy(home, bin_root=tmp_path / "bin")
     fake_program(p.binary())
@@ -387,6 +393,8 @@ def test_a_real_child_answers_models_with_the_accounts_key_and_ends_with_it(tmp_
 def test_a_proxy_left_by_a_killed_core_is_ended_at_the_next_start(tmp_path, monkeypatch):
     home = tmp_path / "accounts" / "ayse"
     home.mkdir(parents=True)
+    (home / "cliproxy" / "auths").mkdir(parents=True)
+    (home / "cliproxy" / "auths" / "gemini-a@b.c.json").write_text("{}", encoding="utf-8")
     monkeypatch.setenv("ALICE_HOME", str(home))
     first = cloud_proxy.AccountProxy(home, bin_root=tmp_path / "bin")
     fake_program(first.binary())
@@ -397,3 +405,28 @@ def test_a_proxy_left_by_a_killed_core_is_ended_at_the_next_start(tmp_path, monk
     second = cloud_proxy.AccountProxy(home, bin_root=tmp_path / "bin")
     assert second.prepare(cfg()) == port  # the old one let go of it
     assert wait_for(lambda: old.poll() is not None, 5)
+
+
+def test_an_account_with_no_login_runs_no_proxy_until_one_comes(tmp_path):
+    """#1271: every account got a CLIProxyAPI (about 55 MB) even with no login to answer with."""
+    p = make(tmp_path, login=False)
+    p.prepare(cfg())
+    (p.auths / ".tmp-codex.json").write_text("{}", encoding="utf-8")  # a write still going on isn't a login
+    (p.auths / "notes.txt").write_text("x", encoding="utf-8")
+    p.check()
+    assert not p.spawned and not p.installs and not p.running() and not p.has_logins()
+    (p.auths / "codex-a@b.c.json").write_text("{}", encoding="utf-8")
+    p.check()
+    assert len(p.spawned) == 1 and p.running()
+
+
+def test_the_proxy_ends_when_the_last_login_is_gone(tmp_path):
+    p = make(tmp_path)
+    p.prepare(cfg())
+    p.check()
+    proc = p.spawned[0]
+    (p.auths / "gemini-a@b.c.json").unlink()
+    p.check()
+    assert proc.terminated and not p.running()
+    p.check()
+    assert len(p.spawned) == 1

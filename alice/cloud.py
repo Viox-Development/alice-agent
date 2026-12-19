@@ -4,6 +4,7 @@ Usage:
   alice server run [--scan SECONDS]   start one headless core per account and keep them running
   alice server list                   accounts on this server
   alice server add <account>          make the folder of a new account (lower-case letters, digits, - and _)
+  alice server remove <account> [--yes]   delete an account for good: its core, folder, rows and workspace
   alice server account <account> [--once]   run one account's core (the server starts this itself)
   alice server api [--host H] [--port P] [--cert FILE --key FILE] [--trust-proxy]
                                       the account server: sign-in, devices and vaults (#1054)
@@ -104,6 +105,76 @@ def add_account(account: str, root: Path | None = None) -> Path:
     return home
 
 
+def _end_pid(pidfile: Path, cmdline_part: str, wait: float) -> None:
+    """End the process named in pidfile, only if its command line holds cmdline_part (a pid can be reused), and wait
+    until it is gone."""
+    import psutil
+
+    try:
+        pid = int(pidfile.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return
+    try:
+        proc = psutil.Process(pid)
+        if pid == os.getpid() or cmdline_part not in " ".join(proc.cmdline()):
+            return
+        proc.terminate()
+        try:
+            proc.wait(wait)
+        except psutil.TimeoutExpired:
+            proc.kill()
+            proc.wait(5)
+    except psutil.Error:
+        pass  # gone already
+
+
+def remove_account(account: str, root: Path | None = None,
+                   remove_workspace: Callable[[str], None] | None = None) -> list[str]:
+    """Delete an account for good (#1271). Returns what could not be done; the rest is done.
+
+    The order matters, because a running core and the account sync write into the folder again within seconds:
+    first the marker (hosts.removed_marker), so the supervisor and the sync leave the account alone; then its rows
+    in the account database (its devices can't sign in or sync any more); then its core and that core's CLIProxyAPI
+    are ended and waited for; then the folder goes, and last its cloud workspace."""
+    import shutil
+
+    from alice.account import serve
+    from alice.account import store as st
+
+    if not account or account == hosts.LOCAL_ACCOUNT:
+        raise ValueError(f"invalid account: {account!r}")
+    root = root if root is not None else alice_home()
+    home = hosts.account_home(account, root)
+    marker = hosts.removed_marker(account, root)
+    marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    marker.touch()
+    left: list[str] = []
+    db = serve.database(root)
+    if db.exists():
+        # The secret only matters for passwords and authenticators; deleting rows reads neither, so this needs no
+        # access to the server's key store.
+        accounts = st.AccountStore(db, bytes(32))
+        try:
+            accounts.remove_account(account)
+        finally:
+            accounts.close()
+    _end_pid(home / "core.pid", f"server account {account}", 30)
+    _end_pid(home / "cliproxy" / "cliproxy.pid", str(home / "cliproxy" / "config.yaml"), 10)
+    shutil.rmtree(home, ignore_errors=True)
+    if home.exists():
+        left.append(_("The folder {path} is still there.", path=home))
+    try:
+        if remove_workspace is None:
+            from alice import workspace
+
+            remove_workspace = workspace.remove
+        remove_workspace(account)
+    except Exception as e:  # noqa: BLE001 - the rest is done; the workspace can be removed by hand
+        left.append(_("The workspace wasn't removed ({error}); as root: alice-ws remove {account}",
+                      error=str(e)[:200], account=account))
+    return left
+
+
 class Supervisor:
     """Keeps one core running for each account folder under root/accounts."""
 
@@ -126,7 +197,7 @@ class Supervisor:
         wanted = set(hosts.accounts(self.root))
         for account in sorted(set(self.cores) - wanted):
             self._end(account, self.cores.pop(account))
-            self.log(f"[server] {account}: folder removed, core stopped")
+            self.log(f"[server] {account}: folder or account removed, core stopped")
         for account in sorted(wanted):
             core = self.cores.setdefault(account, _Core())
             if core.proc is not None:
@@ -301,6 +372,27 @@ def server_cmd(argv: list[str]) -> int:
         for account in hosts.accounts():
             print(account)
         return 0
+    if sub == "remove" and len(argv) >= 2 and set(argv[2:]) <= {"--yes"}:
+        account = argv[1]
+        try:
+            if not account or account == hosts.LOCAL_ACCOUNT:
+                raise ValueError(account)
+            hosts.account_home(account)
+        except ValueError:
+            print(_("Account names are lower-case letters, digits, - and _ (up to 64)."), file=sys.stderr)
+            return 2
+        if "--yes" not in argv[2:]:
+            if not sys.stdin.isatty():
+                print(_("usage: alice server remove <account> [--yes]"), file=sys.stderr)
+                return 2
+            if input(_("Type the account id again to delete it for good: ")).strip() != account:
+                print(_("Not removed."))
+                return 1
+        left = remove_account(account)
+        for line in left:
+            print(line, file=sys.stderr)
+        print(_("account {account} removed", account=account))
+        return 1 if left else 0
     if sub == "add" and len(argv) == 2:
         try:
             home = add_account(argv[1])
