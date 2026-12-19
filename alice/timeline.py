@@ -43,6 +43,11 @@ SAME = 0.03          # on the small image: if fewer pixels than this ratio chang
 MAX_TEXT = 20_000
 
 
+def recording_supported() -> bool:
+    """Whether this build can read the foreground window and its bounds for recording (#1326)."""
+    return sys.platform == "win32"
+
+
 KEYRING_SERVICE, KEYRING_USER = "alice-timeline", "fernet-key"
 _FERNET: list[Any] = []  # cached Fernet object (the key is read from the keyring once per process)
 
@@ -380,8 +385,11 @@ def timeline_cmd(argv: list[str]) -> int:
 
             section = load_config().data.get("timeline")
             on = isinstance(section, dict) and bool(section.get("enabled"))  # same test the core uses to start it
+            state = _("on") if on else _("off")
+            if on and not recording_supported():
+                state += " (recording requires Windows)"
             size = db_path().stat().st_size / 1e6 if db_path().exists() else 0
-            print(_("timeline: {state}, {n} records, {size} MB ({path})", state=_("on") if on else _("off"), n=tl.count(),
+            print(_("timeline: {state}, {n} records, {size} MB ({path})", state=state, n=tl.count(),
                     size=f"{size:.1f}", path=db_path()))
             return 0
     finally:

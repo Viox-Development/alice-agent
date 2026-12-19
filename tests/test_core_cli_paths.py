@@ -166,6 +166,7 @@ def test_start_timeline_starts_the_recorder_or_logs_why_it_could_not(monkeypatch
             return self
 
     monkeypatch.setattr(timeline, "Timeline", lambda: "tl")
+    monkeypatch.setattr(timeline, "recording_supported", lambda: True)
     monkeypatch.setattr(timeline, "Recorder", Recorder)
     core = SimpleNamespace(store=Store(":memory:"), modes=SimpleNamespace(current="flight"))
     cfg = Config(default_config_dict())
@@ -180,6 +181,18 @@ def test_start_timeline_starts_the_recorder_or_logs_why_it_could_not(monkeypatch
     assert core_cli._start_timeline(cfg, core) is None
     ev = core.store.events(limit=1)[0]
     assert ev.title == "Timeline did not start" and ev.severity == "warn" and len(ev.body) == 200
+
+
+def test_start_timeline_reports_that_recording_needs_windows(monkeypatch):
+    import alice.timeline as timeline
+
+    monkeypatch.setattr(timeline, "recording_supported", lambda: False)
+    core = SimpleNamespace(store=Store(":memory:"), modes=SimpleNamespace(current="normal"))
+    cfg = Config(default_config_dict())
+
+    assert core_cli._start_timeline(cfg, core) is None
+    ev = core.store.events(limit=1)[0]
+    assert ev.title == "Timeline recording is unavailable" and "Windows" in ev.body
 
 
 def test_start_quick_stops_the_bar_when_its_shortcuts_cannot_start(monkeypatch):
