@@ -7,7 +7,9 @@ speech language (`[voice] language`); the voice command examples below are given
 ALICE mostly reads and talks. It doesn't repeat the F-16's own voice warnings; it acts like a wingman. In DCS it can
 also do a short, fixed list of things by voice (see "Voice commands in DCS" below); it never fires or releases weapons.
 
-Both games are off by default. Turn them on in `config.toml` and restart the core:
+Both games are off by default. For DCS, `alice dcs install` (or Install in Settings) turns `[sims] dcs` on for you,
+and `alice dcs uninstall` (or Remove) turns it off; Settings restarts a running core, the command line tells you to.
+War Thunder, or DCS by hand: turn them on in `config.toml` and restart the core:
 
 ```toml
 [sims]
@@ -16,8 +18,8 @@ warthunder = true   # read War Thunder's local indicators while the game runs
 ```
 
 ```powershell
-alice dcs install        # puts the data script in Saved Games\DCS\Scripts (one line added to Export.lua)
-                         # and the wingman hook in Scripts\Hooks
+alice dcs install        # puts the data script in Saved Games\DCS\Scripts (one line added to Export.lua),
+                         # the wingman hook in Scripts\Hooks, and sets [sims] dcs = true
 alice core run           # flight data is processed while the core runs (already on with alice core install)
 alice dcs status
 alice dcs uninstall      # undo
