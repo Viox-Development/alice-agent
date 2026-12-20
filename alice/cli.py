@@ -7,6 +7,7 @@
   alice eval [--add|--from-log N]   test set from real conversations: fixed or broken
   alice setup google         Google Calendar + Gmail setup wizard (step-by-step, opens pages on its own)
   alice doctor [--json]      test keys, models, and optional dependencies (--json: for bug reports, no keys)
+  alice doctor --computer-use  screen control readiness: OS permissions and where to turn them on
   alice config get|set|list  read and change settings in config.toml (secrets are shown as ***)
   alice completion bash|zsh|powershell   shell completion script for the alice command
   alice models [--refresh] [--write]  benchmark/rank free models live; --write sets roles to auto
@@ -828,6 +829,30 @@ def doctor_json(cfg: Config) -> int:
     return 0
 
 
+def doctor_computer_use(cfg: Config, as_json: bool = False) -> int:
+    """`alice doctor --computer-use` (#1380): 0 when nothing screen work needs is missing, 1 otherwise."""
+    from alice.safety.readiness import check_computer_use_readiness
+
+    try:
+        router: Router | None = Router(cfg, max_wait=0)
+    except Exception:  # noqa: BLE001 - a broken provider config must not hide the permission checks
+        router = None
+    rep = check_computer_use_readiness(cfg, router)
+    if as_json:
+        sys.stdout.write(json.dumps(rep.to_dict(), ensure_ascii=False, indent=2) + "\n")
+        return 0 if rep.ok else 1
+    t = Table(title=_("Computer use readiness ({ms} ms)", ms=f"{rep.elapsed_ms:.0f}"))
+    for c in (_("check"), _("result"), _("what to do")):
+        t.add_column(c)
+    color = {"ok": "green", "missing": "red", "warn": "yellow", "skip": "dim"}
+    word = {"ok": _("ok"), "missing": _("missing"), "warn": _("limited"), "skip": _("skipped")}
+    for c in rep.checks:
+        col = color.get(c.status, "dim")
+        t.add_row(c.label, f"[{col}]{escape(word.get(c.status, c.status))}: {escape(c.detail)}[/]", escape(c.fix))
+    console.print(t)
+    return 0 if rep.ok else 1
+
+
 def doctor(cfg: Config) -> int:
     router = Router(cfg, max_wait=0)
     console.print(_("[bold]ALICE home:[/] {home}  config: {path}", home=alice_home(), path=cfg.path or _("(default)")))
@@ -1387,7 +1412,13 @@ def _dispatch(argv: list[str]) -> int:
                                        "optional packages."))
         dp.add_argument("--json", action="store_true",
                         help=_("print one JSON object for a bug report (no keys, the home folder as ~)"))
-        return doctor_json(load_config()) if dp.parse_args(argv[1:]).json else doctor(load_config())
+        dp.add_argument("--computer-use", action="store_true",
+                        help=_("only check screen control: OS permissions, the kill switch, vision, HUD, app "
+                               "exclusions; says where to turn on what is missing"))
+        args = dp.parse_args(argv[1:])
+        if args.computer_use:
+            return doctor_computer_use(load_config(), as_json=args.json)
+        return doctor_json(load_config()) if args.json else doctor(load_config())
     if cmd == "config":
         from alice.config_cli import config_cmd
 

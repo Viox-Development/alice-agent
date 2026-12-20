@@ -411,9 +411,28 @@ def test_with_a_microphone_the_assistant_starts(voice_env):
     va = core_cli._start_voice(make_cfg(ptt_key="f8", social_mode="ptt", follow_up=3), make_core())
     for t in voice_env.threads:
         t.join(5)
-    assert va is voice_env.assistants[0] and gate.warmed and getattr(va, "corpus", False)
+    assert va is voice_env.assistants[0] and gate.warmed
+    # raw audio stays off disk by default (#1380): no corpus, no recent-sentence recordings
+    assert not getattr(va, "corpus", False) and va.keep_recent is False
     assert va.kw["ptt_key"] == "f8" and va.kw["social_ptt"] is True and va.kw["follow_up"] == 3.0
     assert any(s.startswith("voice module started") for s in voice_env.logs)
+
+
+def test_debug_trace_keeps_raw_voice_recordings(voice_env):
+    voice_env.mic = True
+    gate = types.SimpleNamespace(warmed=False, warm_up=lambda log=None: None)
+    sys.modules["alice.voice.stt"].make_stt = lambda cfg: types.SimpleNamespace(wake_gate=gate, trim=lambda ok: None)
+    cfg = make_cfg()
+    cfg.data["safety"] = {"debug_trace": True}
+    va = core_cli._start_voice(cfg, make_core())
+    for t in voice_env.threads:
+        t.join(5)
+    assert getattr(va, "corpus", False) and va.keep_recent is True
+    # turned on by hand without debug_trace: the user's own choice still counts
+    va = core_cli._start_voice(make_cfg(corpus=True, keep_recent_audio=True), make_core())
+    for t in voice_env.threads:
+        t.join(5)
+    assert getattr(va, "corpus", False) and va.keep_recent is True
 
 
 # _start_app: delivering PR tracking output to a chat --------------------------------------------------------------

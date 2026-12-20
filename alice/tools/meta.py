@@ -347,6 +347,13 @@ class Reflex(Tool):
         from alice.reflex.instant import match_instant_command, resolvable, run_instant
         from alice.reflex.observers import BrowserObserver, DesktopObserver
 
+        if target == "desktop":
+            # Readiness (#1380): a missing OS permission or an excluded app fails here with its fix, not mid-task.
+            from alice.safety.readiness import preflight
+
+            blocked = preflight(getattr(ctx, "config", None), getattr(ctx, "router", None), title=title or "", goal=goal)
+            if blocked:
+                raise ToolError(blocked)
         # Instant-command fast path (#1357): "scroll down", "next tab", "open Notepad" need no decision engine. Only
         # for a bare desktop goal: fields to fill, keys, text or a URL mean the loop has work to choose.
         plan = (match_instant_command(goal) if target == "desktop" and not (inputs or text or keys or press_first)

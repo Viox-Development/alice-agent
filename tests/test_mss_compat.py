@@ -39,7 +39,7 @@ def test_screen_capture_uses_supported_mss_factory(monkeypatch, modern):
     capture = fake_mss(monkeypatch, modern, calls)
 
     sct = screen_capture()
-    assert isinstance(sct, capture)
+    assert isinstance(sct._inner, capture)  # wrapped by the privacy guard (#1380)
     assert calls == ["opened"]  # the caller owns it: nothing is closed for them
 
 

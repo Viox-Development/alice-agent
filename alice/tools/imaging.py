@@ -9,10 +9,16 @@ from PIL import Image
 
 def screen_capture():
     """Open an mss screen capture object. mss 10 added ``mss.MSS`` and deprecated ``mss.mss()``; older releases only
-    have the latter. The caller owns the object (use it as a context manager, or keep it open and reuse it)."""
+    have the latter. The caller owns the object (use it as a context manager, or keep it open and reuse it).
+
+    Every grab() goes through the per-app privacy guard (#1380): windows of apps in [safety] never_capture_apps /
+    private_target_only are painted black before the caller sees the pixels. This is the one place every screen
+    capture passes, so no caller can forget it."""
     import mss
 
-    return mss.MSS() if hasattr(mss, "MSS") else mss.mss()
+    from alice.safety.privacy import GuardedCapture
+
+    return GuardedCapture(mss.MSS() if hasattr(mss, "MSS") else mss.mss())
 
 
 def image_to_png_b64(img: Image.Image, max_width: int) -> tuple[str, float]:
