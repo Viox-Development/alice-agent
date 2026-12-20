@@ -382,6 +382,25 @@ class FakeProvider:
                           finish=finish)
 
 
+def patch_turn(monkeypatch, workdir: Path, fake: Callable[..., Any]) -> None:
+    """Replace Agent.run_turn with `fake` for this test's chats only (#1458).
+
+    run_turn has to be patched on the class (the app makes its agents itself), and then every Agent in the process runs
+    the fake, also a chat that an earlier test on the same xdist worker left running (a late delivery, a resume, a
+    background chat winding down). Its turn was counted as this test's or took one of its scripted answers (#1443,
+    #1456). Only agents working in this test's folder run `fake`; any other returns at once with no answer."""
+    from alice.agent import Agent
+
+    root = Path(workdir).resolve()
+
+    def turn(self, *args: Any, **kw: Any) -> Any:
+        if Path(self.ctx.cwd).resolve() != root:
+            return ""
+        return fake(self, *args, **kw)
+
+    monkeypatch.setattr(Agent, "run_turn", turn)
+
+
 def make_config(roles: dict[str, list[str]], providers: dict[str, dict] | None = None, **agent) -> Config:
     data = default_config_dict()
     data["roles"] = roles

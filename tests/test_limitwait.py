@@ -165,9 +165,8 @@ def test_the_agent_halts_with_the_resume_time(workdir, monkeypatch):
 
 
 def test_the_app_plans_a_resume_and_a_user_message_cancels_it(workdir, monkeypatch):
-    from alice.agent import Agent
     from alice.app.server import AppState
-    from tests.conftest import make_config
+    from tests.conftest import make_config, patch_turn
 
     reset = time.time() + 3600
     calls: list[str] = []
@@ -179,7 +178,7 @@ def test_the_app_plans_a_resume_and_a_user_message_cancels_it(workdir, monkeypat
         self.halt_reason, self.limit_reset = ("limit", reset) if len(calls) == 1 else ("", 0.0)
         return "x"
 
-    monkeypatch.setattr(Agent, "run_turn", fake_turn)
+    patch_turn(monkeypatch, workdir, fake_turn)
     state = AppState(make_config({"brain": ["a:m"], "fast": ["a:m"]}), workdir, "auto", provider_factory=lambda pc: None)
     try:
         sid = state.chat.sid
@@ -214,9 +213,8 @@ def test_the_app_plans_a_resume_and_a_user_message_cancels_it(workdir, monkeypat
 
 def test_turns_that_hit_the_limit_again_keep_one_card(workdir, monkeypatch):
     """#1225: the same usage-limit card came five times within a second; one stop has one card, moved in place."""
-    from alice.agent import Agent
     from alice.app.server import AppState
-    from tests.conftest import make_config
+    from tests.conftest import make_config, patch_turn
 
     resets = [time.time() + 3600, time.time() + 3700]
 
@@ -224,7 +222,7 @@ def test_turns_that_hit_the_limit_again_keep_one_card(workdir, monkeypatch):
         self.halt_reason, self.limit_reset = "limit", resets[0] if prompt == "one" else resets[1]
         return "x"
 
-    monkeypatch.setattr(Agent, "run_turn", fake_turn)
+    patch_turn(monkeypatch, workdir, fake_turn)
     state = AppState(make_config({"brain": ["a:m"], "fast": ["a:m"]}), workdir, "auto", provider_factory=lambda pc: None)
     try:
         from alice import work

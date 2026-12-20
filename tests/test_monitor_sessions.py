@@ -10,7 +10,7 @@ import pytest
 
 from alice.tools.base import ToolContext, ToolError
 from alice.tools.monitor import Monitor
-from tests.conftest import make_config
+from tests.conftest import make_config, patch_turn
 
 
 def ctx_with_inbox(workdir):
@@ -72,7 +72,6 @@ def test_fork_drops_the_unanswered_call_that_started_the_session():
 
 
 def test_session_runs_separately_and_reports_back(monkeypatch, workdir):
-    from alice.agent import Agent
     from alice.app.server import AppState
 
     state = AppState(make_config({"brain": ["a:m"], "fast": ["a:m"]}), workdir, "auto", provider_factory=lambda pc: None)
@@ -88,7 +87,7 @@ def test_session_runs_separately_and_reports_back(monkeypatch, workdir):
             reported.set()
         return "ok"
 
-    monkeypatch.setattr(Agent, "run_turn", fake_turn)
+    patch_turn(monkeypatch, workdir, fake_turn)
     api = parent.ctx.state["sessions"]
     sid, err = api.start("README'yi Türkçeye çevir", "Çeviri", fork=False)
     assert sid and not err
@@ -102,10 +101,9 @@ def test_session_runs_separately_and_reports_back(monkeypatch, workdir):
 
 
 def _app(monkeypatch, workdir, fake_turn):
-    from alice.agent import Agent
     from alice.app.server import AppState
 
-    monkeypatch.setattr(Agent, "run_turn", fake_turn)
+    patch_turn(monkeypatch, workdir, fake_turn)
     return AppState(make_config({"brain": ["a:m"], "fast": ["a:m"]}), workdir, "auto", provider_factory=lambda pc: None)
 
 
