@@ -335,7 +335,7 @@ def entries(items: list[Item]) -> list[Entry]:
             g = d.get("icon") or ("thermometer" if "°" in (d.get("text") or "") else "gauge")
             out.append(Entry(key, "status", g, title, value, severity=sev, seq=it.seq,
                              progress=max(0.0, min(1.0, float(d.get("value") or 0)))))
-        elif it.kind in ("box", "cursor") and d.get("text"):
+        elif it.kind in ("box", "cursor", "circle", "guide_arrow") and d.get("text"):
             out.append(Entry(key, "status", "cursor", tr_sentence(str(d["text"])), severity="info", seq=it.seq))
         elif it.kind == "card":
             title = str(d.get("title") or "ALICE")
@@ -679,12 +679,46 @@ def layout(items: list[Item], sw: int, sh: int) -> list[Sprite]:
         key = it.id or f"#{it.seq}"
         if it.kind == "edge":
             out.append(_edge_sprite(key, it, sw, sh, k))
-        elif it.kind == "box":
+        elif it.kind in ("box", "circle"):
             d = it.data
             pad = round(16 * k)
-            out.append(Sprite(key, it, round(float(d["x"])) - pad, round(float(d["y"])) - pad,
-                              round(float(d["w"])) + 2 * pad, round(float(d["h"])) + 2 * pad))
+            sp = Sprite(key, it, round(float(d["x"])) - pad, round(float(d["y"])) - pad,
+                        round(float(d["w"])) + 2 * pad, round(float(d["h"])) + 2 * pad)
+            if _on_screen(sp, sw, sh):
+                out.append(sp)
+        elif it.kind == "guide_arrow":
+            sp = _arrow_sprite(key, it, k)
+            if _on_screen(sp, sw, sh):
+                out.append(sp)
     return out
+
+
+def _on_screen(sp: Sprite, sw: int, sh: int) -> bool:
+    """A shape entirely off the screen is not drawn (its window would sit outside every monitor)."""
+    return sp.x + sp.w > 0 and sp.y + sp.h > 0 and sp.x < sw and sp.y < sh
+
+
+def arrow_curve(x1: float, y1: float, x2: float, y2: float, bend: float = 0.18, n: int = 24) -> list[tuple[float, float]]:
+    """Points of a gently curved arrow from (x1, y1) to (x2, y2): a quadratic Bezier whose control point sits off the
+    middle of the straight line, `bend` of its length to the left."""
+    mx, my = (x1 + x2) / 2, (y1 + y2) / 2
+    dx, dy = x2 - x1, y2 - y1
+    cx, cy = mx - dy * bend, my + dx * bend
+    pts = []
+    for i in range(n + 1):
+        t = i / n
+        a, b, c = (1 - t) ** 2, 2 * (1 - t) * t, t * t
+        pts.append((a * x1 + b * cx + c * x2, a * y1 + b * cy + c * y2))
+    return pts
+
+
+def _arrow_sprite(key: str, it: Item, k: float) -> Sprite:
+    d = it.data
+    pts = arrow_curve(float(d["x1"]), float(d["y1"]), float(d["x2"]), float(d["y2"]))
+    pad = round(24 * k)
+    x0, y0 = min(p[0] for p in pts), min(p[1] for p in pts)
+    x1, y1 = max(p[0] for p in pts), max(p[1] for p in pts)
+    return Sprite(key, it, round(x0) - pad, round(y0) - pad, round(x1 - x0) + 2 * pad, round(y1 - y0) + 2 * pad)
 
 
 def _edge_sprite(key: str, it: Item, sw: int, sh: int, k: float) -> Sprite:
@@ -738,6 +772,32 @@ def render(sp: Sprite, sh: int, alpha: float = 1.0, grow: float = 1.0, pulse: fl
         glow = Image.new("RGBA", img.size, (*rgb, 0))
         glow.putalpha(mask)
         img.alpha_composite(glow)
+    elif sp.item.kind == "circle":  # Guide circle: an ellipse around the element, with the focus ring's glow
+        d = sp.item.data
+        pad = 16 * k
+        g = 4 * k
+        box = [pad - g, pad - g, pad + float(d["w"]) + g, pad + float(d["h"]) + g]
+        halo = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        ImageDraw.Draw(halo).ellipse(box, outline=(*BLUE, 150), width=round(6 * k))
+        img.alpha_composite(halo.filter(ImageFilter.GaussianBlur(5 * k)))
+        big = _big(img.size)
+        ImageDraw.Draw(big).ellipse([v * SS for v in box], outline=(*BLUE, 240), width=round(3 * k * SS))
+        img.alpha_composite(_down(big, img.size))
+    elif sp.item.kind == "guide_arrow":  # Guide arrow: a curved stroke with a head at the target
+        d = sp.item.data
+        ox, oy = sp.x, sp.y
+        pts = [(x - ox, y - oy) for x, y in arrow_curve(float(d["x1"]), float(d["y1"]), float(d["x2"]), float(d["y2"]))]
+        big = _big(img.size)
+        dr = ImageDraw.Draw(big)
+        w = max(2, round(4 * k * SS))
+        dr.line([(x * SS, y * SS) for x, y in pts], fill=(*BLUE, 240), width=w, joint="curve")
+        (ax, ay), (bx, by) = pts[-3], pts[-1]
+        ang = math.atan2(by - ay, bx - ax)
+        size = 16 * k
+        head = [(bx, by), (bx - size * math.cos(ang - 0.45), by - size * math.sin(ang - 0.45)),
+                (bx - size * math.cos(ang + 0.45), by - size * math.sin(ang + 0.45))]
+        dr.polygon([(x * SS, y * SS) for x, y in head], fill=(*BLUE, 245))
+        img.alpha_composite(_down(big, img.size))
     elif sp.item.kind == "box":  # macOS focus ring: blue, concentric continuous corner, soft outer glow
         d = sp.item.data
         pad = 16 * k

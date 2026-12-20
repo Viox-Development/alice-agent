@@ -211,3 +211,27 @@ def page_target(x: float, y: float, w: float, h: float, label: str = "", ttl: fl
     if ok and wait:
         time.sleep(CLICK_PREVIEW)
     return ok
+
+
+PILL_ID = "confirm"
+
+
+def confirm_pill(summary: str, seconds_left: float, target: dict | None = None) -> bool:
+    """The safety gate's confirmation pill (#1379): what ALICE is about to do and the countdown, with the target
+    framed. The HUD lets clicks through, so Cancel and Now are on ALICE's own confirmation card; when the countdown
+    runs out the action is cancelled. Sent again every second with the same id: the HUD updates the one pill."""
+    if not client.active:
+        return False
+    left = max(0, round(seconds_left))
+    ok = client.show("card", title=_("Confirm: {action}", action=" ".join((summary or "").split())[:80]),
+                     text=_("Cancels in {n} s unless you press Now in ALICE", n=left), severity="warn",
+                     ttl=max(1.5, seconds_left + 1.0), id=PILL_ID)
+    t = target or {}
+    if all(k in t for k in ("x", "y", "w", "h")):
+        page_target(float(t["x"]), float(t["y"]), float(t["w"]), float(t["h"]), _("about to act here"),
+                    ttl=max(1.5, seconds_left + 1.0))
+    return ok
+
+
+def confirm_pill_clear() -> bool:
+    return client.clear(PILL_ID) if client.active else False

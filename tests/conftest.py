@@ -227,6 +227,16 @@ def close_sqlite_stores(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def clear_reflex_decision_cache():
+    """The reflex S1 decision cache is process-wide (#1359): a decision cached in one test must not answer another."""
+    from alice.reflex.router import decision_cache
+
+    decision_cache.invalidate()
+    yield
+    decision_cache.invalidate()
+
+
+@pytest.fixture(autouse=True)
 def no_project_scan(monkeypatch):
     """Tests must not scan the real home folder (or other drives on Windows) for projects."""
     from alice import projects

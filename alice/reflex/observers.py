@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import re
+import sys
 import time
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from alice.reflex.diff_capture import Diff, TileCache, reread_regions
 from alice.reflex.perceive import (Item, Screen, build_items, changed_regions, mark_fresh, ocr_available, ocr_changed,
                                    ocr_image)
 from alice.i18n import _
@@ -369,6 +371,22 @@ class BrowserObserver:
             raise ValueError(f"unknown action: {action}")
         page.wait_for_timeout(300)
 
+    def act_escalated(self, action: str, item: Item, text: str = "") -> None:
+        """The recovery ladder's second way (#1364): for text, click the field, select all and type with the
+        keyboard (some pages ignore fill()); for a click, dispatch the click event on the element itself."""
+        self._guard(action)
+        self.last_outcome = None
+        loc = self.b.locator(item.ref)
+        if action == "type_text":
+            loc.click(timeout=8000)
+            page = self.b.page
+            page.keyboard.press("Meta+a" if sys.platform == "darwin" else "Control+a")
+            page.keyboard.type(text, delay=10)
+            self.last_outcome = self._verify_typed(item.ref, text, item.label)
+        else:
+            loc.dispatch_event("click")
+        self.b.page.wait_for_timeout(300)
+
     def snapshot(self):
         """Image of the visible page area (shown to Jev)."""
         import io
@@ -426,6 +444,14 @@ class DesktopObserver:
         self._probe: Any = None
         self._epoch: Any = None
         self._obs_seq = 0
+        # Incremental perception (#1358): the last frame's tiles and OCR lines, and the last UIA walk. An unchanged
+        # frame skips OCR; a changed one re-reads only its dirty regions. The tree walk is reused only for a
+        # pixel-identical frame of the same window with no action in between (an action may change values that have
+        # not been painted yet).
+        self._tiles = TileCache()
+        self._ui_cache: tuple[int, str, list[dict[str, Any]]] | None = None
+        self._acted = True
+        self.last_diff: Diff | None = None
         if not (window_title or "").strip() and goal and "alice" not in goal.lower() \
                 and foreground_title().strip() == "ALICE":
             # The foreground window is ALICE's own chat: "open Notepad, press Ctrl+S" was pressing Escape and Ctrl+S
@@ -465,15 +491,26 @@ class DesktopObserver:
                 unpark_mouse(left + w // 2, top + h // 2)  # a mouse waiting in the corner must not block typing
             except Exception:  # noqa: BLE001
                 pass
-        try:
-            title, raw = collect_ui_elements(self.ctx, self.title, limit=200, hwnd=self._window())
-        except Exception:  # noqa: BLE001 - UIA sometimes raises a COM error (0x80040201, seen on desktop after Win+D);
-            # don't drop the whole reflex: wait briefly and retry once; if that fails, continue with OCR only.
-            time.sleep(0.3)
+        tiles = self._tile_cache()
+        diff = tiles.update(img) if img is not None and not self.diff else None
+        self.last_diff = diff
+        window = self._window()
+        cached = getattr(self, "_ui_cache", None)
+        if (diff is not None and diff.unchanged and not getattr(self, "_acted", True) and cached is not None
+                and cached[0] == window):
+            title, raw = cached[1], cached[2]  # same window, same pixels, nothing done since: the same tree
+        else:
             try:
-                title, raw = collect_ui_elements(self.ctx, self.title, limit=200, hwnd=self._window())
-            except Exception:  # noqa: BLE001
-                title, raw = foreground_title(), []
+                title, raw = collect_ui_elements(self.ctx, self.title, limit=200, hwnd=window)
+            except Exception:  # noqa: BLE001 - UIA sometimes raises a COM error (0x80040201, seen on desktop after
+                # Win+D); don't drop the whole reflex: wait briefly and retry once; if that fails, continue with OCR only.
+                time.sleep(0.3)
+                try:
+                    title, raw = collect_ui_elements(self.ctx, self.title, limit=200, hwnd=self._window())
+                except Exception:  # noqa: BLE001
+                    title, raw = foreground_title(), []
+            self._ui_cache = (window, title, raw)
+        self._acted = False
         self._capture_epoch(title)
         # In a game the window's Close button is never an option: "close the settings with X" had closed Unciv.
         chrome_goal = "" if self.diff else self.goal
@@ -493,8 +530,15 @@ class DesktopObserver:
         regions = changed_regions(self._prev_img, img) if self.diff else None
         if img is not None and ocr_available()[0]:
             try:
-                lines = ocr_changed(img, self._prev_lines, regions) if self.diff else ocr_image(img)
+                if self.diff:
+                    lines = ocr_changed(img, self._prev_lines, regions)
+                elif diff is not None:
+                    lines = tiles.read_lines(img, diff, ocr_image,
+                                             lambda im, old, regs: reread_regions(im, old, regs, ocr_image))
+                else:
+                    lines = ocr_image(img)
             except Exception:  # noqa: BLE001 - if OCR fails, continue with the tree
+                tiles.reset()  # a failed read must not be reused as the cached lines
                 lines = []
         # A game window has no chat, so repeated text is not an echo: it is the target itself (a button).
         items = build_items(ax, lines, self.goal, echoes=self.echoes, drop_echo=not self.diff)
@@ -549,6 +593,26 @@ class DesktopObserver:
         if live and rect_drifted(seen, live):
             return round((live[0] + live[2]) / 2), round((live[1] + live[3]) / 2)
         return x, y
+
+    def _tile_cache(self) -> TileCache:
+        tiles = getattr(self, "_tiles", None)
+        if tiles is None:  # an observer built with __new__ (tests) has no cache yet
+            tiles = self._tiles = TileCache()
+        return tiles
+
+    def wait_settled(self, max_wait: float) -> dict[str, Any] | None:
+        """After an action: wait until the window's pixels stop changing (dirty-region settle, #1358) instead of a
+        fixed sleep. None when no frame can be captured here (then the caller sleeps as before)."""
+        from alice.reflex.diff_capture import settle
+        from alice.safety.killswitch import abortable_sleep, global_kill_switch
+
+        hwnd = self._target_hwnd()
+        if self.snapshot(hwnd) is None:
+            return None
+        return settle(lambda: None if global_kill_switch.aborted else self.snapshot(hwnd), max_wait=max_wait,
+                      every=0.03, react=min(0.15, max_wait),
+                      sleep=lambda s: abortable_sleep(s, time.sleep, time.monotonic),
+                      aborted=lambda: global_kill_switch.aborted)
 
     def _frac(self, rect: Any) -> tuple[float, float, float, float] | None:
         """Screen pixel (left, top, right, bottom) -> 0-1 relative to the last displayed window."""
@@ -606,6 +670,7 @@ class DesktopObserver:
         if action != "wait":
             self._guard(action)  # stale_target / off_target_window: nothing is sent (#1363)
         pg = _pyautogui()
+        self._acted = True  # the next screen() walks the tree again, whatever the pixels say
         self._reset_outcome()  # ui_act writes the verified outcome here; never read a stale one
         if action == "click":
             if item.source.startswith("ax") and item.ref is not None:
@@ -649,6 +714,33 @@ class DesktopObserver:
             abortable_sleep(WAIT_SECONDS, time.sleep, time.monotonic)
         else:
             raise ValueError(f"unknown action: {action}")
+
+    def act_escalated(self, action: str, item: Item, text: str = "") -> None:
+        """The recovery ladder's second way to deliver an input (#1364): a real click instead of UIA Invoke, and for
+        text: click the field, select all, type on the keyboard (instead of UIA ValuePattern), then read it back."""
+        from alice.tools.computer import _pyautogui, press_keys, type_text
+
+        self._guard(action)
+        self._acted = True
+        self._reset_outcome()
+        x, y = self._live_point(item)
+        _pyautogui().click(x, y)
+        if action != "type_text":
+            return
+        time.sleep(0.1)
+        press_keys("command+a" if sys.platform == "darwin" else "ctrl+a")
+        type_text(text)
+        el = ((getattr(self.ctx, "state", None) or {}).get("ui_elems") or {}).get(item.ref)
+        if el is not None:
+            from alice.reflex.verify import verify_text
+            from alice.tools.desktop import _edit_value
+
+            try:
+                got = _edit_value(el)
+            except Exception:  # noqa: BLE001 - unreadable: the screen delta decides
+                got = None
+            self.last_outcome = verify_text("type_text", expected=text, read_back=got, mode="replace",
+                                            field=item.label)
 
     def observe(self) -> Observation:
         from alice.tools.desktop import collect_ui_elements

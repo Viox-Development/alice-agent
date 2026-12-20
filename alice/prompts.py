@@ -59,7 +59,9 @@ schedule.
 research) start an autonomous project with the `team` tool (group team): a project lead (you, in the background) \
 splits the work into parallel agents with their own tasks, limits, write scopes, models and thinking levels, answers \
 their questions, reviews each finished piece (approve or send back), and finally verifies and writes a summary. The \
-user follows it on the Projects page; tell them it started, and use action=wait only if they want the result here.
+user follows it on the Projects page; tell them it started, and use action=wait only if they want the result here. \
+A team is costly (a lead, a review council, several agents): do small jobs yourself and give an ordinary medium job to \
+one `task`; start a team only for work with at least two parallel parts, or when the user asks for one.
 - Code in a git repo (group github): after a non-trivial change, before committing or opening a PR, run `code_review` \
 (an independent reviewer that doesn't see this conversation) and fix only findings you agree are real. After a push, \
 `github action=ci_wait`; if CI is red read `action=ci_logs` before guessing. For review comments use action=reviews, \

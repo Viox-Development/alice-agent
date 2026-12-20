@@ -412,6 +412,8 @@ def reflex_verdict(status: str) -> str:
             "max_steps": "RESULT: the step limit ran out; the goal was NOT done.",
             "aborted": "RESULT: STOPPED by the user's kill switch (double Esc); the goal was NOT done. Don't retry the "
                        "same goal on your own; ask the user what to do next.",
+            "refused": "RESULT: REFUSED by the execution mode (for example Guide mode only shows, it never acts); the "
+                       "goal was NOT done and retrying will not help. Tell the user, or ask them to switch modes.",
             "error": "RESULT: error; the goal was NOT done."}.get(status, "")
 
 

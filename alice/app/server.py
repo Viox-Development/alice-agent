@@ -31,7 +31,7 @@ from urllib.parse import parse_qs, urlparse
 
 from alice import __version__
 from alice import session as sess
-from alice.agent import Agent, parse_args, tool_is_off
+from alice.agent import Agent, _HiddenUI, parse_args, tool_is_off
 from alice.app.office_preview import OFFICE_EXT, OfficeError, office_html
 from alice.config import Config, alice_home
 from alice.decider import Decider
@@ -399,6 +399,35 @@ class AppUI:
         self.publish({"type": "permission_done", "id": pid, "answer": ans})
         return ans
 
+    def ask_confirm(self, summary: str, seconds: float, target: dict[str, Any] | None = None) -> str:
+        """The safety gate's confirmation pill (#1379): "now" | "cancel" | "timeout". Always the user's answer, never a
+        parent agent's (an irreversible step is not the parent's to approve), and the countdown running out is a
+        cancel. The card is a permission card with only Now and Cancel, so every screen that shows permissions can
+        answer it; the desktop shows the countdown."""
+        pid = secrets.token_hex(6)
+        ev = threading.Event()
+        self._events[pid] = ev
+        seconds = max(1.0, float(seconds))
+        self.pending[pid] = {"type": "permission", "id": pid, "name": "safety_gate", "summary": summary,
+                             "risk": "danger", "pill": True, "seconds": seconds}
+        self.publish(self.pending[pid])
+        end = time.monotonic() + seconds
+        result = "timeout"
+        while not ev.wait(0.25):
+            if self.agent is not None and self.agent.cancel.is_set():
+                result = "cancel"
+                break
+            if time.monotonic() >= end:
+                break
+        self.pending.pop(pid, None)
+        self._events.pop(pid, None)
+        ans = self._answers.pop(pid, "")
+        if ans:
+            result = "now" if ans == "y" else "cancel"
+        self.publish({"type": "permission_done", "id": pid, "answer": "y" if result == "now" else "n",
+                      "pill": result})
+        return result
+
     def answer(self, pid: str, ans: str) -> bool:
         ev = self._events.get(pid)
         if ev is None:
@@ -539,6 +568,8 @@ def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None
     for i, m in enumerate(messages):
         while waiting and int(waiting[0].get("after") or 0) <= i + archived_count:
             items.append({"type": "card", "card": waiting.pop(0)})
+        if m.get("_quiet"):
+            continue  # a report that came in while other work still ran, and ALICE's turn on it: hers only (#1390)
         role = m.get("role")
         content = m.get("content")
         if role == "user":
@@ -567,7 +598,7 @@ def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None
             if m.get("_card_note") or m.get("_card_answer"):
                 continue  # a day card told to the model (card_notes): the card itself is drawn from the feed
             said = None
-            if content and content not in (sess.ACK_SUMMARY, sess.OLD_ACK_SUMMARY):
+            if content and content not in (sess.ACK_SUMMARY, sess.OLD_ACK_SUMMARY) and not m.get("_step_text"):
                 said = {"type": "assistant", "text": content}
                 if task_label:  # a task started in an earlier step of this turn: its label goes over this line
                     said["task"], task_label = task_label, None
@@ -937,6 +968,9 @@ class Chat:
         self.started = time.time()  # session duration (status bar); first launch time in saved chat
         self.turn_since: float | None = None  # when the work that is running now started (reply notification)
         self.turn_background = False  # that work was started by ALICE's own background work, not by you
+        # Where the turns that end next began: a task reports only the answer they wrote (#1400). The turns that take
+        # the inbox's leftovers keep the first start, like turn_since.
+        self.report_from: int | None = None
         self._ckpt_sig = (0, 0)
         if messages is not None:
             self.agent.messages = self.agent.messages[:1] + messages
@@ -1222,6 +1256,12 @@ def link_task(app: "AppState", chat: "Chat", parent_sid: str, title: str, job: s
     chat.agent.permissions = ChildPermissions(parent, mode or "yolo")  # type: ignore[arg-type]
 
 
+# What a task reads with a message from the chat that started it (#1390): more about its own job, not a new one. Only the
+# model reads it; the task's chat shows the message as written.
+FOCUS_NOTE = ("[From the chat that started this task: handle this as part of your task and keep to the task's goal; "
+              "don't start other work.]")
+
+
 class SessionsAPI:
     """Detached sessions initiated by a chat (session tool)."""
 
@@ -1365,7 +1405,9 @@ class SessionsAPI:
                 if chat is not self.app.chat:
                     self.app._drop_if_idle(chat)  # opened only for the pick: close it again
                 return str(e)
-        ok, err = self.app.send(text, sid=sid)
+        # The task reads it as more about its own job, not a new one: a message from the main chat made a task drop
+        # what it was doing for whatever the message mentioned (#1390).
+        ok, err = self.app.send(text, sid=sid, note=FOCUS_NOTE)
         if not ok:
             return err or "could not send"
         how = f" with model {switched}" if switched else ""
@@ -1462,6 +1504,7 @@ class AppState:
         self._key_checks: dict[str, dict[str, str]] = {}  # key name -> the last try of the key saved under it (#1147)
         self._chats_lock = threading.RLock()
         self.background: dict[str, Chat] = {}  # chats that continue running after navigating away from foreground
+        self._report_lock = threading.Lock()  # a task's answer is marked reported once (_report_to_parent, #1400)
         # Deleted chats: prevent a Chat still in memory from saving them back to disk (a deleted chat used to reappear
         # on startup).
         self.deleted_sids: set[str] = set()
@@ -3484,11 +3527,12 @@ class AppState:
 
     def send(self, text: str, images: list[str] | None = None, sid: str = "",
              background: bool = False, files: list[dict[str, str]] | None = None,
-             client: str = "") -> tuple[bool, str | None]:
+             client: str = "", note: str = "") -> tuple[bool, str | None]:
         """background: a result of ALICE's own background work, not something the user typed.
         files: text files attached to the message ({name, text}, already checked by attachments.clean_files).
         client: where the user wrote it ("phone" from the phone app, "" on this computer): ALICE is told, so it doesn't
-        act as if the user could see this computer's screen."""
+        act as if the user could see this computer's screen.
+        note: a line only the model reads with the message (FOCUS_NOTE); the chat shows the message as written."""
         chat = self.chat if not sid or sid == self.chat.sid else self.chat_for(sid)
         if chat is not None and not background:
             # The user writes to a chat waiting for a usage limit: they take over. The chat answers with its own model
@@ -3522,7 +3566,7 @@ class AppState:
             if choice and not text.startswith("/") and chat.ui.answer_choice(choice["id"], text):
                 chat.ui.publish({"type": "user", "text": text, "mi": None, "images": [], "steer": True})
                 return True, None
-            if not text.startswith("/") and chat.agent.steer(text, images):
+            if not text.startswith("/") and chat.agent.steer(text, images, note=note):
                 # Delivered to the running turn: ALICE sees this on the next step without stopping work. Previously
                 # the message waited in the UI queue, never reaching ALICE until work finished.
                 chat.ui.publish({"type": "user", "text": text, "mi": None, "images": (images or [])[:6],
@@ -3549,7 +3593,7 @@ class AppState:
 
             prompt, text = prompt_with_files(prompt, files), display_with_files(text, files)
         chat.ctx.state["msg_client"] = "" if background else client
-        self._start_turn(chat, text, prompt, images or [], background=background)
+        self._start_turn(chat, text, prompt, images or [], background=background, note=note)
         return True, None
 
     def send_once(self, mid: str, text: str, images: list[str] | None = None, sid: str = "",
@@ -3811,6 +3855,39 @@ class AppState:
         pub({"type": "btw", "q": question, "a": answer, "pending": False})
         self._drop_if_idle(chat)
 
+    # What ALICE reads with a task's or subagent's report (#1390): while other work she started still runs, her turn on
+    # it is not shown, so she doesn't answer the user once per report; the last one gets one summary of them all.
+    QUIET_NOTE = ("\n\n[Other background work you started is still running: {left}. Your reply to this report is not "
+                  "shown to the user: take in what it means and act on it if needed, without addressing the user. "
+                  "When the last one reports, you give the user one summary of all the results.]")
+    LAST_NOTE = ("\n\n[This was the last of the background work you were waiting for; {n} earlier report{s} came in "
+                 "while the user saw nothing. Give the user one summary of all the results now, not a reply per task.]")
+    _REPORT_ABOUT = (re.compile(r"\[Session finished\] '[\s\S]*?' \(([^)\s]*)\)"),
+                     re.compile(r"\[Subagent (\S+) · "), re.compile(r"\[Workflow (\S+) · "))
+
+    def _work_left(self, chat: Chat, report: str) -> list[str]:
+        """Background work this chat started that still runs, other than the one this report is about (#1390):
+        background subagents, workflows and tasks (sessions that report to it). Empty for anything but a report."""
+        from alice import subagents
+        from alice.tools import workflow
+
+        if sess.injected_kind(report) != sess.TASK_RESULT:
+            return []
+        head = report.lstrip()
+        about = next((m.group(1) for rx in self._REPORT_ABOUT if (m := rx.match(head))), "")
+        left = [f"{s.id} ({s.label})" for s in list(subagents.registry(chat.ctx).values())
+                if s.status == "running" and s.background and s.id != about]
+        for e in list(workflow.registry(chat.ctx).values()):
+            snap = e.snapshot() or {}
+            if e.status == "running" and str(snap.get("id") or "") != about:
+                left.append(f"{snap.get('id')} ({snap.get('name')})")
+        with self._chats_lock:
+            chats = [self.chat, *self.background.values()]
+        left += [f"'{c.ctx.state.get('report_title') or c.sid}'" for c in chats
+                 if c is not chat and c.sid != about and c.ctx.state.get("report_to") == chat.sid and c.busy
+                 and not c.abandoned]
+        return left
+
     def deliver(self, sid: str, text: str, tries: int = 30) -> str:
         """Message to chat from background (watch event, detached session result): steered into work if chat is running,
         starts a new turn if idle. Retries a few times if turn finishes at that exact moment. Empty: delivered."""
@@ -3827,15 +3904,35 @@ class AppState:
         return err or _("could not deliver")
 
     def _report_to_parent(self, chat: Chat) -> None:
-        """If detached session finished its turn, report result to parent chat (do not report if user stopped)."""
+        """If detached session finished its turn, report result to parent chat (do not report if user stopped).
+
+        One answer is reported once (#1400): only an answer the turns that just ended wrote counts, and it is marked
+        when reported (kept in the saved chat). Before, a later turn that wrote nothing of its own (ALICE's follow-up
+        on a command's report or a watch event, the task reopened from disk) reported the last answer in the history
+        again, and the parent stored the same report three times."""
+        since, chat.report_from = chat.report_from, None
         parent = chat.ctx.state.get("report_to")
         if not parent or parent == chat.sid or chat.agent.cancel.is_set() or chat.abandoned:
             return  # never to itself: its own report would start a turn whose end reports again
-        final = next((m.get("content") for m in reversed(chat.agent.messages)
-                      if m.get("role") == "assistant" and isinstance(m.get("content"), str) and m["content"].strip()),
-                     "") or chat.last_final
-        title = chat.ctx.state.get("report_title") or chat.sid
+        msgs = chat.agent.messages
+        low = since if since is not None and since <= len(msgs) else 0  # a summary shortened the history: look at all
+        answer = next((m for m in reversed(msgs[low:]) if m.get("role") == "assistant"
+                       and isinstance(m.get("content"), str) and m["content"].strip()), None)
         outcome = chat.outcome or "done"
+        with self._report_lock:  # the end-of-turn callback running twice for one answer delivers it once
+            if answer is not None:
+                if answer.get("_reported"):
+                    return
+                answer["_reported"] = True
+            elif outcome == "done" and chat.turn_background:
+                return  # ALICE's own follow-up wrote nothing new: the parent already has the task's answer
+        if answer is not None:
+            try:
+                chat.save()  # the mark outlives the chat: reopened from disk, it doesn't report the answer again
+            except OSError:
+                pass  # best effort, like the save at the end of the turn
+        final = answer["content"] if answer is not None else chat.last_final
+        title = chat.ctx.state.get("report_title") or chat.sid
         how = "" if outcome == "done" else f" {OUTCOME_TEXT.get(outcome, outcome)}"
         if chat.last_error:
             how += f" ({chat.last_error[:300]})"
@@ -3907,22 +4004,39 @@ class AppState:
             return  # a broken feed only costs the model the cards' context
         chat.agent.messages.extend(notes)
 
-    def _start_turn(self, chat: Chat, text: str, prompt: str, images: list[str], background: bool = False) -> None:
+    def _start_turn(self, chat: Chat, text: str, prompt: str, images: list[str], background: bool = False,
+                    note: str = "") -> None:
         agent, pub = chat.agent, chat.ui.publish
         # Background work's text is a task's result or a system note, never the user's message (#1219)
         kind = (sess.injected_kind(text) or sess.SYSTEM_NOTE) if background else ""
+        lead = note  # run() has its own "note" (the model's switch)
+        left = self._work_left(chat, text) if kind == sess.TASK_RESULT else []
+        quiet = bool(left)
+        if quiet:
+            prompt += self.QUIET_NOTE.format(left=", ".join(left))
+            chat.ctx.state["quiet_reports"] = int(chat.ctx.state.get("quiet_reports") or 0) + 1
+        elif kind == sess.TASK_RESULT and chat.ctx.state.get("quiet_reports"):
+            n = int(chat.ctx.state.pop("quiet_reports"))
+            prompt += self.LAST_NOTE.format(n=n, s="" if n == 1 else "s")
         chat.queued = True
+        if getattr(chat, "report_from", None) is None:
+            chat.report_from = len(chat.agent.messages)
         if getattr(chat, "turn_since", None) is None:  # a turn that takes the messages left in the inbox keeps the first start
             chat.turn_since, chat.turn_background = time.monotonic(), background
 
         def run() -> None:
+            start: int | None = None
             try:
                 self._tell_cards(chat)
-                if kind:  # only ALICE's reply shows; the page may hang the task's label on it (duet.js addReport)
+                if quiet:
+                    pass  # neither the report nor anything of this turn reaches the chat (#1390)
+                elif kind:  # only ALICE's reply shows; the page may hang the task's label on it (duet.js addReport)
                     pub({"type": "report", "kind": kind, "text": text})
                 else:
                     pub({"type": "user", "text": text, "mi": len(agent.messages), "images": images[:6]})
                 chat.ctx.state["msg_kind"] = kind
+                if lead:
+                    chat.ctx.state["msg_note"] = lead
                 pub({"type": "busy", "value": True})
                 start = len(agent.messages)
                 chat.outcome, chat.last_final, chat.last_error = "", "", ""
@@ -3931,7 +4045,13 @@ class AppState:
                 note = chat.router.begin_turn() if isinstance(chat.router, ChatRouter) else ""
                 if note:
                     chat.ui.info(note, "warn")
-                chat.last_final = agent.run_turn(prompt, images=images or None) or ""
+                shown = agent.ui
+                if quiet:  # its text and tool steps stay out of the chat; permission questions still reach the user
+                    agent.ui = _HiddenUI(shown)
+                try:
+                    chat.last_final = agent.run_turn(prompt, images=images or None) or ""
+                finally:
+                    agent.ui = shown
                 if agent.halt_reason:
                     chat.outcome = agent.halt_reason
                 elif agent.cancel.is_set():
@@ -3956,6 +4076,9 @@ class AppState:
                 chat.outcome, chat.last_error = "error", f"{type(e).__name__}: {e}"
                 log_error()
             finally:
+                if quiet and start is not None:
+                    for m in agent.messages[start:]:
+                        m["_quiet"] = True  # and it stays out when the chat is opened again (display_history)
                 if isinstance(chat.router, ChatRouter):
                     chat.router.end_turn()
                 if (chat.last_final or "").strip():
@@ -3981,7 +4104,7 @@ class AppState:
                     self._deliver_later(chat)
                     chat.ui.publish({"type": "busy", "value": False})
                     self.bus.publish({"type": "status", **self.status()})
-                    if not agent.cancel.is_set() and self.cfg.agent.get("suggestions", True):
+                    if not agent.cancel.is_set() and not quiet and self.cfg.agent.get("suggestions", True):
                         threading.Thread(target=self._suggest, args=(chat,), daemon=True,
                                          name="alice-suggest").start()
 

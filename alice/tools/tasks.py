@@ -104,6 +104,34 @@ AGENT_SPEC = obj({
 }, ["name", "task"])
 
 
+# Teams were started for small and medium jobs (#1395): the team hint opened the tool on everyday words ("ekip",
+# "takım", "büyük iş") and nothing at start checked that the work really splits. A team runs a lead, a review council
+# and several agents, so in a chat it starts only for work with 2+ parallel parts, or when the user asked for one.
+TOO_SMALL = ("team is not for this job: a team runs a lead, a review council and several agents, so it is only for "
+             "large work with at least 2 independent parts that can run in parallel, or when the user asks for a team. "
+             "Do a small job yourself; give an ordinary medium job to one `task` (or `session` for one long job). If the "
+             "work really splits, start again with the independent parts in parts.")
+
+
+def asked_for_team(ctx: ToolContext) -> bool | None:
+    """Did the user's latest message ask for an agent team? None outside a chat (no messages to judge by: the caller,
+    e.g. the app's own project start, decides)."""
+    from alice.tools.groups import TEAM_ASK_RX
+
+    messages = getattr(ctx.state.get("agent"), "messages", None)
+    if not messages:
+        return None
+    for m in reversed(messages):
+        if m.get("role") != "user":
+            continue
+        content = m.get("content")
+        text = content if isinstance(content, str) else " ".join(
+            str(p.get("text", "")) for p in content or [] if isinstance(p, dict))
+        # The tool note added to the message names the team group; only the user's own words count.
+        return bool(TEAM_ASK_RX.search(text.split("[Tool note:")[0]))
+    return None
+
+
 class TeamTool(Tool):
     name = "team"
     description = (
@@ -111,12 +139,12 @@ class TeamTool(Tool):
         "work among agents running in parallel, answers their questions, reviews each finished job (approves it or "
         "sends it back for fixes), and at the end verifies and writes a summary. The user follows progress on the "
         "Projects page in the app.\n"
-        "- Use for: large jobs with parts that can be separated (several modules in a large codebase, "
-        "frontend+backend+tests, a broad review/research). Not for small jobs (do them yourself or use "
-        "task) or one long job without parallel parts (session).\n"
-        "- start: put the user's request, what you know and the definition of done in goal. If you don't give agents, "
-        "the manager reads the code and sets up the agents itself (usually best). Then tell the user the project has "
-        "started; if they want the result in the chat, wait with action=wait.\n"
+        "- Only for large jobs with 2+ parts that run in parallel (several modules, frontend+backend+tests, a broad "
+        "review/research), or when the user asks for a team: it costs a lead, a council and several agents. A small "
+        "job: do it yourself; an ordinary medium job: one task; one long job: session.\n"
+        "- start: the user's request, what you know and the definition of done in goal, the parallel parts in parts. "
+        "Without agents the manager reads the code and sets them up (usually best). Tell the user it started; if they "
+        "want the result in the chat, action=wait.\n"
         "- Agents use coding tools (files, shell, web, git); screen and browser tools are closed to them."
     )
     parameters = obj({
@@ -125,6 +153,9 @@ class TeamTool(Tool):
                                   "a question | send: message the manager (to=alice) or an agent | status: status | "
                                   "stop: stop an agent (name) or the project | resume: resume a stopped project."},
         "goal": {"type": "string", "description": "start: the overall goal and context of the work; everyone sees it."},
+        "parts": {"type": "array", "items": {"type": "string"},
+                  "description": "start: the independent parts of the work that can run in parallel, one line each "
+                                 "(at least 2). Needed unless the user asked for a team or you give 2+ agents."},
         "agents": {"type": "array", "description": "start (optional): agents (at most 8). Empty: the manager plans "
                                                    "them.",
                    "items": AGENT_SPEC},
@@ -156,7 +187,8 @@ class TeamTool(Tool):
 
     def run(self, ctx: ToolContext, action: str, goal: str = "", agents: list[dict[str, Any]] | None = None,
             review: bool = True, project: str = "", to: str = "", text: str = "", name: str = "",
-            timeout: int = 600, council: bool = True, pr: bool = False) -> ToolResult:
+            timeout: int = 600, council: bool = True, pr: bool = False,
+            parts: list[str] | None = None) -> ToolResult:
         from alice.team import LEAD, Team
 
         teams = ctx.state.setdefault("teams", {})
@@ -166,6 +198,11 @@ class TeamTool(Tool):
             specs = [a for a in agents or [] if isinstance(a, dict)]
             if len(specs) > 8:
                 raise ToolError("at most 8 agents")
+            split = [str(p).strip() for p in parts or [] if str(p).strip()]
+            if len(split) < 2 and len(specs) < 2 and asked_for_team(ctx) is False:
+                raise ToolError(TOO_SMALL)
+            if split and not specs:
+                goal = goal.strip() + "\nParts that can run in parallel:\n" + "\n".join(f"- {p}" for p in split)
             a = ctx.config.agent
             team = Team(ctx, goal.strip(), max_parallel=int(a.get("team_max_parallel", 5)),
                         publish=ctx.state.get("publish"), review=review is not False, council=council is not False,

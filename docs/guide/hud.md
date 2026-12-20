@@ -18,6 +18,11 @@ games or read their memory: it only draws its own window, like the Discord or OB
 - **Computer use**: ALICE's cursor slides to the target and a ring spreads where it clicks, a short moment before the
   real click, and a "Screen task · step N" label while a screen task runs.
 - **The browser**: a frame around the element ALICE works on, and a summary card beside a long page it read.
+- **Guide**: when you ask ALICE to show you how instead of doing it, its `guide` tool glides ALICE's pointer to the
+  control, rings it with a circle or a box, or draws a curved arrow from the step to it, with a short label. The
+  position is read again from the window or the page right before drawing, so it stays on the control after the
+  window moved or at another display scale; nothing is drawn off the screen, and your own mouse pointer never moves.
+  The marks fade after a few seconds, and double Esc takes them all off at once.
 - **Voice**: "I'm listening", "I'm thinking", "I'm speaking" or "I'm working" while a [voice](voice.md) session runs,
   and a written card for a spoken answer that holds a list or several numbers.
 - **Now playing**: the song and artist for a few seconds when the track changes.

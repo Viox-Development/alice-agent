@@ -962,7 +962,8 @@ function onPermission(ev) {
   const qt = el("div", "perm-qt");
   const head = ev.risk === "danger" ? _("This may not be undoable")
     : ev.risk === "send" ? _("This message will go to someone else") : _("ALICE asks for permission");
-  qt.append(el("b", "", head),
+  const headEl = el("b", "", head);
+  qt.append(headEl,
     el("small", "", `${verb} · ${ev.name}`));
   q.append(ic, qt);
   const acts = el("div", "perm-actions");
@@ -973,22 +974,40 @@ function onPermission(ev) {
     b.addEventListener("click", () => api("/api/permission", { id: ev.id, answer: ans }));
     return b;
   };
-  // No permanent permission for dangerous or outgoing actions (the server refuses it too).
-  const lasting = ev.risk !== "danger" && ev.risk !== "send";
-  acts.append(mk(_("Allow"), "y", "primary", "1"), mk(_("Always allow in this session"), "a", "", "2"));
-  if (lasting) acts.append(mk(_("Always allow in this project"), "p", "", "3"));
-  acts.append(mk(_("Deny"), "n", "danger", lasting ? "4" : "3"));
+  let tick = 0;
+  if (ev.pill) {
+    // The safety gate's confirmation pill (#1379): only Now and Cancel, and the countdown runs out as Cancel.
+    headEl.textContent = _("Confirm before ALICE goes on");
+    const left = el("span", "perm-countdown");
+    const end = Date.now() + (Number(ev.seconds) || 10) * 1000;
+    const draw = () => {
+      left.textContent = _("Cancels in {n} s", { n: Math.max(0, Math.ceil((end - Date.now()) / 1000)) });
+      if (Date.now() >= end) clearInterval(tick);
+    };
+    draw();
+    tick = setInterval(draw, 250);
+    acts.append(mk(_("Now"), "y", "primary", "1"), mk(_("Cancel"), "n", "danger", "2"), left);
+  } else {
+    // No permanent permission for dangerous or outgoing actions (the server refuses it too).
+    const lasting = ev.risk !== "danger" && ev.risk !== "send";
+    acts.append(mk(_("Allow"), "y", "primary", "1"), mk(_("Always allow in this session"), "a", "", "2"));
+    if (lasting) acts.append(mk(_("Always allow in this project"), "p", "", "3"));
+    acts.append(mk(_("Deny"), "n", "danger", lasting ? "4" : "3"));
+  }
   const pre = el("pre", ev.name === "run_command" ? "cmd" : "", ev.summary);
   card.append(q, pre, acts);
   card._id = ev.id;
   card._acts = acts;
+  card._tick = tick;
   S.perms.set(ev.id, card);
   add(card, true);
 }
 function onPermissionDone(ev) {
   const card = S.perms.get(ev.id);
   if (!card) return;
-  const txt = { y: _("Allowed"), a: _("This tool is always allowed in this session"),
+  if (card._tick) clearInterval(card._tick);
+  const pill = { now: _("Going ahead"), cancel: _("Cancelled"), timeout: _("Cancelled: no answer in time") }[ev.pill];
+  const txt = pill || { y: _("Allowed"), a: _("This tool is always allowed in this session"),
     p: _("Allowed permanently in this project (.alice/permissions.toml)"), n: _("Denied") }[ev.answer] || ev.answer;
   card._acts.replaceWith(el("div", "perm-done " + (ev.answer === "n" ? "no" : "yes"), txt));
   card.classList.add("answered");

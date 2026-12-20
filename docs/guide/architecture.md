@@ -38,7 +38,11 @@ the `reflex` tool:
    read is located again before a pixel click.
 4. After every action ALICE checks whether the screen changed; an action that did nothing is not repeated.
 5. On low confidence, a repeated action or being stuck, it first consults the brain briefly with only the goal and
-   the screen (at most twice); if that doesn't help, control returns to the brain.
+   the screen (at most twice); if that doesn't help, control returns to the brain. An action that did not verify
+   climbs a bounded recovery ladder instead of being repeated (`alice/reflex/recovery.py`): read again, deliver it
+   another way (a real click instead of UI Automation's Invoke; select all and type instead of setting the value, so
+   a field that still held old text is fixed), consult with the exact evidence, stop and say what failed where. An
+   action the execution mode refused is never retried.
 
 Before any of this, a one-step command that its words fully determine (`scroll down`, `page up`, `next tab`,
 `previous tab`, `close tab`, `volume up`, `open Notepad`, `switch to Chrome`, `what window is active`, and their
@@ -47,6 +51,13 @@ zero model calls. Anything with a second job or a qualifier ("open the report in
 through the loop as usual; `open` / `switch to` take the fast path only for a real app or an open window. Guide mode
 refuses the acting commands, a dry run only describes them, and `close tab` still stops for confirmation unless the
 user asked for it.
+
+Each step picks the cheapest route that can do it (`alice/reflex/router.py`): a native route (the instant path
+above), then the structured candidates from the page's DOM or the window's accessibility tree, decided by System One
+without a screenshot. The screenshot (vision) is added only when no structured candidate matches the goal, when System
+One was unsure or said the target is not in the list, or after one of its actions did not work. A System One decision
+is kept for 20 seconds, keyed by the screen, the goal and the recent actions, so the same goal on the same screen is not
+asked again; a decision whose action did not work is dropped at once.
 
 A goal with several parts is first split into short steps (up to eight), each verified on its own. Every step is written to
 `~/.alice/reflex-trace.jsonl`. This is the same idea as Cua's `jev-use` recipe: Jev is not an agent but a decision
