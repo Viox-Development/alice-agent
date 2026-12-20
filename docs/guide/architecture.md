@@ -31,7 +31,11 @@ the `reflex` tool:
    text read from a screenshot (OCR).
 2. A System One model is asked short typed questions, one per request: what kind of action, which item, which key,
    where to drop a dragged item, whether the goal is done, and whether what to work on is missing from the list.
-3. The chosen action is applied; if text has to be typed, it comes from the given inputs or the fast LLM.
+3. The chosen action is applied; if text has to be typed, it comes from the given inputs or the fast LLM. Right
+   before the input is sent, ALICE checks that the process, window and page it read are still the target
+   (`alice/reflex/guards.py`): a restarted app or a page that navigated away stops the step as `stale_target`, and
+   keys are never sent when another window took the focus (`off_target_window`). An element that moved since it was
+   read is located again before a pixel click.
 4. After every action ALICE checks whether the screen changed; an action that did nothing is not repeated.
 5. On low confidence, a repeated action or being stuck, it first consults the brain briefly with only the goal and
    the screen (at most twice); if that doesn't help, control returns to the brain.
