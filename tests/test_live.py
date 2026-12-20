@@ -517,21 +517,54 @@ def test_think_runs_one_at_a_time_and_drops_stale_answers(monkeypatch):
 
 def test_slow_think_does_not_keep_the_session_open(monkeypatch):
     # voice.log Oct 25 01:46: think took 189 s; during that time Live stayed open and answered Discord conversations.
+    from alice.voice import live as live_mod
+
+    timers = []
+
+    class ManualTimer:
+        def __init__(self, interval, callback):
+            self.callback = callback
+            self.cancelled = False
+            timers.append(self)
+
+        def start(self):
+            pass
+
+        def cancel(self):
+            self.cancelled = True
+
+        def fire(self):
+            assert not self.cancelled
+            self.callback()
+
+    monkeypatch.setattr(live_mod.threading, "Timer", ManualTimer)
     s, ws, results = _guard_session()
     s._bg = 0
     gate = threading.Event()
-    s.think_answer = lambda q, c="": gate.wait(5) and "cevap"
+    finished = threading.Event()
+
+    def answer(q, c=""):
+        gate.wait(5)
+        finished.set()
+        return "cevap"
+
+    s.think_answer = answer
     s.think_timeout = 0.05
     s._run_think(ws, {"id": "1", "name": "think", "args": {"question": "zor soru"}})
-    assert s._bg == 1 and s._thinking == 1
+    try:
+        assert s._bg == 1 and s._thinking == 1
+        assert len(timers) == 1
+        timers[0].fire()
+        assert s._bg == 0 and s._thinking == 0  # timeout frees the session
+        assert "taking long" in results()[0]
+    finally:
+        gate.set()
+    assert finished.wait(2)
     deadline = time.monotonic() + 2
-    while s._bg and time.monotonic() < deadline:
+    while not timers[0].cancelled and time.monotonic() < deadline:
         time.sleep(0.01)
-    assert s._bg == 0 and s._thinking == 0  # freed on timeout: session can close, new question can be asked
-    assert "taking long" in results()[0]
-    gate.set()
-    time.sleep(0.2)
-    assert s._bg == 0 and s._thinking == 0  # not decremented a second time when it finished
+    assert timers[0].cancelled
+    assert s._bg == 0 and s._thinking == 0  # completion did not decrement twice
 
 
 def test_live_prompt_keeps_simple_questions_off_think():

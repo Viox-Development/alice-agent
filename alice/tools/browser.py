@@ -21,6 +21,7 @@ from typing import Any
 from alice.config import alice_home
 from alice.i18n import _
 from alice.tools.base import COMPUTER, NETWORK, READ, Tool, ToolContext, ToolError, ToolResult, obj, truncate
+from alice.telemetry.clocks import tracing
 
 SNAPSHOT_JS = r"""
 (limit) => {
@@ -781,6 +782,21 @@ class Browser(Tool):
         return COMPUTER
 
     def run(self, ctx: ToolContext, action: str, **kw: Any) -> ToolResult:
+        """One browser command is one Six Clocks task: no model call (llm_calls == 0), the action is dispatched as
+        soon as the guard starts and the snapshot returned after it is the read-back that confirms it."""
+        with tracing("browser", f"browser {action}") as clocks:
+            clocks.mark_feedback()  # the command was accepted
+            clocks.mark_intent()  # deterministic route: the action comes from the caller, no model call
+            clocks.mark_first_action()  # about to dispatch to the DOM
+            res = self._run_with_retry(ctx, action, kw)
+            if res.is_error:
+                clocks.finalize(status="failed", error=res.text)
+                return res
+            clocks.mark_verified_done()  # the snapshot read back after the action
+            clocks.finalize(status="verified")
+            return res
+
+    def _run_with_retry(self, ctx: ToolContext, action: str, kw: dict[str, Any]) -> ToolResult:
         try:
             return self._guarded(ctx, action, kw)
         except ToolError:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+
 from alice.voice.live import LiveSession
 from tests.test_live_paths import Sent, session
 
@@ -9,8 +11,15 @@ from tests.test_live_paths import Sent, session
 def _captured(monkeypatch, s, ws, question="neden?"):
     """Start a think call but keep its worker from running: return the worker's arguments."""
     got = {}
-    monkeypatch.setattr(s, "_think_thread", lambda *args: got.setdefault("args", args))
+    ready = threading.Event()
+
+    def capture(*args):
+        got["args"] = args
+        ready.set()
+
+    monkeypatch.setattr(s, "_think_thread", capture)
     s._run_think(ws, {"id": "7", "name": "think", "args": {"question": question}})
+    assert ready.wait(5), "think worker did not start"
     args = got["args"]
     args[6].cancel()  # the timer: the test fires the timeout answer itself
     return args

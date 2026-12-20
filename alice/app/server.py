@@ -1885,6 +1885,9 @@ class AppState:
         for a usage limit does stop, live or not: a plan made by an earlier turn must not wake it after this Stop, and a
         task still marked as waiting with no plan left was shown as waiting forever and could not be stopped (#1272)."""
         chat = self.find_chat(sid) if sid else self.chat
+        from alice.safety.killswitch import release_all_held
+
+        release_all_held()  # Stop lifts any key/modifier/mouse button a computer-use action still holds (#1378)
         busy = chat is not None and chat.busy
         waited = self.stop_wait(sid or (chat.sid if chat is not None else ""))
         if chat is None:

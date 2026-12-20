@@ -282,6 +282,12 @@ disabled = []
 # Extra plugin files/folders.
 paths = []
 
+# Emergency stop (#1378). Pressing Esc twice within one second aborts whatever ALICE is doing (Reflex, computer use,
+# background actions) and lifts every key, modifier and mouse button it is holding.
+[safety]
+# false turns the double-Esc kill switch off; live/drive mode then refuses to start (it would have no emergency stop).
+kill_switch = true
+
 # ALICE's voice and ears (`alice voice`). Choosing a voice: `alice voice audition`.
 [voice]
 # true: the core (alice core run) also starts the voice assistant and reads notifications aloud.

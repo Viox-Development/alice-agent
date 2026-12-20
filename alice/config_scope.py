@@ -29,6 +29,8 @@ ACCOUNT_SECTIONS = frozenset({
 HOST_SECTIONS = frozenset({
     "core", "permissions", "plugins", "voice", "sims", "night", "anticipate", "timeline", "hud", "watch", "phone",
     "android", "samsung_tv", "modem", "quick", "cliproxy", "update", "greeting", "kairos", "resources",
+    # the double-Esc kill switch (#1378) is about the keyboard of this machine
+    "safety",
     # Local model servers: the address means this machine.
     "providers.ollama", "providers.cliproxy",
 })

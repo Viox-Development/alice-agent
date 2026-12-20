@@ -842,6 +842,11 @@ class Agent:
         # The stop flag is cleared before everything else: a Stop pressed during recall and setup must not be lost
         # (it used to be cleared inside _run_turn; a stop request arriving in between was erased and the turn went on).
         self.cancel.clear()
+        if not self.is_child:
+            # A new top-level turn: the kill switch abort belonged to the turn that was stopped (#1378)
+            from alice.safety.killswitch import global_kill_switch
+
+            global_kill_switch.reset()
         if self.stop_check is not None and self.stop_check():
             self.cancel.set()
         self.refresh_memory()
@@ -1650,7 +1655,7 @@ class Agent:
                 done.set()
 
         threading.Thread(target=work, daemon=True, name="alice-call").start()
-        while not done.wait(0.1):
+        while not done.wait(0.05):
             if self.cancel.is_set():
                 raise Cancelled
         if "err" in box:

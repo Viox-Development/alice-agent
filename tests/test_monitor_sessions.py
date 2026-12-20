@@ -357,6 +357,9 @@ def test_a_new_task_is_told_about_an_old_one_waiting_for_its_limit(monkeypatch, 
         api = state.chat.ctx.state["sessions"]
         sid, _ = api.start("big job", "Deploy", fork=False)
         assert _wait(lambda: state.resumer.planned(sid) > 0)
+        assert _idle(state, sid)  # the usage-limit plan exists before the turn finishes
+        assert _wait(lambda: any(r.get("id") == sid and "continues by itself" in str(r.get("state") or "")
+                                 for r in api.linked()))
         text = Session().run(state.chat.ctx, "start", prompt="the deploy again", title="Deploy 2").text
         assert f"{sid} ('Deploy') still waits for its usage limit" in text and "action=stop" in text
     finally:

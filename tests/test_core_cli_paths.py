@@ -69,6 +69,13 @@ def core_run(monkeypatch):
     monkeypatch.setattr(core_cli, "_start_browser_ext", lambda cfg: None)
     for name in ("voice", "sims", "phone", "quick", "app", "hud", "timeline"):
         monkeypatch.setattr(core_cli, f"_start_{name}", lambda *a, **kw: None)
+    # Global double-Esc listener (#1378): core_cmd("run") registers it for real. Never touch the OS keyboard hook in a
+    # unit test: where it cannot be registered (macOS/CI, no accessibility permission) the process-wide switch keeps a
+    # "problem" that blocks live mode for every test that runs after this one in the same worker.
+    from alice.safety import killswitch
+
+    monkeypatch.setattr(killswitch.global_kill_switch, "start_global_listener", lambda *a, **k: True)
+    monkeypatch.setattr(killswitch.global_kill_switch, "stop_global_listener", lambda *a, **k: None)
     return made, lock
 
 

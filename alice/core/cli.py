@@ -56,6 +56,12 @@ def core_cmd(argv: list[str]) -> int:
         from alice.config import refresh_home
 
         refresh_home()  # write new key lines from the update into .env
+        from alice.safety.killswitch import global_kill_switch
+
+        # Global double-Esc kill switch (#1378): registered before any UI/voice exists so a runaway action loop can
+        # always be aborted. A failure is kept in global_kill_switch.problem; live/drive mode refuses to start then.
+        if "--once" not in argv and not global_kill_switch.start_global_listener():
+            print(f"[safety] {global_kill_switch.problem}", flush=True)
         core = service.Core(cfg, decider=Decider.from_config(cfg, router), run_agent=service.make_agent_runner(cfg))
         core.prime()  # is DCS open: voice module chooses whether to use GPU based on this
         announce_update(core, updater)
@@ -119,6 +125,7 @@ def core_cmd(argv: list[str]) -> int:
                 tl.stop()
             if phone is not None:
                 phone.stop()
+            global_kill_switch.stop_global_listener()
             service.release_lock()
         return 0
     if sub == "install":

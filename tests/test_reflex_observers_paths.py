@@ -118,7 +118,7 @@ def test_browser_act_keys_scroll_and_wait(web):
     obs, log, _page = web
     obs.act("press_key", keys="ctrl+s")
     obs.act("type_keys", text="abc")
-    obs.hold_seconds = 0.5
+    obs.hold_seconds = 0.06
     obs.act("hold_key", keys="shift+right")
     obs.act("scroll_down")
     obs.act("scroll_up")
@@ -128,7 +128,12 @@ def test_browser_act_keys_scroll_and_wait(web):
                     ("keyboard.down", ("Shift",)), ("keyboard.down", ("ArrowRight",)),
                     ("keyboard.up", ("ArrowRight",)), ("keyboard.up", ("Shift",)),  # released in reverse order
                     ("mouse.wheel", (0, 700)), ("mouse.wheel", (0, -700))]
-    assert ("wait", 500) in log and ("wait", int(observers.WAIT_SECONDS * 1000)) in log
+    # the hold is a series of short waits (not one 500 ms sleep) so the kill switch lifts the keys within 50 ms (#1378)
+    down = log.index(("keyboard.down", ("Shift",), {}))
+    up = log.index(("keyboard.up", ("ArrowRight",), {}))
+    slices = [e[1] for e in log[down:up] if e[0] == "wait"]
+    assert slices and all(ms == 20 for ms in slices)
+    assert ("wait", int(observers.WAIT_SECONDS * 1000)) in log
 
 
 @pytest.mark.parametrize("action", ["click", "double_click", "right_click", "type_text", "drag"])

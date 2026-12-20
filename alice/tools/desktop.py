@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from alice.tools.base import COMPUTER, EXEC, READ, Tool, ToolContext, ToolError, ToolResult, obj
+from alice.telemetry.clocks import traced_tool
 
 IS_WIN = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
@@ -973,6 +974,7 @@ class Windows(Tool):
             return EXEC  # running a script/exe is the same as running a command: it needs approval, like run_command
         return COMPUTER
 
+    @traced_tool("desktop")
     def run(self, ctx: ToolContext, action: str, title: str | None = None, target: str | None = None,
             new_tab: bool | None = None) -> ToolResult:
         from alice.tools.computer import as_bool
@@ -1040,6 +1042,7 @@ class UIElements(Tool):
         "text": {"type": "string", "description": "Text for set_text or type."},
     })
 
+    @traced_tool("desktop")
     def run(self, ctx: ToolContext, title: str | None = None, limit: int = 150,
             action: str | None = None, element_id: int | None = None, text: str | None = None) -> ToolResult:
         from alice.tools.computer import as_number
@@ -1070,6 +1073,7 @@ class UIAct(Tool):
     }, ["element_id", "action"])
     risk = COMPUTER
 
+    @traced_tool("desktop")
     def run(self, ctx: ToolContext, element_id: int, action: str, text: str | None = None) -> ToolResult:
         return ToolResult(ui_act(ctx, element_id, action, text))
 
@@ -1094,6 +1098,7 @@ class Clipboard(Tool):
     def risk_for(self, args: dict[str, Any]) -> str:
         return READ if args.get("action") in ("get", "history") else COMPUTER
 
+    @traced_tool("desktop")
     def run(self, ctx: ToolContext, action: str, text: str | None = None) -> ToolResult:
         if action == "history":
             from datetime import datetime

@@ -22,6 +22,9 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from alice.telemetry.clocks import (SixClocksTracker, estimate_messages_tokens, estimate_text_tokens,
+                                    exception_status, normalize_status)
+
 SYSTEM = """You operate a Windows computer for the user with the mouse and keyboard, like a careful human.
 Each step you get: the GOAL, what you already did, and a fresh SCREENSHOT of the screen. Interactive elements of
 the foreground window are marked with numbered boxes on the screenshot and listed as ELEMENTS.
@@ -62,6 +65,7 @@ class TaskResult:
     status: str  # done | fail | max_steps | error | stopped
     summary: str
     steps: list[str]
+    clocks: dict[str, Any] | None = None  # Six Clocks trace row of the task (issue #1353)
 
     def report(self) -> str:
         tail = "\n".join(self.steps[-12:])
@@ -188,6 +192,7 @@ class Screen:
     def wait_stable(self, max_wait: float = 0.8, every: float = 0.1) -> float:
         """Wait until the screen settles after an action (if two consecutive small images match); returns elapsed time.
         Instead of fixed 0.5 s wait: continue immediately on fast settling clicks, wait a bit on opening menus."""
+        from alice.safety.killswitch import abortable_sleep, global_kill_switch
         from alice.tools.imaging import screen_capture
         from PIL import Image, ImageChops, ImageStat
 
@@ -195,14 +200,15 @@ class Screen:
         prev = None
         with screen_capture() as sct:
             mon = sct.monitors[self.monitor] if 0 < self.monitor < len(sct.monitors) else self._monitor(sct)
-            while time.monotonic() - t0 < max_wait:
+            while time.monotonic() - t0 < max_wait and not global_kill_switch.aborted:
                 raw = sct.grab(mon)
                 small = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX").resize((96, 54)).convert("L")
                 # Small motion (video, clock, cursor) shouldn't prevent settling: stop if mean diff is below threshold
                 if prev is not None and ImageStat.Stat(ImageChops.difference(small, prev)).mean[0] < STABLE_DIFF:
                     break
                 prev = small
-                time.sleep(every)
+                if abortable_sleep(every, time.sleep, time.monotonic):
+                    break
         return time.monotonic() - t0
 
     @staticmethod
@@ -223,6 +229,7 @@ class Screen:
         return mon
 
     def act(self, a: dict[str, Any], shot: Shot) -> str:
+        from alice.safety.killswitch import abortable_sleep, mouse_button_held
         from alice.tools.computer import _pyautogui, press_keys, type_text
 
         kind = a.get("action")
@@ -237,7 +244,8 @@ class Screen:
             if is_script_target(target):  # do not run a script read from the screen without confirmation
                 raise ValueError("a script/installer file isn't opened from a screen task; ask the user")
             res = open_app(target)
-            time.sleep(1.5)
+            if abortable_sleep(1.5, time.sleep, time.monotonic):
+                return "aborted"
             # "Opening" an already open app again does not bring it to foreground on Windows (foreground lock):
             # if window exists bring it to foreground, otherwise let the model know foreground is still the old window.
             name = target.strip()
@@ -254,7 +262,8 @@ class Screen:
                     pass
             return res
         if kind == "wait":
-            time.sleep(max(0.5, min(float(a.get("seconds", 1)), 5.0)))
+            if abortable_sleep(max(0.5, min(float(a.get("seconds", 1)), 5.0)), time.sleep, time.monotonic):
+                return "aborted"
             return "waited"
         if kind == "type":
             type_text(str(a.get("text", "")))
@@ -281,7 +290,8 @@ class Screen:
         if kind == "drag":
             tx, ty = self.point({"point": a.get("to")}, shot)
             pg.moveTo(x, y)
-            pg.dragTo(tx, ty, duration=0.5, button="left")
+            with mouse_button_held("left"):  # an abort during the drag lifts the left button
+                pg.dragTo(tx, ty, duration=0.5, button="left")
             return f"dragged ({x},{y}) -> ({tx},{ty})"
         raise ValueError(f"unknown action: {kind}")
 
@@ -380,15 +390,46 @@ class ComputerAgent:
         self.settle = settle
         self.stop = stop
         self.learn = learn  # persist steps of finished task, provide hints on similar tasks
+        self.trace_dir: Any = None  # Six Clocks JSONL directory (None: ~/.alice/tmp/traces)
+        self._clocks: SixClocksTracker | None = None
+
+    # ------------------------------------------------------------------ six clocks
+    def _say(self, line: str) -> None:
+        """Emit a HUD line and note it as the task's first feedback (Six Clocks)."""
+        self.emit(line)
+        if self._clocks is not None:
+            self._clocks.mark_feedback()
+
+    def _asked(self, messages: list[dict[str, Any]], answer: str) -> None:
+        """One successful vision model call (System Two), counted in the Six Clocks trace."""
+        if self._clocks is not None:
+            self._clocks.mark_intent(tier="s2", tokens=estimate_messages_tokens(messages)
+                                     + estimate_text_tokens(answer))
+
+    def _step_done(self, n: int, **fields: Any) -> None:
+        """One line of the Six Clocks per-step trace."""
+        if self._clocks is not None:
+            self._clocks.add_step(n, **fields)
 
     def run(self, goal: str, max_steps: int = 30, max_seconds: float = 180.0) -> TaskResult:
-        hint = recipe_hint(goal) if self.learn else ""
-        if hint:
-            self.emit("past steps of a similar job were given as a hint")
-        res = self._run(goal, max_steps, max_seconds, hint)
-        if self.learn and res.status in ("done", "fail", "max_steps") and res.steps:
-            # unfinished task is also a lesson: next time it hints "this path didn't finish, try another"
-            save_recipe(goal, "done" if res.status == "done" else "fail", res.summary, res.steps)
+        clocks = SixClocksTracker("computer_agent", goal, trace_dir=self.trace_dir)
+        self._clocks = clocks
+        try:
+            hint = recipe_hint(goal) if self.learn else ""
+            if hint:
+                self._say("past steps of a similar job were given as a hint")
+            res = self._run(goal, max_steps, max_seconds, hint)
+            if self.learn and res.status in ("done", "fail", "max_steps") and res.steps:
+                # unfinished task is also a lesson: next time it hints "this path didn't finish, try another"
+                save_recipe(goal, "done" if res.status == "done" else "fail", res.summary, res.steps)
+        except BaseException as e:
+            clocks.finalize(status=exception_status(e), error=f"{type(e).__name__}: {e}")
+            raise
+        finally:
+            self._clocks = None
+        status = normalize_status(res.status)
+        res.clocks = clocks.finalize(status=status, error=res.summary if status == "failed" else "",
+                                     meta={"result": res.status, "summary": res.summary})
         return res
 
     EXTEND_STEPS = 10  # extend once by this much if step limit is reached while making progress
@@ -398,6 +439,8 @@ class ComputerAgent:
                  "element, use a keyboard shortcut, or scroll first.\n")
 
     def _run(self, goal: str, max_steps: int, max_seconds: float, hint: str = "") -> TaskResult:
+        from alice.safety.killswitch import abortable_sleep, global_kill_switch
+
         steps: list[str] = []
         last: list[str] = []
         model_errors = 0
@@ -409,8 +452,11 @@ class ComputerAgent:
         n = 0
         while n < limit:
             n += 1
+            step_t0 = time.monotonic()
             if self.stop():
                 return TaskResult("stopped", "durduruldu", steps)
+            if global_kill_switch.aborted:  # double Esc: stop the loop right here (#1378)
+                return TaskResult("stopped", "kill switch: aborted by the user (double Esc)", steps)
             if time.monotonic() > deadline:
                 return TaskResult("fail", f"did not finish within {max_seconds:.0f} s", steps)
             try:
@@ -437,7 +483,7 @@ class ComputerAgent:
                 answer = self.ask(messages)
             except Exception as e:  # noqa: BLE001 - quota/connection: do not continue blindly
                 model_errors += 1
-                self.emit(f"vision model error: {str(e)[:200]}")
+                self._say(f"vision model error: {str(e)[:200]}")
                 if model_errors >= 2:
                     low = str(e).lower()
                     quota = "429" in low or "quota" in low or "soğumada" in low or "cooling down" in low or "rate" in low
@@ -445,6 +491,7 @@ class ComputerAgent:
                         " (the daily free quota is used up)" if quota else f": {str(e)[:120]}"), steps)
                 continue
             model_errors = 0
+            self._asked(messages, answer)
             try:
                 a = parse_action(answer)
             except Exception as e:  # noqa: BLE001
@@ -457,6 +504,11 @@ class ComputerAgent:
                 continue
             kind = batch[0].get("action", "")
             if kind in ("done", "fail"):
+                if kind == "done" and self._clocks is not None:
+                    # the screenshot taken after the last action showed the goal reached: post-action read-back
+                    self._clocks.mark_verified_done()
+                self._step_done(n, ms=(time.monotonic() - step_t0) * 1000, action=str(kind),
+                                items=len(shot.elements))
                 return TaskResult(kind, str(batch[0].get("summary") or a.get("summary", "")), steps)
             key = json.dumps([{k: v for k, v in b.items() if k != "thought"} for b in batch], sort_keys=True,
                              ensure_ascii=False)
@@ -468,29 +520,36 @@ class ComputerAgent:
                 last.clear()
                 note = self.STUCK_NOTE
                 steps.append(f"{n}. (stuck: the same step 3 times, another way will be tried)")
-                self.emit(steps[-1])
+                self._say(steps[-1])
                 continue
             results = []
             for b in batch:
                 if b.get("action") in ("done", "fail"):
                     break
                 try:
+                    if self._clocks is not None:
+                        self._clocks.mark_first_action()
                     results.append(self.screen.act(b, shot))
                 except Exception as e:  # noqa: BLE001
                     results.append(f"ERROR {e}")
                     break  # subsequent actions might depend on this step
-                time.sleep(0.25)
+                if abortable_sleep(0.25, time.sleep, time.monotonic):  # abort between batched actions
+                    break
             line = f"{n}. {key[:160]} -> {'; '.join(results)} ({str(a.get('thought', ''))[:100]})"
             steps.append(line)
-            self.emit(line)
+            self._say(line)
+            self._step_done(n, ms=(time.monotonic() - step_t0) * 1000, action=str(kind), batch=len(batch),
+                            acted=len(results), items=len(shot.elements), changed=changed[-1] if changed else None)
             stable = getattr(self.screen, "wait_stable", None)
             if stable is not None and self.settle > 0:
                 stable(self.settle)  # did screen settle: resume immediately once settled, up to old fixed wait at most
-            else:
-                time.sleep(self.settle)
+                if global_kill_switch.aborted:
+                    return TaskResult("stopped", "kill switch: aborted by the user (double Esc)", steps)
+            elif abortable_sleep(self.settle, time.sleep, time.monotonic):
+                return TaskResult("stopped", "kill switch: aborted by the user (double Esc)", steps)
             if n == limit and not extended and sum(changed[-5:]) >= 2:
                 extended, limit = True, limit + self.EXTEND_STEPS  # screen is changing: do not abandon halfway
-                self.emit(f"progress made, {self.EXTEND_STEPS} more steps")
+                self._say(f"progress made, {self.EXTEND_STEPS} more steps")
         return TaskResult("max_steps", "the step limit ran out", steps)
 
 

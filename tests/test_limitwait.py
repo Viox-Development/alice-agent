@@ -229,8 +229,10 @@ def test_turns_that_hit_the_limit_again_keep_one_card(workdir, monkeypatch):
             time.sleep(0.05)
         while state.chat.busy and time.time() < end:
             time.sleep(0.05)
+        assert not state.chat.busy
         state.send("[Session finished] 'x' (y): a task's report", background=True)  # it hits the limit again
         moved = int(resets[1] + limitwait.MARGIN)
+        end = time.time() + 10  # the second asynchronous turn gets its own deadline
         while not any(c.get("at") == moved for c in work.feed_for(sid)) and time.time() < end:
             time.sleep(0.05)
         cards = [c for c in work.feed_for(sid) if c.get("kind") == "resume"]

@@ -23,6 +23,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
 from alice.decider import Box, Choice, Decider, DeciderError, Noul, padded_fraction, prepare_image
+from alice.safety.killswitch import abortable_sleep, global_kill_switch
 from alice.reflex.observers import Element, Observation, Observer
 from alice.reflex.verify import needs_gate
 
@@ -209,8 +210,8 @@ class ReflexLoop:
         return d["target_visible"].value, min(1.0, fx), min(1.0, fy)
 
     def run(self, goal: str, max_steps: int = 25, inputs: dict[str, str] | None = None) -> ReflexResult:
+        """Legacy element-list loop (`alice reflex` uses ScreenAgent). Stops at once on the double-Esc kill switch."""
         from alice.reflex.verify import ActionOutcome, unverified, verified
-
         if hasattr(self.obs, "goal"):
             self.obs.goal = goal  # so the window frame filter knows goals like "close"
         log: list[str] = []
@@ -223,6 +224,8 @@ class ReflexLoop:
         last_mutating = False
         pending: tuple[str, tuple, ActionOutcome | None] | None = None
         for step in range(1, max_steps + 1):
+            if global_kill_switch.aborted:  # double Esc kill switch (#1378)
+                return self._aborted_result(step - 1, log, ob)
             try:
                 ob = self.obs.observe()
             except Exception as e:  # noqa: BLE001
@@ -339,9 +342,11 @@ class ReflexLoop:
                     log.append(f"{step}. clicked on screen ({fx:.2f}, {fy:.2f}) there? {seen:.2f}")
                 except Exception as e:  # noqa: BLE001
                     log.append(f"{step}. click on screen -> ERROR {e}")
-                    time.sleep(self.settle)
+                    if abortable_sleep(self.settle, time.sleep, time.monotonic):
+                        return self._aborted_result(step, log, ob)
                     continue
-                time.sleep(self.settle)
+                if abortable_sleep(self.settle, time.sleep, time.monotonic):
+                    return self._aborted_result(step, log, ob)
                 if single_click_goal(goal):
                     return ReflexResult("clicked", step, f"clicked where the goal was seen on screen ({fx:.2f}, {fy:.2f})",
                                         log, ob.title, ob.location)
@@ -366,6 +371,8 @@ class ReflexLoop:
             except Exception as e:  # noqa: BLE001
                 log.append(f"{step}. {nxt.value} -> ERROR {e}")  # model-facing (the report): English, was "HATA"
                 pending = None
+                if global_kill_switch.aborted:
+                    return self._aborted_result(step - 1, log, ob)
                 continue
             log.append(f"{step}. {entry}")
             if needs_gate(nxt.value):
@@ -373,8 +380,16 @@ class ReflexLoop:
                 pending = (nxt.value, _obs_sig(ob), o if isinstance(o, ActionOutcome) else None)
             else:
                 pending = None
-            time.sleep(self.settle)
+            if abortable_sleep(self.settle, time.sleep, time.monotonic):
+                return self._aborted_result(step, log, ob)
         return ReflexResult("max_steps", max_steps, "the step limit ran out", log, ob.title, ob.location)
+
+    @staticmethod
+    def _aborted_result(step: int, log: list[str], ob: Observation) -> ReflexResult:
+        """The global double-Esc kill switch fired (#1378): the loop stops right here, no further action is taken."""
+        log.append("KILL SWITCH: aborted by the user (double Esc)")
+        return ReflexResult("aborted", max(0, step), "aborted by the user (double Esc kill switch)", log, ob.title,
+                            ob.location)
 
     def _act(self, key: str, by_key: dict[str, Element], goal: str, inputs: dict[str, str],
              typed: set[int], options: dict[str, str]) -> str:

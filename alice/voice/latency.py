@@ -40,6 +40,27 @@ def record(kind: str, seconds: float, **extra: Any) -> None:
                 path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
     except OSError:
         pass  # latency stats are optional; never break a turn
+    try:
+        _trace_turn(kind, seconds, row)
+    except Exception:  # noqa: BLE001 - telemetry is optional too; never break a turn
+        pass
+
+
+def _trace_turn(kind: str, seconds: float, row: dict[str, Any]) -> None:
+    """Write the Six Clocks trace of a spoken turn (task_type "voice", issue #1353).
+
+    A voice answer is streamed, so only the stages the turn actually measured are filled: t_request is the end of
+    speech (where the measured wait starts), the first sound the user heard is both the acknowledgement and the
+    model's intent (t_feedback == t_first_intent), there is no OS/DOM action and no post-action read-back (those
+    stay empty), and t_total is that first sound too. One answer is one System Two call.
+    """
+    from alice.telemetry.clocks import SixClocksTracker
+
+    first = time.time()
+    clocks = SixClocksTracker("voice", f"voice {kind}", measure_resources=False, t_request=first - float(seconds))
+    clocks.mark_feedback(t=first)
+    clocks.mark_intent(tier="s2", t=first)
+    clocks.finalize(status="unverified", meta={k: v for k, v in row.items() if k not in ("ts", "kind", "s")})
 
 
 def load(days: float = 7) -> list[dict[str, Any]]:
