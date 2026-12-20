@@ -25,6 +25,7 @@ from typing import Any, Callable
 from alice.decider import Box, Choice, Decider, DeciderError, Noul, padded_fraction, prepare_image
 from alice.safety.killswitch import abortable_sleep, global_kill_switch
 from alice.reflex.observers import Element, Observation, Observer
+from alice.reflex.verify import needs_gate
 
 SPECIAL = {
     "scroll_down": "Scroll down to reveal more elements",
@@ -78,6 +79,12 @@ def rank(elements: list[Element], goal: str, limit: int, typed: set[int]) -> lis
     return [el for _, _, el in scored[:limit]]
 
 
+def _obs_sig(ob: Observation) -> tuple:
+    """Comparable fingerprint of an observation: used to decide whether a mutating action changed anything on screen."""
+    return (ob.title, ob.location,
+            tuple((e.id, e.kind, e.label, e.value, e.in_view, e.editable) for e in ob.elements))
+
+
 def _named_in_goal(key: str, by_key: dict[str, Element], elements: list[Element], goal: str) -> bool:
     """Is the chosen click the ONLY element named in the goal that carries that name on screen? ("click Impossible on
     screen") If so, carry it out even though the decider's confidence is low (it can't decide between clicking and typing in the search box)."""
@@ -99,8 +106,11 @@ def _named_in_goal(key: str, by_key: dict[str, Element], elements: list[Element]
 
 @dataclass
 class ReflexResult:
-    # done | clicked (single-click goal, result not verified) | likely_done (the last action changed the screen, Jev thinks
-    # it is done but isn't sure) | steps_done (the plan's steps were done, the whole not verified) | needs_help | needs_login (sign-in screen, the user's job) | max_steps | error
+    # done (verified) | unverified (the goal looks done but the last mutating action was not confirmed: the screen did not
+    # change / the text did not land, see reason for the exact evidence) | failed (the last action failed) | clicked
+    # (single-click goal, result not verified) | likely_done (the last action changed the screen, Jev thinks it is done but
+    # isn't sure) | steps_done (the plan's steps were done, the whole not verified) | needs_help | needs_login (sign-in
+    # screen, the user's job) | max_steps | error
     status: str
     steps: int
     reason: str
@@ -201,12 +211,18 @@ class ReflexLoop:
 
     def run(self, goal: str, max_steps: int = 25, inputs: dict[str, str] | None = None) -> ReflexResult:
         """Legacy element-list loop (`alice reflex` uses ScreenAgent). Stops at once on the double-Esc kill switch."""
+        from alice.reflex.verify import ActionOutcome, unverified, verified
         if hasattr(self.obs, "goal"):
             self.obs.goal = goal  # so the window frame filter knows goals like "close"
         log: list[str] = []
         typed: set[int] = set()
         last_keys: list[str] = []
         ob = Observation("", "", [])
+        # Post-action verification (issue #1362): the outcome of the last gated action, judged on the next observation
+        # (observer read-back and/or a change in the observation). "done" is never returned on top of an unverified step.
+        last_outcome: ActionOutcome | None = None
+        last_mutating = False
+        pending: tuple[str, tuple, ActionOutcome | None] | None = None
         for step in range(1, max_steps + 1):
             if global_kill_switch.aborted:  # double Esc kill switch (#1378)
                 return self._aborted_result(step - 1, log, ob)
@@ -214,6 +230,25 @@ class ReflexLoop:
                 ob = self.obs.observe()
             except Exception as e:  # noqa: BLE001
                 return ReflexResult("error", step - 1, f"observation error: {e}", log)
+            if pending is not None:
+                pkey, before_sig, obs_outcome = pending
+                pending = None
+                changed = _obs_sig(ob) != before_sig
+                if obs_outcome is not None and obs_outcome.verified:
+                    outcome = obs_outcome
+                elif obs_outcome is not None and obs_outcome.failed:
+                    outcome = obs_outcome
+                elif changed:
+                    outcome = verified(pkey, f"the screen changed after {pkey}")
+                elif obs_outcome is not None and obs_outcome.unverified:
+                    outcome = unverified(pkey, f"{obs_outcome.evidence}; the screen did not change")
+                elif obs_outcome is not None:
+                    outcome = obs_outcome
+                else:
+                    outcome = unverified(pkey, f"the screen did not change after {pkey} and nothing confirmed it")
+                last_outcome, last_mutating = outcome, True
+                if not outcome.verified:
+                    log.append(f"   ({outcome.status}) {outcome.evidence}")
             cands = rank(ob.elements, goal, self.max_cands, typed)
             options: dict[str, str] = {}
             by_key: dict[str, Element] = {}
@@ -263,6 +298,13 @@ class ReflexLoop:
                       + (" [visual]" if seen_on_screen is not None else " [text]"))
 
             if done.value >= 0.85 or nxt.value == "done":
+                if last_mutating and last_outcome is not None and not last_outcome.verified:
+                    # Zero false-done (issue #1362): the goal looks reached but the last mutating step was not confirmed.
+                    why = (f"the goal looks done, but the last action was not confirmed ({last_outcome.status}): "
+                           f"{last_outcome.evidence}")
+                    log.append(f"{step}. not done: {why}")
+                    return ReflexResult("failed" if last_outcome.failed else "unverified", step - 1, why, log,
+                                        ob.title, ob.location)
                 return ReflexResult("done", step - 1, "goal reached", log, ob.title, ob.location)
             if (seen_on_screen is not None and seen_on_screen >= ZOOM_MIN and nxt.value != VISUAL_KEY
                     and (nxt.value == "stuck" or nxt.confidence < self.min_conf)):
@@ -308,6 +350,7 @@ class ReflexLoop:
                 if single_click_goal(goal):
                     return ReflexResult("clicked", step, f"clicked where the goal was seen on screen ({fx:.2f}, {fy:.2f})",
                                         log, ob.title, ob.location)
+                pending = (VISUAL_KEY, _obs_sig(ob), None)  # a pixel click counts only if the observation changes
                 continue
             if nxt.confidence < self.min_conf and not _named_in_goal(nxt.value, by_key, ob.elements, goal):
                 return ReflexResult("needs_help", step - 1,
@@ -327,10 +370,16 @@ class ReflexLoop:
                 entry = self._act(nxt.value, by_key, goal, inputs or {}, typed, options)
             except Exception as e:  # noqa: BLE001
                 log.append(f"{step}. {nxt.value} -> ERROR {e}")  # model-facing (the report): English, was "HATA"
+                pending = None
                 if global_kill_switch.aborted:
                     return self._aborted_result(step - 1, log, ob)
                 continue
             log.append(f"{step}. {entry}")
+            if needs_gate(nxt.value):
+                o = getattr(self.obs, "last_outcome", None)
+                pending = (nxt.value, _obs_sig(ob), o if isinstance(o, ActionOutcome) else None)
+            else:
+                pending = None
             if abortable_sleep(self.settle, time.sleep, time.monotonic):
                 return self._aborted_result(step, log, ob)
         return ReflexResult("max_steps", max_steps, "the step limit ran out", log, ob.title, ob.location)

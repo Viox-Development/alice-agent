@@ -59,6 +59,41 @@ SNAPSHOT_JS = r"""
 """
 
 TEXT_JS = "() => document.body ? document.body.innerText : ''"
+# Post-action verification (issue #1362): a cheap fingerprint of the page (URL, DOM size, focused element state) to tell
+# whether a click/key press changed anything at all.
+DOM_SIG_JS = """() => { const a = document.activeElement;
+  const b = document.body;
+  return [location.href, b ? b.innerHTML.length : 0, document.title,
+    a ? [a.tagName, a.value || '', a.checked ?? '', a.getAttribute('aria-expanded') ?? '',
+          a.getAttribute('aria-selected') ?? '', a.getAttribute('aria-checked') ?? ''].join('|') : ''].join('~'); }"""
+
+
+def _dom_signature(bridge: Any) -> str | None:
+    """Fingerprint of the page state (via the bridge: it brings the tab to front and has a time limit), or None if it
+    cannot be read (closed page, frozen tab, unsupported mock)."""
+    try:
+        sig = bridge.evaluate(DOM_SIG_JS)
+    except Exception:  # noqa: BLE001 - no readable page state means "no evidence", never "verified"
+        return None
+    return str(sig) if sig is not None else None
+
+
+def _read_value(loc: Any) -> str | None:
+    """The field's current DOM value (read-back after typing), or None if it cannot be read."""
+    try:
+        v = loc.input_value(timeout=3000)
+    except Exception:  # noqa: BLE001
+        return None
+    return v if isinstance(v, str) else None
+
+
+def _read_selected(loc: Any) -> str | None:
+    """The visible text of the selected option in a <select>, or None if it cannot be read."""
+    try:
+        v = loc.evaluate("el => el.selectedOptions && el.selectedOptions[0] ? el.selectedOptions[0].text : null")
+    except Exception:  # noqa: BLE001
+        return None
+    return str(v) if v is not None else None
 # The summary the page already carries for search results and link previews (HUD page card, no model call).
 DESC_JS = """() => { const m = document.querySelector('meta[name="description"], meta[property="og:description"]');
   return m ? (m.getAttribute('content') || '') : ''; }"""
@@ -829,14 +864,19 @@ class Browser(Tool):
                 b.page = seen
         page = b.page
         limit = int(ctx.config.agent.get("tool_output_chars", 12000))
+        ctx.state["last_outcome"] = None  # never leave a stale verdict from an earlier action
 
-        def snap(prefix: str) -> ToolResult:
+        def snap(prefix: str, outcome: Any = None) -> ToolResult:
             try:
                 page.wait_for_load_state("domcontentloaded", timeout=8000)
             except Exception:  # noqa: BLE001
                 pass
             p = b.page
-            return ToolResult(truncate(f"{prefix}\n{format_snapshot(b.title_of(p), p.url, b.snapshot())}", limit))
+            from alice.reflex.verify import outcome_line
+
+            note = outcome_line(outcome)  # the exact reason when the action could not be confirmed, else ""
+            head = f"{prefix}\n{note}" if note else prefix
+            return ToolResult(truncate(f"{head}\n{format_snapshot(b.title_of(p), p.url, b.snapshot())}", limit))
 
         if action == "goto":
             if not url:
@@ -870,12 +910,22 @@ class Browser(Tool):
         if action == "snapshot":
             return snap("snapshot")
         if action == "click":
+            from alice.reflex.verify import verify_change
+
             loc = b.locator(element_id)
             loc.scroll_into_view_if_needed(timeout=5000)
             mark_on_hud(b, loc, _("clicking"), wait=True)  # if the HUD is on, show where it will click first
+            before = _dom_signature(b)
             loc.click(timeout=8000)
             page.wait_for_timeout(600)
-            return snap(f"clicked: [{element_id}]")
+            # Verified only when the URL or DOM really changed; no readable state means no verdict claimed here
+            # (the snapshot below still shows the page as it is).
+            outcome = None
+            after = _dom_signature(b) if before is not None else None
+            if before is not None and after is not None:
+                outcome = verify_change("click", before=before, after=after, what="page state (URL/DOM)")
+                ctx.state["last_outcome"] = outcome
+            return snap(f"clicked: [{element_id}]", outcome)
         if action == "highlight":
             from alice.hud import views
 
@@ -889,25 +939,49 @@ class Browser(Tool):
             loc.evaluate(OUTLINE_JS, timeout=2000)  # no HUD: briefly frame it inside the page
             return ToolResult(f"shown: [{element_id}] framed on the page")
         if action == "type":
+            from alice.reflex.verify import verify_text
+
             loc = b.locator(element_id)
             mark_on_hud(b, loc, _("typing"))
-            loc.fill("" if text is None else str(text), timeout=8000)
+            typed = "" if text is None else str(text)
+            loc.fill(typed, timeout=8000)
+            # Read-back (issue #1362): a field that stays empty / shows something else is unverified, never verified.
+            outcome = verify_text("type", expected=typed, read_back=_read_value(loc), mode="replace",
+                                  field=f"[{element_id}]")
+            ctx.state["last_outcome"] = outcome
             if submit:
                 loc.press("Enter")
                 page.wait_for_timeout(1000)
-            return snap(f"typed: [{element_id}]")
+            return snap(f"typed: [{element_id}]", outcome)
         if action == "select":
+            from alice.reflex.verify import unverified, verify_text
+
             if text is None or not str(text).strip():
                 raise ToolError("select needs text (the option's visible name)")
             loc = b.locator(element_id)
             mark_on_hud(b, loc, _("selecting"))
             loc.select_option(label=str(text), timeout=8000)
-            return snap(f"selected: {text}")
+            got = _read_selected(loc)
+            if got is not None:
+                outcome = verify_text("select", expected=str(text), read_back=got, mode="replace",
+                                      field=f"[{element_id}]")
+            else:
+                outcome = unverified("select", f"could not read the selected option of [{element_id}] back")
+            ctx.state["last_outcome"] = outcome
+            return snap(f"selected: {text}", outcome)
         if action == "press":
+            from alice.reflex.verify import verify_change
+
             keys = str(keys or "Enter")
+            before = _dom_signature(b)
             page.keyboard.press(keys)
             page.wait_for_timeout(500)
-            return snap(f"key: {keys}")
+            outcome = None
+            after = _dom_signature(b) if before is not None else None
+            if before is not None and after is not None:
+                outcome = verify_change("press", before=before, after=after, what="page state (URL/DOM)")
+                ctx.state["last_outcome"] = outcome
+            return snap(f"key: {keys}", outcome)
         if action == "scroll":
             page.mouse.wheel(0, amount)
             page.wait_for_timeout(400)

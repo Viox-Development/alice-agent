@@ -48,6 +48,19 @@ def sleeps(monkeypatch):
     return slept
 
 
+@pytest.fixture(autouse=True)
+def screen_delta(monkeypatch):
+    """Post-action verification (#1362) compares a capture before and after the action; mocked here so no real screen
+    is read and a gated action counts as verified (same as in test_computer_tool.py)."""
+    import itertools
+
+    from PIL import Image
+
+    seq = itertools.count()
+    monkeypatch.setattr(computer, "_screen_signature",
+                        lambda monitor=1: Image.new("L", (8, 8), 255 if next(seq) % 2 else 0))
+
+
 @pytest.mark.parametrize("value,expected", [(True, True), (False, False), (None, False), ("false", False),
                                             ("False", False), ("0", False), ("", False), ("true", True),
                                             ("evet", True), (1, True), (0, False), (0.0, False)])

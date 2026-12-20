@@ -13,6 +13,7 @@ class FakeObserver:
     def __init__(self):
         self.page = "home"
         self.actions = []
+        self.values: dict[int, str] = {}  # what was typed into each field (the observation shows it, like a real input)
 
     def observe(self):
         if self.page == "home":
@@ -22,6 +23,7 @@ class FakeObserver:
             els = [Element(4, "a", "Gizlilik", False), Element(5, "a", "Geri", False)]
         else:
             els = [Element(6, "h1", "Gizlilik ayarları", False)]
+        els = [Element(e.id, e.kind, e.label, e.editable, self.values.get(e.id, e.value), e.in_view) for e in els]
         return Observation(self.page, f"https://x/{self.page}", els)
 
     def click(self, element_id):
@@ -30,6 +32,7 @@ class FakeObserver:
 
     def type(self, element_id, text, submit):
         self.actions.append(("type", element_id, text))
+        self.values[element_id] = text  # the field shows the typed text (so the type can be verified)
 
     def scroll(self, down):
         self.actions.append(("scroll", down))

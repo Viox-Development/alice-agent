@@ -369,13 +369,13 @@ def test_mocked_three_step_reflex_task(tmp_path):
     agent.trace_dir = trace_dir
 
     res = agent.run("kaydet ve gönder")
-    assert res.status == "done"
+    assert res.status == "unverified"  # fake window never changes after either click
     assert len(decider.calls) == 3
 
     rows = load_traces(trace_dir, task_type="reflex")
     assert len(rows) == 1
     row = rows[0]
-    assert row["status"] == "verified"
+    assert row["status"] == "unverified"
     assert row["goal"] == "kaydet ve gönder"
     assert row["s1_calls"] == 3  # Jev = System One
     assert row["s2_calls"] == 0
@@ -384,11 +384,12 @@ def test_mocked_three_step_reflex_task(tmp_path):
     assert [s["step"] for s in row["steps"]] == [1, 2, 3]
     assert [s["action"] for s in row["steps"]] == ["click", "click", "click"]
     assert row["steps"][2]["done"] == 0.95
-    assert row["meta"]["result"] == "done"
-    # the third decision said done, so the result counts the two dispatched actions
+    assert row["meta"]["result"] == "unverified"
+    # the third decision said done, but the two dispatched actions were not confirmed
     assert res.steps == 2 and row["meta"]["steps"] == 2
-    for key in ("t_feedback", "t_first_intent", "t_first_action", "t_verified_done"):
+    for key in ("t_feedback", "t_first_intent", "t_first_action"):
         assert row[key] is not None, key
+    assert row["t_verified_done"] is None
     assert_ordered(row)
     assert row["duration_ms"] >= 0
 
@@ -419,10 +420,11 @@ def test_reflex_typing_a_given_text_is_a_deterministic_route(tmp_path):
     agent = ScreenAgent(obs, decider, settle=0)
     agent.trace_dir = trace_dir
     res = agent.run("hesapla", text="2^20=", press_first=["escape"])
-    assert res.status == "done"
+    assert res.status == "unverified"  # fake observer does not confirm the typed text
 
     row = load_traces(trace_dir, task_type="reflex")[-1]
-    assert row["status"] == "verified"
+    assert row["status"] == "unverified"
+    assert row["t_verified_done"] is None
     assert row["llm_calls"] == 1  # only the second (done) decision called Jev; the typing was deterministic
     assert row["s1_calls"] == 1
     assert row["t_first_action"] is not None

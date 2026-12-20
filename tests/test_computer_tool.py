@@ -113,6 +113,20 @@ def ctx(workdir):
     return ToolContext(cwd=workdir, config=make_config({"brain": ["a:m"]}, screenshot_max_width=100))
 
 
+@pytest.fixture(autouse=True)
+def screen_delta(monkeypatch):
+    """Post-action verification (#1362) compares a capture before and after the action. Never take a real capture in a
+    unit test: every call returns the opposite plain image, so a gated action counts as verified unless a test
+    overrides this fixture to exercise the unchanged-screen / no-capture cases."""
+    import itertools
+
+    from PIL import Image
+
+    seq = itertools.count()
+    monkeypatch.setattr(computer, "_screen_signature",
+                        lambda monitor=1: Image.new("L", (8, 8), 255 if next(seq) % 2 else 0))
+
+
 def set_platform(monkeypatch, plat):
     monkeypatch.setattr(computer, "sys", SimpleNamespace(platform=plat))
 

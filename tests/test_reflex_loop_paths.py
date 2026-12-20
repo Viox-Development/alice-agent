@@ -20,11 +20,14 @@ class Obs:
                                                               Element(2, "input", "Name", True)]
         self.observe_error, self.image, self.click_error, self.act_error = observe_error, image, click_error, act_error
         self.actions: list = []
+        self.typed: dict[int, str] = {}  # what was typed into each field (the observation shows it, like a real input)
 
     def observe(self):
         if self.observe_error:
             raise self.observe_error
-        return Observation("Setup", "desktop", self.elements)
+        els = [Element(e.id, e.kind, e.label, e.editable, self.typed.get(e.id, e.value), e.in_view)
+               for e in self.elements]
+        return Observation("Setup", "desktop", els)
 
     def snapshot(self):
         if isinstance(self.image, Exception):
@@ -43,6 +46,7 @@ class Obs:
 
     def type(self, i, text, submit):
         self.actions.append(("type", i, text))
+        self.typed[i] = text  # the field shows the typed text (so the type can be verified)
 
     def scroll(self, down):
         self.actions.append(("scroll", down))

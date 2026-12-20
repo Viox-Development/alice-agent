@@ -106,7 +106,9 @@ def test_browser_act_clicks_types_and_drags_by_element(web):
     obs.act("type_text", el(4), text="hello")
     obs.act("drag", el(5), drop=el(6))
     names = [e[0] for e in log if isinstance(e[0], str) and e[0].startswith("loc")]
-    assert names == ["loc2.dblclick", "loc3.click", "loc4.fill", "loc5.drag_to"]
+    # Post-action verification (#1362): after fill() the field's value is read back (input_value) before moving on.
+    assert [n for n in names if n != "loc4.input_value"] == ["loc2.dblclick", "loc3.click", "loc4.fill", "loc5.drag_to"]
+    assert names.count("loc4.input_value") == 1
     assert ("loc3.click", (), {"button": "right", "timeout": 8000}) in log
     assert ("loc4.fill", ("hello",), {"timeout": 8000}) in log
     assert not any(e[0] == "loc4.press" for e in log)  # type_text never submits by itself

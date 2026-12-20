@@ -138,7 +138,31 @@ def test_single_click_goal_stops_when_screen_changes():
 
 
 def test_type_key_and_drag_actions():
-    obs = FakeScreen()
+    class Live(FakeScreen):
+        """FakeScreen whose app reacts: the typed text shows in the field and the dragged card leaves the list.
+        (Without a visible reaction post-action verification rightly reports the action as unverified, #1362.)"""
+
+        def __init__(self):
+            super().__init__()
+            self.typed = ""
+            self.moved = False
+
+        def act(self, action, item=None, text="", keys="", drop=None):
+            super().act(action, item, text, keys, drop)
+            if action == "type_text":
+                self.typed = text
+            elif action == "drag":
+                self.moved = True
+
+        def screen(self, goal=""):
+            s = super().screen(goal)
+            if self.page == "list":
+                s.items[1] = Item("i2", "ax", "Edit", "Ara", (0.1, 0.02, 0.4, 0.05), self.typed, editable=True, ref=2)
+                if self.moved:
+                    s.items = [i for i in s.items if i.label != "Yapılacaklar"]
+            return s
+
+    obs = Live()
     brain = Brain([{"action": "type_text", "item": "Ara"}, {"action": "press_key", "key": "enter"},
                    {"action": "drag", "item": "Yapılacaklar", "drop": "Bitti"}, {"done": 0.9}])
     res = ScreenAgent(obs, brain, settle=0).run("ara kutusuna lofi yaz, enter'a bas, kartı Bitti'ye taşı",
@@ -352,8 +376,17 @@ def test_type_text_goes_to_the_field_and_is_not_repeated():
 
 def test_single_field_or_single_item_is_used_without_asking():
     class Notepad(FakeScreen):
+        def __init__(self):
+            super().__init__()
+            self.text = ""
+
+        def act(self, action, item=None, text="", keys="", drop=None):
+            super().act(action, item, text, keys, drop)
+            if action == "type_text":
+                self.text = text  # the document shows what was typed
+
         def screen(self, goal=""):
-            items = [Item("i1", "ax", "Document", "Metin düzenleyici", (0.0, 0.1, 1.0, 0.9), editable=True, ref=1),
+            items = [Item("i1", "ax", "Document", "Metin düzenleyici", (0.0, 0.1, 1.0, 0.9), self.text, editable=True, ref=1),
                      Item("i2", "ax", "MenuItem", "Dosya", (0.0, 0.0, 0.05, 0.05), ref=2)]
             return Screen("Adsız, Not Defteri", "desktop", items[: 1 if self.page == "project" else 2])
 
@@ -620,6 +653,8 @@ class Panel(FakeScreen):
     def screen(self, goal=""):
         if self.page == "settings":
             return Screen("Ayarlar", "desktop", [Item("i1", "ax", "Text", "Ayarlar açık", (0.1, 0.1, 0.5, 0.2))])
+        if self.page == "sent":
+            return Screen("Uygulama", "desktop", [Item("i1", "ax", "Text", "Mesaj gönderildi", (0.1, 0.1, 0.5, 0.2))])
         return Screen("Uygulama", "desktop", [Item("i1", "ax", "Button", "Kaydet", (0.1, 0.9, 0.2, 0.95), ref=1),
                                               Item("i2", "ax", "Button", "Ayarlar", (0.3, 0.9, 0.4, 0.95), ref=2),
                                               Item("i3", "ax", "Button", "Gönder", (0.8, 0.9, 0.9, 0.95), ref=3)])
@@ -628,6 +663,8 @@ class Panel(FakeScreen):
         self.acts.append((action, item.label if item else None))
         if item is not None and item.label == "Ayarlar":
             self.page = "settings"
+        elif item is not None and item.label == "Gönder":
+            self.page = "sent"  # sending shows the confirmation (so the click is verifiable)
 
 
 class ProbBrain:
@@ -708,8 +745,9 @@ def test_draw_across_sweeps_the_canvas_not_a_tiny_drag():
         drags: list = []
 
         def screen(self, goal=""):
-            return Screen("Paint", "desktop", [Item("i1", "ax", "Button", "Dikdörtgen", (0.1, 0.05, 0.15, 0.1), ref=1),
-                                               Item("i2", "ax", "Pane", "Tuval", (0.1, 0.2, 0.9, 0.9), ref=2)])
+            title = "Paint*" if self.drags else "Paint"  # like Paint: an unsaved drawing marks the title (observable)
+            return Screen(title, "desktop", [Item("i1", "ax", "Button", "Dikdörtgen", (0.1, 0.05, 0.15, 0.1), ref=1),
+                                             Item("i2", "ax", "Pane", "Tuval", (0.1, 0.2, 0.9, 0.9), ref=2)])
 
         def drag_at(self, fx, fy, tx, ty):
             self.drags.append(tuple(round(v, 2) for v in (fx, fy, tx, ty)))

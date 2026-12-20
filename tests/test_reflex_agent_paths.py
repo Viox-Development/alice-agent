@@ -224,7 +224,9 @@ def test_failed_action_is_logged_in_english_and_the_agent_goes_on():
 
 
 def test_hold_key_uses_the_chosen_key():
-    obs = panel()
+    # Holding 'w' moves the character on: the screen changes, so the held key counts as verified (#1362).
+    obs = Obs({**PANEL, "walked": [Item("i1", "ax", "Text", "İleri gidildi", (0.1, 0.1, 0.5, 0.2))]}, "main",
+              moves={("click", "Ayarlar"): "settings", ("hold_key", None): "walked"})
     obs.hold_seconds = 2.0
     brain = Script({"action": "hold_key", "key": "w"}, {"done": 0.95})
     res = ScreenAgent(obs, brain, settle=0).run("ileri yürü", keys=["w"])
