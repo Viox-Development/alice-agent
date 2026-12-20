@@ -165,6 +165,12 @@ GROUPS: dict[str, tuple[set[str], str, str]] = {
 
 TOOL_TO_GROUP = {name: g for g, (names, _, _) in GROUPS.items() for name in names}
 
+# The user asking for an agent team in their own words. It opens the team tool, and lets team start a project the
+# chat would otherwise judge too small (alice/tools/tasks.py).
+TEAM_ASK = (r"(takım|ekip)\s+halinde|(takım|ekip|ekib[iı]|ajan(lar)?)(ı|ını)?\s+(kur|oluştur|başlat|çağır)|"
+            r"ajan\s+(takım|ekib)|orkestra|multi.?agent|\bagents?\s+team|\bteam\s+of\s+agents|\bteam\s+up\b")
+TEAM_ASK_RX = re.compile(TEAM_ASK, re.I)
+
 # In large groups, open only the tool that is needed, not the whole group: for "YouTube'da lofi aç" (play lofi on
 # YouTube) the youtube tool is enough, not the 8 desktop tools or the notes/report tools. Here the tools of named
 # groups open only by their own patterns; the whole group opens on load_tools or when one of its tools is used.
@@ -227,8 +233,9 @@ TOOL_HINTS: dict[str, str] = {
     "git": r"git\b|commit|push|pull\b|merge|birleştir|branch|\bdal\b|\bdiff\b|stash|rebase|worktree|klonla|clone",
     "github": r"git ?hub|\brepo\b|pull request|\bpr\b|issue|\bci\b|klonla|clone|release|actions",
     "code_review": r"review|\bincele|gözden geçir|kod kontrol|yorum(lar)?a? (bak|cevap)",
-    # team: "refactor" or "codebase" alone is not a reason to start an agent project.
-    "team": r"takım|ekip|ajanlar(ı)? (çağır|başlat)|orkestra|multi.?agent|büyük (iş|proje)|\bteam\b",
+    # team: "refactor" or "codebase" alone is not a reason to start an agent project, and neither are everyday words
+    # ("ekibime yaz", "takımın maçı", "email my team", "büyük iş"): only asking for an agent team opens it (#1395).
+    "team": TEAM_ASK,
     "council": r"kurul|eleştir|tartış|savun|artı.*eksi|council|pros and cons",
     # diagnostics
     "test_run": r"test(leri|lerimi)? (çalıştır|yap|koş)|pytest|unittest|birim test|entegrasyon test|"

@@ -326,7 +326,7 @@ def test_chat_team_tool_waits_for_summary(workdir):
         return "rapor"
 
     agent, _, ctx = make(script, workdir)
-    assert agent.run_turn("büyük iş") == "bitti"
+    assert agent.run_turn("büyük iş, bir ekip kursun") == "bitti"  # asked for a team: one agent is fine (#1395)
     tool_texts = "\n".join(str(m.get("content")) for m in agent.messages if m["role"] == "tool")
     assert "project started" in tool_texts and "özet burada" in tool_texts
 
