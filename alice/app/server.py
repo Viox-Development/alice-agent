@@ -399,6 +399,35 @@ class AppUI:
         self.publish({"type": "permission_done", "id": pid, "answer": ans})
         return ans
 
+    def ask_confirm(self, summary: str, seconds: float, target: dict[str, Any] | None = None) -> str:
+        """The safety gate's confirmation pill (#1379): "now" | "cancel" | "timeout". Always the user's answer, never a
+        parent agent's (an irreversible step is not the parent's to approve), and the countdown running out is a
+        cancel. The card is a permission card with only Now and Cancel, so every screen that shows permissions can
+        answer it; the desktop shows the countdown."""
+        pid = secrets.token_hex(6)
+        ev = threading.Event()
+        self._events[pid] = ev
+        seconds = max(1.0, float(seconds))
+        self.pending[pid] = {"type": "permission", "id": pid, "name": "safety_gate", "summary": summary,
+                             "risk": "danger", "pill": True, "seconds": seconds}
+        self.publish(self.pending[pid])
+        end = time.monotonic() + seconds
+        result = "timeout"
+        while not ev.wait(0.25):
+            if self.agent is not None and self.agent.cancel.is_set():
+                result = "cancel"
+                break
+            if time.monotonic() >= end:
+                break
+        self.pending.pop(pid, None)
+        self._events.pop(pid, None)
+        ans = self._answers.pop(pid, "")
+        if ans:
+            result = "now" if ans == "y" else "cancel"
+        self.publish({"type": "permission_done", "id": pid, "answer": "y" if result == "now" else "n",
+                      "pill": result})
+        return result
+
     def answer(self, pid: str, ans: str) -> bool:
         ev = self._events.get(pid)
         if ev is None:

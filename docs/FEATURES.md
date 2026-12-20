@@ -162,7 +162,7 @@ Reviewers with different points of view judge plans, work and pull requests, and
 
 ### Permissions and safety
 
-Permission modes and rules, the sandbox, prompt injection protection, the double-Esc kill switch and the log of what ALICE sent for you.
+Permission modes and rules, the sandbox, prompt injection protection, the double-Esc kill switch, the confirmation pill before irreversible screen actions and the log of what ALICE sent for you.
 
 | | |
 |---|---|
