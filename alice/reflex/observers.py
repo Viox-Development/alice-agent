@@ -249,7 +249,23 @@ class BrowserObserver:
             editable = (i["tag"] in EDITABLE_TAGS and i["type"] not in ("submit", "button", "checkbox", "radio")) \
                 or i["role"] in EDITABLE_ROLES
             els.append(Element(i["id"], kind, i["text"] or i["placeholder"] or i["href"], editable, i["value"], i["inView"]))
+        from alice.reflex.guards import TargetEpoch
+
+        # Epoch guard (#1363): the page the element numbers belong to. A page that navigated on its own between this
+        # read and the action has different elements under the same numbers.
+        self._obs_seq = getattr(self, "_obs_seq", 0) + 1
+        self._epoch = TargetEpoch(None, None, id(self.b.page), str(self.b.page.url or ""), self._obs_seq)
         return Observation(self.b.page.title(), self.b.page.url, els)
+
+    def _guard(self, action: str) -> None:
+        from alice.reflex.guards import NullProbe, StaleTarget, validate_epoch
+
+        epoch = getattr(self, "_epoch", None)
+        if epoch is None:
+            return
+        if epoch.window_id != id(self.b.page):
+            raise StaleTarget("the browser tab changed after the page was read; read it again")
+        validate_epoch(epoch, NullProbe(), action, url=str(self.b.page.url or ""))
 
     def _frame(self, loc, label: str) -> None:
         from alice.tools.browser import mark_on_hud
@@ -300,6 +316,8 @@ class BrowserObserver:
 
     def act(self, action: str, item: Item | None = None, text: str = "", keys: str = "",
             drop: Item | None = None) -> None:
+        if action not in ("wait", "scroll_down", "scroll_up"):
+            self._guard(action)  # stale_target: the page navigated after it was read (#1363)
         page = self.b.page
         self.last_outcome = None
         if action in ("click", "double_click", "right_click", "type_text", "drag") and item is None:
@@ -403,6 +421,11 @@ class DesktopObserver:
         self.changed: list[tuple[float, float, float, float]] | None = None
         self._hwnd = 0
         self._unparked = False  # at task start, a mouse parked in a corner is moved out once
+        # Epoch guard (#1363): what the last observation was read from (process, window, title); every input is
+        # checked against it right before it is sent.
+        self._probe: Any = None
+        self._epoch: Any = None
+        self._obs_seq = 0
         if not (window_title or "").strip() and goal and "alice" not in goal.lower() \
                 and foreground_title().strip() == "ALICE":
             # The foreground window is ALICE's own chat: "open Notepad, press Ctrl+S" was pressing Escape and Ctrl+S
@@ -451,6 +474,7 @@ class DesktopObserver:
                 title, raw = collect_ui_elements(self.ctx, self.title, limit=200, hwnd=self._window())
             except Exception:  # noqa: BLE001
                 title, raw = foreground_title(), []
+        self._capture_epoch(title)
         # In a game the window's Close button is never an option: "close the settings with X" had closed Unciv.
         chrome_goal = "" if self.diff else self.goal
         ax: list[Item] = []
@@ -479,6 +503,52 @@ class DesktopObserver:
             self._seen = mark_fresh(items, self._seen)
             self.changed = regions
         return Screen(title, "desktop", items, focused=focused_control(), image=img)
+
+    # ------------------------------------------------------------------ epoch guard (#1363)
+    def _guard_probe(self) -> Any:
+        if getattr(self, "_probe", None) is None:
+            from alice.reflex.guards import default_probe
+
+            self._probe = default_probe()
+        return self._probe
+
+    def _capture_epoch(self, title: str) -> None:
+        from alice.reflex.guards import capture_epoch
+
+        self._obs_seq = getattr(self, "_obs_seq", 0) + 1
+        try:
+            self._epoch = capture_epoch(self._guard_probe(), self._window(), title, self._obs_seq)
+        except Exception:  # noqa: BLE001 - facts that cannot be read are not used to block
+            self._epoch = None
+
+    def _guard(self, action: str) -> None:
+        """Right before an input: the process, window and focus must still be what the screen was read from."""
+        from alice.reflex.guards import validate_epoch
+
+        epoch = getattr(self, "_epoch", None)
+        if epoch is not None:
+            validate_epoch(epoch, self._guard_probe(), action)
+
+    def _live_point(self, item: Item) -> tuple[int, int]:
+        """The click point of `item`, re-read from its live accessibility rect when it moved since the screen was
+        read (#1363: a layout shift must not send the click to whatever now sits at the old spot)."""
+        from alice.reflex.guards import rect_drifted
+
+        x, y = self._point(item)
+        if item.ref is None or not item.source.startswith("ax") or item.rect is None or self._rect is None:
+            return x, y
+        ctx = getattr(self, "ctx", None)
+        el = ((getattr(ctx, "state", None) or {}).get("ui_elems") or {}).get(item.ref) if ctx is not None else None
+        try:
+            r = el.rectangle() if el is not None else None
+            live = (r.left, r.top, r.right, r.bottom) if r is not None else None
+        except Exception:  # noqa: BLE001 - element gone: the guard on the window decides; keep the observed point
+            return x, y
+        left, top, w, h = self._rect
+        seen = (left + item.rect[0] * w, top + item.rect[1] * h, left + item.rect[2] * w, top + item.rect[3] * h)
+        if live and rect_drifted(seen, live):
+            return round((live[0] + live[2]) / 2), round((live[1] + live[3]) / 2)
+        return x, y
 
     def _frac(self, rect: Any) -> tuple[float, float, float, float] | None:
         """Screen pixel (left, top, right, bottom) -> 0-1 relative to the last displayed window."""
@@ -533,6 +603,8 @@ class DesktopObserver:
             raise ValueError(f"{action} needs an element")
         if item is not None and action in ("click", "double_click", "right_click", "type_text", "drag"):
             self._frame(item, action)
+        if action != "wait":
+            self._guard(action)  # stale_target / off_target_window: nothing is sent (#1363)
         pg = _pyautogui()
         self._reset_outcome()  # ui_act writes the verified outcome here; never read a stale one
         if action == "click":
@@ -542,15 +614,15 @@ class DesktopObserver:
             else:
                 pg.click(*self._point(item))
         elif action == "double_click":
-            pg.doubleClick(*self._point(item))
+            pg.doubleClick(*self._live_point(item))
         elif action == "right_click":
-            pg.rightClick(*self._point(item))
+            pg.rightClick(*self._live_point(item))
         elif action == "type_text":
             if item.source.startswith("ax") and item.editable and item.ref is not None:
                 ui_act(self.ctx, item.ref, "set_text", text)
                 self.last_outcome = self._ui_outcome()
             else:
-                pg.click(*self._point(item))
+                pg.click(*self._live_point(item))
                 time.sleep(0.15)
                 type_text(text)
         elif action == "press_key":
@@ -563,8 +635,8 @@ class DesktopObserver:
         elif action == "drag":
             if drop is None:
                 raise ValueError("dragging needs a target element")
-            x, y = self._point(item)
-            tx, ty = self._point(drop)
+            x, y = self._live_point(item)
+            tx, ty = self._live_point(drop)
             pg.moveTo(x, y)
             with mouse_button_held("left"):  # an abort during the drag lifts the left button
                 pg.dragTo(tx, ty, duration=0.5, button="left")
@@ -676,6 +748,7 @@ class DesktopObserver:
 
         if self._rect is None:
             raise RuntimeError("a screenshot must be taken first")
+        self._guard("click_at")
         left, top, w, h = self._rect
         _pyautogui().click(round(left + fx * w), round(top + fy * h))
 
@@ -685,6 +758,7 @@ class DesktopObserver:
 
         if self._rect is None:
             raise RuntimeError("a screenshot must be taken first")
+        self._guard("drag_at")
         left, top, w, h = self._rect
         pg = _pyautogui()
         pg.moveTo(round(left + fx * w), round(top + fy * h))
@@ -701,6 +775,7 @@ class DesktopObserver:
         from alice.tools.computer import press_keys
         from alice.tools.desktop import ui_act
 
+        self._guard("type")
         self._reset_outcome()
         ui_act(self.ctx, element_id, "set_text", text)
         self.last_outcome = self._ui_outcome()
