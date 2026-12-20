@@ -152,7 +152,7 @@ def test_linux_window_list_from_wmctrl(monkeypatch):
 
 def test_visible_windows_caches_and_failures_are_unknown(monkeypatch):
     calls = []
-    monkeypatch.setattr(privacy, "_cache", (0.0, None))
+    monkeypatch.setattr(privacy, "_cache", {"at": -1e9, "wins": None})
     monkeypatch.setattr(privacy.sys, "platform", "linux")
 
     def listing(run=None):

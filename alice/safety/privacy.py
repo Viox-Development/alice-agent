@@ -206,18 +206,17 @@ def _windows_linux(run: Callable[..., Any] = subprocess.run) -> list[WindowInfo]
     return out
 
 
-_cache: tuple[float, list[WindowInfo] | None] = (0.0, None)
+_cache: dict[str, Any] = {"at": -1e9, "wins": None}
 _cache_lock = threading.Lock()
 CACHE_SECONDS = 0.25  # voice frames and the HUD grab often; windows rarely move faster than this
 
 
 def visible_windows(fresh: bool = False) -> list[WindowInfo] | None:
     """Visible top-level windows with their screen rects, or None when this system's list cannot be read."""
-    global _cache
     now = time.monotonic()
     with _cache_lock:
-        if not fresh and now - _cache[0] < CACHE_SECONDS:
-            return _cache[1]
+        if not fresh and now - _cache["at"] < CACHE_SECONDS:
+            return _cache["wins"]
     try:
         if sys.platform == "win32":
             wins = _windows_win32()
@@ -231,7 +230,7 @@ def visible_windows(fresh: bool = False) -> list[WindowInfo] | None:
         log.warning("could not list windows: %s", e)
         wins = None
     with _cache_lock:
-        _cache = (now, wins)
+        _cache.update(at=now, wins=wins)
     return wins
 
 

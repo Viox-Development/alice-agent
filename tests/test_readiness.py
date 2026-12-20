@@ -230,7 +230,7 @@ def test_doctor_row_and_cli(monkeypatch, capsys):
     monkeypatch.setattr(readiness, "_linux_session", lambda: "x11")
     assert doctor.check_computer_use(Cfg(), FakeRouter()).status in ("ok", "warn")
 
-    monkeypatch.setattr(cli, "load_config", lambda: Cfg())
+    monkeypatch.setattr(cli, "load_config", Cfg)
     monkeypatch.setattr(cli, "Router", lambda cfg, max_wait=0: FakeRouter())
     monkeypatch.setattr(readiness, "check_computer_use_readiness",
                         lambda cfg, router=None, platform=None, voice=None: readiness.ReadinessReport(
