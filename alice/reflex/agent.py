@@ -30,6 +30,7 @@ from alice.decider import Box, Choice, DeciderError, Noul, padded_fraction, prep
 from alice.reflex.loop import ReflexResult, login_text, single_click_goal
 from alice.reflex.observers import KEYS, WAIT_SECONDS
 from alice.reflex.verify import needs_gate
+from alice.safety.gate import IRREVERSIBLE_RX
 from alice.safety.killswitch import abortable_sleep, global_kill_switch
 from alice.reflex.perceive import (Item, Screen, changed_crops, changed_places, image_changed, image_key, place,
                                    screen_changes)
@@ -84,11 +85,7 @@ MAX_CONSULTS = 2  # at most this many internal consultations in one reflex call
 DRAW_MIN_AREA = 0.04  # draw_across: if the item is smaller than this share of the window it is not an area (a
 # button), so the area Jev saw is used
 CONSULT_STEPS = 6  # max steps for a step that comes from a consultation
-# Buttons that may be irreversible (only the start of the word is matched, for Turkish suffixes): gönder (send),
-# öde (pay), sil (delete), satın al (buy), onayla (confirm)...
-RISKY_RX = re.compile(r"(?<![\w])(gönder|send|sil|delete|remove|kaldır|satın|buy|purchase|öde|pay|sipariş|order|"
-                      r"checkout|yayınla|publish|post|paylaş|share|kabul|accept|agree|onayla|confirm|abone|"
-                      r"subscribe|uninstall|format|boşalt|empty trash)", re.I)
+RISKY_RX = IRREVERSIBLE_RX  # buttons that may be irreversible: the safety gate's list (#1379)
 MISSING_MIN = 0.7
 VISIBLE_MIN = 0.7
 ZOOM_MIN = 0.4
@@ -190,6 +187,13 @@ def _trace_status(res: ReflexResult) -> str:
 
 
 class ScreenAgent:
+    # The interface's confirmation pill (alice.safety.gate.Asker); None: no one can answer, the gate stops the run.
+    confirm: Any = None
+
+    def _gate(self, choice: str, item: Item | None, a: Any, goal: str, step: int, log: list[str],
+              scr: Screen) -> ReflexResult | None:
+        return _gate_step(self, choice, item, a, goal, step, log, scr)
+
     def __init__(self, observer: Any, decider: Any, text_writer: Callable[[str, str], str] | None = None,
                  translate: Callable[[str], str] | None = None, emit: Callable[[str], None] = lambda s: None,
                  settle: float = 0.4, trace_path: Any = None):
@@ -884,15 +888,16 @@ class ScreenAgent:
             needs_item = choice in ("click", "double_click", "right_click", "type_text", "drag")
             if needs_item and item is None:
                 return ReflexResult("needs_help", step - 1, "no item on screen to select", log, scr.title, scr.location)
-            if choice in ("click", "double_click", "drag") and item is not None and not self.allow_irreversible \
-                    and RISKY_RX.search(item.label):
-                # A step that may be irreversible is not done without the user's explicit request (like jev-mcp's safety
-                # gate; the decision is in code). Solitaire's privacy consent had been accepted through another tool.
-                return ReflexResult("needs_confirmation", step - 1, f"'{item.label[:60]}' may do something irreversible "
-                                    "(sending, paying, deleting, confirming/accepting)", log, scr.title, scr.location)
             if choice in ("click", "double_click", "type_text") and item is not None and login_item(item, goal, en):
                 return ReflexResult("needs_login", step - 1, f"sign-in screen: '{item.label[:60]}' asks for the user's "
                                     "sign-in", log, scr.title, scr.location)
+            # The safety gate (#1379): a step that may be irreversible (send, pay, delete, accept, quit keys, typing
+            # into a password field) is not done without the user's Now on the confirmation pill, unless the user
+            # already explicitly asked for it. The decision is in code: Solitaire's privacy consent had been accepted
+            # through another tool.
+            stopped = self._gate(choice, item, a, goal, step, log, scr)
+            if stopped is not None:
+                return stopped
             drop = _pick(a, "drop", scr.items) if choice == "drag" else None
             # The same action on the same screen a third time: a loop. In Unciv it went back and forth between 'Pick a
             # tech!' and 'Close' for 15 steps; since every click changed the screen, the "screen did not change" guard
@@ -1111,6 +1116,39 @@ def _visual_acted(history: list[str]) -> bool:
 _VISUAL_FAILED = ("drag on screen failed:", "draw across failed:", "click on screen failed:")
 
 
+def _gate_step(agent: "ScreenAgent", choice: str, item: Item | None, a: Any, goal: str, step: int,
+               log: list[str], scr: Screen) -> ReflexResult | None:
+    """One decided step through the safety gate (#1379): None to go on, else the result that stops the run."""
+    if agent.allow_irreversible:
+        return None  # the user explicitly asked for the irreversible step (allow_irreversible)
+    from alice.safety.gate import SafetyGate, confirm, decider_scorer, stopped_text
+
+    if choice in ("click", "double_click", "drag") and item is not None:
+        gate_args = {"label": item.label, "role": item.role, "context": item.context}
+    elif choice == "type_text" and item is not None:
+        gate_args = {"label": item.label, "role": item.role, "context": item.context}
+    elif choice in ("press_key", "hold_key"):
+        try:
+            gate_args = {"keys": str(a["key"].value)}
+        except (KeyError, TypeError, AttributeError):
+            return None
+    else:
+        return None
+    verdict = SafetyGate(decider_scorer(agent.decider, goal)).check(choice, **gate_args)
+    if verdict.allowed:
+        return None
+    answer = confirm(verdict, agent.confirm)
+    if answer.confirmed:
+        log.append(f"{step}. the user confirmed: {verdict.summary()}")
+        return None
+    why = (f"'{item.label[:60]}' may do something irreversible (sending, paying, deleting, confirming/accepting)"
+           if "label" in gate_args and item is not None and verdict.tier == 1 and verdict.category != "credential"
+           else verdict.summary())
+    if answer.answer != "unavailable":
+        why = stopped_text(verdict, answer)
+    return ReflexResult("needs_confirmation", step - 1, why, log, scr.title, scr.location)
+
+
 def for_context(ctx: Any, observer: Any, emit: Callable[[str], None] | None = None,
                 allow_irreversible: bool = False) -> ScreenAgent:
     """The screen agent as the reflex tool runs it, set up the same way for every caller: the agent's tool
@@ -1123,6 +1161,9 @@ def for_context(ctx: Any, observer: Any, emit: Callable[[str], None] | None = No
     agent = ScreenAgent(observer, ctx.decider, make_text_writer(ctx.router), make_translator(ctx.router),
                         emit=emit or ctx.emit, trace_path=alice_home() / "reflex-trace.jsonl")
     agent.allow_irreversible = bool(allow_irreversible)
+    from alice.safety.gate import context_asker
+
+    agent.confirm = context_asker(ctx)  # the confirmation pill of the user's interface (#1379)
     agent.cache = decision_cache  # process-wide: a tool call repeated on the same screen reuses S1's decision (#1359)
     agent.consult = make_consultant(ctx.router)  # when stuck, ask from inside; no full main-model turn
     if ((getattr(ctx.config, "data", None) or {}).get("reflex", {}) or {}).get("plan", True):

@@ -413,6 +413,14 @@ class Computer(Tool):
                             ((x, "x"), (y, "y"), (to_x, "to_x"), (to_y, "to_y")))
         from alice.reflex.verify import needs_gate, outcome_line, unverified, verify_visual
 
+        if action == "key":  # quit / close / permanent-delete combinations wait for the user's Now (#1379)
+            from alice.safety.gate import SafetyGate, confirm, context_asker, stopped_text
+
+            verdict = SafetyGate().check("key", keys=str(keys or ""))
+            if verdict.needs_confirmation:
+                answer = confirm(verdict, context_asker(ctx))
+                if not answer.confirmed:
+                    return ToolResult(stopped_text(verdict, answer), is_error=True)
         gated = needs_gate(action)  # only a mutating action needs proof that it did something
         ctx.state["last_outcome"] = None  # never leave a stale verdict from an earlier action
         before = _screen_signature(monitor) if gated else None

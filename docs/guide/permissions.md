@@ -75,6 +75,20 @@ If no model can answer, the question comes to you. `child_permissions = "user"` 
 you, as before. A child's own `permission_mode` (see the `task` tool) is never more permissive than ALICE's current mode,
 and follows it when you lower it.
 
+## Irreversible screen actions wait for your Now
+
+When ALICE works on the screen, every click, key and typed text passes a safety gate first. Scrolling, reading and
+plain typing go through at once. A step that cannot be taken back stops and shows a confirmation pill: a click on
+**Send**, **Pay**, **Buy**, **Delete**, **Publish**, **Accept** or **Sign out**, keys that close or delete for good
+(Alt+F4, Cmd+Q, Shift+Delete, Ctrl+Shift+Delete), text typed into a password, PIN or card field, and a plain **OK**
+or **Yes** in a dialog about deleting, paying or sending (a quick System One check decides those).
+
+The pill names the step, frames its target on the HUD and counts down from 10 seconds. **Now** does it, **Cancel**
+stops it, and when the countdown runs out the step is cancelled, never done. This holds in every permission mode,
+yolo included; it is skipped only when you yourself asked for the step ("send the message", the reflex tool's
+`allow_irreversible`). Where nobody can answer (a voice turn, a run you started and left), the step is cancelled and
+ALICE tells you what it was about to do.
+
 ## Why auto is the default
 
 Full access is convenient, but a free model that misunderstands and deletes the wrong folder can't be undone; `auto`
