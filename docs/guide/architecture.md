@@ -36,6 +36,14 @@ the `reflex` tool:
 5. On low confidence, a repeated action or being stuck, it first consults the brain briefly with only the goal and
    the screen (at most twice); if that doesn't help, control returns to the brain.
 
+Before any of this, a one-step command that its words fully determine (`scroll down`, `page up`, `next tab`,
+`previous tab`, `close tab`, `volume up`, `open Notepad`, `switch to Chrome`, `what window is active`, and their
+Turkish forms) skips the decision engine: `alice/reflex/instant.py` matches it with a strict grammar and runs it with
+zero model calls. Anything with a second job or a qualifier ("open the report inside Notion and delete row 2") goes
+through the loop as usual; `open` / `switch to` take the fast path only for a real app or an open window. Guide mode
+refuses the acting commands, a dry run only describes them, and `close tab` still stops for confirmation unless the
+user asked for it.
+
 A goal with several parts is first split into short steps (up to eight), each verified on its own. Every step is written to
 `~/.alice/reflex-trace.jsonl`. This is the same idea as Cua's `jev-use` recipe: Jev is not an agent but a decision
 component.

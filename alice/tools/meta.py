@@ -344,8 +344,23 @@ class Reflex(Tool):
             keys: list[str] | None = None, hold_seconds: float | None = None,
             press_first: list[str] | None = None, allow_irreversible: bool = False) -> ToolResult:
         from alice.reflex.agent import for_context, multi_part_goal
+        from alice.reflex.instant import match_instant_command, resolvable, run_instant
         from alice.reflex.observers import BrowserObserver, DesktopObserver
 
+        # Instant-command fast path (#1357): "scroll down", "next tab", "open Notepad" need no decision engine. Only
+        # for a bare desktop goal: fields to fill, keys, text or a URL mean the loop has work to choose.
+        plan = (match_instant_command(goal) if target == "desktop" and not (inputs or text or keys or press_first)
+                else None)
+        if plan is not None and resolvable(plan):
+            state = getattr(ctx, "state", None)
+            mode = (state.get("execution_mode") if isinstance(state, dict) else None) or "drive"
+            res_i = run_instant(plan, title=title, allow_irreversible=allow_irreversible, goal=goal, mode=str(mode))
+            verdict = reflex_verdict({"done": "done", "acted": "acted"}.get(res_i.status, res_i.status))
+            if res_i.status == "refused":
+                verdict = "RESULT: REFUSED by the execution mode; nothing was done on screen."
+            elif res_i.status == "preview":
+                verdict = "RESULT: dry run; nothing was done on screen."
+            return ToolResult(res_i.report() + ("\n" + verdict if verdict else ""), is_error=res_i.status == "error")
         if ctx.decider is None or ctx.router is None:
             raise ToolError("the decision engine is not configured")
         if target == "browser":

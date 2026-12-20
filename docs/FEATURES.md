@@ -49,7 +49,7 @@ Uses a Claude, ChatGPT or other subscription through the CLIProxyAPI proxy that 
 
 ### Reflex (System One)
 
-Fast screen loop: turns the screen into a list of candidates and picks one action per step.
+Fast screen loop: turns the screen into a list of candidates and picks one action per step; one-step commands (scroll, tabs, open, focus) run instantly with no model call.
 
 | | |
 |---|---|
