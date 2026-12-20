@@ -100,6 +100,9 @@ def load_manifest(base: Path | None = None) -> list[Case]:
 
 
 _lock = threading.Lock()
+# On Windows a lock file that its holder is deleting stays "delete pending" for a moment, and creating it then fails
+# with PermissionError instead of FileExistsError (#1448): that is a lock still held, not a permission problem.
+_WINDOWS = os.name == "nt"
 
 
 @contextmanager
@@ -123,6 +126,10 @@ def _locked(base: Path, wait: float = 10.0):
                     pass  # lock vanished or unreadable; try again
                 if time.monotonic() > deadline:
                     raise TimeoutError("the corpus manifest is locked") from None
+                time.sleep(0.05)
+            except PermissionError:
+                if not _WINDOWS or time.monotonic() > deadline:
+                    raise  # a folder we may not write to is a real error, and it is not hidden behind a timeout
                 time.sleep(0.05)
         try:
             yield
