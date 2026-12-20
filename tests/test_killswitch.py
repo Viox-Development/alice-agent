@@ -111,11 +111,24 @@ def test_double_esc_aborts_the_loop_and_releases_the_shift_key(clean_killswitch,
     pg = clean_killswitch
     monkeypatch.setattr(computer_mod, "_pyautogui", lambda: pg)
     ks = killswitch.global_kill_switch
-    done: dict[str, float] = {}
+    # The hold's wait goes through a counting sleep (#1426): whether the loop stops at once is judged by the slices
+    # it starts after the abort, not by wall-clock time, which a busy runner stretches (0.168 s on hosted macOS).
+    slices: list[tuple[bool, float]] = []
+
+    def counting_sleep(secs):
+        slices.append((ks.aborted, secs))
+        time.sleep(secs)
+
+    class Time:
+        def __getattr__(self, name):
+            return getattr(time, name)
+
+    Time.sleep = staticmethod(counting_sleep)
+    monkeypatch.setattr(killswitch, "_REAL_SLEEP", counting_sleep)  # so abortable_sleep slices it like time.sleep
+    monkeypatch.setattr(computer_mod, "time", Time())
 
     def work():
         computer_mod.hold_keys("shift", 10.0)  # Shift held down for 10 s unless something lifts it
-        done["at"] = time.monotonic()
 
     worker = threading.Thread(target=work, daemon=True)
     worker.start()
@@ -129,10 +142,12 @@ def test_double_esc_aborts_the_loop_and_releases_the_shift_key(clean_killswitch,
     time.sleep(0.3)
     assert ks.notify_esc() is True  # 300 ms later the second Esc fires
     assert ks.aborted is True
-    t_abort = time.monotonic()
-    worker.join(timeout=1.0)
+    worker.join(timeout=5.0)
     assert not worker.is_alive(), "the loop kept running after the double Esc"
-    assert done["at"] - t_abort < 0.1, f"the abort took {done['at'] - t_abort:.3f} s"
+    assert slices and all(secs <= 0.02 for _, secs in slices), "the wait was not cut into short slices"
+    # At most the slice that began as the flag was set; the loop checks the flag before every further slice.
+    after = sum(1 for aborted, _ in slices if aborted)
+    assert after <= 1, f"the loop slept {after} more slices after the abort"
     assert pg.called("up", "shift"), "Shift was never released"
     assert killswitch.held_tracker.held_keys == ()
     assert ks.aborted is True  # the flag stays until reset(), so the next loop check still sees it
