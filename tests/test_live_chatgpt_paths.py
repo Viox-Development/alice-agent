@@ -289,13 +289,32 @@ def test_prefetched_session_expires_on_its_own():
     assert any(m.get("type") == "session.update" for m in ws.sent)
 
 
-def test_taken_session_is_not_closed_when_its_timer_fires():
+def test_taken_session_is_not_closed_when_its_timer_fires(monkeypatch):
+    # The expiry timer is captured and fired by hand after the take (#1408): with a real 0.1 s timer the prefetch
+    # thread or the timer could win the race on a slow runner, and the test checked scheduling, not the behaviour.
+    expiries = []
+
+    class Timer:
+        def __init__(self, interval, fn):
+            expiries.append(fn)
+            self.daemon = False
+
+        def start(self):
+            pass
+
+    class Threading:
+        def __getattr__(self, name):
+            return getattr(threading, name)
+
+    Threading.Timer = Timer
+    monkeypatch.setattr(live_chatgpt, "threading", Threading())
     ws = WS([{"type": "session.created"}])
     s = session(ws=ws)
-    s.WARM_MAX = 0.1
     s.prefetch()
+    s._pre["thread"].join(2)  # noqa: SLF001
     assert s._take() == (ws, True)  # noqa: SLF001
-    time.sleep(0.3)
+    assert len(expiries) == 1
+    expiries[0]()  # the warm session's timer fires after it was taken
     assert not ws.closed
 
 
