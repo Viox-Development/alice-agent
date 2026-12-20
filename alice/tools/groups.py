@@ -407,9 +407,7 @@ class LoadTools(Tool):
         servers = mcp_servers(ctx.state.get("tool_names", ()))
         groups_ = all_groups()
         known = set(groups_) | {"mcp:" + s for s in servers}
-        # If a tool name was given, open its group (the model might write the tool name from the list).
-        groups = [group_of(g) or g if g not in known else g for g in groups]
-        groups = ["mcp:" + g if g in servers else g for g in groups]
+        groups = [self._resolve(g, known, servers) for g in groups]
         if any(str(g).strip().lower() in ("all", "*", "hepsi") for g in groups):
             # Opening every group made the tool list several times bigger, bloated the prompt and rewrote the cache
             # from scratch. Let it pick the group it needs.
@@ -435,6 +433,16 @@ class LoadTools(Tool):
                      + "\n".join(json.dumps({"name": s.get("name"), "description": s.get("description"),
                                              "parameters": s.get("parameters")}, ensure_ascii=False) for s in specs))
         return ToolResult(text)
+
+    @staticmethod
+    def _resolve(name: str, known: set[str], servers: set[str]) -> str:
+        """A group name as given, else the group of a tool name (the model may copy a tool name from the list), else
+        an MCP server by its bare name. Built-in names come first: a GitHub MCP server is also called "github", and
+        mapping the bare name to the server hid the built-in github group, code_review included (#1401). The server
+        is still reachable as "mcp:github"."""
+        if name in known:
+            return name
+        return group_of(name) or ("mcp:" + name if name in servers else name)
 
 
 TOOLS: list[Any] = [LoadTools()]

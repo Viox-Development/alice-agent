@@ -181,3 +181,27 @@ def test_tool_groups_all_sends_everything(project):
     agent, seen = make_agent([], project, tool_groups="all")
     agent.run_turn("x")
     assert seen[0] == set(agent.tools)
+
+
+def test_code_review_loads_and_runs_with_a_github_mcp_server_connected(project, monkeypatch):
+    # #1401: a GitHub MCP server is also called "github"; load_tools(["code_review"]) opened the server instead of
+    # the built-in group, so code_review never reached the tool list.
+    from alice.tools.base import Tool, ToolResult
+    from alice.tools.review import CodeReview
+
+    class FakeMCP(Tool):
+        name = "mcp__github__list_issues"
+        description = "fake GitHub MCP tool"
+
+        def run(self, ctx):
+            return ToolResult("issues")
+
+    reviewed = []
+    monkeypatch.setattr(CodeReview, "run", lambda self, ctx, **kw: reviewed.append(kw) or ToolResult("no findings"))
+    agent, seen = make_agent([tool_call("load_tools", {"groups": ["code_review"]}),
+                              tool_call("code_review", {"target": "local"}, cid="c2"), "bitti"], project)
+    agent.tools[FakeMCP.name] = FakeMCP()
+    agent.run_turn("merhaba")
+    assert "code_review" not in seen[0]
+    assert {"code_review", "git", "github"} <= seen[1] and FakeMCP.name not in seen[1]
+    assert reviewed == [{"target": "local"}]

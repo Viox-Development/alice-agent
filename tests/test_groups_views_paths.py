@@ -79,10 +79,42 @@ def test_load_tools_unknown_group_message_is_english(ctx):
 
 
 def test_load_tools_opens_an_mcp_server_by_its_name(ctx):
-    ctx.state["tool_names"] = ["mcp__github__list_issues"]
-    r = groups.LoadTools().run(ctx, groups=["github"])
+    ctx.state["tool_names"] = ["mcp__linear__list_issues"]
+    r = groups.LoadTools().run(ctx, groups=["linear"])
+    assert r.text == "opened: mcp:linear"
+    assert "mcp:linear" in ctx.state["tool_groups"]
+
+
+# A GitHub MCP server shares its name with the built-in "github" group (#1401). The built-in names win; the server
+# stays reachable by its explicit "mcp:github" name.
+GITHUB_MCP = ["mcp__github__list_issues", "mcp__linear__list_issues", "read_file"]
+
+
+@pytest.mark.parametrize("asked", ["github", "code_review", "git"])
+def test_load_tools_built_in_names_win_over_an_mcp_server_of_the_same_name(ctx, asked):
+    ctx.state["tool_names"] = GITHUB_MCP
+    r = groups.LoadTools().run(ctx, groups=[asked])
+    assert ctx.state["tool_groups"] == {"github"}
+    assert "code_review" in r.text and "mcp:github" not in r.text
+
+
+def test_load_tools_explicit_mcp_name_still_opens_the_colliding_server(ctx):
+    ctx.state["tool_names"] = GITHUB_MCP
+    r = groups.LoadTools().run(ctx, groups=["mcp:github"])
     assert r.text == "opened: mcp:github"
-    assert "mcp:github" in ctx.state["tool_groups"]
+    assert ctx.state["tool_groups"] == {"mcp:github"}
+
+
+def test_load_tools_built_in_and_mcp_github_together(ctx):
+    ctx.state["tool_names"] = GITHUB_MCP
+    groups.LoadTools().run(ctx, groups=["code_review", "mcp:github", "linear"])
+    assert ctx.state["tool_groups"] == {"github", "mcp:github", "mcp:linear"}
+
+
+def test_load_tools_built_in_group_without_a_colliding_server(ctx):
+    ctx.state["tool_names"] = ["mcp__linear__list_issues"]
+    groups.LoadTools().run(ctx, groups=["code_review"])
+    assert ctx.state["tool_groups"] == {"github"}
 
 
 # ================================================================== hud views
