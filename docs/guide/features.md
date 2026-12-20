@@ -246,6 +246,10 @@ Rules (`[github]` in `config.toml`):
 - Merging and closing a PR always ask, except in yolo ("always allow" doesn't cover them). It won't merge a draft PR or
   one with a conflict, nor while CI is red or running (`require_checks = false` turns the CI check off; if you
   explicitly ask, it merges past it, with approval). The method is `merge_method` (default `squash`).
+- When CI is red, ALICE gives a short summary instead of the raw logs: each failed job with its link and the lines
+  that matter (the failing tests, or the linter's and type checker's lines, at most four, the rest counted), then
+  cancelled, running and passed checks apart. A check that isn't a GitHub Actions job, or a log GitHub no longer has,
+  is named as such. The lines are quoted from the logs as they are, with tokens masked; no cause is guessed.
 - A commit containing `.env`, a private key file or a line that looks like a key is refused.
 - Merge / delete / close tools of MCP servers (`merge_*`, `delete_*`...) ask in auto mode too.
 - **Undercover mode** (`undercover = "off" | "on" | "auto"`, auto = public repositories only): commits, PRs and
