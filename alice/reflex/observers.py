@@ -321,6 +321,11 @@ class BrowserObserver:
         from alice.modes.policy import guard
 
         guard(getattr(self, "ctx", None), "reflex", action)  # Guide mode: refused before any Playwright input (#1366)
+        from alice.modes.dry_run import intercept
+
+        if intercept(getattr(self, "ctx", None), "reflex", action, target=getattr(item, "label", "") or "",
+                     text=text, keys=keys) is not None:
+            return  # Dry run: recorded, nothing sent (#1374)
         if action not in ("wait", "scroll_down", "scroll_up"):
             self._guard(action)  # stale_target: the page navigated after it was read (#1363)
         page = self.b.page
@@ -477,8 +482,9 @@ class DesktopObserver:
         self.goal = goal or self.goal
         from alice.modes.policy import current_mode
 
-        # Guide mode never brings a window to the front on its own: reading the screen must not steal the focus.
-        if self.title and current_mode(getattr(self, "ctx", None)) != "guide":
+        # Guide mode and a dry run never bring a window to the front on their own: reading the screen must not steal
+        # the focus.
+        if self.title and current_mode(getattr(self, "ctx", None)) not in ("guide", "dry_run"):
             try:
                 focus_window(self.title)  # the image is taken from the foreground window
             except WindowNotFound:
@@ -680,6 +686,11 @@ class DesktopObserver:
         from alice.tools.desktop import ui_act
 
         guard(getattr(self, "ctx", None), "reflex", action)  # Guide mode: refused before any input API (#1366)
+        from alice.modes.dry_run import intercept
+
+        if intercept(getattr(self, "ctx", None), "reflex", action, target=getattr(item, "label", "") or "",
+                     text=text, keys=keys) is not None:
+            return  # Dry run: recorded, no input API called (#1374)
         if action in ("click", "double_click", "right_click", "type_text", "drag") and item is None:
             raise ValueError(f"{action} needs an element")
         if item is not None and action in ("click", "double_click", "right_click", "type_text", "drag"):

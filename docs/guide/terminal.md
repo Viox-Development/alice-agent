@@ -39,7 +39,11 @@ single word as a message, use `alice -p "word"`.
 alice reflex "open the Settings page and switch to the Privacy tab" --target browser --url https://github.com
 alice reflex "press the Save button" --target desktop --title "Notepad"
 alice reflex "search for the weather" --target browser --url https://duckduckgo.com --input "search=ankara weather"
+alice reflex "press the Save button" --target desktop --title "Notepad" --dry-run   # only show the plan
 ```
+
+`--dry-run` plans the steps and prints them without clicking or typing anything. Set `ALICE_DRY_RUN=1` to make that the
+default for scripts; then `--live` is needed to act.
 
 `--target browser` first connects to your open browser (it must be running with `--remote-debugging-port=9222`).
 Opening a separate window when that fails is off by default; to allow it, add `browser_allow_separate = true` to the

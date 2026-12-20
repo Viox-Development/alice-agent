@@ -65,6 +65,14 @@ and `computer`, `ui_act`, `browser`, `computer_task`, `reflex` and the reflex ob
 any input API. Only observation and guidance (`point`, `highlight`, `say`, ...) pass; a refused call returns a
 `guide_mode_refusal` error that is never retried, and reading the screen never brings a window to the front.
 
+A dry run (`execution_mode = dry_run`, or the reflex tool's `dry_run=true` when the user wants to see the plan first)
+plans the real acting steps but sends nothing (`alice/modes/dry_run.py`). The same tools record each step at the same
+boundary, right before any mouse, keyboard, UI Automation or Playwright call, into a `PreviewPlan`, and the HUD shows
+where each click or typed text would land; any other call that would write, run or send is recorded by the tool
+dispatcher instead of run. The reflex loop decides one step for each part of the goal on the current screen (a part
+whose target only appears after an earlier step is listed as not planned from this screen), and the chat shows the
+steps with **Run live** and **Cancel**: Run live runs the same goal for real.
+
 A goal with several parts is first split into short steps (up to eight), each verified on its own. Every step is written to
 `~/.alice/reflex-trace.jsonl`. This is the same idea as Cua's `jev-use` recipe: Jev is not an agent but a decision
 component.
@@ -72,6 +80,8 @@ component.
 `alice reflex "goal"` runs the same screen agent from the command line, set up the same way as the tool, so you can
 try a goal without a chat: `--target browser --url ...` or `--target desktop --title ...`, `--input field=text` for
 fields to fill, and `--allow-irreversible` to let it press send, pay or delete (without it, it stops at such a button).
+`--dry-run` only prints the planned steps and clicks or types nothing; with `ALICE_DRY_RUN=1` in the environment,
+scripts preview by default and act only with `--live`.
 
 ### Feature flags and rollback
 

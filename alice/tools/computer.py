@@ -422,6 +422,17 @@ class Computer(Tool):
         from alice.modes.policy import guard
 
         guard(ctx, "computer", action)  # Guide mode: no mouse or keyboard input at all (#1366)
+        from alice.modes.dry_run import intercept
+
+        point = None
+        if x is not None and y is not None and action not in ("screenshot", "cursor_position", "wait"):
+            try:
+                point = tuple(round(v) for v in to_real(ctx, as_number(x, "x"), as_number(y, "y")))
+            except (ToolError, KeyError, TypeError, ValueError):
+                point = None
+        previewed = intercept(ctx, "computer", action, text=str(text or ""), keys=str(keys or ""), point=point)
+        if previewed is not None:  # Dry run: recorded and shown on the HUD, nothing sent (#1374)
+            return ToolResult(previewed)
         monitor = as_number(1 if monitor is None else monitor, "monitor", int)
         if monitor < 0:
             raise ToolError(f"monitor must be 0 or positive, got {monitor}")
@@ -534,6 +545,12 @@ class ComputerTask(Tool):
         from alice.modes.policy import guard
 
         guard(ctx, "computer_task", "run")  # a screen agent that acts: never in Guide mode (#1366)
+        from alice.modes.dry_run import intercept
+
+        previewed = intercept(ctx, "computer_task", "run", target=goal,
+                              note="the slow screen agent cannot plan without acting; use reflex for a step preview")
+        if previewed is not None:
+            return ToolResult(previewed)
 
         if ctx.router is None:
             raise ToolError("no model router")

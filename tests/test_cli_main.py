@@ -433,7 +433,8 @@ def test_main_reflex_parses_arguments(monkeypatch):
     assert cli.main(["reflex", "giriş yap", "--target", "desktop", "--title", "Not", "--input", "kullanici=jev",
                      "--input", "sifre=x=y", "--max-steps", "5", "--close"]) == 0
     assert got == {"goal": "giriş yap", "target": "desktop", "url": None, "title": "Not",
-                   "input": ["kullanici=jev", "sifre=x=y"], "max_steps": 5, "close": True, "allow_irreversible": False}
+                   "input": ["kullanici=jev", "sifre=x=y"], "max_steps": 5, "close": True, "allow_irreversible": False,
+                   "dry_run": False, "live": False}
 
 
 class _FakeAgent:
