@@ -181,7 +181,7 @@ def test_silero_finds_its_model_without_importing_faster_whisper(monkeypatch, tm
         def __init__(self, path, providers=None, sess_options=None):
             opened.append(path)
 
-    fake_ort = types.SimpleNamespace(SessionOptions=lambda: types.SimpleNamespace(), InferenceSession=Session)
+    fake_ort = types.SimpleNamespace(SessionOptions=types.SimpleNamespace, InferenceSession=Session)
     monkeypatch.setitem(sys.modules, "onnxruntime", fake_ort)
     listen.SileroVAD()
     assert opened == [str(pkg / "assets" / "silero_vad_v6.onnx")]
