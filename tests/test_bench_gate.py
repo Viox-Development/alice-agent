@@ -110,5 +110,7 @@ def test_workflow_runs_the_gate_on_computer_use_paths():
 
 
 def test_calibration_is_positive_and_stable_enough():
-    a, b = gate.calibrate(2), gate.calibrate(2)
-    assert a > 0 and b > 0 and max(a, b) / min(a, b) < 3
+    # Best of 5, and a loose bound: the other xdist workers take the CPU at random moments (#1430). The perf gate
+    # itself calibrates in a job of its own.
+    a, b = gate.calibrate(5), gate.calibrate(5)
+    assert a > 0 and b > 0 and max(a, b) / min(a, b) < 10
