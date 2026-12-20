@@ -462,10 +462,11 @@ def test_git_kurulumu_acilisi_bekletmez(repos, monkeypatch):
     import time as _t
 
     clone, _origin = repos
-    gate, started = threading.Event(), []
+    gate, started, entered = threading.Event(), [], threading.Event()
 
     def slow_run(cmd, **kw):
         started.append(cmd)
+        entered.set()
         gate.wait(10)
 
     monkeypatch.setattr(updater, "WINDOWS", True)
@@ -477,9 +478,12 @@ def test_git_kurulumu_acilisi_bekletmez(repos, monkeypatch):
     t0 = _t.monotonic()
     info = updater.check(make_config({"brain": ["a:m"]}))
     assert _t.monotonic() - t0 < 3 and "installing in the background" in info.error
-    assert updater.ensure_git() is None and len(started) == 1  # a second install is not started
-    gate.set()
-    updater._git_install.join(5)
+    try:
+        assert entered.wait(5), "installer thread did not start"
+        assert updater.ensure_git() is None and len(started) == 1  # a second install is not started
+    finally:
+        gate.set()
+        updater._git_install.join(5)
     assert not updater.git_installing()
 
 
