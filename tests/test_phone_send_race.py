@@ -143,3 +143,23 @@ let p = send(); await settle(); answers[0]({ ok: false, error: "no" }); await p;
 p = send(); await settle(); answers[1]({ ok: true }); await p;
 """)
     assert len(out["posts"]) == 2 and out["left"] == ""
+
+
+@needs_node
+def test_concurrent_sends_enter_outbox_in_submission_order(tmp_path):
+    out = _run(tmp_path, """
+let seq = 0;
+const seen = [];
+const origAdd = AliceBackend.outbox.add;
+AliceBackend.outbox.reserve = () => ++seq;
+AliceBackend.outbox.add = async (it) => { seen.push([it.id, it.seq, it.text]); return origAdd(it); };
+ta.value = "first";
+const p1 = send();
+ta.value = "second";
+const p2 = send();
+await settle();
+answers[1]({ ok: false, unreachable: true }); await p2;
+answers[0]({ ok: false, unreachable: true }); await p1;
+out.seen = seen;
+""")
+    assert out["seen"] == [["2", 2, "second"], ["1", 1, "first"]]

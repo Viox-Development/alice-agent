@@ -369,6 +369,7 @@ AliceBackend.onChange(() => { if (es) es.close(); connect(); });
 function setSid(sid) {
   const changed = S.sid !== (sid || "");
   S.sid = sid || "";
+  if (S.sid) S.draftId = "";
   if (changed) wfReset();  // another chat has other workflows
   if (changed && S.sid) refreshOwnState();  // and its own model and mode
   try { localStorage.setItem(AliceBackend.sidKey || "alice.sid", S.sid); } catch (e) { /* gizli sekme */ }
@@ -1048,6 +1049,12 @@ async function send() {
     if (cloud && (images.length || files.length)) return toast(_("Only text can be sent to the cloud for now"));
     // The outbox (backend.js) keeps a text message that couldn't go out; earlier ones waiting there go first.
     const OB = !images.length && !files.length ? AB.outbox : null;
+    const seq = OB && OB.reserve ? await OB.reserve() : undefined;
+    let draftId = "";
+    if (!sid && OB) {
+      if (!S.draftId) S.draftId = "d-" + (seq || 0) + "-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+      draftId = S.draftId;
+    }
     const waiting = OB ? (await OB.list()).filter((i) => !i.failed).length : 0;
     const mid = AB.newId ? AB.newId() : undefined;
     let r = waiting ? { unreachable: true } : null;
@@ -1061,7 +1068,7 @@ async function send() {
     // A message sent while working is passed to the work (ALICE sees it at the next step); it doesn't wait for the end.
     if (!r) r = await api("/api/send", { text, images, files, sid, client_message_id: mid });
     if (r && r.unreachable && OB && mid) {
-      try { await OB.add({ id: mid, sid, text }); }
+      try { await OB.add({ id: mid, sid, draftId, text, seq }); }
       catch (e) { toast(_("Could not save this message on the phone; the draft was kept")); return; }
       if (waiting) OB.kick();
       else toast(_("Queued: it goes out when the connection is back"));
