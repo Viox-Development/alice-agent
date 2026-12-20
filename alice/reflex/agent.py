@@ -33,6 +33,7 @@ from alice.reflex.verify import needs_gate
 from alice.safety.killswitch import abortable_sleep, global_kill_switch
 from alice.reflex.perceive import (Item, Screen, changed_crops, changed_places, image_changed, image_key, place,
                                    screen_changes)
+from alice.reflex.recovery import FailureKind, RecoveryLadder, classify, stuck_report
 from alice.reflex.router import ActionRouter, DecisionCache, decision_cache
 from alice.telemetry.clocks import SixClocksTracker, estimate_text_tokens, exception_status
 
@@ -184,7 +185,7 @@ def _trace_status(res: ReflexResult) -> str:
         return "needs_confirmation"
     if s in ("acted", "likely_done", "unverified"):
         return "unverified"
-    if s in ("stopped", "aborted"):
+    if s in ("stopped", "aborted", "refused"):
         return "stopped"
     return "failed"  # error, needs_help, max_steps
 
@@ -226,6 +227,9 @@ class ScreenAgent:
         self.cache: DecisionCache | None = DecisionCache()  # for_context shares the process-wide one
         self.execution_mode = getattr(self, "execution_mode", "drive")
         self.tiers: list[str] = []  # the tier of each decision step in the last run (for traces and tests)
+        # The active execution mode (drive / guide / dry_run / background); the recovery ladder only escalates to the
+        # keyboard or a real click where the mode allows it (#1364).
+        self.ladder: RecoveryLadder | None = None
 
     # ------------------------------------------------------------------ helpers
     def _english(self, goal: str) -> str:
@@ -597,6 +601,12 @@ class ScreenAgent:
         last_key: str | None = None
         escalated_here = False  # one free escalation to vision when S1 cannot find the target in the list
         self.tiers = []
+        # Recovery ladder (#1364): what to do instead of repeating a failed move. pending_move describes the last
+        # gated action (kind, ref/label of its item, text) so its outcome can be classified on the next screen.
+        ladder = RecoveryLadder(can_escalate=self.execution_mode not in ("guide", "background", "dry_run"),
+                                can_consult=self.consult is not None)
+        self.ladder = ladder
+        pending_move: tuple[str, Any, str, str] | None = None
         for step in range(1, max_steps + 1):
             if global_kill_switch.aborted:  # double Esc while the previous step ran (#1378)
                 return self._aborted_result(step - 1, log, "screen loop")
@@ -656,6 +666,17 @@ class ScreenAgent:
                     history[-1] += f" ({outcome.status})"
                     log[-1] += f" ({outcome.status}: {outcome.evidence})"
                 pending_mutating, pending_outcome = False, None
+                if pending_move is not None and outcome is not None:
+                    rec = self._recover(pending_move, outcome, changed, scr, ladder, goal, step, log, history)
+                    pending_move = None
+                    if isinstance(rec, ReflexResult):
+                        return rec
+                    if rec is not None:  # the move was delivered again another way: judge it on the next screen
+                        pending_mutating, pending_outcome, pending_move = True, rec[0], rec[1]
+                        last_sig, prev_items, prev_image = sig, scr.items, scr.image
+                        if self._settle_after_action():
+                            return self._aborted_result(step, log, "screen loop")
+                        continue
                 if step_row is not None:
                     step_row["verify_ms"] = round((time.monotonic() - t_verify) * 1000, 2)
                     step_row["changed"] = changed
@@ -929,10 +950,29 @@ class ScreenAgent:
                     step_row["act_ms"] = round((time.monotonic() - t_act) * 1000, 2)
                 pending_outcome = self._observer_outcome()
                 pending_mutating = needs_gate(choice)
+                pending_move = ((choice, item.ref if item.ref is not None else item.describe(False), text,
+                                 item.describe(False)) if pending_mutating and needs_item and item is not None else None)
             except Exception as e:  # noqa: BLE001
                 log.append(f"{step}. {choice} -> ERROR {e}")
                 history.append(f"{choice} failed: {str(e)[:120]}")
-                pending_mutating, pending_outcome = False, None
+                pending_mutating, pending_outcome, pending_move = False, None, None
+                if last_key is not None and self.cache is not None:
+                    self.cache.invalidate(last_key)  # a decision whose action raised is decided again, not replayed
+                kind = classify(error=e)
+                if kind is not None and kind is not FailureKind.FAILED:
+                    target = item.describe(False) if needs_item and item else ""
+                    rung = ladder.next((choice, target), kind, str(e)[:160])
+                    log[-1] += f" (recovery: {rung.rung})"
+                    if rung.stop:
+                        return ReflexResult(rung.status or "needs_help", step - 1,
+                                            stuck_report(goal, scr.title, choice, target, kind, str(e)[:160])
+                                            if rung.status != "refused" else rung.reason, log, scr.title, scr.location)
+                    if kind in (FailureKind.STALE_TARGET, FailureKind.OFF_TARGET):
+                        # Nothing was sent: re-read the screen without charging the repeat counter.
+                        history.pop()
+                        log.append(f"{step}. recovery: the target moved ({kind.value}); reading the screen again")
+                        last_sig = ""
+                        continue
                 if abortable_sleep(self.settle, time.sleep, time.monotonic):
                     return self._aborted_result(step, log, "screen loop")
                 continue
@@ -978,6 +1018,56 @@ class ScreenAgent:
             if out is not None:
                 return bool(global_kill_switch.aborted)
         return abortable_sleep(self.settle, time.sleep, time.monotonic)
+
+    def _recover(self, move: tuple[str, Any, str, str], outcome: Any, changed: bool, scr: Screen,
+                 ladder: RecoveryLadder, goal: str, step: int, log: list[str], history: list[str]) -> Any:
+        """Climb the recovery ladder for a gated move that did not verify (#1364). Returns a ReflexResult to stop
+        with, (outcome, move) after delivering the move again another way (escalation), or None to go on (re-read:
+        the next decision is made on the fresh screen)."""
+        choice, ref, text, label = move
+        now = next((i.value for i in scr.items if ref is not None and i.ref == ref), None)
+        # Dirty state: the new text landed after text that was already in the field ('99' + '12*34=' -> '9912*34=').
+        # The screen changed, so the change alone would count as verified; the field's own value says otherwise.
+        dirty = (choice == "type_text" and bool(text.strip()) and now is not None and now.strip() != text.strip()
+                 and now.strip().endswith(text.strip()))
+        if outcome.verified and not dirty:
+            ladder.reset((choice, label))
+            return None
+        kind = FailureKind.DIRTY_STATE if dirty else classify(outcome=outcome, changed=changed)
+        if kind is None:
+            return None
+        rung = ladder.next((choice, label), kind, outcome.evidence if not dirty else f"the field reads '{now}'")
+        log.append(f"{step}. recovery: {rung.rung} ({kind.value})")
+        if rung.rung == "escalate":
+            escalate = getattr(self.obs, "act_escalated", None)
+            item = next((i for i in scr.items if ref is not None and i.ref == ref), None)
+            if callable(escalate) and item is not None:
+                try:
+                    self._mark_action()
+                    escalate(choice, item, text)
+                except Exception as e:  # noqa: BLE001 - the fallback failed too: the next rung decides
+                    log.append(f"{step}. recovery: escalation failed: {e}")
+                    return None if not dirty else self._stuck(goal, scr, choice, label, kind, str(e), step, log)
+                if choice == "type_text":
+                    history.append(f"recovery: selected all and typed '{text[:40]}' into {label}")
+                else:
+                    history.append(f"recovery: {choice} delivered directly on {label}")
+                log.append(f"{step}. {history[-1]}")
+                return self._observer_outcome(), move
+            rung = ladder.next((choice, label), kind, outcome.evidence)  # no way to escalate here: next rung
+            log.append(f"{step}. recovery: {rung.rung} ({kind.value})")
+        if dirty:
+            # Never go on (or say done) on top of a field holding the wrong text.
+            return self._stuck(goal, scr, choice, label, kind, f"the field reads '{now}', expected '{text}'", step, log)
+        # reread / consult / stop for a move that did nothing: the repeat guard below stops it on the second try
+        # with the evidence, and the consult loop hands that to System Two.
+        return None
+
+    @staticmethod
+    def _stuck(goal: str, scr: Screen, choice: str, label: str, kind: FailureKind, evidence: str, step: int,
+               log: list[str]) -> ReflexResult:
+        return ReflexResult("needs_help", step - 1, stuck_report(goal, scr.title, choice, label, kind, evidence), log,
+                            scr.title, scr.location)
 
     def _observer_outcome(self) -> Any:
         """The ActionOutcome the observer verified itself (UIA read-back, DOM value, URL change); None if it gave none."""
@@ -1124,6 +1214,8 @@ def for_context(ctx: Any, observer: Any, emit: Callable[[str], None] | None = No
                         emit=emit or ctx.emit, trace_path=alice_home() / "reflex-trace.jsonl")
     agent.allow_irreversible = bool(allow_irreversible)
     agent.cache = decision_cache  # process-wide: a tool call repeated on the same screen reuses S1's decision (#1359)
+    state = getattr(ctx, "state", None)
+    agent.execution_mode = str((state.get("execution_mode") if isinstance(state, dict) else None) or "drive")
     agent.consult = make_consultant(ctx.router)  # when stuck, ask from inside; no full main-model turn
     if ((getattr(ctx.config, "data", None) or {}).get("reflex", {}) or {}).get("plan", True):
         agent.plan = make_planner(ctx.router)  # multi-part goals: split into steps, verify each

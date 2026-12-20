@@ -61,6 +61,8 @@ class FixtureApp:
 
     rows: int = 30
     drop_typing: bool = False  # fault: text input is accepted by the OS but the app never shows it
+    append_typing: bool = False  # fault: setting the field's value appends to what is there (no replace)
+    selected: bool = False  # the field's text is selected (select all): the next typed text replaces it
     query: str = ""
     result: str = ""
     deleted: bool = False
@@ -119,18 +121,22 @@ class FixtureApp:
             raise ValueError(f"'{element_id}' is not editable")
         self.focus = SEARCH_FIELD
         if not self.drop_typing:
-            self.query = text
+            self.query = self.query + text if self.append_typing else text
+        self.selected = False
 
     def type_keys(self, text: str) -> None:
         self.events.append(("type_keys", self.focus, text))
         if self.focus == SEARCH_FIELD and not self.drop_typing:
-            self.query += text
+            self.query = text if self.selected else self.query + text
+        self.selected = False
 
     def press(self, key: str) -> None:
         k = key.strip().lower()
         self.events.append(("press", self.focus, k))
         if k == "enter" and self.focus == SEARCH_FIELD:
             self.result = result_text(self.query)
+        elif k in ("ctrl+a", "command+a") and self.focus == SEARCH_FIELD:
+            self.selected = True
         elif k in ("ctrl+a+backspace", "escape") and self.focus == SEARCH_FIELD:
             self.query = ""
         elif k == "backspace" and self.focus == SEARCH_FIELD:
@@ -196,6 +202,18 @@ class FixtureObserver:
             pass  # nothing in the app reacts to these
         else:
             raise ValueError(f"unknown action: {action}")
+
+    def act_escalated(self, action: str, item: Item, text: str = "") -> None:
+        """Recovery ladder fallback (#1364), as `DesktopObserver` does it: click, select all, type, read back."""
+        self.last_outcome = None
+        self.app.click(str(item.ref))
+        if action != "type_text":
+            return
+        before = self.app.query
+        self.app.press("ctrl+a")
+        self.app.type_keys(text)
+        self.last_outcome = verify_text("type_text", expected=text, read_back=self.app.query, before=before,
+                                        field=SEARCH_FIELD)
 
     # Element-level verbs (Observer protocol, as `DesktopObserver` has them)
     def click(self, element_id: str) -> None:
