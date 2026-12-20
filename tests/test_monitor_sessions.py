@@ -420,13 +420,17 @@ def test_detached_session_with_unfinished_todos_is_not_marked_done(monkeypatch, 
     """#1349: a background session whose turn ends with unfinished todos is marked 'unfinished', not 'done'."""
     from alice import session as sess
 
-    state = _app(monkeypatch, workdir, lambda self, prompt, images=None, max_steps=None: "Partial progress report.")
+    def fake_turn(self, prompt, images=None, max_steps=None):
+        # The turn itself leaves the unfinished todo, as a real agent does (#1418): written from the test after
+        # api.start, it raced the turn, which could end and be judged before the todos existed.
+        self.ctx.state["todos"] = [{"content": "Fix #1336", "status": "pending"}]
+        return "Partial progress report."
+
+    state = _app(monkeypatch, workdir, fake_turn)
     try:
         api = state.chat.ctx.state["sessions"]
         sid, _ = api.start("big job", "Issues", fork=False)
-        chat = state.find_chat(sid)
-        assert chat is not None
-        chat.ctx.state["todos"] = [{"content": "Fix #1336", "status": "pending"}]
+        assert state.find_chat(sid) is not None
         assert _wait(lambda: _idle(state, sid))
         assert ((sess.load_meta().get(sid) or {}).get("task") or {}).get("outcome") == "unfinished"
         assert "unfinished" in api.state_of(sid).lower()
