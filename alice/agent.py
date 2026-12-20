@@ -1501,7 +1501,7 @@ class Agent:
             return ""  # it is asking the user a question: waiting is right
         todos = self.ctx.state.get("todos") or []
         left = [t.get("content", "") for t in todos if isinstance(t, dict) and t.get("status") != "done"]
-        if "todo_write" in used and left:
+        if left:
             return (NUDGE_PREFIX + "There are unfinished steps in the todo list: " + "; ".join(left[:6]) + ". If nothing "
                     "is needed from the user, carry on with the tools from where you left off. If it is really done, "
                     "update the list and report the result; if you got stuck, say plainly why. Write in the user's language.")

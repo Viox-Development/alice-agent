@@ -1159,6 +1159,8 @@ OUTCOME_TEXT = {  # how a task's turn ended, as the session tool and the parent 
     "error": "stopped on an error (no model could answer), the work is not done",
     "stopped": "stopped by hand",
     "limit": "stopped at a short usage limit; it continues by itself when the limit resets",
+    "unfinished": "stopped with unfinished steps, the work is not done (action=message resumes it)",
+    "needs_user": "waiting for user input (action=message answers it)",
 }
 # "limit" kept with no resume planned: its wait was cancelled (the card's Cancel) or its plan lost, so nothing will
 # continue it; saying "continues by itself" left such a task waiting forever and unstoppable (#1272).
@@ -3927,7 +3929,20 @@ class AppState:
                 if note:
                     chat.ui.info(note, "warn")
                 chat.last_final = agent.run_turn(prompt, images=images or None) or ""
-                chat.outcome = agent.halt_reason or ("stopped" if agent.cancel.is_set() else "done")
+                if agent.halt_reason:
+                    chat.outcome = agent.halt_reason
+                elif agent.cancel.is_set():
+                    chat.outcome = "stopped"
+                elif chat.ctx.state.get("report_to"):
+                    todos = chat.ctx.state.get("todos") or []
+                    if any(isinstance(t, dict) and t.get("status") != "done" for t in todos):
+                        chat.outcome = "unfinished"
+                    elif (chat.last_final or "").strip().endswith("?"):
+                        chat.outcome = "needs_user"
+                    else:
+                        chat.outcome = "done"
+                else:
+                    chat.outcome = "done"
                 if prompt != text:  # for custom commands, display what the user actually typed (not injected text)
                     for m in agent.messages[start:]:
                         if m.get("role") == "user" and not m.get("_image") and not m.get("_steer"):
