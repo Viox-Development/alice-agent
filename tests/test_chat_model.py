@@ -250,6 +250,15 @@ def test_a_model_whose_key_is_gone_or_whose_server_is_down_is_unavailable(cfg, m
     assert view.chain("brain") == ["k:x"]
 
 
+def _saved_settings(sid):
+    """The settings in a task's saved file, read once they are there (#1433). Waiting only for the file was not
+    enough: the task's turn saves it again at every step, and on Windows a read that lands while a save replaces the
+    file fails, so load_extra gives {} for that moment. The value returned is the read that had them."""
+    reads: list[dict] = []
+    assert _wait(lambda: "settings" in (reads.append(sess.load_extra(sid)) or reads[-1]))
+    return reads[-1]["settings"]
+
+
 def test_a_task_gets_its_chats_model(app):
     from alice import subagents
 
@@ -257,10 +266,8 @@ def test_a_task_gets_its_chats_model(app):
     st.chat.router.role_overrides["brain"] = ["b:chat"]
     sid, err = st.chat.ctx.state["sessions"].start("iş", "İş", False, subagents.Options())
     assert not err
-    assert _wait(lambda: (sess.sessions_dir() / f"{sid}.json").exists())
-    assert sess.load_extra(sid)["settings"]["model"] == ["b:chat"]
+    assert _saved_settings(sid)["model"] == ["b:chat"]
     # a model given for the task wins
     sid2, err = st.chat.ctx.state["sessions"].start("iş", "İş 2", False, subagents.Options(model="a:given"))
     assert not err
-    assert _wait(lambda: (sess.sessions_dir() / f"{sid2}.json").exists())
-    assert sess.load_extra(sid2)["settings"]["model"] == ["a:given"]
+    assert _saved_settings(sid2)["model"] == ["a:given"]
