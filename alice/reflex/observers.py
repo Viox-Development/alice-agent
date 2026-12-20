@@ -318,6 +318,9 @@ class BrowserObserver:
 
     def act(self, action: str, item: Item | None = None, text: str = "", keys: str = "",
             drop: Item | None = None) -> None:
+        from alice.modes.policy import guard
+
+        guard(getattr(self, "ctx", None), "reflex", action)  # Guide mode: refused before any Playwright input (#1366)
         if action not in ("wait", "scroll_down", "scroll_up"):
             self._guard(action)  # stale_target: the page navigated after it was read (#1363)
         page = self.b.page
@@ -472,7 +475,10 @@ class DesktopObserver:
         from alice.tools.desktop import WindowNotFound, collect_ui_elements, focus_window
 
         self.goal = goal or self.goal
-        if self.title:
+        from alice.modes.policy import current_mode
+
+        # Guide mode never brings a window to the front on its own: reading the screen must not steal the focus.
+        if self.title and current_mode(getattr(self, "ctx", None)) != "guide":
             try:
                 focus_window(self.title)  # the image is taken from the foreground window
             except WindowNotFound:
@@ -659,10 +665,12 @@ class DesktopObserver:
 
     def act(self, action: str, item: Item | None = None, text: str = "", keys: str = "",
             drop: Item | None = None) -> None:
+        from alice.modes.policy import guard
         from alice.safety.killswitch import abortable_sleep, mouse_button_held
         from alice.tools.computer import _pyautogui, press_keys_game, type_text
         from alice.tools.desktop import ui_act
 
+        guard(getattr(self, "ctx", None), "reflex", action)  # Guide mode: refused before any input API (#1366)
         if action in ("click", "double_click", "right_click", "type_text", "drag") and item is None:
             raise ValueError(f"{action} needs an element")
         if item is not None and action in ("click", "double_click", "right_click", "type_text", "drag"):

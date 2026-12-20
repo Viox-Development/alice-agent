@@ -343,6 +343,7 @@ class Reflex(Tool):
             inputs: dict[str, str] | None = None, notes: str = "", max_steps: int = 20, text: str = "",
             keys: list[str] | None = None, hold_seconds: float | None = None,
             press_first: list[str] | None = None, allow_irreversible: bool = False) -> ToolResult:
+        from alice.modes.policy import guard
         from alice.reflex.agent import for_context, multi_part_goal
         from alice.reflex.instant import match_instant_command, resolvable, run_instant
         from alice.reflex.observers import BrowserObserver, DesktopObserver
@@ -361,6 +362,8 @@ class Reflex(Tool):
             elif res_i.status == "preview":
                 verdict = "RESULT: dry run; nothing was done on screen."
             return ToolResult(res_i.report() + ("\n" + verdict if verdict else ""), is_error=res_i.status == "error")
+        # Anything past the fast path acts on the screen through the loop: never in Guide mode (#1366).
+        guard(ctx, "reflex", "run")
         if ctx.decider is None or ctx.router is None:
             raise ToolError("the decision engine is not configured")
         if target == "browser":

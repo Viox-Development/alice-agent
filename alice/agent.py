@@ -2055,6 +2055,24 @@ class Agent:
         self.ui.tool_end(call["id"], tool.name, result)
         return self._fence(tool, result)
 
+    def _mode_refusal(self, tool: Tool, args: dict[str, Any]) -> ToolResult | None:
+        """Guide mode (#1366): a call that would change the computer, its files or the outside world is refused
+        here, before the tool runs at all. The computer-use tools check their verb again themselves."""
+        from alice.modes.policy import ModePolicy, ModeRefusalError
+
+        policy = ModePolicy.of(self.ctx)
+        if not policy.guide:
+            return None
+        try:
+            risk = tool.risk_for(args)
+        except Exception:  # noqa: BLE001 - unknown risk: treat as the tool's declared one
+            risk = tool.risk
+        try:
+            policy.check_tool(tool.name, risk, str(args.get("action") or ""))
+        except ModeRefusalError as e:
+            return ToolResult(str(e), is_error=True)
+        return None
+
     def _note_read(self, tool: Tool, args: dict[str, Any], result: ToolResult) -> None:
         """Register a magic doc that was read (# MAGIC DOC:). Called on the sequential, parallel and early-start paths
         alike: since read_file is parallel-safe it mostly goes through those, and the doc was never registered."""
@@ -2114,6 +2132,9 @@ class Agent:
         actionlog.log(tool.name, summary, outcome, args, detail)
 
     def _run_tool(self, tool: Tool, args: dict[str, Any]) -> ToolResult:
+        refused = self._mode_refusal(tool, args)
+        if refused is not None:
+            return refused
         # Tools run in this thread (Playwright and UI Automation objects are bound to their thread). When stopped,
         # stop() kills the commands the tools started, so a waiting tool returns right away too.
         if not self._take_desktop(tool):

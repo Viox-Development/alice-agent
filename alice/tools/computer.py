@@ -405,6 +405,9 @@ class Computer(Tool):
             to_x: float | None = None, to_y: float | None = None, text: str | None = None,
             keys: str | None = None, amount: int = -5, seconds: float = 1.0, grid: bool = False,
             monitor: int = 1, screenshot_after: bool = False) -> ToolResult:
+        from alice.modes.policy import guard
+
+        guard(ctx, "computer", action)  # Guide mode: no mouse or keyboard input at all (#1366)
         monitor = as_number(1 if monitor is None else monitor, "monitor", int)
         if monitor < 0:
             raise ToolError(f"monitor must be 0 or positive, got {monitor}")
@@ -514,6 +517,9 @@ class ComputerTask(Tool):
 
     def run(self, ctx: ToolContext, goal: str, max_steps: int = 30, monitor: int = 0) -> ToolResult:
         from alice.computer_agent import ComputerAgent, Screen, router_asker
+        from alice.modes.policy import guard
+
+        guard(ctx, "computer_task", "run")  # a screen agent that acts: never in Guide mode (#1366)
 
         if ctx.router is None:
             raise ToolError("no model router")

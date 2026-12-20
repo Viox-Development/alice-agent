@@ -849,8 +849,11 @@ def _element_state(el: Any, item: dict[str, Any], with_value: bool = False) -> t
 
 
 def ui_act(ctx: ToolContext, element_id: int, action: str, text: str | None = None) -> str:
+    from alice.modes.policy import guard
     from alice.reflex.verify import ActionOutcome, unverified, verify_change, verify_text
     from alice.tools.computer import as_number
+
+    guard(ctx, "ui_act", action)  # Guide mode: no UI Automation input (#1366)
 
     element_id = as_number(element_id, "element_id", int)
     text = None if text is None else str(text)
