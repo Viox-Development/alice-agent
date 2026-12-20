@@ -184,6 +184,9 @@ background_quota_limit = 80
 # false: if the model you picked from the menu can't answer, ALICE stops. true: it continues with the role's automatic
 # order.
 pinned_fallback = false
+# true: background tasks started with the session tool fall back to the role's strong models if their chosen model
+# fails (timeout, capacity, rate limit, quota) instead of stopping mid-work. false: behave like pinned_fallback.
+task_model_fallback = true
 
 # Background core (`alice core run`): collects data, evaluates rules, runs tasks.
 [core]

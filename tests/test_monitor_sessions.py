@@ -447,3 +447,43 @@ def test_detached_session_asking_question_is_marked_needs_user(monkeypatch, work
         assert "user input" in api.state_of(sid).lower()
     finally:
         state.shutdown()
+
+
+def test_task_session_falls_back_on_pinned_timeout_and_reopen(workdir):
+    """A background task inherits the parent's pinned model, yet falls back to the role's strong chain on timeout/limit
+    instead of stopping mid-work; reopening the task from disk preserves task_fallback."""
+    from alice import session as sess
+    from alice.app.server import AppState
+    from alice.providers.openai_compat import ProviderError
+    from tests.conftest import FakeProvider
+
+    reports: list[str] = []
+
+    class _Fake(FakeProvider):
+        def chat(self, model, messages, **kw):
+            text = str(messages[-1].get("content") or "")
+            if text.startswith("[Session finished]"):
+                reports.append(text)
+                return super().chat(model, messages, **kw)
+            return super().chat(model, messages, **kw)
+
+    cfg = make_config({"brain": ["a:m1", "b:m2"], "fast": ["b:m2"]}, stream=False)
+    provs = {
+        "a": _Fake("a", [ProviderError("network", "timed out")]),
+        "b": _Fake("b", ["completed via fallback", "reported"]),
+    }
+    state = AppState(cfg, workdir, "auto", provider_factory=lambda pc: provs[pc.name])
+    try:
+        state.chat.router.role_overrides["brain"] = ["a:m1"]
+        api = state.chat.ctx.state["sessions"]
+        sid, err = api.start("run job", "Job", fork=False)
+        assert sid and not err
+        assert _wait(lambda: _idle(state, sid))
+        assert ((sess.load_meta().get(sid) or {}).get("task") or {}).get("outcome") == "done"
+        assert _wait(lambda: len(reports) == 1)
+        assert "completed via fallback" in reports[0]
+        assert _wait(lambda: state.find_chat(sid) is None)
+        reopened = state.chat_for(sid)
+        assert reopened is not None and reopened.router.task_fallback is True
+    finally:
+        state.shutdown()

@@ -1296,6 +1296,7 @@ class SessionsAPI:
             if where is not None:
                 self.last_setup.append(f"folder {where}" + (f" (worktree, branch {opts.branch})" if opts.branch else ""))
             link_task(app, chat, parent.sid, title, prompt, opts.permission_mode)
+            chat.router.task_fallback = bool(app.cfg.agent.get("task_model_fallback", True))
             chat.ctx.state["report_to"] = parent.sid
             chat.ctx.state["report_title"] = title
             app.background[sid] = chat
@@ -1740,6 +1741,7 @@ class AppState:
             meta = sess.load_meta().get(sid) or {}
             task = meta.get("task") if isinstance(meta, dict) else None
             if isinstance(task, dict) and task.get("parent") and task["parent"] != sid:
+                chat.router.task_fallback = bool(self.cfg.agent.get("task_model_fallback", True))
                 chat.ctx.state["report_to"] = task["parent"]
                 chat.ctx.state["report_title"] = str(meta.get("title") or sid)
                 # the mode saved with it (a pick on its own pill), else the one ALICE picked when it started it
