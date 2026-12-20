@@ -217,16 +217,20 @@ def test_fail_records_the_error_and_status(tmp_path):
 
 
 def test_cold_start_is_the_first_task_of_its_type(tmp_path):
-    reset_warm_state("reflex")
-    a = SixClocksTracker("reflex", "one", trace_dir=tmp_path / "t", measure_resources=False)
-    b = SixClocksTracker("reflex", "two", trace_dir=tmp_path / "t", measure_resources=False)
-    c = SixClocksTracker("browser", "three", trace_dir=tmp_path / "t", measure_resources=False)
-    assert a.clocks.cold_start is True
-    assert b.clocks.cold_start is False
-    assert c.clocks.cold_start is True
-    assert SixClocksTracker("reflex", "explicit", cold_start=True).clocks.cold_start is True
+    # clear every type: an earlier test module may already have run a "browser" (or other) task in this process
     reset_warm_state()
-    assert SixClocksTracker("reflex", "again").clocks.cold_start is True
+    try:
+        a = SixClocksTracker("reflex", "one", trace_dir=tmp_path / "t", measure_resources=False)
+        b = SixClocksTracker("reflex", "two", trace_dir=tmp_path / "t", measure_resources=False)
+        c = SixClocksTracker("browser", "three", trace_dir=tmp_path / "t", measure_resources=False)
+        assert a.clocks.cold_start is True
+        assert b.clocks.cold_start is False
+        assert c.clocks.cold_start is True
+        assert SixClocksTracker("reflex", "explicit", cold_start=True).clocks.cold_start is True
+        reset_warm_state()
+        assert SixClocksTracker("reflex", "again").clocks.cold_start is True
+    finally:
+        reset_warm_state()  # leave no warm state behind for the tests that run after this one
 
 
 def test_steps_are_recorded_bounded_and_counted(tmp_path):
