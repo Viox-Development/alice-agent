@@ -819,6 +819,7 @@ def test_refresh_in_background(monkeypatch, isolated_home):
     assert ranking.refresh_in_background(router) is False  # cache is fresh
 
     monkeypatch.setattr(ranking, "load_cache", lambda path=None: {})
+    monkeypatch.setattr(ranking, "_refreshing", threading.Lock())  # not shared with other tests' probes (#1411)
     done = threading.Event()
     msgs = []
     fresh = {"chains": {"brain": ["g:a", "g:b", "g:c", "g:d"]}}

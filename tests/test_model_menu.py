@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 
 import pytest
@@ -118,10 +119,9 @@ def test_background_measurement_writes_where_it_was_started(monkeypatch, tmp_pat
         def reload_auto(self, cache):
             pass
 
-    for _ in range(100):  # wait if an earlier test's background probe is still finishing
-        if not ranking._refreshing.locked():
-            break
-        time.sleep(0.02)
+    # A lock of its own (#1411): a background probe that an earlier test in the same worker started (the app server
+    # starts one) can hold the shared lock for longer than any fixed wait, and then refresh_in_background says no.
+    monkeypatch.setattr(ranking, "_refreshing", threading.Lock())
     assert ranking.refresh_in_background(R(), max_age=0)
     monkeypatch.setenv("ALICE_HOME", str(tmp_path / "second"))
     end = time.time() + 5
