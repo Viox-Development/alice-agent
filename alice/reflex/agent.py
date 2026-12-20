@@ -568,9 +568,13 @@ class ScreenAgent:
         pending_mutating = False
         pending_outcome: Any = None
         self.evidence = []
+        # Six Clocks per-step breakdown (#1354): obs / net / inf / act / verify for each decision step. The row of the
+        # previous step gets its verify time and outcome once the next screen is read.
+        step_row: dict[str, Any] | None = None
         for step in range(1, max_steps + 1):
             if global_kill_switch.aborted:  # double Esc while the previous step ran (#1378)
                 return self._aborted_result(step - 1, log, "screen loop")
+            t_obs = time.monotonic()
             try:
                 scr = self.obs.screen(goal)
             except Exception:  # noqa: BLE001 - UIA sometimes gives a transient timeout (0x80131505): try once more
@@ -581,6 +585,8 @@ class ScreenAgent:
                 except Exception as e:  # noqa: BLE001
                     return ReflexResult("error", step - 1, f"could not read the screen: {e}", log)
             self.last = scr
+            obs_ms = (time.monotonic() - t_obs) * 1000
+            t_verify = time.monotonic()
             sig = scr.signature()
             if history and last_sig and not history[-1].endswith(("changed", "on screen", "(unverified)", "(failed)",
                                                                    "(verified)")):
@@ -618,6 +624,11 @@ class ScreenAgent:
                     history[-1] += f" ({outcome.status})"
                     log[-1] += f" ({outcome.status}: {outcome.evidence})"
                 pending_mutating, pending_outcome = False, None
+                if step_row is not None:
+                    step_row["verify_ms"] = round((time.monotonic() - t_verify) * 1000, 2)
+                    step_row["changed"] = changed
+                    if outcome is not None:
+                        step_row["outcome"] = outcome.status
                 if self.track_changes:
                     # Evidence for reflection: what appeared and what disappeared after this action (the code knows; the model must not make it up).
                     self.evidence.append({"action": history[-1], "changed": changed,
@@ -728,8 +739,11 @@ class ScreenAgent:
                       f"done? {done:.2f}, not in the list? {missing:.2f}) {ms:.0f} ms, {len(scr.items)} items"
                       + (" [visual]" if see else ""))
             if self._clocks is not None:
-                self._clocks.add_step(step, ms=ms, action=act.value, done=round(done, 2), engine=d.engine,
-                                      items=len(scr.items), item=item.describe(False) if item else "")
+                net = getattr(d, "latency", None)
+                step_row = self._clocks.add_step(
+                    step, ms=ms, action=act.value, done=round(done, 2), engine=d.engine, items=len(scr.items),
+                    item=item.describe(False) if item else "", obs_ms=round(obs_ms, 2), inf_ms=round(ms, 2),
+                    net_ms=round(float(net) * 1000, 2) if isinstance(net, (int, float)) else None)
             self._trace({"ts": time.time(), "goal": goal, "goal_en": en, "step": step, "window": scr.title,
                          "items": len(scr.items), "action": act.value, "action_conf": round(act.confidence, 3),
                          "item": item.describe() if item else None,
@@ -860,7 +874,10 @@ class ScreenAgent:
                         log.append(f"{step}. not typed: the focus is in a single-line field ({scr.focused})")
                         continue
                 self._mark_action()
+                t_act = time.monotonic()
                 self.obs.act(choice, item if needs_item else None, text=text, keys=key, drop=drop)
+                if step_row is not None:
+                    step_row["act_ms"] = round((time.monotonic() - t_act) * 1000, 2)
                 pending_outcome = self._observer_outcome()
                 pending_mutating = needs_gate(choice)
             except Exception as e:  # noqa: BLE001

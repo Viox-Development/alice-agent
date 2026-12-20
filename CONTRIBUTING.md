@@ -58,6 +58,19 @@ The tests use a fake model. To see how well ALICE actually solves tasks with rea
 council helps, run the agent evals: `python -m evals --models <provider:model,...>`. They need API keys, use model
 quota and are not part of CI. See [evals/README.md](evals/README.md).
 
+Computer use (reflex) changes are measured against `tests/fixtures/fixture_app.py`, a deterministic local app whose
+controls have fixed accessibility IDs, instead of live third-party apps:
+
+```bash
+python -m tests.bench.bench_speed -n 30 --out results.json --trace-dir traces   # offline, scripted model
+python -m alice.telemetry.replay traces/six_clocks.jsonl                         # per-step obs/net/inf/act/verify
+python -m tests.bench.bench_accuracy -n 3                                        # real models: needs API keys
+```
+
+`bench_speed` makes no network call and fails on any failed run or false-done (the agent says done while the app
+is not in the asked state). `replay` reads any Six Clocks trace (`~/.alice/tmp/traces/six_clocks.jsonl` by default)
+and flags unverified steps and false-done tasks.
+
 ## Pull request checklist
 
 - The change is focused on one thing. Unrelated cleanups go in a separate pull request.
