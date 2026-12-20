@@ -84,3 +84,73 @@ def test_the_in_core_app_leaves_a_standalone_apps_marker(monkeypatch):
     assert updater._app_pid_path().read_text(encoding="utf-8") == "424242"
     host.AppHost(make_config({"brain": ["a:m"]})).stop()
     assert updater._app_pid_path().read_text(encoding="utf-8") == "424242"  # not ours: left alone
+
+
+def test_window_open_reflects_owner_process_state(monkeypatch):
+    from alice.app import host
+
+    assert not host.window_open()
+    owner = host.WindowOwner(host.AppHost(make_config({"brain": ["a:m"]})))
+    monkeypatch.setattr(host, "OWNER", owner)
+    assert not host.window_open()
+
+    rc: list[int | None] = [None]
+    owner.proc = type("Proc", (), {"poll": lambda self: rc[0]})()
+    assert host.window_open()
+    rc[0] = 0
+    assert not host.window_open()
+
+
+def test_core_does_not_pull_update_while_child_window_is_open(tmp_path, monkeypatch):
+    from alice.app import host
+    from alice.core.service import Core
+    from alice.core.store import Store
+
+    owner = host.WindowOwner(host.AppHost(make_config({"brain": ["a:m"]})))
+    rc: list[int | None] = [None]
+    owner.proc = type("Proc", (), {"poll": lambda self: rc[0]})()
+    monkeypatch.setattr(host, "OWNER", owner)
+
+    pulled = []
+    monkeypatch.setattr(updater, "app_running", lambda: False)
+    monkeypatch.setattr(updater, "check", lambda *_a, **_k: updater.UpdateInfo(
+        local="a" * 40, remote="b" * 40))
+    monkeypatch.setattr(updater, "prepare", lambda info, *_a, **_k: info)
+    monkeypatch.setattr(updater, "apply_update", lambda *_a, **_k: (pulled.append(True) or True, "ok"))
+
+    core = Core(cfg(mode="auto"), store=Store(tmp_path / "s.db"), restart=lambda: None)
+    try:
+        core.update_job()
+        assert pulled == []
+        assert not core.restart_pending
+
+        rc[0] = 0  # user closed the window
+        core.update_job()
+        assert pulled == [True]
+        assert core.restart_pending
+    finally:
+        core.store.close()
+
+
+def test_core_waits_for_open_window_to_close_before_restarting(tmp_path, monkeypatch):
+    from alice.app import host
+    from alice.core.service import Core
+    from alice.core.store import Store
+
+    owner = host.WindowOwner(host.AppHost(make_config({"brain": ["a:m"]})))
+    rc: list[int | None] = [None]
+    owner.proc = type("Proc", (), {"poll": lambda self: rc[0]})()
+    monkeypatch.setattr(host, "OWNER", owner)
+
+    restarts = []
+    core = Core(cfg(mode="auto"), store=Store(tmp_path / "s.db"), restart=lambda: restarts.append(True))
+    try:
+        core.restart_pending = True
+        core._maybe_update(0.0)
+        assert restarts == []  # window is open: don't replace it behind the user's back
+
+        rc[0] = 0  # window closed
+        core._maybe_update(0.0)
+        assert restarts == [True]
+    finally:
+        core.store.close()

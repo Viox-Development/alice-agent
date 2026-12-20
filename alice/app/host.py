@@ -363,6 +363,12 @@ def same_home_window(pid: int) -> bool:
 OWNER: "WindowOwner | None" = None  # the core's window owner (tray and toast clicks open the window through it)
 
 
+def window_open() -> bool:
+    """Is the core's desktop window currently open?"""
+    owner = OWNER
+    return owner is not None and owner.alive()
+
+
 class WindowOwner:
     """In the core: starts the app window as this process's child, or brings it forward if it is open.
 
@@ -399,7 +405,8 @@ class WindowOwner:
         self._stop.set()
 
     def alive(self) -> bool:
-        return self.proc is not None and self.proc.poll() is None
+        proc = self.proc
+        return proc is not None and proc.poll() is None
 
     def open(self) -> bool:
         """Open the window, or bring the open one forward. False if it couldn't be started."""
