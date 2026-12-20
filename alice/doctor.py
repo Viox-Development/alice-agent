@@ -231,6 +231,22 @@ def check_ocr(cfg) -> Check:
                    command=install_command([])) if "package" in why else "")
 
 
+def check_computer_use(cfg, router=None) -> Check:
+    """Screen control readiness (#1380) as one row: what is missing and where to turn it on."""
+    from alice.safety.readiness import check_computer_use_readiness
+
+    name = _("Computer use")
+    rep = check_computer_use_readiness(cfg, router)
+    if rep.missing:
+        return Check(name, "fail", "; ".join(f"{c.label}: {c.detail}" for c in rep.missing),
+                     " · ".join(c.fix for c in rep.missing if c.fix))
+    warn = [c for c in rep.checks if c.status == "warn"]
+    if warn:
+        return Check(name, "warn", "; ".join(f"{c.label}: {c.detail}" for c in warn),
+                     " · ".join(c.fix for c in warn if c.fix))
+    return Check(name, "ok", _("ready: {items}", items=", ".join(c.label for c in rep.checks if c.status == "ok")))
+
+
 def run_all(cfg, cwd=None, network: bool = True) -> list[Check]:
     return [
         _safe(_("Google search"), lambda: check_grounding(cfg, network)),
@@ -242,6 +258,7 @@ def run_all(cfg, cwd=None, network: bool = True) -> list[Check]:
         _safe(_("Welcome back"), lambda: check_greeting(cfg)),
         _safe(_("Rules, hooks, skills"), lambda: check_rules(cfg, cwd)),
         _safe(_("Screen reading (OCR)"), lambda: check_ocr(cfg)),
+        _safe(_("Computer use"), lambda: check_computer_use(cfg)),
         _safe(_("Update health"), lambda: check_update_health(cfg)),
     ]
 

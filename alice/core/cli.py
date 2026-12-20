@@ -456,8 +456,12 @@ def _start_voice(cfg, core):
                         end_silence=float(v.get("end_silence", 0.5)), **live_text_options(v),
                         speaker_gate=gate, social=SocialWatch(cfg, log=voice_log).reason,
                         social_ptt=v.get("social_mode", "wake") == "ptt")
-    va.keep_recent = bool(v.get("keep_recent_audio", True))
-    if v.get("corpus", True):  # real voice corpus: wake-ups and corrections become test recordings (alice voice replay)
+    # Raw audio stays on disk only with [safety] debug_trace = true, or when these keys are turned on by hand (#1380).
+    from alice.safety.privacy import retain_raw_media
+
+    keep_raw = retain_raw_media(cfg)
+    va.keep_recent = bool(v.get("keep_recent_audio", keep_raw))
+    if v.get("corpus", keep_raw):  # real voice corpus: wake-ups and corrections become test recordings (alice voice replay)
         from alice.voice import corpus
 
         corpus.attach(va, log=voice_log)

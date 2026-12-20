@@ -118,6 +118,19 @@ def _desktop_corners() -> list[tuple[int, int]]:
     return [(left, top), (left, bottom), (right, top), (right, bottom)]
 
 
+def _announce_frames(ctx: ToolContext, role: str = "brain") -> None:
+    """The first screenshot that goes to a model provider says which one (#1380)."""
+    router = getattr(ctx, "router", None)
+    try:
+        ref = router.model_for(role) if router is not None else ""
+    except Exception:  # noqa: BLE001 - no model known: nothing to name
+        ref = ""
+    if ref:
+        from alice.safety.privacy import announce_frames
+
+        announce_frames(str(ref).split(":", 1)[0], emit=getattr(ctx, "emit", None))
+
+
 def grab_screen(ctx: ToolContext, grid: bool = False, monitor: int = 1) -> tuple[str, str]:
     """Take a screenshot and save its scale to ctx.state. Returns (b64 png, description)."""
     _dpi_aware()
@@ -153,6 +166,7 @@ def grab_screen(ctx: ToolContext, grid: bool = False, monitor: int = 1) -> tuple
             d.text((2, y + 2), str(int(round(y / scale))), fill=(255, 0, 255))
             y += step
     b64, scale = image_to_png_b64(img, max_w)
+    _announce_frames(ctx)
     ctx.state["screen"] = {"scale": scale, "left": mon["left"], "top": mon["top"],
                            "w": round(img.width / scale), "h": round(img.height / scale)}
     s = ctx.state["screen"]
@@ -527,6 +541,11 @@ class ComputerTask(Tool):
 
         from alice.hud import views
 
+        from alice.safety.readiness import preflight
+
+        blocked = preflight(ctx.config, ctx.router, goal=goal)  # #1380: missing permission / excluded app, up front
+        if blocked:
+            raise ToolError(blocked)
         if not _RUNNING.acquire(blocking=False):
             return ToolResult("a screen task is already running; wait for it to finish, don't start the same job again.", is_error=True)
         try:

@@ -185,6 +185,10 @@ class Screen:
         # JPEG: at 1920 width PNG was ~1 MB, uploaded to and read by the model every step; JPEG is ~5x smaller, text
         # and marker boxes remain readable.
         img.save(buf, "JPEG", quality=82)
+        from alice.tools.computer import _announce_frames
+
+        agent_cfg = getattr(getattr(self.ctx, "config", None), "agent", None)
+        _announce_frames(self.ctx, str((agent_cfg if isinstance(agent_cfg, dict) else {}).get("computer_role", "vision")))
         return Shot(base64.b64encode(buf.getvalue()).decode(), mon["left"], mon["top"], mon["width"],
                     mon["height"], elements, title)
 

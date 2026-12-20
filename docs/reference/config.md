@@ -330,6 +330,14 @@ Feature: [Permissions and safety](../FEATURES.md#permissions-and-safety)
 [safety]
 # false turns the double-Esc kill switch off; live/drive mode then refuses to start (it would have no emergency stop).
 kill_switch = true
+# Apps ALICE never sees (#1380): their windows are blacked out of every screenshot, and screen tasks on them are
+# refused. A name matches part of the window title or the program name, e.g. ["1Password", "KeePass"].
+never_capture_apps = []
+# Apps ALICE sees only when the task names them as its target ("fill the form in KeePass"); blacked out otherwise.
+private_target_only = []
+# true keeps raw recordings for debugging (the last sentences' audio in ~/.alice/voice/recent). Off: raw audio and
+# screenshots are never written to disk.
+debug_trace = false
 ```
 
 ## voice

@@ -154,7 +154,7 @@ docs = ["docs/guide/council.md"]
 id = "permissions"
 name = "Permissions and safety"
 area = "Using ALICE"
-summary = "Permission modes and rules, the sandbox, prompt injection protection, the double-Esc kill switch, the confirmation pill before irreversible screen actions and the log of what ALICE sent for you."
+summary = "Permission modes and rules, the sandbox, prompt injection protection, the double-Esc kill switch, the confirmation pill before irreversible screen actions, computer use readiness, apps ALICE never sees and the log of what ALICE sent for you."
 code = ["alice/permissions.py", "alice/guard.py", "alice/sandbox.py", "alice/actionlog.py", "alice/safety/"]
 config = ["permissions", "safety"]
 commands = ["log"]
@@ -248,10 +248,10 @@ docs = ["docs/guide/assistant.md", "docs/guide/connections.md"]
 id = "doctor"
 name = "Doctor"
 area = "Always on"
-summary = "Tests keys, models and optional parts, and makes a report for bug reports without keys in it."
-code = ["alice/doctor.py"]
+summary = "Tests keys, models and optional parts, checks screen control permissions (--computer-use), and makes a report for bug reports without keys in it."
+code = ["alice/doctor.py", "alice/safety/readiness.py"]
 commands = ["doctor"]
-docs = ["docs/guide/assistant.md"]
+docs = ["docs/guide/assistant.md", "docs/guide/permissions.md"]
 
 [[feature]]
 id = "voice"

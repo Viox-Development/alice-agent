@@ -258,6 +258,15 @@ def no_real_package_install(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_readiness_preflight(monkeypatch):
+    """Screen tools ask the OS for permissions before a task (#1380); on a CI runner the answer is about the runner,
+    not the test. tests/test_readiness.py turns it back on with fakes."""
+    from alice.safety import readiness
+
+    monkeypatch.setattr(readiness, "ENABLED", False)
+
+
+@pytest.fixture(autouse=True)
 def no_real_keyboard(monkeypatch):
     """Tests must not send real keyboard input (on Windows send_unicode types into the window in front). A test can
     put in its own fake."""
