@@ -424,7 +424,7 @@ Guesses from habit what you will do next (a match, the morning) and prepares it 
 
 ### On-screen HUD
 
-A click-through overlay that draws arrows, cards and highlights over games, the desktop and the browser.
+A click-through overlay that draws arrows, cards and highlights over games, the desktop and the browser, and Guide marks (pointer, circle, curved arrow) that show where to click.
 
 | | |
 |---|---|

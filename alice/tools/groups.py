@@ -78,13 +78,14 @@ GROUPS: dict[str, tuple[set[str], str, str]] = {
                    "wake now)",
                    r"\bbuddy|bad[iı]\b|tamagotchi|evcil|minik arkadaş|kairos|nöbet|arka plan(da)? (bak|kolla)|"
                    r"kendi kendine uyan"),
-    "desktop": ({"computer", "computer_task", "ui_elements", "ui_act", "clipboard", "reflex", "app", "windows", "game"},
+    "desktop": ({"computer", "computer_task", "ui_elements", "ui_act", "clipboard", "reflex", "app", "windows", "game",
+                 "guide"},
                 "opening/closing apps and windows, screenshots, mouse/keyboard, clicking in desktop apps, clipboard, "
-                "game session (rounds, notes)",
+                "game session (rounds, notes), showing the user where to click (Guide mode)",
                 r"tıkla|ekran|pencere|fare|mouse|klavye|screenshot|buton|düğme|menü|click|screen|pano|kopyala|"
                 r"yapıştır|clipboard|oyun|ayarlar|uygulamada|arayüz|simge|ikon|whatsapp|instagram|insta\b|"
                 r"tiktok|dm at|mesaj at|uygulama|\baç|kapat|başlat|küçült|sekme|sıra tabanlı|strateji oyunu|"
-                r"tur(u|unu)? (oyna|bitir|geç)"),
+                r"tur(u|unu)? (oyna|bitir|geç)|nasıl yapılır göster|nereye tıkla|göster bana|show me (how|where)"),
     "browser": ({"browser", "preview"}, "reading web pages, clicking, filling forms (in ALICE's built-in browser, the user watches live in "
                                         "the panel); opening a web interface you are building and checking its errors",
                 r"site|tarayıcı|browser|chrome|edge|firefox|opera|google|sayfa|link|https?://|www\.|\.com|"
@@ -174,6 +175,7 @@ TOOL_HINTS: dict[str, str] = {
     "reflex": r"reflex|tıkla|ekrana bak|ekranda|butona|düğmeye|menüden",
     "ui_elements": r"tıkla|buton|düğme|menü|arayüz|ayarlar|simge|ikon|uygulamada|pencerede",
     "ui_act": r"tıkla|buton|düğme|menü|arayüz|ayarlar|simge|ikon|uygulamada|pencerede",
+    "guide": r"göster(ir misin)?|nereye tıkla|nerede\b|nasıl yapılır|rehber|guide|show me|where (do|is)|point",
     "computer_task": r"ekranda .*(yap|doldur|gir)|bilgisayarı kullan|oyun|kurulum yap",
     "clipboard": r"pano|kopyala|yapıştır|clipboard",
     "app": r"whatsapp|instagram|insta\b|tiktok|telegram|dm at|mesaj at|discord'?a yaz",
