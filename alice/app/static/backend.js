@@ -92,10 +92,21 @@
     const clear = (o.timers && o.timers.clear) || ((t) => clearTimeout(t));
     const base = o.base || 2000, max = o.max || 300000, busyTries = o.busyTries || 6;
     const listeners = [];
-    let items = [], loaded = null, running = null, flying = null, timer = null, tries = 0, busy = 0, held = "";
+    let items = [], loaded = null, running = null, flying = null, timer = null, tries = 0, busy = 0, held = "", nextSeq = 1;
     const next = () => items.find((x) => !x.failed);
+    const sortItems = () => {
+      items = items.map((x, idx) => ({ x, idx })).sort((a, b) => {
+        const sa = typeof a.x.seq === "number" ? a.x.seq : Infinity;
+        const sb = typeof b.x.seq === "number" ? b.x.seq : Infinity;
+        return sa !== sb ? sa - sb : a.idx - b.idx;
+      }).map((p) => p.x);
+    };
     const ready = () => loaded || (loaded = Promise.resolve().then(() => o.store.load())
-      .then((x) => { if (Array.isArray(x)) items = x.filter((i) => i && i.id).concat(items); }).catch(() => {}));
+      .then((x) => {
+        if (Array.isArray(x)) items = x.filter((i) => i && i.id).concat(items);
+        sortItems();
+        for (const it of items) { if (typeof it.seq === "number" && it.seq >= nextSeq) nextSeq = it.seq + 1; }
+      }).catch(() => {}));
     const save = () => Promise.resolve().then(() => o.store.save(items.slice()));
     const emit = (ev) => listeners.forEach((f) => { try { f(ev); } catch (e) { /* a listener's own error */ } });
     function later() {
@@ -140,11 +151,15 @@
       return running;
     }
     return {
+      async reserve() { await ready(); return nextSeq++; },
       async add(item) {
         await ready();
         if (!items.some((x) => x.id === item.id)) {
-          const queued = Object.assign({ at: Date.now() }, item);
+          const seq = typeof item.seq === "number" ? item.seq : nextSeq++;
+          if (seq >= nextSeq) nextSeq = seq + 1;
+          const queued = Object.assign({ at: Date.now(), seq }, item);
           items.push(queued);
+          sortItems();
           try { await save(); }
           catch (e) {
             items = items.filter((x) => x !== queued);
@@ -153,6 +168,17 @@
           emit({ type: "queued", item });
         }
         if (timer === null && !running) later();
+      },
+      async bindDraft(draftId, sid) {
+        await ready();
+        const d = String(draftId || "");
+        if (!d) return false;
+        let changed = false;
+        for (const it of items) {
+          if (!it.sid && String(it.draftId || "") === d) { it.sid = sid; changed = true; }
+        }
+        if (changed) await save();
+        return changed;
       },
       async list() { await ready(); return items.slice(); },
       // a failed message (the user's Retry): back in line where it was, and try now
@@ -453,6 +479,7 @@
       const j = await r.json().catch(() => ({}));
       sid = r.ok ? String(j.sid || j.session || "") : "";
       if (!sid) return sendResult(r.status, j);
+      await B.outbox.bindDraft(it.draftId || "", sid);
     }
     const r = await post("/api/send", { text: it.text, sid, client_message_id: it.id, images: [], files: [] });
     const j = await r.json().catch(() => null);
