@@ -62,6 +62,24 @@ def idle_seconds(config: Any, key: str) -> float:
         return default
 
 
+def release_memory() -> None:
+    """Collect a dropped model right away and, on Linux, hand the freed heap back to the OS. glibc keeps freed
+    blocks for reuse, so a model dropped after an idle spell still counted in the process's RAM (measured with the
+    voiceprint model: 127 MB after dropping it, 67 MB after malloc_trim). Windows and macOS give large blocks back
+    by themselves."""
+    import gc
+
+    gc.collect()
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        import ctypes
+
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass  # not glibc (musl): nothing to trim
+
+
 @dataclass
 class Proc:
     pid: int
