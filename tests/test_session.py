@@ -48,3 +48,49 @@ def test_a_saved_chat_says_its_images_were_not_kept_not_that_the_model_is_blind(
     old = {"role": "user", "_image": True, "content": f"[image returned by the read_file tool]\n{NO_VISION_IMAGE}"}
     session.save("img-chat-2", [msgs[0], old], Path("."))
     assert NO_VISION_IMAGE not in session.load("img-chat-2")[1][-1]["content"]
+
+
+# -- Windows file sharing (#1442) ------------------------------------------------------------------------------------
+def _denied(monkeypatch, method: str, times: int) -> list[Path]:
+    """Path.<method> raises PermissionError the first `times` calls, as Windows does while the other side of a save
+    holds the session file."""
+    real, calls = getattr(Path, method), []
+
+    def flaky(self, *args, **kw):
+        calls.append(self)
+        if len(calls) <= times:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kw)
+
+    monkeypatch.setattr(Path, method, flaky)
+    monkeypatch.setattr(session, "SHARING_PAUSE", 0)
+    return calls
+
+
+def test_a_read_that_overlaps_a_save_on_windows_is_tried_again(isolated_home, monkeypatch):
+    session.save("s1", [{}, {"role": "user", "content": "hi"}], Path("."), {"settings": {"model": ["a:m"]}})
+    monkeypatch.setattr(session, "_WINDOWS", True)
+    calls = _denied(monkeypatch, "read_text", 2)
+    assert session.load_extra("s1") == {"settings": {"model": ["a:m"]}}
+    assert len(calls) == 3
+
+
+def test_a_save_whose_replace_is_refused_on_windows_is_tried_again(isolated_home, monkeypatch):
+    monkeypatch.setattr(session, "_WINDOWS", True)
+    calls = _denied(monkeypatch, "replace", 3)
+    session.save("s2", [{}, {"role": "user", "content": "hi"}], Path("."), {"settings": {"model": ["b:m"]}})
+    assert len(calls) == 4
+    assert session.load_extra("s2") == {"settings": {"model": ["b:m"]}}
+    assert not list(session.sessions_dir().glob("s2.json.*.tmp"))  # no temp file left behind
+
+
+def test_permission_denied_is_not_retried_off_windows_and_gives_up_on_windows(isolated_home, monkeypatch):
+    session.save("s3", [{}], Path("."), {"settings": {}})
+    monkeypatch.setattr(session, "_WINDOWS", False)
+    calls = _denied(monkeypatch, "read_text", 1000)
+    assert session.load_extra("s3") == {}  # unreadable reads as no extra, as before
+    assert len(calls) == 1
+    monkeypatch.setattr(session, "_WINDOWS", True)
+    calls.clear()
+    assert session.load_extra("s3") == {}
+    assert len(calls) == session.SHARING_TRIES
