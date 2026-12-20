@@ -195,7 +195,8 @@ class MCPServer:
             self.proc.stdin.write(data)  # type: ignore[union-attr]
             self.proc.stdin.flush()  # type: ignore[union-attr]
 
-    def _reader(self, proc: subprocess.Popen[bytes]) -> None:
+    def _reader(self, proc: subprocess.Popen[bytes] | None = None) -> None:
+        proc = self.proc if proc is None else proc
         assert proc and proc.stdout
         try:
             for raw in proc.stdout:
