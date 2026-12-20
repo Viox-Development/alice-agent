@@ -33,6 +33,7 @@ import functools
 import inspect
 import json
 import os
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -46,6 +47,7 @@ TRACE_FILE = "six_clocks.jsonl"
 TRACE_MAX = 4_000_000  # bytes: past this the older half of the file is dropped when a new row is written
 MAX_STEPS = 200  # per-step trace lines kept in a row
 CHARS_PER_TOKEN = 3.5  # same rule as providers.router.estimate_tokens
+IMAGE_PART_TOKENS = 1100  # what providers.router.estimate_tokens charges for one image part
 USD_PER_MTOK = 0.60  # rough blended rate (USD per million tokens) when no price table is available
 TERMINAL_STATUSES = ("verified", "unverified", "failed", "needs_confirmation", "stopped")
 
@@ -111,8 +113,22 @@ def estimate_messages_tokens(messages: Any, tools: Any = None) -> int:
         return int(estimate_tokens(messages, tools))
     except Exception:  # noqa: BLE001 - telemetry must never fail a task
         try:
-            return sum(estimate_text_tokens(m.get("content") if isinstance(m.get("content"), str) else "")
-                       for m in messages or [] if isinstance(m, dict))
+            total = 0
+            for m in messages or []:
+                if not isinstance(m, dict):
+                    continue
+                content = m.get("content")
+                if isinstance(content, str):
+                    total += estimate_text_tokens(content)
+                elif isinstance(content, list):
+                    # multimodal (vision) messages: text parts by size, an image part at the router's fixed rate
+                    for part in content:
+                        if isinstance(part, dict):
+                            if part.get("type") == "text" or isinstance(part.get("text"), str):
+                                total += estimate_text_tokens(part.get("text") or "")
+                            elif part.get("type") in ("image_url", "image", "input_image"):
+                                total += IMAGE_PART_TOKENS
+            return total
         except Exception:
             return 0
 
@@ -128,8 +144,13 @@ def _r(value: float | None, digits: int = 6) -> float | None:
 
 def exception_status(exc: BaseException) -> str:
     """The terminal status for a raised error: `stopped` when the tool/agent reports a user stop, else `failed`."""
+    if isinstance(exc, KeyboardInterrupt):
+        return "stopped"
     text = str(exc).lower()
-    if any(word in text for word in ("interrupted", "durduruldu", "user stopped", "cancelled", "canceled")):
+    # only an explicit user stop counts: a network error such as "request cancelled by server" is a failure
+    if any(phrase in text for phrase in ("durduruldu", "user stopped", "stopped by user", "user interrupt",
+                                         "interrupted by user", "user cancelled", "user canceled",
+                                         "cancelled by user", "canceled by user", "kullanıcı durdurdu")):
         return "stopped"
     return "failed"
 
@@ -174,7 +195,8 @@ def _scan_children(root_pid: int) -> tuple[int, ...]:
 
 def tree_pids(root_pid: int | None = None, *, wait: bool = False) -> tuple[int, ...]:
     """Child PIDs of this process (its own tree only). A recursive scan takes ~90 ms on Windows, so the result is
-    cached and refreshed in a background thread; the hot path never blocks on it."""
+    cached and refreshed in a background thread; the hot path never blocks on it. `wait=True` scans right now (the
+    end sample of a task, off the hot path) so children spawned during the task are counted."""
     root = int(root_pid or os.getpid())
     now = time.monotonic()
     with _tree_lock:
@@ -212,14 +234,15 @@ def _this_process() -> psutil.Process:
     return _self_proc
 
 
-def sample_resources(vram_sampler: Callable[[], dict[int, float]] | None = None) -> tuple[float, float, float]:
+def sample_resources(vram_sampler: Callable[[], dict[int, float]] | None = None, *,
+                     wait: bool = False) -> tuple[float, float, float]:
     """(cpu_percent, rss_mb, vram_mb) for this process and its own child processes. Costs well under a millisecond:
-    one memory_info/cpu_percent read per already-known PID and no process-list scan."""
+    one memory_info/cpu_percent read per already-known PID and no process-list scan (unless `wait=True`)."""
     try:
         me = os.getpid()
         cpu = 0.0
         rss = 0.0
-        pids = [me, *tree_pids(me)]
+        pids = [me, *tree_pids(me, wait=wait)]
         for pid in pids:
             try:
                 proc = _this_process() if pid == me else psutil.Process(pid)
@@ -431,7 +454,8 @@ class SixClocksTracker:
                 c.token_est = max(0, int(token_est))
             if usd_est is not None:
                 c.usd_est = round(float(usd_est), 6)
-            end_cpu, end_rss, end_vram = sample_resources(self._vram_sampler) if self._measure else (0.0, 0.0, 0.0)
+            end_cpu, end_rss, end_vram = (sample_resources(self._vram_sampler, wait=True) if self._measure
+                                           else (0.0, 0.0, 0.0))
             c.cpu_percent_delta = max(0.0, end_cpu - self._start[0]) if self._measure else 0.0
             c.rss_mb_delta = (end_rss - self._start[1]) if self._measure else 0.0
             c.vram_mb_delta = (end_vram - self._start[2]) if self._measure else 0.0
@@ -463,6 +487,79 @@ class SixClocksTracker:
 _file_lock = threading.Lock()
 
 
+@contextmanager
+def _trace_lock(trace_dir: Path) -> Iterator[None]:
+    """Cross-process lock around the trace file: two Alice processes may append to it at the same time (#1353
+    review). Best effort — if the lock file cannot be opened or taken, the write still happens."""
+    f = None
+    try:
+        f = (trace_dir / ".six_clocks.lock").open("a+b")
+    except OSError:
+        f = None
+    locked = False
+    if f is not None:
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                if f.seek(0, os.SEEK_END) == 0:
+                    f.write(b"0")
+                    f.flush()
+                for _ in range(300):  # up to ~3 s, then go on without the lock rather than drop the row
+                    try:
+                        f.seek(0)
+                        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                        locked = True
+                        break
+                    except OSError:
+                        time.sleep(0.01)
+            else:
+                import fcntl
+
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+                locked = True
+        except Exception:  # noqa: BLE001 - a lock problem must not lose the row
+            locked = False
+    try:
+        yield
+    finally:
+        if f is not None:
+            try:
+                if locked:
+                    if sys.platform == "win32":
+                        import msvcrt
+
+                        f.seek(0)
+                        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+
+                        fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                f.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _prune(path: Path) -> bool:
+    """Drop the older half of the trace file. Written to a temp file and swapped in, so a reader never sees half
+    a file; when the swap fails (Windows: the file is open elsewhere) the prune is left to the next row."""
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text("\n".join(lines[len(lines) // 2:]) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        return False
+
+
 def _append(trace_dir: Path, row: dict[str, Any]) -> None:
     """Append one row to <trace_dir>/six_clocks.jsonl. A write error never fails the task."""
     try:
@@ -470,14 +567,14 @@ def _append(trace_dir: Path, row: dict[str, Any]) -> None:
         trace_dir.mkdir(parents=True, exist_ok=True)
         line = json.dumps(row, ensure_ascii=False, separators=(",", ":"), default=str)
         with _file_lock:
-            with path.open("a", encoding="utf-8") as f:
-                f.write(line + "\n")
-            try:
-                if path.stat().st_size > TRACE_MAX:
-                    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-                    path.write_text("\n".join(lines[len(lines) // 2:]) + "\n", encoding="utf-8")
-            except OSError:
-                pass  # the row is already written; pruning is retried on the next one
+            with _trace_lock(trace_dir):
+                with path.open("a", encoding="utf-8") as f:
+                    f.write(line + "\n")
+                try:
+                    if path.stat().st_size > TRACE_MAX:
+                        _prune(path)
+                except OSError:
+                    pass  # the row is already written; pruning is retried on the next one
     except OSError:
         pass  # telemetry must not break the task
 

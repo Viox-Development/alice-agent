@@ -6,6 +6,7 @@ The model, the screen and the mouse are fakes; no real window, browser or voice 
 from __future__ import annotations
 
 import json
+import sys
 import time
 
 import pytest
@@ -423,6 +424,55 @@ def test_reflex_typing_a_given_text_is_a_deterministic_route(tmp_path):
     assert row["t_first_action"] is not None
     assert_ordered(row)
     assert ("type_keys", None, "2^20=", "") in obs.acts
+
+
+def test_exception_status_needs_an_explicit_user_stop():
+    from alice.telemetry.clocks import exception_status
+
+    assert exception_status(RuntimeError("user stopped the browser")) == "stopped"
+    assert exception_status(RuntimeError("durduruldu")) == "stopped"
+    assert exception_status(KeyboardInterrupt()) == "stopped"
+    # infrastructure errors that merely contain a stop-like word are failures, not user aborts
+    assert exception_status(RuntimeError("request cancelled by server")) == "failed"
+    assert exception_status(RuntimeError("connection interrupted")) == "failed"
+    assert exception_status(TimeoutError("timed out")) == "failed"
+
+
+def test_estimate_messages_tokens_fallback_counts_image_parts(monkeypatch):
+    from alice.telemetry.clocks import IMAGE_PART_TOKENS, estimate_messages_tokens
+
+    monkeypatch.setitem(sys.modules, "alice.providers.router", None)  # force the fallback estimator
+    messages = [
+        {"role": "user", "content": "hello world " * 35},
+        {"role": "user", "content": [{"type": "text", "text": "look at this " * 35},
+                                      {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]},
+    ]
+    tokens = estimate_messages_tokens(messages)
+    assert tokens >= IMAGE_PART_TOKENS
+    assert tokens == pytest.approx(250 + 1100, abs=15)
+
+
+def test_trace_file_is_pruned_to_its_newer_half(tmp_path, monkeypatch):
+    from alice.telemetry import clocks as clocks_mod
+
+    monkeypatch.setattr(clocks_mod, "TRACE_MAX", 1500)
+    trace_dir = tmp_path / "traces"
+    for n in range(12):
+        SixClocksTracker("reflex", f"task {n}", trace_dir=trace_dir, cold_start=True,
+                         measure_resources=False).finalize(status="verified", meta={"pad": "x" * 300})
+    rows = load_traces(trace_dir)
+    assert 0 < len(rows) < 12
+    assert rows[-1]["goal"] == "task 11"  # the newest row survives the prune
+    assert [int(r["goal"].split()[-1]) for r in rows] == sorted(int(r["goal"].split()[-1]) for r in rows)
+    assert not list(trace_dir.glob("*.tmp"))  # no temp file left behind
+
+
+def test_resource_sampling_with_wait_still_returns_numbers():
+    from alice.telemetry.clocks import sample_resources, tree_pids
+
+    assert isinstance(tree_pids(wait=True), tuple)
+    cpu, rss, vram = sample_resources(wait=True)
+    assert cpu >= 0.0 and rss > 0.0 and vram >= 0.0
 
 
 def test_each_reflex_task_is_its_own_row(tmp_path):
