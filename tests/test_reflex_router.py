@@ -51,9 +51,11 @@ def test_routing_is_cheap():
     r = ActionRouter()
     many = items(*[("ax", "Button", f"Button number {n}") for n in range(60)])
     t0 = time.perf_counter()
+    single = []
     for _ in range(100):
-        dec = r.route("click Button number 42", items=many)
-    assert (time.perf_counter() - t0) / 100 * 1000 < 5 and dec.ms < 5
+        single.append(r.route("click Button number 42", items=many).ms)
+    # The average, and the fastest single call: one call can be preempted by other test workers (#1432).
+    assert (time.perf_counter() - t0) / 100 * 1000 < 5 and min(single) < 5
 
 
 def test_prerank_orders_by_goal_words():
