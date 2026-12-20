@@ -31,6 +31,8 @@ HOST_SECTIONS = frozenset({
     "android", "samsung_tv", "modem", "quick", "cliproxy", "update", "greeting", "kairos", "resources",
     # the double-Esc kill switch (#1378) is about the keyboard of this machine
     "safety",
+    # screen control rollout switches (#1383): a regression is about this machine's OS, so they are not synced
+    "computer_use",
     # Local model servers: the address means this machine.
     "providers.ollama", "providers.cliproxy",
 })

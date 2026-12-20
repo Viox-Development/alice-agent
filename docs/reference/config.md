@@ -4,7 +4,7 @@
 
 Every setting of `~/.alice/config.toml` with its default and the comment that explains it, exactly as `alice init` writes it. How the file works is in [the configuration guide](../guide/config.md); `alice config get|set|list` changes it from the command line.
 
-Sections: [`[agent]`](#agent), [`[core]`](#core), [`[notify]`](#notify), [`[gmail]`](#gmail), [`[greeting]`](#greeting), [`[permissions]`](#permissions), [`[memory]`](#memory), [`[images]`](#images), [`[plugins]`](#plugins), [`[safety]`](#safety), [`[voice]`](#voice), [`[sims]`](#sims), [`[night]`](#night), [`[anticipate]`](#anticipate), [`[timeline]`](#timeline), [`[resources]`](#resources), [`[hud]`](#hud), [`[watch]`](#watch), [`[phone]`](#phone), [`[android]`](#android), [`[samsung_tv]`](#samsung_tv), [`[modem]`](#modem), [`[brief]`](#brief), [`[quick]`](#quick), [`[thinking]`](#thinking), [`[roles]`](#roles), [`[decider]`](#decider), [`[routing]`](#routing), [`[providers]`](#providers), [`[cliproxy]`](#cliproxy), [`[connect]`](#connect), [`[update]`](#update), [`[kairos]`](#kairos), [`[buddy]`](#buddy), [`[github]`](#github), [`[models]`](#models).
+Sections: [`[agent]`](#agent), [`[core]`](#core), [`[notify]`](#notify), [`[gmail]`](#gmail), [`[greeting]`](#greeting), [`[permissions]`](#permissions), [`[memory]`](#memory), [`[images]`](#images), [`[plugins]`](#plugins), [`[safety]`](#safety), [`[computer_use]`](#computer_use), [`[voice]`](#voice), [`[sims]`](#sims), [`[night]`](#night), [`[anticipate]`](#anticipate), [`[timeline]`](#timeline), [`[resources]`](#resources), [`[hud]`](#hud), [`[watch]`](#watch), [`[phone]`](#phone), [`[android]`](#android), [`[samsung_tv]`](#samsung_tv), [`[modem]`](#modem), [`[brief]`](#brief), [`[quick]`](#quick), [`[thinking]`](#thinking), [`[roles]`](#roles), [`[decider]`](#decider), [`[routing]`](#routing), [`[providers]`](#providers), [`[cliproxy]`](#cliproxy), [`[connect]`](#connect), [`[update]`](#update), [`[kairos]`](#kairos), [`[buddy]`](#buddy), [`[github]`](#github), [`[models]`](#models).
 
 ## File header
 
@@ -330,6 +330,30 @@ Feature: [Permissions and safety](../FEATURES.md#permissions-and-safety)
 [safety]
 # false turns the double-Esc kill switch off; live/drive mode then refuses to start (it would have no emergency stop).
 kill_switch = true
+```
+
+## computer_use
+
+Feature: [Reflex (System One)](../FEATURES.md#reflex-system-one)
+
+```toml
+# Screen control parts that can be turned off one by one (#1383). false sends that part back to the older behaviour at
+# once, no restart needed: `alice config set computer_use.diff_perception false`. See docs/guide/architecture.md.
+[computer_use]
+# "scroll down", "next tab", "open Notepad" run without asking a model (#1357).
+instant_commands = true
+# Read only the part of the window that changed, and stop waiting as soon as the screen settles (#1358).
+diff_perception = true
+# Guide mode: ALICE shows what to do and never clicks or types itself (#1366).
+guide_mode = true
+# Background actions that do not steal focus. Off until it passes its tests on this system.
+background_mode = false
+# Guard for Drive mode taking over the mouse and keyboard.
+drive_takeover_guard = true
+# Check after each action that it really changed something, and never report "done" without proof (#1362).
+verify_outcomes = true
+# Prepare the next steps while the model is still answering. Off until it passes its tests on this system.
+streaming_prep = false
 ```
 
 ## voice

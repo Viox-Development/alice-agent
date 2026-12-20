@@ -349,8 +349,11 @@ class Reflex(Tool):
 
         # Instant-command fast path (#1357): "scroll down", "next tab", "open Notepad" need no decision engine. Only
         # for a bare desktop goal: fields to fill, keys, text or a URL mean the loop has work to choose.
+        from alice.feature_flags import enabled
+
+        # [computer_use] instant_commands = false (#1383): every goal goes through the decision loop, as before #1357.
         plan = (match_instant_command(goal) if target == "desktop" and not (inputs or text or keys or press_first)
-                else None)
+                and enabled("instant_commands", getattr(ctx, "config", None)) else None)
         if plan is not None and resolvable(plan):
             state = getattr(ctx, "state", None)
             mode = (state.get("execution_mode") if isinstance(state, dict) else None) or "drive"
