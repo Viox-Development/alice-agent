@@ -47,7 +47,11 @@ class ToolContext:
     emit: Callable[[str], None] = lambda s: None
 
     def cancelled(self) -> bool:
-        """Did the user press Stop? Tools with long loops should check this from time to time."""
+        """Did the user press Stop (or the double-Esc kill switch)? Tools with long loops should check this often."""
+        from alice.safety.killswitch import global_kill_switch
+
+        if global_kill_switch.aborted:  # #1378: the hardware abort cancels every tool token, Stop button or not
+            return True
         agent = self.state.get("agent")
         cancel = getattr(agent, "cancel", None)
         return bool(cancel is not None and cancel.is_set())

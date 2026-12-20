@@ -12,6 +12,7 @@ import sys
 import time
 from typing import Any
 
+from alice.safety.killswitch import abortable_sleep, held_tracker, mouse_button_held
 from alice.tools.base import COMPUTER, READ, Tool, ToolContext, ToolError, ToolResult, obj
 
 _DPI_SET = False
@@ -312,29 +313,40 @@ def press_keys_game(keys: str, seconds: float | None = None) -> None:
         inp = INPUT(type=1, u=_U(ki=KEYBDINPUT(0, scan, flags, 0, None)))
         user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
 
-    try:
-        for vk in vks:
-            send(vk, False)
-        time.sleep(0.06 if seconds is None else max(0.03, min(float(seconds), 10.0)))
-    finally:
+    hold = 0.06 if seconds is None else max(0.03, min(float(seconds), 10.0))
+
+    def release() -> None:  # the kill switch can lift scan-code keys itself: pyautogui's keyUp would not reach a game
         for vk in reversed(vks):
             send(vk, True)
 
+    held_tracker.register_callback(release)  # registered before the key goes down: an abort never misses it (#1378)
+    try:
+        for vk in vks:
+            send(vk, False)
+        abortable_sleep(hold, time.sleep, time.monotonic)
+    finally:
+        held_tracker.unregister_callback(release)
+        release()
+
 
 def hold_keys(keys: str, seconds: float) -> None:
-    """Hold keys such as 'shift+w' down together, then release them in reverse order: running, walking in games."""
+    """Hold keys such as 'shift+w' down together, then release them in reverse order: running, walking in games.
+    The kill switch (double Esc) or Stop releases them at once and cuts the wait short (#1378)."""
     pg = _pyautogui()
     alias = {"control": "ctrl", "win": "win", "windows": "win", "return": "enter", "esc": "escape"}
     parts = split_keys(keys, alias)
     if not parts:
         raise ToolError("no key given")
+    for k in parts:
+        held_tracker.track_key_down(k)  # known to the kill switch before they are pressed down
     try:
         for k in parts:
             pg.keyDown(k)
-        time.sleep(max(0.05, min(float(seconds), 10.0)))
+        abortable_sleep(max(0.05, min(float(seconds), 10.0)), time.sleep, time.monotonic)
     finally:
         for k in reversed(parts):
             pg.keyUp(k)
+            held_tracker.track_key_up(k)
 
 
 class Computer(Tool):
@@ -422,7 +434,8 @@ class Computer(Tool):
                     raise ToolError("drag needs to_x and to_y")
                 tx, ty = to_real(ctx, to_x, to_y)
                 pg.moveTo(rx, ry)
-                pg.dragTo(tx, ty, duration=0.4, button="left")
+                with mouse_button_held("left"):  # an abort during the drag lifts the left button
+                    pg.dragTo(tx, ty, duration=0.4, button="left")
             elif action == "scroll":
                 pg.moveTo(rx, ry)
                 # Wheel delta unit: 120 = one notch on Windows, one notch on X11, one line on macOS.

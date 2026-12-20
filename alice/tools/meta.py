@@ -388,6 +388,8 @@ def reflex_verdict(status: str) -> str:
                            "or type numbers/passwords. If the app's desktop version is installed try it (app open/flow "
                            "picks it when installed); otherwise tell the user they need to sign in.",
             "max_steps": "RESULT: the step limit ran out; the goal was NOT done.",
+            "aborted": "RESULT: STOPPED by the user's kill switch (double Esc); the goal was NOT done. Don't retry the "
+                       "same goal on your own; ask the user what to do next.",
             "error": "RESULT: error; the goal was NOT done."}.get(status, "")
 
 
