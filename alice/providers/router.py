@@ -1410,7 +1410,9 @@ class Router:
                 if chain:
                     continue
             self._log(f"{role} ALL MODELS FAILED: " + " | ".join(errors))
-            raise AllProvidersFailed(role, errors, pinned=role in self.role_overrides and role in self.config.roles)
+            pinned_only = (is_pinned and not self.config.agent.get("pinned_fallback", False)
+                           and not (role == "brain" and getattr(self, "task_fallback", False)))
+            raise AllProvidersFailed(role, errors, pinned=pinned_only)
 
     def _forget_pin(self, role: str, ref: str) -> None:
         """A hand-picked model that the accounts don't have is forgotten everywhere: the shared router (new chats copy
@@ -1536,7 +1538,7 @@ class ChatRouter(Router):
     A copy (copy.copy, as subagents and workflow agents make) stays a view of the same shared router."""
 
     OWN = frozenset({"role_overrides", "thinking_overrides", "ultracode", "last_ref", "last_settings", "on_event",
-                     "turn_brain"})
+                     "turn_brain", "task_fallback"})
     # Why a chat's model can't serve a turn, beyond a missing provider or key (#1213): its server is down, its sign-in
     # failed, or its quota is spent. A short rate limit is not on the list: a model picked by hand is retried.
     UNAVAILABLE_KINDS = frozenset({"unreachable", "auth", "quota"})
@@ -1558,10 +1560,17 @@ class ChatRouter(Router):
         # The model that stands in for this turn when the chat's own one is unavailable (begin_turn): None = none, a
         # list = the default model's order ([] = the automatic order). The chat's choice itself is never overwritten.
         d["turn_brain"] = None
+        d["task_fallback"] = False
 
     def chain(self, role: str) -> list[str]:
         if role == "brain" and self.turn_brain is not None:
-            return list(self.turn_brain) or self._role_chain(role)
+            base = list(self.turn_brain) or self._role_chain(role)
+            if self.task_fallback and role in self.config.roles:
+                return base + [r for r in self._role_chain(role) if r not in base]
+            return base
+        if role == "brain" and self.task_fallback and role in self.role_overrides and role in self.config.roles:
+            pinned = self.role_overrides[role]
+            return pinned + [r for r in self._role_chain(role) if r not in pinned]
         return Router.chain(self, role)
 
     def model_for(self, role: str = "brain") -> str:

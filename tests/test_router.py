@@ -1158,3 +1158,59 @@ def test_proxy_account_errors_are_classified():
     assert classify_error(503, off).kind == "auth"
     gone = '{"error":{"message":"unknown provider for model gpt-6.1-terra","code":"model_not_found"}}'
     assert classify_error(400, gone).kind == "not_found"
+
+
+def test_chat_router_task_fallback_continues_when_pinned_model_fails():
+    from alice.providers.router import ChatRouter
+
+    cfg = make_config({"brain": ["a:m1", "b:m2"]})
+    a = FakeProvider("a", [ProviderError("network", "timed out"), ProviderError("network", "timed out")])
+    b = FakeProvider("b", ["from fallback"])
+    base = router_with(cfg, {"a": a, "b": b}, max_wait=0)
+    fg = ChatRouter(base)
+    fg.role_overrides["brain"] = ["a:m1"]
+    with pytest.raises(AllProvidersFailed) as exc:
+        fg.chat("brain", [{"role": "user", "content": "hi"}])
+    assert exc.value.pinned is True
+
+    base.cooldown_until.clear()
+    task_r = ChatRouter(base)
+    task_r.role_overrides["brain"] = ["a:m1"]
+    task_r.task_fallback = True
+    assert task_r.chat("brain", [{"role": "user", "content": "hi"}]).text == "from fallback"
+
+
+def test_chat_router_task_fallback_all_failed_is_not_marked_pinned():
+    from alice.providers.router import ChatRouter
+
+    cfg = make_config({"brain": ["a:m1", "b:m2"]})
+    a = FakeProvider("a", [ProviderError("quota", "limit", 429)])
+    b = FakeProvider("b", [ProviderError("server", "503", 503)])
+    base = router_with(cfg, {"a": a, "b": b}, max_wait=0)
+    task_r = ChatRouter(base)
+    task_r.role_overrides["brain"] = ["a:m1"]
+    task_r.task_fallback = True
+    with pytest.raises(AllProvidersFailed) as exc:
+        task_r.chat("brain", [{"role": "user", "content": "hi"}])
+    assert exc.value.pinned is False
+
+
+def test_chat_router_task_fallback_continues_even_after_begin_turn_override():
+    import time
+
+    from alice.providers.router import ChatRouter
+
+    cfg = make_config({"brain": ["a:m1", "a:m3", "b:m2"]})
+    a = FakeProvider("a", [ProviderError("quota", "limit", 429), ProviderError("server", "503", 503)])
+    b = FakeProvider("b", ["from role chain"])
+    base = router_with(cfg, {"a": a, "b": b}, max_wait=0)
+    base.role_overrides["brain"] = ["a:m3"]
+
+    task_r = ChatRouter(base)
+    task_r.role_overrides["brain"] = ["a:m1"]  # will be unavailable when cooldown is set
+    task_r.task_fallback = True
+    base.cooldown_until["a:m1"] = time.monotonic() + 3600
+    base.cooldown_kind["a:m1"] = "quota"
+    note = task_r.begin_turn()
+    assert "a:m3" in note
+    assert task_r.chat("brain", [{"role": "user", "content": "hi"}]).text == "from role chain"
