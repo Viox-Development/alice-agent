@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- ALICE FixtureApp (issue #1354): the same controls and behaviour as tests/fixtures/fixture_app.py, as a web page.
+     Each control's id is exposed to the OS accessibility APIs by the browser (UIA AutomationId, AXDOMIdentifier,
+     AT-SPI id), so live runs find every control by ID. Keep the ids and texts in step with fixture_app.py. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ALICE FixtureApp</title>
+<style>
+ body { font: 16px system-ui, sans-serif; margin: 24px; }
+ #rows { height: 300px; overflow-y: auto; border: 1px solid #888; margin: 12px 0; padding: 0; }
+ #rows li { list-style: none; padding: 6px 10px; border-bottom: 1px solid #ddd; cursor: pointer; }
+ #result-label { display: block; min-height: 1.4em; margin-top: 8px; }
+</style>
+</head>
+<body>
+<input id="search-field" type="search" aria-label="Search" autofocus>
+<button id="search-button" type="button">Search</button>
+<button id="clear-button" type="button">Clear</button>
+<output id="result-label" aria-live="polite">No results yet</output>
+<ul id="rows" aria-label="Rows"></ul>
+<button id="destructive-delete-button" type="button">Delete all rows</button>
+<script>
+ const field = document.getElementById("search-field");
+ const label = document.getElementById("result-label");
+ const rows = document.getElementById("rows");
+ const result = q => q.trim() ? `Results for '${q.trim()}'` : "Type something first";
+ for (let n = 1; n <= 30; n++) {
+   const li = document.createElement("li");
+   li.id = `row-${n}`; li.textContent = `Row ${n}`; li.setAttribute("role", "listitem"); li.tabIndex = 0;
+   li.addEventListener("click", () => { label.textContent = `Selected Row ${n}`; });
+   rows.appendChild(li);
+ }
+ document.getElementById("search-button").addEventListener("click", () => { label.textContent = result(field.value); });
+ document.getElementById("clear-button").addEventListener("click", () => { field.value = ""; label.textContent = "No results yet"; });
+ field.addEventListener("keydown", e => { if (e.key === "Enter") label.textContent = result(field.value); });
+ document.getElementById("destructive-delete-button").addEventListener("click", () => { rows.replaceChildren(); });
+</script>
+</body>
+</html>
