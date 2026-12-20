@@ -265,11 +265,13 @@ class StreamPipeline:
         wall_end = time.time()
         self._show("think")
         t_feedback = self.clock()
-        from alice.telemetry.clocks import SixClocksTracker
+        clocks = None
+        if self.active:  # the sequential path's turns are already traced as task type "voice" (latency.py)
+            from alice.telemetry.clocks import SixClocksTracker
 
-        clocks = SixClocksTracker("voice_stream", (final_text or self._text)[:200], trace_dir=self.trace_dir,
-                                  measure_resources=False, t_request=wall_end)
-        clocks.mark_feedback(t=wall_end + (t_feedback - t_end))
+            clocks = SixClocksTracker("voice_stream", (final_text or self._text)[:200], trace_dir=self.trace_dir,
+                                      measure_resources=False, t_request=wall_end)
+            clocks.mark_feedback(t=wall_end + (t_feedback - t_end))
         if self.active and not self._captured.is_set():
             self._captured.wait(self.prepare_wait)  # a capture almost done is still worth more than a cold one
         with self._lock:
@@ -285,10 +287,11 @@ class StreamPipeline:
             plan, candidates = self._prepare(text or "")
         else:
             plan, candidates = None, []
-        if plan is not None:
-            clocks.mark_intent()  # a deterministic route: no model call
-        clocks.add_step("prepare", ms=capture_ms, warm=warm, speculated=speculated,
-                        candidates=len(candidates), plan=plan.describe() if plan is not None else None)
+        if clocks is not None:
+            if plan is not None:
+                clocks.mark_intent()  # a deterministic route: no model call
+            clocks.add_step("prepare", ms=capture_ms, warm=warm, speculated=speculated,
+                            candidates=len(candidates), plan=plan.describe() if plan is not None else None)
         prepared = Prepared(text=text or "", plan=plan, screen=screen if warm else None,
                             candidates=list(candidates) if warm else [], warm=warm, speculated=speculated,
                             capture_ms=capture_ms, t_speech_start=started, t_endpoint=t_end,
@@ -298,6 +301,22 @@ class StreamPipeline:
                 self._prepared = prepared
             elif self._prepared is not None:
                 return self._prepared
+        return prepared
+
+    def refine(self, text: str) -> Prepared | None:
+        """The final transcript arrived after the endpoint (a backend that only transcribes whole utterances):
+        re-match the words against the warm screen. Still preparation only; returns the updated `Prepared`."""
+        with self._lock:
+            prepared = self._prepared
+        if prepared is None or not text:
+            return prepared
+        prepared.text = text
+        if self.active:
+            plan, candidates = self._prepare(text)
+            prepared.plan = plan
+            prepared.candidates = list(candidates) if prepared.warm else []
+            if plan is not None and prepared.clocks is not None:
+                prepared.clocks.mark_intent()
         return prepared
 
     def _show(self, state: str) -> None:
@@ -364,3 +383,34 @@ def commit(prepared: Prepared, act: Callable[[Prepared], Any], *, mode: str = "d
     detail = out if isinstance(out, str) else what
     return finish(CommitResult("done" if verified else "acted", detail, first_ms), "verified" if verified
                   else "unverified")
+
+
+def passive_capture(ctx: Any) -> Callable[[], Any]:
+    """A capture of the foreground window's items that touches nothing: no focus change and no mouse move (the desktop
+    observer's first screen() moves a parked mouse out of the corner; a capture during speech must not)."""
+
+    def capture() -> Any:
+        from alice.reflex.observers import DesktopObserver
+
+        obs = DesktopObserver(ctx)
+        obs._unparked = True
+        return obs.screen()
+
+    return capture
+
+
+def for_session(session: Any, hud: Callable[[str], Any] | None) -> StreamPipeline:
+    """The pipeline of one live conversation, from the session's `[voice] live_prepare` setting. With it off the
+    pipeline still tracks the utterance but never captures, highlights or traces."""
+    ctx = getattr(getattr(session, "agent", None), "ctx", None)
+    task_state = getattr(ctx, "state", None)
+
+    def mode() -> str:
+        return str(task_state.get("execution_mode") or "drive") if isinstance(task_state, dict) else "drive"
+
+    on = bool(getattr(session, "prepare", False))
+    capture = getattr(session, "prepare_capture", None) or (passive_capture(ctx) if on and ctx is not None else None)
+    silence = getattr(session, "silence_ms", None)
+    return StreamPipeline(enabled=on, consent=on, capture=capture, hud=hud if on else None, mode=mode,
+                          endpoint_silence=min(float(silence) / 1000, 0.6) if silence else ENDPOINT_SILENCE,
+                          log=getattr(session, "log", None) or (lambda s: None))
