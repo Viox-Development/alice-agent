@@ -633,8 +633,8 @@ body { overflow: hidden; margin: 0; width: 100vw; height: 100vh; background: var
 
 /* ------------------------------------------------------------ menu/dialog */
 #menu {
-  position: fixed; z-index: 30; min-width: 240px; max-width: 380px; background: var(--raised); border: 1px solid var(--line-strong);
-  border-radius: var(--r-md); box-shadow: var(--shadow); padding: 5px; max-height: min(calc(var(--vh) * 72), 620px); overflow-y: auto;
+  position: fixed; z-index: 42; min-width: 240px; max-width: 380px; background: var(--raised); border: 1px solid var(--line-strong);
+  border-radius: var(--r-md); box-shadow: var(--shadow); padding: 5px; max-height: calc(var(--vh) * 100 - 16px); overflow-y: auto;
 }
 .mi { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-radius: var(--r-sm); cursor: pointer; width: 100%; text-align: left; }
 .mi:hover { background: var(--hover); }

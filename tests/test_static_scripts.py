@@ -33,3 +33,69 @@ def test_highlighter_survives_unclosed_shell_variable():
                        encoding="utf-8")
     assert p.returncode == 0, p.stderr[-800:]
     assert "${HO" in p.stdout and '<span class="tk-v">${a}</span>' in p.stdout and "&lt;b&gt;" in p.stdout
+
+
+def _css_z_index(css: str, selector_re: str) -> int:
+    m = re.search(rf"{selector_re}\s*\{{[^}}]*?\bz-index:\s*(\d+)\s*;", css, re.S)
+    assert m is not None, f"z-index not found for {selector_re}"
+    return int(m.group(1))
+
+
+def test_menu_z_index_and_scroll_in_app_css():
+    css = (STATIC / "app.css").read_text(encoding="utf-8")
+    z_overlay = _css_z_index(css, r"#overlay")
+    z_menu = _css_z_index(css, r"#menu")
+    z_palette = _css_z_index(css, r"#palette")
+    z_dropzone = _css_z_index(css, r"#dropzone")
+    z_toast = _css_z_index(css, r"#toast\b")
+    assert z_overlay < z_menu < z_palette < z_dropzone < z_toast
+    menu_block = re.search(r"#menu\s*\{([^}]*)\}", css, re.S)
+    assert menu_block is not None
+    assert "overflow-y: auto" in menu_block.group(1)
+    assert "calc(var(--vh) * 100 - 16px)" in menu_block.group(1)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node yok")
+def test_open_menu_clamps_to_viewport():
+    ui_js = (STATIC / "ui.js").read_text(encoding="utf-8")
+    m = re.search(r"function openMenu\(anchor, build, align, below\)\s*\{.*?\n\}", ui_js, re.S)
+    assert m is not None
+    fn_src = m.group(0)
+    script = f"""
+const menu = {{
+  hidden: true,
+  offsetHeight: 200,
+  offsetWidth: 260,
+  style: {{}},
+  replaceChildren() {{}},
+}};
+const $ = (sel) => sel === "#menu" ? menu : null;
+const uiZoom = () => 1;
+const window = {{ innerHeight: 600, innerWidth: 800 }};
+{fn_src}
+
+// 1. Bottom-anchored trigger (e.g. modeMenu in composer)
+openMenu({{ getBoundingClientRect: () => ({{ top: 550, bottom: 580, left: 20, right: 120 }}) }}, () => {{}});
+const t1 = parseFloat(menu.style.top);
+if (!(t1 >= 8 && t1 + menu.offsetHeight <= window.innerHeight - 8)) {{
+  throw new Error("Bottom trigger out of viewport: top=" + t1);
+}}
+
+// 2. Below=true trigger near bottom -> flips above
+openMenu({{ getBoundingClientRect: () => ({{ top: 520, bottom: 550, left: 20, right: 120 }}) }}, () => {{}}, null, true);
+const t2 = parseFloat(menu.style.top);
+if (!(t2 >= 8 && t2 + menu.offsetHeight <= window.innerHeight - 8)) {{
+  throw new Error("Below trigger out of viewport: top=" + t2);
+}}
+
+// 3. Right-edge trigger -> left clamped
+openMenu({{ getBoundingClientRect: () => ({{ top: 100, bottom: 130, left: 720, right: 790 }}) }}, () => {{}});
+const l3 = parseFloat(menu.style.left);
+if (!(l3 >= 8 && l3 + menu.offsetWidth <= window.innerWidth - 8)) {{
+  throw new Error("Right trigger out of viewport: left=" + l3);
+}}
+console.log("OK");
+"""
+    p = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8")
+    assert p.returncode == 0, p.stderr or p.stdout
+    assert p.stdout.strip() == "OK"
