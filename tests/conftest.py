@@ -227,6 +227,16 @@ def close_sqlite_stores(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def clear_reflex_decision_cache():
+    """The reflex S1 decision cache is process-wide (#1359): a decision cached in one test must not answer another."""
+    from alice.reflex.router import decision_cache
+
+    decision_cache.invalidate()
+    yield
+    decision_cache.invalidate()
+
+
+@pytest.fixture(autouse=True)
 def no_project_scan(monkeypatch):
     """Tests must not scan the real home folder (or other drives on Windows) for projects."""
     from alice import projects
@@ -245,6 +255,15 @@ def no_real_package_install(monkeypatch):
 
     monkeypatch.setattr(deps, "heal_in_background", lambda log=None: threading.Thread(target=lambda: None))
     monkeypatch.setattr(updater, "install_deps", lambda repo, emit=None: True)
+
+
+@pytest.fixture(autouse=True)
+def no_real_readiness_preflight(monkeypatch):
+    """Screen tools ask the OS for permissions before a task (#1380); on a CI runner the answer is about the runner,
+    not the test. tests/test_readiness.py turns it back on with fakes."""
+    from alice.safety import readiness
+
+    monkeypatch.setattr(readiness, "ENABLED", False)
 
 
 @pytest.fixture(autouse=True)

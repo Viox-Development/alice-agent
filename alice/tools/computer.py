@@ -118,6 +118,19 @@ def _desktop_corners() -> list[tuple[int, int]]:
     return [(left, top), (left, bottom), (right, top), (right, bottom)]
 
 
+def _announce_frames(ctx: ToolContext, role: str = "brain") -> None:
+    """The first screenshot that goes to a model provider says which one (#1380)."""
+    router = getattr(ctx, "router", None)
+    try:
+        ref = router.model_for(role) if router is not None else ""
+    except Exception:  # noqa: BLE001 - no model known: nothing to name
+        ref = ""
+    if ref:
+        from alice.safety.privacy import announce_frames
+
+        announce_frames(str(ref).split(":", 1)[0], emit=getattr(ctx, "emit", None))
+
+
 def grab_screen(ctx: ToolContext, grid: bool = False, monitor: int = 1) -> tuple[str, str]:
     """Take a screenshot and save its scale to ctx.state. Returns (b64 png, description)."""
     _dpi_aware()
@@ -153,6 +166,7 @@ def grab_screen(ctx: ToolContext, grid: bool = False, monitor: int = 1) -> tuple
             d.text((2, y + 2), str(int(round(y / scale))), fill=(255, 0, 255))
             y += step
     b64, scale = image_to_png_b64(img, max_w)
+    _announce_frames(ctx)
     ctx.state["screen"] = {"scale": scale, "left": mon["left"], "top": mon["top"],
                            "w": round(img.width / scale), "h": round(img.height / scale)}
     s = ctx.state["screen"]
@@ -405,6 +419,9 @@ class Computer(Tool):
             to_x: float | None = None, to_y: float | None = None, text: str | None = None,
             keys: str | None = None, amount: int = -5, seconds: float = 1.0, grid: bool = False,
             monitor: int = 1, screenshot_after: bool = False) -> ToolResult:
+        from alice.modes.policy import guard
+
+        guard(ctx, "computer", action)  # Guide mode: no mouse or keyboard input at all (#1366)
         monitor = as_number(1 if monitor is None else monitor, "monitor", int)
         if monitor < 0:
             raise ToolError(f"monitor must be 0 or positive, got {monitor}")
@@ -413,6 +430,14 @@ class Computer(Tool):
                             ((x, "x"), (y, "y"), (to_x, "to_x"), (to_y, "to_y")))
         from alice.reflex.verify import needs_gate, outcome_line, unverified, verify_visual
 
+        if action == "key":  # quit / close / permanent-delete combinations wait for the user's Now (#1379)
+            from alice.safety.gate import SafetyGate, confirm, context_asker, stopped_text
+
+            verdict = SafetyGate().check("key", keys=str(keys or ""))
+            if verdict.needs_confirmation:
+                answer = confirm(verdict, context_asker(ctx))
+                if not answer.confirmed:
+                    return ToolResult(stopped_text(verdict, answer), is_error=True)
         gated = needs_gate(action)  # only a mutating action needs proof that it did something
         ctx.state["last_outcome"] = None  # never leave a stale verdict from an earlier action
         before = _screen_signature(monitor) if gated else None
@@ -506,6 +531,9 @@ class ComputerTask(Tool):
 
     def run(self, ctx: ToolContext, goal: str, max_steps: int = 30, monitor: int = 0) -> ToolResult:
         from alice.computer_agent import ComputerAgent, Screen, router_asker
+        from alice.modes.policy import guard
+
+        guard(ctx, "computer_task", "run")  # a screen agent that acts: never in Guide mode (#1366)
 
         if ctx.router is None:
             raise ToolError("no model router")
@@ -513,6 +541,11 @@ class ComputerTask(Tool):
 
         from alice.hud import views
 
+        from alice.safety.readiness import preflight
+
+        blocked = preflight(ctx.config, ctx.router, goal=goal)  # #1380: missing permission / excluded app, up front
+        if blocked:
+            raise ToolError(blocked)
         if not _RUNNING.acquire(blocking=False):
             return ToolResult("a screen task is already running; wait for it to finish, don't start the same job again.", is_error=True)
         try:

@@ -30,9 +30,12 @@ from alice.decider import Box, Choice, DeciderError, Noul, padded_fraction, prep
 from alice.reflex.loop import ReflexResult, login_text, single_click_goal
 from alice.reflex.observers import KEYS, WAIT_SECONDS
 from alice.reflex.verify import needs_gate
+from alice.safety.gate import IRREVERSIBLE_RX
 from alice.safety.killswitch import abortable_sleep, global_kill_switch
 from alice.reflex.perceive import (Item, Screen, changed_crops, changed_places, image_changed, image_key, place,
                                    screen_changes)
+from alice.reflex.recovery import FailureKind, RecoveryLadder, classify, stuck_report
+from alice.reflex.router import ActionRouter, DecisionCache, decision_cache
 from alice.telemetry.clocks import SixClocksTracker, estimate_text_tokens, exception_status
 
 SCREEN_REF = "alice-screen-9d2f4b71"
@@ -83,11 +86,7 @@ MAX_CONSULTS = 2  # at most this many internal consultations in one reflex call
 DRAW_MIN_AREA = 0.04  # draw_across: if the item is smaller than this share of the window it is not an area (a
 # button), so the area Jev saw is used
 CONSULT_STEPS = 6  # max steps for a step that comes from a consultation
-# Buttons that may be irreversible (only the start of the word is matched, for Turkish suffixes): gönder (send),
-# öde (pay), sil (delete), satın al (buy), onayla (confirm)...
-RISKY_RX = re.compile(r"(?<![\w])(gönder|send|sil|delete|remove|kaldır|satın|buy|purchase|öde|pay|sipariş|order|"
-                      r"checkout|yayınla|publish|post|paylaş|share|kabul|accept|agree|onayla|confirm|abone|"
-                      r"subscribe|uninstall|format|boşalt|empty trash)", re.I)
+RISKY_RX = IRREVERSIBLE_RX  # buttons that may be irreversible: the safety gate's list (#1379)
 MISSING_MIN = 0.7
 VISIBLE_MIN = 0.7
 ZOOM_MIN = 0.4
@@ -183,12 +182,19 @@ def _trace_status(res: ReflexResult) -> str:
         return "needs_confirmation"
     if s in ("acted", "likely_done", "unverified"):
         return "unverified"
-    if s in ("stopped", "aborted"):
+    if s in ("stopped", "aborted", "refused"):
         return "stopped"
     return "failed"  # error, needs_help, max_steps
 
 
 class ScreenAgent:
+    # The interface's confirmation pill (alice.safety.gate.Asker); None: no one can answer, the gate stops the run.
+    confirm: Any = None
+
+    def _gate(self, choice: str, item: Item | None, a: Any, goal: str, step: int, log: list[str],
+              scr: Screen) -> ReflexResult | None:
+        return _gate_step(self, choice, item, a, goal, step, log, scr)
+
     def __init__(self, observer: Any, decider: Any, text_writer: Callable[[str, str], str] | None = None,
                  translate: Callable[[str], str] | None = None, emit: Callable[[str], None] = lambda s: None,
                  settle: float = 0.4, trace_path: Any = None):
@@ -218,6 +224,16 @@ class ScreenAgent:
         # Six Clocks trace of the running task (JSONL under this directory; None: ~/.alice/tmp/traces).
         self.trace_dir: Any = None
         self._clocks: SixClocksTracker | None = None
+        # Tiered routing (#1359): S1 decides on structured (DOM/UIA) candidates without a screenshot; vision (S2) only
+        # when there are none, when S1 was unsure, or after a failed S1 attempt. Short-lived S1 decisions are reused
+        # for the same screen + goal + history (process-wide cache; None turns it off).
+        self.router = ActionRouter()
+        self.cache: DecisionCache | None = DecisionCache()  # for_context shares the process-wide one
+        self.execution_mode = getattr(self, "execution_mode", "drive")
+        self.tiers: list[str] = []  # the tier of each decision step in the last run (for traces and tests)
+        # The active execution mode (drive / guide / dry_run / background); the recovery ladder only escalates to the
+        # keyboard or a real click where the mode allows it (#1364).
+        self.ladder: RecoveryLadder | None = None
 
     # ------------------------------------------------------------------ helpers
     def _english(self, goal: str) -> str:
@@ -257,13 +273,23 @@ class ScreenAgent:
         if self._clocks is not None:
             self._clocks.mark_verified_done()
 
-    def _decide(self, state: dict[str, Any], questions: dict[str, Any], images: dict[str, bytes] | None = None) -> Any:
+    def _decide(self, state: dict[str, Any], questions: dict[str, Any], images: dict[str, bytes] | None = None,
+                cache_key: str | None = None) -> Any:
         """One decision from the decision engine, counted in the Six Clocks trace: System One (Jev) or System Two
-        (an LLM engine behind the decider)."""
+        (an LLM engine behind the decider). With `cache_key` (a decision without images), a decision made for the
+        same screen, goal and history a moment ago is reused (#1359) and no engine is called."""
+        if cache_key is not None and self.cache is not None and images is None:
+            hit = self.cache.get(cache_key)
+            if hit is not None:
+                if self._clocks is not None:
+                    self._clocks.mark_intent()  # a cached route: no model call
+                return hit
         d = self.decider.decide(state, questions, images=images)
         if self._clocks is not None:
             tier = "s1" if str(getattr(d, "engine", "") or "").lower().startswith("jev") else "s2"
             self._clocks.mark_intent(tier=tier)
+        if cache_key is not None and self.cache is not None and images is None:
+            self.cache.put(cache_key, d)
         return d
 
     def _write_text(self, goal: str, what: str) -> str:
@@ -571,6 +597,20 @@ class ScreenAgent:
         # Six Clocks per-step breakdown (#1354): obs / net / inf / act / verify for each decision step. The row of the
         # previous step gets its verify time and outcome once the next screen is read.
         step_row: dict[str, Any] | None = None
+        # Tiered routing (#1359): the last S1 decision's confidence and "not in the list?" answer, how many S1 actions
+        # failed (unverified / no effect), and the cache key of the last decision (dropped when its action failed).
+        last_conf: float | None = None
+        last_missing: float | None = None
+        s1_failures = 0
+        last_key: str | None = None
+        escalated_here = False  # one free escalation to vision when S1 cannot find the target in the list
+        self.tiers = []
+        # Recovery ladder (#1364): what to do instead of repeating a failed move. pending_move describes the last
+        # gated action (kind, ref/label of its item, text) so its outcome can be classified on the next screen.
+        ladder = RecoveryLadder(can_escalate=self.execution_mode not in ("guide", "background", "dry_run"),
+                                can_consult=self.consult is not None)
+        self.ladder = ladder
+        pending_move: tuple[str, Any, str, str] | None = None
         for step in range(1, max_steps + 1):
             if global_kill_switch.aborted:  # double Esc while the previous step ran (#1378)
                 return self._aborted_result(step - 1, log, "screen loop")
@@ -613,6 +653,12 @@ class ScreenAgent:
                     else:
                         outcome = unverified(did, f"the screen did not change after {did} and nothing confirmed it")
                     last_outcome, last_mutating = outcome, True
+                if (outcome is not None and not outcome.verified) or not changed:
+                    s1_failures += 1  # the next decision may look at the screen (S2)
+                    if last_key is not None and self.cache is not None:
+                        self.cache.invalidate(last_key)  # never replay a decision whose action did not work
+                elif outcome is not None and outcome.verified:
+                    s1_failures = 0
                 if changed:
                     history[-1] += " -> screen changed"
                     log[-1] += " (the screen changed)"  # let the brain model see it too: e.g. Ctrl+S opened the Save dialog
@@ -624,6 +670,17 @@ class ScreenAgent:
                     history[-1] += f" ({outcome.status})"
                     log[-1] += f" ({outcome.status}: {outcome.evidence})"
                 pending_mutating, pending_outcome = False, None
+                if pending_move is not None and outcome is not None:
+                    rec = self._recover(pending_move, outcome, changed, scr, ladder, goal, step, log, history)
+                    pending_move = None
+                    if isinstance(rec, ReflexResult):
+                        return rec
+                    if rec is not None:  # the move was delivered again another way: judge it on the next screen
+                        pending_mutating, pending_outcome, pending_move = True, rec[0], rec[1]
+                        last_sig, prev_items, prev_image = sig, scr.items, scr.image
+                        if self._settle_after_action():
+                            return self._aborted_result(step, log, "screen loop")
+                        continue
                 if step_row is not None:
                     step_row["verify_ms"] = round((time.monotonic() - t_verify) * 1000, 2)
                     step_row["changed"] = changed
@@ -678,7 +735,13 @@ class ScreenAgent:
                 if self._settle_after_action():
                     return self._aborted_result(step, log, "screen loop")
                 continue
-            see = self._can_see(scr)
+            vision_ok = self._can_see(scr)
+            route = self.router.route(en, target=str(getattr(self.obs, "kind", "desktop")), items=scr.items,
+                                      last_confidence=last_conf, missing=last_missing, s1_failures=s1_failures,
+                                      vision_available=vision_ok,
+                                      game=self.track_changes or self.stop_after_change)
+            self.tiers.append(route.tier)
+            see = route.vision  # a screenshot (and pixel actions) only when the structured route is not enough
             state: dict[str, Any] = {"goal": en, "window": scr.title, "items": {i.key: i.describe() for i in scr.items},
                                      "recent_actions": history[-6:] or ["none yet"]}
             if scr.focused:
@@ -711,8 +774,12 @@ class ScreenAgent:
                         images[START_CROP_REF], images[NOW_CROP_REF] = prepare_image(crops[0]), prepare_image(crops[1])
                         compare = ("changed_part_at_start", "changed_part_now")
             t0 = time.monotonic()
+            questions = self._questions(scr, keys, see, compare)
+            cache_key = (DecisionCache.key(sig, state, questions, self.execution_mode,
+                                           f"{type(self.decider).__name__}:{getattr(self.decider, 'names', '')}")
+                         if images is None and self.cache is not None else None)
             try:
-                d = self._decide(state, self._questions(scr, keys, see, compare), images)
+                d = self._decide(state, questions, images, cache_key=cache_key)
             except DeciderError as e:
                 if images is None:
                     return ReflexResult("error", step - 1, f"decision engine error: {e}", log, scr.title, scr.location)
@@ -729,6 +796,7 @@ class ScreenAgent:
             ms = (time.monotonic() - t0) * 1000
             a = d.answers
             act, done, missing = a["action"], a["done"].value, a["missing"].value
+            last_conf, last_missing, last_key = act.confidence, missing, cache_key
             if "changed_as_asked" in a:  # visual comparison: did the wanted change happen (the code counts either verdict as enough)
                 done = max(done, a["changed_as_asked"].value)
             item = _pick(a, "item", scr.items)
@@ -807,6 +875,12 @@ class ScreenAgent:
                     return self._aborted_result(step, log, "screen loop")
                 continue
             if not choice:
+                if vision_ok and not see and not escalated_here:
+                    # S1 decided from the structured list only and did not find the target there: look at the screen
+                    # (S2) on the next step instead of giving up (#1359).
+                    escalated_here = True
+                    log.append(f"{step}. not in the {route.tier.upper()} list ({missing:.2f}): looking at the screen")
+                    continue
                 return ReflexResult("needs_help", step - 1, "the thing to work on for the goal was not found on screen "
                                     f"(not in the list? {missing:.2f})", log, scr.title, scr.location)
             if (act.confidence < KIND_MIN or choice == "wait") and done >= LIKELY_DONE_MIN and history \
@@ -835,15 +909,16 @@ class ScreenAgent:
             needs_item = choice in ("click", "double_click", "right_click", "type_text", "drag")
             if needs_item and item is None:
                 return ReflexResult("needs_help", step - 1, "no item on screen to select", log, scr.title, scr.location)
-            if choice in ("click", "double_click", "drag") and item is not None and not self.allow_irreversible \
-                    and RISKY_RX.search(item.label):
-                # A step that may be irreversible is not done without the user's explicit request (like jev-mcp's safety
-                # gate; the decision is in code). Solitaire's privacy consent had been accepted through another tool.
-                return ReflexResult("needs_confirmation", step - 1, f"'{item.label[:60]}' may do something irreversible "
-                                    "(sending, paying, deleting, confirming/accepting)", log, scr.title, scr.location)
             if choice in ("click", "double_click", "type_text") and item is not None and login_item(item, goal, en):
                 return ReflexResult("needs_login", step - 1, f"sign-in screen: '{item.label[:60]}' asks for the user's "
                                     "sign-in", log, scr.title, scr.location)
+            # The safety gate (#1379): a step that may be irreversible (send, pay, delete, accept, quit keys, typing
+            # into a password field) is not done without the user's Now on the confirmation pill, unless the user
+            # already explicitly asked for it. The decision is in code: Solitaire's privacy consent had been accepted
+            # through another tool.
+            stopped = self._gate(choice, item, a, goal, step, log, scr)
+            if stopped is not None:
+                return stopped
             drop = _pick(a, "drop", scr.items) if choice == "drag" else None
             # The same action on the same screen a third time: a loop. In Unciv it went back and forth between 'Pick a
             # tech!' and 'Close' for 15 steps; since every click changed the screen, the "screen did not change" guard
@@ -880,10 +955,29 @@ class ScreenAgent:
                     step_row["act_ms"] = round((time.monotonic() - t_act) * 1000, 2)
                 pending_outcome = self._observer_outcome()
                 pending_mutating = needs_gate(choice)
+                pending_move = ((choice, item.ref if item.ref is not None else item.describe(False), text,
+                                 item.describe(False)) if pending_mutating and needs_item and item is not None else None)
             except Exception as e:  # noqa: BLE001
                 log.append(f"{step}. {choice} -> ERROR {e}")
                 history.append(f"{choice} failed: {str(e)[:120]}")
-                pending_mutating, pending_outcome = False, None
+                pending_mutating, pending_outcome, pending_move = False, None, None
+                if last_key is not None and self.cache is not None:
+                    self.cache.invalidate(last_key)  # a decision whose action raised is decided again, not replayed
+                kind = classify(error=e)
+                if kind is not None and kind is not FailureKind.FAILED:
+                    target = item.describe(False) if needs_item and item else ""
+                    rung = ladder.next((choice, target), kind, str(e)[:160])
+                    log[-1] += f" (recovery: {rung.rung})"
+                    if rung.stop:
+                        return ReflexResult(rung.status or "needs_help", step - 1,
+                                            stuck_report(goal, scr.title, choice, target, kind, str(e)[:160])
+                                            if rung.status != "refused" else rung.reason, log, scr.title, scr.location)
+                    if kind in (FailureKind.STALE_TARGET, FailureKind.OFF_TARGET):
+                        # Nothing was sent: re-read the screen without charging the repeat counter.
+                        history.pop()
+                        log.append(f"{step}. recovery: the target moved ({kind.value}); reading the screen again")
+                        last_sig = ""
+                        continue
                 if abortable_sleep(self.settle, time.sleep, time.monotonic):
                     return self._aborted_result(step, log, "screen loop")
                 continue
@@ -929,6 +1023,56 @@ class ScreenAgent:
             if out is not None:
                 return bool(global_kill_switch.aborted)
         return abortable_sleep(self.settle, time.sleep, time.monotonic)
+
+    def _recover(self, move: tuple[str, Any, str, str], outcome: Any, changed: bool, scr: Screen,
+                 ladder: RecoveryLadder, goal: str, step: int, log: list[str], history: list[str]) -> Any:
+        """Climb the recovery ladder for a gated move that did not verify (#1364). Returns a ReflexResult to stop
+        with, (outcome, move) after delivering the move again another way (escalation), or None to go on (re-read:
+        the next decision is made on the fresh screen)."""
+        choice, ref, text, label = move
+        now = next((i.value for i in scr.items if ref is not None and i.ref == ref), None)
+        # Dirty state: the new text landed after text that was already in the field ('99' + '12*34=' -> '9912*34=').
+        # The screen changed, so the change alone would count as verified; the field's own value says otherwise.
+        dirty = (choice == "type_text" and bool(text.strip()) and now is not None and now.strip() != text.strip()
+                 and now.strip().endswith(text.strip()))
+        if outcome.verified and not dirty:
+            ladder.reset((choice, label))
+            return None
+        kind = FailureKind.DIRTY_STATE if dirty else classify(outcome=outcome, changed=changed)
+        if kind is None:
+            return None
+        rung = ladder.next((choice, label), kind, outcome.evidence if not dirty else f"the field reads '{now}'")
+        log.append(f"{step}. recovery: {rung.rung} ({kind.value})")
+        if rung.rung == "escalate":
+            escalate = getattr(self.obs, "act_escalated", None)
+            item = next((i for i in scr.items if ref is not None and i.ref == ref), None)
+            if callable(escalate) and item is not None:
+                try:
+                    self._mark_action()
+                    escalate(choice, item, text)
+                except Exception as e:  # noqa: BLE001 - the fallback failed too: the next rung decides
+                    log.append(f"{step}. recovery: escalation failed: {e}")
+                    return None if not dirty else self._stuck(goal, scr, choice, label, kind, str(e), step, log)
+                if choice == "type_text":
+                    history.append(f"recovery: selected all and typed '{text[:40]}' into {label}")
+                else:
+                    history.append(f"recovery: {choice} delivered directly on {label}")
+                log.append(f"{step}. {history[-1]}")
+                return self._observer_outcome(), move
+            rung = ladder.next((choice, label), kind, outcome.evidence)  # no way to escalate here: next rung
+            log.append(f"{step}. recovery: {rung.rung} ({kind.value})")
+        if dirty:
+            # Never go on (or say done) on top of a field holding the wrong text.
+            return self._stuck(goal, scr, choice, label, kind, f"the field reads '{now}', expected '{text}'", step, log)
+        # reread / consult / stop for a move that did nothing: the repeat guard below stops it on the second try
+        # with the evidence, and the consult loop hands that to System Two.
+        return None
+
+    @staticmethod
+    def _stuck(goal: str, scr: Screen, choice: str, label: str, kind: FailureKind, evidence: str, step: int,
+               log: list[str]) -> ReflexResult:
+        return ReflexResult("needs_help", step - 1, stuck_report(goal, scr.title, choice, label, kind, evidence), log,
+                            scr.title, scr.location)
 
     def _observer_outcome(self) -> Any:
         """The ActionOutcome the observer verified itself (UIA read-back, DOM value, URL change); None if it gave none."""
@@ -1062,6 +1206,39 @@ def _visual_acted(history: list[str]) -> bool:
 _VISUAL_FAILED = ("drag on screen failed:", "draw across failed:", "click on screen failed:")
 
 
+def _gate_step(agent: "ScreenAgent", choice: str, item: Item | None, a: Any, goal: str, step: int,
+               log: list[str], scr: Screen) -> ReflexResult | None:
+    """One decided step through the safety gate (#1379): None to go on, else the result that stops the run."""
+    if agent.allow_irreversible:
+        return None  # the user explicitly asked for the irreversible step (allow_irreversible)
+    from alice.safety.gate import SafetyGate, confirm, decider_scorer, stopped_text
+
+    if choice in ("click", "double_click", "drag") and item is not None:
+        gate_args = {"label": item.label, "role": item.role, "context": item.context}
+    elif choice == "type_text" and item is not None:
+        gate_args = {"label": item.label, "role": item.role, "context": item.context}
+    elif choice in ("press_key", "hold_key"):
+        try:
+            gate_args = {"keys": str(a["key"].value)}
+        except (KeyError, TypeError, AttributeError):
+            return None
+    else:
+        return None
+    verdict = SafetyGate(decider_scorer(agent.decider, goal)).check(choice, **gate_args)
+    if verdict.allowed:
+        return None
+    answer = confirm(verdict, agent.confirm)
+    if answer.confirmed:
+        log.append(f"{step}. the user confirmed: {verdict.summary()}")
+        return None
+    why = (f"'{item.label[:60]}' may do something irreversible (sending, paying, deleting, confirming/accepting)"
+           if "label" in gate_args and item is not None and verdict.tier == 1 and verdict.category != "credential"
+           else verdict.summary())
+    if answer.answer != "unavailable":
+        why = stopped_text(verdict, answer)
+    return ReflexResult("needs_confirmation", step - 1, why, log, scr.title, scr.location)
+
+
 def for_context(ctx: Any, observer: Any, emit: Callable[[str], None] | None = None,
                 allow_irreversible: bool = False) -> ScreenAgent:
     """The screen agent as the reflex tool runs it, set up the same way for every caller: the agent's tool
@@ -1074,6 +1251,12 @@ def for_context(ctx: Any, observer: Any, emit: Callable[[str], None] | None = No
     agent = ScreenAgent(observer, ctx.decider, make_text_writer(ctx.router), make_translator(ctx.router),
                         emit=emit or ctx.emit, trace_path=alice_home() / "reflex-trace.jsonl")
     agent.allow_irreversible = bool(allow_irreversible)
+    from alice.safety.gate import context_asker
+
+    agent.confirm = context_asker(ctx)  # the confirmation pill of the user's interface (#1379)
+    agent.cache = decision_cache  # process-wide: a tool call repeated on the same screen reuses S1's decision (#1359)
+    state = getattr(ctx, "state", None)
+    agent.execution_mode = str((state.get("execution_mode") if isinstance(state, dict) else None) or "drive")
     agent.consult = make_consultant(ctx.router)  # when stuck, ask from inside; no full main-model turn
     if ((getattr(ctx.config, "data", None) or {}).get("reflex", {}) or {}).get("plan", True):
         agent.plan = make_planner(ctx.router)  # multi-part goals: split into steps, verify each

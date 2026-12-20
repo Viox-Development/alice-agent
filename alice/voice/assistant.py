@@ -375,6 +375,9 @@ class VoiceAssistant:
         gate = getattr(self.stt, "wake_gate", None)
         if gate is not None and hasattr(gate, "warm_up"):
             gate.warm_up()  # a model dropped after a quiet spell loads while the sentence is still being said (#1175)
+        warm = getattr(self.speaker_gate, "warm_up", None)
+        if callable(warm):
+            warm()  # the voiceprint model too: it is dropped after the same quiet spell
         if self.speaker.speaking and not self.muted and not getattr(self.speaker, "alerting", False) is True:
             # Cutting in while Alice talks is also said to her. A game/flight alert ("Kilitlendin!") while speaking
             # not: a sentence said to a friend right after the alert went to the live model, and ALICE

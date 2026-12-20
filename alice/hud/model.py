@@ -13,7 +13,9 @@ from typing import Any
 
 from alice.i18n import _
 
-KINDS = ("arrow", "edge", "label", "card", "box", "progress", "cursor")
+KINDS = ("arrow", "edge", "label", "card", "box", "progress", "cursor", "circle", "guide_arrow")
+MIN_SHAPE = 2.0  # px: a box or circle narrower or lower than this is degenerate and is not drawn (#1367)
+MIN_ARROW = 8.0  # px: a pointing arrow shorter than this points nowhere
 CONTROL = ("clear", "toggle", "mode", "context", "history")
 # Density: auto is "game" in a game and "all" on the desktop. game: only threats, warnings and game-related;
 # quiet: only critical. A user setting like in game HUDs (reduce, not remove).
@@ -79,8 +81,15 @@ def _valid(msg: dict[str, Any]) -> bool:
         return clock_of(msg.get("clock")) is not None
     if kind == "cursor":
         return all(_num(msg.get(k)) is not None for k in ("x", "y"))
-    if kind == "box":
-        return all(_num(msg.get(k)) is not None for k in ("x", "y", "w", "h"))
+    if kind in ("box", "circle"):
+        vals = [_num(msg.get(k)) for k in ("x", "y", "w", "h")]
+        return all(v is not None for v in vals) and vals[2] >= MIN_SHAPE and vals[3] >= MIN_SHAPE  # type: ignore[operator]
+    if kind == "guide_arrow":
+        pts = [_num(msg.get(k)) for k in ("x1", "y1", "x2", "y2")]
+        if any(v is None for v in pts):
+            return False
+        x1, y1, x2, y2 = pts  # type: ignore[misc]
+        return ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5 >= MIN_ARROW
     if kind == "progress":
         return _num(msg.get("value")) is not None
     return bool(str(msg.get("text") or msg.get("title") or ""))  # label, card: empty text is not drawn
@@ -120,7 +129,11 @@ class HudModel:
             return self._show_history(now)
         if kind == "clear":
             key = str(msg.get("id") or "")
-            keep = [i for i in self.items if key and i.id != key]
+            prefix = str(msg.get("prefix") or "")
+            if prefix:  # a whole group, e.g. every Guide annotation ("guide:")
+                keep = [i for i in self.items if not i.id.startswith(prefix)]
+            else:
+                keep = [i for i in self.items if key and i.id != key]
             changed = len(keep) != len(self.items)
             self.items = keep
             self.version += changed

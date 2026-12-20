@@ -454,14 +454,14 @@ _LOG_HIT = re.compile(r"(?i)(^|\s)(FAILED|ERROR|error[:\[]|E\s{2,}|Traceback|Ass
 _LOG_STAMP = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z\s?")
 
 
-def excerpt_log(text: str, limit: int = 4000) -> str:
+def excerpt_log(text: str, limit: int = 4000, tail: int = 25) -> str:
     """The useful part of a long CI log: error lines (with context) and the last lines. Timestamps are dropped."""
     lines = [_LOG_STAMP.sub("", ln) for ln in text.splitlines()]
     keep: list[int] = []
     for i, ln in enumerate(lines):
         if _LOG_HIT.search(ln):
             keep += range(max(0, i - 2), min(len(lines), i + 3))
-    keep += range(max(0, len(lines) - 25), len(lines))
+    keep += range(max(0, len(lines) - tail), len(lines))
     out, last = [], -2
     for i in sorted(set(keep)):
         if i != last + 1:
@@ -488,11 +488,139 @@ def failed_jobs(api: GitHubAPI, repo: str, sha: str, with_logs: bool = True) -> 
                    "log": ""}
             if with_logs:
                 try:
-                    row["log"] = excerpt_log(api.text(f"/repos/{repo}/actions/jobs/{job['id']}/logs"))
+                    raw = api.text(f"/repos/{repo}/actions/jobs/{job['id']}/logs")
+                    row["log"] = excerpt_log(raw)
+                    row["brief"] = excerpt_log(raw, limit=1500, tail=6)  # for a person reading ci_logs
+                    row["errors"], row["more"] = key_errors(raw)
                 except ToolError as e:
                     row["log"] = f"(could not get the log: {e})"
+                    row["unavailable"] = str(e)
             out.append(row)
     return out
+
+
+# ----------------------------------------------------------------------------------- CI summary (#1399)
+# A raw CI log runs to thousands of lines; what a person (or the model) acts on is which job failed, the failing tests
+# or the linter's lines, and the link to the full log. Only lines the log itself shows are quoted: no cause is guessed.
+SUMMARY_LINES = 4  # key lines quoted per job; the rest are counted
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_TEST_LINE = re.compile(r"^(?:FAILED|ERROR) \S+")  # pytest's short test summary
+_KEY_LINE = re.compile(
+    r"^\S+\.\w+:\d+(?::\d+)?:? (?:error\b|[A-Z]{1,4}\d{2,4}\b)"  # ruff/flake8/tsc/gcc: path:line:col: CODE ...
+    r"|\s- error: "  # pyright
+    r"|^##\[error\](?!Process completed with exit code)"  # an Actions step's own error (not the generic exit line)
+    r"|^(?:[\w.]+\.)?\w*(?:Error|Exception)\b: "  # a raised exception's message
+    r"|^Error: |npm ERR!")
+_FAILED = ("failure", "error", "timed_out", "action_required", "startup_failure")
+_RUNNING = ("queued", "in_progress", "pending", "waiting", "requested")
+_SECRET_KV = re.compile(r"(?i)\b((?:[a-z]+_)?(?:token|password|passwd|secret|api_?key|apikey)\s*[=:]\s*)[^\s'\"]+")
+_SECRET_FORMATS = re.compile(r"\bgh[opsur]_[A-Za-z0-9]{16,}")
+
+
+def mask_secrets(text: str, *known: str | None) -> str:
+    """Hide tokens a log line may carry (GitHub masks its own secrets, but not ones a test or tool prints)."""
+    from alice.providers.openai_compat import redact
+
+    text = redact(text, *known)
+    text = _SECRET_FORMATS.sub("***", text)
+    return _SECRET_KV.sub(lambda m: m.group(1) + "***", text)
+
+
+def key_errors(log: str, limit: int = SUMMARY_LINES) -> tuple[list[str], int]:
+    """The lines worth reading in a failed job's log: failing tests first, else linter/type/error lines. Duplicates
+    dropped, at most `limit` lines; the second value is how many more there were."""
+    tests: list[str] = []
+    other: list[str] = []
+    for ln in log.splitlines():
+        ln = _ANSI.sub("", _LOG_STAMP.sub("", ln)).strip()
+        if _TEST_LINE.match(ln):
+            if ln not in tests:
+                tests.append(ln)
+        elif _KEY_LINE.search(ln) and ln not in other:
+            other.append(ln)
+    found = tests or other
+    return [ln[:200] for ln in found[:limit]], max(0, len(found) - limit)
+
+
+def check_items(api: GitHubAPI, repo: str, sha: str) -> list[dict[str, Any]]:
+    """Every check on the commit (check runs and commit statuses) with its state and link."""
+    runs = api.get(f"/repos/{repo}/commits/{sha}/check-runs", per_page=100).get("check_runs", [])
+    status = api.get(f"/repos/{repo}/commits/{sha}/status")
+    items = [{"id": c.get("id"), "name": c.get("name", ""), "state": c.get("conclusion") or c.get("status") or "",
+              "url": c.get("html_url") or c.get("details_url") or ""} for c in runs]
+    items += [{"id": None, "name": x.get("context", ""), "state": x.get("state", ""), "url": x.get("target_url") or ""}
+              for x in status.get("statuses", [])]
+    return items
+
+
+def _ci_report(api: GitHubAPI, repo: str, sha: str) -> tuple[str, list[dict[str, Any]], str]:
+    """(summary text, the failed Actions jobs with their logs, red|running|cancelled|green|none)."""
+    items = check_items(api, repo, sha)
+    n = len(items)
+    if not n:
+        return f"CI for {sha[:7]}: no checks yet.", [], "none"
+    failed = [c for c in items if c["state"] in _FAILED]
+    cancelled = [c for c in items if c["state"] == "cancelled"]
+    running = [c for c in items if c["state"] in _RUNNING]
+    passed = n - len(failed) - len(cancelled) - len(running)
+    label = "red" if failed else "running" if running else "cancelled" if cancelled else "green"
+    counts = [f"{len(failed)} failed" if failed else "", f"{len(cancelled)} cancelled" if cancelled else "",
+              f"{len(running)} running" if running else "", f"{passed} passed" if passed else ""]
+    head = (f"CI for {sha[:7]}: {label}. " + ", ".join(c for c in counts if c)
+            + f" ({n} check{'s' if n != 1 else ''}).")
+    jobs: list[dict[str, Any]] = []
+    no_jobs = ""
+    if failed or cancelled:
+        try:
+            jobs = failed_jobs(api, repo, sha)
+        except ToolError as e:  # e.g. a token that may read checks but not Actions
+            no_jobs = f"(log unavailable: could not list the Actions jobs: {str(e)[:120]})"
+    by_id = {j["job_id"]: j for j in jobs}
+    by_name = {j["name"]: j for j in jobs}
+    token = getattr(api, "token", None)
+
+    def name(c: dict[str, Any], j: dict[str, Any] | None) -> str:
+        return f"{j['workflow']} / {j['name']}" if j and j.get("workflow") else c["name"]
+
+    lines = [head]
+    if not failed:
+        lines[0] += " Nothing has failed so far." if running else " Nothing failed."
+    else:
+        lines.append("Failed:")
+        for c in failed:
+            j = by_id.get(c["id"]) or by_name.get(c["name"])
+            url = (j or {}).get("url") or c["url"]
+            if j is None:
+                lines.append(f"- {c['name']}: {url}".rstrip(": ") + " " + (no_jobs or "(no log here: not a GitHub "
+                                                                                       "Actions job)"))
+                continue
+            lines.append(f"- {name(c, j)}: {url}" + (" (timed out)" if c["state"] == "timed_out" else ""))
+            if j.get("unavailable"):
+                lines.append(f"  (log unavailable: {j['unavailable'][:120]}; open the link)")
+            elif j.get("errors"):
+                lines += ["  " + mask_secrets(e, token) for e in j["errors"]]
+                if j.get("more"):
+                    lines.append(f"  (and {j['more']} more)")
+            else:
+                lines.append("  (no error line found in the log; open the link)")
+    if cancelled:
+        lines.append("Cancelled (stopped before it finished, not a test failure):")
+        for c in cancelled:
+            j = by_id.get(c["id"]) or by_name.get(c["name"])
+            lines.append(f"- {name(c, j)}: {(j or {}).get('url') or c['url']}".rstrip(": "))
+    if running:
+        lines.append("Still running: " + ", ".join(c["name"] for c in running[:10])
+                     + (f" and {len(running) - 10} more" if len(running) > 10 else ""))
+    if failed:
+        lines.append("The lines above are quoted from the logs; the cause is not verified. Full logs: the links.")
+    failing = {(j["job_id"]) for c in failed if (j := by_id.get(c["id"]) or by_name.get(c["name"]))}
+    return "\n".join(lines), [j for j in jobs if j["job_id"] in failing], label
+
+
+def ci_summary(api: GitHubAPI, repo: str, sha: str) -> str:
+    """Short, actionable CI state of a commit: failing jobs with their key log lines and links, then cancelled,
+    running and passed checks, told apart."""
+    return _ci_report(api, repo, sha)[0]
 
 
 def rerun_failed(api: GitHubAPI, repo: str, sha: str) -> list[str]:
@@ -1053,11 +1181,14 @@ class GitHub(Tool):
                 done = rerun_failed(api, repo, sha)
                 return ToolResult(("restarted: " + ", ".join(done)) if done else
                                   "no failed jobs to rerun")
-            jobs = failed_jobs(api, repo, sha)
-            if not jobs:
-                return ToolResult(_fmt_checks(api.checks(repo, sha)) + "\nNo failed GitHub Actions jobs.")
-            return ToolResult("\n\n".join(f"### {j['workflow']} / {j['name']} ({j['conclusion']})\n{j['url']}\n{j['log']}"
-                                          for j in jobs))
+            text, jobs, _ = _ci_report(api, repo, sha)
+            shown = [j for j in jobs if j.get("brief")]
+            if shown:
+                # The summary says what failed; a short excerpt per job keeps the context around it (#1399).
+                text += "\n\nLog excerpts (error lines with context, then the end of the log):" + "".join(
+                    f"\n\n### {j['workflow']} / {j['name']} ({j['conclusion']})\n"
+                    + mask_secrets(j["brief"], getattr(api, "token", None)) for j in shown[:4])
+            return ToolResult(text)
         if action == "ci_run":
             if not workflow:
                 rows = api.get(f"/repos/{repo}/actions/workflows").get("workflows", [])
@@ -1123,11 +1254,15 @@ class GitHub(Tool):
                 break
             time.sleep(WAIT_POLL)
             ch = api.checks(repo, sha)
+        if ch["state"] == "failure":
+            # Which job failed and its key lines right away, not only the names of the red checks (#1399).
+            text, _, label = _ci_report(api, repo, sha)
+            if label == "red":
+                return ToolResult(text + "\nLog excerpts: action=ci_logs.")
+            return ToolResult(f"{sha[:7]}: {_fmt_checks(ch)}\nFor the cause: action=ci_logs.")
         text = _fmt_checks(ch)
         if ch["state"] == "pending":
             text += "\nTime ran out; CI is still running."
-        elif ch["state"] == "failure":
-            text += "\nFor the cause: action=ci_logs."
         return ToolResult(f"{sha[:7]}: {text}")
 
     def _sha(self, ctx: ToolContext, api: GitHubAPI, repo: str, number: int, branch: str) -> str:

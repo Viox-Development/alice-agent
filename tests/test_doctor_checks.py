@@ -333,8 +333,9 @@ def test_run_all_returns_one_row_per_check_even_when_they_crash(monkeypatch):
                  "check_update_health"):
         monkeypatch.setattr(doctor, name, lambda c: Check("x", "ok", ""))
     monkeypatch.setattr(doctor, "check_rules", lambda c, cwd: Check("x", "ok", ""))
+    monkeypatch.setattr(doctor, "check_computer_use", lambda c, router=None: Check("x", "ok", ""))
     rows = doctor.run_all(cfg(), network=True)
-    assert len(rows) == 10
+    assert len(rows) == 11
     assert [r.status for r in rows].count("fail") == 3
     assert rows[4].name == "Gmail" and rows[4].detail == "RuntimeError: down"
 

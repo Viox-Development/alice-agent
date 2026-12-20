@@ -75,6 +75,20 @@ If no model can answer, the question comes to you. `child_permissions = "user"` 
 you, as before. A child's own `permission_mode` (see the `task` tool) is never more permissive than ALICE's current mode,
 and follows it when you lower it.
 
+## Irreversible screen actions wait for your Now
+
+When ALICE works on the screen, every click, key and typed text passes a safety gate first. Scrolling, reading and
+plain typing go through at once. A step that cannot be taken back stops and shows a confirmation pill: a click on
+**Send**, **Pay**, **Buy**, **Delete**, **Publish**, **Accept** or **Sign out**, keys that close or delete for good
+(Alt+F4, Cmd+Q, Shift+Delete, Ctrl+Shift+Delete), text typed into a password, PIN or card field, and a plain **OK**
+or **Yes** in a dialog about deleting, paying or sending (a quick System One check decides those).
+
+The pill names the step, frames its target on the HUD and counts down from 10 seconds. **Now** does it, **Cancel**
+stops it, and when the countdown runs out the step is cancelled, never done. This holds in every permission mode,
+yolo included; it is skipped only when you yourself asked for the step ("send the message", the reflex tool's
+`allow_irreversible`). Where nobody can answer (a voice turn, a run you started and left), the step is cancelled and
+ALICE tells you what it was about to do.
+
 ## Why auto is the default
 
 Full access is convenient, but a free model that misunderstands and deletes the wrong folder can't be undone; `auto`
@@ -84,3 +98,33 @@ almost never asks during normal work. For no questions at all, use `--yolo` or `
 
 `Ctrl+C` stops the current job. Moving the mouse to the **top-left corner** of the screen stops mouse/keyboard
 control at once (pyautogui failsafe).
+Pressing **Esc twice within a second** stops screen work everywhere and lifts every key and mouse button ALICE holds
+(`[safety] kill_switch`).
+
+## Before screen work: readiness
+
+`alice doctor --computer-use` (and the **Computer use** row on Settings → System → **Health**) checks what screen
+control needs on this machine and says where to turn on what is missing: Screen Recording, Accessibility and
+Microphone on macOS; UI Automation, an "as administrator" window ALICE cannot type into, and microphone access on
+Windows; an X11/Wayland session, AT-SPI and the GlobalShortcuts portal on Linux; plus the kill switch, whether the
+chat model sees screenshots, the HUD and the app exclusions below. Reflex and `computer_task` run the same check
+before they start (well under 200 ms) and stop with the fix instead of failing halfway. `--json` prints it for a bug
+report; the exit code is 1 when something is missing.
+
+## Apps ALICE never sees
+
+```toml
+[safety]
+never_capture_apps = ["1Password", "KeePass"]   # blacked out of every screenshot, screen tasks on them are refused
+private_target_only = ["Signal"]                # seen only when the task names it ("reply in Signal")
+debug_trace = false                             # true: keep raw recordings (recent voice audio) for debugging
+```
+
+A name matches part of the window title or the program name. Every screenshot ALICE takes passes one place that
+paints these windows black before anything else sees the picture (computer use, Reflex, live voice, the HUD, the
+timeline). Where the windows on screen cannot be listed (Linux without `wmctrl`, macOS without pyobjc), only the
+window in front is checked and the whole picture is blacked out when it is excluded; the readiness check says so.
+The first screenshot that goes to a model provider shows which provider receives it.
+
+Raw audio and screenshots are not written to disk unless `debug_trace = true` (or `[voice] keep_recent_audio` /
+`corpus` are turned on by hand).

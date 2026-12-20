@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sys
 import time
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -317,6 +318,9 @@ class BrowserObserver:
 
     def act(self, action: str, item: Item | None = None, text: str = "", keys: str = "",
             drop: Item | None = None) -> None:
+        from alice.modes.policy import guard
+
+        guard(getattr(self, "ctx", None), "reflex", action)  # Guide mode: refused before any Playwright input (#1366)
         if action not in ("wait", "scroll_down", "scroll_up"):
             self._guard(action)  # stale_target: the page navigated after it was read (#1363)
         page = self.b.page
@@ -369,6 +373,22 @@ class BrowserObserver:
         else:
             raise ValueError(f"unknown action: {action}")
         page.wait_for_timeout(300)
+
+    def act_escalated(self, action: str, item: Item, text: str = "") -> None:
+        """The recovery ladder's second way (#1364): for text, click the field, select all and type with the
+        keyboard (some pages ignore fill()); for a click, dispatch the click event on the element itself."""
+        self._guard(action)
+        self.last_outcome = None
+        loc = self.b.locator(item.ref)
+        if action == "type_text":
+            loc.click(timeout=8000)
+            page = self.b.page
+            page.keyboard.press("Meta+a" if sys.platform == "darwin" else "Control+a")
+            page.keyboard.type(text, delay=10)
+            self.last_outcome = self._verify_typed(item.ref, text, item.label)
+        else:
+            loc.dispatch_event("click")
+        self.b.page.wait_for_timeout(300)
 
     def snapshot(self):
         """Image of the visible page area (shown to Jev)."""
@@ -455,7 +475,10 @@ class DesktopObserver:
         from alice.tools.desktop import WindowNotFound, collect_ui_elements, focus_window
 
         self.goal = goal or self.goal
-        if self.title:
+        from alice.modes.policy import current_mode
+
+        # Guide mode never brings a window to the front on its own: reading the screen must not steal the focus.
+        if self.title and current_mode(getattr(self, "ctx", None)) != "guide":
             try:
                 focus_window(self.title)  # the image is taken from the foreground window
             except WindowNotFound:
@@ -651,10 +674,12 @@ class DesktopObserver:
 
     def act(self, action: str, item: Item | None = None, text: str = "", keys: str = "",
             drop: Item | None = None) -> None:
+        from alice.modes.policy import guard
         from alice.safety.killswitch import abortable_sleep, mouse_button_held
         from alice.tools.computer import _pyautogui, press_keys_game, type_text
         from alice.tools.desktop import ui_act
 
+        guard(getattr(self, "ctx", None), "reflex", action)  # Guide mode: refused before any input API (#1366)
         if action in ("click", "double_click", "right_click", "type_text", "drag") and item is None:
             raise ValueError(f"{action} needs an element")
         if item is not None and action in ("click", "double_click", "right_click", "type_text", "drag"):
@@ -706,6 +731,33 @@ class DesktopObserver:
             abortable_sleep(WAIT_SECONDS, time.sleep, time.monotonic)
         else:
             raise ValueError(f"unknown action: {action}")
+
+    def act_escalated(self, action: str, item: Item, text: str = "") -> None:
+        """The recovery ladder's second way to deliver an input (#1364): a real click instead of UIA Invoke, and for
+        text: click the field, select all, type on the keyboard (instead of UIA ValuePattern), then read it back."""
+        from alice.tools.computer import _pyautogui, press_keys, type_text
+
+        self._guard(action)
+        self._acted = True
+        self._reset_outcome()
+        x, y = self._live_point(item)
+        _pyautogui().click(x, y)
+        if action != "type_text":
+            return
+        time.sleep(0.1)
+        press_keys("command+a" if sys.platform == "darwin" else "ctrl+a")
+        type_text(text)
+        el = ((getattr(self.ctx, "state", None) or {}).get("ui_elems") or {}).get(item.ref)
+        if el is not None:
+            from alice.reflex.verify import verify_text
+            from alice.tools.desktop import _edit_value
+
+            try:
+                got = _edit_value(el)
+            except Exception:  # noqa: BLE001 - unreadable: the screen delta decides
+                got = None
+            self.last_outcome = verify_text("type_text", expected=text, read_back=got, mode="replace",
+                                            field=item.label)
 
     def observe(self) -> Observation:
         from alice.tools.desktop import collect_ui_elements

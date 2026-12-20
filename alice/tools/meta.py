@@ -343,10 +343,18 @@ class Reflex(Tool):
             inputs: dict[str, str] | None = None, notes: str = "", max_steps: int = 20, text: str = "",
             keys: list[str] | None = None, hold_seconds: float | None = None,
             press_first: list[str] | None = None, allow_irreversible: bool = False) -> ToolResult:
+        from alice.modes.policy import guard
         from alice.reflex.agent import for_context, multi_part_goal
         from alice.reflex.instant import match_instant_command, resolvable, run_instant
         from alice.reflex.observers import BrowserObserver, DesktopObserver
 
+        if target == "desktop":
+            # Readiness (#1380): a missing OS permission or an excluded app fails here with its fix, not mid-task.
+            from alice.safety.readiness import preflight
+
+            blocked = preflight(getattr(ctx, "config", None), getattr(ctx, "router", None), title=title or "", goal=goal)
+            if blocked:
+                raise ToolError(blocked)
         # Instant-command fast path (#1357): "scroll down", "next tab", "open Notepad" need no decision engine. Only
         # for a bare desktop goal: fields to fill, keys, text or a URL mean the loop has work to choose.
         from alice.feature_flags import enabled
@@ -364,6 +372,8 @@ class Reflex(Tool):
             elif res_i.status == "preview":
                 verdict = "RESULT: dry run; nothing was done on screen."
             return ToolResult(res_i.report() + ("\n" + verdict if verdict else ""), is_error=res_i.status == "error")
+        # Anything past the fast path acts on the screen through the loop: never in Guide mode (#1366).
+        guard(ctx, "reflex", "run")
         if ctx.decider is None or ctx.router is None:
             raise ToolError("the decision engine is not configured")
         if target == "browser":
@@ -408,6 +418,8 @@ def reflex_verdict(status: str) -> str:
             "max_steps": "RESULT: the step limit ran out; the goal was NOT done.",
             "aborted": "RESULT: STOPPED by the user's kill switch (double Esc); the goal was NOT done. Don't retry the "
                        "same goal on your own; ask the user what to do next.",
+            "refused": "RESULT: REFUSED by the execution mode (for example Guide mode only shows, it never acts); the "
+                       "goal was NOT done and retrying will not help. Tell the user, or ask them to switch modes.",
             "error": "RESULT: error; the goal was NOT done."}.get(status, "")
 
 

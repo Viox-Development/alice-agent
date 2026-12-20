@@ -286,6 +286,6 @@ def test_screen_capture_picks_the_new_or_old_mss(monkeypatch):
 
     new = types.SimpleNamespace(MSS=lambda: "new")
     monkeypatch.setitem(sys.modules, "mss", new)
-    assert imaging.screen_capture() == "new"
+    assert imaging.screen_capture()._inner == "new"  # wrapped by the privacy guard (#1380)
     monkeypatch.setitem(sys.modules, "mss", types.SimpleNamespace(mss=lambda: "old"))
-    assert imaging.screen_capture() == "old"
+    assert imaging.screen_capture()._inner == "old"

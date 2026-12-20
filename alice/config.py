@@ -287,6 +287,14 @@ paths = []
 [safety]
 # false turns the double-Esc kill switch off; live/drive mode then refuses to start (it would have no emergency stop).
 kill_switch = true
+# Apps ALICE never sees (#1380): their windows are blacked out of every screenshot, and screen tasks on them are
+# refused. A name matches part of the window title or the program name, e.g. ["1Password", "KeePass"].
+never_capture_apps = []
+# Apps ALICE sees only when the task names them as its target ("fill the form in KeePass"); blacked out otherwise.
+private_target_only = []
+# true keeps raw recordings for debugging (the last sentences' audio in ~/.alice/voice/recent). Off: raw audio and
+# screenshots are never written to disk.
+debug_trace = false
 
 # Screen control parts that can be turned off one by one (#1383). false sends that part back to the older behaviour at
 # once, no restart needed: `alice config set computer_use.diff_perception false`. See docs/guide/architecture.md.
@@ -1458,6 +1466,9 @@ def load_config(path: Path | None = None, cwd: Path | None = None) -> Config:
         # Role lists are not merged; the user's list takes precedence entirely.
         data = _deep_merge(data, user)
     cfg = Config(data=data, path=cfg_path if cfg_path.is_file() else None)
+    from alice.safety import privacy
+
+    privacy.configure(cfg)  # screen captures anywhere in the process honour the app exclusions (#1380)
     if cfg.path is not None:  # agent_setting: an edit after this load is picked up
         try:
             object.__setattr__(cfg, "_disk_stamp", cfg.path.stat().st_mtime)

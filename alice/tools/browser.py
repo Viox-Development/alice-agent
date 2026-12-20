@@ -784,6 +784,9 @@ class Browser(Tool):
     def run(self, ctx: ToolContext, action: str, **kw: Any) -> ToolResult:
         """One browser command is one Six Clocks task: no model call (llm_calls == 0), the action is dispatched as
         soon as the guard starts and the snapshot returned after it is the read-back that confirms it."""
+        from alice.modes.policy import guard
+
+        guard(ctx, "browser", action)  # Guide mode: read and highlight only, no DOM input or navigation (#1366)
         with tracing("browser", f"browser {action}") as clocks:
             clocks.mark_feedback()  # the command was accepted
             clocks.mark_intent()  # deterministic route: the action comes from the caller, no model call

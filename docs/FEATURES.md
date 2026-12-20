@@ -163,7 +163,7 @@ Reviewers with different points of view judge plans, work and pull requests, and
 
 ### Permissions and safety
 
-Permission modes and rules, the sandbox, prompt injection protection, the double-Esc kill switch and the log of what ALICE sent for you.
+Permission modes and rules, the sandbox, prompt injection protection, the double-Esc kill switch, the confirmation pill before irreversible screen actions, computer use readiness, apps ALICE never sees and the log of what ALICE sent for you.
 
 | | |
 |---|---|
@@ -289,12 +289,12 @@ Reading, searching, drafting and sending mail in several accounts, new-mail noti
 
 ### Doctor
 
-Tests keys, models and optional parts, and makes a report for bug reports without keys in it.
+Tests keys, models and optional parts, checks screen control permissions (--computer-use), and makes a report for bug reports without keys in it.
 
 | | |
 |---|---|
-| Docs | [guide/assistant.md](guide/assistant.md) |
-| Code | [`alice/doctor.py`](../alice/doctor.py) |
+| Docs | [guide/assistant.md](guide/assistant.md), [guide/permissions.md](guide/permissions.md) |
+| Code | [`alice/doctor.py`](../alice/doctor.py), [`alice/safety/readiness.py`](../alice/safety/readiness.py) |
 | Commands | `alice doctor` |
 
 ### Voice
@@ -425,7 +425,7 @@ Guesses from habit what you will do next (a match, the morning) and prepares it 
 
 ### On-screen HUD
 
-A click-through overlay that draws arrows, cards and highlights over games, the desktop and the browser.
+A click-through overlay that draws arrows, cards and highlights over games, the desktop and the browser, and Guide marks (pointer, circle, curved arrow) that show where to click.
 
 | | |
 |---|---|

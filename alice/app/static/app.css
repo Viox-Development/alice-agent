@@ -489,6 +489,7 @@ body { overflow: hidden; margin: 0; width: 100vw; height: 100vh; background: var
 .perm pre.cmd::before { content: "$ "; color: var(--term-prompt); }
 .perm-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .perm-actions .btn { display: inline-flex; align-items: center; gap: 8px; }
+.perm-countdown { align-self: center; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
 .chk { width: 20px; text-align: center; font-weight: 700; }
 .chk.ok { color: var(--ok); } .chk.warn { color: var(--warn); } .chk.fail { color: var(--err); } .chk.off { opacity: .45; }
 .choice-other { flex: 1 1 180px; min-width: 0; padding: 6px 10px; border-radius: var(--r-sm); border: 1px solid var(--line);

@@ -78,13 +78,14 @@ GROUPS: dict[str, tuple[set[str], str, str]] = {
                    "wake now)",
                    r"\bbuddy|bad[iı]\b|tamagotchi|evcil|minik arkadaş|kairos|nöbet|arka plan(da)? (bak|kolla)|"
                    r"kendi kendine uyan"),
-    "desktop": ({"computer", "computer_task", "ui_elements", "ui_act", "clipboard", "reflex", "app", "windows", "game"},
+    "desktop": ({"computer", "computer_task", "ui_elements", "ui_act", "clipboard", "reflex", "app", "windows", "game",
+                 "guide"},
                 "opening/closing apps and windows, screenshots, mouse/keyboard, clicking in desktop apps, clipboard, "
-                "game session (rounds, notes)",
+                "game session (rounds, notes), showing the user where to click (Guide mode)",
                 r"tıkla|ekran|pencere|fare|mouse|klavye|screenshot|buton|düğme|menü|click|screen|pano|kopyala|"
                 r"yapıştır|clipboard|oyun|ayarlar|uygulamada|arayüz|simge|ikon|whatsapp|instagram|insta\b|"
                 r"tiktok|dm at|mesaj at|uygulama|\baç|kapat|başlat|küçült|sekme|sıra tabanlı|strateji oyunu|"
-                r"tur(u|unu)? (oyna|bitir|geç)"),
+                r"tur(u|unu)? (oyna|bitir|geç)|nasıl yapılır göster|nereye tıkla|göster bana|show me (how|where)"),
     "browser": ({"browser", "preview"}, "reading web pages, clicking, filling forms (in ALICE's built-in browser, the user watches live in "
                                         "the panel); opening a web interface you are building and checking its errors",
                 r"site|tarayıcı|browser|chrome|edge|firefox|opera|google|sayfa|link|https?://|www\.|\.com|"
@@ -165,6 +166,12 @@ GROUPS: dict[str, tuple[set[str], str, str]] = {
 
 TOOL_TO_GROUP = {name: g for g, (names, _, _) in GROUPS.items() for name in names}
 
+# The user asking for an agent team in their own words. It opens the team tool, and lets team start a project the
+# chat would otherwise judge too small (alice/tools/tasks.py).
+TEAM_ASK = (r"(takım|ekip)\s+halinde|(takım|ekip|ekib[iı]|ajan(lar)?)(ı|ını)?\s+(kur|oluştur|başlat|çağır)|"
+            r"ajan\s+(takım|ekib)|orkestra|multi.?agent|\bagents?\s+team|\bteam\s+of\s+agents|\bteam\s+up\b")
+TEAM_ASK_RX = re.compile(TEAM_ASK, re.I)
+
 # In large groups, open only the tool that is needed, not the whole group: for "YouTube'da lofi aç" (play lofi on
 # YouTube) the youtube tool is enough, not the 8 desktop tools or the notes/report tools. Here the tools of named
 # groups open only by their own patterns; the whole group opens on load_tools or when one of its tools is used.
@@ -174,6 +181,7 @@ TOOL_HINTS: dict[str, str] = {
     "reflex": r"reflex|tıkla|ekrana bak|ekranda|butona|düğmeye|menüden",
     "ui_elements": r"tıkla|buton|düğme|menü|arayüz|ayarlar|simge|ikon|uygulamada|pencerede",
     "ui_act": r"tıkla|buton|düğme|menü|arayüz|ayarlar|simge|ikon|uygulamada|pencerede",
+    "guide": r"göster(ir misin)?|nereye tıkla|nerede\b|nasıl yapılır|rehber|guide|show me|where (do|is)|point",
     "computer_task": r"ekranda .*(yap|doldur|gir)|bilgisayarı kullan|oyun|kurulum yap",
     "clipboard": r"pano|kopyala|yapıştır|clipboard",
     "app": r"whatsapp|instagram|insta\b|tiktok|telegram|dm at|mesaj at|discord'?a yaz",
@@ -227,8 +235,9 @@ TOOL_HINTS: dict[str, str] = {
     "git": r"git\b|commit|push|pull\b|merge|birleştir|branch|\bdal\b|\bdiff\b|stash|rebase|worktree|klonla|clone",
     "github": r"git ?hub|\brepo\b|pull request|\bpr\b|issue|\bci\b|klonla|clone|release|actions",
     "code_review": r"review|\bincele|gözden geçir|kod kontrol|yorum(lar)?a? (bak|cevap)",
-    # team: "refactor" or "codebase" alone is not a reason to start an agent project.
-    "team": r"takım|ekip|ajanlar(ı)? (çağır|başlat)|orkestra|multi.?agent|büyük (iş|proje)|\bteam\b",
+    # team: "refactor" or "codebase" alone is not a reason to start an agent project, and neither are everyday words
+    # ("ekibime yaz", "takımın maçı", "email my team", "büyük iş"): only asking for an agent team opens it (#1395).
+    "team": TEAM_ASK,
     "council": r"kurul|eleştir|tartış|savun|artı.*eksi|council|pros and cons",
     # diagnostics
     "test_run": r"test(leri|lerimi)? (çalıştır|yap|koş)|pytest|unittest|birim test|entegrasyon test|"
@@ -407,9 +416,7 @@ class LoadTools(Tool):
         servers = mcp_servers(ctx.state.get("tool_names", ()))
         groups_ = all_groups()
         known = set(groups_) | {"mcp:" + s for s in servers}
-        # If a tool name was given, open its group (the model might write the tool name from the list).
-        groups = [group_of(g) or g if g not in known else g for g in groups]
-        groups = ["mcp:" + g if g in servers else g for g in groups]
+        groups = [self._resolve(g, known, servers) for g in groups]
         if any(str(g).strip().lower() in ("all", "*", "hepsi") for g in groups):
             # Opening every group made the tool list several times bigger, bloated the prompt and rewrote the cache
             # from scratch. Let it pick the group it needs.
@@ -435,6 +442,16 @@ class LoadTools(Tool):
                      + "\n".join(json.dumps({"name": s.get("name"), "description": s.get("description"),
                                              "parameters": s.get("parameters")}, ensure_ascii=False) for s in specs))
         return ToolResult(text)
+
+    @staticmethod
+    def _resolve(name: str, known: set[str], servers: set[str]) -> str:
+        """A group name as given, else the group of a tool name (the model may copy a tool name from the list), else
+        an MCP server by its bare name. Built-in names come first: a GitHub MCP server is also called "github", and
+        mapping the bare name to the server hid the built-in github group, code_review included (#1401). The server
+        is still reachable as "mcp:github"."""
+        if name in known:
+            return name
+        return group_of(name) or ("mcp:" + name if name in servers else name)
 
 
 TOOLS: list[Any] = [LoadTools()]

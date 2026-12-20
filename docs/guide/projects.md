@@ -20,6 +20,11 @@ the chat, and wakes up as events arrive:
    where it left off). An agent working on its own git branch is merged into the main folder when approved.
 4. **Finishes:** when everyone is approved, it verifies the whole and writes you a **summary**.
 
+A project costs a lead, a review council and several agents, so the chat starts one only for work with at least two
+parts that can run in parallel, or when you ask for one ("bir ajan ekibi kur", "use a team of agents"). Small jobs it
+does itself, and an ordinary medium job goes to a single task. Words like "ekip" or "team" in an everyday request
+("ekibime mail at", "email my team") don't bring the team tool up.
+
 ## It doesn't get stuck
 
 - If the lead ends its turn without answering an event, it is reminded twice; if it still doesn't close it, the
