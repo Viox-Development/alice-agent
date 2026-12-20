@@ -34,6 +34,7 @@ from alice.safety.gate import IRREVERSIBLE_RX
 from alice.safety.killswitch import abortable_sleep, global_kill_switch
 from alice.reflex.perceive import (Item, Screen, changed_crops, changed_places, image_changed, image_key, place,
                                    screen_changes)
+from alice.reflex.router import ActionRouter, DecisionCache, decision_cache
 from alice.telemetry.clocks import SixClocksTracker, estimate_text_tokens, exception_status
 
 SCREEN_REF = "alice-screen-9d2f4b71"
@@ -222,6 +223,13 @@ class ScreenAgent:
         # Six Clocks trace of the running task (JSONL under this directory; None: ~/.alice/tmp/traces).
         self.trace_dir: Any = None
         self._clocks: SixClocksTracker | None = None
+        # Tiered routing (#1359): S1 decides on structured (DOM/UIA) candidates without a screenshot; vision (S2) only
+        # when there are none, when S1 was unsure, or after a failed S1 attempt. Short-lived S1 decisions are reused
+        # for the same screen + goal + history (process-wide cache; None turns it off).
+        self.router = ActionRouter()
+        self.cache: DecisionCache | None = DecisionCache()  # for_context shares the process-wide one
+        self.execution_mode = getattr(self, "execution_mode", "drive")
+        self.tiers: list[str] = []  # the tier of each decision step in the last run (for traces and tests)
 
     # ------------------------------------------------------------------ helpers
     def _english(self, goal: str) -> str:
@@ -261,13 +269,23 @@ class ScreenAgent:
         if self._clocks is not None:
             self._clocks.mark_verified_done()
 
-    def _decide(self, state: dict[str, Any], questions: dict[str, Any], images: dict[str, bytes] | None = None) -> Any:
+    def _decide(self, state: dict[str, Any], questions: dict[str, Any], images: dict[str, bytes] | None = None,
+                cache_key: str | None = None) -> Any:
         """One decision from the decision engine, counted in the Six Clocks trace: System One (Jev) or System Two
-        (an LLM engine behind the decider)."""
+        (an LLM engine behind the decider). With `cache_key` (a decision without images), a decision made for the
+        same screen, goal and history a moment ago is reused (#1359) and no engine is called."""
+        if cache_key is not None and self.cache is not None and images is None:
+            hit = self.cache.get(cache_key)
+            if hit is not None:
+                if self._clocks is not None:
+                    self._clocks.mark_intent()  # a cached route: no model call
+                return hit
         d = self.decider.decide(state, questions, images=images)
         if self._clocks is not None:
             tier = "s1" if str(getattr(d, "engine", "") or "").lower().startswith("jev") else "s2"
             self._clocks.mark_intent(tier=tier)
+        if cache_key is not None and self.cache is not None and images is None:
+            self.cache.put(cache_key, d)
         return d
 
     def _write_text(self, goal: str, what: str) -> str:
@@ -575,6 +593,14 @@ class ScreenAgent:
         # Six Clocks per-step breakdown (#1354): obs / net / inf / act / verify for each decision step. The row of the
         # previous step gets its verify time and outcome once the next screen is read.
         step_row: dict[str, Any] | None = None
+        # Tiered routing (#1359): the last S1 decision's confidence and "not in the list?" answer, how many S1 actions
+        # failed (unverified / no effect), and the cache key of the last decision (dropped when its action failed).
+        last_conf: float | None = None
+        last_missing: float | None = None
+        s1_failures = 0
+        last_key: str | None = None
+        escalated_here = False  # one free escalation to vision when S1 cannot find the target in the list
+        self.tiers = []
         for step in range(1, max_steps + 1):
             if global_kill_switch.aborted:  # double Esc while the previous step ran (#1378)
                 return self._aborted_result(step - 1, log, "screen loop")
@@ -617,6 +643,12 @@ class ScreenAgent:
                     else:
                         outcome = unverified(did, f"the screen did not change after {did} and nothing confirmed it")
                     last_outcome, last_mutating = outcome, True
+                if (outcome is not None and not outcome.verified) or not changed:
+                    s1_failures += 1  # the next decision may look at the screen (S2)
+                    if last_key is not None and self.cache is not None:
+                        self.cache.invalidate(last_key)  # never replay a decision whose action did not work
+                elif outcome is not None and outcome.verified:
+                    s1_failures = 0
                 if changed:
                     history[-1] += " -> screen changed"
                     log[-1] += " (the screen changed)"  # let the brain model see it too: e.g. Ctrl+S opened the Save dialog
@@ -679,10 +711,16 @@ class ScreenAgent:
                     log.append(f"{step}. {history[-1]}")
                     pending_mutating, pending_outcome = True, None  # keyboard typing must change the screen to count
                 self._keyboard_text = ""
-                if abortable_sleep(self.settle, time.sleep, time.monotonic):
+                if self._settle_after_action():
                     return self._aborted_result(step, log, "screen loop")
                 continue
-            see = self._can_see(scr)
+            vision_ok = self._can_see(scr)
+            route = self.router.route(en, target=str(getattr(self.obs, "kind", "desktop")), items=scr.items,
+                                      last_confidence=last_conf, missing=last_missing, s1_failures=s1_failures,
+                                      vision_available=vision_ok,
+                                      game=self.track_changes or self.stop_after_change)
+            self.tiers.append(route.tier)
+            see = route.vision  # a screenshot (and pixel actions) only when the structured route is not enough
             state: dict[str, Any] = {"goal": en, "window": scr.title, "items": {i.key: i.describe() for i in scr.items},
                                      "recent_actions": history[-6:] or ["none yet"]}
             if scr.focused:
@@ -715,8 +753,12 @@ class ScreenAgent:
                         images[START_CROP_REF], images[NOW_CROP_REF] = prepare_image(crops[0]), prepare_image(crops[1])
                         compare = ("changed_part_at_start", "changed_part_now")
             t0 = time.monotonic()
+            questions = self._questions(scr, keys, see, compare)
+            cache_key = (DecisionCache.key(sig, state, questions, self.execution_mode,
+                                           f"{type(self.decider).__name__}:{getattr(self.decider, 'names', '')}")
+                         if images is None and self.cache is not None else None)
             try:
-                d = self._decide(state, self._questions(scr, keys, see, compare), images)
+                d = self._decide(state, questions, images, cache_key=cache_key)
             except DeciderError as e:
                 if images is None:
                     return ReflexResult("error", step - 1, f"decision engine error: {e}", log, scr.title, scr.location)
@@ -733,6 +775,7 @@ class ScreenAgent:
             ms = (time.monotonic() - t0) * 1000
             a = d.answers
             act, done, missing = a["action"], a["done"].value, a["missing"].value
+            last_conf, last_missing, last_key = act.confidence, missing, cache_key
             if "changed_as_asked" in a:  # visual comparison: did the wanted change happen (the code counts either verdict as enough)
                 done = max(done, a["changed_as_asked"].value)
             item = _pick(a, "item", scr.items)
@@ -783,7 +826,7 @@ class ScreenAgent:
                     return res
                 # a pixel drag counts only if the screen changes (a drag that raised is logged as an error and goes on)
                 pending_mutating, pending_outcome = _visual_acted(history), None
-                if abortable_sleep(self.settle, time.sleep, time.monotonic):
+                if self._settle_after_action():
                     return self._aborted_result(step, log, "screen loop")
                 continue
             if choice == "draw_across":
@@ -791,7 +834,7 @@ class ScreenAgent:
                 if isinstance(res, ReflexResult):
                     return res
                 pending_mutating, pending_outcome = _visual_acted(history), None
-                if abortable_sleep(self.settle, time.sleep, time.monotonic):
+                if self._settle_after_action():
                     return self._aborted_result(step, log, "screen loop")
                 continue
             if choice == VISUAL_ACTION:
@@ -807,10 +850,16 @@ class ScreenAgent:
                 if single_click_goal(goal):
                     return ReflexResult("clicked", step, "clicked where the goal was seen on screen", log, scr.title,
                                         scr.location)
-                if abortable_sleep(self.settle, time.sleep, time.monotonic):
+                if self._settle_after_action():
                     return self._aborted_result(step, log, "screen loop")
                 continue
             if not choice:
+                if vision_ok and not see and not escalated_here:
+                    # S1 decided from the structured list only and did not find the target there: look at the screen
+                    # (S2) on the next step instead of giving up (#1359).
+                    escalated_here = True
+                    log.append(f"{step}. not in the {route.tier.upper()} list ({missing:.2f}): looking at the screen")
+                    continue
                 return ReflexResult("needs_help", step - 1, "the thing to work on for the goal was not found on screen "
                                     f"(not in the list? {missing:.2f})", log, scr.title, scr.location)
             if (act.confidence < KIND_MIN or choice == "wait") and done >= LIKELY_DONE_MIN and history \
@@ -903,7 +952,7 @@ class ScreenAgent:
             history.append(f"{said.get(choice, choice)} {what}".strip())
             last_item = item.describe(False) if needs_item and item else ""
             log.append(f"{step}. {history[-1]}")
-            if abortable_sleep(self.settle, time.sleep, time.monotonic):
+            if self._settle_after_action():
                 return self._aborted_result(step, log, "screen loop")
             if choice == "click" and single_click_goal(goal) and item is not None:
                 after = self._safe_screen(goal)
@@ -918,6 +967,22 @@ class ScreenAgent:
                     return ReflexResult("clicked", step, f"clicked: {item.describe(False)}", log, after.title,
                                         after.location)
         return ReflexResult("max_steps", max_steps, "the step limit ran out", log, scr.title, scr.location)
+
+    def _settle_after_action(self) -> bool:
+        """Wait for the screen to settle after an action; True when the kill switch fired meanwhile. An observer that
+        can watch its window's pixels (`wait_settled`, #1358) returns as soon as the change stops, up to `settle`
+        seconds; otherwise the fixed `settle` sleep."""
+        if self.settle <= 0:
+            return bool(global_kill_switch.aborted)
+        waiter = getattr(self.obs, "wait_settled", None)
+        if callable(waiter):
+            try:
+                out = waiter(self.settle)
+            except Exception:  # noqa: BLE001 - a capture error must not stop the loop: fall back to the fixed wait
+                out = None
+            if out is not None:
+                return bool(global_kill_switch.aborted)
+        return abortable_sleep(self.settle, time.sleep, time.monotonic)
 
     def _observer_outcome(self) -> Any:
         """The ActionOutcome the observer verified itself (UIA read-back, DOM value, URL change); None if it gave none."""
@@ -1099,6 +1164,7 @@ def for_context(ctx: Any, observer: Any, emit: Callable[[str], None] | None = No
     from alice.safety.gate import context_asker
 
     agent.confirm = context_asker(ctx)  # the confirmation pill of the user's interface (#1379)
+    agent.cache = decision_cache  # process-wide: a tool call repeated on the same screen reuses S1's decision (#1359)
     agent.consult = make_consultant(ctx.router)  # when stuck, ask from inside; no full main-model turn
     if ((getattr(ctx.config, "data", None) or {}).get("reflex", {}) or {}).get("plan", True):
         agent.plan = make_planner(ctx.router)  # multi-part goals: split into steps, verify each
