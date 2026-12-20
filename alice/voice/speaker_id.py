@@ -208,11 +208,16 @@ class SpeakerGate:
     is accepted.
 
     If path is given, the profile file is watched: when the voice is enrolled or removed in the app, the running core
-    uses the new profile without restarting. The model (Embedder) is loaded when first needed."""
+    uses the new profile without restarting. The model (Embedder) is loaded when first needed and, with idle_unload,
+    dropped again after that many seconds without speech (#1175: ~125 MB that otherwise stayed for good)."""
 
     def __init__(self, profile: dict[str, Any] | None = None, embedder: Any = None, threshold: float | None = None,
                  path: Path | None = None, make_embedder: Callable[[], Any] | None = None,
-                 log: Callable[[str], None] = lambda s: None):
+                 log: Callable[[str], None] = lambda s: None, idle_unload: float = 0):
+        self.idle_unload = idle_unload  # 0: keep the model once it is loaded
+        self.last_used = 0.0
+        self._warming = False
+        self._load_lock = threading.Lock()
         self.fixed_threshold = threshold
         self.vector: list[float] | None = None
         self.threshold = THRESHOLD_RANGE[0]
@@ -270,10 +275,20 @@ class SpeakerGate:
         if v.get("speaker_check") is False:
             return None
         thr = v.get("speaker_threshold")
+        from alice.resources import idle_seconds
+
+        # The same quiet spell as the "Hey Alice" model: both are only needed when speech arrives.
         return cls(threshold=float(thr) if thr is not None else None, path=profile_path(),
-                   make_embedder=Embedder, log=log)
+                   make_embedder=Embedder, log=log, idle_unload=idle_seconds(cfg, "wake_idle_unload"))
 
     def _ensure_embedder(self) -> bool:
+        self.last_used = time.monotonic()
+        if self.embedder is not None:
+            return True
+        with self._load_lock:  # a warm-up running in the background and a check must not load it twice
+            return self._load_embedder()
+
+    def _load_embedder(self) -> bool:
         if self.embedder is not None:
             return True
         why = ""
@@ -295,6 +310,45 @@ class SpeakerGate:
             self.log("voice recognition: " + why)
         return False
 
+    def warm_up(self) -> threading.Thread | None:
+        """Speech has started: load a dropped model in the background while the sentence is still being said, so the
+        check at its end does not wait for it. Nothing happens without a profile or when the model is loaded."""
+        self.refresh()
+        if not self.active or self.make_embedder is None:
+            return None
+        self.last_used = time.monotonic()
+        if self.embedder is not None or self._warming:
+            return None
+        self._warming = True
+
+        def run() -> None:
+            try:
+                self._ensure_embedder()
+            finally:
+                self._warming = False
+
+        t = threading.Thread(target=run, daemon=True, name="alice-voiceprint-load")
+        t.start()
+        return t
+
+    def unload_if_idle(self, now: float | None = None) -> bool:
+        """Drop the model after idle_unload seconds without speech; True if it was dropped. A model that was handed
+        in (no factory to load it again) stays. A check that is running keeps its own reference to the model."""
+        if self.idle_unload <= 0 or self.embedder is None or self.make_embedder is None or self._warming:
+            return False
+        now = time.monotonic() if now is None else now
+        if now < self.last_used + self.idle_unload or not self._load_lock.acquire(blocking=False):
+            return False
+        try:
+            self.embedder = None
+        finally:
+            self._load_lock.release()
+        from alice import resources
+
+        resources.release_memory()
+        self.log(f"voice recognition model unloaded after {self.idle_unload:g} s without speech")
+        return True
+
     def usable(self) -> bool:
         """A profile exists and the model can be opened: the voice can really be compared."""
         self.refresh()
@@ -314,8 +368,13 @@ class SpeakerGate:
         if not self._ensure_embedder():
             self.last_score = 1.0
             return True
+        embedder = self.embedder  # an idle unload on the core's thread may clear the attribute meanwhile
+        if embedder is None:
+            self.last_score = 1.0
+            self.last_note = "voice recognition model was just unloaded, not checked"
+            return True
         try:
-            emb = self.embedder.embed(pcm, rate)
+            emb = embedder.embed(pcm, rate)
             self.last_embedding = list(emb)
             self.last_score = cosine(self.vector or [], emb)
         except Exception as e:  # noqa: BLE001 - if voice recognition fails, do not penalize the user

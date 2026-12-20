@@ -66,10 +66,11 @@ GPU_COMPUTE = "int8_float16"
 
 
 def _free_cuda() -> None:
-    """The GPU memory of a deleted model is released when its Python object is collected; collect it right away."""
-    import gc
+    """The memory of a deleted model (also on the graphics card) is released when its Python object is collected;
+    collect it right away and give the freed RAM back to the OS (#1175)."""
+    from alice import resources
 
-    gc.collect()
+    resources.release_memory()
 
 
 def _cuda_ok(model) -> bool:

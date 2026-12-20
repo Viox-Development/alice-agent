@@ -446,12 +446,15 @@ def _start_voice(cfg, core):
     if not mic_available():
         console.print(_("[yellow]no microphone;[/] ALICE will only speak notifications"))
         return None
+    gate = SpeakerGate.load(cfg, log=voice_log)
+    if gate is not None:
+        core.hooks.append(lambda _pol: gate.unload_if_idle())  # voiceprint model out of RAM when quiet (#1175)
     va = VoiceAssistant(agent, speaker, stt, ptt_key=v.get("ptt_key", ""),
                         wake_model=v.get("wake_model", ""), wake_phrase=v.get("wake_phrase", True),
                         barge_in=v.get("barge_in", True), follow_up=float(v.get("follow_up", 5)),
                         live=make_live(cfg, agent),
                         end_silence=float(v.get("end_silence", 0.5)), **live_text_options(v),
-                        speaker_gate=SpeakerGate.load(cfg, log=voice_log), social=SocialWatch(cfg, log=voice_log).reason,
+                        speaker_gate=gate, social=SocialWatch(cfg, log=voice_log).reason,
                         social_ptt=v.get("social_mode", "wake") == "ptt")
     va.keep_recent = bool(v.get("keep_recent_audio", True))
     if v.get("corpus", True):  # real voice corpus: wake-ups and corrections become test recordings (alice voice replay)

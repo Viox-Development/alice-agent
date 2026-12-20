@@ -9,6 +9,7 @@ Push-to-talk: a global hotkey via pynput; audio is recorded while the key is hel
 from __future__ import annotations
 
 import re
+import sys
 import threading
 from collections import deque
 from pathlib import Path
@@ -55,6 +56,25 @@ class VAD:
         return speech and loud
 
 
+def _package_file(name: str) -> str:
+    """Where a package's __init__ is, without importing it (an already imported one is asked directly)."""
+    import importlib.util
+
+    loaded = sys.modules.get(name, False)
+    if loaded is None:
+        raise ImportError(f"{name} is blocked")
+    origin = getattr(loaded, "__file__", None) if loaded is not False else None
+    if not origin:
+        try:
+            spec = importlib.util.find_spec(name)
+        except (ImportError, ValueError):
+            spec = None
+        origin = spec.origin if spec is not None else None
+    if not origin:
+        raise ImportError(f"{name} is not installed")
+    return origin
+
+
 class SileroVAD:
     """Silero VAD (the ONNX model that ships with faster-whisper, no extra download). webrtcvad only checks whether
     there is sound ("ses var mı"), so clicks, breaths, keyboard and game sounds counted as speech and cut ALICE off.
@@ -69,9 +89,9 @@ class SileroVAD:
         import onnxruntime
 
         if path is None:
-            import faster_whisper
-
-            path = str(Path(faster_whisper.__file__).parent / "assets" / "silero_vad_v6.onnx")
+            # Only the model file is needed: importing faster_whisper pulls in ctranslate2, tokenizers and av
+            # (~49 MB of RAM) that stay loaded even when no local Whisper model is ever used (#1175).
+            path = str(Path(_package_file("faster_whisper")).parent / "assets" / "silero_vad_v6.onnx")
         opts = onnxruntime.SessionOptions()
         opts.inter_op_num_threads = opts.intra_op_num_threads = 1
         opts.log_severity_level = 4
