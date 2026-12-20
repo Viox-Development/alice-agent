@@ -273,14 +273,30 @@ class ExtKeyboard:
 
     def down(self, key: str) -> None:
         if self.page.os_focus():
+            from alice.safety.killswitch import global_kill_switch, held_tracker
             from alice.tools.computer import _pyautogui
 
-            _pyautogui().keyDown(_os_keys(key))
+            name = _os_keys(key)
+            if global_kill_switch.aborted:
+                raise ToolError("aborted by the kill switch")
+            pg = _pyautogui()
+            held_tracker.track_key_down(name)
+            try:
+                pg.keyDown(name)
+                if global_kill_switch.aborted:
+                    raise ToolError("aborted by the kill switch")
+            except BaseException:
+                pg.keyUp(name)
+                held_tracker.track_key_up(name)
+                raise
 
     def up(self, key: str) -> None:
+        from alice.safety.killswitch import held_tracker
         from alice.tools.computer import _pyautogui
 
-        _pyautogui().keyUp(_os_keys(key))
+        name = _os_keys(key)
+        _pyautogui().keyUp(name)
+        held_tracker.track_key_up(name)
 
 
 class ExtMouse:
@@ -317,14 +333,28 @@ class ExtMouse:
         self._at = (x, y)
 
     def down(self) -> None:
+        from alice.safety.killswitch import global_kill_switch, held_tracker
         from alice.tools.computer import _pyautogui
 
-        _pyautogui().mouseDown()
+        if global_kill_switch.aborted:
+            raise ToolError("aborted by the kill switch")
+        pg = _pyautogui()
+        held_tracker.track_mouse_down("left")
+        try:
+            pg.mouseDown()
+            if global_kill_switch.aborted:
+                raise ToolError("aborted by the kill switch")
+        except BaseException:
+            pg.mouseUp(button="left")
+            held_tracker.track_mouse_up("left")
+            raise
 
     def up(self) -> None:
+        from alice.safety.killswitch import held_tracker
         from alice.tools.computer import _pyautogui
 
         _pyautogui().mouseUp()
+        held_tracker.track_mouse_up("left")
 
 
 class ExtLocator:
@@ -387,12 +417,25 @@ class ExtLocator:
         a, b = self._os_point(), other._os_point()
         if a is None or b is None:
             raise ToolError("dragging needs the browser window in front and visible")
+        from alice.safety.killswitch import global_kill_switch, held_tracker
         from alice.tools.computer import _dpi_aware, _pyautogui
 
         _dpi_aware()
         pg = _pyautogui()
         pg.moveTo(*a)
-        pg.dragTo(*b, duration=0.5, button="left")
+        if global_kill_switch.aborted:
+            raise ToolError("aborted by the kill switch")
+        held_tracker.track_mouse_down("left")
+        try:
+            pg.mouseDown(button="left")
+            if global_kill_switch.aborted:
+                raise ToolError("aborted by the kill switch")
+            pg.moveTo(*b, duration=0.5)
+        finally:
+            pg.mouseUp(button="left")
+            held_tracker.track_mouse_up("left")
+        if global_kill_switch.aborted:
+            raise ToolError("aborted by the kill switch")
 
 
 class ExtPage:

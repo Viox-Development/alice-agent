@@ -522,9 +522,83 @@ def test_element_click_and_drag_use_the_real_mouse_when_in_front(os_input):
     a.click()
     a.drag_to(b)
     names = [c[0] for c in os_input.pg.calls]
-    assert names == ["click", "moveTo", "dragTo"]
+    assert names == ["click", "moveTo", "mouseDown", "moveTo", "mouseUp"]
     assert os_input.pg.calls[0][1] == (60, 115)
-    assert os_input.pg.calls[2] == ("dragTo", (60, 115), {"duration": 0.5, "button": "left"})
+    assert os_input.pg.calls[3] == ("moveTo", (60, 115), {"duration": 0.5})
+
+
+def test_extension_held_key_and_mouse_released_by_double_escape(os_input, monkeypatch):
+    from alice.safety import killswitch
+
+    ks, tracker = killswitch.global_kill_switch, killswitch.held_tracker
+    monkeypatch.setattr(killswitch, "_pyautogui", lambda: os_input.pg)
+    ks.reset()
+    try:
+        p, _ = page()
+        p.keyboard.down("Shift")
+        p.mouse.down()
+        assert tracker.held_keys == ("shift",)
+        assert tracker.held_mouse_buttons == ("left",)
+        assert not ks.notify_esc(100.0)
+        assert ks.notify_esc(100.1)
+        assert ("keyUp", ("shift",), {}) in os_input.pg.calls
+        assert ("mouseUp", (), {"button": "left"}) in os_input.pg.calls
+        assert not tracker.held_keys and not tracker.held_mouse_buttons
+    finally:
+        tracker.release_all(os_input.pg)
+        ks.reset()
+
+
+def test_extension_drag_double_escape_releases_mouse_during_move(os_input, monkeypatch):
+    from alice.safety import killswitch
+
+    ks, tracker = killswitch.global_kill_switch, killswitch.held_tracker
+    monkeypatch.setattr(killswitch, "_pyautogui", lambda: os_input.pg)
+    original_move = os_input.pg.moveTo
+    ks.reset()
+
+    def move(*args, **kwargs):
+        original_move(*args, **kwargs)
+        if kwargs.get("duration") == 0.5:
+            assert tracker.held_mouse_buttons == ("left",)
+            ks.notify_esc(100.0)
+            ks.notify_esc(100.1)
+            assert ("mouseUp", (), {"button": "left"}) in os_input.pg.calls
+
+    monkeypatch.setattr(os_input.pg, "moveTo", move, raising=False)
+    try:
+        p, _ = page()
+        with pytest.raises(ToolError, match="aborted by the kill switch"):
+            p.locator('[data-alice-id="1"]').drag_to(p.locator('[data-alice-id="2"]'))
+        assert not tracker.held_mouse_buttons
+    finally:
+        tracker.release_all(os_input.pg)
+        ks.reset()
+
+
+def test_extension_abort_during_key_down_leaves_no_held_key(os_input, monkeypatch):
+    from alice.safety import killswitch
+
+    ks, tracker = killswitch.global_kill_switch, killswitch.held_tracker
+    monkeypatch.setattr(killswitch, "_pyautogui", lambda: os_input.pg)
+    original_down = os_input.pg.keyDown
+    ks.reset()
+
+    def down(key):
+        ks.notify_esc(100.0)
+        ks.notify_esc(100.1)
+        original_down(key)  # simulated down completes after abort's release
+
+    monkeypatch.setattr(os_input.pg, "keyDown", down, raising=False)
+    try:
+        p, _ = page()
+        with pytest.raises(ToolError, match="aborted by the kill switch"):
+            p.keyboard.down("Shift")
+        assert os_input.pg.calls[-1] == ("keyUp", ("shift",), {})
+        assert not tracker.held_keys
+    finally:
+        tracker.release_all(os_input.pg)
+        ks.reset()
 
 
 def test_drag_needs_the_window_in_front(no_os):
