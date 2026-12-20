@@ -1,0 +1,54 @@
+name: Computer use bench
+
+# Latency, false-done and resource gate for computer use (#1355). Runs the offline FixtureApp benchmark (#1354) with a
+# scripted model: no API key, no network. Fails when the harness p95 regresses past the committed baseline
+# (tests/bench/baseline_speed.json), when a scenario needs an extra model round-trip, on any false-done or mode
+# violation, or when the harness's peak RSS delta passes its budget (#1175). The report is in the job summary.
+on:
+  pull_request:
+    paths:
+      - "alice/reflex/**"
+      - "alice/tools/desktop.py"
+      - "alice/tools/computer.py"
+      - "alice/tools/browser.py"
+      - "alice/hud/**"
+      - "alice/telemetry/**"
+      - "tests/bench/**"
+      - "tests/fixtures/fixture_app.*"
+      - ".github/workflows/computer-use-bench.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: computer-use-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[dev]"
+      - name: Gate
+        run: python -m tests.bench.gate --out "$RUNNER_TEMP/bench.json"
+      # The gate must still catch what it is there to catch: a 200 ms sleep and a fake done without state change.
+      - name: Gate self-test (planted regressions must fail)
+        run: |
+          for inject in sleep200 skip-verify; do
+            if python -m tests.bench.gate -n 3 --inject "$inject" > /dev/null; then
+              echo "the gate did not catch --inject $inject"; exit 1
+            fi
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: computer-use-bench
+          path: ${{ runner.temp }}/bench.json

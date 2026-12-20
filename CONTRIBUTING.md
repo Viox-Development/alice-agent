@@ -68,7 +68,10 @@ python -m tests.bench.bench_accuracy -n 3                                       
 ```
 
 `bench_speed` makes no network call and fails on any failed run or false-done (the agent says done while the app
-is not in the asked state). `replay` reads any Six Clocks trace (`~/.alice/tmp/traces/six_clocks.jsonl` by default)
+is not in the asked state). Pull requests that touch computer use also run `python -m tests.bench.gate` in CI
+(`.github/workflows/computer-use-bench.yml`): it compares the run with `tests/bench/baseline_speed.json` and fails on a
+p95 regression, an extra model round-trip, a false-done, a mode violation or a peak RSS delta over budget. After an
+intended change, refresh the baseline with `python -m tests.bench.gate --update-baseline`. `replay` reads any Six Clocks trace (`~/.alice/tmp/traces/six_clocks.jsonl` by default)
 and flags unverified steps and false-done tasks.
 
 ## Pull request checklist

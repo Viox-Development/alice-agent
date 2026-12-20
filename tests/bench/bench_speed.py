@@ -138,7 +138,9 @@ def run_bench(iterations: int = DEFAULT_ITERATIONS, scenarios: list[str] | None 
         mine = [r for r in runs if r["scenario"] == sc.name]
         per[sc.name] = {"runs": len(mine), "passes": sum(r["pass"] for r in mine),
                         "false_done": sum(r["false_done"] for r in mine),
-                        "statuses": sorted({r["status"] for r in mine}), "ms": summary([r["ms"] for r in mine])}
+                        "statuses": sorted({r["status"] for r in mine}), "ms": summary([r["ms"] for r in mine]),
+                        # model decisions per run (deterministic with the scripted engine: an extra round-trip shows)
+                        "decisions": max((r["decisions"] for r in mine), default=0)}
     all_ms = [r["ms"] for r in runs]
     return {
         "bench": "speed", "mode": "offline-scripted", "iterations": max(1, iterations),

@@ -1,0 +1,17 @@
+{
+ "note": "Baseline of tests/bench/gate.py (#1355). p95_norm = harness p95 / CPU calibration ms, recorded on Linux with the worst of several runs; regenerate with `python -m tests.bench.gate --update-baseline` after an intended change.",
+ "p95_norm": 0.34,
+ "p95_ms": 2.985,
+ "calibration_ms": 9.5985,
+ "iterations": 30,
+ "decisions": {
+  "search": 3,
+  "click": 2,
+  "scroll": 5,
+  "ambiguous-delete": 1,
+  "dropped-typing": 2
+ },
+ "p95_regression": 0.15,
+ "p95_floor_ms": 5.0,
+ "rss_budget_mb": 64.0
+}
