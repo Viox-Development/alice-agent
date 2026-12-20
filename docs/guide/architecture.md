@@ -48,6 +48,13 @@ through the loop as usual; `open` / `switch to` take the fast path only for a re
 refuses the acting commands, a dry run only describes them, and `close tab` still stops for confirmation unless the
 user asked for it.
 
+Each step picks the cheapest route that can do it (`alice/reflex/router.py`): a native route (the instant path
+above), then the structured candidates from the page's DOM or the window's accessibility tree, decided by System One
+without a screenshot. The screenshot (vision) is added only when no structured candidate matches the goal, when System
+One was unsure or said the target is not in the list, or after one of its actions did not work. A System One decision
+is kept for 20 seconds, keyed by the screen, the goal and the recent actions, so the same goal on the same screen is not
+asked again; a decision whose action did not work is dropped at once.
+
 A goal with several parts is first split into short steps (up to eight), each verified on its own. Every step is written to
 `~/.alice/reflex-trace.jsonl`. This is the same idea as Cua's `jev-use` recipe: Jev is not an agent but a decision
 component.
