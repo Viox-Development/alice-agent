@@ -675,7 +675,7 @@ class ScreenAgent:
                     log.append(f"{step}. {history[-1]}")
                     pending_mutating, pending_outcome = True, None  # keyboard typing must change the screen to count
                 self._keyboard_text = ""
-                if abortable_sleep(self.settle, time.sleep, time.monotonic):
+                if self._settle_after_action():
                     return self._aborted_result(step, log, "screen loop")
                 continue
             see = self._can_see(scr)
@@ -779,7 +779,7 @@ class ScreenAgent:
                     return res
                 # a pixel drag counts only if the screen changes (a drag that raised is logged as an error and goes on)
                 pending_mutating, pending_outcome = _visual_acted(history), None
-                if abortable_sleep(self.settle, time.sleep, time.monotonic):
+                if self._settle_after_action():
                     return self._aborted_result(step, log, "screen loop")
                 continue
             if choice == "draw_across":
@@ -787,7 +787,7 @@ class ScreenAgent:
                 if isinstance(res, ReflexResult):
                     return res
                 pending_mutating, pending_outcome = _visual_acted(history), None
-                if abortable_sleep(self.settle, time.sleep, time.monotonic):
+                if self._settle_after_action():
                     return self._aborted_result(step, log, "screen loop")
                 continue
             if choice == VISUAL_ACTION:
@@ -803,7 +803,7 @@ class ScreenAgent:
                 if single_click_goal(goal):
                     return ReflexResult("clicked", step, "clicked where the goal was seen on screen", log, scr.title,
                                         scr.location)
-                if abortable_sleep(self.settle, time.sleep, time.monotonic):
+                if self._settle_after_action():
                     return self._aborted_result(step, log, "screen loop")
                 continue
             if not choice:
@@ -898,7 +898,7 @@ class ScreenAgent:
             history.append(f"{said.get(choice, choice)} {what}".strip())
             last_item = item.describe(False) if needs_item and item else ""
             log.append(f"{step}. {history[-1]}")
-            if abortable_sleep(self.settle, time.sleep, time.monotonic):
+            if self._settle_after_action():
                 return self._aborted_result(step, log, "screen loop")
             if choice == "click" and single_click_goal(goal) and item is not None:
                 after = self._safe_screen(goal)
@@ -913,6 +913,22 @@ class ScreenAgent:
                     return ReflexResult("clicked", step, f"clicked: {item.describe(False)}", log, after.title,
                                         after.location)
         return ReflexResult("max_steps", max_steps, "the step limit ran out", log, scr.title, scr.location)
+
+    def _settle_after_action(self) -> bool:
+        """Wait for the screen to settle after an action; True when the kill switch fired meanwhile. An observer that
+        can watch its window's pixels (`wait_settled`, #1358) returns as soon as the change stops, up to `settle`
+        seconds; otherwise the fixed `settle` sleep."""
+        if self.settle <= 0:
+            return bool(global_kill_switch.aborted)
+        waiter = getattr(self.obs, "wait_settled", None)
+        if callable(waiter):
+            try:
+                out = waiter(self.settle)
+            except Exception:  # noqa: BLE001 - a capture error must not stop the loop: fall back to the fixed wait
+                out = None
+            if out is not None:
+                return bool(global_kill_switch.aborted)
+        return abortable_sleep(self.settle, time.sleep, time.monotonic)
 
     def _observer_outcome(self) -> Any:
         """The ActionOutcome the observer verified itself (UIA read-back, DOM value, URL change); None if it gave none."""
