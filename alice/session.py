@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -69,13 +71,35 @@ def save(session_id: str, messages: list[dict[str, Any]], cwd: Path, extra: dict
 _save_lock = threading.RLock()
 
 
-def _atomic_write(path: Path, text: str) -> None:
-    import os
+# On Windows a session file can't be replaced while another thread has it open for reading, and opening it while a
+# save replaces it fails too: both raise PermissionError for a moment (#1442). Each side waits a little and tries again
+# instead of losing the save or reading a chat as empty. Elsewhere PermissionError is a real error and is raised.
+_WINDOWS = os.name == "nt"
+SHARING_TRIES = 20
+SHARING_PAUSE = 0.05  # s; 20 tries = about 1 s, far longer than a save of one session file takes
 
+
+def _sharing_retry(op: Any) -> Any:
+    for attempt in range(SHARING_TRIES):
+        try:
+            return op()
+        except PermissionError:
+            if not _WINDOWS or attempt == SHARING_TRIES - 1:
+                raise
+            time.sleep(SHARING_PAUSE)
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _read_text(path: Path) -> str:
+    """A session file's text; on Windows a read that lands while a save replaces the file is tried again."""
+    return _sharing_retry(lambda: path.read_text(encoding="utf-8"))
+
+
+def _atomic_write(path: Path, text: str) -> None:
     tmp = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")
     try:
         tmp.write_text(text, encoding="utf-8")
-        tmp.replace(path)
+        _sharing_retry(lambda: tmp.replace(path))
     except BaseException:
         try:
             tmp.unlink()
@@ -309,7 +333,7 @@ def list_sessions(limit: int = 15) -> list[tuple[str, str, str]]:
             cwd, first = hit[1]
         else:
             try:
-                data = json.loads(p.read_text(encoding="utf-8"))
+                data = json.loads(_read_text(p))
             except (OSError, json.JSONDecodeError):
                 continue
             if not isinstance(data, dict) or not isinstance(data.get("messages", []), list):
@@ -336,7 +360,7 @@ def load(session_id: str | None = None) -> tuple[str, list[dict[str, Any]]] | No
     # A corrupt or half-written file (also skipped by list_sessions) must not break resuming: go to the next one.
     for f in files:
         try:
-            data = json.loads(f.read_text(encoding="utf-8"))
+            data = json.loads(_read_text(f))
         except (OSError, json.JSONDecodeError):
             continue
         messages = data.get("messages") if isinstance(data, dict) else None
@@ -348,7 +372,7 @@ def load(session_id: str | None = None) -> tuple[str, list[dict[str, Any]]] | No
 
 def load_extra(session_id: str) -> dict[str, Any]:
     try:
-        data = json.loads((sessions_dir() / f"{session_id}.json").read_text(encoding="utf-8"))
+        data = json.loads(_read_text(sessions_dir() / f"{session_id}.json"))
     except (OSError, json.JSONDecodeError):
         return {}
     if not isinstance(data, dict):
@@ -363,7 +387,7 @@ def load_place(session_id: str) -> tuple[str, str]:
     from alice import hosts
 
     try:
-        data = json.loads((sessions_dir() / f"{session_id}.json").read_text(encoding="utf-8"))
+        data = json.loads(_read_text(sessions_dir() / f"{session_id}.json"))
     except (OSError, json.JSONDecodeError):
         data = {}
     if not isinstance(data, dict):
@@ -431,7 +455,7 @@ def saved_cwd(session_id: str) -> Path | None:
     """The working folder the session was saved in (if it still exists). A chat reopened from disk in the background
     (e.g. the PR watch's fix job) should run in its own repo, not in the app's current folder."""
     try:
-        data = json.loads((sessions_dir() / f"{session_id}.json").read_text(encoding="utf-8"))
+        data = json.loads(_read_text(sessions_dir() / f"{session_id}.json"))
     except (OSError, json.JSONDecodeError):
         return None
     if not isinstance(data, dict):

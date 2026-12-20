@@ -7,6 +7,7 @@ final answer reaches the chat."""
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 from alice import session as sess
 from alice import subagents
@@ -32,6 +33,10 @@ def _state(monkeypatch, workdir, turns):
     from alice.app.server import AppState
 
     def fake_turn(self, prompt, images=None, max_steps=None):
+        if Path(self.ctx.cwd).resolve() != workdir.resolve():
+            # #1443: run_turn is patched on the class, so a chat that an earlier test on this worker left running
+            # (a late delivery, a resume) runs this fake too. Its turn is not one of this test's and is not counted.
+            return ""
         kind = str(self.ctx.state.pop("msg_kind", ""))
         turns.append((prompt, kind))
         self.messages.append({"role": "user", "content": prompt, **({"_kind": kind} if kind else {})})
@@ -63,7 +68,7 @@ def test_a_report_while_other_work_runs_never_reaches_the_chat(monkeypatch, work
     a2 = _sub(chat.ctx, "a2", "yaz", "running")
     try:
         assert state.send(FIRST, background=True) == (True, None)
-        assert _wait(lambda: len(turns) == 1 and not chat.busy)
+        assert _wait(lambda: len(turns) == 1 and not chat.busy), (turns, chat.busy)
         prompt, kind = turns[0]
         assert kind == sess.TASK_RESULT
         # ALICE reads it all and learns what still runs and that this reply is not shown
@@ -79,7 +84,7 @@ def test_a_report_while_other_work_runs_never_reaches_the_chat(monkeypatch, work
         a2.status = "done"
         events.clear()
         assert state.send(LAST, background=True) == (True, None)
-        assert _wait(lambda: len(turns) == 2 and not chat.busy)
+        assert _wait(lambda: len(turns) == 2 and not chat.busy), (turns, chat.busy)
         prompt, kind = turns[1]
         assert kind == sess.TASK_RESULT and "one summary" in prompt and "1 earlier report" in prompt
         assert {"type": "report", "kind": sess.TASK_RESULT, "text": LAST, "sid": chat.sid} in events
@@ -98,7 +103,7 @@ def test_a_report_with_nothing_else_running_is_answered_as_before(monkeypatch, w
     _sub(chat.ctx, "a1", "tara", "done")
     try:
         assert state.send(FIRST, background=True) == (True, None)
-        assert _wait(lambda: len(turns) == 1 and not chat.busy)
+        assert _wait(lambda: len(turns) == 1 and not chat.busy), (turns, chat.busy)
         assert turns[0] == (FIRST, sess.TASK_RESULT)  # no note: a lone report is answered directly
         assert [e for e in events if e.get("type") == "report"]
     finally:

@@ -240,6 +240,45 @@ def test_another_process_holding_the_lock_makes_us_wait(tmp_path):
     assert entered.is_set()
 
 
+def _open_denied_first(monkeypatch, times: int):
+    real_open, calls = os.open, []
+
+    def fake_open(path, flags, *args):
+        calls.append(path)
+        if len(calls) <= times:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_open(path, flags, *args)
+
+    monkeypatch.setattr(corpus.os, "open", fake_open)
+    return calls
+
+
+def test_a_lock_being_deleted_on_windows_is_waited_for(tmp_path, monkeypatch):
+    # #1448: creating the lock file while its holder deletes it raises PermissionError on Windows.
+    monkeypatch.setattr(corpus, "_WINDOWS", True)
+    calls = _open_denied_first(monkeypatch, 2)
+    base = tmp_path / "corpus"
+    with corpus._locked(base, wait=5):
+        assert (base / "manifest.lock").exists()
+    assert len(calls) == 3
+    assert not (base / "manifest.lock").exists()
+
+
+def test_permission_denied_is_raised_elsewhere_and_after_the_wait_on_windows(tmp_path, monkeypatch):
+    base = tmp_path / "corpus"
+    monkeypatch.setattr(corpus, "_WINDOWS", False)
+    calls = _open_denied_first(monkeypatch, 1000)
+    with pytest.raises(PermissionError), corpus._locked(base, wait=5):
+        pass
+    assert len(calls) == 1  # not retried: the folder really is not writable
+    monkeypatch.setattr(corpus, "_WINDOWS", True)
+    with pytest.raises(PermissionError), corpus._locked(base, wait=0.2):
+        pass
+    monkeypatch.undo()
+    with corpus._locked(base, wait=0.5):  # the thread lock was released on the way out
+        pass
+
+
 def test_a_fresh_lock_that_never_goes_away_times_out(tmp_path):
     base = tmp_path / "corpus"
     base.mkdir()
