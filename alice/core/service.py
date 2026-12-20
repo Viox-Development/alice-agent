@@ -654,10 +654,13 @@ class Core:
         if s.get("mode") == "off":
             return
         if self.restart_pending:
-            # don't cut off a running task or chat: restart once idle
+            # don't cut off a running task, chat, or an open window: restart once idle and closed
+            from alice.app import host
+
             standing = getattr(self, "standing", None)  # None when __init__ was skipped (tests)
             if (not self.running_tasks and not (standing is not None and standing.running)
-                    and not (self.busy_hook is not None and self.busy_hook())):
+                    and not (self.busy_hook is not None and self.busy_hook())
+                    and not host.window_open()):
                 self.restart()
             return
         every = max(5.0, float(s.get("check_every_minutes") or 60)) * 60
@@ -691,8 +694,10 @@ class Core:
                 return
             if not info.available or updater.settings(self.cfg).get("mode") != "auto":
                 return
-            if updater.app_running():
-                return  # the app is open: the one with the UI should do the update
+            from alice.app import host
+
+            if updater.app_running() or host.window_open():
+                return  # the app window is open: the one with the UI should do the update
             updater.prepare(info, self.cfg)
             if not info.can_auto:
                 if info.ci == "pending":
