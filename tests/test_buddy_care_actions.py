@@ -5,6 +5,7 @@ from __future__ import annotations
 import getpass
 import json
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -78,11 +79,15 @@ def test_level_curve():
     assert [buddy.level(x) for x in (-5, 0, 4, 5, 20, 45)] == [1, 1, 1, 2, 3, 4]
 
 
-def test_load_ignores_bad_files(p):
+def test_load_raises_on_bad_files_without_backup(p):
+    import pytest
+
     p.write_text("[1, 2]", encoding="utf-8")
-    assert buddy._load(p) == {}
+    with pytest.raises(ValueError):
+        buddy._load(p)
     p.write_text("{nope", encoding="utf-8")
-    assert buddy._load(p) == {}
+    with pytest.raises(ValueError):
+        buddy._load(p)
 
 
 def test_decay_without_time_passing_only_stamps(p):
@@ -258,3 +263,76 @@ def test_card_lists_everything(p):
     v = buddy.view(path=p)
     assert out.splitlines()[:len(v["art"])] == v["art"]
     assert v["name"] in out and "Level " in out and "ODAK" in out and v["persona"] in out
+
+
+def test_load_retries_transient_permission_error(p, monkeypatch):
+    buddy._save({"name": "Pıtır", "xp": 42}, p)
+    real_read_text = Path.read_text
+    calls = {"n": 0}
+
+    def flaky_read(self, *args, **kwargs):
+        if self == p and calls["n"] < 2:
+            calls["n"] += 1
+            raise PermissionError("locked")
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", flaky_read)
+    monkeypatch.setattr(buddy.time, "sleep", lambda _: None)
+    assert buddy._load(p)["xp"] == 42
+    assert calls["n"] == 2
+
+
+def test_corrupt_json_does_not_clobber_existing_file(p):
+    p.write_text("{corrupt", encoding="utf-8")
+    with pytest.raises(ValueError):
+        buddy.view(path=p, now=t(12))
+    with pytest.raises(ValueError):
+        buddy.act("pet", path=p, now=t(12))
+    with pytest.raises(ValueError):
+        buddy.on_turn(chatty(), path=p, now=t(12))
+    assert p.read_text(encoding="utf-8") == "{corrupt"
+
+
+def test_load_recovers_from_backup_on_corrupt_or_unreadable(p, monkeypatch):
+    buddy._save({"name": "Fıstık", "xp": 99}, p)
+    p.write_text("{corrupt", encoding="utf-8")
+    assert buddy._load(p)["xp"] == 99
+
+    real_read_text = Path.read_text
+
+    def deny_main(self, *args, **kwargs):
+        if self == p:
+            raise PermissionError("locked")
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", deny_main)
+    monkeypatch.setattr(buddy.time, "sleep", lambda _: None)
+    assert buddy._load(p)["xp"] == 99
+
+
+def test_save_retries_permission_error_and_cleans_temp(p, monkeypatch):
+    real_replace = Path.replace
+    calls = {"n": 0}
+
+    def flaky_replace(self, target):
+        if target == p and calls["n"] < 2:
+            calls["n"] += 1
+            raise PermissionError("locked")
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", flaky_replace)
+    monkeypatch.setattr(buddy.time, "sleep", lambda _: None)
+    buddy._save({"name": "Zıpzıp", "xp": 7}, p)
+    assert calls["n"] == 2
+    assert buddy._load(p)["xp"] == 7
+    assert not list(p.parent.glob("*.tmp"))
+
+    def always_fail(self, target):
+        if target == p:
+            raise PermissionError("still locked")
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", always_fail)
+    with pytest.raises(PermissionError):
+        buddy._save({"name": "Zıpzıp", "xp": 8}, p)
+    assert not list(p.parent.glob("*.tmp"))
