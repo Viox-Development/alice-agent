@@ -22,6 +22,9 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from alice.telemetry.clocks import (SixClocksTracker, estimate_messages_tokens, estimate_text_tokens,
+                                    exception_status, normalize_status)
+
 SYSTEM = """You operate a Windows computer for the user with the mouse and keyboard, like a careful human.
 Each step you get: the GOAL, what you already did, and a fresh SCREENSHOT of the screen. Interactive elements of
 the foreground window are marked with numbered boxes on the screenshot and listed as ELEMENTS.
@@ -62,6 +65,7 @@ class TaskResult:
     status: str  # done | fail | max_steps | error | stopped
     summary: str
     steps: list[str]
+    clocks: dict[str, Any] | None = None  # Six Clocks trace row of the task (issue #1353)
 
     def report(self) -> str:
         tail = "\n".join(self.steps[-12:])
@@ -380,15 +384,46 @@ class ComputerAgent:
         self.settle = settle
         self.stop = stop
         self.learn = learn  # persist steps of finished task, provide hints on similar tasks
+        self.trace_dir: Any = None  # Six Clocks JSONL directory (None: ~/.alice/tmp/traces)
+        self._clocks: SixClocksTracker | None = None
+
+    # ------------------------------------------------------------------ six clocks
+    def _say(self, line: str) -> None:
+        """Emit a HUD line and note it as the task's first feedback (Six Clocks)."""
+        self.emit(line)
+        if self._clocks is not None:
+            self._clocks.mark_feedback()
+
+    def _asked(self, messages: list[dict[str, Any]], answer: str) -> None:
+        """One successful vision model call (System Two), counted in the Six Clocks trace."""
+        if self._clocks is not None:
+            self._clocks.mark_intent(tier="s2", tokens=estimate_messages_tokens(messages)
+                                     + estimate_text_tokens(answer))
+
+    def _step_done(self, n: int, **fields: Any) -> None:
+        """One line of the Six Clocks per-step trace."""
+        if self._clocks is not None:
+            self._clocks.add_step(n, **fields)
 
     def run(self, goal: str, max_steps: int = 30, max_seconds: float = 180.0) -> TaskResult:
-        hint = recipe_hint(goal) if self.learn else ""
-        if hint:
-            self.emit("past steps of a similar job were given as a hint")
-        res = self._run(goal, max_steps, max_seconds, hint)
-        if self.learn and res.status in ("done", "fail", "max_steps") and res.steps:
-            # unfinished task is also a lesson: next time it hints "this path didn't finish, try another"
-            save_recipe(goal, "done" if res.status == "done" else "fail", res.summary, res.steps)
+        clocks = SixClocksTracker("computer_agent", goal, trace_dir=self.trace_dir)
+        self._clocks = clocks
+        try:
+            hint = recipe_hint(goal) if self.learn else ""
+            if hint:
+                self._say("past steps of a similar job were given as a hint")
+            res = self._run(goal, max_steps, max_seconds, hint)
+            if self.learn and res.status in ("done", "fail", "max_steps") and res.steps:
+                # unfinished task is also a lesson: next time it hints "this path didn't finish, try another"
+                save_recipe(goal, "done" if res.status == "done" else "fail", res.summary, res.steps)
+        except BaseException as e:
+            clocks.finalize(status=exception_status(e), error=f"{type(e).__name__}: {e}")
+            raise
+        finally:
+            self._clocks = None
+        status = normalize_status(res.status)
+        res.clocks = clocks.finalize(status=status, error=res.summary if status == "failed" else "",
+                                     meta={"result": res.status, "summary": res.summary})
         return res
 
     EXTEND_STEPS = 10  # extend once by this much if step limit is reached while making progress
@@ -409,6 +444,7 @@ class ComputerAgent:
         n = 0
         while n < limit:
             n += 1
+            step_t0 = time.monotonic()
             if self.stop():
                 return TaskResult("stopped", "durduruldu", steps)
             if time.monotonic() > deadline:
@@ -437,7 +473,7 @@ class ComputerAgent:
                 answer = self.ask(messages)
             except Exception as e:  # noqa: BLE001 - quota/connection: do not continue blindly
                 model_errors += 1
-                self.emit(f"vision model error: {str(e)[:200]}")
+                self._say(f"vision model error: {str(e)[:200]}")
                 if model_errors >= 2:
                     low = str(e).lower()
                     quota = "429" in low or "quota" in low or "soğumada" in low or "cooling down" in low or "rate" in low
@@ -445,6 +481,7 @@ class ComputerAgent:
                         " (the daily free quota is used up)" if quota else f": {str(e)[:120]}"), steps)
                 continue
             model_errors = 0
+            self._asked(messages, answer)
             try:
                 a = parse_action(answer)
             except Exception as e:  # noqa: BLE001
@@ -457,6 +494,11 @@ class ComputerAgent:
                 continue
             kind = batch[0].get("action", "")
             if kind in ("done", "fail"):
+                if kind == "done" and self._clocks is not None:
+                    # the screenshot taken after the last action showed the goal reached: post-action read-back
+                    self._clocks.mark_verified_done()
+                self._step_done(n, ms=(time.monotonic() - step_t0) * 1000, action=str(kind),
+                                items=len(shot.elements))
                 return TaskResult(kind, str(batch[0].get("summary") or a.get("summary", "")), steps)
             key = json.dumps([{k: v for k, v in b.items() if k != "thought"} for b in batch], sort_keys=True,
                              ensure_ascii=False)
@@ -468,13 +510,15 @@ class ComputerAgent:
                 last.clear()
                 note = self.STUCK_NOTE
                 steps.append(f"{n}. (stuck: the same step 3 times, another way will be tried)")
-                self.emit(steps[-1])
+                self._say(steps[-1])
                 continue
             results = []
             for b in batch:
                 if b.get("action") in ("done", "fail"):
                     break
                 try:
+                    if self._clocks is not None:
+                        self._clocks.mark_first_action()
                     results.append(self.screen.act(b, shot))
                 except Exception as e:  # noqa: BLE001
                     results.append(f"ERROR {e}")
@@ -482,7 +526,9 @@ class ComputerAgent:
                 time.sleep(0.25)
             line = f"{n}. {key[:160]} -> {'; '.join(results)} ({str(a.get('thought', ''))[:100]})"
             steps.append(line)
-            self.emit(line)
+            self._say(line)
+            self._step_done(n, ms=(time.monotonic() - step_t0) * 1000, action=str(kind), batch=len(batch),
+                            acted=len(results), items=len(shot.elements), changed=changed[-1] if changed else None)
             stable = getattr(self.screen, "wait_stable", None)
             if stable is not None and self.settle > 0:
                 stable(self.settle)  # did screen settle: resume immediately once settled, up to old fixed wait at most
@@ -490,7 +536,7 @@ class ComputerAgent:
                 time.sleep(self.settle)
             if n == limit and not extended and sum(changed[-5:]) >= 2:
                 extended, limit = True, limit + self.EXTEND_STEPS  # screen is changing: do not abandon halfway
-                self.emit(f"progress made, {self.EXTEND_STEPS} more steps")
+                self._say(f"progress made, {self.EXTEND_STEPS} more steps")
         return TaskResult("max_steps", "the step limit ran out", steps)
 
 
