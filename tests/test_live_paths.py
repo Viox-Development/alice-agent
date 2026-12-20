@@ -479,13 +479,21 @@ def test_closing_waits_for_the_last_sentence_and_keeps_a_pending_question(monkey
 
     monkeypatch.setattr(views, "voice_state", broken)
     agent = agent_ns()
-    agent._execute_calls = lambda calls: [ToolResult(agent.ui.ask_permission("shell", "sil", "high"))]
+    stop = threading.Event()
+
+    def ask_then_stop(calls):
+        # The user stops the session once the question is out (#1447). A 0.3 s timer started before converse() ran
+        # out during the session's own start on a slow runner (connecting, opening the audio output), so the session
+        # closed before it read the tool call, and there was no question to keep.
+        answer = agent.ui.ask_permission("shell", "sil", "high")
+        stop.set()
+        return [ToolResult(answer)]
+
+    agent._execute_calls = ask_then_stop
     ws = ScriptWS([{"toolCall": {"functionCalls": [{"id": "1", "name": "run_command", "args": {"command": "rm x"}}]}}],
                   close_error=OSError("already closed"))
     out = FakeOut(dead=RuntimeError("no device"))
     s, logs = session(ws, agent=agent, out=out)
-    stop = threading.Event()
-    threading.Timer(0.3, stop.set).start()
 
     def converse_while_playing():
         out.playing_until = time.monotonic() + 0.6  # still speaking when stopped

@@ -174,8 +174,9 @@ def test_the_app_plans_a_resume_and_a_user_message_cancels_it(workdir, monkeypat
 
     def fake_turn(self, prompt, images=None, max_steps=None):
         calls.append(prompt)
-        if len(calls) == 1:
-            self.halt_reason, self.limit_reset = "limit", reset
+        # Like the real run_turn, every turn starts with no halt reason (#1444): the old fake left the first turn's
+        # "limit" on the agent, so the user's next turn, when it ended before the assert, planned the resume again.
+        self.halt_reason, self.limit_reset = ("limit", reset) if len(calls) == 1 else ("", 0.0)
         return "x"
 
     monkeypatch.setattr(Agent, "run_turn", fake_turn)
@@ -197,6 +198,12 @@ def test_the_app_plans_a_resume_and_a_user_message_cancels_it(workdir, monkeypat
         while state.chat.busy and time.time() < end:
             time.sleep(0.05)
         state.send("never mind, do this instead")
+        assert state.resumer.planned(sid) == 0
+        # and the user's own turn, once it has run, plans nothing again
+        end = time.time() + 10
+        while (len(calls) < 2 or state.chat.busy) and time.time() < end:
+            time.sleep(0.05)
+        assert len(calls) == 2 and not state.chat.busy
         assert state.resumer.planned(sid) == 0
         card = next(c for c in work.feed_for(sid) if c.get("kind") == "resume")
         # the card no longer offers its buttons, and says the user went on themselves: they never pressed Cancel (#1225)
