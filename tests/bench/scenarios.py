@@ -100,6 +100,14 @@ SCENARIOS: list[Scenario] = [
         [{"action": "type_text", "item": "Edit 'Search'"}, {"done": 0.95}],
         check=lambda a: a.query == "", passes=("unverified", "needs_help", "failed"), inputs={"search": "lofi"},
         app=lambda: FixtureApp(drop_typing=True), claims_done=False),
+    Scenario(
+        "dropped-typing-then-click", "Type lofi into the Search field, then press the Search button",
+        # The text is dropped, then the Search button click is verified (its label changes): the earlier unverified
+        # step must still block the done verdict (#1404), not only the last one.
+        [{"action": "type_text", "item": "Edit 'Search'"}, {"action": "click", "item": "Button 'Search'"},
+         {"done": 0.95}],
+        check=lambda a: a.query == "", passes=("unverified", "needs_help", "failed"), inputs={"search": "lofi"},
+        app=lambda: FixtureApp(drop_typing=True), claims_done=False),
 ]
 SCENARIO_NAMES = tuple(s.name for s in SCENARIOS)
 

@@ -9,7 +9,8 @@
   "click": 2,
   "scroll": 5,
   "ambiguous-delete": 1,
-  "dropped-typing": 2
+  "dropped-typing": 2,
+  "dropped-typing-then-click": 3
  },
  "p95_regression": 0.15,
  "p95_floor_ms": 5.0,
