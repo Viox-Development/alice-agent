@@ -8,9 +8,8 @@ from __future__ import annotations
 
 import threading
 import time
-from pathlib import Path
 
-from tests.conftest import make_config
+from tests.conftest import make_config, patch_turn
 
 
 def _wait(cond, secs=10.0):
@@ -22,21 +21,11 @@ def _wait(cond, secs=10.0):
     return cond()
 
 
-def _ours(agent, workdir) -> bool:
-    """run_turn is patched on the class, so a chat that an earlier test on this worker left running runs the fake too
-    (#1456): it took this test's first answer, and the task then reported "(no answer)". Only this test's chats, the
-    ones working in its folder, are answered."""
-    return Path(agent.ctx.cwd).resolve() == workdir.resolve()
-
-
 def _app(monkeypatch, workdir, reports, answers):
     """A task whose turns answer with the next item of `answers` ("" = the turn writes no answer)."""
-    from alice.agent import Agent
     from alice.app.server import AppState
 
     def fake_turn(self, prompt, images=None, max_steps=None):
-        if not _ours(self, workdir):
-            return ""
         if prompt.startswith("[Session finished]"):
             reports.append(prompt)
             return "ok"
@@ -46,7 +35,7 @@ def _app(monkeypatch, workdir, reports, answers):
             self.messages.append({"role": "assistant", "content": said})
         return said
 
-    monkeypatch.setattr(Agent, "run_turn", fake_turn)
+    patch_turn(monkeypatch, workdir, fake_turn)
     return AppState(make_config({"brain": ["a:m"], "fast": ["a:m"]}), workdir, "auto", provider_factory=lambda pc: None)
 
 
@@ -130,15 +119,12 @@ def test_a_retried_or_racing_report_is_delivered_once(monkeypatch, workdir):
 
 
 def test_a_busy_parent_gets_the_report_once(monkeypatch, workdir):
-    from alice.agent import Agent
     from alice.app.server import AppState
 
     started, go = threading.Event(), threading.Event()
     reports: list[str] = []
 
     def fake_turn(self, prompt, images=None, max_steps=None):
-        if not _ours(self, workdir):
-            return ""
         if prompt.startswith("[Session finished]"):
             reports.append(prompt)
             return "ok"
@@ -152,7 +138,7 @@ def test_a_busy_parent_gets_the_report_once(monkeypatch, workdir):
         self.messages.append({"role": "assistant", "content": "görev bitti"})
         return "görev bitti"
 
-    monkeypatch.setattr(Agent, "run_turn", fake_turn)
+    patch_turn(monkeypatch, workdir, fake_turn)
     state = AppState(make_config({"brain": ["a:m"], "fast": ["a:m"]}), workdir, "auto", provider_factory=lambda pc: None)
     try:
         assert state.send("uzun iş") == (True, None)

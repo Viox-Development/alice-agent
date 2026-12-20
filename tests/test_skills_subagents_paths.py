@@ -11,7 +11,7 @@ import pytest
 
 from alice import skills, subagents
 from alice.tools.base import ToolContext, ToolError
-from tests.conftest import make_config
+from tests.conftest import make_config, patch_turn
 from tests.test_agent import make_agent
 
 
@@ -147,7 +147,7 @@ def test_crash_inside_run_turn_is_reported(workdir, monkeypatch):
     def boom(self, text, max_steps=None):
         raise RuntimeError("kaboom")
 
-    monkeypatch.setattr(type(agent), "run_turn", boom)
+    patch_turn(monkeypatch, workdir, boom)
     sub = subagents.start(agent, agent.ctx, "x")
     sub.thread.join(5)
     assert sub.status == "failed" and sub.result == "alt ajan hata verdi: kaboom"

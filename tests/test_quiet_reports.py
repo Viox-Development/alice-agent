@@ -7,12 +7,11 @@ final answer reaches the chat."""
 from __future__ import annotations
 
 import time
-from pathlib import Path
 
 from alice import session as sess
 from alice import subagents
 from alice.app.server import display_history
-from tests.conftest import make_config, tool_call
+from tests.conftest import make_config, patch_turn, tool_call
 from tests.test_agent import make_agent
 
 FIRST = "[Subagent a1 · tara finished]\n(the subagent returned an empty answer)"
@@ -29,14 +28,9 @@ def _wait(cond, secs=10.0):
 
 
 def _state(monkeypatch, workdir, turns):
-    from alice.agent import Agent
     from alice.app.server import AppState
 
     def fake_turn(self, prompt, images=None, max_steps=None):
-        if Path(self.ctx.cwd).resolve() != workdir.resolve():
-            # #1443: run_turn is patched on the class, so a chat that an earlier test on this worker left running
-            # (a late delivery, a resume) runs this fake too. Its turn is not one of this test's and is not counted.
-            return ""
         kind = str(self.ctx.state.pop("msg_kind", ""))
         turns.append((prompt, kind))
         self.messages.append({"role": "user", "content": prompt, **({"_kind": kind} if kind else {})})
@@ -46,7 +40,7 @@ def _state(monkeypatch, workdir, turns):
         self.messages.append({"role": "assistant", "content": "a1 boş döndü, a2'yi bekliyorum"})
         return "a1 boş döndü, a2'yi bekliyorum"
 
-    monkeypatch.setattr(Agent, "run_turn", fake_turn)
+    patch_turn(monkeypatch, workdir, fake_turn)
     state = AppState(make_config({"brain": ["a:m"], "fast": ["a:m"]}, suggestions=False), workdir, "auto",
                      provider_factory=lambda pc: None)
     events: list[dict] = []

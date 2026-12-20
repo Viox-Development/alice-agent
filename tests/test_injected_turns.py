@@ -11,7 +11,7 @@ import time
 from alice import session as sess
 from alice.agent import STEER_HEAD
 from alice.app.server import display_history
-from tests.conftest import make_config
+from tests.conftest import make_config, patch_turn
 from tests.test_agent import make_agent
 
 REPORT = "[Session finished] 'Çeviri' (20261217-123618):\nbitti: README çevrildi"
@@ -86,7 +86,6 @@ def test_agent_keeps_the_kind_on_the_message(workdir):
 
 
 def test_a_result_arriving_while_the_chat_works_waits_for_the_next_turn(monkeypatch, workdir):
-    from alice.agent import Agent
     from alice.app.server import AppState
 
     started, go = threading.Event(), threading.Event()
@@ -99,7 +98,7 @@ def test_a_result_arriving_while_the_chat_works_waits_for_the_next_turn(monkeypa
             go.wait(10)
         return "ok"
 
-    monkeypatch.setattr(Agent, "run_turn", fake_turn)
+    patch_turn(monkeypatch, workdir, fake_turn)
     state = AppState(make_config({"brain": ["a:m"], "fast": ["a:m"]}, suggestions=False), workdir, "auto",
                      provider_factory=lambda pc: None)
     chat = state.chat
@@ -123,7 +122,6 @@ def test_a_result_arriving_while_the_chat_works_waits_for_the_next_turn(monkeypa
 
 
 def test_an_idle_chat_takes_a_system_note_as_a_hidden_turn(monkeypatch, workdir):
-    from alice.agent import Agent
     from alice.app.server import AppState
 
     turns: list[tuple[str, str]] = []
@@ -132,7 +130,7 @@ def test_an_idle_chat_takes_a_system_note_as_a_hidden_turn(monkeypatch, workdir)
         turns.append((prompt, str(self.ctx.state.pop("msg_kind", ""))))
         return "ok"
 
-    monkeypatch.setattr(Agent, "run_turn", fake_turn)
+    patch_turn(monkeypatch, workdir, fake_turn)
     state = AppState(make_config({"brain": ["a:m"], "fast": ["a:m"]}, suggestions=False), workdir, "auto",
                      provider_factory=lambda pc: None)
     events: list[dict] = []
