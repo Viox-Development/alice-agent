@@ -411,3 +411,36 @@ def test_resume_with_model_mine_and_unknown_models(monkeypatch, workdir):
     finally:
         release.set()
         state.shutdown()
+
+
+def test_detached_session_with_unfinished_todos_is_not_marked_done(monkeypatch, workdir):
+    """#1349: a background session whose turn ends with unfinished todos is marked 'unfinished', not 'done'."""
+    from alice import session as sess
+
+    state = _app(monkeypatch, workdir, lambda self, prompt, images=None, max_steps=None: "Partial progress report.")
+    try:
+        api = state.chat.ctx.state["sessions"]
+        sid, _ = api.start("big job", "Issues", fork=False)
+        chat = state.find_chat(sid)
+        assert chat is not None
+        chat.ctx.state["todos"] = [{"content": "Fix #1336", "status": "pending"}]
+        assert _wait(lambda: _idle(state, sid))
+        assert ((sess.load_meta().get(sid) or {}).get("task") or {}).get("outcome") == "unfinished"
+        assert "unfinished" in api.state_of(sid).lower()
+    finally:
+        state.shutdown()
+
+
+def test_detached_session_asking_question_is_marked_needs_user(monkeypatch, workdir):
+    """#1349: a background session that ends a turn with a question is marked 'needs_user', not 'done'."""
+    from alice import session as sess
+
+    state = _app(monkeypatch, workdir, lambda self, prompt, images=None, max_steps=None: "Which branch should I push to?")
+    try:
+        api = state.chat.ctx.state["sessions"]
+        sid, _ = api.start("deploy", "Deploy", fork=False)
+        assert _wait(lambda: _idle(state, sid))
+        assert ((sess.load_meta().get(sid) or {}).get("task") or {}).get("outcome") == "needs_user"
+        assert "user input" in api.state_of(sid).lower()
+    finally:
+        state.shutdown()

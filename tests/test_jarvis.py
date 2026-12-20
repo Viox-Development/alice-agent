@@ -88,6 +88,22 @@ def test_agent_continues_when_todo_left_unfinished(workdir):
     assert len(nudges) == 1 and "Testleri çalıştır" in nudges[0]["content"]
 
 
+def test_agent_continues_when_todo_from_earlier_turn_left_unfinished(workdir):
+    """#1349: todos from an earlier turn still trigger _unfinished when tools were used in the current turn."""
+    todos = [{"content": "Step 1", "status": "done"}, {"content": "Step 2", "status": "pending"}]
+    script = [
+        tool_call("list_dir", {"path": "."}),
+        "Step 1 done, moving on.",
+        tool_call("todo_write", {"todos": [{**t, "status": "done"} for t in todos]}, cid="c2"),
+        "All done.",
+    ]
+    agent, _, _ = make_agent(script, workdir)
+    agent.ctx.state["todos"] = todos
+    assert agent.run_turn("continue") == "All done."
+    nudges = [m for m in agent.messages if m.get("_nudge")]
+    assert len(nudges) == 1 and "Step 2" in nudges[0]["content"]
+
+
 def test_agent_nudges_promise_but_not_questions_or_chat(workdir):
     script = [tool_call("list_dir", {"path": "."}), "Şimdi testleri çalıştıracağım.", "Çalıştırdım, hepsi geçti."]
     agent, _, _ = make_agent(script, workdir)
