@@ -18,7 +18,6 @@ from pathlib import Path
 
 import pytest
 
-from alice.voice import stream_pipeline as sp
 from alice.voice.stream_pipeline import NotEndpointed, Prepared, StreamPipeline, commit, prerank
 from tests.fixtures.fixture_app import CLEAR_BUTTON, DELETE_BUTTON, FixtureApp, FixtureObserver
 
@@ -110,7 +109,9 @@ def sequential(wav: str, fragments: list[str], app: FixtureApp | None = None, tm
     return p, res, obs
 
 
-ENDPOINT = sp.ENDPOINT_SILENCE / SPEEDUP
+# The silence that ends an utterance, in replay time. Not scaled down with SPEEDUP: a Windows runner sleeps in
+# ~15 ms ticks, so a natural pause inside a sentence replayed 10x faster can last 150 ms of real time.
+ENDPOINT = 0.25
 
 
 # ---------------------------------------------------------------------------------------------- pure helpers
