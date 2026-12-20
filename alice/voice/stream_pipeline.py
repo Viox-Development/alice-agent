@@ -154,6 +154,7 @@ class StreamPipeline:
         self._spec_text = ""
         self._spec_plan: Any = None
         self._spec_candidates: list[Any] = []
+        self._spec_screen: Any = None  # the capture the speculation was ranked on (None: made before it landed)
         self._prepared: Prepared | None = None
 
     def reset(self) -> None:
@@ -229,11 +230,14 @@ class StreamPipeline:
     def _speculate(self, text: str, utterance: int) -> None:
         if not self.active or len(text.strip()) < MIN_SPECULATE_CHARS:
             return
-        plan, candidates = self._prepare(text)
+        plan, candidates, screen = self._prepare(text)
         with self._lock:
             if utterance != self._utterance or self._prepared is not None:
                 return
+            if self._spec_text == text and self._spec_screen is not None and screen is None:
+                return  # an older call without the capture must not replace a ranking made on it
             self._spec_text, self._spec_plan, self._spec_candidates = text, plan, candidates
+            self._spec_screen = screen
         if candidates and self.highlight is not None and str(self.mode() or "drive").lower() != "guide":
             try:
                 self.highlight(candidates[0])  # a visual only: the dry-run highlight never touches the target
@@ -241,7 +245,7 @@ class StreamPipeline:
             except Exception:  # noqa: BLE001 - a HUD error must not break the conversation
                 pass
 
-    def _prepare(self, text: str) -> tuple[Any, list[Any]]:
+    def _prepare(self, text: str) -> tuple[Any, list[Any], Any]:
         from alice.reflex.instant import match_instant_command
 
         try:
@@ -250,7 +254,7 @@ class StreamPipeline:
             plan = None
         with self._lock:
             screen = self._screen
-        return plan, prerank(screen, text)
+        return plan, prerank(screen, text), screen
 
     # ------------------------------------------------------------------ endpoint
     def endpoint(self, final_text: str | None = None) -> Prepared:
@@ -278,13 +282,16 @@ class StreamPipeline:
             text = final_text if final_text is not None else self._text
             screen, capture_ms = self._screen, self._capture_ms
             spec_text, spec_plan, spec_candidates = self._spec_text, self._spec_plan, self._spec_candidates
+            spec_screen = self._spec_screen
             started, utterance = self._started, self._utterance
         warm = self.active and screen is not None
-        speculated = bool(spec_text) and spec_text.strip() == (text or "").strip()
+        # The speculation counts only when it was made on the words that were finally said AND on the capture that
+        # is handed over: a ranking made before the capture landed would hand over no candidates.
+        speculated = bool(spec_text) and spec_text.strip() == (text or "").strip() and spec_screen is screen
         if speculated:
             plan, candidates = spec_plan, spec_candidates
         elif self.active:
-            plan, candidates = self._prepare(text or "")
+            plan, candidates, _ = self._prepare(text or "")
         else:
             plan, candidates = None, []
         if clocks is not None:
@@ -312,7 +319,7 @@ class StreamPipeline:
             return prepared
         prepared.text = text
         if self.active:
-            plan, candidates = self._prepare(text)
+            plan, candidates, _ = self._prepare(text)
             prepared.plan = plan
             prepared.candidates = list(candidates) if prepared.warm else []
             if plan is not None and prepared.clocks is not None:
