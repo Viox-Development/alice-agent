@@ -29,6 +29,7 @@ from typing import Any, Callable
 from alice.decider import Box, Choice, DeciderError, Noul, padded_fraction, prepare_image
 from alice.reflex.loop import ReflexResult, login_text, single_click_goal
 from alice.reflex.observers import KEYS, WAIT_SECONDS
+from alice.safety.killswitch import abortable_sleep, global_kill_switch
 from alice.reflex.perceive import (Item, Screen, changed_crops, changed_places, image_changed, image_key, place,
                                    screen_changes)
 from alice.telemetry.clocks import SixClocksTracker, estimate_text_tokens, exception_status
@@ -398,12 +399,21 @@ class ScreenAgent:
         return q
 
     # ------------------------------------------------------------------ loop
+    @staticmethod
+    def _aborted_result(step: int, log: list[str], where: str) -> ReflexResult:
+        """The global double-Esc kill switch fired while this agent was working (#1378): the loop stops right here,
+        nothing more is clicked or consulted. The held keys/mouse buttons are already released by the kill switch."""
+        log.append(f"KILL SWITCH: aborted by the user (double Esc) during {where}")
+        return ReflexResult("aborted", max(0, step), "aborted by the user (double Esc kill switch)", log)
+
     def run(self, goal: str, max_steps: int = 25, inputs: dict[str, str] | None = None,
             notes: str | Callable[[Screen], str] = "", text: str = "", keys: list[str] | None = None,
             press_first: list[str] | None = None) -> ReflexResult:
         """notes: fixed text, or a function that picks notes for each step based on the screen
         (in games: the lessons that match what is on screen).
         text: text typed into the window with the keyboard (type_keys). keys: keys/combinations added to the options."""
+        if global_kill_switch.aborted:
+            return self._aborted_result(0, [], "start")
         self._keyboard_text, self._extra_keys, self._first = text, list(keys or []), None
         self._press_first = list(press_first or [])  # before typing: e.g. escape (so previous input does not stay)
         clocks = SixClocksTracker("reflex", goal, trace_dir=self.trace_dir)
@@ -460,6 +470,8 @@ class ScreenAgent:
         res = ReflexResult("needs_help", 0, "the plan is empty", log)
         self._say("plan: " + " | ".join(f"{n}. {p}" for n, p in enumerate(parts, 1)))
         for n, part in enumerate(parts, 1):
+            if global_kill_switch.aborted:
+                return self._aborted_result(used, log, "plan")
             if used >= max_steps:
                 return ReflexResult("max_steps", used, f"the step limit ran out: {n - 1}/{len(parts)} steps of the plan were done, "
                                     f"next: {part}", log, res.title, res.location)
@@ -493,7 +505,7 @@ class ScreenAgent:
             return res
         log, steps = list(res.log), res.steps
         for n in range(1, MAX_CONSULTS + 1):
-            if res.status != "needs_help" or steps >= max_steps:
+            if res.status != "needs_help" or steps >= max_steps or global_kill_switch.aborted:
                 break
             situation = {"goal": goal, "window": res.title, "stuck_because": res.reason, "recent_steps": log[-8:],
                          "on_screen": [i.describe(False) for i in (self.last.items if self.last else [])][:40]}
@@ -549,10 +561,13 @@ class ScreenAgent:
         start_image: Any = None
         self.evidence = []
         for step in range(1, max_steps + 1):
+            if global_kill_switch.aborted:  # double Esc while the previous step ran (#1378)
+                return self._aborted_result(step - 1, log, "screen loop")
             try:
                 scr = self.obs.screen(goal)
             except Exception:  # noqa: BLE001 - UIA sometimes gives a transient timeout (0x80131505): try once more
-                time.sleep(SCREEN_RETRY)
+                if abortable_sleep(SCREEN_RETRY, time.sleep, time.monotonic):
+                    return self._aborted_result(step - 1, log, "screen loop")
                 try:
                     scr = self.obs.screen(goal)
                 except Exception as e:  # noqa: BLE001
@@ -612,7 +627,8 @@ class ScreenAgent:
                                    + f"typed '{self._keyboard_text[:40]}' on the keyboard")
                     log.append(f"{step}. {history[-1]}")
                 self._keyboard_text = ""
-                time.sleep(self.settle)
+                if abortable_sleep(self.settle, time.sleep, time.monotonic):
+                    return self._aborted_result(step, log, "screen loop")
                 continue
             see = self._can_see(scr)
             state: dict[str, Any] = {"goal": en, "window": scr.title, "items": {i.key: i.describe() for i in scr.items},
@@ -702,13 +718,15 @@ class ScreenAgent:
                 res = self._visual_drag(step, scr, en, a, log, history)
                 if isinstance(res, ReflexResult):
                     return res
-                time.sleep(self.settle)
+                if abortable_sleep(self.settle, time.sleep, time.monotonic):
+                    return self._aborted_result(step, log, "screen loop")
                 continue
             if choice == "draw_across":
                 res = self._draw_across(step, scr, item, see, a, log, history)
                 if isinstance(res, ReflexResult):
                     return res
-                time.sleep(self.settle)
+                if abortable_sleep(self.settle, time.sleep, time.monotonic):
+                    return self._aborted_result(step, log, "screen loop")
                 continue
             if choice == VISUAL_ACTION:
                 res = self._visual_click(step, scr, en, a, log, history)
@@ -721,7 +739,8 @@ class ScreenAgent:
                 if single_click_goal(goal):
                     return ReflexResult("clicked", step, "clicked where the goal was seen on screen", log, scr.title,
                                         scr.location)
-                time.sleep(self.settle)
+                if abortable_sleep(self.settle, time.sleep, time.monotonic):
+                    return self._aborted_result(step, log, "screen loop")
                 continue
             if not choice:
                 return ReflexResult("needs_help", step - 1, "the thing to work on for the goal was not found on screen "
@@ -795,7 +814,8 @@ class ScreenAgent:
             except Exception as e:  # noqa: BLE001
                 log.append(f"{step}. {choice} -> ERROR {e}")
                 history.append(f"{choice} failed: {str(e)[:120]}")
-                time.sleep(self.settle)
+                if abortable_sleep(self.settle, time.sleep, time.monotonic):
+                    return self._aborted_result(step, log, "screen loop")
                 continue
             said = {"click": "clicked", "double_click": "double-clicked", "right_click": "right-clicked",
                     "type_text": f"typed '{text[:40]}' into", "drag": "dragged", "press_key": f"pressed {key}",
@@ -808,7 +828,8 @@ class ScreenAgent:
             history.append(f"{said.get(choice, choice)} {what}".strip())
             last_item = item.describe(False) if needs_item and item else ""
             log.append(f"{step}. {history[-1]}")
-            time.sleep(self.settle)
+            if abortable_sleep(self.settle, time.sleep, time.monotonic):
+                return self._aborted_result(step, log, "screen loop")
             if choice == "click" and single_click_goal(goal) and item is not None:
                 after = self._safe_screen(goal)
                 if after is not None and (after.signature() != sig or image_changed(scr.image, after.image)):

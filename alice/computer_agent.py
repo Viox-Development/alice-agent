@@ -192,6 +192,7 @@ class Screen:
     def wait_stable(self, max_wait: float = 0.8, every: float = 0.1) -> float:
         """Wait until the screen settles after an action (if two consecutive small images match); returns elapsed time.
         Instead of fixed 0.5 s wait: continue immediately on fast settling clicks, wait a bit on opening menus."""
+        from alice.safety.killswitch import abortable_sleep, global_kill_switch
         from alice.tools.imaging import screen_capture
         from PIL import Image, ImageChops, ImageStat
 
@@ -199,14 +200,15 @@ class Screen:
         prev = None
         with screen_capture() as sct:
             mon = sct.monitors[self.monitor] if 0 < self.monitor < len(sct.monitors) else self._monitor(sct)
-            while time.monotonic() - t0 < max_wait:
+            while time.monotonic() - t0 < max_wait and not global_kill_switch.aborted:
                 raw = sct.grab(mon)
                 small = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX").resize((96, 54)).convert("L")
                 # Small motion (video, clock, cursor) shouldn't prevent settling: stop if mean diff is below threshold
                 if prev is not None and ImageStat.Stat(ImageChops.difference(small, prev)).mean[0] < STABLE_DIFF:
                     break
                 prev = small
-                time.sleep(every)
+                if abortable_sleep(every, time.sleep, time.monotonic):
+                    break
         return time.monotonic() - t0
 
     @staticmethod
@@ -227,6 +229,7 @@ class Screen:
         return mon
 
     def act(self, a: dict[str, Any], shot: Shot) -> str:
+        from alice.safety.killswitch import abortable_sleep, mouse_button_held
         from alice.tools.computer import _pyautogui, press_keys, type_text
 
         kind = a.get("action")
@@ -241,7 +244,8 @@ class Screen:
             if is_script_target(target):  # do not run a script read from the screen without confirmation
                 raise ValueError("a script/installer file isn't opened from a screen task; ask the user")
             res = open_app(target)
-            time.sleep(1.5)
+            if abortable_sleep(1.5, time.sleep, time.monotonic):
+                return "aborted"
             # "Opening" an already open app again does not bring it to foreground on Windows (foreground lock):
             # if window exists bring it to foreground, otherwise let the model know foreground is still the old window.
             name = target.strip()
@@ -258,7 +262,8 @@ class Screen:
                     pass
             return res
         if kind == "wait":
-            time.sleep(max(0.5, min(float(a.get("seconds", 1)), 5.0)))
+            if abortable_sleep(max(0.5, min(float(a.get("seconds", 1)), 5.0)), time.sleep, time.monotonic):
+                return "aborted"
             return "waited"
         if kind == "type":
             type_text(str(a.get("text", "")))
@@ -285,7 +290,8 @@ class Screen:
         if kind == "drag":
             tx, ty = self.point({"point": a.get("to")}, shot)
             pg.moveTo(x, y)
-            pg.dragTo(tx, ty, duration=0.5, button="left")
+            with mouse_button_held("left"):  # an abort during the drag lifts the left button
+                pg.dragTo(tx, ty, duration=0.5, button="left")
             return f"dragged ({x},{y}) -> ({tx},{ty})"
         raise ValueError(f"unknown action: {kind}")
 
@@ -433,6 +439,8 @@ class ComputerAgent:
                  "element, use a keyboard shortcut, or scroll first.\n")
 
     def _run(self, goal: str, max_steps: int, max_seconds: float, hint: str = "") -> TaskResult:
+        from alice.safety.killswitch import abortable_sleep, global_kill_switch
+
         steps: list[str] = []
         last: list[str] = []
         model_errors = 0
@@ -447,6 +455,8 @@ class ComputerAgent:
             step_t0 = time.monotonic()
             if self.stop():
                 return TaskResult("stopped", "durduruldu", steps)
+            if global_kill_switch.aborted:  # double Esc: stop the loop right here (#1378)
+                return TaskResult("stopped", "kill switch: aborted by the user (double Esc)", steps)
             if time.monotonic() > deadline:
                 return TaskResult("fail", f"did not finish within {max_seconds:.0f} s", steps)
             try:
@@ -523,7 +533,8 @@ class ComputerAgent:
                 except Exception as e:  # noqa: BLE001
                     results.append(f"ERROR {e}")
                     break  # subsequent actions might depend on this step
-                time.sleep(0.25)
+                if abortable_sleep(0.25, time.sleep, time.monotonic):  # abort between batched actions
+                    break
             line = f"{n}. {key[:160]} -> {'; '.join(results)} ({str(a.get('thought', ''))[:100]})"
             steps.append(line)
             self._say(line)
@@ -532,8 +543,10 @@ class ComputerAgent:
             stable = getattr(self.screen, "wait_stable", None)
             if stable is not None and self.settle > 0:
                 stable(self.settle)  # did screen settle: resume immediately once settled, up to old fixed wait at most
-            else:
-                time.sleep(self.settle)
+                if global_kill_switch.aborted:
+                    return TaskResult("stopped", "kill switch: aborted by the user (double Esc)", steps)
+            elif abortable_sleep(self.settle, time.sleep, time.monotonic):
+                return TaskResult("stopped", "kill switch: aborted by the user (double Esc)", steps)
             if n == limit and not extended and sum(changed[-5:]) >= 2:
                 extended, limit = True, limit + self.EXTEND_STEPS  # screen is changing: do not abandon halfway
                 self._say(f"progress made, {self.EXTEND_STEPS} more steps")

@@ -304,11 +304,21 @@ class BrowserObserver:
             page.keyboard.type(text, delay=10)
         elif action == "hold_key":
             parts = _browser_key(keys).split("+")
-            for k in parts:
-                page.keyboard.down(k)
-            page.wait_for_timeout(int(self.hold_seconds * 1000))
-            for k in reversed(parts):
-                page.keyboard.up(k)
+            from alice.safety.killswitch import global_kill_switch
+
+            try:
+                for k in parts:
+                    page.keyboard.down(k)
+                end = time.monotonic() + self.hold_seconds
+                # short waits, not one sleep: the double-Esc kill switch (or Stop) lifts the keys within 50 ms (#1378)
+                while time.monotonic() < end and not global_kill_switch.aborted:
+                    page.wait_for_timeout(20)
+            finally:
+                for k in reversed(parts):
+                    try:
+                        page.keyboard.up(k)
+                    except Exception:  # noqa: BLE001 - page gone, or already closed by the abort
+                        pass
         elif action == "drag":
             if drop is None:
                 raise ValueError("dragging needs a target element")
@@ -339,8 +349,10 @@ class BrowserObserver:
         m = self.b.page.mouse
         m.move(fx * size["width"], fy * size["height"])
         m.down()
-        m.move(tx * size["width"], ty * size["height"], steps=12)
-        m.up()
+        try:
+            m.move(tx * size["width"], ty * size["height"], steps=12)
+        finally:
+            m.up()  # also when the move fails or the kill switch aborts: the left button never stays down
         self.b.page.wait_for_timeout(500)
 
     def back(self) -> None:
@@ -476,6 +488,7 @@ class DesktopObserver:
 
     def act(self, action: str, item: Item | None = None, text: str = "", keys: str = "",
             drop: Item | None = None) -> None:
+        from alice.safety.killswitch import abortable_sleep, mouse_button_held
         from alice.tools.computer import _pyautogui, press_keys_game, type_text
         from alice.tools.desktop import ui_act
 
@@ -513,14 +526,15 @@ class DesktopObserver:
             x, y = self._point(item)
             tx, ty = self._point(drop)
             pg.moveTo(x, y)
-            pg.dragTo(tx, ty, duration=0.5, button="left")
+            with mouse_button_held("left"):  # an abort during the drag lifts the left button
+                pg.dragTo(tx, ty, duration=0.5, button="left")
         elif action in ("scroll_down", "scroll_up"):
             if self._rect is not None:
                 left, top, w, h = self._rect
                 pg.moveTo(left + w // 2, top + h // 2)
             pg.scroll(-600 if action == "scroll_down" else 600)
         elif action == "wait":
-            time.sleep(WAIT_SECONDS)
+            abortable_sleep(WAIT_SECONDS, time.sleep, time.monotonic)
         else:
             raise ValueError(f"unknown action: {action}")
 

@@ -162,13 +162,13 @@ Reviewers with different points of view judge plans, work and pull requests, and
 
 ### Permissions and safety
 
-Permission modes and rules, the sandbox, prompt injection protection and the log of what ALICE sent for you.
+Permission modes and rules, the sandbox, prompt injection protection, the double-Esc kill switch and the log of what ALICE sent for you.
 
 | | |
 |---|---|
 | Docs | [guide/permissions.md](guide/permissions.md), [guide/assistant.md](guide/assistant.md) |
-| Code | [`alice/permissions.py`](../alice/permissions.py), [`alice/guard.py`](../alice/guard.py), [`alice/sandbox.py`](../alice/sandbox.py), [`alice/actionlog.py`](../alice/actionlog.py) |
-| Config | [`[permissions]`](reference/config.md#permissions) |
+| Code | [`alice/permissions.py`](../alice/permissions.py), [`alice/guard.py`](../alice/guard.py), [`alice/sandbox.py`](../alice/sandbox.py), [`alice/actionlog.py`](../alice/actionlog.py), [`alice/safety/`](../alice/safety/) |
+| Config | [`[permissions]`](reference/config.md#permissions), [`[safety]`](reference/config.md#safety) |
 | Commands | `alice log` |
 | Settings | ALICE → Permissions and safety, System → Activity |
 

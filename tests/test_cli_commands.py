@@ -152,6 +152,13 @@ def fake_core(monkeypatch):
     monkeypatch.setattr(service, "release_lock", lambda: released.append(True))
     # The real one points the process-wide faulthandler at a crash log under this test's home, which pytest deletes.
     monkeypatch.setattr(service, "enable_crash_log", lambda: None)
+    # Global double-Esc listener (#1378): core_cmd("run") registers it for real. Never touch the OS keyboard hook in a
+    # unit test: where it cannot be registered (macOS/CI, no accessibility permission) the process-wide switch keeps a
+    # "problem" that blocks live mode for every test after this one.
+    from alice.safety import killswitch
+
+    monkeypatch.setattr(killswitch.global_kill_switch, "start_global_listener", lambda *a, **k: True)
+    monkeypatch.setattr(killswitch.global_kill_switch, "stop_global_listener", lambda *a, **k: None)
     return released
 
 

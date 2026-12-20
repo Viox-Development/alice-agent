@@ -1405,6 +1405,12 @@ def make_live(cfg, agent):
     v = cfg.data.get("voice", {})
     if str(v.get("mode", "live")) != "live":
         return None
+    from alice.safety.killswitch import live_blocked_reason
+
+    why = live_blocked_reason(cfg)
+    if why:  # the double-Esc kill switch is live mode's emergency stop: no listener, no live mode (#1378)
+        voice_log(why)
+        return None
     backend = str(v.get("live_backend", "auto") or "auto").strip().lower()
     from alice.voice.live import LiveSession
 
