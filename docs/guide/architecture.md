@@ -59,6 +59,12 @@ One was unsure or said the target is not in the list, or after one of its action
 is kept for 20 seconds, keyed by the screen, the goal and the recent actions, so the same goal on the same screen is not
 asked again; a decision whose action did not work is dropped at once.
 
+Guide mode (show only, zero actuation) is enforced in code, not in the prompt (`alice/modes/policy.py`): while
+`execution_mode` is `guide`, the tool dispatcher refuses every call that would write, run, send or touch the screen,
+and `computer`, `ui_act`, `browser`, `computer_task`, `reflex` and the reflex observers check the verb again before
+any input API. Only observation and guidance (`point`, `highlight`, `say`, ...) pass; a refused call returns a
+`guide_mode_refusal` error that is never retried, and reading the screen never brings a window to the front.
+
 A goal with several parts is first split into short steps (up to eight), each verified on its own. Every step is written to
 `~/.alice/reflex-trace.jsonl`. This is the same idea as Cua's `jev-use` recipe: Jev is not an agent but a decision
 component.
