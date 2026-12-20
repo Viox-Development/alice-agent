@@ -135,7 +135,6 @@ def log_line(text: str) -> None:
         pass  # logging must not break the task
 
 
-STABLE_DIFF = 1.5  # 0-255 mean pixel difference (in small grayscale image): below this means "screen settled"
 
 
 class Screen:
@@ -190,26 +189,27 @@ class Screen:
                     mon["height"], elements, title)
 
     def wait_stable(self, max_wait: float = 0.8, every: float = 0.1) -> float:
-        """Wait until the screen settles after an action (if two consecutive small images match); returns elapsed time.
-        Instead of fixed 0.5 s wait: continue immediately on fast settling clicks, wait a bit on opening menus."""
+        """Wait until the screen settles after an action; returns elapsed time. Dirty-region diffing (#1358): it
+        returns as soon as the changed region stops changing, and a screen that does not react at all ends after a
+        short reaction window instead of the full wait. Small motion (video, clock, cursor) does not hold it up."""
+        from alice.reflex.diff_capture import settle
         from alice.safety.killswitch import abortable_sleep, global_kill_switch
         from alice.tools.imaging import screen_capture
-        from PIL import Image, ImageChops, ImageStat
+        from PIL import Image
 
-        t0 = time.monotonic()
-        prev = None
         with screen_capture() as sct:
             mon = sct.monitors[self.monitor] if 0 < self.monitor < len(sct.monitors) else self._monitor(sct)
-            while time.monotonic() - t0 < max_wait and not global_kill_switch.aborted:
+
+            def grab() -> Any:
+                if global_kill_switch.aborted:
+                    return None
                 raw = sct.grab(mon)
-                small = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX").resize((96, 54)).convert("L")
-                # Small motion (video, clock, cursor) shouldn't prevent settling: stop if mean diff is below threshold
-                if prev is not None and ImageStat.Stat(ImageChops.difference(small, prev)).mean[0] < STABLE_DIFF:
-                    break
-                prev = small
-                if abortable_sleep(every, time.sleep, time.monotonic):
-                    break
-        return time.monotonic() - t0
+                return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+
+            out = settle(grab, max_wait=max_wait, every=every, react=min(0.15, max_wait), clock=time.monotonic,
+                         sleep=lambda s: abortable_sleep(s, time.sleep, time.monotonic),
+                         aborted=lambda: global_kill_switch.aborted)
+        return float(out["elapsed"])
 
     @staticmethod
     def _monitor(sct) -> dict[str, int]:
