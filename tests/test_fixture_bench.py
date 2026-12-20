@@ -109,6 +109,33 @@ def test_dropped_typing_is_never_reported_done():
     assert judge(sc, res.status, app)["pass"]
 
 
+def test_an_earlier_dropped_input_blocks_done_after_a_later_verified_click():
+    # #1404: the gate used to look only at the last gated step, so the verified click hid the dropped text.
+    sc = scenario("dropped-typing-then-click")
+    app = sc.new_app()
+    res = ScreenAgent(FixtureObserver(app), ScriptedDecider(sc.script), settle=0).run(sc.goal, inputs=dict(sc.inputs))
+    assert res.status == "unverified" and app.query == ""
+    assert "earlier was not confirmed" in res.reason
+    assert judge(sc, res.status, app)["pass"]
+
+
+def test_retyping_the_dropped_text_and_verifying_it_clears_the_earlier_step():
+    app = FixtureApp(drop_typing=True)
+
+    class Recovers(FixtureObserver):
+        def act(self, *args, **kw):
+            super().act(*args, **kw)
+            app.drop_typing = False  # the app drops only the first input, the agent types again
+
+    script = [{"action": "type_text", "item": "Edit 'Search'"}, {"action": "click", "item": "Button 'Clear'"},
+              {"action": "type_text", "item": "Edit 'Search'"}, {"action": "click", "item": "Button 'Search'"},
+              {"done": 0.95}]
+    res = ScreenAgent(Recovers(app), ScriptedDecider(script), settle=0).run(
+        "Type lofi into the Search field, then press the Search button", inputs={"search": "lofi"})
+    assert res.status == "done", res.reason
+    assert app.query == "lofi"
+
+
 def test_judge_counts_a_done_claim_on_a_wrong_state_as_false_done():
     sc = scenario("search")
     assert judge(sc, "done", FixtureApp()) == {"pass": False, "false_done": True}

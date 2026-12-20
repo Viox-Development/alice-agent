@@ -593,6 +593,11 @@ class ScreenAgent:
         last_mutating = False
         pending_mutating = False
         pending_outcome: Any = None
+        # Typed text that never landed (#1404): field -> outcome of the last input into it. A later verified click does
+        # not prove the text arrived, so an entry is cleared only when text goes into the same field again and is
+        # verified; "done" is refused while any entry is left.
+        unresolved_inputs: dict[str, Any] = {}
+        pending_input: str | None = None
         self.evidence = []
         # Six Clocks per-step breakdown (#1354): obs / net / inf / act / verify for each decision step. The row of the
         # previous step gets its verify time and outcome once the next screen is read.
@@ -653,6 +658,11 @@ class ScreenAgent:
                     else:
                         outcome = unverified(did, f"the screen did not change after {did} and nothing confirmed it")
                     last_outcome, last_mutating = outcome, True
+                    if pending_input is not None:
+                        if outcome.verified:
+                            unresolved_inputs.pop(pending_input, None)
+                        else:
+                            unresolved_inputs[pending_input] = outcome
                 if (outcome is not None and not outcome.verified) or not changed:
                     s1_failures += 1  # the next decision may look at the screen (S2)
                     if last_key is not None and self.cache is not None:
@@ -670,6 +680,7 @@ class ScreenAgent:
                     history[-1] += f" ({outcome.status})"
                     log[-1] += f" ({outcome.status}: {outcome.evidence})"
                 pending_mutating, pending_outcome = False, None
+                redelivered_input, pending_input = pending_input, None
                 if pending_move is not None and outcome is not None:
                     rec = self._recover(pending_move, outcome, changed, scr, ladder, goal, step, log, history)
                     pending_move = None
@@ -677,6 +688,7 @@ class ScreenAgent:
                         return rec
                     if rec is not None:  # the move was delivered again another way: judge it on the next screen
                         pending_mutating, pending_outcome, pending_move = True, rec[0], rec[1]
+                        pending_input = redelivered_input
                         last_sig, prev_items, prev_image = sig, scr.items, scr.image
                         if self._settle_after_action():
                             return self._aborted_result(step, log, "screen loop")
@@ -831,6 +843,15 @@ class ScreenAgent:
                     log.append(f"{step}. not done: {why}")
                     return ReflexResult("failed" if last_outcome.failed else "unverified", step - 1, why, log,
                                         scr.title, scr.location)
+                if unresolved_inputs:
+                    # An earlier input step was dropped and never typed again: a later verified action (the Search
+                    # button's label changed) does not mean the goal was reached (#1404).
+                    field, earlier = next(iter(unresolved_inputs.items()))
+                    why = (f"the goal looks done, but the text typed into {field} earlier was not confirmed "
+                           f"({earlier.status}): {earlier.evidence}")
+                    log.append(f"{step}. not done: {why}")
+                    return ReflexResult("failed" if earlier.failed else "unverified", step - 1, why, log,
+                                        scr.title, scr.location)
                 self._mark_verified()  # only after the action verification gate passes
                 return ReflexResult("done", step - 1, "goal reached", log, scr.title, scr.location)
             choice = act.value
@@ -957,10 +978,12 @@ class ScreenAgent:
                 pending_mutating = needs_gate(choice)
                 pending_move = ((choice, item.ref if item.ref is not None else item.describe(False), text,
                                  item.describe(False)) if pending_mutating and needs_item and item is not None else None)
+                pending_input = ((item.describe(False) if item is not None else (scr.focused or "the focused field"))
+                                 if pending_mutating and text and choice in ("type_text", "type_keys") else None)
             except Exception as e:  # noqa: BLE001
                 log.append(f"{step}. {choice} -> ERROR {e}")
                 history.append(f"{choice} failed: {str(e)[:120]}")
-                pending_mutating, pending_outcome, pending_move = False, None, None
+                pending_mutating, pending_outcome, pending_move, pending_input = False, None, None, None
                 if last_key is not None and self.cache is not None:
                     self.cache.invalidate(last_key)  # a decision whose action raised is decided again, not replayed
                 kind = classify(error=e)
