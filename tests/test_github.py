@@ -879,14 +879,18 @@ def actions_routes(conclusion="failure"):
 
 
 def test_ci_logs_lists_failed_jobs_even_when_the_log_is_unavailable():
-    out = run_gh(api_with(actions_routes()), action="ci_logs", repo="o/r", branch="dev").text
-    assert out.startswith("### CI / test (failure)\njob-url\n(could not get the log:")
-    assert "lint" not in out
+    routes = {**actions_routes(), ("GET", "/repos/o/r/commits/abc/check-runs"): {"check_runs": [
+        {"id": 11, "name": "test", "status": "completed", "conclusion": "failure"},
+        {"id": 12, "name": "lint", "status": "completed", "conclusion": "success"}]}}
+    out = run_gh(api_with(routes), action="ci_logs", repo="o/r", branch="dev").text
+    assert out.startswith("CI for abc: red. 1 failed, 1 passed (2 checks).\nFailed:\n- CI / test: job-url\n"
+                          "  (log unavailable: GitHub 500")
+    assert "lint" not in out and "Log excerpts" not in out
 
 
 def test_ci_logs_without_failed_jobs_shows_checks():
     out = run_gh(api_with(actions_routes("success")), action="ci_logs", repo="o/r", branch="dev").text
-    assert "CI: running" in out and "No failed GitHub Actions jobs." in out
+    assert out == "CI for abc: running. 1 running, 1 passed (2 checks). Nothing has failed so far.\nStill running: test"
 
 
 def test_ci_rerun_only_restarts_failed_completed_runs():
