@@ -338,6 +338,10 @@ live_text_min = -0.7
 # that mention the screen ("click this", "on the screen"). off: the reflex layer handles screen jobs with the list of
 # elements on the page; an image goes only if the model asks for a computer screenshot.
 live_screen = "off"
+# Prepare while you talk: the foreground window's elements are read locally (nothing is sent anywhere) and the words so
+# far are matched, so "I'm thinking" shows the moment you stop and a screen job starts sooner. It never clicks or types
+# before you finish and the safety checks pass. false: nothing is read until you stop talking.
+live_prepare = false
 # When the model calls a tool without saying anything, a short ready-made sentence ("One second.") plays in Live's voice
 # while waiting.
 live_fillers = true

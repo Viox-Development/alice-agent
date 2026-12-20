@@ -139,6 +139,13 @@ With `[voice] mode = "live"` (the default), speech-to-speech conversation after 
 - **Gemini Live (fallback):** with `GEMINI_API_KEY` the earlier live conversation works as before (Gemini voices,
   `live_models`, `live_voice`).
 
+**Prepare while you talk** (`[voice] live_prepare = true`, off by default): while you are still speaking, ALICE reads
+the foreground window's elements on your computer (nothing is sent anywhere) and matches the words heard so far. When
+you stop, the island switches to "I'm thinking" at once and a screen job starts from the warm reading instead of a new
+capture. It never clicks, types or presses anything before you finish and the usual checks (Guide mode, dry run, the
+confirmation for steps that can't be undone) pass. With it off, nothing is read until you stop talking. Each prepared
+turn is traced as task type `voice_stream` in the Six Clocks log.
+
 If neither is available or they can't connect, ALICE goes back to the regular voice path (transcribe → model →
 speech) for 5 minutes. Model and voice names are changed in `~/.alice/config.toml` under `[voice]`.
 

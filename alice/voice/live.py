@@ -541,6 +541,12 @@ class LiveSession:
         # "auto": only in turns that mention what is on screen (SCREEN_WORDS).
         self.screen = str(v.get("live_screen", "off"))
         self.grab: Callable[[], str | None] = screen_frame
+        # Overlapped preparation (#1360): while the user is still talking, read the screen locally (nothing is sent)
+        # and match the words so far, so the first feedback and the first action come sooner after they stop.
+        # Off by default: turning it on is the user's consent to that local capture during speech.
+        self.prepare = bool(v.get("live_prepare", False))
+        self.prepare_capture: Callable[[], Any] | None = None  # None: the foreground window's accessibility tree
+        self.prepared: Any = None  # the last utterance's preparation (alice.voice.stream_pipeline.Prepared)
         self._pre: dict[str, Any] = {}  # connection opened in advance: {"thread", "ws", "error"}
         self._pre_lock = threading.Lock()
         self._tools_q: queue.Queue | None = None  # the tool thread's queue
@@ -857,6 +863,7 @@ class LiveSession:
                 pass
 
         hud()
+        pipe = self._pipeline(state, hud)
         if getattr(self, "fillers_on", False):
             threading.Thread(target=lambda: self.fillers().warm(), daemon=True, name="alice-live-warm").start()
 
@@ -925,6 +932,7 @@ class LiveSession:
                                     state["spoke"] = True  # time from the user's last words to the first sound
                                     wait = time.monotonic() - state["asked"]
                                     self.log(f"live answer delay: {wait:.1f} s")
+                                    self.prepared = pipe.endpoint()  # the model answers: the utterance is over
                                     self._latency(wait, state, ui)
                                 pcm = base64.b64decode(data)
                                 if not state.get("recv"):
@@ -946,6 +954,7 @@ class LiveSession:
                                 threading.Thread(target=send_frame, daemon=True).start()
                             state["heard"].append(t)
                             state["cur"] += t
+                            pipe.partial(t)  # prepares only (capture, matching); never acts
                             if ends_with_hush(state["cur"]) or not_for_me(state["cur"]):
                                 self.hushed = True  # "Alice sus" (be quiet), "sana demedim" (I wasn't talking to you): go quiet at once and close the session
                                 state["mute"] = True
@@ -980,6 +989,7 @@ class LiveSession:
                                 threading.Thread(target=self._kasa_turn_end, daemon=True, name="alice-live-kasa",
                                                  args=(ws, state, state["cur"], state.pop("tooled", False))).start()
                         if sc.get("turnComplete") or sc.get("interrupted"):
+                            pipe.reset()
                             # New turn: the hush check looks at this turn's words ("yeter" (enough) alone is a turn);
                             # it used to look at the text accumulated over the whole session.
                             state["cur"] = ""
@@ -997,6 +1007,7 @@ class LiveSession:
                     if msg.get("toolCall"):
                         if not wake_ok(final=True, end=True):
                             break
+                        self.prepared = pipe.endpoint()
                         state["tooled"] = True  # the turn's Stop asks beyin whether the work needs a receipt
                         for fc in msg["toolCall"].get("functionCalls", []):
                             calls.put(fc)
@@ -1019,6 +1030,8 @@ class LiveSession:
                     continue
                 if self.gated and any(chunk):
                     touch()  # the user is talking (don't close the window even if the transcript is late)
+                if self.gated:  # filtered frames: sound means speech, so silence after it is the end of the utterance
+                    pipe.voice(any(chunk))
                 buf += chunk
                 if len(buf) >= 3200:  # 100 ms
                     try:
@@ -1111,9 +1124,23 @@ class LiveSession:
                 task_state.pop("task_hooks", None)
             if getattr(out, "dead", None) is not None:
                 self.log(f"live could not open the audio output: {out.dead}")
+            pipe.reset()
             state["hud"] = None
             hud()
             self.log("live closed")
+
+    def _pipeline(self, state: dict[str, Any], hud: Callable[[], None]):
+        """The overlapped preparation for this conversation (#1360). It only reads: the screen capture runs off the
+        audio threads, and the "thinking" feedback goes to the HUD the moment the utterance ends."""
+        from alice.voice.stream_pipeline import for_session
+
+        def show(s: str) -> None:
+            if s == "listen" and state.get("hud") in ("work", "speak"):
+                return  # a running tool or ALICE's own voice keeps its label until the loop changes it
+            state["hud"], state["hud_detail"] = s, ""
+            hud()
+
+        return for_session(self, show)
 
     HOLD_BYTES = 24000 * 2 * 3 // 2  # selective mode: buffer max ~1.5 s while the "Alice" transcript is awaited
 

@@ -188,6 +188,11 @@ class RealtimeSession:
             self.voice = "marin"
         self.idle = min(float(v.get("live_idle", 5)), 5)
         self.silence_ms = int(v.get("live_silence_ms", 600))
+        # Overlapped preparation (#1360, same setting as the Gemini path): the screen is read locally while the user
+        # talks and "thinking" shows as soon as the server hears the end of speech. It never acts.
+        self.prepare = bool(v.get("live_prepare", False))
+        self.prepare_capture: Callable[[], Any] | None = None
+        self.prepared: Any = None
         # When using speakers, ALICE's own voice can leak back into the mic. Realtime VAD mistakes it for a new user
         # turn and cancels the reply in progress, so by default we don't send the mic to the server during a reply.
         # Headphone users can turn on the old "interrupt by talking over it" behavior.
@@ -525,6 +530,9 @@ class RealtimeSession:
         self.log(f"realtime session opened [{self.model}] {'warm' if warm else 'new connection'} "
                  f"{time.monotonic() - t0:.2f} sn")
         self._hud("listen", "")
+        from alice.voice.stream_pipeline import for_session
+
+        pipe = for_session(self, lambda s: self._hud(s, ""))
 
         def touch() -> None:
             state["active"] = time.monotonic()
@@ -691,6 +699,7 @@ class RealtimeSession:
                     if text:
                         ui.heard(text + " ")
                         self.log(f"realtime transcript: {text[:160]}")
+                        pipe.refine(text)  # match the words against the screen read during speech; never acts
                         if self.on_heard is not None:
                             try:
                                 self.on_heard(text)
@@ -705,6 +714,7 @@ class RealtimeSession:
                             if state["responding"]:
                                 send({"type": "response.cancel"})
                             self.log(f"realtime hushed: {text[-80:]}")
+                            pipe.reset()
                             state["done"] = True
                         elif state["gate"] == "pending":
                             if self._addressed(text):
@@ -747,7 +757,10 @@ class RealtimeSession:
                         # Echo protection off (headset, the phone's echo canceller): the server cancels the answer
                         # but audio that already arrived kept playing; go quiet as soon as the user speaks.
                         out.clear()
+                    pipe.speech_start()  # the screen is read while the user talks
                     touch()
+                elif kind == "input_audio_buffer.speech_stopped":
+                    self.prepared = pipe.endpoint()  # "thinking" now, before the model's first word
                 elif kind in ("response.function_call_arguments.done",):
                     args = str(ev.get("arguments") or "{}")
                     state["tools"].append(f"{ev.get('name') or '?'}({args[:120]})")
@@ -796,6 +809,7 @@ class RealtimeSession:
                     if err in ("invalid_model",):
                         raise LiveError(f"realtime model is not supported: {msg[:160]}")
         finally:
+            pipe.reset()
             self.agent.ui = old_ui
             try:
                 if not self.declined:  # a sentence said to a friend must not go into the chat history
