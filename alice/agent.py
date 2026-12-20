@@ -24,8 +24,8 @@ from alice.permissions import Permissions
 from alice.prompts import COMPACT_PROMPT, build_system_prompt
 from alice.providers import explain, thinking
 from alice.providers.openai_compat import ChatResult, StreamCancelled
-from alice.session import (ACK_SUMMARY, NUDGE_PREFIX, PLAN_NOTE, SHOT_REMOVED, STOPPED, SUMMARY_HEAD, is_summary,
-                           strip_plan_note, summary_body)
+from alice.session import (ACK_SUMMARY, NUDGE_PREFIX, PLAN_NOTE, SHOT_REMOVED, STOPPED, SUMMARY_HEAD, TASK_RESULT,
+                           is_summary, strip_plan_note, summary_body)
 from alice.providers.router import (COOLING_RX, AllProvidersFailed, Router, cache_write_tokens, cached_tokens,  # noqa: F401
                                     estimate_tokens, strip_images)
 from alice.tools.base import COMPUTER, DANGER, SEND, Tool, ToolContext, ToolError, ToolResult, check_args, truncate, unknown_params
@@ -489,6 +489,7 @@ class Agent:
         # Quick replies the app gave to such messages right away, by the message's text: the turn's model sees the
         # reply with the message, so it doesn't answer it again (note_reply).
         self._replies: dict[str, str] = {}
+        self._steer_notes: dict[str, str] = {}  # a steered message's own head for the model (steer's note)
         self._call_counts: dict[str, int] = {}
         self._fail_counts: dict[str, int] = {}
         self._error_streak = 0
@@ -1001,6 +1002,9 @@ class Agent:
             if not thinking.from_background(user_text):  # a result that arrives belongs to the request that started it
                 self.ctx.state["workflow_budget"] = thinking.token_target(user_text)
                 self.ctx.state["workflow_budget_runs"] = []
+        lead = str(self.ctx.state.pop("msg_note", "") or "")
+        if lead:  # read by the model only: the chat shows what was written (_display below)
+            content_text = f"{lead}\n{content_text}"
         if self.permissions.mode == "plan" and not self.is_child:
             content_text = PLAN_NOTE + content_text
         guess_text = strip_plan_note(content_text)
@@ -1019,6 +1023,9 @@ class Agent:
         # A task's result or a system note the app put in the chat (#1219): kept with the message so the chat never
         # draws it as the user's bubble, while the model still reads it.
         kind = str(self.ctx.state.pop("msg_kind", "") or "")
+        # In the turn a task's or subagent's report starts, what ALICE writes between her tool steps is her own working
+        # out, not something for the user (#1390): only her final answer reaches the chat.
+        held = kind == TASK_RESULT and not self.is_child
         if not self.is_child and self.role != "voice" and self.config.agent.get("message_clock", True):
             # The time used to sit in the system prompt and changed it in every new chat (prompt cache rewritten);
             # now it rides at the end of the user's message, which is new anyway, with the date, the UTC offset, where
@@ -1090,7 +1097,7 @@ class Agent:
                 self._shrink_old_outputs()
                 sink.parts.clear()
                 hidden = checking or bool(kasa_from)
-                if not hidden:
+                if not hidden and not held:
                     self.ui.stream_start()
                 sent = len(self.messages)
                 sink.first_at = 0.0
@@ -1099,7 +1106,7 @@ class Agent:
                 self._cache_before(specs)
                 try:
                     res = self._interruptible(self.router.chat, self.role, list(self.messages), tools=specs,
-                                              stream=sink if self.stream and not hidden else None,
+                                              stream=sink if self.stream and not hidden and not held else None,
                                               cache=self._cache_hint())
                 except AllProvidersFailed as e:
                     # If the remaining models' context is too small for the conversation: compact enough to fit that model and try once more.
@@ -1108,13 +1115,13 @@ class Agent:
                         self._lean = True  # even the tool definitions fill the narrow model: send short definitions
                     if not room or not self._maybe_compact(force=True, limit=room):
                         raise
-                    if not hidden:
+                    if not hidden and not held:
                         self.ui.stream_start()
                     sent = len(self.messages)
                     specs = self._specs()
                     self._cache_before(specs)
                     res = self._interruptible(self.router.chat, self.role, list(self.messages), tools=specs,
-                                              stream=sink if self.stream and not hidden else None,
+                                              stream=sink if self.stream and not hidden and not held else None,
                                               cache=self._cache_hint())
                 self._count_call(res, t_call, sink.first_at)
                 self._cache_after(res)
@@ -1155,14 +1162,19 @@ class Agent:
                     answered = ""
                     msg = {"role": "assistant", "content": final}  # what the end-of-turn steps below look at
                     confirmed = True
+                step_text = held and bool(msg.get("tool_calls"))
                 if not confirmed:
-                    if not self.stream and msg.get("content") and not hidden:
+                    if held and not hidden and not step_text:
+                        self.ui.stream_start()  # not streamed: only now is it known to be the answer, not a step
+                    if (not self.stream or held) and msg.get("content") and not hidden and not step_text:
                         self.ui.stream_delta(msg["content"])
+                    if step_text and msg.get("content"):
+                        msg["_step_text"] = True  # kept for the model, never drawn in the chat (display_history)
                     self.messages.append(msg)
                     sink.parts.clear()  # the text is in the history now: if interrupted, don't add it again as "[durduruldu]" (stopped)
-                    if not hidden:
+                    if not hidden and not step_text:
                         self.ui.stream_end(msg.get("content") or "", f"{res.provider}:{res.model}")
-                    if msg.get("content") and not hidden:  # a hidden round's own steps never become the answer
+                    if msg.get("content") and not hidden and not step_text:  # a hidden round's steps never become the answer
                         final = cut_text + msg["content"]
                 if (not confirmed and not msg.get("tool_calls") and getattr(res, "finish", "") == "length"
                         and cutoffs < MAX_CUTOFFS):
@@ -1394,13 +1406,16 @@ class Agent:
         tools = sorted(({"tool": k, **v} for k, v in self.usage_tools.items()), key=lambda r: -r["tokens"])
         return {**self.stats_view(), "models": models, "tools": tools}
 
-    def steer(self, text: str, images: list[str] | None = None) -> bool:
+    def steer(self, text: str, images: list[str] | None = None, note: str = "") -> bool:
         """Add a message to the running turn. True if the turn can take it (the message goes to the model at the next
-        step); otherwise False, and the caller should run the message as a new turn."""
+        step); otherwise False, and the caller should run the message as a new turn. note: the head the model reads
+        with it instead of STEER_HEAD (a task's parent writing, #1390)."""
         with self._inbox_lock:
             if not (self.busy and self._steering) or self.cancel.is_set():
                 return False
             self._inbox.append((text, list(images or [])))
+            if note:
+                self._steer_notes[text] = note
         if not text.startswith("["):  # a user's message, not the result of some background work
             from alice.tools.shell import background_foreground
 
@@ -1447,6 +1462,7 @@ class Agent:
         """Messages the turn could not take (the turn ended/was stopped): the caller runs them as a new turn."""
         with self._inbox_lock:
             out, self._inbox = self._inbox, []
+            self._steer_notes.clear()  # they go in as a new turn of their own
             return out
 
     def _drain_inbox(self) -> bool:
@@ -1458,7 +1474,8 @@ class Agent:
             for text, images in items:
                 self._mark_background(text)
                 reply = self._replies.pop(text, "")
-                body = f"{_answered_note(reply) if reply else STEER_HEAD}\n{text}"
+                head = self._steer_notes.pop(text, "") or STEER_HEAD
+                body = f"{_answered_note(reply) if reply else head}\n{text}"
                 content: Any = body
                 if images:
                     content = [{"type": "text", "text": body}] + [
