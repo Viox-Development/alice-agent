@@ -174,3 +174,23 @@ def test_observer_refuses_input_and_does_not_steal_focus_in_guide(tmp_path, monk
 
 def test_policy_module_exports():
     assert policy.MODES == ("drive", "guide", "dry_run", "background")
+
+
+def test_screen_agent_stops_with_refused_on_a_guide_refusal_and_never_retries():
+    """#1366 + #1364: a refusal from the observer's guard is final; the recovery ladder does not try again."""
+    from alice.modes.policy import ModeRefusalError
+    from alice.reflex.agent import ScreenAgent
+    from tests.bench.scenarios import ScriptedDecider
+    from tests.fixtures.fixture_app import FixtureApp, FixtureObserver
+
+    class Guarded(FixtureObserver):
+        tries = 0
+
+        def act(self, action, item=None, text="", keys="", drop=None):
+            Guarded.tries += 1
+            raise ModeRefusalError("reflex", action)
+
+    app = FixtureApp(query="old", result="Results for 'old'")
+    res = ScreenAgent(Guarded(app), ScriptedDecider([{"action": "click", "item": "Button 'Clear'"}] * 3),
+                      settle=0).run("Clear the search", max_steps=6)
+    assert res.status == "refused" and Guarded.tries == 1 and app.events == []
