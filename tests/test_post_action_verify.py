@@ -460,7 +460,8 @@ def test_ui_act_set_text_that_cannot_be_read_back_is_unverified(monkeypatch):
     dropped = SilentEdit(stores=False)
     ctx.state["ui_elems"] = {6: dropped}
     out = desktop.ui_act(ctx, 6, "set_text", "hello")
-    assert dropped.clicks == 1 and keys == ["ctrl+a"] and typed == ["hello"]
+    select_all = "command+a" if desktop.IS_MAC and not desktop.IS_WIN else "ctrl+a"  # ⌘A on macOS, Ctrl+A elsewhere
+    assert dropped.clicks == 1 and keys == [select_all] and typed == ["hello"]
     assert "(unverified) the field of [6] Edit 'Ara' is empty after set_text" in out
 
     landed = SilentEdit(stores=True)

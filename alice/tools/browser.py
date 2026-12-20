@@ -67,10 +67,11 @@ DOM_SIG_JS = """() => { const a = document.activeElement;
           a.getAttribute('aria-selected') ?? '', a.getAttribute('aria-checked') ?? ''].join('|') : ''].join('~'); }"""
 
 
-def _dom_signature(page: Any) -> str | None:
-    """Fingerprint of the page state, or None if it cannot be read (closed page, unsupported mock)."""
+def _dom_signature(bridge: Any) -> str | None:
+    """Fingerprint of the page state (via the bridge: it brings the tab to front and has a time limit), or None if it
+    cannot be read (closed page, frozen tab, unsupported mock)."""
     try:
-        sig = page.evaluate(DOM_SIG_JS)
+        sig = bridge.evaluate(DOM_SIG_JS)
     except Exception:  # noqa: BLE001 - no readable page state means "no evidence", never "verified"
         return None
     return str(sig) if sig is not None else None
@@ -898,13 +899,13 @@ class Browser(Tool):
             loc = b.locator(element_id)
             loc.scroll_into_view_if_needed(timeout=5000)
             mark_on_hud(b, loc, _("clicking"), wait=True)  # if the HUD is on, show where it will click first
-            before = _dom_signature(page)
+            before = _dom_signature(b)
             loc.click(timeout=8000)
             page.wait_for_timeout(600)
             # Verified only when the URL or DOM really changed; no readable state means no verdict claimed here
             # (the snapshot below still shows the page as it is).
             outcome = None
-            after = _dom_signature(page) if before is not None else None
+            after = _dom_signature(b) if before is not None else None
             if before is not None and after is not None:
                 outcome = verify_change("click", before=before, after=after, what="page state (URL/DOM)")
                 ctx.state["last_outcome"] = outcome
@@ -956,11 +957,11 @@ class Browser(Tool):
             from alice.reflex.verify import verify_change
 
             keys = str(keys or "Enter")
-            before = _dom_signature(page)
+            before = _dom_signature(b)
             page.keyboard.press(keys)
             page.wait_for_timeout(500)
             outcome = None
-            after = _dom_signature(page) if before is not None else None
+            after = _dom_signature(b) if before is not None else None
             if before is not None and after is not None:
                 outcome = verify_change("press", before=before, after=after, what="page state (URL/DOM)")
                 ctx.state["last_outcome"] = outcome
