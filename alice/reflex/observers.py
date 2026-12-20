@@ -220,6 +220,7 @@ class BrowserObserver:
         from alice.tools.browser import get_browser
 
         self.ctx = ctx
+        self.last_outcome: Any = None  # ActionOutcome of the last action, when the observer could verify it itself
         # The user's own browser and the tab they are looking at (a separate window only if settings allow it).
         self.b = get_browser(ctx)
         if self.b.attached:
@@ -266,6 +267,7 @@ class BrowserObserver:
         loc = self.b.locator(element_id)
         self._frame(loc, _("typing"))
         loc.fill(text, timeout=8000)
+        self.last_outcome = self._verify_typed(element_id, text)
         if submit:
             loc.press("Enter")
             self.b.page.wait_for_timeout(900)
@@ -285,19 +287,37 @@ class BrowserObserver:
             img = None
         return Screen(ob.title, ob.location, build_items(ax, [], goal), image=img)
 
+    def _verify_typed(self, ref: Any, text: str, label: str = "") -> Any:
+        """Read the element's DOM value back after filling it (empty/unchanged is unverified, never verified)."""
+        from alice.reflex.verify import verify_text
+
+        try:
+            got = self.b.locator(ref).input_value(timeout=3000)
+        except Exception:  # noqa: BLE001 - not a form field (contenteditable etc.): the screen delta decides
+            return None
+        return verify_text("type_text", expected=text, read_back=got if isinstance(got, str) else None,
+                           mode="replace", field=label or f"[{ref}]")
+
     def act(self, action: str, item: Item | None = None, text: str = "", keys: str = "",
             drop: Item | None = None) -> None:
         page = self.b.page
+        self.last_outcome = None
         if action in ("click", "double_click", "right_click", "type_text", "drag") and item is None:
             raise ValueError(f"{action} needs an element")
         if action == "click":
+            url_before = str(getattr(page, "url", "") or "")
             self.click(item.ref)
+            url_after = str(getattr(page, "url", "") or "")
+            if url_before and url_after and url_before != url_after:
+                from alice.reflex.verify import verify_change
+
+                self.last_outcome = verify_change("click", before=url_before, after=url_after, what="page URL")
         elif action == "double_click":
             self.b.locator(item.ref).dblclick(timeout=8000)
         elif action == "right_click":
             self.b.locator(item.ref).click(button="right", timeout=8000)
         elif action == "type_text":
-            self.type(item.ref, text, submit=False)
+            self.type(item.ref, text, submit=False)  # sets last_outcome from the DOM value read-back
         elif action == "press_key":
             page.keyboard.press(_browser_key(keys))
         elif action == "type_keys":
@@ -360,6 +380,7 @@ class DesktopObserver:
         self.ctx = ctx
         self.title = window_title
         self.goal = goal
+        self.last_outcome: Any = None  # ActionOutcome of the last action, when the observer could verify it itself
         self.echoes = echoes  # text on screen that must not be mistaken for the target (the user's chat message)
         # diff (game session): the previous frame is kept; only changed regions are re-read, new items become 'new'.
         # The observer lives across turns, so "what changed in this turn" is visible too.
@@ -474,6 +495,22 @@ class DesktopObserver:
         left, top, w, h = self._rect
         return round(left + item.center[0] * w), round(top + item.center[1] * h)
 
+    def _reset_outcome(self) -> None:
+        self.last_outcome = None
+        ctx = getattr(self, "ctx", None)  # a bare observer built with __new__ (tests) has no ctx
+        if ctx is not None and isinstance(getattr(ctx, "state", None), dict):
+            ctx.state.pop("last_outcome", None)  # never read a stale verdict from an earlier action
+
+    def _ui_outcome(self) -> Any:
+        """The ActionOutcome ui_act stored in the context (None if ui_act was replaced or did not verify)."""
+        from alice.reflex.verify import ActionOutcome
+
+        ctx = getattr(self, "ctx", None)
+        if ctx is None or not isinstance(getattr(ctx, "state", None), dict):
+            return None
+        o = ctx.state.get("last_outcome")
+        return o if isinstance(o, ActionOutcome) else None
+
     def act(self, action: str, item: Item | None = None, text: str = "", keys: str = "",
             drop: Item | None = None) -> None:
         from alice.tools.computer import _pyautogui, press_keys_game, type_text
@@ -484,9 +521,11 @@ class DesktopObserver:
         if item is not None and action in ("click", "double_click", "right_click", "type_text", "drag"):
             self._frame(item, action)
         pg = _pyautogui()
+        self._reset_outcome()  # ui_act writes the verified outcome here; never read a stale one
         if action == "click":
             if item.source.startswith("ax") and item.ref is not None:
                 ui_act(self.ctx, item.ref, "click")  # via accessibility, even if a pop-up window is open on top
+                self.last_outcome = self._ui_outcome()
             else:
                 pg.click(*self._point(item))
         elif action == "double_click":
@@ -496,6 +535,7 @@ class DesktopObserver:
         elif action == "type_text":
             if item.source.startswith("ax") and item.editable and item.ref is not None:
                 ui_act(self.ctx, item.ref, "set_text", text)
+                self.last_outcome = self._ui_outcome()
             else:
                 pg.click(*self._point(item))
                 time.sleep(0.15)
@@ -639,13 +679,17 @@ class DesktopObserver:
     def click(self, element_id: int) -> None:
         from alice.tools.desktop import ui_act
 
+        self._reset_outcome()
         ui_act(self.ctx, element_id, "click")
+        self.last_outcome = self._ui_outcome()
 
     def type(self, element_id: int, text: str, submit: bool) -> None:
         from alice.tools.computer import press_keys
         from alice.tools.desktop import ui_act
 
+        self._reset_outcome()
         ui_act(self.ctx, element_id, "set_text", text)
+        self.last_outcome = self._ui_outcome()
         if submit:
             press_keys("enter")
 

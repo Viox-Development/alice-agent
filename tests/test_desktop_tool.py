@@ -561,7 +561,10 @@ def test_ui_act_coerces_id_and_validates(ctx, monkeypatch, no_sleep):
     ctx.state["ui_elems"] = {3: el}
     ctx.state["ui_items"] = {3: {"role": "Button", "name": "Tamam"}}
     act = desktop.UIAct()
-    assert act.run(ctx, element_id="3", action="click").text == "click -> [3] Button 'Tamam'"
+    out = act.run(ctx, element_id="3", action="click").text
+    assert out.splitlines()[0] == "click -> [3] Button 'Tamam'"
+    # Post-action verification (#1362): the fake element exposes no state change, so the click is unverified.
+    assert out.splitlines()[1].startswith("(unverified)")
     assert act.run(ctx, element_id=3.0, action="toggle").text.startswith("toggle")
     assert el.calls == [("invoke",), ("toggle",)]
     with pytest.raises(ToolError, match="element_id must be a number"):

@@ -804,7 +804,51 @@ def _edit_value(el: Any) -> str | None:
     return None if v is None else str(v)
 
 
+def _foreground_signature() -> tuple[Any, ...] | None:
+    """(foreground window handle, title) on Windows; None elsewhere or when unreadable. Used to verify actions that
+    open/close a window (a dialog, a menu, a document window)."""
+    if not IS_WIN:
+        return None
+    try:
+        import ctypes
+
+        windll = getattr(ctypes, "windll", None)
+        if windll is None:  # tests fake the platform as win32 without a real windll
+            return None
+        u = windll.user32
+        h = int(u.GetForegroundWindow() or 0)
+        if not h:
+            return None
+        n = int(u.GetWindowTextLengthW(h))
+        buf = ctypes.create_unicode_buffer(n + 1)
+        u.GetWindowTextW(h, buf, n + 1)
+        return (h, buf.value)
+    except Exception:  # noqa: BLE001 - no readable foreground window: verification falls back to other evidence
+        return None
+
+
+def _element_state(el: Any, item: dict[str, Any], with_value: bool = False) -> tuple[Any, ...] | None:
+    """Readable UIA state of one element (toggle/checked, selection, expanded, enabled and the text value of
+    edit fields) for before/after comparison. None when the wrapper exposes no readable state."""
+    out: list[tuple[str, str]] = []
+    cls = type(el)
+    for name in ("get_toggle_state", "get_selection", "get_expand_state", "is_enabled"):
+        fn = getattr(cls, name, None)  # only a real wrapper method: an object's __getattr__ fallback is not evidence
+        if not callable(fn):
+            continue
+        try:
+            out.append((name, repr(fn(el))))
+        except Exception:  # noqa: BLE001 - not supported for this control
+            continue
+    if with_value or str(item.get("role", "")) in ("Edit", "ComboBox"):
+        v = _edit_value(el)
+        if v is not None:
+            out.append(("value", v[:200]))
+    return tuple(out) if out else None
+
+
 def ui_act(ctx: ToolContext, element_id: int, action: str, text: str | None = None) -> str:
+    from alice.reflex.verify import ActionOutcome, unverified, verify_change, verify_text
     from alice.tools.computer import as_number
 
     element_id = as_number(element_id, "element_id", int)
@@ -813,6 +857,13 @@ def ui_act(ctx: ToolContext, element_id: int, action: str, text: str | None = No
     el = wrappers.get(element_id)
     if el is None:
         raise ToolError("element not found; call ui_elements first (the list is refreshed on every call)")
+    item = (ctx.state.get("ui_items") or {}).get(element_id, {})
+    label = f"[{element_id}] {item.get('role', '')} '{item.get('name', '')}'"
+    textual = action in ("set_text", "type")
+    before_value = _edit_value(el) if textual else None
+    state_before = None if textual else _element_state(el, item)
+    win_before = None if textual else _foreground_signature()
+    err: Exception | None = None
     if action == "click":
         try:
             el.invoke()
@@ -834,8 +885,8 @@ def ui_act(ctx: ToolContext, element_id: int, action: str, text: str | None = No
             time.sleep(SET_TEXT_SETTLE)
             kept = _edit_value(el)
             ok = kept is None or kept.strip() == text.strip()
-        except Exception:  # noqa: BLE001
-            ok = False
+        except Exception as e:  # noqa: BLE001
+            err, ok = e, False
         if not ok:
             from alice.tools.computer import press_keys, type_text
 
@@ -856,7 +907,32 @@ def ui_act(ctx: ToolContext, element_id: int, action: str, text: str | None = No
         raise ToolError(f"unknown action: {action}")
     time.sleep(0.2)
     item = (ctx.state.get("ui_items") or {}).get(element_id, {})
-    return f"{action} -> [{element_id}] {item.get('role', '')} '{item.get('name', '')}'"
+    label = f"[{element_id}] {item.get('role', '')} '{item.get('name', '')}'"
+    outcome: ActionOutcome | None = None
+    if action == "set_text":
+        # Read the value back after any fallback typing: empty/unchanged is "unverified", never "verified".
+        kept_after = _edit_value(el)
+        outcome = verify_text(action, expected=text, read_back=kept_after, mode="replace", field=label,
+                              error=err if kept_after is None else None)
+    elif action == "type":
+        after_value = _edit_value(el)
+        outcome = verify_text(action, expected=text or "", read_back=after_value, before=before_value, mode="insert",
+                              field=label, error=err)
+    elif action in ("click", "double_click", "right_click", "toggle", "expand", "collapse", "select"):
+        state_after = _element_state(el, item)
+        win_after = _foreground_signature()
+        if state_before is not None and state_after is not None and state_before != state_after:
+            outcome = verify_change(action, before=state_before, after=state_after, what=f"state of {label}")
+        elif win_before is not None and win_after is not None and win_before != win_after:
+            outcome = verify_change(action, before=win_before[1] or win_before[0], after=win_after[1] or win_after[0],
+                                    what="foreground window")
+        elif state_before is None and win_before is None:
+            outcome = unverified(action, f"no window or element state could be read to confirm {action} on {label}")
+        else:
+            outcome = unverified(action, f"no window, state or selection change was observed after {action} on {label}")
+    ctx.state["last_outcome"] = outcome
+    base = f"{action} -> {label}"
+    return base if outcome is None or outcome.verified else f"{base}\n({outcome.status}) {outcome.evidence}"
 
 
 # ----------------------------------------------------------------------- tools

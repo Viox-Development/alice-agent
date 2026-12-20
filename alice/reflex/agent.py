@@ -29,6 +29,7 @@ from typing import Any, Callable
 from alice.decider import Box, Choice, DeciderError, Noul, padded_fraction, prepare_image
 from alice.reflex.loop import ReflexResult, login_text, single_click_goal
 from alice.reflex.observers import KEYS, WAIT_SECONDS
+from alice.reflex.verify import needs_gate
 from alice.reflex.perceive import (Item, Screen, changed_crops, changed_places, image_changed, image_key, place,
                                    screen_changes)
 
@@ -467,6 +468,13 @@ class ScreenAgent:
         prev_items: list[Item] = []
         prev_image: Any = None
         start_image: Any = None
+        # Post-action verification (issue #1362): the outcome of the last gated (mutating) action, so a "done" verdict
+        # is never returned on top of an action that was not confirmed. pending_* describe the action just done,
+        # judged on the next screen read (observer read-back and/or the visual delta).
+        last_outcome: Any = None
+        last_mutating = False
+        pending_mutating = False
+        pending_outcome: Any = None
         self.evidence = []
         for step in range(1, max_steps + 1):
             try:
@@ -479,16 +487,42 @@ class ScreenAgent:
                     return ReflexResult("error", step - 1, f"could not read the screen: {e}", log)
             self.last = scr
             sig = scr.signature()
-            if history and last_sig and not history[-1].endswith(("changed", "on screen")):
+            if history and last_sig and not history[-1].endswith(("changed", "on screen", "(unverified)", "(failed)",
+                                                                   "(verified)")):
                 # Did the last action work? Jev sees this in the readable history; the same useless action is not done a third time.
+                from alice.reflex.verify import unverified, verified
+
                 did = history[-1]
                 changed = sig != last_sig or image_changed(prev_image, scr.image)
+                obs_outcome = pending_outcome if pending_mutating else None
+                outcome = None
+                if pending_mutating:
+                    # Post-action verification: the observer's own read-back (UIA value / DOM .value / URL) and the
+                    # visual delta decide whether the action is verified; no evidence at all is "unverified".
+                    if changed:
+                        ev = (obs_outcome.evidence if obs_outcome is not None and obs_outcome.verified
+                              else f"the screen changed after {did}")
+                        outcome = verified(did, ev)
+                    elif obs_outcome is not None and obs_outcome.verified:
+                        outcome = obs_outcome
+                    elif obs_outcome is not None and obs_outcome.unverified:
+                        outcome = unverified(did, f"{obs_outcome.evidence}; the screen did not change")
+                    elif obs_outcome is not None:
+                        outcome = obs_outcome
+                    else:
+                        outcome = unverified(did, f"the screen did not change after {did} and nothing confirmed it")
+                    last_outcome, last_mutating = outcome, True
                 if changed:
                     history[-1] += " -> screen changed"
                     log[-1] += " (the screen changed)"  # let the brain model see it too: e.g. Ctrl+S opened the Save dialog
                 else:
                     history[-1] += " -> nothing changed on screen"
                     log[-1] += " (the screen did not change)"
+                if outcome is not None and not outcome.verified:
+                    # The exact reason goes to both the readable history (Jev) and the log (brain model).
+                    history[-1] += f" ({outcome.status})"
+                    log[-1] += f" ({outcome.status}: {outcome.evidence})"
+                pending_mutating, pending_outcome = False, None
                 if self.track_changes:
                     # Evidence for reflection: what appeared and what disappeared after this action (the code knows; the model must not make it up).
                     self.evidence.append({"action": history[-1], "changed": changed,
@@ -503,8 +537,10 @@ class ScreenAgent:
                         dead.setdefault(last_sig, set()).add(last_item)
                     tried[did] = tried.get(did, 0) + 1
                     if tried[did] >= 2:
-                        return ReflexResult("needs_help", step - 1, f"the same action didn't change the screen twice: {did}",
-                                            log, scr.title, scr.location)
+                        why = f"the same action didn't change the screen twice: {did}"
+                        if last_outcome is not None and not last_outcome.verified:
+                            why += f" ({last_outcome.status}: {last_outcome.evidence})"
+                        return ReflexResult("needs_help", step - 1, why, log, scr.title, scr.location)
             last_sig = sig
             last_item = ""
             prev_items, prev_image = scr.items, scr.image
@@ -528,6 +564,7 @@ class ScreenAgent:
                     history.append((f"pressed {', '.join(first)}, then " if first else "")
                                    + f"typed '{self._keyboard_text[:40]}' on the keyboard")
                     log.append(f"{step}. {history[-1]}")
+                    pending_mutating, pending_outcome = True, None  # keyboard typing must change the screen to count
                 self._keyboard_text = ""
                 time.sleep(self.settle)
                 continue
@@ -603,6 +640,14 @@ class ScreenAgent:
                                   for i in scr.items]})
             seen_change = a["changed_as_asked"].value if "changed_as_asked" in a else 0.0
             if done >= DONE_MIN or seen_change >= CHANGED_MIN:
+                if last_mutating and last_outcome is not None and not last_outcome.verified:
+                    # Zero false-done (issue #1362): the goal looks reached, but the last mutating step was silently
+                    # dropped / could not be confirmed. Never say "done" on top of that.
+                    why = (f"the goal looks done, but the last action was not confirmed ({last_outcome.status}): "
+                           f"{last_outcome.evidence}")
+                    log.append(f"{step}. not done: {why}")
+                    return ReflexResult("failed" if last_outcome.failed else "unverified", step - 1, why, log,
+                                        scr.title, scr.location)
                 return ReflexResult("done", step - 1, "goal reached", log, scr.title, scr.location)
             choice = act.value
             if missing >= MISSING_MIN and choice in ("click", "double_click", "right_click", "type_text", "drag"):
@@ -616,22 +661,27 @@ class ScreenAgent:
                 res = self._visual_drag(step, scr, en, a, log, history)
                 if isinstance(res, ReflexResult):
                     return res
+                # a pixel drag counts only if the screen changes (a drag that raised is logged as an error and goes on)
+                pending_mutating, pending_outcome = _visual_acted(history), None
                 time.sleep(self.settle)
                 continue
             if choice == "draw_across":
                 res = self._draw_across(step, scr, item, see, a, log, history)
                 if isinstance(res, ReflexResult):
                     return res
+                pending_mutating, pending_outcome = _visual_acted(history), None
                 time.sleep(self.settle)
                 continue
             if choice == VISUAL_ACTION:
                 res = self._visual_click(step, scr, en, a, log, history)
                 if isinstance(res, ReflexResult):
-                    if res.status == "needs_help" and done >= LIKELY_DONE_MIN and history                             and history[-1].endswith("screen changed"):
+                    if res.status == "needs_help" and done >= LIKELY_DONE_MIN and history \
+                            and history[-1].endswith("screen changed"):
                         # A card was drawn (visual comparison 0.8) and Jev found nothing else to click: that is not "could not do it".
                         return ReflexResult("likely_done", step - 1, f"the last action changed the screen; most likely "
                                             f"done (done? {done:.2f})", log, scr.title, scr.location)
                     return res
+                pending_mutating, pending_outcome = _visual_acted(history), None
                 if single_click_goal(goal):
                     return ReflexResult("clicked", step, "clicked where the goal was seen on screen", log, scr.title,
                                         scr.location)
@@ -705,9 +755,12 @@ class ScreenAgent:
                         log.append(f"{step}. not typed: the focus is in a single-line field ({scr.focused})")
                         continue
                 self.obs.act(choice, item if needs_item else None, text=text, keys=key, drop=drop)
+                pending_outcome = self._observer_outcome()
+                pending_mutating = needs_gate(choice)
             except Exception as e:  # noqa: BLE001
                 log.append(f"{step}. {choice} -> ERROR {e}")
                 history.append(f"{choice} failed: {str(e)[:120]}")
+                pending_mutating, pending_outcome = False, None
                 time.sleep(self.settle)
                 continue
             said = {"click": "clicked", "double_click": "double-clicked", "right_click": "right-clicked",
@@ -734,6 +787,13 @@ class ScreenAgent:
                     return ReflexResult("clicked", step, f"clicked: {item.describe(False)}", log, after.title,
                                         after.location)
         return ReflexResult("max_steps", max_steps, "the step limit ran out", log, scr.title, scr.location)
+
+    def _observer_outcome(self) -> Any:
+        """The ActionOutcome the observer verified itself (UIA read-back, DOM value, URL change); None if it gave none."""
+        from alice.reflex.verify import ActionOutcome
+
+        o = getattr(self.obs, "last_outcome", None)
+        return o if isinstance(o, ActionOutcome) else None
 
     def _safe_screen(self, goal: str) -> Screen | None:
         try:
@@ -846,6 +906,15 @@ class ScreenAgent:
         fx = x0 + (zb["left"] + zb["right"]) / 2 * sx * (x1 - x0)
         fy = y0 + (zb["top"] + zb["bottom"]) / 2 * sy * (y1 - y0)
         return d["target_visible"].value, min(1.0, fx), min(1.0, fy)
+
+
+def _visual_acted(history: list[str]) -> bool:
+    """Did a pixel helper (click / drag / draw on screen) really perform its action? A helper that raised only logs
+    '<what> failed: ...' and returns None too; like any other error, nothing is left pending then."""
+    return bool(history) and not history[-1].startswith(_VISUAL_FAILED)
+
+
+_VISUAL_FAILED = ("drag on screen failed:", "draw across failed:", "click on screen failed:")
 
 
 def for_context(ctx: Any, observer: Any, emit: Callable[[str], None] | None = None,

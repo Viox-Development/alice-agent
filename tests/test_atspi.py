@@ -146,7 +146,10 @@ def test_elements_act_like_pywinauto_wrappers_for_ui_act(monkeypatch):
     _, items, wrappers = atspi.collect(atspi=fake_atspi([window(log)]))
     ctx = ToolContext(cwd=".", config=None)
     ctx.state["ui_elems"], ctx.state["ui_items"] = wrappers, {i["id"]: i for i in items}
-    assert desktop.ui_act(ctx, 1, "click") == "click -> [1] Button 'Kaydet'"
+    out = desktop.ui_act(ctx, 1, "click")
+    assert out.splitlines()[0] == "click -> [1] Button 'Kaydet'"
+    # Post-action verification (#1362): nothing observable changed in the fake, so it must say unverified, not done.
+    assert out.splitlines()[1].startswith("(unverified)")
     assert ("action", "click") in log
     desktop.ui_act(ctx, 2, "toggle")
     assert ("action", "toggle") in log

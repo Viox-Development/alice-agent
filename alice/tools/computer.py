@@ -158,6 +158,25 @@ def grab_screen(ctx: ToolContext, grid: bool = False, monitor: int = 1) -> tuple
     return b64, f"screenshot {s['w']}x{s['h']} (actual {img.width}x{img.height}, monitor {monitor})"
 
 
+def _screen_signature(monitor: int = 1) -> Any:
+    """Grayscale fingerprint of a monitor for post-action verification (issue #1362): compared before/after a mutating
+    action to tell whether anything on screen changed. None when no capture is possible (headless, mss missing, no such
+    monitor): the action is then recorded without a visual verdict instead of pretending it worked."""
+    try:
+        from PIL import Image
+
+        from alice.tools.imaging import screen_capture
+
+        with screen_capture() as sct:
+            mons = sct.monitors
+            if monitor < 0 or monitor >= len(mons):
+                return None
+            shot = sct.grab(mons[monitor])
+            return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX").convert("L")
+    except Exception:  # noqa: BLE001 - verification is best-effort; an error just means "no evidence"
+        return None
+
+
 def to_real(ctx: ToolContext, x: float, y: float) -> tuple[int, int]:
     s = ctx.state.get("screen")
     if not s:
@@ -380,6 +399,11 @@ class Computer(Tool):
         screenshot_after = as_bool(screenshot_after, "screenshot_after")
         x, y, to_x, to_y = (None if v is None else as_number(v, n) for v, n in
                             ((x, "x"), (y, "y"), (to_x, "to_x"), (to_y, "to_y")))
+        from alice.reflex.verify import needs_gate, outcome_line, unverified, verify_visual
+
+        gated = needs_gate(action)  # only a mutating action needs proof that it did something
+        ctx.state["last_outcome"] = None  # never leave a stale verdict from an earlier action
+        before = _screen_signature(monitor) if gated else None
         if action == "screenshot":
             b64, desc = grab_screen(ctx, grid=as_bool(grid, "grid"), monitor=monitor)
             return ToolResult(desc, images=[b64])
@@ -429,11 +453,24 @@ class Computer(Tool):
                 unit = {"win32": 120, "darwin": 5}.get(sys.platform, 1)
                 pg.scroll(as_number(-5 if amount is None else amount, "amount", int) * unit)
             msg = f"{action} ({x:.0f},{y:.0f})"
+        # Post-action verification (issue #1362): a pixel action is only "verified" when the screen really changed.
+        # An unchanged screen or a missing capture is "unverified" and the exact reason is added to the reply, so
+        # the caller never reads a plain "click (10,20)" as success.
+        note = ""
+        if gated:
+            after = _screen_signature(monitor) if before is not None else None
+            if before is not None and after is not None:
+                outcome = verify_visual(action, before=before, after=after)
+            else:
+                outcome = unverified(action, f"no screen capture was available to verify {action}")
+            ctx.state["last_outcome"] = outcome
+            note = outcome_line(outcome)
+        tail = f"\n{note}" if note else ""
         if screenshot_after:
             time.sleep(0.4)
             b64, desc = grab_screen(ctx, monitor=monitor)
-            return ToolResult(f"{msg}\n{desc}", images=[b64])
-        return ToolResult(msg)
+            return ToolResult(f"{msg}\n{desc}{tail}", images=[b64])
+        return ToolResult(f"{msg}{tail}")
 
 
 class ComputerTask(Tool):
