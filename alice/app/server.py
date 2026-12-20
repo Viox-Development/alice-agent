@@ -937,6 +937,9 @@ class Chat:
         self.started = time.time()  # session duration (status bar); first launch time in saved chat
         self.turn_since: float | None = None  # when the work that is running now started (reply notification)
         self.turn_background = False  # that work was started by ALICE's own background work, not by you
+        # Where the turns that end next began: a task reports only the answer they wrote (#1400). The turns that take
+        # the inbox's leftovers keep the first start, like turn_since.
+        self.report_from: int | None = None
         self._ckpt_sig = (0, 0)
         if messages is not None:
             self.agent.messages = self.agent.messages[:1] + messages
@@ -1462,6 +1465,7 @@ class AppState:
         self._key_checks: dict[str, dict[str, str]] = {}  # key name -> the last try of the key saved under it (#1147)
         self._chats_lock = threading.RLock()
         self.background: dict[str, Chat] = {}  # chats that continue running after navigating away from foreground
+        self._report_lock = threading.Lock()  # a task's answer is marked reported once (_report_to_parent, #1400)
         # Deleted chats: prevent a Chat still in memory from saving them back to disk (a deleted chat used to reappear
         # on startup).
         self.deleted_sids: set[str] = set()
@@ -3827,15 +3831,35 @@ class AppState:
         return err or _("could not deliver")
 
     def _report_to_parent(self, chat: Chat) -> None:
-        """If detached session finished its turn, report result to parent chat (do not report if user stopped)."""
+        """If detached session finished its turn, report result to parent chat (do not report if user stopped).
+
+        One answer is reported once (#1400): only an answer the turns that just ended wrote counts, and it is marked
+        when reported (kept in the saved chat). Before, a later turn that wrote nothing of its own (ALICE's follow-up
+        on a command's report or a watch event, the task reopened from disk) reported the last answer in the history
+        again, and the parent stored the same report three times."""
+        since, chat.report_from = chat.report_from, None
         parent = chat.ctx.state.get("report_to")
         if not parent or parent == chat.sid or chat.agent.cancel.is_set() or chat.abandoned:
             return  # never to itself: its own report would start a turn whose end reports again
-        final = next((m.get("content") for m in reversed(chat.agent.messages)
-                      if m.get("role") == "assistant" and isinstance(m.get("content"), str) and m["content"].strip()),
-                     "") or chat.last_final
-        title = chat.ctx.state.get("report_title") or chat.sid
+        msgs = chat.agent.messages
+        low = since if since is not None and since <= len(msgs) else 0  # a summary shortened the history: look at all
+        answer = next((m for m in reversed(msgs[low:]) if m.get("role") == "assistant"
+                       and isinstance(m.get("content"), str) and m["content"].strip()), None)
         outcome = chat.outcome or "done"
+        with self._report_lock:  # the end-of-turn callback running twice for one answer delivers it once
+            if answer is not None:
+                if answer.get("_reported"):
+                    return
+                answer["_reported"] = True
+            elif outcome == "done" and chat.turn_background:
+                return  # ALICE's own follow-up wrote nothing new: the parent already has the task's answer
+        if answer is not None:
+            try:
+                chat.save()  # the mark outlives the chat: reopened from disk, it doesn't report the answer again
+            except OSError:
+                pass  # best effort, like the save at the end of the turn
+        final = answer["content"] if answer is not None else chat.last_final
+        title = chat.ctx.state.get("report_title") or chat.sid
         how = "" if outcome == "done" else f" {OUTCOME_TEXT.get(outcome, outcome)}"
         if chat.last_error:
             how += f" ({chat.last_error[:300]})"
@@ -3912,6 +3936,8 @@ class AppState:
         # Background work's text is a task's result or a system note, never the user's message (#1219)
         kind = (sess.injected_kind(text) or sess.SYSTEM_NOTE) if background else ""
         chat.queued = True
+        if getattr(chat, "report_from", None) is None:
+            chat.report_from = len(chat.agent.messages)
         if getattr(chat, "turn_since", None) is None:  # a turn that takes the messages left in the inbox keeps the first start
             chat.turn_since, chat.turn_background = time.monotonic(), background
 
