@@ -20,6 +20,7 @@ import getpass
 import hashlib
 import json
 import math
+import os
 import platform
 import random
 import threading
@@ -147,20 +148,76 @@ def state_path() -> Path:
     return alice_home() / "buddy.json"
 
 
+def _backup_path(path: Path) -> Path:
+    return path.with_name(path.name + ".bak")
+
+
+def _read_json_dict(path: Path) -> dict[str, Any]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"Expected JSON object in {path}")
+    return data
+
+
 def _load(path: Path | None = None) -> dict[str, Any]:
-    try:
-        data = json.loads((path or state_path()).read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    path = path or state_path()
+    last_err: Exception | None = None
+    for attempt in range(5):
+        try:
+            return _read_json_dict(path)
+        except FileNotFoundError:
+            bak = _backup_path(path)
+            if bak.exists():
+                try:
+                    return _read_json_dict(bak)
+                except (OSError, ValueError):
+                    pass
+            return {}
+        except ValueError as err:
+            last_err = err
+            break
+        except OSError as err:
+            last_err = err
+            if attempt < 4:
+                time.sleep(0.02 * (attempt + 1))
+
+    bak = _backup_path(path)
+    if bak.exists():
+        try:
+            return _read_json_dict(bak)
+        except (OSError, ValueError):
+            pass
+    assert last_err is not None
+    raise last_err
 
 
 def _save(data: dict[str, Any], path: Path | None = None) -> None:
     path = path or state_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(path)
+    payload = json.dumps(data, ensure_ascii=False, indent=1)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(payload, encoding="utf-8")
+        for attempt in range(5):
+            try:
+                tmp.replace(path)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.02 * (attempt + 1))
+    finally:
+        tmp.unlink(missing_ok=True)
+
+    bak = _backup_path(path)
+    bak_tmp = path.with_name(f".{bak.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        bak_tmp.write_text(payload, encoding="utf-8")
+        bak_tmp.replace(bak)
+    except OSError:
+        pass
+    finally:
+        bak_tmp.unlink(missing_ok=True)
 
 
 def _clamp(v: float) -> float:
