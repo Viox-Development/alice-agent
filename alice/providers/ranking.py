@@ -773,7 +773,10 @@ def refresh_in_background(router, emit: Callable[[str], None] = lambda s: None,
     wanted = uses_auto(router.config.roles) or router.config.agent.get("auto_models", True)
     if not wanted or cache_age(load_cache()) < max_age:
         return False
-    if not _refreshing.acquire(blocking=False):
+    # The job releases the lock it took, held in the closure: looking the module's lock up again at release time
+    # would free another one when it had been swapped meanwhile (tests isolate it per test, #1411).
+    lock = _refreshing
+    if not lock.acquire(blocking=False):
         return False
 
     # Where the result goes is decided now, not when the measurement ends: a test that had started it was over by then,
@@ -789,7 +792,7 @@ def refresh_in_background(router, emit: Callable[[str], None] = lambda s: None,
         except Exception as e:  # noqa: BLE001 - a background job must not crash the app
             emit(_("model measurement failed: {error}", error=e))
         finally:
-            _refreshing.release()
+            lock.release()
 
     threading.Thread(target=work, daemon=True, name="alice-model-probe").start()
     return True
