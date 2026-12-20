@@ -74,9 +74,9 @@ class Prepared:
     warm: bool = False  # the capture finished during speech (or within PREPARE_WAIT of the endpoint)
     speculated: bool = False  # the preparation made from the partials already matched the final words
     capture_ms: float | None = None
-    t_speech_start: float | None = None  # monotonic
-    t_endpoint: float = 0.0  # monotonic
-    t_feedback: float | None = None  # monotonic: when the "thinking" feedback went out
+    t_speech_start: float | None = None  # perf_counter (the pipeline's clock)
+    t_endpoint: float = 0.0  # perf_counter
+    t_feedback: float | None = None  # perf_counter: when the "thinking" feedback went out
     clocks: Any = None  # the SixClocksTracker of this utterance, finalised by commit() or close()
     utterance: int = 0
 
@@ -116,7 +116,7 @@ class StreamPipeline:
                  hud: Callable[[str], Any] | None = None, highlight: Callable[[Any], Any] | None = None,
                  mode: Callable[[], str] | None = None, trace_dir: Any = None,
                  endpoint_silence: float = ENDPOINT_SILENCE, prepare_wait: float = PREPARE_WAIT,
-                 clock: Callable[[], float] = time.monotonic, log: Callable[[str], None] = lambda s: None):
+                 clock: Callable[[], float] = time.perf_counter, log: Callable[[str], None] = lambda s: None):
         self.enabled = bool(enabled)
         self.consent = bool(consent)
         self.capture = capture
@@ -376,7 +376,7 @@ def commit(prepared: Prepared, act: Callable[[Prepared], Any], *, mode: str = "d
                           "needs_confirmation")
         if not approved:
             return finish(CommitResult("needs_confirmation", f"the safety gate held '{what}'"), "needs_confirmation")
-    t_act = time.monotonic()
+    t_act = time.perf_counter()  # the pipeline's default clock: fine-grained on Windows too (monotonic ticks 15.6 ms)
     if clocks is not None:
         clocks.mark_first_action()
     first_ms = round((t_act - prepared.t_endpoint) * 1000, 3) if prepared.t_endpoint <= t_act else None
