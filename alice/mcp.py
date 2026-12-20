@@ -135,7 +135,8 @@ class MCPServer:
 
             self.proc = procgroup.popen(self._argv(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=err_log, env=_child_env(self.env), **kwargs)
-        threading.Thread(target=self._reader, daemon=True, name=f"mcp-{self.name}").start()
+        proc = self.proc
+        threading.Thread(target=self._reader, args=(proc,), daemon=True, name=f"mcp-{self.name}").start()
         res = self.request("initialize", {"protocolVersion": PROTOCOL_VERSION, "capabilities": {},
                                           "clientInfo": {"name": "alice", "version": __version__}})
         self.server_info = res.get("serverInfo", {})
@@ -194,15 +195,17 @@ class MCPServer:
             self.proc.stdin.write(data)  # type: ignore[union-attr]
             self.proc.stdin.flush()  # type: ignore[union-attr]
 
-    def _reader(self) -> None:
-        assert self.proc and self.proc.stdout
+    def _reader(self, proc: subprocess.Popen[bytes]) -> None:
+        assert proc and proc.stdout
         try:
-            for raw in self.proc.stdout:
+            for raw in proc.stdout:
                 try:
                     msg = json.loads(raw.decode("utf-8", "replace"))
                 except ValueError:  # non-JSON log line (cp1254 included): don't stop reading
                     continue
                 if not isinstance(msg, dict):
+                    continue
+                if self.proc is not proc:
                     continue
                 try:
                     if "method" in msg and "id" in msg:  # request from the server
@@ -220,10 +223,14 @@ class MCPServer:
                     log.debug("could not handle an MCP message", exc_info=True)
                     continue
         finally:
-            self.proc.stdout.close()  # process ended: don't leak the pipe handle
-            for ev, box in list(self._pending.values()):  # process died
-                box.setdefault("error", {"message": "server closed"})
-                ev.set()
+            try:
+                proc.stdout.close()  # process ended: don't leak the pipe handle
+            except Exception:  # noqa: BLE001
+                pass
+            if self.proc is proc:
+                for ev, box in list(self._pending.values()):  # process died
+                    box.setdefault("error", {"message": "server closed"})
+                    ev.set()
 
     def request(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         with self._lock:

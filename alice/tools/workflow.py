@@ -334,7 +334,7 @@ def start(ctx: ToolContext, source: str, args: Any = None, budget: int | None = 
     with _lock:
         _live[str(run.snapshot()["script_path"])] = entry
         for table, keep in ((_live, KEEP * 5), (reg, KEEP)):
-            for key in [k for k, e in list(table.items()) if e.status != "running"][:-keep]:
+            for key in [k for k, e in list(table.items()) if e is not entry and e.status != "running"][:-keep]:
                 table.pop(key, None)
     publish()
     return entry
