@@ -142,7 +142,10 @@ def test_request_error_without_message_shows_the_whole_error(make_server):
 
 
 def test_request_times_out(make_server):
-    srv = make_server({"silent": ["tools/list"]}, timeout=0.3)
+    # The handshake keeps the generous default (#1413): starting the Python subprocess alone can take longer than
+    # 0.3 s on a loaded runner, and then initialize timed out instead of the request under test.
+    srv = make_server({"silent": ["tools/list"]})
+    srv.timeout = 0.3
     with pytest.raises(mcp.MCPError, match="tools/list timed out"):
         srv.list_tools()
     assert srv._pending == {}
