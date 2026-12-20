@@ -296,6 +296,24 @@ private_target_only = []
 # screenshots are never written to disk.
 debug_trace = false
 
+# Screen control parts that can be turned off one by one (#1383). false sends that part back to the older behaviour at
+# once, no restart needed: `alice config set computer_use.diff_perception false`. See docs/guide/architecture.md.
+[computer_use]
+# "scroll down", "next tab", "open Notepad" run without asking a model (#1357).
+instant_commands = true
+# Read only the part of the window that changed, and stop waiting as soon as the screen settles (#1358).
+diff_perception = true
+# Guide mode: ALICE shows what to do and never clicks or types itself (#1366).
+guide_mode = true
+# Background actions that do not steal focus. Off until it passes its tests on this system.
+background_mode = false
+# Guard for Drive mode taking over the mouse and keyboard.
+drive_takeover_guard = true
+# Check after each action that it really changed something, and never report "done" without proof (#1362).
+verify_outcomes = true
+# Prepare the next steps while the model is still answering. Off until it passes its tests on this system.
+streaming_prep = false
+
 # ALICE's voice and ears (`alice voice`). Choosing a voice: `alice voice audition`.
 [voice]
 # true: the core (alice core run) also starts the voice assistant and reads notifications aloud.

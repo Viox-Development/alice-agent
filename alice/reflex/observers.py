@@ -498,7 +498,9 @@ class DesktopObserver:
             except Exception:  # noqa: BLE001
                 pass
         tiles = self._tile_cache()
-        diff = tiles.update(img) if img is not None and not self.diff else None
+        # [computer_use] diff_perception = false (#1383): every step reads the whole frame and walks the whole tree,
+        # as before #1358.
+        diff = tiles.update(img) if img is not None and not self.diff and self._diff_perception() else None
         self.last_diff = diff
         window = self._window()
         cached = getattr(self, "_ui_cache", None)
@@ -600,6 +602,11 @@ class DesktopObserver:
             return round((live[0] + live[2]) / 2), round((live[1] + live[3]) / 2)
         return x, y
 
+    def _diff_perception(self) -> bool:
+        from alice.feature_flags import enabled
+
+        return enabled("diff_perception", getattr(getattr(self, "ctx", None), "config", None))
+
     def _tile_cache(self) -> TileCache:
         tiles = getattr(self, "_tiles", None)
         if tiles is None:  # an observer built with __new__ (tests) has no cache yet
@@ -612,6 +619,8 @@ class DesktopObserver:
         from alice.reflex.diff_capture import settle
         from alice.safety.killswitch import abortable_sleep, global_kill_switch
 
+        if not self._diff_perception():
+            return None  # the caller sleeps its fixed settle time, as before #1358
         hwnd = self._target_hwnd()
         if self.snapshot(hwnd) is None:
             return None

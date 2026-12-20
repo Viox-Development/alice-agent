@@ -73,6 +73,25 @@ component.
 try a goal without a chat: `--target browser --url ...` or `--target desktop --title ...`, `--input field=text` for
 fields to fill, and `--allow-irreversible` to let it press send, pay or delete (without it, it stops at such a button).
 
+### Feature flags and rollback
+
+Each newer part of screen control can be turned off on its own in `[computer_use]`, so a regression on one system
+does not mean reverting unrelated work (`alice/feature_flags.py`):
+
+| flag | default | off means |
+|---|---|---|
+| `instant_commands` | on | every goal goes through the decision loop, no fast path |
+| `diff_perception` | on | every step reads the whole frame and walks the whole tree; fixed wait after an action |
+| `guide_mode` | on | the Guide mode gate is not used |
+| `background_mode` | off | stays off until it passes its tests on your system |
+| `drive_takeover_guard` | on | Drive mode starts without the takeover guard |
+| `verify_outcomes` | on | no check after an action; `done` is the loop's own judgment, as before |
+| `streaming_prep` | off | stays off until it passes its tests on your system |
+
+To roll back a part, turn its flag off: `alice config set computer_use.diff_perception false`, or edit
+`config.toml`. The flags are read from the file on disk and re-read when it changes, so the next step of a running
+core already takes the older path; no restart is needed. Turn it back on the same way.
+
 ## The router
 
 Each role (brain, fast, vision, voice) has an ordered chain of `provider:model` entries, and a request goes to the

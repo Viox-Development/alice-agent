@@ -54,8 +54,9 @@ docs = ["docs/guide/keys.md"]
 id = "reflex"
 name = "Reflex (System One)"
 area = "Core"
-summary = "Fast screen loop: turns the screen into a list of candidates and picks one action per step; one-step commands (scroll, tabs, open, focus) run instantly with no model call."
-code = ["alice/reflex/"]
+summary = "Fast screen loop: turns the screen into a list of candidates and picks one action per step; one-step commands (scroll, tabs, open, focus) run instantly with no model call; each newer part can be turned off on its own ([computer_use] flags)."
+code = ["alice/reflex/", "alice/feature_flags.py"]
+config = ["computer_use"]
 commands = ["reflex"]
 docs = ["docs/guide/architecture.md"]
 

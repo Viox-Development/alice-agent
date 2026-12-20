@@ -42,7 +42,12 @@ def is_mutating(action: str) -> bool:
 
 
 def needs_gate(action: str) -> bool:
-    """Does the reflex ``done`` verdict depend on this action being verified?"""
+    """Does the reflex ``done`` verdict depend on this action being verified? Always False with
+    ``[computer_use] verify_outcomes = false`` (#1383): no post-action check, ``done`` as before #1362."""
+    from alice.feature_flags import enabled
+
+    if not enabled("verify_outcomes"):
+        return False
     a = (action or "").strip().lower()
     return a in GATE_ACTIONS or a.startswith(("click_", "type_"))
 
