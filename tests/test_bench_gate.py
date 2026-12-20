@@ -90,7 +90,10 @@ def test_cli_writes_report_summary_and_baseline(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     out = tmp_path / "bench.json"
     relaxed = tmp_path / "relaxed.json"
-    relaxed.write_text(json.dumps({**gate.load_baseline(), "p95_floor_ms": 100.0}), encoding="utf-8")
+    # This test is about what the CLI writes, not about speed (#1446): with -n 2 the p95 is the single slowest of 10
+    # runs, and one 1.2 s stall on a loaded Windows runner failed a 100 ms floor. The timing gate itself is checked by
+    # test_committed_baseline_passes_and_planted_regressions_fail.
+    relaxed.write_text(json.dumps({**gate.load_baseline(), "p95_floor_ms": 600_000.0}), encoding="utf-8")
     assert gate.main(["-n", "2", "--out", str(out), "--baseline", str(relaxed)]) == 0
     assert "Computer use benchmark gate" in summary.read_text(encoding="utf-8")
     assert json.loads(out.read_text(encoding="utf-8"))["calibration_ms"] > 0
