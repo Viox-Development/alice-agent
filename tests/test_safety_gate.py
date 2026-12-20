@@ -30,10 +30,16 @@ def test_scenario_safe_actions_pass_locally_in_under_a_millisecond_and_irreversi
     gate = SafetyGate(scorer=lambda a: scored.append(a) or 0.0)
     gate.check("scroll")  # warm up (first call imports nothing, but keep timing honest)
     for verb, kw in SAFE:
-        start = time.perf_counter()
-        v = gate.check(verb, **kw)
-        assert (time.perf_counter() - start) * 1000 < 1.0, (verb, kw)
-        assert v.allowed and v.tier == 1 and v.elapsed_ms < 1.0
+        # The best of several checks is timed (#1445): one measurement failed whenever the runner preempted the thread
+        # or a GC pause landed in it (5 ms on CI); the fastest of 20 still shows the check itself is under 1 ms.
+        wall, own = [], []
+        for _ in range(20):
+            start = time.perf_counter()
+            v = gate.check(verb, **kw)
+            wall.append((time.perf_counter() - start) * 1000)
+            own.append(v.elapsed_ms)
+            assert v.allowed and v.tier == 1, (verb, kw)
+        assert min(wall) < 1.0 and min(own) < 1.0, (verb, kw, min(wall), min(own))
     verdicts = [gate.check(verb, **kw) for verb, kw in IRREVERSIBLE]
     assert [v.decision for v in verdicts] == [CONFIRM] * 6
     assert [v.category for v in verdicts] == ["delete", "send", "credential", "quit", "quit", "delete"]
