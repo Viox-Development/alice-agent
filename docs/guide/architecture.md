@@ -38,7 +38,11 @@ the `reflex` tool:
    read is located again before a pixel click.
 4. After every action ALICE checks whether the screen changed; an action that did nothing is not repeated.
 5. On low confidence, a repeated action or being stuck, it first consults the brain briefly with only the goal and
-   the screen (at most twice); if that doesn't help, control returns to the brain.
+   the screen (at most twice); if that doesn't help, control returns to the brain. An action that did not verify
+   climbs a bounded recovery ladder instead of being repeated (`alice/reflex/recovery.py`): read again, deliver it
+   another way (a real click instead of UI Automation's Invoke; select all and type instead of setting the value, so
+   a field that still held old text is fixed), consult with the exact evidence, stop and say what failed where. An
+   action the execution mode refused is never retried.
 
 Before any of this, a one-step command that its words fully determine (`scroll down`, `page up`, `next tab`,
 `previous tab`, `close tab`, `volume up`, `open Notepad`, `switch to Chrome`, `what window is active`, and their
