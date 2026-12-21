@@ -1979,10 +1979,12 @@ class AppState:
 
         release_all_held()  # Stop lifts any key/modifier/mouse button a computer-use action still holds (#1378)
         busy = chat is not None and chat.busy
+        if chat is not None:
+            # Before the wait is stopped: a turn that ends in between sees the Stop and plans no resume (#1284).
+            chat.agent.stop()
         waited = self.stop_wait(sid or (chat.sid if chat is not None else ""))
         if chat is None:
             return waited
-        chat.agent.stop()
         if busy:
             threading.Thread(target=self._unstick, args=(chat,), daemon=True, name="alice-unstick").start()
         return busy or waited
@@ -4058,6 +4060,9 @@ class AppState:
         from alice import work
 
         at = self.resumer.plan(chat.sid, reset)
+        if chat.agent.cancel.is_set():  # Stop pressed while this turn was ending: no automatic resume after it
+            self.resumer.cancel(chat.sid)
+            return
         data = {"at": int(at), "reset": int(reset)}
         try:
             # One card per stop: the turns that hit the limit again while it waits (a task's report arriving, a retry)
@@ -4163,7 +4168,9 @@ class AppState:
                     chat.last_final = agent.run_turn(prompt, images=images or None) or ""
                 finally:
                     agent.ui = shown
-                if agent.halt_reason:
+                # A Stop that came while the turn ran into a usage limit wins (#1284): "limit" would plan the
+                # automatic resume after the user had stopped the task.
+                if agent.halt_reason and not (agent.halt_reason == "limit" and agent.cancel.is_set()):
                     chat.outcome = agent.halt_reason
                 elif agent.cancel.is_set():
                     chat.outcome = "stopped"
