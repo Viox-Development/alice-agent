@@ -366,12 +366,13 @@ def privacy(state: Any) -> dict[str, Any]:
 
 def one_model_info(cfg: Any) -> dict[str, Any]:
     """[live] one_model as the bar and Settings say it: on, its key there, who gets the screen, and which model."""
-    from alice.voice import live_models, one_model
+    from alice.voice import live_models, live_usage, one_model
 
     key = one_model.has_key(cfg)
     if key:
         live_models.refresh(cfg)
-    return {"on": one_model.enabled(cfg), "key": key, "provider": one_model.PROVIDER, "model": live_models.models(cfg)[0]}
+    return {"on": one_model.enabled(cfg), "key": key, "provider": one_model.PROVIDER, "model": live_models.models(cfg)[0],
+            "today": live_usage.today(), "unpaid": live_models.unpaid(cfg, now=False) if key else ""}
 
 
 def _direct_voice(state: Any) -> str:

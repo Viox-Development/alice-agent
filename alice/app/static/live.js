@@ -63,6 +63,7 @@ const live = {
   stream: false, partial: "", lastWordAt: 0,
   // the microphone stays open and the one live model listens until it is pressed again (#1590)
   ear: false,
+  note: "",  // a line for a few seconds: another live model goes on (#1590)
 };
 
 /* ------------------------------------------------------------------ talking to ALICE */
@@ -92,14 +93,14 @@ const el = (tag, cls, text) => {
 function statusText() {
   const now = live.steps.find((s) => s.state === "now");
   switch (live.phase) {
-    case "listening": return live.partial ? "“" + live.partial + "”" : _("Listening…");
+    case "listening": return live.note ? live.note : live.partial ? "“" + live.partial + "”" : _("Listening…");
     case "thinking": return _("Thinking…");
     case "acting": return now ? now.text : _("Working…");
     case "asking": return _("Waiting for you");
     case "taken": return live.paused ? _("You have control, I'll go on when you let go") : _("You have control");
     case "preview": return _("Preview ready, nothing ran");
-    case "done": return live.ear ? _("Listening…") : live.replyErr ? _("Stopped") : _("Done");
-    default: return live.ear ? _("Listening…") : "";
+    case "done": return live.note ? live.note : live.ear ? _("Listening…") : live.replyErr ? _("Stopped") : _("Done");
+    default: return live.note || (live.ear ? _("Listening…") : "");
   }
 }
 
@@ -613,7 +614,7 @@ async function stop() {
 }
 
 /* ------------------------------------------------------------------ events */
-let askTimer = 0;
+let askTimer = 0, noteTimer = 0;
 function startAsk(ev) {
   const seconds = Math.max(1, Number(ev.seconds) || 10);
   live.ask = { id: ev.id, summary: ev.summary || "", end: Date.now() + seconds * 1000, seconds, step: Boolean(ev.step) };
@@ -702,7 +703,16 @@ const handlers = {
     draw();
   },
   ask_choice_done: (ev) => handlers.permission_done(ev),
-  info: (ev) => { if (ev.level === "err" || /error|failed/i.test(ev.text || "")) showError(ev.text || ""); },
+  info: (ev) => {
+    if (ev.level === "live") {
+      live.note = ev.text || "";
+      clearTimeout(noteTimer);
+      noteTimer = setTimeout(() => { live.note = ""; draw(); }, 8000);
+      draw();
+      return;
+    }
+    if (ev.level === "err" || /error|failed/i.test(ev.text || "")) showError(ev.text || "");
+  },
 };
 window.LIVE = { handlers, live, draw };  // scripts/ui_shots.mjs draws each state through these
 

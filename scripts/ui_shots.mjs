@@ -114,7 +114,8 @@ async function desktop() {
   // no Gemini key here: Computer control is shown as it is with one, the one live model on (#1590)
   await page.route("**/api/live/privacy", async (route) => {
     const j = await (await route.fetch()).json();
-    await route.fulfill({ json: { ...j, one_model: { on: true, key: true, provider: "Google Gemini", model: "gemini-live-1" } } });
+    await route.fulfill({ json: { ...j, one_model: { on: true, key: true, provider: "Google Gemini", model: "gemini-live-1",
+      today: { answers: 42, tokens: 512300, usd: 0.61 } } } });
   });
   page.on("console", (m) => { if (m.type() === "error") errors.push(`desktop console: ${m.text()}`); });
   await page.goto(`${base}/?desktop&t=${token}`, { waitUntil: "domcontentloaded" });

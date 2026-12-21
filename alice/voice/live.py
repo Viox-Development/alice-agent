@@ -210,7 +210,7 @@ def looks_internal(text: str) -> bool:
     return bool(_INTERNAL_TAG.search(text) or _INTERNAL_EN.search(text))
 
 
-_LIMIT_HINTS = ("rate limit", "billing", "quota", "resource_exhausted", "exhausted", "429")
+_LIMIT_HINTS = ("rate limit", "billing", "quota", "resource_exhausted", "exhausted", "429", "credits are depleted", "spending cap")
 
 
 class LiveError(Exception):

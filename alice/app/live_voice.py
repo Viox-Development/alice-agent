@@ -60,6 +60,11 @@ class LiveVoice:
         self._first: dict[str, tuple[float, str, dict[str, Any]]] = {}
         self._pilots: dict[str, Any] = {}  # the session that goes on after a kept first step
         self.ear: Any = None  # the open microphone
+        from alice.voice import one_model
+        from alice.voice.kept_line import Line
+
+        # A connection of the one live model between two requests; the two ways of listening set it up differently
+        self._lines = {way: Line(lambda: one_model.enabled(state.cfg), self._log) for way in (False, True)}
         self._ear_id = ""
         self._rest_until = self._one_rest = 0.0
         self._lock = threading.Lock()
@@ -94,9 +99,9 @@ class LiveVoice:
     # ------------------------------------------------------------------ one live model (#1590)
     def one_model(self) -> bool:
         """Would the one live model take what is said now?"""
-        from alice.voice import one_model
+        from alice.voice import live_models, one_model
 
-        if time.monotonic() < self._one_rest or not one_model.ready(self.state.cfg):
+        if time.monotonic() < self._one_rest or not one_model.ready(self.state.cfg) or live_models.unpaid(self.state.cfg):
             return False
         try:
             import websockets.sync.client  # noqa: F401
@@ -111,7 +116,7 @@ class LiveVoice:
     def _bar_session(self, open_mic: bool = False) -> Any:
         from alice.voice.one_model_bar import BarSession
 
-        s = BarSession(self.state.cfg, self.state.live_chat().agent, log=self._log, open_mic=open_mic)
+        s = BarSession(self.state.cfg, self.state.live_chat().agent, log=self._log, open_mic=open_mic, line=self._lines[open_mic])
         s.on_words, s.on_said, s.on_stop = self._words, self._said, self._stop_said
         if open_mic:
             s.on_step = lambda step: self._heard(s, step)
@@ -214,8 +219,10 @@ class LiveVoice:
         return {"ok": True, "live": True, "id": talk.id}
 
     def _run(self, talk: Talk) -> None:
+        from alice.voice import live_models
         from alice.voice.live import LiveError
         from alice.voice.live_command import NothingHeard
+        from alice.voice.one_model import rest_after
 
         try:
             while True:
@@ -234,8 +241,11 @@ class LiveVoice:
                     if not isinstance(e, NothingHeard):
                         limited = isinstance(e, LiveError) and e.limited
                         until = time.monotonic() + (LIMIT_REST if limited else FAIL_REST)
+                        if talk.one and limited and talk.joins is None and live_models.fresh(self.state.cfg):
+                            self._start_over(talk, one=True)  # the next model hears the same words
+                            continue
                         if talk.one:
-                            self._one_rest = until
+                            self._one_rest = time.monotonic() + rest_after(self.state.cfg, limited)
                         else:
                             self._rest_until = until
                     if not talk.one or talk.joins is not None or talk.ended.is_set() or not self.available():
@@ -244,15 +254,17 @@ class LiveVoice:
         finally:
             talk.done.set()
 
-    def _start_over(self, talk: Talk) -> None:
-        """The one live model failed while the user is still talking: today's model hears it from the beginning."""
+    def _start_over(self, talk: Talk, one: bool = False) -> None:
+        """The one live model failed: another one (`one`), or today's while the user is still talking, hears it all from
+        the beginning."""
         frames: queue.Queue[bytes] = queue.Queue(maxsize=FRAMES_MAX)
         with talk.lock:
             for pcm in talk.kept[-FRAMES_MAX:]:
                 frames.put_nowait(pcm)
-            talk.kept = []
-            talk.frames, talk.one, talk.error = frames, False, ""
-        talk.session = self._session()
+            if not one:
+                talk.kept = []
+            talk.frames, talk.one, talk.error = frames, one, ""
+        talk.session = self._bar_session() if one else self._session()
 
     def _get(self, tid: str) -> Talk | None:
         with self._lock:

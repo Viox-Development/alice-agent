@@ -49,9 +49,13 @@ class ScreenFeed:
     def acting(self) -> bool:
         return bool(self._held)
 
-    def start(self) -> None:
-        """The first picture goes out before this returns: the model has seen the screen before it hears the user."""
-        self._tick(True)
+    def start(self, now: bool = True) -> None:
+        """`now`: the first picture goes out before this returns, so the model has seen the screen before it hears the
+        user. False: it has just been shown a still one."""
+        if now:
+            self._tick(True)
+        else:
+            self._last = time.monotonic()
         threading.Thread(target=self._run, daemon=True, name="alice-live-screen").start()
 
     def stop(self) -> None:
@@ -60,12 +64,18 @@ class ScreenFeed:
         self._stop.set()
         self._log(f"live screen: {self.sent} pictures sent, {self.same} skipped (nothing new)")
 
-    def shot(self) -> str | None:
+    def shot(self, grab: Callable[[], str | None] | None = None) -> str | None:
         """The screen as it is now, for whoever puts it in a message of their own (a tool's result): it doesn't wait for
-        the rest of the second. None when no picture may go out."""
-        got: list[str] = []
-        self._tick(True, got.append)
-        return got[0] if got else None
+        the rest of the second. None when no picture may go out. `grab`: takes a finer one."""
+        with self._lock:
+            if self._stop.is_set() or self._blocked():
+                return None
+            try:
+                frame = (grab or self._grab)()
+            except Exception as e:  # noqa: BLE001 - one bad capture: the stream shows the next
+                self._log(f"live screen: no picture ({type(e).__name__}: {e})")
+                return None
+            return frame if frame and not self._blocked() else None
 
     def push(self) -> bool:
         """The screen as it is now, changed or not. Waits for the rest of the second if one has just gone out."""
@@ -89,7 +99,7 @@ class ScreenFeed:
                 continue
             self._tick(False)
 
-    def _tick(self, force: bool, send: Callable[[str], None] | None = None) -> bool:
+    def _tick(self, force: bool) -> bool:
         with self._lock:
             if self._stop.is_set() or self._blocked():
                 return False
@@ -105,7 +115,7 @@ class ScreenFeed:
             if self._stop.is_set() or self._blocked():  # turned off while the picture was being taken
                 return False
             try:
-                (send or self._send)(frame)
+                self._send(frame)
             except Exception:  # noqa: BLE001 - the connection is gone; whoever reads it says so
                 self._stop.set()
                 return False
