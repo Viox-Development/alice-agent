@@ -244,7 +244,9 @@ async function attach(ask) {
   const win = ask.part === "area" && window.pywebview && window.pywebview.api;
   let r;
   try {
-    if (win && win.aside) await win.aside(true);  // the bar is not in the picture, nor over what the user picks
+    // the bar is not in the picture, nor over what the user picks. Not only awaited: on macOS the window's answers never
+    // arrive (pywebview hands them back through eval, which this page's Content Security Policy doesn't allow)
+    if (win && win.aside) await Promise.race([win.aside(true), new Promise((ok) => setTimeout(ok, 300))]);
     r = await api("/api/live/attach", ask);
   } finally {
     live.attaching = false;
