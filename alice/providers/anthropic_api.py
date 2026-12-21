@@ -547,7 +547,11 @@ class AnthropicProvider:
                     extra: dict[str, Any] | None = None, cancel: Callable[[], bool] | None = None,
                     on_reasoning: Callable[[str], None] | None = None, on_first: Callable[[], None] | None = None,
                     on_tool: Callable[[str, int], None] | None = None,
-                    on_call: Callable[[dict[str, Any]], None] | None = None, _retries: int = 2) -> ChatResult:
+                    on_call: Callable[[dict[str, Any]], None] | None = None, _retries: int = 2,
+                    first_data: float | None = None) -> ChatResult:
+        # first_data (the router's light-turn limit) is taken so a key pool can pass it on, but not applied: this
+        # client has no first-data watchdog, the SDK's own timeouts apply.
+        del first_data
         kw = self._params(model, messages, tools, max_tokens, response_format, extra, stream=True)
         t0 = time.monotonic()
         tool_name, tool_len = "", 0

@@ -647,6 +647,11 @@ light = []
 # the rest continues in the order of [voice] live_think_models.
 voice = true
 voice_strong = ["cliproxy:claude-sonnet-5-5"]
+# Seconds a light turn (route-light, fast, voice, live-think) waits for a model's first answer before moving to the
+# next model in its chain. The usual limit (30 s, longer for long prompts) let one slow free model hold a one-word
+# Live question for 41 s. The last model of a chain keeps the usual limit, so a slow chain still answers, and a
+# provider's own first_data_timeout (set for local servers) wins. 0 = no shorter limit.
+light_first_data = 8
 
 [providers.gemini]
 base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
