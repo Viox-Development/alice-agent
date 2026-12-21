@@ -294,7 +294,7 @@ def parse_record(item: str, where: str, value: Any, now: float | None = None) ->
                   at, by)
 
 
-def read_logins(ios: dict[str, items.VaultIO], now: float | None = None,
+def read_logins(ios: dict[str, items.VaultIO], now: float | None = None, unread: set[str] | None = None,
                 ) -> tuple[dict[str, Record], list[tuple[str, str]]]:
     """{name: the record that counts} over the given vaults, and the stale copies [(vault, item)] of logins found in
     both. The devices vault's copy always counts: only a device can write it, while the server can write the cloud
@@ -304,10 +304,14 @@ def read_logins(ios: dict[str, items.VaultIO], now: float | None = None,
     for where, io in ios.items():
         listing = io.list()
         names = sorted(n for n in listing if n.startswith(PROV) and not items.is_part(n))[:MAX_LOGINS * 2]
+        read = set()
         for item, value in items.read_json(io, names, listing, limit=MAX_LOGIN * 2).items():
             r = parse_record(item, where, value, now)
             if r is not None:
                 found.setdefault(r.name, {})[where] = r
+                read.add(item)
+        if unread is not None:  # listed but not read (a part missing, cut off, not a login): not the same as deleted
+            unread.update(n[len(PROV):] for n in names if n not in read)
     out, stale = {}, []
     for name, by_vault in found.items():
         out[name] = by_vault.get("devices") or by_vault["cloud"]
@@ -412,6 +416,7 @@ class LoginSync:
         self.env = env  # PC: its .env keys (config.read_env)
         self.state_path = self.home / "logins.json"
         self._no_folder = False
+        self._unread: set[str] = set()  # logins listed in the vault but not readable this pass
 
     def _state(self, scope: str | None) -> dict[str, Any]:
         st = _load(self.state_path)
@@ -433,7 +438,8 @@ class LoginSync:
         # nothing becomes a tombstone this pass; the logins come back here instead.
         self._no_folder = not self.auths.folder.is_dir()
         local = self.auths.list()
-        remote, stale = read_logins(ios, now)
+        self._unread = set()
+        remote, stale = read_logins(ios, now, self._unread)
         moves = read_prefs(self.home)["moves"] if not self.server else {}
         if not self.server:
             for where, item in stale:
@@ -470,6 +476,8 @@ class LoginSync:
                 synced.pop(name, None)
                 return
             if self.server:  # deleted or moved to devices only (or never in the cloud): not the server's anymore
+                if r is None and name in self._unread:
+                    return  # in the vault but unreadable this pass (#1284): deleting it here made the login flicker
                 if s is not None or (r is not None and r.deleted):
                     self.auths.delete(name)
                     synced.pop(name, None)
