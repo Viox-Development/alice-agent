@@ -1688,7 +1688,7 @@ function dMarkChannel() {
     input.placeholder = _("Message #{name}", { name: c.title });
   } else if (!S.proj) {
     // a cloud chat (cloud.js) says where the message goes
-    input.placeholder = isCloud() ? _("Message your cloud ALICE (works with this PC off)") : DUET.ph;
+    input.placeholder = typeof isCloud === "function" && isCloud() ? _("Message your cloud ALICE (works with this PC off)") : DUET.ph;
   }
 }
 function dChanSubEl(h) {
@@ -1862,7 +1862,7 @@ applyStatus = function (s) {
 };
 function dOnMain() {
   // a cloud chat (cloud.js) is never the PC's main chat
-  if (!DUET.main && S.status.session && !S.status.main && !isCloud()) dSetMain(S.status.session, true);
+  if (!DUET.main && S.status.session && !S.status.main && !(typeof isCloud === "function" && isCloud())) dSetMain(S.status.session, true);
   return app.dataset.sec === "chat" && !S.proj && !dCurChannel() && S.status.session === DUET.main;
 }
 function dMarkEverything() {
@@ -1884,7 +1884,7 @@ async function dGoEverything() {
   markSection("chat");
   if (DUET.main && S.status.session !== DUET.main) {
     const r = await api("/api/resume", { id: DUET.main });
-    if (r.ok) { leaveCloud(); leaveChat(); renderHistory(r.history); applyStatus(r); refreshChanges(); }
+    if (r.ok) { if (typeof leaveCloud === "function") leaveCloud(); leaveChat(); renderHistory(r.history); applyStatus(r); refreshChanges(); }
     else { await newChat(); dSetMain(S.status.session, true); }
   }
   showChat();

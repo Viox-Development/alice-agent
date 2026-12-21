@@ -1267,7 +1267,7 @@ async function submit(textArg) {
   const files = textArg === undefined ? S.textFiles.slice() : [];
   if (!text && !images.length && !files.length) return;
   hidePopup();
-  if (isCloud()) {  // a cloud chat (cloud.js): no commands, files or queue; the cloud runs messages in order itself
+  if (typeof isCloud === "function" && isCloud()) {  // a cloud chat (cloud.js): no commands, files or queue; the cloud runs messages in order itself
     if (await cloudSubmit(text, images, files) && textArg === undefined) {
       remember(text);
       input.value = ""; S.attachments = []; S.textFiles = []; drawAttachments(); autosize();
@@ -1341,13 +1341,13 @@ function drawQueue() {
   });
 }
 async function flushQueue() {
-  if (S.busy || !S.queue.length || isCloud()) return;
+  if (S.busy || !S.queue.length || (typeof isCloud === "function" && isCloud())) return;
   const item = S.queue.shift();
   drawQueue();
   const r = await api("/api/send", item);
   if (!r.ok) toast(r.error || _("Could not send the queued message"));
 }
-function stop() { if (isCloud()) return cloudStop(); api("/api/stop", {}); S.queue = []; drawQueue(); }
+function stop() { if (typeof isCloud === "function" && isCloud()) return cloudStop(); api("/api/stop", {}); S.queue = []; drawQueue(); }
 
 input.addEventListener("input", () => { autosize(); updatePopup(); });
 input.addEventListener("click", updatePopup);

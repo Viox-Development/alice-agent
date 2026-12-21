@@ -1277,9 +1277,9 @@ function applyStatus(s) {
   if (app.classList.contains("empty")) greet();
 }
 async function refreshStatus() {
-  if (isCloud()) return refreshCloudStatus();  // the open chat is a cloud chat (cloud.js)
+  if (typeof isCloud === "function" && isCloud()) return refreshCloudStatus();  // the open chat is a cloud chat (cloud.js)
   const s = await api("/api/state");
-  if (s && s.version && !isCloud()) applyStatus(s);
+  if (s && s.version && !(typeof isCloud === "function" && isCloud())) applyStatus(s);
 }
 $("#upApply").addEventListener("click", applyUpdate);
 $("#upLater").addEventListener("click", () => {
@@ -1307,7 +1307,7 @@ function earlierButton(hidden) {
     if (S.busy) { toast(_("Wait until the reply finishes")); return; }  // a redraw would drop the running rows
     const drawn = HIST.drawn;
     // Fetched again: messages sent and answered since the chat was drawn are only on the page, not in HIST.items.
-    const fresh = await api(isCloud() ? "/api/cloud/history?sid=" + encodeURIComponent(CLOUD.sid) : "/api/history");
+    const fresh = await api(typeof isCloud === "function" && isCloud() ? "/api/cloud/history?sid=" + encodeURIComponent(CLOUD.sid) : "/api/history");
     if (!Array.isArray(fresh)) { toast(_("Could not load the earlier messages")); return; }  // keep what is on the page
     if (HIST.drawn !== drawn) return;  // another chat was drawn meanwhile
     if (S.busy) { toast(_("Wait until the reply finishes")); return; }
@@ -1347,19 +1347,19 @@ function renderHistory(items) {
   toBottom(true);
 }
 async function loadHistory() {
-  if (isCloud()) return loadCloudHistory();
+  if (typeof isCloud === "function" && isCloud()) return loadCloudHistory();
   loadWorkflows();  // at the start and after a reconnect: events may have been missed
   const items = await api("/api/history");
-  if (!isCloud()) renderHistory(items);
+  if (!(typeof isCloud === "function" && isCloud())) renderHistory(items);
 }
 
 // Sidebar: chats filtered by search and grouped by date.
 async function loadSessions() {
   const rows = await api("/api/sessions");
   S.pcSessions = Array.isArray(rows) ? rows : [];
-  S.sessions = withCloudSessions(S.pcSessions);  // and the account's cloud chats (cloud.js), read now and then
+  S.sessions = typeof withCloudSessions === "function" ? withCloudSessions(S.pcSessions) : S.pcSessions;  // and the account's cloud chats (cloud.js), read now and then
   drawSessions();
-  refreshCloudSessions();
+  if (typeof refreshCloudSessions === "function") refreshCloudSessions();
 }
 function relTime(ts) {
   if (!ts) return "";
@@ -1521,7 +1521,7 @@ async function resume(id) {
   // A working chat doesn't stop: it goes on in the background and is marked in the sidebar.
   const r = await api("/api/resume", { id });
   if (!r.ok) return toast(r.error || _("Could not load the session"));
-  leaveCloud();
+  if (typeof leaveCloud === "function") leaveCloud();
   leaveChat();
   renderHistory(r.history);
   applyStatus(r);
@@ -1535,7 +1535,7 @@ async function clearChat_() {
   markSection("chat");
   const r = await api("/api/clear", {});
   if (!r.ok) { toast(r.error || _("Could not clear the conversation")); return false; }
-  leaveCloud();
+  if (typeof leaveCloud === "function") leaveCloud();
   leaveChat();
   clearChat(); applyStatus(r); loadSessions(); refreshChanges(); input.focus();
   return true;
@@ -1545,7 +1545,7 @@ async function newChat() {
   markSection("chat");
   const r = await api("/api/new", {});
   if (!r.ok) { toast(r.error || _("Could not open a new chat")); return false; }
-  leaveCloud();
+  if (typeof leaveCloud === "function") leaveCloud();
   leaveChat();
   clearChat(); applyStatus(r); loadSessions(); refreshChanges(); input.focus();
   return true;
