@@ -12,7 +12,10 @@ from alice import session as s
 
 
 def test_atomic_write_cleans_temp_on_error(tmp_path, monkeypatch):
-    target = tmp_path / "a.json"
+    # a folder of its own: tmp_path also holds the test's ALICE_HOME, which other work may write to meanwhile (#1526)
+    folder = tmp_path / "w"
+    folder.mkdir()
+    target = folder / "a.json"
 
     def boom(self, dst):
         raise OSError("locked")
@@ -20,7 +23,7 @@ def test_atomic_write_cleans_temp_on_error(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "replace", boom)
     with pytest.raises(OSError):
         s._atomic_write(target, "{}")
-    assert list(tmp_path.iterdir()) == []
+    assert list(folder.iterdir()) == []
 
 
 def test_atomic_write_temp_already_gone(tmp_path, monkeypatch):
