@@ -449,10 +449,10 @@ the [Contributor License Agreement](CLA.md).
 
 ## Star History
 
-<a href="https://www.star-history.com/?repos=walidboulanouar%2Ffreefall%2Cviox-development%2Falice-agent&type=date&legend=top-left">
+<a href="https://www.star-history.com/?repos=viox-development%2Falice-agent&type=date&legend=top-left">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=walidboulanouar/freefall%2Cviox-development/alice-agent&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=walidboulanouar/freefall%2Cviox-development/alice-agent&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=walidboulanouar/freefall%2Cviox-development/alice-agent&type=date&legend=top-left" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=viox-development/alice-agent&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=viox-development/alice-agent&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=viox-development/alice-agent&type=date&legend=top-left" />
  </picture>
 </a>
