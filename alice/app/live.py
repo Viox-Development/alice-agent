@@ -90,9 +90,24 @@ def live_state(state: Any) -> dict[str, Any]:
         "busy": bool(chat is not None and chat.busy),
         "hotkey": hotkey(cfg),
         "keep_focus": keep_focus(cfg),
+        "auto_stop": auto_stop(cfg),
         # the step Live's chat is on (the phone shows it; the bar reads the event stream itself)
         "step": _step(chat),
     }
+
+
+AUTO_STOP_MAX = 5.0  # s; a longer pause is the user thinking, and the bar would cut them off mid-sentence
+
+
+def auto_stop(cfg: Any) -> float:
+    """[live] auto_stop (#1553): seconds of silence after the user has spoken that end the recording; 0 = off (the
+    recording ends when Ctrl+Space is let go or the microphone is pressed again)."""
+    data = getattr(cfg, "data", None) or {}
+    try:
+        value = float((data.get("live", {}) or {}).get("auto_stop", 0) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return 0.0 if value <= 0 else min(value, AUTO_STOP_MAX)
 
 
 def keep_focus(cfg: Any) -> bool:

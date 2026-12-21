@@ -8,6 +8,12 @@ Open it with **Ctrl+Alt+Space** (whatever program you are in), or the pointer bu
 the sidebar.
 
 - **The field:** type what ALICE should do and press Enter, or press the microphone (or hold Ctrl+Space) and speak.
+  By default ALICE listens until you let go of Ctrl+Space or press the microphone again. With **Stop listening after
+  a pause** (Settings → ALICE → Computer control, `[live] auto_stop`: 0.8, 1.2 or 2 seconds) she stops by herself once
+  you have spoken and then been quiet that long, so one press of the microphone is enough. Each recording's timing
+  (from your last word to the upload, and the speech-to-text call) goes to `logs/voice-timing.log`, without the words.
+  The bar's microphone is separate from voice mode ("Hey Alice", Gemini Live), where the voice service itself decides
+  when you have finished.
 - **The mode** (the coloured chip): how ALICE works this time.
   - **Drive:** ALICE uses the mouse and keyboard. Moving the mouse or pressing a key yourself takes control back:
     she lets go of everything and waits ("You have control"), and once your mouse and keyboard have rested for 2.5

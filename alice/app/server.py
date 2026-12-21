@@ -2805,6 +2805,7 @@ class AppState:
         ("live", "hotkey"): "hotkey",
         ("live", "keep_focus"): (True, False),
         ("live", "instructions"): "note",
+        ("live", "auto_stop"): (0, 0.8, 1.2, 2),
         ("computer_use", "drive_takeover_guard"): (True, False),
         ("computer_use", "guide_mode"): (True, False),
         ("computer_use", "instant_commands"): (True, False),
@@ -4348,6 +4349,23 @@ class AppState:
 
         threading.Thread(target=run, daemon=True, name="alice-reply-notify").start()
 
+    def log_voice_timing(self, source: str, tail_ms: Any, stt_ms: int, size: int, text: str) -> None:
+        """One line per recording in logs/voice-timing.log (#1553): how long the page took from the last word to the
+        upload (tail_ms: the silence wait and the encoding) and the speech-to-text call, so a change to either shows.
+        Only the lengths, never the words."""
+        try:
+            tail = max(0, min(int(tail_ms), 600000)) if tail_ms is not None else -1
+        except (TypeError, ValueError):
+            tail = -1
+        try:
+            folder = alice_home() / "logs"
+            folder.mkdir(parents=True, exist_ok=True)
+            with open(folder / "voice-timing.log", "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} source={re.sub(r'[^a-z]', '', source)[:12] or 'app'} "
+                        f"tail_ms={tail} stt_ms={stt_ms} audio_bytes={size} chars={len(text or '')}\n")
+        except OSError:
+            pass  # a log that can't be written never costs the user their words
+
     def transcribe(self, data: bytes, filename: str) -> str:
         """Transcribe UI microphone recording to text (Whisper)."""
         if self._stt is None:
@@ -5285,7 +5303,11 @@ def make_handler(state: AppState):
                     try:
                         data = base64.b64decode(str(d.get("audio", "")))
                         ext = "ogg" if "ogg" in str(d.get("mime", "")) else "webm"
-                        return self._json({"ok": True, "text": state.transcribe(data, f"speech.{ext}")})
+                        began = time.monotonic()
+                        text = state.transcribe(data, f"speech.{ext}")
+                        took = round((time.monotonic() - began) * 1000)
+                        state.log_voice_timing(str(d.get("source") or "app"), d.get("tail_ms"), took, len(data), text)
+                        return self._json({"ok": True, "text": text, "stt_ms": took})
                     except (STTError, ValueError) as e:
                         return self._json({"ok": False, "error": str(e)}, 502)
                 if p == "/api/connect/auth":

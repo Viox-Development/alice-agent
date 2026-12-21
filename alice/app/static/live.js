@@ -41,6 +41,8 @@ const live = {
   steps: [], reply: "", replyErr: false, ask: null, choice: null, plan: null, cardHidden: false, listening: false,
   // the conversation so far (#1561): [{you, alice, steps}], read from Live's own chat when the history is open
   histOpen: false, history: [],
+  // [live] auto_stop (#1553): seconds of silence after speech that end the recording; 0 = push-to-talk only
+  autoStop: 0,
 };
 
 /* ------------------------------------------------------------------ talking to ALICE */
@@ -304,6 +306,7 @@ function applyState(s) {
   if (s.mode && MODES[s.mode]) live.mode = s.mode;
   if (s.allowed) live.allowed = Object.assign({}, live.allowed, s.allowed);
   if (typeof s.keep_focus === "boolean") live.keepFocus = s.keep_focus;
+  if (typeof s.auto_stop === "number") live.autoStop = s.auto_stop;
   if (typeof s.paused === "boolean") live.paused = s.paused;
   if (typeof s.taken === "boolean" && s.taken !== live.taken) {
     live.taken = s.taken;
@@ -474,6 +477,14 @@ function connect() {
 
 /* ------------------------------------------------------------------ the microphone */
 let rec = null, chunks = [], meter = 0;
+// End of speech (#1553): the level counts as voice above VOICE; with auto_stop on, that much silence after the user
+// has spoken ends the recording, as releasing Ctrl+Space does. MAX_REC ends a recording nobody stops.
+const VOICE = 0.15, MAX_REC = 60000;
+const voiceTimes = { heard: 0, last: 0, start: 0, stopped: 0 };
+function endOfSpeech(now) {
+  if (!voiceTimes.heard) return now - voiceTimes.start > MAX_REC;
+  return (live.autoStop > 0 && now - voiceTimes.last > live.autoStop * 1000) || now - voiceTimes.start > MAX_REC;
+}
 async function startRec() {
   if (rec) return;
   try {
@@ -488,11 +499,16 @@ async function startRec() {
       an.getByteTimeDomainData(buf);
       let peak = 0;
       for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
-      root.style.setProperty("--lv-level", String(Math.min(1, peak / 64)));
+      const lv = Math.min(1, peak / 64);
+      root.style.setProperty("--lv-level", String(lv));
+      const now = performance.now();
+      if (lv > VOICE) { voiceTimes.heard = voiceTimes.heard || now; voiceTimes.last = now; }
+      if (rec && rec.state === "recording" && endOfSpeech(now)) { stopRec(); return; }
       meter = requestAnimationFrame(level);
     };
-    level();
+    Object.assign(voiceTimes, { heard: 0, last: 0, start: performance.now(), stopped: 0 });
     rec = new MediaRecorder(stream);
+    level();
     chunks = [];
     rec.ondataavailable = (e) => chunks.push(e.data);
     rec.onstop = async () => {
@@ -511,7 +527,10 @@ async function startRec() {
         fr.onload = () => res(String(fr.result).split(",")[1]);
         fr.readAsDataURL(blob);
       });
-      const r = await api("/api/transcribe", { audio: b64, mime: blob.type });
+      // how long from the last word to the upload (the silence wait, if any, and the encoding): the server logs it with
+      // the speech-to-text time, so a shorter wait shows in logs/voice-timing.log (#1553)
+      const tail = voiceTimes.heard ? Math.round(performance.now() - voiceTimes.last) : 0;
+      const r = await api("/api/transcribe", { audio: b64, mime: blob.type, source: "live", tail_ms: tail });
       if (!r.ok) { showError(_("not understood: {error}", { error: r.error || "" })); return; }
       if (r.text) send(r.text);
     };

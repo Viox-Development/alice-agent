@@ -756,6 +756,10 @@ SX_DRAW.computer = async () => {
     sxLine(_("Open ALICE Live"), _("Works in any app, like the quick bar's shortcuts"), sxHotkey(v, "live", "hotkey", _("Open ALICE Live"))),
     sxLine(_("Keep the keyboard in the bar"), _("Off: after you send, the keyboard goes back to the window you were in, where ALICE works"),
       sxOnOff(v, "live", "keep_focus", _("Keep the keyboard in the bar"))),
+    // #1553: end of speech without letting go of the key
+    sxLine(_("Stop listening after a pause"), _("Off: ALICE listens until you let go of Ctrl+Space or press the microphone again"),
+      sxOptions([["0", _("Off")], ["0.8", "0.8 s"], ["1.2", "1.2 s"], ["2", "2 s"]], String(v["live.auto_stop"] ?? 0),
+        (x) => sxSet("live", "auto_stop", Number(x), _("Stop listening after a pause")), _("Stop listening after a pause"))),
     sxLine(_("How ALICE should use your computer"), _("In your own words; ALICE follows it whenever she uses the screen, mouse or keyboard"),
       sxNote(v, "live", "instructions", _("How ALICE should use your computer"), _("e.g. Never close my browser tabs. Use Firefox, not Edge.")), { stack: true }));
 
