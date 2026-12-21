@@ -219,6 +219,8 @@ function railResize() {
 }
 
 $("#accountBtn").addEventListener("click", accountMenu);
+// ALICE Live (#1538): the bar that lets ALICE use the computer, in its own window on top of everything
+$("#liveBtn").addEventListener("click", () => api("/api/live/open", {}));
 $("#tasksBtn").addEventListener("click", () => paneOpen(!app.classList.contains("tasks-open")));
 railResize();
 // Open by default on a wide window, like Duet; the choice is remembered.

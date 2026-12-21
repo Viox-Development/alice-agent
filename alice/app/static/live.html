@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="{{LANG}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="alice-token" content="{{TOKEN}}">
+<script type="application/json" id="alice-i18n">{{I18N}}</script>
+<script src="/static/i18n.js"></script>
+<title>ALICE Live</title>
+<link rel="icon" href="/static/alice.png">
+<link href="/static/alice-ui.css" rel="stylesheet"/><link href="/static/atelier.css" rel="stylesheet"/><link href="/static/live.css" rel="stylesheet"/>
+<script src="/static/duet-mode.js"></script>
+<script src="/static/marked.min.js"></script>
+<script src="/static/purify.min.js"></script>
+<script src="/static/live.js" defer></script>
+</head>
+<body>
+<!-- ALICE Live (#1538): the card above (what ALICE does, says and asks), the mode menu, and the bar. -->
+<main id="live" data-phase="idle" data-mode="drive" data-tint="blue">
+  <section id="card" class="lv-card lv-glass" aria-live="polite" hidden>
+    <div class="lv-card-head">
+      <span id="cardTitle" class="lv-card-t"></span>
+      <span id="cardChip" class="at-chip" hidden></span>
+      <button id="cardHide" class="at-ib lv-ib-sm" title="Hide" aria-label="Hide" data-i18n-attr="title aria-label">
+        <svg class="at-i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+    </div>
+    <!-- the user took the mouse and keyboard back (#1375) -->
+    <div id="taken" class="lv-note" data-tint="green" hidden>
+      <span class="at-ic"><svg class="at-i" viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-4 0"/><path d="M14 10V4a2 2 0 0 0-4 0v2"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg></span>
+      <span class="lv-note-t"><b data-i18n>You have control</b><small data-i18n>ALICE stopped when you moved the mouse. Tell her to go on when you're ready.</small></span>
+    </div>
+    <!-- the safety gate's question (#1379): Confirm goes ahead, Cancel or the end of the countdown doesn't -->
+    <div id="ask" class="lv-ask" data-tint="orange" hidden>
+      <span class="lv-ring" aria-hidden="true">
+        <svg viewBox="0 0 36 36"><circle class="lv-ring-bg" cx="18" cy="18" r="15.5"/><circle id="askArc" class="lv-ring-fg" cx="18" cy="18" r="15.5" pathLength="100"/></svg>
+        <b id="askLeft"></b>
+      </span>
+      <span class="lv-ask-t"><small data-i18n>ALICE is about to</small><b id="askText"></b></span>
+      <span class="lv-ask-b">
+        <button id="askNo" class="at-btn is-sm" data-i18n>Cancel</button>
+        <button id="askYes" class="at-btn is-sm is-p" data-i18n>Confirm</button>
+      </span>
+    </div>
+    <!-- any other question: a permission or a choice, its answers as buttons -->
+    <div id="choice" class="lv-choice" hidden>
+      <p id="choiceText" class="lv-choice-t"></p>
+      <div id="choiceBtns" class="lv-choice-b"></div>
+    </div>
+    <ol id="steps" class="lv-steps"></ol>
+    <div id="reply" class="lv-reply" hidden></div>
+    <!-- a Preview's plan (#1374): nothing ran; Run live is the user's go-ahead -->
+    <div id="plan" class="lv-plan" hidden>
+      <button id="planNo" class="at-btn is-sm" data-i18n>Cancel</button>
+      <button id="planYes" class="at-btn is-sm is-p">
+        <svg class="at-i" viewBox="0 0 24 24"><path d="M6 4.5v15l13-7.5z"/></svg><span data-i18n>Run live</span>
+      </button>
+    </div>
+  </section>
+
+  <div id="menu" class="lv-menu lv-glass" role="menu" aria-label="How ALICE works" data-i18n-attr="aria-label" hidden></div>
+
+  <div id="bar" class="lv-bar lv-glass pywebview-drag-region">
+    <span id="orb" class="lv-orb" aria-hidden="true"><img src="/static/alice.png" alt=""></span>
+    <div class="lv-mid">
+      <span id="status" class="lv-status" hidden></span>
+      <input id="q" class="lv-input" type="text" autocomplete="off" spellcheck="false" placeholder="Talk or type"
+             aria-label="Tell ALICE what to do" data-i18n-attr="placeholder aria-label">
+    </div>
+    <button id="mode" class="lv-mode" aria-haspopup="menu" aria-expanded="false" title="How ALICE works" data-i18n-attr="title">
+      <svg class="at-i" viewBox="0 0 24 24" id="modeIcon"></svg><span id="modeName"></span>
+      <svg class="at-i lv-chev" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg>
+    </button>
+    <button id="mic" class="at-ib" title="Talk" aria-label="Talk" aria-pressed="false" data-i18n-attr="title aria-label">
+      <svg class="at-i" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/></svg>
+    </button>
+    <button id="stop" class="at-btn is-sm is-d lv-stop" title="Stop ALICE (Esc twice)" data-i18n-attr="title" hidden>
+      <svg class="at-i" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg><span data-i18n>Stop</span>
+    </button>
+    <button id="close" class="at-ib" title="Close" aria-label="Close" data-i18n-attr="title aria-label">
+      <svg class="at-i" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+    </button>
+  </div>
+</main>
+</body>
+</html>

@@ -5,7 +5,7 @@
 Every feature of ALICE in one list: what it does, where it lives in the code, which settings and commands belong to it, and which page describes it. The source is [features.toml](features.toml); [CONTRIBUTING.md](../CONTRIBUTING.md#documentation) says how to keep it current.
 
 - [Core](#core): [Agent and tools](#agent-and-tools), [Models, router and providers](#models-router-and-providers), [Subscription proxy](#subscription-proxy), [Reflex (System One)](#reflex-system-one), [Computer control](#computer-control), [Browser automation](#browser-automation)
-- [Using ALICE](#using-alice): [Desktop app](#desktop-app), [First run and optional features](#first-run-and-optional-features), [Terminal](#terminal), [Plan mode, hooks, skills, subagents, MCP](#plan-mode-hooks-skills-subagents-mcp), [Evals](#evals), [GitHub](#github), [Projects (agent teams)](#projects-agent-teams), [Review council](#review-council), [Permissions and safety](#permissions-and-safety), [Quick bar](#quick-bar), [Automatic updates](#automatic-updates), [Configuration](#configuration)
+- [Using ALICE](#using-alice): [Desktop app](#desktop-app), [First run and optional features](#first-run-and-optional-features), [Terminal](#terminal), [Plan mode, hooks, skills, subagents, MCP](#plan-mode-hooks-skills-subagents-mcp), [Evals](#evals), [GitHub](#github), [Projects (agent teams)](#projects-agent-teams), [Review council](#review-council), [Permissions and safety](#permissions-and-safety), [Quick bar](#quick-bar), [ALICE Live](#alice-live), [Automatic updates](#automatic-updates), [Configuration](#configuration)
 - [Always on](#always-on): [Background core](#background-core), [KAIROS](#kairos), [Night review](#night-review), [Health and resources](#health-and-resources), [Memory vault](#memory-vault), [Welcome back](#welcome-back), [Gmail and Google](#gmail-and-google), [Doctor](#doctor), [Voice](#voice)
 - [Connecting things](#connecting-things): [Connections](#connections), [Feeds](#feeds), [App recipes](#app-recipes), [Plugins](#plugins), [Phone app and remote access](#phone-app-and-remote-access), [Smartwatch](#smartwatch), [Home: computer, Wi-Fi, TV and phone](#home-computer-wi-fi-tv-and-phone)
 - [Extras](#extras): [DCS and War Thunder](#dcs-and-war-thunder), [Notes, morning brief, weekly report, music](#notes-morning-brief-weekly-report-music), [Anticipation](#anticipation), [On-screen HUD](#on-screen-hud), [Timeline memory](#timeline-memory), [Making pictures](#making-pictures), [BUDDY](#buddy)
@@ -184,6 +184,17 @@ A small ALICE box on a hotkey over any program, plus ask-about-a-screen-region a
 | Config | [`[quick]`](reference/config.md#quick) |
 | Commands | `alice quick` |
 | Settings | ALICE → Shortcuts |
+
+### ALICE Live
+
+A bar on top of every window to start, watch and stop ALICE while she uses the computer, in four modes.
+
+| | |
+|---|---|
+| Docs | [guide/live.md](guide/live.md) |
+| Code | [`alice/app/live.py`](../alice/app/live.py) |
+| Config | [`[live]`](reference/config.md#live) |
+| Settings | ALICE → Computer control |
 
 ### Automatic updates
 

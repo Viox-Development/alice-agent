@@ -81,6 +81,7 @@
   --at-slow: .36s;
   --at-out: .18s;
   --at-step: 35ms; --at-from: 24px;
+  --at-shimmer: 1.2s;  /* one pass of a shimmer: a placeholder, or the line saying what ALICE is doing (Live) */
 }
 :root[data-mode="dark"] {
   --at-line: var(--cds-border-line-muted, rgba(255, 255, 255, .1));
@@ -231,7 +232,7 @@ textarea.at-field { height: auto; min-height: 80px; padding: 10px 12px; resize: 
 .at-empty > p { margin: 0; max-width: 300px; font-size: var(--at-fs-body); line-height: 1.45; color: var(--at-text-2); }
 .at-skel { display: block; height: var(--at-h-row); border-radius: var(--at-r-lg);
   background: linear-gradient(100deg, var(--at-ghost) 30%, var(--at-ghost-sel) 50%, var(--at-ghost) 70%); background-size: 220% 100%;
-  animation: at-shine 1.2s linear infinite; }
+  animation: at-shine var(--at-shimmer) linear infinite; }
 
 /* ================================================================== motion */
 /* parts rise in one after another: set --i on each (0, 1, 2…) */

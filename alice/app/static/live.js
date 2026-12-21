@@ -1,0 +1,494 @@
+"use strict";
+/* ALICE Live (#1538): the bar that starts, shows and stops ALICE's work on the computer.
+
+   The bar: ALICE's picture in a ring of the mode's tint, a field (type, or the microphone to talk), the mode, and Stop
+   while she works. The card above it opens when there is something to see: the steps she takes, her short answer, a
+   question that waits for the user (the safety gate's countdown, a permission, a choice), the plan of a Preview with
+   Run live / Cancel, or that the user has taken the mouse back. It reads the same event stream as every other screen;
+   the mode, what may be chosen and a takeover come from /api/live/state. In its own pywebview window (live.py) the
+   window follows the page: it grows upwards when the card opens and, on Windows, is cut to the shapes drawn. */
+
+const TOKEN = document.querySelector('meta[name="alice-token"]').content;
+const $ = (s) => document.querySelector(s);
+const root = $("#live"), card = $("#card"), bar = $("#bar"), menu = $("#menu"), q = $("#q");
+const statusEl = $("#status"), stepsEl = $("#steps"), replyEl = $("#reply"), mic = $("#mic");
+const SVG = (paths) => `<svg class="at-i" viewBox="0 0 24 24">${paths}</svg>`;
+const ICON = {
+  drive: '<path d="M4.04 4.69a.5.5 0 0 1 .65-.65l16 6.5a.5.5 0 0 1-.06.95l-6.13 1.58a2 2 0 0 0-1.43 1.43l-1.58 6.13a.5.5 0 0 1-.95.06z"/>',
+  guide: '<path d="M12 13v8"/><path d="M12 3v3"/><path d="M18 6a2 2 0 0 1 1.39.56l2.3 2.22a1 1 0 0 1 0 1.44l-2.3 2.22A2 2 0 0 1 18 13H6a2 2 0 0 1-1.39-.56l-2.3-2.22a1 1 0 0 1 0-1.44l2.3-2.22A2 2 0 0 1 6 6z"/>',
+  dry_run: '<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>',
+  background: '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="m2 12 8.58 3.91a2 2 0 0 0 1.66 0L21 12"/><path d="m2 17 8.58 3.91a2 2 0 0 0 1.66 0L21 17"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  pause: '<path d="M9 6v12"/><path d="M15 6v12"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+};
+// The four ways ALICE works (alice/modes/policy.py MODES), each with its tint.
+const MODES = {
+  drive: { tint: "blue", name: () => _("Drive"), desc: () => _("ALICE uses the mouse and keyboard. Move the mouse to take over.") },
+  guide: { tint: "aqua", name: () => _("Guide"), desc: () => _("ALICE only shows you the way. She never clicks or types.") },
+  dry_run: { tint: "yellow", name: () => _("Preview mode"), desc: () => _("ALICE plans the steps and shows them. Nothing runs until you say so.") },
+  background: { tint: "violet", name: () => _("Background"), desc: () => _("ALICE works out of sight, without taking your screen or pointer.") },
+};
+const OFF = {
+  drive: () => _("Turned off in Settings > Computer control."),
+  background: () => _("Turn on Background actions in Settings > Computer control."),
+};
+
+const live = {
+  mode: "drive", allowed: { drive: true, guide: true, dry_run: true, background: false },
+  phase: "idle", busy: false, session: "", taken: false,
+  steps: [], reply: "", replyErr: false, ask: null, choice: null, plan: null, cardHidden: false, listening: false,
+};
+
+/* ------------------------------------------------------------------ talking to ALICE */
+async function api(path, body) {
+  const opts = { headers: { "X-Alice-Token": TOKEN } };
+  if (body !== undefined) {
+    opts.method = "POST";
+    opts.headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(body);
+  }
+  try {
+    return await (await fetch(path, opts)).json();
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+const md = (t) => DOMPurify.sanitize(marked.parse(t || ""));
+const el = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+};
+
+/* ------------------------------------------------------------------ drawing */
+function statusText() {
+  const now = live.steps.find((s) => s.state === "now");
+  switch (live.phase) {
+    case "listening": return _("Listening…");
+    case "thinking": return _("Thinking…");
+    case "acting": return now ? now.text : _("Working…");
+    case "asking": return _("Waiting for you");
+    case "taken": return _("You have control");
+    case "preview": return _("Preview ready, nothing ran");
+    case "done": return live.replyErr ? _("Stopped") : _("Done");
+    default: return "";
+  }
+}
+
+function cardTitle() {
+  if (live.phase === "taken") return _("Paused");
+  if (live.phase === "asking") return _("ALICE needs you");
+  if (live.phase === "preview") return _("The plan");
+  if (live.phase === "done") return live.replyErr ? _("Stopped") : _("Done");
+  return {
+    drive: _("Working on your screen"), guide: _("Showing you the way"),
+    dry_run: _("Planning, nothing runs"), background: _("Working in the background"),
+  }[live.mode];
+}
+
+function drawMenu() {
+  menu.replaceChildren();
+  for (const [key, m] of Object.entries(MODES)) {
+    const ok = live.allowed[key] !== false;
+    const b = el("button", "lv-opt");
+    b.type = "button";
+    b.setAttribute("role", "menuitemradio");
+    b.setAttribute("aria-checked", String(key === live.mode));
+    b.dataset.tint = m.tint;
+    b.dataset.mode = key;
+    b.disabled = !ok;
+    const ic = el("span", "at-ic");
+    ic.innerHTML = SVG(ICON[key]);
+    const t = el("span", "lv-opt-t");
+    t.append(el("b", null, m.name()), el("small", null, ok ? m.desc() : OFF[key]()));
+    const k = el("span", "lv-opt-k");
+    k.innerHTML = SVG(ICON.check);
+    b.append(ic, t, k);
+    b.addEventListener("click", () => chooseMode(key));
+    menu.append(b);
+  }
+}
+
+function drawSteps() {
+  stepsEl.replaceChildren();
+  live.steps.forEach((s, i) => {
+    const li = el("li", "lv-step");
+    li.dataset.state = s.state;
+    const n = el("span", "lv-step-n");
+    if (s.state === "done") n.innerHTML = SVG(ICON.check);
+    else if (s.state === "fail") n.innerHTML = SVG(ICON.x);
+    else if (s.state === "stop") n.innerHTML = SVG(ICON.pause);
+    else n.textContent = String(i + 1);
+    li.append(n, el("span", "lv-step-t", s.text));
+    li.title = s.text;
+    stepsEl.append(li);
+  });
+}
+
+function draw() {
+  const m = MODES[live.mode] || MODES.drive;
+  root.dataset.mode = live.mode;
+  root.dataset.tint = m.tint;
+  root.dataset.phase = live.phase;
+  $("#modeIcon").innerHTML = ICON[live.mode];
+  $("#modeName").textContent = m.name();
+  const st = statusText();
+  statusEl.hidden = !st;
+  statusEl.textContent = st;
+  $("#stop").hidden = !live.busy;
+  $("#close").hidden = live.busy;
+  mic.setAttribute("aria-pressed", String(live.listening));
+  // the card's parts
+  $("#taken").hidden = !live.taken;
+  const ask = $("#ask");
+  ask.hidden = !live.ask;
+  if (live.ask) $("#askText").textContent = live.ask.summary;
+  const ch = $("#choice");
+  ch.hidden = !live.choice;
+  if (live.choice) {
+    $("#choiceText").textContent = live.choice.text;
+    const btns = $("#choiceBtns");
+    btns.replaceChildren();
+    live.choice.answers.forEach(([label, send], i) => {
+      const b = el("button", "at-btn is-sm" + (i === 0 ? " is-p" : ""), label);
+      b.addEventListener("click", send);
+      btns.append(b);
+    });
+  }
+  drawSteps();
+  replyEl.hidden = !live.reply;
+  replyEl.classList.toggle("is-err", live.replyErr);
+  if (live.reply) replyEl.innerHTML = live.replyErr ? "" : md(live.reply);
+  if (live.reply && live.replyErr) replyEl.textContent = live.reply;
+  $("#plan").hidden = !live.plan;
+  $("#cardTitle").textContent = cardTitle();
+  const chip = $("#cardChip");
+  const n = live.steps.length;
+  chip.hidden = !n;
+  chip.textContent = n === 1 ? _("1 step") : _("{n} steps", { n });
+  const has = Boolean(live.taken || live.ask || live.choice || n || live.reply || live.plan);
+  // a question never hides: it waits on the user
+  card.hidden = !has || (live.cardHidden && !live.ask && !live.choice);
+  fitWindow();
+}
+
+/* the window follows the page (live.py WindowApi): its height, from the natural height of what is shown, then, once the
+   window has that height, its shape on Windows (the capsule, the card and the menu as rounded rectangles) */
+let fitTimer = 0;
+const PAD = 8, BAR = 56;
+function fitWindow() {
+  cancelAnimationFrame(fitTimer);
+  fitTimer = requestAnimationFrame(() => {
+    const api = window.pywebview && window.pywebview.api;
+    const cardH = card.hidden ? 0 : card.scrollHeight + 2;
+    const menuH = menu.hidden ? 0 : menu.scrollHeight + 2;
+    const need = Math.ceil(Math.max(PAD + BAR + PAD + (cardH ? cardH + PAD : 0), menuH ? BAR + PAD * 3 + menuH : 0));
+    if (Math.abs(need - window.innerHeight) <= 1) { shapeWindow(); return; }
+    if (api && api.fit) { api.fit(need); return; }
+    if (document.documentElement.classList.contains("is-framed")) {
+      // an app window of the browser (live.py launch without pywebview): grow it upwards, the bar stays put
+      const grow = need - window.innerHeight;
+      try { window.resizeBy(0, grow); window.moveBy(0, -grow); } catch (e) { /* the browser said no: it scrolls */ }
+    }
+  });
+}
+function shapeWindow() {
+  const api = window.pywebview && window.pywebview.api;
+  if (!api || !api.shape) return;
+  api.shape([bar, card, menu].filter((n) => !n.hidden).map((n) => {
+    const r = n.getBoundingClientRect();
+    return [r.left, r.top, r.width, r.height, parseFloat(getComputedStyle(n).borderTopLeftRadius) || 0];
+  }));
+}
+window.addEventListener("resize", () => requestAnimationFrame(shapeWindow));
+
+/* ------------------------------------------------------------------ the mode */
+function openMenu(open) {
+  menu.hidden = !open;
+  $("#mode").setAttribute("aria-expanded", String(open));
+  if (open) drawMenu();
+  fitWindow();
+}
+
+async function chooseMode(key) {
+  openMenu(false);
+  if (key === live.mode) return;
+  const r = await api("/api/live/mode", { mode: key });
+  applyState(r);
+  if (!r.ok) showError(r.error === "drive_off" ? OFF.drive() : r.error === "background_off" ? OFF.background() : _("That mode can't be used now."));
+  q.focus();
+}
+
+function applyState(s) {
+  if (!s || typeof s !== "object") return;
+  if (s.mode && MODES[s.mode]) live.mode = s.mode;
+  if (s.allowed) live.allowed = Object.assign({}, live.allowed, s.allowed);
+  if (typeof s.taken === "boolean" && s.taken !== live.taken) {
+    live.taken = s.taken;
+    if (live.taken) live.phase = "taken";
+  }
+  if (typeof s.busy === "boolean" && !s.busy && live.busy) setBusy(false);
+  draw();
+}
+
+/* ------------------------------------------------------------------ a turn */
+function newTurn() {
+  live.steps = [];
+  live.reply = "";
+  live.replyErr = false;
+  live.plan = null;
+  live.taken = false;
+  live.cardHidden = false;
+}
+
+function showError(text) {
+  live.reply = text;
+  live.replyErr = true;
+  draw();
+}
+
+function setBusy(on) {
+  live.busy = on;
+  if (on) {
+    if (["idle", "done", "preview", "taken"].includes(live.phase)) live.phase = "thinking";
+    pollState();
+  } else {
+    // the step ALICE was on when she stopped: finished, or (after a takeover) left where she stopped
+    for (const s of live.steps) if (s.state === "now") s.state = live.taken ? "stop" : "done";
+    if (!live.taken && live.phase !== "preview") live.phase = (live.steps.length || live.reply) ? "done" : "idle";
+  }
+  draw();
+}
+
+// while ALICE works, a takeover (the user moved the mouse) is read from the server: no event carries it
+let pollTimer = 0;
+function pollState() {
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(async () => {
+    applyState(await api("/api/live/state"));
+    if (live.busy) pollState();
+  }, 1500);
+}
+
+function stepText(ev) {
+  const t = String(ev.summary || "").replace(/\s+/g, " ").trim();
+  const s = t || String(ev.name || "");
+  return (s.charAt(0).toUpperCase() + s.slice(1)).slice(0, 140);
+}
+
+async function send(text) {
+  text = (text ?? q.value).trim();
+  if (!text) return;
+  openMenu(false);
+  if (!live.busy) newTurn();
+  const st = await api("/api/state");
+  if (st && st.session) live.session = st.session;
+  const r = await api("/api/send", { text });
+  if (!r.ok) { showError(r.error || _("could not send")); return; }
+  q.value = "";
+}
+
+async function stop() {
+  live.ask = null;
+  live.choice = null;
+  await api("/api/stop", {});
+  draw();
+}
+
+/* ------------------------------------------------------------------ events */
+let askTimer = 0;
+function startAsk(ev) {
+  const seconds = Math.max(1, Number(ev.seconds) || 10);
+  live.ask = { id: ev.id, summary: ev.summary || "", end: Date.now() + seconds * 1000, seconds };
+  live.phase = "asking";
+  const tick = () => {
+    if (!live.ask) return;
+    const left = Math.max(0, Math.ceil((live.ask.end - Date.now()) / 1000));
+    $("#askLeft").textContent = String(left);
+    $("#askArc").style.setProperty("--lv-gone", String(100 - (left / live.ask.seconds) * 100));
+    if (left > 0) askTimer = setTimeout(tick, 250);
+  };
+  clearTimeout(askTimer);
+  draw();
+  tick();
+}
+
+function answer(id, ans) {
+  api("/api/permission", { id, answer: ans });
+}
+
+const handlers = {
+  status: (ev) => { if (ev.session) live.session = ev.session; },
+  live: (ev) => applyState(ev),
+  user: () => { if (!live.busy) newTurn(); live.phase = "thinking"; draw(); },
+  busy: (ev) => setBusy(Boolean(ev.value)),
+  stream_start: () => {},
+  delta: (ev) => { live.reply += ev.text || ""; live.replyErr = false; draw(); },
+  stream_reset: () => { live.reply = ""; draw(); },
+  stream_end: (ev) => { if (ev.text) live.reply = ev.text; draw(); },
+  tool_start: (ev) => {
+    for (const s of live.steps) if (s.state === "now") s.state = "done";
+    live.steps.push({ id: ev.id, text: stepText(ev), state: "now" });
+    if (!live.ask && !live.choice) live.phase = "acting";
+    draw();
+  },
+  tool_end: (ev) => {
+    const s = live.steps.find((x) => x.id === ev.id);
+    if (s) s.state = ev.is_error ? "fail" : "done";
+    const c = ev.card || {};
+    if (c.kind === "next_step" && Array.isArray(c.options) && c.options.length) {
+      // A Preview's plan (#1374): its lines become the steps, numbered; Run live sends the button's label as the
+      // user's own message, the go-ahead the plan asks for.
+      const lines = String(c.recap || "").split("\n").slice(1).map((l) => l.replace(/^\s*\d+\.\s*/, "").trim()).filter(Boolean);
+      live.steps = lines.map((text, i) => ({ id: "plan" + i, text, state: "plan" }));
+      live.plan = { run: c.options[0], cancel: c.options[1] || "" };
+      live.phase = "preview";
+    }
+    draw();
+  },
+  permission: (ev) => {
+    if (ev.name === "safety_gate" || ev.pill) { startAsk(ev); return; }
+    live.choice = {
+      id: ev.id, text: _("Allow {name}: {summary}?", { name: ev.name, summary: ev.summary || "" }),
+      answers: [[_("Allow"), () => answer(ev.id, "y")], [_("Don't allow"), () => answer(ev.id, "n")]],
+    };
+    live.phase = "asking";
+    draw();
+  },
+  permission_done: (ev) => {
+    if (live.ask && live.ask.id === ev.id) { live.ask = null; clearTimeout(askTimer); }
+    if (live.choice && live.choice.id === ev.id) live.choice = null;
+    if (live.phase === "asking") live.phase = live.busy ? "acting" : "idle";
+    draw();
+  },
+  ask_choice: (ev) => {
+    live.choice = {
+      id: ev.id, text: ev.question || "",
+      answers: (ev.options || []).map((o) => [String(o).split(" — ")[0], () => api("/api/choice", { id: ev.id, answer: o })]),
+    };
+    live.phase = "asking";
+    draw();
+  },
+  ask_choice_done: (ev) => handlers.permission_done(ev),
+  info: (ev) => { if (ev.level === "err" || /error|failed/i.test(ev.text || "")) showError(ev.text || ""); },
+};
+window.LIVE = { handlers, live, draw };  // scripts/ui_shots.mjs draws each state through these
+
+function connect() {
+  const es = new EventSource("/api/events?t=" + encodeURIComponent(TOKEN));
+  es.onerror = () => { if (es.readyState === EventSource.CLOSED) { es.close(); setTimeout(connect, 3000); } };
+  es.onmessage = (m) => {
+    let ev;
+    try { ev = JSON.parse(m.data); } catch { return; }
+    if (ev.sid && live.session && ev.sid !== live.session) return;  // another chat's events (the phone, background)
+    if (handlers[ev.type]) handlers[ev.type](ev);
+  };
+}
+
+/* ------------------------------------------------------------------ the microphone */
+let rec = null, chunks = [], meter = 0;
+async function startRec() {
+  if (rec) return;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    // the ring around ALICE follows the voice's level: it moves only while someone speaks
+    const ctx = new AudioContext();
+    const an = ctx.createAnalyser();
+    an.fftSize = 512;
+    ctx.createMediaStreamSource(stream).connect(an);
+    const buf = new Uint8Array(an.fftSize);
+    const level = () => {
+      an.getByteTimeDomainData(buf);
+      let peak = 0;
+      for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
+      root.style.setProperty("--lv-level", String(Math.min(1, peak / 64)));
+      meter = requestAnimationFrame(level);
+    };
+    level();
+    rec = new MediaRecorder(stream);
+    chunks = [];
+    rec.ondataavailable = (e) => chunks.push(e.data);
+    rec.onstop = async () => {
+      cancelAnimationFrame(meter);
+      root.style.removeProperty("--lv-level");
+      ctx.close();
+      stream.getTracks().forEach((t) => t.stop());
+      const blob = new Blob(chunks, { type: rec.mimeType });
+      rec = null;
+      live.listening = false;
+      live.phase = live.busy ? "acting" : (live.steps.length || live.reply ? "done" : "idle");
+      draw();
+      if (blob.size < 2000) return;
+      const b64 = await new Promise((res) => {
+        const fr = new FileReader();
+        fr.onload = () => res(String(fr.result).split(",")[1]);
+        fr.readAsDataURL(blob);
+      });
+      const r = await api("/api/transcribe", { audio: b64, mime: blob.type });
+      if (!r.ok) { showError(_("not understood: {error}", { error: r.error || "" })); return; }
+      if (r.text) send(r.text);
+    };
+    rec.start();
+    live.listening = true;
+    live.phase = "listening";
+    draw();
+  } catch (e) {
+    showError(_("could not open the microphone: {error}", { error: e }));
+  }
+}
+const stopRec = () => { if (rec && rec.state === "recording") rec.stop(); };
+
+/* ------------------------------------------------------------------ controls and keys */
+$("#mode").addEventListener("click", () => openMenu(menu.hidden));
+mic.addEventListener("click", () => (rec ? stopRec() : startRec()));
+$("#stop").addEventListener("click", stop);
+$("#close").addEventListener("click", () => {
+  const api = window.pywebview && window.pywebview.api;
+  if (api && api.hide) api.hide(); else window.close();
+});
+$("#cardHide").addEventListener("click", () => { live.cardHidden = true; draw(); });
+$("#askYes").addEventListener("click", () => live.ask && answer(live.ask.id, "y"));
+$("#askNo").addEventListener("click", () => live.ask && answer(live.ask.id, "n"));
+$("#planYes").addEventListener("click", () => { const p = live.plan; live.plan = null; if (p) send(p.run); });
+$("#planNo").addEventListener("click", () => { const p = live.plan; live.plan = null; live.steps = []; live.phase = "idle"; draw(); if (p && p.cancel) send(p.cancel); });
+q.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); send(); }
+});
+q.addEventListener("focus", () => { if (live.cardHidden) { live.cardHidden = false; draw(); } });
+let lastEsc = 0, spaceHeld = false;
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (!menu.hidden) { openMenu(false); return; }
+    // Esc twice stops ALICE, as the kill switch does everywhere (#1378); idle, Esc closes the bar
+    const now = Date.now();
+    if (live.busy) { if (now - lastEsc < 700) stop(); lastEsc = now; return; }
+    $("#close").click();
+  } else if (e.ctrlKey && e.code === "Space" && !spaceHeld) {
+    e.preventDefault();
+    spaceHeld = true;
+    startRec();
+  }
+});
+document.addEventListener("keyup", (e) => {
+  if (spaceHeld && (e.code === "Space" || e.key === "Control")) { spaceHeld = false; stopRec(); }
+});
+document.addEventListener("pointerdown", (e) => {
+  if (!menu.hidden && !menu.contains(e.target) && !$("#mode").contains(e.target)) openMenu(false);
+});
+window.addEventListener("pywebviewready", fitWindow);
+
+/* ------------------------------------------------------------------ start */
+(async function boot() {
+  if (!/[?&]win=1\b/.test(location.search)) document.documentElement.classList.add("is-framed");
+  if (window.i18nApply) i18nApply();
+  draw();
+  connect();
+  const [st, ls] = await Promise.all([api("/api/state"), api("/api/live/state")]);
+  if (st && st.session) live.session = st.session;
+  applyState(ls);
+  if (ls && ls.busy) setBusy(true);
+  q.focus();
+})();
