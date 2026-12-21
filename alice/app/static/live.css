@@ -94,7 +94,7 @@ button { font: inherit; }
 .lv-turn-alice code { font-family: var(--at-font-mono); font-size: .92em; padding: 1px 4px; border-radius: 5px;
   background: var(--at-ghost); }
 .lv-turn-n { font-size: var(--at-fs-tiny); color: var(--at-text-2); }
-.lv-hist.has-now { border-bottom: 1px solid var(--at-line); }  /* the turn the card shows now comes under it */
+.lv-turn.is-now { padding-bottom: 0; }  /* what was asked now; the card's steps and answer follow right under it */
 #histBtn[aria-pressed=true] { background: var(--at-ghost-sel); color: var(--at-text); }
 
 /* a line of state: a tinted icon tile, a title and a grey line under it */

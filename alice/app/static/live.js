@@ -132,10 +132,11 @@ function drawSteps() {
   });
 }
 
-// the turns shown under "Conversation": the one the card shows now is drawn below them, not twice
+// the turns shown under "Conversation". The one the card shows now keeps only what was asked: its steps and answer
+// are the card's own, drawn under it
+const hasNow = () => Boolean(live.busy || live.steps.length || live.reply);
 function shownHistory() {
-  const current = live.busy || live.steps.length || live.reply;
-  return current ? live.history.slice(0, -1) : live.history;
+  return hasNow() ? live.history.slice(0, -1) : live.history;
 }
 
 function drawHistory() {
@@ -146,9 +147,8 @@ function drawHistory() {
   $("#histNew").disabled = live.busy;
   if (!live.histOpen) return;
   const turns = shownHistory();
-  box.classList.toggle("has-now", Boolean(live.busy || live.steps.length || live.reply || live.ask || live.choice
-    || live.taken || live.plan));
-  $("#histEmpty").hidden = turns.length > 0;
+  const now = hasNow() ? live.history[live.history.length - 1] : null;
+  $("#histEmpty").hidden = turns.length > 0 || Boolean(now);
   list.replaceChildren();
   for (const t of turns) {
     const li = el("li", "lv-turn");
@@ -159,6 +159,11 @@ function drawHistory() {
       li.append(a);
     }
     if (t.steps) li.append(el("small", "lv-turn-n", t.steps === 1 ? _("1 step") : _("{n} steps", { n: t.steps })));
+    list.append(li);
+  }
+  if (now) {
+    const li = el("li", "lv-turn is-now");
+    li.append(el("p", "lv-turn-you", now.you));
     list.append(li);
   }
 }

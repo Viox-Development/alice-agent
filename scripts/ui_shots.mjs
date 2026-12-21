@@ -409,7 +409,7 @@ const LIVE_SCENES = {
   listening: [["listen"]],
   // #1561: the conversation, alone and over a turn that is working
   history: [["hist"]],
-  "history-working": [["hist", 2], ["user"], ["busy", true], ["tool", "t1", "Opened YouTube"], ["end", "t1"],
+  "history-working": [["hist", 2, "open YouTube and find the OpenAI GPT Astra video"], ["user"], ["busy", true], ["tool", "t1", "Opened YouTube"], ["end", "t1"],
     ["tool", "t2", "Searching for \"OpenAI GPT Astra\""]],
 };
 const LIVE_HISTORY = [
@@ -462,7 +462,10 @@ async function liveShots() {
             else if (k === "paused") { L.taken = true; L.paused = true; L.phase = "taken"; }
             else if (k === "plan") h.tool_end({ id: "t1", name: "reflex", card: { kind: "next_step", recap: "Preview, nothing was done:\n" + a.split("\n").map((l, i) => `${i + 1}. ${l}`).join("\n"), options: ["Run live", "Cancel"] } });
             else if (k === "reply") h.stream_end({ text: a });
-            else if (k === "hist") { L.histOpen = true; L.history = hist.slice(0, a || hist.length); }
+            else if (k === "hist") {  // the conversation so far; b: what is being asked now (the card's own turn)
+              L.histOpen = true;
+              L.history = hist.slice(0, a || hist.length).concat(b ? [{ you: b, alice: "", steps: 0 }] : []);
+            }
             else if (k === "listen") { L.listening = true; L.phase = "listening"; document.getElementById("live").style.setProperty("--lv-level", "0.6"); }
             draw();
           }
