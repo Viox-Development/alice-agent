@@ -2728,6 +2728,7 @@ class AppState:
         ("voice", "alert_volume"): (0.25, 0.5, 0.75, 1.0),
         ("voice", "ptt_key"): "key or off",
         ("voice", "follow_up"): (0, 3, 5),
+        ("voice", "stt_hints"): "names",  # names speech recognition should spell right (#1548)
         ("images", "providers"): "subset",
         ("kairos", "daily_wakes"): (8, 16, 24, 48),
         ("kairos", "daily_tokens"): (0, 200_000, 400_000, 1_000_000),

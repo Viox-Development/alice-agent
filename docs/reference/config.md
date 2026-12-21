@@ -489,6 +489,9 @@ stt = ["groq:whisper-large-v3-turbo", "local:large-v3-turbo"]
 stt_cpu_model = "small"
 # With ELEVENLABS_API_KEY, ElevenLabs Scribe acts as a second ear alongside "stt" (e.g. for Turkish), rather than running first on every utterance.
 stt_eleven = "scribe_v2"
+# Names speech recognition should spell right, on top of GPT, OpenAI, Claude, YouTube and the like (#1548), such as
+# ["GPT-6.3 Astra"]. Settings → Voice. The app's mic uses them at once.
+stt_hints = []
 # While Groq's limit is reached, Scribe (with ELEVENLABS_API_KEY) stands in before the local model, which can take a
 # minute to load. false = straight to the local model.
 stt_eleven_fallback = true
@@ -819,6 +822,11 @@ light = []
 # the rest continues in the order of [voice] live_think_models.
 voice = true
 voice_strong = ["cliproxy:claude-sonnet-5-5"]
+# Seconds a light turn (route-light, fast, voice, live-think) waits for a model's first answer before moving to the
+# next model in its chain. The usual limit (30 s, longer for long prompts) let one slow free model hold a one-word
+# Live question for 41 s. The last model of a chain keeps the usual limit, so a slow chain still answers, and a
+# provider's own first_data_timeout (set for local servers) wins. 0 = no shorter limit.
+light_first_data = 8
 ```
 
 ## providers

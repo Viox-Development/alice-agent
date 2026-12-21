@@ -1615,6 +1615,8 @@
  "Name of the new folder": "Yeni klasörün adı",
  "Name, purpose, colour": "Ad, amaç, renk",
  "Name, schedule, what it does": "Adı, zamanı, ne yaptığı",
+ "Names speech recognition gets wrong, separated by commas. GPT, OpenAI, Claude, YouTube and other common names are already known": "Konuşma tanımanın yanlış yazdığı adlar, virgülle ayrılır. GPT, OpenAI, Claude, YouTube gibi yaygın adları zaten biliyor",
+ "Names to spell right": "Doğru yazılacak adlar",
  "Needs attention": "Dikkat istiyor",
  "Needs you": "Seni bekleyenler",
  "Needs your answer": "Yanıt gerekiyor",

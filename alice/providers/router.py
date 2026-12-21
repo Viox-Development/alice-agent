@@ -148,6 +148,10 @@ def _short_error(err: str) -> str:
 
 PINNABLE_ROLES = ("brain", "voice", "fast", "vision")
 
+# Roles whose turns should feel instant (a Live or voice question, a quick summary). Each model in their chain but the
+# last gets [routing] light_first_data seconds for its first answer instead of the usual 30 s or more (#1551).
+LIGHT_ROLES = ("route-light", "fast", "voice", "live-think")
+
 
 def pin_key(role: str) -> str:
     """The [agent] setting that keeps a role's hand-picked model across restarts ("" for roles that are not kept)."""
@@ -1165,6 +1169,16 @@ class Router:
         """The model can't take tools: it rejected them this session, or the user said so ([models."ref"] tools)."""
         return ref in self.no_tools or reasoning_caps.override(self, ref).get("tools") is False
 
+    def light_first_data(self, role: str) -> float:
+        """The shorter first-data limit for a light role's models, 0 for any other role or when it is turned off."""
+        if role not in LIGHT_ROLES:
+            return 0.0
+        try:
+            secs = float((self.config.data.get("routing", {}) or {}).get("light_first_data", 0) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+        return max(secs, 0.0)
+
     def first_available(self, role: str) -> str | None:
         # The model picked for this chat counts even while it cools down, as in chat(): otherwise a vision check
         # could look at a fallback (e.g. a local model without vision) instead of the model that will answer.
@@ -1211,12 +1225,13 @@ class Router:
         chain = self.chain(role)
         chosen = set(self.role_overrides.get(role) or [])  # hand-picked ones are tried even in cooldown
         est = estimate_tokens(messages, tools)
+        light = self.light_first_data(role)
         attempts = 0
         failed: list[str] = []
         while True:
             errors: list[str] = []
             now = time.monotonic()
-            for ref in chain:
+            for i, ref in enumerate(chain):
                 if stream is not None and stream.cancelled():
                     raise StreamCancelled()
                 ok, why = self.available(ref, now, pinned=ref in chosen)
@@ -1289,8 +1304,15 @@ class Router:
                 emitted = [False]
                 first = [0.0]  # first-word time (for measuring speed in real use)
                 t_start = time.monotonic()
+                # A light turn moves on from a model that is slow to start (#1551). The last model that can still be
+                # tried keeps the usual limit, so a chain of slow models still answers; a provider's own
+                # first_data_timeout (local servers) is left alone.
+                cap = 0.0
+                if light and not pc.first_data_timeout and any(
+                        self.available(r, now, pinned=r in chosen)[0] for r in chain[i + 1:]):
+                    cap = light
 
-                def call(kw=kw, client=client, model=model, msgs=msgs, emitted=emitted, first=first):
+                def call(kw=kw, client=client, model=model, msgs=msgs, emitted=emitted, first=first, cap=cap):
                     if stream is not None and hasattr(client, "chat_stream"):
                         def on_delta(piece: str, _flag=emitted, _sink=stream) -> None:
                             _flag[0] = True
@@ -1304,6 +1326,8 @@ class Router:
                             extra_kw["on_first"] = on_first
                         if hasattr(stream, "on_call") and _accepts(client.chat_stream, "on_call"):
                             extra_kw["on_call"] = stream.on_call  # finished tool call reported before the reply ends
+                        if cap and _accepts(client.chat_stream, "first_data"):
+                            extra_kw["first_data"] = cap
                         r = client.chat_stream(model, msgs, on_delta, cancel=stream.cancelled,
                                                on_reasoning=getattr(stream, "on_reasoning", None), **extra_kw, **kw)
                         if not r.usage:
