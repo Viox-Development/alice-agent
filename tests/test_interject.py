@@ -363,12 +363,11 @@ def test_the_log_says_how_long_the_words_took():
 def working(app, monkeypatch):  # noqa: F811
     """ALICE Live in the middle of a reflex call that goes on until something ends it."""
     from alice.tools.base import ToolResult
-    from alice.tools.meta import Reflex
 
     state, client, prov = app
     at_work, seen = threading.Event(), []
 
-    def run(self, ctx, **kw):
+    def run(ctx, **kw):
         at_work.set()
         end = time.monotonic() + 10
         while time.monotonic() < end:
@@ -380,7 +379,8 @@ def working(app, monkeypatch):  # noqa: F811
             time.sleep(0.01)
         return ToolResult("never ended")
 
-    monkeypatch.setattr(Reflex, "run", run)
+    # on the tool itself: another test's patch there can leave its own `run` in front of the class's
+    monkeypatch.setattr(state.live_chat().agent.tools["reflex"], "run", run)
     calls = [tool_call("reflex", {"goal": "x", "target": "desktop"})]
     prov.script = lambda model, messages, tools, **kw: (calls.pop() if calls and tools and any(
         "work on it" in str(m.get("content")) for m in messages) else "done")
