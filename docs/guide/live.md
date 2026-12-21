@@ -26,6 +26,10 @@ the sidebar.
   - **Preview:** ALICE plans the steps and lists them. Nothing runs until you press **Run live**.
   - **Background:** ALICE works without taking your screen, pointer or focus; the bar only shows what she is doing.
     Needs Background actions on in Settings → ALICE → Computer control.
+- **Ask before each step** (the switch under the modes in the mode menu; off by default): in Drive and Background,
+  every click, key, typing, browser command or screen action waits in the card for your **Allow**. **Skip**, or no
+  answer within 30 seconds, leaves that step undone and ALICE goes on another way or tells you what is left. It is kept
+  for the next start. Guide and Preview never act, so they don't ask.
 - **Stop:** while ALICE works, the red Stop button (or Esc twice) stops her.
 
 Above the bar a card opens when there is something to see: the steps ALICE has taken and the one she is on, her

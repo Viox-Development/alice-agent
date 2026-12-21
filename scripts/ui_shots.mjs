@@ -407,6 +407,10 @@ const LIVE_SCENES = {
     ["end", "t2"], ["reply", "Your three newest downloads are **report.pdf**, **photo.jpg** and **setup.exe**."], ["busy", false]],
   background: [["mode", "background"], ["user"], ["busy", true], ["tool", "t1", "Renaming 24 photos in Pictures\\Trip"]],
   listening: [["listen"]],
+  // #1560: ask before each step, on in the menu and asking about a step
+  "menu-step": [["confirm"], ["menu"]],
+  step: [["confirm"], ["user"], ["busy", true], ["tool", "t1", "Opened Mail"], ["end", "t1"],
+    ["askstep", "click “Send” (reflex)"]],
   // #1561: the conversation, alone and over a turn that is working
   history: [["hist"]],
   "history-working": [["hist", 2, "open YouTube and find the OpenAI GPT Astra video"], ["user"], ["busy", true], ["tool", "t1", "Opened YouTube"], ["end", "t1"],
@@ -446,7 +450,7 @@ async function liveShots() {
             : "radial-gradient(60% 80% at 20% 10%, #b9cdf0, transparent), linear-gradient(160deg, #d9e4f5, #ecd9e6 60%, #f4e1cf)";
           const { handlers: h, live: L, draw } = window.LIVE;
           Object.assign(L, { mode: "drive", phase: "idle", busy: false, taken: false, paused: false, steps: [], reply: "", replyErr: false,
-            ask: null, choice: null, plan: null, cardHidden: false, listening: false, histOpen: false, history: [],
+            ask: null, choice: null, plan: null, cardHidden: false, listening: false, histOpen: false, history: [], confirmEach: false,
             allowed: { drive: true, guide: true, dry_run: true, background: true } });
           document.getElementById("menu").hidden = true;
           document.documentElement.style.removeProperty("--lv-level");
@@ -458,6 +462,8 @@ async function liveShots() {
             else if (k === "tool") h.tool_start({ id: a, name: "computer", summary: b });
             else if (k === "end") h.tool_end({ id: a, name: "computer", is_error: false });
             else if (k === "ask") h.permission({ id: "p1", name: "safety_gate", summary: a, seconds: 10, pill: true });
+            else if (k === "askstep") h.permission({ id: "p2", name: "safety_gate", summary: a, seconds: 30, pill: true, step: true });
+            else if (k === "confirm") L.confirmEach = true;
             else if (k === "taken") { L.taken = true; L.phase = "taken"; }
             else if (k === "paused") { L.taken = true; L.paused = true; L.phase = "taken"; }
             else if (k === "plan") h.tool_end({ id: "t1", name: "reflex", card: { kind: "next_step", recap: "Preview, nothing was done:\n" + a.split("\n").map((l, i) => `${i + 1}. ${l}`).join("\n"), options: ["Run live", "Cancel"] } });

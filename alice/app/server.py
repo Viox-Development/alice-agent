@@ -413,8 +413,11 @@ class AppUI:
         ev = threading.Event()
         self._events[pid] = ev
         seconds = max(1.0, float(seconds))
+        # step: "ask before each step" (#1560), an ordinary step the user allows or skips, not a dangerous one
+        step = bool((target or {}).get("step"))
         self.pending[pid] = {"type": "permission", "id": pid, "name": "safety_gate", "summary": summary,
-                             "risk": "danger", "pill": True, "seconds": seconds}
+                             "risk": "normal" if step else "danger", "pill": True, "seconds": seconds,
+                             **({"step": True} if step else {})}
         self.publish(self.pending[pid])
         end = time.monotonic() + seconds
         result = "timeout"
@@ -1817,6 +1820,8 @@ class AppState:
                 self.live = Chat(self, cwd, self.new_mode(), sid=sess.LIVE_SID,
                                  messages=loaded[1] if loaded else None, live=True)
                 meta = sess.load_meta().get(sess.LIVE_SID) or {}
+                if meta.get("confirm_each"):  # ask before each step, chosen in the bar (#1560)
+                    self.live.ctx.state["confirm_each"] = True
                 if meta.get("live_mode"):  # the mode chosen in the bar last time
                     from alice.modes.policy import set_mode
 
@@ -5508,6 +5513,10 @@ def make_handler(state: AppState):
                         return self._json({"ok": True, **live.set_live_mode(state, str(d.get("mode") or ""))})
                     except live.LiveModeError as e:
                         return self._json({"ok": False, "error": e.reason, **live.live_state(state)}, 400)
+                if p == "/api/live/confirm":  # ALICE Live: ask before each step, on or off (#1560)
+                    from alice.app import live
+
+                    return self._json({"ok": True, **live.set_confirm_each(state, bool(d.get("on")))})
                 if p == "/api/live/open":  # the sidebar's Live button: the bar's window on this computer
                     from alice.app import live
 

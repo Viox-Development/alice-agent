@@ -168,6 +168,11 @@ button { font: inherit; }
 .lv-opt-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .lv-opt-t > b { font-weight: 500; font-size: var(--at-fs-body); }
 .lv-opt-t > small { font-size: var(--at-fs-tiny); line-height: 1.35; color: var(--at-text-2); }
+/* ask before each step (#1560): a switch under the modes */
+.lv-menu-hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--at-line); }
+.lv-opt-sw { cursor: default; }
+.lv-opt-sw:hover { background: transparent; }
+.lv-opt-sw > .at-ic { --k: var(--at-tint-gray); }
 .lv-opt-k { width: 16px; height: 16px; flex: none; color: color-mix(in srgb, var(--k) 80%, var(--at-text)); visibility: hidden; }
 .lv-opt[aria-checked=true] .lv-opt-k { visibility: visible; }
 

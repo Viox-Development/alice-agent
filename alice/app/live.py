@@ -93,6 +93,7 @@ def live_state(state: Any) -> dict[str, Any]:
         "hotkey": hotkey(cfg),
         "keep_focus": keep_focus(cfg),
         "auto_stop": auto_stop(cfg),
+        "confirm_each": _confirm_each(chat),  # ask before each step (#1560)
         "talk": talking(),  # the talk key is down now (#1554): a bar that has just opened starts listening
         "talk_key": talk_key(cfg),
         # the step Live's chat is on (the phone shows it; the bar reads the event stream itself)
@@ -209,6 +210,29 @@ def _step(chat: Any) -> str:
     except Exception:  # noqa: BLE001 - a chat still being made
         return ""
     return str(act.get("text") or "")[:160] if act.get("kind") == "tool" and chat.agent.busy else ""
+
+
+def _confirm_each(chat: Any) -> bool:
+    from alice import session as sess
+    from alice.modes import step_confirm
+
+    if chat is not None:
+        return bool(chat.ctx.state.get(step_confirm.STATE_KEY))
+    return bool((sess.load_meta().get(sess.LIVE_SID) or {}).get("confirm_each"))
+
+
+def set_confirm_each(state: Any, on: bool) -> dict[str, Any]:
+    """Ask before each step (#1560) for Live's own chat, kept for the next start. It works in Drive and Background;
+    Guide and Preview never act, so there is nothing to ask there."""
+    from alice import session as sess
+    from alice.modes import step_confirm
+
+    chat = _live_chat(state, make=True)
+    chat.ctx.state[step_confirm.STATE_KEY] = bool(on)
+    sess.set_meta(sess.LIVE_SID, confirm_each=bool(on))
+    snap = live_state(state)
+    state.bus.publish({"type": "live", **snap})
+    return snap
 
 
 class LiveModeError(ValueError):

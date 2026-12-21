@@ -19,6 +19,7 @@ const ICON = {
   dry_run: '<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>',
   background: '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="m2 12 8.58 3.91a2 2 0 0 0 1.66 0L21 12"/><path d="m2 17 8.58 3.91a2 2 0 0 0 1.66 0L21 17"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
+  step: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
   pause: '<path d="M9 6v12"/><path d="M15 6v12"/>',
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
 };
@@ -43,6 +44,8 @@ const live = {
   histOpen: false, history: [],
   // [live] auto_stop (#1553): seconds of silence after speech that end the recording; 0 = push-to-talk only
   autoStop: 0,
+  // ask before each step (#1560): every click, key or typing waits for the user's Allow
+  confirmEach: false,
 };
 
 /* ------------------------------------------------------------------ talking to ALICE */
@@ -116,6 +119,24 @@ function drawMenu() {
     b.addEventListener("click", () => chooseMode(key));
     menu.append(b);
   }
+  // #1560: a safe way to start, under the modes; Guide and Preview never act, so it applies to Drive and Background
+  const row = el("div", "lv-opt lv-opt-sw");
+  const ic = el("span", "at-ic");
+  ic.innerHTML = SVG(ICON.step);
+  const t = el("span", "lv-opt-t");
+  t.append(el("b", null, _("Ask before each step")), el("small", null, _("Drive and Background wait for your Allow before every click, key or typing.")));
+  const sw = el("button", "at-switch");
+  sw.type = "button";
+  sw.setAttribute("role", "switch");
+  sw.setAttribute("aria-checked", String(live.confirmEach));
+  sw.setAttribute("aria-label", _("Ask before each step"));
+  sw.addEventListener("click", async () => {
+    const r = await api("/api/live/confirm", { on: !live.confirmEach });
+    applyState(r);
+    drawMenu();
+  });
+  row.append(ic, t, sw);
+  menu.append(el("hr", "lv-menu-hr"), row);
 }
 
 function drawSteps() {
@@ -189,7 +210,15 @@ function draw() {
   $("#takenStopped").hidden = live.paused;
   const ask = $("#ask");
   ask.hidden = !live.ask;
-  if (live.ask) $("#askText").textContent = live.ask.summary;
+  if (live.ask) {
+    $("#askText").textContent = live.ask.summary;
+    // ask before each step (#1560): an ordinary step, in the mode's tint, to Allow or Skip; the gate's question about
+    // something that can't be undone stays orange, to Confirm or Cancel
+    ask.dataset.tint = live.ask.step ? (MODES[live.mode] || MODES.drive).tint : "orange";
+    $("#askLead").textContent = live.ask.step ? _("Next step") : _("ALICE is about to");
+    $("#askYes").textContent = live.ask.step ? _("Allow") : _("Confirm");
+    $("#askNo").textContent = live.ask.step ? _("Skip") : _("Cancel");
+  }
   const ch = $("#choice");
   ch.hidden = !live.choice;
   if (live.choice) {
@@ -307,6 +336,7 @@ function applyState(s) {
   if (s.allowed) live.allowed = Object.assign({}, live.allowed, s.allowed);
   if (typeof s.keep_focus === "boolean") live.keepFocus = s.keep_focus;
   if (typeof s.auto_stop === "number") live.autoStop = s.auto_stop;
+  if (typeof s.confirm_each === "boolean") live.confirmEach = s.confirm_each;
   if (typeof s.paused === "boolean") live.paused = s.paused;
   if (typeof s.taken === "boolean" && s.taken !== live.taken) {
     live.taken = s.taken;
@@ -390,7 +420,7 @@ async function stop() {
 let askTimer = 0;
 function startAsk(ev) {
   const seconds = Math.max(1, Number(ev.seconds) || 10);
-  live.ask = { id: ev.id, summary: ev.summary || "", end: Date.now() + seconds * 1000, seconds };
+  live.ask = { id: ev.id, summary: ev.summary || "", end: Date.now() + seconds * 1000, seconds, step: Boolean(ev.step) };
   live.phase = "asking";
   const tick = () => {
     if (!live.ask) return;
