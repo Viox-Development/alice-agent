@@ -39,6 +39,7 @@ from alice.i18n import _, pick
 from alice.i18n import language as ui_language
 from alice.notes import level_of
 from alice.localhttp import LocalThreadingHTTPServer
+from alice.modes.interject import stop_words
 from alice.modes.state_machine import turn_outcome
 from alice.permissions import MODES, Permissions
 from alice.providers.router import (DEFAULT_MODEL_KEY, PINNABLE_ROLES, ChatRouter, Router, default_model, parse_ref,
@@ -3802,6 +3803,11 @@ class AppState:
         if chat.busy and files:
             # A steered message carries no files, and the chat would show their whole content: the page queues it.
             return False, _("ALICE is running right now; send the file when the work is done")
+        if chat.busy and chat.live and stop_words(text):  # "dur": no model is asked, and nothing waits for a step (#1582)
+            chat.ui.publish({"type": "user", "text": text, "mi": None, "images": [], "steer": True})
+            chat.agent.interjection.took_effect("stop")
+            self.stop(chat.sid)
+            return True, None
         if chat.busy:
             # If ALICE is waiting for an answer on a question card, the sent message is the answer to that question.
             # Previously message went to inbox; since agent waited in question tool, inbox unread, message was "lost".
@@ -5335,6 +5341,10 @@ def make_handler(state: AppState):
                         kw["client"] = client
                     if d.get("first"):
                         kw["first"] = str(d["first"])[:64]
+                    if isinstance(d.get("word_ms"), (int, float)):  # spoken: how long ago the user's last word was
+                        live_now = state.find_chat(sid)
+                        if live_now is not None:
+                            live_now.agent.interjection.said(float(d["word_ms"]))
                     ok, err = state.send(text, images, sid, **kw)
                     return self._json({"ok": ok, "error": err}, 200 if ok else 409)
                 if p == "/api/remote/action":
@@ -5578,6 +5588,11 @@ def make_handler(state: AppState):
                     from alice.app import live
 
                     live.prewarm(state)
+                    return self._json({"ok": True})
+                if p == "/api/live/listening":  # the user speaks to a Live that works: no input meanwhile (#1582)
+                    from alice.app import live
+
+                    live.listening(state, bool(d.get("on")), bool(d.get("words")))
                     return self._json({"ok": True})
                 if p == "/api/live/partial":  # what was said so far, while the user still talks (#1555)
                     import base64

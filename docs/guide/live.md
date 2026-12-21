@@ -82,6 +82,11 @@ the sidebar.
   - **Preview:** ALICE plans the steps and lists them. Nothing runs until you press **Run live**.
   - **Background:** ALICE works without taking your screen, pointer or focus; the bar only shows what she is doing.
     Needs Background actions on in Settings → ALICE → Computer control.
+- **Talk or type while she works:** ALICE sends no input while you speak to the bar. "Dur", "vazgeç" or "stop", said or
+  typed alone, stops the job at once, without a model. Something else ("yok, öbürü", "ikinci videoyu aç") ends the step she
+  is on before its next click and she goes on with that, without repeating what is done. "Tamam", a question or "bir de ..."
+  lets the job go on. Reaching for the bar, its microphone or the talk key to speak is not taking control. The time from your
+  last word to the stop or the change goes to `logs/voice-timing.log`.
 - **Ask before each step** (the switch under the modes in the mode menu; off by default): in Drive and Background,
   every click, key, typing, browser command or screen action waits in the card for your **Allow**, once. **Skip**, or no
   answer within 30 seconds, leaves that step undone and ALICE goes on another way or tells you what is left. It is kept

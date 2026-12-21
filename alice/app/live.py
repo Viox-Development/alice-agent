@@ -273,6 +273,19 @@ def prewarm(state: Any) -> None:
     threading.Thread(target=run, daemon=True, name="alice-live-prewarm").start()
 
 
+def listening(state: Any, on: bool, words: bool = False) -> None:
+    """The bar records while ALICE works: she sends no input until the words are here (#1582). `words`: the user has
+    finished and speech-to-text has them. A bar that says neither again holds her up for a few seconds at most."""
+    from alice.modes import drive
+
+    chat = _live_chat(state)
+    if chat is None or not chat.busy:
+        return
+    chat.agent.interjection.listen(on, words)
+    if on:
+        drive.listening()
+
+
 def partial(state: Any, data: bytes, filename: str) -> str:
     """The words of the recording so far; the tool groups they point to are opened in Live's chat."""
     text = _stt(state).transcribe_file(data, filename)

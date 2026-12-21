@@ -926,12 +926,13 @@ class DesktopObserver:
         self._acted = True
         self._reset_outcome()
         x, y = self._live_point(item)
-        _pyautogui().click(x, y)
-        if action != "type_text":
-            return
-        time.sleep(0.1)
-        press_keys("command+a" if sys.platform == "darwin" else "ctrl+a")
-        type_text(text)
+        with self._drive(action):
+            _pyautogui().click(x, y)
+            if action != "type_text":
+                return
+            time.sleep(0.1)
+            press_keys("command+a" if sys.platform == "darwin" else "ctrl+a")
+            type_text(text)
         el = ((getattr(self.ctx, "state", None) or {}).get("ui_elems") or {}).get(item.ref)
         if el is not None:
             from alice.reflex.verify import verify_text
@@ -1037,6 +1038,16 @@ class DesktopObserver:
         self._rect = box
         return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
 
+    def _drive(self, action: str) -> Any:
+        """Round every real input that doesn't go through act(): the mode, the Drive switch, the user's takeover and what
+        they say meanwhile count for it too (#1613)."""
+        from alice.modes import drive
+        from alice.modes.policy import guard
+
+        ctx = getattr(self, "ctx", None)
+        guard(ctx, "reflex", action)
+        return drive.driving(ctx)
+
     def click_at(self, fx: float, fy: float) -> None:
         from alice.tools.computer import _pyautogui
 
@@ -1044,10 +1055,12 @@ class DesktopObserver:
             raise RuntimeError("a screenshot must be taken first")
         self._guard("click_at")
         left, top, w, h = self._rect
-        _pyautogui().click(round(left + fx * w), round(top + fy * h))
+        with self._drive("click"):
+            _pyautogui().click(round(left + fx * w), round(top + fy * h))
 
     def drag_at(self, fx: float, fy: float, tx: float, ty: float) -> None:
         """Drag from one spot seen in the image to another (0-1 fractions): card, piece, unit."""
+        from alice.safety.killswitch import mouse_button_held
         from alice.tools.computer import _pyautogui
 
         if self._rect is None:
@@ -1055,8 +1068,10 @@ class DesktopObserver:
         self._guard("drag_at")
         left, top, w, h = self._rect
         pg = _pyautogui()
-        pg.moveTo(round(left + fx * w), round(top + fy * h))
-        pg.dragTo(round(left + tx * w), round(top + ty * h), duration=0.5, button="left")
+        with self._drive("drag"):
+            pg.moveTo(round(left + fx * w), round(top + fy * h))
+            with mouse_button_held("left"):  # an abort during the drag lifts the left button
+                pg.dragTo(round(left + tx * w), round(top + ty * h), duration=0.5, button="left")
 
     def click(self, element_id: int) -> None:
         from alice.tools.desktop import ui_act
