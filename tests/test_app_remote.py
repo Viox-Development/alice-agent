@@ -292,6 +292,8 @@ def test_unknown_monitor_falls_back_to_the_main_one(mss):
 
 
 def test_screen_is_captured_at_most_every_gap(mss, monkeypatch):
+    # a gap no runner is slow enough to outlast between the two calls (#1528)
+    monkeypatch.setattr(remote, "SCREEN_MIN_GAP", 60.0)
     first = remote.screen_jpeg(1)
     assert remote.screen_jpeg(1) is first and mss == [1]  # several phones at once: one capture
     monkeypatch.setitem(remote._screen_cache, "at", time.monotonic() - remote.SCREEN_MIN_GAP - 0.1)
