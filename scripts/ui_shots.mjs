@@ -216,8 +216,9 @@ async function settingsLayers() {
       await page.keyboard.press("Escape");
       if (await open("#overlay")) errors.push(`settings layers ${theme}: Escape left the confirm dialog open`);
       await settingsStay("Escape in the confirm dialog");
-      for (const [keys, what, sel, layer, shot] of [["Control+k", "the search", "#findDlg", "#findLayer", "search"], ["Control+Shift+p", "the command palette", "#palette .pal", "#palette", "palette"]]) {
-        await page.keyboard.press(keys);
+      for (const [keys, what, sel, layer, shot] of [["Control+k", "the search", "#findDlg", "#findLayer", "search"], ["", "the command palette", "#palette .pal", "#palette", "palette"]]) {
+        if (keys) await page.keyboard.press(keys);
+        else await page.evaluate(() => openPalette());  // what /resume opens
         await page.waitForTimeout(300);
         await check(what, sel);
         await page.screenshot({ path: join(out, `desktop-${theme}-settings-${shot}.jpg`), type: "jpeg", quality: 80 });
