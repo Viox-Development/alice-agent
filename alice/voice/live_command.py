@@ -166,7 +166,6 @@ class CommandSession(RealtimeSession):
             if closed and now - closed > self.DECIDE_WAIT:
                 raise LiveError("realtime did not decide in time")
             heard = " ".join(w for w in words.values() if w).strip()
-            self.so_far = "" if waiting or talking else heard
             if closed and heard and heard != looked and not waiting and not talking and not decided and self._can_click():
                 # The words alone may say it: a plain command, or a click on something in sight. Then nobody has to
                 # wait for the model's choice.
@@ -175,6 +174,7 @@ class CommandSession(RealtimeSession):
                     on_screen.reflex_args(heard) if on_screen.on_screen_request(heard) else None)
                 if args is not None:
                     out.call, decided = _call("reflex", args), now
+            self.so_far = "" if waiting or talking else heard
             if decided and (not waiting or now - decided > self.WORDS_GRACE):
                 return self._finish(out, heard, closed, decided)
             try:
