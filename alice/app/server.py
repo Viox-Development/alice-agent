@@ -2760,6 +2760,8 @@ class AppState:
         ("live", "instructions"): "note",
         ("computer_use", "drive_takeover_guard"): (True, False),
         ("computer_use", "guide_mode"): (True, False),
+        ("hud", "start_for_guide"): (True, False),
+        ("hud", "guide_tint"): ("aqua", "blue", "green", "yellow", "orange", "pink", "violet"),
         ("computer_use", "instant_commands"): (True, False),
         ("computer_use", "diff_perception"): (True, False),
         ("computer_use", "verify_outcomes"): (True, False),

@@ -528,6 +528,11 @@ hotkey = "<ctrl>+<alt>+h"
 mode = "auto"
 mode_hotkey = "<ctrl>+<alt>+k"
 history_hotkey = "<ctrl>+<alt>+j"
+# Guide's and Preview's drawings even with enabled = false: the first drawing starts the HUD, which closes after 10
+# minutes with nothing drawn (#1557). false = they are drawn only while the HUD is on.
+start_for_guide = true
+# The colour Guide draws in: aqua | blue | green | yellow | orange | pink | violet.
+guide_tint = "aqua"
 
 # Smartwatch (Gadgetbridge). export_path: the database Gadgetbridge exports automatically (the file or folder that
 # reaches the computer through Syncthing etc.). Empty = off.

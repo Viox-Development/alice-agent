@@ -140,8 +140,12 @@ class DryRunExecutor:
 
 
 def preview_on_hud(step: PreviewStep) -> bool:
-    """The cursor preview where the step would land, or the element's frame; no click, no wait."""
-    from alice.hud import views
+    """The cursor preview where the step would land, or the element's frame; no click, no wait. The HUD is off by
+    default: it is started for the preview, as for Guide (#1557); where it can't run, the plan still lists the step."""
+    from alice.hud import ondemand, views
+
+    if ondemand.ensure():
+        return False
 
     label = f"{step.n}. {step.verb.replace('_', ' ')}"
     if step.box is not None:

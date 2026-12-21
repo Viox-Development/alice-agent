@@ -197,4 +197,5 @@ def test_guide_tool_says_so_when_the_hud_is_off(monkeypatch, tmp_path):
 
     monkeypatch.setattr(client, "active", False)
     out = Guide().run(ToolContext(cwd=tmp_path, config=SimpleNamespace(data={})), action="point", x=1, y=1)
-    assert out.is_error and "HUD is off" in out.text
+    # No HUD listens and none can open here (conftest): the model is told to say the steps in words (#1557)
+    assert out.is_error and "overlay (HUD)" in out.text and "in words" in out.text
