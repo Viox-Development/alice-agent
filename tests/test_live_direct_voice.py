@@ -300,6 +300,56 @@ def test_first_step_rules():
     assert live_voice.first_step(chat, "şu videoya tıkla") is None and live_voice.first_step(chat, "x", seeded) is None
 
 
+def test_plain_commands_run_with_no_model_call_at_all(app, monkeypatch, tmp_path):
+    """#1594: typed or spoken, "aşağı kaydır" is done before any model hears of it, and its end needs none either."""
+    from alice.modes import drive
+    from alice.modes.policy import set_mode
+    from alice.reflex import instant
+    from alice.safety import readiness
+    from alice.voice import latency
+
+    http, st, provider = app
+    turns, did = [], []
+
+    def model(_model, messages, tools, **_kw):
+        if tools:
+            turns.append(messages)
+        return "Peki."
+
+    provider.script = model
+    chat = st.live_chat()
+    monkeypatch.setattr(readiness, "preflight", lambda *a, **k: "")
+    monkeypatch.setattr(instant, "_last", None)
+    monkeypatch.setattr(instant, "front_window", lambda *a: None)
+    monkeypatch.setattr(instant, "_default_actions", lambda: {"scroll": lambda d, n: did.append((d, n))})
+
+    def say(text):
+        assert http.post("/api/send", json={"text": text, "sid": chat.sid}).json()["ok"]
+        wait_idle(chat)
+
+    say("sayfayı aşağı kaydırır mısın")
+    say("biraz daha")
+    assert did == [("down", 5), ("down", 2)] and turns == []
+    assert chat.agent.messages[-1]["content"] == "Done." and not drive.monitor.armed
+    rows = [r for r in latency.load() if r["kind"] == "instant"]
+    assert len(rows) == 2 and "instant: 2 turns" in latency.summary() and "0 model calls" in latency.summary()
+    asked = [r for r in latency.load() if r["kind"] == "bar"]
+    assert len(asked) == 2 and all("input_at" in r and "model_at" not in r for r in asked)  # one record each (#1584)
+    say("bugün nasılsın")  # not a command: the model answers, and "tekrar" is no longer about the scroll
+    say("tekrar")
+    assert len(did) == 2 and len(turns) == 2
+    set_mode(chat.ctx, "guide")  # Guide shows how: the chat model's work, as before
+    say("aşağı kaydır")
+    assert len(did) == 2 and len(turns) == 3
+
+
+def test_spoken_plain_commands_do_not_wait_for_the_model():
+    assert step(ask(Server(words="Aşağı kaydırır mısın?"))) == (
+        "reflex", {"goal": "Aşağı kaydırır mısın?", "target": "desktop", "max_steps": 8})  # the model never answers
+    d = ask(Server(call("hand_over", request="x"), words="aşağı kaydır ve ilk videoyu aç"))
+    assert d.call is None  # a second job
+
+
 def test_what_live_sends_names_the_live_voice_model(app):
     _, st, _ = app
     assert live.privacy(st)["voice"] == ""  # no proxy here

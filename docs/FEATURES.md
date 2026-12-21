@@ -49,7 +49,7 @@ Uses a Claude, ChatGPT or other subscription through the CLIProxyAPI proxy that 
 
 ### Reflex (System One)
 
-Fast screen loop: turns the screen into a list of candidates and picks one action per step; one-step commands (scroll, tabs, open, focus) run instantly with no model call, and so does one plain click on something you can see (by name, kind, position or the pointer); when several things fit ALICE asks which one; each newer part can be turned off on its own ([computer_use] flags); a dry run shows the planned steps on the HUD and sends nothing; in Drive mode a move, click or key of the user's stops ALICE at once, Drive can be turned off and its speed chosen.
+Fast screen loop: turns the screen into a list of candidates and picks one action per step; one-step commands (scroll, tabs, back, volume, open, focus, pause), in everyday Turkish and English, run instantly with no model call, and so does one plain click on something you can see (by name, kind, position or the pointer); when several things fit ALICE asks which one; each newer part can be turned off on its own ([computer_use] flags); a dry run shows the planned steps on the HUD and sends nothing; in Drive mode a move, click or key of the user's stops ALICE at once, Drive can be turned off and its speed chosen.
 
 | | |
 |---|---|
@@ -192,7 +192,7 @@ A bar on top of every window to start, watch and stop ALICE while she uses the c
 | | |
 |---|---|
 | Docs | [guide/live.md](guide/live.md) |
-| Code | [`alice/app/live.py`](../alice/app/live.py), [`alice/app/live_voice.py`](../alice/app/live_voice.py), [`alice/voice/live_command.py`](../alice/voice/live_command.py), [`alice/voice/one_model.py`](../alice/voice/one_model.py), [`alice/voice/one_model_bar.py`](../alice/voice/one_model_bar.py), [`alice/voice/live_models.py`](../alice/voice/live_models.py), [`alice/voice/kept_line.py`](../alice/voice/kept_line.py), [`alice/voice/live_usage.py`](../alice/voice/live_usage.py), [`alice/voice/moment.py`](../alice/voice/moment.py), [`scripts/live_screen_check.py`](../scripts/live_screen_check.py), [`alice/voice/screen_feed.py`](../alice/voice/screen_feed.py) |
+| Code | [`alice/app/live.py`](../alice/app/live.py), [`alice/app/live_voice.py`](../alice/app/live_voice.py), [`alice/voice/live_command.py`](../alice/voice/live_command.py), [`alice/voice/one_model.py`](../alice/voice/one_model.py), [`alice/voice/one_model_bar.py`](../alice/voice/one_model_bar.py), [`alice/voice/live_models.py`](../alice/voice/live_models.py), [`alice/voice/kept_line.py`](../alice/voice/kept_line.py), [`alice/voice/live_usage.py`](../alice/voice/live_usage.py), [`alice/voice/moment.py`](../alice/voice/moment.py), [`alice/voice/renew.py`](../alice/voice/renew.py), [`scripts/live_screen_check.py`](../scripts/live_screen_check.py), [`alice/voice/screen_feed.py`](../alice/voice/screen_feed.py) |
 | Config | [`[live]`](reference/config.md#live) |
 | Settings | ALICE → Computer control |
 
