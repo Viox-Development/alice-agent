@@ -267,8 +267,11 @@ def test_ultracode_prepares_the_providers_model_list_in_the_background(state, mo
 
 
 def test_thinking_levels_of_a_claude_style_endpoint_and_of_a_model_that_refused_them(state, monkeypatch):
-    from alice.providers import thinking
+    from alice.providers import reasoning_caps, thinking
 
+    # "checking" reads the module's running detections: another test in this worker that detects an "a:m" of its own
+    # can still be running one (#1493), and this chat must not see it.
+    monkeypatch.setattr(reasoning_caps, "_running", {})
     state.chat.router.role_overrides["brain"] = ["a:m"]
     monkeypatch.setattr(state.chat.router.providers_cfg["a"], "kind", "anthropic", raising=False)
     opts = state._thinking_options()
