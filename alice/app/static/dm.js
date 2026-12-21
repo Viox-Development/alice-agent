@@ -434,6 +434,12 @@ renderPc = function () {
 const DM_LIVE_MODES = [["drive", "blue", () => _("Drive")], ["guide", "aqua", () => _("Guide")],
   ["dry_run", "yellow", () => _("Preview mode")], ["background", "violet", () => _("Background")]];
 const DM_LIVE = { st: null, mode: "drive", timer: 0 };
+const DM_LIVE_ICONS = {
+  drive: '<path d="M4.04 4.69a.5.5 0 0 1 .65-.65l16 6.5a.5.5 0 0 1-.06.95l-6.13 1.58a2 2 0 0 0-1.43 1.43l-1.58 6.13a.5.5 0 0 1-.95.06z"/>',
+  guide: '<path d="M12 13v8"/><path d="M12 3v3"/><path d="M18 6a2 2 0 0 1 1.39.56l2.3 2.22a1 1 0 0 1 0 1.44l-2.3 2.22A2 2 0 0 1 18 13H6a2 2 0 0 1-1.39-.56l-2.3-2.22a1 1 0 0 1 0-1.44l2.3-2.22A2 2 0 0 1 6 6z"/>',
+  dry_run: '<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>',
+  background: '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="m2 12 8.58 3.91a2 2 0 0 0 1.66 0L21 12"/><path d="m2 17 8.58 3.91a2 2 0 0 0 1.66 0L21 17"/>',
+};
 function dmLiveIcon(paths, cls) {
   const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   s.setAttribute("viewBox", "0 0 24 24");
@@ -467,24 +473,29 @@ function dmLiveCard() {
   });
   // a job to start on the computer: the way ALICE works, then what to do
   const start = el("div", "dm-live-start");
-  const seg = el("div", "at-seg dm-live-seg");
+  // the four ways, two by two: each its icon and its name in its tint, so no name is cut on a narrow phone
+  const seg = el("div", "dm-live-modes");
   seg.setAttribute("role", "radiogroup");
   seg.setAttribute("aria-label", _("How ALICE works"));
   for (const [k, tint, name] of DM_LIVE_MODES) {
-    const o = el("button", "at-seg-o", name());
+    const o = el("button", "dm-live-mode");
+    o.type = "button";
     o.setAttribute("role", "radio");
     o.dataset.k = k;
     o.dataset.tint = tint;
+    o.append(dmLiveIcon(DM_LIVE_ICONS[k]), el("span", "", name()));
     o.addEventListener("click", () => dmLiveMode(k));
     seg.appendChild(o);
   }
   const note = el("p", "at-note dm-live-note");
   const form = el("form", "dm-live-form");
   const f = el("input", "at-field");
-  f.placeholder = _("What should ALICE do on the computer?");
-  f.setAttribute("aria-label", f.placeholder);
-  const go = el("button", "at-btn is-p", _("Start"));
+  f.placeholder = _("Tell ALICE what to do");
+  f.setAttribute("aria-label", _("What should ALICE do on the computer?"));
+  const go = el("button", "dm-live-go");
   go.type = "submit";
+  go.setAttribute("aria-label", _("Start"));
+  go.appendChild(dmLiveIcon('<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>'));
   form.append(f, go);
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -536,9 +547,10 @@ function dmLiveDraw() {
   step.hidden = !busy || !st.step;
   card.querySelector(".dm-live-stop").hidden = !busy;
   card.querySelector(".dm-live-start").hidden = busy || phase === "off";
-  for (const o of card.querySelectorAll(".dm-live-seg .at-seg-o")) {
+  for (const o of card.querySelectorAll(".dm-live-mode")) {
     o.setAttribute("aria-checked", String(o.dataset.k === DM_LIVE.mode));
-    o.disabled = !!(st.allowed && st.allowed[o.dataset.k] === false);
+    // a way that is off stays tappable: the tap says where to turn it on
+    o.setAttribute("aria-disabled", String(!!(st.allowed && st.allowed[o.dataset.k] === false)));
   }
   card.querySelector(".dm-live-note").textContent = {
     drive: _("ALICE uses the mouse and keyboard. Move the mouse to take over."),

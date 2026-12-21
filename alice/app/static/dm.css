@@ -621,14 +621,24 @@ body.dm .dm-live-step { margin: 0; overflow: hidden; text-overflow: ellipsis; wh
 body.dm .dm-live-stop { width: 100%; height: 44px; }
 body.dm .dm-live-stop > .at-i { width: 14px; height: 14px; fill: currentColor; stroke: none; }
 body.dm .dm-live-start { display: flex; flex-direction: column; gap: var(--at-s-2); }
-body.dm .dm-live-seg { display: flex; }
-body.dm .dm-live-seg > .at-seg-o { flex: 1; min-width: 0; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; }
-body.dm .dm-live-seg > .at-seg-o[aria-checked="true"] { color: color-mix(in srgb, var(--k) 78%, var(--at-text)); }
-body.dm .dm-live-seg > .at-seg-o:disabled { opacity: .45; }
+body.dm .dm-live-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+body.dm .dm-live-mode { display: flex; align-items: center; gap: var(--at-s-2); min-width: 0; height: 44px; padding: 0 12px;
+  border: 0; border-radius: var(--at-r-md); background: var(--at-ghost); color: var(--at-text); font: inherit;
+  font-size: var(--at-fs-body); text-align: start; transition: background-color var(--at-fast) ease, transform var(--at-fast) ease; }
+body.dm .dm-live-mode > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.dm .dm-live-mode > .at-i { width: 17px; height: 17px; color: color-mix(in srgb, var(--k) 80%, var(--at-text)); }
+body.dm .dm-live-mode:active { transform: scale(.97); }
+body.dm .dm-live-mode[aria-checked="true"] { background: color-mix(in srgb, var(--k) 16%, transparent); font-weight: 500;
+  color: color-mix(in srgb, var(--k) 80%, var(--at-text)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--k) 45%, transparent); }
+body.dm .dm-live-mode[aria-disabled="true"] { opacity: .45; }
 body.dm .dm-live-note { margin: 0 2px; }
 body.dm .dm-live-form { display: flex; gap: var(--at-s-2); }
 body.dm .dm-live-form > .at-field { flex: 1; }
-body.dm .dm-live-form > .at-btn { height: 40px; flex: none; }
+body.dm .dm-live-go { width: 40px; height: 40px; flex: none; display: grid; place-items: center; padding: 0; border: 0;
+  border-radius: 50%; background: var(--at-primary); color: var(--at-on-primary); transition: transform var(--at-fast) ease; }
+body.dm .dm-live-go:active { transform: scale(.94); }
+body.dm .dm-live-go:disabled { opacity: .45; }
+body.dm .dm-live-go > .at-i { width: 19px; height: 19px; stroke-width: 2.2; }
 @media (prefers-reduced-motion: reduce) {
   body.dm .dm-live-step { animation: none; background: none; color: var(--at-text); }
 }
