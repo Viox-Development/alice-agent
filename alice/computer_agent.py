@@ -22,6 +22,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from alice.telemetry import request
 from alice.telemetry.clocks import (SixClocksTracker, estimate_messages_tokens, estimate_text_tokens,
                                     exception_status, normalize_status)
 
@@ -158,6 +159,7 @@ class Screen:
         from alice.tools.computer import _dpi_aware
 
         _dpi_aware()
+        request.saw(self.ctx)
         elements: list[dict[str, Any]] = []
         title = ""
         try:
@@ -560,6 +562,8 @@ class ComputerAgent:
                 try:
                     if self._clocks is not None:
                         self._clocks.mark_first_action()
+                    if b.get("action") != "wait":
+                        request.acted(getattr(self.screen, "ctx", None))
                     results.append(self.screen.act(b, shot))
                 except Exception as e:  # noqa: BLE001
                     results.append(f"ERROR {e}")

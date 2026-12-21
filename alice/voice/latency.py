@@ -100,8 +100,7 @@ def _p(values: list[float], q: float) -> float:
 def summary(days: float = 7) -> str:
     """Turn count per path, median, worst 10%, and tool/no-tool difference. Returns "" if no records."""
     # The one live model (#1590) and the path it stands in for, side by side
-    rows = [{**r, "kind": r["kind"] + ", one live model"} if str(r.get("model") or "").startswith("one-model ") else r
-            for r in load(days)]
+    rows = [{**r, "kind": r["kind"] + ", one live model"} if _one_model(r) else r for r in load(days)]
     if not rows:
         return ""
     lines = []
@@ -121,6 +120,39 @@ def summary(days: float = 7) -> str:
             rules = sum(r.get("how") == "rules" for r in stages)
             line += f" ({rules} of {len(stages)} without asking a model)"
         lines.append(line)
+    return "\n".join(lines)
+
+
+def _one_model(row: dict[str, Any]) -> bool:
+    return row.get("via") == "one-model" or str(row.get("model") or "").startswith("one-model ")
+
+
+# What a Live request waits for, in the order it happens (alice/telemetry/request.py): the value, or the difference of two
+LIVE_STAGES = (("upload_ms", "", "last word to the upload"), ("stt_ms", "", "speech to text"),
+               ("decided_ms", "", "live voice model's choice"), ("route_ms", "", "choosing the model"),
+               ("token_at", "model_at", "model's first data"), ("see_act_ms", "", "each look to the click it led to"))
+LIVE_MOMENTS = (("input_at", "first click or key"), ("words_at", "first words"), ("end_at", "whole request"))
+
+
+def live_summary(days: float = 7) -> str:
+    """The Live bar's requests (#1584): where the time from the last word goes, as median and slowest 10%, each over the
+    requests it happened in. "" if there are none."""
+    rows = [r for r in load(days) if r["kind"] == "bar" and isinstance(r.get("via"), str)]
+    if not rows:
+        return ""
+    count = {via: sum(r["via"] == via for r in rows) for via in dict.fromkeys(r["via"] for r in rows)}
+    lines = [f"Live bar: {len(rows)} requests (" + ", ".join(f"{n} {via}" for via, n in count.items()) + ")"]
+
+    def add(name: str, values: list[float]) -> None:
+        if values:
+            lines.append(f"  {name}: median {statistics.median(values) / 1000:.2f} s, slowest 10% above "
+                         f"{_p(values, 90) / 1000:.2f} s ({len(values)})")
+
+    for key, since, name in LIVE_STAGES:
+        add(name, [r[key] - (r[since] if since else 0) for r in rows if _number(r.get(key)) and (not since or _number(r.get(since)))])
+    lines.append("  from the last word to:")
+    for key, name in LIVE_MOMENTS:
+        add("  " + name, [r[key] for r in rows if _number(r.get(key))])
     return "\n".join(lines)
 
 

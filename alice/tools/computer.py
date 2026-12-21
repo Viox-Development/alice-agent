@@ -157,8 +157,10 @@ def grab_screen(ctx: ToolContext, grid: bool = False, monitor: int = 1) -> tuple
         raise ToolError("mss is not installed: pip install 'alice-harness[computer]'") from e
     from PIL import Image, ImageDraw
 
+    from alice.telemetry import request
     from alice.tools.imaging import image_to_png_b64, screen_capture
 
+    request.saw(ctx)
     with screen_capture() as sct:
         mons = sct.monitors
         if monitor >= len(mons):
@@ -514,6 +516,7 @@ class Computer(Tool):
         ctx.state["last_outcome"] = None  # never leave a stale verdict from an earlier action
         before = _screen_signature(monitor) if gated else None
         from alice.modes import drive
+        from alice.telemetry import request
 
         acting = action not in ("screenshot", "wait", "cursor_position")
         pace = drive.speed(ctx.config)
@@ -535,12 +538,14 @@ class Computer(Tool):
                 if text is None:
                     raise ToolError("type needs text")
                 text = str(text)
+                request.acted(ctx)
                 type_text(text, interval=pace.type_interval)
                 msg = f"typed {len(text)} characters"
             elif action == "key":
                 if not keys:
                     raise ToolError("key needs keys")
                 keys = str(keys)
+                request.acted(ctx)
                 press_keys(keys)
                 msg = f"key: {keys}"
             else:
@@ -552,6 +557,7 @@ class Computer(Tool):
 
                 # if the HUD is open, show where the click will land beforehand, as long as the Drive speed says
                 views.click_target(rx, ry, action, pause=pace.preview)
+                request.acted(ctx)  # after the preview: that wait is part of the time to the click (#1584)
                 if action in ("click", "double_click", "right_click", "middle_click"):
                     button = {"right_click": "right", "middle_click": "middle"}.get(action, "left")
                     pg.click(rx, ry, clicks=2 if action == "double_click" else 1, button=button, interval=0.08)

@@ -10,13 +10,11 @@ the sidebar.
 - **The field:** type what ALICE should do and press Enter, or press the microphone (or hold Ctrl+Space) and speak.
   By default ALICE listens until you let go of Ctrl+Space or press the microphone again. With **Stop listening after
   a pause** (Settings → ALICE → Computer control, `[live] auto_stop`: 0.8, 1.2 or 2 seconds) she stops by herself once
-  you have spoken and then been quiet that long, so one press of the microphone is enough. Each recording's timing
-  (from your last word to the upload, and the speech-to-text call) goes to `logs/voice-timing.log`, without the words.
+  you have spoken and then been quiet that long, so one press of the microphone is enough. Every request is timed (below).
   **Start while I'm still talking** (`[live] stream`, off by default): the bar opens Live's chat and loads the
   speech-to-text model as soon as you start talking, sends what you have said so far every two seconds, shows the
   words it heard in the bar and opens the tools they point to, so ALICE starts the moment you finish. She never acts
-  before that. Each update is one more speech-to-text request (Groq's free plan allows 100 a day). The time from your
-  last word to ALICE's first action goes to `logs/voice-timing.log` too.
+  before that. Each update is one more speech-to-text request (Groq's free plan allows 100 a day).
   **Hold to talk** (`[live] talk_key`: F9, F10, Pause or Scroll Lock; off by default) works in any app without
   clicking the bar first: hold the key and speak, let go and ALICE gets it. If the bar is closed, it opens. It takes
   effect at ALICE's next start.
@@ -62,6 +60,12 @@ the sidebar.
     be reached, drops or hits a limit, the request goes the way it goes without it, and a step already made is never
     made twice. Off means off from your next request on, for both, without a restart.
   - `alice voice latency` shows both ways side by side ("one live model").
+- **Where the time goes:** each request, typed or spoken, is one line in `logs/voice-timing.log` with an id, how it came
+  in and how it ended. `*_ms` is how long a step took (upload, speech to text, the live voice model's choice, choosing
+  the model), `*_at` is when something first happened after your last word (the model asked, its first data, the first
+  tool, the first click or key, the first words, the end), and `see_act_ms` is the time from ALICE looking at the screen
+  to the click or key that look led to. What didn't happen is left out. Only times and model names are written, never
+  your words. `alice voice latency` sums them up: the median and the slowest 10% of each step.
 - **Clicking what you see:** "ekrandaki videoya tıkla" or "click the second link", said or typed, clicks it on your
   screen right away, with no model asked when your words are enough (see
   [Architecture](architecture.md#two-systems)). If several things fit, ALICE asks which one.

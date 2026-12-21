@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from alice.i18n import _
+from alice.telemetry import request
 from alice.tools.base import COMPUTER, READ, WRITE, Tool, ToolContext, ToolError, ToolResult, obj
 
 
@@ -405,7 +407,10 @@ class Reflex(Tool):
             mode = (state.get("execution_mode") if isinstance(state, dict) else None) or "drive"
             if as_bool(dry_run, "dry_run"):
                 mode = "dry_run"
+            began = time.monotonic()
             res_i = run_instant(plan, title=title, allow_irreversible=allow_irreversible, goal=goal, mode=str(mode))
+            if getattr(res_i, "first_action_ms", None) is not None:
+                request.acted(ctx, began + res_i.first_action_ms / 1000)
             verdict = reflex_verdict({"done": "done", "acted": "acted"}.get(res_i.status, res_i.status))
             if res_i.status == "refused":
                 verdict = "RESULT: REFUSED by the execution mode; nothing was done on screen."

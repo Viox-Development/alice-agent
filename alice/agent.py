@@ -28,6 +28,7 @@ from alice.session import (ACK_SUMMARY, NUDGE_PREFIX, PLAN_NOTE, SHOT_REMOVED, S
                            is_summary, strip_plan_note, summary_body)
 from alice.providers.router import (COOLING_RX, AllProvidersFailed, Router, cache_write_tokens, cached_tokens,  # noqa: F401
                                     estimate_tokens, strip_images)
+from alice.telemetry import request
 from alice.tools.base import COMPUTER, DANGER, SEND, Tool, ToolContext, ToolError, ToolResult, check_args, truncate, unknown_params
 from alice.tools.scoped_lock import EVERYTHING, LockCycle
 
@@ -953,7 +954,12 @@ class Agent:
                     and not m.get("_error"):
                 prev = m["content"]
                 break
+        t0 = time.monotonic()
         r = jev_route.route(self.config, user_text, prev, log=log)
+        took = time.monotonic() - t0
+        # An answer, or a wait that ended in none; without a key it is decided here and nothing was waited for.
+        if (r.latency or took > 0.01) and (clock := request.of(self.ctx)) is not None:
+            clock.took("route", took)
         try:
             log(_("routing: {tier} ({reason}) {signals} {secs} s", tier=r.tier, reason=_(r.reason), signals=r.signals, secs=f"{r.latency:.2f}"))
         except Exception:  # noqa: BLE001
@@ -1163,6 +1169,8 @@ class Agent:
                 specs = self._specs()
                 self._cache_before(specs)
                 ask = self.router.chat if self.pilot is None or hidden else self._ask_pilot
+                if (clock := request.of(self.ctx)) is not None:
+                    clock.mark("model", t_call)
                 try:
                     res = self._interruptible(ask, self.role, list(self.messages), tools=specs,
                                               stream=sink if self.stream and not hidden and not held else None,
@@ -1183,6 +1191,7 @@ class Agent:
                                               stream=sink if self.stream and not hidden and not held else None,
                                               cache=self._cache_hint())
                 self._count_call(res, t_call, sink.first_at)
+                self._time_call(res, sink.first_at)
                 self._mark_read()
                 self._cache_after(res)
                 msg = res.message
@@ -1489,6 +1498,14 @@ class Agent:
         m["written"] = m.get("written", 0) + cache_write_tokens(u)
         m["output"] += out
         m["seconds"] += now - started
+
+    def _time_call(self, res: ChatResult, first: float) -> None:
+        """ALICE Live (#1584): the model that answered, and when its first data came."""
+        clock = request.of(self.ctx)
+        if clock is not None and not self.is_child:
+            clock.mark("token", first or None)
+            clock.count("calls")
+            clock.note("model", f"{res.provider}:{res.model}")
 
     def stats_view(self) -> dict[str, Any]:
         """Status bar panels: session statistics, token usage and how the context is split."""

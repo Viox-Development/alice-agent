@@ -285,27 +285,6 @@ def partial(state: Any, data: bytes, filename: str) -> str:
     return text
 
 
-def log_first_action(ms: Any, model: str = "") -> None:
-    """One line in logs/voice-timing.log: from the user's last word to ALICE's first action in that turn. It is also a
-    row of `alice voice latency`, which tells the turns of the one live model (`model`) from the others."""
-    try:
-        value = max(0, min(int(ms), 3_600_000))
-    except (TypeError, ValueError):
-        return
-    try:
-        from alice.config import alice_home
-
-        folder = alice_home() / "logs"
-        folder.mkdir(parents=True, exist_ok=True)
-        with open(folder / "voice-timing.log", "a", encoding="utf-8") as f:
-            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} source=live first_action_ms={value}\n")
-    except OSError:
-        pass
-    from alice.voice import latency
-
-    latency.record("bar", value / 1000, model=model)
-
-
 # ---------------------------------------------------------------------------------------------------- privacy
 # #1559: what ALICE Live sends where and what stays on this computer, said plainly in the bar and in Settings. Every
 # line is read from this computer's setup (the models, the speech-to-text chain, the OS permissions), not a promise.

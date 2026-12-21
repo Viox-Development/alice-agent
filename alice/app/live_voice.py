@@ -150,7 +150,8 @@ class LiveVoice:
             session.leave()
             self.state.send(got.words, sid=sess.LIVE_SID)
             return
-        ok, error = self.state.send(got.words.strip(), sid=sess.LIVE_SID, first=self._keep(got))
+        ok, error = self.state.send(got.words.strip(), sid=sess.LIVE_SID, first=self._keep(got),
+                                    timing={"via": "one-model", "since_ms": got.times.get("ready_ms"), **got.times})
         if not ok:
             session.leave()
             self._log(f"live bar: the request could not start: {error}")
@@ -161,6 +162,7 @@ class LiveVoice:
         from alice.app import live
         from alice.voice.audio import Audio
 
+        began = time.monotonic()
         try:
             text = live._stt(self.state).transcribe_file(Audio(pcm, 16000).to_wav(), "speech.wav").strip()
         except Exception as e:  # noqa: BLE001 - said in the bar: the user is waiting for something to happen
@@ -168,7 +170,8 @@ class LiveVoice:
             self._publish({"type": "info", "level": "err", "text": _("not understood: {error}", error=str(e)[:200])})
             return
         if text:
-            self.state.send(text, sid=sess.LIVE_SID)
+            took = round((time.monotonic() - began) * 1000)
+            self.state.send(text, sid=sess.LIVE_SID, timing={"via": "stt", "since_ms": took, "stt_ms": took})
 
     def _open_ear(self) -> dict[str, Any]:
         from alice.voice import one_model

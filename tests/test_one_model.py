@@ -1168,8 +1168,8 @@ def test_an_old_picture_is_forgotten_early():
 
 
 def test_the_latency_report_tells_the_two_apart():
-    live.log_first_action(900, "one-model gemini-live-1")
-    live.log_first_action(2400)
+    latency.record("bar", 0.9, via="one-model", model="gemini-live-1")
+    latency.record("bar", 2.4, via="voice")
     text = latency.summary()
     assert "bar, one live model: 1 turns, median 0.9 s" in text and "bar: 1 turns, median 2.4 s" in text
 

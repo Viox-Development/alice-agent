@@ -606,6 +606,9 @@ class DesktopObserver:
 
     def screen(self, goal: str = "") -> Screen:
         """The window's accessibility items + on-screen text (OCR), with positions as fractions of the window."""
+        from alice.telemetry import request
+
+        request.saw(self.ctx)
         self.goal = goal or self.goal
         self.warm = self.ready
         kept, self._ready = self._ready, None
@@ -857,7 +860,11 @@ class DesktopObserver:
 
         # Drive mode: refused when it is off in the settings or the user has taken over; the user is watched while
         # ALICE's own input runs (#1375).
+        from alice.telemetry import request
+
         with drive.driving(getattr(self, "ctx", None)):
+            if action != "wait":
+                request.acted(getattr(self, "ctx", None))
             self._send(action, item, text, keys, drop)
 
     def _send(self, action: str, item: Item | None, text: str, keys: str, drop: Item | None) -> None:
