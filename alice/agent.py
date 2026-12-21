@@ -725,7 +725,7 @@ class Agent:
             fields: dict[str, Any] = {"stop_hook_active": continued}
             if transcript is not None:
                 fields["transcript_path"] = str(transcript)
-            back, note = kasa.stop_reminder(kasa.hook("Stop", sid, **fields))
+            back, note = kasa.stop_reminder(kasa.stop(sid, **fields))
         except Exception:  # noqa: BLE001
             log.debug("memory vault stop hook failed", exc_info=True)
             return ""
