@@ -96,6 +96,7 @@ class BarSession(ScreenSession):
         self._calls: dict[str, tuple[str, str]] = {}  # our id -> the service's id and name, waiting for a result
         self._carry: list[str] = []  # results of steps the service no longer waits for
         self._words = ""
+        self._unmet = ""  # the words of a step that was not done, for the one that takes its place
         self._heard_at = 0.0
         self._stopped = -1e9
         self._ran: set[str] = set()
@@ -213,6 +214,7 @@ class BarSession(ScreenSession):
         if self._closed:
             return
         self._closed = True
+        self.moment.drop()
         self._let_go()
         global_kill_switch.unregister_callback(self._kill)
         wire = self.wire
@@ -267,21 +269,46 @@ class BarSession(ScreenSession):
         step, self._now = self._now, Step()
         self.hold(0)
         self.sound.clear()
+        if self._unmet and not step.heard:
+            step.heard = self._unmet
+        self._unmet = ""
         if not step.calls and not step.text.strip():
             return  # not meant for ALICE, or nothing to say: a job that runs goes on
         if step.calls and not step.heard and time.monotonic() - self._stopped < self.REFUSE:
             self._answer(step.calls, "not done: the user said stop. Wait for the user.")
             return
+        if not step.calls:
+            self.moment.drop()
         step.at = time.monotonic()
         self._late = None if step.heard else step
         if self.in_turn and self._calls and step.heard and not step.calls:
             self.on_said(step.text.strip())
         elif not self.in_turn and self.on_step is not None:
-            threading.Thread(target=self.on_step, args=(step,), daemon=True, name="alice-live-bar-step").start()
+            threading.Thread(target=self._start_with, args=(step,), daemon=True, name="alice-live-bar-step").start()
         else:
             if self.in_turn and self._calls and step.heard:
                 self.redirect = True  # the step that runs is no longer wanted
             self._steps.put(step)
+
+    def _start_with(self, step: Step) -> None:
+        """A request the open microphone heard while no turn runs."""
+        if self._meant(step) and self.on_step is not None:
+            self.on_step(step)
+
+    def _meant(self, step: Step) -> bool:
+        """Is this step for what the user pointed at? If not, the model is told, and its next answer takes its place."""
+        if not self.moment.kept or not step.calls or step.plain:
+            return True
+        words, fc = self.words_of(step), step.calls[0]
+        why = self._not_meant(str(fc.get("name") or ""), fc.get("args") or {}, words)
+        if not why:
+            return True
+        self._unmet = words
+        self._answer(step.calls, why, aloud=True)
+        return False
+
+    def _talking(self) -> bool:
+        return bool(self.in_turn or self._now.text)
 
     def _end_soon(self) -> None:
         """"dur", said while ALICE works: a moment after the last piece, as "kes" may still become "kesinlikle"."""
@@ -292,7 +319,7 @@ class BarSession(ScreenSession):
         def check() -> None:
             if now is self._now and self.in_turn and stop_words(now.heard):
                 self.log("live bar: stopped by voice")
-                self._now = Step()
+                self._now, self._unmet = Step(), ""
                 self._stopped = time.monotonic()
                 self.on_stop()
 
@@ -320,7 +347,8 @@ class BarSession(ScreenSession):
         while True:
             try:
                 step = self._steps.get(timeout=0.03)
-                break
+                if self._meant(step):
+                    break
             except queue.Empty:
                 pass
             if plain and (step := self._plain()) is not None:
@@ -342,7 +370,9 @@ class BarSession(ScreenSession):
 
     # ------------------------------------------------------------------ listening
     def hear(self, pcm: bytes) -> None:
-        """16 kHz PCM16 of the open microphone."""
+        """16 kHz PCM16 of the user's voice."""
+        if self.open_mic and any(pcm):
+            self._speaking()
         self.sound += pcm
         del self.sound[:-20 * 32000]
         self._send({"realtimeInput": {"audio": {"data": base64.b64encode(pcm).decode(), "mimeType": "audio/pcm;rate=16000"}}})
@@ -426,10 +456,10 @@ class BarSession(ScreenSession):
         self._calls[call["id"]] = (str(fc.get("id") or ""), str(fc.get("name") or ""))
         return call
 
-    def _answer(self, calls: list[dict[str, Any]], text: str) -> None:
-        """A result nothing has to be said about."""
-        rows = [{"id": str(c.get("id") or ""), "name": str(c.get("name") or ""),
-                 "response": {"result": text}, "scheduling": "SILENT"} for c in calls if str(c.get("id") or "") not in self.gone]
+    def _answer(self, calls: list[dict[str, Any]], text: str, aloud: bool = False) -> None:
+        """A result nothing has to be said about. `aloud`: the model answers it."""
+        rows = [{"id": str(c.get("id") or ""), "name": str(c.get("name") or ""), "response": {"result": text},
+                 **({} if aloud else {"scheduling": "SILENT"})} for c in calls if str(c.get("id") or "") not in self.gone]
         if rows and self.usable:
             try:
                 self._send({"toolResponse": {"functionResponses": rows}})
@@ -454,8 +484,8 @@ class BarSession(ScreenSession):
                      "it ended; the newest picture shows how. Wait for the user.")
         while not self._steps.empty():  # asked for just as the turn ended
             step = self._steps.get_nowait()
-            if self.on_step is not None and step.heard:
-                self.on_step(step)
+            if step.heard:
+                self._start_with(step)
 
     def take_words(self) -> str:
         """What the user said while ALICE worked, for the conversation. Once."""
