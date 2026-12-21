@@ -353,6 +353,9 @@ def label_style(d: dict[str, Any]) -> tuple[str, str]:
     return size if size in LABEL_SIZES else "normal", bg if bg in LABEL_BACKGROUNDS else "glass"
 
 
+GUIDE_LABEL = "guide:label"  # the id guide_overlay.py gives its sentence
+
+
 def entries(items: list[Item]) -> list[Entry]:
     """HUD commands -> Island contents, in order of importance (critical first, then newer ones at the same level).
     The edge light and focus ring are drawn separately; the focus ring's text goes to the Island."""
@@ -389,7 +392,14 @@ def entries(items: list[Item]) -> list[Entry]:
             out.append(Entry(key, "card", g, title, body=" ".join(str(d.get("text") or "").split()), severity=sev,
                              seq=it.seq))
     # critical threat first; then a newly arrived card (short-lived, expands the Island); then by importance
-    out.sort(key=lambda e: (e.severity != "critical", e.kind != "card", PRIORITY.get(e.severity, 2), -e.seq))
+    # Guide draws a step's sentence and then its shape: the shape's name is newer, but the sentence says what to do (#1580)
+    step = next((e.seq for e in out if e.key == GUIDE_LABEL), None)
+
+    def seq(e: Entry) -> float:
+        named = step is not None and e.key != GUIDE_LABEL and e.key.startswith("guide:")
+        return min(e.seq, step - 0.5) if named else e.seq
+
+    out.sort(key=lambda e: (e.severity != "critical", e.kind != "card", PRIORITY.get(e.severity, 2), -seq(e)))
     return out
 
 

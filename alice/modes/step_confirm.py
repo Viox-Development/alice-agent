@@ -10,10 +10,34 @@ to ask, the step is skipped, as the gate fails closed.
 
 from __future__ import annotations
 
-from typing import Any
+import contextvars
+from contextlib import contextmanager
+from typing import Any, Iterator
+
+from alice.tools.base import ToolError
 
 STATE_KEY = "confirm_each"
 STEP_SECONDS = 30.0  # a step the user has to read; longer than the gate's 10 s, and its end is Skip, never Allow
+
+
+# The step being sent has the user's Allow: the layers below it (an observer, ui_act) are the same step, not a new one.
+_allowed: contextvars.ContextVar[bool] = contextvars.ContextVar("alice_step_allowed", default=False)
+
+
+class StepSkipped(ToolError):
+    """The user did not allow the step; the text says why. The reflex loop stops there, as after a mode's refusal."""
+
+    kind = "mode_refusal"
+
+
+@contextmanager
+def allowed(asked: bool = True) -> Iterator[None]:
+    """Round the sending of a step the user has been asked about (`asked` False: nobody has, the layers below ask)."""
+    token = _allowed.set(asked or _allowed.get())
+    try:
+        yield
+    finally:
+        _allowed.reset(token)
 
 
 def active(ctx: Any) -> bool:
@@ -41,7 +65,7 @@ def gate(ctx: Any, tool: str, verb: str, **details: Any) -> str | None:
     text the tool returns in place of acting."""
     from alice.modes.dry_run import acting
 
-    if not active(ctx) or not acting(verb):
+    if _allowed.get() or not active(ctx) or not acting(verb):
         return None
     from alice.safety.gate import context_asker
 
@@ -50,10 +74,14 @@ def gate(ctx: Any, tool: str, verb: str, **details: Any) -> str | None:
     ask = context_asker(ctx)
     answer = "unavailable"
     if ask is not None:
-        try:
-            answer = str(ask(what, STEP_SECONDS, {"step": True}) or "").strip().lower()
-        except Exception:  # noqa: BLE001 - an interface that fails to ask means no one said Allow
-            answer = "cancel"
+        from alice.modes import drive
+
+        with drive.question() as q:
+            try:
+                answer = str(ask(what, STEP_SECONDS, {"step": True}) or "").strip().lower()
+            except Exception:  # noqa: BLE001 - an interface that fails to ask means no one said Allow
+                answer = "cancel"
+            q.allowed = answer == "now"
     if answer == "now":
         return None
     why = {"cancel": "the user pressed Skip", "timeout": "the user did not answer in time",

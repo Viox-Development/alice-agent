@@ -17,6 +17,9 @@ in charge:
   ALICE holds and waits at her next input until the user has let go of the mouse and keyboard for `resume_after`
   seconds, then she goes on from there; ``stop`` stops her as above. A pause ends in a stop when the kill switch or
   Stop is pressed, or when the user keeps control for MAX_PAUSE seconds.
+- The mouse and keyboard the user answers ALICE's own question with (Allow, Confirm, a choice) is not a takeover (#1581,
+  `question`): while it is open she sends nothing, and what they allow is sent. Moving on after the answer, or working in
+  another window while it is open, still takes control.
 
 `drive_takeover_guard` in the computer-use feature flags (#1383) turns the monitor off; the opt-in and the speed stay.
 """
@@ -24,6 +27,8 @@ in charge:
 from __future__ import annotations
 
 import math
+import re
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -36,6 +41,7 @@ SECTION = "drive"
 ARM_SECONDS = 15.0  # the monitor stays armed this long after ALICE's last input: a takeover between steps counts too
 DEFAULT_TOLERANCE = 8.0  # px of pointer drift that is not a takeover
 DEFAULT_RESUME_AFTER = 2.5  # s the user leaves the mouse and keyboard alone before ALICE goes on after a takeover
+ANSWER_PRESS = 0.6  # s: a press this shortly before the answer is the answer, whatever window it landed in
 MAX_PAUSE = 120.0  # s a takeover may last before ALICE gives the job back instead of waiting
 ON_TAKEOVER = ("pause", "stop")
 
@@ -176,6 +182,46 @@ def _let_go() -> None:
     _frame("green", MAX_PAUSE + 5)  # the user's control, until ALICE goes on or gives the job back
 
 
+def _alices_window(at: tuple[float, float] | None = None) -> bool | None:
+    """Is the window under `at` (None: the one with the keyboard) one of ALICE's? None: this system can't tell. By
+    title, as the bar, the chat and a browser showing either are processes of their own."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        import ctypes.wintypes as wintypes
+
+        u32 = ctypes.windll.user32
+        if at is None:
+            hwnd = u32.GetForegroundWindow()
+        else:
+            u32.WindowFromPoint.argtypes, u32.WindowFromPoint.restype = [wintypes.POINT], wintypes.HWND
+            hwnd = u32.WindowFromPoint(wintypes.POINT(int(at[0]), int(at[1])))
+        root = u32.GetAncestor(wintypes.HWND(hwnd), 2)  # 2: GA_ROOT
+        if not root:
+            return None
+        buf = ctypes.create_unicode_buffer(256)
+        u32.GetWindowTextW(wintypes.HWND(root), buf, 256)
+        return re.search(r"\bALICE\b", buf.value) is not None
+    except Exception:  # noqa: BLE001 - no answer is not evidence
+        return None
+
+
+class Question:
+    """One of ALICE's own questions while it is open (UserTakeoverMonitor.asking)."""
+
+    def __init__(self, step: bool, watched: bool):
+        self.step = step  # it asks whether a step that is already chosen may go out
+        self.watched = watched  # the user's hand was being watched when it came up
+        self.allowed = False  # set by the asker: the user said yes to the step it showed
+        self.presses: list[tuple[float, bool | None]] = []  # when, and whether in a window of ALICE's
+
+    def worked_elsewhere(self, now: float) -> bool:
+        """Did the user click or type in another window while it was open?"""
+        return any(ours is False and not (n == len(self.presses) and now - at <= ANSWER_PRESS)
+                   for n, (at, ours) in enumerate(self.presses, 1))
+
+
 class UserTakeoverMonitor:
     """Physical mouse and keyboard events while ALICE drives. mouse() / key() take the events (from the OS listener or
     a test); on_takeover runs once, in the thread of the event that took over."""
@@ -193,6 +239,9 @@ class UserTakeoverMonitor:
         self.why = ""
         self.pausing = False  # a takeover pauses ALICE (on_takeover = "pause") instead of stopping her
         self.last_user_at = 0.0  # the user's last own event while they have control
+        self.moved_only = False  # the takeover was a mouse move, with no click or key since
+        self.own_window: Callable[[tuple[float, float] | None], bool | None] = _alices_window
+        self._questions: tuple[Question, ...] = ()
         self._armed_until = 0.0
         self._lock = threading.Lock()
         self._listeners: list[Any] = []
@@ -238,6 +287,37 @@ class UserTakeoverMonitor:
             if pointer is not None:
                 self.anchor = (float(pointer[0]), float(pointer[1]))
 
+    # ------------------------------------------------------------------ ALICE's own questions (#1581)
+    @contextmanager
+    def asking(self, step: bool = True) -> Iterator[Question]:
+        """A question of ALICE's is open: the user reaches for the mouse or the keyboard to answer her."""
+        q = Question(step, self.armed or self.taken)
+        with self._lock:
+            self._questions += (q,)
+        try:
+            yield q
+        finally:
+            with self._lock:
+                self._questions = tuple(o for o in self._questions if o is not q)
+            self._answered(q)
+
+    def _answered(self, q: Question) -> None:
+        if q.watched and q.worked_elsewhere(self.clock()):
+            # The screen the step was chosen on may be gone. A choice decides what comes next: it never ends the job.
+            if not self.taken and (q.step or self.pausing):
+                self._take("the user worked in another window while ALICE asked")
+        elif q.allowed and self.paused and self.moved_only:
+            self.resume(self.anchor)  # only the pointer had moved, and "Allow" says go on
+
+    def _pressed(self, at: tuple[float, float] | None, injected: bool) -> bool:
+        """A click or a key while a question is open: noted there, judged when it is answered."""
+        if not self._questions or injected or self.tag.active:
+            return False
+        row = (self.clock(), self.own_window(at))
+        for q in self._questions:
+            q.presses.append(row)
+        return True
+
     # ------------------------------------------------------------------ events
     def _ignored(self, injected: bool) -> bool:
         if self.taken and not injected and not self.tag.active:
@@ -246,28 +326,39 @@ class UserTakeoverMonitor:
 
     def mouse(self, x: float, y: float, injected: bool = False) -> bool:
         """A pointer position. True when it was the user taking over."""
-        if self._ignored(injected):
-            if injected or self.tag.active:
-                self.anchor = (float(x), float(y))  # ALICE's own move: the pointer is hers to leave there
+        if self._ignored(injected) or self._questions:
+            if injected or self.tag.active or self._questions:
+                self.anchor = (float(x), float(y))  # ALICE's own move, or the user's way to her question
             return False
         if self.anchor is None:
             self.anchor = (float(x), float(y))
             return False
         if math.hypot(x - self.anchor[0], y - self.anchor[1]) <= self.tolerance:
             return False  # drift, not a deliberate move
-        return self._take("the mouse moved")
+        return self._take("the mouse moved", moved=True)
 
-    def click(self, injected: bool = False) -> bool:
-        return False if self._ignored(injected) else self._take("a mouse button was pressed")
+    def click(self, injected: bool = False, at: tuple[float, float] | None = None) -> bool:
+        if self._pressed(at or self.anchor, injected):
+            return False
+        return self._press("a mouse button was pressed", injected)
 
     def key(self, name: str = "", injected: bool = False) -> bool:
-        return False if self._ignored(injected) else self._take(f"a key was pressed{f' ({name})' if name else ''}")
+        if self._pressed(None, injected):
+            return False
+        return self._press(f"a key was pressed{f' ({name})' if name else ''}", injected)
 
-    def _take(self, why: str) -> bool:
+    def _press(self, why: str, injected: bool) -> bool:
+        if self._ignored(injected):
+            if self.taken and not injected and not self.tag.active:
+                self.moved_only = False
+            return False
+        return self._take(why)
+
+    def _take(self, why: str, moved: bool = False) -> bool:
         with self._lock:
             if self.taken_at is not None:
                 return False
-            self.taken_at, self.why = self.clock(), why
+            self.taken_at, self.why, self.moved_only = self.clock(), why, moved
             self.last_user_at = self.taken_at
             self._armed_until = 0.0
         try:
@@ -295,7 +386,7 @@ class UserTakeoverMonitor:
 
         def on_click(x: Any, y: Any, button: Any, pressed: Any, *rest: Any) -> None:
             if pressed:
-                self.click(injected(rest))
+                self.click(injected(rest), (float(x), float(y)))
 
         def on_press(key: Any, *rest: Any) -> None:
             self.key(str(getattr(key, "name", "") or getattr(key, "char", "") or ""), injected(rest))
@@ -313,6 +404,11 @@ class UserTakeoverMonitor:
 
 
 monitor = UserTakeoverMonitor()
+
+
+def question(step: bool = True) -> Any:
+    """`with question() as q:` round every question of ALICE's to the user; set `q.allowed` when they said yes."""
+    return monitor.asking(step)
 
 
 def _pointer(m: UserTakeoverMonitor | None = None) -> tuple[float, float] | None:

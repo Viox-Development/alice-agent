@@ -1518,6 +1518,10 @@ window.addEventListener("wheel", (e) => {
   setZoom(zoom + (e.deltaY < 0 ? 0.1 : -0.1));
 }, { passive: false });
 
+// Something is open over the chat: a dialog, a menu, the search, Settings, the setup. What is typed then is not for the
+// chat behind it (#1610).
+const chatCovered = () => ["#palette", "#overlay", "#menu", "#findLayer", "#setLayer"].some((id) => !$(id).hidden) ||
+  Boolean($("#wizard:not([hidden])"));
 document.addEventListener("keydown", (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.shiftKey && e.key.toLowerCase() === "e") { e.preventDefault(); toggleWide(); return; }
@@ -1541,7 +1545,7 @@ document.addEventListener("keydown", (e) => {
   // The permission card is answered with 1-4; while typing a message the digits go into the text.
   const typing = (document.activeElement === input && input.value) ||
     (document.activeElement && document.activeElement !== input && /INPUT|TEXTAREA/.test(document.activeElement.tagName));
-  if (!mod && !e.altKey && !typing && /^[1-6]$/.test(e.key) && $("#overlay").hidden && $("#palette").hidden) {
+  if (!mod && !e.altKey && !typing && /^[1-6]$/.test(e.key) && !chatCovered()) {
     const card = pendingPerm();
     if (card && card._choice) {  // multiple-choice question: a digit clicks that option
       const btn = card._acts.querySelectorAll("button")[Number(e.key) - 1];
@@ -1560,9 +1564,9 @@ document.addEventListener("keydown", (e) => {
     else if (S.busy) stop();
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); toggleSide(); }
-  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "o") { e.preventDefault(); newChat(); }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "o") { e.preventDefault(); if (!chatCovered()) newChat(); }
   // If input is not focused and user starts typing a character, focus input without losing the keystroke
-  if (!mod && !e.altKey && e.key.length === 1 && $("#palette").hidden && $("#overlay").hidden && $("#menu").hidden) {
+  if (!mod && !e.altKey && e.key.length === 1 && !chatCovered()) {
     const active = document.activeElement;
     if (!active || (!/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) && !active.isContentEditable)) {
       input.focus();
@@ -1572,7 +1576,7 @@ document.addEventListener("keydown", (e) => {
 
 // Auto-focus input when the window receives focus or is activated
 window.addEventListener("focus", () => {
-  if ($("#palette").hidden && $("#overlay").hidden && $("#menu").hidden &&
+  if (!chatCovered() &&
       !document.querySelector("input:focus, textarea:focus, select:focus, [contenteditable]:focus")) {
     input.focus();
   }

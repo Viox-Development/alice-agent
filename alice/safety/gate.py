@@ -270,8 +270,12 @@ def confirm(verdict: GateVerdict, ask: Asker | None, target: dict[str, Any] | No
     started = time.monotonic()
     stop = threading.Event()
     shown = _hud_countdown(summary, seconds, target or {}, stop) if hud else None
+    from alice.modes import drive
+
     try:
-        answer = str(ask(summary, seconds, dict(target or {})) or "").strip().lower()
+        with drive.question() as q:  # the user's way to Confirm is not a takeover (#1581)
+            answer = str(ask(summary, seconds, dict(target or {})) or "").strip().lower()
+            q.allowed = answer == "now"
     except Exception as e:  # noqa: BLE001 - an interface that fails to ask means no one said Now
         log.debug("confirmation pill failed: %s", e)
         answer = "cancel"
