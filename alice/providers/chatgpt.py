@@ -782,7 +782,7 @@ class ChatGPTProvider(OpenAICompatProvider):
 
     def chat_stream(self, model, messages, on_delta, tools=None, temperature=None, max_tokens=None,
                     response_format=None, extra=None, cancel=None, on_reasoning=None, on_first=None, on_tool=None,
-                    on_call=None):
+                    on_call=None, first_data=None):
         """If the selected account hits its limit or its session drops, switch to the other saved accounts in turn."""
         tried: set[str] = set()
         full = 0  # number of accounts dropped for an exhausted usage limit (temporary rate limits don't count)
@@ -802,7 +802,8 @@ class ChatGPTProvider(OpenAICompatProvider):
             started = [False]  # no account switch once data arrives: a partial answer is already on screen
             try:
                 return self._chat_one(model, messages, on_delta, tools, extra, cancel, on_reasoning, on_first, on_tool,
-                                      started, key, on_call=on_call, response_format=response_format)
+                                      started, key, on_call=on_call, response_format=response_format,
+                                      first_data=first_data)
             except ProviderError as e:
                 if e.kind not in ("rate_limit", "quota", "auth") or started[0]:
                     raise
@@ -828,7 +829,8 @@ class ChatGPTProvider(OpenAICompatProvider):
                                     max(wait, 60.0)) from e
 
     def _chat_one(self, model, messages, on_delta, tools, extra, cancel, on_reasoning, on_first, on_tool,
-                  started: list[bool] | None = None, key: str | None = None, on_call=None, response_format=None):
+                  started: list[bool] | None = None, key: str | None = None, on_call=None, response_format=None,
+                  first_data=None):
         started = started if started is not None else [False]
 
         def first() -> None:
@@ -843,18 +845,18 @@ class ChatGPTProvider(OpenAICompatProvider):
         try:
             try:
                 return self._stream(model, messages, delta, tools, extra, cancel, on_reasoning, first, on_tool, key,
-                                    on_call=on_call, response_format=response_format)
+                                    on_call=on_call, response_format=response_format, first_data=first_data)
             except ProviderError as e:
                 if self.use_codex_prompt or e.kind != "bad_request" or "instruction" not in str(e).lower():
                     raise
                 self.use_codex_prompt = True  # the backend wants its own prompt: retry with it
                 return self._stream(model, messages, delta, tools, extra, cancel, on_reasoning, first, on_tool, key,
-                                    on_call=on_call, response_format=response_format)
+                                    on_call=on_call, response_format=response_format, first_data=first_data)
         except ProviderError as e:
             raise self._scrub(e) from e.__cause__
 
     def _stream(self, model, messages, on_delta, tools, extra, cancel, on_reasoning, on_first, on_tool,
-                key: str | None = None, on_call=None, response_format=None) -> ChatResult:
+                key: str | None = None, on_call=None, response_format=None, first_data=None) -> ChatResult:
         instructions, items = to_responses(messages, codex_prompt(self._client) if self.use_codex_prompt else None)
         body: dict[str, Any] = {"model": model, "instructions": instructions, "input": items, "tools": to_tools(tools),
                                 "tool_choice": "auto", "parallel_tool_calls": bool(tools), "store": False,
@@ -871,6 +873,8 @@ class ChatGPTProvider(OpenAICompatProvider):
                 body["input"] = [*items, {"type": "message", "role": "developer",
                                           "content": [{"type": "input_text", "text": "Give the answer as JSON."}]}]
         t0 = time.monotonic()
+        # The router's light turns pass a shorter limit; it never lengthens the usual one.
+        first_limit = min(self.FIRST_DATA, first_data) if first_data else self.FIRST_DATA
         text: list[str] = []
         calls: dict[str, dict[str, Any]] = {}
         closed: set[str] = set()  # calls whose arguments are complete (output_item.done received)
@@ -883,7 +887,7 @@ class ChatGPTProvider(OpenAICompatProvider):
         stop = threading.Event()
 
         def first_timeout() -> ProviderError:
-            return ProviderError("network", f"timed out: the model hasn't given its first answer for {int(self.FIRST_DATA)} s")
+            return ProviderError("network", f"timed out: the model hasn't given its first answer for {int(first_limit)} s")
 
         def lines(r: httpx.Response) -> Iterator[str]:
             """The stream's lines, read in another thread so the first-data limit and cancel apply even while the
@@ -910,7 +914,7 @@ class ChatGPTProvider(OpenAICompatProvider):
                 except queue.Empty:
                     if cancel is not None and cancel():
                         aborted[0] = "cancel"
-                    elif not got_data and time.monotonic() - t0 > self.FIRST_DATA:
+                    elif not got_data and time.monotonic() - t0 > first_limit:
                         aborted[0] = "first"
                     else:
                         continue
@@ -926,7 +930,7 @@ class ChatGPTProvider(OpenAICompatProvider):
             # Read timeout for the headers is the first-data limit; in the body (between chunks) it is STREAM_READ.
             # The watchdog checks that the first data arrives within 30 s.
             with self._client.stream("POST", f"{self.cfg.base_url}/responses", headers=self._auth_headers(key),
-                                     json=body, timeout=httpx.Timeout(self.FIRST_DATA, connect=15.0)) as r:
+                                     json=body, timeout=httpx.Timeout(first_limit, connect=15.0)) as r:
                 lim = limits_from_headers(r.headers)
                 if lim:
                     save_limits(lim, key)
@@ -939,7 +943,7 @@ class ChatGPTProvider(OpenAICompatProvider):
                 for line in lines(r):
                     if cancel and cancel():
                         raise StreamCancelled()
-                    if not got_data and time.monotonic() - t0 > self.FIRST_DATA:
+                    if not got_data and time.monotonic() - t0 > first_limit:
                         raise first_timeout()
                     if not line.startswith("data:"):
                         continue
