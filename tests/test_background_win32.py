@@ -19,7 +19,7 @@ class FakeWin32:
         self.app = app
         self.drops_messages = drops_messages  # like Win11 Notepad: PostMessageW succeeds, nothing happens
         self.fg = USER_WINDOW
-        self.pos = (640, 360)
+        self.pos: tuple[int, int] = (640, 360)
         self.windows = {USER_WINDOW: OTHER_PID, APP_WINDOW: APP_PID, FIELD_WINDOW: APP_PID, OTHER_WINDOW: OTHER_PID}
         self.started = {APP_PID: 1000.0, OTHER_PID: 50.0}
         self.posted: list[tuple[int, int, int, int]] = []
