@@ -337,6 +337,24 @@ def test_no_manifest_path_can_name_another_file_than_it_says(tmp_path):
         assert mem.safe_rel(b) is None or mem.skipped(b), b
 
 
+def test_a_path_that_differs_only_in_case_is_not_written_over_another_file(tmp_path):
+    """#1284: on Windows and macOS "Notes.md" and "notes.md" are one file; a download of one next to the other wrote
+    over it, and two such paths from one side wrote over each other."""
+    io, pc, _ = sides(tmp_path)
+    write(pc.folder, "notes.md", "mine")
+    pc.run(io)
+    pc.run(io)
+    blobs = {}
+    for text in (b"theirs", b"upper", b"lower"):
+        sha = mem._sha(text)
+        items.write(io, mem.BLOB + sha, text)
+        blobs[text] = [sha, len(text), 2e9]
+    hostile(io, {"Notes.md": blobs[b"theirs"], "A.md": blobs[b"upper"], "a.md": blobs[b"lower"]})
+    r = pc.run(io)
+    assert sorted(r.refused) == ["Notes.md", "a.md"] and r.taken == ["A.md"]
+    assert files(pc.folder) == {"notes.md": b"mine", "A.md": b"upper"}
+
+
 def test_hostile_entries_and_manifests_are_left_out_without_breaking_the_pass(tmp_path):
     io, pc, _ = sides(tmp_path)
     write(pc.folder, "mine.md", "kept")
