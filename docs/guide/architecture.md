@@ -89,6 +89,29 @@ Windows key are refused as `requires_drive_mode`. Every action reads the foregro
 after (a change is `focus_stolen`, and the user's window is given back) and reads the target's state back: an app that
 ignores background input, like the Windows 11 Notepad, returns `background_unsupported`, never a false "ok".
 
+macOS (`alice/modes/background/macos.py`) works the same way with Accessibility actions (`AXPress`, `AXPick`, setting
+`AXValue`), keys posted to the target's process only (`CGEventPostToPid`) and the frontmost app checked around every
+action. Linux (`alice/modes/background/linux.py`) uses AT-SPI actions and editable text under X11; under Wayland ALICE
+can't see which window is in front or be stopped with a global shortcut, so every Background action is refused at once
+with that reason. What each OS supports (`alice/modes/background/capabilities.py`, also read at run time):
+
+| Action | windows | macos | linux-x11 | linux-wayland |
+|---|---|---|---|---|
+| press a button, link or menu item | UIA Invoke | AXPress | AT-SPI Action | no |
+| switch a check box or toggle | UIA Toggle | AXPress | AT-SPI Action | no |
+| select a list or tab item | UIA SelectionItem | AXPick | AT-SPI Selection | no |
+| set a field's text | UIA Value | AXValue | AT-SPI EditableText | no |
+| type into a field with no settable value | WM_CHAR to the target's own window | CGEventPostToPid, focused element only | no | no |
+| click at a position in the window | WM_LBUTTONDOWN/UP to the target's window | no | no | no |
+| scroll the wheel | WM_MOUSEWHEEL to the target's window | no | no | no |
+| press keys | no | no | no | no |
+| shortcuts with Ctrl, Alt, Command or Win | no | no | no | no |
+
+- **windows:** Modern apps that drop posted messages (the Windows 11 Notepad) return background_unsupported.
+- **macos:** ALICE needs the Accessibility permission.
+- **linux-x11:** GTK4 apps can show an empty accessibility tree: nothing to act on.
+- **linux-wayland:** No way to check the front window or to stop ALICE with a global shortcut without a portal.
+
 A goal with several parts is first split into short steps (up to eight), each verified on its own. Every step is written to
 `~/.alice/reflex-trace.jsonl`. This is the same idea as Cua's `jev-use` recipe: Jev is not an agent but a decision
 component.

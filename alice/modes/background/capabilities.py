@@ -1,0 +1,100 @@
+"""What Background mode can do on each OS (issue #1371): one table for the docs and for the running app.
+
+`MATRIX` is the machine-readable form, `probe()` the row for this machine with the session checked (Wayland turns
+everything off), and `markdown()` the table in docs/guide/background-mode.md (a test keeps the two the same).
+"""
+
+from __future__ import annotations
+
+import sys
+from typing import Any
+
+YES, NO = "yes", "no"
+
+ACTIONS = {
+    "invoke": "press a button, link or menu item",
+    "toggle": "switch a check box or toggle",
+    "select": "select a list or tab item",
+    "set_text": "set a field's text",
+    "type_fallback": "type into a field with no settable value",
+    "click_point": "click at a position in the window",
+    "scroll": "scroll the wheel",
+    "keys": "press keys",
+    "shortcuts": "shortcuts with Ctrl, Alt, Command or Win",
+}
+
+MATRIX: dict[str, dict[str, str]] = {
+    "windows": {
+        "invoke": "UIA Invoke",
+        "toggle": "UIA Toggle",
+        "select": "UIA SelectionItem",
+        "set_text": "UIA Value",
+        "type_fallback": "WM_CHAR to the target's own window",
+        "click_point": "WM_LBUTTONDOWN/UP to the target's window",
+        "scroll": "WM_MOUSEWHEEL to the target's window",
+        "keys": NO,
+        "shortcuts": NO,
+    },
+    "macos": {
+        "invoke": "AXPress",
+        "toggle": "AXPress",
+        "select": "AXPick",
+        "set_text": "AXValue",
+        "type_fallback": "CGEventPostToPid, focused element only",
+        "click_point": NO,
+        "scroll": NO,
+        "keys": NO,
+        "shortcuts": NO,
+    },
+    "linux-x11": {
+        "invoke": "AT-SPI Action",
+        "toggle": "AT-SPI Action",
+        "select": "AT-SPI Selection",
+        "set_text": "AT-SPI EditableText",
+        "type_fallback": NO,
+        "click_point": NO,
+        "scroll": NO,
+        "keys": NO,
+        "shortcuts": NO,
+    },
+    "linux-wayland": {a: NO for a in ACTIONS},
+}
+
+NOTES = {
+    "windows": "Modern apps that drop posted messages (the Windows 11 Notepad) return background_unsupported.",
+    "macos": "ALICE needs the Accessibility permission.",
+    "linux-x11": "GTK4 apps can show an empty accessibility tree: nothing to act on.",
+    "linux-wayland": "No way to check the front window or to stop ALICE with a global shortcut without a portal.",
+}
+
+
+def platform_key() -> str:
+    if sys.platform.startswith("win"):
+        return "windows"
+    if sys.platform.startswith("darwin"):
+        return "macos"
+    from alice.hotkeys import wayland_session
+
+    return "linux-wayland" if wayland_session() else "linux-x11"
+
+
+def probe() -> dict[str, Any]:
+    """This machine's row: {platform, supported: {action: how}, unsupported: [actions], note}."""
+    key = platform_key()
+    row = MATRIX[key]
+    return {
+        "platform": key,
+        "supported": {a: how for a, how in row.items() if how != NO},
+        "unsupported": [a for a, how in row.items() if how == NO],
+        "note": NOTES[key],
+    }
+
+
+def markdown() -> str:
+    cols = list(MATRIX)
+    lines = ["| Action | " + " | ".join(cols) + " |", "|---" * (len(cols) + 1) + "|"]
+    for action, label in ACTIONS.items():
+        lines.append(f"| {label} | " + " | ".join(MATRIX[c][action] for c in cols) + " |")
+    lines.append("")
+    lines += [f"- **{c}:** {NOTES[c]}" for c in cols]
+    return "\n".join(lines) + "\n"
