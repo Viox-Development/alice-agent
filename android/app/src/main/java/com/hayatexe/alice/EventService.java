@@ -39,7 +39,8 @@ import java.util.Set;
  *  - when ALICE finished a reply or a background task while you were away from the computer (#1018)
  * It stays connected to the computer's event stream (/api/events); if that drops, it retries at growing intervals.
  * Set to the ALICE cloud (CloudWeb) it stays on the cloud's signed event stream instead and tells you when a cloud reply
- * is done while the app isn't in front; the cloud has no permissions, projects or calls to hear about.
+ * is done, or a cloud turn failed, while the app isn't in front; the cloud has no permissions, projects or calls to
+ * hear about.
  */
 public class EventService extends Service {
     static final String CH_STATUS = "status", CH_ASK = "ask", CH_ALERT = "alert";
@@ -221,6 +222,11 @@ public class EventService extends Service {
                 if ("stream_end".equals(type) && !MainActivity.visible && !ev.optString("text").isEmpty()) {
                     String text = ev.optString("text").trim();
                     notifyAlert(this, "ALICE", text.length() > 240 ? text.substring(0, 240) + "…" : text,
+                            "reply-" + ev.optString("sid"), null, null);
+                } else if ("error".equals(type) && !MainActivity.visible && !ev.optString("text").isEmpty()) {
+                    // A cloud turn that failed (no model, every model failed, a server error) says so (#1214): under
+                    // the reply's tag, so it takes the place of the reply's notification instead of adding one.
+                    notifyAlert(this, getString(R.string.cloud_turn_failed), ev.optString("text").trim(),
                             "reply-" + ev.optString("sid"), null, null);
                 }
                 return;
