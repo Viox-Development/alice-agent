@@ -138,6 +138,13 @@ def _events(state):
     return out
 
 
+def _first(events, match):
+    """The first event that matches, once the collector thread has taken it off the bus: the POST answers before the
+    collector runs, and on a busy runner (Windows CI) the event was not in the list yet."""
+    assert _wait(lambda: any(match(e) for e in list(events)))
+    return next(e for e in list(events) if match(e))
+
+
 def test_a_message_to_a_working_chat_shows_each_state(busy_app):
     state, client, gate, entered = busy_app
     events = _events(state)
@@ -145,7 +152,7 @@ def test_a_message_to_a_working_chat_shows_each_state(busy_app):
     assert entered.wait(5)
     r = client.post("/api/send", json={"text": "and the tests", "client_message_id": "phone-1"}).json()
     assert r["ok"]
-    sent = next(e for e in events if e.get("type") == "user" and e.get("text") == "and the tests")
+    sent = _first(events, lambda e: e.get("type") == "user" and e.get("text") == "and the tests")
     assert (sent["rid"], sent["receipt"]) == ("phone-1", "queued")
     hist = client.get("/api/history").json()
     assert hist[-1] == {"type": "user", "text": "and the tests", "mi": None, "n_images": 0, "rids": ["phone-1"],
@@ -165,7 +172,7 @@ def test_a_message_the_work_never_took_in_is_not_delivered(busy_app):
     assert client.post("/api/send", json={"text": "look around"}).json()["ok"]
     assert entered.wait(5)
     assert client.post("/api/send", json={"text": "wait, one more thing"}).json()["ok"]
-    rid = next(e for e in events if e.get("type") == "user" and e.get("text") == "wait, one more thing")["rid"]
+    rid = _first(events, lambda e: e.get("type") == "user" and e.get("text") == "wait, one more thing")["rid"]
     state.stop()
     gate.set()
     assert _wait(lambda: not state.chat.busy)
