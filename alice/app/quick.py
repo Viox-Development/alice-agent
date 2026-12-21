@@ -248,7 +248,7 @@ class QuickBar:
     def _start_talk_key(self) -> None:
         from alice.app import live
 
-        key = live.talk_key(self.cfg)
+        key = live.talk_key(getattr(self, "cfg", None))
         if not key:
             return
         try:
