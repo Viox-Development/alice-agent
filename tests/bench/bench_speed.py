@@ -44,11 +44,12 @@ def no_network() -> Iterator[list[str]]:
     attempts: list[str] = []
     real_connect, real_connect_ex = socket.socket.connect, socket.socket.connect_ex
     real_create = socket.create_connection
-    me = threading.get_ident()
-    before = {t.ident for t in threading.enumerate()} - {me}
+    # Thread objects, not idents: an ident is reused once its thread ends (on macOS at once), so a thread started
+    # during the run could carry a finished old thread's ident. The set keeps the old objects, so none is reused.
+    before = set(threading.enumerate()) - {threading.current_thread()}
 
     def ours() -> bool:
-        return threading.get_ident() not in before
+        return threading.current_thread() not in before
 
     def refuse(where: Any) -> None:
         attempts.append(repr(where))
