@@ -94,6 +94,77 @@ def test_windows_and_macos_parts_report_under_the_required_check_names():
         result = jobs[f"test-{os_name}-result"]
         # branch protection requires this name; it must stand for all the parts, also when one of them failed
         assert f"name: test ({os_name}-latest, py3.12)\n" in result
-        assert f"needs: test-{os_name}\n" in result and "if: ${{ !cancelled() }}" in result
+        assert f"needs: [changes, test-{os_name}]\n" in result and "if: ${{ !cancelled() }}" in result
         assert f"needs.test-{os_name}.result" in result and 'test "$RESULT" = success' in result
     assert 'python: "3.11"' in jobs["test"] and 'python: "3.13", coverage: true' in jobs["test"]
+
+
+def test_windows_and_macos_parts_run_on_main_and_on_platform_changes():
+    """#1468: a PR runs the Windows and macOS parts only when it needs them; main, the nightly and manual runs always."""
+    jobs = _ci_jobs()
+    decide = jobs["changes"]
+    assert 'if [ "$EVENT" != pull_request ] || [ "$FULL" = true ]; then' in decide
+    assert "platform_changes.py" in decide and "fetch-depth: 0" in decide
+    for os_name in ("windows", "macos"):
+        assert "needs: changes\n    if: needs.changes.outputs.platform == 'true'" in jobs[f"test-{os_name}"]
+        result = jobs[f"test-{os_name}-result"]
+        assert f"needs: [changes, test-{os_name}]" in result
+        # skipped parts pass the required check only when the PR was found not to need them
+        assert 'test "$PLATFORM" = false && test "$RESULT" = skipped' in result
+    text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "schedule:\n    - cron:" in text
+
+
+def _platform():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("platform_changes", ROOT / ".github" / "scripts" / "platform_changes.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_platform_changes_decides_by_path_and_by_content():
+    pc = _platform()
+    texts = {
+        "alice/app/cloud_chats.py": "def call(account):\n    return 1\n",
+        "alice/memory.py": "import sys\nif sys.platform == 'win32':\n    pass\n",
+        "alice/tools/run.py": "subprocess.Popen(cmd, creationflags=flags)\n",
+    }
+    read = texts.get
+    assert pc.needs_platform_tests(["alice/app/cloud_chats.py", "docs/SERVER.md", "alice/app/static/duet.js"], read) is False
+    assert pc.needs_platform_tests(["alice/memory.py"], read) is True
+    assert pc.needs_platform_tests(["alice/tools/run.py"], read) is True
+    for path in ("alice/winconsole.py", "alice/hud/cocoa.py", "alice/modes/background/win32.py", "tests/conftest.py",
+                 "uv.lock", ".github/workflows/ci.yml", "scripts/deploy_oracle.ps1", "tests/test_shell_output.py"):
+        assert pc.needs_platform_tests([path], lambda p: None) is True, path
+    assert pc.needs_platform_tests([], read) is False
+
+
+def test_platform_changes_reads_the_git_diff(tmp_path):
+    import subprocess
+
+    pc = _platform()
+    run = lambda *a: subprocess.run(["git", *a], cwd=tmp_path, check=True, capture_output=True, text=True).stdout  # noqa: E731
+    run("init", "-q", "-b", "main")
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    run("add", "-A")
+    run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "a")
+    base = run("rev-parse", "HEAD").strip()
+    (tmp_path / "a.py").write_text("import os\nSEP = os.sep\n", encoding="utf-8")
+    run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "b")
+    head = run("rev-parse", "HEAD").strip()
+    pc.ROOT = tmp_path
+    import contextlib
+    import io
+
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        pc.main(base, head)
+    assert out.getvalue().strip() == "true"
+    run("rm", "-q", "a.py")
+    run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c")
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        pc.main(head, run("rev-parse", "HEAD").strip())
+    assert out.getvalue().strip() == "true"  # a deleted file is read as it was
