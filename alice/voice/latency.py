@@ -99,7 +99,9 @@ def _p(values: list[float], q: float) -> float:
 
 def summary(days: float = 7) -> str:
     """Turn count per path, median, worst 10%, and tool/no-tool difference. Returns "" if no records."""
-    rows = load(days)
+    # The one live model (#1590) and the path it stands in for, side by side
+    rows = [{**r, "kind": r["kind"] + ", one live model"} if str(r.get("model") or "").startswith("one-model ") else r
+            for r in load(days)]
     if not rows:
         return ""
     lines = []

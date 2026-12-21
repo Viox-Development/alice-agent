@@ -61,6 +61,8 @@ button { font: inherit; }
 .lv-mode[aria-expanded=true] > .lv-chev { transform: rotate(180deg); }  /* the menu opens upwards */
 
 #mic[aria-pressed=true] { background: color-mix(in srgb, var(--at-red) 14%, transparent); color: var(--at-red); }
+/* the microphone stays open (#1590): a steady ring, also while ALICE works */
+#mic[data-open=true] { box-shadow: 0 0 0 2px color-mix(in srgb, var(--at-red) 45%, transparent); }
 .lv-stop { flex: none; }
 .lv-stop > .at-i { width: 13px; height: 13px; fill: currentColor; stroke: none; }
 .lv-ib-sm { width: 28px; height: 28px; }

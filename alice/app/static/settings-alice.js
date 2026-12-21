@@ -752,7 +752,14 @@ SX_DRAW.computer = async () => {
 
   // ALICE Live (#1538): the bar that starts, shows and stops computer control
   const live = sxSection(page, "ALICE Live", _("The bar at the bottom of the screen that starts, shows and stops ALICE's work on this computer."));
+  const pv = await api("/api/live/privacy").catch(() => null);
+  const om = (pv && pv.one_model) || { provider: "Google Gemini", model: "", key: false };
   live.append(
+    // #1590: one live model instead of recognition, routing, screen reading and clicking one after the other
+    sxLine(_("One live model does it all"), om.key
+      ? _("{provider} ({model}) hears you, watches your screen and clicks, for “Hey Alice” and for this bar in Drive mode. While it listens or works, your screen goes to Google, up to one picture a second; on a free key Google may use it to improve its products. Off: everything works as before, from your next request", om)
+      : _("Needs a Gemini API key (Settings > Model keys and accounts). One Google model would hear you, watch your screen and click, all at once"),
+      sxOnOff(v, "live", "one_model", _("One live model does it all"))),
     sxLine(_("Open ALICE Live"), _("Works in any app, like the quick bar's shortcuts"), sxHotkey(v, "live", "hotkey", _("Open ALICE Live"))),
     sxLine(_("Talk straight to the live voice model"), _("ChatGPT's live voice hears you as you talk and picks the first step, so nothing waits for speech-to-text. Off, or without the Claude Code proxy: your recording is transcribed first"),
       sxOnOff(v, "live", "direct_voice", _("Talk straight to the live voice model"))),
@@ -773,15 +780,19 @@ SX_DRAW.computer = async () => {
       sxNote(v, "live", "instructions", _("How ALICE should use your computer"), _("e.g. Never close my browser tabs. Use Firefox, not Edge.")), { stack: true }));
 
   // #1559: what ALICE Live sends and keeps, from this computer's own setup, as the bar shows it
-  const pv = await api("/api/live/privacy").catch(() => null);
   if (pv && pv.ok !== false) {
     const models = (pv.models || []).join(", ") || _("the chat model");
     const speech = (pv.speech || []).map((s) => (s === "local" ? _("Whisper on this computer") : s)).join(", ")
       || _("no speech-to-text is set up");
     const sec = sxSection(page, _("What ALICE Live sends and keeps"), _("ALICE saves no audio and no screenshots. Each service above has its own rules for what it keeps."));
+    const one = om.on && om.key;
+    if (one) {
+      sec.append(sxLine(_("Your screen and voice, live"),
+        _("To {provider} ({model}), up to one picture a second while ALICE listens or works. Nothing goes while she waits for you to speak. On a free key Google may use it to improve its products", om)));
+    }
     sec.append(
       sxLine(_("What you type or say"), _("To the chat model: {models}", { models })),
-      sxLine(_("Your voice, while you talk"), pv.voice
+      sxLine(one ? _("Your voice, when the live model can't be used") : _("Your voice, while you talk"), pv.voice
         ? _("To {voice}'s live voice model; when it doesn't answer, to speech-to-text: {speech}", { voice: pv.voice, speech })
         : _("To speech-to-text: {speech}", { speech })),
       sxLine(_("The screen, when ALICE looks at it"), pv.vision

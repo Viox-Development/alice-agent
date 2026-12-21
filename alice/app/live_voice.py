@@ -5,6 +5,11 @@ The bar opens a talk when it starts recording and sends the sound as it comes (2
 the first step is. The bar then sends the words like a typed message, with `first` naming that step, which stays here:
 the page never says what to run. The bar keeps recording as before all the while, so whenever this path is not there or
 fails, the recording goes to speech-to-text and nothing the user said is lost.
+
+With `[live] one_model` on (#1590) and ALICE using the computer (Drive), the one live model takes the talk instead: it sees
+the screen too and stays for the whole job (alice/voice/one_model_bar.py). If it fails while the user still talks, the same
+sound goes on to the path above; later than that, the recording is transcribed. Pressing the microphone then opens it until
+it is pressed again; `Ear` listens, and what it understands starts a turn here.
 """
 
 from __future__ import annotations
@@ -15,6 +20,8 @@ import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
+
+from alice.i18n import _
 
 FRAMES_MAX = 1200  # about two minutes of sound waiting for a connection
 FIRST_FOR = 30.0  # s: how long a decided first step waits for the bar's message
@@ -39,6 +46,10 @@ class Talk:
     done: threading.Event = field(default_factory=threading.Event)
     decision: Any = None
     error: str = ""
+    one: bool = False  # the one live model has it
+    joins: Any = None  # the session at work that hears it: more words for a running job
+    kept: list[bytes] = field(default_factory=list)  # the sound so far, for the path that takes over
+    lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 class LiveVoice:
@@ -47,7 +58,10 @@ class LiveVoice:
         self._factory = factory
         self._talk: Talk | None = None
         self._first: dict[str, tuple[float, str, dict[str, Any]]] = {}
-        self._rest_until = 0.0
+        self._pilots: dict[str, Any] = {}  # the session that goes on after a kept first step
+        self.ear: Any = None  # the open microphone
+        self._ear_id = ""
+        self._rest_until = self._one_rest = 0.0
         self._lock = threading.Lock()
 
     def _log(self, line: str) -> None:
@@ -77,15 +91,121 @@ class LiveVoice:
         except Exception:  # noqa: BLE001 - no live voice model: the recording is transcribed
             return False
 
+    # ------------------------------------------------------------------ one live model (#1590)
+    def one_model(self) -> bool:
+        """Would the one live model take what is said now?"""
+        from alice.voice import one_model
+
+        if time.monotonic() < self._one_rest or not one_model.ready(self.state.cfg):
+            return False
+        try:
+            import websockets.sync.client  # noqa: F401
+
+            from alice.app.live import _mode
+
+            # Guide, Preview and Background don't use the screen the way it does: the chat model has their rules.
+            return _mode(self.state, getattr(self.state, "live", None)) == "drive"
+        except Exception:  # noqa: BLE001 - not here: the path of before
+            return False
+
+    def _bar_session(self, open_mic: bool = False) -> Any:
+        from alice.voice.one_model_bar import BarSession
+
+        s = BarSession(self.state.cfg, self.state.live_chat().agent, log=self._log, open_mic=open_mic)
+        s.on_words, s.on_said, s.on_stop = self._words, self._said, self._stop_said
+        if open_mic:
+            s.on_step = lambda step: self._heard(s, step)
+        return s
+
+    def _publish(self, ev: dict[str, Any]) -> None:
+        self.state.live_chat().ui.publish(ev)
+
+    def _words(self, text: str) -> None:
+        self._publish({"type": "user", "text": text, "mi": None, "images": [], "steer": True})
+
+    def _said(self, text: str) -> None:
+        self._publish({"type": "live_said", "text": text})
+
+    def _stop_said(self) -> None:
+        from alice import session as sess
+
+        self.state.stop(sess.LIVE_SID)
+
+    def _heard(self, session: Any, step: Any) -> None:
+        """The open microphone heard a request while no turn of its own runs: it goes the way of a typed one."""
+        from alice import session as sess
+        from alice.voice.live import LiveError
+
+        try:
+            got = session.first(step)
+        except LiveError:  # an answer to nobody: a cough, the end of a stopped job
+            session.leave()
+            return
+        if self.state.live_chat().busy:  # a typed request is being worked on: the words join it
+            session.leave()
+            self.state.send(got.words, sid=sess.LIVE_SID)
+            return
+        ok, error = self.state.send(got.words.strip(), sid=sess.LIVE_SID, first=self._keep(got))
+        if not ok:
+            session.leave()
+            self._log(f"live bar: the request could not start: {error}")
+
+    def _by_text(self, pcm: bytes) -> None:
+        """One sentence of the open microphone while the live model can't be used: speech-to-text and the chat model."""
+        from alice import session as sess
+        from alice.app import live
+        from alice.voice.audio import Audio
+
+        try:
+            text = live._stt(self.state).transcribe_file(Audio(pcm, 16000).to_wav(), "speech.wav").strip()
+        except Exception as e:  # noqa: BLE001 - said in the bar: the user is waiting for something to happen
+            self._log(f"live bar: speech-to-text failed too ({type(e).__name__}: {e})")
+            self._publish({"type": "info", "level": "err", "text": _("not understood: {error}", error=str(e)[:200])})
+            return
+        if text:
+            self.state.send(text, sid=sess.LIVE_SID)
+
+    def _open_ear(self) -> dict[str, Any]:
+        from alice.voice import one_model
+        from alice.voice.one_model_bar import Ear, voice_gate
+
+        self.state.live_chat()
+        tid = secrets.token_hex(8)
+
+        def closed(why: str) -> None:
+            with self._lock:
+                if self._ear_id == tid:
+                    self.ear, self._ear_id = None, ""
+            self.state.bus.publish({"type": "live", "ear": False})
+
+        ear = Ear(lambda: self._bar_session(open_mic=True), self._by_text, closed, voice_gate(self.state.cfg, self._log), self._log,
+                  on=lambda: one_model.enabled(self.state.cfg))
+        with self._lock:
+            old, self.ear, self._ear_id = self.ear, ear, tid
+        if old is not None:
+            old.close("opened again")
+        self.state.bus.publish({"type": "live", "ear": True})
+        return {"ok": True, "live": True, "open": True, "id": tid}
+
     # ------------------------------------------------------------------ a talk
-    def start(self) -> dict[str, Any]:
-        """The bar started listening. {"live": False}: it only records, as before."""
-        if not self.available():
+    def start(self, open_mic: bool = False) -> dict[str, Any]:
+        """The bar started listening. {"live": False}: it only records, as before. `open_mic`: the user pressed the
+        microphone and will talk until they press it again; {"open": True} says that this is how it listens now."""
+        one = self.one_model()
+        if not one and not self.available():
             return {"ok": True, "live": False}
         chat = self.state.live_chat()
-        if chat.busy:  # what is said while ALICE works joins that work as text
+        if one and not chat.busy:
+            from alice.safety.killswitch import global_kill_switch
+
+            global_kill_switch.reset()  # as a typed request does: the stop belonged to an earlier one, and blocks the pictures
+        if one and open_mic:
+            return self._open_ear()
+        pilot = getattr(chat.agent, "pilot", None) if chat.busy else None
+        if chat.busy and not (pilot is not None and pilot.usable):  # what is said while ALICE works joins that work as text
             return {"ok": True, "live": False}
-        talk = Talk(id=secrets.token_hex(8), session=self._session())
+        talk = Talk(id=secrets.token_hex(8), session=pilot or (self._bar_session() if one else self._session()), one=one,
+                    joins=pilot)
         with self._lock:
             old, self._talk = self._talk, talk
         if old is not None:
@@ -98,28 +218,64 @@ class LiveVoice:
         from alice.voice.live_command import NothingHeard
 
         try:
-            talk.decision = talk.session.decide(talk.frames, talk.ended, talk.stop)
-        except Exception as e:  # noqa: BLE001 - the bar falls back to speech-to-text, whatever it was
-            talk.error = f"{type(e).__name__}: {e}"
-            if not talk.stop.is_set():
-                self._log(f"live bar: the live voice model did not answer ({talk.error[:200]}); using speech-to-text")
-                if not isinstance(e, NothingHeard):
-                    limited = isinstance(e, LiveError) and e.limited
-                    self._rest_until = time.monotonic() + (LIMIT_REST if limited else FAIL_REST)
+            while True:
+                try:
+                    if talk.joins is not None:
+                        talk.joins.listen(talk.frames, talk.ended, talk.stop)
+                    else:
+                        talk.decision = talk.session.decide(talk.frames, talk.ended, talk.stop)
+                    return
+                except Exception as e:  # noqa: BLE001 - the bar falls back to speech-to-text, whatever it was
+                    talk.error = f"{type(e).__name__}: {e}"
+                    if talk.stop.is_set():
+                        return
+                    who = "the one live model" if talk.one else "the live voice model"
+                    self._log(f"live bar: {who} did not answer ({talk.error[:200]})")
+                    if not isinstance(e, NothingHeard):
+                        limited = isinstance(e, LiveError) and e.limited
+                        until = time.monotonic() + (LIMIT_REST if limited else FAIL_REST)
+                        if talk.one:
+                            self._one_rest = until
+                        else:
+                            self._rest_until = until
+                    if not talk.one or talk.joins is not None or talk.ended.is_set() or not self.available():
+                        return
+                    self._start_over(talk)
         finally:
             talk.done.set()
+
+    def _start_over(self, talk: Talk) -> None:
+        """The one live model failed while the user is still talking: today's model hears it from the beginning."""
+        frames: queue.Queue[bytes] = queue.Queue(maxsize=FRAMES_MAX)
+        with talk.lock:
+            for pcm in talk.kept[-FRAMES_MAX:]:
+                frames.put_nowait(pcm)
+            talk.kept = []
+            talk.frames, talk.one, talk.error = frames, False, ""
+        talk.session = self._session()
 
     def _get(self, tid: str) -> Talk | None:
         with self._lock:
             talk = self._talk
         return talk if talk is not None and secrets.compare_digest(talk.id, str(tid)) else None
 
+    def _ear(self, tid: str) -> Any:
+        with self._lock:
+            return self.ear if self._ear_id and secrets.compare_digest(self._ear_id, str(tid)) else None
+
     def mic(self, tid: str, pcm: bytes) -> dict[str, Any]:
+        pcm = pcm[:len(pcm) - len(pcm) % 2]
+        ear = self._ear(tid)
+        if ear is not None:
+            return {"ok": ear.feed(pcm)}
         talk = self._get(tid)
         if talk is None or talk.done.is_set():
             return {"ok": False, "live": False}
         try:
-            talk.frames.put_nowait(pcm[:len(pcm) - len(pcm) % 2])
+            with talk.lock:
+                talk.frames.put_nowait(pcm)
+                if talk.one and len(talk.kept) < FRAMES_MAX:
+                    talk.kept.append(pcm)
         except queue.Full:  # a gap in the sentence would change it: the recording has all of it
             talk.error = "the sound piled up"
             talk.stop.set()
@@ -128,6 +284,10 @@ class LiveVoice:
 
     def end(self, tid: str) -> dict[str, Any]:
         """The user finished. {"ok", "text", "first"}: what they said and the key of the first step ("" = none)."""
+        ear = self._ear(tid)
+        if ear is not None:
+            ear.close()
+            return {"ok": True, "live": True, "done": True}
         talk = self._get(tid)
         if talk is None:
             return {"ok": False, "live": False}
@@ -138,12 +298,17 @@ class LiveVoice:
         with self._lock:
             if self._talk is talk:
                 self._talk = None
+        if talk.joins is not None and not talk.error:  # the job that runs heard it: nothing to send
+            return {"ok": True, "live": True, "done": True}
         if got is None or not got.words.strip():
             return {"ok": False, "live": False}
         first = self._keep(got)
         return {"ok": True, "live": True, "text": got.words.strip(), "first": first, **got.times}
 
     def cancel(self, tid: str) -> dict[str, Any]:
+        ear = self._ear(tid)
+        if ear is not None:
+            ear.close()
         talk = self._get(tid)
         if talk is not None:
             talk.stop.set()
@@ -152,7 +317,7 @@ class LiveVoice:
     # ------------------------------------------------------------------ the first step
     def _keep(self, got: Any) -> str:
         if got.call is not None:
-            step: dict[str, Any] = {"content": "", "tool_calls": [got.call]}
+            step: dict[str, Any] = {"content": "", "tool_calls": list(got.calls) or [got.call]}
         elif got.text:
             step = {"content": got.text}
         else:
@@ -162,7 +327,33 @@ class LiveVoice:
         with self._lock:
             self._first = {k: v for k, v in self._first.items() if now - v[0] < FIRST_FOR}
             self._first[key] = (now, got.words.strip(), step)
+            if got.pilot is not None:
+                self._pilots[key] = got.pilot
+        if got.pilot is not None:
+            late = threading.Timer(FIRST_FOR, self._drop_pilot, (key,))
+            late.daemon = True
+            late.start()
         return key
+
+    def _drop_pilot(self, key: str) -> None:
+        with self._lock:
+            pilot = self._pilots.pop(key, None)
+        if pilot is not None:
+            pilot.leave()
+
+    def begin(self, chat: Any, text: str, key: str) -> None:
+        """A message starts a turn: with its first step, and with the live model that goes on after it."""
+        step = self.take_first(key, text) if key else None
+        chat.agent.first = first_step(chat, text, step)
+        with self._lock:
+            pilot = self._pilots.pop(key, None)
+        if pilot is None:
+            return
+        if step is not None and chat.agent.first is not None and pilot.usable:
+            pilot.enter()
+            chat.agent.pilot = pilot
+        else:
+            pilot.leave()
 
     def take_first(self, key: str, text: str) -> dict[str, Any] | None:
         """The step decided for exactly this message, once."""

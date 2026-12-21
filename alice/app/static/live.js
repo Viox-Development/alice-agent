@@ -61,6 +61,8 @@ const live = {
   // start while still talking (#1555): stream on, what was heard so far, and when the last word of a spoken request
   // ended (performance.now()), to measure the time to ALICE's first action
   stream: false, partial: "", lastWordAt: 0,
+  // the microphone stays open and the one live model listens until it is pressed again (#1590)
+  ear: false,
 };
 
 /* ------------------------------------------------------------------ talking to ALICE */
@@ -96,8 +98,8 @@ function statusText() {
     case "asking": return _("Waiting for you");
     case "taken": return live.paused ? _("You have control, I'll go on when you let go") : _("You have control");
     case "preview": return _("Preview ready, nothing ran");
-    case "done": return live.replyErr ? _("Stopped") : _("Done");
-    default: return "";
+    case "done": return live.ear ? _("Listening…") : live.replyErr ? _("Stopped") : _("Done");
+    default: return live.ear ? _("Listening…") : "";
   }
 }
 
@@ -262,10 +264,12 @@ function drawPrivacy() {
     kept.append(t);
   }
   const list = $("#privList");
+  const one = p.one_model && p.one_model.on && p.one_model.key ? p.one_model : null;
   list.replaceChildren(
     el("h3", "lv-priv-h", _("Sent")),
     privLine("text", _("What you type or say"), _("To the chat model: {models}", { models })),
-    privLine("mic", _("Your voice, while you talk"), p.voice
+    ...(one ? [privLine("monitor", _("Your screen and voice, live"), oneModelText(one))] : []),
+    privLine("mic", one ? _("Your voice, when the live model can't be used") : _("Your voice, while you talk"), p.voice
       ? _("To {voice}'s live voice model; when it doesn't answer, to speech-to-text: {speech}", { voice: p.voice, speech })
       : _("To speech-to-text: {speech}", { speech })),
     privLine("monitor", _("The screen, when ALICE looks at it"), p.vision
@@ -287,6 +291,7 @@ function drawPrivacy() {
     perms.append(r);
   }
 }
+const oneModelText = (m) => _("To {provider} ({model}), up to one picture a second while ALICE listens or works. Nothing goes while she waits for you to speak. On a free key Google may use it to improve its products", m);
 async function openPrivacy() {
   const r = await api("/api/live/privacy");
   if (!r || r.ok === false) { showError((r && r.error) || _("could not read it")); return; }
@@ -369,6 +374,9 @@ function draw() {
   $("#stop").hidden = !live.busy;
   $("#close").hidden = live.busy;
   mic.setAttribute("aria-pressed", String(live.listening));
+  mic.dataset.open = String(live.ear);
+  mic.title = live.ear ? _("Stop listening") : _("Talk");
+  mic.setAttribute("aria-label", mic.title);
   // the card's parts
   $("#taken").hidden = !live.taken;
   $("#takenPaused").hidden = !live.paused;
@@ -559,7 +567,12 @@ function pollState() {
     if (live.busy) pollState();
   }, live.taken ? 500 : 1000);
 }
-setInterval(() => { if (!live.busy) api("/api/live/state?bar=1"); }, 3000);
+setInterval(async () => {
+  if (live.busy) return;
+  const s = await api("/api/live/state?bar=1");
+  // the one live model was turned on while the bar was open: what goes out now is said before anything is (#1590)
+  if (s && s.privacy_seen === false && live.privacy && live.privacy.seen && !live.privacyOpen && !live.listening) openPrivacy();
+}, 3000);
 
 function stepText(ev) {
   const t = String(ev.summary || "").replace(/\s+/g, " ").trim();
@@ -584,7 +597,10 @@ async function send(text, first) {
   if (r.ok && att) { live.attached = null; draw(); }
   if (!r.ok) { showError(r.error || _("could not send")); return; }
   q.value = "";
-  // Settings > Computer control > Keep the keyboard in the bar: off, the keyboard goes back to the window you were in
+  giveBack();
+}
+// Settings > Computer control > Keep the keyboard in the bar: off, the keyboard goes back to the window you were in
+function giveBack() {
   const win = window.pywebview && window.pywebview.api;
   if (!live.keepFocus && win && win.give_back) { q.blur(); win.give_back(); }
 }
@@ -624,8 +640,15 @@ const handlers = {
     // the hold-to-talk key (#1554), held in any app: listen while it is down, send when it is let go
     if (ev.talk === true) startRec();
     else if (ev.talk === false) stopRec();
+    if (ev.ear === false && ear) ear.stop();  // closed on the server: a long silence, Stop, or the setting
   },
-  user: () => { if (!live.busy) newTurn(); live.phase = "thinking"; draw(); },
+  live_said: (ev) => { live.reply = ev.text || ""; live.replyErr = false; draw(); },
+  user: () => {
+    if (!live.busy) newTurn();
+    if (ear) live.lastWordAt = voiceTimes.last || 0;
+    live.phase = "thinking";
+    draw();
+  },
   busy: (ev) => setBusy(Boolean(ev.value)),
   stream_start: () => {},
   delta: (ev) => { live.reply += ev.text || ""; live.replyErr = false; draw(); },
@@ -731,7 +754,7 @@ async function sendPartial(now) {
    pieces a second, in order. The recording below goes on all the same; it is what is sent when this path is not there
    or fails, so nothing said is lost. */
 const VOICE_RATE = 24000, VOICE_PIECE = 2400;
-function openVoice(ctx, src) {
+function openVoice(ctx, src, open, opened) {
   const v = { id: "", dead: false, queue: Promise.resolve(), buf: new Int16Array(VOICE_PIECE), n: 0, sum: 0, cnt: 0, pos: 0 };
   const push = (pcm) => {
     v.queue = v.queue.then(async () => {
@@ -742,7 +765,11 @@ function openVoice(ctx, src) {
       if (!r || r.ok === false) v.dead = true;
     });
   };
-  v.queue = api("/api/live/voice/start", {}).then((r) => { if (r && r.live && r.id) v.id = r.id; else v.dead = true; });
+  v.queue = api("/api/live/voice/start", open ? { open: true } : {}).then((r) => {
+    if (r && r.live && r.id) v.id = r.id; else v.dead = true;
+    v.open = Boolean(r && r.open);  // it listens until the microphone is pressed again (#1590)
+    if (v.open) opened();
+  });
   // The device's own sample rate: in some WebViews a context at another rate gets silence from the microphone.
   const step = ctx.sampleRate / VOICE_RATE;
   const flush = () => { if (v.n) push(v.buf.slice(0, v.n)); v.n = 0; };
@@ -768,15 +795,43 @@ function openVoice(ctx, src) {
     if (!v.id) return null;
     if (v.dead) { api("/api/live/voice/cancel", { id: v.id }); return null; }
     const r = await api("/api/live/voice/end", { id: v.id });
-    return r && r.ok && r.text ? r : null;
+    if (v.open) return null;  // closed before it said it was open: the recording has it all
+    return r && r.ok && (r.text || r.done) ? r : null;
   };
   v.cancel = () => { v.dead = true; v.queue.then(() => { if (v.id) api("/api/live/voice/cancel", { id: v.id }); }); };
   return v;
 }
 
-async function startRec() {
+// ear: the open microphone ({stop}); the recorder is not needed then
+let ear = null;
+function openEar(voice, ctx, stream) {
+  if (!rec) return;  // pressed again before the answer came
+  rec.onstop = null;
+  rec.stop();
+  rec = null;
+  chunks = [];
+  ear = {
+    stop: () => {
+      ear = null;
+      cancelAnimationFrame(meter);
+      root.style.removeProperty("--lv-level");
+      voice.end();
+      ctx.close();
+      stream.getTracks().forEach((t) => t.stop());
+      live.ear = live.listening = false;
+      if (live.phase === "listening") live.phase = live.steps.length || live.reply ? "done" : "idle";
+      draw();
+    },
+  };
+  live.ear = true;
+  if (live.phase === "listening" && live.busy) live.phase = "acting";
+  draw();
+  giveBack();  // what the user talks about is in their window, not in the bar
+}
+
+async function startRec(open) {
   wantRec = true;
-  if (rec || opening) return;
+  if (rec || opening || ear) return;
   opening = true;
   live.partial = "";
   lastPartial = performance.now();
@@ -790,7 +845,7 @@ async function startRec() {
     const src = ctx.createMediaStreamSource(stream);
     src.connect(an);
     let voice = null;
-    try { voice = openVoice(ctx, src); } catch (e) { voice = null; }
+    try { voice = openVoice(ctx, src, open === true, () => openEar(voice, ctx, stream)); } catch (e) { voice = null; }
     const buf = new Uint8Array(an.fftSize);
     const level = () => {
       an.getByteTimeDomainData(buf);
@@ -830,6 +885,12 @@ async function startRec() {
       live.phase = live.busy ? "acting" : "thinking";
       draw();
       const got = await asked;
+      if (got && got.done) {  // the job that runs heard it itself (#1582)
+        if (!live.busy) live.phase = live.steps.length || live.reply ? "done" : "idle";
+        draw();
+        giveBack();
+        return;
+      }
       if (got) { live.lastWordAt = voiceTimes.last || 0; await send(got.text, got.first); return; }
       const b64 = await new Promise((res) => {
         const fr = new FileReader();
@@ -859,7 +920,7 @@ const stopRec = () => { wantRec = false; if (rec && rec.state === "recording") r
 
 /* ------------------------------------------------------------------ controls and keys */
 $("#mode").addEventListener("click", () => openMenu(menu.hidden));
-mic.addEventListener("click", () => (rec ? stopRec() : startRec()));
+mic.addEventListener("click", () => { if (ear) ear.stop(); else if (rec) stopRec(); else startRec(true); });
 $("#stop").addEventListener("click", stop);
 $("#close").addEventListener("click", () => {
   const api = window.pywebview && window.pywebview.api;
@@ -915,6 +976,7 @@ window.addEventListener("pywebviewready", fitWindow);
   connect();
   const ls = await api("/api/live/state?bar=1");
   applyState(ls);
+  if (ls && ls.privacy_seen) live.privacy = { seen: true };
   // opened by the hold-to-talk key: it is still held, so the bar listens at once (#1554)
   if (ls && ls.talk) startRec();
   // the first time: what Live sends and keeps, before anything is said (#1559)

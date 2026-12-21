@@ -512,6 +512,9 @@ class Agent:
         # The next turn's first reply when it is already known (one assistant message, used once): a click the words
         # fully say, or the step the live voice model chose while it listened (alice/app/live_voice.py).
         self.first: dict[str, Any] | None = None
+        # The live model that takes this turn's steps in the chat model's place, for one turn (#1590,
+        # alice/voice/one_model_bar.py). When it fails or gives the job back, the chat model goes on in the same turn.
+        self.pilot: Any = None
         # Session statistics (panels in the status bar): turns, steps, model and tool time, time to first word, tokens.
         self.stats: dict[str, float] = {"turns": 0, "steps": 0, "llm_s": 0.0, "tool_s": 0.0, "ttft_s": 0.0,
                                         "ttft_n": 0, "gen_s": 0.0, "gen_tokens": 0, "input": 0, "cached": 0, "written": 0,
@@ -905,6 +908,7 @@ class Agent:
             final = self._run_turn(user_text, max_steps, images, recall)
         finally:
             self.first = None  # a turn that ended before using it must not hand it to the next one
+            self._drop_pilot()
             self._last_turn_role = self.role  # so the next turn's routing can stay on the model with the warm cache
             self.role = old_role
         if not self._turn_blocked and not self._turn_error:
@@ -1158,8 +1162,9 @@ class Agent:
                     continue
                 specs = self._specs()
                 self._cache_before(specs)
+                ask = self.router.chat if self.pilot is None or hidden else self._ask_pilot
                 try:
-                    res = self._interruptible(self.router.chat, self.role, list(self.messages), tools=specs,
+                    res = self._interruptible(ask, self.role, list(self.messages), tools=specs,
                                               stream=sink if self.stream and not hidden and not held else None,
                                               cache=self._cache_hint())
                 except AllProvidersFailed as e:
@@ -1400,6 +1405,30 @@ class Agent:
         self.ui.stream_start()
         self.ui.stream_end(text, "")
         return text
+
+    def _ask_pilot(self, role: str, messages: list[dict[str, Any]], **kw: Any) -> ChatResult:
+        """The live model's next step; the chat model's when it can't give one."""
+        pilot, stream = self.pilot, kw.get("stream")
+        try:
+            return pilot.chat(messages, stream=stream, cancel=self.cancel)
+        except Exception as e:  # noqa: BLE001 - whatever it was, the turn goes on
+            if self.cancel.is_set():
+                raise Cancelled from e
+            log.info("the live model left the turn (%s); the chat model goes on", e)
+        finally:
+            words = pilot.take_words()
+            if words:  # said while ALICE worked: before the answer to it
+                self.messages.append({"role": "user", "content": f"{STEER_HEAD}\n{words}", "_steer": True,
+                                      "_display": words})
+        self._drop_pilot()
+        if stream is not None:
+            stream.on_reset()  # half a sentence of the live model's
+        return self.router.chat(role, list(self.messages), **kw)
+
+    def _drop_pilot(self) -> None:
+        pilot, self.pilot = self.pilot, None
+        if pilot is not None:
+            pilot.leave()
 
     def step_limit(self) -> int:
         """Tool steps this turn may take. The setting is read again at every turn, from config.toml on disk too: a

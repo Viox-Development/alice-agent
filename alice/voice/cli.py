@@ -551,6 +551,7 @@ def _enroll(cfg, argv) -> int:
 
 def _run(cfg, argv) -> int:
     from alice.voice.assistant import VoiceAssistant, build_voice_agent, live_text_options, make_live, voice_log
+    from alice.voice.one_model import with_one_model
     from alice.voice.social import SocialWatch
     from alice.voice.speaker_id import SpeakerGate
     from alice.voice.audio import mic_available
@@ -570,7 +571,8 @@ def _run(cfg, argv) -> int:
     va = VoiceAssistant(agent, speaker, make_stt(cfg), ptt_key=a.ptt or v.get("ptt_key", ""),
                         wake_model=v.get("wake_model", ""), wake_phrase=not a.no_wake and v.get("wake_phrase", True),
                         barge_in=v.get("barge_in", True), follow_up=float(v.get("follow_up", 5)),
-                        emit=lambda s: console.print(f"[dim]  {escape(s)}[/]"), live=make_live(cfg, agent),
+                        emit=lambda s: console.print(f"[dim]  {escape(s)}[/]"), 
+                        live=with_one_model(cfg, agent, make_live(cfg, agent), voice_log),
                         end_silence=float(v.get("end_silence", 0.5)), **live_text_options(v),
                         speaker_gate=SpeakerGate.load(cfg, log=voice_log), social=SocialWatch(cfg, log=voice_log).reason)
     keys = _("push-to-talk: {key}", key=va.ptt_key) if va.ptt_key else ""

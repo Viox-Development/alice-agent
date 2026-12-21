@@ -94,7 +94,7 @@ def live_state(state: Any) -> dict[str, Any]:
         "keep_focus": keep_focus(cfg),
         "auto_stop": auto_stop(cfg),
         "confirm_each": _confirm_each(chat),  # ask before each step (#1560)
-        "privacy_seen": _privacy_seen(),  # the bar shows what it sends and keeps the first time (#1559)
+        "privacy_seen": _privacy_seen(cfg),  # the bar shows what it sends and keeps the first time (#1559)
         "talk": talking(),  # the talk key is down now (#1554): a bar that has just opened starts listening
         "stream": stream_on(cfg),  # start while the user is still talking (#1555)
         "talk_key": talk_key(cfg),
@@ -285,8 +285,9 @@ def partial(state: Any, data: bytes, filename: str) -> str:
     return text
 
 
-def log_first_action(ms: Any) -> None:
-    """One line in logs/voice-timing.log: from the user's last word to ALICE's first action in that turn."""
+def log_first_action(ms: Any, model: str = "") -> None:
+    """One line in logs/voice-timing.log: from the user's last word to ALICE's first action in that turn. It is also a
+    row of `alice voice latency`, which tells the turns of the one live model (`model`) from the others."""
     try:
         value = max(0, min(int(ms), 3_600_000))
     except (TypeError, ValueError):
@@ -300,6 +301,9 @@ def log_first_action(ms: Any) -> None:
             f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} source=live first_action_ms={value}\n")
     except OSError:
         pass
+    from alice.voice import latency
+
+    latency.record("bar", value / 1000, model=model)
 
 
 # ---------------------------------------------------------------------------------------------------- privacy
@@ -353,10 +357,21 @@ def privacy(state: Any) -> dict[str, Any]:
         "models": models,  # what gets your words and, unless a vision model reads them first, screenshots
         "vision": vision if vision and vision not in models else "",
         "voice": _direct_voice(state),  # the live voice model that hears you first; "" = none
+        "one_model": one_model_info(cfg),  # the one live model that hears you and watches the screen (#1590)
         "speech": _speech_to_text(cfg),  # what gets your voice when you talk ("local": Whisper on this computer)
-        "seen": bool(_privacy_seen()),
+        "seen": _privacy_seen(cfg),
         "permissions": perms,
     }
+
+
+def one_model_info(cfg: Any) -> dict[str, Any]:
+    """[live] one_model as the bar and Settings say it: on, its key there, who gets the screen, and which model."""
+    from alice.voice import live_models, one_model
+
+    key = one_model.has_key(cfg)
+    if key:
+        live_models.refresh(cfg)
+    return {"on": one_model.enabled(cfg), "key": key, "provider": one_model.PROVIDER, "model": live_models.models(cfg)[0]}
 
 
 def _direct_voice(state: Any) -> str:
@@ -367,17 +382,22 @@ def _direct_voice(state: Any) -> str:
         return ""
 
 
-def _privacy_seen() -> bool:
+def _privacy_seen(cfg: Any = None) -> bool:
+    """Read, as it is now: with the one live model on, the screen goes out continuously, which is news to someone who
+    read the panel before turning it on."""
     from alice import session as sess
+    from alice.voice import one_model
 
-    return bool((sess.load_meta().get(sess.LIVE_SID) or {}).get("privacy_seen"))
+    meta = sess.load_meta().get(sess.LIVE_SID) or {}
+    return bool(meta.get("privacy_seen") and (meta.get("privacy_seen_one_model") or not one_model.ready(cfg)))
 
 
-def privacy_seen() -> None:
+def privacy_seen(cfg: Any = None) -> None:
     """The user read the panel once: the bar no longer opens it by itself."""
     from alice import session as sess
+    from alice.voice import one_model
 
-    sess.set_meta(sess.LIVE_SID, privacy_seen=True)
+    sess.set_meta(sess.LIVE_SID, privacy_seen=True, **({"privacy_seen_one_model": True} if one_model.ready(cfg) else {}))
 
 
 class LiveModeError(ValueError):

@@ -31,6 +31,26 @@ the sidebar.
   microphone button or **Stop listening after a pause**.
   The bar's microphone is separate from voice mode ("Hey Alice", Gemini Live), where the voice service itself decides
   when you have finished.
+- **One live model does it all** (`[live] one_model`, off by default; Settings → ALICE → Computer control): with a Gemini
+  API key, one Google Gemini Live model hears you, watches the screen and clicks, in one stream, instead of recognition,
+  routing, screen reading and clicking one after the other. It serves "Hey Alice" and this bar in **Drive**; Guide,
+  Preview, Background and typed requests stay as they are.
+  - One press of the microphone keeps it open (a ring round the button) until you press it again. Talk whenever you want,
+    also while ALICE works: she sends no input while you speak, goes on with the new wish, and "dur" or "stop" ends the
+    job. Holding Ctrl+Space or the talk key still sends one request, or a correction to the job that runs. With an
+    enrolled voice only yours counts. Ten minutes without a word close the microphone.
+  - The screen goes to Google, up to one picture a second (the service's limit, so she doesn't see motion), only when
+    something changed, and right after each step. After 15 seconds of quiet neither sound nor pictures go out until you
+    speak. Apps in `[safety] never_capture_apps` are black in them. On a free key Google may use what it gets to improve
+    its products. The panel **What ALICE Live sends and keeps** says all this once more after you turn it on.
+  - The model is the newest Gemini Live your key has that hears, sees and uses tools (now `gemini-live-1`; Settings shows
+    its name), and a newer one is taken up by itself; `one_model_name` fixes one. Google counts the sessions of the newest
+    on a free key (20 a day); after that Gemini 4 Live goes on.
+  - Work that is not about the screen (files, mail, code, long answers) goes to the chat model.
+  - The safety gate, "Ask before each step", Esc twice, Stop and taking the mouse work as always. If the live model can't
+    be reached, drops or hits a limit, the request goes the way it goes without it, and a step already made is never
+    made twice. Off means off from your next request on, for both, without a restart.
+  - `alice voice latency` shows both ways side by side ("one live model").
 - **Clicking what you see:** "ekrandaki videoya tıkla" or "click the second link", said or typed, clicks it on your
   screen right away, with no model asked when your words are enough (see
   [Architecture](architecture.md#two-systems)). If several things fit, ALICE asks which one.
