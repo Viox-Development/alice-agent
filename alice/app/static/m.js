@@ -269,7 +269,9 @@ const handlers = {
   status: (ev) => (S.sid && ev.session && ev.session !== S.sid ? refreshOwnState() : applyStatus(ev)),
   // /clear on another page (the computer) emptied the chat open here: empty it too.
   cleared: (ev) => { if (ev.sid && ev.sid === S.sid) showCleared(); loadSessions(); },
-  user: (ev) => { if (S.chatBuilt) addUser(ev.text, ev.images); },
+  user: (ev) => { if (S.chatBuilt) { addUser(ev.text, ev.images); if (ev.rid) wvMarkReceipt(ev.rid, ev.receipt, ev.text); } },
+  // a message sent while ALICE works: queued, delivered, read or not delivered (#1397)
+  receipt: (ev) => { if (S.chatBuilt) wvMarkReceipt(ev.mid, ev.state); },
   busy: (ev) => { S.busy = !!ev.value; updateComposer(); if (!S.busy) { finishSteps(); loadSessions(); } else showTyping(true); },
   stream_start: () => { S.cur = null; },
   // The reply's first words are drawn at once; after that, many deltas share one draw per frame (renderCur).
@@ -775,7 +777,10 @@ function renderHistoryBatch(items) {
 
   const slice = items.slice(-historyRenderCount);
   for (const it of slice) {
-    if (it.type === "user") { closeSteps(); addUser(it.text, it.images); if (it.reactions) showReactions($("#msgs").lastElementChild, it.reactions); }
+    if (it.type === "user") {
+      closeSteps(); addUser(it.text, it.images); if (it.reactions) showReactions($("#msgs").lastElementChild, it.reactions);
+      if (it.rids) wvMarkReceipt(it.rids, it.receipt, it.text);
+    }
     else if (it.type === "assistant") { closeSteps(); if (it.text) addNode(el("div", "a")).innerHTML = md(it.text); }
     else if (it.type === "tool") { stepStart(null, it.name, it.summary); stepEnd(null, it.name, it.is_error); }
     else if (it.type === "info" && (it.level === "err" || it.level === "warn")) addNode(el("div", "note " + it.level, it.text));

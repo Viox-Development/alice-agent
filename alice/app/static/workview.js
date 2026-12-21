@@ -298,7 +298,40 @@ function wvResumeChoices(all, max = 12) {
   }
   return out.slice(0, max);
 }
+// The label under a message sent while ALICE works (#1397): each one only after its event really happened. queued: the
+// app holds it for the running turn; delivered: it went into the conversation the model is sent; read: a model answer
+// that included it came back; dropped: the work stopped before it was taken in. None of them means it was acted on.
+const WV_RECEIPTS = {
+  queued: () => _("Queued"),
+  delivered: () => _("Delivered"),
+  read: () => _("Read"),
+  dropped: () => _("Not delivered: the work stopped first"),
+};
+function wvReceiptText(state) { return WV_RECEIPTS[state] ? WV_RECEIPTS[state]() : ""; }
+// A receipt never goes back: a late "delivered" arriving after "read" leaves "read".
+const WV_RECEIPT_RANK = { queued: 1, delivered: 2, read: 3, dropped: 3 };
+function wvReceiptNext(now, next) { return (WV_RECEIPT_RANK[next] || 0) > (WV_RECEIPT_RANK[now] || 0) ? next : now; }
 /* pure:end */
+
+// Put or update the label on a message's bubble, on both screens: the bubble is found by its receipt id, or, for a
+// message just drawn, as the newest one with that text and no id yet (it takes the id then).
+function wvMarkReceipt(rids, state, text) {
+  const ids = (Array.isArray(rids) ? rids : [rids]).filter(Boolean).map(String);
+  if (!ids.length || !wvReceiptText(state)) return;
+  let row = null;
+  for (const id of ids) row = row || document.querySelector(`[data-rid~="${CSS.escape(id)}"]`);
+  if (!row && text !== undefined) {
+    const fresh = [...document.querySelectorAll(".turn-user, .u")].filter((r) => r.dataset.say === String(text) && !r.dataset.rid);
+    row = fresh[fresh.length - 1] || null;
+    if (row) row.dataset.rid = ids.join(" ");
+  }
+  if (!row) return;
+  let tag = row.querySelector(":scope > .wv-receipt");
+  if (!tag) { tag = document.createElement("span"); tag.className = "wv-receipt"; row.appendChild(tag); }
+  const st = wvReceiptNext(tag.dataset.state || "", state);
+  tag.dataset.state = st;
+  tag.textContent = wvReceiptText(st);
+}
 
 // The menu itself, the same on the desktop task page (side.js) and the phone's (dm-work.js): a pick pins the model on
 // the task's own chat, as its model menu would, then the task continues in that same chat: no second task (#1225).
