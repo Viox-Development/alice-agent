@@ -197,6 +197,8 @@ const window = { addEventListener: (n, f) => { on[n] = f; } };
 const document = { addEventListener: (_n, f) => { on.keydown = f; } };
 const toast = (t) => said.push(t), closeMenu = () => {}, toggleWide = () => {};
 const _ = (t, v) => v ? t.replace("{pct}", v.pct) : t;
+let ready;
+const winApi = () => window.pywebview ? window.pywebview.api : null, whenWinApi = (fn) => { ready = fn; };
 """ + zoom.group(0) + keys.group(1) + """
 });
 let kept = 0;
@@ -207,7 +209,7 @@ const wait = () => new Promise((r) => setTimeout(r, 0));
   on.wheel({ ctrlKey: true, deltaY: -1, timeStamp: 1000, preventDefault() { kept += 1; } });
   if (kept || said.length) throw new Error("a browser's own zoom was taken over");
   window.pywebview = { api: { zoom: (z) => { asked.push(z); setTimeout(() => zoomIs(z || 1.2, Boolean(z)), 0); return new Promise(() => {}); } } };
-  on.pywebviewready(); await wait();  // the choice from the last launch
+  ready(); await wait();  // the choice from the last launch
   press("+"); await wait(); press("-"); await wait(); press("-"); await wait();
   on.wheel({ ctrlKey: true, deltaY: -1, timeStamp: 2000, preventDefault() { kept += 1; } }); await wait();
   press("0"); await wait();

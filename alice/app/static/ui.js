@@ -1469,15 +1469,13 @@ try { if (localStorage.getItem("alice.wide") === "1") app.classList.add("wide");
 // menus, dialogs and width rules all go along, and it remembers the choice. In a browser it is the browser's own zoom.
 const ZOOM_MIN = 0.6, ZOOM_MAX = 2;
 let zoom = 1;
-const winZoom = () => window.pywebview && window.pywebview.api && window.pywebview.api.zoom;
+const winZoom = () => { const w = winApi(); return w && w.zoom; };
 function cleanZoom(val) {
   const z = Math.round(parseFloat(val) * 20) / 20;  // 0.05 steps: so 1.1 + 0.1 = 1.2000000000000002 doesn't pile up
   return Number.isFinite(z) ? Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z)) : 1;
 }
-// The window answers by calling zoomIs, not with a return value: on macOS pywebview hands those back through eval, which
-// the page's Content Security Policy doesn't allow, and the page would wait for ever.
-function setZoom(val) { window.pywebview.api.zoom(cleanZoom(val)); }
-function restoreZoom() { if (winZoom()) window.pywebview.api.zoom(0); }  // 0: the choice from the last launch
+// The window answers by calling zoomIs (window-api.js: a return value never arrives on macOS).
+function setZoom(val) { winApi().zoom(cleanZoom(val)); }
 function zoomIs(now, asked) {
   if (!now) { if (asked) toast(_("this window can't zoom")); return; }
   zoom = now;
@@ -1485,7 +1483,7 @@ function zoomIs(now, asked) {
   closeMenu();  // an open menu was placed for the old scale
   toast(_("Zoom {pct}%", { pct: Math.round(zoom * 100) }) + (zoom === 1 ? "" : _(" · Ctrl+0 to reset")));
 }
-if (winZoom()) restoreZoom(); else window.addEventListener("pywebviewready", restoreZoom);
+whenWinApi(() => { if (winZoom()) winApi().zoom(0); });  // 0: the choice from the last launch
 window.addEventListener("resize", closeMenu);  // an open menu was placed for the old size
 let wheelZoomAt = 0;
 window.addEventListener("wheel", (e) => {
