@@ -438,7 +438,7 @@ function fitWindow() {
     const menuH = menu.hidden ? 0 : menu.scrollHeight + 2;
     const need = Math.ceil(Math.max(PAD + BAR + PAD + (cardH ? cardH + PAD : 0), menuH ? BAR + PAD * 3 + menuH : 0));
     if (Math.abs(need - window.innerHeight) <= 1) { shapeWindow(); return; }
-    if (api && api.fit) { api.fit(need); return; }
+    if (api && api.fit) { api.fit(need, !menu.hidden); return; }
     if (document.documentElement.classList.contains("is-framed")) {
       // an app window of the browser (live.py launch without pywebview): grow it upwards, the bar stays put
       const grow = need - window.innerHeight;

@@ -150,6 +150,14 @@ def test_fit_grows_the_window_upwards_and_keeps_the_bar_in_place():
     api.fit(1)
     assert api.height == live.BAR_H
     assert api.fit("junk") is False
+    # the mode menu is taller than the card may be, and its first row was cut off
+    api.fit(10_000, True)
+    assert api.height == live.MENU_H > live.MAX_H
+    # with the bar high on the screen the window takes the room there is, and the bar does not move down
+    api.fit(1)
+    api.window.x, api.window.y = 640, 300
+    api.fit(10_000, True)
+    assert api.height == 300 + live.BAR_H and api.window.calls[-1] == ("move", 640, 0)
 
 
 def test_quick_bar_registers_the_live_shortcut(monkeypatch):

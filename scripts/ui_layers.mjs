@@ -5,8 +5,9 @@
 import { join } from "node:path";
 
 // "" when the element is open, inside the window, and nothing covers any part of it; otherwise what is wrong.
-export async function covered(page, sel) {
-  return page.evaluate((s) => {
+// round: a round button, looked at across its middle (its box's corners are not its own).
+export async function covered(page, sel, round = false) {
+  return page.evaluate(([s, mid]) => {
     const n = [...document.querySelectorAll(s)].find((x) => !x.hidden && x.getClientRects().length);
     if (!n) return "is not open";
     const r = n.getBoundingClientRect(), w = innerWidth, h = innerHeight;
@@ -15,13 +16,13 @@ export async function covered(page, sel) {
     const was = n.style.pointerEvents;
     n.style.pointerEvents = "auto";  // a toast lets the pointer through; what is asked here is what is painted on top
     let bad = "";
-    for (const fx of [.08, .5, .92]) for (const fy of [.1, .3, .5, .7, .9]) {
+    for (const fx of mid ? [.3, .5, .7] : [.08, .5, .92]) for (const fy of mid ? [.3, .5, .7] : [.1, .3, .5, .7, .9]) {
       const at = document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy);
       if (!bad && (!at || !n.contains(at))) bad = `is behind ${at ? at.id || String(at.className).slice(0, 60) || at.tagName : "nothing"} at ${fx},${fy}`;
     }
     n.style.pointerEvents = was;
     return bad;
-  }, sel);
+  }, [sel, round]);
 }
 
 const PHONE_UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";
@@ -31,6 +32,7 @@ export async function layerChecks({ browser, base, token, bundle, out, errors, s
   for (const [w, h] of [[1440, 900], [820, 560]]) {  // an ordinary window, and the smallest the app allows (window.py)
     try { await desktopLayers({ browser, base, token, out, errors, setTheme, w, h }); } catch (e) { errors.push(`layers ${w}x${h}: ${line(e)}`); }
   }
+  try { await liveLayers({ browser, base, token, out, errors }); } catch (e) { errors.push(`live layers: ${line(e)}`); }
   try { await phoneLayers({ browser, base, token, bundle, out, errors }); } catch (e) { errors.push(`phone layers: ${line(e)}`); }
 }
 
@@ -70,7 +72,7 @@ async function desktopLayers({ browser, base, token, out, errors, w, h }) {
   await clear();
 
   // 1. the menu, from an anchor in every corner and in the middle, short and longer than the window
-  const spots = await page.evaluate(() => {
+  const spots = () => page.evaluate(() => {
     const bad = [];
     for (const n of [3, 60]) for (const [name, x, y] of [["top left", 8, 8], ["top right", innerWidth - 48, 8], ["middle", innerWidth / 2, innerHeight / 2], ["bottom left", 8, innerHeight - 36], ["bottom right", innerWidth - 48, innerHeight - 36]])
       for (const align of ["left", "right"]) for (const below of [true, false]) {
@@ -87,7 +89,13 @@ async function desktopLayers({ browser, base, token, out, errors, w, h }) {
       }
     return bad;
   });
-  for (const s of spots) errors.push(`${at}: the menu with ${s}`);
+  for (const s of await spots()) errors.push(`${at}: the menu with ${s}`);
+  // the same with the interface zoomed (Ctrl +)
+  await page.evaluate(() => setZoom(1.3));
+  for (const s of await spots()) errors.push(`${at}, zoomed: the menu with ${s}`);
+  await check("zoomed: Settings", () => showSettings("general"), "#setDlg");
+  await check("zoomed: the project dialog", () => { projectDialog(null); }, "#dialog");
+  await page.evaluate(() => setZoom(1));
 
   // 2. the buttons that open one, wherever they show
   for (const id of ["#railFilter", "#railMore", "#accountBtn", "#pillModel", "#pillThink", "#pillMode", "#composerMore", "#sessions .d-row-more", "#newProject"]) {
@@ -113,7 +121,8 @@ async function desktopLayers({ browser, base, token, out, errors, w, h }) {
 
   // 3. what opens while typing
   for (const t of ["/", "@"]) await check(`the list for ${t}`, async (p) => { await p.fill("#input", t); await p.waitForTimeout(500); }, "#popup", `popup ${t === "/" ? "commands" : "files"}`);
-  await check("the companion's menu", async (p) => { await p.waitForSelector(".buddy:not([hidden]) .bd-more", { timeout: 4000 }); await p.click(".buddy .bd-more", { force: true }); }, ".buddy .bd-menu", "companion menu");
+  await check("the companion", async (p) => { await p.waitForSelector(".buddy:not([hidden])", { timeout: 4000 }); }, ".buddy .bd-art");
+  await check("the companion's menu", async (p) => { await p.waitForSelector(".buddy:not([hidden]) .bd-more", { timeout: 4000 }); await p.evaluate(() => document.querySelector(".buddy .bd-more").click()); }, ".buddy .bd-menu", "companion menu");
   await page.evaluate(() => document.body.click());
 
   // 4. every dialog, then a toast and a menu over it
@@ -207,6 +216,27 @@ async function desktopLayers({ browser, base, token, out, errors, w, h }) {
   await ctx.close();
 }
 
+// ALICE Live's bar is a window of its own (alice/app/live.py): its menu fits it when the window has grown for it, and
+// scrolls when it could not.
+async function liveLayers({ browser, base, token, out, errors }) {
+  for (const h of [640, 460, 320]) {
+    const ctx = await browser.newContext({ viewport: { width: 640, height: h }, reducedMotion: "reduce", bypassCSP: true });
+    const page = await ctx.newPage();
+    page.on("pageerror", (e) => errors.push(`live layers ${h}: ${e.message}`));
+    await page.goto(`${base}/live?t=${token}&win=1`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => window.LIVE && document.readyState === "complete", null, { timeout: 30000 });
+    await page.waitForTimeout(600);
+    await page.click("#mode", { timeout: 4000 });
+    await page.waitForTimeout(250);
+    const bad = await covered(page, "#menu");
+    if (bad) errors.push(`live layers ${h}: the mode menu ${bad}`);
+    const lost = await page.evaluate(() => { const m = document.querySelector("#menu"); return m.scrollHeight > m.clientHeight + 1 && innerHeight >= 640 ? `needs ${m.scrollHeight}px and has ${m.clientHeight}px` : ""; });
+    if (lost) errors.push(`live layers ${h}: the mode menu ${lost}`);
+    await page.screenshot({ path: join(out, `layers-live-${h}-menu.jpg`), type: "jpeg", quality: 80 });
+    await ctx.close();
+  }
+}
+
 async function phoneLayers({ browser, base, token, bundle, out, errors }) {
   for (const [w, h] of [[390, 844], [360, 640]]) {
     const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, reducedMotion: "reduce", bypassCSP: true, userAgent: PHONE_UA });
@@ -251,7 +281,7 @@ async function phoneLayers({ browser, base, token, bundle, out, errors }) {
       await check(`${tab}: a toast`, say, "#toast");
       await check(`${tab}: the offline line`, off, "#offline", true, true);
       for (const id of ["#drawerBtn", "#dmTabs"]) {  // it does not cover the header, and the tab bar is still whole
-        const bad = await page.evaluate((s) => { const n = document.querySelector(s); return !n || !n.getClientRects().length; }, id) ? "" : await covered(page, id);
+        const bad = await page.evaluate((s) => { const n = document.querySelector(s); return !n || !n.getClientRects().length; }, id) ? "" : await covered(page, id, true);
         if (bad) errors.push(`${at}: ${tab}: with the offline line, ${id} ${bad}`);
       }
       await clear();

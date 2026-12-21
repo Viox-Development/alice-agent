@@ -102,6 +102,13 @@
     more.addEventListener("click", menu);
     B.box.append(say, art, el("div", "bd-info"), more);
     wrap.appendChild(B.box);
+    // It hangs beside the composer where the chat column has the room for it, and sits above it otherwise: the window's
+    // width alone doesn't say, the side pane takes its share and cut it off.
+    let col = wrap.parentElement;
+    while (col && col !== document.body && getComputedStyle(col).overflowX === "visible") col = col.parentElement;
+    const place = () => B.box.classList.toggle("above", col.getBoundingClientRect().right - wrap.getBoundingClientRect().right < 18 + 132 + 6);
+    place();
+    if (window.ResizeObserver) { const ro = new ResizeObserver(place); ro.observe(col); ro.observe(wrap); }
     document.addEventListener("click", () => { const m = B.box.querySelector(".bd-menu"); if (m) m.remove(); });
     refresh();
     setInterval(refresh, 20000);

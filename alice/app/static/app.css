@@ -2003,12 +2003,11 @@ details > summary::marker { color: var(--faint); }
 .buddy .bd-heart { position: absolute; left: 40px; top: 0; color: var(--err); font-size: 16px; pointer-events: none; animation: bd-up 1.2s ease-out forwards; }
 @keyframes bd-up { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-34px); } }
 @keyframes bd-pop { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-@media (max-width: 1180px) {
-  .buddy { left: auto; right: 6px; bottom: calc(100% + 6px); width: auto; }
-  .buddy .bd-info { display: none; }
-  .buddy .bd-art { font-size: 10px; opacity: .85; }
-  .buddy .bd-say { left: auto; right: 0; }{
-}}
+/* no room beside the composer (a narrow window, or the side pane open): it sits above the composer's end (buddy.js) */
+.buddy.above { left: auto; right: 6px; bottom: calc(100% + 6px); width: auto; }
+.buddy.above .bd-info { display: none; }
+.buddy.above .bd-art { font-size: 10px; opacity: .85; }
+.buddy.above .bd-say { left: auto; right: 0; }
 
 /* /btw side question card: not part of the conversation */
 .btw-card { margin: 10px 0; padding: 10px 14px; border: 1px dashed var(--line-strong); border-radius: var(--r-md); background: var(--panel); font-size: var(--t-sm); }

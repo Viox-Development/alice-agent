@@ -1495,7 +1495,9 @@ function applyZoom() {
 }
 applyZoom();
 window.addEventListener("resize", () => { applyZoom(); closeMenu(); });  // an open menu was placed for the old size
-function uiZoom() { return zoom; }
+// How much larger the layer is drawn than laid out, read from the screen: the choice alone put menus in the wrong place
+// whenever the layer wasn't really scaled by it.
+function uiZoom() { const n = $("#zoomLayer"); return (n.offsetWidth && n.getBoundingClientRect().width / n.offsetWidth) || 1; }
 
 function setZoom(val) {
   const want = cleanZoom(val), limit = zoomLimit();

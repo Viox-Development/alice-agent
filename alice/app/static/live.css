@@ -207,7 +207,8 @@ button { font: inherit; }
 .lv-plan .at-i { width: 13px; height: 13px; fill: currentColor; stroke: none; }
 
 /* ================================================================== the mode menu, over the card's place */
-.lv-menu { position: absolute; right: var(--at-s-2); bottom: calc(56px + var(--at-s-2) * 2); width: 340px; padding: 6px;
+.lv-menu { position: absolute; right: var(--at-s-2); bottom: calc(56px + var(--at-s-2) * 2); width: 340px; padding: 6px; box-sizing: border-box;
+  max-height: calc(100vh - 56px - var(--at-s-2) * 3); overflow-y: auto; /* a window that could not grow: it scrolls */
   border-radius: var(--at-r-xl); display: flex; flex-direction: column; gap: 2px; transform-origin: bottom right;
   animation: at-menu var(--at-fast) var(--at-ease) both; }
 .lv-opt { display: flex; align-items: center; gap: var(--at-s-3); width: 100%; padding: 8px 10px; border: 0; border-radius: var(--at-r-md);
