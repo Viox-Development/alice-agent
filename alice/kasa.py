@@ -102,6 +102,11 @@ def _env(session_id: str = "") -> dict[str, str]:
     # Beyin can read Claude Code's own transcripts (chat backfill) from CLAUDE_CONFIG_DIR. ALICE's vault must not
     # pick up the user's Claude Code chats, so it points at an empty folder of its own.
     env["CLAUDE_CONFIG_DIR"] = str(state_dir() / "no-claude-config")
+    # ALICE bundles the engine and ensure() installs that copy. Beyin's own release check looks up the newest upstream
+    # release and puts "Beyin X hazir ... beynimi guncelle" in front of the first message of a chat, in place of the
+    # companion notes (CI broke the day upstream 3.29.0 came out over the bundled 3.26.0). Updates come with ALICE.
+    env["BEYIN_UPDATES_OFF"] = "1"
+    env["BEYIN_V3_NO_SPAWN"] = "1"
     for key in ("CLAUDE_PROJECT_DIR", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ATTENDED"):
         env.pop(key, None)
     if session_id:

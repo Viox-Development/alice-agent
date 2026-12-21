@@ -42,7 +42,7 @@ categories:
       labels: [breaking]
   - type: "version-resolver"
     semver-increment: patch
-change-template: "- $TITLE (#$NUMBER, by @$AUTHOR)"
+change-template: "- $CHANGE_TITLE ($CHANGE_REFERENCE, by @$CHANGE_AUTHOR)"
 # Automated commit authors are left out of the thanks line.
 exclude-contributors: [dependabot, "dependabot[bot]", "github-actions[bot]", claude]
 # The header (.github/release-highlights.md, put in by the Release notes workflow, #1032) loses its trailing newlines
