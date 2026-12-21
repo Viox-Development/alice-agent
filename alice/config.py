@@ -571,6 +571,11 @@ hotkey = "<ctrl>+<alt>+a"
 region_hotkey = "<ctrl>+<alt>+s"
 clipboard_hotkey = "<ctrl>+<alt>+c"
 
+# ALICE Live: the bar that starts, shows and stops computer control (#1538); opened with this shortcut, the sidebar
+# or the phone. Needs the quick bar's shortcuts ([quick] enabled).
+[live]
+hotkey = "<ctrl>+<alt>+<space>"
+
 # Thinking and effort per role. Thinking: off | auto | on; effort: low | medium | high | xhigh | max. Write one
 # ("off", "medium") or both joined with "+" ("on+high", "off+low": on Claude effort still counts with thinking off);
 # "default" leaves it to the model. A lone effort keeps the model's own thinking mode (adaptive on Claude, off on a

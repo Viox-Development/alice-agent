@@ -1,0 +1,221 @@
+"""ALICE Live (#1538): the bar's mode, state, window and page."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from alice import feature_flags
+from alice.app import live
+from alice.modes import drive
+from alice.modes.policy import MODES, current_mode
+
+STATIC = Path(__file__).resolve().parents[1] / "alice" / "app" / "static"
+
+
+class Bus:
+    def __init__(self):
+        self.events = []
+
+    def publish(self, ev):
+        self.events.append(ev)
+
+
+def fake_state(cfg_data=None):
+    cfg = SimpleNamespace(data=cfg_data or {})
+    return SimpleNamespace(cfg=cfg, ctx=SimpleNamespace(state={}, config=cfg), agent=SimpleNamespace(busy=False),
+                           _queued=False, bus=Bus())
+
+
+def test_the_bar_offers_exactly_the_execution_modes():
+    assert set(live.LIVE_MODES) == set(MODES)
+
+
+def test_hotkey_defaults_and_follows_config():
+    assert live.hotkey(SimpleNamespace(data={})) == "<ctrl>+<alt>+<space>"
+    assert live.hotkey(SimpleNamespace(data={"live": {"hotkey": "<ctrl>+<shift>+l"}})) == "<ctrl>+<shift>+l"
+    assert live.hotkey(None) == live.DEFAULT_HOTKEY
+
+
+def test_state_reports_mode_and_what_may_be_chosen():
+    st = fake_state()
+    with feature_flags.override(background_mode=False):
+        snap = live.live_state(st)
+    assert snap["mode"] == "drive" and snap["allowed"]["guide"] and snap["allowed"]["dry_run"]
+    assert snap["allowed"]["background"] is False
+    assert snap["busy"] is False and snap["taken"] is False
+
+
+@pytest.mark.parametrize("mode", ["guide", "dry_run", "dry-run"])
+def test_switching_mode_sets_the_front_chat_and_tells_every_screen(mode):
+    st = fake_state()
+    snap = live.set_live_mode(st, mode)
+    assert current_mode(st.ctx) == mode.replace("-", "_") == snap["mode"]
+    assert st.bus.events[-1]["type"] == "live" and st.bus.events[-1]["mode"] == snap["mode"]
+
+
+def test_background_is_refused_until_it_is_turned_on():
+    st = fake_state()
+    with feature_flags.override(background_mode=False):
+        with pytest.raises(live.LiveModeError) as e:
+            live.set_live_mode(st, "background")
+    assert e.value.reason == "background_off" and current_mode(st.ctx) == "drive"
+    with feature_flags.override(background_mode=True):
+        assert live.set_live_mode(st, "background")["mode"] == "background"
+
+
+def test_drive_is_refused_when_turned_off_in_settings():
+    st = fake_state({"drive": {"allow_drive_mode": False}})
+    live.set_live_mode(st, "guide")
+    with pytest.raises(live.LiveModeError) as e:
+        live.set_live_mode(st, "drive")
+    assert e.value.reason == "drive_off" and current_mode(st.ctx) == "guide"
+
+
+def test_unknown_mode_is_refused():
+    with pytest.raises(live.LiveModeError):
+        live.set_live_mode(fake_state(), "turbo")
+
+
+def test_a_takeover_shows_in_the_state():
+    mon = drive.monitor
+    mon.reset()
+    try:
+        mon.taken_at, mon.why = 1.0, "the mouse moved"
+        snap = live.live_state(fake_state())
+        assert snap["taken"] is True and snap["why"] == "the mouse moved"
+    finally:
+        mon.reset()
+
+
+def test_window_sits_bottom_centre_and_never_off_screen():
+    x, y = live.window_position(1920, 1080)
+    assert x == (1920 - live.WIDTH) // 2 and y == 1080 - live.BOTTOM_GAP - live.BAR_H
+    assert live.window_position(300, 50) == (0, 0)
+
+
+def test_window_runs_python_with_the_module():
+    cmd = live.window_command("http://127.0.0.1:1/live?t=x", python="py")
+    assert cmd == ["py", "-m", "alice.app.live", "http://127.0.0.1:1/live?t=x"]
+
+
+def test_window_main_refuses_anything_but_the_local_server():
+    assert live.window_main("https://example.com/live") == 2
+
+
+def test_region_rects_are_clipped_and_malformed_ones_dropped():
+    rects = live.region_rects([[8, 300, 624, 56, 28], [-5, -5, 50, 50, 99], "x", [1, 2, 3], [0, 0, "a", 1, 1],
+                               [600, 0, 100, 10, 4]], 640, 372)
+    assert rects[0] == (8, 300, 624, 56, 28)
+    assert rects[1] == (0, 0, 50, 50, 25)  # radius no more than half the side
+    assert rects[2] == (600, 0, 40, 10, 4)  # cut at the window's edge
+    assert len(rects) == 3
+    assert live.region_rects("nope", 640, 72) == []
+
+
+class FakeWindow:
+    def __init__(self):
+        self.x, self.y, self.calls = 640, 936, []
+
+    def resize(self, w, h):
+        self.calls.append(("resize", w, h))
+
+    def move(self, x, y):
+        self.calls.append(("move", x, y))
+        self.x, self.y = x, y
+
+
+def test_fit_grows_the_window_upwards_and_keeps_the_bar_in_place():
+    api = live.WindowApi((1920, 1080))
+    api.window = FakeWindow()
+    assert api.fit(300)
+    assert api.window.calls == [("resize", live.WIDTH, 300), ("move", 640, 936 + live.BAR_H - 300)]
+    api.fit(10_000)
+    assert api.height == live.MAX_H
+    api.fit(1)
+    assert api.height == live.BAR_H
+    assert api.fit("junk") is False
+
+
+def test_quick_bar_registers_the_live_shortcut(monkeypatch):
+    from alice.app import quick
+
+    opened = []
+
+    class Srv:
+        httpd = SimpleNamespace(server_address=("127.0.0.1", 4321))
+
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            return self
+
+    monkeypatch.setattr("alice.app.server.AppServer", Srv)
+    monkeypatch.setattr(quick.QuickBar, "_write_url", lambda self: None)
+    state = SimpleNamespace(token="tok")
+    qb = quick.QuickBar(SimpleNamespace(data={"live": {"hotkey": "<ctrl>+<alt>+l"}}), state=state)
+    qb.live_launcher = opened.append
+    assert qb.hotkeys["live"] == "<ctrl>+<alt>+l"
+    qb.open_live()
+    assert opened == ["http://127.0.0.1:4321/live?t=tok"]
+
+
+# ---------------------------------------------------------------------------------------------- the page
+HTML = (STATIC / "live.html").read_text(encoding="utf-8")
+CSS = (STATIC / "live.css").read_text(encoding="utf-8")
+JS = (STATIC / "live.js").read_text(encoding="utf-8")
+
+
+def test_page_is_drawn_with_the_design_language():
+    assert HTML.index('href="/static/alice-ui.css"') < HTML.index('href="/static/atelier.css"') < HTML.index('href="/static/live.css"')
+    assert "duet-mode.js" in HTML  # light and dark follow the app's setting
+    # no colour of its own: every colour is a token, a tint or a mix of them
+    rules = re.sub(r"/\*.*?\*/", "", CSS, flags=re.S)
+    assert not re.findall(r"#[0-9a-fA-F]{3,8}\b", rules)
+    assert not re.findall(r"rgba?\(", rules)
+
+
+def test_page_has_the_bar_card_and_menu():
+    for part in ('id="bar"', 'id="card"', 'id="menu"', 'id="q"', 'id="mic"', 'id="stop"', 'id="mode"', 'id="ask"',
+                 'id="plan"', 'id="taken"', 'id="steps"', 'id="reply"'):
+        assert part in HTML, part
+    assert "pywebview-drag-region" in HTML  # the frameless window is moved by its bar
+
+
+def test_every_mode_has_a_tint_name_and_icon():
+    for mode in MODES:
+        key = mode if re.fullmatch(r"\w+", mode) else json.dumps(mode)
+        assert re.search(rf"\b{key}: \{{ tint: \"\w+\"", JS), mode
+        assert re.search(rf"\b{key}: '<", JS), mode
+
+
+def test_safety_gate_question_shows_in_the_bar_with_its_countdown():
+    assert 'ev.name === "safety_gate"' in JS and "startAsk(ev)" in JS
+    assert '/api/permission", { id, answer: ans }' in JS
+
+
+def test_esc_twice_stops_and_stop_calls_the_server():
+    assert '"/api/stop"' in JS and "now - lastEsc < 700" in JS
+
+
+def test_page_is_served_and_its_files_are_static():
+    from alice.app import server
+
+    assert server.STATIC_FILES["live.js"] == "text/javascript" and server.STATIC_FILES["live.css"] == "text/css"
+    src = Path(server.__file__).read_text(encoding="utf-8")
+    assert 'u.path == "/live"' in src and '_send_page("live.html"' in src
+    assert 'p == "/api/live/mode"' in src and 'u.path == "/api/live/state"' in src
+    # the sidebar's button may open a window on this computer only, never from the phone or the LAN
+    i = src.index('p == "/api/live/open"')
+    assert '"local only"' in src[i:i + 600]
+
+
+def test_sidebar_has_the_live_button():
+    index = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert index.count('id="liveBtn"') == 1
+    assert '$("#liveBtn").addEventListener("click", () => api("/api/live/open", {}))' in (STATIC / "pane.js").read_text(encoding="utf-8")

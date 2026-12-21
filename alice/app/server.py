@@ -51,7 +51,7 @@ STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa.css": "text/css", "g2plot.min.js": "text/javascript", "js-yaml.min.js": "text/javascript", "papaparse.min.js": "text/javascript", "projects.js": "text/javascript", "tasks.js": "text/javascript", "procs.js": "text/javascript", "ui.js": "text/javascript", "wizard.js": "text/javascript", "buddy.js": "text/javascript",
                 "main.js": "text/javascript", "cloud.js": "text/javascript", "app.css": "text/css", "duet.css": "text/css", "pane.js": "text/javascript", "duet-mode.js": "text/javascript", "duet.js": "text/javascript",
                 "marked.min.js": "text/javascript",
-                "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript",
+                "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript", "live.js": "text/javascript", "live.css": "text/css",
                 "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "dm.css": "text/css", "dm.js": "text/javascript", "dm-more.js": "text/javascript", "dm-more.css": "text/css", "dm-create.css": "text/css", "atelier.css": "text/css", "atelier.js": "text/javascript", "settings.css": "text/css", "settings.js": "text/javascript", "settings-alice.js": "text/javascript", "settings-auto.js": "text/javascript", "settings-connect.js": "text/javascript", "settings-system.js": "text/javascript", "dm-create.js": "text/javascript", "m-kasa.js": "text/javascript", "m-settings.js": "text/javascript", "m-settings.css": "text/css", "kb.js": "text/javascript", "i18n.js": "text/javascript",
                 "attach.js": "text/javascript", "backend.js": "text/javascript",
                 "workview.js": "text/javascript", "side.js": "text/javascript", "side.css": "text/css", "dm-work.js": "text/javascript", "dm-work.css": "text/css",
@@ -4671,6 +4671,11 @@ def make_handler(state: AppState):
                     return self._deny()
                 return self._send_page("quick.html", CSP.replace("img-src 'self' data:",
                                                                  "img-src 'self' data:; media-src 'self' blob:"))
+            if u.path == "/live":  # ALICE Live (#1538): the computer-control bar's own window
+                if not self._token_ok(q):
+                    return self._deny()
+                return self._send_page("live.html", CSP.replace("img-src 'self' data:",
+                                                                "img-src 'self' data:; media-src 'self' blob:"))
             if u.path == "/m":  # mobile web app
                 if not self._token_ok(q):
                     return self._deny()
@@ -4714,6 +4719,10 @@ def make_handler(state: AppState):
             if u.path == "/api/quick/pending":
                 pending, state.quick_pending = state.quick_pending, None
                 return self._json(pending or {})
+            if u.path == "/api/live/state":
+                from alice.app import live
+
+                return self._json({"ok": True, **live.live_state(state)})
             if u.path == "/api/state":  # sid: the chat the page shows (the phone's); none: the computer's front chat
                 return self._json(state.status((q.get("sid") or [""])[0]))
             if u.path == "/api/remote/status":
@@ -5415,6 +5424,21 @@ def make_handler(state: AppState):
                         return self._json({"ok": False, "error": str(e)}, 400)
                     team = state._teams().get(pid)
                     return self._json({"ok": True, "note": note, "team": team.snapshot() if team else None})
+                if p == "/api/live/mode":  # ALICE Live: the front chat's execution mode (#1538)
+                    from alice.app import live
+
+                    try:
+                        return self._json({"ok": True, **live.set_live_mode(state, str(d.get("mode") or ""))})
+                    except live.LiveModeError as e:
+                        return self._json({"ok": False, "error": e.reason, **live.live_state(state)}, 400)
+                if p == "/api/live/open":  # the sidebar's Live button: the bar's window on this computer
+                    from alice.app import live
+
+                    if str(self.client_address[0]) not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+                        return self._json({"ok": False, "error": "local only"}, 403)  # never a window from the LAN
+                    port = self.server.server_address[1]
+                    live.launch(f"http://127.0.0.1:{port}/live?t={state.token}")
+                    return self._json({"ok": True})
                 if p == "/api/mode":
                     mode = d.get("mode")
                     if mode not in MODES:

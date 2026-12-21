@@ -368,6 +368,70 @@ async function desktopAccountUpload() {
   } catch (e) { errors.push(`desktop wizard: ${e.message}`); }
   await ctx.close();
 }
+// ALICE Live (#1538): the computer-control bar in its own window, over a stand-in desktop, light and dark. Each state is
+// drawn through the page's own event handlers (window.LIVE), as the event stream would draw it.
+const LIVE_SCENES = {
+  idle: [],
+  menu: [["menu"]],
+  acting: [["user"], ["busy", true], ["tool", "t1", "Opened Mail"], ["end", "t1"], ["tool", "t2", "Clicked New message"], ["end", "t2"],
+    ["tool", "t3", "Typing the address: selin@example.com"]],
+  asking: [["user"], ["busy", true], ["tool", "t1", "Wrote the message"], ["end", "t1"], ["tool", "t2", "Pressing Send"],
+    ["ask", "Click Send in Mail: the message goes to selin@example.com"]],
+  taken: [["user"], ["busy", true], ["tool", "t1", "Opened Settings"], ["end", "t1"], ["tool", "t2", "Scrolling to Display"],
+    ["taken"], ["busy", false]],
+  preview: [["mode", "dry_run"], ["user"], ["busy", true], ["tool", "t1", "Planning the steps"],
+    ["plan", "Open Spotify\nSearch for \"lofi\"\nPlay the first playlist"], ["busy", false]],
+  done: [["user"], ["busy", true], ["tool", "t1", "Opened the Downloads folder"], ["end", "t1"], ["tool", "t2", "Sorted the files by date"],
+    ["end", "t2"], ["reply", "Your three newest downloads are **report.pdf**, **photo.jpg** and **setup.exe**."], ["busy", false]],
+  background: [["mode", "background"], ["user"], ["busy", true], ["tool", "t1", "Renaming 24 photos in Pictures\\Trip"]],
+  listening: [["listen"]],
+};
+async function liveShots() {
+  const ctx = await browser.newContext({ viewport: { width: 640, height: 460 }, deviceScaleFactor: 1.5, reducedMotion: "reduce", bypassCSP: true });
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => errors.push(`live: ${e.message}`));
+  page.on("console", (m) => { if (m.type() === "error") errors.push(`live console: ${m.text()}`); });
+  await page.goto(`${base}/live?t=${token}&win=1`, { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => window.LIVE && document.readyState === "complete", null, { timeout: 30000 });
+  await page.waitForTimeout(800);
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    for (const [name, steps] of Object.entries(LIVE_SCENES)) {
+      try {
+        await page.evaluate(([th, steps]) => {
+          // a stand-in desktop behind the transparent window: a wallpaper and a window, to see the bar over them
+          document.documentElement.style.background = th === "dark"
+            ? "radial-gradient(60% 80% at 20% 10%, #3b4a6b, transparent), linear-gradient(160deg, #1c2233, #2d2238 60%, #3a2b26)"
+            : "radial-gradient(60% 80% at 20% 10%, #b9cdf0, transparent), linear-gradient(160deg, #d9e4f5, #ecd9e6 60%, #f4e1cf)";
+          const { handlers: h, live: L, draw } = window.LIVE;
+          Object.assign(L, { mode: "drive", phase: "idle", busy: false, taken: false, steps: [], reply: "", replyErr: false,
+            ask: null, choice: null, plan: null, cardHidden: false, listening: false,
+            allowed: { drive: true, guide: true, dry_run: true, background: true } });
+          document.getElementById("menu").hidden = true;
+          document.documentElement.style.removeProperty("--lv-level");
+          for (const [k, a, b] of steps) {
+            if (k === "menu") document.getElementById("mode").click();
+            else if (k === "mode") L.mode = a;
+            else if (k === "user") h.user({});
+            else if (k === "busy") { L.busy = a; if (!a) { for (const s of L.steps) if (s.state === "now") s.state = "done"; if (L.phase !== "preview" && !L.taken) L.phase = "done"; } else if (L.phase === "idle") L.phase = "thinking"; }
+            else if (k === "tool") h.tool_start({ id: a, name: "computer", summary: b });
+            else if (k === "end") h.tool_end({ id: a, name: "computer", is_error: false });
+            else if (k === "ask") h.permission({ id: "p1", name: "safety_gate", summary: a, seconds: 10, pill: true });
+            else if (k === "taken") { L.taken = true; L.phase = "taken"; }
+            else if (k === "plan") h.tool_end({ id: "t1", name: "reflex", card: { kind: "next_step", recap: "Preview, nothing was done:\n" + a.split("\n").map((l, i) => `${i + 1}. ${l}`).join("\n"), options: ["Run live", "Cancel"] } });
+            else if (k === "reply") h.stream_end({ text: a });
+            else if (k === "listen") { L.listening = true; L.phase = "listening"; document.getElementById("live").style.setProperty("--lv-level", "0.6"); }
+            draw();
+          }
+          draw();
+        }, [theme, steps]);
+        await page.waitForTimeout(350);
+        await page.screenshot({ path: join(out, `live-${theme}-${name}.jpg`), type: "jpeg", quality: 82 });
+      } catch (e) { errors.push(`live ${theme} ${name}: ${e.message}`); }
+    }
+  }
+  await ctx.close();
+}
 async function wzLoadForShot(page) {
   await page.evaluate(async () => { await wzLoad(); openWizard(4); });
   await page.waitForTimeout(500);
@@ -375,6 +439,7 @@ async function wzLoadForShot(page) {
 
 try {
   const only = process.env.SHOTS_ONLY || "";  // "cloud": just the cloud pictures (a quick local run)
+  if (!only || only === "live") { try { await liveShots(); } catch (e) { errors.push(`live: ${e.message}`); } }
   if (!only) {
     try { await desktop(); } catch (e) { errors.push(`desktop: ${e.message}`); }
     try { await desktopAccountUpload(); } catch (e) { errors.push(`desktop account: ${e.message}`); }

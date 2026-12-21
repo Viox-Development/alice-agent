@@ -4,7 +4,7 @@
 
 Every setting of `~/.alice/config.toml` with its default and the comment that explains it, exactly as `alice init` writes it. How the file works is in [the configuration guide](../guide/config.md); `alice config get|set|list` changes it from the command line.
 
-Sections: [`[agent]`](#agent), [`[core]`](#core), [`[notify]`](#notify), [`[gmail]`](#gmail), [`[greeting]`](#greeting), [`[permissions]`](#permissions), [`[memory]`](#memory), [`[images]`](#images), [`[plugins]`](#plugins), [`[safety]`](#safety), [`[computer_use]`](#computer_use), [`[drive]`](#drive), [`[voice]`](#voice), [`[sims]`](#sims), [`[night]`](#night), [`[anticipate]`](#anticipate), [`[timeline]`](#timeline), [`[resources]`](#resources), [`[hud]`](#hud), [`[watch]`](#watch), [`[phone]`](#phone), [`[android]`](#android), [`[samsung_tv]`](#samsung_tv), [`[modem]`](#modem), [`[brief]`](#brief), [`[quick]`](#quick), [`[thinking]`](#thinking), [`[roles]`](#roles), [`[decider]`](#decider), [`[routing]`](#routing), [`[providers]`](#providers), [`[cliproxy]`](#cliproxy), [`[connect]`](#connect), [`[update]`](#update), [`[kairos]`](#kairos), [`[buddy]`](#buddy), [`[github]`](#github), [`[models]`](#models).
+Sections: [`[agent]`](#agent), [`[core]`](#core), [`[notify]`](#notify), [`[gmail]`](#gmail), [`[greeting]`](#greeting), [`[permissions]`](#permissions), [`[memory]`](#memory), [`[images]`](#images), [`[plugins]`](#plugins), [`[safety]`](#safety), [`[computer_use]`](#computer_use), [`[drive]`](#drive), [`[voice]`](#voice), [`[sims]`](#sims), [`[night]`](#night), [`[anticipate]`](#anticipate), [`[timeline]`](#timeline), [`[resources]`](#resources), [`[hud]`](#hud), [`[watch]`](#watch), [`[phone]`](#phone), [`[android]`](#android), [`[samsung_tv]`](#samsung_tv), [`[modem]`](#modem), [`[brief]`](#brief), [`[quick]`](#quick), [`[live]`](#live), [`[thinking]`](#thinking), [`[roles]`](#roles), [`[decider]`](#decider), [`[routing]`](#routing), [`[providers]`](#providers), [`[cliproxy]`](#cliproxy), [`[connect]`](#connect), [`[update]`](#update), [`[kairos]`](#kairos), [`[buddy]`](#buddy), [`[github]`](#github), [`[models]`](#models).
 
 ## File header
 
@@ -709,6 +709,17 @@ enabled = true
 hotkey = "<ctrl>+<alt>+a"
 region_hotkey = "<ctrl>+<alt>+s"
 clipboard_hotkey = "<ctrl>+<alt>+c"
+```
+
+## live
+
+Feature: [ALICE Live](../FEATURES.md#alice-live)
+
+```toml
+# ALICE Live: the bar that starts, shows and stops computer control (#1538); opened with this shortcut, the sidebar
+# or the phone. Needs the quick bar's shortcuts ([quick] enabled).
+[live]
+hotkey = "<ctrl>+<alt>+<space>"
 ```
 
 ## thinking

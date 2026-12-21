@@ -1,0 +1,155 @@
+/* ALICE Live (#1538): the computer-control bar. Drawn with ALICE Atelier's tokens (atelier.css, docs/DESIGN.md): the
+   capsule and the card are raised paper over whatever is on the screen, the mode is a tint carried by --k, things rise
+   in and stop. The only thing that repeats is the shimmer on the line that says what ALICE is doing. */
+@font-face { font-family: "Geist"; src: url("/static/Geist.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+
+/* the window is transparent where it can be (macOS); the page draws only the capsule, the card and the menu */
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+html.is-framed, html.is-framed body { background: var(--at-surface-2); }  /* an app window of the browser: no transparency */
+body { font-family: "Geist", var(--at-font); font-size: var(--at-fs-body); line-height: 1.4; color: var(--at-text);
+  -webkit-font-smoothing: antialiased; user-select: none; }
+button { font: inherit; }
+
+/* the mode's tint: Drive blue, Guide aqua, Preview yellow, Background violet (live.js sets data-tint on #live) */
+#live { position: fixed; inset: 0; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-end;
+  gap: var(--at-s-2); padding: var(--at-s-2); }
+
+/* raised paper over the desktop: a little of what is behind shows through where the window is transparent */
+.lv-glass { background: color-mix(in srgb, var(--at-raised) 92%, transparent); border: 1px solid var(--at-line);
+  box-shadow: var(--at-shadow); -webkit-backdrop-filter: blur(24px) saturate(1.5); backdrop-filter: blur(24px) saturate(1.5); }
+
+/* ================================================================== the bar */
+.lv-bar { position: relative; flex: none; display: flex; align-items: center; gap: var(--at-s-2); height: 56px;
+  box-sizing: border-box; padding: 0 var(--at-s-2) 0 10px; border-radius: var(--at-r-full); }
+
+/* ALICE herself: her picture in a ring of the mode's tint. While she listens the ring follows the voice's level
+   (--lv-level, 0..1, set from the microphone); while she works it turns solid. */
+.lv-orb { position: relative; width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 50%; }
+.lv-orb::before { content: ""; position: absolute; inset: 0; border-radius: 50%;
+  box-shadow: 0 0 0 calc(2px + var(--lv-level, 0) * 5px) color-mix(in srgb, var(--k) 38%, transparent);
+  transition: box-shadow var(--at-fast) ease; }
+.lv-orb > img { position: relative; width: 32px; height: 32px; border-radius: 50%; object-fit: cover; }
+#live:is([data-phase=thinking], [data-phase=acting]) .lv-orb::before { box-shadow: 0 0 0 2.5px var(--k); }
+#live[data-phase=listening] .lv-orb::before { box-shadow: 0 0 0 calc(2.5px + var(--lv-level, 0) * 6px) var(--k); }
+#live[data-phase=taken] .lv-orb { --k: var(--at-tint-green); }
+#live[data-phase=asking] .lv-orb { --k: var(--at-tint-orange); }
+
+/* the field, with what ALICE is doing on a small line above it */
+.lv-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 1px; }
+.lv-status { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--at-fs-tiny);
+  font-weight: 500; color: color-mix(in srgb, var(--k) 70%, var(--at-text)); }
+.lv-status[hidden] { display: none; }
+/* the shimmer: only while ALICE thinks or acts, the one moving part */
+#live:is([data-phase=thinking], [data-phase=acting]) .lv-status {
+  background: linear-gradient(100deg, color-mix(in srgb, var(--k) 70%, var(--at-text)) 35%, var(--at-text-2) 50%,
+    color-mix(in srgb, var(--k) 70%, var(--at-text)) 65%) 0 0 / 220% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: at-shine var(--at-shimmer) linear infinite; }
+.lv-input { width: 100%; min-width: 0; height: 24px; padding: 0; border: 0; outline: 0; background: none; color: var(--at-text);
+  font: inherit; font-size: var(--at-fs-row); user-select: text; }
+.lv-input::placeholder { color: var(--at-text-2); }
+
+/* the mode: a chip of its tint that opens the menu */
+.lv-mode { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 8px 0 9px; border: 0;
+  border-radius: var(--at-r-full); flex: none; cursor: pointer; white-space: nowrap;
+  background: color-mix(in srgb, var(--k) 16%, transparent); color: color-mix(in srgb, var(--k) 78%, var(--at-text));
+  font-size: var(--at-fs-small); font-weight: 500; transition: background-color var(--at-fast) ease; }
+.lv-mode:hover, .lv-mode[aria-expanded=true] { background: color-mix(in srgb, var(--k) 26%, transparent); }
+.lv-mode > .at-i { width: 15px; height: 15px; }
+.lv-mode > .lv-chev { width: 13px; height: 13px; opacity: .7; transition: transform var(--at-fast) var(--at-ease); }
+.lv-mode[aria-expanded=false] > .lv-chev { transform: rotate(180deg); }
+
+#mic[aria-pressed=true] { background: color-mix(in srgb, var(--at-red) 14%, transparent); color: var(--at-red); }
+.lv-stop { flex: none; }
+.lv-stop > .at-i { width: 13px; height: 13px; fill: currentColor; stroke: none; }
+.lv-ib-sm { width: 28px; height: 28px; }
+.lv-ib-sm > .at-i { width: 16px; height: 16px; }
+.at-ib { color: var(--at-text-2); }
+.at-ib:hover { color: var(--at-text); }
+
+/* ================================================================== the card above the bar */
+.lv-card { flex: 0 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--at-s-3);
+  padding: 12px 14px 14px; border-radius: var(--at-r-xl); user-select: text; scrollbar-width: thin; }
+.lv-card[hidden], .lv-menu[hidden] { display: none; }
+.lv-card:not([hidden]) { animation: at-sheet var(--at-base) var(--at-ease) both; }
+.lv-card-head { display: flex; align-items: center; gap: var(--at-s-2); min-height: 28px; margin-bottom: -4px; }
+.lv-card-t { flex: 1; min-width: 0; font-size: var(--at-fs-small); font-weight: 500; color: var(--at-text-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* a line of state: a tinted icon tile, a title and a grey line under it */
+.lv-note { display: flex; align-items: flex-start; gap: var(--at-s-3); padding: 10px 12px; border-radius: var(--at-r-lg);
+  background: color-mix(in srgb, var(--k) 10%, transparent); }
+.lv-note-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.lv-note-t > b { font-weight: 500; font-size: var(--at-fs-body); }
+.lv-note-t > small { font-size: var(--at-fs-small); color: var(--at-text-2); }
+
+/* the question ALICE waits on: the countdown ring, what she is about to do, Cancel and Confirm */
+.lv-ask { display: flex; align-items: center; gap: var(--at-s-3); padding: 10px 10px 10px 12px; border-radius: var(--at-r-lg);
+  background: color-mix(in srgb, var(--k) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k) 30%, transparent); }
+.lv-ask:not([hidden]) { animation: at-pop var(--at-base) var(--at-spring) both; }
+.lv-ring { position: relative; width: 36px; height: 36px; flex: none; display: grid; place-items: center; }
+.lv-ring > svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+.lv-ring circle { fill: none; stroke-width: 3; }
+.lv-ring-bg { stroke: color-mix(in srgb, var(--k) 22%, transparent); }
+.lv-ring-fg { stroke: var(--k); stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: var(--lv-gone, 0);
+  transition: stroke-dashoffset 1s linear; }  /* one second: the countdown's own tick, not a motion */
+.lv-ring > b { position: relative; font-size: var(--at-fs-tiny); font-weight: 600; font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--k) 80%, var(--at-text)); }
+.lv-ask-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.lv-ask-t > small { font-size: var(--at-fs-tiny); color: var(--at-text-2); }
+.lv-ask-t > b { font-weight: 500; font-size: var(--at-fs-body); overflow-wrap: anywhere; }
+.lv-ask-b { display: flex; gap: 6px; flex: none; }
+
+.lv-choice { display: flex; flex-direction: column; gap: var(--at-s-2); padding: 10px 12px; border-radius: var(--at-r-lg); background: var(--at-ghost); }
+.lv-choice-t { margin: 0; font-size: var(--at-fs-body); overflow-wrap: anywhere; }
+.lv-choice-b { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* the steps: done ones ticked, the one ALICE is on in her tint, the planned ones (Preview) numbered and grey */
+.lv-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.lv-steps:empty { display: none; }
+.lv-step { display: flex; align-items: center; gap: 10px; min-height: 30px; font-size: var(--at-fs-body); color: var(--at-text-2);
+  animation: at-rise var(--at-slow) var(--at-ease) both; }
+.lv-step-n { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--at-ghost);
+  font-size: var(--at-fs-tiny); font-weight: 500; font-variant-numeric: tabular-nums; color: var(--at-text-2); }
+.lv-step-n > .at-i { width: 13px; height: 13px; stroke-width: 2.4; }
+.lv-step-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lv-step[data-state=done] .lv-step-n { background: color-mix(in srgb, var(--at-tint-green) 18%, transparent); color: var(--at-green); }
+.lv-step[data-state=now] { color: var(--at-text); }
+.lv-step[data-state=now] .lv-step-n { background: color-mix(in srgb, var(--k) 20%, transparent); color: color-mix(in srgb, var(--k) 80%, var(--at-text));
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--k) 55%, transparent); }
+.lv-step[data-state=fail] .lv-step-n { background: color-mix(in srgb, var(--at-red) 14%, transparent); color: var(--at-red); }
+.lv-step[data-state=plan] { color: var(--at-text); }
+
+/* ALICE's answer: short, plain text and a little markdown */
+.lv-reply { font-size: var(--at-fs-body); line-height: 1.5; overflow-wrap: anywhere; }
+.lv-reply > :first-child { margin-top: 0; }
+.lv-reply > :last-child { margin-bottom: 0; }
+.lv-reply p { margin: 0 0 6px; }
+.lv-reply code { font-family: var(--at-font-mono); font-size: .92em; padding: 1px 4px; border-radius: 5px; background: var(--at-ghost); }
+.lv-reply pre { margin: 6px 0; padding: 8px 10px; border-radius: var(--at-r-xs); background: var(--at-ghost); overflow-x: auto; }
+.lv-reply pre code { padding: 0; background: none; }
+.lv-reply.is-err { color: var(--at-red); }
+
+.lv-plan { display: flex; justify-content: flex-end; gap: 6px; padding-top: 2px; }
+.lv-plan .at-i { width: 13px; height: 13px; fill: currentColor; stroke: none; }
+
+/* ================================================================== the mode menu, over the card's place */
+.lv-menu { position: absolute; right: var(--at-s-2); bottom: calc(56px + var(--at-s-2) * 2); width: 340px; padding: 6px;
+  border-radius: var(--at-r-xl); display: flex; flex-direction: column; gap: 2px; transform-origin: bottom right;
+  animation: at-menu var(--at-fast) var(--at-ease) both; }
+.lv-opt { display: flex; align-items: center; gap: var(--at-s-3); width: 100%; padding: 8px 10px; border: 0; border-radius: var(--at-r-md);
+  background: none; color: var(--at-text); text-align: start; cursor: pointer; transition: background-color var(--at-fast) ease; }
+.lv-opt:hover { background: var(--at-ghost); }
+.lv-opt[aria-checked=true] { background: color-mix(in srgb, var(--k) 10%, transparent); }
+.lv-opt:disabled { cursor: default; }
+.lv-opt:disabled .lv-opt-t > b, .lv-opt:disabled .at-ic { opacity: .5; }
+.lv-opt-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.lv-opt-t > b { font-weight: 500; font-size: var(--at-fs-body); }
+.lv-opt-t > small { font-size: var(--at-fs-tiny); line-height: 1.35; color: var(--at-text-2); }
+.lv-opt-k { width: 16px; height: 16px; flex: none; color: color-mix(in srgb, var(--k) 80%, var(--at-text)); visibility: hidden; }
+.lv-opt[aria-checked=true] .lv-opt-k { visibility: visible; }
+
+@media (prefers-reduced-motion: reduce) {
+  #live .lv-status { animation: none !important; background: none; color: color-mix(in srgb, var(--k) 70%, var(--at-text)); }
+  .lv-card, .lv-ask, .lv-step, .lv-menu { animation: none !important; }
+  .lv-ring-fg, .lv-orb::before, .lv-mode > .lv-chev { transition: none; }
+}

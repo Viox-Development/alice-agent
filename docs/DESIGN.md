@@ -88,7 +88,8 @@ Every class is prefixed `.at-`. Modifiers are `is-*` classes on the same element
 
 Every screen moves the way the phone's Create screen does: things arrive by rising a little and settling, small
 things pop with a slight overshoot, and then everything stays still. Motion says where something came from; it never
-loops and never makes anyone wait (a placeholder's shimmer is the only thing that repeats).
+loops and never makes anyone wait (a shimmer is the only thing that repeats: a placeholder's, and the line in ALICE
+Live that says what ALICE is doing while she works).
 
 **Lengths and curves.** Take them from the tokens, never write a duration in a screen's stylesheet.
 
@@ -100,6 +101,7 @@ loops and never makes anyone wait (a placeholder's shimmer is the only thing tha
 | `--at-out` | .18s | Anything leaving. Leaving is quicker than arriving. |
 | `--at-step` | 35ms | The gap between parts that follow one another. |
 | `--at-from` | 24px | Where a slide starts; set it to -24px on something that lives on the left. |
+| `--at-shimmer` | 1.2s | One pass of a shimmer: a placeholder (`.at-skel`), or ALICE Live's line saying what ALICE is doing. |
 | `--at-ease` | settle | Arriving and moving (Create's curve). |
 | `--at-spring` | overshoot | Small things that pop: a chip, a badge, a knob. |
 | `--at-ease-in` | accelerate | Leaving. |
@@ -183,6 +185,15 @@ they need on the phone and `m-settings.css` fits them in, so a page is written o
 * A field is an underline; Enter saves.
 * Colours come from the tokens only; check light, dark and a narrow window. CI takes screenshots of every page
   (`.github/workflows/ui-shots.yml`): look at them before merging a change to these screens.
+
+## ALICE Live
+
+The computer-control bar (`live.html`, `live.css`, #1538) sits over other programs, so it is raised paper: the
+`--at-raised` surface at 92% with a blur behind it, a hairline and `--at-shadow`, in a full-radius capsule with the
+card above it at `--at-r-xl`. Its tint is the mode's: Drive blue, Guide aqua, Preview yellow, Background violet;
+a question that waits for the user is orange, the user's own control green. ALICE's picture sits in a ring of the
+tint: solid while she works, following the voice's level while she listens. Nothing else moves but the shimmer on
+the line saying what she does.
 
 ## Writing a screen
 

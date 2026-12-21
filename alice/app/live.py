@@ -1,0 +1,249 @@
+"""ALICE Live (#1538): one small bar to start, watch and stop ALICE while she works on the computer.
+
+The bar is a capsule that stays on top of every window at the bottom of the screen: a field to type in (or the
+microphone to talk), the mode ALICE works in, and Stop. Above it a card opens when there is something to see: the
+steps ALICE is taking, her short answer, a question that waits for the user (the safety gate's confirmation,
+#1379) or the plan of a Preview with Run live / Cancel.
+
+The four modes are the execution modes of `alice.modes.policy` (#1366, #1374, #1375, #1510):
+
+- ``drive``: ALICE uses the real mouse and keyboard; the user takes over by moving the mouse;
+- ``guide``: ALICE only shows the steps on the screen and never acts;
+- ``dry_run`` (Preview): ALICE plans and shows the steps; nothing runs until the user presses Run live;
+- ``background``: ALICE works without taking the screen, the pointer or the focus (#1511); the bar only shows status.
+
+The mode is the front chat's (``ctx.state["execution_mode"]``), so what the bar sends runs under it and a chat the
+user opens elsewhere keeps its own. The page is static/live.html; it reads the same event stream as the other screens
+and asks `live_state` for what the stream doesn't carry (the mode, what is allowed, a takeover).
+
+The window: on Windows and macOS a frameless pywebview window that stays on top (`python -m alice.app.live URL`, its
+own process, so it never shares a GUI loop with the main window); on Windows its shape follows the capsule and the card
+(SetWindowRgn), on macOS the window is transparent. Elsewhere, or without pywebview, an Edge/Chrome app window.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import webbrowser
+from typing import Any
+
+from alice.config import alice_home
+
+LIVE_MODES = ("drive", "guide", "dry_run", "background")
+DEFAULT_HOTKEY = "<ctrl>+<alt>+<space>"
+
+# The window: the capsule is 56 px high with 8 px around it; the card above it grows the window up to MAX_H.
+WIDTH = 640
+BAR_H = 72
+MAX_H = 460
+BOTTOM_GAP = 72  # px between the bar and the bottom of the screen (above a taskbar or the Dock)
+
+
+def hotkey(cfg: Any) -> str:
+    """The shortcut that opens the bar ([live] hotkey)."""
+    data = getattr(cfg, "data", None) or {}
+    value = str((data.get("live", {}) or {}).get("hotkey", "") or "").strip()
+    return value or DEFAULT_HOTKEY
+
+
+def live_state(state: Any) -> dict[str, Any]:
+    """What the bar shows besides the event stream: the front chat's mode, which modes may be chosen now, and whether
+    the user has taken the mouse and keyboard back (#1375)."""
+    from alice import feature_flags
+    from alice.modes import drive
+    from alice.modes.policy import current_mode
+
+    cfg = getattr(state, "cfg", None)
+    mon = drive.monitor
+    try:
+        background = feature_flags.enabled("background_mode", cfg)
+    except Exception:  # noqa: BLE001 - an unreadable config: Background stays off, as by default
+        background = False
+    return {
+        "mode": current_mode(state.ctx),
+        "allowed": {"drive": drive.drive_allowed(cfg), "guide": True, "dry_run": True, "background": background},
+        "taken": bool(mon.taken),
+        "why": mon.why,
+        "busy": bool(state.agent.busy or getattr(state, "_queued", False)),
+        "hotkey": hotkey(cfg),
+    }
+
+
+class LiveModeError(ValueError):
+    """A mode the bar may not switch to now; `reason` says why (unknown, drive_off, background_off)."""
+
+    def __init__(self, reason: str):
+        self.reason = reason
+        super().__init__(reason)
+
+
+def set_live_mode(state: Any, mode: str) -> dict[str, Any]:
+    """Switch the front chat to `mode`. Drive needs [drive] allow_drive_mode, Background the background_mode switch
+    (Settings > Computer control): a mode that is off is refused, never switched to silently."""
+    from alice.modes.policy import set_mode
+
+    mode = str(mode or "").strip().lower().replace("-", "_")
+    if mode not in LIVE_MODES:
+        raise LiveModeError("unknown")
+    allowed = live_state(state)["allowed"]
+    if not allowed[mode]:
+        raise LiveModeError("drive_off" if mode == "drive" else "background_off")
+    set_mode(state.ctx, mode)
+    snap = live_state(state)
+    state.bus.publish({"type": "live", **snap})
+    return snap
+
+
+# ---------------------------------------------------------------------------------------------------- the window
+def window_position(screen_w: int, screen_h: int, height: int = BAR_H, width: int = WIDTH) -> tuple[int, int]:
+    """Bottom centre, BOTTOM_GAP above the screen's bottom edge; never off the top."""
+    x = max(0, (screen_w - width) // 2)
+    y = max(0, screen_h - BOTTOM_GAP - height)
+    return x, y
+
+
+def window_command(url: str, python: str | None = None) -> list[str]:
+    return [python or sys.executable, "-m", "alice.app.live", url]
+
+
+def has_webview() -> bool:
+    if sys.platform not in ("win32", "darwin"):
+        return False
+    import importlib.util
+
+    return importlib.util.find_spec("webview") is not None
+
+
+def launch(url: str) -> None:
+    """Open the bar: its own pywebview process where pywebview runs, otherwise an app window of Edge/Chrome."""
+    if has_webview():
+        subprocess.Popen(window_command(url), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
+    from alice.app.quick import screen_size
+    from alice.app.window import _browser_candidates
+
+    sw, sh = screen_size()
+    x, y = window_position(sw, sh, BAR_H + 40)  # the browser's title bar sits above the page
+    profile = alice_home() / "live-window"
+    for exe in _browser_candidates():
+        profile.mkdir(parents=True, exist_ok=True)
+        subprocess.Popen([exe, f"--app={url}", f"--window-size={WIDTH},{BAR_H + 40}", f"--window-position={x},{y}",
+                          f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
+    webbrowser.open(url)
+
+
+def region_rects(rects: Any, width: int, height: int) -> list[tuple[int, int, int, int, int]]:
+    """The page's shapes (x, y, w, h, radius in CSS px, from live.js) clipped to the window and made whole numbers;
+    anything malformed is dropped, so a bad message can't shape the window into nothing."""
+    out: list[tuple[int, int, int, int, int]] = []
+    for r in rects if isinstance(rects, list) else []:
+        if not isinstance(r, (list, tuple)) or len(r) != 5:
+            continue
+        try:
+            x, y, w, h, rad = (int(round(float(v))) for v in r)
+        except (TypeError, ValueError):
+            continue
+        x, y = max(0, x), max(0, y)
+        w, h = min(w, width - x), min(h, height - y)
+        if w > 0 and h > 0:
+            out.append((x, y, w, h, max(0, min(rad, w // 2, h // 2))))
+    return out[:4]
+
+
+def _shape_windows(hwnd: int, rects: list[tuple[int, int, int, int, int]], scale: float) -> None:
+    """Windows: cut the window to the capsule and the card (rounded rectangles), so nothing square shows around
+    them. pywebview can't make a window transparent there."""
+    import ctypes
+
+    gdi, user = ctypes.windll.gdi32, ctypes.windll.user32  # type: ignore[attr-defined]
+    region = None
+    for x, y, w, h, r in rects:
+        px = [int(round(v * scale)) for v in (x, y, x + w + 1, y + h + 1, 2 * r, 2 * r)]
+        part = gdi.CreateRoundRectRgn(*px)
+        if region is None:
+            region = part
+        else:
+            gdi.CombineRgn(region, region, part, 2)  # RGN_OR
+            gdi.DeleteObject(part)
+    if region is not None:
+        user.SetWindowRgn(hwnd, region, True)  # the system owns the region from here
+
+
+class WindowApi:
+    """What live.js may ask of its window: fit it to the page's shapes, hide it, move it while dragged."""
+
+    def __init__(self, screen: tuple[int, int]):
+        self.window: Any = None
+        self.screen = screen
+        self.height = BAR_H
+
+    def fit(self, height: Any) -> bool:
+        """Grow or shrink the window upwards to `height`: the bar stays where it is, the card opens above it."""
+        if self.window is None:
+            return False
+        try:
+            h = max(BAR_H, min(MAX_H, int(height)))
+        except (TypeError, ValueError):
+            return False
+        if h == self.height:
+            return True
+        x, y = int(getattr(self.window, "x", 0) or 0), int(getattr(self.window, "y", 0) or 0)
+        bottom = y + self.height
+        self.window.resize(WIDTH, h)
+        self.window.move(x, max(0, bottom - h))
+        self.height = h
+        return True
+
+    def shape(self, rects: Any) -> bool:
+        """Windows: cut the window to the shapes the page draws (live.js sends them once the window has its height)."""
+        if self.window is None or sys.platform != "win32":
+            return False
+        try:
+            hwnd = int(self.window.native.Handle.ToInt64())
+            _shape_windows(hwnd, region_rects(rects, WIDTH, self.height), ctypes_dpi_scale(hwnd))
+        except Exception:  # noqa: BLE001 - an unshaped window is square, never broken
+            return False
+        return True
+
+    def hide(self) -> bool:
+        if self.window is not None:
+            self.window.destroy()
+        return True
+
+
+def ctypes_dpi_scale(hwnd: int) -> float:
+    """The window's DPI scale on Windows (1.0 elsewhere or when unknown)."""
+    if sys.platform != "win32":
+        return 1.0
+    import ctypes
+
+    try:
+        return ctypes.windll.user32.GetDpiForWindow(hwnd) / 96.0  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001
+        return 1.0
+
+
+def window_main(url: str) -> int:
+    """The bar's own process: one frameless pywebview window, on top, bottom centre."""
+    if not url.startswith("http://127.0.0.1:"):
+        return 2  # only ALICE's own local server; the URL carries its token
+    import webview  # type: ignore[import-not-found]
+
+    from alice.app.quick import screen_size
+
+    sw, sh = screen_size()
+    api = WindowApi((sw, sh))
+    x, y = window_position(sw, sh)
+    win = webview.create_window("ALICE Live", url + "&win=1", js_api=api, width=WIDTH, height=BAR_H, x=x, y=y, resizable=False,
+                                frameless=True, easy_drag=False, on_top=True, transparent=sys.platform == "darwin",
+                                background_color="#000000" if sys.platform == "darwin" else "#FFFFFF")
+    api.window = win
+    webview.start()
+    return 0
+
+
+if __name__ == "__main__":  # python -m alice.app.live URL
+    sys.exit(window_main(sys.argv[1]) if len(sys.argv) > 1 else 2)

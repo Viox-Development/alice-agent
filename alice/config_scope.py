@@ -28,7 +28,7 @@ ACCOUNT_SECTIONS = frozenset({
 # Sections that stay on the machine they were set on.
 HOST_SECTIONS = frozenset({
     "core", "permissions", "plugins", "voice", "sims", "night", "anticipate", "timeline", "hud", "watch", "phone",
-    "android", "samsung_tv", "modem", "quick", "cliproxy", "update", "greeting", "kairos", "resources",
+    "android", "samsung_tv", "modem", "quick", "live", "cliproxy", "update", "greeting", "kairos", "resources",
     # the double-Esc kill switch (#1378) is about the keyboard of this machine
     "safety",
     # screen control rollout switches (#1383): a regression is about this machine's OS, so they are not synced

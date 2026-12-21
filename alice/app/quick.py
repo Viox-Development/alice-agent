@@ -135,14 +135,17 @@ class QuickBar:
 
         self.cfg = cfg
         q = cfg.data.get("quick", {})
+        from alice.app import live
+
         self.hotkeys = {"open": q.get("hotkey", "<ctrl>+<alt>+a"), "region": q.get("region_hotkey", "<ctrl>+<alt>+s"),
-                        "clipboard": q.get("clipboard_hotkey", "<ctrl>+<alt>+c")}
+                        "clipboard": q.get("clipboard_hotkey", "<ctrl>+<alt>+c"), "live": live.hotkey(cfg)}
         self.state = state or AppState(cfg, cwd or Path.home(), start_mode(cfg))
         self.server = AppServer(self.state, owns_state=state is None).start()
         self.last_open = 0.0
         self._listener = None
         self.hotkey_problem = ""
         self.launcher = self._launch
+        self.live_launcher = live.launch
         self._write_url()
 
     def _write_url(self) -> None:
@@ -172,6 +175,15 @@ class QuickBar:
         pending = {k: v for k, v in {"text": text, "image": image, "autosend": autosend, "listen": listen}.items() if v}
         self.state.quick_pending = pending or None
         self.launcher(self.url)
+
+    @property
+    def live_url(self) -> str:
+        port = self.server.httpd.server_address[1]
+        return f"http://127.0.0.1:{port}/live?t={self.state.token}"
+
+    def open_live(self) -> None:
+        """ALICE Live (#1538): the bar that starts, shows and stops computer control."""
+        self.live_launcher(self.live_url)
 
     def ask_region(self) -> None:
         try:
@@ -212,7 +224,7 @@ class QuickBar:
             return lambda: threading.Thread(target=fn, daemon=True).start()
 
         mapping = {self.hotkeys["open"]: bg(self.open), self.hotkeys["region"]: bg(self.ask_region),
-                   self.hotkeys["clipboard"]: bg(self.explain_clipboard)}
+                   self.hotkeys["clipboard"]: bg(self.explain_clipboard), self.hotkeys.get("live", ""): bg(self.open_live)}
         from alice.hotkeys import IS_WIN, PynputHotkeys, WinHotkeys
 
         hk = WinHotkeys(mapping) if IS_WIN else PynputHotkeys(mapping)
