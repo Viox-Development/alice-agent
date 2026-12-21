@@ -405,18 +405,20 @@ class OpenAICompatProvider:
         on_first: Callable[[], None] | None = None,
         on_tool: Callable[[str, int], None] | None = None,
         on_call: Callable[[dict[str, Any]], None] | None = None,
+        first_data: float | None = None,
     ) -> ChatResult:
         """Streamed response over SSE. on_call: a tool call is reported right away once it completes (when the next call
         starts), so the agent can run safe tools before the response ends. Text pieces go to on_delta; tool_call pieces
-        are merged (as they are written, on_tool gets the tool name and the length of the arguments so far)."""
+        are merged (as they are written, on_tool gets the tool name and the length of the arguments so far).
+        first_data: a shorter first-data limit for this call (the router's light turns); never lengthens the usual one."""
         try:
             return self._chat_stream(model, messages, on_delta, tools, temperature, max_tokens, response_format,
-                                     extra, cancel, on_reasoning, on_first, on_tool, on_call)
+                                     extra, cancel, on_reasoning, on_first, on_tool, on_call, first_data)
         except ProviderError as e:
             raise self._scrub(e) from e.__cause__
 
     def _chat_stream(self, model, messages, on_delta, tools, temperature, max_tokens, response_format, extra,
-                     cancel, on_reasoning, on_first, on_tool, on_call=None) -> ChatResult:
+                     cancel, on_reasoning, on_first, on_tool, on_call=None, first_data=None) -> ChatResult:
         body = self._body(model, messages, tools, temperature, max_tokens, response_format, extra)
         body["stream"] = True
         # Get full usage at the end of the stream (including cached tokens). Without it, some providers (cliproxy)
@@ -429,6 +431,8 @@ class OpenAICompatProvider:
         t0 = time.monotonic()
         # A provider-level setting wins: local servers read long prompts far slower than the automatic limit allows.
         first_limit = self.cfg.first_data_timeout or first_data_limit(self.FIRST_DATA, messages, tools)
+        if first_data and not self.cfg.first_data_timeout:
+            first_limit = min(first_limit, first_data)
         text_parts: list[str] = []
         calls: dict[int, dict[str, Any]] = {}
         announced: set[int] = set()  # calls (completed) already reported via on_call
