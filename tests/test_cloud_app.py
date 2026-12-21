@@ -820,7 +820,7 @@ def test_pictures_are_checked():
         ([svg], "PNG, JPEG"),  # SVG can carry script: never
         (["data:image/svg+xml;base64," + svg], "PNG, JPEG"),  # whatever the label says
         (["%%%"], "base64"),
-        (["AAAA="], "base64"),
+        (["AAA"], "base64"),  # bad padding in every Python version
         ([big], "too large"),
         ([7], "base64"),
     ):
