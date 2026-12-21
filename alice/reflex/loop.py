@@ -118,6 +118,10 @@ class ReflexResult:
     title: str = ""
     location: str = ""
     changes: dict[str, list[str]] | None = None  # texts that appeared/disappeared on screen compared to the start
+    # A multi-part goal (#1382): the plan's parts and the index of the part it stopped at (-1: not a plan, or it ran
+    # to the end), so a pause can be resumed at that part instead of from the first.
+    plan: list[str] = field(default_factory=list)
+    plan_at: int = -1
 
     def report(self) -> str:
         head = f"reflex: {self.status} ({self.steps} steps) - {self.reason}\nscreen: {self.title} | {self.location}"
