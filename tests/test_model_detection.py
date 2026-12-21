@@ -290,6 +290,8 @@ def _real_router(tmp_path, monkeypatch, client, caps):
     r = Router(load_config(tmp_path / "c.toml"), provider_factory=lambda pc: client, usage_path=tmp_path / "u.json",
                auto_cache={})
     r._real_clients = True  # as with real clients: what it learns is stored
+    # but no background model measurement: it would probe in a thread that outlives the test (#1459)
+    monkeypatch.setattr(r, "_probe_checked", True)
     monkeypatch.setattr(rc, "caps", lambda router, ref, wait=0.0: caps)
     return r
 

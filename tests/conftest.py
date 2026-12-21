@@ -118,6 +118,26 @@ def no_real_browser(monkeypatch):
     monkeypatch.setattr(stealth, "render", no_render)
 
 
+def _offline_arena() -> None:
+    """No test downloads the LMArena leaderboard from Hugging Face (#1459). The guard is set once for the whole run, not
+    per test: a model probe that a test with real clients started (Router._real_clients) runs in a thread that can
+    outlive its test, and a per-test monkeypatch was already undone when that thread called arena.fetch. A test that
+    needs the real function gets it from the closure (real_fetch); a supplied `get` still works."""
+    from alice.providers import arena
+
+    real_fetch = arena.fetch
+
+    def offline_fetch(get=None, workers=8):
+        if get is None:
+            raise RuntimeError("tests do not download the LMArena leaderboard")
+        return real_fetch(get, workers)
+
+    arena.fetch = offline_fetch
+
+
+_offline_arena()
+
+
 @pytest.fixture(autouse=True)
 def isolated_home(tmp_path, monkeypatch):
     home = tmp_path / "alice-home"
@@ -131,15 +151,6 @@ def isolated_home(tmp_path, monkeypatch):
     from alice.providers import arena
 
     monkeypatch.setattr(arena, "_cache", None)  # no LMArena data: tests use the hand-written table
-    real_fetch = arena.fetch
-
-    def offline_fetch(get=None, workers=8):
-        # A test that turns on real clients would otherwise download the leaderboard from Hugging Face.
-        if get is None:
-            raise RuntimeError("tests do not download the LMArena leaderboard")
-        return real_fetch(get, workers)
-
-    monkeypatch.setattr(arena, "fetch", offline_fetch)
     monkeypatch.setattr(ranking, "_offset", (0.0, 0))
     from alice import plugins
 
