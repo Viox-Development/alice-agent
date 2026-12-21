@@ -1051,7 +1051,7 @@ async function send() {
     const images = S.images.slice(), files = S.files.slice();
     const AB = typeof AliceBackend === "undefined" ? {} : AliceBackend;  // (the tests run send() alone)
     const cloud = AB.kind === "cloud";
-    if (cloud && (images.length || files.length)) return toast(_("Only text can be sent to the cloud for now"));
+    if (cloud && files.length) return toast(_("Files can't be sent to the cloud yet; pictures can"));
     // The outbox (backend.js) keeps a text message that couldn't go out; earlier ones waiting there go first.
     const OB = !images.length && !files.length ? AB.outbox : null;
     const seq = OB && OB.reserve ? await OB.reserve() : undefined;
@@ -1136,16 +1136,24 @@ $("#imgPick").addEventListener("change", (e) => {
   e.target.value = "";
   if (f) addImageBlob(f);
 });
+const CLOUD_IMAGE = 700 * 1024;
 function addImageBlob(f) {
   const img = new Image();
   img.onload = () => {
-    // Large photos are scaled down: 1600 px is enough for the model, and the upload is faster.
-    const k = Math.min(1, 1600 / Math.max(img.width, img.height));
-    const c = document.createElement("canvas");
-    c.width = Math.round(img.width * k);
-    c.height = Math.round(img.height * k);
-    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-    S.images.push(c.toDataURL("image/jpeg", 0.85).split(",")[1]);
+    // Large photos are scaled down: 1600 px is enough for the model, and the upload is faster. The cloud takes a
+    // picture of at most CLOUD_IMAGE bytes (alice/account/cloud_app.py MAX_IMAGE): smaller and plainer until it fits.
+    const cloud = typeof AliceBackend !== "undefined" && AliceBackend.kind === "cloud";
+    let b64 = "";
+    for (const [side, q] of cloud ? [[1600, 0.85], [1280, 0.8], [1024, 0.75], [800, 0.7], [640, 0.6]] : [[1600, 0.85]]) {
+      const k = Math.min(1, side / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * k);
+      c.height = Math.round(img.height * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      b64 = c.toDataURL("image/jpeg", q).split(",")[1];
+      if (!cloud || b64.length * 3 / 4 <= CLOUD_IMAGE) break;
+    }
+    S.images.push(b64);
     URL.revokeObjectURL(img.src);
     drawAttachments();
     updateComposer();

@@ -6,6 +6,7 @@ real Agent with a synthetic provider. No running ALICE, no accounts, no keys or 
 from __future__ import annotations
 
 import http.client
+import base64
 import json
 import os
 import socket
@@ -502,7 +503,11 @@ def test_auth_and_the_vocabulary(app):
     phone.call("send", {**msg, "sid": "20261217-170000-zzzz"}, 404)
     phone.call("history?sid=20261217-170000-zzzz", expected=404)
     phone.call("events?sid=20261217-170000-zzzz", expected=404)
-    conn, r, _ = phone.open(BASE + "send", {"x": "y" * 70_000})  # over the body limit
+    conn, r, _ = phone.open(BASE + "new", {"x": "y" * 70_000})  # over the body limit
+    assert r.status == 413
+    conn.close()
+    assert cloud_app.MAX_SEND_BODY < api.MAX_BODY  # the account API lets a send with pictures through
+    conn, r, _ = phone.open(BASE + "send", {"x": "y" * (cloud_app.MAX_SEND_BODY + 1)})  # a send has room for pictures
     assert r.status == 413
     conn.close()
     assert not app.prompts
@@ -584,7 +589,7 @@ def test_commands(tmp_path):
     mid = str(uuid.uuid4())
     sent = ok("POST", BASE + "send", json.dumps({"sid": "20261217-170000-2", "text": "hi", "client_message_id": mid.upper(),
                                                  "images": [], "files": []}).encode())
-    assert sent == {"op": "send", "sid": "20261217-170000-2", "text": "hi", "client_message_id": mid}
+    assert sent == {"op": "send", "sid": "20261217-170000-2", "text": "hi", "client_message_id": mid, "images": []}
     for method, path in (("GET", "/v1/vaults"), ("GET", "/v1/app/api/state"), ("GET", BASE + "remote/screen"),
                          ("DELETE", BASE + "state"), ("PUT", BASE + "new"), ("POST", BASE + "events")):
         assert ok(method, path, b"") is None
@@ -795,3 +800,51 @@ def test_the_folder_check_never_breaks_a_turn(tmp_path, monkeypatch):
     assert cloud_chat.folder_cleaned("acc", "c", None) == 0
     monkeypatch.setattr(cloud_chat, "workspace", lambda: None)
     assert cloud_chat.folder_cleaned("acc", "c", time.time() - 4000) == 0
+
+
+# ------------------------------------------------------------------------------------------- pictures (#1514)
+PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * 32).decode()  # bare base64, as the phone sends it
+
+
+def test_pictures_are_checked():
+    assert cloud_app.check_images([PNG]) == [PNG]
+    assert cloud_app.check_images(["data:image/png;base64," + PNG]) == [PNG]  # a data URL is taken, kept bare
+    jpeg = base64.b64encode(b"\xff\xd8\xff\xe0" + b"\0" * 8).decode()
+    webp = base64.b64encode(b"RIFF\0\0\0\0WEBPVP8 ").decode()
+    assert cloud_app.check_images([jpeg, webp]) == [jpeg, webp]
+    big = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * cloud_app.MAX_IMAGE).decode()
+    svg = base64.b64encode(b"<svg onload='x'/>").decode()
+    for bad, why in (
+        ("not a list", "list"),
+        ([PNG] * (cloud_app.MAX_IMAGES + 1), "At most"),
+        ([svg], "PNG, JPEG"),  # SVG can carry script: never
+        (["data:image/svg+xml;base64," + svg], "PNG, JPEG"),  # whatever the label says
+        (["%%%"], "base64"),
+        (["AAA"], "base64"),  # bad padding in every Python version
+        ([big], "too large"),
+        ([7], "base64"),
+    ):
+        with pytest.raises(cloud_app.BadRequest, match=why):
+            cloud_app.check_images(bad)
+
+
+def test_a_message_with_a_picture_reaches_the_model_and_the_history(app):
+    phone = Phone(app.server)
+    phone.signup("pictures")
+    app.start(phone)
+    sid = phone.call("new", {})["sid"]
+    mid = str(uuid.uuid4())
+    msg = {"sid": sid, "text": "", "client_message_id": mid, "images": [PNG]}
+    with phone.events() as stream:
+        stream.next()
+        assert phone.call("send", msg)["ok"]
+        seen = stream.until("turn_done")
+    user = next(e for e in seen if e["type"] == "user")
+    assert user["images"] == [PNG] and user["text"] == "Look at this image."
+    assert seen[-1]["outcome"] == "done"
+    sent = json.dumps(app.prompts[-1])
+    assert "[image" in sent  # the picture reached the turn (this test model sees none, so the agent says so)
+    assert phone.call("send", msg)["duplicate"]  # a retry with the same picture is the same message
+    phone.call("send", {**msg, "images": [PNG, PNG]}, 409)  # the id is for that message, with its pictures
+    phone.call("send", {**msg, "client_message_id": str(uuid.uuid4()), "files": [{"name": "a.txt"}]}, 400)
+
