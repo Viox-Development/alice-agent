@@ -2106,7 +2106,12 @@ function dChatBack(part) {
     host.style.removeProperty("--cmp-lead-w");
     host.style.setProperty("--cmp-trail-w", Math.ceil(trail.getBoundingClientRect().width) + "px");
     host.style.paddingBottom = "";
-    return !inp.value.includes("\n") && inp.scrollHeight <= parseFloat(getComputedStyle(inp).minHeight) + 1;
+    // One line of text, counted in lines rather than against min-height: the dark theme's ring takes 1px off each
+    // bleed, so min-height and the padding shrink while the box stays as tall, and the text read as two lines (#1524).
+    const cs = getComputedStyle(inp);
+    const line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.4;
+    const text = inp.scrollHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    return !inp.value.includes("\n") && text < line * 1.5;
   };
   const box = $("#composer");
   const set = () => {

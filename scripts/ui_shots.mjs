@@ -287,6 +287,8 @@ async function desktopCloud() {
   for (const theme of THEMES) {
     await setTheme(page, theme);
     await page.screenshot({ path: join(out, `desktop-cloud-${theme}-list.jpg`), type: "jpeg", quality: 80 });
+    // a short placeholder with room to spare stays on the buttons' line in both themes (#1524)
+    if (await page.evaluate(() => document.querySelector('#composer [data-stacked]') !== null)) errors.push(`desktop ${theme}: the empty composer is stacked on two lines`);
   }
   await setTheme(page, "light");
   await page.click("#sessions .d-sess-cloud");
@@ -300,6 +302,7 @@ async function desktopCloud() {
   for (const theme of THEMES) {
     await setTheme(page, theme);
     await page.screenshot({ path: join(out, `desktop-cloud-${theme}-chat.jpg`), type: "jpeg", quality: 80 });
+    if (await page.evaluate(() => document.querySelector('#composer [data-stacked]') !== null)) errors.push(`desktop cloud ${theme}: the empty composer is stacked on two lines`);
   }
   await setTheme(page, "light");
   const before = await ids();
