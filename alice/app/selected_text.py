@@ -62,14 +62,41 @@ def uia_selection(win: Any, deadline: float) -> str:
                 continue
             if info.element.CurrentIsPassword:
                 continue
-            ranges = el.iface_text.GetSelection()
-            parts = [ranges.GetElement(i).GetText(MAX_TEXT + 1) for i in range(ranges.Length)]
+            if info.class_name == "Edit" and info.handle:  # the old kind of field (Notepad's, dialogs') has no TextPattern
+                parts = [field_selection(info.handle)]
+            else:
+                ranges = el.iface_text.GetSelection()
+                parts = [ranges.GetElement(i).GetText(MAX_TEXT + 1) for i in range(ranges.Length)]
         except Exception:  # noqa: BLE001 - no TextPattern, or the element is gone: look further
             continue
-        text = "\n".join(p for p in parts if p)
+        # a terminal's lines come padded with spaces to its full width
+        lines = "\n".join(p for p in parts if p).replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        text = "\n".join(line.rstrip() for line in lines)
         if text.strip():
-            return text.replace("\r\n", "\n").replace("\r", "\n")
+            return text
     return ""
+
+
+def field_selection(hwnd: int) -> str:
+    """The selected part of a standard Windows text field, asked with its own messages."""
+    import ctypes
+    from ctypes import wintypes
+
+    def ask(msg: int, a: Any, b: Any) -> int:
+        out = ctypes.c_size_t(0)
+        ok = ctypes.windll.user32.SendMessageTimeoutW(  # type: ignore[attr-defined]
+            wintypes.HWND(hwnd), msg, a, b, 2, 500, ctypes.byref(out))  # SMTO_ABORTIFHUNG, half a second
+        return out.value if ok else 0
+
+    start, end = wintypes.DWORD(0), wintypes.DWORD(0)
+    ask(0xB0, ctypes.byref(start), ctypes.byref(end))  # EM_GETSEL
+    if end.value <= start.value:
+        return ""
+    size = min(ask(0x0E, None, None), end.value) + 1  # WM_GETTEXTLENGTH
+    text = ctypes.create_unicode_buffer(size)
+    ask(0x0D, ctypes.c_size_t(size), text)  # WM_GETTEXT
+    units = text.value.encode("utf-16-le", "surrogatepass")  # Windows counts UTF-16 units: an emoji is two
+    return units[2 * start.value:2 * end.value].decode("utf-16-le", "ignore")
 
 
 # ------------------------------------------------------------------ macOS

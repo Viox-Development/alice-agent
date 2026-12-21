@@ -285,13 +285,13 @@ class Range:
         return self.text[:n]
 
 
-def _element(kind, *selected, password=False, cls=""):
+def _element(kind, *selected, password=False, cls="", handle=0):
     ranges = SimpleNamespace(Length=len(selected), GetElement=lambda i: Range(selected[i]))
-    info = SimpleNamespace(control_type=kind, class_name=cls, element=SimpleNamespace(CurrentIsPassword=password))
+    info = SimpleNamespace(control_type=kind, class_name=cls, handle=handle, element=SimpleNamespace(CurrentIsPassword=password))
     return SimpleNamespace(element_info=info, iface_text=SimpleNamespace(GetSelection=lambda: ranges))
 
 
-def test_the_first_selection_in_a_ui_automation_tree():
+def test_the_first_selection_in_a_ui_automation_tree(monkeypatch):
     import time
 
     def read(*els, left=5.0):
@@ -300,6 +300,9 @@ def test_the_first_selection_in_a_ui_automation_tree():
     no_pattern = SimpleNamespace(element_info=_element("Edit").element_info)
     assert read(no_pattern, _element("Text", "not asked"), _element("Edit", ""), _element("Document", "a\r\nb", "c")) == "a\nb\nc"
     assert read(_element("Edit", "secret", password=True)) == ""
+    assert read(_element("Document", "C:\\> dir     \r\nnotes.txt     \r\n")) == "C:\\> dir\nnotes.txt\n"
+    monkeypatch.setattr(selected_text, "field_selection", lambda hwnd: f"from field {hwnd}")
+    assert read(_element("Edit", cls="Edit", handle=9)) == "from field 9"
     assert read(_element("Custom", "ls -la", cls="TermControl")) == "ls -la"
     assert read(_element("Edit", "late"), left=-1) == ""
 
@@ -348,3 +351,20 @@ def test_the_card_says_what_goes_along():
     assert 'e.ctrlKey && e.shiftKey && e.code === "KeyS"' in JS and "attach({ whole: true })" in JS
     assert "if (att.image) body.images = [att.image];" in JS  # a selection has no picture
     assert "await win.aside(true);" in JS and "win.aside(false);" in JS[JS.index("finally {"):]
+
+
+@pytest.mark.parametrize("picked,want", [((6, 11), "world"), ((3, 3), "")])
+def test_a_standard_text_fields_selection(monkeypatch, picked, want):
+    import ctypes
+
+    def send(_hwnd, msg, a, b, _flags, _wait, out):
+        if msg == 0xB0:
+            a._obj.value, b._obj.value = picked
+        elif msg == 0x0E:
+            out._obj.value = 11
+        else:
+            b.value = "hello world"[: a.value - 1]
+        return 1
+
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=SimpleNamespace(SendMessageTimeoutW=send)), raising=False)
+    assert selected_text.field_selection(5) == want
