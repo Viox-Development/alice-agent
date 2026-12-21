@@ -65,6 +65,13 @@ and `computer`, `ui_act`, `browser`, `computer_task`, `reflex` and the reflex ob
 any input API. Only observation and guidance (`point`, `highlight`, `say`, ...) pass; a refused call returns a
 `guide_mode_refusal` error that is never retried, and reading the screen never brings a window to the front.
 
+For a task of several steps the `guide` tool runs a coaching loop (`alice/modes/guide.py`): it circles the control of
+step 1 and shows its instruction on the HUD, reads the window again every 100 ms through a read-only observer (in Guide
+mode, whatever mode the chat is in), and once the user has done the step (the control holds text, a text appears on
+screen, or the screen changed) it clears the ink and shows step 2. When the user changes another control instead, the
+step is explained and circled again. Next skips a step; Stop, Esc twice or ten minutes without the last step end the guide and clear the
+HUD. The loop never clicks, types or moves the mouse.
+
 Chats that run at the same time share the machine through a resource-scoped lock (`alice/tools/scoped_lock.py`). The
 real mouse, keyboard and foreground focus (`physical_hid`), each browser profile (`browser_profile:<name>`) and each
 Background target app (`app_target:<id>`) have one owner at a time, and HUD overlays (`hud_guide:<id>`) are shared. A
@@ -81,6 +88,15 @@ dispatcher instead of run. The reflex loop decides one step for each part of the
 whose target only appears after an earlier step is listed as not planned from this screen), and the chat shows the
 steps with **Run live** and **Cancel**: Run live runs the same goal for real.
 
+Background mode acts on one app while the user keeps working in another. On Windows the executor
+(`alice/modes/background/win32.py`) is bound to one target, its process id, the process's start time and its window,
+so a closed window or a reused process id ends the run as `target_gone`. It uses UI Automation patterns that do not
+activate a window (Invoke, Toggle, Value, SelectionItem), and for a click, typed characters or the wheel it posts
+messages only to windows of the target's own process; the real pointer is never moved. Shortcuts with Ctrl, Alt or the
+Windows key are refused as `requires_drive_mode`. Every action reads the foreground window and the cursor before and
+after (a change is `focus_stolen`, and the user's window is given back) and reads the target's state back: an app that
+ignores background input, like the Windows 11 Notepad, returns `background_unsupported`, never a false "ok".
+
 A goal with several parts is first split into short steps (up to eight), each verified on its own. Every step is written to
 `~/.alice/reflex-trace.jsonl`. This is the same idea as Cua's `jev-use` recipe: Jev is not an agent but a decision
 component.
@@ -90,6 +106,16 @@ try a goal without a chat: `--target browser --url ...` or `--target desktop --t
 fields to fill, and `--allow-irreversible` to let it press send, pay or delete (without it, it stops at such a button).
 `--dry-run` only prints the planned steps and clicks or types nothing; with `ALICE_DRY_RUN=1` in the environment,
 scripts preview by default and act only with `--live`.
+
+Drive mode, where ALICE uses the real mouse and keyboard (`computer`, the reflex loop on a desktop window), keeps the
+user in charge (`alice/modes/drive.py`). `[drive] allow_drive_mode = false` makes every such input refuse before
+anything moves. While ALICE drives, and for 15 seconds after its last input, a listener watches the physical mouse and
+keyboard: a move of more than `takeover_tolerance` pixels from where ALICE left the pointer (so a head pointer's or a
+gamepad's drift does not count), a click or a key press stops ALICE at once, with the same abort as the double Esc
+(held keys and buttons are let go, the loops stop), and the next input refuses until the user's next message. ALICE's
+own events never count: the OS marks them injected where it can, and the ones during and right after its own input are
+hers. `[drive] speed` (`deliberate`, `balanced`, `fast`) sets how long the HUD shows where a click will land and the
+pause between typed characters.
 
 ### Feature flags and rollback
 

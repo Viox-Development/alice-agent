@@ -861,9 +861,11 @@ class Agent:
         self.cancel.clear()
         if not self.is_child:
             # A new top-level turn: the kill switch abort belonged to the turn that was stopped (#1378)
+            from alice.modes import drive
             from alice.safety.killswitch import global_kill_switch
 
             global_kill_switch.reset()
+            drive.new_turn()  # and so did the user's takeover of the mouse and keyboard (#1375)
         if self.stop_check is not None and self.stop_check():
             self.cancel.set()
         self.refresh_memory()

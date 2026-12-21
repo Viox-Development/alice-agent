@@ -4,7 +4,7 @@
 
 Every setting of `~/.alice/config.toml` with its default and the comment that explains it, exactly as `alice init` writes it. How the file works is in [the configuration guide](../guide/config.md); `alice config get|set|list` changes it from the command line.
 
-Sections: [`[agent]`](#agent), [`[core]`](#core), [`[notify]`](#notify), [`[gmail]`](#gmail), [`[greeting]`](#greeting), [`[permissions]`](#permissions), [`[memory]`](#memory), [`[images]`](#images), [`[plugins]`](#plugins), [`[safety]`](#safety), [`[computer_use]`](#computer_use), [`[voice]`](#voice), [`[sims]`](#sims), [`[night]`](#night), [`[anticipate]`](#anticipate), [`[timeline]`](#timeline), [`[resources]`](#resources), [`[hud]`](#hud), [`[watch]`](#watch), [`[phone]`](#phone), [`[android]`](#android), [`[samsung_tv]`](#samsung_tv), [`[modem]`](#modem), [`[brief]`](#brief), [`[quick]`](#quick), [`[thinking]`](#thinking), [`[roles]`](#roles), [`[decider]`](#decider), [`[routing]`](#routing), [`[providers]`](#providers), [`[cliproxy]`](#cliproxy), [`[connect]`](#connect), [`[update]`](#update), [`[kairos]`](#kairos), [`[buddy]`](#buddy), [`[github]`](#github), [`[models]`](#models).
+Sections: [`[agent]`](#agent), [`[core]`](#core), [`[notify]`](#notify), [`[gmail]`](#gmail), [`[greeting]`](#greeting), [`[permissions]`](#permissions), [`[memory]`](#memory), [`[images]`](#images), [`[plugins]`](#plugins), [`[safety]`](#safety), [`[computer_use]`](#computer_use), [`[drive]`](#drive), [`[voice]`](#voice), [`[sims]`](#sims), [`[night]`](#night), [`[anticipate]`](#anticipate), [`[timeline]`](#timeline), [`[resources]`](#resources), [`[hud]`](#hud), [`[watch]`](#watch), [`[phone]`](#phone), [`[android]`](#android), [`[samsung_tv]`](#samsung_tv), [`[modem]`](#modem), [`[brief]`](#brief), [`[quick]`](#quick), [`[thinking]`](#thinking), [`[roles]`](#roles), [`[decider]`](#decider), [`[routing]`](#routing), [`[providers]`](#providers), [`[cliproxy]`](#cliproxy), [`[connect]`](#connect), [`[update]`](#update), [`[kairos]`](#kairos), [`[buddy]`](#buddy), [`[github]`](#github), [`[models]`](#models).
 
 ## File header
 
@@ -359,12 +359,27 @@ diff_perception = true
 guide_mode = true
 # Background actions that do not steal focus. Off until it passes its tests on this system.
 background_mode = false
-# Guard for Drive mode taking over the mouse and keyboard.
+# Guard for Drive mode taking over the mouse and keyboard: a move, click or key of yours stops ALICE at once (#1375).
 drive_takeover_guard = true
 # Check after each action that it really changed something, and never report "done" without proof (#1362).
 verify_outcomes = true
 # Prepare the next steps while the model is still answering. Off until it passes its tests on this system.
 streaming_prep = false
+```
+
+## drive
+
+Feature: [Reflex (System One)](../FEATURES.md#reflex-system-one)
+
+```toml
+# Drive mode: ALICE using the real mouse and keyboard (#1375).
+[drive]
+# false: ALICE refuses to use the mouse and keyboard and shows the steps instead (Guide).
+allow_drive_mode = true
+# How deliberately ALICE drives: "deliberate" (longer click preview, slower typing), "balanced" or "fast".
+speed = "balanced"
+# Pixels the pointer may drift (a head pointer, a gamepad) before it counts as you taking over.
+takeover_tolerance = 8
 ```
 
 ## voice

@@ -151,7 +151,8 @@ def test_observer_refuses_input_and_does_not_steal_focus_in_guide(tmp_path, monk
     focused: list[str] = []
     monkeypatch.setattr(desktop, "focus_window", lambda t: focused.append(t))
     monkeypatch.setattr(desktop, "collect_ui_elements", lambda ctx, title, limit, hwnd: ("Notepad", []))
-    monkeypatch.setattr(computer, "unpark_mouse", lambda x, y: None)
+    unparked: list[tuple[int, int]] = []
+    monkeypatch.setattr(computer, "unpark_mouse", lambda x, y: unparked.append((x, y)))
     monkeypatch.setattr(observers, "ocr_available", lambda: (False, ""))
     monkeypatch.setattr(observers, "focused_control", lambda: "")
     monkeypatch.setattr(observers, "foreground_title", lambda: "Notepad")
@@ -162,8 +163,10 @@ def test_observer_refuses_input_and_does_not_steal_focus_in_guide(tmp_path, monk
     monkeypatch.setattr(obs, "snapshot", lambda hwnd=0: Image.new("RGB", (100, 100)))
     monkeypatch.setattr(obs, "_target_hwnd", lambda: 0)
     monkeypatch.setattr(obs, "_window", lambda: 0)
+    obs._rect = (0, 0, 100, 100)
     obs.screen()
     assert focused == []  # reading the screen in Guide mode never brings a window to the front
+    assert unparked == []  # nor moves a mouse parked in a corner (#1368)
     with pytest.raises(ModeRefusalError):
         obs.act("click", Item("i1", "ax", "Button", "Save", (0.1, 0.1, 0.2, 0.2), ref=1))
     assert pg.calls == []
