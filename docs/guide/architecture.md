@@ -88,6 +88,14 @@ dispatcher instead of run. The reflex loop decides one step for each part of the
 whose target only appears after an earlier step is listed as not planned from this screen), and the chat shows the
 steps with **Run live** and **Cancel**: Run live runs the same goal for real.
 
+While `execution_mode` is `background` (and `[computer_use] background_mode` is on), `ui_act` acts only through
+the OS's Background executor, under that check, on the app the element list was read from
+(`alice/modes/background/runtime.py`): click, toggle and select through the element's own actions, set_text through
+its value, holding only that app in the desktop lock. Anything that needs the real pointer or keyboard (a double or
+right click, typing at the cursor, `computer`, `computer_task`, an acting `reflex` step) is refused with
+`background_mode_refusal`, which is never retried and never falls back to a real click. With the flag off, every
+acting step is refused with that reason.
+
 Whichever OS runs it, a Background step goes through a focus-preservation check
 (`alice/modes/background/guard.py`): ALICE reads the front window and the pointer itself around every step, whatever
 the backend reports. The first unexpected change stops Background mode on that app for the rest of the session, gives
