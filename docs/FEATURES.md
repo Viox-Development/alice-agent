@@ -192,7 +192,7 @@ A bar on top of every window to start, watch and stop ALICE while she uses the c
 | | |
 |---|---|
 | Docs | [guide/live.md](guide/live.md) |
-| Code | [`alice/app/live.py`](../alice/app/live.py), [`alice/app/live_voice.py`](../alice/app/live_voice.py), [`alice/voice/live_command.py`](../alice/voice/live_command.py), [`alice/voice/one_model.py`](../alice/voice/one_model.py), [`alice/voice/one_model_bar.py`](../alice/voice/one_model_bar.py), [`alice/voice/live_models.py`](../alice/voice/live_models.py), [`alice/voice/screen_feed.py`](../alice/voice/screen_feed.py) |
+| Code | [`alice/app/live.py`](../alice/app/live.py), [`alice/app/live_voice.py`](../alice/app/live_voice.py), [`alice/voice/live_command.py`](../alice/voice/live_command.py), [`alice/voice/one_model.py`](../alice/voice/one_model.py), [`alice/voice/one_model_bar.py`](../alice/voice/one_model_bar.py), [`alice/voice/live_models.py`](../alice/voice/live_models.py), [`alice/voice/kept_line.py`](../alice/voice/kept_line.py), [`alice/voice/live_usage.py`](../alice/voice/live_usage.py), [`alice/voice/screen_feed.py`](../alice/voice/screen_feed.py) |
 | Config | [`[live]`](reference/config.md#live) |
 | Settings | ALICE → Computer control |
 

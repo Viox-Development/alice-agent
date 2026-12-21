@@ -28,11 +28,12 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from alice.providers.openai_compat import ChatResult
-from alice.voice import on_screen
+from alice.voice import live_models, on_screen
 from alice.voice.audio import Audio
 from alice.voice.live import LiveError, declarations
 from alice.voice.live_command import HAND_OVER, Decision, NothingHeard, _call
-from alice.voice.one_model import FAIL_REST, LIMIT_REST, ONE_MODEL_PROMPT, TOOLS, ScreenSession, enabled, stop_words
+from alice.voice.kept_line import shut
+from alice.voice.one_model import MARK, ONE_MODEL_PROMPT, TOOLS, ScreenSession, enabled, rest_after, stop_words
 
 BAR_PROMPT = """
 # The bar
@@ -75,16 +76,18 @@ class BarSession(ScreenSession):
     HOLD = 1.5  # s: no input is sent this long after the user's last word, until the model has answered it
 
     def __init__(self, cfg: Any, agent: Any, log: Callable[[str], None] = lambda s: None,
-                 connect: Callable[..., Any] | None = None, open_mic: bool = False):
+                 connect: Callable[..., Any] | None = None, open_mic: bool = False, line: Any = None):
         super().__init__(cfg, agent, log=log, connect=connect)
         self.think = False
         self.open_mic = open_mic
+        self.line = line  # kept_line.Line: the connection of the last use waits there for the next
         # What the bar does about it (alice/app/live_voice.py); each is called on a thread of this session.
         self.on_step: Callable[[Step], None] | None = None  # open microphone: a step while no turn runs
         self.on_words: Callable[[str], None] = lambda text: None  # words said while ALICE works
         self.on_said: Callable[[str], None] = lambda text: None  # her answer to words that change nothing
         self.on_stop: Callable[[], None] = lambda: None  # "dur"
         self.in_turn = False
+        self.leaving = False
         self.lost = ""  # why the connection is no longer usable
         self.sound = bytearray()  # what the user said and has no answer yet (16 kHz)
         self._steps: queue.Queue[Step] = queue.Queue()
@@ -140,9 +143,42 @@ class BarSession(ScreenSession):
     def connect(self) -> None:
         from alice.safety.killswitch import global_kill_switch
 
-        self._watch(self._open(), self._saw, self._ended)
+        wire = self._watch(self._again() or self._open(), self._saw, self._ended)
+        wire.keep = self._park if self.line is not None else None
         global_kill_switch.register_callback(self._kill)
         threading.Thread(target=self._read, daemon=True, name="alice-live-bar-in").start()
+
+    def _again(self) -> Any:
+        """The connection of the last use, told what was said since."""
+        row = self.line.take(lambda r: r.model == MARK + live_models.models(self.cfg)[0]) if self.line is not None else None
+        if row is None:
+            return None
+        self.model = row.model
+        recent = self._recent()
+        if recent and len(self.agent.messages) != row.facts["said"]:
+            try:
+                row.ws.send(json.dumps({"clientContent": {"turns": [{"role": "user", "parts": [
+                    {"text": "[A note, not the user. The conversation so far:\n" + recent + "]"}]}], "turnComplete": False}},
+                    ensure_ascii=False))
+            except Exception:  # noqa: BLE001 - it has just ended
+                shut(row.ws)
+                return None
+        self.log(f"live bar: the connection was ready ({time.time() - row.at:.0f} s old)")
+        return row.ws
+
+    def _park(self, wire: Any) -> bool:
+        if self.lost or self.killed or not enabled(self.cfg) or not wire.quiet():
+            return False
+        self.line.put(wire.ws, self.model, owed=wire.owed, calls=list(wire.calls.items()), said=len(self.agent.messages))
+        return True
+
+    def look(self) -> None:
+        """The user speaks again after a quiet while: show the screen as it is now, before their words."""
+        if self.wire is not None:
+            try:
+                self._look(self.wire.ws)
+            except Exception as e:  # noqa: BLE001
+                self._ended(f"could not send: {e}")
 
     @property
     def usable(self) -> bool:
@@ -159,7 +195,7 @@ class BarSession(ScreenSession):
     def _ended(self, why: str) -> None:
         if not self._closed and not self.killed:
             self.lost = self.lost or f"the connection ended: {why}"
-            self._refused(why)
+            self._trouble(why)
 
     def _send(self, obj: dict[str, Any]) -> None:
         if self.wire is None:
@@ -225,7 +261,7 @@ class BarSession(ScreenSession):
         if now.calls or sc.get("turnComplete"):
             self._finish()
         if "goAway" in ev:
-            self._ended("the service closes it")
+            self.leaving = True  # it says so a few minutes before
 
     def _finish(self) -> None:
         step, self._now = self._now, Step()
@@ -497,7 +533,7 @@ class Ear:
     the chat model: that is where the user's words go while the live model can't be used, so the microphone stays useful."""
 
     SLEEP = 15.0  # s without speech or work before nothing more is sent, sound or picture
-    CLOSE = 240.0  # s before the connection is closed as well (a free key has a number of sessions a day)
+    STEADY = 30.0  # s: a connection that lived this long and ended is opened again at once
     AWAY = 600.0  # s without speech before the microphone is closed too
     GONE = 4.0  # s without sound from the page: the bar was closed
     FRAME = 960  # bytes: 30 ms at 16 kHz
@@ -514,7 +550,7 @@ class Ear:
         self._opening = False
         self._said = bytearray()  # one utterance for the old way
         self._quiet = 0
-        self._rest_until = 0.0
+        self._rest_until = self._since = 0.0
         self._spoke = time.monotonic()
         threading.Thread(target=self._run, daemon=True, name="alice-live-ear").start()
 
@@ -587,7 +623,8 @@ class Ear:
         if s.asleep:
             if not speech:
                 return
-            s.asleep = False  # the feed shows the screen again within a quarter of a second
+            s.asleep = False
+            s.look()
         self._wait += pcm
         while len(self._wait) >= self.PIECE:
             piece, self._wait = bytes(self._wait[:self.PIECE]), self._wait[self.PIECE:]
@@ -604,7 +641,7 @@ class Ear:
             s.sound[:] = self._wait
             self._failed(s, f"{type(e).__name__}: {e}", limited=isinstance(e, LiveError) and e.limited)
         else:
-            self.session = s
+            self.session, self._since = s, time.monotonic()
             if self.closed.is_set():
                 s.close()
         finally:
@@ -618,18 +655,27 @@ class Ear:
             self._failed(s, s.lost)
         elif s is not None and s.in_turn:
             self._spoke = max(self._spoke, now - self.SLEEP / 2)
-        elif s is not None and s.usable and now - self._spoke > self.CLOSE:
-            self.log("live bar: quiet, connection closed until the user speaks")
-            s.close()
+        elif s is not None and s.usable and s.leaving and now - self._spoke > 2:
+            s.close()  # the service is about to end it; the next words open another
             self.session = None
-        elif s is not None and s.usable and now - self._spoke > self.SLEEP:
+        elif s is not None and s.usable and self.SLEEP < now - self._spoke <= self.AWAY:
             s.asleep = True
         elif now - self._spoke > self.AWAY:
             self.close("nobody spoke for a while")
 
     def _failed(self, s: BarSession, why: str, limited: bool | None = None) -> None:
+        opened = limited is None  # it was in use; else it could not be opened
         limited = LiveError(why).limited if limited is None else limited
-        self._rest_until = time.monotonic() + (LIMIT_REST if limited else FAIL_REST)
+        if opened and (live_models.fresh(s.cfg) if limited else time.monotonic() - self._since > self.STEADY):
+            # The next model hears the same words, or the same one over a new connection
+            self.log(f"live bar: the connection ended ({why[:200]}), opening another")
+            self.session, self._wait = None, bytearray(s.sound)
+            s.close()
+            if any(self._wait):
+                self._opening = True
+                threading.Thread(target=self._wake, daemon=True, name="alice-live-ear-wake").start()
+            return
+        self._rest_until = time.monotonic() + rest_after(s.cfg, limited)
         self.session = None
         self.log(f"live bar: the live model can't be used now ({why[:200]}); speech-to-text for a while")
         self._said = bytearray(s.sound)  # not answered yet; what follows belongs to it

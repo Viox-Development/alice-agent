@@ -45,11 +45,18 @@ the sidebar.
     its products. The panel **What ALICE Live sends and keeps** says all this once more after you turn it on.
   - The model is the newest Gemini Live your key has that hears, sees and uses tools (now `gemini-live-1`; Settings shows
     its name), and a newer one is taken up by itself; `one_model_name` fixes one. Google counts the sessions of the newest
-    on a free key (20 a day); after that Gemini 4 Live goes on.
-  - Made for speed: the bar connects while you talk, "Hey Alice" keeps one connection open for the next time (nothing goes
-    over it meanwhile; two hours after the last conversation it isn't renewed), the screen a step left goes back with that
-    step's result, steps she is sure of come together in one answer, and "aşağı kaydır" or "yeni sekme aç" with the key runs
+    on a free key (20 a day), so one session serves many requests: the connection waits for the next press or the next
+    "Alice" (nothing goes over it meanwhile) until Google ends it after about an hour. At the limit the next newest
+    (Gemini 4 Live, with no daily limit) hears the same words, and the bar says so. All of them take 65,000 tokens a
+    minute on a free key; the stream of pictures is about 17,000 of them at most.
+  - Made for speed: the bar connects while you talk, "Hey Alice" has a connection ready until two hours after the last
+    conversation, a sharp picture goes along as you begin to speak and with the result of every step, steps she is sure of come together in one answer, and "aşağı kaydır" or "yeni sekme aç" with the key runs
     without waiting for the model.
+  - When the Gemini balance is empty or your spend cap is reached, no model of that key answers. ALICE then goes the old way
+    at once, says so, and tries the key again every ten minutes.
+  - Settings shows what it used today and about what that costs with a paid key (a free key pays nothing). Each answer reads
+    everything the session still remembers, and Google bills it so; the session therefore forgets old pictures early, and
+    nothing is sent while nobody talks. The numbers stay in `~/.alice/voice/live-usage.jsonl`, without words.
   - Work that is not about the screen (files, mail, code, long answers) goes to the chat model.
   - The safety gate, "Ask before each step", Esc twice, Stop and taking the mouse work as always. If the live model can't
     be reached, drops or hits a limit, the request goes the way it goes without it, and a step already made is never

@@ -96,5 +96,5 @@ def test_partials_are_refused_unless_streaming_is_on(app, monkeypatch):
 def test_the_bar_streams_shows_and_measures():
     assert 'rec.start(live.stream ? 1000 : undefined);' in JS and 'api("/api/live/partial"' in JS
     assert 'api("/api/live/prewarm", {});' in JS
-    assert 'case "listening": return live.partial ?' in JS
+    assert 'case "listening": return live.note ? live.note : live.partial ?' in JS
     assert 'api("/api/live/timing", { first_action_ms:' in JS and "live.lastWordAt = voiceTimes.last || 0;" in JS

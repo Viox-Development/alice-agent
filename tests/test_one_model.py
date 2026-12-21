@@ -25,7 +25,7 @@ from alice.modes import drive
 from alice.safety.killswitch import global_kill_switch
 from alice.tools.base import ToolResult
 from alice.tools.meta import Reflex
-from alice.voice import latency, live_models, one_model, one_model_bar
+from alice.voice import latency, live_models, live_usage, one_model, one_model_bar
 from alice.voice.live import LiveError
 from alice.voice.live_command import Decision
 from alice.voice.one_model import OneModelSession, OneModelSwitch, stop_words, with_one_model
@@ -104,6 +104,10 @@ class Service:
         return [r["video"] for r in self.of("realtimeInput") if "video" in r]
 
 
+def asks(m):
+    return m.get("clientContent", {}).get("turnComplete") is True
+
+
 def heard(text):
     return {"serverContent": {"inputTranscription": {"text": text}}}
 
@@ -128,8 +132,8 @@ class Out:
 def here(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-0000")
     monkeypatch.setattr(live_models, "look", lambda key: None)
-    monkeypatch.setattr(one_model.ScreenSession, "coarse", set())
-    monkeypatch.setattr(one_model.ScreenSession, "flat", set())
+    monkeypatch.setattr(one_model.ScreenSession, "refused", {})
+    monkeypatch.setattr(one_model, "screen_frame", lambda width=1280: picture())
     monkeypatch.setattr("alice.safety.privacy.announce_frames", lambda who: None)
     live_models._reset()
     global_kill_switch.reset()
@@ -276,7 +280,7 @@ def hey(on, ag=None, cfg=None, **kw):
 
 def test_it_sees_the_screen_first_acts_and_sees_what_the_step_did():
     def on(m, s):
-        if "clientContent" in m:
+        if asks(m):
             s.say(heard("mavi videoya tıkla"), calls("reflex", goal='"Mavi" videosuna tıkla', target="desktop"))
         elif "toolResponse" in m:
             s.say(says("Tıkladım."))
@@ -285,7 +289,9 @@ def test_it_sees_the_screen_first_acts_and_sees_what_the_step_did():
     s, ws = hey(on, ag)
     s.converse("mavi videoya tıkla", queue.Queue(), threading.Event())
     kinds = [next(iter(m)) + ("/video" if "video" in m.get("realtimeInput", {}) else "") for m in ws.sent]
-    assert kinds[:3] == ["setup", "realtimeInput/video", "clientContent"]
+    assert kinds[:3] == ["setup", "clientContent", "clientContent"]
+    look, words = ws.of("clientContent")[:2]  # a still picture first, which asks for no answer
+    assert not look["turnComplete"] and "inlineData" in look["turns"][0]["parts"][1] and words["turnComplete"]
     row = ws.of("toolResponse")[0]["functionResponses"][0]  # the screen the step left comes with its result
     assert row["parts"][0]["inlineData"]["mimeType"] == "image/jpeg" and row["response"]["result"] == "done"
     assert ag.ran[0][0] == "reflex" and not s.lost and "talk_over" not in ag.ctx.state
@@ -297,7 +303,7 @@ def test_it_sees_the_screen_first_acts_and_sees_what_the_step_did():
 
 
 def turns():
-    return lambda m, s: "clientContent" in m and m["clientContent"]["turnComplete"] and s.say(says("Merhaba."))
+    return lambda m, s: asks(m) and s.say(says("Merhaba."))
 
 
 def test_the_next_alice_finds_the_connection_open_and_nothing_went_over_it_meanwhile(monkeypatch):
@@ -305,20 +311,20 @@ def test_the_next_alice_finds_the_connection_open_and_nothing_went_over_it_meanw
     s, ws = hey(turns())
     s._connect = lambda *a, **k: opened.append(1) or ws
     s.converse("selam", queue.Queue(), threading.Event())
-    assert not ws.closed and s._parked
+    assert not ws.closed and s.line.waiting
     n = len(ws.sent)
     time.sleep(0.2)
     assert len(ws.sent) == n
     s.converse("nasılsın", queue.Queue(), threading.Event())
-    assert opened == [1] and len(ws.of("clientContent")) == 2 and s.model == "one-model gemini-live-1"
-    s._parked["at"] -= 60
+    assert opened == [1] and sum(asks(m) for m in ws.sent) == 2 and s.model == "one-model gemini-live-1"
+    s.line._row.at -= 60
     s._history.append((time.time() + 1, "öbür yolda söylenen", "tamam"))
     s.converse("saat kaç", queue.Queue(), threading.Event())
-    note = ws.of("clientContent")[2]
+    note = next(c for c in ws.of("clientContent") if "not the user" in c["turns"][0]["parts"][0]["text"])
     assert not note["turnComplete"] and "it is " in note["turns"][0]["parts"][0]["text"] and "öbür yolda" in json.dumps(note, ensure_ascii=False)
 
 
-@pytest.mark.parametrize("what", ["goaway", "dead", "old", "voice"])
+@pytest.mark.parametrize("what", ["goaway", "dead", "slept", "voice", "owed"])
 def test_a_connection_that_is_no_good_any_more_is_replaced(what):
     services = [Service(turns()), Service(turns())]
     s, _ = hey(None)
@@ -328,10 +334,13 @@ def test_a_connection_that_is_no_good_any_more_is_replaced(what):
     first = services[0]
     if what == "goaway":
         first.say({"goAway": {"timeLeft": "5s"}})
+        until(lambda: not s.line.waiting)
     elif what == "dead":
         first.say(ConnectionError("gone"))
-    elif what == "old":
-        s._parked["at"] -= 3600
+    elif what == "slept":  # no sign of life for long, and it doesn't answer now
+        s.line._row.seen -= 3600
+    elif what == "owed":
+        s.line._row.owed = True
     else:
         s.voice = "Puck"
     s.converse("selam", queue.Queue(), threading.Event())
@@ -344,10 +353,9 @@ def test_the_keeper_opens_ahead_and_closes_when_turned_off(monkeypatch):
     s, ws = hey(turns())
     stop = threading.Event()
     s.keep_warm(lambda: True, stop)
-    until(lambda: s._parked)
+    until(lambda: s.line.waiting)
     assert [next(iter(m)) for m in ws.sent] == ["setup"]  # no sound, no picture
     s.cfg.data["live"]["one_model"] = False
-    s._parked["checked"] = 0
     until(lambda: ws.closed)
     stop.set()
 
@@ -364,7 +372,7 @@ def test_a_connection_of_the_real_library_is_kept_and_read_without_losing_anythi
             got.append(m)
             if "setup" in m:
                 conn.send(json.dumps({"setupComplete": {}}))
-            elif "clientContent" in m:
+            elif asks(m):
                 time.sleep(0.25)  # longer than one short read
                 conn.send(json.dumps(says("Merhaba.")))
 
@@ -382,21 +390,20 @@ def test_a_connection_of_the_real_library_is_kept_and_read_without_losing_anythi
         for _ in range(2):
             s.converse("selam", queue.Queue(), threading.Event())
             assert not s.lost
-            if s._parked:
-                s._parked["checked"] = 0  # asked again over the wire
+            if s.line.waiting:
+                s.line._row.seen -= 3600  # asked again over the wire
         assert len(opened) == 1 and sum("Merhaba." in line for line in logs) == 2
-        s._parked["ws"].close()
-        assert s._unpark() is None
+        s.line._row.ws.close()
+        until(lambda: not s.line.waiting)
         server.shutdown()
 
 
 def test_a_model_that_takes_no_picture_in_a_result_gets_it_in_the_stream():
     s, ws = hey(lambda m, s: None)
     s._take()
-    s.model = "one-model gemini-live-1"
-    s._shown = True
+    s._used.add("parts")
     s._ended("ConnectionClosedError: received 1007 invalid argument")
-    assert "gemini-live-1" in s.flat and not s.coarse
+    assert s.refused == {"gemini-live-1": {"parts"}}
     n = len(ws.pictures)
     row: dict = {}
     s._show(row)
@@ -409,7 +416,7 @@ def test_the_same_call_twice_is_one_step_and_the_tool_list_is_short():
     ag.tools |= {n: NS(spec=lambda n=n: {"function": {"name": n, "description": n}}) for n in ("youtube", "run_command", "memory", "blender")}
 
     def on(m, s):
-        if "clientContent" in m:
+        if asks(m):
             s.say(calls("reflex", goal="x", target="desktop"), calls("reflex", goal="x", target="desktop"))
         elif "toolResponse" in m:
             s.say(says("Oldu."))
@@ -446,7 +453,7 @@ def switch(on, cfg=None, ag=None):
 
 
 def test_the_setting_picks_the_path_of_every_conversation_both_ways():
-    sw, today, ws, _ = switch(lambda m, s: "clientContent" in m and s.say(says("Merhaba.")))
+    sw, today, ws, _ = switch(lambda m, s: asks(m) and s.say(says("Merhaba.")))
     sw.converse("selam", queue.Queue(), threading.Event())
     assert ws.of("clientContent") and not today.got
     sw.cfg.data["live"]["one_model"] = False
@@ -495,16 +502,106 @@ def test_it_cannot_connect_and_today_answers_the_same_words():
 
 
 def test_a_drop_before_anything_was_done_goes_to_today():
-    sw, today, _, _ = switch(lambda m, s: "clientContent" in m and s.say(ConnectionError("1011 quota")))
+    sw, today, _, _ = switch(lambda m, s: asks(m) and s.say(ConnectionError("1006")))
     sw.converse("saat kaç", queue.Queue(), threading.Event())
-    assert today.got == [("saat kaç", {})] and sw._rest - time.monotonic() > 3000  # a limit: an hour
+    assert today.got == [("saat kaç", {})] and 0 < sw._rest - time.monotonic() <= 60
+
+
+def test_at_a_limit_the_next_model_answers_the_same_words_and_the_last_one_leaves_it_to_today():
+    services, used, told = [], [], []
+
+    def open_it(*a, **k):
+        def on(m, s):
+            if asks(m):
+                model = s.sent[0]["setup"]["model"].split("/")[1]
+                used.append((model, m["clientContent"]["turns"][0]["parts"][0]["text"]))
+                s.say(says("Üç buçuk.") if model == "gemini-4-live" and answer[0] else ConnectionError("1011 quota exceeded: PerDay"))
+        services.append(Service(on))
+        return services[-1]
+
+    answer = [True]
+    sw, today, _, _ = switch(None)
+    sw.one._connect = open_it
+    sw.one.agent.ui = NS(info=lambda text, level="": told.append((text, level)))
+    sw.converse("saat kaç", queue.Queue(), threading.Event())
+    assert used == [("gemini-live-1", "saat kaç"), ("gemini-4-live", "saat kaç")] and not today.got and sw._rest == 0
+    assert told == [("Gemini Live 1 has reached its limit for now; Gemini 4 Live goes on.", "live")]
+    answer[0] = False
+    sw.converse("ya şimdi", queue.Queue(), threading.Event())
+    assert [m for m, _ in used[2:]] == ["gemini-4-live", "gemini-3.8-live"]
+    assert today.got == [("ya şimdi", {})] and sw._rest - time.monotonic() > 3000
+
+
+EMPTY = "1011 (internal error) Your prepayment credits are depleted."  # as Google closes the socket, before setupComplete
+
+
+def test_an_empty_balance_goes_todays_way_after_one_try_and_is_said_once(monkeypatch):
+    opened, told = [], []
+
+    class Broke(Service):
+        def send(self, raw):
+            opened.append(json.loads(raw)["setup"]["model"])
+            self.say(ConnectionError(EMPTY))
+
+    sw, today, _, _ = switch(None)
+    sw.one._connect = lambda *a, **k: Broke()
+    sw.one.agent.ui = NS(info=lambda text, level="": told.append(text))
+    sw.converse("saat kaç", queue.Queue(), threading.Event())
+    assert len(opened) == 1 and today.got == [("saat kaç", {})] and len(told) == 1 and "aistudio.google.com/billing" in told[0]
+    assert not sw.uses_one() and live_models.models(sw.cfg) == live_models.KNOWN  # the models themselves are fine
+    assert 0 < sw._rest - time.monotonic() <= live_models.UNPAID
+    # Ten minutes later: one more try, not said again
+    sw._rest = 0.0
+    live_models._broke.update({k: (why, 0.0) for k, (why, _t) in live_models._broke.items()})
+    assert sw.uses_one() and live_models.unpaid(sw.cfg, now=False) == "credits"
+    sw.converse("ya şimdi", queue.Queue(), threading.Event())
+    assert len(opened) == 2 and len(told) == 1 and len(today.got) == 2
+    # Another key is another account; topped up, it is over
+    monkeypatch.setenv("GEMINI_API_KEY", "test-0001")
+    assert not live_models.unpaid(sw.cfg, now=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-0000")
+    sw.one._connect = lambda *a, **k: Service()
+    sw.one._open()
+    assert not live_models.unpaid(sw.cfg, now=False)
+
+
+def test_an_empty_balance_during_a_sentence_asks_no_other_model():
+    used = []
+
+    def open_it(*a, **k):
+        def on(m, s):
+            if asks(m):
+                used.append(s.sent[0]["setup"]["model"])
+                s.say(ConnectionError("1011 Your project has exceeded its monthly spending cap."))
+        return Service(on)
+
+    sw, today, _, _ = switch(None)
+    sw.one._connect = open_it
+    sw.converse("saat kaç", queue.Queue(), threading.Event())
+    assert len(used) == 1 and today.got == [("saat kaç", {})] and live_models.unpaid(sw.cfg) == "cap"
+
+
+@pytest.mark.parametrize("why,kind", [
+    ("Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects", "credits"),
+    ("could not connect: server rejected WebSocket connection: HTTP 402", "credits"),
+    ("Your project has exceeded its monthly spending cap", "cap"),
+    ("You exceeded your current quota, please check your plan and billing details.", ""),  # a free key's daily limit
+    ("You have reached a rate limit. Set up billing", ""), ("1011 RESOURCE_EXHAUSTED", "")])
+def test_only_a_refusal_about_money_stops_the_whole_key(why, kind):
+    assert live_models.money(why) == kind
+
+
+def test_how_long_a_limit_lasts():
+    assert live_models.how_long("quota metric GenerateRequestsPerMinutePerProject") == 60
+    assert 60 <= live_models.how_long("GenerateRequestsPerDayPerProjectPerModel-FreeTier") <= 25 * 3600 + 60
+    assert live_models.how_long("quota") == 3600 and live_models.title("gemini-live-1") == "Gemini Live 1"
 
 
 def test_a_drop_after_a_step_never_does_the_step_again():
     said = []
 
     def on(m, s):
-        if "clientContent" in m:
+        if asks(m):
             s.say(calls("reflex", goal="x", target="desktop"))
         elif "toolResponse" in m:
             s.say(ConnectionError("gone"))
@@ -521,7 +618,7 @@ def test_the_kill_switch_ends_it_and_nobody_goes_on():
         global_kill_switch.trigger_abort("test")
         return ToolResult("stopped", is_error=True)
 
-    sw, today, ws, _ = switch(lambda m, s: "clientContent" in m and s.say(calls("reflex", goal="x", target="desktop")), ag=agent(run))
+    sw, today, ws, _ = switch(lambda m, s: asks(m) and s.say(calls("reflex", goal="x", target="desktop")), ag=agent(run))
     sw.converse("x'e bas", queue.Queue(), threading.Event())
     assert ws.closed and not today.got and not ws.of("toolResponse")
 
@@ -529,6 +626,7 @@ def test_the_kill_switch_ends_it_and_nobody_goes_on():
 def test_turning_it_off_stops_the_pictures_at_once():
     s, ws = hey(lambda m, s: None)
     s._take()
+    s.feed.push()
     assert ws.pictures
     s.cfg.data["live"]["one_model"] = False
     assert s._why_not() == "off" and not s.feed.push()
@@ -552,7 +650,7 @@ def test_words_during_a_step_hold_the_next_input_and_new_ones_end_it():
         return ToolResult("stopped half way")
 
     ag = agent(lambda c: run(c) if not done else ToolResult("ok"))
-    s, ws = hey(lambda m, w: "clientContent" in m and w.say(calls("reflex", goal="birincisi", target="desktop")), ag)
+    s, ws = hey(lambda m, w: asks(m) and w.say(calls("reflex", goal="birincisi", target="desktop")), ag)
     s.converse("birincisine tıkla", queue.Queue(), threading.Event())
     assert [a["goal"] for _, a in ag.ran] == ["birincisi", "öbürü"]
 
@@ -596,7 +694,7 @@ def test_the_bar_hears_a_request_and_keeps_the_session_for_the_job():
     d = s.decide(*held(LOUD))
     assert d.words == "mavi videoya tıkla" and d.call["function"]["name"] == "reflex" and d.pilot is s and s.usable
     order = [next(iter(m["realtimeInput"])) for m in ws.sent if "realtimeInput" in m]
-    assert order[0] == "video" and [k for k in order if k != "video"] == ["activityStart", "audio", "activityEnd"]
+    assert "clientContent" in ws.sent[1] and [k for k in order if k != "video"] == ["activityStart", "audio", "activityEnd"]
     setup = ws.sent[0]["setup"]
     behave = {t["name"]: t["behavior"] for t in setup["tools"][0]["functionDeclarations"]}
     assert behave == {"reflex": "BLOCKING", "hand_over": "NON_BLOCKING"}
@@ -702,7 +800,7 @@ def test_a_whole_job_runs_on_the_live_model_with_a_picture_before_every_result(a
     idle(chat)
     assert ran == ["ayarlar", "ses"] and chat.agent.messages[-1]["content"] == "Ses kısıldı."
     assert all(m["functionResponses"][-1]["parts"] for m in ws.of("toolResponse"))
-    assert ws.closed and chat.agent.pilot is None and "talk_over" not in chat.ctx.state
+    assert not ws.closed and chat.agent.pilot is None and "talk_over" not in chat.ctx.state
     assert not [m for m in chat.agent.messages if m.get("content") == "Ana model bitirdi."]
 
 
@@ -808,6 +906,35 @@ def test_a_step_nobody_starts_closes_its_session(app, monkeypatch):
 
 
 # ------------------------------------------------------------------------------------------------- the open microphone
+def test_one_session_serves_one_press_of_the_key_after_another(app, monkeypatch):
+    st, _ = app
+    opened = []
+
+    def on(m, w):
+        if "activityEnd" in m.get("realtimeInput", {}):
+            w.say(heard(f"{len(opened)} numarayı aç"), calls("reflex", cid=f"c{len(w.sent)}", goal="x", target="desktop"))
+        elif "toolResponse" in m:
+            w.say(says("Oldu."))
+
+    ws = connect_bar(monkeypatch, on)
+    monkeypatch.setattr(one_model.ScreenSession, "_open", lambda s: (opened.append(1), setattr(s, "model", "one-model gemini-live-1"), ws)[2])
+    chat = st.live_chat()
+    ran = reflexes(chat, monkeypatch)
+    for i in range(3):
+        got = talk(st)
+        assert got["text"], got
+        st.send(got["text"], sid=chat.sid, first=got["first"])
+        until(lambda i=i: len(ran) == i + 1 and not chat.busy, 10)
+        until(lambda: st.live_voice._lines[False].waiting)
+    assert opened == [1] and not ws.closed
+    n = len(ws.sent)
+    ws.say(calls("reflex", cid="late", goal="y", target="desktop"))  # nobody is there: it is not done
+    until(lambda: len(ws.sent) > n)
+    assert len(ran) == 3 and ws.of("toolResponse")[-1]["functionResponses"][0]["id"] == "late"
+    st.cfg.data["live"]["one_model"] = False
+    until(lambda: ws.closed)
+
+
 class Gate:
     def feed(self, frame):
         return [frame]
@@ -843,8 +970,10 @@ def test_the_open_microphone_does_requests_until_it_is_pressed_again(app, monkey
     assert ran == ["ayarlar"] and chat.agent.messages[-1]["content"] == "Açtım."
     assert not ws.closed and v.ear is not None  # the turn is over, the microphone is not
     assert v.end(tid)["done"]
-    until(lambda: ws.closed)
-    assert v.ear is None and not v.mic(tid, LOUD)["ok"]
+    until(lambda: v._lines[True].waiting)  # for the next press; nothing goes over it
+    n = len(ws.sent)
+    time.sleep(0.3)
+    assert len(ws.sent) == n and v.ear is None and not v.mic(tid, LOUD)["ok"]
 
 
 def test_dur_stops_the_job_and_the_microphone_stays(app, monkeypatch):
@@ -887,12 +1016,16 @@ class Sess:
     def __init__(self, fail=None):
         self.fail, self.got, self.sound = fail, bytearray(), bytearray()
         self.lost, self.killed, self.in_turn, self.asleep, self.closed = "", False, False, False, False
+        self.leaving, self.looked, self.cfg = False, 0, config()
 
     usable = property(lambda self: not self.closed and not self.lost)
 
     def connect(self):
         if self.fail:
             raise self.fail
+
+    def look(self):
+        self.looked += 1
 
     def hear(self, pcm):
         self.got += pcm
@@ -908,9 +1041,9 @@ def ear(made, monkeypatch, **times):
     return Ear(lambda: made.pop(0), by_text.append, why.append, Gate()), by_text, why
 
 
-def test_quiet_sends_nothing_then_closes_and_speech_opens_it_again(monkeypatch):
+def test_quiet_sends_nothing_and_one_session_serves_every_command(monkeypatch):
     a, b = Sess(), Sess()
-    e, _, why = ear([a, b], monkeypatch, SLEEP=0.3, CLOSE=0.8)
+    e, _, why = ear([a, b], monkeypatch, SLEEP=0.3)
     until(lambda: (e.feed(LOUD), time.sleep(0.02), a.got)[2])  # a microphone never stops sending
     until(lambda: a.asleep)
     n = len(a.got)
@@ -918,10 +1051,38 @@ def test_quiet_sends_nothing_then_closes_and_speech_opens_it_again(monkeypatch):
         e.feed(QUIET)
     time.sleep(0.1)
     assert len(a.got) == n
-    until(lambda: (e.feed(QUIET), time.sleep(0.02), a.closed)[2])
+    until(lambda: (e.feed(LOUD), time.sleep(0.02), len(a.got) > n)[2])
+    assert a.looked == 1 and not a.closed  # the same one, shown the screen before the words
+    a.leaving = True  # the service is about to end it: in the next quiet moment, not in the middle of a sentence
+    monkeypatch.setattr(e, "_spoke", time.monotonic() - 3)
+    until(lambda: a.closed)
     until(lambda: (e.feed(LOUD), time.sleep(0.02), b.got)[2])
     e.close()
     assert b.closed and why == [""]
+
+
+def test_at_a_limit_the_next_model_hears_the_same_words(monkeypatch):
+    a, b = Sess(), Sess()
+    e, by_text, why = ear([a, b], monkeypatch)
+    until(lambda: (e.feed(LOUD), time.sleep(0.02), a.got)[2])
+    live_models.rest("gemini-live-1")
+    a.sound[:] = b"\5\0" * 1600
+    a.lost = "the connection ended: 1011 RESOURCE_EXHAUSTED"
+    until(lambda: (e.feed(QUIET), time.sleep(0.02), b.got)[2])
+    assert b.got.startswith(b"\5\0" * 1600) and not by_text and not why
+    e.close()
+
+
+def test_the_open_microphone_goes_on_by_text_when_the_balance_is_empty(monkeypatch):
+    a = Sess()
+    e, by_text, why = ear([a], monkeypatch)
+    until(lambda: (e.feed(LOUD), time.sleep(0.02), a.got)[2])
+    a.sound[:] = LOUD
+    live_models.broke(a.cfg, "credits")  # as the session does it
+    a.lost = "the connection ended: " + EMPTY
+    until(lambda: (e.feed(QUIET), time.sleep(0.02), by_text)[2])
+    assert any(by_text[0]) and not why and 60 < e._rest_until - time.monotonic() <= live_models.UNPAID
+    e.close()
 
 
 def test_when_the_live_model_is_out_the_words_go_to_speech_to_text(monkeypatch):
@@ -979,9 +1140,31 @@ def test_the_panel_names_who_gets_the_screen_and_asks_to_be_read_again(app):
     assert live.live_state(st)["privacy_seen"] and not live.privacy(st)["one_model"]["on"]
     st.cfg.data["live"]["one_model"] = True
     assert not live.live_state(st)["privacy_seen"]
-    assert live.privacy(st)["one_model"] == {"on": True, "key": True, "provider": "Google Gemini", "model": "gemini-live-1"}
+    info = live.privacy(st)["one_model"]
+    assert info.pop("today")["answers"] == 0
+    assert info == {"on": True, "key": True, "provider": "Google Gemini", "model": "gemini-live-1", "unpaid": ""}
     live.privacy_seen(st.cfg)
     assert live.live_state(st)["privacy_seen"]
+
+
+def test_what_it_used_today_is_counted_and_priced_and_kept_without_words():
+    use = {"promptTokenCount": 10_000, "responseTokenCount": 100, "totalTokenCount": 10_100, "promptTokensDetails": [
+        {"modality": "TEXT", "tokenCount": 6000}, {"modality": "IMAGE", "tokenCount": 3000}, {"modality": "AUDIO", "tokenCount": 500}],
+        "responseTokensDetails": [{"modality": "AUDIO", "tokenCount": 100}]}
+    s, ws = hey(lambda m, w: asks(m) and w.say({"usageMetadata": use}, {"usageMetadata": use, **says("Merhaba.")}))
+    s.converse("gizli söz", queue.Queue(), threading.Event())
+    got = live_usage.today()
+    assert got == {"answers": 1, "tokens": 10_100, "usd": round((6000 * .75 + 3000 + 500 * 3 + 500 + 100 * 12) / 1e6, 4)}
+    text = live_usage.path().read_text(encoding="utf-8")
+    assert "gemini-live-1" in text and "gizli" not in text
+    live_usage.path().write_text(text + '{"ts": 1, "answers": 5, "tokens": 5, "usd": 9}\nhalf a li', encoding="utf-8")
+    assert live_usage.today() == got
+
+
+def test_an_old_picture_is_forgotten_early():
+    s, _ = bar(lambda m, w: None)
+    window = s._setup("gemini-live-1")["setup"]["contextWindowCompression"]
+    assert 5000 < window["slidingWindow"]["targetTokens"] + 5000 < window["triggerTokens"] < 65_000 / 3
 
 
 def test_the_latency_report_tells_the_two_apart():

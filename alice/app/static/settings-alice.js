@@ -760,6 +760,13 @@ SX_DRAW.computer = async () => {
       ? _("{provider} ({model}) hears you, watches your screen and clicks, for “Hey Alice” and for this bar in Drive mode. While it listens or works, your screen goes to Google, up to one picture a second; on a free key Google may use it to improve its products. Off: everything works as before, from your next request", om)
       : _("Needs a Gemini API key (Settings > Model keys and accounts). One Google model would hear you, watch your screen and click, all at once"),
       sxOnOff(v, "live", "one_model", _("One live model does it all"))),
+    ...(om.on && om.unpaid ? [sxLine(_("Not answering now"), om.unpaid === "cap"
+      ? _("Your Gemini spend cap is reached, so the old way answers. Raise it at aistudio.google.com/spend.")
+      : _("The Gemini balance is empty, so the old way answers. Top it up at aistudio.google.com/billing."))] : []),
+    ...(om.on && om.key && om.today ? [sxLine(_("Used today"), om.today.answers
+      ? _("{answers} answers, {tokens} tokens: about ${usd} with a paid key, nothing with a free one. An estimate from Google's prices; Google AI Studio has the bill",
+        { answers: om.today.answers, tokens: om.today.tokens.toLocaleString(), usd: om.today.usd.toFixed(2) })
+      : _("Nothing yet"))] : []),
     sxLine(_("Open ALICE Live"), _("Works in any app, like the quick bar's shortcuts"), sxHotkey(v, "live", "hotkey", _("Open ALICE Live"))),
     sxLine(_("Talk straight to the live voice model"), _("ChatGPT's live voice hears you as you talk and picks the first step, so nothing waits for speech-to-text. Off, or without the Claude Code proxy: your recording is transcribed first"),
       sxOnOff(v, "live", "direct_voice", _("Talk straight to the live voice model"))),
