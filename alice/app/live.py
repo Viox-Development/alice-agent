@@ -27,8 +27,10 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import threading
+import time
 import webbrowser
-from typing import Any
+from typing import Any, Callable
 
 from alice.config import alice_home
 
@@ -91,9 +93,90 @@ def live_state(state: Any) -> dict[str, Any]:
         "hotkey": hotkey(cfg),
         "keep_focus": keep_focus(cfg),
         "auto_stop": auto_stop(cfg),
+        "talk": talking(),  # the talk key is down now (#1554): a bar that has just opened starts listening
+        "talk_key": talk_key(cfg),
         # the step Live's chat is on (the phone shows it; the bar reads the event stream itself)
         "step": _step(chat),
     }
+
+
+# ---------------------------------------------------------------------------------------------------- hold to talk
+# #1554: a key held in any app opens the bar (if it is closed) and makes it listen until the key is let go. The bar
+# says it is open by reading /api/live/state?bar=1 every few seconds; the phone's reads don't count.
+SEEN_FOR = 6.0  # s: a bar that read the state this recently is open
+_bar = {"seen": 0.0, "talk": False}
+_bar_lock = threading.Lock()
+
+
+def mark_seen() -> None:
+    with _bar_lock:
+        _bar["seen"] = time.monotonic()
+
+
+def bar_open() -> bool:
+    with _bar_lock:
+        return bool(_bar["seen"]) and time.monotonic() - _bar["seen"] < SEEN_FOR
+
+
+def talking() -> bool:
+    with _bar_lock:
+        return bool(_bar["talk"])
+
+
+def talk_key(cfg: Any) -> str:
+    """[live] talk_key: the single key to hold (pynput name, as "<f9>"), "" = off."""
+    data = getattr(cfg, "data", None) or {}
+    return str((data.get("live", {}) or {}).get("talk_key", "") or "").strip()
+
+
+def talk(on: bool, publish: Callable[[dict[str, Any]], None], open_bar: Callable[[], None]) -> None:
+    """The talk key went down (on) or up: the bar listens or stops; a closed bar is opened first, and reads
+    `talking()` when it starts, so a key still held then starts the recording."""
+    with _bar_lock:
+        _bar["talk"] = on
+    publish({"type": "live", "talk": on})
+    if on and not bar_open():
+        open_bar()
+
+
+class TalkKey:
+    """The held key, without a keyboard hook on Windows (alice.hotkeys.KeyPoller polls its state, as voice mode's
+    push-to-talk does) and with pynput elsewhere. on_change(True) when it goes down, on_change(False) when it is up."""
+
+    def __init__(self, key: str, on_change: Callable[[bool], None]):
+        from alice.hotkeys import IS_WIN, KeyPoller
+
+        self.on_change = on_change
+        self.down = False
+        if IS_WIN:
+            self._listener: Any = KeyPoller(key, lambda: self._set(True), lambda: self._set(False))
+            return
+        from pynput import keyboard  # type: ignore[import-not-found]
+
+        name = key.strip().strip("<>").lower()
+        target = getattr(keyboard.Key, name, None)
+        if target is None:
+            if len(name) != 1:  # never the first letter of a name pynput doesn't know: every "s" would listen
+                raise ValueError(f"could not understand the key: {key}")
+            target = keyboard.KeyCode.from_char(name)
+        self._listener = keyboard.Listener(on_press=lambda k: k == target and self._set(True),
+                                           on_release=lambda k: k == target and self._set(False))
+        self._listener.daemon = True
+
+    def _set(self, down: bool) -> None:
+        if down == self.down:
+            return  # a held key repeats its press: one start, one stop
+        self.down = down
+        try:
+            self.on_change(down)
+        except Exception:  # noqa: BLE001 - one bad press must not leave the key dead
+            pass
+
+    def start(self) -> None:
+        self._listener.start()
+
+    def stop(self) -> None:
+        self._listener.stop()
 
 
 AUTO_STOP_MAX = 5.0  # s; a longer pause is the user thinking, and the bar would cut them off mid-sentence

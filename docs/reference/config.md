@@ -740,6 +740,10 @@ instructions = ""
 # Stop listening on its own after this many seconds of silence once you have spoken (#1553). 0: only when you let go
 # of Ctrl+Space or press the microphone again (push-to-talk).
 auto_stop = 0
+# A key to hold in any app (#1554): the bar opens if it is closed and listens while the key is down, with no need to
+# click it first. One key, as "<f9>", "<f10>", "<pause>" or "<scroll_lock>" (voice mode's push-to-talk key too).
+# "" = off. Takes effect at ALICE's next start.
+talk_key = ""
 ```
 
 ## thinking

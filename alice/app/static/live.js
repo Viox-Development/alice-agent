@@ -348,15 +348,17 @@ function setBusy(on) {
   draw();
 }
 
-// while ALICE works, a takeover (the user moved the mouse) is read from the server: no event carries it
+// while ALICE works, a takeover (the user moved the mouse) is read from the server: no event carries it. bar=1 tells
+// the server this bar is open, so the hold-to-talk key doesn't open a second one (#1554).
 let pollTimer = 0;
 function pollState() {
   clearTimeout(pollTimer);
   pollTimer = setTimeout(async () => {
-    applyState(await api("/api/live/state"));
+    applyState(await api("/api/live/state?bar=1"));
     if (live.busy) pollState();
   }, live.taken ? 500 : 1000);
 }
+setInterval(() => { if (!live.busy) api("/api/live/state?bar=1"); }, 3000);
 
 function stepText(ev) {
   const t = String(ev.summary || "").replace(/\s+/g, " ").trim();
@@ -407,7 +409,12 @@ function answer(id, ans) {
 }
 
 const handlers = {
-  live: (ev) => applyState(ev),
+  live: (ev) => {
+    applyState(ev);
+    // the hold-to-talk key (#1554), held in any app: listen while it is down, send when it is let go
+    if (ev.talk === true) startRec();
+    else if (ev.talk === false) stopRec();
+  },
   user: () => { if (!live.busy) newTurn(); live.phase = "thinking"; draw(); },
   busy: (ev) => setBusy(Boolean(ev.value)),
   stream_start: () => {},
@@ -485,8 +492,12 @@ function endOfSpeech(now) {
   if (!voiceTimes.heard) return now - voiceTimes.start > MAX_REC;
   return (live.autoStop > 0 && now - voiceTimes.last > live.autoStop * 1000) || now - voiceTimes.start > MAX_REC;
 }
+// wantRec: the user still wants to talk; a key let go while the microphone was still opening stops it right after
+let wantRec = false, opening = false;
 async function startRec() {
-  if (rec) return;
+  wantRec = true;
+  if (rec || opening) return;
+  opening = true;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     // the ring around ALICE follows the voice's level: it moves only while someone speaks
@@ -508,6 +519,7 @@ async function startRec() {
     };
     Object.assign(voiceTimes, { heard: 0, last: 0, start: performance.now(), stopped: 0 });
     rec = new MediaRecorder(stream);
+    opening = false;
     level();
     chunks = [];
     rec.ondataavailable = (e) => chunks.push(e.data);
@@ -538,11 +550,13 @@ async function startRec() {
     live.listening = true;
     live.phase = "listening";
     draw();
+    if (!wantRec) stopRec();
   } catch (e) {
+    opening = false;
     showError(_("could not open the microphone: {error}", { error: e }));
   }
 }
-const stopRec = () => { if (rec && rec.state === "recording") rec.stop(); };
+const stopRec = () => { wantRec = false; if (rec && rec.state === "recording") rec.stop(); };
 
 /* ------------------------------------------------------------------ controls and keys */
 $("#mode").addEventListener("click", () => openMenu(menu.hidden));
@@ -591,8 +605,10 @@ window.addEventListener("pywebviewready", fitWindow);
   if (window.i18nApply) i18nApply();
   draw();
   connect();
-  const ls = await api("/api/live/state");
+  const ls = await api("/api/live/state?bar=1");
   applyState(ls);
+  // opened by the hold-to-talk key: it is still held, so the bar listens at once (#1554)
+  if (ls && ls.talk) startRec();
   if (ls && ls.busy) setBusy(true);
   q.focus();
 })();

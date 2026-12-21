@@ -12,6 +12,9 @@ the sidebar.
   a pause** (Settings → ALICE → Computer control, `[live] auto_stop`: 0.8, 1.2 or 2 seconds) she stops by herself once
   you have spoken and then been quiet that long, so one press of the microphone is enough. Each recording's timing
   (from your last word to the upload, and the speech-to-text call) goes to `logs/voice-timing.log`, without the words.
+  **Hold to talk** (`[live] talk_key`: F9, F10, Pause or Scroll Lock; off by default) works in any app without
+  clicking the bar first: hold the key and speak, let go and ALICE gets it. If the bar is closed, it opens. It takes
+  effect at ALICE's next start.
   The bar's microphone is separate from voice mode ("Hey Alice", Gemini Live), where the voice service itself decides
   when you have finished.
 - **The mode** (the coloured chip): how ALICE works this time.

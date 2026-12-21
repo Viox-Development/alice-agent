@@ -182,8 +182,18 @@ class QuickBar:
         return f"http://127.0.0.1:{port}/live?t={self.state.token}"
 
     def open_live(self) -> None:
-        """ALICE Live (#1538): the bar that starts, shows and stops computer control."""
-        self.live_launcher(self.live_url)
+        """ALICE Live (#1538): the bar that starts, shows and stops computer control. One bar: an open one isn't
+        opened a second time."""
+        from alice.app import live
+
+        if not live.bar_open():
+            self.live_launcher(self.live_url)
+
+    def live_talk(self, on: bool) -> None:
+        """The hold-to-talk key (#1554): down, the bar (opened if closed) listens; up, it stops and sends."""
+        from alice.app import live
+
+        live.talk(on, self.state.bus.publish, lambda: self.live_launcher(self.live_url + "&talk=1"))
 
     def ask_region(self) -> None:
         try:
@@ -230,11 +240,27 @@ class QuickBar:
         hk = WinHotkeys(mapping) if IS_WIN else PynputHotkeys(mapping)
         if hk.start():
             self._listener = hk
+            self._start_talk_key()
             return True
         self.hotkey_problem = getattr(hk, "problem", "") or _("the shortcuts are used by another program")
         return False
 
+    def _start_talk_key(self) -> None:
+        from alice.app import live
+
+        key = live.talk_key(self.cfg)
+        if not key:
+            return
+        try:
+            self._talk = live.TalkKey(key, self.live_talk)
+            self._talk.start()
+        except Exception as e:  # noqa: BLE001 - an unknown key or no pynput: the other shortcuts still work
+            self._talk = None
+            self.hotkey_problem = _("the hold-to-talk key {key} can't be used: {error}", key=key, error=e)
+
     def stop(self) -> None:
+        if getattr(self, "_talk", None) is not None:
+            self._talk.stop()
         if self._listener is not None:
             self._listener.stop()
         self.server.stop()

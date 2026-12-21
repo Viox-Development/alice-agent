@@ -2806,6 +2806,7 @@ class AppState:
         ("live", "keep_focus"): (True, False),
         ("live", "instructions"): "note",
         ("live", "auto_stop"): (0, 0.8, 1.2, 2),
+        ("live", "talk_key"): ("", "<f9>", "<f10>", "<pause>", "<scroll_lock>"),
         ("computer_use", "drive_takeover_guard"): (True, False),
         ("computer_use", "guide_mode"): (True, False),
         ("computer_use", "instant_commands"): (True, False),
@@ -4792,6 +4793,8 @@ def make_handler(state: AppState):
             if u.path == "/api/live/state":
                 from alice.app import live
 
+                if (q.get("bar") or [""])[0] == "1":  # the bar itself says it is open, not the phone (#1554)
+                    live.mark_seen()
                 return self._json({"ok": True, **live.live_state(state)})
             if u.path == "/api/state":  # sid: the chat the page shows (the phone's); none: the computer's front chat
                 return self._json(state.status((q.get("sid") or [""])[0]))
