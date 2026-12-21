@@ -552,6 +552,12 @@ class Agent:
             tools = [t for t in tools if t.name != "workflow"]
         if self.permissions.mode == "plan" and "session" not in self.ctx.state.get("tool_groups", set()):
             tools = [t for t in tools if t.name != "session"]  # planning starts no task; load_tools still opens it
+        if self.ctx.state.get("report_to") and not self.is_child:
+            # A task already is the background job (#1393): with `session` in its list, the task's own model read the
+            # system prompt's "hand medium and large jobs to a background task" and the tool's "use it for jobs of
+            # several steps" as being about its assignment, and tried to start a task for it on its first turn. It
+            # does the work itself; `task` subagents and `team` stay for genuinely parallel parts.
+            tools = [t for t in tools if t.name != "session"]
         # The order is fixed: tools sent earlier stay in place, tools of a newly opened group are appended at the end.
         # The tool list is at the start of the request; when a tool entered the middle, the prompt cache was wasted
         # for everything after that point in the list.

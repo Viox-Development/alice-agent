@@ -127,8 +127,9 @@ class Session(Tool):
             raise ToolError(f"unknown action: {action}")
         if not prompt.strip():
             raise ToolError("prompt is required: the new session's complete task")
-        if ctx.state.get("report_to") and action == "start":
-            raise ToolError("you are already running as a task: do this work here, step by step")
+        if ctx.state.get("report_to"):  # a task starts no task, not even by handing its own work off (#1393)
+            raise ToolError("you are already running as a task: do this work here, step by step (task subagents are "
+                            "for parallel parts of it)")
         handoff = action == "handoff"
         prompt = prompt.strip()
         title = (title.strip() or prompt.splitlines()[0].strip())[:80]  # a blank title would leave the sidebar empty
