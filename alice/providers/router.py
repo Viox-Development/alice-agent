@@ -9,7 +9,8 @@ suitable model in the list; depending on the error type:
                 a quota error not identified as daily gets a 1 hour cooldown
   per-minute quota (Gemini "PerMinute") -> like rate_limit, waits as long as Gemini says
   auth       -> provider is closed for the session (key wrong/missing)
-  not_found  -> model is closed for the session (removed from the catalog)
+  not_found  -> model is closed for the session (removed from the catalog); a 410 or "end of life" answer closes it
+                for a week, kept in ~/.alice/cooldowns.json, so it is not tried again on every start (#1549)
   too_large  -> skipped for this request only (context doesn't fit that provider)
   bad_request + tools -> model is used for tool-less work in this session
   server/network -> 30 s cooldown (timeout 10 min)
@@ -147,6 +148,16 @@ def _short_error(err: str) -> str:
 
 
 PINNABLE_ROLES = ("brain", "voice", "fast", "vision")
+
+# Temporary roles whose chain the code builds from the role orders for one turn (Jev routing, the voice think): their
+# models were not picked by hand, so a model that is gone or resting is skipped like in any role. They used to count as
+# hand-picked, and a light turn waited on a model that had answered 410 "end of life" the turn before (#1549).
+AUTOMATIC_ROLES = ("route-light", "route-strong", "live-think")
+# How long a model that answered 410 / "end of life" stays closed, also across restarts. A week, not forever: a
+# provider may bring a name back, and the next measurement or catalog read settles it.
+GONE_SECONDS = 7 * 24 * 3600
+_GONE_HINTS = ("end of life", "end-of-life", "decommissioned", "deprecated", "no longer available",
+               "has been removed", "retired")
 
 
 def pin_key(role: str) -> str:
@@ -444,18 +455,29 @@ class Router:
             return
         wall, mono = time.time(), time.monotonic()
         for ref, until in saved.items():
+            kind = "quota"
+            if isinstance(until, dict):  # {"until": ..., "kind": "gone"}: a model that answered 410 / end of life
+                kind = "gone" if until.get("kind") == "gone" else "quota"
+                until = until.get("until")
             try:
                 left = float(until) - wall
             except (TypeError, ValueError):
                 continue
             if left > 0:
                 self.cooldown_until[ref] = mono + left
-                self.cooldown_kind[ref] = "quota"
+                self.cooldown_kind[ref] = kind
+                if kind == "gone":
+                    self.dead_models.add(ref)
 
     def _save_cooldowns(self) -> None:
         wall, mono = time.time(), time.monotonic()
-        data = {ref: round(wall + (until - mono)) for ref, until in self.cooldown_until.items()
-                if self.cooldown_kind.get(ref) == "quota" and until - mono > 600}
+        data: dict[str, Any] = {ref: round(wall + (until - mono)) for ref, until in self.cooldown_until.items()
+                                if self.cooldown_kind.get(ref) == "quota" and until - mono > 600}
+        # A gone model is written as an object: an older ALICE reading the file skips it instead of taking it for a
+        # quota wait.
+        data.update({ref: {"until": round(wall + (until - mono)), "kind": "gone"}
+                     for ref, until in self.cooldown_until.items()
+                     if self.cooldown_kind.get(ref) == "gone" and until > mono})
         try:
             self.cooldown_path.parent.mkdir(parents=True, exist_ok=True)
             self.cooldown_path.write_text(json.dumps(data, indent=1), encoding="utf-8")
@@ -1209,20 +1231,26 @@ class Router:
             if self._real_clients:
                 ranking.refresh_in_background(self, emit=self.on_event)
         chain = self.chain(role)
-        chosen = set(self.role_overrides.get(role) or [])  # hand-picked ones are tried even in cooldown
+        # Hand-picked ones are tried even in cooldown; a chain the code built for this turn is not hand-picked.
+        chosen = set() if role in AUTOMATIC_ROLES else set(self.role_overrides.get(role) or [])
         est = estimate_tokens(messages, tools)
         attempts = 0
         failed: list[str] = []
+        relaxed = False  # every model of an automatic chain was resting: try the resting ones once anyway
         while True:
             errors: list[str] = []
+            tried = False
             now = time.monotonic()
             for ref in chain:
                 if stream is not None and stream.cancelled():
                     raise StreamCancelled()
                 ok, why = self.available(ref, now, pinned=ref in chosen)
+                if not ok and relaxed and why.startswith("cooling down"):
+                    ok = True
                 if not ok:
                     errors.append(f"{ref}: {why}")
                     continue
+                tried = True
                 p, model = parse_ref(ref)
                 pc = self.providers_cfg[p]
                 limit = self.context_limit(ref)
@@ -1394,6 +1422,11 @@ class Router:
                 self.on_event(Note(_("all models are busy, waiting {s} s", s=f"{w:.0f}"), "warn"))
                 self.sleep(w)
                 continue
+            if role in AUTOMATIC_ROLES and not tried and not relaxed:
+                # These chains used to try every model even while it rested. Rather than fail a turn that has
+                # resting models left, give them one more pass; gone models and providers stay skipped.
+                relaxed = True
+                continue
             gone = [r for r in chosen if r in self.dead_models]
             if is_pinned and chosen and len(gone) == len(chosen) and self.role_overrides.get(role):
                 # The hand-picked model does not exist for these accounts (CLIProxy: "unknown provider for model",
@@ -1490,6 +1523,12 @@ class Router:
             self.dead_providers.add(provider)
         elif e.kind == "not_found":
             self.dead_models.add(ref)
+            if e.status == 410 or any(h in low for h in _GONE_HINTS):
+                # The provider says the model is gone for good: remember it past a restart, so a fresh start does not
+                # spend a turn finding out again.
+                self.cooldown_until[ref] = now + GONE_SECONDS
+                self.cooldown_kind[ref] = "gone"
+                self._save_cooldowns()
         elif e.kind == "too_large" and "max_tokens" in low:
             # Even the wide budget failed: the model is the problem, not the input. A flat 5-min penalty, in a job
             # running every 20 min kept re-testing Cerebras qwen, burning 8192 thinking tokens (Nov 1). Now exponential.
