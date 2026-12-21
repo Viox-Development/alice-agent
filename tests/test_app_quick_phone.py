@@ -124,7 +124,7 @@ def test_read_clipboard_tk_fallback(monkeypatch):
 
 def test_quickbar_hotkeys_from_config_and_url(fake_server):
     qb, _ = make_qb(fake_server, {"hotkey": "<f9>", "clipboard_hotkey": ""})
-    assert qb.hotkeys == {"open": "<f9>", "region": "<ctrl>+<alt>+s", "clipboard": ""}
+    assert qb.hotkeys == {"open": "<f9>", "region": "<ctrl>+<alt>+s", "clipboard": "", "live": "<ctrl>+<alt>+<space>"}
     assert qb.url == "http://127.0.0.1:5555/quick?t=TOK"
     qb.stop()
     assert qb.server.stopped
@@ -248,7 +248,7 @@ def test_start_hotkeys_registers_nonempty_and_runs_in_thread(fake_server, monkey
     monkeypatch.setattr(qb, "explain_clipboard", lambda: hit.append("clip"))
     assert qb.start_hotkeys() is True
     lst = made[0]
-    assert set(lst.mapping) == {"<ctrl>+<alt>+a", "<ctrl>+<alt>+c"} and lst.started and lst.daemon
+    assert set(lst.mapping) == {"<ctrl>+<alt>+a", "<ctrl>+<alt>+c", "<ctrl>+<alt>+<space>"} and lst.started and lst.daemon
     import threading
 
     started = []
@@ -493,7 +493,7 @@ def test_start_hotkeys_windows_uses_registerhotkey(fake_server, monkeypatch):
     monkeypatch.setattr("alice.hotkeys.WinHotkeys", FakeWin)
     monkeypatch.setitem(sys.modules, "pynput", None)  # the Windows path never touches pynput
     assert qb.start_hotkeys() is True and qb._listener is made[0]
-    assert set(made[0].mapping) - {""} == {"<ctrl>+<alt>+a", "<ctrl>+<alt>+c"}  # WinHotkeys drops the empty ones
+    assert set(made[0].mapping) - {""} == {"<ctrl>+<alt>+a", "<ctrl>+<alt>+c", "<ctrl>+<alt>+<space>"}  # WinHotkeys drops the empty ones
     FakeWin.start = lambda self: False
     qb._listener = None
     assert qb.start_hotkeys() is False and qb._listener is None
