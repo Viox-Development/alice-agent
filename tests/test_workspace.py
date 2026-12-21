@@ -720,3 +720,16 @@ def test_helper_stopped_command_leaves_the_accounts_other_commands_running(helpe
     assert not (helper.state / "c-alice-ws-acc1").exists()
     assert not (helper.tmp / "run" / "dirty-acc1").exists()
 
+
+
+def test_settings_see_a_change_written_in_the_same_clock_tick(cloud, monkeypatch):
+    """#1569: the cache was keyed on st_mtime alone; on Windows two writes in one tick kept it, and the second config
+    was never read."""
+    server = Path(os.environ["ALICE_SERVER_ROOT"])
+    cfg = server / "config.toml"
+    cfg.write_text('[server]\nworkspace_keep = 259200\n', encoding="utf-8")
+    first = workspace.settings().workspace_keep
+    stamp = cfg.stat().st_mtime_ns
+    cfg.write_text('[server]\nworkspace_keep = 7200\n', encoding="utf-8")
+    os.utime(cfg, ns=(stamp, stamp))  # the same mtime as before, as a coarse clock gives
+    assert first == 259200 and workspace.settings().workspace_keep == 7200
