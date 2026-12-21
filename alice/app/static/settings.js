@@ -586,6 +586,12 @@ async function showSettings(tab) {
   const wasOpen = !layer.hidden && !layer.classList.contains("is-leaving");
   atStay(layer);
   if (!wasOpen) { SX.shown = ""; SX.index = null; }
+  if (!wasOpen) {  // what opens over Settings (below) would cover a window that opens now: it closes first
+    if (!$("#overlay").hidden) closeDialog();
+    closeMenu();
+    closeFind();
+    closePalette();
+  }
   // the window and the page's place in the list show at once; the page follows when its data has come
   sxNav(tab);
   if (!wasOpen) {
@@ -631,8 +637,11 @@ function closeSettingsWindow() {
   // ✕, Escape and a click on the dimmed page close the window.
   $("#setClose").addEventListener("click", closeSettingsWindow);
   $("#setSearch").addEventListener("input", sxFilter);
-  $("#setLayer").addEventListener("mousedown", (e) => { if (!e.target.closest("#setDlg")) closeSettingsWindow(); });
+  // What is open over the window (a menu, a dialog, the search, the command palette) closes first and leaves the
+  // window open.
+  const over = () => ["#overlay", "#menu", "#findLayer", "#palette"].some((id) => !$(id).hidden);
+  $("#setLayer").addEventListener("mousedown", (e) => { if (!e.target.closest("#setDlg") && !over()) closeSettingsWindow(); });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !$("#setLayer").hidden && !$("#setLayer").classList.contains("is-leaving") && $("#overlay").hidden && $("#menu").hidden) { e.stopPropagation(); closeSettingsWindow(); }
+    if (e.key === "Escape" && !$("#setLayer").hidden && !$("#setLayer").classList.contains("is-leaving") && !over()) { e.stopPropagation(); closeSettingsWindow(); }
   }, true);
 })();

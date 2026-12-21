@@ -49,6 +49,15 @@
   --at-r-2xl: 24px;
   --at-r-full: 999px;
 
+  /* what opens over what, one order for every file: a window (Settings) covers the page; a dialog, a menu, the command
+     palette, the drop hint and a toast can all open from inside it, so each sits above it */
+  --at-z-window: 100;
+  --at-z-dialog: 500;
+  --at-z-menu: 600;
+  --at-z-palette: 700;
+  --at-z-drop: 800;
+  --at-z-toast: 900;
+
   /* space: a 4px step */
   --at-s-1: 4px;
   --at-s-2: 8px;

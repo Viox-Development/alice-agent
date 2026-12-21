@@ -36,19 +36,28 @@ def test_highlighter_survives_unclosed_shell_variable():
 
 
 def _css_z_index(css: str, selector_re: str) -> int:
-    m = re.search(rf"{selector_re}\s*\{{[^}}]*?\bz-index:\s*(\d+)\s*;", css, re.S)
+    m = re.search(rf"{selector_re}\s*\{{[^}}]*?\bz-index:\s*(?:(\d+)|var\((--at-z-[a-z]+)\))\s*;", css, re.S)
     assert m is not None, f"z-index not found for {selector_re}"
-    return int(m.group(1))
+    if m.group(1):
+        return int(m.group(1))
+    token = re.search(rf"{m.group(2)}:\s*(\d+);", (STATIC / "atelier.css").read_text(encoding="utf-8"))
+    assert token is not None, f"{m.group(2)} is not in atelier.css"
+    return int(token.group(1))
 
 
-def test_menu_z_index_and_scroll_in_app_css():
+def test_what_opens_over_the_settings_window_is_above_it():
+    """The model list opened behind Settings: #menu was raised above #overlay (40), but Settings has its own layer."""
     css = (STATIC / "app.css").read_text(encoding="utf-8")
+    z_settings = _css_z_index((STATIC / "settings.css").read_text(encoding="utf-8"), r"#setLayer")
     z_overlay = _css_z_index(css, r"#overlay")
     z_menu = _css_z_index(css, r"#menu")
     z_palette = _css_z_index(css, r"#palette")
     z_dropzone = _css_z_index(css, r"#dropzone")
     z_toast = _css_z_index(css, r"#toast\b")
-    assert z_overlay < z_menu < z_palette < z_dropzone < z_toast
+    # the search window (Ctrl+K) shares the palette's layer
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert "z-index: var(--at-z-palette);" in html[html.index('id="findLayer"') : html.index('id="findDlg"')]
+    assert z_settings < z_overlay < z_menu < z_palette < z_dropzone < z_toast
     menu_block = re.search(r"#menu\s*\{([^}]*)\}", css, re.S)
     assert menu_block is not None
     assert "overflow-y: auto" in menu_block.group(1)
@@ -94,6 +103,20 @@ const l3 = parseFloat(menu.style.left);
 if (!(l3 >= 8 && l3 + menu.offsetWidth <= window.innerWidth - 8)) {{
   throw new Error("Right trigger out of viewport: left=" + l3);
 }}
+
+// 4. A list longer than either side stays on the roomier side, next to the row that opened it, and scrolls there
+let full = 2000;
+Object.defineProperty(menu, "offsetHeight", {{ get: () => Math.min(full, parseFloat(menu.style.maxHeight) || window.innerHeight - 16) }});
+openMenu({{ getBoundingClientRect: () => ({{ top: 200, bottom: 230, left: 20, right: 120 }}) }}, () => {{}}, "right", true);
+const t4 = parseFloat(menu.style.top);
+if (t4 < 230 || t4 + menu.offsetHeight > window.innerHeight - 8) throw new Error("Long list below: top=" + t4 + " height=" + menu.offsetHeight);
+openMenu({{ getBoundingClientRect: () => ({{ top: 400, bottom: 430, left: 20, right: 120 }}) }}, () => {{}}, "right", true);
+const t5 = parseFloat(menu.style.top);
+if (t5 < 8 || t5 + menu.offsetHeight > 400) throw new Error("Long list above: top=" + t5 + " height=" + menu.offsetHeight);
+// 5. The next, short menu is not held to the long one's height
+full = 150;
+openMenu({{ getBoundingClientRect: () => ({{ top: 200, bottom: 230, left: 20, right: 120 }}) }}, () => {{}}, "right", true);
+if (menu.style.maxHeight || parseFloat(menu.style.top) !== 234) throw new Error("Short menu after a long one: " + JSON.stringify(menu.style));
 console.log("OK");
 """
     p = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8")
