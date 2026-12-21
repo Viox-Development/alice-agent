@@ -754,6 +754,9 @@ SX_DRAW.computer = async () => {
   const live = sxSection(page, "ALICE Live", _("The bar at the bottom of the screen that starts, shows and stops ALICE's work on this computer."));
   live.append(
     sxLine(_("Open ALICE Live"), _("Works in any app, like the quick bar's shortcuts"), sxHotkey(v, "live", "hotkey", _("Open ALICE Live"))),
+    // #1555: the bar sends what was said so far and gets ALICE ready; nothing is done before you finish
+    sxLine(_("Start while I'm still talking"), _("The bar shows what it heard as you talk and gets ALICE's tools ready; she acts once you finish. Each update is one more speech-to-text request"),
+      sxOnOff(v, "live", "stream", _("Start while I'm still talking"))),
     // #1554: hold one key in any app to talk; the bar opens if it is closed
     sxLine(_("Hold to talk"), _("Hold this key in any app: the bar opens and listens until you let go. Scroll Lock is also voice mode's key. From ALICE's next start"),
       sxOptions([["", _("Off")], ["<f9>", "F9"], ["<f10>", "F10"], ["<pause>", "Pause"], ["<scroll_lock>", "Scroll Lock"]],

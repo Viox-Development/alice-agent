@@ -95,7 +95,8 @@ def live_state(state: Any) -> dict[str, Any]:
         "auto_stop": auto_stop(cfg),
         "confirm_each": _confirm_each(chat),  # ask before each step (#1560)
         "privacy_seen": _privacy_seen(),  # the bar shows what it sends and keeps the first time (#1559)
-        "talk": talking(),  # the talk key is down now (#1554): a bar that has just opened starts listening
+        "talk": talking(),
+        "stream": stream_on(cfg),  # start while the user is still talking (#1555)  # the talk key is down now (#1554): a bar that has just opened starts listening
         "talk_key": talk_key(cfg),
         # the step Live's chat is on (the phone shows it; the bar reads the event stream itself)
         "step": _step(chat),
@@ -234,6 +235,71 @@ def set_confirm_each(state: Any, on: bool) -> dict[str, Any]:
     snap = live_state(state)
     state.bus.publish({"type": "live", **snap})
     return snap
+
+
+# ---------------------------------------------------------------------------------------------------- while talking
+# #1555: ALICE gets ready while the user still talks. When the bar starts listening, Live's chat is opened and the
+# speech-to-text engines that can load ahead do so. With [live] stream on, the bar also sends what was said so far
+# every couple of seconds: the words show in the bar, and the tool groups they point to are opened in Live's chat,
+# so the turn starts with them. Nothing acts before the user finishes: the turn itself starts only then.
+def stream_on(cfg: Any) -> bool:
+    data = getattr(cfg, "data", None) or {}
+    value = (data.get("live", {}) or {}).get("stream", False)
+    return value is True or str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _stt(state: Any) -> Any:
+    if getattr(state, "_stt", None) is None:
+        from alice.voice.stt import make_stt
+
+        state._stt = make_stt(state.cfg)
+    return state._stt
+
+
+def prewarm(state: Any) -> None:
+    """Open Live's chat and let speech-to-text engines that load a model do it now (in the background)."""
+    def run() -> None:
+        try:
+            state.live_chat()
+            stt = _stt(state)
+            for engine in list(getattr(stt, "engines", []) or []):
+                warm = getattr(engine, "warm_up", None)
+                if callable(warm):
+                    warm()
+        except Exception:  # noqa: BLE001 - a warm-up that fails leaves the first request as it was, never broken
+            pass
+
+    threading.Thread(target=run, daemon=True, name="alice-live-prewarm").start()
+
+
+def partial(state: Any, data: bytes, filename: str) -> str:
+    """The words of the recording so far; the tool groups they point to are opened in Live's chat."""
+    text = _stt(state).transcribe_file(data, filename)
+    if text.strip():
+        try:
+            chat = state.live_chat()
+            if not chat.busy:
+                chat.agent._enable_groups_for(text)
+        except Exception:  # noqa: BLE001 - getting ready is a bonus; the words still go back to the bar
+            pass
+    return text
+
+
+def log_first_action(ms: Any) -> None:
+    """One line in logs/voice-timing.log: from the user's last word to ALICE's first action in that turn."""
+    try:
+        value = max(0, min(int(ms), 3_600_000))
+    except (TypeError, ValueError):
+        return
+    try:
+        from alice.config import alice_home
+
+        folder = alice_home() / "logs"
+        folder.mkdir(parents=True, exist_ok=True)
+        with open(folder / "voice-timing.log", "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} source=live first_action_ms={value}\n")
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------------------------------------------------- privacy

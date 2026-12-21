@@ -2812,6 +2812,7 @@ class AppState:
         ("live", "instructions"): "note",
         ("live", "auto_stop"): (0, 0.8, 1.2, 2),
         ("live", "talk_key"): ("", "<f9>", "<f10>", "<pause>", "<scroll_lock>"),
+        ("live", "stream"): (True, False),
         ("computer_use", "drive_takeover_guard"): (True, False),
         ("computer_use", "guide_mode"): (True, False),
         ("computer_use", "instant_commands"): (True, False),
@@ -5531,6 +5532,30 @@ def make_handler(state: AppState):
                         return self._json({"ok": True, **live.set_live_mode(state, str(d.get("mode") or ""))})
                     except live.LiveModeError as e:
                         return self._json({"ok": False, "error": e.reason, **live.live_state(state)}, 400)
+                if p == "/api/live/prewarm":  # the bar started listening: get Live ready while the user talks (#1555)
+                    from alice.app import live
+
+                    live.prewarm(state)
+                    return self._json({"ok": True})
+                if p == "/api/live/partial":  # what was said so far, while the user still talks (#1555)
+                    import base64
+
+                    from alice.app import live
+                    from alice.voice.stt import STTError
+
+                    if not live.stream_on(state.cfg):
+                        return self._json({"ok": False, "error": "streaming is off"}, 409)
+                    try:
+                        data = base64.b64decode(str(d.get("audio", "")))
+                        ext = "ogg" if "ogg" in str(d.get("mime", "")) else "webm"
+                        return self._json({"ok": True, "text": live.partial(state, data, f"speech.{ext}")})
+                    except (STTError, ValueError) as e:
+                        return self._json({"ok": False, "error": str(e)}, 502)
+                if p == "/api/live/timing":  # from the last word to ALICE's first action, measured by the bar (#1555)
+                    from alice.app import live
+
+                    live.log_first_action(d.get("first_action_ms"))
+                    return self._json({"ok": True})
                 if p == "/api/live/attach":  # ALICE Live: the window in front, its picture and text (#1558)
                     from alice.app import live_attach
 

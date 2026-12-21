@@ -58,6 +58,9 @@ const live = {
   attached: null,
   // the user's own commands (#1562): [{name, description, phrases}] while the list is open, else null
   commands: null,
+  // start while still talking (#1555): stream on, what was heard so far, and when the last word of a spoken request
+  // ended (performance.now()), to measure the time to ALICE's first action
+  stream: false, partial: "", lastWordAt: 0,
 };
 
 /* ------------------------------------------------------------------ talking to ALICE */
@@ -87,7 +90,7 @@ const el = (tag, cls, text) => {
 function statusText() {
   const now = live.steps.find((s) => s.state === "now");
   switch (live.phase) {
-    case "listening": return _("Listening…");
+    case "listening": return live.partial ? "“" + live.partial + "”" : _("Listening…");
     case "thinking": return _("Thinking…");
     case "acting": return now ? now.text : _("Working…");
     case "asking": return _("Waiting for you");
@@ -494,6 +497,7 @@ function applyState(s) {
   if (typeof s.keep_focus === "boolean") live.keepFocus = s.keep_focus;
   if (typeof s.auto_stop === "number") live.autoStop = s.auto_stop;
   if (typeof s.confirm_each === "boolean") live.confirmEach = s.confirm_each;
+  if (typeof s.stream === "boolean") live.stream = s.stream;
   if (typeof s.paused === "boolean") live.paused = s.paused;
   if (typeof s.taken === "boolean" && s.taken !== live.taken) {
     live.taken = s.taken;
@@ -616,6 +620,10 @@ const handlers = {
   stream_reset: () => { live.reply = ""; draw(); },
   stream_end: (ev) => { if (ev.text) live.reply = ev.text; draw(); },
   tool_start: (ev) => {
+    if (live.lastWordAt) {  // from the last word to the first thing ALICE does about it (#1555)
+      api("/api/live/timing", { first_action_ms: Math.round(performance.now() - live.lastWordAt) });
+      live.lastWordAt = 0;
+    }
     for (const s of live.steps) if (s.state === "now") s.state = "done";
     live.steps.push({ id: ev.id, text: stepText(ev), state: "now" });
     if (!live.ask && !live.choice) live.phase = "acting";
@@ -688,10 +696,32 @@ function endOfSpeech(now) {
 }
 // wantRec: the user still wants to talk; a key let go while the microphone was still opening stops it right after
 let wantRec = false, opening = false;
+// what was said so far (#1555): one request at a time, every PARTIAL_EVERY ms while the user talks
+const PARTIAL_EVERY = 2000;
+let partialBusy = false, lastPartial = 0;
+async function sendPartial(now) {
+  partialBusy = true;
+  lastPartial = now;
+  try {
+    const blob = new Blob(chunks, { type: (rec && rec.mimeType) || "audio/webm" });
+    const b64 = await new Promise((res) => {
+      const fr = new FileReader();
+      fr.onload = () => res(String(fr.result).split(",")[1]);
+      fr.readAsDataURL(blob);
+    });
+    const r = await api("/api/live/partial", { audio: b64, mime: blob.type });
+    if (r && r.ok && r.text && live.listening) { live.partial = r.text; draw(); }
+  } finally {
+    partialBusy = false;
+  }
+}
 async function startRec() {
   wantRec = true;
   if (rec || opening) return;
   opening = true;
+  live.partial = "";
+  lastPartial = performance.now();
+  api("/api/live/prewarm", {});  // Live's chat and speech-to-text get ready while the user talks (#1555)
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     // the ring around ALICE follows the voice's level: it moves only while someone speaks
@@ -708,6 +738,7 @@ async function startRec() {
       root.style.setProperty("--lv-level", String(lv));
       const now = performance.now();
       if (lv > VOICE) { voiceTimes.heard = voiceTimes.heard || now; voiceTimes.last = now; }
+      if (live.stream && voiceTimes.heard && !partialBusy && now - lastPartial > PARTIAL_EVERY && chunks.length) sendPartial(now);
       if (rec && rec.state === "recording" && endOfSpeech(now)) { stopRec(); return; }
       meter = requestAnimationFrame(level);
     };
@@ -725,6 +756,7 @@ async function startRec() {
       const blob = new Blob(chunks, { type: rec.mimeType });
       rec = null;
       live.listening = false;
+      live.partial = "";
       live.phase = live.busy ? "acting" : (live.steps.length || live.reply ? "done" : "idle");
       draw();
       if (blob.size < 2000) return;
@@ -738,9 +770,10 @@ async function startRec() {
       const tail = voiceTimes.heard ? Math.round(performance.now() - voiceTimes.last) : 0;
       const r = await api("/api/transcribe", { audio: b64, mime: blob.type, source: "live", tail_ms: tail });
       if (!r.ok) { showError(_("not understood: {error}", { error: r.error || "" })); return; }
-      if (r.text) send(r.text);
+      if (r.text) { live.lastWordAt = voiceTimes.last || 0; send(r.text); }
     };
-    rec.start();
+    // stream on (#1555): the recorder hands over a chunk every second, so what was said so far can be sent
+    rec.start(live.stream ? 1000 : undefined);
     live.listening = true;
     live.phase = "listening";
     draw();

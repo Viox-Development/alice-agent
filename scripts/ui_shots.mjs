@@ -407,6 +407,8 @@ const LIVE_SCENES = {
     ["end", "t2"], ["reply", "Your three newest downloads are **report.pdf**, **photo.jpg** and **setup.exe**."], ["busy", false]],
   background: [["mode", "background"], ["user"], ["busy", true], ["tool", "t1", "Renaming 24 photos in Pictures\\Trip"]],
   listening: [["listen"]],
+  // #1555: what the bar heard so far, while the user is still talking
+  "listening-stream": [["listen"], ["partial", "open YouTube and find the OpenAI GPT"]],
   // #1560: ask before each step, on in the menu and asking about a step
   "menu-step": [["confirm"], ["menu"]],
   step: [["confirm"], ["user"], ["busy", true], ["tool", "t1", "Opened Mail"], ["end", "t1"],
@@ -456,7 +458,7 @@ async function liveShots() {
             : "radial-gradient(60% 80% at 20% 10%, #b9cdf0, transparent), linear-gradient(160deg, #d9e4f5, #ecd9e6 60%, #f4e1cf)";
           const { handlers: h, live: L, draw } = window.LIVE;
           Object.assign(L, { mode: "drive", phase: "idle", busy: false, taken: false, paused: false, steps: [], reply: "", replyErr: false,
-            ask: null, choice: null, plan: null, cardHidden: false, listening: false, histOpen: false, history: [], confirmEach: false, privacyOpen: false, privacy: null, attached: null, commands: null,
+            ask: null, choice: null, plan: null, cardHidden: false, listening: false, histOpen: false, history: [], confirmEach: false, privacyOpen: false, privacy: null, attached: null, commands: null, partial: "",
             allowed: { drive: true, guide: true, dry_run: true, background: true } });
           document.getElementById("menu").hidden = true;
           document.documentElement.style.removeProperty("--lv-level");
@@ -470,6 +472,7 @@ async function liveShots() {
             else if (k === "ask") h.permission({ id: "p1", name: "safety_gate", summary: a, seconds: 10, pill: true });
             else if (k === "askstep") h.permission({ id: "p2", name: "safety_gate", summary: a, seconds: 30, pill: true, step: true });
             else if (k === "confirm") L.confirmEach = true;
+            else if (k === "partial") L.partial = a;
             else if (k === "commands") L.commands = [
               { name: "morning", description: "Start my morning", phrases: ["good morning", "günaydın rutini"] },
               { name: "standup", description: "Write today's standup from my commits", phrases: ["standup"] },

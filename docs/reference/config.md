@@ -744,6 +744,10 @@ auto_stop = 0
 # click it first. One key, as "<f9>", "<f10>", "<pause>" or "<scroll_lock>" (voice mode's push-to-talk key too).
 # "" = off. Takes effect at ALICE's next start.
 talk_key = ""
+# Start while you are still talking (#1555): the bar sends what you have said so far every two seconds, shows what it
+# heard and gets ALICE's tools ready for it; nothing is done before you finish. Each of those is one more
+# speech-to-text call (Groq's free plan allows 100 a day). false: the recording is sent once, when you finish.
+stream = false
 ```
 
 ## thinking

@@ -12,6 +12,11 @@ the sidebar.
   a pause** (Settings → ALICE → Computer control, `[live] auto_stop`: 0.8, 1.2 or 2 seconds) she stops by herself once
   you have spoken and then been quiet that long, so one press of the microphone is enough. Each recording's timing
   (from your last word to the upload, and the speech-to-text call) goes to `logs/voice-timing.log`, without the words.
+  **Start while I'm still talking** (`[live] stream`, off by default): the bar opens Live's chat and loads the
+  speech-to-text model as soon as you start talking, sends what you have said so far every two seconds, shows the
+  words it heard in the bar and opens the tools they point to, so ALICE starts the moment you finish. She never acts
+  before that. Each update is one more speech-to-text request (Groq's free plan allows 100 a day). The time from your
+  last word to ALICE's first action goes to `logs/voice-timing.log` too.
   **Hold to talk** (`[live] talk_key`: F9, F10, Pause or Scroll Lock; off by default) works in any app without
   clicking the bar first: hold the key and speak, let go and ALICE gets it. If the bar is closed, it opens. It takes
   effect at ALICE's next start.
