@@ -137,6 +137,11 @@ CREATE TABLE IF NOT EXISTS device_log (
     record TEXT NOT NULL,
     PRIMARY KEY (account, seq)
 );
+CREATE TABLE IF NOT EXISTS used_proofs (
+    digest BLOB PRIMARY KEY,
+    at REAL NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS used_proofs_at ON used_proofs(at);
 """
 SERVER = "server"  # the server's place in vault_keys: one key pair for every account, so not a row in devices
 
@@ -261,6 +266,16 @@ class AccountStore:
     def close(self) -> None:
         with self._lock:  # never while another thread is inside a query: sqlite would crash, not raise
             self._db.close()
+
+    def use_proof(self, proof: bytes, now: float, keep: float) -> bool:
+        """Record a signed request's proof as used; False when it was used before. Kept in the database, not only in
+        memory, so a restart of the API inside the acceptance window doesn't forget them (#1516). Proofs older than
+        `keep` seconds are dropped: their time stamp is refused anyway."""
+        digest = hashlib.sha256(proof).digest()
+        with self._tx() as db:
+            db.execute("DELETE FROM used_proofs WHERE at < ?", (now - keep,))
+            return db.execute("INSERT OR IGNORE INTO used_proofs (digest, at) VALUES (?, ?)",
+                              (digest, now)).rowcount == 1
 
     def _tx(self):
         return _Transaction(self._db, self._lock)

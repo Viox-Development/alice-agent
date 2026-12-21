@@ -132,6 +132,26 @@ def test_the_whole_way_from_sign_up_to_a_shared_secret(server):
     assert {s["method"] for s in signins["signins"]} >= {"sign-up", "password", "approved"}
 
 
+def test_a_used_proof_stays_used_across_a_restart(server, tmp_path):
+    """#1516: the used proofs were only in memory; a restart inside the minute forgot them."""
+    phone = Client(server)
+    signup(server, phone)
+    headers = ap.sign_request(phone.keys, "GET", "/v1/devices", b"", now=server.clock.now)
+    headers["Authorization"] = "Bearer " + phone.tokens["access"]
+    assert server.api.handle("GET", "/v1/devices", headers, b"", "a").status == 200
+    server.store.close()  # alice-api restarts
+    server.store = st.AccountStore(tmp_path / "accounts.sqlite3", SECRET, clock=server.clock)
+    server.api = ap.AccountAPI(server.store, server.keys.public, clock=server.clock)
+    resp = server.api.handle("GET", "/v1/devices", headers, b"", "a")
+    assert resp.status == 401 and "already used" in json.dumps(resp.body)
+    # old proofs go once their time stamp is refused anyway
+    server.clock.now += 3 * ap.CLOCK_SKEW
+    fresh = ap.sign_request(phone.keys, "GET", "/v1/devices", b"", now=server.clock.now)
+    fresh["Authorization"] = headers["Authorization"]
+    server.api.handle("GET", "/v1/devices", fresh, b"", "a")
+    assert server.store._row("SELECT count(*) FROM used_proofs")[0] == 1
+
+
 def test_a_stolen_access_token_is_useless_without_the_device_key(server):
     phone = Client(server)
     signup(server, phone)

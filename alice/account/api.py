@@ -115,7 +115,6 @@ class AccountAPI:
         self.server_keys = server_keys
         self._on_signup = on_signup
         self._clock = clock
-        self._seen: dict[bytes, float] = {}  # proofs already used, until they are too old to be accepted anyway
         self._signups: dict[str, list[float]] = {}
         self._writes: dict[str, tuple[float, float, float]] = {}  # account: (when, writes left, bytes left)
         self._lock = threading.Lock()
@@ -203,12 +202,8 @@ class AccountAPI:
             crypto.verify(keys, "request", request_message(method, path, stamp, nonce, body), proof)
         except (ValueError, crypto.CryptoError):
             raise _Fail(401, "The request isn't signed by this device.") from None
-        with self._lock:
-            for old in [p for p, at in self._seen.items() if at < now - 2 * CLOCK_SKEW]:
-                del self._seen[old]
-            if proof in self._seen:
-                raise _Fail(401, "This request was already used.")
-            self._seen[proof] = now
+        if not self.store.use_proof(proof, now, 2 * CLOCK_SKEW):
+            raise _Fail(401, "This request was already used.")
 
     def _auth(self, method: str, path: str, headers: dict, body: bytes) -> tuple[str, store.Device]:
         auth = headers.get("authorization", "")
