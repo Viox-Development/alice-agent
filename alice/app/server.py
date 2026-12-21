@@ -39,6 +39,7 @@ from alice.i18n import _, pick
 from alice.i18n import language as ui_language
 from alice.notes import level_of
 from alice.localhttp import LocalThreadingHTTPServer
+from alice.modes.state_machine import turn_outcome
 from alice.permissions import MODES, Permissions
 from alice.providers.router import (DEFAULT_MODEL_KEY, PINNABLE_ROLES, ChatRouter, Router, default_model, parse_ref,
                                    pin_key)
@@ -4185,26 +4186,17 @@ class AppState:
                 shown = agent.ui
                 if quiet:  # its text and tool steps stay out of the chat; permission questions still reach the user
                     agent.ui = _HiddenUI(shown)
+                turn_started = time.time()
                 try:
                     chat.last_final = agent.run_turn(prompt, images=images or None) or ""
                 finally:
                     agent.ui = shown
-                # A Stop that came while the turn ran into a usage limit wins (#1284): "limit" would plan the
-                # automatic resume after the user had stopped the task.
-                if agent.halt_reason and not (agent.halt_reason == "limit" and agent.cancel.is_set()):
-                    chat.outcome = agent.halt_reason
-                elif agent.cancel.is_set():
-                    chat.outcome = "stopped"
-                elif chat.ctx.state.get("report_to"):
-                    todos = chat.ctx.state.get("todos") or []
-                    if any(isinstance(t, dict) and t.get("status") != "done" for t in todos):
-                        chat.outcome = "unfinished"
-                    elif (chat.last_final or "").strip().endswith("?"):
-                        chat.outcome = "needs_user"
-                    else:
-                        chat.outcome = "done"
-                else:
-                    chat.outcome = "done"
+                # A progress reply or a pause for confirmation never ends the task as done (#1349, #1382); a Stop
+                # that came while the turn ran into a usage limit wins over "limit" (#1284).
+                chat.outcome = turn_outcome(halt_reason=agent.halt_reason, cancelled=agent.cancel.is_set(),
+                                            detached=bool(chat.ctx.state.get("report_to")),
+                                            todos=chat.ctx.state.get("todos"), final=chat.last_final,
+                                            state=chat.ctx.state, since=turn_started)
                 if prompt != text:  # for custom commands, display what the user actually typed (not injected text)
                     for m in agent.messages[start:]:
                         if m.get("role") == "user" and not m.get("_image") and not m.get("_steer"):

@@ -435,10 +435,12 @@ class ScreenAgent:
 
     def run(self, goal: str, max_steps: int = 25, inputs: dict[str, str] | None = None,
             notes: str | Callable[[Screen], str] = "", text: str = "", keys: list[str] | None = None,
-            press_first: list[str] | None = None) -> ReflexResult:
+            press_first: list[str] | None = None, plan: list[str] | None = None, start: int = 0) -> ReflexResult:
         """notes: fixed text, or a function that picks notes for each step based on the screen
         (in games: the lessons that match what is on screen).
-        text: text typed into the window with the keyboard (type_keys). keys: keys/combinations added to the options."""
+        text: text typed into the window with the keyboard (type_keys). keys: keys/combinations added to the options.
+        plan, start: resume a paused multi-part goal (#1382): the plan made before, continued at part `start`; the
+        parts before it were done and are not run again."""
         if global_kill_switch.aborted:
             return self._aborted_result(0, [], "start")
         self._keyboard_text, self._extra_keys, self._first = text, list(keys or []), None
@@ -446,9 +448,12 @@ class ScreenAgent:
         clocks = SixClocksTracker("reflex", goal, trace_dir=self.trace_dir)
         self._clocks = clocks
         try:
-            parts = self._plan_parts(goal) if not (text or press_first) else []
+            if plan and len(plan) >= 2 and 0 <= start < len(plan):
+                parts = list(plan)
+            else:
+                parts, start = (self._plan_parts(goal) if not (text or press_first) else []), 0
             if len(parts) >= 2:
-                res = self._run_plan(goal, parts, max_steps, inputs or {}, notes)
+                res = self._run_plan(goal, parts, max_steps, inputs or {}, notes, start=start)
             else:
                 res = self._run(goal, max_steps, inputs or {}, notes)
                 res = self._consult_loop(goal, max_steps, inputs or {}, notes, res)
@@ -486,7 +491,7 @@ class ScreenAgent:
         return parts if len(parts) >= 2 else []
 
     def _run_plan(self, goal: str, parts: list[str], max_steps: int, inputs: dict[str, str],
-                  notes: Any) -> ReflexResult:
+                  notes: Any, start: int = 0) -> ReflexResult:
         """Run a multi-part goal step by step. In the traces, the "done?" verdict for long goals stayed at 1-6% even
         after the work was done, and reflex kept clicking until the step limit ("1'den 10'a yaz ve kaydet" (type 1 to
         10 and save): 20 steps, 26 October); for single-task goals the verdict works. Each step runs with its own
@@ -497,11 +502,16 @@ class ScreenAgent:
         res = ReflexResult("needs_help", 0, "the plan is empty", log)
         self._say("plan: " + " | ".join(f"{n}. {p}" for n, p in enumerate(parts, 1)))
         for n, part in enumerate(parts, 1):
+            if n <= start:  # done before the pause (#1382): never repeated
+                log.append(f"(plan {n}/{len(parts)}) {part} - done before, skipped")
+                continue
             if global_kill_switch.aborted:
-                return self._aborted_result(used, log, "plan")
+                aborted = self._aborted_result(used, log, "plan")
+                aborted.plan, aborted.plan_at = list(parts), n - 1
+                return aborted
             if used >= max_steps:
                 return ReflexResult("max_steps", used, f"the step limit ran out: {n - 1}/{len(parts)} steps of the plan were done, "
-                                    f"next: {part}", log, res.title, res.location)
+                                    f"next: {part}", log, res.title, res.location, plan=list(parts), plan_at=n - 1)
             log.append(f"(plan {n}/{len(parts)}) {part}")
             budget = min(PLAN_PART_STEPS, max_steps - used)
             res = self._run(part, budget, inputs, notes)
@@ -517,7 +527,7 @@ class ScreenAgent:
                 continue
             where = f"step {n} of the plan ({n}/{len(parts)}) could not be done: {part} - {res.reason}"
             status = res.status if res.status in ("error", "needs_confirmation", "needs_login") else "needs_help"
-            return ReflexResult(status, used, where, log, res.title, res.location)
+            return ReflexResult(status, used, where, log, res.title, res.location, plan=list(parts), plan_at=n - 1)
         if unsure:
             return ReflexResult("steps_done", used, f"all {len(parts)} steps of the plan were tried; it could not be confirmed that these steps finished: "
                                 f"{', '.join(map(str, unsure))}", log, res.title, res.location)

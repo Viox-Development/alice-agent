@@ -428,9 +428,18 @@ class Reflex(Tool):
         if hold_seconds:
             observer.hold_seconds = max(0.05, min(float(hold_seconds), 10.0))
         extra = {k: v for k, v in (("text", text), ("keys", keys), ("press_first", press_first)) if v}
+        # A task paused on this same goal (confirmation, sign-in, takeover) continues where it stopped (#1382).
+        from alice.modes import state_machine as lifecycle
+
+        cp = lifecycle.resumable(getattr(ctx, "state", None), goal) if not extra else None
+        if cp is not None and len(cp.parts) >= 2:
+            extra = {"plan": cp.parts, "start": cp.pending_step}
         res = loop.run(goal, max_steps=max_steps, inputs=inputs, notes=notes or "", **extra)
         status = getattr(res, "status", "")
         verdict = reflex_verdict(status)
+        kept = _keep_checkpoint(ctx, goal, res, cp)
+        if kept:
+            verdict += "\n" + kept
         if status in ("max_steps", "needs_help") and multi_part_goal(goal) and not any(w in getattr(res, "reason", "") for w in ("planın", "of the plan")):
             # A long goal was tried as one piece and did not finish: the main model must not resend the same long goal.
             verdict += ("\nThis goal had several jobs in it. Don't send the same one again: look at the steps above, find where "
@@ -483,6 +492,33 @@ def _preview_reflex(ctx: ToolContext, goal: str, target: str, url: str | None, t
     return ToolResult(f"{plan.describe()}\nRESULT: DRY RUN (preview): {len(plan.steps)} planned step(s), nothing was "
                       "done on screen. The user sees the steps with Run live / Cancel; run the same goal without "
                       "dry_run only when they choose Run live.", card=plan.card())
+
+
+def _keep_checkpoint(ctx: ToolContext, goal: str, res: Any, before: Any) -> str:
+    """Where the reflex run left its task (#1382): a pause keeps a checkpoint (goal, plan, done steps, pending step,
+    target window) so the next call with the same goal resumes at the pending step; any end clears it."""
+    from alice.modes import state_machine as lifecycle
+
+    state = getattr(ctx, "state", None)
+    if not isinstance(state, dict):
+        return ""
+    status = str(getattr(res, "status", "") or "")
+    where = lifecycle.reflex_state(status)
+    if where not in lifecycle.PAUSED:
+        lifecycle.clear_checkpoint(state)
+        return ""
+    plan = list(getattr(res, "plan", None) or [])
+    at = int(getattr(res, "plan_at", -1))
+    if len(plan) < 2 or not 0 <= at < len(plan):
+        # One-piece goal: nothing done to skip, but the task still waits on the user, not finished.
+        plan, at = [goal], 0
+    cp = lifecycle.Checkpoint(goal=goal, mode=str(state.get("execution_mode") or "drive"), parts=plan,
+                              completed_steps=plan[:at], pending_step=at, state=where.value,
+                              target_epoch={"title": str(getattr(res, "title", "") or ""),
+                                            "location": str(getattr(res, "location", "") or "")},
+                              reason=str(getattr(res, "reason", "") or ""))
+    lifecycle.save_checkpoint(state, cp)
+    return cp.describe()
 
 
 def reflex_verdict(status: str) -> str:

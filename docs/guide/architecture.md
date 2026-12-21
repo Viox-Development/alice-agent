@@ -127,7 +127,11 @@ with that reason. What each OS supports (`alice/modes/background/capabilities.py
 - **linux-wayland:** No way to check the front window or to stop ALICE with a global shortcut without a portal.
 
 A goal with several parts is first split into short steps (up to eight), each verified on its own. Every step is written to
-`~/.alice/reflex-trace.jsonl`. This is the same idea as Cua's `jev-use` recipe: Jev is not an agent but a decision
+`~/.alice/reflex-trace.jsonl`. A task moves through explicit states (`alice/modes/state_machine.py`: queued, planning,
+acting, verifying, then a pause or an end); a pause (a confirmation, a sign-in screen, the user taking over) is never
+shown as finished. At a pause the chat keeps a checkpoint (goal, plan, done steps, pending step, target window), and
+running the same goal again, for example after the user confirms, continues at the pending step without repeating the
+steps already done. This is the same idea as Cua's `jev-use` recipe: Jev is not an agent but a decision
 component.
 
 `alice reflex "goal"` runs the same screen agent from the command line, set up the same way as the tool, so you can
