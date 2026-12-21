@@ -2043,7 +2043,7 @@ class AppState:
         try:
             chat.save()  # kept if the app closes before the turn ends
         except OSError:
-            pass
+            pass  # the change still applies at the turn's end; only a restart before then would lose it
         self.publish_status(chat.sid)
         return note
 
