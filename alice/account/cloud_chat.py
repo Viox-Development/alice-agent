@@ -48,7 +48,18 @@ from urllib.parse import urlsplit, urlunsplit
 from alice import hosts
 from alice import session as sess
 from alice.account import cloud_app
-from alice.account.cloud_app import KEEPALIVE, MAX_FRAME, MAX_REQUEST, MAX_TEXT, PORT_NAME, SID_RX, SOCKET_NAME, TIMEOUT
+from alice.account.cloud_app import (
+    KEEPALIVE,
+    MAX_FRAME,
+    MAX_REQUEST,
+    MAX_TEXT,
+    PORT_NAME,
+    SID_RX,
+    SOCKET_NAME,
+    TIMEOUT,
+    BadRequest,
+    check_images,
+)
 from alice.config import Config, alice_home
 
 # Without the workspace a cloud chat's files and commands would run unconfined in the server's process, next to the
@@ -346,6 +357,9 @@ class Chats:
                 CREATE INDEX IF NOT EXISTS turns_sid ON turns(sid);
                 UPDATE turns SET state = 'interrupted' WHERE state = 'running';
             """)
+            if "images" not in {r[1] for r in self.db.execute("PRAGMA table_info(turns)")}:
+                # a message's pictures (#1514), as a JSON list of data URLs; a ledger from before has none
+                self.db.execute("ALTER TABLE turns ADD COLUMN images TEXT NOT NULL DEFAULT '[]'")
         self.worker = threading.Thread(target=self._work, daemon=True, name="cloud-chat")
         self.worker.start()
         self.wake.set()  # messages queued before a restart run now
@@ -441,10 +455,14 @@ class Chats:
             return 200, {"ok": True}
         if op == "send":
             text, mid = args.get("text"), args.get("client_message_id")
+            try:
+                images = check_images(args.get("images", []))  # checked again: the core trusts no caller
+            except BadRequest:
+                images = None
             if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8", "replace")) > MAX_TEXT \
-                    or not isinstance(mid, str) or len(mid) != 36:
+                    or not isinstance(mid, str) or len(mid) != 36 or images is None:
                 return 400, {"ok": False, "error": "Bad message.", "code": "bad_request"}
-            return self.send(sid, text, mid)
+            return self.send(sid, text, mid, images)
         if op == "events" and events is not None:
             return self.subscribe(sid if args.get("sid") else "", sid, events)
         return 404, {"ok": False, "error": "Not found.", "code": "not_found"}
@@ -524,12 +542,13 @@ class Chats:
                 items.append({"type": "info", "level": "warn", "text": INTERRUPTED, "client_message_id": mid})
         return items
 
-    def send(self, sid: str, text: str, mid: str) -> tuple[int, Any]:
+    def send(self, sid: str, text: str, mid: str, images: list[str] | None = None) -> tuple[int, Any]:
         ok = {"ok": True, "error": None, "sid": sid, "client_message_id": mid}
+        pictures = json.dumps(list(images or []))
         with self.lock, self.db:
-            old = self.db.execute("SELECT sid, text FROM turns WHERE mid = ?", (mid,)).fetchone()
+            old = self.db.execute("SELECT sid, text, images FROM turns WHERE mid = ?", (mid,)).fetchone()
             if old is not None:
-                if tuple(old) != (sid, text):
+                if tuple(old) != (sid, text, pictures):
                     return 409, {"ok": False, "error": "That client_message_id was already used for another message.",
                                  "code": "id_reused"}
                 return 200, {**ok, "duplicate": True}
@@ -537,12 +556,12 @@ class Chats:
                 return 429, {"ok": False, "error": "Too many messages are waiting; try again when ALICE is done.",
                              "code": "queue_full"}
             now = time.time()
-            self.db.execute("INSERT INTO turns (mid, sid, text, state, created) VALUES (?, ?, ?, 'queued', ?)",
-                            (mid, sid, text, now))
+            self.db.execute("INSERT INTO turns (mid, sid, text, state, created, images) "
+                            "VALUES (?, ?, ?, 'queued', ?, ?)", (mid, sid, text, now, pictures))
             self.db.execute("UPDATE chats SET updated = ?, title = CASE WHEN title = '' THEN ? ELSE title END "
                             "WHERE id = ?", (now, " ".join(text.split())[:70], sid))
         # Only a message that is safely in the ledger is shown and acknowledged.
-        self.publish(sid, "user", text=text, mi=None, images=[], client_message_id=mid)
+        self.publish(sid, "user", text=text, mi=None, images=list(images or []), client_message_id=mid)
         self.publish(sid, "busy", value=True)
         self.wake.set()
         return 200, {**ok, "duplicate": False}
@@ -626,15 +645,19 @@ class Chats:
             with self.lock:
                 if self.closing:
                     return
-                row = self.db.execute("SELECT rowid, mid, sid, text FROM turns WHERE state = 'queued' "
+                row = self.db.execute("SELECT rowid, mid, sid, text, images FROM turns WHERE state = 'queued' "
                                       "ORDER BY rowid LIMIT 1").fetchone()
                 if row is None:
                     self.wake.clear()
                     continue
                 with self.db:
                     self.db.execute("UPDATE turns SET state = 'running' WHERE rowid = ?", (row[0],))
-            n, mid, sid, text = row
-            outcome = self._turn(mid, sid, text)
+            n, mid, sid, text, pictures = row
+            try:
+                images = [str(i) for i in json.loads(pictures or "[]")]
+            except ValueError:
+                images = []
+            outcome = self._turn(mid, sid, text, images)
             with self.lock:
                 if self.closing:
                     return  # the core is stopping: the turn stays "running", so it is marked interrupted next start
@@ -719,7 +742,7 @@ class Chats:
             chat.close()
         return True
 
-    def _turn(self, mid: str, sid: str, text: str) -> str:
+    def _turn(self, mid: str, sid: str, text: str, images: list[str] | None = None) -> str:
         """Run one message; returns how it ended: done, stopped, no_model, model_failed, step_limit, budget, denied
         or error."""
         self.refresh_settings()
@@ -751,7 +774,7 @@ class Chats:
         agent.halt_reason = ""
         raised = False
         try:
-            agent.run_turn(text)
+            agent.run_turn(text, images=images or None)
             outcome = "stopped" if agent.cancel.is_set() else (agent.halt_reason or "done")
         except Exception:  # noqa: BLE001 - never put a traceback, provider URL or key on the wire
             _log()

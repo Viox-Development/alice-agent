@@ -100,7 +100,7 @@ choice is in Account → Choose the computer). The bundled UI then gets `window.
 asks `https://cloud.alice.invalid/api/v1/<op>`, an address the app answers itself (`CloudWeb.java`): it signs each
 request with the phone's device keys, like every account call, and sends it to `<server>/v1/app/api/v1/<op>`
 (`hello`, `sessions`, `state`, `history`, `events`; `new`, `resume`, `send`, `stop`, `session/delete`). The keys and tokens never reach the
-page. Text chats only for now: attachments, projects, calls and the computer's other pages aren't in the cloud yet.
+page. Messages can carry pictures (up to four, each scaled down on the phone to fit 700 KB); files, projects, calls and the computer's other pages aren't in the cloud yet.
 
 A cloud chat's files live in its own folder on the server. The folder stays while the chat does: deleting the chat
 (long press, Delete) deletes its folder too, and a chat that has had no command or file step for the server's

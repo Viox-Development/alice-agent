@@ -16,7 +16,9 @@ account can't reach another account's core. The answers have the shapes of the P
   GET  events[?sid=]                 text/event-stream: "data: {json}" frames (a "status" frame first), ": ping"
   POST new      {detached?}          {ok, sid, ...state}
   POST resume   {id, detached?}      {ok, sid, history, ...state}
-  POST send     {sid, text, client_message_id, images?: [], files?: []}  {ok, sid, client_message_id, duplicate}
+  POST send     {sid, text, client_message_id, images?: [base64 picture], files?: []}
+                                     {ok, sid, client_message_id, duplicate}; pictures: at most MAX_IMAGES PNG, JPEG,
+                                     WebP or GIF of MAX_IMAGE bytes each (#1514); files are refused for now
   POST stop     {sid?}               {ok}
 
 Errors are {"ok": false, "error": "<words for the user>", "code": "<machine code>"} with 400 (bad request), 401/403
@@ -25,6 +27,8 @@ Errors are {"ok": false, "error": "<words for the user>", "code": "<machine code
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import re
 import socket
@@ -50,7 +54,11 @@ POST_OPS: dict[str, set[str]] = {"new": {"detached"}, "resume": {"id", "detached
 SID_RX = re.compile(r"[0-9]{8}-[0-9]{6}(?:-[a-z0-9]{1,8})?")
 MAX_BODY = 64 * 1024  # a message is at most MAX_TEXT; nothing else in the vocabulary is big
 MAX_TEXT = 32 * 1024
-MAX_REQUEST = 256 * 1024  # one command line to the core
+MAX_IMAGES = 4  # pictures with one message (#1514)
+MAX_IMAGE = 700 * 1024  # bytes of one picture, decoded: the phone scales them down for the cloud
+MAX_SEND_BODY = MAX_BODY + MAX_IMAGES * (MAX_IMAGE * 4 // 3 + 64)  # a send with pictures as base64 data URLs
+MAX_REQUEST = MAX_SEND_BODY + 64 * 1024  # one command line to the core
+B64_RX = re.compile(r"[A-Za-z0-9+/]+={0,2}")
 MAX_FRAME = 16 * 1024 * 1024  # one answer line from the core (a long chat's history)
 TIMEOUT = 30.0  # the core answers at once, and sends a keepalive line every KEEPALIVE seconds on an event stream
 KEEPALIVE = 10.0
@@ -123,7 +131,7 @@ def command(method: str, path: str, body: bytes) -> dict[str, Any] | None:
         args["brief"] = data.get("brief") == "1"
     if op == "send":
         text, mid = data.get("text"), data.get("client_message_id")
-        if not isinstance(text, str) or not text.strip():
+        if not isinstance(text, str) or not (text.strip() or data.get("images")):
             raise BadRequest("The message is empty.")
         try:
             size = len(text.encode("utf-8"))
@@ -131,15 +139,47 @@ def command(method: str, path: str, body: bytes) -> dict[str, Any] | None:
             raise BadRequest("The message isn't valid text.") from None
         if size > MAX_TEXT:
             raise BadRequest("The message is too long.")
-        if data.get("images", []) != [] or data.get("files", []) != []:
-            raise BadRequest("Cloud chats take text only for now.")  # never drop an attachment silently
+        if data.get("files", []) != []:  # never drop an attachment silently
+            raise BadRequest("Cloud chats take text and pictures; files can't be sent to the cloud yet.")
+        images = check_images(data.get("images", []))
+        if not text.strip() and images:
+            text = "Look at this image."
         try:
             if not isinstance(mid, str) or str(uuid.UUID(mid)) != mid.lower():
                 raise ValueError
         except ValueError:
             raise BadRequest("client_message_id must be a UUID (the same one when a send is retried).") from None
-        args.update(text=text, client_message_id=mid.lower())
+        args.update(text=text, client_message_id=mid.lower(), images=images)
     return args
+
+
+def check_images(images: Any) -> list[str]:
+    """The pictures of a send as base64, each checked: its bytes are a PNG, JPEG, WebP or GIF picture (a data: URL's
+    own label is not trusted), within the size limits. The phone sends bare base64, as to the PC; a data URL is taken
+    too. Anything else is refused, never dropped (BadRequest)."""
+    from alice.mediatype import sniff
+
+    if not isinstance(images, list):
+        raise BadRequest("images is a list of pictures.")
+    if len(images) > MAX_IMAGES:
+        raise BadRequest(f"At most {MAX_IMAGES} pictures with one message.")
+    out = []
+    for item in images:
+        b64 = item.split(",", 1)[1] if isinstance(item, str) and item.startswith("data:image/") and "," in item else item
+        if not isinstance(b64, str) or not B64_RX.fullmatch(b64):
+            raise BadRequest("A picture must be base64 PNG, JPEG, WebP or GIF data.")
+        if len(b64) * 3 // 4 > MAX_IMAGE + 2:
+            raise BadRequest("A picture is too large.")
+        try:
+            raw = base64.b64decode(b64, validate=True)
+        except (binascii.Error, ValueError):
+            raise BadRequest("A picture isn't valid base64.") from None
+        if len(raw) > MAX_IMAGE:
+            raise BadRequest("A picture is too large.")
+        if sniff(raw) not in ("image/png", "image/jpeg", "image/webp", "image/gif"):  # never SVG or anything else
+            raise BadRequest("A picture must be a PNG, JPEG, WebP or GIF picture.")
+        out.append(b64)
+    return out
 
 
 def account_home(root: Path, account: str) -> Path:
@@ -222,7 +262,7 @@ def _connect_waking(home: Path) -> tuple[socket.socket, str]:
 def dispatch(root: Path | None, account: str, method: str, path: str, body: bytes,
              live: Callable[[], bool]) -> Response:
     """One signed, approved request of `account` (alice/account/api.py checked the device) to that account's core."""
-    if len(body) > MAX_BODY:
+    if len(body) > (MAX_SEND_BODY if path.split("?", 1)[0] == PREFIX + "send" else MAX_BODY):
         return error(413, "The request is too large.", "too_large")
     try:
         args = command(method, path, body)
