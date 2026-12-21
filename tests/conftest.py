@@ -320,6 +320,13 @@ def no_real_keyboard(monkeypatch):
 
     monkeypatch.setattr(computer, "send_unicode", lambda text: False)
     monkeypatch.setattr(computer, "unpark_mouse", lambda x, y: False)  # and must not move the real mouse
+    from alice.modes import drive
+
+    # nor listen to the real mouse and keyboard (the Drive takeover guard, #1375), nor keep a takeover between tests
+    monkeypatch.setattr(drive.UserTakeoverMonitor, "listen", lambda self: False)
+    drive.monitor.reset()
+    drive.monitor.disarm()
+    monkeypatch.setattr(drive.monitor, "tag", drive.InjectedInputTag())  # no grace left from an earlier test's input
 
 
 @pytest.fixture(autouse=True)

@@ -55,8 +55,9 @@ def speech(text: str) -> bool:
                        id="speech")
 
 
-def click_target(x: float, y: float, action: str = "click", wait: bool = True) -> bool:
-    """During computer use, ALICE's cursor slides to the click target, ring spreads on click (physical pixel)."""
+def click_target(x: float, y: float, action: str = "click", wait: bool = True, pause: float | None = None) -> bool:
+    """During computer use, ALICE's cursor slides to the click target, ring spreads on click (physical pixel). pause:
+    how long the preview shows before the click (the Drive speed, #1375); CLICK_PREVIEW when not given."""
     if not client.active:
         return False
     label = {"double_click": _("double-clicking"), "right_click": _("right-clicking"), "drag": _("dragging"),
@@ -64,7 +65,7 @@ def click_target(x: float, y: float, action: str = "click", wait: bool = True) -
     ok = client.show("cursor", x=round(x), y=round(y), action=action, text=label, severity="info", ttl=1.5,
                      id="computer")
     if ok and wait:
-        time.sleep(CLICK_PREVIEW)
+        time.sleep(CLICK_PREVIEW if pause is None else max(0.0, pause))
     return ok
 
 

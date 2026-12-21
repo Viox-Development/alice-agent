@@ -681,9 +681,6 @@ class DesktopObserver:
     def act(self, action: str, item: Item | None = None, text: str = "", keys: str = "",
             drop: Item | None = None) -> None:
         from alice.modes.policy import guard
-        from alice.safety.killswitch import abortable_sleep, mouse_button_held
-        from alice.tools.computer import _pyautogui, press_keys_game, type_text
-        from alice.tools.desktop import ui_act
 
         guard(getattr(self, "ctx", None), "reflex", action)  # Guide mode: refused before any input API (#1366)
         from alice.modes.dry_run import intercept
@@ -697,6 +694,18 @@ class DesktopObserver:
             self._frame(item, action)
         if action != "wait":
             self._guard(action)  # stale_target / off_target_window: nothing is sent (#1363)
+        from alice.modes import drive
+
+        # Drive mode: refused when it is off in the settings or the user has taken over; the user is watched while
+        # ALICE's own input runs (#1375).
+        with drive.driving(getattr(self, "ctx", None)):
+            self._send(action, item, text, keys, drop)
+
+    def _send(self, action: str, item: Item | None, text: str, keys: str, drop: Item | None) -> None:
+        from alice.safety.killswitch import abortable_sleep, mouse_button_held
+        from alice.tools.computer import _pyautogui, press_keys_game, type_text
+        from alice.tools.desktop import ui_act
+
         pg = _pyautogui()
         self._acted = True  # the next screen() walks the tree again, whatever the pixels say
         self._reset_outcome()  # ui_act writes the verified outcome here; never read a stale one
