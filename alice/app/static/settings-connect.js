@@ -669,6 +669,49 @@ async function sxAccountSecrets(page) {
     }
   }));
 }
+/* Bringing this PC's data into the account (alice/sync/migration.py, #1050 step 13): until the user says yes, only the
+   chat list goes up. The section lists what would go up (memory notes, sign-ins, the keys marked for the cloud) and what
+   stays (the chats themselves, plugins, hooks and MCP servers, unmarked keys), then Upload; once on, Stop. */
+function sxMB(bytes) { return bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB"; }
+async function sxAccountUpload(page) {
+  const st = await acctAct("upload");
+  if (!st.ok) return;
+  const s = sxSection(page, _("This PC's data in the account"));
+  if (st.state === "on") {
+    s.appendChild(sxLine(_("Syncing"), _("This PC's memory notes and provider sign-ins go to the account, and ALICE in the cloud can use them. Its chats stay on this PC."),
+      sxBtn(_("Stop"), async () => {
+        if (!(await confirmDialog(_("Stop sending this PC's data?"), _("Nothing more goes up from this PC. What is already in the account stays there, and this PC keeps all its data."), _("Stop")))) return;
+        const r = await acctAct("upload_stop");
+        if (r.ok) sxRedraw();
+      }, "q")));
+    return;
+  }
+  s.appendChild(sxNote(st.state === "stopped" ? _("Stopped: nothing goes up from this PC. Upload again to go on.")
+    : _("Nothing has gone up yet. This is what Upload sends; everything stays on this PC too.")));
+  const r = await acctAct("upload", { preview: true });
+  if (!r.ok || !r.preview) return;
+  const p = r.preview, m = p.memory || {};
+  const up = sxSection(page, _("Goes up to the account"));
+  up.appendChild(m.on
+    ? sxItem(_("Memory notes"), _("{n} notes, {size}; {new} not in the account yet", { n: m.files, size: sxMB(m.bytes || 0), new: m.new }), [], { dot: "ok" })
+    : sxItem(_("Memory notes"), _("The memory is off on this PC, so no notes go up."), [], { dot: "off" }));
+  if (m.on && (m.names || []).length) up.appendChild(sxDisclose(_("The notes that go up"), (b) => b.appendChild(sxCode(m.names.join("\n") + (m.new > m.names.length ? "\n…" : "")))));
+  if ((p.logins || []).length) {
+    up.appendChild(sxItem(_("Provider sign-ins"), p.logins.map((x) => x.name + " · " + (x.where === "devices" ? _("devices only") : _("cloud vault"))).join(", "), [], { dot: "ok" }));
+  } else up.appendChild(sxItem(_("Provider sign-ins"), _("None on this PC."), [], { dot: "off" }));
+  up.appendChild(sxItem(_("API keys for ALICE in the cloud"), (p.keys || []).length ? p.keys.join(", ") : _("None marked. Keys go up only when you turn them on below."), [], { dot: (p.keys || []).length ? "ok" : "off" }));
+  const stays = sxSection(page, _("Stays on this PC only"));
+  stays.appendChild(sxItem(_("Your chats"), _("They stay PC chats. Your phone sees them while this PC is on."), [], { dot: "off" }));
+  stays.appendChild(sxItem(_("Plugins, hooks and MCP servers"), _("Never synced: they run programs."), [], { dot: "off" }));
+  if ((p.keys_left || []).length) stays.appendChild(sxItem(_("Other API keys"), p.keys_left.join(", "), [], { dot: "off" }));
+  if (m.too_large_count) stays.appendChild(sxItem(_("Notes too large to sync"), (m.too_large || []).join(", "), [], { dot: "warn" }));
+  stays.appendChild(sxActions(sxBtn(_("Upload"), async () => {
+    const a = await acctAct("upload_start");
+    if (!a.ok) return;
+    toast(_("Uploading in the background"));
+    sxRedraw();
+  }, "p")));
+}
 /* This PC's ALICE account, below the phone. */
 async function sxAccount(page) {
   const d = (await api("/api/account")) || {};
@@ -712,7 +755,7 @@ async function sxAccount(page) {
   const me = sxSection(page, _("This PC"));
   me.append(
     sxLine(_("Server"), d.url, sxBtn(_("Sign out"), async () => {
-      if (await confirmDialog(_("Sign out?"), _("This PC stays in the account's device list until you remove it from another device."), _("Sign out"))) {
+      if (await confirmDialog(_("Sign out?"), _("This PC keeps all its chats, memory and keys and works on its own again. It stays in the account's device list until you remove it from another device."), _("Sign out"))) {
         await acctAct("sign_out");
         sxRedraw();
       }
@@ -741,6 +784,7 @@ async function sxAccount(page) {
     s.appendChild(sxLine(_("Let my other devices use this PC"), sub, sxSwitch(g.enabled, async (v) => { await acctAct("gateway_set", { on: v }); sxRedraw(); })));
     if ((g.recent || []).length) s.appendChild(sxDisclose(_("Recent requests"), (b) => b.appendChild(sxCode(g.recent.join("\n")))));
   }
+  await sxAccountUpload(page);
   const devs = sxSection(page, _("Devices"));
   const r = await acctAct("devices");
   if (r.account_fingerprint) devs.appendChild(sxLine(_("Account fingerprint"), r.account_fingerprint + " · " + _("the same on every device of this account")));

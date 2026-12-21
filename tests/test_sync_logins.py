@@ -309,7 +309,7 @@ def test_the_pc_job_runs_the_logins_with_both_vaults(tmp_path):
         def delete(self, name, item):
             w.ios()[name].delete(item)
 
-    job = pcsync.PcSync(client=Client, clock=lambda: 1000.0, memory=lambda: None, logins=lambda: w.pc1)
+    job = pcsync.PcSync(client=Client, clock=lambda: 1000.0, memory=lambda: None, logins=lambda: w.pc1, upload=lambda c: True)
     assert job.run_once()["logins"]["sent"] == [CLAUDE]
 
 

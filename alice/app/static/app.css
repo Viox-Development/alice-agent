@@ -2046,6 +2046,9 @@ details > summary::marker { color: var(--faint); }
 .wz-list, .wz-feats { display: flex; flex-direction: column; gap: 8px; }
 .wz-key { border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px 12px; }
 .wz-key.first { border-color: var(--accent); }
+/* the last step's optional ALICE account (#1050 step 13) */
+.wz-account { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 12px; }
+.wz-account p { margin: 0; color: var(--muted); line-height: 1.5; }
 .wz-key-head { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
 .wz-key-head.click { cursor: pointer; }
 .wz-subs .cp-section { margin-top: 10px; }
