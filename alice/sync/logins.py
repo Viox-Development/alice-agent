@@ -191,21 +191,51 @@ def _json_object(data: bytes) -> bool:
         return False
 
 
+def _split(d: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """(d without its routing fields, only the routing fields), at any depth: an auth file can keep them inside an
+    object too ({"attributes": {"base_url": ...}}), and one there sent a refreshed login to another device's proxy
+    the same as a top-level one (#1284). The routing part keeps the nesting so it can be put back where it was."""
+    clean: dict[str, Any] = {}
+    routing: dict[str, Any] = {}
+    for k, v in d.items():
+        if k.lower() in ROUTING:
+            routing[k] = v
+        elif isinstance(v, dict):
+            clean[k], inner = _split(v)
+            if inner:
+                routing[k] = inner
+        else:
+            clean[k] = v
+    return clean, routing
+
+
 def _routing(d: dict[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in d.items() if k.lower() in ROUTING}
+    return _split(d)[1]
+
+
+def _with_routing(d: dict[str, Any], keep: dict[str, Any]) -> dict[str, Any]:
+    out = dict(d)
+    for k, v in keep.items():
+        if k.lower() not in ROUTING and isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _with_routing(out[k], v)
+        else:
+            out[k] = v
+    return out
 
 
 def portable(data: bytes) -> bytes:
-    """An auth file without its routing fields (ROUTING): what goes to the vault, and what the sync compares. The
-    same bytes when there are none."""
+    """An auth file without its routing fields (ROUTING, at any depth): what goes to the vault, and what the sync
+    compares. The same bytes when there are none."""
     try:
         d = json.loads(data)
     except ValueError:
         return data
-    if not isinstance(d, dict) or not _routing(d):
+    if not isinstance(d, dict):
         return data
-    return json.dumps({k: v for k, v in d.items() if k.lower() not in ROUTING}, ensure_ascii=False,
-                      indent=2).encode("utf-8")
+    clean, routing = _split(d)
+    if not routing:
+        return data
+    return json.dumps(clean, ensure_ascii=False, indent=2).encode("utf-8")
 
 
 def with_local_routing(data: bytes, local: bytes | None) -> bytes:
@@ -218,7 +248,7 @@ def with_local_routing(data: bytes, local: bytes | None) -> bytes:
     keep = _routing(mine) if isinstance(mine, dict) else {}
     if not keep or not isinstance(d, dict):
         return data
-    return json.dumps({**d, **keep}, ensure_ascii=False, indent=2).encode("utf-8")
+    return json.dumps(_with_routing(d, keep), ensure_ascii=False, indent=2).encode("utf-8")
 
 
 # -------------------------------------------------------------------------------------------------- vault records
