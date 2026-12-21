@@ -317,10 +317,64 @@ async function desktopCloud() {
   await ctx.close();
 }
 
+// Settings → Phone and devices for a PC signed in to an account whose data hasn't gone up yet (#1050 step 13): what
+// Upload would send and what stays. The shots server has no account, so the page's account answers are made up here,
+// for this picture only; then the first run's last step, which offers the account.
+async function desktopAccountUpload() {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, reducedMotion: "reduce", bypassCSP: true });
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => errors.push(`desktop account: ${e.message}`));
+  const preview = {
+    memory: { on: true, files: 42, bytes: 318000, new: 42, new_bytes: 318000, names: ["Core.md", "people/ada.md", "projects/garden.md", "week/plan.md"], too_large: ["exports/photos.md"], too_large_count: 1 },
+    logins: [{ name: "claude-ada@example.com.json", provider: "claude", where: "cloud" }, { name: "codex-ada.json", provider: "codex", where: "devices" }],
+    keys: ["GROQ_API_KEY"], keys_left: ["OPENAI_API_KEY", "GEMINI_API_KEY"],
+  };
+  await page.route("**/api/account", (r) => r.fulfill({ json: { ok: true, signed_in: true, url: "https://alice.example", account: "a1", state: "approved", device: "d1", name: "Workstation", fingerprint: "AB12 CD34 EF56 7890" } }));
+  await page.route("**/api/account/action", (r) => {
+    const b = JSON.parse(r.request().postData() || "{}");
+    const answers = {
+      gateway: { ok: true, enabled: false, connected: false },
+      upload: { ok: true, state: "ask", preview: b.preview ? preview : undefined },
+      devices: { ok: true, account_fingerprint: "5F2A 91C0 77D4", devices: [{ id: "d1", name: "Workstation", kind: "pc", state: "approved", fingerprint: "AB12 CD34", this: true }, { id: "d2", name: "Pixel 8", kind: "phone", state: "approved", fingerprint: "77E1 0B3C" }] },
+      secrets: { ok: true, logins: preview.logins.map((x) => ({ ...x, moving_to: "", here: true })), env: [{ name: "GROQ_API_KEY", marked: true, in_cloud: false }, { name: "OPENAI_API_KEY", marked: false, in_cloud: false }] },
+      passkeys: { ok: true, available: false },
+    };
+    return r.fulfill({ json: answers[b.action] || { ok: true } });
+  });
+  await page.goto(`${base}/?desktop&t=${token}`, { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => typeof showSettings === "function" && document.readyState === "complete", null, { timeout: 30000 });
+  await page.waitForTimeout(1200);
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    try {
+      await page.evaluate(() => showSettings("account"));
+      await page.waitForFunction(() => /Goes up to the account|Hesaba gidenler/.test(document.body.innerText), null, { timeout: 15000 });
+      await page.waitForTimeout(400);
+      const box = (await page.$("#setRows")) ? "#setRows" : "#pageView";
+      await shotScroll(page, box, `desktop-${theme}-account-upload`);
+    } catch (e) { errors.push(`desktop account ${theme}: ${e.message}`); }
+  }
+  try {
+    await page.evaluate(() => { if (typeof closeSettingsWindow === "function") closeSettingsWindow(); });
+    await wzLoadForShot(page);
+    for (const theme of THEMES) {
+      await setTheme(page, theme);
+      await page.screenshot({ path: join(out, `desktop-${theme}-wizard-done.jpg`), type: "jpeg", quality: 80 });
+    }
+    if (!(await page.$(".wz-account"))) errors.push("desktop wizard: the last step does not offer the account");
+  } catch (e) { errors.push(`desktop wizard: ${e.message}`); }
+  await ctx.close();
+}
+async function wzLoadForShot(page) {
+  await page.evaluate(async () => { await wzLoad(); openWizard(4); });
+  await page.waitForTimeout(500);
+}
+
 try {
   const only = process.env.SHOTS_ONLY || "";  // "cloud": just the cloud pictures (a quick local run)
   if (!only) {
     try { await desktop(); } catch (e) { errors.push(`desktop: ${e.message}`); }
+    try { await desktopAccountUpload(); } catch (e) { errors.push(`desktop account: ${e.message}`); }
     try { await phone(); } catch (e) { errors.push(`phone: ${e.message}`); }
   }
   if (bundle && cloudBase) { try { await phoneCloud(); } catch (e) { errors.push(`phone cloud: ${e.message}`); } }

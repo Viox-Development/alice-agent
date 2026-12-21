@@ -92,6 +92,17 @@ written back) and the API keys the user marked for the cloud to `accounts/<id>/.
 is in `accounts/<id>/sync/`; files it deletes or replaces go to `accounts/<id>/sync/memory-trash/<day>/` for 30
 days. Problems show in `journalctl -u alice-api` as `sync for account ... failed`, at most once an hour per account.
 
+### Bringing an existing PC in
+
+Signing an existing PC in to an account sends nothing of its own at first except its chat list, which only the
+account's devices can read (#1050 step 13, `alice/sync/migration.py`). Settings → Connections → Phone and devices
+then shows what Upload would send (the memory notes by name and size, the provider sign-ins and where each goes, the
+API keys marked for the cloud) and what stays on the PC only (its chats, which stay PC chats; plugins, hooks and MCP
+servers; unmarked keys; notes too large to sync). The memory and the sign-ins sync only after Upload; Stop takes that
+back (what is already in the account stays there). Signing out unpairs the PC, which keeps all its data and works as
+a local install again. A PC whose memory already synced before this step goes on syncing without asking. The first run
+offers the account as an option; ALICE stays a local install unless it is picked.
+
 ### What the server can read
 
 The items in a vault are encrypted on the devices, so the server can't read what a vault holds unless it holds that

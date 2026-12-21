@@ -2,7 +2,7 @@
 
 One job, at most one run at a time in a background thread: it writes the chat list (chats.py) when it changed, and
 every MEMORY_EVERY seconds syncs the memory (memory.py) when the beyin vault is on and the provider logins and marked
-.env keys (logins.py). It uses the account client the app's Settings → Connections → Phone and devices page and the
+.env keys (logins.py), once the user said yes to sending them (migration.py, #1050 step 13). It uses the account client the app's Settings → Connections → Phone and devices page and the
 gateway bridge use (account_panel.shared()), so the PC refreshes its sign-in in one place only. Nothing runs when the PC
 isn't signed in and approved.
 """
@@ -66,6 +66,14 @@ def login_sync() -> lg.LoginSync | None:
     return lg.LoginSync(cliproxy.home() / "auths", alice_home() / "sync", host, env=read_env)
 
 
+def upload_ok(client: Any) -> bool:
+    """Did the user say yes to sending this PC's memory and sign-ins to this account (alice/sync/migration.py)?"""
+    from alice.config import alice_home
+    from alice.sync import migration
+
+    return migration.approved(alice_home() / "sync", str(getattr(client, "account", "") or ""))
+
+
 def _name() -> str:
     return (platform.node() or "PC")[:60]
 
@@ -74,8 +82,10 @@ class PcSync:
     def __init__(self, client: Callable[[], Any] = signed_in_client, clock: Callable[[], float] = time.time,
                  running: Callable[[], list[str]] | None = None,
                  memory: Callable[[], mem.MemorySync | None] = memory_sync,
-                 logins: Callable[[], lg.LoginSync | None] = login_sync):
+                 logins: Callable[[], lg.LoginSync | None] = login_sync,
+                 upload: Callable[[Any], bool] = upload_ok):
         self.client = client
+        self.upload = upload
         self.clock = clock
         # the core's job (no clock or running list given) uses the pusher forget() resets; tests get their own
         default = running is None and clock is time.time
@@ -99,6 +109,9 @@ class PcSync:
             self._error("chats", e)
             out["chats"] = "error"
         now = self.clock()
+        if not self.upload(c):  # the memory and the sign-ins wait for the user's yes (alice/sync/migration.py)
+            out["memory"] = out["logins"] = "waiting"
+            return out
         if not self._memory_last or not 0 <= now - self._memory_last < MEMORY_EVERY:
             self._memory_last = now
             try:
