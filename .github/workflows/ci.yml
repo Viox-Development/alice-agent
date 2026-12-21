@@ -5,6 +5,9 @@ on:
     branches: [main, master]
   pull_request:
   workflow_dispatch:
+  # Every night the whole matrix runs on main, also when no push reached it (#1468).
+  schedule:
+    - cron: "17 2 * * *"
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -72,11 +75,40 @@ jobs:
           name: coverage
           path: coverage.xml
 
+  # Does this run need the Windows and macOS parts? (#1468) Always on main, the nightly run, a manual run and a PR
+  # labelled full-ci (from its next push: the label alone starts no run, as the labelling bot would otherwise start
+  # a second one on every PR); on any other PR only when it changes something that can behave differently on those
+  # OSes (.github/scripts/platform_changes.py lists what counts).
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      platform: ${{ steps.decide.outputs.platform }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          FULL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" != pull_request ] || [ "$FULL" = true ]; then
+            platform=true
+          else
+            platform="$(python3 .github/scripts/platform_changes.py "$BASE" "$HEAD")"
+          fi
+          echo "platform=$platform" >> "$GITHUB_OUTPUT"
+          echo "Windows and macOS parts: $platform" >> "$GITHUB_STEP_SUMMARY"
+
   # Windows and macOS run the suite in parallel parts (#1468): one Windows job took 6 to 7.5 minutes and set the wait
   # time of every PR. tests/conftest.py splits the tests by ALICE_TEST_SHARD so the parts together run each test once.
   # The two OSes are separate jobs so the Windows result below does not wait for the macOS runners.
   test-windows:
     name: test (windows-latest, py3.12, part ${{ matrix.shard }})
+    needs: changes
+    if: needs.changes.outputs.platform == 'true'
     runs-on: windows-latest
     timeout-minutes: 25
     strategy:
@@ -94,6 +126,8 @@ jobs:
 
   test-macos:
     name: test (macos-latest, py3.12, part ${{ matrix.shard }})
+    needs: changes
+    if: needs.changes.outputs.platform == 'true'
     runs-on: macos-latest
     timeout-minutes: 25
     strategy:
@@ -110,28 +144,31 @@ jobs:
           shard: ${{ matrix.shard }}
 
   # One check per OS under the name the parts replaced, so branch protection keeps requiring
-  # "test (windows-latest, py3.12)" and macOS stays one check to wait for. It fails when any part did not pass.
+  # "test (windows-latest, py3.12)" and macOS stays one check to wait for. It fails when any part did not pass, and
+  # passes without the parts when the PR doesn't need them (changes above).
   test-windows-result:
     name: test (windows-latest, py3.12)
-    needs: test-windows
+    needs: [changes, test-windows]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
-      - name: Every part passed
+      - name: Every part passed, or the PR needs none
         env:
           RESULT: ${{ needs.test-windows.result }}
-        run: test "$RESULT" = success
+          PLATFORM: ${{ needs.changes.outputs.platform }}
+        run: test "$RESULT" = success || { test "$PLATFORM" = false && test "$RESULT" = skipped; }
 
   test-macos-result:
     name: test (macos-latest, py3.12)
-    needs: test-macos
+    needs: [changes, test-macos]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
-      - name: Every part passed
+      - name: Every part passed, or the PR needs none
         env:
           RESULT: ${{ needs.test-macos.result }}
-        run: test "$RESULT" = success
+          PLATFORM: ${{ needs.changes.outputs.platform }}
+        run: test "$RESULT" = success || { test "$PLATFORM" = false && test "$RESULT" = skipped; }
 
   # Coverage badge (#228): on every push to main, the coverage rate from the Python 3.13 test job is written as a
   # shields.io endpoint file (coverage.json) to this repo's own `coverage-badge` branch, with the built-in token.

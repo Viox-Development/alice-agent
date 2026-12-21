@@ -49,6 +49,11 @@ public class EventService extends Service {
 
     private volatile boolean running;
     private Thread sse, poll;
+    // A cloud turn's reply as it stands, by chat: stream_end comes after every model step that wrote text, also the
+    // steps between tool calls, so the reply is notified once, at turn_done (#1284). A chat whose turn failed is in
+    // failed: its error took the notification's place.
+    private final Map<String, String> cloudReply = new HashMap<>();
+    private final Set<String> cloudFailed = new HashSet<>();
     private final Set<String> seenQuestions = new HashSet<>();
 
     static void start(Context c) {
@@ -218,16 +223,27 @@ public class EventService extends Service {
             JSONObject ev = new JSONObject(data);
             String type = ev.optString("type");
             if (Prefs.cloud(this)) {
-                // A cloud reply is complete (stream_end carries the whole text): say so unless the app is in front.
-                if ("stream_end".equals(type) && !MainActivity.visible && !ev.optString("text").isEmpty()) {
-                    String text = ev.optString("text").trim();
-                    notifyAlert(this, "ALICE", text.length() > 240 ? text.substring(0, 240) + "…" : text,
-                            "reply-" + ev.optString("sid"), null, null);
-                } else if ("error".equals(type) && !MainActivity.visible && !ev.optString("text").isEmpty()) {
+                String sid = ev.optString("sid");
+                if ("stream_end".equals(type)) {
+                    // the text the turn has written so far; notified once the turn is over
+                    if (!ev.optString("text").trim().isEmpty()) cloudReply.put(sid, ev.optString("text").trim());
+                } else if ("turn_done".equals(type)) {
+                    String text = cloudReply.remove(sid);
+                    boolean failed = cloudFailed.remove(sid);
+                    // A cloud reply is complete: say so once, unless the app is in front, the turn was stopped by
+                    // the user, or its error was notified already.
+                    if (text != null && !failed && !"stopped".equals(ev.optString("outcome")) && !MainActivity.visible) {
+                        notifyAlert(this, "ALICE", text.length() > 240 ? text.substring(0, 240) + "…" : text,
+                                "reply-" + sid, null, null);
+                    }
+                } else if ("error".equals(type) && !ev.optString("text").isEmpty()) {
+                    cloudFailed.add(sid);
                     // A cloud turn that failed (no model, every model failed, a server error) says so (#1214): under
                     // the reply's tag, so it takes the place of the reply's notification instead of adding one.
-                    notifyAlert(this, getString(R.string.cloud_turn_failed), ev.optString("text").trim(),
-                            "reply-" + ev.optString("sid"), null, null);
+                    if (!MainActivity.visible) {
+                        notifyAlert(this, getString(R.string.cloud_turn_failed), ev.optString("text").trim(),
+                                "reply-" + sid, null, null);
+                    }
                 }
                 return;
             }
