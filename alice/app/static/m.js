@@ -133,8 +133,15 @@ function setOnline(v) {
   if (S.online === v) return;
   S.online = v;
   clearTimeout(setOnline._t);
-  if (v) { $("#offline").hidden = true; return; }
-  setOnline._t = setTimeout(() => { if (!S.online) $("#offline").hidden = false; }, 1500);
+  if (v) { showOffline(false); return; }
+  setOnline._t = setTimeout(() => { if (!S.online) showOffline(true); }, 1500);
+}
+// The line takes its own room at the top: the page moves down under it, or it would cover the header's buttons.
+function showOffline(on) {
+  const bar = $("#offline");
+  bar.hidden = !on;
+  document.body.classList.toggle("is-offline", on);
+  if (on) document.body.style.setProperty("--offline-h", Math.ceil(bar.getBoundingClientRect().bottom + 4) + "px");
 }
 
 /* ================================================================== alt sayfa (sheet) */

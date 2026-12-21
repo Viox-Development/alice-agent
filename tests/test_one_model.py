@@ -4,6 +4,7 @@ when it fails, and the switch back. The service is scripted; nothing connects, c
 from __future__ import annotations
 
 import base64
+import importlib.util
 import io
 import json
 import os
@@ -22,12 +23,14 @@ from alice.app import live, live_voice
 from alice.app.server import AppState
 from alice.config import default_config_dict
 from alice.modes import drive
+from alice.reflex.perceive import Item
 from alice.safety.killswitch import global_kill_switch
 from alice.tools.base import ToolResult
 from alice.tools.meta import Reflex
 from alice.voice import latency, live_models, live_usage, one_model, one_model_bar
 from alice.voice.live import LiveError
 from alice.voice.live_command import Decision
+from alice.voice.moment import Moment
 from alice.voice.one_model import OneModelSession, OneModelSwitch, stop_words, with_one_model
 from alice.voice.one_model_bar import BarSession, Ear
 from alice.voice.screen_feed import ScreenFeed
@@ -1176,3 +1179,144 @@ def test_the_latency_report_tells_the_two_apart():
 
 def test_live_voice_module_keeps_its_limits():
     assert live_voice.FAIL_REST == one_model.FAIL_REST and live_voice.LIMIT_REST == one_model.LIMIT_REST
+
+
+# ------------------------------------------------------------------------------------------------- "click that" (#1602)
+def screens(*names):
+    """What the window shows at each reading; the last one stays."""
+    left = [list(n) for n in names]
+
+    def capture():
+        now = left.pop(0) if len(left) > 1 else left[0]
+        return NS(items=[Item(key=str(i), source="ax", role="link", label=n) for i, n in enumerate(now)])
+
+    return capture
+
+
+def moment(*names):
+    m = Moment(screens(*names))
+    m.begin()
+    return m
+
+
+def test_a_thing_that_came_up_while_the_user_spoke_is_not_clicked():
+    before, after = ["Impossible", "Yellow"], ["Reklam: Kola", "Impossible"]
+    assert "Reklam" in moment(before, after).not_meant('"Reklam: Kola" videosuna tıkla', "ilk videoya tıkla")
+    assert not moment(before, after).not_meant('"Impossible" videosuna tıkla', "ilk videoya tıkla")  # moved, not new
+    assert not moment(before, after).not_meant('"Reklam: Kola" videosuna tıkla', "kola videosuna tıkla")  # they said its name
+    assert not moment(before, ["x"]).not_meant('"Çizim" videosuna tıkla', "ilk videoya tıkla")  # a window that tells no such name
+    assert not moment([], after).not_meant('"Reklam: Kola" videosuna tıkla', "ilk videoya tıkla")  # nothing to compare with
+    assert not moment(before, after).not_meant('"Reklam: Kola" videosuna tıkla', "")
+
+    def broken():
+        raise OSError
+
+    m = Moment(broken)
+    m.begin()
+    assert not m.not_meant('"Reklam: Kola" videosuna tıkla', "ilk videoya tıkla")
+
+
+def moved(s):
+    s.moment = Moment(screens(["Impossible", "Yellow"], ["Reklam", "Impossible"]))
+    return s
+
+
+def test_hey_alice_clicks_what_was_meant_after_the_list_moved():
+    def on(m, w):
+        if asks(m):
+            w.say(calls("reflex", goal='"Reklam" videosuna tıkla', target="desktop"))
+        elif "toolResponse" in m:
+            r = m["toolResponse"]["functionResponses"][0]
+            w.say(calls("reflex", cid="c2", goal='"Impossible" videosuna tıkla', target="desktop") if r["id"] == "c1" else says("Açtım."))
+
+    ag = agent()
+    s, ws = hey(on, ag)
+    moved(s).converse("ilk videoya tıkla", queue.Queue(), threading.Event())
+    assert [a["goal"] for _, a in ag.ran] == ['"Impossible" videosuna tıkla']
+    first = ws.of("toolResponse")[0]["functionResponses"][0]
+    assert first["response"]["result"].startswith("NOT DONE") and "scheduling" not in first
+    assert not s.moment.kept
+
+
+def test_only_the_first_step_is_about_the_screen_of_the_first_word():
+    """"YouTube'u aç, ilk videoya tıkla": what the second step clicks came up with the first."""
+    def on(m, w):
+        if asks(m):
+            w.say(calls("windows", action="open", app="youtube"))
+        elif "toolResponse" in m:
+            r = m["toolResponse"]["functionResponses"][0]
+            w.say(calls("reflex", cid="c2", goal='"Reklam" videosuna tıkla', target="desktop") if r["id"] == "c1" else says("Tamam."))
+
+    ag = agent()
+    s, _ = hey(on, ag)
+    moved(s).converse("YouTube'u aç, ilk videoya tıkla", queue.Queue(), threading.Event())
+    assert [n for n, _ in ag.ran] == ["windows", "reflex"]
+
+
+def test_the_bar_clicks_what_was_meant_and_keeps_the_words():
+    def on(m, w):
+        if "activityEnd" in m.get("realtimeInput", {}):
+            w.say(heard("ilk videoya tıkla"), calls("reflex", goal='"Reklam" videosuna tıkla', target="desktop"))
+        elif "toolResponse" in m:
+            w.say(calls("reflex", cid="c2", goal='"Impossible" videosuna tıkla', target="desktop"))
+
+    s, ws = bar(on)
+    d = moved(s).decide(*held(LOUD))
+    assert "Impossible" in d.call["function"]["arguments"] and d.words == "ilk videoya tıkla" and len(d.calls) == 1
+    assert len(ws.of("toolResponse")) == 1 and list(s._calls.values()) == [("c2", "reflex")]
+    s.leave()
+
+
+def test_the_open_microphone_shows_the_screen_at_every_new_sentence(monkeypatch):
+    s, ws = bar(lambda m, w: None, open_mic=True)
+    s.connect()
+    stills = lambda: len(ws.of("clientContent"))  # noqa: E731
+    assert stills() == 1
+    monkeypatch.setattr(one_model, "PAUSE", 0.05)
+    time.sleep(0.1)
+    s.hear(LOUD)
+    s.hear(LOUD)
+    assert stills() == 2 and "audio" in ws.sent[-1]["realtimeInput"]  # before the words, once a sentence
+    s.hear(QUIET)
+    time.sleep(0.1)
+    s.in_turn = True  # a message of its own would end the step's answer
+    s.moment.drop()
+    s.hear(LOUD)
+    assert stills() == 2 and s.moment.kept
+    s.close()
+
+
+def test_the_open_microphone_asks_again_before_it_starts_a_turn():
+    s, ws = bar(lambda m, w: "toolResponse" in m and w.say(calls("reflex", cid="c2", goal='"Impossible" videosu', target="desktop")), open_mic=True)
+    took = []
+    s.on_step = took.append
+    moved(s).connect()
+    ws.say(heard("ilk videoya tıkla"), calls("reflex", goal='"Reklam" videosuna tıkla', target="desktop"))
+    until(lambda: took)
+    assert took[0].heard == "ilk videoya tıkla" and took[0].calls[0]["id"] == "c2" and len(took) == 1
+    s.close()
+
+
+@pytest.mark.parametrize("how", ["typed", "spoken"])
+def test_the_check_by_hand_tells_a_model_that_sees_from_one_that_does_not(how, monkeypatch):
+    spec = importlib.util.spec_from_file_location("live_screen_check", Path(__file__).resolve().parents[1] / "scripts" / "live_screen_check.py")
+    check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(check)
+    for mod, name in ((one_model, "enabled"), (one_model_bar, "enabled"), (live_models, "models")):
+        monkeypatch.setattr(mod, name, getattr(mod, name))  # the script replaces them
+    windows = []
+    monkeypatch.setattr(check, "Window", lambda real=check.Window: windows.append(real()) or windows[-1])
+
+    def service(sees):
+        def on(m, w):
+            if asks(m) or "activityEnd" in m.get("realtimeInput", {}):
+                w.say(heard("üstteki karta tıkla"), calls("reflex", goal=f'"{windows[-1].cards[0 if sees else 1]}" kartına tıkla', target="desktop"))
+            elif "toolResponse" in m:
+                w.say(says(f"Ekranda {windows[-1].word} yazıyor." if sees else "Tıkladım."))
+        return lambda *a, **k: Service(on)
+
+    good = check.run("gemini-live-1", how, LOUD, connect=service(True))
+    bad = check.run("gemini-live-1", how, LOUD, connect=service(False))
+    assert good["right"] and good["seen"] and good["parts"] and not good["error"] and good["first"] is not None
+    assert not bad["right"] and not bad["seen"]
+    assert "| 2 | 1/2 | 1/2 | yes |" in check.table([good, bad])

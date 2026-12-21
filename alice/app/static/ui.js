@@ -6,13 +6,17 @@
 
 /* ==================================================================== menus */
 function openMenu(anchor, build, align, below) {
-  const m = $("#menu");
+  const m = $("#menu"), wasOpen = !m.hidden;
   m.replaceChildren();
   build(m);
   m.style.maxHeight = "";
   m.hidden = false;
   const scale = uiZoom();
-  const box = anchor.getBoundingClientRect();
+  // A command (/model) or a redraw can open a menu whose button isn't on screen: it opens at the composer then, not in
+  // the window's corner. An open menu that is drawn again stays where it is.
+  let box = anchor.getBoundingClientRect();
+  if (box.left === box.right && box.top === box.bottom) box = (wasOpen && m._box) || $("#composer").getBoundingClientRect();
+  m._box = box;
   // getBoundingClientRect gives screen (scaled) pixels; the menu is in zoomLayer's logical coordinates.
   const r = { top: box.top / scale, bottom: box.bottom / scale, left: box.left / scale, right: box.right / scale };
   const vh = window.innerHeight / scale, vw = window.innerWidth / scale;
@@ -1490,8 +1494,10 @@ function applyZoom() {
   return true;
 }
 applyZoom();
-window.addEventListener("resize", applyZoom);
-function uiZoom() { return zoom; }
+window.addEventListener("resize", () => { applyZoom(); closeMenu(); });  // an open menu was placed for the old size
+// How much larger the layer is drawn than laid out, read from the screen: the choice alone put menus in the wrong place
+// whenever the layer wasn't really scaled by it.
+function uiZoom() { const n = $("#zoomLayer"); return (n.offsetWidth && n.getBoundingClientRect().width / n.offsetWidth) || 1; }
 
 function setZoom(val) {
   const want = cleanZoom(val), limit = zoomLimit();
@@ -1512,6 +1518,10 @@ window.addEventListener("wheel", (e) => {
   setZoom(zoom + (e.deltaY < 0 ? 0.1 : -0.1));
 }, { passive: false });
 
+// Something is open over the chat: a dialog, a menu, the search, Settings, the setup. What is typed then is not for the
+// chat behind it (#1610).
+const chatCovered = () => ["#palette", "#overlay", "#menu", "#findLayer", "#setLayer"].some((id) => !$(id).hidden) ||
+  Boolean($("#wizard:not([hidden])"));
 document.addEventListener("keydown", (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.shiftKey && e.key.toLowerCase() === "e") { e.preventDefault(); toggleWide(); return; }
@@ -1535,7 +1545,7 @@ document.addEventListener("keydown", (e) => {
   // The permission card is answered with 1-4; while typing a message the digits go into the text.
   const typing = (document.activeElement === input && input.value) ||
     (document.activeElement && document.activeElement !== input && /INPUT|TEXTAREA/.test(document.activeElement.tagName));
-  if (!mod && !e.altKey && !typing && /^[1-6]$/.test(e.key) && $("#overlay").hidden && $("#palette").hidden) {
+  if (!mod && !e.altKey && !typing && /^[1-6]$/.test(e.key) && !chatCovered()) {
     const card = pendingPerm();
     if (card && card._choice) {  // multiple-choice question: a digit clicks that option
       const btn = card._acts.querySelectorAll("button")[Number(e.key) - 1];
@@ -1554,9 +1564,9 @@ document.addEventListener("keydown", (e) => {
     else if (S.busy) stop();
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); toggleSide(); }
-  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "o") { e.preventDefault(); newChat(); }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "o") { e.preventDefault(); if (!chatCovered()) newChat(); }
   // If input is not focused and user starts typing a character, focus input without losing the keystroke
-  if (!mod && !e.altKey && e.key.length === 1 && $("#palette").hidden && $("#overlay").hidden && $("#menu").hidden) {
+  if (!mod && !e.altKey && e.key.length === 1 && !chatCovered()) {
     const active = document.activeElement;
     if (!active || (!/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) && !active.isContentEditable)) {
       input.focus();
@@ -1566,7 +1576,7 @@ document.addEventListener("keydown", (e) => {
 
 // Auto-focus input when the window receives focus or is activated
 window.addEventListener("focus", () => {
-  if ($("#palette").hidden && $("#overlay").hidden && $("#menu").hidden &&
+  if (!chatCovered() &&
       !document.querySelector("input:focus, textarea:focus, select:focus, [contenteditable]:focus")) {
     input.focus();
   }

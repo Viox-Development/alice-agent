@@ -78,7 +78,8 @@ const menu = {{
   style: {{}},
   replaceChildren() {{}},
 }};
-const $ = (sel) => sel === "#menu" ? menu : null;
+const composer = {{ getBoundingClientRect: () => ({{ top: 500, bottom: 580, left: 200, right: 700 }}) }};
+const $ = (sel) => sel === "#menu" ? menu : composer;
 const uiZoom = () => 1;
 const window = {{ innerHeight: 600, innerWidth: 800 }};
 {fn_src}
@@ -117,8 +118,68 @@ if (t5 < 8 || t5 + menu.offsetHeight > 400) throw new Error("Long list above: to
 full = 150;
 openMenu({{ getBoundingClientRect: () => ({{ top: 200, bottom: 230, left: 20, right: 120 }}) }}, () => {{}}, "right", true);
 if (menu.style.maxHeight || parseFloat(menu.style.top) !== 234) throw new Error("Short menu after a long one: " + JSON.stringify(menu.style));
+// 6. A command's menu has no button on screen: it opens at the composer, and drawn again it stays with its button
+const none = {{ getBoundingClientRect: () => ({{ top: 0, bottom: 0, left: 0, right: 0 }}) }};
+menu.hidden = true;
+openMenu(none, () => {{}});
+if (menu.style.left !== "200px" || menu.style.top !== "344px") throw new Error("No button: " + JSON.stringify(menu.style));
+openMenu({{ getBoundingClientRect: () => ({{ top: 200, bottom: 230, left: 20, right: 120 }}) }}, () => {{}}, null, true);
+openMenu(none, () => {{}}, null, true);
+if (menu.style.left !== "20px" || menu.style.top !== "234px") throw new Error("Drawn again: " + JSON.stringify(menu.style));
 console.log("OK");
 """
     p = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8")
     assert p.returncode == 0, p.stderr or p.stdout
     assert p.stdout.strip() == "OK"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node yok")
+def test_keys_do_not_reach_the_chat_behind_what_is_open():
+    """With Settings or the search open, a letter went to the chat box, a digit answered a permission card and
+    Ctrl+Shift+O opened a new chat, all behind it (#1610)."""
+    ui_js = (STATIC / "ui.js").read_text(encoding="utf-8")
+    covered = re.search(r"const chatCovered = .*?;\n", ui_js, re.S)
+    keys = re.search(r'\ndocument\.addEventListener\("keydown", \(e\) => \{\n  const mod.*?\n\}\);\n', ui_js, re.S)
+    back = re.search(r'\nwindow\.addEventListener\("focus", \(\) => \{\n  if \(!chatCovered.*?\n\}\);\n', ui_js, re.S)
+    assert covered and keys and back
+    script = """
+const LAYERS = ["#palette", "#overlay", "#menu", "#findLayer", "#setLayer"];
+const nodes = Object.fromEntries(LAYERS.map((id) => [id, { hidden: true }]));
+let wizard = null, did = [], onKey, onFocus;
+const $ = (id) => id === "#wizard:not([hidden])" ? wizard : nodes[id];
+const card = { _acts: { querySelectorAll: () => [{ click: () => did.push("allowed") }] } };
+const input = { value: "", focus: () => did.push("chat box") };
+const body = { tagName: "BODY" };
+const document = { activeElement: body, addEventListener: (_n, f) => { onKey = f; }, querySelector: () => null };
+const window = { addEventListener: (_n, f) => { onFocus = f; } };
+const S = {}, pendingPerm = () => card, newChat = () => did.push("new chat");
+const [toggleWide, setZoom, openPalette, closePalette, togglePanel, toggleVerbose, showSettings, closeFind, closeMenu, closeDialog, stop, toggleSide] =
+  Array(12).fill(() => {});
+""" + covered.group(0) + keys.group(0) + back.group(0) + """
+const run = () => {
+  did = [];
+  for (const [key, mod] of [["a", false], ["1", false], ["O", true]])
+    onKey({ key, code: "", ctrlKey: mod, shiftKey: mod, metaKey: false, altKey: false, preventDefault() {} });
+  onFocus();
+  return did.join(", ");
+};
+const open = "chat box, allowed, new chat, chat box";
+if (run() !== open) throw new Error("nothing open: " + run());
+for (const id of LAYERS) {
+  nodes[id].hidden = false;
+  if (run()) throw new Error(id + " open: " + run());
+  nodes[id].hidden = true;
+}
+wizard = {};
+if (run()) throw new Error("setup open: " + run());
+console.log("OK");
+"""
+    p = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8")
+    assert p.returncode == 0 and p.stdout.strip() == "OK", p.stderr or p.stdout
+
+
+def test_the_phones_picture_viewer_has_white_buttons_in_both_themes():
+    """#1617: the page's own button color (body.dm .dmc-ib) used to win, black on the viewer's black in the light theme."""
+    css = (STATIC / "dm-create.css").read_text(encoding="utf-8")
+    page, viewer = css.index("body.dm .dmc-ib {"), css.index("body.dm .dmc-viewer .dmc-ib {")
+    assert page < viewer and "color: #fff" in css[viewer:css.index("}", viewer)]

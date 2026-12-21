@@ -151,12 +151,12 @@ body.dm .dmc-empty-art i:nth-child(2) { --r: 12deg; --x: 14px; animation-delay: 
 body.dm .dmc-empty-art i:nth-child(3) { --r: 0deg; --x: 0px; animation-delay: .12s; background: var(--dm-ghost-sel); }
 
 /* ------------------------------------------------------------------ a picture, opened over the screen */
-.dmc-viewer { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; background: rgba(8, 8, 10, .92); color: #fff; opacity: 0;
+.dmc-viewer { position: fixed; inset: 0; z-index: var(--at-z-viewer); display: flex; flex-direction: column; background: rgba(8, 8, 10, .92); color: #fff; opacity: 0;
   transition: opacity .2s ease; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
 .dmc-viewer.open { opacity: 1; }
 .dmc-viewer-top { display: flex; align-items: center; gap: 8px; padding: 8px 8px; }
 .dmc-viewer-top b { flex: 1; min-width: 0; font-weight: 500; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
-.dmc-viewer .dmc-ib { width: 40px; height: 40px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .1); color: #fff; display: grid; place-items: center; }
+body.dm .dmc-viewer .dmc-ib { width: 40px; height: 40px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .1); color: #fff; display: grid; place-items: center; }
 .dmc-viewer .dmc-i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .dmc-viewer img { flex: 1; min-height: 0; width: 100%; object-fit: contain; transform: scale(.96); transition: transform .25s cubic-bezier(.2, .8, .2, 1); }
 .dmc-viewer.open img { transform: none; }

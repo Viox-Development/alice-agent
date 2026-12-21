@@ -639,7 +639,11 @@ class AskUser(Tool):
         if not callable(ask):
             return ToolResult("Choice questions can't be shown in this interface (voice conversation or unattended run). "
                               "Ask the question and the options briefly in your answer, then stop and wait for the user's answer.")
-        answer = (ask(question, opts, bool(multi)) or "").strip()
+        from alice.modes import drive
+
+        with drive.question(step=False) as q:  # reaching for the answer is not taking the mouse back (#1581)
+            answer = (ask(question, opts, bool(multi)) or "").strip()
+            q.allowed = bool(answer)
         if not answer:
             return ToolResult("The user didn't answer or closed the question. Don't assume; ask briefly or stop.")
         return ToolResult(f"The user's answer: {answer}")

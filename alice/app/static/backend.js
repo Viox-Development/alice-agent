@@ -522,7 +522,7 @@
         o = document.createElement("div");
         o.id = "alice-compat";
         o.setAttribute("role", "alertdialog");
-        o.style.cssText = "position:fixed;inset:0;z-index:2147483000;display:flex;flex-direction:column;align-items:center;"
+        o.style.cssText = "position:fixed;inset:0;z-index:var(--at-z-stop,1000);display:flex;flex-direction:column;align-items:center;"
           + "justify-content:center;gap:16px;padding:32px;text-align:center;background:var(--cds-surface-1,#191919);"
           + "color:var(--cds-text-primary,#eee);font:16px/1.45 system-ui,sans-serif";
         document.body.appendChild(o);

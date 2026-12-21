@@ -66,7 +66,7 @@ a { color: var(--accent); }
 .page.push { animation: push .22s cubic-bezier(.2, .8, .2, 1); }
 @keyframes push { from { transform: translateX(36px); opacity: .4; } }
 #offline {
-  position: fixed; top: var(--safe-t); left: 12px; right: 12px; z-index: 60; margin-top: 8px; padding: 9px 14px;
+  position: fixed; top: var(--safe-t); left: 12px; right: 12px; z-index: var(--at-z-banner); margin-top: 8px; padding: 9px 14px;
   border-radius: 12px; background: var(--warn); color: #fff; font-size: 13.5px; font-weight: 500; text-align: center;
 }
 
@@ -97,7 +97,7 @@ a { color: var(--accent); }
 
 /* alt sekmeler */
 #tabs {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(5, 1fr);
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: var(--at-z-bar); display: grid; grid-template-columns: repeat(5, 1fr);
   height: calc(var(--tabs-h) + var(--safe-b)); padding: 0 20px calc(12px + var(--safe-b)); background: transparent;
 }
 /* Duet: the bar floats as a frosted pill above the content instead of a full-width strip. */
@@ -193,7 +193,7 @@ body.kb #views { bottom: 0; }
 .voice .ib { border: 1px solid var(--line); }
 
 /* ------------------------------------------------------------------ alt sayfa (sheet) */
-.sheet { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .38); display: flex; align-items: flex-end; animation: fade .18s; }
+.sheet { position: fixed; inset: 0; z-index: var(--at-z-dialog); background: rgba(0, 0, 0, .38); display: flex; align-items: flex-end; animation: fade .18s; }
 @keyframes fade { from { opacity: 0; } }
 .sheet-card { width: 100%; max-height: 88vh; overflow-y: auto; background: var(--card); border-radius: 26px 26px 0 0;
   padding: 10px 18px calc(18px + var(--safe-b)); box-shadow: var(--shadow); animation: up .24s cubic-bezier(.2, .8, .2, 1); }
@@ -331,7 +331,7 @@ textarea.field { resize: none; min-height: 110px; line-height: 1.45; }
 .banner button { font-weight: 600; color: var(--err); }
 
 /* full-screen screenshot */
-#viewer { position: fixed; inset: 0; z-index: 70; background: #000; display: flex; flex-direction: column; }
+#viewer { position: fixed; inset: 0; z-index: var(--at-z-viewer); background: #000; display: flex; flex-direction: column; }
 #viewer img { flex: 1; min-height: 0; width: 100%; object-fit: contain; touch-action: none; /* touches go to the computer (m.js viewerTouch) */ }
 .viewer-bar { position: absolute; top: calc(var(--safe-t) + 8px); left: 12px; right: 12px; display: flex; align-items: center; gap: 10px; color: #fff; font-size: 13px; }
 .viewer-bar span { flex: 1; text-shadow: 0 1px 3px #000; }
@@ -413,11 +413,11 @@ textarea.field { resize: none; min-height: 110px; line-height: 1.45; }
 .notep div { font-size: 15px; margin-top: 2px; white-space: pre-wrap; }
 
 /* bildirim (toast) */
-.toast { position: fixed; left: 50%; bottom: calc(var(--tabs-h) + var(--safe-b) + 14px); transform: translateX(-50%); z-index: 80; max-width: 88vw;
+.toast { position: fixed; left: 50%; bottom: calc(var(--tabs-h) + var(--safe-b) + 14px); transform: translateX(-50%); z-index: var(--at-z-toast); max-width: 88vw;
   background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 14px; font-size: 14px; box-shadow: var(--shadow); animation: up .2s; }
 
 /* ================================================================== ARAMA */
-.call { position: fixed; inset: 0; z-index: 45; display: flex; flex-direction: column; color: #f4f4f5;
+.call { position: fixed; inset: 0; z-index: var(--at-z-window); display: flex; flex-direction: column; color: #f4f4f5;
   background: radial-gradient(120% 70% at 50% 28%, #24242a 0%, #111114 55%, #08080a 100%);
   padding: calc(var(--safe-t) + 28px) 24px calc(var(--safe-b) + 28px); animation: fade .2s; }
 .call[hidden] { display: none; }

@@ -160,7 +160,7 @@
 }
 .kasa-page.editing .kasa-title { margin-bottom: 14px; }
 .kasa-suggest {
-  position: fixed; z-index: 2000; width: 330px; max-height: 260px; overflow: auto; padding: 4px; border-radius: 8px;
+  position: fixed; z-index: var(--at-z-pop); width: 330px; max-height: 260px; overflow: auto; padding: 4px; border-radius: 8px;
   background: var(--cds-surface-1); color: var(--cds-text-primary); border: 1px solid color-mix(in srgb, var(--cds-text-primary) 14%, transparent);
   box-shadow: 0 10px 30px rgba(0, 0, 0, .18); font-size: 13.5px;
 }
@@ -170,7 +170,7 @@
 
 /* hover preview, menus, modals (outside .kasa: they live on body) */
 .kasa-pop {
-  position: fixed; z-index: 2000; width: 440px; max-height: 360px; display: flex; flex-direction: column; border-radius: 10px; overflow: hidden;
+  position: fixed; z-index: var(--at-z-pop); width: 440px; max-height: 360px; display: flex; flex-direction: column; border-radius: 10px; overflow: hidden;
   background: var(--cds-surface-1); color: var(--cds-text-primary); border: 1px solid color-mix(in srgb, var(--cds-text-primary) 14%, transparent);
   box-shadow: 0 14px 40px rgba(0, 0, 0, .22);
 }
@@ -179,7 +179,7 @@
 .kasa-pop .kasa-doc h1 { font-size: 1.3em; } .kasa-pop .kasa-doc h2 { font-size: 1.15em; }
 .kasa-pop .kasa-doc ul { list-style: disc; padding-inline-start: 1.4em; }
 .kasa-menu {
-  position: fixed; z-index: 2100; min-width: 200px; padding: 4px; border-radius: 8px; background: var(--cds-surface-1); color: var(--cds-text-primary);
+  position: fixed; z-index: var(--at-z-pop); min-width: 200px; padding: 4px; border-radius: 8px; background: var(--cds-surface-1); color: var(--cds-text-primary);
   border: 1px solid color-mix(in srgb, var(--cds-text-primary) 14%, transparent); box-shadow: 0 10px 30px rgba(0, 0, 0, .18);
 }
 .kasa-menu-item { display: flex; width: 100%; align-items: center; gap: 9px; padding: 6px 10px; border: 0; border-radius: 5px; background: none; color: inherit; font: inherit; font-size: 13.5px; cursor: pointer; text-align: start; }
@@ -187,7 +187,7 @@
 .kasa-menu-item.danger { color: var(--k-red); }
 .kasa-menu-sep { height: 1px; margin: 4px 6px; background: color-mix(in srgb, var(--cds-text-primary) 10%, transparent); }
 .kasa-menu .kasa-ic { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: .8; }
-.kasa-modal-bg { position: fixed; inset: 0; z-index: 2200; background: rgba(0, 0, 0, .25); display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; }
+.kasa-modal-bg { position: fixed; inset: 0; z-index: var(--at-z-pop); background: rgba(0, 0, 0, .25); display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; }
 .kasa-modal {
   width: min(640px, 92vw); max-height: 60vh; display: flex; flex-direction: column; border-radius: 12px; overflow: hidden;
   background: var(--cds-surface-1); color: var(--cds-text-primary); box-shadow: 0 20px 60px rgba(0, 0, 0, .3);

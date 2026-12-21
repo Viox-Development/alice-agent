@@ -41,6 +41,7 @@ DEFAULT_HOTKEY = "<ctrl>+<alt>+<space>"
 WIDTH = 640
 BAR_H = 72
 MAX_H = 460
+MENU_H = 640  # the mode menu lists more than a card shows: a window as tall as the card cut its first rows off
 BOTTOM_GAP = 72  # px between the bar and the bottom of the screen (above a taskbar or the Dock)
 
 
@@ -493,18 +494,21 @@ class WindowApi:
         self.height = BAR_H
         self.previous = 0  # Windows: the window in front when the bar opened
 
-    def fit(self, height: Any) -> bool:
-        """Grow or shrink the window upwards to `height`: the bar stays where it is, the card opens above it."""
+    def fit(self, height: Any, menu: Any = False) -> bool:
+        """Grow or shrink the window upwards to `height`: the bar stays where it is, the card (or the menu) opens above
+        it, no higher than the screen has room (the page scrolls then)."""
         if self.window is None:
             return False
         try:
-            h = max(BAR_H, min(MAX_H, int(height)))
+            h = max(BAR_H, min(MENU_H if menu else MAX_H, int(height)))
         except (TypeError, ValueError):
             return False
-        if h == self.height:
-            return True
         x, y = int(getattr(self.window, "x", 0) or 0), int(getattr(self.window, "y", 0) or 0)
         bottom = y + self.height
+        if y >= 0:  # (below 0: a screen above the main one)
+            h = max(BAR_H, min(h, bottom))
+        if h == self.height:
+            return True
         self.window.resize(WIDTH, h)
         self.window.move(x, max(0, bottom - h))
         self.height = h

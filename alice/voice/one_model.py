@@ -33,6 +33,7 @@ from alice.tools.base import ToolResult
 from alice.voice import live_models, live_usage
 from alice.voice.kept_line import Line, Row, shut
 from alice.voice.live import LiveError, LiveSession, screen_frame
+from alice.voice.moment import Moment
 from alice.voice.screen_feed import ScreenFeed
 
 PROVIDER = "Google Gemini"
@@ -41,6 +42,7 @@ FAIL_REST = 60.0  # s: after a failure the next conversations go today's way for
 LIMIT_REST = 3600.0  # s: the same after a usage limit
 SILENCE_MS = 500  # the longest wait for the end of a sentence; below this others saw words cut off
 STILL_WIDTH = 1536  # px of a still picture; those of the stream have 1280
+PAUSE = 1.0  # s without speech: what comes next is a new sentence
 REPLAY_SECONDS = 20  # the most of an unanswered request that is said again to today's path
 
 # What it calls itself. Every tool in the list makes a session slower to open and to answer (69 of them cost 1 to 2 s in
@@ -58,6 +60,8 @@ You hear, see and act yourself. When the user asks for something on the screen, 
 In goal name the ONE thing as it is written on the screen, between double quotes, with the kind of thing and the verb in
 the user's language. The user says "şu videoya tıkla" and you see which one they mean: goal = "\\"Impossible\\" videosuna
 tıkla". If you can't tell which one they mean, ask; don't guess.
+"That one", "the second video" mean the screen as it was when they began to speak: you get a still picture of that moment.
+If the screen has changed since, name the thing from that picture; reflex finds it where it is now.
 A job of several steps: call every step you are already sure of together, in order, in one answer; when the next step depends
 on what the screen will show, look at the newest picture first. Go on until it is done. Don't stop after the first step
 and don't hand a job you can see to computer_task.
@@ -237,6 +241,14 @@ class ScreenSession(LiveSession):
         self._hold_until = 0.0
         self._used: set[str] = set()  # EXTRAS sent on this connection
         self.still: Callable[[], str | None] = lambda: screen_frame(STILL_WIDTH)
+        self.moment = Moment(self._reader(), self.log)
+        self._voice_at = self._looked = -1e9  # the last speech, the last still picture
+
+    def _reader(self) -> Callable[[], Any] | None:
+        from alice.voice.stream_pipeline import passive_capture
+
+        ctx = getattr(self.agent, "ctx", None)
+        return passive_capture(ctx) if ctx is not None else None
 
     # -------------------------------------------------------------- the user talks while ALICE works (#1582)
     def hold(self, seconds: float) -> None:
@@ -299,12 +311,39 @@ class ScreenSession(LiveSession):
 
     def _look(self, ws: Any) -> bool:
         """The screen as the user begins to speak, as a still picture: what "that one" is about."""
+        self._looked = time.monotonic()
+        self.moment.begin()
         jpeg = self.feed.shot(self.still) if self.feed is not None and self._may("still") else None
         if jpeg:
             ws.send(json.dumps({"clientContent": {"turns": [{"role": "user", "parts": [
                 {"text": "[The screen now, as the user begins to speak]"}, self._part(jpeg)]}], "turnComplete": False}}))
             self._used.add("still")
         return bool(jpeg)
+
+    def _speaking(self) -> None:
+        """Speech is about to be sent. With a new sentence the model sees the screen of that moment first."""
+        now = time.monotonic()
+        began, self._voice_at = now - self._voice_at > PAUSE, now
+        if not began or self.wire is None or now - self._looked < PAUSE:
+            return
+        if self.wire.owed or self.wire.calls or self._talking():  # a message of its own would cut the answer off
+            self.moment.begin()
+            return
+        try:
+            self._look(self.wire.ws)
+        except Exception:  # noqa: BLE001 - the connection is gone; sending the sound finds out
+            pass
+
+    def _talking(self) -> bool:
+        """Is the model saying something now?"""
+        return self._out is not None and self._out.playing
+
+    def _not_meant(self, name: str, args: dict[str, Any], words: str) -> str:
+        """Before a request's first step: why it is for something else than the user pointed at ("" = it is not)."""
+        why = self.moment.not_meant(str(args.get("goal") or ""), words) if name == "reflex" else ""
+        if not why:
+            self.moment.drop()  # what comes after is about the screen the steps make
+        return why
 
     def _trouble(self, why: str) -> None:
         """The connection ended by itself. 1007: accepted at setup, refused in use, so the least usual thing it got is not
@@ -452,6 +491,7 @@ class OneModelSession(ScreenSession):
         self.first = False  # the running request is the conversation's first
         self.running = False  # a step is being done now
         self._now = ""  # what the user is saying
+        self._request = ""  # ...and had said when the model answered
         self.sound = bytearray()  # what the user said since the last answer or step
         self.gone.clear()
         self._ran: set[str] = set()
@@ -565,6 +605,7 @@ class OneModelSession(ScreenSession):
         self._clean()
         self._talked = time.time()
         self.asked = self.first = bool(first_text or first_audio)
+        self._request = first_text
         self.over = not self.asked
         self.killed = False
         global_kill_switch.reset()  # as a typed turn does: the stop and the takeover belonged to an earlier request
@@ -601,6 +642,7 @@ class OneModelSession(ScreenSession):
         del self.sound[:-REPLAY_SECONDS * 32000]
         if self.gated and any(pcm):  # past the speech filter, sound is speech
             self._said_something()
+            self._speaking()
 
     def _saw(self, msg: dict[str, Any]) -> None:
         sc = msg.get("serverContent") or {}
@@ -619,11 +661,13 @@ class OneModelSession(ScreenSession):
             if self.running and self._now:  # the user spoke, and this is what they want now
                 self.redirect = True
         if calls or sc.get("turnComplete"):
-            self._now = ""
+            self._request, self._now = self._now or self._request, ""
             self.hold(0)
         if sc.get("turnComplete"):
             self._taken_up()
             self.over = True
+            if not calls and self._waiting <= 0:
+                self.moment.drop()
             if not self.running and not enabled(self.cfg):  # turned off meanwhile: this answer was the last one here
                 self.log("live one model: turned off, closing")
                 if self.wire is not None:
@@ -644,6 +688,11 @@ class OneModelSession(ScreenSession):
             self.log(f"live {fc.get('name')} not run: the same call came twice")
             return
         self._ran.add(str(fc.get("id")))
+        why = self._not_meant(str(fc.get("name")), fc.get("args") or {}, self._request) if self.moment.kept else ""
+        if why:
+            ws.send(json.dumps({"toolResponse": {"functionResponses": [
+                {"id": fc.get("id"), "name": fc.get("name"), "response": {"result": why}}]}}))
+            return
         if not self._is_read(fc):
             self._taken_up()
             self.acted = True
