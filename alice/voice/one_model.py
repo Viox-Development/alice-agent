@@ -81,6 +81,23 @@ def stop_words(text: str) -> bool:
     return bool(_STOP.fullmatch(words))
 
 
+def finished(words: str, result: str) -> bool:
+    """Was this one plain step all the user asked for ("aşağı kaydır", "şuna tıkla"), and does its result say that it was
+    made? Then nobody has to find words for it (#1603). A question, a step that failed or one that waits for a yes has some."""
+    from alice.agent import CLICK_DONE
+    from alice.reflex.instant import match_instant_command
+    from alice.reflex.target import on_screen_request
+    from alice.voice.listen import strip_wake
+
+    words = " ".join((strip_wake(words) or words).split())
+    if not words or "?" in words:
+        return False
+    plan = match_instant_command(words)
+    if plan is not None:
+        return plan.mutating and bool(re.search(r"(^|\n)instant command \(.*\): (done|acted):", result))
+    return CLICK_DONE in result and on_screen_request(words)
+
+
 # ------------------------------------------------------------------ the setting
 _disk: dict[str, Any] = {"path": None, "stamp": None, "value": None}
 _disk_lock = threading.Lock()
@@ -148,6 +165,7 @@ class Wire:
         self.on_close: Callable[[], None] = lambda: None
         self.keep: Callable[[Wire], bool] | None = None  # takes the connection over at the end; False: it is closed
         self.owed = False  # the service has an answer to finish
+        self._own: tuple[float, dict[str, Any], Callable[[], bool]] | None = None
         self.calls: dict[str, str] = {}  # tool calls without a result yet
         self.change: Callable[[str], str] = lambda data: data
         self.meter, self.model = live_usage.Meter(), ""
@@ -158,10 +176,16 @@ class Wire:
         elif data.startswith('{"toolResponse"'):
             for row in json.loads(data)["toolResponse"]["functionResponses"]:
                 self.calls.pop(str(row.get("id")), None)
-            self.owed = True
+            data = self.change(data)
+            rows = json.loads(data).get("toolResponse", {}).get("functionResponses", [{}])
+            self.owed = bool(self.calls) or any(r.get("scheduling") != "SILENT" for r in rows)
         elif data.startswith(('{"realtimeInput": {"activityEnd"', '{"clientContent"')):
             self.owed = self.owed or '"turnComplete": false' not in data
-        self.ws.send(self.change(data))
+        self.ws.send(data)
+
+    def settle(self, still: Callable[[], bool]) -> None:
+        """No answer will come to the last result: a moment from now the turn is over, if that is `still` so."""
+        self._own = (time.monotonic() + 0.2, {"serverContent": {"turnComplete": True}}, still)
 
     def _note(self, msg: dict[str, Any]) -> None:
         self.meter.add(msg.get("usageMetadata") or {}, self.model)
@@ -194,6 +218,14 @@ class Wire:
             while True:
                 if self.closed:
                     raise ConnectionError("closed")
+                own = self._own
+                if own is not None and time.monotonic() >= own[0]:
+                    self._own = None
+                    if own[2]():
+                        raw, msg = json.dumps(own[1]), own[1]
+                        self._note(msg)
+                        self._on_message(msg)
+                        break
                 try:
                     raw = self.ws.recv(timeout=0.1 if end is None else max(0.0, min(0.1, end - time.monotonic())))
                     msg = decode(raw)
@@ -492,6 +524,8 @@ class OneModelSession(ScreenSession):
         self.running = False  # a step is being done now
         self._now = ""  # what the user is saying
         self._request = ""  # ...and had said when the model answered
+        self._steps = 0  # done for this request
+        self._quiet = False  # its result needs no words
         self.sound = bytearray()  # what the user said since the last answer or step
         self.gone.clear()
         self._ran: set[str] = set()
@@ -591,6 +625,11 @@ class OneModelSession(ScreenSession):
         shoot, self._shoot = self._shoot, False
         if shoot:
             self._show(row)
+        self._quiet = (row.get("name") == "reflex" and self._steps == 1 and self._waiting <= 0 and not self.asked
+                       and str(row.get("id")) not in self.gone and finished(self._request, str(row["response"].get("result") or "")))
+        if self._quiet:  # the model knows of it, so "a bit more" works, and says nothing
+            row["scheduling"] = "SILENT"
+            return json.dumps(msg)
         if str(row.get("id")) not in self.gone:
             return json.dumps(msg) if shoot else data
         text = f"[what came of {row.get('name')}, the step that ran while the user spoke] {row['response'].get('result')}"
@@ -631,6 +670,7 @@ class OneModelSession(ScreenSession):
     def _said_something(self) -> None:
         if self.over and not self.running:  # the last request is done with: a new one
             self.over = self.acted = False
+            self._steps = 0
         self.asked = True
 
     def _taken_up(self) -> None:
@@ -696,12 +736,16 @@ class OneModelSession(ScreenSession):
         if not self._is_read(fc):
             self._taken_up()
             self.acted = True
-        self.running, self.redirect = True, False
+        self.running, self.redirect, self._quiet = True, False, False
+        self._steps += 1
         try:
             super()._run_call(ws, fc)
         finally:
             self.running = self.redirect = False
-            self.over = False  # the model has something to say about the result
+            self.over = self._quiet  # else the model has something to say about the result
+            if self._quiet and self.wire is not None:
+                self.log("live one model: done, no words needed")
+                self.wire.settle(lambda: self.over and not self.asked)
 
     def _execute(self, call: dict[str, Any]) -> ToolResult | None:
         fn = call["function"]

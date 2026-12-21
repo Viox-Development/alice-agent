@@ -57,7 +57,14 @@ the sidebar.
     window are read on your computer when you begin to speak, and forgotten with the first step. In the first sentence of a
     "Hey Alice" conversation that moment is when she hears her name.
   - `python scripts/live_screen_check.py`, from ALICE's folder, asks Google's models whether they really use the pictures:
-    drawn ones, nothing of your screen. It uses eight sessions unless you say otherwise.
+    drawn ones, nothing of your screen. It uses twelve sessions unless you say otherwise.
+  - One plain step ("aşağı kaydır", "şuna tıkla") that worked ends there: "Hey Alice" says nothing, the bar shows "Done.".
+    ALICE speaks when there is something to say: a question, a step that failed or one that waits for your yes.
+  - Google ends every connection after a while (10 minutes to an hour) and says so shortly before. ALICE then opens the next
+    one in the first quiet moment and the same conversation goes on, also in the ordinary "Hey Alice" on Gemini. What you
+    say meanwhile is sent afterwards. Google doesn't say whether this counts as one of a free key's daily sessions.
+  - The open microphone filters out what your computer plays, where the browser can ("echo cancellation" for all sound). A
+    call or a video on other speakers can still be heard as speech; enrol your voice and only yours counts.
   - When the Gemini balance is empty or your spend cap is reached, no model of that key answers. ALICE then goes the old way
     at once, says so, and tries the key again every ten minutes.
   - Settings shows what it used today and about what that costs with a paid key (a free key pays nothing). Each answer reads
