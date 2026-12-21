@@ -26,6 +26,11 @@ _issued_lock = threading.Lock()
 _SUFFIX = "abcdefghijklmnopqrstuvwxyz0123456789"
 
 
+# ALICE Live's own chat (#1546): one fixed id, kept with the other chats' files but never listed with them or picked
+# as "the latest chat"; the bar is where it is read.
+LIVE_SID = "alice-live"
+
+
 def new_session_id() -> str:
     """Timestamp to the second and a random suffix: 20261217-170000-k3f9. The account's chat list (#1050) shows the
     chats of every PC and of the cloud together, so an id must not be taken on another host that opened a chat in the
@@ -325,7 +330,7 @@ def _newest_first(files: Any) -> list[Path]:
 
 def list_sessions(limit: int = 15) -> list[tuple[str, str, str]]:
     out = []
-    for p in _newest_first(sessions_dir().glob("*.json"))[:limit]:
+    for p in [f for f in _newest_first(sessions_dir().glob("*.json")) if f.stem != LIVE_SID][:limit]:
         sig = _file_sig(p) + _file_sig(archive_path(p.stem))
         with _list_lock:
             hit = _list_cache.get(str(p))
@@ -357,6 +362,8 @@ def load(session_id: str | None = None) -> tuple[str, list[dict[str, Any]]] | No
     files = _newest_first(sessions_dir().glob("*.json"))
     if session_id:
         files = [f for f in files if f.stem == session_id]
+    else:  # "the latest chat" is never Live's (its id sorts above every dated one)
+        files = [f for f in files if f.stem != LIVE_SID]
     # A corrupt or half-written file (also skipped by list_sessions) must not break resuming: go to the next one.
     for f in files:
         try:

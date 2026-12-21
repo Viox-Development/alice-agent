@@ -172,13 +172,15 @@ def test_live_state_carries_keep_focus_and_the_step():
 
     from alice.app import live
 
+    chat = SimpleNamespace(ctx=SimpleNamespace(state={}), busy=True, agent=SimpleNamespace(busy=True),
+                           ui=SimpleNamespace(activity={"kind": "tool", "text": "computer click Send"}))
     st = SimpleNamespace(cfg=SimpleNamespace(data={"live": {"keep_focus": True}}), ctx=SimpleNamespace(state={}),
-                         agent=SimpleNamespace(busy=True), _queued=False,
-                         ui=SimpleNamespace(activity={"kind": "tool", "text": "computer click Send"}))
-    snap = live.live_state(st)
-    assert snap["keep_focus"] is True and snap["step"] == "computer click Send"
-    st.agent.busy = False
-    assert live.live_state(st)["step"] == ""
+                         agent=SimpleNamespace(busy=False), _queued=False, live=chat,
+                         ui=SimpleNamespace(activity={"kind": "tool", "text": "the front chat's own step"}))
+    snap = live.live_state(st)  # the step of Live's own chat, never the chat in front's (#1547)
+    assert snap["keep_focus"] is True and snap["step"] == "computer click Send" and snap["busy"] is True
+    chat.busy = chat.agent.busy = False
+    assert live.live_state(st)["step"] == "" and live.live_state(st)["busy"] is False
 
 
 # ---------------------------------------------------------------------------------------------- the phone
@@ -186,6 +188,6 @@ def test_phone_computer_screen_has_the_live_card():
     js = (Path(__file__).resolve().parents[1] / "alice" / "app" / "static" / "dm.js").read_text(encoding="utf-8")
     assert "pc.append(dmLiveCard()," in js
     card = js[js.index("function dmLiveCard"):js.index("function dmPcPick")]
-    assert 'api("/api/stop", {})' in card  # the computer's front chat, not the phone's own
-    assert 'api("/api/live/mode", { mode: DM_LIVE.mode })' in card and 'api("/api/send", { text })' in card
+    assert 'api("/api/stop", { sid:' in card  # ALICE Live's own chat (#1546), not the phone's or the front one
+    assert 'api("/api/live/mode", { mode: DM_LIVE.mode })' in card and 'api("/api/send", { text, sid })' in card
     assert 'api("/api/live/state")' in card

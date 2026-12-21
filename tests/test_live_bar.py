@@ -26,9 +26,19 @@ class Bus:
 
 
 def fake_state(cfg_data=None):
+    """The app as the bar sees it: the chat in front, and Live's own chat (#1546), made when first asked for."""
     cfg = SimpleNamespace(data=cfg_data or {})
-    return SimpleNamespace(cfg=cfg, ctx=SimpleNamespace(state={}, config=cfg), agent=SimpleNamespace(busy=False),
-                           _queued=False, bus=Bus())
+    st = SimpleNamespace(cfg=cfg, ctx=SimpleNamespace(state={}, config=cfg), agent=SimpleNamespace(busy=False),
+                         _queued=False, bus=Bus(), live=None)
+
+    def live_chat():
+        if st.live is None:
+            st.live = SimpleNamespace(ctx=SimpleNamespace(state={}, config=cfg), busy=False,
+                                      agent=SimpleNamespace(busy=False), ui=SimpleNamespace(activity={}))
+        return st.live
+
+    st.live_chat = live_chat
+    return st
 
 
 def test_the_bar_offers_exactly_the_execution_modes():
@@ -51,10 +61,11 @@ def test_state_reports_mode_and_what_may_be_chosen():
 
 
 @pytest.mark.parametrize("mode", ["guide", "dry_run", "dry-run"])
-def test_switching_mode_sets_the_front_chat_and_tells_every_screen(mode):
+def test_switching_mode_sets_lives_own_chat_and_tells_every_screen(mode):
     st = fake_state()
     snap = live.set_live_mode(st, mode)
-    assert current_mode(st.ctx) == mode.replace("-", "_") == snap["mode"]
+    assert current_mode(st.live.ctx) == mode.replace("-", "_") == snap["mode"]
+    assert current_mode(st.ctx) == "drive"  # the chat in front keeps its own mode (#1546)
     assert st.bus.events[-1]["type"] == "live" and st.bus.events[-1]["mode"] == snap["mode"]
 
 
@@ -63,7 +74,7 @@ def test_background_is_refused_until_it_is_turned_on():
     with feature_flags.override(background_mode=False):
         with pytest.raises(live.LiveModeError) as e:
             live.set_live_mode(st, "background")
-    assert e.value.reason == "background_off" and current_mode(st.ctx) == "drive"
+    assert e.value.reason == "background_off" and current_mode(st.live_chat().ctx) == "drive"
     with feature_flags.override(background_mode=True):
         assert live.set_live_mode(st, "background")["mode"] == "background"
 
@@ -73,7 +84,7 @@ def test_drive_is_refused_when_turned_off_in_settings():
     live.set_live_mode(st, "guide")
     with pytest.raises(live.LiveModeError) as e:
         live.set_live_mode(st, "drive")
-    assert e.value.reason == "drive_off" and current_mode(st.ctx) == "guide"
+    assert e.value.reason == "drive_off" and current_mode(st.live.ctx) == "guide"
 
 
 def test_unknown_mode_is_refused():

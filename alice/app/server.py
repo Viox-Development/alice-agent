@@ -959,16 +959,26 @@ class Chat:
     Tools that drive the screen/browser are used sequentially across chats (see DesktopLock)."""
 
     def __init__(self, app: "AppState", cwd: Path, mode: str, sid: str = "",
-                 messages: list[dict[str, Any]] | None = None):
+                 messages: list[dict[str, Any]] | None = None, live: bool = False):
         from alice import kasa
 
         self.app = app
+        # ALICE Live's own chat (#1546, #1552): its own small system prompt and tool core, no vault context per turn
+        self.live = live
         self.sid = sid or sess.new_session_id()
         self.ui = AppUI(app.bus, self.sid)
         # The chat's own model, effort and ultracode choices over the shared router (see ChatRouter).
         self.router = ChatRouter(app.router)
         self.ctx = ToolContext(cwd=cwd, config=app.cfg, router=self.router, decider=app.decider, emit=self.ui.info)
-        self.agent = Agent(app.cfg, self.router, list(app.tools), self.ctx, Permissions(mode), self.ui, app.decider)
+        system = None
+        if live:
+            from alice.prompts import build_live_prompt
+
+            system = build_live_prompt(cwd, app.cfg)
+        self.agent = Agent(app.cfg, self.router, list(app.tools), self.ctx, Permissions(mode), self.ui, app.decider,
+                           system_prompt=system)
+        if live:
+            self.agent.profile = "live"
         self.ui.agent = self.agent
         self.agent.can_resume = True  # AppState.resumer continues after a short usage limit (alice/limitwait.py)
         self.ctx.state["set_cwd"] = lambda path: app.set_cwd(path, self)  # github clone tool changes the folder
@@ -982,7 +992,8 @@ class Chat:
         self.ctx.state["procs_idle"] = lambda: app._drop_if_idle(self)  # its last background command ended unannounced
         self.ctx.state["sessions"] = SessionsAPI(app, self)
         self.ctx.state["builtin_browser"] = app.builtin_browser  # used by browser tool and preview
-        kasa.attach(self.agent, "uygulama")
+        if not live:  # a spoken command from the bar doesn't carry the vault's context; `memory` opens by name
+            kasa.attach(self.agent, "uygulama")
         self.started = time.time()  # session duration (status bar); first launch time in saved chat
         self.turn_since: float | None = None  # when the work that is running now started (reply notification)
         self.turn_background = False  # that work was started by ALICE's own background work, not by you
@@ -1126,6 +1137,8 @@ class Chat:
 
     def _title_once(self) -> None:
         """Generate a title for the chat from the first request on initial save (in the background, once)."""
+        if self.live:  # Live's chat has one name, set when it is made (AppState.live_chat)
+            return
         if getattr(self, "_titled", False) or not getattr(self.app.router, "_real_clients", False):
             return
         self._titled = True
@@ -1572,6 +1585,7 @@ class AppState:
         self._key_checks: dict[str, dict[str, str]] = {}  # key name -> the last try of the key saved under it (#1147)
         self._chats_lock = threading.RLock()
         self.background: dict[str, Chat] = {}  # chats that continue running after navigating away from foreground
+        self.live: Chat | None = None  # ALICE Live's own chat (#1546), made on first use and kept open
         self._report_lock = threading.Lock()  # a task's answer is marked reported once (_report_to_parent, #1400)
         # Deleted chats: prevent a Chat still in memory from saving them back to disk (a deleted chat used to reappear
         # on startup).
@@ -1615,7 +1629,8 @@ class AppState:
             sid = work.main_sid()
             if not sid:  # the first time: the chat the user was writing in becomes Everything
                 files = sorted(sess.sessions_dir().glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True)
-                sid = work.pick_main([f.stem for f in files[:60]], sess.load_meta()) or self.chat.sid
+                sid = work.pick_main([f.stem for f in files[:60] if f.stem != sess.LIVE_SID],
+                                     sess.load_meta()) or self.chat.sid
                 work.set_main(sid)
             if sid == self.chat.sid:
                 return
@@ -1663,7 +1678,7 @@ class AppState:
         added = [t for n, t in chat.agent.tools.items() if n not in before]
         self.tools = self.tools + added
         with self._chats_lock:
-            for c in [self.chat, *self.background.values()]:
+            for c in self._open_chats():
                 for t in added:
                     c.agent.tools.setdefault(t.name, t)
 
@@ -1707,7 +1722,7 @@ class AppState:
         self._mcp_servers.append(srv)
         self.tools = self.tools + made
         with self._chats_lock:
-            for c in [self.chat, *self.background.values()]:
+            for c in self._open_chats():
                 for t in made:
                     c.agent.tools.setdefault(t.name, t)
         return {"ok": True, "tools": [t.name for t in made]}, 200
@@ -1731,7 +1746,7 @@ class AppState:
         pre = tool_prefix(name)
         self.tools = [t for t in self.tools if not t.name.startswith(pre)]
         with self._chats_lock:
-            for c in [self.chat, *self.background.values()]:
+            for c in self._open_chats():
                 for n in [n for n in c.agent.tools if n.startswith(pre)]:
                     del c.agent.tools[n]
         return {"ok": True}, 200
@@ -1784,12 +1799,41 @@ class AppState:
         with self._chats_lock:
             if sid == self.chat.sid:
                 return self.chat
+            if sid == sess.LIVE_SID:
+                return self.live
             return self.background.get(sid)
+
+    def _open_chats(self) -> list["Chat"]:
+        """Every chat open now: the front one, those working in the background and ALICE Live's."""
+        return [self.chat, *self.background.values(), *([self.live] if self.live is not None else [])]
+
+    def live_chat(self) -> "Chat":
+        """ALICE Live's own chat (#1546): made on first use from its saved file and kept open, so what the bar sends
+        never runs in the chat in front and the bar's mode is its own. It stays out of the chat list (sess.LIVE_SID)."""
+        with self._chats_lock:
+            if self.live is None or self.live.abandoned:
+                loaded = sess.load(sess.LIVE_SID)
+                cwd = sess.saved_cwd(sess.LIVE_SID) or Path.home()
+                self.live = Chat(self, cwd, self.new_mode(), sid=sess.LIVE_SID,
+                                 messages=loaded[1] if loaded else None, live=True)
+                meta = sess.load_meta().get(sess.LIVE_SID) or {}
+                if meta.get("live_mode"):  # the mode chosen in the bar last time
+                    from alice.modes.policy import set_mode
+
+                    try:
+                        set_mode(self.live.ctx, str(meta["live_mode"]))
+                    except ValueError:
+                        pass
+                if not meta.get("title"):
+                    sess.set_meta(sess.LIVE_SID, title="ALICE Live", live=True)
+            return self.live
 
     def chat_for(self, sid: str) -> "Chat | None":
         """Live chat for sid; otherwise opens background chat from disk (or creates new). Returns None if no room."""
         if not self._SID_RX.fullmatch(sid or ""):
             return None
+        if sid == sess.LIVE_SID:
+            return self.live_chat()
         with self._chats_lock:
             live = self.find_chat(sid)
             if live is not None:
@@ -1919,8 +1963,8 @@ class AppState:
         return None
 
     def resume(self, sid: str) -> bool:
-        if not sid:  # sess.load("") opens the latest chat: empty ID is not "that chat"
-            return False
+        if not sid or sid == sess.LIVE_SID:  # sess.load("") opens the latest chat: empty ID is not "that chat"
+            return False  # ALICE Live's chat is read in the bar, never opened in front (#1546)
         with self._chats_lock:
             if sid == self.chat.sid:
                 return True
@@ -1953,7 +1997,7 @@ class AppState:
         with self._chats_lock:
             chat.queued = False
             # A command still running for this chat: closing would kill it, its end comes as a new turn.
-            if chat is self.chat or shell.pending(chat.ctx) or chat.working:
+            if chat is self.chat or chat is self.live or shell.pending(chat.ctx) or chat.working:
                 return
             self.background.pop(chat.sid, None)
         chat.close()
@@ -2128,6 +2172,8 @@ class AppState:
             if b is not None and hasattr(b, "abort"):
                 b.abort("stop")
             self.background.pop(chat.sid, None)
+            if chat is self.live:
+                self.live = None  # opened again from its file on the next request (live_chat)
             if chat is self.chat:
                 self.chat = Chat(self, chat.ctx.cwd, chat.agent.permissions.mode, sid=chat.sid, messages=msgs)
         self.bus.publish({"type": "info", "level": "warn", "text": _("a tool could not be stopped; the chat was saved and reopened where it left off"),
@@ -2158,7 +2204,7 @@ class AppState:
                 pass
         self._update_stop.set()
         with self._chats_lock:
-            chats = [self.chat, *self.background.values()]
+            chats = self._open_chats()
         for c in chats:
             c.agent.stop()
         for c in chats:
@@ -3132,7 +3178,7 @@ class AppState:
         """UIs of all live chats: foreground, background workers, and phone call. Permission and choice responses
         route to the asking chat (previously routed only to foreground chat, leaving background prompts unanswered)."""
         with self._chats_lock:
-            chats = [self.chat, *self.background.values()]
+            chats = self._open_chats()
         calls = getattr(self, "_calls", None)
         c = calls.active() if calls is not None else None
         if c is not None and c.chat is not None:
@@ -3784,7 +3830,7 @@ class AppState:
         """Close background chat opened by chat_for if it stalled without starting a turn (unknown command, /btw).
         Background chats only closed on turn finish: if turn never started, thread and agent stayed forever."""
         with self._chats_lock:
-            if (chat is self.chat or chat.busy or self.background.get(chat.sid) is not chat
+            if (chat is self.chat or chat is self.live or chat.busy or self.background.get(chat.sid) is not chat
                     or shell.pending(chat.ctx) or chat.working):
                 return
             self.background.pop(chat.sid, None)
@@ -4038,7 +4084,7 @@ class AppState:
             if e.status == "running" and str(snap.get("id") or "") != about:
                 left.append(f"{snap.get('id')} ({snap.get('name')})")
         with self._chats_lock:
-            chats = [self.chat, *self.background.values()]
+            chats = self._open_chats()
         left += [f"'{c.ctx.state.get('report_title') or c.sid}'" for c in chats
                  if c is not chat and c.sid != about and c.ctx.state.get("report_to") == chat.sid and c.busy
                  and not c.abandoned]
@@ -5430,7 +5476,7 @@ def make_handler(state: AppState):
                         return self._json({"ok": False, "error": str(e)}, 400)
                     team = state._teams().get(pid)
                     return self._json({"ok": True, "note": note, "team": team.snapshot() if team else None})
-                if p == "/api/live/mode":  # ALICE Live: the front chat's execution mode (#1538)
+                if p == "/api/live/mode":  # ALICE Live: its own chat's execution mode (#1538, #1546)
                     from alice.app import live
 
                     try:
