@@ -321,6 +321,18 @@ def _browser_key(keys: str) -> str:
                     for p in keys.lower().replace(" ", "").split("+") if p)
 
 
+def _previewed(obs: Any, action: str, item: Item | None, text: str, keys: str) -> bool:
+    """A dry run recorded the step: nothing is sent. With "ask before each step" on, a step nobody has been asked about
+    yet is asked here, and one that is not allowed raises: a silent return would read as done."""
+    from alice.modes import dry_run, step_confirm
+
+    ctx = getattr(obs, "ctx", None)
+    said = dry_run.intercept(ctx, "reflex", action, target=getattr(item, "label", "") or "", text=text, keys=keys)
+    if said is not None and not dry_run.active(ctx):
+        raise step_confirm.StepSkipped(said)
+    return said is not None
+
+
 class BrowserObserver:
     kind = "browser"
     hold_seconds = HOLD_SECONDS
@@ -428,10 +440,7 @@ class BrowserObserver:
         from alice.modes.policy import guard
 
         guard(getattr(self, "ctx", None), "reflex", action)  # Guide mode: refused before any Playwright input (#1366)
-        from alice.modes.dry_run import intercept
-
-        if intercept(getattr(self, "ctx", None), "reflex", action, target=getattr(item, "label", "") or "",
-                     text=text, keys=keys) is not None:
+        if _previewed(self, action, item, text, keys):
             return  # Dry run: recorded, nothing sent (#1374)
         if action not in ("wait", "scroll_down", "scroll_up"):
             self._guard(action)  # stale_target: the page navigated after it was read (#1363)
@@ -842,10 +851,7 @@ class DesktopObserver:
         from alice.modes.policy import guard
 
         guard(getattr(self, "ctx", None), "reflex", action)  # Guide mode: refused before any input API (#1366)
-        from alice.modes.dry_run import intercept
-
-        if intercept(getattr(self, "ctx", None), "reflex", action, target=getattr(item, "label", "") or "",
-                     text=text, keys=keys) is not None:
+        if _previewed(self, action, item, text, keys):
             return  # Dry run: recorded, no input API called (#1374)
         if action in ("click", "double_click", "right_click", "type_text", "drag") and item is None:
             raise ValueError(f"{action} needs an element")
@@ -853,11 +859,11 @@ class DesktopObserver:
             self._frame(item, action)
         if action != "wait":
             self._guard(action)  # stale_target / off_target_window: nothing is sent (#1363)
-        from alice.modes import drive
+        from alice.modes import drive, step_confirm
 
         # Drive mode: refused when it is off in the settings or the user has taken over; the user is watched while
-        # ALICE's own input runs (#1375).
-        with drive.driving(getattr(self, "ctx", None)):
+        # ALICE's own input runs (#1375). ui_act below is this step, not a second one to ask about.
+        with drive.driving(getattr(self, "ctx", None)), step_confirm.allowed():
             self._send(action, item, text, keys, drop)
 
     def _send(self, action: str, item: Item | None, text: str, keys: str, drop: Item | None) -> None:

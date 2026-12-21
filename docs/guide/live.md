@@ -62,13 +62,15 @@ the sidebar.
   - **Drive:** ALICE uses the mouse and keyboard. Moving the mouse or pressing a key yourself takes control back:
     she lets go of everything and waits ("You have control"), and once your mouse and keyboard have rested for 2.5
     seconds she looks at the screen again and goes on. Stop, Esc twice or two minutes of your control end the job.
+    Reaching for the mouse or the keyboard to answer a question of hers (Allow, Confirm, a choice) is not taking control:
+    what you allow is done. Working in another window while the question is open is, and so is moving on after the answer.
     Needs Drive mode on in Settings → ALICE → Computer control.
   - **Guide:** ALICE only shows you the way on the screen; she never clicks or types.
   - **Preview:** ALICE plans the steps and lists them. Nothing runs until you press **Run live**.
   - **Background:** ALICE works without taking your screen, pointer or focus; the bar only shows what she is doing.
     Needs Background actions on in Settings → ALICE → Computer control.
 - **Ask before each step** (the switch under the modes in the mode menu; off by default): in Drive and Background,
-  every click, key, typing, browser command or screen action waits in the card for your **Allow**. **Skip**, or no
+  every click, key, typing, browser command or screen action waits in the card for your **Allow**, once. **Skip**, or no
   answer within 30 seconds, leaves that step undone and ALICE goes on another way or tells you what is left. It is kept
   for the next start. Guide and Preview never act, so they don't ask.
 - **Your commands** (in the mode menu): your own slash commands (Markdown files in `~/.alice/commands/`, see
