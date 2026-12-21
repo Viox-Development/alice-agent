@@ -129,16 +129,25 @@ class GuideOverlay:
     """Draws Guide annotations on the HUD. `send` and `bounds` are replaceable (tests, other displays)."""
 
     def __init__(self, ctx: Any = None, *, send: Callable[..., bool] | None = None,
-                 bounds: Callable[[], Rect] | None = None, resolve: Callable[[Any, Target], Rect] | None = None):
+                 bounds: Callable[[], Rect] | None = None, resolve: Callable[[Any, Target], Rect] | None = None,
+                 ensure: Callable[[Any], str] | None = None):
         self.ctx = ctx
         self._send = send or client.show
+        # The HUD is off by default and lives in another process: start it (or reach the core's) before drawing, or
+        # say plainly that nothing can be shown (#1557). A test's own `send` needs none of that.
+        self._ensure = ensure or (_ensure_hud if send is None else (lambda cfg: ""))
         self._bounds = bounds or (lambda: screen_bounds())
         self._resolve = resolve or snap
         self.drawn: list[dict[str, Any]] = []
         _register_kill_switch_clear()
 
     def _show(self, kind: str, key: str, ttl: float, **fields: Any) -> dict[str, Any]:
-        fields.setdefault("tint", "aqua")  # Guide's tint in ALICE Live (#1538): the bar and the screen match
+        cfg = getattr(self.ctx, "config", None)
+        why = self._ensure(cfg)
+        if why:
+            raise GuideError(why)
+        # Guide's tint in ALICE Live (#1538), or the one chosen in Settings → Computer control (#1557)
+        fields.setdefault("tint", guide_tint(cfg))
         msg = {"kind": kind, "id": PREFIX + key, "ttl": ttl, "severity": "info", **fields}
         ok = self._send(kind, ttl=ttl, id=msg["id"], severity="info", **fields)
         out = {**msg, "sent": bool(ok)}
@@ -197,6 +206,18 @@ class GuideOverlay:
 
     def clear(self) -> bool:
         return bool(client.send({"kind": "clear", "prefix": PREFIX})) if self._send is client.show else True
+
+
+def _ensure_hud(cfg: Any) -> str:
+    from alice.hud import ondemand
+
+    return ondemand.ensure(cfg)
+
+
+def guide_tint(cfg: Any) -> str:
+    from alice.hud import ondemand
+
+    return ondemand.guide_tint(cfg)
 
 
 _kill_hooked = False

@@ -789,6 +789,16 @@ SX_DRAW.computer = async () => {
     sxLine(_("Only when the task names them"), _("Seen only when you ask for something in that app, blacked out otherwise"),
       sxNames(v, "safety", "private_target_only", _("Only when the task names them"), _("e.g. Bitwarden")), { stack: true }));
 
+  // #1557: Guide's circles and arrows and Preview's pointer are drawn by the on-screen overlay (HUD), which is off by default
+  const tints = [["aqua", _("Aqua")], ["blue", _("Blue")], ["green", _("Green")], ["yellow", _("Yellow")], ["orange", _("Orange")],
+    ["pink", _("Pink")], ["violet", _("Violet")]];
+  const ink = sxSection(page, _("Drawings on screen"), _("How Guide shows you where to click, and how Preview shows the steps it would take."));
+  ink.append(
+    sxLine(_("Show drawings on screen"), _("Guide and Preview open the on-screen overlay for their drawings even when the HUD is off, and close it after 10 minutes with nothing drawn. Off: ALICE tells you the steps in words"),
+      sxOnOff(v, "hud", "start_for_guide", _("Show drawings on screen"))),
+    sxLine(_("Colour"), _("The colour Guide's circles, boxes and arrows are drawn in"),
+      sxOptions(tints, String(v["hud.guide_tint"] ?? "aqua"), (x) => sxSet("hud", "guide_tint", x, _("Colour")), _("Colour")), { stack: true }));
+
   const parts = sxSection(page, _("How it works"), _("Each part can be turned off on its own if it misbehaves; ALICE goes back to the older way at once."));
   parts.append(
     sxLine(_("Guide mode"), _("When you ask how to do something, ALICE shows you the steps on screen instead of doing them"),

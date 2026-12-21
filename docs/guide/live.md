@@ -25,7 +25,8 @@ in the card with a 10 second countdown: **Confirm** goes ahead, **Cancel** or th
 
 While ALICE drives, a soft blue light runs round the edge of the screen and her own pointer, with a small "ALICE"
 tag, glides to where she clicks; the light turns green while you have control and orange while a question waits.
-Guide's circles and arrows are drawn in Guide's aqua. (This needs the HUD, `[hud] enabled`.)
+Guide's circles and arrows are drawn in Guide's aqua, or the colour chosen in Settings → Computer control. When the
+HUD is off, the first drawing opens it for Guide and Preview (see [HUD](hud.md)).
 
 **On the phone:** the Computer screen starts with an ALICE Live card. It shows what ALICE is doing on the computer,
 with a Stop button while she works; when she is free, pick how she should work and tell her what to do there. It

@@ -174,6 +174,20 @@ _offline_arena()
 
 
 @pytest.fixture(autouse=True)
+def no_real_hud(monkeypatch):
+    """Tests never start a HUD process: Guide and Preview start one when none listens (#1557). Here a HUD "listens"
+    exactly when a test set client.active, as before; otherwise nothing can be drawn. tests/test_hud_ondemand.py
+    covers the real logic with its own fakes."""
+    from alice.hud import client, ondemand
+
+    def no_hud(port):
+        raise AssertionError("a test tried to start a real HUD")
+
+    monkeypatch.setattr(ondemand, "HUD", ondemand.OnDemandHud(listen=lambda port: client.active, make=no_hud,
+                                                              unsupported=lambda: "tests open no HUD", watch=False))
+
+
+@pytest.fixture(autouse=True)
 def isolated_home(tmp_path, monkeypatch):
     home = tmp_path / "alice-home"
     monkeypatch.setenv("ALICE_HOME", str(home))

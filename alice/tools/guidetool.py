@@ -58,14 +58,15 @@ class Guide(Tool):
             from_element_id: int | None = None, from_x: float | None = None, from_y: float | None = None,
             text: str = "", ttl: float | None = None, steps: list[dict[str, Any]] | None = None,
             window: str | None = None, page: bool = False) -> ToolResult:
-        from alice.hud import client
+        from alice.hud import ondemand
         from alice.hud.guide_overlay import GuideError, GuideOverlay, Target
 
         if action in ("next", "stop", "status"):
             return _control(ctx, action)
-        if not client.active:
-            return ToolResult("the HUD is off, so nothing can be shown on screen; describe the step in words instead",
-                              is_error=True)
+        # The HUD is off by default and runs in another process: reach it, or start it for the drawings (#1557)
+        why = ondemand.ensure(ctx.config)
+        if why:
+            return ToolResult(why, is_error=True)
         life = max(1.0, min(float(ttl), 60.0)) if ttl is not None else 8.0
         g = GuideOverlay(ctx)
 
