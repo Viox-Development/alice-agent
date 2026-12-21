@@ -377,23 +377,28 @@ class LiveVoice:
 
 
 def first_step(chat: Any, text: str, step: dict[str, Any] | None = None) -> dict[str, Any] | None:
-    """The assistant message a Live turn starts with, or None for the chat model to start it. One plain click on
-    something the user sees needs no model, however it reached the bar (alice/reflex/target.py)."""
+    """The assistant message a Live turn starts with, or None for the chat model to start it. A plain command
+    ("aşağı kaydır", alice/reflex/instant.py) and one plain click on something the user sees (alice/reflex/target.py)
+    need no model, however they reached the bar; `_close`: once that is done, neither does the end of the turn."""
     from alice.modes.policy import current_mode
+    from alice.reflex import instant
     from alice.reflex.target import on_screen_request
-    from alice.voice.on_screen import reflex_args
+    from alice.voice.live_command import _call
+    from alice.voice.on_screen import plain_args, reflex_args
 
     tools = getattr(chat.agent, "tools", None) or {}
     if current_mode(chat.ctx) == "dry_run":
         return None  # a Preview's plan is the chat model's work
-    click = "reflex" in tools and on_screen_request(text)
-    if step is None and click:
-        from alice.voice.live_command import _call
-
-        step = {"content": "", "tool_calls": [_call("reflex", reflex_args(" ".join(text.split())))]}
+    args = plain_args(text, chat.ctx, getattr(chat.ctx, "config", None)) if "reflex" in tools else None
+    if args is None:
+        instant.forget()  # "tekrar" after this is about this request, not about a scroll before it
+        if "reflex" in tools and on_screen_request(text):
+            args = reflex_args(" ".join(text.split()))
+    if step is None and args is not None:
+        step = {"content": "", "tool_calls": [_call("reflex", args)]}
     if step is None:
         return None
     calls = step.get("tool_calls") or []
     if any(c["function"]["name"] not in tools for c in calls):
         return None
-    return {"role": "assistant", **step, **({"_close": True} if click and calls else {})}
+    return {"role": "assistant", **step, **({"_close": True, "_at": time.monotonic()} if args is not None and calls else {})}

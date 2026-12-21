@@ -1374,7 +1374,7 @@ class Agent:
     def _first_step(self, first: dict[str, Any]) -> str | None:
         """Take the step that was known before the turn began. The final answer, or None: the model goes on from here
         with the step and its result in front of it."""
-        msg = {k: v for k, v in first.items() if k != "_close"}
+        msg = {k: v for k, v in first.items() if k not in ("_close", "_at")}
         text = str(msg.get("content") or "")
         self.messages.append(msg)
         self.ui.stream_end(text, "")
@@ -1397,10 +1397,22 @@ class Agent:
             waiting = bool(self._inbox)
         if self.end_turn:
             return text
-        if not first.get("_close") or waiting or CLICK_DONE not in result:
+        if not first.get("_close") or waiting:
             return None
-        # One click was asked for and it is made: a model call would only find words for that.
-        text = _("Done.")
+        from alice.reflex.instant import closing_words
+
+        # One click or one plain command was asked for and it is done: a model call would only find words for that.
+        acted_at = self.ctx.state.pop("instant_at", None)
+        text = _("Done.") if CLICK_DONE in result else closing_words(result)
+        if not text:
+            return None
+        from alice.modes import drive
+
+        drive.monitor.disarm()  # ALICE needs the mouse no more: the user's next move is not a takeover
+        if acted_at is not None and "_at" in first:
+            from alice.voice import latency
+
+            latency.record("instant", acted_at - first["_at"])
         self.messages.append({"role": "assistant", "content": text})
         self.ui.stream_start()
         self.ui.stream_end(text, "")

@@ -68,6 +68,10 @@ the sidebar.
     be reached, drops or hits a limit, the request goes the way it goes without it, and a step already made is never
     made twice. Off means off from your next request on, for both, without a restart.
   - `alice voice latency` shows both ways side by side ("one live model").
+- **Plain commands at once:** "aşağı kaydır", "biraz daha", "geri dön", "sonraki sekme", "sesi kıs", "Spotify'ı açar
+  mısın", "videoyu durdur", "enter'a bas" and the like, typed or spoken, English or Turkish, run in **Drive** without
+  asking any model (see [Architecture](architecture.md#two-systems)). They go to the window you were in, not to the bar.
+  "Pencereyi kapat" and "sekmeyi kapat" ask you first. A request with a second job in it goes to the model.
 - **Clicking what you see:** "ekrandaki videoya tıkla" or "click the second link", said or typed, clicks it on your
   screen right away, with no model asked when your words are enough (see
   [Architecture](architecture.md#two-systems)). If several things fit, ALICE asks which one.

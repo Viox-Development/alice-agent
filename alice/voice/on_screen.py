@@ -50,6 +50,22 @@ def reflex_args(goal: str, text: str = "") -> dict[str, Any]:
     return args
 
 
+def plain_args(words: str, ctx: Any, cfg: Any) -> dict[str, Any] | None:
+    """The `reflex` arguments when the words alone say the whole step and it can be done here and now: "aşağı kaydır",
+    "sonraki sekme", "Spotify'ı aç" (alice/reflex/instant.py). Only in Drive: Guide shows, Preview plans, and Background
+    leaves the window in front alone, so there the chat model decides as before."""
+    from alice.feature_flags import enabled
+    from alice.modes.policy import current_mode
+    from alice.reflex import instant
+
+    if current_mode(ctx) != "drive" or not enabled("instant_commands", cfg):
+        return None
+    plan = instant.match_instant_command(words)
+    if plan is None or not instant.resolvable(plan):
+        return None
+    return reflex_args(" ".join(words.split()))
+
+
 def reroute(name: str, args: dict[str, Any], heard: str) -> dict[str, Any] | None:
     """The `reflex` arguments to run instead, when the user asked in plain words to click something on the screen and
     the model called a tool that would do something else. None: the call is right as it is."""
