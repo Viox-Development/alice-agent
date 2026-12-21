@@ -49,7 +49,7 @@ const live = {
   // the conversation so far (#1561): [{you, alice, steps}], read from Live's own chat when the history is open
   histOpen: false, history: [],
   // [live] auto_stop (#1553): seconds of silence after speech that end the recording; 0 = push-to-talk only
-  autoStop: 0,
+  autoStop: 0, early: 0,
   // ask before each step (#1560): every click, key or typing waits for the user's Allow
   confirmEach: false,
   // what Live sends and keeps (#1559): the server's answer, and whether the panel is open
@@ -515,6 +515,7 @@ function applyState(s) {
   if (s.allowed) live.allowed = Object.assign({}, live.allowed, s.allowed);
   if (typeof s.keep_focus === "boolean") live.keepFocus = s.keep_focus;
   if (typeof s.auto_stop === "number") live.autoStop = s.auto_stop;
+  if (typeof s.early === "number") live.early = s.early;
   if (typeof s.confirm_each === "boolean") live.confirmEach = s.confirm_each;
   if (typeof s.stream === "boolean") live.stream = s.stream;
   if (typeof s.paused === "boolean") live.paused = s.paused;
@@ -734,10 +735,42 @@ let rec = null, chunks = [], meter = 0;
 // End of speech (#1553): the level counts as voice above VOICE; with auto_stop on, that much silence after the user
 // has spoken ends the recording, as releasing Ctrl+Space does. MAX_REC ends a recording nobody stops.
 const VOICE = 0.15, MAX_REC = 60000;
-const voiceTimes = { heard: 0, last: 0, start: 0, stopped: 0 };
+const voiceTimes = { heard: 0, last: 0, start: 0, stopped: 0, held: false };
+// Two waits (#1595, alice/voice/complete.py): what was said is a "whole" command and needs no more than WHOLE ms of
+// quiet, or an "open" half sentence that gets MORE. A key that is held means the user decides when they are done.
+const WHOLE = 260, MORE = 1000;
+let pauseSays = "";
+function quietEnds() {
+  if (pauseSays === "whole") return Math.min(WHOLE, live.autoStop * 1000);
+  return live.autoStop * 1000 + (pauseSays === "open" ? MORE : 0);
+}
 function endOfSpeech(now) {
   if (!voiceTimes.heard) return now - voiceTimes.start > MAX_REC;
-  return (live.autoStop > 0 && now - voiceTimes.last > live.autoStop * 1000) || now - voiceTimes.start > MAX_REC;
+  return (live.autoStop > 0 && !voiceTimes.held && now - voiceTimes.last > quietEnds()) || now - voiceTimes.start > MAX_REC;
+}
+const b64Of = (blob) => new Promise((res) => {
+  const fr = new FileReader();
+  fr.onload = () => res(String(fr.result).split(",")[1]);
+  fr.readAsDataURL(blob);
+});
+// Without the live voice model: speech-to-text starts in the pause, and what it says counts only if nothing but quiet
+// follows. early: {at, done} of the pause it was asked in; one request at a time.
+let early = null, earlyBusy = false;
+function hearEarly() {
+  const at = voiceTimes.last;
+  const mine = { at, text: "" };
+  early = mine;
+  earlyBusy = true;
+  mine.done = (async () => {
+    const all = new Promise((res) => rec.addEventListener("dataavailable", res, { once: true }));
+    rec.requestData();
+    await all;
+    const blob = new Blob(chunks, { type: (rec && rec.mimeType) || "audio/webm" });
+    const r = await api("/api/live/pause", { audio: await b64Of(blob), mime: blob.type });
+    if (!r || !r.ok || at !== voiceTimes.last) return;  // the user went on talking
+    mine.text = r.text || "";
+    pauseSays = r.pause || "";
+  })().catch(() => {}).finally(() => { earlyBusy = false; });
 }
 // wantRec: the user still wants to talk; a key let go while the microphone was still opening stops it right after
 let wantRec = false, opening = false;
@@ -749,12 +782,7 @@ async function sendPartial(now) {
   lastPartial = now;
   try {
     const blob = new Blob(chunks, { type: (rec && rec.mimeType) || "audio/webm" });
-    const b64 = await new Promise((res) => {
-      const fr = new FileReader();
-      fr.onload = () => res(String(fr.result).split(",")[1]);
-      fr.readAsDataURL(blob);
-    });
-    const r = await api("/api/live/partial", { audio: b64, mime: blob.type });
+    const r = await api("/api/live/partial", { audio: await b64Of(blob), mime: blob.type });
     if (r && r.ok && r.text && live.listening) { live.partial = r.text; draw(); }
   } finally {
     partialBusy = false;
@@ -773,6 +801,7 @@ function openVoice(ctx, src, open, opened) {
       for (const b of new Uint8Array(pcm.buffer)) bin += String.fromCharCode(b);
       const r = await api("/api/live/voice/mic", { id: v.id, pcm: btoa(bin) });
       if (!r || r.ok === false) v.dead = true;
+      else if (typeof r.pause === "string") pauseSays = r.pause;
     });
   };
   v.queue = api("/api/live/voice/start", open ? { open: true } : {}).then((r) => {
@@ -864,13 +893,17 @@ async function startRec(open) {
       const lv = Math.min(1, peak / 64);
       root.style.setProperty("--lv-level", String(lv));
       const now = performance.now();
-      if (lv > VOICE) { voiceTimes.heard = voiceTimes.heard || now; voiceTimes.last = now; }
+      if (lv > VOICE) { voiceTimes.heard = voiceTimes.heard || now; voiceTimes.last = now; pauseSays = ""; }
       const direct = voice && voice.id && !voice.dead;  // it hears the user already: no speech-to-text on the side
       if (live.stream && !direct && voiceTimes.heard && !partialBusy && now - lastPartial > PARTIAL_EVERY && chunks.length) sendPartial(now);
+      if (live.early && live.autoStop > 0 && !voiceTimes.held && !direct && voiceTimes.heard && !earlyBusy && rec
+          && rec.state === "recording" && now - voiceTimes.last > live.early && (!early || early.at !== voiceTimes.last)) hearEarly();
       if (rec && rec.state === "recording" && endOfSpeech(now)) { stopRec(); return; }
       meter = requestAnimationFrame(level);
     };
-    Object.assign(voiceTimes, { heard: 0, last: 0, start: performance.now(), stopped: 0 });
+    Object.assign(voiceTimes, { heard: 0, last: 0, start: performance.now(), stopped: 0, held: open !== true });
+    pauseSays = "";
+    early = null;
     rec = new MediaRecorder(stream);
     opening = false;
     level();
@@ -902,11 +935,14 @@ async function startRec(open) {
         return;
       }
       if (got) { live.lastWordAt = voiceTimes.last || 0; await send(got.text, got.first); return; }
-      const b64 = await new Promise((res) => {
-        const fr = new FileReader();
-        fr.onload = () => res(String(fr.result).split(",")[1]);
-        fr.readAsDataURL(blob);
-      });
+      if (early && early.at === voiceTimes.last) await early.done;  // asked in this pause: not a second time
+      if (early && early.at === voiceTimes.last && early.text) {
+        if (!live.busy && live.phase === "thinking") live.phase = live.steps.length || live.reply ? "done" : "idle";
+        live.lastWordAt = voiceTimes.last;
+        send(early.text);
+        return;
+      }
+      const b64 = await b64Of(blob);
       // how long from the last word to the upload (the silence wait, if any, and the encoding): the server logs it with
       // the speech-to-text time, so a shorter wait shows in logs/voice-timing.log (#1553)
       const tail = voiceTimes.heard ? Math.round(performance.now() - voiceTimes.last) : 0;

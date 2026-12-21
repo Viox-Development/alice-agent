@@ -531,6 +531,7 @@ class LiveSession:
         # most 5 s, otherwise things said while talking to people nearby were taken as commands too.
         self.idle = min(float(v.get("live_idle", FOLLOW_MAX)), FOLLOW_MAX)
         self.gated = False  # True: incoming frames went through the speech filter (silence = zeros), so sound = real speech
+        self.quiet_for: Callable[[], float] = lambda: 0.0  # s since the user's last sound, before the filter's tail
         self.hushed = False  # the last session was closed with "Alice sus" (Alice, be quiet)
         self.last_active = 0.0  # the moment of the last speech/sound in the last session (the follow-up window counts from here)
         # Live's "the user stopped talking" decision: short = starts answering early; too short cuts in mid-sentence.
@@ -1024,7 +1025,9 @@ class LiveSession:
                 calls.put(None)
 
         def sender() -> None:
-            buf = b""
+            from alice.voice.complete import WHOLE, verdict
+
+            buf, ended = b"", ""
             while not done.is_set() and not stop.is_set():
                 try:
                     chunk = frames.get(timeout=0.2)
@@ -1036,6 +1039,11 @@ class LiveSession:
                     if pipe.voice(any(chunk)) is not None:
                         self._prepare_screen(state["cur"])
                 buf += chunk
+                if state["cur"] and state["cur"] != ended and self.quiet_for() >= WHOLE and verdict(state["cur"]) == "whole":
+                    # "Aşağı kaydır" and quiet: nothing more is coming (#1595). The server counts silence in audio
+                    # time, so silence sent at once ends the sentence now, not after silence_ms.
+                    ended = state["cur"]
+                    buf += b"\0\0" * (16 * self.silence_ms)
                 if len(buf) >= 3200:  # 100 ms
                     try:
                         ws.send(json.dumps({"realtimeInput": {"audio": {

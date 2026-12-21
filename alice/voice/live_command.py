@@ -71,6 +71,7 @@ class CommandSession(RealtimeSession):
                  connect: Callable[..., Any] | None = None):
         super().__init__(cfg, agent, log=log, connect=connect)
         self.think = False  # hand_over takes its place
+        self.so_far = ""  # what was said, once the user is quiet and all of it has been transcribed
 
     # ------------------------------------------------------------------ setup
     def _instructions(self) -> str:
@@ -106,6 +107,13 @@ class CommandSession(RealtimeSession):
         return cfg
 
     # ------------------------------------------------------------------ one request
+    EARLY_MS = 250  # of silence after which the words are transcribed when a pause ends the request (#1595)
+
+    def tell_early(self) -> None:
+        """The bar ends this request by itself after a pause: have the words soon enough to say whether they are a whole
+        command (alice/voice/complete.py). A pause still never makes the model answer."""
+        self.silence_ms = min(self.silence_ms, self.EARLY_MS)
+
     def decide(self, frames: "queue.Queue[bytes]", ended: threading.Event, stop: threading.Event) -> Decision:
         """Stream `frames` (24 kHz PCM16) until `ended` is set and return what to do. Raises LiveError."""
         ws, warm = self._take()
@@ -158,6 +166,7 @@ class CommandSession(RealtimeSession):
             if closed and now - closed > self.DECIDE_WAIT:
                 raise LiveError("realtime did not decide in time")
             heard = " ".join(w for w in words.values() if w).strip()
+            self.so_far = "" if waiting or talking else heard
             if closed and heard and heard != looked and not waiting and not talking and not decided and self._can_click():
                 # The words alone may say it: a plain command, or a click on something in sight. Then nobody has to
                 # wait for the model's choice.
