@@ -267,25 +267,56 @@ class AgentDefs(Tool):
 
 class SubagentsTool(Tool):
     name = "subagents"
-    description = ("Lists or stops this conversation's subagents (the ones started with task). For 'how are the "
-                   "background agents doing', 'stop that agent'. If you are waiting for a result, don't ask: its "
-                   "message arrives by itself when done.")
+    description = ("Manages this conversation's subagents (the ones started with task). For 'how are the background "
+                   "agents doing', 'stop that agent', 'what went wrong with a2', 'clear the finished ones'. If you are "
+                   "waiting for a result, don't ask: its message arrives by itself when done.\n"
+                   "list: each one with its status, model and folder | show id: a finished one in full (how it "
+                   "ended and why, model, folder, files it wrote, last turns) | stop id | remove id: drop a "
+                   "finished/stopped/empty one from the list (its folder and files stay; stop a running one first) | "
+                   "message id + prompt: continue a finished or stopped one with its own context in the background "
+                   "(its result comes as a message), instead of starting a new task.")
     parameters = obj({
-        "action": {"type": "string", "enum": ["list", "stop"], "description": "list: every subagent and its status | stop: stop the one with id."},
-        "id": {"type": "string", "description": "stop: the subagent id, e.g. 'a2' (from list)."},
+        "action": {"type": "string", "enum": ["list", "show", "stop", "remove", "message"],
+                   "description": "list | show | stop | remove | message (see above)."},
+        "id": {"type": "string", "description": "show/stop/remove/message: the subagent id, e.g. 'a2' (from list)."},
+        "prompt": {"type": "string", "description": "message: the follow-up instruction."},
     }, ["action"])
     risk = READ
 
-    def run(self, ctx: ToolContext, action: str, id: str = "") -> ToolResult:  # noqa: A002
+    def summary(self, args: dict[str, Any]) -> str:
+        return f"{args.get('action')} {args.get('id') or ''}".strip()
+
+    def run(self, ctx: ToolContext, action: str, id: str = "", prompt: str = "") -> ToolResult:  # noqa: A002
         from alice import subagents
 
         subs = subagents.registry(ctx)
-        if action == "stop":
-            sub = subs.get(id.strip())
+        sid = str(id or "").strip()
+        if action in ("show", "stop", "remove", "message") and not sid:
+            raise ToolError(f"{action} needs id (from action=list)")
+        if action == "remove":
+            sub = subagents.remove(ctx, sid)
+            publish = ctx.state.get("publish")
+            if callable(publish):
+                publish({"type": "subagent", "id": sub.id, "removed": True})  # the Agents tab draws its list again
+            return ToolResult(f"{sub.id} removed from the list"
+                              + (f"; its folder {sub.workdir} is kept" if sub.workdir else ""))
+        if action == "message":
+            if not (prompt or "").strip():
+                raise ToolError("message needs prompt")
+            sub = subagents.resume(ctx, sid, prompt.strip(), background=True)
+            return ToolResult(f"{sub.id} is continuing in the background with its own context; its result comes to "
+                              "this chat as a message when it finishes.")
+        if action in ("show", "stop"):
+            sub = subs.get(sid)
             if sub is None:
-                raise ToolError(f"no such subagent: {id}")
+                raise ToolError(f"no such subagent: {sid}. The ones in this chat: {', '.join(subs) or '(none)'}")
+            if action == "show":
+                return ToolResult(subagents.details(sub))
             return ToolResult(f"{sub.id} is stopping" if subagents.stop(sub) else f"{sub.id} is not running")
+        if action != "list":
+            raise ToolError(f"unknown action: {action}")
         rows = [f"{s.id} [{s.status}] {s.label} · {s.steps} steps"
+                + f" · model {s.model or 'the chat model'} · folder {s.workdir or 'the chat folder'}"
                 + (f" · son: {s.last}" if s.status == "running" and s.last else "")
                 + (f"\n   result: {s.result[:200]}" if s.result else "") for s in subs.values()]
         return ToolResult("\n".join(rows) or "no subagents in this chat")
