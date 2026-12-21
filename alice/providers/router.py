@@ -1251,13 +1251,77 @@ class Router:
         """If stream is given, the reply flows piece by piece into stream.on_delta. If a model fails mid-stream,
         stream.on_reset() is called and the next model starts over.
         cache: prompt cache hints for clients that place markers themselves (Claude API): {"ttl": "5m"|"1h",
-        "mode": "write"|"read_only"|"none"}. Other providers ignore them."""
+        "mode": "write"|"read_only"|"none"}. Other providers ignore them.
+        A streamed light turn asks a second model beside a slow first one ([routing] hedge_after, #1585)."""
+        kw: dict[str, Any] = dict(tools=tools, temperature=temperature, max_tokens=max_tokens,
+                                  response_format=response_format, gemini_extra=gemini_extra, cache=cache)
+        after = self.hedge_after(role) if stream is not None else 0.0
+        if not after or stream is None:
+            return self._ask_chain(role, messages, stream=stream, **kw)
+        from alice.providers.race import Race
+
+        est = estimate_tokens(messages, tools)
+
+        def second(silent: str) -> Callable[[Any], ChatResult] | None:
+            ref = self.second_model(role, silent, est, bool(tools))
+            if not ref:
+                return None
+            self._log(f"{role} {silent}: nothing for {after:g} s, asking {ref} beside it")
+            return lambda lane: self._ask_chain(role, messages, stream=lane, only=ref, **kw)
+
+        def lost(ref: str, winner: str) -> None:
+            # The request was made, so it counts; the model did nothing wrong, so it gets no strike and no rest.
+            self.usage.record(ref, {"prompt_tokens": est}, ok=True)
+            self._log(f"{role} {ref}: cancelled, {winner} answered first")
+
+        return Race(stream, after).run(lambda lane: self._ask_chain(role, messages, stream=lane, **kw), second, lost)
+
+    def hedge_after(self, role: str) -> float:
+        """Seconds of silence after which a light role's turn asks a second model, 0 = never. A model picked by hand
+        for the role answers alone."""
+        if role not in LIGHT_ROLES or (role not in AUTOMATIC_ROLES and self.role_overrides.get(role)):
+            return 0.0
+        try:
+            secs = float((self.config.data.get("routing", {}) or {}).get("hedge_after", 0) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+        return secs if 0 < secs < 60 else 0.0
+
+    def second_model(self, role: str, silent: str, est: int, tools: bool) -> str:
+        """The model to ask beside `silent`: the next of the chain that can take the request now, another provider's
+        first, and only one that costs nothing extra unless [routing] hedge_paid is on. "" = none."""
+        from alice.providers.race import may_hedge
+
+        paid = (self.config.data.get("routing", {}) or {}).get("hedge_paid", False) is True
+        chain = self.chain(role)
+        later = chain[chain.index(silent) + 1:] if silent in chain else chain
+        fits = [r for r in later if r != silent and self.available(r)[0]
+                and (paid or may_hedge(r, self.providers_cfg.get(r.partition(":")[0])))
+                and est <= min(self.context_limit(r), self.size_limit.get(r, 10**9)) and not (tools and self.tools_off(r))]
+        other = [r for r in fits if r.partition(":")[0] != silent.partition(":")[0]]
+        return (other or fits or [""])[0]
+
+    def _ask_chain(
+        self,
+        role: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        response_format: dict[str, Any] | None = None,
+        stream: Any = None,
+        gemini_extra: dict[str, Any] | None = None,
+        cache: dict[str, Any] | None = None,
+        only: str = "",
+    ) -> ChatResult:
+        """chat() without the second model: the models of the chain one after another. `only`: that model, once."""
         if not self._probe_checked:
             # With real providers, model measurements older than a day are refreshed in the background.
             self._probe_checked = True
             if self._real_clients:
                 ranking.refresh_in_background(self, emit=self.on_event)
-        chain = self.chain(role)
+        chain = [only] if only else self.chain(role)
+        trying = getattr(stream, "trying", None)  # one of two lanes (alice/providers/race.py)
         # Hand-picked ones are tried even in cooldown; a chain the code built for this turn is not hand-picked.
         chosen = set() if role in AUTOMATIC_ROLES else set(self.role_overrides.get(role) or [])
         est = estimate_tokens(messages, tools)
@@ -1291,6 +1355,9 @@ class Router:
                 if est > self.size_limit.get(ref, 10**9):
                     errors.append(f"{ref}: request ~{est} tokens, this model earlier rejected anything over "
                                   f"~{self.size_limit[ref]}")
+                    continue
+                if trying is not None and not trying(ref):
+                    errors.append(f"{ref}: asked beside this one already")
                     continue
                 vision = pc.supports_vision(model) and ref not in self.no_vision
                 if not vision and _has_images(messages):
@@ -1413,6 +1480,8 @@ class Router:
                     if looks_garbled(res.text):
                         raise ProviderError("garbled", "the model produced garbled text mixing several languages")
                 except ProviderError as e:
+                    if getattr(stream, "lost", False):  # the other lane has the turn: whatever ended this one is no failure
+                        raise StreamCancelled() from e
                     if emitted[0]:
                         stream.on_reset()
                     self.usage.record(ref, {}, ok=False)
@@ -1424,6 +1493,8 @@ class Router:
                     self._log(f"{role} {ref} ~{est}tk HATA {e}")
                     failed.append(f"{ref} ({e.status or e.kind})")
                     continue
+                if getattr(stream, "lost", False):
+                    raise StreamCancelled()  # answered, but too late: the turn belongs to the other lane
                 self.usage.record(ref, res.usage, ok=True)
                 self._log_cache(role, ref, res.usage, msgs, tools)
                 self.strikes.pop(ref, None)
@@ -1445,6 +1516,8 @@ class Router:
                 self.last_ref[role] = ref
                 return res
 
+            if only or getattr(stream, "lost", False):
+                raise AllProvidersFailed(role, errors)
             # All failed. Wait only if a model is paused briefly by a rate limit.
             # Pinned models (e.g. pinned_brain) or proxy pools should wait longer rather than bailing immediately.
             is_pinned = role in self.role_overrides and role in self.config.roles

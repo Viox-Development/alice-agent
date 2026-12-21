@@ -92,7 +92,8 @@ the sidebar.
   the model), `*_at` is when something first happened after your last word (the model asked, its first data, the first
   tool, the first click or key, the first words, the end), and `see_act_ms` is the time from ALICE looking at the screen
   to the click or key that look led to. `warm=1` says that the model's connection was ready before the
-  request. What didn't happen is left out. Only times and model names are written, never
+  request, and `raced=` that a second model was asked beside a slow one
+  and which of them answered. What didn't happen is left out. Only times and model names are written, never
   your words. `alice voice latency` sums them up: the median and the slowest 10% of each step.
 - **Clicking what you see:** "ekrandaki videoya tıkla" or "click the second link", said or typed, clicks it on your
   screen right away, with no model asked when your words are enough (see

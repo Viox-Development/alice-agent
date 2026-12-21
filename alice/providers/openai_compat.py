@@ -85,6 +85,7 @@ class ChatResult:
     latency: float = 0.0
     finish: str = ""  # "length": the response hit the output limit and was cut short
     reasoned: bool = False  # the answer carried reasoning (reasoning_content, reasoning, <think>): the model thinks
+    raced: str = ""  # a second model was asked beside a slow first one (race.py), and which of them this is from
 
     @property
     def text(self) -> str:

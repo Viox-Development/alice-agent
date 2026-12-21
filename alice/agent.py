@@ -1598,6 +1598,7 @@ class Agent:
                 clock.count("warm")  # it began on a connection opened while the user talked (#1600)
             clock.count("calls")
             clock.note("model", f"{res.provider}:{res.model}")
+            clock.note("raced", getattr(res, "raced", ""))  # the first model was slow, a second was asked beside it (#1585)
 
     def stats_view(self) -> dict[str, Any]:
         """Status bar panels: session statistics, token usage and how the context is split."""

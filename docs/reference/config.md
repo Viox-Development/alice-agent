@@ -875,6 +875,13 @@ voice_strong = ["cliproxy:claude-sonnet-5-5"]
 # Live question for 41 s. The last model of a chain keeps the usual limit, so a slow chain still answers, and a
 # provider's own first_data_timeout (set for local servers) wins. 0 = no shorter limit.
 light_first_data = 8
+# When a light turn's model has sent nothing for this many seconds, the next model of the chain is asked beside it
+# (another provider's if there is one). The first to answer has the turn and the other is cancelled. It costs one more
+# request then, which counts on free plans with a daily limit. 0 = off. Models picked by hand always answer alone.
+hedge_after = 2.0
+# The second model is one that is free or part of a subscription (Claude Code proxy, ChatGPT sign-in). true: any model
+# of the chain, also one that is or may be billed (Gemini, pay-as-you-go keys, servers you added).
+hedge_paid = false
 ```
 
 ## providers

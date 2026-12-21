@@ -47,6 +47,11 @@ order (`--refresh` measures again now).
   chains.
 * **Routing.** With a TypeSafe key, `[routing]` lets Jev sort each message into strong, light or normal work; strong
   work tries `[routing] strong` first (see [config.md](config.md)).
+* **A second model beside a slow one.** When the model of a light turn (a short question, voice, the Live bar's easy
+  requests) has sent nothing for `[routing] hedge_after` seconds (2; 0 turns it off), the next usable model of the chain is
+  asked beside it. The first to answer has the turn, the other is cancelled, and only one answer ever reaches you. It
+  costs one more request then, so the second model is one that is free or part of a subscription; `hedge_paid = true`
+  lets it be any. Models you picked by hand and heavier work are asked one at a time, as before.
 * **A model picked from the menu.** It is used alone; if it can't answer, ALICE stops, unless
   `[agent] pinned_fallback = true`, which continues with the role's automatic order.
 
