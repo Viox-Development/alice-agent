@@ -192,7 +192,7 @@ A bar on top of every window to start, watch and stop ALICE while she uses the c
 | | |
 |---|---|
 | Docs | [guide/live.md](guide/live.md) |
-| Code | [`alice/app/live.py`](../alice/app/live.py) |
+| Code | [`alice/app/live.py`](../alice/app/live.py), [`alice/app/live_voice.py`](../alice/app/live_voice.py), [`alice/voice/live_command.py`](../alice/voice/live_command.py) |
 | Config | [`[live]`](reference/config.md#live) |
 | Settings | ALICE → Computer control |
 

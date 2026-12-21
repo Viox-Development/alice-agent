@@ -754,6 +754,8 @@ SX_DRAW.computer = async () => {
   const live = sxSection(page, "ALICE Live", _("The bar at the bottom of the screen that starts, shows and stops ALICE's work on this computer."));
   live.append(
     sxLine(_("Open ALICE Live"), _("Works in any app, like the quick bar's shortcuts"), sxHotkey(v, "live", "hotkey", _("Open ALICE Live"))),
+    sxLine(_("Talk straight to the live voice model"), _("ChatGPT's live voice hears you as you talk and picks the first step, so nothing waits for speech-to-text. Off, or without the Claude Code proxy: your recording is transcribed first"),
+      sxOnOff(v, "live", "direct_voice", _("Talk straight to the live voice model"))),
     // #1555: the bar sends what was said so far and gets ALICE ready; nothing is done before you finish
     sxLine(_("Start while I'm still talking"), _("The bar shows what it heard as you talk and gets ALICE's tools ready; she acts once you finish. Each update is one more speech-to-text request"),
       sxOnOff(v, "live", "stream", _("Start while I'm still talking"))),
@@ -779,7 +781,9 @@ SX_DRAW.computer = async () => {
     const sec = sxSection(page, _("What ALICE Live sends and keeps"), _("ALICE saves no audio and no screenshots. Each service above has its own rules for what it keeps."));
     sec.append(
       sxLine(_("What you type or say"), _("To the chat model: {models}", { models })),
-      sxLine(_("Your voice, while you talk"), _("To speech-to-text: {speech}", { speech })),
+      sxLine(_("Your voice, while you talk"), pv.voice
+        ? _("To {voice}'s live voice model; when it doesn't answer, to speech-to-text: {speech}", { voice: pv.voice, speech })
+        : _("To speech-to-text: {speech}", { speech })),
       sxLine(_("The screen, when ALICE looks at it"), pv.vision
         ? _("To {vision}, which describes it for the chat model", { vision: pv.vision }) : _("To the chat model: {models}", { models })),
       sxLine(_("Live's conversation, as text"), _("Until you start it over with the pen button. No pictures or sound.")),

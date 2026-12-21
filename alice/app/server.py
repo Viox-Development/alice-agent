@@ -1588,6 +1588,7 @@ class AppState:
         self._key_checks: dict[str, dict[str, str]] = {}  # key name -> the last try of the key saved under it (#1147)
         self._chats_lock = threading.RLock()
         self.background: dict[str, Chat] = {}  # chats that continue running after navigating away from foreground
+        self._live_voice: Any = None
         self.live: Chat | None = None  # ALICE Live's own chat (#1546), made on first use and kept open
         self._report_lock = threading.Lock()  # a task's answer is marked reported once (_report_to_parent, #1400)
         # Deleted chats: prevent a Chat still in memory from saving them back to disk (a deleted chat used to reappear
@@ -1809,6 +1810,16 @@ class AppState:
     def _open_chats(self) -> list["Chat"]:
         """Every chat open now: the front one, those working in the background and ALICE Live's."""
         return [self.chat, *self.background.values(), *([self.live] if self.live is not None else [])]
+
+    @property
+    def live_voice(self) -> Any:
+        """The Live bar's microphone going straight to the live voice model; made on first use."""
+        with self._chats_lock:
+            if self._live_voice is None:
+                from alice.app.live_voice import LiveVoice
+
+                self._live_voice = LiveVoice(self)
+            return self._live_voice
 
     def live_chat(self) -> "Chat":
         """ALICE Live's own chat (#1546): made on first use from its saved file and kept open, so what the bar sends
@@ -2813,6 +2824,7 @@ class AppState:
         ("live", "auto_stop"): (0, 0.8, 1.2, 2),
         ("live", "talk_key"): ("", "<f9>", "<f10>", "<pause>", "<scroll_lock>"),
         ("live", "stream"): (True, False),
+        ("live", "direct_voice"): (True, False),
         ("computer_use", "drive_takeover_guard"): (True, False),
         ("computer_use", "guide_mode"): (True, False),
         ("hud", "start_for_guide"): (True, False),
@@ -3155,6 +3167,21 @@ class AppState:
 
             self._calls = CallManager(self)
         return self._calls
+
+    def live_voice_action(self, action: str, d: dict[str, Any]) -> dict[str, Any]:
+        voice, tid = self.live_voice, str(d.get("id") or "")
+        if action == "start":
+            return voice.start()
+        if action == "mic":
+            try:
+                return voice.mic(tid, base64.b64decode(str(d.get("pcm", "")), validate=True))
+            except ValueError:
+                return {"ok": False, "live": False}
+        if action == "end":
+            return voice.end(tid)
+        if action == "cancel":
+            return voice.cancel(tid)
+        return {"ok": False, "error": _("unknown action: {action}", action=action)}
 
     def call_action(self, action: str, d: dict[str, Any]) -> dict[str, Any]:
         mgr = self.calls
@@ -3735,14 +3762,16 @@ class AppState:
 
     def send(self, text: str, images: list[str] | None = None, sid: str = "",
              background: bool = False, files: list[dict[str, str]] | None = None,
-             client: str = "", note: str = "", mid: str = "") -> tuple[bool, str | None]:
+             client: str = "", note: str = "", mid: str = "", first: str = "") -> tuple[bool, str | None]:
         """background: a result of ALICE's own background work, not something the user typed.
         files: text files attached to the message ({name, text}, already checked by attachments.clean_files).
         client: where the user wrote it ("phone" from the phone app, "" on this computer): ALICE is told, so it doesn't
         act as if the user could see this computer's screen.
         note: a line only the model reads with the message (FOCUS_NOTE); the chat shows the message as written.
         mid: the message's id (the phone's client_message_id); a message for a working chat gets one if it has none,
-        and its receipt (queued, delivered, read, or dropped) follows it as "receipt" events (#1397)."""
+        and its receipt (queued, delivered, read, or dropped) follows it as "receipt" events (#1397).
+        first: ALICE Live only, the key of the first step the live voice model chose for this message
+        (alice/app/live_voice.py)."""
         chat = self.chat if not sid or sid == self.chat.sid else self.chat_for(sid)
         if chat is not None and not background:
             # The user writes to a chat waiting for a usage limit: they take over. The chat answers with its own model
@@ -3811,6 +3840,11 @@ class AppState:
             from alice.app.attachments import display_with_files, prompt_with_files
 
             prompt, text = prompt_with_files(prompt, files), display_with_files(text, files)
+        if chat.live and not background and prompt == text and not images and not files:
+            # The first step is already known: the turn starts with it, not with a model call
+            from alice.app.live_voice import first_step
+
+            chat.agent.first = first_step(chat, text, self.live_voice.take_first(first, text) if first else None)
         chat.ctx.state["msg_client"] = "" if background else client
         self._start_turn(chat, text, prompt, images or [], background=background, note=note)
         return True, None
@@ -5297,6 +5331,8 @@ def make_handler(state: AppState):
                     kw: dict[str, Any] = {"files": files} if files else {}
                     if client:
                         kw["client"] = client
+                    if d.get("first"):
+                        kw["first"] = str(d["first"])[:64]
                     ok, err = state.send(text, images, sid, **kw)
                     return self._json({"ok": ok, "error": err}, 200 if ok else 409)
                 if p == "/api/remote/action":
@@ -5534,6 +5570,8 @@ def make_handler(state: AppState):
                         return self._json({"ok": True, **live.set_live_mode(state, str(d.get("mode") or ""))})
                     except live.LiveModeError as e:
                         return self._json({"ok": False, "error": e.reason, **live.live_state(state)}, 400)
+                if p.startswith("/api/live/voice/"):  # the bar's microphone, straight to the live voice model
+                    return self._json(state.live_voice_action(p.rsplit("/", 1)[1], d))
                 if p == "/api/live/prewarm":  # the bar started listening: get Live ready while the user talks (#1555)
                     from alice.app import live
 

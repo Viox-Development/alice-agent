@@ -405,6 +405,9 @@ def _clip(text: str, limit: int) -> str:
     return text[:head] + "\n…\n" + text[-(limit - head):]
 
 
+CLICK_DONE = "RESULT: goal done."  # what the reflex tool says of a click that changed the screen (tools/meta.py)
+
+
 class Agent:
     def __init__(
         self,
@@ -506,6 +509,9 @@ class Agent:
         self._call_counts: dict[str, int] = {}
         self._fail_counts: dict[str, int] = {}
         self._error_streak = 0
+        # The next turn's first reply when it is already known (one assistant message, used once): a click the words
+        # fully say, or the step the live voice model chose while it listened (alice/app/live_voice.py).
+        self.first: dict[str, Any] | None = None
         # Session statistics (panels in the status bar): turns, steps, model and tool time, time to first word, tokens.
         self.stats: dict[str, float] = {"turns": 0, "steps": 0, "llm_s": 0.0, "tool_s": 0.0, "ttft_s": 0.0,
                                         "ttft_n": 0, "gen_s": 0.0, "gen_tokens": 0, "input": 0, "cached": 0, "written": 0,
@@ -888,7 +894,8 @@ class Agent:
         self.sync_catalog()
         recall = ""
         old_role = self.role
-        routed = self._route_role(user_text)
+        # With the first step known, asking which model tier fits would only hold that step up.
+        routed = self._route_role(user_text) if self.first is None else None
         if routed:
             self.role = routed
         self._turn_blocked = False
@@ -897,6 +904,7 @@ class Agent:
         try:
             final = self._run_turn(user_text, max_steps, images, recall)
         finally:
+            self.first = None  # a turn that ended before using it must not hand it to the next one
             self._last_turn_role = self.role  # so the next turn's routing can stay on the model with the warm cache
             self.role = old_role
         if not self._turn_blocked and not self._turn_error:
@@ -1142,6 +1150,12 @@ class Agent:
                 sent = len(self.messages)
                 sink.first_at = 0.0
                 t_call = time.monotonic()
+                first, self.first = self.first, None
+                if first is not None:
+                    done = self._first_step(first)
+                    if done is not None:
+                        return done
+                    continue
                 specs = self._specs()
                 self._cache_before(specs)
                 try:
@@ -1351,6 +1365,41 @@ class Agent:
                 self._steering = False  # a message arriving after this becomes a new turn (the rest are picked up with take_inbox)
             self.busy = False
             self._release_desktop()
+
+    def _first_step(self, first: dict[str, Any]) -> str | None:
+        """Take the step that was known before the turn began. The final answer, or None: the model goes on from here
+        with the step and its result in front of it."""
+        msg = {k: v for k, v in first.items() if k != "_close"}
+        text = str(msg.get("content") or "")
+        self.messages.append(msg)
+        self.ui.stream_end(text, "")
+        calls = msg.get("tool_calls") or []
+        if not calls:
+            return text
+        self._turn_tools.update(c["function"]["name"] for c in calls)
+        started = time.monotonic()
+        self._run_tools(calls)
+        self.stats["tool_s"] += time.monotonic() - started
+        if self.cancel.is_set():
+            raise Cancelled
+        result = str(self.messages[-1].get("content") or "")
+        if self.on_step is not None:
+            try:
+                self.on_step()
+            except Exception:  # noqa: BLE001 - a logging error must not stop the work
+                log.debug("on_step failed", exc_info=True)
+        with self._inbox_lock:
+            waiting = bool(self._inbox)
+        if self.end_turn:
+            return text
+        if not first.get("_close") or waiting or CLICK_DONE not in result:
+            return None
+        # One click was asked for and it is made: a model call would only find words for that.
+        text = _("Done.")
+        self.messages.append({"role": "assistant", "content": text})
+        self.ui.stream_start()
+        self.ui.stream_end(text, "")
+        return text
 
     def step_limit(self) -> int:
         """Tool steps this turn may take. The setting is read again at every turn, from config.toml on disk too: a
