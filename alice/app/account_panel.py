@@ -228,6 +228,8 @@ class AccountPanel:
                     "chats": chats.merged(lists)}
         if action in ("secrets", "secret_where", "secret_env"):
             return self._secrets(action, d)
+        if action in ("upload", "upload_start", "upload_stop"):
+            return self._upload(action, d)
         if action == "sign_out":
             c = self._need()
             try:  # this PC's chat list goes with it (alice/sync/chats.py)
@@ -239,6 +241,31 @@ class AccountPanel:
             c.sign_out()
             return {}
         raise cl.AccountClientError(_("Unknown action."))
+
+    def _upload(self, action: str, d: dict[str, Any]) -> dict[str, Any]:
+        """Bringing this PC's data into the account (alice/sync/migration.py, #1050 step 13): whether the sync may
+        send it ("on", "ask" or "stopped"), what would go up and what stays (preview: true), the yes and the stop."""
+        from alice.config import alice_home
+        from alice.sync import migration
+        from alice.sync import pc as pcsync
+
+        c = self._need()
+        if c.state != "approved":
+            raise cl.AccountClientError(_("This PC isn't approved in the account yet."))
+        home = alice_home() / "sync"
+        if action == "upload_start":
+            migration.start(home, c.account)
+        elif action == "upload_stop":
+            migration.stop(home, c.account)
+        out: dict[str, Any] = {"state": migration.state(home, c.account)}
+        if action == "upload" and d.get("preview") is True:
+            from alice.sync import items
+
+            try:
+                out["preview"] = migration.preview(c, pcsync.memory_sync(), self._secrets("secrets", {}))
+            except (items.SyncError, OSError) as e:
+                raise cl.AccountClientError(_("Couldn't read the account's vault: {error}", error=e)) from None
+        return out
 
     def _secrets(self, action: str, d: dict[str, Any]) -> dict[str, Any]:
         """The provider logins and .env keys the account sync carries (alice/sync/logins.py): where each one is, and the

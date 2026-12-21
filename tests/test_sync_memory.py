@@ -295,7 +295,7 @@ def test_the_pc_job_syncs_the_memory_once_a_minute(tmp_path):
                 io.delete(item)
 
     now = [1000.0]
-    job = pcsync.PcSync(client=Client, clock=lambda: now[0], memory=lambda: pc)
+    job = pcsync.PcSync(client=Client, clock=lambda: now[0], memory=lambda: pc, upload=lambda c: True)
     assert job.run_once()["memory"]["dry_run"]
     now[0] += 10
     assert "memory" not in job.run_once()  # 10 s later: not yet
@@ -305,7 +305,7 @@ def test_the_pc_job_syncs_the_memory_once_a_minute(tmp_path):
     write(pc.folder, "b.md", "v1")
     now[0] += pcsync.MEMORY_EVERY
     assert job.run_once()["memory"]["uploaded"] == 1  # reads the listing back through the client
-    off = pcsync.PcSync(client=Client, clock=lambda: now[0], memory=lambda: None)
+    off = pcsync.PcSync(client=Client, clock=lambda: now[0], memory=lambda: None, upload=lambda c: True)
     assert off.run_once()["memory"] is None  # memory off on this PC: nothing synced
 
 

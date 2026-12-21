@@ -12,7 +12,8 @@ SCRIPT = (ROOT / "scripts" / "ui_shots.mjs").read_text(encoding="utf-8")
 
 def test_both_pages_are_opened_past_the_csp():
     contexts = re.findall(r"browser\.newContext\(\{.*?\}\)", SCRIPT, re.S)
-    assert len(contexts) == 3  # the desktop, the phone, and the phone on the cloud (#1214 step 2)
+    # the desktop, the phone, the phone on the cloud (#1214 step 2), the account page with an upload to make (#1050 step 13)
+    assert len(contexts) == 4
     assert all("bypassCSP: true" in c for c in contexts)
 
 

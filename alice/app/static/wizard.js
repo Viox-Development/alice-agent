@@ -52,6 +52,9 @@ const WZ_T = {
   features: _("Features"),
   featuresText: _("Voice, computer control, browser, background core, phone app: install what you need."),
   manage: _("Manage features"),
+  accountTitle: _("ALICE account (optional)"),
+  accountText: _("Sign in to an ALICE account to keep chatting from your phone, and with ALICE in the cloud, while this computer is off. Your chats stay here, and you see what goes up before anything does."),
+  account: _("Set up an account"),
 };
 
 const WZ = { step: 0, lang: "en", data: null, picked: null, autostart: true, timer: 0, mode: "wizard" };
@@ -404,6 +407,18 @@ function wzDone() {
   const voice = (d.features || []).some((f) => f.id === "voice" && f.installed);
   const body = el("div");
   if (voice) body.appendChild(el("p", "wz-lead", wt("doneVoice")));
+  // The cloud is a choice here (#1050 step 13); ALICE stays a local install until the person picks it.
+  if (WZ.mode !== "settings" && typeof showSettings === "function") {
+    const acc = el("div", "wz-key wz-account");
+    acc.append(el("b", "", wt("accountTitle")), el("p", "", wt("accountText")),
+      wzBtn(wt("account"), async () => {
+        await api("/api/features/action", { action: "done" });
+        if (WZ.lang !== window.ALICE_LANG) { location.reload(); return; }
+        closeWizard();
+        showSettings("account");
+      }));
+    body.appendChild(acc);
+  }
   wzShell(wt("doneTitle"), wt("doneText"), body, [
     el("span", "grow"),
     wzBtn(wt("finish"), async () => {
