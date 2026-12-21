@@ -108,7 +108,11 @@ or the voiceprint can't be put back, so Settings asks first.
 
 The pane on the right has two tabs; Ctrl+J shows or hides it on the tab used last.
 
-- **Tasks:** All, Suggested and Scheduled tasks, with "Add a task, ALICE handles it" at the bottom.
+- **Tasks:** All, Suggested and Scheduled tasks, with "Add a task, ALICE handles it" at the bottom. Each task ALICE
+  runs shows its state and, under it, why it waits or stopped (your approval, an answer, its usage limit, the step
+  limit, an error) or else the last thing it really did and when. A running task with no step for 15 minutes says so
+  and stays Working; a task whose end was never recorded says "Ended, outcome not recorded" instead of Ready for
+  review. The phone's Tasks page shows the same.
 - **This chat:** the plan, **Changes** (every file changed in this session with its +/− counts; each file's
   diff can be opened and undone file by file), **Context** (how full the model's window is, model, mode, folder, git
   branch), the browser, pull requests and the agents working in the chat.

@@ -168,6 +168,7 @@ def list_tasks(meta: dict[str, dict[str, Any]], running: set[str], sessions_dir:
             updated = float(t.get("started") or 0)
         state = "running" if sid in running else "done" if t.get("archived") else "ready"
         last, steps = "", 0
+        act: dict[str, Any] | None = None
         try:
             data = json.loads(f.read_text(encoding="utf-8"))
             msgs = data.get("messages") if isinstance(data, dict) else data
@@ -176,14 +177,99 @@ def list_tasks(meta: dict[str, dict[str, Any]], running: set[str], sessions_dir:
                     steps += len(msg.get("tool_calls") or [])
                     if isinstance(msg.get("content"), str) and msg["content"].strip():
                         last = msg["content"].strip()
+                        act = {"kind": "answer", "text": " ".join(last.split())[:160]}
+                    for c in msg.get("tool_calls") or []:
+                        if _call_text(c):
+                            act = {"kind": "tool", "text": _call_text(c)}
         except (OSError, ValueError, AttributeError):
             pass
+        if act is not None:  # the file is saved after every step: its time is the step's (#1396)
+            act["at"] = updated
         rows.append({"id": sid, "title": str(m.get("title") or m.get("auto_title") or ""), "parent": t.get("parent", ""),
                      "started": t.get("started") or 0, "updated": updated, "state": state, "steps": steps,
                      "summary": " ".join(last.split())[:400], "archived": t.get("archived") or 0,
-                     "outcome": str(t.get("outcome") or "")})
+                     "outcome": str(t.get("outcome") or ""), "activity": act})
     rows.sort(key=lambda r: r["updated"], reverse=True)
     return rows
+
+
+def _call_text(call: Any) -> str:
+    """A saved tool call as one short line: the tool and its first text argument ("run_command pytest -q")."""
+    fn = call.get("function") if isinstance(call, dict) else None
+    if not isinstance(fn, dict):
+        return ""
+    args: Any = fn.get("arguments")
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            args = {}
+    first = next((v for v in args.values() if isinstance(v, str) and v.strip()), "") if isinstance(args, dict) else ""
+    return " ".join(f"{fn.get('name') or ''} {first}".split())[:160]
+
+
+QUIET_AFTER = 15 * 60  # s: a running task with no step for this long may be stuck (the same limit as the session tool)
+
+
+def task_status(row: dict[str, Any], live: dict[str, Any] | None = None, resume_at: float = 0.0,
+                now: float | None = None) -> dict[str, Any]:
+    """What a task is doing, for its row and its page (#1396): `phase`, why it waits or stopped (`reason`) and its
+    latest real `activity` ({kind, text, at, live}). Only what was observed: a quiet running task stays running (with
+    how long it has been quiet), and a task whose end was never recorded is "unknown", not finished.
+
+    live: the open chat's {"busy", "last_step", "pending": [permission or ask_choice cards], "activity"} while it
+    runs; resume_at: when a usage-limit resume is planned (0: none)."""
+    from alice.i18n import _
+
+    now = now or time.time()
+    out = dict(row)
+    act = row.get("activity")
+    if live and live.get("busy"):
+        own = live.get("activity")
+        if isinstance(own, dict) and own.get("at"):
+            act = {**own, "live": True}
+        asks = [p for p in live.get("pending") or [] if isinstance(p, dict)]
+        perm = next((p for p in asks if p.get("type") == "permission"), None)
+        choice = next((p for p in asks if p.get("type") == "ask_choice"), None)
+        quiet = now - float(live.get("last_step") or now)
+        if perm is not None:
+            phase, reason = "needs_approval", _("Waiting for your approval: {what}",
+                                                 what=" ".join(f"{perm.get('name', '')} {perm.get('summary', '')}".split()))
+        elif choice is not None:
+            phase, reason = "needs_answer", _("Waiting for your answer: {question}", question=choice.get("question", ""))
+        elif quiet >= QUIET_AFTER:
+            phase, reason = "quiet", _("No step for {minutes} min: it may be stuck or waiting for something",
+                                       minutes=int(quiet // 60))
+        else:
+            phase, reason = "working", ""
+    elif row.get("state") == "running":  # listed as running, but its chat is not open here: nothing more is known
+        phase, reason = "working", ""
+    elif row.get("state") == "done":
+        phase, reason = "done", ""
+    elif resume_at:
+        phase, reason = "limit_wait", _("Waiting for its usage limit; it continues by itself at {time}",
+                                        time=time.strftime("%H:%M", time.localtime(resume_at)))
+    else:
+        outcome = str(row.get("outcome") or "")
+        stopped = {
+            "step_limit": _("Stopped at the step limit; the work is not done"),
+            "budget": _("Stopped at the turn's token budget; the work is not done"),
+            "denied": _("Stopped after refused actions; the work is not done"),
+            "error": _("Stopped on an error: no model could answer"),
+            "unfinished": _("Stopped with steps left; the work is not done"),
+            "stopped": _("Stopped by hand"),
+            "limit": _("Stopped at a usage limit; its automatic resume was cancelled"),
+        }
+        if outcome == "done":
+            phase, reason = "finished", ""
+        elif outcome == "needs_user":
+            phase, reason = "needs_answer", _("Waiting for your reply")
+        elif outcome in stopped:
+            phase, reason = "stopped", stopped[outcome]
+        else:
+            phase, reason = "unknown", _("How its last turn ended was not recorded")
+    out.update(phase=phase, reason=reason, activity=act)
+    return out
 
 
 # ----------------------------------------------------------------------- Everything: Duet's day cards
