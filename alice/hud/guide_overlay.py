@@ -148,6 +148,7 @@ class GuideOverlay:
             raise GuideError(why)
         # Guide's tint in ALICE Live (#1538), or the one chosen in Settings → Computer control (#1557)
         fields.setdefault("tint", guide_tint(cfg))
+        fields = {**guide_label(cfg), **fields}  # the label's size, background and place, chosen there too (#1572)
         msg = {"kind": kind, "id": PREFIX + key, "ttl": ttl, "severity": "info", **fields}
         ok = self._send(kind, ttl=ttl, id=msg["id"], severity="info", **fields)
         out = {**msg, "sent": bool(ok)}
@@ -218,6 +219,12 @@ def guide_tint(cfg: Any) -> str:
     from alice.hud import ondemand
 
     return ondemand.guide_tint(cfg)
+
+
+def guide_label(cfg: Any) -> dict[str, Any]:
+    from alice.hud import ondemand
+
+    return ondemand.guide_label(cfg)
 
 
 _kill_hooked = False

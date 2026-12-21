@@ -151,9 +151,22 @@ def ensure(cfg: Any = None) -> str:
 
 
 # What Guide draws with, chosen in Settings → Computer control (#1557); aqua is Guide's tint in ALICE Live (#1538).
+LABEL_SIZES = ("normal", "large")  # the first of each is the default (#1572)
+LABEL_BACKGROUNDS = ("glass", "light", "dark")
 TINTS = ("aqua", "blue", "green", "yellow", "orange", "pink", "violet")
 
 
 def guide_tint(cfg: Any) -> str:
     t = str(((getattr(cfg, "data", None) or {}).get("hud", {}) or {}).get("guide_tint") or "aqua")
     return t if t in TINTS else "aqua"
+
+
+def guide_label(cfg: Any) -> dict[str, Any]:
+    """How Guide's label looks (#1572), as the fields its messages carry: the text's size, what it sits on, and
+    whether it is also drawn beside the shape. The HUD may be another process (the core's), so it goes with every
+    drawing: a change shows at the next one, with no restart."""
+    hud = (getattr(cfg, "data", None) or {}).get("hud", {}) or {}
+    size, bg = str(hud.get("guide_label_size") or ""), str(hud.get("guide_label_background") or "")
+    return {"label_size": size if size in LABEL_SIZES else LABEL_SIZES[0],
+            "label_bg": bg if bg in LABEL_BACKGROUNDS else LABEL_BACKGROUNDS[0],
+            "label_near": hud.get("guide_label_near") is True}

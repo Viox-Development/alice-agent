@@ -830,7 +830,15 @@ SX_DRAW.computer = async () => {
     sxLine(_("Show drawings on screen"), _("Guide and Preview open the on-screen overlay for their drawings even when the HUD is off, and close it after 10 minutes with nothing drawn. Off: ALICE tells you the steps in words"),
       sxOnOff(v, "hud", "start_for_guide", _("Show drawings on screen"))),
     sxLine(_("Colour"), _("The colour Guide's circles, boxes and arrows are drawn in"),
-      sxOptions(tints, String(v["hud.guide_tint"] ?? "aqua"), (x) => sxSet("hud", "guide_tint", x, _("Colour")), _("Colour")), { stack: true }));
+      sxOptions(tints, String(v["hud.guide_tint"] ?? "aqua"), (x) => sxSet("hud", "guide_tint", x, _("Colour")), _("Colour")), { stack: true }),
+    sxLine(_("Label size"), _("How large Guide's text on the screen is"),
+      sxOptions([["normal", _("Normal")], ["large", _("Large")]], v["hud.guide_label_size"] || "normal",
+        (x) => sxSet("hud", "guide_label_size", x, _("Label size")), _("Label size"))),
+    sxLine(_("Label background"), _("Glass lets the screen show through. Light and Dark are solid, so the text reads the same over any window"),
+      sxOptions([["glass", _("Glass")], ["light", _("Light")], ["dark", _("Dark")]], v["hud.guide_label_background"] || "glass",
+        (x) => sxSet("hud", "guide_label_background", x, _("Label background")), _("Label background"))),
+    sxLine(_("Label beside the shape"), _("Guide also writes the label next to the circle, box or arrow. Off: only at the top of the screen"),
+      sxOnOff(v, "hud", "guide_label_near", _("Label beside the shape"))));
 
   const parts = sxSection(page, _("How it works"), _("Each part can be turned off on its own if it misbehaves; ALICE goes back to the older way at once."));
   parts.append(

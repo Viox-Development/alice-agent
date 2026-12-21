@@ -641,6 +641,11 @@ history_hotkey = "<ctrl>+<alt>+j"
 start_for_guide = true
 # The colour Guide draws in: aqua | blue | green | yellow | orange | pink | violet.
 guide_tint = "aqua"
+# Guide's label: its text size (normal | large) and what it sits on (glass: see-through | light | dark: solid).
+# guide_label_near = true also draws a shape's label right beside the shape, not only at the top of the screen.
+guide_label_size = "normal"
+guide_label_background = "glass"
+guide_label_near = false
 ```
 
 ## watch

@@ -25,7 +25,10 @@ games or read their memory: it only draws its own window, like the Discord or OB
   The marks fade after a few seconds, and double Esc takes them all off at once. Guide and Preview don't need
   `[hud] enabled`: when no HUD is running, the first drawing opens one, which closes again after 10 minutes with
   nothing drawn (Settings → Computer control → Drawings on screen, `[hud] start_for_guide`). The colour is
-  set there too (`guide_tint`, aqua by default). With it off and no HUD, ALICE says the steps in words.
+  set there too (`guide_tint`, aqua by default), and so is the label: its text size (`guide_label_size`, normal or
+  large), what it sits on (`guide_label_background`: see-through glass, or solid light or dark) and whether it is also
+  written beside the shape (`guide_label_near`, off by default: only at the top of the screen). A change shows at the
+  next drawing. With it off and no HUD, ALICE says the steps in words.
 - **Voice**: "I'm listening", "I'm thinking", "I'm speaking" or "I'm working" while a [voice](voice.md) session runs,
   and a written card for a spoken answer that holds a list or several numbers.
 - **Now playing**: the song and artist for a few seconds when the track changes.
