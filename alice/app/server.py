@@ -339,11 +339,14 @@ class AppUI:
         self.task_parent: Callable[[], Any] | None = None
         self.task_who, self.task_job = "", ""
         self.parent_note = ""  # the parent's reason for its last answer (alice/child_permissions.py)
+        # The latest thing this chat really did, for a task's row (#1396): {"kind": "tool"|"model", "text", "at"}
+        self.activity: dict[str, Any] | None = None
 
     def publish(self, event: dict[str, Any]) -> None:
         self.bus.publish({**event, "sid": self.sid} if self.sid else event)
 
     def stream_start(self) -> None:
+        self.activity = {"kind": "model", "text": "", "at": time.time()}
         self.publish({"type": "stream_start"})
 
     def stream_delta(self, text: str) -> None:
@@ -359,6 +362,7 @@ class AppUI:
         self.publish({"type": "stream_end", "text": text, "source": source})
 
     def tool_start(self, call_id: str, name: str, summary: str) -> None:
+        self.activity = {"kind": "tool", "text": " ".join(f"{name} {summary}".split())[:160], "at": time.time()}
         self.publish({"type": "tool_start", "id": call_id, "name": name, "summary": summary})
 
     def tool_end(self, call_id: str, name: str, result: ToolResult) -> None:
@@ -1996,6 +2000,23 @@ class AppState:
         except OSError:
             pass  # the row reads as stopped anyway (waits_for_limit): only the saved outcome stays behind
         return ended
+
+    def task_status(self, row: dict[str, Any]) -> dict[str, Any]:
+        """A task row with its phase, wait or stop reason and latest activity (#1396), from its open chat when it runs."""
+        from alice import work
+
+        sid = str(row.get("id") or "")
+        chat = self.find_chat(sid)
+        live = None
+        if chat is not None:
+            ui = chat.ui
+            live = {"busy": chat.busy, "last_step": chat.last_step, "activity": getattr(ui, "activity", None),
+                    "pending": list(getattr(ui, "pending", {}).values())}
+        try:
+            at = float(self.resumer.planned(sid) or 0)
+        except (TypeError, ValueError):
+            at = 0.0
+        return work.task_status(row, live, at)
 
     def request_model(self, chat: Chat, chain: list[str]) -> str:
         """Change a task chat's model (#1398). While its turn runs the change waits for the turn to end (a later request
@@ -4709,6 +4730,7 @@ def make_handler(state: AppState):
                 for t in tasks:  # a "limit" whose resume is no longer planned is stopped, not waiting (#1272)
                     if t["outcome"] == "limit" and not state.waits_for_limit(t["id"]):
                         t["outcome"] = "stopped"
+                tasks = [state.task_status(t) for t in tasks]
                 return self._json({"tasks": tasks, "suggested": work.list_suggestions(), "done": recent})
             if u.path.startswith("/api/kasa/"):
                 # The Memory page: ALICE's beyin vault (alice/kasa.py)

@@ -820,7 +820,10 @@ function ldWorkPage(r, host) {
   }
   const said = wvFromHistory(items || []);
   const kicker = [_("Task"), w.updated ? _("updated {ago}", { ago: dAgo(w.updated) }) : ""].filter(Boolean).join(" · ");
-  host.appendChild(ldIn(ldHead(kicker, r.title, state, ldLabel(state), wvSummary(said.ask || w.summary || "", 260)), 1));
+  // the state, then why it waits or stopped, or what it did last and when (#1396)
+  const line = r.done ? "" : wvTaskLine(w, dAgo);
+  host.appendChild(ldIn(ldHead(kicker, r.title, state, [ldLabel(state), line].filter(Boolean).join(" · "),
+    wvSummary(said.ask || w.summary || "", 260)), 1));
   const acts = [ldBtn(_("Open the chat"), "is-sm", () => { closeTaskPage(); resume(w.id); })];
   // stopped on an error or waiting for the usage limit: the chat only hears it from ALICE's reply, the task goes on
   // from here (#1219)

@@ -15,6 +15,7 @@ const WV_STATES = {
   idle: () => _("Idle"),
   paused: () => _("Paused partway"),
   suggested: () => _("Suggested"),
+  unknown: () => _("Ended, outcome not recorded"),
 };
 function wvStateLabel(key) { return (WV_STATES[key] || WV_STATES.idle)(); }
 
@@ -71,12 +72,30 @@ function wvChatState(o) {
 function wvTaskState(w) {
   const t = w || {};
   if (t.suggestion) return "suggested";
+  // the server's phase (#1396): a task waiting for an approval or an answer needs you, whether it runs or not
+  if (t.phase === "needs_approval" || t.phase === "needs_answer") return "needs";
   if (t.state === "running") return "run";
   if (t.state === "done" || t.archived) return "done";
-  if (t.outcome === "limit") return "wait";
+  if (t.outcome === "limit" || t.phase === "limit_wait") return "wait";
+  if (t.phase === "unknown") return "unknown";
   if (["error", "denied", "step_limit", "budget"].includes(t.outcome)) return "stopped";
   if (t.outcome === "stopped") return "paused";
   return "review";
+}
+
+// The line under a task's title (#1396): why it waits or stopped, else its latest real activity and when it happened;
+// "No activity recorded yet" when nothing was seen, never a guess. `ago` turns a timestamp into "3 min ago".
+function wvTaskLine(w, ago) {
+  const t = w || {};
+  const a = t.activity;
+  let what = "";
+  if (a && a.kind === "tool") what = String(a.text || "");
+  else if (a && a.kind === "model") what = _("The model is answering");
+  else if (a && a.kind === "answer") what = _("Answered: {text}", { text: String(a.text || "") });
+  const when = a && a.at && ago ? ago(a.at) : "";
+  const latest = what ? [what, when].filter(Boolean).join(" · ") : "";
+  if (t.reason) return latest && t.phase !== "stopped" && t.phase !== "unknown" ? t.reason + " · " + _("last: {what}", { what: latest }) : t.reason;
+  return latest || (t.phase ? _("No activity recorded yet") : "");
 }
 
 // The timeline: every step with its state, the current one marked; the finished ones before the last finished one

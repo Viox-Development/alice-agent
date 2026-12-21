@@ -56,11 +56,13 @@ class Sub:
     setup: list[str] = field(default_factory=list)  # what start() chose for it (model, mode, folder), for the result
     options: dict[str, Any] = field(default_factory=dict)  # the picked options, to rebuild it the same way
     workdir: str = ""  # its own working folder (cwd or worktree); empty: the parent's
+    model: str = ""  # the first model of its chain when it started (subagents list/show, #1389); empty: not known
 
     def snapshot(self) -> dict[str, Any]:
         now = self.ended or time.time()
         return {"id": self.id, "label": self.label, "kind": self.kind, "background": self.background,
                 "status": self.status, "steps": self.steps, "last": self.last, "turns": self.turns,
+                "model": self.model, "workdir": self.workdir,
                 "prompt": self.prompt[:600], "result": self.result[:4000], "secs": int(now - self.started),
                 "history": [{"q": h["q"][:300], "a": h["a"][:600]} for h in self.history[-5:]]}
 
@@ -202,6 +204,7 @@ def start(parent: Any, ctx: ToolContext, prompt: str, kind: str = "", label: str
                      if opts.branch else "")
                   + "; it replaces the working directory named in your instructions.)\n\n" + prompt)
     sub.max_steps = int(max_steps or steps)
+    sub.model = model_of(sub.child)
     with _state_lock:
         subs = registry(ctx)
         subs[sub.id] = sub
@@ -456,6 +459,89 @@ def stop(sub: Sub) -> bool:
     return True
 
 
+def model_of(child: Any) -> str:
+    """The model a child agent answers with first: the head of its role's chain (its own pick, or the chat's)."""
+    try:
+        chain = child.router.chain(child.role)
+    except Exception:  # noqa: BLE001 - no router (tests, a terminal without models) or an unknown role
+        return ""
+    return str(chain[0]) if chain else ""
+
+
+def remove(ctx: ToolContext, sub_id: str) -> Sub:
+    """Drop a finished, failed or stopped subagent from this chat's list (#1389). Bookkeeping only: its worktree and
+    files stay. A running one must be stopped first, so nothing keeps working that no list shows."""
+    from alice.tools.base import ToolError
+
+    with _state_lock:
+        subs = registry(ctx)
+        sub = subs.get(sub_id.strip())
+        if sub is None:
+            raise ToolError(f"no such subagent: {sub_id}. The ones in this chat: {', '.join(subs) or '(none)'}")
+        if sub.status == "running":
+            raise ToolError(f"{sub.id} is still running; stop it first (action=stop)")
+        return subs.pop(sub.id)
+
+
+WRITE_TOOLS = ("write_file", "edit_file", "multi_edit", "apply_patch", "file_ops", "notebook_edit")
+
+
+def touched_files(messages: list[dict[str, Any]], limit: int = 20) -> list[str]:
+    """Files a subagent's write tools named, in the order it first touched them (from its tool calls; a shell command
+    that wrote a file is not counted)."""
+    import json
+
+    out: list[str] = []
+    for m in messages:
+        for c in m.get("tool_calls") or []:
+            fn = c.get("function") if isinstance(c, dict) else None
+            if not isinstance(fn, dict) or fn.get("name") not in WRITE_TOOLS:
+                continue
+            args = fn.get("arguments")
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except ValueError:
+                    continue
+            if not isinstance(args, dict):
+                continue
+            for key in ("path", "src", "dst", "dest"):
+                v = args.get(key)
+                if isinstance(v, str) and v and v not in out:
+                    out.append(v)
+            for f in args.get("files") or []:
+                v = f.get("path") if isinstance(f, dict) else None
+                if isinstance(v, str) and v and v not in out:
+                    out.append(v)
+    return out[:limit]
+
+
+def details(sub: Sub) -> str:
+    """One subagent in full for subagents action=show (#1389): what it was asked, how it ended and why, its model and
+    folder, the files it wrote and its last turns, so a failed run can be read without starting a new one."""
+    msgs = list(sub.child.messages[1:]) if sub.child is not None else list(sub.history_messages)
+    ended = {"done": "finished", "failed": "failed", "stopped": "stopped", "running": "still running"}.get(
+        sub.status, sub.status)
+    if sub.status == "done" and sub.result.strip() in ("", "(the subagent returned an empty answer)"):
+        ended = "finished with an empty answer (the model returned nothing)"
+    lines = [f"{sub.id} · {sub.label} [{sub.status}]",
+             f"ended: {ended}" + (f" · last step: {sub.last}" if sub.last else ""),
+             f"model: {sub.model or 'not recorded (the chat model at the time)'}",
+             f"folder: {sub.workdir or 'the chat working folder'}",
+             f"steps: {sub.steps} in {sub.turns} turn(s)" + (f" · {', '.join(sub.setup)}" if sub.setup else ""),
+             f"task: {sub.prompt[:600]}"]
+    files = touched_files(msgs)
+    lines.append("files it wrote: " + (", ".join(files) if files else "none recorded"))
+    for h in sub.history[-3:]:
+        lines.append(f"- asked: {h['q'][:200]}\n  answer: {h['a'][:600]}")
+    if sub.status == "running":
+        lines.append("It is still running: stop it (action=stop) or wait for its message.")
+    else:
+        lines.append(f"To continue it with its context: action=message id={sub.id} prompt=...; "
+                     f"to drop it from the list: action=remove id={sub.id}.")
+    return "\n".join(lines)
+
+
 MAX_SAVED_MESSAGES = 200
 
 
@@ -467,7 +553,7 @@ def export(ctx: ToolContext) -> list[dict[str, Any]]:
     for s in list(registry(ctx).values()):
         msgs = list(s.child.messages[1:]) if s.child is not None else s.history_messages
         out.append({**s.snapshot(), "prompt": s.prompt, "result": s.result, "max_steps": s.max_steps,
-                    "options": s.options, "workdir": s.workdir,
+                    "options": s.options, "workdir": s.workdir, "model": s.model,
                     "started": s.started, "ended": s.ended, "history": s.history[-10:],
                     "messages": strip_images(msgs[-MAX_SAVED_MESSAGES:], SAVED_IMAGE)})
     return out
@@ -496,6 +582,7 @@ def restore(ctx: ToolContext, rows: list[dict[str, Any]]) -> None:
             opts = d.get("options") if isinstance(d.get("options"), dict) else {}
             sub.options = {k: str(v) for k, v in opts.items() if k in ("model", "permission_mode", "thinking") and v}
             sub.workdir = str(d.get("workdir") or "")
+            sub.model = str(d.get("model") or "")
         except (TypeError, ValueError):
             continue
         subs[sub.id] = sub

@@ -2424,8 +2424,9 @@ paneRows = function () {
   const rows = dPaneRowsWork();
   for (const w of WORK.tasks || []) {
     const run = w.state === "running";
-    rows.push({ key: "w:" + w.id, kind: run ? "run" : "ready", title: w.title || _("(untitled)"), ago: w.updated,
-      group: run ? "now" : "later", meta: [run ? _("Working") : _("Ready for review"), w.summary || ""], work: w });
+    const st = wvTaskState(w), needs = st === "needs";
+    rows.push({ key: "w:" + w.id, kind: needs ? "needs" : run ? "run" : "ready", title: w.title || _("(untitled)"), ago: w.updated,
+      group: run || needs ? "now" : "later", meta: [wvStateLabel(st), wvTaskLine(w, dAgo) || w.summary || ""], work: w });
   }
   // marked done in the last days: still listed, so a wrong click can be undone ("Mark as not done")
   for (const w of WORK.done || []) {
