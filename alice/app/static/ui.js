@@ -9,17 +9,24 @@ function openMenu(anchor, build, align, below) {
   const m = $("#menu");
   m.replaceChildren();
   build(m);
+  m.style.maxHeight = "";
   m.hidden = false;
   const scale = uiZoom();
   const box = anchor.getBoundingClientRect();
   // getBoundingClientRect gives screen (scaled) pixels; the menu is in zoomLayer's logical coordinates.
   const r = { top: box.top / scale, bottom: box.bottom / scale, left: box.left / scale, right: box.right / scale };
   const vh = window.innerHeight / scale, vw = window.innerWidth / scale;
+  // A list too long for either side takes the side with more room and scrolls there, next to what opened it,
+  // instead of covering it from the window's top edge to its bottom one.
+  const up = r.top - 14, down = vh - r.bottom - 14, room = Math.max(up, down);
+  const long = m.offsetHeight > room && room >= 200;
+  if (long) m.style.maxHeight = room + "px";
   const mh = m.offsetHeight, mw = m.offsetWidth;
   let top = below ? r.bottom + 4 : r.top - mh - 6;
   if (below && top + mh > vh - 8) top = r.top - mh - 4;
   if (top < 8) top = r.bottom + 6;
   if (top + mh > vh - 8) top = Math.max(8, vh - mh - 8);
+  if (long) top = down >= up ? r.bottom + 6 : r.top - mh - 6;
   let left = align === "right" ? r.right - mw : r.left;
   left = Math.max(8, Math.min(left, vw - mw - 8));
   m.style.top = top + "px";

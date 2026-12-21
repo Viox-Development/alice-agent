@@ -141,6 +141,93 @@ async function desktop() {
   await ctx.close();
 }
 
+// What opens is in front and inside the window: every part of it answers to the pointer (nothing covers it) and none of
+// it runs off the window. Returns "" when it is so, and what is wrong when it isn't.
+async function hidden(page, sel) {
+  return page.evaluate((s) => {
+    const n = document.querySelector(s);
+    if (!n || n.hidden) return "not open";
+    const r = n.getBoundingClientRect(), w = innerWidth, h = innerHeight;
+    if (!r.width || !r.height) return "has no size";
+    if (r.left < 0 || r.top < 0 || r.right > w + 1 || r.bottom > h + 1) return `runs off the window: ${[r.left, r.top, r.right, r.bottom].map(Math.round)} in ${w}x${h}`;
+    for (const fx of [.08, .5, .92]) for (const fy of [.05, .25, .5, .75, .95]) {
+      const at = document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy);
+      if (!at || !n.contains(at)) return `is behind ${at ? at.id || at.className || at.tagName : "nothing"} at ${fx},${fy}`;
+    }
+    return "";
+  }, sel);
+}
+
+// What opens from inside Settings opens over it: the model list (with as many models as a real account has), and a model
+// in it can be clicked; the toast after that; a confirm dialog; the command palette. Escape and a click outside close
+// the list first and leave Settings open. The models are made up here: the shots server has only one.
+async function settingsLayers() {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, reducedMotion: "reduce", bypassCSP: true });
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => errors.push(`settings layers: ${e.message}`));
+  const providers = [["alpha", 9], ["beta", 14], ["gamma", 12], ["delta", 16]].map(([name, n]) => ({
+    name, enabled: true, hidden: false, native: false, key: "",
+    models: Array.from({ length: n }, (_x, i) => ({ ref: `${name}:${name}-model-${i + 1}`, model: `${name}-model-${i + 1}`, status: "ready", ok: true, hidden: false, quality: 50, retired: false, vision: true, latency: 0, tested: true, chat: true, twin: false, main: true })),
+  }));
+  let pins = {};
+  const first = [{ ref: "alpha:alpha-model-1", status: "ready", ok: true }];
+  await page.route(/\/api\/models(\?|$)/, (r) => r.fulfill({ json: { brain: first, fast: first, voice: first, vision: first } }));
+  await page.route(/\/api\/models\/all(\?|$)/, (r) => r.fulfill({ json: { providers, brain: [first[0].ref], pinned: null, pins, retired: [], refreshing: false } }));
+  await page.route(/\/api\/model(\?|$)/, (r) => { const b = JSON.parse(r.request().postData() || "{}"); pins = { [b.role]: b.ref }; return r.fulfill({ json: { ok: true } }); });
+  await page.goto(`${base}/?desktop&t=${token}`, { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => typeof showSettings === "function" && document.readyState === "complete", null, { timeout: 30000 });
+  await page.waitForTimeout(1200);
+  const open = (id) => page.evaluate((i) => !document.querySelector(i).hidden, id);
+  const pick = "#setRows .sx-pick >> nth=1";  // Quick tasks
+  for (const theme of THEMES) {
+    const check = async (what, sel) => { const bad = await hidden(page, sel); if (bad) errors.push(`settings layers ${theme}: ${what} ${bad}`); };
+    const settingsStay = async (after) => { if (!(await open("#setLayer"))) { errors.push(`settings layers ${theme}: ${after} closed Settings too`); await page.evaluate(() => showSettings("models")); await page.waitForTimeout(400); } };
+    try {
+      await setTheme(page, theme);
+      pins = {};
+      await page.evaluate(() => showSettings("models"));
+      await page.waitForSelector(pick, { timeout: 15000 });
+      await page.waitForTimeout(500);
+      await page.click(pick);
+      await page.waitForTimeout(300);
+      await check("the model list", "#menu");
+      const over = await page.evaluate(() => { const m = document.querySelector("#menu").getBoundingClientRect(), b = document.querySelectorAll("#setRows .sx-pick")[1].getBoundingClientRect(); return m.top < b.bottom && m.bottom > b.top; });
+      if (over) errors.push(`settings layers ${theme}: the model list covers the row that opened it`);
+      await page.screenshot({ path: join(out, `desktop-${theme}-settings-model-list.jpg`), type: "jpeg", quality: 80 });
+      await page.click("#menu .mi:has-text('delta-model-7')", { timeout: 5000 });  // far down the list: it scrolls to it
+      await page.waitForFunction(() => /delta-model-7/.test(document.querySelectorAll("#setRows .sx-pick")[1].textContent), null, { timeout: 5000 });
+      if (pins.fast !== "delta:delta-model-7") errors.push(`settings layers ${theme}: the clicked model was not saved`);
+      await check("the toast", "#toast");
+      await page.screenshot({ path: join(out, `desktop-${theme}-settings-model-picked.jpg`), type: "jpeg", quality: 80 });
+      await page.click(pick);
+      await page.waitForTimeout(200);
+      await page.keyboard.press("Escape");
+      if (await open("#menu")) errors.push(`settings layers ${theme}: Escape left the model list open`);
+      await settingsStay("Escape in the model list");
+      await page.click(pick);
+      await page.waitForTimeout(200);
+      await page.mouse.click(6, 450);
+      if (await open("#menu")) errors.push(`settings layers ${theme}: a click outside left the model list open`);
+      await settingsStay("a click outside the model list");
+      await page.evaluate(() => { confirmDialog("Remove the account?", "ada@example.com", "Remove"); });
+      await page.waitForTimeout(300);
+      await check("the confirm dialog", "#dialog");
+      await page.screenshot({ path: join(out, `desktop-${theme}-settings-confirm.jpg`), type: "jpeg", quality: 80 });
+      await page.keyboard.press("Escape");
+      if (await open("#overlay")) errors.push(`settings layers ${theme}: Escape left the confirm dialog open`);
+      await settingsStay("Escape in the confirm dialog");
+      await page.keyboard.press("Control+k");
+      await page.waitForTimeout(300);
+      await check("the command palette", "#palette .pal");
+      await page.screenshot({ path: join(out, `desktop-${theme}-settings-palette.jpg`), type: "jpeg", quality: 80 });
+      await page.keyboard.press("Escape");
+      if (await open("#palette")) errors.push(`settings layers ${theme}: Escape left the command palette open`);
+      await settingsStay("Escape in the command palette");
+    } catch (e) { errors.push(`settings layers ${theme}: ${e.message}`); }
+  }
+  await ctx.close();
+}
+
 async function phone() {
   const ctx = await browser.newContext({
     viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, reducedMotion: "reduce", bypassCSP: true,
@@ -520,7 +607,8 @@ async function wzLoadForShot(page) {
 }
 
 try {
-  const only = process.env.SHOTS_ONLY || "";  // "cloud": just the cloud pictures (a quick local run)
+  const only = process.env.SHOTS_ONLY || "";  // "cloud", "live" or "layers": just those pictures (a quick local run)
+  if (!only || only === "layers") { try { await settingsLayers(); } catch (e) { errors.push(`settings layers: ${e.message}`); } }
   if (!only || only === "live") { try { await liveShots(); } catch (e) { errors.push(`live: ${e.message}`); } }
   if (!only) {
     try { await desktop(); } catch (e) { errors.push(`desktop: ${e.message}`); }

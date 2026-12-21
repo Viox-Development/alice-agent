@@ -4,7 +4,7 @@
    hairline, each setting a line of words with its control at the end. Colour is only for state (a small dot) and for
    the one main act. Nothing is boxed inside a box and nothing has an icon tile. Every value is an atelier.css token. */
 
-#setLayer { position: fixed; inset: 0; z-index: 140; display: grid; place-items: center; font-family: var(--at-font); }
+#setLayer { position: fixed; inset: 0; z-index: var(--at-z-window); display: grid; place-items: center; font-family: var(--at-font); }
 #setLayer[hidden] { display: none !important; }
 .sx-scrim { position: absolute; inset: 0; background: var(--at-scrim); animation: at-fade var(--at-base) var(--at-ease) both; }
 #setDlg { position: relative; display: grid; grid-template-columns: 220px minmax(0, 1fr); overflow: hidden; outline: 0;

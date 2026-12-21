@@ -634,7 +634,7 @@ body { overflow: hidden; margin: 0; width: 100vw; height: 100vh; background: var
 
 /* ------------------------------------------------------------ menu/dialog */
 #menu {
-  position: fixed; z-index: 42; min-width: 240px; max-width: 380px; background: var(--raised); border: 1px solid var(--line-strong);
+  position: fixed; z-index: var(--at-z-menu); min-width: 240px; max-width: 380px; background: var(--raised); border: 1px solid var(--line-strong);
   border-radius: var(--r-md); box-shadow: var(--shadow); padding: 5px; max-height: calc(var(--vh) * 100 - 16px); overflow-y: auto;
 }
 .mi { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-radius: var(--r-sm); cursor: pointer; width: 100%; text-align: left; }
@@ -674,7 +674,7 @@ body { overflow: hidden; margin: 0; width: 100vw; height: 100vh; background: var
 .ultra-row .switch { flex: none; margin-top: 2px; }
 .ultra-row.on .switch.on { background: #9b6bff; }
 
-#overlay { position: fixed; inset: 0; background: var(--overlay); display: grid; place-items: center; z-index: 40; padding: 20px; }
+#overlay { position: fixed; inset: 0; background: var(--overlay); display: grid; place-items: center; z-index: var(--at-z-dialog); padding: 20px; }
 #overlay[hidden] { display: none; }
 .dialog {
   background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--r-lg); box-shadow: var(--shadow);
@@ -737,12 +737,12 @@ body { overflow: hidden; margin: 0; width: 100vw; height: 100vh; background: var
 }
 .sec { margin: 24px 0 8px; font-size: 12px; font-weight: 500; color: var(--faint); text-transform: uppercase; letter-spacing: .05em; }
 
-#dropzone { position: fixed; inset: 0; z-index: 50; background: color-mix(in srgb, var(--accent) 8%, transparent); border: 2px dashed var(--accent); display: grid; place-items: center; }
+#dropzone { position: fixed; inset: 0; z-index: var(--at-z-drop); background: color-mix(in srgb, var(--accent) 8%, transparent); border: 2px dashed var(--accent); display: grid; place-items: center; }
 #dropzone[hidden] { display: none; }
 #dropzone div { font: 500 20px var(--serif); color: var(--accent); background: var(--bg); padding: 12px 22px; border-radius: var(--r-md); }
 #toast {
   position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 14px;
-  border-radius: var(--r-md); font-size: 13px; z-index: 60; box-shadow: var(--shadow);
+  border-radius: var(--r-md); font-size: 13px; z-index: var(--at-z-toast); box-shadow: var(--shadow);
 }
 #toast[hidden] { display: none; }
 #toast .toast-act {
@@ -870,7 +870,7 @@ kbd {
 #panel .kv { padding: 4px 2px; }
 
 /* ------------------------------------------------------------- komut paleti */
-#palette { position: fixed; inset: 0; z-index: 45; background: var(--overlay); display: flex; justify-content: center; padding-top: calc(var(--vh) * 12); }
+#palette { position: fixed; inset: 0; z-index: var(--at-z-palette); background: var(--overlay); display: flex; justify-content: center; padding-top: calc(var(--vh) * 12); }
 #palette[hidden] { display: none; }
 .pal {
   width: min(640px, calc(100% - 32px)); max-height: calc(var(--vh) * 66); display: flex; flex-direction: column; background: var(--bg);

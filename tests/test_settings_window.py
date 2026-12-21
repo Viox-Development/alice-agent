@@ -213,3 +213,33 @@ def test_settings_paths_in_the_code_name_pages_that_exist():
                 if not starts(line[m.end():], every) and "Windows" not in line:
                     wrong.append(f"{where}: {line[m.start():m.end() + 30]}")
     assert not wrong, wrong
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_escape_and_a_click_outside_close_what_is_over_the_window_first():
+    start = JS.index("(() => {\n  if (SX_PHONE) return;  // the phone has no window")
+    block = JS[start : JS.index("})();", start) + len("})();")]
+    script = f"""
+const nodes = {{}};
+const $ = (id) => nodes[id] ||= {{ hidden: true, on: {{}}, classList: {{ contains: () => false }}, addEventListener(k, f) {{ this.on[k] = f; }} }};
+const keys = [];
+const document = {{ addEventListener: (k, f) => keys.push(f) }};
+const SX_PHONE = false, sxFilter = () => {{}};
+let closed = 0;
+const closeSettingsWindow = () => {{ closed++; }};
+{block}
+const esc = () => keys.forEach((f) => f({{ key: "Escape", stopPropagation() {{}} }}));
+const outside = () => $("#setLayer").on.mousedown({{ target: {{ closest: () => null }} }});
+$("#setLayer").hidden = false;
+["#overlay", "#menu", "#palette"].forEach((id) => {{
+  $(id).hidden = false;
+  esc(); outside();
+  if (closed) throw new Error("Settings closed under an open " + id);
+  $(id).hidden = true;
+}});
+esc();
+outside();
+if (closed !== 2) throw new Error("Settings did not close: " + closed);
+"""
+    p = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8")
+    assert p.returncode == 0, p.stderr or p.stdout
