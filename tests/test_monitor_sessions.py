@@ -531,6 +531,30 @@ def test_resume_with_model_mine_and_unknown_models(monkeypatch, workdir):
         state.shutdown()
 
 
+def test_a_model_switch_is_undone_when_its_message_is_not_sent(monkeypatch, workdir):
+    """#1284: message(model=...) switched the task's model before sending; a send that failed left the switch, and the
+    next resume used that model although nobody had sent anything with it."""
+    release, prompts = threading.Event(), []
+    state, _reset = _limit_app(monkeypatch, workdir, release, prompts)
+    try:
+        api = state.chat.ctx.state["sessions"]
+        sid, _ = api.start("big job", "Deploy", fork=False)
+        assert _wait(lambda: state.resumer.planned(sid) > 0)
+        assert _idle(state, sid)
+        real_send = state.send
+        monkeypatch.setattr(state, "send", lambda text, **kw: (False, "the PC is busy"))
+        assert api.message(sid, "continue", model="b:m2") == "the PC is busy"
+        chat = state.find_chat(sid)
+        assert chat is None or chat.router.role_overrides.get("brain") != ["b:m2"]
+        monkeypatch.setattr(state, "send", real_send)
+        assert api.message(sid, "continue") == ""
+        assert _wait(lambda: len(prompts) == 1)
+        assert prompts[0][0] == "continue" and prompts[0][1] != "b:m2"
+    finally:
+        release.set()
+        state.shutdown()
+
+
 def test_detached_session_with_unfinished_todos_is_not_marked_done(monkeypatch, workdir):
     """#1349: a background session whose turn ends with unfinished todos is marked 'unfinished', not 'done'."""
     from alice import session as sess
