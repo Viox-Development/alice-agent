@@ -208,6 +208,42 @@ def test_no_network_refuses_and_counts_connections():
     assert socket.create_connection is not None and socket.socket.connect.__name__ == "connect"
 
 
+def test_no_network_counts_threads_started_during_the_run_but_not_older_ones():
+    """#1512: a thread an earlier test left running is not the benchmark's; one the benchmark starts is."""
+    import threading
+
+    go, done = threading.Event(), threading.Event()
+    results: list[str] = []
+
+    def leftover():
+        go.wait(5)
+        try:
+            socket.create_connection(("127.0.0.1", 9), timeout=0.1)
+        except bench_speed.NetworkBlocked:
+            results.append("blocked")
+        except OSError:
+            results.append("real")  # went through to the real socket (refused by the closed port)
+        done.set()
+
+    old = threading.Thread(target=leftover, daemon=True)
+    old.start()
+    with bench_speed.no_network() as attempts:
+        go.set()
+        done.wait(5)
+
+        def new():
+            try:
+                socket.create_connection(("127.0.0.1", 9), timeout=0.1)
+            except bench_speed.NetworkBlocked:
+                results.append("new blocked")
+
+        t = threading.Thread(target=new)
+        t.start()
+        t.join(5)
+    assert results == ["real", "new blocked"]
+    assert len(attempts) == 1
+
+
 def test_failures_name_each_broken_gate():
     ok = {"runs": 2, "passes": 2, "false_done_count": 0, "network_calls": 0, "per_scenario": {}}
     assert bench_speed.failures(ok) == []
