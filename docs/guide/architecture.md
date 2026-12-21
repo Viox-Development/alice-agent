@@ -80,6 +80,15 @@ dispatcher instead of run. The reflex loop decides one step for each part of the
 whose target only appears after an earlier step is listed as not planned from this screen), and the chat shows the
 steps with **Run live** and **Cancel**: Run live runs the same goal for real.
 
+Background mode acts on one app while the user keeps working in another. On Windows the executor
+(`alice/modes/background/win32.py`) is bound to one target, its process id, the process's start time and its window,
+so a closed window or a reused process id ends the run as `target_gone`. It uses UI Automation patterns that do not
+activate a window (Invoke, Toggle, Value, SelectionItem), and for a click, typed characters or the wheel it posts
+messages only to windows of the target's own process; the real pointer is never moved. Shortcuts with Ctrl, Alt or the
+Windows key are refused as `requires_drive_mode`. Every action reads the foreground window and the cursor before and
+after (a change is `focus_stolen`, and the user's window is given back) and reads the target's state back: an app that
+ignores background input, like the Windows 11 Notepad, returns `background_unsupported`, never a false "ok".
+
 A goal with several parts is first split into short steps (up to eight), each verified on its own. Every step is written to
 `~/.alice/reflex-trace.jsonl`. This is the same idea as Cua's `jev-use` recipe: Jev is not an agent but a decision
 component.
