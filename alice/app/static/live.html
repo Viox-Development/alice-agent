@@ -29,6 +29,25 @@
         <svg class="at-i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
       </button>
     </div>
+    <!-- the user's own commands and what to say for them (#1562) -->
+    <div id="cmds" class="lv-cmds" hidden>
+      <p id="cmdsEmpty" class="lv-hist-empty" data-i18n hidden>No commands of your own yet. Each Markdown file in .alice/commands in your ALICE folder is one; "phrases:" in its header says what to say for it here.</p>
+      <ul id="cmdsList" class="lv-cmds-list"></ul>
+    </div>
+    <!-- the window attached to the next message (#1558): its picture, its name and how much text came with it -->
+    <div id="att" class="lv-att" hidden>
+      <img id="attImg" class="lv-att-img" alt="">
+      <span class="lv-att-t"><b id="attTitle"></b><small id="attText"></small></span>
+      <button id="attDrop" class="at-ib lv-ib-sm" title="Remove" aria-label="Remove" data-i18n-attr="title aria-label">
+        <svg class="at-i" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+    <!-- what Live sends where and keeps, and the OS permissions it needs (#1559) -->
+    <div id="privacy" class="lv-priv" hidden>
+      <div id="privList" class="lv-priv-list"></div>
+      <p class="lv-priv-foot" data-i18n>ALICE saves no audio and no screenshots. Each service above has its own rules for what it keeps.</p>
+      <div id="privPerms" class="lv-priv-perms"></div>
+    </div>
     <!-- what was said to Live before this turn (#1561), oldest first; only Live's own chat, never the main one -->
     <div id="hist" class="lv-hist" hidden>
       <p id="histEmpty" class="lv-hist-empty" data-i18n hidden>Nothing here yet. What you ask ALICE Live shows up here.</p>
@@ -45,7 +64,7 @@
         <svg viewBox="0 0 36 36"><circle class="lv-ring-bg" cx="18" cy="18" r="15.5"/><circle id="askArc" class="lv-ring-fg" cx="18" cy="18" r="15.5" pathLength="100"/></svg>
         <b id="askLeft"></b>
       </span>
-      <span class="lv-ask-t"><small data-i18n>ALICE is about to</small><b id="askText"></b></span>
+      <span class="lv-ask-t"><small id="askLead">ALICE is about to</small><b id="askText"></b></span>
       <span class="lv-ask-b">
         <button id="askNo" class="at-btn is-sm" data-i18n>Cancel</button>
         <button id="askYes" class="at-btn is-sm is-p" data-i18n>Confirm</button>
@@ -79,6 +98,9 @@
     <button id="mode" class="lv-mode" aria-haspopup="menu" aria-expanded="false" title="How ALICE works" data-i18n-attr="title">
       <svg class="at-i" viewBox="0 0 24 24" id="modeIcon"></svg><span id="modeName"></span>
       <svg class="at-i lv-chev" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg>
+    </button>
+    <button id="attachBtn" class="at-ib" title="Attach the window you were using (Ctrl+Shift+A)" aria-label="Attach the window you were using" data-i18n-attr="title aria-label">
+      <svg class="at-i" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4"/><path d="M2 8h20"/><path d="M6 4v4"/></svg>
     </button>
     <button id="histBtn" class="at-ib" title="Conversation" aria-label="Conversation" aria-pressed="false" data-i18n-attr="title aria-label">
       <svg class="at-i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>

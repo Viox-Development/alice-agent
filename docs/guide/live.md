@@ -8,6 +8,20 @@ Open it with **Ctrl+Alt+Space** (whatever program you are in), or the pointer bu
 the sidebar.
 
 - **The field:** type what ALICE should do and press Enter, or press the microphone (or hold Ctrl+Space) and speak.
+  By default ALICE listens until you let go of Ctrl+Space or press the microphone again. With **Stop listening after
+  a pause** (Settings → ALICE → Computer control, `[live] auto_stop`: 0.8, 1.2 or 2 seconds) she stops by herself once
+  you have spoken and then been quiet that long, so one press of the microphone is enough. Each recording's timing
+  (from your last word to the upload, and the speech-to-text call) goes to `logs/voice-timing.log`, without the words.
+  **Start while I'm still talking** (`[live] stream`, off by default): the bar opens Live's chat and loads the
+  speech-to-text model as soon as you start talking, sends what you have said so far every two seconds, shows the
+  words it heard in the bar and opens the tools they point to, so ALICE starts the moment you finish. She never acts
+  before that. Each update is one more speech-to-text request (Groq's free plan allows 100 a day). The time from your
+  last word to ALICE's first action goes to `logs/voice-timing.log` too.
+  **Hold to talk** (`[live] talk_key`: F9, F10, Pause or Scroll Lock; off by default) works in any app without
+  clicking the bar first: hold the key and speak, let go and ALICE gets it. If the bar is closed, it opens. It takes
+  effect at ALICE's next start.
+  The bar's microphone is separate from voice mode ("Hey Alice", Gemini Live), where the voice service itself decides
+  when you have finished.
 - **The mode** (the coloured chip): how ALICE works this time.
   - **Drive:** ALICE uses the mouse and keyboard. Moving the mouse or pressing a key yourself takes control back:
     she lets go of everything and waits ("You have control"), and once your mouse and keyboard have rested for 2.5
@@ -17,6 +31,26 @@ the sidebar.
   - **Preview:** ALICE plans the steps and lists them. Nothing runs until you press **Run live**.
   - **Background:** ALICE works without taking your screen, pointer or focus; the bar only shows what she is doing.
     Needs Background actions on in Settings → ALICE → Computer control.
+- **Ask before each step** (the switch under the modes in the mode menu; off by default): in Drive and Background,
+  every click, key, typing, browser command or screen action waits in the card for your **Allow**. **Skip**, or no
+  answer within 30 seconds, leaves that step undone and ALICE goes on another way or tells you what is left. It is kept
+  for the next start. Guide and Preview never act, so they don't ask.
+- **Your commands** (in the mode menu): your own slash commands (Markdown files in `~/.alice/commands/`, see
+  [Terminal](terminal.md)), each with the phrases
+  to say for it. Add `phrases: good morning, günaydın rutini` to a command's header and saying "good morning, start
+  with mail" in the bar runs that command, with "start with mail" as its `$ARGUMENTS`. Picking one puts it in the
+  field.
+- **Attach the window** (the window button in the bar, or Ctrl+Shift+A in the bar): takes the window you were using,
+  a picture of it and the text its accessibility tree reads, and shows it in the card; it goes with your next message,
+  so "what is this?" needs no extra step. The × takes it back. An app you excluded from screen captures
+  (`[safety] never_capture_apps`) is never taken.
+- **What ALICE Live sends and keeps** (in the mode menu, and shown once the first time the bar opens; the same list
+  is in Settings → ALICE → Computer control): what you type or say goes to the chat model, your voice to the
+  speech-to-text services set up on this computer, and the screen, when ALICE looks at it, to the chat model or the
+  vision model. On this computer stay Live's conversation as text (no pictures or sound, until you start it over), a
+  small log of screen steps (goals, window titles and button names), long tool results for 7 days and voice timing
+  (lengths only). ALICE saves no audio and no screenshots. The list also shows the system permissions ALICE needs
+  here (screen recording, accessibility, microphone...) and how to turn on a missing one.
 - **Stop:** while ALICE works, the red Stop button (or Esc twice) stops her.
 
 Above the bar a card opens when there is something to see: the steps ALICE has taken and the one she is on, her

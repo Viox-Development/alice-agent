@@ -407,6 +407,18 @@ const LIVE_SCENES = {
     ["end", "t2"], ["reply", "Your three newest downloads are **report.pdf**, **photo.jpg** and **setup.exe**."], ["busy", false]],
   background: [["mode", "background"], ["user"], ["busy", true], ["tool", "t1", "Renaming 24 photos in Pictures\\Trip"]],
   listening: [["listen"]],
+  // #1555: what the bar heard so far, while the user is still talking
+  "listening-stream": [["listen"], ["partial", "open YouTube and find the OpenAI GPT"]],
+  // #1560: ask before each step, on in the menu and asking about a step
+  "menu-step": [["confirm"], ["menu"]],
+  step: [["confirm"], ["user"], ["busy", true], ["tool", "t1", "Opened Mail"], ["end", "t1"],
+    ["askstep", "click “Send” (reflex)"]],
+  // #1562: the user's own commands
+  commands: [["commands"]],
+  // #1558: the window attached to the next message
+  attached: [["attach"]],
+  // #1559: what Live sends and keeps, as the first start shows it
+  privacy: [["privacy"]],
   // #1561: the conversation, alone and over a turn that is working
   history: [["hist"]],
   "history-working": [["hist", 2, "open YouTube and find the OpenAI GPT Astra video"], ["user"], ["busy", true], ["tool", "t1", "Opened YouTube"], ["end", "t1"],
@@ -446,7 +458,7 @@ async function liveShots() {
             : "radial-gradient(60% 80% at 20% 10%, #b9cdf0, transparent), linear-gradient(160deg, #d9e4f5, #ecd9e6 60%, #f4e1cf)";
           const { handlers: h, live: L, draw } = window.LIVE;
           Object.assign(L, { mode: "drive", phase: "idle", busy: false, taken: false, paused: false, steps: [], reply: "", replyErr: false,
-            ask: null, choice: null, plan: null, cardHidden: false, listening: false, histOpen: false, history: [],
+            ask: null, choice: null, plan: null, cardHidden: false, listening: false, histOpen: false, history: [], confirmEach: false, privacyOpen: false, privacy: null, attached: null, commands: null, partial: "",
             allowed: { drive: true, guide: true, dry_run: true, background: true } });
           document.getElementById("menu").hidden = true;
           document.documentElement.style.removeProperty("--lv-level");
@@ -458,6 +470,30 @@ async function liveShots() {
             else if (k === "tool") h.tool_start({ id: a, name: "computer", summary: b });
             else if (k === "end") h.tool_end({ id: a, name: "computer", is_error: false });
             else if (k === "ask") h.permission({ id: "p1", name: "safety_gate", summary: a, seconds: 10, pill: true });
+            else if (k === "askstep") h.permission({ id: "p2", name: "safety_gate", summary: a, seconds: 30, pill: true, step: true });
+            else if (k === "confirm") L.confirmEach = true;
+            else if (k === "partial") L.partial = a;
+            else if (k === "commands") L.commands = [
+              { name: "morning", description: "Start my morning", phrases: ["good morning", "günaydın rutini"] },
+              { name: "standup", description: "Write today's standup from my commits", phrases: ["standup"] },
+              { name: "review", description: "Review the changes in this project", phrases: [] }];
+            else if (k === "attach") {  // a stand-in picture: a small window drawn on a canvas
+              const c = document.createElement("canvas");
+              c.width = 360; c.height = 240;
+              const g = c.getContext("2d");
+              g.fillStyle = "#f4f6fa"; g.fillRect(0, 0, 360, 240);
+              g.fillStyle = "#3b82f6"; g.fillRect(0, 0, 360, 34);
+              g.fillStyle = "#d6dbe4"; for (let i = 0; i < 5; i++) g.fillRect(20, 54 + i * 34, 220 + (i % 2) * 80, 16);
+              L.attached = { title: "Invoice 2026-118.pdf - Adobe Acrobat", app: "Acrobat.exe",
+                image: c.toDataURL("image/png").split(",")[1], text: "x".repeat(1840) };
+            }
+            else if (k === "privacy") {
+              L.privacy = { models: ["chatgpt:gpt-6.3-astra"], vision: "", speech: ["Groq", "local"], seen: false,
+                permissions: [{ name: "uia", label: "UI Automation", status: "ok", detail: "available", fix: "" },
+                  { name: "microphone", label: "Microphone", status: "missing", detail: "blocked for desktop apps",
+                    fix: "Settings > Privacy & security > Microphone > Let desktop apps access your microphone" }] };
+              L.privacyOpen = true;
+            }
             else if (k === "taken") { L.taken = true; L.phase = "taken"; }
             else if (k === "paused") { L.taken = true; L.paused = true; L.phase = "taken"; }
             else if (k === "plan") h.tool_end({ id: "t1", name: "reflex", card: { kind: "next_step", recap: "Preview, nothing was done:\n" + a.split("\n").map((l, i) => `${i + 1}. ${l}`).join("\n"), options: ["Run live", "Cancel"] } });

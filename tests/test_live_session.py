@@ -191,7 +191,7 @@ def test_live_prompt_keeps_the_users_live_instructions():
 # ------------------------------------------------------------------------------------------------ the page
 def test_the_bar_sends_to_and_draws_only_lives_chat():
     assert 'session: "alice-live"' in JS
-    assert '"/api/send", { text, sid: live.session }' in JS
+    assert 'const body = { text, sid: live.session };' in JS and 'api("/api/send", body)' in JS
     assert '"/api/stop", { sid: live.session }' in JS
     assert 'ev.type !== "live" && ev.sid !== live.session' in JS
     assert '"/api/state"' not in JS  # the chat in front is never read (#1547)

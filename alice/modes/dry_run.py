@@ -159,9 +159,12 @@ def preview_on_hud(step: PreviewStep) -> bool:
 
 def intercept(ctx: Any, tool: str, verb: str, **details: Any) -> str | None:
     """In dry run, record an acting verb instead of doing it and return the tool's answer; else None (go on).
-    Call it right before the first OS / browser input, after Guide mode's guard."""
+    Call it right before the first OS / browser input, after Guide mode's guard. Outside a dry run, "ask before each
+    step" (#1560) asks here too: a skipped step's text is returned the same way."""
     if not active(ctx) or not acting(verb):
-        return None
+        from alice.modes import step_confirm
+
+        return step_confirm.gate(ctx, tool, verb, **details)
     step = DryRunExecutor(plan_of(ctx)).record(tool, verb, **details)
     return f"DRY RUN (preview mode): nothing was sent. Step {step.n} would be: {step.describe()}"
 

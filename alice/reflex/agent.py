@@ -190,6 +190,8 @@ def _trace_status(res: ReflexResult) -> str:
 class ScreenAgent:
     # The interface's confirmation pill (alice.safety.gate.Asker); None: no one can answer, the gate stops the run.
     confirm: Any = None
+    # The tool context whose "ask before each step" setting is read per step (#1560); None: never asked.
+    step_ctx: Any = None
 
     def _gate(self, choice: str, item: Item | None, a: Any, goal: str, step: int, log: list[str],
               scr: Screen) -> ReflexResult | None:
@@ -1241,7 +1243,11 @@ _VISUAL_FAILED = ("drag on screen failed:", "draw across failed:", "click on scr
 
 def _gate_step(agent: "ScreenAgent", choice: str, item: Item | None, a: Any, goal: str, step: int,
                log: list[str], scr: Screen) -> ReflexResult | None:
-    """One decided step through the safety gate (#1379): None to go on, else the result that stops the run."""
+    """One decided step through the safety gate (#1379): None to go on, else the result that stops the run. With "ask
+    before each step" on (#1560) every acting step waits for the user's Allow first."""
+    skipped = _step_confirm(agent, choice, item, a)
+    if skipped:
+        return ReflexResult("needs_confirmation", step - 1, skipped, log, scr.title, scr.location)
     if agent.allow_irreversible:
         return None  # the user explicitly asked for the irreversible step (allow_irreversible)
     from alice.safety.gate import SafetyGate, confirm, decider_scorer, stopped_text
@@ -1272,6 +1278,23 @@ def _gate_step(agent: "ScreenAgent", choice: str, item: Item | None, a: Any, goa
     return ReflexResult("needs_confirmation", step - 1, why, log, scr.title, scr.location)
 
 
+def _step_confirm(agent: "ScreenAgent", choice: str, item: Item | None, a: Any) -> str:
+    """Ask before each step (#1560): "" to go on, else why the step was not done."""
+    ctx = getattr(agent, "step_ctx", None)
+    if ctx is None:
+        return ""
+    from alice.modes import step_confirm
+
+    text = ""
+    if choice == "type_text":
+        try:
+            text = str(a["text"].value)
+        except (KeyError, TypeError, AttributeError):
+            text = ""
+    return step_confirm.gate(ctx, "reflex", choice, target=getattr(item, "label", "") if item is not None else "",
+                             text=text) or ""
+
+
 def for_context(ctx: Any, observer: Any, emit: Callable[[str], None] | None = None,
                 allow_irreversible: bool = False) -> ScreenAgent:
     """The screen agent as the reflex tool runs it, set up the same way for every caller: the agent's tool
@@ -1287,6 +1310,7 @@ def for_context(ctx: Any, observer: Any, emit: Callable[[str], None] | None = No
     from alice.safety.gate import context_asker
 
     agent.confirm = context_asker(ctx)  # the confirmation pill of the user's interface (#1379)
+    agent.step_ctx = ctx  # "ask before each step" reads the chat's state per step (#1560)
     agent.cache = decision_cache  # process-wide: a tool call repeated on the same screen reuses S1's decision (#1359)
     state = getattr(ctx, "state", None)
     agent.execution_mode = str((state.get("execution_mode") if isinstance(state, dict) else None) or "drive")

@@ -43,7 +43,8 @@ def test_quick_page_and_pending(workdir, monkeypatch):
 
         qb.state._stt = FakeSTT()
         r = c.post("/api/transcribe", json={"audio": base64.b64encode(b"x" * 10).decode(), "mime": "audio/webm"})
-        assert r.json() == {"ok": True, "text": "10 bayt speech.webm"}
+        assert {k: v for k, v in r.json().items() if k != "stt_ms"} == {"ok": True, "text": "10 bayt speech.webm"}
+        assert isinstance(r.json()["stt_ms"], int)  # the speech-to-text time, for logs/voice-timing.log (#1553)
     finally:
         qb.stop()
 

@@ -19,6 +19,13 @@ const ICON = {
   dry_run: '<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>',
   background: '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="m2 12 8.58 3.91a2 2 0 0 0 1.66 0L21 12"/><path d="m2 17 8.58 3.91a2 2 0 0 0 1.66 0L21 17"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
+  shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+  mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/>',
+  text: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+  monitor: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>',
+  folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  command: '<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/>',
+  step: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
   pause: '<path d="M9 6v12"/><path d="M15 6v12"/>',
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
 };
@@ -41,6 +48,19 @@ const live = {
   steps: [], reply: "", replyErr: false, ask: null, choice: null, plan: null, cardHidden: false, listening: false,
   // the conversation so far (#1561): [{you, alice, steps}], read from Live's own chat when the history is open
   histOpen: false, history: [],
+  // [live] auto_stop (#1553): seconds of silence after speech that end the recording; 0 = push-to-talk only
+  autoStop: 0,
+  // ask before each step (#1560): every click, key or typing waits for the user's Allow
+  confirmEach: false,
+  // what Live sends and keeps (#1559): the server's answer, and whether the panel is open
+  privacy: null, privacyOpen: false,
+  // the window attached to the next message (#1558): {title, app, image, text}
+  attached: null,
+  // the user's own commands (#1562): [{name, description, phrases}] while the list is open, else null
+  commands: null,
+  // start while still talking (#1555): stream on, what was heard so far, and when the last word of a spoken request
+  // ended (performance.now()), to measure the time to ALICE's first action
+  stream: false, partial: "", lastWordAt: 0,
 };
 
 /* ------------------------------------------------------------------ talking to ALICE */
@@ -70,7 +90,7 @@ const el = (tag, cls, text) => {
 function statusText() {
   const now = live.steps.find((s) => s.state === "now");
   switch (live.phase) {
-    case "listening": return _("Listening…");
+    case "listening": return live.partial ? "“" + live.partial + "”" : _("Listening…");
     case "thinking": return _("Thinking…");
     case "acting": return now ? now.text : _("Working…");
     case "asking": return _("Waiting for you");
@@ -82,6 +102,9 @@ function statusText() {
 }
 
 function cardTitle() {
+  if (live.commands) return _("Your commands");
+  if (live.attached && live.phase === "idle" && !live.histOpen && !live.privacyOpen) return _("Goes with your next message");
+  if (live.privacyOpen) return _("What ALICE Live sends and keeps");
   if (live.histOpen && live.phase === "idle") return _("Conversation");
   if (live.phase === "taken") return live.paused ? _("Paused") : _("Stopped");
   if (live.phase === "asking") return _("ALICE needs you");
@@ -114,6 +137,168 @@ function drawMenu() {
     b.addEventListener("click", () => chooseMode(key));
     menu.append(b);
   }
+  // #1560: a safe way to start, under the modes; Guide and Preview never act, so it applies to Drive and Background
+  const row = el("div", "lv-opt lv-opt-sw");
+  const ic = el("span", "at-ic");
+  ic.innerHTML = SVG(ICON.step);
+  const t = el("span", "lv-opt-t");
+  t.append(el("b", null, _("Ask before each step")), el("small", null, _("Drive and Background wait for your Allow before every click, key or typing.")));
+  const sw = el("button", "at-switch");
+  sw.type = "button";
+  sw.setAttribute("role", "switch");
+  sw.setAttribute("aria-checked", String(live.confirmEach));
+  sw.setAttribute("aria-label", _("Ask before each step"));
+  sw.addEventListener("click", async () => {
+    const r = await api("/api/live/confirm", { on: !live.confirmEach });
+    applyState(r);
+    drawMenu();
+  });
+  row.append(ic, t, sw);
+  // #1559: what Live sends and keeps, any time
+  const pv = el("button", "lv-opt");
+  pv.type = "button";
+  pv.setAttribute("role", "menuitem");
+  const pic = el("span", "at-ic");
+  pic.innerHTML = SVG(ICON.shield);
+  const pt = el("span", "lv-opt-t");
+  pt.append(el("b", null, _("What ALICE Live sends and keeps")));
+  pv.append(pic, pt);
+  pv.addEventListener("click", () => { openMenu(false); openPrivacy(); });
+  // #1562: the user's own commands, said or typed here
+  const cm = el("button", "lv-opt");
+  cm.type = "button";
+  cm.setAttribute("role", "menuitem");
+  const cic = el("span", "at-ic");
+  cic.innerHTML = SVG(ICON.command);
+  const ct = el("span", "lv-opt-t");
+  ct.append(el("b", null, _("Your commands")), el("small", null, _("Say one of its phrases, or pick it here")));
+  cm.append(cic, ct);
+  cm.addEventListener("click", () => { openMenu(false); openCommands(); });
+  menu.append(el("hr", "lv-menu-hr"), row, pv, cm);
+}
+
+/* ------------------------------------------------------------------ the user's own commands (#1562) */
+async function openCommands() {
+  const r = await api("/api/live/commands");
+  if (!r || r.ok === false) { showError((r && r.error) || _("could not read your commands")); return; }
+  live.commands = r.commands || [];
+  live.histOpen = live.privacyOpen = false;
+  live.cardHidden = false;
+  draw();
+}
+function drawCommands() {
+  const box = $("#cmds");
+  box.hidden = !live.commands;
+  if (!live.commands) return;
+  $("#cmdsEmpty").hidden = live.commands.length > 0;
+  const list = $("#cmdsList");
+  list.replaceChildren();
+  for (const c of live.commands) {
+    const li = el("li");
+    const b = el("button", "lv-cmd");
+    b.type = "button";
+    const top = el("span", "lv-cmd-top");
+    top.append(el("code", "lv-cmd-n", "/" + c.name), el("span", "lv-cmd-d", c.description || ""));
+    b.append(top);
+    if ((c.phrases || []).length) {
+      const says = el("span", "lv-cmd-p");
+      says.append(el("small", null, _("Say")));
+      for (const p of c.phrases) says.append(el("span", "at-chip", p));
+      b.append(says);
+    }
+    // picked here: the command goes into the field, to add words and send
+    b.addEventListener("click", () => { q.value = "/" + c.name + " "; live.commands = null; draw(); q.focus(); });
+    li.append(b);
+    list.append(li);
+  }
+}
+
+/* ------------------------------------------------------------------ attach the window in front (#1558) */
+function drawAttached() {
+  const box = $("#att"), a = live.attached;
+  box.hidden = !a;
+  if (!a) return;
+  $("#attImg").src = "data:image/png;base64," + a.image;
+  $("#attTitle").textContent = a.title || a.app || _("The window");
+  const n = (a.text || "").length;
+  $("#attText").textContent = n ? _("Picture and {n} characters of its text", { n }) : _("Picture only: its text couldn't be read");
+}
+async function attachWindow() {
+  if (live.busy) return;
+  const r = await api("/api/live/attach", {});
+  if (!r || r.ok === false) { showError((r && r.error) || _("could not attach the window")); return; }
+  live.attached = { title: r.title || "", app: r.app || "", image: r.image, text: r.text || "" };
+  live.cardHidden = false;
+  draw();
+  q.focus();
+}
+
+/* ------------------------------------------------------------------ what Live sends and keeps (#1559) */
+const speechName = (s) => (s === "local" ? _("Whisper on this computer") : s);
+function privLine(icon, title, text) {
+  const li = el("div", "lv-priv-l");
+  const ic = el("span", "at-ic");
+  ic.innerHTML = SVG(ICON[icon]);
+  const t = el("span", "lv-priv-t");
+  t.append(el("b", null, title), el("small", null, text));
+  li.append(ic, t);
+  return li;
+}
+function drawPrivacy() {
+  const box = $("#privacy");
+  box.hidden = !live.privacyOpen || !live.privacy;
+  if (box.hidden) return;
+  const p = live.privacy;
+  const models = (p.models || []).join(", ") || _("the chat model");
+  const speech = (p.speech || []).map(speechName).join(", ") || _("no speech-to-text is set up");
+  const kept = el("div", "lv-priv-grid");
+  for (const [title, text] of [
+    [_("Live's conversation, as text"), _("Until you start it over with the pen button. No pictures or sound.")],
+    [_("Screen steps"), _("Goals, window titles and button names, in a small log that trims itself")],
+    [_("Long tool results"), _("7 days")],
+    [_("Voice timing"), _("Lengths only, never your words")]]) {
+    const t = el("span", "lv-priv-t");
+    t.append(el("b", null, title), el("small", null, text));
+    kept.append(t);
+  }
+  const list = $("#privList");
+  list.replaceChildren(
+    el("h3", "lv-priv-h", _("Sent")),
+    privLine("text", _("What you type or say"), _("To the chat model: {models}", { models })),
+    privLine("mic", _("Your voice, while you talk"), _("To speech-to-text: {speech}", { speech })),
+    privLine("monitor", _("The screen, when ALICE looks at it"), p.vision
+      ? _("To {vision}, which describes it for the chat model", { vision: p.vision })
+      : _("To the chat model: {models}", { models })),
+    el("h3", "lv-priv-h", _("Kept on this computer")),
+    kept,
+  );
+  const perms = $("#privPerms");
+  perms.replaceChildren();
+  if ((p.permissions || []).length) perms.append(el("h3", "lv-priv-h", _("Permissions on this computer")));
+  for (const c of p.permissions || []) {
+    const r = el("div", "lv-perm");
+    r.dataset.status = c.status;
+    const chip = el("span", "at-chip", c.status === "ok" ? _("Allowed") : c.status === "missing" ? _("Not allowed") : _("Check"));
+    const t = el("span", "lv-priv-t");
+    t.append(el("b", null, c.label), el("small", null, c.status === "ok" ? c.detail : (c.fix || c.detail)));
+    r.append(t, chip);
+    perms.append(r);
+  }
+}
+async function openPrivacy() {
+  const r = await api("/api/live/privacy");
+  if (!r || r.ok === false) { showError((r && r.error) || _("could not read it")); return; }
+  live.privacy = r;
+  live.privacyOpen = true;
+  live.histOpen = false;
+  live.commands = null;
+  live.cardHidden = false;
+  draw();
+}
+function closePrivacy() {
+  live.privacyOpen = false;
+  if (live.privacy && !live.privacy.seen) { live.privacy.seen = true; api("/api/live/privacy", {}); }
+  draw();
 }
 
 function drawSteps() {
@@ -173,6 +358,7 @@ function draw() {
   root.dataset.mode = live.mode;
   root.dataset.tint = m.tint;
   root.dataset.phase = live.phase;
+  root.dataset.ask = live.ask && live.ask.step ? "step" : "";
   $("#modeIcon").innerHTML = ICON[live.mode];
   $("#modeName").textContent = m.name();
   const st = statusText();
@@ -187,7 +373,15 @@ function draw() {
   $("#takenStopped").hidden = live.paused;
   const ask = $("#ask");
   ask.hidden = !live.ask;
-  if (live.ask) $("#askText").textContent = live.ask.summary;
+  if (live.ask) {
+    $("#askText").textContent = live.ask.summary;
+    // ask before each step (#1560): an ordinary step, in the mode's tint, to Allow or Skip; the gate's question about
+    // something that can't be undone stays orange, to Confirm or Cancel
+    ask.dataset.tint = live.ask.step ? (MODES[live.mode] || MODES.drive).tint : "orange";
+    $("#askLead").textContent = live.ask.step ? _("Next step") : _("ALICE is about to");
+    $("#askYes").textContent = live.ask.step ? _("Allow") : _("Confirm");
+    $("#askNo").textContent = live.ask.step ? _("Skip") : _("Cancel");
+  }
   const ch = $("#choice");
   ch.hidden = !live.choice;
   if (live.choice) {
@@ -202,6 +396,9 @@ function draw() {
   }
   drawSteps();
   drawHistory();
+  drawPrivacy();
+  drawAttached();
+  drawCommands();
   replyEl.hidden = !live.reply;
   replyEl.classList.toggle("is-err", live.replyErr);
   if (live.reply) replyEl.innerHTML = live.replyErr ? "" : md(live.reply);
@@ -212,7 +409,8 @@ function draw() {
   const n = live.steps.length;
   chip.hidden = !n;
   chip.textContent = n === 1 ? _("1 step") : _("{n} steps", { n });
-  const has = Boolean(live.taken || live.ask || live.choice || n || live.reply || live.plan || live.histOpen);
+  const has = Boolean(live.taken || live.ask || live.choice || n || live.reply || live.plan || live.histOpen
+    || live.privacyOpen || live.attached || live.commands);
   // a question never hides: it waits on the user
   card.hidden = !has || (live.cardHidden && !live.ask && !live.choice);
   fitWindow();
@@ -266,6 +464,7 @@ async function loadHistory() {
 
 function toggleHistory(open) {
   live.histOpen = open ?? !live.histOpen;
+  if (live.histOpen) { live.privacyOpen = false; live.commands = null; }
   if (live.histOpen) { live.cardHidden = false; loadHistory(); }
   draw();
 }
@@ -304,6 +503,9 @@ function applyState(s) {
   if (s.mode && MODES[s.mode]) live.mode = s.mode;
   if (s.allowed) live.allowed = Object.assign({}, live.allowed, s.allowed);
   if (typeof s.keep_focus === "boolean") live.keepFocus = s.keep_focus;
+  if (typeof s.auto_stop === "number") live.autoStop = s.auto_stop;
+  if (typeof s.confirm_each === "boolean") live.confirmEach = s.confirm_each;
+  if (typeof s.stream === "boolean") live.stream = s.stream;
   if (typeof s.paused === "boolean") live.paused = s.paused;
   if (typeof s.taken === "boolean" && s.taken !== live.taken) {
     live.taken = s.taken;
@@ -345,15 +547,17 @@ function setBusy(on) {
   draw();
 }
 
-// while ALICE works, a takeover (the user moved the mouse) is read from the server: no event carries it
+// while ALICE works, a takeover (the user moved the mouse) is read from the server: no event carries it. bar=1 tells
+// the server this bar is open, so the hold-to-talk key doesn't open a second one (#1554).
 let pollTimer = 0;
 function pollState() {
   clearTimeout(pollTimer);
   pollTimer = setTimeout(async () => {
-    applyState(await api("/api/live/state"));
+    applyState(await api("/api/live/state?bar=1"));
     if (live.busy) pollState();
   }, live.taken ? 500 : 1000);
 }
+setInterval(() => { if (!live.busy) api("/api/live/state?bar=1"); }, 3000);
 
 function stepText(ev) {
   const t = String(ev.summary || "").replace(/\s+/g, " ").trim();
@@ -366,7 +570,14 @@ async function send(text) {
   if (!text) return;
   openMenu(false);
   if (!live.busy) newTurn();
-  const r = await api("/api/send", { text, sid: live.session });
+  const body = { text, sid: live.session };
+  const att = live.attached;
+  if (att) {  // the window the user attached goes with this message: its picture, and its text as a file (#1558)
+    body.images = [att.image];
+    if (att.text) body.files = [{ name: (att.title || "window").slice(0, 60) + ".txt", text: att.text }];
+  }
+  const r = await api("/api/send", body);
+  if (r.ok && att) { live.attached = null; draw(); }
   if (!r.ok) { showError(r.error || _("could not send")); return; }
   q.value = "";
   // Settings > Computer control > Keep the keyboard in the bar: off, the keyboard goes back to the window you were in
@@ -385,7 +596,7 @@ async function stop() {
 let askTimer = 0;
 function startAsk(ev) {
   const seconds = Math.max(1, Number(ev.seconds) || 10);
-  live.ask = { id: ev.id, summary: ev.summary || "", end: Date.now() + seconds * 1000, seconds };
+  live.ask = { id: ev.id, summary: ev.summary || "", end: Date.now() + seconds * 1000, seconds, step: Boolean(ev.step) };
   live.phase = "asking";
   const tick = () => {
     if (!live.ask) return;
@@ -404,7 +615,12 @@ function answer(id, ans) {
 }
 
 const handlers = {
-  live: (ev) => applyState(ev),
+  live: (ev) => {
+    applyState(ev);
+    // the hold-to-talk key (#1554), held in any app: listen while it is down, send when it is let go
+    if (ev.talk === true) startRec();
+    else if (ev.talk === false) stopRec();
+  },
   user: () => { if (!live.busy) newTurn(); live.phase = "thinking"; draw(); },
   busy: (ev) => setBusy(Boolean(ev.value)),
   stream_start: () => {},
@@ -412,6 +628,10 @@ const handlers = {
   stream_reset: () => { live.reply = ""; draw(); },
   stream_end: (ev) => { if (ev.text) live.reply = ev.text; draw(); },
   tool_start: (ev) => {
+    if (live.lastWordAt) {  // from the last word to the first thing ALICE does about it (#1555)
+      api("/api/live/timing", { first_action_ms: Math.round(performance.now() - live.lastWordAt) });
+      live.lastWordAt = 0;
+    }
     for (const s of live.steps) if (s.state === "now") s.state = "done";
     live.steps.push({ id: ev.id, text: stepText(ev), state: "now" });
     if (!live.ask && !live.choice) live.phase = "acting";
@@ -474,8 +694,42 @@ function connect() {
 
 /* ------------------------------------------------------------------ the microphone */
 let rec = null, chunks = [], meter = 0;
+// End of speech (#1553): the level counts as voice above VOICE; with auto_stop on, that much silence after the user
+// has spoken ends the recording, as releasing Ctrl+Space does. MAX_REC ends a recording nobody stops.
+const VOICE = 0.15, MAX_REC = 60000;
+const voiceTimes = { heard: 0, last: 0, start: 0, stopped: 0 };
+function endOfSpeech(now) {
+  if (!voiceTimes.heard) return now - voiceTimes.start > MAX_REC;
+  return (live.autoStop > 0 && now - voiceTimes.last > live.autoStop * 1000) || now - voiceTimes.start > MAX_REC;
+}
+// wantRec: the user still wants to talk; a key let go while the microphone was still opening stops it right after
+let wantRec = false, opening = false;
+// what was said so far (#1555): one request at a time, every PARTIAL_EVERY ms while the user talks
+const PARTIAL_EVERY = 2000;
+let partialBusy = false, lastPartial = 0;
+async function sendPartial(now) {
+  partialBusy = true;
+  lastPartial = now;
+  try {
+    const blob = new Blob(chunks, { type: (rec && rec.mimeType) || "audio/webm" });
+    const b64 = await new Promise((res) => {
+      const fr = new FileReader();
+      fr.onload = () => res(String(fr.result).split(",")[1]);
+      fr.readAsDataURL(blob);
+    });
+    const r = await api("/api/live/partial", { audio: b64, mime: blob.type });
+    if (r && r.ok && r.text && live.listening) { live.partial = r.text; draw(); }
+  } finally {
+    partialBusy = false;
+  }
+}
 async function startRec() {
-  if (rec) return;
+  wantRec = true;
+  if (rec || opening) return;
+  opening = true;
+  live.partial = "";
+  lastPartial = performance.now();
+  api("/api/live/prewarm", {});  // Live's chat and speech-to-text get ready while the user talks (#1555)
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     // the ring around ALICE follows the voice's level: it moves only while someone speaks
@@ -488,11 +742,18 @@ async function startRec() {
       an.getByteTimeDomainData(buf);
       let peak = 0;
       for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
-      root.style.setProperty("--lv-level", String(Math.min(1, peak / 64)));
+      const lv = Math.min(1, peak / 64);
+      root.style.setProperty("--lv-level", String(lv));
+      const now = performance.now();
+      if (lv > VOICE) { voiceTimes.heard = voiceTimes.heard || now; voiceTimes.last = now; }
+      if (live.stream && voiceTimes.heard && !partialBusy && now - lastPartial > PARTIAL_EVERY && chunks.length) sendPartial(now);
+      if (rec && rec.state === "recording" && endOfSpeech(now)) { stopRec(); return; }
       meter = requestAnimationFrame(level);
     };
-    level();
+    Object.assign(voiceTimes, { heard: 0, last: 0, start: performance.now(), stopped: 0 });
     rec = new MediaRecorder(stream);
+    opening = false;
+    level();
     chunks = [];
     rec.ondataavailable = (e) => chunks.push(e.data);
     rec.onstop = async () => {
@@ -503,6 +764,7 @@ async function startRec() {
       const blob = new Blob(chunks, { type: rec.mimeType });
       rec = null;
       live.listening = false;
+      live.partial = "";
       live.phase = live.busy ? "acting" : (live.steps.length || live.reply ? "done" : "idle");
       draw();
       if (blob.size < 2000) return;
@@ -511,19 +773,25 @@ async function startRec() {
         fr.onload = () => res(String(fr.result).split(",")[1]);
         fr.readAsDataURL(blob);
       });
-      const r = await api("/api/transcribe", { audio: b64, mime: blob.type });
+      // how long from the last word to the upload (the silence wait, if any, and the encoding): the server logs it with
+      // the speech-to-text time, so a shorter wait shows in logs/voice-timing.log (#1553)
+      const tail = voiceTimes.heard ? Math.round(performance.now() - voiceTimes.last) : 0;
+      const r = await api("/api/transcribe", { audio: b64, mime: blob.type, source: "live", tail_ms: tail });
       if (!r.ok) { showError(_("not understood: {error}", { error: r.error || "" })); return; }
-      if (r.text) send(r.text);
+      if (r.text) { live.lastWordAt = voiceTimes.last || 0; send(r.text); }
     };
-    rec.start();
+    // stream on (#1555): the recorder hands over a chunk every second, so what was said so far can be sent
+    rec.start(live.stream ? 1000 : undefined);
     live.listening = true;
     live.phase = "listening";
     draw();
+    if (!wantRec) stopRec();
   } catch (e) {
+    opening = false;
     showError(_("could not open the microphone: {error}", { error: e }));
   }
 }
-const stopRec = () => { if (rec && rec.state === "recording") rec.stop(); };
+const stopRec = () => { wantRec = false; if (rec && rec.state === "recording") rec.stop(); };
 
 /* ------------------------------------------------------------------ controls and keys */
 $("#mode").addEventListener("click", () => openMenu(menu.hidden));
@@ -533,7 +801,13 @@ $("#close").addEventListener("click", () => {
   const api = window.pywebview && window.pywebview.api;
   if (api && api.hide) api.hide(); else window.close();
 });
-$("#cardHide").addEventListener("click", () => { live.cardHidden = true; live.histOpen = false; draw(); });
+$("#cardHide").addEventListener("click", () => {
+  if (live.privacyOpen) { closePrivacy(); return; }
+  if (live.commands) { live.commands = null; draw(); return; }
+  live.cardHidden = true; live.histOpen = false; draw();
+});
+$("#attachBtn").addEventListener("click", attachWindow);
+$("#attDrop").addEventListener("click", () => { live.attached = null; draw(); });
 $("#histBtn").addEventListener("click", () => toggleHistory());
 $("#histNew").addEventListener("click", newConversation);
 $("#askYes").addEventListener("click", () => live.ask && answer(live.ask.id, "y"));
@@ -552,6 +826,9 @@ document.addEventListener("keydown", (e) => {
     const now = Date.now();
     if (live.busy) { if (now - lastEsc < 700) stop(); lastEsc = now; return; }
     $("#close").click();
+  } else if (e.ctrlKey && e.shiftKey && e.code === "KeyA") {
+    e.preventDefault();
+    attachWindow();
   } else if (e.ctrlKey && e.code === "Space" && !spaceHeld) {
     e.preventDefault();
     spaceHeld = true;
@@ -572,8 +849,12 @@ window.addEventListener("pywebviewready", fitWindow);
   if (window.i18nApply) i18nApply();
   draw();
   connect();
-  const ls = await api("/api/live/state");
+  const ls = await api("/api/live/state?bar=1");
   applyState(ls);
+  // opened by the hold-to-talk key: it is still held, so the bar listens at once (#1554)
+  if (ls && ls.talk) startRec();
+  // the first time: what Live sends and keeps, before anything is said (#1559)
+  else if (ls && ls.privacy_seen === false) openPrivacy();
   if (ls && ls.busy) setBusy(true);
   q.focus();
 })();

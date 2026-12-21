@@ -745,6 +745,17 @@ hotkey = "<ctrl>+<alt>+<space>"
 keep_focus = false
 # How you want ALICE to use your computer, in your own words; she reads it in every chat (up to 1500 characters).
 instructions = ""
+# Stop listening on its own after this many seconds of silence once you have spoken (#1553). 0: only when you let go
+# of Ctrl+Space or press the microphone again (push-to-talk).
+auto_stop = 0
+# A key to hold in any app (#1554): the bar opens if it is closed and listens while the key is down, with no need to
+# click it first. One key, as "<f9>", "<f10>", "<pause>" or "<scroll_lock>" (voice mode's push-to-talk key too).
+# "" = off. Takes effect at ALICE's next start.
+talk_key = ""
+# Start while you are still talking (#1555): the bar sends what you have said so far every two seconds, shows what it
+# heard and gets ALICE's tools ready for it; nothing is done before you finish. Each of those is one more
+# speech-to-text call (Groq's free plan allows 100 a day). false: the recording is sent once, when you finish.
+stream = false
 ```
 
 ## thinking

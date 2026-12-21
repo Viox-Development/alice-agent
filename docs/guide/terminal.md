@@ -85,5 +85,6 @@ Other names work too: `/cost` and `/stats` (`/usage`), `/undo` and `/checkpoint`
 terminal takes no typing while ALICE works; Ctrl+C stops the job).
 
 Custom commands work in the terminal too: Markdown files in `~/.alice/commands/`, or `.alice/commands/` (and
-`.claude/commands/`) in the project, with `$ARGUMENTS` for what you type after the name. Writing `@path/to/file` in a
+`.claude/commands/`) in the project, with `$ARGUMENTS` for what you type after the name. A `phrases:` line in a
+command's header (`phrases: good morning, günaydın rutini`) lets you say it in [ALICE Live](live.md). Writing `@path/to/file` in a
 message adds the file's content to it.

@@ -27,8 +27,10 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import threading
+import time
 import webbrowser
-from typing import Any
+from typing import Any, Callable
 
 from alice.config import alice_home
 
@@ -90,9 +92,108 @@ def live_state(state: Any) -> dict[str, Any]:
         "busy": bool(chat is not None and chat.busy),
         "hotkey": hotkey(cfg),
         "keep_focus": keep_focus(cfg),
+        "auto_stop": auto_stop(cfg),
+        "confirm_each": _confirm_each(chat),  # ask before each step (#1560)
+        "privacy_seen": _privacy_seen(),  # the bar shows what it sends and keeps the first time (#1559)
+        "talk": talking(),
+        "stream": stream_on(cfg),  # start while the user is still talking (#1555)  # the talk key is down now (#1554): a bar that has just opened starts listening
+        "talk_key": talk_key(cfg),
         # the step Live's chat is on (the phone shows it; the bar reads the event stream itself)
         "step": _step(chat),
     }
+
+
+# ---------------------------------------------------------------------------------------------------- hold to talk
+# #1554: a key held in any app opens the bar (if it is closed) and makes it listen until the key is let go. The bar
+# says it is open by reading /api/live/state?bar=1 every few seconds; the phone's reads don't count.
+SEEN_FOR = 6.0  # s: a bar that read the state this recently is open
+_bar = {"seen": 0.0, "talk": False}
+_bar_lock = threading.Lock()
+
+
+def mark_seen() -> None:
+    with _bar_lock:
+        _bar["seen"] = time.monotonic()
+
+
+def bar_open() -> bool:
+    with _bar_lock:
+        return bool(_bar["seen"]) and time.monotonic() - _bar["seen"] < SEEN_FOR
+
+
+def talking() -> bool:
+    with _bar_lock:
+        return bool(_bar["talk"])
+
+
+def talk_key(cfg: Any) -> str:
+    """[live] talk_key: the single key to hold (pynput name, as "<f9>"), "" = off."""
+    data = getattr(cfg, "data", None) or {}
+    return str((data.get("live", {}) or {}).get("talk_key", "") or "").strip()
+
+
+def talk(on: bool, publish: Callable[[dict[str, Any]], None], open_bar: Callable[[], None]) -> None:
+    """The talk key went down (on) or up: the bar listens or stops; a closed bar is opened first, and reads
+    `talking()` when it starts, so a key still held then starts the recording."""
+    with _bar_lock:
+        _bar["talk"] = on
+    publish({"type": "live", "talk": on})
+    if on and not bar_open():
+        open_bar()
+
+
+class TalkKey:
+    """The held key, without a keyboard hook on Windows (alice.hotkeys.KeyPoller polls its state, as voice mode's
+    push-to-talk does) and with pynput elsewhere. on_change(True) when it goes down, on_change(False) when it is up."""
+
+    def __init__(self, key: str, on_change: Callable[[bool], None]):
+        from alice.hotkeys import IS_WIN, KeyPoller
+
+        self.on_change = on_change
+        self.down = False
+        if IS_WIN:
+            self._listener: Any = KeyPoller(key, lambda: self._set(True), lambda: self._set(False))
+            return
+        from pynput import keyboard  # type: ignore[import-not-found]
+
+        name = key.strip().strip("<>").lower()
+        target = getattr(keyboard.Key, name, None)
+        if target is None:
+            if len(name) != 1:  # never the first letter of a name pynput doesn't know: every "s" would listen
+                raise ValueError(f"could not understand the key: {key}")
+            target = keyboard.KeyCode.from_char(name)
+        self._listener = keyboard.Listener(on_press=lambda k: k == target and self._set(True),
+                                           on_release=lambda k: k == target and self._set(False))
+        self._listener.daemon = True
+
+    def _set(self, down: bool) -> None:
+        if down == self.down:
+            return  # a held key repeats its press: one start, one stop
+        self.down = down
+        try:
+            self.on_change(down)
+        except Exception:  # noqa: BLE001 - one bad press must not leave the key dead
+            pass
+
+    def start(self) -> None:
+        self._listener.start()
+
+    def stop(self) -> None:
+        self._listener.stop()
+
+
+AUTO_STOP_MAX = 5.0  # s; a longer pause is the user thinking, and the bar would cut them off mid-sentence
+
+
+def auto_stop(cfg: Any) -> float:
+    """[live] auto_stop (#1553): seconds of silence after the user has spoken that end the recording; 0 = off (the
+    recording ends when Ctrl+Space is let go or the microphone is pressed again)."""
+    data = getattr(cfg, "data", None) or {}
+    try:
+        value = float((data.get("live", {}) or {}).get("auto_stop", 0) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return 0.0 if value <= 0 else min(value, AUTO_STOP_MAX)
 
 
 def keep_focus(cfg: Any) -> bool:
@@ -111,6 +212,163 @@ def _step(chat: Any) -> str:
     except Exception:  # noqa: BLE001 - a chat still being made
         return ""
     return str(act.get("text") or "")[:160] if act.get("kind") == "tool" and chat.agent.busy else ""
+
+
+def _confirm_each(chat: Any) -> bool:
+    from alice import session as sess
+    from alice.modes import step_confirm
+
+    if chat is not None:
+        return bool(chat.ctx.state.get(step_confirm.STATE_KEY))
+    return bool((sess.load_meta().get(sess.LIVE_SID) or {}).get("confirm_each"))
+
+
+def set_confirm_each(state: Any, on: bool) -> dict[str, Any]:
+    """Ask before each step (#1560) for Live's own chat, kept for the next start. It works in Drive and Background;
+    Guide and Preview never act, so there is nothing to ask there."""
+    from alice import session as sess
+    from alice.modes import step_confirm
+
+    chat = _live_chat(state, make=True)
+    chat.ctx.state[step_confirm.STATE_KEY] = bool(on)
+    sess.set_meta(sess.LIVE_SID, confirm_each=bool(on))
+    snap = live_state(state)
+    state.bus.publish({"type": "live", **snap})
+    return snap
+
+
+# ---------------------------------------------------------------------------------------------------- while talking
+# #1555: ALICE gets ready while the user still talks. When the bar starts listening, Live's chat is opened and the
+# speech-to-text engines that can load ahead do so. With [live] stream on, the bar also sends what was said so far
+# every couple of seconds: the words show in the bar, and the tool groups they point to are opened in Live's chat,
+# so the turn starts with them. Nothing acts before the user finishes: the turn itself starts only then.
+def stream_on(cfg: Any) -> bool:
+    data = getattr(cfg, "data", None) or {}
+    value = (data.get("live", {}) or {}).get("stream", False)
+    return value is True or str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _stt(state: Any) -> Any:
+    if getattr(state, "_stt", None) is None:
+        from alice.voice.stt import make_stt
+
+        state._stt = make_stt(state.cfg)
+    return state._stt
+
+
+def prewarm(state: Any) -> None:
+    """Open Live's chat and let speech-to-text engines that load a model do it now (in the background)."""
+    def run() -> None:
+        try:
+            state.live_chat()
+            stt = _stt(state)
+            for engine in list(getattr(stt, "engines", []) or []):
+                warm = getattr(engine, "warm_up", None)
+                if callable(warm):
+                    warm()
+        except Exception:  # noqa: BLE001 - a warm-up that fails leaves the first request as it was, never broken
+            pass
+
+    threading.Thread(target=run, daemon=True, name="alice-live-prewarm").start()
+
+
+def partial(state: Any, data: bytes, filename: str) -> str:
+    """The words of the recording so far; the tool groups they point to are opened in Live's chat."""
+    text = _stt(state).transcribe_file(data, filename)
+    if text.strip():
+        try:
+            chat = state.live_chat()
+            if not chat.busy:
+                chat.agent._enable_groups_for(text)
+        except Exception:  # noqa: BLE001 - getting ready is a bonus; the words still go back to the bar
+            pass
+    return text
+
+
+def log_first_action(ms: Any) -> None:
+    """One line in logs/voice-timing.log: from the user's last word to ALICE's first action in that turn."""
+    try:
+        value = max(0, min(int(ms), 3_600_000))
+    except (TypeError, ValueError):
+        return
+    try:
+        from alice.config import alice_home
+
+        folder = alice_home() / "logs"
+        folder.mkdir(parents=True, exist_ok=True)
+        with open(folder / "voice-timing.log", "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} source=live first_action_ms={value}\n")
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------------------------------------------- privacy
+# #1559: what ALICE Live sends where and what stays on this computer, said plainly in the bar and in Settings. Every
+# line is read from this computer's setup (the models, the speech-to-text chain, the OS permissions), not a promise.
+PERMISSIONS = ("screen_recording", "accessibility", "microphone", "elevation", "uia", "at_spi", "display")
+
+
+def _first_model(state: Any, role: str) -> str:
+    try:
+        chain = state.router.chain(role)
+    except Exception:  # noqa: BLE001 - a role that can't be resolved now is left out, never guessed
+        return ""
+    return str(chain[0]) if chain else ""
+
+
+def _speech_to_text(cfg: Any) -> list[str]:
+    import os
+
+    data = getattr(cfg, "data", None) or {}
+    v = data.get("voice", {}) or {}
+    out: list[str] = []
+    for ref in v.get("stt", ["groq:whisper-large-v3-turbo", "local:large-v3-turbo"]) or []:
+        kind = str(ref).partition(":")[0]
+        if kind == "groq":
+            env = (data.get("providers", {}) or {}).get("groq", {}).get("api_key_env", "GROQ_API_KEY")
+            if os.environ.get(str(env)):
+                out.append("Groq")
+        elif kind == "local":
+            out.append("local")
+    if os.environ.get(str(v.get("eleven_api_key_env", "ELEVENLABS_API_KEY"))) and v.get("stt_eleven", "scribe_v2"):
+        out.append("ElevenLabs")
+    return list(dict.fromkeys(out))
+
+
+def privacy(state: Any) -> dict[str, Any]:
+    """What Live sends and keeps (#1559), and the OS permissions it needs with how each stands now."""
+    cfg = getattr(state, "cfg", None)
+    models = [m for m in dict.fromkeys(_first_model(state, r) for r in ("brain", "fast")) if m]
+    vision = _first_model(state, "vision")
+    perms: list[dict[str, str]] = []
+    try:
+        from alice.safety.readiness import check_computer_use_readiness
+
+        report = check_computer_use_readiness(cfg, getattr(state, "router", None), voice=True)
+        perms = [{"name": c.name, "label": c.label, "status": c.status, "detail": c.detail, "fix": c.fix}
+                 for c in report.checks if c.name in PERMISSIONS and c.status != "skip"]
+    except Exception:  # noqa: BLE001 - the list shows without the permissions it couldn't read
+        perms = []
+    return {
+        "models": models,  # what gets your words and, unless a vision model reads them first, screenshots
+        "vision": vision if vision and vision not in models else "",
+        "speech": _speech_to_text(cfg),  # what gets your voice when you talk ("local": Whisper on this computer)
+        "seen": bool(_privacy_seen()),
+        "permissions": perms,
+    }
+
+
+def _privacy_seen() -> bool:
+    from alice import session as sess
+
+    return bool((sess.load_meta().get(sess.LIVE_SID) or {}).get("privacy_seen"))
+
+
+def privacy_seen() -> None:
+    """The user read the panel once: the bar no longer opens it by itself."""
+    from alice import session as sess
+
+    sess.set_meta(sess.LIVE_SID, privacy_seen=True)
 
 
 class LiveModeError(ValueError):

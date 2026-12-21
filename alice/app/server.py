@@ -413,8 +413,11 @@ class AppUI:
         ev = threading.Event()
         self._events[pid] = ev
         seconds = max(1.0, float(seconds))
+        # step: "ask before each step" (#1560), an ordinary step the user allows or skips, not a dangerous one
+        step = bool((target or {}).get("step"))
         self.pending[pid] = {"type": "permission", "id": pid, "name": "safety_gate", "summary": summary,
-                             "risk": "danger", "pill": True, "seconds": seconds}
+                             "risk": "normal" if step else "danger", "pill": True, "seconds": seconds,
+                             **({"step": True} if step else {})}
         self.publish(self.pending[pid])
         end = time.monotonic() + seconds
         result = "timeout"
@@ -1817,6 +1820,8 @@ class AppState:
                 self.live = Chat(self, cwd, self.new_mode(), sid=sess.LIVE_SID,
                                  messages=loaded[1] if loaded else None, live=True)
                 meta = sess.load_meta().get(sess.LIVE_SID) or {}
+                if meta.get("confirm_each"):  # ask before each step, chosen in the bar (#1560)
+                    self.live.ctx.state["confirm_each"] = True
                 if meta.get("live_mode"):  # the mode chosen in the bar last time
                     from alice.modes.policy import set_mode
 
@@ -2805,6 +2810,9 @@ class AppState:
         ("live", "hotkey"): "hotkey",
         ("live", "keep_focus"): (True, False),
         ("live", "instructions"): "note",
+        ("live", "auto_stop"): (0, 0.8, 1.2, 2),
+        ("live", "talk_key"): ("", "<f9>", "<f10>", "<pause>", "<scroll_lock>"),
+        ("live", "stream"): (True, False),
         ("computer_use", "drive_takeover_guard"): (True, False),
         ("computer_use", "guide_mode"): (True, False),
         ("hud", "start_for_guide"): (True, False),
@@ -3783,6 +3791,13 @@ class AppState:
                 return True, None
             return False, _("ALICE is running right now")
         prompt = text
+        if chat.live and not text.startswith("/"):
+            # ALICE Live (#1562): a request that starts with a custom command's phrase runs that command
+            from alice.commands import match_phrase
+
+            hit = match_phrase(text, chat.ctx.cwd)
+            if hit is not None:
+                prompt = hit[0].expand(hit[1])
         if text.startswith("/"):
             from alice.commands import builtin_prompt, expand_custom
 
@@ -4350,6 +4365,23 @@ class AppState:
 
         threading.Thread(target=run, daemon=True, name="alice-reply-notify").start()
 
+    def log_voice_timing(self, source: str, tail_ms: Any, stt_ms: int, size: int, text: str) -> None:
+        """One line per recording in logs/voice-timing.log (#1553): how long the page took from the last word to the
+        upload (tail_ms: the silence wait and the encoding) and the speech-to-text call, so a change to either shows.
+        Only the lengths, never the words."""
+        try:
+            tail = max(0, min(int(tail_ms), 600000)) if tail_ms is not None else -1
+        except (TypeError, ValueError):
+            tail = -1
+        try:
+            folder = alice_home() / "logs"
+            folder.mkdir(parents=True, exist_ok=True)
+            with open(folder / "voice-timing.log", "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} source={re.sub(r'[^a-z]', '', source)[:12] or 'app'} "
+                        f"tail_ms={tail} stt_ms={stt_ms} audio_bytes={size} chars={len(text or '')}\n")
+        except OSError:
+            pass  # a log that can't be written never costs the user their words
+
     def transcribe(self, data: bytes, filename: str) -> str:
         """Transcribe UI microphone recording to text (Whisper)."""
         if self._stt is None:
@@ -4773,9 +4805,22 @@ def make_handler(state: AppState):
             if u.path == "/api/quick/pending":
                 pending, state.quick_pending = state.quick_pending, None
                 return self._json(pending or {})
+            if u.path == "/api/live/commands":  # ALICE Live: the user's own commands and what to say for them
+                from alice.commands import load_custom
+
+                cwd = state.live.ctx.cwd if state.live is not None else Path.home()
+                return self._json({"ok": True, "commands": [
+                    {"name": c.name, "description": c.description, "phrases": c.phrases}
+                    for c in sorted(load_custom(cwd).values(), key=lambda c: c.name)]})
+            if u.path == "/api/live/privacy":  # ALICE Live: what it sends and keeps, and the OS permissions (#1559)
+                from alice.app import live
+
+                return self._json({"ok": True, **live.privacy(state)})
             if u.path == "/api/live/state":
                 from alice.app import live
 
+                if (q.get("bar") or [""])[0] == "1":  # the bar itself says it is open, not the phone (#1554)
+                    live.mark_seen()
                 return self._json({"ok": True, **live.live_state(state)})
             if u.path == "/api/state":  # sid: the chat the page shows (the phone's); none: the computer's front chat
                 return self._json(state.status((q.get("sid") or [""])[0]))
@@ -5287,7 +5332,11 @@ def make_handler(state: AppState):
                     try:
                         data = base64.b64decode(str(d.get("audio", "")))
                         ext = "ogg" if "ogg" in str(d.get("mime", "")) else "webm"
-                        return self._json({"ok": True, "text": state.transcribe(data, f"speech.{ext}")})
+                        began = time.monotonic()
+                        text = state.transcribe(data, f"speech.{ext}")
+                        took = round((time.monotonic() - began) * 1000)
+                        state.log_voice_timing(str(d.get("source") or "app"), d.get("tail_ms"), took, len(data), text)
+                        return self._json({"ok": True, "text": text, "stt_ms": took})
                     except (STTError, ValueError) as e:
                         return self._json({"ok": False, "error": str(e)}, 502)
                 if p == "/api/connect/auth":
@@ -5485,6 +5534,48 @@ def make_handler(state: AppState):
                         return self._json({"ok": True, **live.set_live_mode(state, str(d.get("mode") or ""))})
                     except live.LiveModeError as e:
                         return self._json({"ok": False, "error": e.reason, **live.live_state(state)}, 400)
+                if p == "/api/live/prewarm":  # the bar started listening: get Live ready while the user talks (#1555)
+                    from alice.app import live
+
+                    live.prewarm(state)
+                    return self._json({"ok": True})
+                if p == "/api/live/partial":  # what was said so far, while the user still talks (#1555)
+                    import base64
+
+                    from alice.app import live
+                    from alice.voice.stt import STTError
+
+                    if not live.stream_on(state.cfg):
+                        return self._json({"ok": False, "error": "streaming is off"}, 409)
+                    try:
+                        data = base64.b64decode(str(d.get("audio", "")))
+                        ext = "ogg" if "ogg" in str(d.get("mime", "")) else "webm"
+                        return self._json({"ok": True, "text": live.partial(state, data, f"speech.{ext}")})
+                    except (STTError, ValueError) as e:
+                        return self._json({"ok": False, "error": str(e)}, 502)
+                if p == "/api/live/timing":  # from the last word to ALICE's first action, measured by the bar (#1555)
+                    from alice.app import live
+
+                    live.log_first_action(d.get("first_action_ms"))
+                    return self._json({"ok": True})
+                if p == "/api/live/attach":  # ALICE Live: the window in front, its picture and text (#1558)
+                    from alice.app import live_attach
+
+                    if str(self.client_address[0]) not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+                        return self._json({"ok": False, "error": "local only"}, 403)  # this computer's own screen
+                    try:
+                        return self._json({"ok": True, **live_attach.capture(state.cfg)})
+                    except live_attach.AttachError as e:
+                        return self._json({"ok": False, "error": str(e)}, 409)
+                if p == "/api/live/privacy":  # the user read the panel: the bar doesn't open it by itself again
+                    from alice.app import live
+
+                    live.privacy_seen()
+                    return self._json({"ok": True})
+                if p == "/api/live/confirm":  # ALICE Live: ask before each step, on or off (#1560)
+                    from alice.app import live
+
+                    return self._json({"ok": True, **live.set_confirm_each(state, bool(d.get("on")))})
                 if p == "/api/live/open":  # the sidebar's Live button: the bar's window on this computer
                     from alice.app import live
 
