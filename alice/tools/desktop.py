@@ -776,6 +776,7 @@ def collect_ui_elements(ctx: ToolContext, title: str | None = None, limit: int =
             continue
     ctx.state["ui_elems"] = wrappers
     ctx.state["ui_items"] = {i["id"]: i for i in items}
+    ctx.state["ui_window"] = int(getattr(win, "handle", 0) or 0)  # what Background mode binds to (#1510)
     return win.window_text(), items
 
 
@@ -868,6 +869,23 @@ def ui_act(ctx: ToolContext, element_id: int, action: str, text: str | None = No
         raise ToolError("element not found; call ui_elements first (the list is refreshed on every call)")
     item = (ctx.state.get("ui_items") or {}).get(element_id, {})
     label = f"[{element_id}] {item.get('role', '')} '{item.get('name', '')}'"
+    from alice.modes.policy import current_mode
+
+    if current_mode(ctx) == "background":  # the target app only, never the user's pointer or focus (#1510)
+        from alice.modes.background import runtime
+
+        if action == "set_text":
+            read_back: Any = lambda: _edit_value(el)  # noqa: E731
+        else:  # a button with no readable state can't prove the click: done, but reported unverified
+            read_back = (lambda: _element_state(el, item)) if _element_state(el, item) is not None else None
+        res = runtime.act(ctx, el, action, text, label=label, read_back=read_back)
+        done = f"{action} -> {label} (background, {res.how})"
+        if read_back is None:
+            ctx.state["last_outcome"] = unverified(action, f"no element state could be read to confirm {action} on "
+                                                           f"{label}")
+            return f"{done}\n({ctx.state['last_outcome'].status}) {ctx.state['last_outcome'].evidence}"
+        ctx.state["last_outcome"] = None
+        return done
     textual = action in ("set_text", "type")
     before_value = _edit_value(el) if textual else None
     state_before = None if textual else _element_state(el, item)
@@ -1081,9 +1099,34 @@ class UIAct(Tool):
     }, ["element_id", "action"])
     risk = COMPUTER
 
+    def desktop_keys(self, ctx: ToolContext, args: dict[str, Any]) -> tuple[str, ...]:
+        """Background mode holds only the target app (#1376, #1510): another chat can drive the mouse meanwhile."""
+        from alice.modes.policy import current_mode
+        from alice.tools import scoped_lock
+
+        if current_mode(ctx) == "background":
+            from alice.modes.background.runtime import element_pid
+
+            try:
+                el = (ctx.state.get("ui_elems") or {}).get(int(args.get("element_id") or 0))
+            except (TypeError, ValueError):
+                el = None
+            pid = element_pid(el) if el is not None else None
+            if pid:
+                return (scoped_lock.app_target(pid),)
+        return scoped_lock.EVERYTHING
+
     @traced_tool("desktop")
     def run(self, ctx: ToolContext, element_id: int, action: str, text: str | None = None) -> ToolResult:
-        return ToolResult(ui_act(ctx, element_id, action, text))
+        try:
+            return ToolResult(ui_act(ctx, element_id, action, text))
+        except ToolError as e:
+            card = ctx.state.pop("background_handoff", None)
+            if card is None:
+                raise
+            # The app took the focus in Background mode: the step is not done, and the user picks Drive mode, a
+            # guided walk-through or Cancel (#1372).
+            return ToolResult(str(e), is_error=True, card=card)
 
 
 class Clipboard(Tool):

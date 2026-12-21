@@ -14,6 +14,9 @@ execution boundary, before any OS, browser (Playwright) or file system API is ca
 A refusal raises `ModeRefusalError` (``guide_mode_refusal: ...``), a `ToolError`: the tool returns a deterministic
 error result and the reflex recovery ladder (#1364) stops at once instead of retrying.
 
+Background mode (#1510) refuses the tools that drive the real mouse and keyboard (`FOREGROUND_TOOLS`) with
+`BackgroundRefusalError` (``background_mode_refusal: ...``); `ui_act` acts through the OS's Background executor.
+
 The mode lives in the tool context's state (``ctx.state["execution_mode"]``); `set_mode` changes it. Unknown values
 fall back to Drive.
 """
@@ -53,6 +56,25 @@ class ModeRefusalError(ToolError):
                          "them to switch to Drive mode.")
 
 
+class BackgroundRefusalError(ModeRefusalError):
+    """An action Background mode can't do without the user's pointer, keyboard or focus (#1510). Never retried."""
+
+    kind = "background_mode_refusal"
+
+    def __init__(self, tool: str, verb: str, why: str = ""):
+        self.tool, self.verb, self.mode = tool, verb, "background"
+        what = f"{tool} {verb}".strip()
+        ToolError.__init__(self, f"background_mode_refusal: '{what}' was not done: "
+                           + (why or "Background mode never moves the user's mouse, types into the window they are "
+                              "using or brings a window to the front. Use ui_act on the target app's elements, or ask "
+                              "the user to switch this task to Drive mode."))
+
+
+# Tools that drive the real mouse and keyboard: in Background mode only their observation verbs pass. ui_act goes
+# through the OS's Background executor instead (alice/modes/background/runtime.py).
+FOREGROUND_TOOLS = frozenset({"computer", "computer_task", "reflex"})
+
+
 def current_mode(ctx: Any) -> str:
     state = getattr(ctx, "state", None)
     mode = state.get(STATE_KEY) if isinstance(state, dict) else None
@@ -85,6 +107,10 @@ class ModePolicy:
         return tool_name in GUIDE_ALLOWED_TOOLS or str(risk or "").lower() not in MUTATING_RISKS
 
     def check_verb(self, tool: str, verb: str) -> None:
+        if self.mode == "background":
+            if tool in FOREGROUND_TOOLS and (verb or "").strip().lower() not in GUIDE_ALLOWED_VERBS:
+                raise BackgroundRefusalError(tool, verb)
+            return
         if not self.allows_verb(verb):
             raise ModeRefusalError(tool, verb, self.mode)
 
