@@ -489,6 +489,9 @@ stt = ["groq:whisper-large-v3-turbo", "local:large-v3-turbo"]
 stt_cpu_model = "small"
 # With ELEVENLABS_API_KEY, ElevenLabs Scribe acts as a second ear alongside "stt" (e.g. for Turkish), rather than running first on every utterance.
 stt_eleven = "scribe_v2"
+# Names speech recognition should spell right, on top of GPT, OpenAI, Claude, YouTube and the like (#1548), such as
+# ["GPT-6.3 Astra"]. Settings → Voice. The app's mic uses them at once.
+stt_hints = []
 # Speech language (recognition and speaking): "auto" = the interface language ([ui] language), or a code
 # such as "tr" or "en".
 language = "auto"

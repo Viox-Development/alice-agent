@@ -112,35 +112,42 @@ class ElevenScribe:
 
     URL = "https://api.elevenlabs.io/v1/speech-to-text"
     KEYTERMS = ["Alice", "DCS", "War Thunder", "bingo", "joker", "waypoint", "kneeboard", "chaff", "flare"]
+    MAX_KEYTERMS = 50
 
     def __init__(self, api_key: str, model: str = "scribe_v2", language: str = "tr",
-                 client: httpx.Client | None = None):
+                 client: httpx.Client | None = None, hints: Callable[[], list[str]] = lambda: []):
         self.api_key = api_key
         self.model = model
         self.language = language
+        self.hints = hints
         self.name = f"eleven:{model}"
         self.client = client or httpx.Client(timeout=httpx.Timeout(20, connect=8))
 
+    def keyterms(self) -> list[str]:
+        """The fixed flight terms, the everyday names (#1548) and the user's own ([voice] stt_hints), once each."""
+        return _unique([*self.KEYTERMS, *NAMES, *self.hints()])[: self.MAX_KEYTERMS]
+
     def transcribe(self, audio: Audio) -> str:
         data = {"model_id": self.model, "language_code": self.language, "tag_audio_events": "false",
-                "keyterms": self.KEYTERMS}
+                "keyterms": self.keyterms()}
         try:
             r = self.client.post(self.URL, headers={"xi-api-key": self.api_key}, data=data,
                                  files={"file": ("speech.wav", audio.resample(16000).to_wav(), "audio/wav")})
         except httpx.HTTPError as e:
             raise STTError(f"elevenlabs connection error: {e}") from e
-        return str(_answer(r, "elevenlabs").get("text") or "").strip()
+        return fix_names(str(_answer(r, "elevenlabs").get("text") or "").strip())
 
 
 class GroqWhisper:
     URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 
     def __init__(self, api_key: str, model: str = "whisper-large-v3-turbo", language: str = "tr",
-                 client: httpx.Client | None = None, prompt: str = ""):
+                 client: httpx.Client | None = None, prompt: str = "", hints: Callable[[], list[str]] = lambda: []):
         self.api_key = api_key
         self.model = model
         self.language = language
         self.prompt = prompt
+        self.hints = hints  # the user's names ([voice] stt_hints), read on every call so a change applies at once
         self.name = f"groq:{model}"
         self.client = client or httpx.Client(timeout=30)
 
@@ -170,11 +177,13 @@ class GroqWhisper:
                 for w in (words if isinstance(words, list) else []) if isinstance(w, dict)]
 
     def transcribe_file(self, data: bytes, filename: str) -> str:
-        """Recordings from the browser, such as webm/ogg (Groq decodes them itself)."""
+        """Recordings from the browser, such as webm/ogg (Groq decodes them itself). Typed at the mic, not woken by
+        "Hey Alice", so the hint also carries the user's own names (#1548)."""
+        prompt = file_prompt(self.prompt, self.hints())
         try:
             r = self.client.post(self.URL, headers={"Authorization": f"Bearer {self.api_key}"},
                                  data={"model": self.model, "language": self.language, "response_format": "json",
-                                       "temperature": "0", **({"prompt": self.prompt} if self.prompt else {})},
+                                       "temperature": "0", **({"prompt": prompt} if prompt else {})},
                                  files={"file": (filename, data, "application/octet-stream")})
         except httpx.HTTPError as e:
             raise STTError(f"groq connection error: {e}") from e
@@ -186,7 +195,7 @@ class LocalWhisper:
 
     def __init__(self, gpu_model: str = "large-v3-turbo", cpu_model: str = "small", language: str = "tr",
                  allow_gpu: Callable[[], bool] = lambda: True, prompt: str = "", compute: str = GPU_COMPUTE,
-                 idle_unload: float = 600):
+                 idle_unload: float = 600, hints: Callable[[], list[str]] = lambda: []):
         self.gpu_model = gpu_model
         self.cpu_model = cpu_model
         self.compute = compute
@@ -195,6 +204,7 @@ class LocalWhisper:
         self.language = language
         self.allow_gpu = allow_gpu
         self.prompt = prompt
+        self.hints = hints
         self.name = "local-whisper"
         self._models: dict[str, Any] = {}
         self._lock = threading.Lock()
@@ -229,14 +239,18 @@ class LocalWhisper:
         return self._models["cpu"]
 
     def transcribe(self, audio: Audio) -> str:
-        return self.transcribe_file(audio.resample(16000).to_wav(), "speech.wav")
+        return self._run(audio.resample(16000).to_wav(), self.prompt)
 
     def transcribe_file(self, data: bytes, filename: str) -> str:
+        """A recording from the app's mic: the hint also carries the user's own names (#1548)."""
+        return self._run(data, file_prompt(self.prompt, self.hints()))
+
+    def _run(self, data: bytes, prompt: str) -> str:
         # faster-whisper decodes wav/webm/ogg, all of them, through PyAV.
         with self._lock:
             self.last_used = time.monotonic()
             segments, _ = self._model().transcribe(io.BytesIO(data), language=self.language, vad_filter=True,
-                                                   beam_size=1, initial_prompt=self.prompt or None)
+                                                   beam_size=1, initial_prompt=prompt or None)
             return " ".join(s.text.strip() for s in segments).strip()
 
     def trim(self, gpu_ok: bool) -> None:
@@ -511,7 +525,7 @@ class STTRouter:
             if self.down.get(e.name, 0) > now:
                 continue
             try:
-                text = fn(e)
+                text = fix_names(fn(e))
                 self.last = e.name
                 return text
             except Exception as ex:  # noqa: BLE001 - CUDA memory, model download, broken response:
@@ -556,10 +570,71 @@ def is_hallucination(text: str) -> bool:
 # hint garbled ("ALICE, DIGITI.", "ALICE, D'AMO.", "ALICE, DELİK." (Turkish for "hole")), and since it began with
 # ALICE the assistant kept waking itself up (voice.log, dozens of times on the night of Oct 24). strip_wake already
 # recognizes the other spellings of the name.
-PROMPT = "DCS, F-16, Unity, War Thunder, bingo, waypoint, kneeboard."
+# Everyday names come first (#1548: "GPT" came out as "GPD"); the flight terms stay together at the end so an echo
+# of them ("War Thunder, bingo, waypoint, kneeboard.") is still a piece of the hint.
+PROMPT = "GPT, OpenAI, Claude, YouTube, DCS, F-16, Unity, War Thunder, bingo, waypoint, kneeboard."
 LEGACY_PROMPT = "Hey Alice. ALICE, DCS, F-16, Unity, War Thunder, bingo, waypoint, kneeboard."
 # "alice" stays in the list so that echoes of the old hint ("Hey Alice. ALICE, DCS, ...") are recognized too.
 _PROMPT_WORDS = set(re.findall(r"\w+", PROMPT.lower())) | {"alice"}
+
+
+# Names from everyday requests that Whisper misspells in Turkish speech ("GPT" -> "GPD", #1548). Scribe gets all of
+# them as keyterms; the Whisper hint (PROMPT) carries the most common few. The user adds their own with
+# [voice] stt_hints (Settings → Voice), such as a model name ("GPT-6.3 Astra").
+NAMES = ("GPT", "ChatGPT", "OpenAI", "Claude", "Anthropic", "Gemini", "YouTube", "Spotify", "GitHub", "Discord",
+         "Steam", "Windows", "Chrome", "Unity")
+HINTS_MAX = 50  # names in [voice] stt_hints
+HINT_MAX_CHARS = 50  # one name
+FILE_PROMPT_MAX = 600  # characters of the Whisper hint; Whisper keeps only the end of a long one
+
+
+def _unique(names) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for n in names:
+        n = " ".join(str(n).split())[:HINT_MAX_CHARS]
+        if n and n.lower() not in seen:
+            seen.add(n.lower())
+            out.append(n)
+    return out
+
+
+def user_hints(voice: dict) -> list[str]:
+    """[voice] stt_hints: a list, or one text with the names split by commas."""
+    raw = voice.get("stt_hints") or []
+    if isinstance(raw, str):
+        raw = raw.split(",")
+    if not isinstance(raw, (list, tuple)):
+        return []
+    return _unique(x for x in raw if isinstance(x, str))[:HINTS_MAX]
+
+
+def file_prompt(prompt: str, hints: list[str]) -> str:
+    """The hint for a recording from the app's mic: PROMPT plus the user's names. Whisper reads the end of a long
+    hint, so the user's names go last; names that don't fit are left out."""
+    known = {part.strip(" .").lower() for part in prompt.split(",")}
+    extra = [h for h in hints if h.lower() not in known]
+    if not extra:
+        return prompt
+    base = prompt.rstrip(" .")
+    while extra and len(base) + sum(len(h) + 2 for h in extra) + 1 > FILE_PROMPT_MAX:
+        extra.pop()
+    return f"{base}, {', '.join(extra)}." if extra else prompt
+
+
+_CHAT_GPT = re.compile(r"\bchat\s?-?\s?gp[dt]\b", re.I)
+_GPD_VERSION = re.compile(r"\bGPD(?=\s?-?\s?\d)", re.I)
+_OPENAI_GPD = re.compile(r"\b(open\s?ai\s+)GPD\b", re.I)
+
+
+def fix_names(text: str) -> str:
+    """Known mishearings of names: "GPD" is "GPT" before a version number or after "OpenAI", "Chat GPD" is
+    "ChatGPT" (#1548). A lone "GPD" is left alone: it may be meant."""
+    if "gp" not in text.lower():
+        return text
+    text = _CHAT_GPT.sub("ChatGPT", text)
+    text = _GPD_VERSION.sub("GPT", text)
+    return _OPENAI_GPD.sub(lambda m: m.group(1) + "GPT", text)
 
 
 def make_stt(cfg: Config) -> STTRouter:
@@ -572,20 +647,25 @@ def make_stt(cfg: Config) -> STTRouter:
     compute = str(v.get("gpu_compute", GPU_COMPUTE) or GPU_COMPUTE)
     engines: list[STT] = []
     eleven = os.environ.get(str(v.get("eleven_api_key_env", "ELEVENLABS_API_KEY")), "")
+
+    def hints() -> list[str]:
+        # Read on every call: Settings → Voice changes cfg.data in place, and the app's mic uses the new names at once.
+        return user_hints(cfg.data.get("voice", {}) or {})
+
     # Scribe is only the "second ear": sending every sentence to it used up ElevenLabs credits within minutes.
-    second = ElevenScribe(eleven, str(v.get("stt_eleven", "scribe_v2")), lang) if eleven and v.get("stt_eleven",
-                                                                                                    "scribe_v2") else None
+    scribe = str(v.get("stt_eleven", "scribe_v2") or "")
+    second = ElevenScribe(eleven, scribe, lang, hints=hints) if eleven and scribe else None
     for ref in v.get("stt", ["groq:whisper-large-v3-turbo", "local:large-v3-turbo"]):
         kind, _, model = ref.partition(":")
         if kind == "groq":
             env = cfg.data.get("providers", {}).get("groq", {}).get("api_key_env", "GROQ_API_KEY")
             key = os.environ.get(env, "")
             if key:
-                engines.append(GroqWhisper(key, model or "whisper-large-v3-turbo", lang, prompt=PROMPT))
+                engines.append(GroqWhisper(key, model or "whisper-large-v3-turbo", lang, prompt=PROMPT, hints=hints))
         elif kind == "local":
             engines.append(LocalWhisper(model or "large-v3-turbo", v.get("stt_cpu_model", "small"), lang,
                                         allow_gpu=lambda: core_policy().get("local_gpu", True) is not False,
-                                        prompt=PROMPT, compute=compute))
+                                        prompt=PROMPT, compute=compute, hints=hints))
     router = STTRouter(engines)
     router.second_ear = second
     gate_model = v.get("wake_local", "base")

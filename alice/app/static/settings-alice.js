@@ -426,6 +426,9 @@ SX_DRAW.voice = async () => {
     sxLine(_("Push-to-talk key"), _("Hold it and speak, without saying \"Hey Alice\""), sxHotkey(vals, "voice", "ptt_key", _("Push-to-talk key"), true)),
     sxLine(_("Go on without \"Hey Alice\""), _("After ALICE answers, you can go on talking for this many seconds"),
       sxOptions([["0", _("Off")], ["3", _("3 s")], ["5", _("5 s")]], String(vals["voice.follow_up"] ?? 5), (x) => sxSet("voice", "follow_up", Number(x), _("Go on without \"Hey Alice\"")), _("Go on without \"Hey Alice\""))),
+    // #1548: "GPT" came out as "GPD"; the app's mic uses a change at once, "Hey Alice" after a restart
+    sxLine(_("Names to spell right"), _("Names speech recognition gets wrong, separated by commas. GPT, OpenAI, Claude, YouTube and other common names are already known"),
+      sxNames(vals, "voice", "stt_hints", _("Names to spell right"), "GPT-6.3 Astra, Lumière"), { stack: true }),
     sxLine(_("Speech volume"), "", sxOptions(vol, volOf("volume", 1), (x) => sxSet("voice", "volume", Number(x), _("Speech volume")), _("Speech volume"))),
     sxLine(_("Alert volume"), _("Flight and game alerts (War Thunder, DCS)"),
       sxOptions(vol, volOf("alert_volume", 0.5), (x) => sxSet("voice", "alert_volume", Number(x), _("Alert volume")), _("Alert volume"))));
