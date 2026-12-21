@@ -20,6 +20,7 @@ from typing import Any, Callable
 
 from alice.i18n import _, speech_language, speech_language_name, speech_tag
 from alice.tools.base import ToolResult
+from alice.voice import on_screen
 from alice.voice.lang import correction, foreign, junk
 from alice.voice.listen import FOLLOW_MAX, ends_with_hush, is_yes
 from alice.voice.lang import not_for_me
@@ -64,10 +65,11 @@ user waiting in silence). If you get no result after 3-4 tries, stop calling too
 Always do web jobs in the user's open browser, in their open tabs; don't open a window from scratch.
 If they ask for something visible on the screen ("ekrandaki", "şu", "bu", "sağdaki", "açık olan": on screen, that,
 this, the one on the right, the open one), DON'T SEARCH for it again: click what is on the screen. Give clicking/typing
-on the screen to the reflex tool: target=browser in the browser, otherwise target=desktop (title=window name); write
-in goal what the user wants, with the name shown on screen (e.g. "ekrandaki Impossible şarkısına tıkla", "arama
-kutusuna X yaz ve ilk sonuca tıkla"). If reflex says "needs_help", finish it yourself with browser snapshot/click or
-ui_elements/ui_act; if you can't tell what is going on, look with computer action=screenshot.
+on the screen to the reflex tool with target=desktop, in every app and on every web page (it works on the window the
+user sees); write in goal what the user said, in their words, with every detail that says which one (e.g. "ekrandaki
+ikinci videoya tıkla", "ekrandaki Impossible şarkısına tıkla", "arama kutusuna X yaz ve ilk sonuca tıkla"). If reflex
+says several things fit, ask the user which one. If it says "needs_help", finish it yourself with ui_elements/ui_act;
+if you can't tell what is going on, look with computer action=screenshot.
 Don't treat sites differently: the same way on every site and app.
 The youtube tool is only for opening a new YouTube video that isn't on the screen, or seeking the open video.
 The browser tool connects to the user's browser (tabs, switch_tab; goto uses the open site's tab). If browser says it
@@ -1031,7 +1033,8 @@ class LiveSession:
                 if self.gated and any(chunk):
                     touch()  # the user is talking (don't close the window even if the transcript is late)
                 if self.gated:  # filtered frames: sound means speech, so silence after it is the end of the utterance
-                    pipe.voice(any(chunk))
+                    if pipe.voice(any(chunk)) is not None:
+                        self._prepare_screen(state["cur"])
                 buf += chunk
                 if len(buf) >= 3200:  # 100 ms
                     try:
@@ -1071,6 +1074,7 @@ class LiveSession:
             state["asked"], state["spoke"] = time.monotonic(), False
             self._new_turn()
             self._turn["user"] = first_text
+            self._prepare_screen(first_text)
             while not done.is_set() and not stop.is_set():
                 try:
                     fc = calls.get(timeout=0.3)
@@ -1581,9 +1585,29 @@ class LiveSession:
                 job["res"] = ToolResult(f"{type(e).__name__}: {e}", is_error=True)
             job["done"].set()
 
+    def _can_click(self) -> bool:
+        tools = getattr(self.agent, "tools", None)
+        return isinstance(tools, dict) and "reflex" in tools
+
+    def _prepare_screen(self, heard: str) -> None:
+        """The user finished asking for something on the screen: read it now, while the model is still deciding, on the
+        thread the tools run on. Once per request, and nothing is done with it but the reading."""
+        turn = getattr(self, "_turn", None)
+        if turn is None or turn.get("prepared") or not self._can_click() or not on_screen.on_screen_request(heard):
+            return
+        turn["prepared"] = True
+        ctx = getattr(self.agent, "ctx", None)
+        q = getattr(self, "_tools_q", None)
+        if q is None:
+            q = queue.Queue()
+            self._tools_q = q
+            threading.Thread(target=self._tool_worker, args=(q,), daemon=True, name="alice-live-tools").start()
+        q.put({"fn": lambda: on_screen.prepare(ctx), "done": threading.Event()})
+
     def _new_turn(self) -> None:
         """The user said something new: tool counter, repeat check and external-content contamination are reset."""
-        self._turn = {"n": 0, "last": None, "seen": {}, "ok": 0, "errors": [], "calls": 0, "fails": {}}
+        self._turn = {"n": 0, "last": None, "seen": {}, "ok": 0, "errors": [], "calls": 0, "fails": {},
+                      "at": time.monotonic()}
         from alice import guard
 
         guard.clear(getattr(self.agent, "ctx", None))
@@ -1652,14 +1676,22 @@ class LiveSession:
             self.log(f"live target window did not match: {wrong[:160]}")
             self._reply(ws, fc, wrong)
             return
-        if fc.get("name") in self.BACKGROUND:
+        called = time.monotonic()
+        run_name, run_args = str(fc.get("name") or ""), fc.get("args") or {}
+        if not turn.get("rerouted") and self._can_click():
+            swap = on_screen.reroute(run_name, run_args, user)
+            if swap is not None:  # once per request: if the click finds nothing, the model's own way is not blocked
+                turn["rerouted"] = True
+                self.log(f"live: asked to click something on the screen, {run_name} not run; reflex: {swap['goal'][:120]}")
+                run_name, run_args = "reflex", swap
+        if run_name in self.BACKGROUND:
             self._run_background(ws, fc)
             return
-        if fc.get("name") == "think":
+        if run_name == "think":
             self._run_think(ws, fc)
             return
         call = {"id": fc.get("id") or fc.get("name"), "type": "function",
-                "function": {"name": fc.get("name", ""), "arguments": json.dumps(fc.get("args") or {})}}
+                "function": {"name": run_name, "arguments": json.dumps(run_args)}}
         if fc.get("name") == "task_control":  # immediate: the tool thread may be busy with a step of the task
             try:
                 res = self.agent._execute_calls([call])[0]
@@ -1704,7 +1736,10 @@ class LiveSession:
         if res is None:  # hung: the timeout reply was sent, the conversation continues with the next request
             return
         text = res.text[:6000]
-        name = fc.get("name", "")
+        name = run_name
+        if name == "reflex" and (line := on_screen.record(getattr(self.agent, "ctx", None), turn.get("at"), called,
+                                                          getattr(self, "model", ""))):
+            self.log(f"live {line}")
         # Every result goes to the log: it used to record only 4 tools (37 results for 361 calls), so replies
         # based on flight/window/command results could not be verified.
         self.log(f"live tool result {name} [{fc.get('id') or '-'}] {'error' if res.is_error else 'ok'}: "

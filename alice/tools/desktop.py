@@ -596,9 +596,60 @@ def active_title() -> str:
         return ""
 
 
+def browser_tabs(title: str) -> list[tuple[str, Any]]:
+    """The tabs of the browser window `title`: (name, element), read from its accessibility tree in one query. Empty
+    where it can't be read."""
+    if not IS_WIN:
+        return []
+    try:
+        win = _foreground_uia(title)
+        docs = [d.element_info.rectangle for d in win.descendants(control_type="Document")]
+        out = []
+        for el in win.descendants(control_type="TabItem"):
+            r = el.element_info.rectangle
+            inside = any(d.left <= r.left and d.top <= r.top and r.right <= d.right and r.bottom <= d.bottom for d in docs)
+            name = (el.element_info.name or "").strip()
+            if name and not inside:  # a tab list of the page itself is not the browser's
+                out.append((name, el))
+        return out
+    except Exception:  # noqa: BLE001 - no pywinauto, a browser without the tree: the caller goes through the tabs
+        return []
+
+
+TAB_SHOWN = 0.6  # s: how long a selected tab may take to become the window's title
+
+
+def _pick_tab(want: str, start: str, tabs: list[tuple[str, Any]]) -> tuple[bool, str | None]:
+    """(is the list to be trusted, the title of the tab switched to). It is trusted when it has the tab in front."""
+    front = fold(start)
+    if not any(len(name) >= 3 and fold(name)[:12] in front for name, _el in tabs):
+        return False, None
+    hit = next((el for name, el in tabs if want in fold(name)), None)
+    if hit is None:
+        return True, None
+    try:
+        hit.select()
+    except Exception:  # noqa: BLE001 - some browsers' tabs have no selection pattern
+        try:
+            hit.click_input()
+        except Exception:  # noqa: BLE001
+            return False, None
+    end = time.monotonic() + TAB_SHOWN
+    while time.monotonic() < end:
+        cur = active_title()
+        if want in fold(cur):
+            return True, cur
+        time.sleep(0.03)
+    return False, None
+
+
 def switch_tab(want: str, title: str | None = None, max_tabs: int = 40) -> str | None:
-    """Switch to the tab whose title contains `want` in the user's open browser (cycling with Ctrl+Tab).
-    Returns the tab title if found, otherwise None (and it goes back to the tab it started on)."""
+    """Switch to the tab whose title contains `want` in the user's open browser. Returns the tab title if found,
+    otherwise None (and the tab in front stays there).
+
+    The browser's own tab list says at once whether there is such a tab and selects it. Going through the tabs with
+    Ctrl+Tab, 0.12 s each and every page flashing by, is only for browsers whose list can't be read: with 30 open tabs
+    a site that wasn't open cost 3.6 s before it was opened."""
     from alice.tools.computer import press_keys
 
     want = fold(want.strip())
@@ -609,6 +660,9 @@ def switch_tab(want: str, title: str | None = None, max_tabs: int = 40) -> str |
     start = active_title()
     if want in fold(start):
         return start
+    known, found = _pick_tab(want, start, browser_tabs(title or browser_window_title()))
+    if known:
+        return found
     for _ in range(max_tabs):
         press_keys("ctrl+tab")
         time.sleep(0.12)
@@ -766,6 +820,8 @@ def collect_ui_elements(ctx: ToolContext, title: str | None = None, limit: int =
             items.append({
                 "id": idx, "role": ctype, "name": name[:80], "value": str(value)[:80],
                 "auto_id": (info.automation_id or "")[:40],
+                # What a cut name hides: the length and the views of a video stand at the end of its name.
+                "full": name[:240] if len(name) > 80 else "",
                 "enabled": el.is_enabled(),
                 "center": ((r.left + r.right) // 2, (r.top + r.bottom) // 2),
                 "rect": (r.left, r.top, r.right, r.bottom),
@@ -972,8 +1028,9 @@ class Windows(Tool):
                    "- To find out whether a program is installed, or its exe path, use find; don't search with glob "
                    "or the shell.\n"
                    "- Work in an open window: find it with list, bring it forward with focus, then ui_elements/ui_act.\n"
-                   "- To read/click on a web page use the browser tool first. Use navigate and switch_tab when "
-                   "browser says it can't connect, or just to open a site/search.")
+                   "- To click something the user sees in their own browser use reflex target=desktop; to read or work "
+                   "on a web page for them use the browser tool first. Use navigate and switch_tab when browser "
+                   "says it can't connect, or just to open a site/search.")
     parameters = obj({
         "action": {"type": "string", "enum": ["list", "focus", "minimize", "maximize", "restore", "close", "open", "find",
                                               "navigate", "switch_tab"],

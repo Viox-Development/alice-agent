@@ -343,7 +343,7 @@ def test_screen_agent_says_done_when_the_screen_really_changed():
 def test_screen_agent_same_ignored_click_twice_needs_help_with_the_verdict():
     app = SilentApp()
     steps = [{"action": "click", "item": "Tara"}, {"action": "click", "item": "Tara"}, {"done": 0.95}]
-    res = ScreenAgent(app, Brain(steps), settle=0).run("Tara'e bas")
+    res = ScreenAgent(app, Brain(steps), settle=0).run("aramayı başlat, sonuçlara bak")
     assert res.status == "needs_help", res.reason
     assert "didn't change the screen twice" in res.reason and "(unverified: the screen did not change" in res.reason
     assert app.acts == [("click", "Tara", ""), ("click", "Tara", "")]

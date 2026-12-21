@@ -21,12 +21,14 @@ from typing import Any, Callable
 
 from alice.i18n import speech_language
 from alice.tools.base import ToolResult
+from alice.voice import on_screen
 from alice.voice.live import AudioOut, LiveError, LiveUI, ProxyDown, sanitize_schema
 
 REALTIME_PROMPT = """# Live voice conversation
 You are talking with the user live, by voice. ALWAYS SPEAK {language}: natural, warm and short (usually 1-2 sentences).
 {pronunciation}Don't read out lists, code, long paths or numbers; if needed, say you put it on the screen.
-Do one-step jobs (play music/video, open something on YouTube, open an app or a site, volume, reminder, timer,
+{on_screen}
+Do one-step jobs (play music, open a video that is NOT on the screen with YouTube, open an app or a site, volume, reminder, timer,
 pressing a key in a game or app) right away with the relevant tool; don't call `think` for these, it is far too slow.
 "Open the game and press X" is two quick steps: `windows` open, then `press_key`. No `think`.
 When information, an explanation, a plan, code, a calculation, something current or a multi-step job is asked for,
@@ -61,6 +63,7 @@ def realtime_prompt(language: str) -> str:
     from alice.i18n import LANGUAGE_NAMES
 
     return (REALTIME_PROMPT.replace("{pronunciation}", PRONUNCIATION_TR if language == "tr" else "")
+            .replace("{on_screen}", on_screen.RULE)
             .replace("{language}", LANGUAGE_NAMES.get(language, language)))
 
 THINK_TOOL = {
@@ -240,6 +243,7 @@ class RealtimeSession:
         self._ws = None
         self._stop = None
         self._tools_q: queue.Queue | None = None
+        self._new_words()
         self._pre: dict[str, Any] = {}
         self._pre_lock = threading.Lock()
         self._proxy = self._read_proxy()
@@ -344,6 +348,10 @@ class RealtimeSession:
         if self.allowed_tools is None or "press_key" in self.allowed_tools or "windows" in self.allowed_tools:
             out.append(KEY_TOOL)
         tools = getattr(self.agent, "tools", None)
+        if self._can_click() and self.allowed_tools is not None and "reflex" not in self.allowed_tools:
+            # Not part of live_realtime_tools: a config.toml written before this tool keeps its old list, and without a
+            # way to click, "click the video on the screen" becomes a YouTube search.
+            out.append(on_screen.TOOL)
         if isinstance(tools, dict):
             raw = [t.spec() for name, t in tools.items() if not name.startswith("mcp__") and name != "load_tools"
                    and (self.allowed_tools is None or name in self.allowed_tools)]
@@ -363,6 +371,10 @@ class RealtimeSession:
                 item["parameters"] = params
             out.append(item)
         return out
+
+    def _can_click(self) -> bool:
+        tools = getattr(self.agent, "tools", None)
+        return isinstance(tools, dict) and "reflex" in tools
 
     def _session_config(self) -> dict[str, Any]:
         session: dict[str, Any] = {
@@ -567,10 +579,16 @@ class RealtimeSession:
                 send({"type": "session.update", "session": {"type": "realtime", "audio": {"input": {
                     "turn_detection": {**td, "create_response": False}}}}})
             if first_text:
+                self._new_words(ended if isinstance(ended, (int, float)) and ended > 0 else t0)
+                self._turn["words"] = first_text
+                self._turn["heard"].set()
+                if on_screen.on_screen_request(first_text):
+                    self._prepare_screen()
                 say_text(first_text)
                 pending_audio = b""
             else:
                 pending_audio = resample_16_to_24(first_audio)
+                self._new_words(ended if isinstance(ended, (int, float)) and ended > 0 else t0)
                 if pending_audio:
                     # Local VAD already decided the sentence ended. Server VAD counts silence in audio time, so
                     # sending it right away saves the real-time wait for silence_duration_ms (~0.6 s of the 1.75 s
@@ -696,6 +714,12 @@ class RealtimeSession:
                 elif kind == "conversation.item.input_audio_transcription.completed":
                     text = str(ev.get("transcript") or "").strip()
                     item = str(ev.get("item_id") or "")
+                    turn = self._turn
+                    if not (item and turn.get("item") and item != turn["item"]):  # else: the sentence before, late
+                        turn["words"] = text
+                        turn["heard"].set()
+                        if text and on_screen.on_screen_request(text):
+                            self._prepare_screen()
                     if text:
                         ui.heard(text + " ")
                         self.log(f"realtime transcript: {text[:160]}")
@@ -757,10 +781,19 @@ class RealtimeSession:
                         # Echo protection off (headset, the phone's echo canceller): the server cancels the answer
                         # but audio that already arrived kept playing; go quiet as soon as the user speaks.
                         out.clear()
+                    if self._turn["words"] or state["answered"] or self._turn["ended"] is None:
+                        self._new_words()  # else: the first sentence, sent at once; when it ended is already known
+                    self._turn["item"] = str(ev.get("item_id") or "")
                     pipe.speech_start()  # the screen is read while the user talks
                     touch()
                 elif kind == "input_audio_buffer.speech_stopped":
                     self.prepared = pipe.endpoint()  # "thinking" now, before the model's first word
+                    if self._turn["ended"] is None:
+                        self._turn["ended"] = time.monotonic() - self.silence_ms / 1000  # the server waits that long
+                elif kind == "response.output_item.added":
+                    item_added = ev.get("item")
+                    if isinstance(item_added, dict) and item_added.get("name") == "on_screen":
+                        self._prepare_screen()  # its arguments are still being written
                 elif kind in ("response.function_call_arguments.done",):
                     args = str(ev.get("arguments") or "{}")
                     state["tools"].append(f"{ev.get('name') or '?'}({args[:120]})")
@@ -949,17 +982,81 @@ class RealtimeSession:
                 except Exception:  # noqa: BLE001
                     pass
 
-    def _run_tool(self, call: dict[str, Any]) -> ToolResult:
-        if call.get("function", {}).get("name") == "think":
-            return self._think(str(call["function"].get("arguments") or "{}"))
-        if call.get("function", {}).get("name") == "press_key":
-            return self._press_key(str(call["function"].get("arguments") or "{}"))
-        if self._tools_q is None:
-            q: queue.Queue = queue.Queue()
+    WORDS_WAIT = 0.6  # s: how long a call that may be the wrong one waits for the transcript of what was said
+
+    def _new_words(self, ended: float | None = None) -> None:
+        """A new utterance: what was said is not known yet. ended: when the user stopped talking."""
+        self._turn: dict[str, Any] = {"words": "", "heard": threading.Event(), "ended": ended}
+
+    def _tool_queue(self) -> queue.Queue:
+        q = self._tools_q
+        if q is None:
+            q = queue.Queue()
             self._tools_q = q
             threading.Thread(target=self._tool_worker, args=(q,), daemon=True, name="alice-live-rt-tools").start()
+        return q
+
+    def _prepare_screen(self) -> None:
+        """The user has asked for something on the screen: read it now, on the tool thread, while the model is still
+        writing the call. Once per utterance; nothing is done with it but the reading."""
+        turn = self._turn
+        if turn.get("prepared") or not self._can_click():
+            return
+        turn["prepared"] = True
+        ctx = getattr(self.agent, "ctx", None)
+        self._tool_queue().put({"fn": lambda: on_screen.prepare(ctx), "done": threading.Event()})
+
+    def _instead(self, name: str, raw: str) -> dict[str, Any] | None:
+        """The screen click to make instead of this call, when what the user said asks for one (see on_screen.reroute).
+        The transcript of the sentence can arrive a moment after the call."""
+        turn = self._turn
+        if name not in on_screen.WRONG_TOOLS | {"reflex"} or turn.get("rerouted") or not self._can_click():
+            return None
+        if self.transcribe and turn.get("ended") is not None:
+            turn["heard"].wait(self.WORDS_WAIT)
+        try:
+            args = json.loads(raw or "{}")
+        except ValueError:
+            args = {}
+        swap = on_screen.reroute(name, args if isinstance(args, dict) else {}, turn["words"])
+        if swap is not None:
+            turn["rerouted"] = True  # once: if the click finds nothing, the model's own way is not blocked
+            self.log(f"realtime: asked to click something on the screen, {name} not run; on_screen: {swap['goal'][:120]}")
+        return swap
+
+    def _on_screen(self, raw: str) -> dict[str, Any] | ToolResult:
+        try:
+            args = json.loads(raw or "{}")
+            goal = " ".join(str(args.get("goal") or "").split()) if isinstance(args, dict) else ""
+        except ValueError:
+            goal = ""
+        if not goal:
+            return ToolResult("on_screen: goal is empty; put what the user asked for in it", is_error=True)
+        return on_screen.reflex_args(goal, str(args.get("text") or ""))
+
+    def _run_tool(self, call: dict[str, Any]) -> ToolResult:
+        called = time.monotonic()
+        name = str(call.get("function", {}).get("name") or "")
+        raw = str(call.get("function", {}).get("arguments") or "{}")
+        screen: Any = self._on_screen(raw) if name == "on_screen" else self._instead(name, raw)
+        if isinstance(screen, ToolResult):
+            return screen
+        if screen is not None:
+            call = {**call, "function": {"name": "reflex", "arguments": json.dumps(screen, ensure_ascii=False)}}
+        elif name == "think":
+            return self._think(raw)
+        elif name == "press_key":
+            return self._press_key(raw)
         job: dict[str, Any] = {"call": call, "done": threading.Event()}
-        self._tools_q.put(job)
+        self._tool_queue().put(job)
+        res = self._wait_tool(job, call)
+        if screen is not None:
+            line = on_screen.record(getattr(self.agent, "ctx", None), self._turn.get("ended"), called, self.model)
+            if line:
+                self.log(f"realtime {line}")
+        return res
+
+    def _wait_tool(self, job: dict[str, Any], call: dict[str, Any]) -> ToolResult:
         if not job["done"].wait(self.TOOL_TIMEOUT):
             self.log(f"realtime tool stuck: {call['function']['name']}")
             return ToolResult(f"{call['function']['name']} did not finish within {self.TOOL_TIMEOUT:.0f} s", is_error=True)
@@ -1106,8 +1203,12 @@ class RealtimeSession:
             pass
         while True:
             job = q.get()
-            call = job["call"]
             try:
+                if "fn" in job:
+                    job["res"] = job["fn"]()
+                    job["done"].set()
+                    continue
+                call = job["call"]
                 self.agent._enable_groups_for(tool_names=(call["function"]["name"],))
                 job["res"] = self.agent._execute_calls([call])[0]
             except Exception as e:  # noqa: BLE001

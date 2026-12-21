@@ -703,7 +703,7 @@ def test_irreversible_button_needs_confirmation():
 def test_candidate_that_did_nothing_is_not_picked_again():
     obs = Panel()
     brain = ProbBrain([{"probs": {"i1": 0.7, "i2": 0.3}}, {"probs": {"i1": 0.7, "i2": 0.3}}, {"done": 0.95}])
-    res = ScreenAgent(obs, brain, settle=0).run("ayarları aç")
+    res = ScreenAgent(obs, brain, settle=0).run("tercihleri aç")
     assert obs.acts == [("click", "Kaydet"), ("click", "Ayarlar")] and res.status in ("done", "clicked")
     assert brain.calls[1][0]["tried_here_without_effect"] == ["Button 'Kaydet' (bottom-left)"]  # the code's ground truth
 
@@ -711,7 +711,7 @@ def test_candidate_that_did_nothing_is_not_picked_again():
 def test_second_look_when_unsure():
     obs = Panel()
     brain = ProbBrain([{"probs": {"i1": 0.45, "i2": 0.4, "i3": 0.15}}, {"done": 0.95}], second="i2")
-    ScreenAgent(obs, brain, settle=0).run("ayarları aç")
+    ScreenAgent(obs, brain, settle=0).run("tercihleri aç")
     second = [q for _, q in brain.calls if set(q) == {"item"}]
     assert len(second) == 1 and set(second[0]["item"].criteria) == {"i1", "i2", "i3"}  # the top candidates
     assert obs.acts == [("click", "Ayarlar")]  # average of the two looks
@@ -720,7 +720,7 @@ def test_second_look_when_unsure():
 def test_stuck_agent_consults_and_continues_without_the_main_model():
     obs = Panel()
     brain = ProbBrain([{"action": "click", "probs": {"i1": 1.0}}, {"action": "click", "probs": {"i1": 1.0}},
-                       {"probs": {"i2": 1.0}}, {"done": 0.95}, {"done": 0.95}])
+                       {"done": 0.95}])  # the advice names the button: it is clicked without asking the engine
     asked = []
     agent = ScreenAgent(obs, brain, settle=0)
     agent.consult = lambda situation: asked.append(situation) or {"next": "Click the Ayarlar button"}
@@ -875,7 +875,7 @@ def test_clear_item_with_unsure_click_is_clicked():
     obs = Panel()
     brain = KindSplitBrain([{"probs": {"i2": 0.95, "i1": 0.05}}, {"done": 0.95}])
     brain.kind, brain.kind_conf = "click", 0.35
-    res = ScreenAgent(obs, brain, settle=0).run("ayarları aç")
+    res = ScreenAgent(obs, brain, settle=0).run("tercihleri aç")
     assert obs.acts == [("click", "Ayarlar")] and res.status in ("done", "clicked")
     for kind, conf, probs in (("click", 0.35, {"i2": 0.6, "i1": 0.4}),  # the item is unsure too
                               ("scroll_down", 0.36, {"i2": 0.95, "i1": 0.05}),  # the most likely kind is not click
@@ -883,7 +883,7 @@ def test_clear_item_with_unsure_click_is_clicked():
         obs = Panel()
         brain = KindSplitBrain([{"probs": probs}])
         brain.kind, brain.kind_conf = kind, conf
-        assert ScreenAgent(obs, brain, settle=0).run("ayarları aç").status == "needs_help" and obs.acts == []
+        assert ScreenAgent(obs, brain, settle=0).run("tercihleri aç").status == "needs_help" and obs.acts == []
 
 
 def test_missing_target_window_stops_instead_of_using_the_foreground_one(monkeypatch):

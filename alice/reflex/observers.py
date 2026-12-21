@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from alice.reflex.diff_capture import Diff, TileCache, reread_regions
-from alice.reflex.perceive import (Item, Screen, build_items, changed_regions, mark_fresh, ocr_available, ocr_changed,
+from alice.reflex.perceive import (MAX_ITEMS, Item, Screen, build_items, changed_regions, mark_fresh, ocr_available, ocr_changed,
                                    ocr_image)
 from alice.i18n import _
 from alice.tools.base import ToolContext, ToolError
@@ -126,6 +126,113 @@ def foreground_title() -> str:
     buf = ctypes.create_unicode_buffer(512)
     ctypes.windll.user32.GetWindowTextW(ctypes.windll.user32.GetForegroundWindow(), buf, 512)
     return buf.value
+
+
+BAR_TITLE = "ALICE Live"  # the bar's window (alice/app/live.py): never what the user means by "the screen"
+SEEN_MIN = 0.4  # a window counts as one the user can see when at least this share of it is not covered
+LOOK_MAX = 3  # other windows looked at for one click
+ALL_ITEMS = 1000  # what the rules of target.py may look through; the decision engine gets the first MAX_ITEMS
+
+
+def _top_windows() -> list[Any]:
+    """The system's windows, front to back, without the ones that are only there in name: Windows keeps suspended Store
+    apps "visible" (cloaked), and overlays that let clicks through (a graphics card's, ALICE's HUD) cover the whole
+    screen without hiding anything."""
+    from alice.safety.privacy import WindowInfo, visible_windows
+
+    if sys.platform != "win32":
+        return visible_windows(fresh=True) or []
+    import ctypes
+    import ctypes.wintypes as wintypes
+
+    u32, dwm = ctypes.windll.user32, ctypes.windll.dwmapi  # type: ignore[attr-defined]
+    fg = u32.GetForegroundWindow()
+    out: list[Any] = []
+
+    def each(h: int, _lparam: int) -> bool:
+        if not u32.IsWindowVisible(h) or u32.IsIconic(h):
+            return True
+        if u32.GetWindowLongW(h, -20) & (0x20 | 0x80 | 0x08000000):  # WS_EX_TRANSPARENT, _TOOLWINDOW, _NOACTIVATE
+            return True
+        cloaked = wintypes.DWORD()
+        dwm.DwmGetWindowAttribute(wintypes.HWND(h), 14, ctypes.byref(cloaked), 4)  # DWMWA_CLOAKED
+        r = wintypes.RECT()
+        if cloaked.value or not u32.GetWindowRect(h, ctypes.byref(r)):
+            return True
+        buf = ctypes.create_unicode_buffer(256)
+        u32.GetWindowTextW(h, buf, 256)
+        out.append(WindowInfo(buf.value, "", (r.left, r.top, r.right, r.bottom), h == fg))
+        return True
+
+    u32.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(each), 0)
+    return out
+
+
+def _bar_in_front() -> bool:
+    try:
+        return foreground_title().strip() == BAR_TITLE
+    except Exception:  # noqa: BLE001 - an unreadable title is not the bar's
+        return False
+
+
+def user_windows(windows: list[Any] | None = None) -> list[Any]:
+    """The windows the user can see, front to back, without ALICE's own: a video on the second monitor is "on the
+    screen" too, though another window has the focus. Empty where the system gives no ordered list."""
+    if windows is None:
+        if sys.platform not in ("win32", "darwin"):
+            return []
+        try:
+            windows = _top_windows()
+        except Exception:  # noqa: BLE001 - no list: only the window in front is looked at
+            return []
+    above: list[tuple[int, int, int, int]] = []
+    out = []
+    for w in windows:
+        title = (w.title or "").strip()
+        if w.rect is None:
+            continue
+        left, top, right, bottom = w.rect
+        if not title or title in ("Program Manager", BAR_TITLE):
+            # The desktop itself, the bar and nameless overlays (the HUD covers the screen and hides nothing).
+            continue
+        points = [(left + (right - left) * (2 * x + 1) / 12, top + (bottom - top) * (2 * y + 1) / 12)
+                  for x in range(6) for y in range(6)]
+        free = sum(not any(a[0] <= px < a[2] and a[1] <= py < a[3] for a in above) for px, py in points)
+        above.append(w.rect)
+        if title != "ALICE" and right - left >= 200 and bottom - top >= 150 and free >= SEEN_MIN * len(points):
+            out.append(w)
+    return out
+
+
+def look_elsewhere(ctx: ToolContext, spec: Any, goal: str, skip: str = "", windows: list[Any] | None = None,
+                   observe: Any = None) -> Any:
+    """The one-click target in another window the user can see: (observer, screen, match), or None. The windows are
+    only read, none is brought to the front; the elements of the window in front stay the ones ALICE can act on when
+    nothing is found."""
+    from alice.reflex.target import norm, resolve
+
+    seen = [w for w in user_windows(windows) if w.title != skip]
+    if spec.place:  # "YouTube'daki": the window that says so first
+        seen.sort(key=lambda w: not any(p in norm(w.title) for p in spec.place))
+    state = getattr(ctx, "state", None)
+    keys = ("ui_elems", "ui_items", "ui_window")
+    kept = {k: state[k] for k in keys if k in state} if isinstance(state, dict) else {}
+    for w in seen[:LOOK_MAX]:
+        try:
+            obs = (observe or DesktopObserver)(ctx, w.title, goal)
+            obs.quiet = True
+            scr = obs.screen(goal)
+        except Exception:  # noqa: BLE001 - a window that closed or can't be read is not where the target is
+            continue
+        match = resolve(spec, scr, obs.pointer())
+        if match.status != "none":
+            obs.quiet = False
+            return obs, scr, match
+    if isinstance(state, dict):
+        for k in keys:
+            state.pop(k, None)
+        state.update(kept)
+    return None
 
 
 def is_window_chrome(role: str, name: str, goal: str = "", title: str = "") -> bool:
@@ -430,6 +537,9 @@ class BrowserObserver:
 class DesktopObserver:
     kind = "desktop"
     hold_seconds = HOLD_SECONDS
+    quiet = False  # only look: never bring the window to the front or move the mouse
+    warm = False  # the last screen() handed over a read made a moment earlier (see prepare)
+    _ready: tuple[float, Any, Any] | None = None
 
     def __init__(self, ctx: ToolContext, window_title: str | None = None, goal: str = "",
                  echoes: tuple[str, ...] = (), diff: bool = False):
@@ -460,6 +570,11 @@ class DesktopObserver:
         self._ui_cache: tuple[int, str, list[dict[str, Any]]] | None = None
         self._acted = True
         self.last_diff: Diff | None = None
+        if not (window_title or "").strip() and _bar_in_front():
+            # The user just spoke to the bar, so it has the focus: the screen they mean is the window behind it.
+            behind = next(iter(user_windows()), None)
+            if behind is not None:
+                window_title = self.title = behind.title
         if not (window_title or "").strip() and goal and "alice" not in goal.lower() \
                 and foreground_title().strip() == "ALICE":
             # The foreground window is ALICE's own chat: "open Notepad, press Ctrl+S" was pressing Escape and Ctrl+S
@@ -475,16 +590,44 @@ class DesktopObserver:
                                 f"'{foreground_title()}'; give title='{other}'")
         self._rect: tuple[int, int, int, int] | None = None  # position on screen of the last screenshot
 
+    def prepare(self) -> None:
+        """Read the window now, for a screen() that comes within READY_FOR seconds: a live conversation knows that the
+        user asked for something on the screen before its model has written the tool call."""
+        read = self._read()
+        self._ready = (time.monotonic(), read, foreground_title())
+
+    READY_FOR = 4.0  # s: an older read is not used
+
+    @property
+    def ready(self) -> bool:
+        """Is there a read that screen() can still use (made a moment ago, the same window in front)?"""
+        r = self._ready
+        return r is not None and time.monotonic() - r[0] <= self.READY_FOR and r[2] == foreground_title()
+
     def screen(self, goal: str = "") -> Screen:
         """The window's accessibility items + on-screen text (OCR), with positions as fractions of the window."""
+        self.goal = goal or self.goal
+        self.warm = self.ready
+        kept, self._ready = self._ready, None
+        title, ax, lines, img, regions = kept[1] if self.warm and kept is not None else self._read()
+        # A game window has no chat, so repeated text is not an echo: it is the target itself (a button).
+        every = build_items(ax, lines, self.goal, limit=ALL_ITEMS, echoes=self.echoes, drop_echo=not self.diff)
+        items = every[:MAX_ITEMS]
+        if self.diff:
+            self._prev_img, self._prev_lines = img, lines
+            self._seen = mark_fresh(items, self._seen)
+            self.changed = regions
+        return Screen(title, "desktop", items, focused=focused_control(), image=img, rest=every[MAX_ITEMS:])
+
+    def _read(self) -> tuple[str, list[Item], list[tuple[str, tuple[float, float, float, float]]], Any, Any]:
+        """Window title, accessibility items, OCR lines, picture and changed regions (game session)."""
         from alice.tools.desktop import WindowNotFound, collect_ui_elements, focus_window
 
-        self.goal = goal or self.goal
         from alice.modes.policy import current_mode
 
         # Guide mode and a dry run never bring a window to the front on their own: reading the screen must not steal
         # the focus.
-        if self.title and current_mode(getattr(self, "ctx", None)) not in ("guide", "dry_run"):
+        if self.title and not self.quiet and current_mode(getattr(self, "ctx", None)) not in ("guide", "dry_run"):
             try:
                 focus_window(self.title)  # the image is taken from the foreground window
             except WindowNotFound:
@@ -496,7 +639,7 @@ class DesktopObserver:
         img = self.snapshot(self._target_hwnd())
         # Guide mode and a dry run send no input at all, not even the move that takes a parked mouse out of its
         # corner (#1368: a guide reads the screen for minutes while the user works).
-        if not self._unparked and self._rect is not None and \
+        if not self._unparked and not self.quiet and self._rect is not None and \
                 current_mode(getattr(self, "ctx", None)) not in ("guide", "dry_run"):
             self._unparked = True
             try:
@@ -542,7 +685,7 @@ class DesktopObserver:
                 # whole window; a click lands in the middle of the window, and typing goes to an unclear place.
                 continue
             ax.append(Item("", "ax", i["role"], i["name"] or i["auto_id"], self._frac(i.get("rect")), i["value"],
-                           i["role"] in EDITABLE_ROLES, ref=i["id"]))
+                           i["role"] in EDITABLE_ROLES, ref=i["id"], full=str(i.get("full") or "")))
         lines: list[tuple[str, tuple[float, float, float, float]]] = []
         regions = changed_regions(self._prev_img, img) if self.diff else None
         if img is not None and ocr_available()[0]:
@@ -557,13 +700,26 @@ class DesktopObserver:
             except Exception:  # noqa: BLE001 - if OCR fails, continue with the tree
                 tiles.reset()  # a failed read must not be reused as the cached lines
                 lines = []
-        # A game window has no chat, so repeated text is not an echo: it is the target itself (a button).
-        items = build_items(ax, lines, self.goal, echoes=self.echoes, drop_echo=not self.diff)
-        if self.diff:
-            self._prev_img, self._prev_lines = img, lines
-            self._seen = mark_fresh(items, self._seen)
-            self.changed = regions
-        return Screen(title, "desktop", items, focused=focused_control(), image=img)
+        return title, ax, lines, img, regions
+
+    def picture(self) -> Any:
+        """The window's picture alone, to see whether an action changed something."""
+        rect = self._rect
+        img = self.snapshot(self._target_hwnd())
+        return img if self._rect == rect else None  # moved or resized: the pictures can't be compared
+
+    def pointer(self) -> tuple[float, float] | None:
+        """Where the mouse is, as fractions of the window; None outside it."""
+        if self._rect is None:
+            return None
+        from alice.tools.computer import mouse_position
+
+        at = mouse_position()
+        if at is None:
+            return None
+        left, top, w, h = self._rect
+        x, y = (at[0] - left) / w, (at[1] - top) / h
+        return (x, y) if 0 <= x <= 1 and 0 <= y <= 1 else None
 
     # ------------------------------------------------------------------ epoch guard (#1363)
     def _guard_probe(self) -> Any:

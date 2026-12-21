@@ -81,6 +81,22 @@ def _pyautogui():
     return pyautogui
 
 
+def mouse_position() -> tuple[int, int] | None:
+    """Where the pointer is on the screen (physical pixels, as the screenshots); None when it can't be read."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+            import ctypes.wintypes as wintypes
+
+            _dpi_aware()
+            p = wintypes.POINT()
+            return (int(p.x), int(p.y)) if ctypes.windll.user32.GetCursorPos(ctypes.byref(p)) else None
+        x, y = _pyautogui().position()
+        return int(x), int(y)
+    except Exception:  # noqa: BLE001 - no display, no pyautogui: the pointer says nothing
+        return None
+
+
 def _unpark_mouse(x: int, y: int) -> bool:
     """If the mouse is parked in an emergency-stop corner when a task starts, move it to (x, y); return True
     if it did. This is not a "stop" request: in the general exam the mouse sat in a corner, so no key could

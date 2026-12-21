@@ -21,8 +21,10 @@ Generating text is not Jev's job: the text to write comes from `inputs` or from 
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
+import threading
 import time
 from typing import Any, Callable
 
@@ -36,6 +38,7 @@ from alice.reflex.perceive import (Item, Screen, changed_crops, changed_places, 
                                    screen_changes)
 from alice.reflex.recovery import FailureKind, RecoveryLadder, classify, stuck_report
 from alice.reflex.router import ActionRouter, DecisionCache, decision_cache
+from alice.reflex.target import Match, Spec, parse, resolve, which
 from alice.telemetry.clocks import SixClocksTracker, estimate_text_tokens, exception_status
 
 SCREEN_REF = "alice-screen-9d2f4b71"
@@ -90,6 +93,7 @@ RISKY_RX = IRREVERSIBLE_RX  # buttons that may be irreversible: the safety gate'
 MISSING_MIN = 0.7
 VISIBLE_MIN = 0.7
 ZOOM_MIN = 0.4
+CLICK_SURE = 0.45  # a one-click request: below this, with a close second, the user is asked instead
 KIND_MIN = 0.4  # if less sure than this about the action kind, leave it to the brain
 ITEM_CLEAR = 0.9  # ...but if the item is this clear and the most likely kind is a click, click
 KIND_FLOOR = 0.3  # (a click must be at least this likely)
@@ -178,7 +182,7 @@ def _trace_status(res: ReflexResult) -> str:
         return "verified"
     if s == "steps_done":
         return "unverified" if "could not be confirmed" in (res.reason or "") else "verified"
-    if s in ("needs_confirmation", "needs_login"):
+    if s in ("needs_confirmation", "needs_login", "needs_choice"):
         return "needs_confirmation"
     if s in ("acted", "likely_done", "unverified"):
         return "unverified"
@@ -207,6 +211,10 @@ class ScreenAgent:
         self.trace_path = trace_path
         self.visual = True
         self.last: Screen | None = None  # last screen read (for the new texts that appeared, in the game turn summary)
+        # The one-click fast path: looks for the target in the other windows the user can see when the one in front does
+        # not have it (spec, goal -> (observer, screen, match)). See alice/reflex/target.py.
+        self.elsewhere: Callable[[Spec, str], tuple[Any, Screen, Match] | None] | None = None
+        self.timing: dict[str, Any] = {}  # of the last run: read_ms, pick_ms, act_ms, how ("rules" / "jev"), t_act
         # Opens a game session: what changed since the start of the turn goes to Jev, and each action's evidence
         # (what appeared, what disappeared) is kept in self.evidence for reflection.
         self.track_changes = False
@@ -246,6 +254,31 @@ class ScreenAgent:
         if out and self._clocks is not None:
             self._clocks.mark_intent(tier="s2", tokens=estimate_text_tokens(goal, out))
         return out or goal
+
+    def _translation(self, goal: str) -> Callable[[], str]:
+        """Start translating the goal now and hand back a function that waits for it. The screen is read meanwhile: the
+        two used to run one after the other (a model call, then the window's elements and OCR)."""
+        if self.translate is None or goal.isascii():
+            return lambda: self._english(goal)
+        box: dict[str, str] = {}
+
+        def work() -> None:
+            try:
+                box["en"] = (self.translate(goal) or "").strip() if self.translate is not None else ""
+            except Exception:  # noqa: BLE001 - if translation fails, fall back to the original goal
+                pass
+
+        t = threading.Thread(target=work, daemon=True, name="alice-reflex-translate")
+        t.start()
+
+        def wait() -> str:
+            t.join()
+            out = box.get("en", "")
+            if out and self._clocks is not None:
+                self._clocks.mark_intent(tier="s2", tokens=estimate_text_tokens(goal, out))
+            return out or goal
+
+        return wait
 
     def _can_see(self, scr: Screen) -> bool:
         return (self.visual and scr.image is not None and callable(getattr(self.obs, "click_at", None))
@@ -526,7 +559,8 @@ class ScreenAgent:
                 unsure.append(n)
                 continue
             where = f"step {n} of the plan ({n}/{len(parts)}) could not be done: {part} - {res.reason}"
-            status = res.status if res.status in ("error", "needs_confirmation", "needs_login") else "needs_help"
+            status = (res.status if res.status in ("error", "needs_confirmation", "needs_login", "needs_choice")
+                      else "needs_help")
             return ReflexResult(status, used, where, log, res.title, res.location, plan=list(parts), plan_at=n - 1)
         if unsure:
             return ReflexResult("steps_done", used, f"all {len(parts)} steps of the plan were tried; it could not be confirmed that these steps finished: "
@@ -568,7 +602,7 @@ class ScreenAgent:
             sub = self._run(hint, min(CONSULT_STEPS, max_steps - steps), inputs, notes)
             log += sub.log
             steps += sub.steps
-            if sub.status in ("error", "needs_confirmation", "needs_login"):
+            if sub.status in ("error", "needs_confirmation", "needs_login", "needs_choice"):
                 res = sub
                 break
             res = self._run(goal, max(1, max_steps - steps), inputs, notes)
@@ -579,9 +613,12 @@ class ScreenAgent:
 
     def _run(self, goal: str, max_steps: int, inputs: dict[str, str],
              notes: str | Callable[[Screen], str]) -> ReflexResult:
-        en = self._english(goal)
-        if en != goal:
-            self._say(f"hedef: {en}")
+        # One plain click on something visible: the code finds it, no model is asked (alice/reflex/target.py). Then the
+        # translation is needed only if the rules find nothing, so it is not started.
+        spec = None if (self.track_changes or self.stop_after_change or getattr(self, "_keyboard_text", "")) else parse(goal)
+        self.timing = {}
+        english = (lambda: self._english(goal)) if spec is not None else self._translation(goal)
+        en = goal
         keys = list(dict.fromkeys(list(KEYS) + goal_keys(goal) + [k.lower().replace(" ", "")
                                                                    for k in getattr(self, "_extra_keys", [])]))
         log: list[str] = []
@@ -641,6 +678,15 @@ class ScreenAgent:
                     return ReflexResult("error", step - 1, f"could not read the screen: {e}", log)
             self.last = scr
             obs_ms = (time.monotonic() - t_obs) * 1000
+            if step == 1:
+                self.timing["read_ms"] = round(obs_ms, 1)
+                if spec is not None:
+                    direct = self._direct_click(spec, goal, scr, log)
+                    if direct is not None:
+                        return direct
+                en = english()
+                if en != goal:
+                    self._say(f"hedef: {en}")
             t_verify = time.monotonic()
             sig = scr.signature()
             if history and last_sig and not history[-1].endswith(("changed", "on screen", "(unverified)", "(failed)",
@@ -943,6 +989,13 @@ class ScreenAgent:
             if choice in ("click", "double_click", "type_text") and item is not None and login_item(item, goal, en):
                 return ReflexResult("needs_login", step - 1, f"sign-in screen: '{item.label[:60]}' asks for the user's "
                                     "sign-in", log, scr.title, scr.location)
+            if spec is not None and choice == "click" and item is not None and "item" in a:
+                # The user named one thing and the engine is torn between several: a question costs a second, a click on
+                # the wrong one opens something else entirely.
+                torn = self._torn(a["item"], scr)
+                if torn:
+                    return ReflexResult("needs_choice", step - 1, "not sure which one is meant: "
+                                        + which(Match("which", candidates=torn)), log, scr.title, scr.location)
             # The safety gate (#1379): a step that may be irreversible (send, pay, delete, accept, quit keys, typing
             # into a password field) is not done without the user's Now on the confirmation pill, unless the user
             # already explicitly asked for it. The decision is in code: Solitaire's privacy consent had been accepted
@@ -981,7 +1034,10 @@ class ScreenAgent:
                         continue
                 self._mark_action()
                 t_act = time.monotonic()
+                if "t_act" not in self.timing:
+                    self.timing.update(t_act=t_act, pick_ms=round((t_act - t_obs) * 1000 - obs_ms, 1), how="jev")
                 self.obs.act(choice, item if needs_item else None, text=text, keys=key, drop=drop)
+                self.timing.setdefault("act_ms", round((time.monotonic() - t_act) * 1000, 1))
                 if step_row is not None:
                     step_row["act_ms"] = round((time.monotonic() - t_act) * 1000, 2)
                 pending_outcome = self._observer_outcome()
@@ -1040,6 +1096,123 @@ class ScreenAgent:
                     return ReflexResult("clicked", step, f"clicked: {item.describe(False)}", log, after.title,
                                         after.location)
         return ReflexResult("max_steps", max_steps, "the step limit ran out", log, scr.title, scr.location)
+
+    @staticmethod
+    def _torn(ans: Any, scr: Screen) -> list[Item]:
+        """The likeliest items when none of them is likely enough to click for a one-click request; else empty."""
+        probs = sorted((ans.probabilities or {}).items(), key=lambda kv: -kv[1])
+        if len(probs) < 2 or probs[0][1] >= CLICK_SURE or probs[1][1] < 0.5 * probs[0][1]:
+            return []
+        by_key = {i.key: i for i in scr.items}
+        return [by_key[k] for k, _p in probs[:3] if k in by_key]
+
+    def _pointer(self, obs: Any) -> tuple[float, float] | None:
+        fn = getattr(obs, "pointer", None)
+        try:
+            return fn() if callable(fn) else None
+        except Exception:  # noqa: BLE001 - an unreadable pointer is no evidence
+            return None
+
+    def _direct_click(self, spec: Spec, goal: str, scr: Screen, log: list[str]) -> ReflexResult | None:
+        """One plain click the code can place itself: no translation, no decision engine. None: the rules found nothing
+        (or the step needs the full loop), the loop goes on as before. Several things that fit equally are never
+        guessed between: the user is asked which one."""
+        t0 = time.monotonic()
+        front = obs = self.obs
+        match = resolve(spec, scr, self._pointer(obs))
+        if match.status == "none" and self.elsewhere is not None:
+            found = self.elsewhere(spec, goal)
+            if found is not None:
+                obs, scr, match = found
+                log.append(f"0. not in the window in front; found in '{scr.title[:60]}'")
+        if match.status == "already":
+            self._mark_verified()
+            return ReflexResult("done", 0, match.why, log, scr.title, scr.location)
+        if match.status == "which":
+            if not match.candidates:
+                return None
+            self._mark_intent()
+            return ReflexResult("needs_choice", 0, f"{match.why}: {which(match)}", log, scr.title, scr.location)
+        item = match.item
+        if match.status != "clear" or item is None or login_item(item, goal):
+            return None
+        self.obs, self.last = obs, scr
+        if self._first is None:
+            self._first = scr
+        if getattr(obs, "warm", False) and item.source == "ocr":
+            # The screen was read while the live model was still answering, and a position without a control behind it
+            # may have moved since: read again.
+            obs.warm = False
+            try:
+                return self._direct_click(spec, goal, obs.screen(goal), log)
+            except Exception:  # noqa: BLE001 - the loop reads the screen its own way
+                return None
+        self._mark_intent()
+        # Opening a video is never irreversible, whatever its title says ("How I sold my car", "abone olun"): the gate
+        # judges a button by its words, and it stopped at titles.
+        judged = dataclasses.replace(item, label="video", context="") if spec.kind == "video" else item
+        stopped = self._gate("click", judged, {}, goal, 1, log, scr)
+        if stopped is not None:
+            return stopped
+        what = item.describe(False)
+        self.timing.update(pick_ms=round((time.monotonic() - t0) * 1000, 1), how="rules")
+        self._say(f"[1] click {what} ({match.why}; no model asked)")
+        self._trace({"ts": time.time(), "goal": goal, "step": 1, "window": scr.title, "items": len(scr.items),
+                     "action": "click", "item": item.describe(), "how": "rules", "why": match.why,
+                     "read_ms": self.timing.get("read_ms"), "pick_ms": self.timing["pick_ms"]})
+        sig = scr.signature()
+        # The second way, a real mouse click, only where the mode lets the mouse be used, and only on an observer that has
+        # it itself: a preview's recorder passes unknown names on to the real observer, and it must never click.
+        again = (getattr(type(obs), "act_escalated", None) is not None
+                 and self.execution_mode not in ("guide", "background", "dry_run"))
+        for n in range(2 if again else 1):
+            act = obs.act if n == 0 else obs.act_escalated
+            try:
+                self._mark_action()
+                t_act = time.monotonic()
+                self.timing.setdefault("t_act", t_act)
+                act("click", item)
+                self.timing.setdefault("act_ms", round((time.monotonic() - t_act) * 1000, 1))
+            except Exception as e:  # noqa: BLE001
+                log.append(f"1. click {what} -> ERROR {e}")
+                if classify(error=e) is FailureKind.MODE_REFUSED:
+                    return ReflexResult("refused", 0, str(e)[:200], log, scr.title, scr.location)
+                if n == 0 and obs is front:
+                    return None  # the click failed: the loop reads the screen again and decides
+                return ReflexResult("needs_help", 1, f"could not click {what}: {str(e)[:160]}", log, scr.title,
+                                    scr.location)
+            log.append(f"1. {'clicked' if n == 0 else 'clicked again with the mouse:'} {what}")
+            if self._settle_after_action():
+                return self._aborted_result(1, log, "screen loop")
+            outcome = self._observer_outcome()
+            changed = True if outcome is not None and outcome.verified else self._changed_since(scr, sig, goal)
+            if changed is None:
+                return ReflexResult("clicked", 1, f"clicked {what}; the screen could not be read after it", log,
+                                    scr.title, scr.location)
+            if changed:
+                log[-1] += " (the screen changed)"
+                self._mark_verified()
+                return ReflexResult("done", 1, f"clicked {what}: {match.why}", log, scr.title, scr.location)
+            log[-1] += " (the screen did not change)"
+        return ReflexResult("needs_help", 1, f"clicked {what} ({match.why}), but nothing changed on screen", log,
+                            scr.title, scr.location)
+
+    def _changed_since(self, scr: Screen, sig: str, goal: str) -> bool | None:
+        """Did the screen change after a click (None: it can't be read)? The picture answers in a few ms where there is
+        one; reading all the window's elements and text again took as long as the first read."""
+        shot = getattr(self.obs, "picture", None)
+        if scr.image is not None and callable(shot):
+            try:
+                now = shot()
+            except Exception:  # noqa: BLE001
+                now = None
+            if now is not None:
+                return image_changed(scr.image, now)
+        after = self._safe_screen(goal)
+        if after is None:
+            return None
+        self.last = after
+        return after.signature() != sig or image_changed(scr.image, after.image)
 
     def _settle_after_action(self) -> bool:
         """Wait for the screen to settle after an action; True when the kill switch fired meanwhile. An observer that
