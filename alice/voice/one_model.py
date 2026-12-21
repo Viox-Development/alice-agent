@@ -90,7 +90,8 @@ def enabled(cfg: Any) -> bool:
 
     path = alice_home() / "config.toml"
     try:
-        stamp: Any = path.stat().st_mtime_ns
+        st = path.stat()
+        stamp: Any = (st.st_mtime_ns, st.st_size)  # two writes close together can carry the same time on Windows
     except OSError:
         stamp = None
     with _disk_lock:

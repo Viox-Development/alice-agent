@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import os
 import queue
 import shutil
 import subprocess
@@ -464,7 +465,9 @@ def test_a_switch_in_config_toml_counts_without_a_restart(monkeypatch, tmp_path)
     assert not one_model.enabled(cfg)
     (tmp_path / "config.toml").write_text("[live]\none_model = true\n", encoding="utf-8")
     assert one_model.enabled(cfg)
-    (tmp_path / "config.toml").write_text("[live]\none_model = false\n\n", encoding="utf-8")
+    before = (tmp_path / "config.toml").stat()
+    (tmp_path / "config.toml").write_text("[live]\none_model = false\n", encoding="utf-8")
+    os.utime(tmp_path / "config.toml", ns=(before.st_atime_ns, before.st_mtime_ns))  # Windows: the same clock tick
     assert not one_model.enabled(cfg)
 
 
