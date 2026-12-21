@@ -63,7 +63,9 @@ class Session(Tool):
                                                    "Default false."},
         "id": {"type": "string", "description": "message/stop: session id (from the list output)."},
         "model": {"type": "string", "description": "start/handoff: the task's model. message: resume the task with "
-                                                   "this model instead of its own, keeping its id and conversation "
+                                                   "this model instead of its own, keeping its id and conversation; "
+                                                   "if it is running, the model takes over when its current turn "
+                                                   "ends "
                                                    "('mine': the model this chat uses now, e.g. after the user switched "
                                                    "it and said continue). Prefer small, medium or large: a "
                                                    "model of your own family, small for mechanical work, medium for "

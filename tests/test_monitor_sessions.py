@@ -382,9 +382,12 @@ def test_resume_a_stopped_task_with_another_model_keeps_one_task(monkeypatch, wo
         assert state.resumer.planned(sid) == 0  # the wait is over: it won't wake up a second time
         assert _wait(lambda: len(prompts) == 1)
         assert prompts[0] == ("continue", "b:m2")
-        # a second resume right after: it joins the running turn, no second task and no second turn
-        with pytest.raises(ToolError, match="can't change in the middle of a turn"):
-            Session().run(state.chat.ctx, "message", id=sid, prompt="continue", model="b:m2")
+        # a second resume right after: it joins the running turn, no second task and no second turn (#1398)
+        from alice.agent import Agent
+
+        monkeypatch.setattr(Agent, "steer", lambda self, text, images=None, note="": True)
+        res = Session().run(state.chat.ctx, "message", id=sid, prompt="continue", model="b:m2")
+        assert "joins its current work; it already uses b:m2" in res.text
         assert [r["id"] for r in api.linked()] == [sid]
         chat = state.find_chat(sid)
         assert chat.router.role_overrides["brain"] == ["b:m2"]
@@ -393,6 +396,93 @@ def test_resume_a_stopped_task_with_another_model_keeps_one_task(monkeypatch, wo
     finally:
         release.set()
         state.shutdown()
+
+
+def test_a_running_task_switches_model_when_its_turn_ends(monkeypatch, workdir):
+    """#1398: a model asked for while a task runs waits for the turn's end (shown as pending), a later ask replaces
+    it, an unknown model is refused before anything changes, and the same task goes on with the new model."""
+    from alice.agent import Agent
+
+    release, prompts = threading.Event(), []
+    state, _reset = _limit_app(monkeypatch, workdir, release, prompts)
+    steered: list[str] = []
+    monkeypatch.setattr(Agent, "steer", lambda self, text, images=None, note="": (steered.append(text), True)[1])
+    try:
+        api = state.chat.ctx.state["sessions"]
+        sid, _ = api.start("big job", "Deploy", fork=False)
+        assert _wait(lambda: state.resumer.planned(sid) > 0)
+        assert _idle(state, sid)
+        assert api.message(sid, "continue", model="b:m2") == ""
+        assert _wait(lambda: len(prompts) == 1)
+        chat = state.find_chat(sid)
+        assert chat.busy
+        assert "no model 'nope:x'" in api.message(sid, "and this", model="nope:x")
+        assert chat.pending_model is None and steered == []  # refused before the message went
+        assert api.message(sid, "use the bigger one", model="b:m3") == ""
+        assert "changes from b:m2 to b:m3 when this turn ends" in api.last_send and steered == ["use the bigger one"]
+        assert chat.router.role_overrides["brain"] == ["b:m2"]  # not in the middle of the turn
+        assert state.status(sid)["pending_model"] == "b:m3"
+        assert "switches to model b:m3 when this turn ends" in api.state_of(sid)
+        assert sess_extra(sid)["pending_model"]["chain"] == ["b:m3"]  # kept if the app closes now
+        assert api.message(sid, "no, this one", model="b:m4") == ""
+        assert "this replaces the pending change to b:m3" in api.last_send
+        release.set()
+        assert _wait(lambda: not chat.busy)
+        assert chat.router.role_overrides["brain"] == ["b:m4"] and chat.pending_model is None
+        assert state.status(sid)["pending_model"] == ""
+        assert len(prompts) == 1 and [r["id"] for r in api.linked()] == [sid]  # no new turn, no second task
+    finally:
+        release.set()
+        state.shutdown()
+
+
+def test_a_model_picked_from_a_running_tasks_menu_waits_for_its_turn(monkeypatch, workdir):
+    import httpx
+
+    from alice.app.server import AppServer
+
+    release, prompts = threading.Event(), []
+    state, _reset = _limit_app(monkeypatch, workdir, release, prompts)
+    srv = AppServer(state).start()
+    client = httpx.Client(base_url=srv.url.split("/?")[0], headers={"X-Alice-Token": state.token}, timeout=10)
+    try:
+        api = state.chat.ctx.state["sessions"]
+        sid, _ = api.start("big job", "Deploy", fork=False)
+        assert _wait(lambda: state.resumer.planned(sid) > 0)
+        assert _idle(state, sid)
+        assert api.message(sid, "continue", model="b:m2") == ""
+        assert _wait(lambda: len(prompts) == 1)
+        r = client.post("/api/model", json={"role": "brain", "ref": "b:m7", "sid": sid}).json()
+        assert r == {"ok": True, "pending": True}
+        chat = state.find_chat(sid)
+        assert chat.router.role_overrides["brain"] == ["b:m2"]
+        release.set()
+        assert _wait(lambda: not chat.busy)
+        assert chat.router.role_overrides["brain"] == ["b:m7"]
+    finally:
+        release.set()
+        srv.stop()
+        state.shutdown()
+
+
+def test_a_pending_model_saved_before_a_restart_takes_over_when_reopened(monkeypatch, workdir):
+    from alice import session as sess
+
+    state = _app(monkeypatch, workdir, lambda self, prompt, images=None, max_steps=None: "ok")
+    try:
+        sid = "20261221-101010"
+        sess.save(sid, [{"role": "system", "content": "s"}, {"role": "user", "content": "job"}], workdir,
+                  {"pending_model": {"chain": ["b:m9"], "at": 1.0}})
+        chat = state.chat_for(sid)
+        assert chat.router.role_overrides["brain"] == ["b:m9"] and chat.pending_model is None
+    finally:
+        state.shutdown()
+
+
+def sess_extra(sid):
+    from alice import session as sess
+
+    return sess.load_extra(sid)
 
 
 def test_resume_with_model_mine_and_unknown_models(monkeypatch, workdir):

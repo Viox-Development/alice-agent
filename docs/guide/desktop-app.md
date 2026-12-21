@@ -82,6 +82,10 @@ or the voiceprint can't be put back, so Settings asks first.
   as they are, and a reopened chat gets its own back, in its own folder. A new chat starts with the **Default model**
   (Settings → Models, `[agent] default_model`; empty means the automatic order) and the permission mode in
   `[agent] default_permission_mode`, in the folder the previous chat was in.
+- A model picked for a task while it is working waits for its current turn to end, so no model call or tool step is
+  cut in half: the task's chat says the change is pending, a later pick replaces it, and the same task goes on with the
+  new model from its next turn. ALICE does the same when she moves a running task to another model. A change still
+  waiting when the app closes is applied when the task is opened again.
 - Throwaway files ALICE makes for itself (helper scripts, commit messages, logs) go to `~/.alice/tmp`, not your
   folder; files there older than two weeks are deleted when ALICE starts.
 

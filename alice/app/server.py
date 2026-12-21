@@ -995,6 +995,9 @@ class Chat:
         # is reported to the chat that started it with this, not guessed from the history (#966).
         self.outcome, self.last_final, self.last_error = "", "", ""
         self.last_step = time.time()  # when it last did something: a "running" task silent for hours is shown as such
+        # A model asked for while a task's turn ran (#1398): {"chain": [...], "at": ts}. It takes over when the turn
+        # ends, never in the middle of a model call or a tool step; saved with the chat so a restart keeps it.
+        self.pending_model: dict[str, Any] | None = None
         self._jobs: queue.Queue = queue.Queue()
         self._thread = threading.Thread(target=self._work, daemon=True, name=f"alice-chat-{self.sid[-6:]}")
         self._thread.start()
@@ -1015,7 +1018,8 @@ class Chat:
 
             extra = {**self.agent.export_stats(), "started": self.started, "settings": self.router.export(),
                      "permission_mode": kept_mode(self.agent.permissions),
-                     "subagents": subagents.export(self.ctx), "workflows": workflow.export(self.ctx)}
+                     "subagents": subagents.export(self.ctx), "workflows": workflow.export(self.ctx),
+                     "pending_model": self.pending_model}
             sess.save(self.sid, self.agent.messages, self.ctx.cwd, extra)
             cps = self.agent.checkpoints
             sig = (len(cps), sum(len(v) for v in cps.values()))
@@ -1088,6 +1092,11 @@ class Chat:
             self.started = float(extra.get("started") or self.started)
             subagents.restore(self.ctx, extra.get("subagents") or [])
             workflow.restore(self.ctx, extra.get("workflows") or [])
+            pending = extra.get("pending_model")
+            chain = pending.get("chain") if isinstance(pending, dict) else None
+            if isinstance(chain, list) and chain and all(isinstance(r, str) for r in chain):
+                # saved while a turn ran and the app closed before it ended: the turn is over now, so it takes over
+                self.router.role_overrides["brain"] = list(chain)
             cps = sess.load_checkpoints(self.sid)
             if cps:
                 self.agent.checkpoints.update(cps)
@@ -1359,10 +1368,12 @@ class SessionsAPI:
         live = self.app.find_chat(sid)
         if live is not None and live.busy:
             quiet = time.time() - live.last_step
+            pending = (live.pending_model or {}).get("chain") or []
+            later = f" (switches to model {pending[0]} when this turn ends)" if pending else ""
             if quiet >= QUIET_AFTER:
                 return (f"running, but no step for {_ago(quiet)}: it may be stuck or waiting for an answer "
-                        "(action=stop stops it)")
-            return "running"
+                        f"(action=stop stops it){later}")
+            return "running" + later
         outcome = live.outcome if live is not None and live.outcome else ""
         if not outcome:
             t = (sess.load_meta().get(sid) or {}).get("task")
@@ -1393,10 +1404,19 @@ class SessionsAPI:
         live = self.app.find_chat(sid)
         before = self.state_of(sid)
         switched = ""
+        if model.strip() and live is not None and live.busy:
+            # Running (#1398): the message joins its current work now and the model takes over when this turn ends,
+            # never in the middle of a model call or a tool step, in the same task with the same history.
+            try:
+                chain = self._chain_for(live, model.strip(), text)
+            except ToolError as e:
+                return str(e)
+            ok, err = self.app.send(text, sid=sid, note=FOCUS_NOTE)
+            if not ok:
+                return err or "could not send"
+            self.last_send = "it was running: the message joins its current work; " + self.app.request_model(live, chain)
+            return ""
         if model.strip():
-            if live is not None and live.busy:
-                return ("it is running: its model can't change in the middle of a turn. Message it without model, or "
-                        "stop it first and then resume it with the model")
             chat = self.app.chat_for(sid)
             if chat is None:
                 return f"the limit of {self.app.MAX_BACKGROUND} background chats is reached; try again when one finishes"
@@ -1418,9 +1438,17 @@ class SessionsAPI:
         return ""
 
     def _switch_model(self, chat: "Chat", want: str, prompt: str) -> str:
-        """The task chat's own model, as if picked from its model menu; returns the model it starts with. A
-        provider:model is kept as asked (pinned, like a pick by hand); "mine" is this chat's own model order;
-        small/medium/large/auto/a role pick a chain."""
+        """The task chat's own model, as if picked from its model menu; returns the model it starts with."""
+        chain = self._chain_for(chat, want, prompt)
+        chat.router.role_overrides["brain"] = chain
+        chat.pending_model = None  # a change asked for while it ran is replaced by this one
+        self.app.publish_status(chat.sid)
+        return str(chain[0])
+
+    def _chain_for(self, chat: "Chat", want: str, prompt: str) -> list[str]:
+        """The model order `want` means for the task chat. A provider:model is kept as asked (pinned, like a pick by
+        hand); "mine" is this chat's own model order; small/medium/large/auto/a role pick a chain. An unknown model is
+        refused here, before anything changes."""
         from alice import subagents
 
         if want.lower() == "mine":  # this chat's own model now: the user switched it here and said "continue"
@@ -1445,9 +1473,7 @@ class SessionsAPI:
             except KeyError:
                 own = []
             chain = subagents.pick_chain(self.chat.agent, chat.router, want, prompt, own)
-        chat.router.role_overrides["brain"] = chain
-        self.app.publish_status(chat.sid)
-        return str(chain[0])
+        return [str(r) for r in chain]
 
     def stop(self, sid: str) -> str:
         """Stop a session started from this chat (the same as its Stop button). "" if stopped, else why not. A task
@@ -1971,6 +1997,46 @@ class AppState:
             pass  # the row reads as stopped anyway (waits_for_limit): only the saved outcome stays behind
         return ended
 
+    def request_model(self, chat: Chat, chain: list[str]) -> str:
+        """Change a task chat's model (#1398). While its turn runs the change waits for the turn to end (a later request
+        replaces it); when idle it applies now. Returns one line for the model and the chat saying what happened."""
+        chain = [str(r) for r in chain if str(r)]
+        if not chain:
+            raise ValueError("no model")
+        current = list(chat.router.role_overrides.get("brain") or [])
+        if not chat.busy:
+            chat.router.role_overrides["brain"] = chain
+            chat.pending_model = None
+            self.publish_status(chat.sid)
+            return f"its model is now {chain[0]}"
+        old = (chat.pending_model or {}).get("chain") or []
+        if chain == current:
+            chat.pending_model = None  # asked for what it already uses: nothing waits any more
+            note = f"it already uses {chain[0]}" + (f"; the pending change to {old[0]} is dropped" if old else "")
+        else:
+            chat.pending_model = {"chain": chain, "at": time.time()}
+            note = (f"its model changes from {current[0] if current else 'the default'} to {chain[0]} when this turn "
+                    "ends" + (f" (this replaces the pending change to {old[0]})" if old and old != chain else ""))
+            chat.ui.info(_("The model changes to {model} when this turn ends; the work goes on until then.",
+                           model=chain[0]))
+        try:
+            chat.save()  # kept if the app closes before the turn ends
+        except OSError:
+            pass
+        self.publish_status(chat.sid)
+        return note
+
+    def apply_pending_model(self, chat: Chat) -> str:
+        """At the end of a turn: the model asked for while it ran takes over, for the next turn of the same task."""
+        pending, chat.pending_model = chat.pending_model, None
+        chain = (pending or {}).get("chain") or []
+        if not chain:
+            return ""
+        chat.router.role_overrides["brain"] = list(chain)
+        chat.ui.info(_("The model is now {model}, from the next turn on.", model=chain[0]))
+        self.publish_status(chat.sid)
+        return str(chain[0])
+
     def waits_for_limit(self, sid: str) -> bool:
         """Whether a task kept as "limit" still waits: only while its resume is planned, as with no plan left nothing
         continues it. A running turn may not have planned its resume yet: it still counts."""
@@ -2076,6 +2142,7 @@ class AppState:
             # what new chats start with (Settings)
             "default_model": (self.router.role_overrides.get("brain") or [""])[0],
             "default_mode": self.new_mode(),
+            "pending_model": ((self.chat.pending_model or {}).get("chain") or [""])[0],
         }
         if not sid or sid == self.chat.sid or not self._SID_RX.fullmatch(sid):
             return out
@@ -2085,7 +2152,9 @@ class AppState:
             out.update(self._choices(live.router), mode=la.permissions.mode, ctx_tokens=la.context_tokens(),
                        ctx_limit=la.compact_at, cwd=str(live.ctx.cwd), branch=git_branch(live.ctx.cwd),
                        busy=bool(la.busy or live.queued), session=sid, started=live.started,
-                       stats=la.stats_view(), checkpoints=sorted(la.checkpoints))
+                       stats=la.stats_view(), checkpoints=sorted(la.checkpoints),
+                       # the model a running task switches to when its turn ends (#1398); "" when none waits
+                       pending_model=((live.pending_model or {}).get("chain") or [""])[0])
             return out
         # A chat that isn't open (the phone's, between messages): its saved choices, without opening it.
         router, mode = self._saved_choices(sid)
@@ -4083,6 +4152,10 @@ class AppState:
                         m["_quiet"] = True  # and it stays out when the chat is opened again (display_history)
                 if isinstance(chat.router, ChatRouter):
                     chat.router.end_turn()
+                try:  # a model asked for while this turn ran takes over now, between turns (#1398)
+                    self.apply_pending_model(chat)
+                except Exception:  # noqa: BLE001 - the change waits for the next turn's end rather than lose the turn
+                    log_error()
                 if (chat.last_final or "").strip():
                     self._drop_looking(chat)
                 try:
@@ -5553,14 +5626,20 @@ def make_handler(state: AppState):
                         return self._json({"ok": True})
                     if role == "brain":
                         # The chat's own model (the chat the page shows): other chats and the default keep theirs.
+                        pending = False
                         for c in state.setting_chats(sid):
+                            if ref != "reset" and c.busy and c.ctx.state.get("report_to"):
+                                # a running task: the pick waits for its turn to end (#1398)
+                                state.request_model(c, [ref])
+                                pending = c.pending_model is not None
+                                continue
                             if ref == "reset":
                                 c.router.role_overrides.pop(role, None)
                             else:
                                 c.router.role_overrides[role] = [ref]
                             state.keep_pick(c)
                         state.publish_status(sid)
-                        return self._json({"ok": True})
+                        return self._json({"ok": True, "pending": pending})
                     # The other jobs (quick tasks, voice, images) have one model for the whole app, kept in config.
                     for r in [c.router for c in [state.chat, *state.background.values()]] + [state.router]:
                         if ref == "reset":
