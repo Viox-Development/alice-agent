@@ -201,25 +201,28 @@ def _loop(w: Watcher, read: Callable[[], tuple[str, bool]], rx: re.Pattern[str] 
                     buffer = ""
         timed_out = time.time() > w.deadline
         # Frequent matches are batched together; whatever is still waiting goes out before the watch ends.
+        # A watch that ends is marked ended before its last message goes out, so whoever reacts to that message
+        # (the model, a list call) never sees it still running (#1534).
         if pending and (w.once or ended or timed_out or time.monotonic() - last_sent > 30):
-            deliver(f"{head}: /{w.pattern}/ seen.\n" + "\n".join(pending[-10:]) + tail)
-            pending, last_sent = [], time.monotonic()
             if w.once:
                 w.state = "matched"
                 w.stop.set()
+            deliver(f"{head}: /{w.pattern}/ seen.\n" + "\n".join(pending[-10:]) + tail)
+            pending, last_sent = [], time.monotonic()
+            if w.once:
                 return
         if ended:
             w.state = "process ended"
+            w.stop.set()
             out = "\n".join(buffer.splitlines()[-15:])
             missed = rx is not None and not w.hits
             deliver(f"{head}: process ended" + (" (pattern not seen)" if missed else "") + f".\n{out}{tail}")
-            w.stop.set()
             return
         if timed_out:
             w.state = "time ran out"
+            w.stop.set()
             seen = f"{w.hits} matches" if w.hits else f"/{w.pattern}/ not seen"
             deliver(f"{head}: time ran out, {seen}.{tail}")
-            w.stop.set()
             return
         w.stop.wait(1.0)
 

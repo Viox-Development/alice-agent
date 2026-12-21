@@ -189,9 +189,10 @@ def test_bench_speed_cli_writes_json(tmp_path, capsys):
 
 
 def test_delay_shows_up_in_the_harness_time():
+    # a delay well above a busy runner's noise (#1534: 20 ms was inside it on Windows)
     fast = bench_speed.run_bench(iterations=1, scenarios=["click"])
-    slow = bench_speed.run_bench(iterations=1, scenarios=["click"], delay=0.02)
-    assert slow["harness_ms"]["p50"] > fast["harness_ms"]["p50"] + 15  # two decisions, 20 ms each
+    slow = bench_speed.run_bench(iterations=1, scenarios=["click"], delay=0.15)
+    assert slow["harness_ms"]["p50"] > fast["harness_ms"]["p50"] + 150  # two decisions, 150 ms each
 
 
 def test_no_network_refuses_and_counts_connections():
