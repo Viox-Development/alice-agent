@@ -68,6 +68,7 @@ class Interjection:
     def __init__(self, waiting: Callable[[], list[str]]):
         self._waiting = waiting  # the user's messages the turn has not read yet
         self._until = 0.0
+        self.halted = False  # "dur" for the step that runs in a voice conversation, which has no turn to stop
         self._last_word = 0.0
         self._lock = threading.Lock()
 

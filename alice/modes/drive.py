@@ -446,7 +446,7 @@ def hear_out(ctx: Any, sending: bool = False) -> None:
     said = said if isinstance(said, Interjection) else None
 
     def stopped() -> bool:
-        return isinstance(cancel, threading.Event) and cancel.is_set()
+        return (isinstance(cancel, threading.Event) and cancel.is_set()) or (said is not None and said.halted)
 
     waited = False
     while said is not None and said.speaking and not stopped() and not global_kill_switch.aborted:

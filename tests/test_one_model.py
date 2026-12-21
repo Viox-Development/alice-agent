@@ -34,7 +34,7 @@ from alice.voice.moment import Moment
 from alice.voice.one_model import OneModelSession, OneModelSwitch, stop_words, with_one_model
 from alice.voice.one_model_bar import BarSession, Ear
 from alice.voice.screen_feed import ScreenFeed
-from tests.conftest import FakeProvider, make_config
+from tests.conftest import FakeProvider, make_config, tool_call
 
 STATIC = Path(__file__).resolve().parents[1] / "alice" / "app" / "static"
 LOUD, QUIET = b"\1\0" * 2400, b"\0\0" * 2400
@@ -1011,6 +1011,44 @@ def test_turning_it_off_closes_the_open_microphone(app, monkeypatch):
     st.cfg.data["live"]["one_model"] = False
     v.mic(tid, LOUD)
     until(lambda: v.ear is None)
+
+
+@pytest.mark.parametrize("words, sent", [("dur", 0), ("hı hı", 3)])
+def test_dur_into_the_open_microphone_stops_a_typed_job(app, monkeypatch, words, sent):
+    from alice.modes import drive
+
+    st, provider = app
+    ws = connect_bar(monkeypatch, lambda m, w: None)
+    chat = st.live_chat()
+    at_work, go, inputs, ended = threading.Event(), threading.Event(), [], []
+
+    def run(ctx, **kw):
+        at_work.set()
+        go.wait(5)
+        try:
+            for _ in range(3):
+                drive.hear_out(ctx)
+                inputs.append(1)
+        except drive.JobEnded as e:
+            ended.append(type(e).__name__)
+        return ToolResult("over")
+
+    monkeypatch.setattr(chat.agent.tools["reflex"], "run", run)
+    script = [tool_call("reflex", {"goal": "x", "target": "desktop"}), "Bitti."]
+    provider.script = lambda model, messages, tools, **kw: script.pop(0) if tools and script else "Bitti."
+    monkeypatch.setattr("alice.modes.interject.LISTEN", 0.8)
+    s = st.live_voice._bar_session(open_mic=True)
+    s.connect()
+    try:
+        assert st.send("bunu benim için hallet", sid=chat.sid)[0]
+        assert at_work.wait(5)
+        ws.say(heard(words))
+        until(lambda: chat.agent.interjection.speaking or chat.agent.cancel.is_set())  # nothing goes out while they speak
+        go.set()
+        idle(chat)
+    finally:
+        s.close()
+    assert len(inputs) == sent and ended == ([] if sent else ["JobStopped"])
 
 
 class Sess:
