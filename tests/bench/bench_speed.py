@@ -19,6 +19,7 @@ import socket
 import statistics
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any, Iterator
@@ -35,23 +36,38 @@ class NetworkBlocked(OSError):
 
 @contextlib.contextmanager
 def no_network() -> Iterator[list[str]]:
-    """Refuse (and record) every outgoing socket connection while the benchmark runs."""
+    """Refuse (and record) every outgoing socket connection the benchmark makes while it runs.
+
+    The patch is process-wide, but a thread that was already running when the benchmark started (one an earlier test
+    in the same pytest-xdist worker left behind: a poller, a relay) is not the benchmark's: its connections go through
+    as before and aren't counted (#1512). The benchmark's own thread and any thread started during it are."""
     attempts: list[str] = []
     real_connect, real_connect_ex = socket.socket.connect, socket.socket.connect_ex
     real_create = socket.create_connection
+    me = threading.get_ident()
+    before = {t.ident for t in threading.enumerate()} - {me}
+
+    def ours() -> bool:
+        return threading.get_ident() not in before
 
     def refuse(where: Any) -> None:
         attempts.append(repr(where))
         raise NetworkBlocked(f"network access during the offline benchmark: {where!r}")
 
     def connect(self: socket.socket, address: Any) -> None:
+        if not ours():
+            return real_connect(self, address)
         refuse(address)
 
     def connect_ex(self: socket.socket, address: Any) -> int:
+        if not ours():
+            return real_connect_ex(self, address)
         refuse(address)
         return 1
 
     def create_connection(address: Any, *args: Any, **kwargs: Any) -> socket.socket:
+        if not ours():
+            return real_create(address, *args, **kwargs)
         refuse(address)
         raise AssertionError("unreachable")
 
