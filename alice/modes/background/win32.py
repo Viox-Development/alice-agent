@@ -22,14 +22,20 @@ import sys
 from dataclasses import dataclass
 from typing import Any, Callable, Protocol
 
-from alice.modes.background import FOCUS_STOLEN, OK, REQUIRES_DRIVE, TARGET_GONE, UNSUPPORTED, BackgroundResult
+from alice.modes.background import UNSUPPORTED, BackgroundResult
+from alice.modes.background.base import (  # noqa: F401 - re-exported for callers of this module
+    MODIFIERS,
+    CheckedExecutor,
+    UserState,
+    check_focus_preserved,
+    has_modifier,
+)
 
 WM_CHAR = 0x0102
 WM_LBUTTONDOWN, WM_LBUTTONUP = 0x0201, 0x0202
 WM_MOUSEWHEEL = 0x020A
 MK_LBUTTON = 0x0001
 WHEEL_DELTA = 120
-MODIFIERS = ("ctrl", "control", "alt", "win", "windows", "cmd", "command", "super", "meta")
 
 
 class Api(Protocol):
@@ -53,35 +59,22 @@ def bind(api: Api, hwnd: int) -> Target:
     return Target(pid, api.process_started(pid), hwnd)
 
 
-def check_focus_preserved(before: tuple[int, tuple[int, int]], after: tuple[int, tuple[int, int]]) -> str:
-    """Empty when the foreground window and the cursor are where they were, else what moved."""
-    moved = []
-    if before[0] != after[0]:
-        moved.append("the foreground window changed")
-    if before[1] != after[1]:
-        moved.append("the mouse pointer moved")
-    return "; ".join(moved)
-
-
-def has_modifier(keys: str) -> bool:
-    parts = [p.strip().lower() for p in str(keys or "").replace("-", "+").split("+")]
-    return any(p in MODIFIERS for p in parts)
-
-
 def _lparam(x: int, y: int) -> int:
     return ((int(y) & 0xFFFF) << 16) | (int(x) & 0xFFFF)
 
 
-class WinBackgroundExecutor:
-    """Background actions on one bound target. element: a UI Automation element of the target (pywinauto wrapper or
-    anything with the pattern methods below); read_back(): the state to compare before and after (a value, a label,
-    a selection), so an action that changed nothing is never reported as done."""
+class WinBackgroundExecutor(CheckedExecutor):
+    """Background actions on one bound Windows target (see CheckedExecutor for elements and read_back)."""
+
+    INVOKE = (("invoke", "uia:Invoke"), ("toggle", "uia:Toggle"), ("select", "uia:SelectionItem"))
+    VALUE = "uia:Value"
+    GONE = "the window no longer belongs to the bound process"
 
     def __init__(self, api: Api, target: Target):
         self.api = api
         self.target = target
+        self.target_pid = target.pid
 
-    # ------------------------------------------------------------------ guards
     def bound(self) -> bool:
         try:
             pid = self.api.window_pid(self.target.hwnd)
@@ -95,56 +88,18 @@ class WinBackgroundExecutor:
         except Exception:  # noqa: BLE001
             return False
 
-    def mine(self, element: Any) -> bool:
-        """An element whose process is known must be the target's (a UIA wrapper carries it)."""
-        pid = getattr(element, "pid", None)
-        return pid is None or int(pid) == self.target.pid
+    def user_state(self) -> UserState:
+        return (self.api.foreground(), self.api.cursor())
 
-    def _checked(self, how: str, act: Callable[[], bool], read_back: Callable[[], Any] | None) -> BackgroundResult:
-        if not self.bound():
-            return BackgroundResult(TARGET_GONE, how, "the window no longer belongs to the bound process")
-        before_state = read_back() if read_back is not None else None
-        user = (self.api.foreground(), self.api.cursor())
-        try:
-            sent = act()
-        except Exception as e:  # noqa: BLE001 - a pattern the element doesn't have, a COM error
-            return BackgroundResult(UNSUPPORTED, how, f"{type(e).__name__}: {e}")
-        after = (self.api.foreground(), self.api.cursor())
-        moved = check_focus_preserved(user, after)
-        if moved:
-            if after[0] != user[0]:
-                self.api.set_foreground(user[0])  # give the user's window back
-            return BackgroundResult(FOCUS_STOLEN, how, moved)
-        if not sent:
-            return BackgroundResult(UNSUPPORTED, how, "the action was not delivered")
-        if read_back is not None and read_back() == before_state:
-            return BackgroundResult(UNSUPPORTED, how, "the app shows no change: it ignores background input")
-        return BackgroundResult(OK, how)
+    def give_back(self, before: UserState) -> None:
+        self.api.set_foreground(before[0])
 
-    # ------------------------------------------------------------------ element actions (UI Automation patterns)
-    def invoke(self, element: Any, read_back: Callable[[], Any] | None = None) -> BackgroundResult:
-        """A button, a link, a menu item: Invoke, else Toggle, else SelectionItem.Select. Never a real click."""
-        if not self.mine(element):
-            return BackgroundResult(UNSUPPORTED, "", "the element belongs to another app")
-        for name, how in (("invoke", "uia:Invoke"), ("toggle", "uia:Toggle"), ("select", "uia:SelectionItem")):
-            fn = _pattern(element, name)
-            if fn is not None:
-                return self._checked(how, lambda fn=fn: (fn(), True)[1], read_back)
-        return BackgroundResult(UNSUPPORTED, "", "the element has no Invoke, Toggle or SelectionItem pattern")
-
-    def set_text(self, element: Any, text: str, read_back: Callable[[], Any] | None = None) -> BackgroundResult:
-        """Value.SetValue, else WM_CHAR to the element's own window (when it belongs to the target)."""
-        if not self.mine(element):
-            return BackgroundResult(UNSUPPORTED, "", "the element belongs to another app")
-        fn = _pattern(element, "set_value")
-        if fn is not None:
-            return self._checked("uia:Value", lambda: (fn(text), True)[1], read_back)
+    def type_fallback(self, element: Any, text: str) -> tuple[str, Callable[[], bool]] | None:
+        """WM_CHAR to the element's own window, when that window belongs to the target."""
         hwnd = int(getattr(element, "handle", 0) or 0)
         if hwnd and self.owns(hwnd):
-            return self._checked(
-                "message:WM_CHAR", lambda: all(self.api.post(hwnd, WM_CHAR, ord(ch), 1) for ch in text), read_back
-            )
-        return BackgroundResult(UNSUPPORTED, "", "no Value pattern and no window of the target to send characters to")
+            return ("message:WM_CHAR", lambda: all(self.api.post(hwnd, WM_CHAR, ord(ch), 1) for ch in text))
+        return None
 
     # ------------------------------------------------------------------ window messages
     def click(self, hwnd: int, x: int, y: int, read_back: Callable[[], Any] | None = None) -> BackgroundResult:
@@ -163,12 +118,6 @@ class WinBackgroundExecutor:
             return BackgroundResult(UNSUPPORTED, "message:wheel", "the window does not belong to the target")
         wparam = ((int(notches) * WHEEL_DELTA) & 0xFFFF) << 16
         return self._checked("message:wheel", lambda: self.api.post(hwnd, WM_MOUSEWHEEL, wparam, 0), read_back)
-
-    def keys(self, keys: str) -> BackgroundResult:
-        """Shortcuts act on whatever window has the keyboard: never in the background."""
-        if has_modifier(keys):
-            return BackgroundResult(REQUIRES_DRIVE, "", f"'{keys}' is a shortcut; it needs Drive mode")
-        return BackgroundResult(REQUIRES_DRIVE, "", "keys go to the focused window; they need Drive mode")
 
 
 class Win32:
@@ -234,15 +183,6 @@ class UiaElement:
 
     def set_value(self, text: str) -> None:
         self.w.iface_value.SetValue(text)
-
-
-def _pattern(element: Any, name: str) -> Callable[..., Any] | None:
-    """element.<name> when the element has that pattern (an element that lists its patterns must list it)."""
-    fn = getattr(element, name, None)
-    allowed = getattr(element, "patterns", None)
-    if not callable(fn) or (allowed is not None and name not in allowed):
-        return None
-    return fn
 
 
 def _supports(element: Any, pattern: str) -> bool:
