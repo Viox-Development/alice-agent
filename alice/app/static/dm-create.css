@@ -156,7 +156,7 @@ body.dm .dmc-empty-art i:nth-child(3) { --r: 0deg; --x: 0px; animation-delay: .1
 .dmc-viewer.open { opacity: 1; }
 .dmc-viewer-top { display: flex; align-items: center; gap: 8px; padding: 8px 8px; }
 .dmc-viewer-top b { flex: 1; min-width: 0; font-weight: 500; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
-.dmc-viewer .dmc-ib { width: 40px; height: 40px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .1); color: #fff; display: grid; place-items: center; }
+body.dm .dmc-viewer .dmc-ib { width: 40px; height: 40px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .1); color: #fff; display: grid; place-items: center; }
 .dmc-viewer .dmc-i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .dmc-viewer img { flex: 1; min-height: 0; width: 100%; object-fit: contain; transform: scale(.96); transition: transform .25s cubic-bezier(.2, .8, .2, 1); }
 .dmc-viewer.open img { transform: none; }
