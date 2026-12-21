@@ -428,6 +428,9 @@ stt = ["groq:whisper-large-v3-turbo", "local:large-v3-turbo"]
 stt_cpu_model = "small"
 # With ELEVENLABS_API_KEY, ElevenLabs Scribe acts as a second ear alongside "stt" (e.g. for Turkish), rather than running first on every utterance.
 stt_eleven = "scribe_v2"
+# While Groq's limit is reached, Scribe (with ELEVENLABS_API_KEY) stands in before the local model, which can take a
+# minute to load. false = straight to the local model.
+stt_eleven_fallback = true
 # Speech language (recognition and speaking): "auto" = the interface language ([ui] language), or a code
 # such as "tr" or "en".
 language = "auto"

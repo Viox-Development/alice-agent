@@ -90,6 +90,10 @@ whether a microphone was found and which speech recognition is ready, and has a 
   `faster-whisper` on your computer (`local:large-v3-turbo`, `stt_cpu_model = "small"` on the processor) as a
   fallback. With `ELEVENLABS_API_KEY`, ElevenLabs Scribe (`stt_eleven`) is used only as the second ear for the wake
   word, not for every sentence.
+- When Groq's limit is reached (its daily 100 requests on the free tier), Groq is left alone until the time it gives,
+  and Scribe stands in before the local model, which is loaded in the background meanwhile so it isn't a cold start
+  (`stt_eleven_fallback = true`; needs `ELEVENLABS_API_KEY`). For "Hey Alice" Scribe stands in only when the local
+  wake gate (faster-whisper) is there, so sentences that weren't meant for ALICE don't use up its credits.
 - `[voice] end_silence = 0.5` is the silence (seconds) after which your sentence counts as finished.
 
 ## Intelligence in voice conversations
