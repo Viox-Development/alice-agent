@@ -1,0 +1,1 @@
+Tokyo'da saat {tokyo:%H:%M}.

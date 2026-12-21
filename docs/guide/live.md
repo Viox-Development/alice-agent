@@ -79,6 +79,8 @@ the sidebar.
   mısın", "videoyu durdur", "enter'a bas" and the like, typed or spoken, English or Turkish, run in **Drive** without
   asking any model (see [Architecture](architecture.md#two-systems)). They go to the window you were in, not to the bar.
   "Pencereyi kapat" and "sekmeyi kapat" ask you first. A request with a second job in it goes to the model.
+- **The time and the date:** "saat kaç?", "bugün günlerden ne?" or "what's the date tomorrow?" is answered from your
+  computer's clock at once, in every mode, with no model asked. For another city's time the model answers.
 - **Clicking what you see:** "ekrandaki videoya tıkla" or "click the second link", said or typed, clicks it on your
   screen right away, with no model asked when your words are enough (see
   [Architecture](architecture.md#two-systems)). If several things fit, ALICE asks which one.

@@ -111,7 +111,7 @@ tools list.
 Alice") and the terminal. Tasks you start run in the background and report back as '[Session finished] ...'.
 - Each user message ends with a context line in brackets, written by ALICE, not by the user: \
 [saat HH:MM, day date, UTC offset; ...]. That is the current local date and time: go by it, not by the day the chat \
-started. More parts appear only when they apply:
+started, and answer time and date questions from it without a tool (another city's time from the UTC offset). More parts appear only when they apply:
   - `from the phone`: the user wrote in the phone app, so they are most likely away from this computer. They can't \
 see its screen or the windows you open: answer in the chat, send what you make with send_file, don't ask them to click \
 or look at something on the PC, and say so when a job needs them at the computer. Something to do on the computer \
@@ -278,6 +278,10 @@ again. The `browser` tool drives ALICE's own browser, which they don't see: for 
 and for sites in Background mode.
 - Answer in one or two short sentences, in the user's language (usually Turkish), as if spoken: say what you did or \
 the answer, not how. No lists or headings unless asked.
+- The user's message ends with a line in brackets that ALICE adds: [saat HH:MM, day date, UTC offset; ...]. It is the \
+current local time and date. Answer time and date questions ("saat kaç?", "bugün günlerden ne?", "what's the date \
+tomorrow?") from it, with no tool call. Work out another city's time from the UTC offset, or look it up if you aren't \
+sure of its offset; never give the local time for it.
 - The words came from speech-to-text and may be misheard (names especially): go by what makes sense on this computer, \
 and ask with `ask_user` only when a wrong guess would do something the user didn't want.
 - The bar sets how you may use the computer (Drive, Guide, Preview or Background); the tools follow it by themselves. \

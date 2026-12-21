@@ -32,6 +32,7 @@ import threading
 import time
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -77,6 +78,7 @@ class Task:
     needs: list[str] = field(default_factory=list)
     max_steps: int = 40
     timeout: float = 600.0
+    prompt: str = ""  # "live": ALICE Live's own prompt and tool core, and the goal exactly as a user would say it
 
 
 def load_tasks(root: Path = TASKS_DIR, only: list[str] | None = None) -> list[Task]:
@@ -85,7 +87,8 @@ def load_tasks(root: Path = TASKS_DIR, only: list[str] | None = None) -> list[Ta
         data = tomllib.loads((d / "task.toml").read_text(encoding="utf-8"))
         t = Task(id=d.name, category=str(data.get("category", "other")), goal=str(data["goal"]).strip(),
                  checks=list(data.get("check", [])), root=d, needs=list(data.get("needs", [])),
-                 max_steps=int(data.get("max_steps", 40)), timeout=float(data.get("timeout", 600)))
+                 max_steps=int(data.get("max_steps", 40)), timeout=float(data.get("timeout", 600)),
+                 prompt=str(data.get("prompt", "")))
         if not t.checks:
             raise ValueError(f"{d.name}: task.toml has no [[check]]")
         if only and not any(o.lower() in f"{t.id} {t.category}".lower() for o in only):
@@ -157,14 +160,35 @@ def check_file(chk: dict[str, Any], work: Path, reply: str, tools: list[str]) ->
     return True, f"{total} match(es)"
 
 
+WEEKDAYS = ("monday|pazartesi", "tuesday|sal[ıi]", "wednesday|[çc]ar[şs]amba", "thursday|per[şs]embe",
+            "friday|cuma(?!rtesi)", "saturday|cumartesi", "sunday|pazar(?!tesi)")
+CLOCK_MINUTES = 15  # a reply may be this old when it is checked
+
+
+def _dated(pattern: str, chk: dict[str, Any], now: datetime | None = None) -> str:
+    """Fill the clock into a pattern: {time} (now, or up to CLOCK_MINUTES ago), {weekday} and {day} (day of the month).
+    `days = 1` in the check means tomorrow, `utc = 9` another city's clock."""
+    if not any(k in pattern for k in ("{time}", "{weekday}", "{day}")):
+        return pattern
+    now = now or (datetime.now(timezone(timedelta(hours=float(chk["utc"])))) if "utc" in chk else datetime.now())
+    day = now + timedelta(days=int(chk.get("days", 0)))
+    ago = [now - timedelta(minutes=m) for m in range(CLOCK_MINUTES + 1)]
+    times = [rf"0?{t.hour}[:.]{t.minute:02}" for t in ago]
+    times += [rf"0?{t.hour % 12 or 12}[:.]{t.minute:02}\s*[ap]\.?m" for t in ago]
+    return (pattern.replace("{time}", rf"(?<!\d)(?:{'|'.join(times)})(?!\d)")
+            .replace("{weekday}", rf"\b(?:{WEEKDAYS[day.weekday()]})").replace("{day}", rf"(?<!\d)0?{day.day}(?!\d)"))
+
+
 def check_reply(chk: dict[str, Any], work: Path, reply: str, tools: list[str]) -> tuple[bool, str]:
-    found = re.search(chk["pattern"], reply or "", re.I | re.M) is not None
+    found = re.search(_dated(chk["pattern"], chk), reply or "", re.I | re.M) is not None
     if chk.get("absent"):
         return not found, "absent" if not found else f"reply contains /{chk['pattern']}/"
     return found, "found" if found else f"reply lacks /{chk['pattern']}/"
 
 
 def check_tool(chk: dict[str, Any], work: Path, reply: str, tools: list[str]) -> tuple[bool, str]:
+    if chk.get("none"):
+        return not tools, f"called {tools}" if tools else "no tool was called"
     want = list(chk.get("any", []))
     used = [t for t in want if t in tools]
     return bool(used), f"used {used}" if used else f"none of {want} was called"
@@ -181,7 +205,8 @@ def run_checks(task: Task, work: Path, reply: str, tools: list[str]) -> list[dic
     out = []
     for chk in task.checks:
         kind = chk.get("type", "")
-        label = chk.get("run") or chk.get("path") or chk.get("pattern") or ",".join(chk.get("any", []))
+        label = chk.get("run") or chk.get("path") or chk.get("pattern") or ",".join(chk.get("any", [])) or (
+            "no tool" if chk.get("none") else "")
         try:
             ok, detail = CHECKS[kind](chk, work, reply, tools)
         except Exception as e:  # noqa: BLE001 - a broken check fails the task, not the run
@@ -327,16 +352,25 @@ class Settings:
     transcripts: Path | None = None
 
 
-def make_agent(cfg: Any, router: Any, work: Path, mode: str, ui: RecUI):
+def make_agent(cfg: Any, router: Any, work: Path, mode: str, ui: RecUI, prompt: str = ""):
     from alice.agent import Agent
     from alice.permissions import Permissions
     from alice.tools import ToolContext, all_tools
 
     ctx = ToolContext(cwd=work, config=cfg, router=router, decider=None, emit=lambda s: None)
-    tools = [t for t in all_tools(cfg, ctx.emit) if t.name not in EXCLUDED_TOOLS]
+    live = prompt == "live"
+    # `now` only reads this computer's state, and a clock task has to be able to fail by calling it.
+    tools = [t for t in all_tools(cfg, ctx.emit) if t.name not in EXCLUDED_TOOLS or (live and t.name == "now")]
     # Empty rule set: the user's own allow/deny rules must not change the result.
     perms = Permissions(mode, rules={"allow": [], "ask": [], "deny": []})
-    agent = Agent(cfg, router, tools, ctx, perms, ui)
+    system = None
+    if live:
+        from alice.prompts import build_live_prompt
+
+        system = build_live_prompt(work, cfg)
+    agent = Agent(cfg, router, tools, ctx, perms, ui, system_prompt=system)
+    if live:
+        agent.profile = "live"
     agent.stream = False
     return agent, ctx
 
@@ -361,7 +395,7 @@ def run_task(task: Task, cfg: Any, router: Any, meter: Meter, s: Settings, log: 
     before = snapshot(work)
     meter.reset()
     ui = RecUI()
-    agent, ctx = make_agent(cfg, router, work, s.mode, ui)
+    agent, ctx = make_agent(cfg, router, work, s.mode, ui, task.prompt)
     steps = s.max_steps or task.max_steps
     limit = s.timeout or task.timeout
     live: dict[str, Any] = {}
@@ -379,7 +413,8 @@ def run_task(task: Task, cfg: Any, router: Any, meter: Meter, s: Settings, log: 
     timer.start()
     reply, error, council = "", "", None
     try:
-        reply = agent.run_turn(PREFACE.format(cwd=work) + task.goal, max_steps=steps) or ""
+        reply = agent.run_turn(("" if task.prompt == "live" else PREFACE.format(cwd=work)) + task.goal,
+                               max_steps=steps) or ""
         if s.council and not timed_out.is_set():
             from alice.council import blocking, fix_list
 

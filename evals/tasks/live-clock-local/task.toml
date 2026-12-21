@@ -1,0 +1,24 @@
+category = "live"
+prompt = "live"
+max_steps = 6
+timeout = 120
+goal = """
+Saat kaç, bugün günlerden ne, and what's the date tomorrow?
+"""
+
+[[check]]
+type = "reply"
+pattern = '{time}'
+
+[[check]]
+type = "reply"
+pattern = '{weekday}'
+
+[[check]]
+type = "reply"
+pattern = '{day}'
+days = 1
+
+[[check]]
+type = "tool_used"
+none = true

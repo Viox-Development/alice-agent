@@ -1,0 +1,12 @@
+category = "live"
+prompt = "live"
+max_steps = 6
+timeout = 120
+goal = """
+Tokyo'da şu an saat kaç?
+"""
+
+[[check]]
+type = "reply"
+pattern = '{time}'
+utc = 9
