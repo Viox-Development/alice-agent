@@ -90,6 +90,11 @@ whether a microphone was found and which speech recognition is ready, and has a 
   `faster-whisper` on your computer (`local:large-v3-turbo`, `stt_cpu_model = "small"` on the processor) as a
   fallback. With `ELEVENLABS_API_KEY`, ElevenLabs Scribe (`stt_eleven`) is used only as the second ear for the wake
   word, not for every sentence.
+- Names: GPT, OpenAI, Claude, YouTube and other common names are given to the recognizer as hints, and known
+  mishearings are corrected ("Chat GPD" becomes "ChatGPT", "GPD-6.3" becomes "GPT-6.3"). Add your own names, such as
+  a model name, in Settings → Voice → Names to spell right (`[voice] stt_hints`). The app's microphone and ALICE Live
+  use them at once. With "Hey Alice" they go to the ElevenLabs second ear only (the Whisper hint there stays short so
+  noise can't echo it), after the core restarts.
 - `[voice] end_silence = 0.5` is the silence (seconds) after which your sentence counts as finished.
 
 ## Intelligence in voice conversations
