@@ -78,6 +78,13 @@ def _number(v: Any) -> int | None:
     return int(v)
 
 
+def clean_zoom(v: Any) -> float:
+    """A zoom the page may ask for (ui.js ZOOM_MIN, ZOOM_MAX); anything else is 1."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0:
+        return 1.0
+    return min(2.0, max(0.6, float(v)))
+
+
 def _on_a_screen(x: int, y: int, width: int, screens: list[Any]) -> bool:
     """Is enough of the window's top edge on one of the screens to grab it: 100 px across and the title bar's height
     down from the top. A position on a monitor that was unplugged fails this."""
@@ -98,7 +105,7 @@ def load_window_state(screens: list[Any] | None = None, path: Path | None = None
     `screens` (pywebview's `webview.screens`) shows it on a connected display; otherwise x and y are None and
     pywebview centres the window, so it never opens out of sight."""
     out: dict[str, Any] = {"width": WINDOW_SIZE[0], "height": WINDOW_SIZE[1], "x": None, "y": None,
-                           "maximized": False}
+                           "maximized": False, "zoom": 1.0}
     try:
         data = json.loads((path or window_state_path()).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -112,13 +119,14 @@ def load_window_state(screens: list[Any] | None = None, path: Path | None = None
     if x is not None and y is not None and screens and _on_a_screen(x, y, out["width"], list(screens)):
         out["x"], out["y"] = x, y
     out["maximized"] = data.get("maximized") is True
+    out["zoom"] = clean_zoom(data.get("zoom"))
     return out
 
 
 def save_window_state(state: dict[str, Any], path: Path | None = None) -> bool:
     """Write the state next to the config; False (and nothing raised) when the folder can't be written."""
     target = path or window_state_path()
-    keep = {k: state.get(k) for k in ("width", "height", "x", "y", "maximized")}
+    keep = {k: state.get(k) for k in ("width", "height", "x", "y", "maximized", "zoom")}
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_suffix(".tmp")
@@ -146,6 +154,51 @@ def webview2_memory(win: Any, low: bool) -> None:
             core.MemoryUsageTargetLevel = Level.Low if low else Level.Normal
 
     wv.Invoke(Action(apply))
+
+
+def page_zoom(win: Any, factor: float) -> bool:
+    """Scale the page in the window as a browser's zoom does (#1609): WebView2's ZoomFactor on Windows, WebKit's
+    pageZoom on macOS. False where the window has neither."""
+    if sys.platform == "win32":
+        wv = getattr(getattr(getattr(win, "native", None), "browser", None), "webview", None)
+        if wv is None or "WebView2" not in type(wv).__name__:  # (MSHTML, where Edge's engine is missing, has none)
+            return False
+        from System import Action  # type: ignore
+
+        def apply() -> None:  # on the window's own thread: even asking for ZoomFactor from another one locks both up
+            wv.ZoomFactor = factor
+
+        wv.BeginInvoke(Action(apply))
+        return True
+    if sys.platform == "darwin":
+        from PyObjCTools import AppHelper  # type: ignore[import-not-found]
+        from webview.platforms.cocoa import BrowserView  # type: ignore[import-not-found]
+
+        view = getattr(BrowserView.instances.get(getattr(win, "uid", "")), "webview", None)
+        if view is None or not view.respondsToSelector_("setPageZoom:"):  # macOS 11 and later
+            return False
+        AppHelper.callAfter(view.setPageZoom_, factor)
+        return True
+    return False
+
+
+class WindowPage:
+    """What the page may ask of its window (window.pywebview.api)."""
+
+    def __init__(self, state: dict[str, Any]):
+        self._state = state  # the window's, saved when it closes: the zoom is remembered with its size
+        self._window: Any = None
+
+    def zoom(self, factor: Any = 0) -> float:
+        """Zoom the page to `factor`, or, with 0, to the choice from the last launch. Returns the zoom, 0 if it can't."""
+        want = clean_zoom(factor) if factor else clean_zoom(self._state.get("zoom"))
+        try:
+            if self._window is None or not page_zoom(self._window, want):
+                return 0
+        except Exception:  # noqa: BLE001 - an unzoomed window still works
+            return 0
+        self._state["zoom"] = want
+        return want
 
 
 class WindowTracker:
@@ -299,9 +352,11 @@ def open_window(url: str, title: str = "ALICE", prefer: str = "auto",
                 place.update(x=saved["x"], y=saved["y"])
             if saved["maximized"] and not quiet:
                 place["maximized"] = True
-            win = webview.create_window(title, url, width=saved["width"], height=saved["height"], min_size=WINDOW_MIN,
-                                        background_color="#16161a", minimized=quiet, **place)
             tracker = WindowTracker(saved, on_minimized=lambda down: webview2_memory(win, down))
+            page = WindowPage(tracker.state)
+            win = webview.create_window(title, url, width=saved["width"], height=saved["height"], min_size=WINDOW_MIN,
+                                        background_color="#16161a", minimized=quiet, js_api=page, **place)
+            page._window = win
             tracker.attach(win)
             if watch is not None:
                 _watch(watch, win.destroy, win.load_url)

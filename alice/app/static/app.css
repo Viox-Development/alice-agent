@@ -3,11 +3,8 @@
 @font-face { font-family: "Geist"; src: url("/static/Geist.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "Geist Mono"; src: url("/static/GeistMono.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 :root {
-  /* Zoom (Ctrl +/-): #zoomLayer is scaled. Inside the layer, vh/vw must be the size of the layer, not the
-     screen; otherwise windows, menus and panels overflow the screen when zoomed in. Always use --vh/--vw inside. */
-  --zoom: 1;
-  --vh: calc(1vh / var(--zoom));
-  --vw: calc(1vw / var(--zoom));
+  --vh: 1vh;
+  --vw: 1vw;
   /* sizes */
   --r-xs: 4px; --r-sm: 6px; --r-md: 10px; --r-lg: 14px; --r-full: 999px;
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;

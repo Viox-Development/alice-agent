@@ -79,7 +79,7 @@ def test_both_pages_have_the_order_before_the_scripts():
 
 def test_a_menu_does_not_stay_where_the_old_window_size_put_it():
     ui = (STATIC / "ui.js").read_text(encoding="utf-8")
-    assert 'window.addEventListener("resize", () => { applyZoom(); closeMenu(); });' in ui
+    assert 'window.addEventListener("resize", closeMenu);' in ui
 
 
 def test_the_offline_line_makes_room_for_itself_on_the_phone():
