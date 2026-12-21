@@ -65,6 +65,13 @@ and `computer`, `ui_act`, `browser`, `computer_task`, `reflex` and the reflex ob
 any input API. Only observation and guidance (`point`, `highlight`, `say`, ...) pass; a refused call returns a
 `guide_mode_refusal` error that is never retried, and reading the screen never brings a window to the front.
 
+For a task of several steps the `guide` tool runs a coaching loop (`alice/modes/guide.py`): it circles the control of
+step 1 and shows its instruction on the HUD, reads the window again every 100 ms through a read-only observer (in Guide
+mode, whatever mode the chat is in), and once the user has done the step (the control holds text, a text appears on
+screen, or the screen changed) it clears the ink and shows step 2. When the user changes another control instead, the
+step is explained and circled again. Next skips a step; Stop, Esc twice or ten minutes without the last step end the guide and clear the
+HUD. The loop never clicks, types or moves the mouse.
+
 A dry run (`execution_mode = dry_run`, or the reflex tool's `dry_run=true` when the user wants to see the plan first)
 plans the real acting steps but sends nothing (`alice/modes/dry_run.py`). The same tools record each step at the same
 boundary, right before any mouse, keyboard, UI Automation or Playwright call, into a `PreviewPlan`, and the HUD shows

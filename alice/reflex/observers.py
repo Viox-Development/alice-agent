@@ -494,7 +494,10 @@ class DesktopObserver:
             except Exception:  # noqa: BLE001 - focus failed (focus lock etc.): window exists, continue with foreground
                 pass
         img = self.snapshot(self._target_hwnd())
-        if not self._unparked and self._rect is not None:
+        # Guide mode and a dry run send no input at all, not even the move that takes a parked mouse out of its
+        # corner (#1368: a guide reads the screen for minutes while the user works).
+        if not self._unparked and self._rect is not None and \
+                current_mode(getattr(self, "ctx", None)) not in ("guide", "dry_run"):
             self._unparked = True
             try:
                 from alice.tools.computer import unpark_mouse
