@@ -31,6 +31,20 @@ class AttachError(RuntimeError):
     """Why nothing was attached, in words for the user."""
 
 
+def _on_the_desktop(handle: int) -> bool:
+    """Windows: a window the user works in. Not the taskbar, an overlay that lets clicks through (ALICE's own, a
+    graphics card's), or a suspended Store app, which Windows keeps "visible"."""
+    if not handle or sys.platform != "win32":
+        return True
+    import ctypes
+
+    if ctypes.windll.user32.GetWindowLongW(handle, -20) & (0x20 | 0x80 | 0x08000000):  # type: ignore[attr-defined]
+        return False  # WS_EX_TRANSPARENT, _TOOLWINDOW, _NOACTIVATE
+    cloaked = ctypes.c_uint(0)
+    ctypes.windll.dwmapi.DwmGetWindowAttribute(ctypes.c_void_p(handle), 14, ctypes.byref(cloaked), 4)  # type: ignore[attr-defined]
+    return not cloaked.value  # DWMWA_CLOAKED
+
+
 def front_window(windows: list[Any] | None = None) -> Any:
     """The window the user was using: the top one that is not the bar. Windows and macOS list them front to back;
     elsewhere, where the list has no order, the window the system says is in front."""
@@ -39,12 +53,12 @@ def front_window(windows: list[Any] | None = None) -> Any:
     wins = privacy.visible_windows(fresh=True) if windows is None else windows
     if wins is not None and sys.platform in ("win32", "darwin"):
         for w in wins:
-            if (w.title or "").strip() == BAR_TITLE or w.rect is None:
-                continue
-            if sys.platform == "darwin" and not w.title:  # titles need the Screen Recording permission: may be the bar
+            # No title: the taskbar, which stays above every window, or on macOS, without the Screen Recording
+            # permission, any window, the bar too. Program Manager is the desktop itself.
+            if (w.title or "").strip() in ("", BAR_TITLE, "Program Manager") or w.rect is None:
                 continue
             left, top, right, bottom = w.rect
-            if right - left >= MIN_SIZE and bottom - top >= MIN_SIZE and (w.title or w.process):
+            if right - left >= MIN_SIZE and bottom - top >= MIN_SIZE and _on_the_desktop(w.handle):
                 return w
         if sys.platform == "win32":
             return None
@@ -109,7 +123,7 @@ def capture(cfg: Any, whole: bool = False) -> dict[str, Any]:
         raise AttachError(_("{app} is excluded from screen captures (Settings > Privacy)",
                             app=win.process or win.title or _("this app")))
     names = {"title": (win.title or win.process or "").strip()[:120], "app": (win.process or "").strip()[:60]}
-    words = "" if whole else selected_text.read(win.title, win.process)
+    words = "" if whole else selected_text.read(win.title, win.process, win.handle)
     if words:
         return {"kind": "selection", **names, "image": "", "text": words[:selected_text.MAX_TEXT],
                 "cut": len(words) > selected_text.MAX_TEXT}

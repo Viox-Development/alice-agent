@@ -20,11 +20,11 @@ BUDGET = 1.2  # seconds to look for the selection, before the whole window is ta
 MAX_DEPTH = 14
 
 
-def read(title: str, app: str = "", budget: float = BUDGET) -> str:
-    """The selected text of the window with this title, or "" (nothing selected, or the app doesn't say)."""
+def read(title: str, app: str = "", handle: int = 0, budget: float = BUDGET) -> str:
+    """The selected text of the window with this title (and, on Windows, handle), or "" (nothing selected, or the app doesn't say)."""
     try:
         if sys.platform == "win32":
-            text = _windows(title, budget)
+            text = _windows(title, handle, budget)
         elif sys.platform == "darwin":
             text = _mac(app)
         elif sys.platform.startswith("linux"):
@@ -37,14 +37,14 @@ def read(title: str, app: str = "", budget: float = BUDGET) -> str:
 
 
 # ------------------------------------------------------------------ Windows
-def _windows(title: str, budget: float) -> str:
+def _windows(title: str, handle: int, budget: float) -> str:
     import ctypes
 
     from pywinauto import Desktop
 
     deadline = time.monotonic() + budget
-    # by its exact title: listing every window to find one takes about a second
-    hwnd = ctypes.windll.user32.FindWindowW(None, title) if title else 0  # type: ignore[attr-defined]
+    # without a handle, by its exact title: listing every window to find one takes about a second
+    hwnd = handle or (ctypes.windll.user32.FindWindowW(None, title) if title else 0)  # type: ignore[attr-defined]
     if not hwnd:
         return ""
     return uia_selection(Desktop(backend="uia").window(handle=hwnd).wrapper_object(), deadline)

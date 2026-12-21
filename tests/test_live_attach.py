@@ -21,7 +21,7 @@ JS = (STATIC / "live.js").read_text(encoding="utf-8")
 
 @pytest.fixture(autouse=True)
 def nothing_selected(monkeypatch):
-    monkeypatch.setattr(selected_text, "read", lambda title, app="", budget=0: "")
+    monkeypatch.setattr(selected_text, "read", lambda title, app="", handle=0: "")
 
 
 def test_the_bar_itself_and_slivers_are_skipped_on_windows(monkeypatch):
@@ -32,6 +32,31 @@ def test_the_bar_itself_and_slivers_are_skipped_on_windows(monkeypatch):
             WindowInfo("Mail", "outlook.exe", (0, 0, 800, 600))]
     assert live_attach.front_window(wins).title == "Invoice - Acrobat"
     assert live_attach.front_window([wins[0]]) is None
+
+
+def test_the_taskbar_is_not_the_window_in_use(monkeypatch):
+    """Windows keeps the taskbar above every window: it was attached in place of the window behind the bar."""
+    monkeypatch.setattr(live_attach.sys, "platform", "win32")
+    wins = [WindowInfo("ALICE Live", "python.exe", (0, 900, 640, 972), True), WindowInfo("", "explorer.exe", (0, 1032, 1920, 1080)),
+            WindowInfo("NVIDIA Overlay", "nv.exe", (0, 0, 1920, 1080), handle=7), WindowInfo("Notes", "notepad.exe", (0, 0, 800, 600), handle=8),
+            WindowInfo("Program Manager", "explorer.exe", (0, 0, 1920, 1080))]
+    monkeypatch.setattr(live_attach, "_on_the_desktop", lambda handle: handle != 7)
+    assert live_attach.front_window(wins).title == "Notes"
+    assert live_attach.front_window(wins[:2] + wins[4:]) is None
+
+
+def test_overlays_and_suspended_apps_are_not_windows_in_use(monkeypatch):
+    import ctypes
+
+    style, cloak = {1: 0, 2: 0x20, 3: 0}, {1: 0, 2: 0, 3: 2}
+
+    def attribute(handle, _what, out, _size):
+        out._obj.value = cloak[handle.value]
+
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=SimpleNamespace(GetWindowLongW=lambda h, i: style[h]),
+                                                          dwmapi=SimpleNamespace(DwmGetWindowAttribute=attribute)), raising=False)
+    monkeypatch.setattr(live_attach.sys, "platform", "win32")
+    assert [live_attach._on_the_desktop(h) for h in (0, 1, 2, 3)] == [True, True, False, False]
 
 
 def test_elsewhere_the_window_the_system_says_is_in_front(monkeypatch):
@@ -136,13 +161,13 @@ def test_selected_text_is_taken_alone_and_the_whole_window_when_asked(monkeypatc
     monkeypatch.setattr(live_attach, "_text", lambda title: "all of it")
     pictures = []
     monkeypatch.setattr(live_attach, "_picture", lambda rect: pictures.append(rect) or "PNG64")
-    monkeypatch.setattr(selected_text, "read", lambda title, app="": f"this line of {title}")
+    monkeypatch.setattr(selected_text, "read", lambda title, app="", handle=0: f"this line of {title}")
     assert live_attach.capture(None) == {"kind": "selection", "title": "Notes", "app": "notes.exe", "image": "",
                                          "text": "this line of Notes", "cut": False}
     assert pictures == []
     out = live_attach.capture(None, whole=True)
     assert (out["kind"], out["image"], out["text"]) == ("window", "PNG64", "all of it")
-    monkeypatch.setattr(selected_text, "read", lambda title, app="": "x" * (selected_text.MAX_TEXT + 1))
+    monkeypatch.setattr(selected_text, "read", lambda title, app="", handle=0: "x" * (selected_text.MAX_TEXT + 1))
     out = live_attach.capture(None)
     assert out["cut"] and len(out["text"]) == selected_text.MAX_TEXT
 
@@ -150,7 +175,7 @@ def test_selected_text_is_taken_alone_and_the_whole_window_when_asked(monkeypatc
 def test_the_selection_of_an_excluded_app_is_not_read(monkeypatch):
     monkeypatch.setattr(live_attach, "front_window", lambda windows=None: NOTES)
     monkeypatch.setattr(privacy, "current_policy", lambda: privacy.CapturePolicy(never=("notes",)))
-    monkeypatch.setattr(selected_text, "read", lambda title, app="": pytest.fail("read an excluded app"))
+    monkeypatch.setattr(selected_text, "read", lambda title, app="", handle=0: pytest.fail("read an excluded app"))
     with pytest.raises(live_attach.AttachError, match="excluded"):
         live_attach.capture(None)
 
@@ -311,9 +336,9 @@ def test_the_selection_on_macos_and_linux():
 def test_an_app_that_does_not_say_reads_as_nothing_selected(monkeypatch):
     monkeypatch.undo()
     monkeypatch.setattr(selected_text.sys, "platform", "win32")
-    monkeypatch.setattr(selected_text, "_windows", lambda title, budget: (_ for _ in ()).throw(OSError("gone")))
+    monkeypatch.setattr(selected_text, "_windows", lambda title, handle, budget: (_ for _ in ()).throw(OSError("gone")))
     assert selected_text.read("Notes") == ""
-    monkeypatch.setattr(selected_text, "_windows", lambda title, budget: "  \n")
+    monkeypatch.setattr(selected_text, "_windows", lambda title, handle, budget: "  \n")
     assert selected_text.read("Notes") == ""
 
 
