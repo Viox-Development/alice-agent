@@ -193,6 +193,49 @@ def _screen_signature(monitor: int = 1) -> Any:
         return None
 
 
+SCREEN_CONTEXTS = ("step", "change")
+SETTLE_MAX = 1.5  # longest wait for the screen to settle before the change-triggered frame is taken
+
+
+def screen_context(ctx: ToolContext) -> str:
+    """[agent] screen_context: "step" (a screenshot when the model asks) or "change" (a frame with each action that
+    changed the screen, #1556). Anything else reads as "step", today's behaviour."""
+    agent = getattr(getattr(ctx, "config", None), "agent", None)
+    mode = str((agent if isinstance(agent, dict) else {}).get("screen_context", "step") or "step").strip().lower()
+    return mode if mode in SCREEN_CONTEXTS else "step"
+
+
+def settle_screen(monitor: int = 1, max_wait: float = SETTLE_MAX) -> tuple[float, bool | None]:
+    """Wait until the monitor stops changing after an action (alice/reflex/diff_capture.py settle): returns as soon as
+    it settles, or right after a short reaction window when nothing moves. Returns (seconds waited, whether it
+    changed); (0, None) when the screen cannot be captured."""
+    try:
+        from PIL import Image
+
+        from alice.reflex.diff_capture import settle
+        from alice.safety.killswitch import abortable_sleep, global_kill_switch
+        from alice.tools.imaging import screen_capture
+
+        with screen_capture() as sct:
+            mons = sct.monitors
+            if monitor < 0 or monitor >= len(mons):
+                return 0.0, None
+            mon = mons[monitor]
+
+            def grab() -> Any:
+                if global_kill_switch.aborted:
+                    return None
+                raw = sct.grab(mon)
+                return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+
+            out = settle(grab, max_wait=max_wait, every=0.05, react=0.3,
+                         sleep=lambda s: abortable_sleep(s, time.sleep, time.monotonic),
+                         aborted=lambda: global_kill_switch.aborted)
+        return float(out["elapsed"]), bool(out["changed"])
+    except Exception:  # noqa: BLE001 - no capture (headless, mss missing): no frame, the action result stands alone
+        return 0.0, None
+
+
 def to_real(ctx: ToolContext, x: float, y: float) -> tuple[int, int]:
     s = ctx.state.get("screen")
     if not s:
@@ -515,10 +558,17 @@ class Computer(Tool):
         # An unchanged screen or a missing capture is "unverified" and the exact reason is added to the reply, so
         # the caller never reads a plain "click (10,20)" as success.
         note = ""
+        follow = acting and screen_context(ctx) == "change" and not screenshot_after
+        if follow:
+            # Change-triggered frame (#1556): wait for the screen to settle before checking the outcome, so a slow menu
+            # or page load is judged on its end state and the frame shows it.
+            settle_screen(monitor)
+        unchanged = False  # compared before and after, and nothing moved
         if gated:
             after = _screen_signature(monitor) if before is not None else None
             if before is not None and after is not None:
                 outcome = verify_visual(action, before=before, after=after)
+                unchanged = not outcome.verified
             else:
                 outcome = unverified(action, f"no screen capture was available to verify {action}")
             ctx.state["last_outcome"] = outcome
@@ -528,6 +578,12 @@ class Computer(Tool):
             time.sleep(0.4)
             b64, desc = grab_screen(ctx, monitor=monitor)
             return ToolResult(f"{msg}\n{desc}{tail}", images=[b64])
+        if follow:
+            if unchanged:
+                # Nothing changed: the last frame the model has is still true, so no new image is sent.
+                return ToolResult(f"{msg}{tail}\nscreen unchanged; no new screenshot")
+            b64, desc = grab_screen(ctx, monitor=monitor)
+            return ToolResult(f"{msg}\n{desc} (taken after the screen settled){tail}", images=[b64])
         return ToolResult(f"{msg}{tail}")
 
 

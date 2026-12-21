@@ -177,6 +177,13 @@ To roll back a part, turn its flag off: `alice config set computer_use.diff_perc
 `config.toml`. The flags are read from the file on disk and re-read when it changes, so the next step of a running
 core already takes the older path; no restart is needed. Turn it back on the same way.
 
+How the model sees the screen while it acts is `[agent] screen_context`. `"step"` (the default) sends a screenshot
+only when the model asks for one. `"change"` makes every click, key and typing step wait for the screen to settle
+(the same settle as `diff_perception`) and add a fresh screenshot to the step's result when the screen changed; when
+nothing changed the result says so and no image is sent. That saves the model the round trip of asking for a
+screenshot after each action. A live video feed of the screen needs a model that takes streaming video and is not
+offered yet.
+
 ## The router
 
 Each role (brain, fast, vision, voice) has an ordered chain of `provider:model` entries, and a request goes to the
