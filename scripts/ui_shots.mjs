@@ -111,6 +111,11 @@ async function desktop() {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, reducedMotion: "reduce", bypassCSP: true });
   const page = await ctx.newPage();
   page.on("pageerror", (e) => errors.push(`desktop: ${e.message}`));
+  // no Gemini key here: Computer control is shown as it is with one, the one live model on (#1590)
+  await page.route("**/api/live/privacy", async (route) => {
+    const j = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...j, one_model: { on: true, key: true, provider: "Google Gemini", model: "gemini-live-1" } } });
+  });
   page.on("console", (m) => { if (m.type() === "error") errors.push(`desktop console: ${m.text()}`); });
   await page.goto(`${base}/?desktop&t=${token}`, { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => typeof showSettings === "function" && document.readyState === "complete", null, { timeout: 30000 });
@@ -419,6 +424,9 @@ const LIVE_SCENES = {
   attached: [["attach"]],
   // #1559: what Live sends and keeps, as the first start shows it
   privacy: [["privacy"]],
+  privacyone: [["privacy", "one"]],
+  ear: [["ear"]],
+  earacting: [["ear"], ["user"], ["busy", true], ["tool", "t1", "Clicked the second video"]],
   // #1561: the conversation, alone and over a turn that is working
   history: [["hist"]],
   "history-working": [["hist", 2, "open YouTube and find the OpenAI GPT Astra video"], ["user"], ["busy", true], ["tool", "t1", "Opened YouTube"], ["end", "t1"],
@@ -458,7 +466,7 @@ async function liveShots() {
             : "radial-gradient(60% 80% at 20% 10%, #b9cdf0, transparent), linear-gradient(160deg, #d9e4f5, #ecd9e6 60%, #f4e1cf)";
           const { handlers: h, live: L, draw } = window.LIVE;
           Object.assign(L, { mode: "drive", phase: "idle", busy: false, taken: false, paused: false, steps: [], reply: "", replyErr: false,
-            ask: null, choice: null, plan: null, cardHidden: false, listening: false, histOpen: false, history: [], confirmEach: false, privacyOpen: false, privacy: null, attached: null, commands: null, partial: "",
+            ask: null, choice: null, plan: null, cardHidden: false, listening: false, ear: false, histOpen: false, history: [], confirmEach: false, privacyOpen: false, privacy: null, attached: null, commands: null, partial: "",
             allowed: { drive: true, guide: true, dry_run: true, background: true } });
           document.getElementById("menu").hidden = true;
           document.documentElement.style.removeProperty("--lv-level");
@@ -492,6 +500,8 @@ async function liveShots() {
                 permissions: [{ name: "uia", label: "UI Automation", status: "ok", detail: "available", fix: "" },
                   { name: "microphone", label: "Microphone", status: "missing", detail: "blocked for desktop apps",
                     fix: "Settings > Privacy & security > Microphone > Let desktop apps access your microphone" }] };
+              // the one live model on (#1590)
+              if (a === "one") L.privacy.one_model = { on: true, key: true, provider: "Google Gemini", model: "gemini-live-1" };
               L.privacyOpen = true;
             }
             else if (k === "taken") { L.taken = true; L.phase = "taken"; }
@@ -502,6 +512,7 @@ async function liveShots() {
               L.histOpen = true;
               L.history = hist.slice(0, a || hist.length).concat(b ? [{ you: b, alice: "", steps: 0 }] : []);
             }
+            else if (k === "ear") { L.ear = L.listening = true; L.phase = "listening"; }
             else if (k === "listen") { L.listening = true; L.phase = "listening"; document.getElementById("live").style.setProperty("--lv-level", "0.6"); }
             draw();
           }

@@ -2825,6 +2825,7 @@ class AppState:
         ("live", "talk_key"): ("", "<f9>", "<f10>", "<pause>", "<scroll_lock>"),
         ("live", "stream"): (True, False),
         ("live", "direct_voice"): (True, False),
+        ("live", "one_model"): (True, False),
         ("computer_use", "drive_takeover_guard"): (True, False),
         ("computer_use", "guide_mode"): (True, False),
         ("hud", "start_for_guide"): (True, False),
@@ -3174,7 +3175,7 @@ class AppState:
     def live_voice_action(self, action: str, d: dict[str, Any]) -> dict[str, Any]:
         voice, tid = self.live_voice, str(d.get("id") or "")
         if action == "start":
-            return voice.start()
+            return voice.start(open_mic=d.get("open") is True)
         if action == "mic":
             try:
                 return voice.mic(tid, base64.b64decode(str(d.get("pcm", "")), validate=True))
@@ -3845,9 +3846,7 @@ class AppState:
             prompt, text = prompt_with_files(prompt, files), display_with_files(text, files)
         if chat.live and not background and prompt == text and not images and not files:
             # The first step is already known: the turn starts with it, not with a model call
-            from alice.app.live_voice import first_step
-
-            chat.agent.first = first_step(chat, text, self.live_voice.take_first(first, text) if first else None)
+            self.live_voice.begin(chat, text, first)
         chat.ctx.state["msg_client"] = "" if background else client
         self._start_turn(chat, text, prompt, images or [], background=background, note=note)
         return True, None
@@ -5597,7 +5596,9 @@ def make_handler(state: AppState):
                 if p == "/api/live/timing":  # from the last word to ALICE's first action, measured by the bar (#1555)
                     from alice.app import live
 
-                    live.log_first_action(d.get("first_action_ms"))
+                    chat = state.live
+                    live.log_first_action(d.get("first_action_ms"),
+                                          getattr(getattr(chat and chat.agent, "pilot", None), "model", ""))
                     return self._json({"ok": True})
                 if p == "/api/live/attach":  # ALICE Live: the window in front, its picture and text (#1558)
                     from alice.app import live_attach
@@ -5611,7 +5612,7 @@ def make_handler(state: AppState):
                 if p == "/api/live/privacy":  # the user read the panel: the bar doesn't open it by itself again
                     from alice.app import live
 
-                    live.privacy_seen()
+                    live.privacy_seen(state.cfg)
                     return self._json({"ok": True})
                 if p == "/api/live/confirm":  # ALICE Live: ask before each step, on or off (#1560)
                     from alice.app import live

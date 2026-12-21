@@ -69,6 +69,13 @@ class UserResumed(ToolError):
     kind = "user_resumed"
 
 
+class UserSpoke(ToolError):
+    """The user asked for something else while ALICE worked (alice/voice/one_model.py): the running screen job ends here,
+    as after a refusal by the mode, and is not tried another way."""
+
+    kind = "mode_refusal"
+
+
 def settings(config: Any) -> dict[str, Any]:
     data = getattr(config, "data", None)
     sec = data.get(SECTION) if isinstance(data, dict) else None
@@ -328,6 +335,10 @@ def before_input(ctx: Any, mon: UserTakeoverMonitor | None = None) -> None:
     if not drive_allowed(config):
         raise DriveNotAllowed("drive_not_allowed: ALICE may not use the mouse and keyboard ([drive] "
                               "allow_drive_mode = false). Show the step instead (guide) or ask the user to turn it on.")
+    state = getattr(ctx, "state", None)
+    talk_over = state.get("talk_over") if isinstance(state, dict) else None
+    if talk_over is not None:  # one live model hears the user while ALICE works (#1590): wait, or give this step up
+        talk_over()
     from alice import feature_flags
 
     if not feature_flags.enabled("drive_takeover_guard"):

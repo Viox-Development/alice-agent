@@ -761,6 +761,14 @@ talk_key = ""
 # Code proxy as "Hey Alice") while you talk, and it chooses the first step itself; nothing waits for speech-to-text.
 # Without the proxy, or when it doesn't answer, the recording is transcribed as before. false: always transcribe.
 direct_voice = true
+# One live model does it all (#1590): with a Gemini API key, one Gemini Live session hears you, watches the screen and
+# clicks, for "Hey Alice" and for this bar's microphone in Drive mode; one press of the microphone then keeps it open until
+# you press it again. While it listens or works, the screen goes to Google, up to one picture a second (apps in [safety]
+# never_capture_apps are black in them); on a free key Google may use what it gets to improve its products. When it fails
+# or reaches a limit, the request goes the way it goes without it. false: nothing of it runs. Works from the next request.
+one_model = false
+# Which Gemini Live model: "auto" = the newest your key has that hears, sees and uses tools; a name fixes one.
+one_model_name = "auto"
 # Start while you are still talking (#1555): the bar sends what you have said so far every two seconds, shows what it
 # heard and gets ALICE's tools ready for it; nothing is done before you finish. Each of those is one more
 # speech-to-text call (Groq's free plan allows 100 a day). false: the recording is sent once, when you finish.

@@ -51,6 +51,8 @@ class Decision:
     call: dict[str, Any] | None = None  # the first step, as an ordinary tool call of the chat's agent
     text: str = ""  # a short answer that needs no tool
     times: dict[str, int] = field(default_factory=dict)  # ms after the user finished: heard, decided
+    calls: list[dict[str, Any]] = field(default_factory=list)  # several steps at once; `call` is the first of them
+    pilot: Any = None  # the session that goes on after the first step (alice/voice/one_model_bar.py)
 
 
 class NothingHeard(LiveError):
