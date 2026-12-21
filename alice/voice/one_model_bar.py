@@ -540,6 +540,9 @@ class BarSession(ScreenSession):
                 notes, self._carry = self._carry + notes, []
                 if calls:  # the screen the last step left, with its result
                     last = rows[-1] if rows else {}
+                    for row in rows[:-1]:
+                        if row["name"] == "look":  # each close-up with its own result
+                            self._show(row)
                     self._show(last)
                     shots = [] if rows else last.get("parts", [])
                 if notes:

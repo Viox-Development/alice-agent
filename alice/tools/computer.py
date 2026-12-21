@@ -681,4 +681,46 @@ class ComputerTask(Tool):
         return ToolResult(res.report(), is_error=res.status in ("error",))
 
 
-TOOLS = [Computer(), ComputerTask()]
+class Look(Tool):
+    """A close-up for a model that sees the screen but not its small print (#1605)."""
+
+    name = "look"
+    description = (
+        "See one part of the screen sharply: a close-up of the monitor with the window in front.\n"
+        "- Use it: when text or icons in the picture you have are too small to read or to tell apart, and the answer or "
+        "the choice depends on it.\n"
+        "- Don't use it for: things you can already read, or before every click. It costs one more answer.\n"
+        "It clicks nothing. To act on what you read, call reflex with the name as it is written there."
+    )
+    parameters = obj({
+        "box": {"type": "array", "items": {"type": "number"}, "description": "The part to see, as [top, left, bottom, right], "
+                "each 0-1000 of the whole screen picture. Keep it tight: the smaller the box, the sharper the picture."},
+    }, ["box"])
+    risk = READ
+
+    def run(self, ctx: ToolContext, box: Any = None) -> ToolResult:
+        from alice.computer_agent import Screen
+        from alice.reflex import close_up
+        from alice.tools.imaging import screen_capture
+
+        if not isinstance(box, (list, tuple)) or len(box) != 4:
+            raise ToolError("box is [top, left, bottom, right], each 0-1000 of the picture")
+        _dpi_aware()
+        with screen_capture() as sct:
+            mon = Screen._monitor(sct)
+        try:
+            part = close_up.Region(mon["left"], mon["top"], mon["width"], mon["height"]).within(
+                *(as_number(v, "box") for v in box))
+        except ValueError as e:
+            raise ToolError(str(e)) from e
+        jpeg = close_up.jpeg(close_up.capture(part))
+        said = "a close-up of that part of the screen, as it is now. Nothing was clicked."
+        eyes = ctx.state.get("close_looks")
+        if isinstance(eyes, list):  # a live model asked: the picture goes to it with this result (voice/one_model.py)
+            eyes.append(jpeg)
+            return ToolResult(said)
+        _announce_frames(ctx)
+        return ToolResult(said, images=[jpeg])
+
+
+TOOLS = [Computer(), ComputerTask(), Look()]

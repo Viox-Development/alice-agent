@@ -185,6 +185,12 @@ pause between typed characters. The pointer goes to the target as soon as it is 
 what is missing of that time is waited (`hud/views.py` `Aim`); a click that is not sent takes the pointer off again.
 The browser extension's real clicks and keys go through the same checks; with Drive off they are done inside the page.
 
+Small targets: the picture a model gets of the whole screen is smaller than the screen. `reflex` looks at an enlarged part
+before a click by sight, the slower screen agent (`computer_task`) can ask for a close-up up to three times per job, and the
+one-model mode has the `look` tool. `alice/reflex/close_up.py` is the one place that turns a close-up's points back into
+screen pixels, on any monitor. A close-up clicks nothing, excluded apps are black in it, and the slower agent looks at the
+spot once more before it clicks: if something else is there now, it doesn't.
+
 ### Feature flags and rollback
 
 Each newer part of screen control can be turned off on its own in `[computer_use]`, so a regression on one system

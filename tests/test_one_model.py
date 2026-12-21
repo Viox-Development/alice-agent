@@ -414,6 +414,41 @@ def test_a_model_that_takes_no_picture_in_a_result_gets_it_in_the_stream():
     s.feed.stop()
 
 
+def looks(ag, close):
+    """An agent whose `look` leaves its picture where the real tool does (alice/tools/computer.py)."""
+    def run(call):
+        if call["function"]["name"] == "look":
+            ag.ctx.state["close_looks"].append(close)
+            return ToolResult("a close-up of that part of the screen, as it is now. Nothing was clicked.")
+        return ToolResult("done")
+
+    ag._execute_calls = lambda cs: [run(c) for c in cs]
+    ag.tools["look"] = NS(spec=lambda: {"function": {"name": "look", "description": "look"}}, risk_for=lambda args: "read")
+    return ag
+
+
+@pytest.mark.parametrize("parts", [True, False])
+def test_hey_alice_sees_the_close_up_it_asked_for(parts):
+    close = picture(9)
+
+    def on(m, s):
+        if asks(m):
+            s.say(heard("şu küçük yazı ne"), calls("look", box=[0, 0, 100, 100]))
+        elif "toolResponse" in m:
+            s.say(says("Sürüm 4.2."))
+
+    s, ws = hey(on, looks(agent(), close))
+    if not parts:
+        s._refuse("gemini-live-1", "parts")
+    s.converse("şu küçük yazı ne", queue.Queue(), threading.Event())
+    row = ws.of("toolResponse")[0]["functionResponses"][0]
+    if parts:
+        assert row["parts"][0]["inlineData"]["data"] == close
+    else:
+        assert "parts" not in row and close in [p["data"] for p in ws.pictures]
+    assert not s.acted and "close_looks" not in s.agent.ctx.state  # a look is not a step
+
+
 def test_the_same_call_twice_is_one_step_and_the_tool_list_is_short():
     ag = agent()
     ag.tools |= {n: NS(spec=lambda n=n: {"function": {"name": n, "description": n}}) for n in ("youtube", "run_command", "memory", "blender")}
@@ -805,6 +840,47 @@ def test_a_whole_job_runs_on_the_live_model_with_a_picture_before_every_result(a
     assert all(m["functionResponses"][-1]["parts"] for m in ws.of("toolResponse"))
     assert not ws.closed and chat.agent.pilot is None and "talk_over" not in chat.ctx.state
     assert not [m for m in chat.agent.messages if m.get("content") == "Ana model bitirdi."]
+
+
+def test_the_bar_gives_each_close_up_with_its_own_result(app, monkeypatch):
+    st, provider = app
+    close = picture(9)
+
+    def on(m, w):
+        if "activityEnd" in m.get("realtimeInput", {}):
+            both = calls("look", cid="l", box=[0, 0, 100, 100])
+            both["toolCall"]["functionCalls"] += calls("reflex", cid="r", goal="x", target="desktop")["toolCall"]["functionCalls"]
+            w.say(heard("küçük yazıya bak, sonra x'e bas"), both)
+        elif "toolResponse" in m:
+            w.say(says("Tamam."))
+
+    ws = connect_bar(monkeypatch, on)
+    chat = st.live_chat()
+    reflexes(chat, monkeypatch)
+    monkeypatch.setattr("alice.reflex.close_up.jpeg", lambda img: close)
+    monkeypatch.setattr("alice.reflex.close_up.capture", lambda region: None)
+    from types import SimpleNamespace
+
+    class Sct:
+        monitors = [{}, {"left": 0, "top": 0, "width": 1920, "height": 1080}]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return None
+
+        def grab(self, _region):
+            return SimpleNamespace(size=(1, 1), bgra=b"\0" * 4)
+
+    monkeypatch.setattr("alice.tools.imaging.screen_capture", Sct)
+    got = talk(st)
+    st.send(got["text"], sid=chat.sid, first=got["first"])
+    idle(chat)
+    rows = {r["name"]: r for m in ws.of("toolResponse") for r in m["functionResponses"]}
+    assert rows["look"]["parts"][0]["inlineData"]["data"] == close
+    assert rows["reflex"]["parts"][0]["inlineData"]["data"] != close
+    assert "close_looks" not in chat.ctx.state
 
 
 def test_when_it_drops_in_the_job_the_chat_model_goes_on_and_no_step_is_repeated(app, monkeypatch):

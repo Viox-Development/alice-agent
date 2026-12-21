@@ -54,7 +54,7 @@ SendUserFile, ExitPlanMode…) are written. `tests/test_tool_style.py` and `test
 | EnterPlanMode / ExitPlanMode | enter_plan_mode / exit_plan_mode |
 | SendUserFile | send_file |
 | CronCreate / ScheduleWakeup | schedule |
-| Browser / computer use | browser, computer, windows, ui_elements, ui_act |
+| Browser / computer use | browser, computer, look, windows, ui_elements, ui_act |
 
 ## Behavior rules (enforced in code)
 
