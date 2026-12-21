@@ -36,7 +36,7 @@ const OFF = {
 
 const live = {
   mode: "drive", allowed: { drive: true, guide: true, dry_run: true, background: false },
-  phase: "idle", busy: false, session: "", taken: false,
+  phase: "idle", busy: false, session: "", taken: false, paused: false,
   steps: [], reply: "", replyErr: false, ask: null, choice: null, plan: null, cardHidden: false, listening: false,
 };
 
@@ -71,7 +71,7 @@ function statusText() {
     case "thinking": return _("Thinking…");
     case "acting": return now ? now.text : _("Working…");
     case "asking": return _("Waiting for you");
-    case "taken": return _("You have control");
+    case "taken": return live.paused ? _("You have control, I'll go on when you let go") : _("You have control");
     case "preview": return _("Preview ready, nothing ran");
     case "done": return live.replyErr ? _("Stopped") : _("Done");
     default: return "";
@@ -79,7 +79,7 @@ function statusText() {
 }
 
 function cardTitle() {
-  if (live.phase === "taken") return _("Paused");
+  if (live.phase === "taken") return live.paused ? _("Paused") : _("Stopped");
   if (live.phase === "asking") return _("ALICE needs you");
   if (live.phase === "preview") return _("The plan");
   if (live.phase === "done") return live.replyErr ? _("Stopped") : _("Done");
@@ -143,6 +143,8 @@ function draw() {
   mic.setAttribute("aria-pressed", String(live.listening));
   // the card's parts
   $("#taken").hidden = !live.taken;
+  $("#takenPaused").hidden = !live.paused;
+  $("#takenStopped").hidden = live.paused;
   const ask = $("#ask");
   ask.hidden = !live.ask;
   if (live.ask) $("#askText").textContent = live.ask.summary;
@@ -226,9 +228,12 @@ function applyState(s) {
   if (!s || typeof s !== "object") return;
   if (s.mode && MODES[s.mode]) live.mode = s.mode;
   if (s.allowed) live.allowed = Object.assign({}, live.allowed, s.allowed);
+  if (typeof s.paused === "boolean") live.paused = s.paused;
   if (typeof s.taken === "boolean" && s.taken !== live.taken) {
     live.taken = s.taken;
+    // the user took the mouse; when a pause ends (they let go) ALICE goes on with the step she was on
     if (live.taken) live.phase = "taken";
+    else if (live.busy && live.phase === "taken") live.phase = "acting";
   }
   if (typeof s.busy === "boolean" && !s.busy && live.busy) setBusy(false);
   draw();
@@ -270,7 +275,7 @@ function pollState() {
   pollTimer = setTimeout(async () => {
     applyState(await api("/api/live/state"));
     if (live.busy) pollState();
-  }, 1500);
+  }, live.taken ? 500 : 1000);
 }
 
 function stepText(ev) {

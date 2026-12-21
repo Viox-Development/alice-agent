@@ -325,6 +325,10 @@ allow_drive_mode = true
 speed = "balanced"
 # Pixels the pointer may drift (a head pointer, a gamepad) before it counts as you taking over.
 takeover_tolerance = 8
+# When you take the mouse or keyboard: "pause" (ALICE waits, and goes on once you have let go for resume_after
+# seconds) or "stop" (she stops and asks).
+on_takeover = "pause"
+resume_after = 2.5
 
 # ALICE's voice and ears (`alice voice`). Choosing a voice: `alice voice audition`.
 [voice]

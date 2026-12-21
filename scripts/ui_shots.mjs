@@ -377,6 +377,8 @@ const LIVE_SCENES = {
     ["tool", "t3", "Typing the address: selin@example.com"]],
   asking: [["user"], ["busy", true], ["tool", "t1", "Wrote the message"], ["end", "t1"], ["tool", "t2", "Pressing Send"],
     ["ask", "Click Send in Mail: the message goes to selin@example.com"]],
+  paused: [["user"], ["busy", true], ["tool", "t1", "Opened Settings"], ["end", "t1"], ["tool", "t2", "Scrolling to Display"],
+    ["paused"]],
   taken: [["user"], ["busy", true], ["tool", "t1", "Opened Settings"], ["end", "t1"], ["tool", "t2", "Scrolling to Display"],
     ["taken"], ["busy", false]],
   preview: [["mode", "dry_run"], ["user"], ["busy", true], ["tool", "t1", "Planning the steps"],
@@ -414,7 +416,7 @@ async function liveShots() {
             ? "radial-gradient(60% 80% at 20% 10%, #3b4a6b, transparent), linear-gradient(160deg, #1c2233, #2d2238 60%, #3a2b26)"
             : "radial-gradient(60% 80% at 20% 10%, #b9cdf0, transparent), linear-gradient(160deg, #d9e4f5, #ecd9e6 60%, #f4e1cf)";
           const { handlers: h, live: L, draw } = window.LIVE;
-          Object.assign(L, { mode: "drive", phase: "idle", busy: false, taken: false, steps: [], reply: "", replyErr: false,
+          Object.assign(L, { mode: "drive", phase: "idle", busy: false, taken: false, paused: false, steps: [], reply: "", replyErr: false,
             ask: null, choice: null, plan: null, cardHidden: false, listening: false,
             allowed: { drive: true, guide: true, dry_run: true, background: true } });
           document.getElementById("menu").hidden = true;
@@ -428,6 +430,7 @@ async function liveShots() {
             else if (k === "end") h.tool_end({ id: a, name: "computer", is_error: false });
             else if (k === "ask") h.permission({ id: "p1", name: "safety_gate", summary: a, seconds: 10, pill: true });
             else if (k === "taken") { L.taken = true; L.phase = "taken"; }
+            else if (k === "paused") { L.taken = true; L.paused = true; L.phase = "taken"; }
             else if (k === "plan") h.tool_end({ id: "t1", name: "reflex", card: { kind: "next_step", recap: "Preview, nothing was done:\n" + a.split("\n").map((l, i) => `${i + 1}. ${l}`).join("\n"), options: ["Run live", "Cancel"] } });
             else if (k === "reply") h.stream_end({ text: a });
             else if (k === "listen") { L.listening = true; L.phase = "listening"; document.getElementById("live").style.setProperty("--lv-level", "0.6"); }

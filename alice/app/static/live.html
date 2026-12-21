@@ -28,7 +28,7 @@
     <!-- the user took the mouse and keyboard back (#1375) -->
     <div id="taken" class="lv-note" data-tint="green" hidden>
       <span class="at-ic"><svg class="at-i" viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-4 0"/><path d="M14 10V4a2 2 0 0 0-4 0v2"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg></span>
-      <span class="lv-note-t"><b data-i18n>You have control</b><small data-i18n>ALICE stopped when you moved the mouse. Tell her to go on when you're ready.</small></span>
+      <span class="lv-note-t"><b data-i18n>You have control</b><small id="takenPaused" data-i18n>ALICE waits. When you let go of the mouse and keyboard, she goes on from here.</small><small id="takenStopped" data-i18n>ALICE stopped when you moved the mouse. Tell her to go on when you're ready.</small></span>
     </div>
     <!-- the safety gate's question (#1379): Confirm goes ahead, Cancel or the end of the countdown doesn't -->
     <div id="ask" class="lv-ask" data-tint="orange" hidden>

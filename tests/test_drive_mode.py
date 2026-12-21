@@ -95,13 +95,14 @@ def test_takeover_mid_task_stops_within_50_ms_and_lifts_held_keys(ks):
     """The issue's scenario: a Drive task, the user moves the mouse mid-step, the task stops, no modifier stays held,
     and no later step runs."""
     m = UserTakeoverMonitor(tolerance_px=8)
-    ctx = Ctx()
+    ctx = Ctx(on_takeover="stop")  # a pause is tested in test_live_takeover_pause.py
     ex = DriveExecutor(ctx, m)
     done: list[str] = []
     stopped: list[float] = []
-    m.on_takeover = lambda: (drive._abort_all(), stopped.append(time.monotonic()))
+    monkeypatch_abort = lambda: (drive._abort_all(), stopped.append(time.monotonic()))  # noqa: E731
 
     def step_with_shift():
+        m.on_takeover = monkeypatch_abort  # before_input has just chosen the stop; record when it ran
         killswitch.held_tracker.track_key_down("shift")  # a step holds shift down (a shift+click selection)
         done.append("step 1")
         moved = time.monotonic()
@@ -155,6 +156,7 @@ def test_a_user_takeover_refuses_the_next_computer_action(monkeypatch, tmp_path,
 
     monkeypatch.setattr(drive, "_pointer", lambda m=None: (10.0, 10.0))
     ctx = ToolContext(cwd=tmp_path, config=make_config({}))
+    ctx.config.data.setdefault("drive", {})["on_takeover"] = "stop"
     drive.before_input(ctx)
     assert drive.monitor.armed
     drive.monitor.key("a")  # the user types

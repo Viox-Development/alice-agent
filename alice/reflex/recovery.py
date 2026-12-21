@@ -44,7 +44,8 @@ def classify(error: Any = None, outcome: Any = None, *, changed: bool | None = N
         text = str(error)
         if kind in MODE_REFUSAL_KINDS or any(text.startswith(k) for k in MODE_REFUSAL_KINDS):
             return FailureKind.MODE_REFUSED
-        if kind == "stale_target" or text.startswith("stale_target"):
+        # after a takeover the user let go (#1538): the screen may not be what the step was chosen on, look again
+        if kind in ("stale_target", "user_resumed") or text.startswith(("stale_target", "user_resumed")):
             return FailureKind.STALE_TARGET
         if kind == "off_target_window" or text.startswith("off_target_window"):
             return FailureKind.OFF_TARGET
