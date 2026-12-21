@@ -572,7 +572,14 @@ class MemorySync:
         queue: list[tuple[str, Entry, str]] = []
         total = sum(e[1] for e in mine.values())
         count = len(mine)
+        # Paths that differ only in case are one file on Windows and macOS: taking "Notes.md" next to a "notes.md"
+        # here, or both "a.md" and "A.md" from another side, wrote one file over the other (#1284). The local scan
+        # already holds such a second file back; a download of one is refused the same way.
+        cased = {r.lower(): r for r in mine}
         for rel, t, how in take:
+            if rel not in mine and cased.setdefault(rel.lower(), rel) != rel:
+                report.refused.append(rel)
+                continue
             # Caps on what other sides can make this side write: one 8 MB blob named by 20,000 paths would
             # otherwise be 160 GB on this disk. What doesn't fit stays out (its base too, so it's tried again).
             new_file = how == "conflict" or rel not in mine
