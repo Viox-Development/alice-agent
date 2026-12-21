@@ -8,6 +8,7 @@ import json
 import shutil
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -31,6 +32,10 @@ def _solve(task: runner.Task, work: Path) -> tuple[str, list[str]]:
     if (ref / "solve.py").is_file():
         subprocess.run([sys.executable, str(ref / "solve.py")], cwd=work, check=True)
     reply = (ref / "reply.txt").read_text(encoding="utf-8") if (ref / "reply.txt").is_file() else ""
+    if "{" in reply:  # a clock task: the right answer depends on when it is asked
+        now = datetime.now()
+        reply = reply.format(now=now, tomorrow=now + timedelta(days=1), weekday=now.strftime("%A"),
+                             tokyo=datetime.now(timezone(timedelta(hours=9))))
     tools = (ref / "tools.txt").read_text(encoding="utf-8").split() if (ref / "tools.txt").is_file() else []
     return reply, tools
 
@@ -72,6 +77,42 @@ def test_checks(tmp_path):
     assert not runner.check_tool({"any": ["web_search"]}, tmp_path, "", ["read_file"])[0]
     ok, detail = runner.check_command({"run": "python -c \"print('hi')\"", "output": "^hi$"}, tmp_path, "", [])
     assert ok, detail
+
+
+def test_clock_checks():
+    now = datetime(2026, 12, 21, 14, 5)  # a Monday
+    def hit(pattern, reply, **chk):
+        import re
+        return re.search(runner._dated(pattern, chk, now), reply, re.I) is not None
+    assert hit("{time}", "Saat 14:05.") and hit("{time}", "14.01") and hit("{time}", "It's 2:05 PM")
+    assert not hit("{time}", "Saat 11:05") and not hit("{time}", "It's 2:05") and not hit("{time}", "14:06")
+    assert hit("{weekday}", "Bugün Pazartesi") and not hit("{weekday}", "Bugün Pazar")
+    assert hit("{day}", "22 December", days=1) and not hit("{day}", "2022", days=1)
+    ok, detail = runner.check_tool({"none": True}, Path(), "", ["run_command"])
+    assert not ok and "run_command" in detail
+    assert runner.check_tool({"none": True}, Path(), "", [])[0]
+
+
+def test_live_task_runs_with_lives_prompt_and_the_goal_alone(tmp_path):
+    """A clock question is only a test of Live if the model gets Live's prompt and the message line, and nothing that
+    calls it an evaluation. A tool call fails it, even with the right answer."""
+    from alice.providers.router import Router
+
+    task = next(t for t in TASKS if t.id == "live-clock-local")
+    seen = {}
+
+    def model(name, messages, tools, **kw):
+        seen["system"], seen["user"] = messages[0]["content"], messages[-1]["content"]
+        now = datetime.now()
+        return f"Saat {now:%H:%M}, {now:%A}, {(now + timedelta(days=1)).day}."
+
+    cfg = make_config({"brain": ["a:m"], "fast": ["a:m"], "vision": ["a:m"]})
+    fake = FakeProvider("a", model)
+    router = Router(cfg, provider_factory=lambda pc: fake, usage_path=tmp_path / "usage.json")
+    row = runner.run_task(task, cfg, router, runner.Meter(router), runner.Settings(), log=lambda s: None)
+    assert row["passed"], row
+    assert "This is ALICE Live" in seen["system"] and "with no tool call" in seen["system"]
+    assert seen["user"].startswith("Saat kaç") and "[saat " in seen["user"]
 
 
 def test_parse_chains():

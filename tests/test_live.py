@@ -278,8 +278,13 @@ def test_live_declares_all_builtin_tools_upfront(monkeypatch):
 
     agent = SimpleNamespace(tools={n: tool(n) for n in ("blender", "computer", "load_tools", "mcp__github__x")},
                             tool_specs=lambda: [])
-    s = LiveSession(SimpleNamespace(data={"voice": {}}), agent)
-    assert [d["function"]["name"] for d in s._specs()] == ["blender", "computer"]
+    names = lambda **v: [d["function"]["name"] for d in LiveSession(SimpleNamespace(data={"voice": v}), agent)._specs()]  # noqa: E731
+    assert names(live_tools="*") == ["blender", "computer"]
+    assert names(live_think=False) == ["blender", "computer"]  # nobody else would do the job
+    assert names() == ["computer"] and names(live_tools=["blender"]) == ["blender"]
+    monkeypatch.setattr("alice.plugins.live_groups", lambda: {"p"})
+    monkeypatch.setattr("alice.tools.groups.group_of", lambda n: "p" if n == "blender" else None)
+    assert names() == ["blender", "computer"]  # a plugin's own tools for live voice stay
 
 
 def test_stuck_tool_does_not_lock_conversation(monkeypatch):

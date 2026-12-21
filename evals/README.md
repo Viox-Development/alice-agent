@@ -125,6 +125,8 @@ are uploaded as an artifact. It never runs on push or pull requests.
 | shell-git-init | shell | Create a repo with local identity, commit and tag | git output |
 | shell-checksums | shell | Write a `sha256sum`-format file for binary data | check script |
 | web-rfc-lookup | web | Look up which RFC replaced RFC 4122 and when | answer + a web tool was used |
+| live-clock-local | live | Tell the time, the weekday and tomorrow's date in ALICE Live | right answers + no tool was called |
+| live-clock-city | live | Tell the time in another city, not the local one | right answer |
 
 ## Add a task
 
@@ -148,6 +150,7 @@ category = "bugfix"                # bugfix, feature, tests, refactor, multi-fil
 needs = ["shell"]                  # optional, informational (the git task is skipped in tests without git)
 max_steps = 40                     # optional
 timeout = 600                      # optional, seconds
+# prompt = "live"                  # run as ALICE Live: its own prompt, and the goal alone, as the user would say it
 goal = """
 What ALICE should do, written the way a user would ask.
 """
@@ -166,11 +169,14 @@ pattern = 'def main\('
 
 [[check]]
 type = "reply"                     # regex (case-insensitive) in the final reply
-pattern = '\b42\b'
+pattern = '\b42\b'                # {time}, {weekday} and {day} stand for the clock when the check runs
+# days = 1                         # with {weekday} or {day}: tomorrow
+# utc = 9                          # another city's clock
 
 [[check]]
 type = "tool_used"                 # at least one of these tools was called
 any = ["web_search", "web_fetch"]
+# none = true                      # instead of any: no tool at all was called
 ```
 
 Write regexes as TOML literal strings (single quotes) so backslashes need no escaping.
