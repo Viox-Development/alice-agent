@@ -92,6 +92,15 @@ written back) and the API keys the user marked for the cloud to `accounts/<id>/.
 is in `accounts/<id>/sync/`; files it deletes or replaces go to `accounts/<id>/sync/memory-trash/<day>/` for 30
 days. Problems show in `journalctl -u alice-api` as `sync for account ... failed`, at most once an hour per account.
 
+### What the server can read
+
+The items in a vault are encrypted on the devices, so the server can't read what a vault holds unless it holds that
+vault's key: the devices vault (the chat list and the logins kept "devices only") is closed to it, and the cloud vault
+(the memory and the logins and keys meant for the cloud) is open to it, because the cloud chats need them. What every
+vault shows the server in plain form is each item's **name, size and time**. A login item is named after its login file,
+which usually holds the account's e-mail (`prov.claude-user@gmail.com.json`), also for logins kept "devices only". Cloud
+chats run on the server, so their messages, files and `tools.log` (the commands they ran) are readable there too.
+
 ### Vault limits
 
 The account database, every account's folder and the backups share one disk, so each account's vaults are limited.
