@@ -332,30 +332,36 @@ def test_a_failing_memory_hint_never_breaks_the_window():
 
 
 def test_the_page_zooms_its_window_and_the_choice_is_remembered(monkeypatch):
-    """#1609: Ctrl + changed a number and nothing on the screen."""
+    """#1609: Ctrl + changed a number and nothing on the screen. The window answers by calling the page: a return value
+    never arrives on macOS."""
     _write({"width": 1500, "height": 900, "zoom": 1.2})
-    asked = []
+    asked, told = [], []
 
     def user(win):
-        page = seen["kw"]["js_api"]
-        assert page.zoom(0) == 1.2  # what the last launch had
-        assert page.zoom(1.3) == 1.3 and page.zoom(9) == 2.0 and page.zoom("x") == 1.0 and page.zoom(1.5) == 1.5
+        win.run_js = told.append
+        for factor in (0, 1.3, 9, "x", 1.5):
+            assert seen["kw"]["js_api"].zoom(factor) is None
 
     monkeypatch.setattr(window, "page_zoom", lambda win, z: asked.append(z) or True)
     seen = _fake_webview(monkeypatch, [PRIMARY], during_start=user)
     window.open_window("http://127.0.0.1:9000/", quiet=False)
     assert asked == [1.2, 1.3, 2.0, 1.0, 1.5]
+    assert told[:2] == ["zoomIs(1.2, false)", "zoomIs(1.3, true)"]  # the first: what the last launch had
     assert json.loads(window.window_state_path().read_text(encoding="utf-8"))["zoom"] == 1.5
 
 
 def test_a_window_that_cannot_zoom_says_so(monkeypatch):
+    import types
+
+    told = []
     page = window.WindowPage({"zoom": 1.0})
-    assert page.zoom(1.2) == 0  # no window yet
-    page._window = object()
+    page.zoom(1.2)  # no window yet
+    page._window = types.SimpleNamespace(evaluate_js=told.append)  # an older pywebview
     monkeypatch.setattr(window.sys, "platform", "linux")
-    assert page.zoom(1.2) == 0
+    page.zoom(1.2)
     monkeypatch.setattr(window, "page_zoom", lambda win, z: 1 / 0)
-    assert page.zoom(1.2) == 0 and page._state["zoom"] == 1.0
+    page.zoom(1.2)
+    assert told == ["zoomIs(0, true)"] * 2 and page._state["zoom"] == 1.0
 
 
 @pytest.mark.parametrize("bad", [None, True, "2", 0, -1, float("nan"), float("inf")])

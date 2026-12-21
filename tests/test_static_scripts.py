@@ -206,14 +206,14 @@ const wait = () => new Promise((r) => setTimeout(r, 0));
   press("+");  // a browser: its own zoom, not touched
   on.wheel({ ctrlKey: true, deltaY: -1, timeStamp: 1000, preventDefault() { kept += 1; } });
   if (kept || said.length) throw new Error("a browser's own zoom was taken over");
-  window.pywebview = { api: { zoom: async (z) => { asked.push(z); return z || 1.2; } } };
+  window.pywebview = { api: { zoom: (z) => { asked.push(z); setTimeout(() => zoomIs(z || 1.2, Boolean(z)), 0); return new Promise(() => {}); } } };
   on.pywebviewready(); await wait();  // the choice from the last launch
   press("+"); await wait(); press("-"); await wait(); press("-"); await wait();
   on.wheel({ ctrlKey: true, deltaY: -1, timeStamp: 2000, preventDefault() { kept += 1; } }); await wait();
   press("0"); await wait();
   if (asked.join() !== "0,1.3,1.2,1.1,1.2,1" || kept !== 5) throw new Error(asked.join() + " " + kept);
   if (said[0] !== "Zoom 130% · Ctrl+0 to reset" || said[4] !== "Zoom 100%") throw new Error(said.join("|"));
-  window.pywebview.api.zoom = async () => 0;
+  window.pywebview.api.zoom = () => { zoomIs(0, true); };
   press("+"); await wait();
   if (said[5] !== "this window can't zoom" || zoom !== 1) throw new Error("claimed a zoom that did not happen");
   console.log("OK");

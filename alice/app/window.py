@@ -7,6 +7,7 @@ Edge/Chrome --app mode (standalone window without an address bar) -> default bro
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import shlex
@@ -21,6 +22,8 @@ from typing import Any, Callable
 
 from alice.config import alice_home
 from alice.i18n import _
+
+log = logging.getLogger("alice.app.window")
 
 
 def _browser_candidates() -> list[str]:
@@ -189,16 +192,21 @@ class WindowPage:
         self._state = state  # the window's, saved when it closes: the zoom is remembered with its size
         self._window: Any = None
 
-    def zoom(self, factor: Any = 0) -> float:
-        """Zoom the page to `factor`, or, with 0, to the choice from the last launch. Returns the zoom, 0 if it can't."""
+    def zoom(self, factor: Any = 0) -> None:
+        """Zoom the page to `factor`, or, with 0, to the choice from the last launch, and tell it (ui.js zoomIs): the
+        zoom, or 0 when this window can't."""
+        if self._window is None:
+            return
         want = clean_zoom(factor) if factor else clean_zoom(self._state.get("zoom"))
         try:
-            if self._window is None or not page_zoom(self._window, want):
-                return 0
+            done = page_zoom(self._window, want)
         except Exception:  # noqa: BLE001 - an unzoomed window still works
-            return 0
-        self._state["zoom"] = want
-        return want
+            log.warning("the window could not zoom", exc_info=True)
+            done = False
+        if done:
+            self._state["zoom"] = want
+        run = getattr(self._window, "run_js", None) or self._window.evaluate_js  # run_js: pywebview 5.4 and later
+        run(f"zoomIs({want if done else 0}, {'true' if factor else 'false'})")
 
 
 class WindowTracker:

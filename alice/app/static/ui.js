@@ -1474,15 +1474,16 @@ function cleanZoom(val) {
   const z = Math.round(parseFloat(val) * 20) / 20;  // 0.05 steps: so 1.1 + 0.1 = 1.2000000000000002 doesn't pile up
   return Number.isFinite(z) ? Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z)) : 1;
 }
-async function setZoom(val) {
-  const want = cleanZoom(val);
-  if (!(await window.pywebview.api.zoom(want))) { toast(_("this window can't zoom")); return; }
-  zoom = want;
+// The window answers by calling zoomIs, not with a return value: on macOS pywebview hands those back through eval, which
+// the page's Content Security Policy doesn't allow, and the page would wait for ever.
+function setZoom(val) { window.pywebview.api.zoom(cleanZoom(val)); }
+function restoreZoom() { if (winZoom()) window.pywebview.api.zoom(0); }  // 0: the choice from the last launch
+function zoomIs(now, asked) {
+  if (!now) { if (asked) toast(_("this window can't zoom")); return; }
+  zoom = now;
+  if (!asked) return;
   closeMenu();  // an open menu was placed for the old scale
   toast(_("Zoom {pct}%", { pct: Math.round(zoom * 100) }) + (zoom === 1 ? "" : _(" · Ctrl+0 to reset")));
-}
-async function restoreZoom() {
-  if (winZoom()) zoom = cleanZoom(await window.pywebview.api.zoom(0) || 1);  // 0: the choice from the last launch
 }
 if (winZoom()) restoreZoom(); else window.addEventListener("pywebviewready", restoreZoom);
 window.addEventListener("resize", closeMenu);  // an open menu was placed for the old size
