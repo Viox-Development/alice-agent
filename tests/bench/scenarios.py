@@ -80,6 +80,12 @@ SCENARIOS: list[Scenario] = [
          {"done": 0.95}],
         check=lambda a: a.query == "lofi" and a.result == result_text("lofi"), inputs={"search": "lofi"}),
     Scenario(
+        "in-one-go", "Click the search field, type lofi, press Enter",
+        # Everything named is on the screen: no decision at all (#1596). The script is what one per step would take.
+        [{"action": "click", "item": "Edit 'Search'"}, {"action": "type_text", "item": "Edit 'Search'"},
+         {"action": "press_key", "key": "enter"}, {"done": 0.95}],
+        check=lambda a: a.query == "lofi" and a.result == result_text("lofi")),
+    Scenario(
         "click", "Empty the search box with the Clear button, then check it",
         [{"action": "click", "item": "Button 'Clear'"}, {"done": 0.95}],
         check=lambda a: a.query == "" and a.result == "", app=_prefilled),
