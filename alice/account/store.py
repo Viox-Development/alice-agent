@@ -162,6 +162,22 @@ class QuotaError(AccountError):
     """A write the account's vault limits don't allow (VaultLimits)."""
 
 
+class ConflictError(AccountError):
+    """A conditional vault write (expect) whose item changed since the writer read it (#1284)."""
+
+
+def _check_expect(db: Any, account: str, name: str, item: str, expect: str | None) -> None:
+    """expect: the SHA-256 (hex) of the sealed item the writer last read, "" for "must not exist yet", None for no
+    condition. Checked inside the write's transaction, so of two writes based on the same read only the first passes."""
+    if expect is None:
+        return
+    row = db.execute("SELECT data FROM vault_items WHERE account = ? AND vault = ? AND name = ?",
+                     (account, name, item)).fetchone()
+    have = hashlib.sha256(row[0]).hexdigest() if row is not None else ""
+    if have != expect:
+        raise ConflictError("The item changed since it was read.")
+
+
 @dataclass(frozen=True)
 class VaultLimits:
     """How much one account may keep in its vaults and how fast it may write: [server] vault_* in the server's
@@ -726,8 +742,8 @@ class AccountStore:
         )
         return {r[0]: (r[1], r[2]) for r in rows}
 
-    def put_item(self, account: str, by: str, name: str, item: str, data: bytes) -> None:
-        """Store an item sealed by a device (or by the server, in the cloud vault only)."""
+    def put_item(self, account: str, by: str, name: str, item: str, data: bytes, expect: str | None = None) -> None:
+        """Store an item sealed by a device (or by the server, in the cloud vault only). expect: see _check_expect."""
         vault.check_name(item)
         if by == SERVER:
             if name != "cloud":
@@ -745,6 +761,7 @@ class AccountStore:
                 raise AccountError("The vault's key has to change first: a device was removed.")
             if vault.item_generation(data) != row[0]:
                 raise AccountError("The item is sealed with an old key.")
+            _check_expect(db, account, name, item, expect)
             # Counted inside the write's transaction, so two writes at once can't both pass the last free place. The
             # item this one replaces doesn't count: rewriting an item never needs more room than the difference.
             items, size = db.execute(
@@ -792,13 +809,14 @@ class AccountStore:
                           (account, name))
         return {r[0]: (int(r[1] or 0), float(r[2] or 0), str(r[3] or "")) for r in rows}
 
-    def delete_item(self, account: str, by: str, name: str, item: str) -> None:
+    def delete_item(self, account: str, by: str, name: str, item: str, expect: str | None = None) -> None:
         if by != SERVER:
             if not vault.may_hold(name, self._approved(account, by).kind):
                 raise AccountError("That device can't write this vault.")
         elif name != "cloud":
             raise AccountError("The server never writes the devices vault.")
         with self._tx() as db:
+            _check_expect(db, account, name, item, expect)
             db.execute("DELETE FROM vault_items WHERE account = ? AND vault = ? AND name = ?", (account, name, item))
 
     def rotate(

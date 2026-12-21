@@ -446,7 +446,10 @@ class LoginSync:
                 m = moves.get(item[len(PROV):])
                 if m is not None and m["where"] == "cloud" and m["at"] > st["applied"].get(item[len(PROV):], 0):
                     continue  # this PC is moving it to the cloud: the devices copy goes in _one
-                items.remove(ios[where], item)
+                try:
+                    items.remove(ios[where], item)
+                except items.ConflictError as e:  # written again meanwhile: the next pass reads it again (#1284)
+                    log.info("login sync (%s): %s", self.side, e)
         synced: dict[str, str] = {k: v for k, v in st["synced"].items() if isinstance(v, str)}
         prefs = read_prefs(self.home) if not self.server else {"moves": {}, "env": []}
         for name in sorted((set(local) | set(remote) | set(synced)) - self.auths.held):
