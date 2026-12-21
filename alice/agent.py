@@ -2128,7 +2128,11 @@ class Agent:
 
             shown = (_("[after reading outside content: {source}]", source=guard.tainted(self.ctx)) + f" {summary}"
                      if guard.tainted(self.ctx) else summary)
-            ans = self.ui.ask_permission(name, shown, risk)
+            from alice.modes import drive
+
+            with drive.question() as q:  # reaching for the answer is not taking the mouse back (#1581)
+                ans = self.ui.ask_permission(name, shown, risk)
+                q.allowed = ans in ("y", "p", "a")
             from alice.child_permissions import take_note
 
             parent_note = take_note(self.ui)  # a child whose parent answered (alice/child_permissions.py)

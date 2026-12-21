@@ -33,6 +33,7 @@ from alice.reflex.loop import ReflexResult, login_text, single_click_goal
 from alice.reflex.observers import KEYS, WAIT_SECONDS
 from alice.reflex.verify import needs_gate
 from alice.safety.gate import IRREVERSIBLE_RX
+from alice.modes import step_confirm
 from alice.safety.killswitch import abortable_sleep, global_kill_switch
 from alice.reflex.perceive import (Item, Screen, changed_crops, changed_places, image_changed, image_key, place,
                                    screen_changes)
@@ -792,6 +793,8 @@ class ScreenAgent:
                         self.obs.act("press_key", None, keys=k)
                     self._mark_action()
                     self.obs.act("type_keys", None, text=self._keyboard_text)
+                except step_confirm.StepSkipped as e:
+                    return ReflexResult("needs_confirmation", step - 1, str(e), log, scr.title, scr.location)
                 except Exception as e:  # noqa: BLE001
                     log.append(f"{step}. typing on the keyboard -> ERROR {e}")
                     history.append(f"type_keys failed: {str(e)[:120]}")
@@ -1038,7 +1041,8 @@ class ScreenAgent:
                 t_act = time.monotonic()
                 if "t_act" not in self.timing:
                     self.timing.update(t_act=t_act, pick_ms=round((t_act - t_obs) * 1000 - obs_ms, 1), how="jev")
-                self.obs.act(choice, item if needs_item else None, text=text, keys=key, drop=drop)
+                with step_confirm.allowed(self.step_ctx is not None):  # _gate has asked about it
+                    self.obs.act(choice, item if needs_item else None, text=text, keys=key, drop=drop)
                 self.timing.setdefault("act_ms", round((time.monotonic() - t_act) * 1000, 1))
                 if step_row is not None:
                     step_row["act_ms"] = round((time.monotonic() - t_act) * 1000, 2)
@@ -1173,7 +1177,8 @@ class ScreenAgent:
                 self._mark_action()
                 t_act = time.monotonic()
                 self.timing.setdefault("t_act", t_act)
-                act("click", item)
+                with step_confirm.allowed(self.step_ctx is not None):  # _gate has asked about it
+                    act("click", item)
                 self.timing.setdefault("act_ms", round((time.monotonic() - t_act) * 1000, 1))
             except Exception as e:  # noqa: BLE001
                 log.append(f"1. click {what} -> ERROR {e}")
@@ -1456,8 +1461,6 @@ def _step_confirm(agent: "ScreenAgent", choice: str, item: Item | None, a: Any) 
     ctx = getattr(agent, "step_ctx", None)
     if ctx is None:
         return ""
-    from alice.modes import step_confirm
-
     text = ""
     if choice == "type_text":
         try:
