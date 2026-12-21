@@ -1089,6 +1089,20 @@ class Router:
                                                  str(self.config.agent.get("key_strategy") or "round-robin"))
         return self._clients[provider]
 
+    def warm_up(self, chain: list[str]) -> str:
+        """Open the connection of the first model in `chain` that can be used now, ahead of its request (#1600). Sends
+        nothing and counts as no use; a model that rests or is out of quota is passed over. The model, "" if none."""
+        for ref in chain:
+            if self.available(ref)[0]:
+                p, model = parse_ref(ref)
+                warm = getattr(self.client(p), "warm_up", None)
+                return ref if callable(warm) and warm(model) else ""
+        return ""
+
+    def warmed(self, provider: str, since: float) -> bool:
+        """Did a request to `provider` start on a connection opened ahead, since the monotonic time `since`?"""
+        return float(getattr(self._clients.get(provider), "warmed_at", 0.0) or 0.0) >= since
+
     def client_with_key(self, provider: str, key: str) -> Any:
         """A client of its own for one key, outside the pool, so a key can be tried before it is saved (#1147)."""
         import dataclasses

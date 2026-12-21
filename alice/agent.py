@@ -943,6 +943,32 @@ class Agent:
         except Exception:  # noqa: BLE001
             pass
 
+    def warm_up(self) -> None:
+        """The user is still talking (#1600): open the connections their request will need, side by side: the model that
+        answers, and with [routing] on the one that picks the tier and the light tier's first model. Nothing is sent to
+        them. The Claude Code proxy on this computer, when a model of it is next and it isn't running, is started."""
+        from alice.providers import jev_route
+
+        def quietly(fn: Callable[..., Any], *args: Any) -> None:
+            try:
+                fn(*args)
+            except Exception as e:  # noqa: BLE001 - the request opens its own connection, as before
+                log.debug("no connection ahead of the request: %s", e)
+
+        router, jobs = self.router, []
+        chains = [router.chain(self.role)]
+        if (self.config.data.get("routing", {}) or {}).get("enabled") and "brain" not in router.role_overrides:
+            jobs.append((jev_route.warm_up, self.config))
+            chains.append(jev_route.tier_chain(router, self.config, "light"))
+        jobs += [(router.warm_up, chain) for chain in chains]
+        own = self.config.data.get("cliproxy", {}) or {}
+        if own.get("auto_start", True) and any(c and c[0].startswith("cliproxy") for c in chains):
+            from alice.app import cliproxy
+
+            jobs.append((cliproxy.ensure_started,))
+        for job in jobs:
+            threading.Thread(target=quietly, args=job, daemon=True, name="alice-warm-up").start()
+
     ROUTE_ROLES = {"strong": "route-strong", "light": "route-light"}
 
     def _route_role(self, user_text: str) -> str | None:
@@ -1233,7 +1259,7 @@ class Agent:
                                               stream=sink if self.stream and not hidden and not held else None,
                                               cache=self._cache_hint())
                 self._count_call(res, t_call, sink.first_at)
-                self._time_call(res, sink.first_at)
+                self._time_call(res, t_call, sink.first_at)
                 self._mark_read()
                 self._cache_after(res)
                 msg = res.message
@@ -1558,11 +1584,13 @@ class Agent:
         m["output"] += out
         m["seconds"] += now - started
 
-    def _time_call(self, res: ChatResult, first: float) -> None:
+    def _time_call(self, res: ChatResult, started: float, first: float) -> None:
         """ALICE Live (#1584): the model that answered, and when its first data came."""
         clock = request.of(self.ctx)
         if clock is not None and not self.is_child:
             clock.mark("token", first or None)
+            if not clock.values.get("calls") and self.router.warmed(res.provider, started):
+                clock.count("warm")  # it began on a connection opened while the user talked (#1600)
             clock.count("calls")
             clock.note("model", f"{res.provider}:{res.model}")
 

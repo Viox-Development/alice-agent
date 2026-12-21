@@ -158,6 +158,11 @@ def live_summary(days: float = 7) -> str:
 
     for key, since, name in LIVE_STAGES:
         add(name, [r[key] - (r[since] if since else 0) for r in rows if _number(r.get(key)) and (not since or _number(r.get(since)))])
+    asked = [r for r in rows if _number(r.get("token_at")) and _number(r.get("model_at"))]
+    ready = [r for r in asked if r.get("warm")]
+    if ready and len(ready) < len(asked):  # what opening the connection while the user talks brings (#1600)
+        for name, some in (("connection ready", ready), ("connection not ready", [r for r in asked if not r.get("warm")])):
+            add(f"  {name}", [r["token_at"] - r["model_at"] for r in some])
     lines.append("  from the last word to:")
     for key, name in LIVE_MOMENTS:
         add("  " + name, [r[key] for r in rows if _number(r.get(key))])

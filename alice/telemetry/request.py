@@ -30,7 +30,7 @@ VIAS = ("typed", "voice", "stt", "one-model")  # how it came in: typed, the live
 GIVEN = ("since_ms", "upload_ms", "stt_ms", "decided_ms", "ready_ms")  # lengths the bar measured before the message
 # The order of the line; anything else a caller adds comes after these.
 ORDER = ("received_at", "upload_ms", "stt_ms", "decided_ms", "ready_ms", "route_ms", "model_at", "token_at", "tool_at",
-         "input_at", "words_at", "asked_at", "end_at", "calls", "see_act_ms", "inputs")
+         "input_at", "words_at", "asked_at", "end_at", "warm", "calls", "see_act_ms", "inputs")
 
 
 def millis(value: Any) -> int | None:

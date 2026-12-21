@@ -5422,6 +5422,10 @@ def make_handler(state: AppState):
                     try:
                         data = base64.b64decode(str(d.get("audio", "")))
                         ext = "ogg" if "ogg" in str(d.get("mime", "")) else "webm"
+                        if d.get("source") == "live":
+                            from alice.app import live
+
+                            live.warm_models(state)
                         began = time.monotonic()
                         text = state.transcribe(data, f"speech.{ext}")
                         took = round((time.monotonic() - began) * 1000)
@@ -5626,6 +5630,10 @@ def make_handler(state: AppState):
                     except live.LiveModeError as e:
                         return self._json({"ok": False, "error": e.reason, **live.live_state(state)}, 400)
                 if p.startswith("/api/live/voice/"):  # the bar's microphone, straight to the live voice model
+                    if p == "/api/live/voice/end":  # after a long sentence the early connection may be gone
+                        from alice.app import live
+
+                        live.warm_models(state)
                     return self._json(state.live_voice_action(p.rsplit("/", 1)[1], d))
                 if p == "/api/live/prewarm":  # the bar started listening: get Live ready while the user talks (#1555)
                     from alice.app import live

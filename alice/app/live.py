@@ -258,11 +258,24 @@ def _stt(state: Any) -> Any:
     return state._stt
 
 
-def prewarm(state: Any) -> None:
-    """Open Live's chat and let speech-to-text engines that load a model do it now (in the background)."""
+def warm_models(state: Any) -> None:
+    """Live's chat, and the connections the request will need, opened while the user talks or their words are being
+    understood (#1600)."""
     def run() -> None:
         try:
-            state.live_chat()
+            state.live_chat().agent.warm_up()
+        except Exception:  # noqa: BLE001 - the request opens its own, as before
+            pass
+
+    threading.Thread(target=run, daemon=True, name="alice-live-models").start()
+
+
+def prewarm(state: Any) -> None:
+    """Open Live's chat, the models' connections, and let speech-to-text engines that load a model do it now (in the
+    background)."""
+    def run() -> None:
+        try:
+            warm_models(state)
             stt = _stt(state)
             for engine in list(getattr(stt, "engines", []) or []):
                 warm = getattr(engine, "warm_up", None)
@@ -321,6 +334,7 @@ def pause(state: Any, data: bytes, filename: str) -> dict[str, Any]:
     """The user is quiet: what they said, and whether it is a whole command (alice/voice/complete.py)."""
     from alice.voice.complete import verdict
 
+    warm_models(state)  # these may be the last words
     began = time.monotonic()
     text = _stt(state).transcribe_file(data, filename).strip()
     return {"text": text, "pause": verdict(text), "stt_ms": round((time.monotonic() - began) * 1000)}

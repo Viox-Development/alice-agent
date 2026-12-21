@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from alice.decider import Decision, JevEngine, Noul, Score
+from alice.providers.spare import Spare
 
 ASSISTANT = ("ALICE: the user's personal assistant on their Windows PC. It chats in Turkish and can use tools "
              "on the computer (open apps and websites, play music, read and edit files, run commands).")
@@ -105,6 +106,7 @@ def _signals(d: Decision) -> tuple[float, float, float, float]:
 
 _engine: JevEngine | None = None
 _broken_until = 0.0
+_spare = Spare()
 
 
 def _get_engine(config) -> JevEngine | None:
@@ -120,6 +122,12 @@ def _get_engine(config) -> JevEngine | None:
                             dc.get("jev_model", "jev-latest"), key, name="jev-route",
                             client=httpx.Client(timeout=httpx.Timeout(TIMEOUT, connect=2.0)))
     return _engine
+
+
+def warm_up(config) -> bool:
+    """Open the connection of the next question to Jev now, while the user still talks (#1600). Sends nothing."""
+    eng = _get_engine(config) if time.monotonic() >= _broken_until else None
+    return eng is not None and _spare.prepare(eng._client, eng.url)
 
 
 def route(config, request: str, previous_reply: str = "", engine: Any = None,

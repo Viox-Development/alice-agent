@@ -20,6 +20,7 @@ import httpx
 
 from alice.config import ProviderConfig
 from alice.i18n import _
+from alice.providers.spare import Spare
 
 
 # Key patterns that may appear in error texts (provider-echoed body, httpx exception). These are
@@ -296,8 +297,19 @@ class OpenAICompatProvider:
         # is not asked again.
         self._stream_usage = True
         self._client = client or httpx.Client(timeout=httpx.Timeout(timeout, connect=8.0))
+        self._spare = Spare()
+
+    def warm_up(self, model: str = "") -> bool:
+        """Open the connection of the next request now (#1600). Sends nothing; True when a line is ready."""
+        return self._spare.prepare(self._client, self.cfg.base_url)
+
+    @property
+    def warmed_at(self) -> float:
+        """When a request last started on a connection opened ahead (monotonic; 0 = never)."""
+        return self._spare.used_at
 
     def close(self) -> None:
+        self._spare.close()
         try:
             self._client.close()
         except Exception:  # noqa: BLE001 - errors on close don't matter
