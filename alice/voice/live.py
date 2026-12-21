@@ -20,7 +20,7 @@ from typing import Any, Callable
 
 from alice.i18n import _, speech_language, speech_language_name, speech_tag
 from alice.tools.base import ToolResult
-from alice.voice import on_screen
+from alice.voice import live_models, on_screen
 from alice.voice.lang import correction, foreign, junk
 from alice.voice.listen import FOLLOW_MAX, ends_with_hush, is_yes
 from alice.voice.lang import not_for_me
@@ -31,7 +31,15 @@ URL = ("wss://generativelanguage.googleapis.com/ws/"
        "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key={key}")
 # Affective dialog and "sana söylenmeyene cevap verme" (proactive audio) are still on v1alpha.
 URL_ALPHA = URL.replace(".v1beta.", ".v1alpha.")
-DEFAULT_MODELS = ["gemini-3.8-live", "gemini-3.1-flash-live-preview", "gemini-2.5-flash-native-audio-latest"]
+# "auto": the newest your key has (alice/voice/live_models.py), these after them.
+OLDER_MODELS = ["gemini-3.1-flash-live-preview", "gemini-2.5-flash-native-audio-latest"]
+# What older versions wrote into config.toml by themselves: not a list the user chose.
+OLD_DEFAULTS = (["gemini-3.8-live", *OLDER_MODELS],)
+# The tools the live model calls itself ([voice] live_tools). All 102 together were 37,000 tokens, which every answer reads
+# again. `think` does what no tool here can.
+VOICE_TOOLS = ("reflex", "windows", "browser", "youtube", "media", "spotify", "weather", "notes", "now", "web_search", "memory",
+               "schedule", "list_dir", "flight", "feedback", "ui_elements", "ui_act", "computer", "computer_task", "task_control",
+               "run_plan")
 # Tools that do nothing new when run again in the same request with the same arguments.
 READ_ONLY_TOOLS = {"list_dir", "glob", "grep", "read_file", "system_info", "web_search", "web_fetch", "weather"}
 _READ_COMMAND = re.compile(r"^\s*(get-\w+|dir|ls|type|cat|where(\.exe)?|test-path|select-string)\b", re.I)
@@ -54,6 +62,12 @@ SCREEN_WORDS = re.compile(
     r"(sağ|sol|üst|alt|orta)daki|açık olan|gördüğün|görüyor|görünen|tıkla\w*|seç\w*|bak(sana|ar mısın)?|"
     r"pencere\w*|sekme\w*|oyun\w*|video\w*|resim\w*|yazı\w*)\b", re.I)
 SCHEMA_KEYS = {"type", "description", "enum", "properties", "required", "items", "nullable", "format"}
+
+ELSEWHERE_PROMPT = """
+# Jobs none of your tools can do
+You have the tools for what is asked most by voice. ALICE has many more: files, mail, calendar, code and GitHub, commands,
+Blender, games, phone, TV, smart home, pictures and others. For such a job call think with job=true and the request in the
+user's words; it does the job and tells you the result. Never say that you can't do something before you tried this way."""
 
 LIVE_PROMPT = """# Live voice conversation
 You are talking with the user live, by voice. ALWAYS SPEAK {language}: natural, warm and short (usually 1-2 sentences).
@@ -184,6 +198,8 @@ THINK_DECL = {
                      "words like 'o', 'bunu' (it, this) with what they refer to in the context)."},
         "context": {"type": "STRING", "description": "Extra context that helps, if any: what you see on the screen, "
                     "tool results."},
+        "job": {"type": "BOOLEAN", "description": "true: something has to be done that none of your tools can do. ALICE's "
+                "other tools do it; the answer says what came of it. false: a question."},
     }, "required": ["question"]},
 }
 
@@ -196,6 +212,13 @@ code or URLs; write numbers and units so they can be read aloud. The first sente
 reason or suggestion if needed. If you don't know, don't make it up; say you don't know.
 {history}
 Question: {question}{context}"""
+
+JOB_PROMPT = """You are the hands of a voice assistant. The user asked for a job by voice that the live voice model has no tool \
+for. Do it with your tools (load_tools opens more), check that it is done, then say in one or two short spoken sentences in \
+the user's language what came of it: no Markdown, lists, code or URLs. If a tool is refused because it needs the user's \
+approval, don't look for another way: answer with one short question that asks for it. If something can't be done, say so.
+{history}
+Job: {question}{context}"""
 THINK_STALE = 90.0  # sec: a think reply arriving later than this is no longer spoken
 THINK_TOOLS = ("web_search", "web_fetch", "read_file", "list_dir", "glob", "grep", "memory", "projects", "weather",
                "system_info")
@@ -526,7 +549,12 @@ class LiveSession:
         self.log = log
         self.key = os.environ.get(cfg.data.get("providers", {}).get("gemini", {}).get("api_key_env", "GEMINI_API_KEY"),
                                   "")
-        self.models = list(v.get("live_models") or DEFAULT_MODELS)
+        names = v.get("live_models") or "auto"
+        names = [names] if isinstance(names, str) else [str(n) for n in names]
+        self.newest = names == ["auto"] or names in OLD_DEFAULTS
+        self.models = [*live_models.KNOWN, *OLDER_MODELS] if self.newest else names
+        tools = v.get("live_tools", VOICE_TOOLS)
+        self.allowed_tools: set[str] | None = None if tools in ("*", ["*"]) else {str(t) for t in tools}
         self.voice = str(v.get("live_voice", "Kore"))
         # After Alice stops talking (or the user finishes), the session closes after this many seconds of silence; at
         # most 5 s, otherwise things said while talking to people nearby were taken as commands too.
@@ -643,6 +671,8 @@ class LiveSession:
             language=speech_language_name(self.cfg.data.get("voice", {}).get("language", "auto")),
             monitors=monitor_layout(),
             history=("\n# Recent conversation (the same chat, continued)\n" + history) if history else "")
+        if self.think and self.allowed_tools is not None:
+            system += "\n" + ELSEWHERE_PROMPT
         enabled = self.agent.ctx.state.setdefault("tool_groups", set())
         from alice import plugins
 
@@ -718,20 +748,48 @@ class LiveSession:
         return "\n".join(lines)
 
     def _specs(self) -> list[dict[str, Any]]:
-        """Tools declared to Live. The tool list is sent once when the session opens, and a group added later with
-        load_tools never reached Live (windowless Blender via run_command instead of the Blender tool). So all built-in
-        tools are declared up front, except the many tools of MCP servers and load_tools, which would not help."""
+        """Tools declared to Live. The list is sent once when the session opens, and a group added later with load_tools
+        never reached Live (windowless Blender via run_command instead of the Blender tool). So what is not in the list is
+        done by `think` with job=true, whose model does have it. With live_tools = "*", or without think, all built-in
+        tools are declared, except the many of MCP servers and load_tools, which would not help."""
         tools = getattr(self.agent, "tools", None)
         if not isinstance(tools, dict):
             return self.agent.tool_specs()
-        return [t.spec() for name, t in tools.items() if not name.startswith("mcp__") and name != "load_tools"]
+        from alice import plugins
+        from alice.tools.groups import group_of
+
+        short, own = self.allowed_tools if self.think else None, plugins.live_groups()
+        return [t.spec() for name, t in tools.items() if not name.startswith("mcp__") and name != "load_tools"
+                and (short is None or name in short or group_of(name) in own)]
+
+    def _order(self) -> list[str]:
+        """The models in the order they are tried: the user's own list, or the newest first without those at their limit."""
+        if not self.newest:
+            return self.models
+        if live_models.unpaid(self.cfg):
+            raise LiveError("the Gemini key has no money left (quota)")
+        live_models.refresh(self.cfg)
+        now = time.monotonic()
+        order = [*live_models.models(None), *OLDER_MODELS]
+        return [m for m in order if self._refused.get(m, 0.0) <= now] or order
+
+    def _limit(self, model: str, why: str) -> None:
+        """What a refusal means for the next session. A limit counts for the one-model mode too: it is the same key."""
+        if not self.newest:
+            return
+        kind = live_models.money(why)
+        if kind:
+            live_models.broke(self.cfg, kind)
+        elif LiveError(why).limited:
+            live_models.rest(model, live_models.how_long(why))
 
     def _open(self):
         connect = self._connect
         if connect is None:
             from websockets.sync.client import connect
         errors = []
-        for model in self.models:
+        t0 = time.monotonic()
+        for model in self._order():
             want = (self.affective or self.proactive) and model not in self._no_extras
             for extras in ([True, False] if want else [False]):
                 url = (URL_ALPHA if extras else URL).format(key=self.key)
@@ -745,6 +803,9 @@ class LiveSession:
                     msg = decode(ws.recv(timeout=10))
                     if "setupComplete" in msg:
                         self.model = model
+                        names = [d["name"] for t in setup["tools"] for d in t["functionDeclarations"]]
+                        self.log(f"live session opened in {time.monotonic() - t0:.2f} s [{model}]: {len(names)} tools, about "
+                                 f"{len(json.dumps(setup, ensure_ascii=False)) // 4000}k tokens of instructions and tools")
                         return Renewing(ws, self._reopener(connect, url, setup), self.log)
                     errors.append(f"{model}{' (affective)' if extras else ''}: {str(msg)[:120]}")
                 except Exception as e:  # noqa: BLE001 - no model/turned off, or it doesn't support the feature
@@ -756,13 +817,17 @@ class LiveSession:
                 if extras:
                     self._no_extras.add(model)  # it did not open with these features: don't try them in later sessions
                     self.log(f"live {model}: affective dialog/proactive audio not supported, opening without them")
-                try:
-                    ws.close()
-                except Exception:  # noqa: BLE001
-                    pass
+                _close(ws)
+            self._limit(model, errors[-1])
+            if live_models.money(errors[-1]):
+                break  # the key's, not the model's
+            if self.newest and not LiveError(errors[-1]).limited:
+                self._refused[model] = time.monotonic() + live_models.REST
         raise LiveError("; ".join(errors) or "no live model")
 
     _no_resume: set[str] = set()  # models that refused the field, in any session
+    _refused: dict[str, float] = {}  # models that don't take this session's setup -> until when they are not asked
+    newest = False
 
     @staticmethod
     def _reopener(connect: Callable[..., Any], url: str, setup: dict[str, Any]) -> Callable[[str], Any]:
@@ -1046,6 +1111,8 @@ class LiveSession:
             except Exception as e:  # noqa: BLE001 - the connection closed
                 if not done.is_set():
                     self.log(f"live connection ended: {e}")
+                    if LiveError(str(e)).limited:
+                        self._limit(self.model, str(e))
             finally:
                 done.set()
                 calls.put(None)
@@ -1488,26 +1555,31 @@ class LiveSession:
         timer.start()
         threading.Thread(target=self._think_thread, args=(ws, question, str(args.get("context") or ""), respond,
                                                           answered, lock, timer, time.monotonic(), release),
+                         kwargs={"job": True} if args.get("job") is True else {},
                          daemon=True, name="alice-live-think").start()
 
     def _think_thread(self, ws, question: str, context: str, respond: Callable[[str], bool | None],
                       answered: list[bool],
                       lock: threading.Lock, timer: threading.Timer, t0: float,
-                      release: Callable[[], None] | None = None) -> None:
+                      release: Callable[[], None] | None = None, job: bool = False) -> None:
         try:
             try:
-                answer = self.think_answer(question, context)
+                answer = self.think_job(question, context) if job else self.think_answer(question, context)
                 self.log(f"live think answer ({time.monotonic() - t0:.1f} s): {answer[:200]}")
                 text = "Answer (say it in your own voice without changing its meaning; you may shorten it but don't add anything): " + answer
             except Exception as e:  # noqa: BLE001
                 self.log(f"live think error: {e}")
                 text = f"ERROR: could not think it through ({type(e).__name__}). Give your short answer yourself and say if you're unsure."
+                answer = text
             timer.cancel()
             with lock:
                 late = answered[0]
             # The timeout can still fire between the check and respond (cancel does not stop a timer that is
             # already running): then respond refuses, and the answer used to be lost. It goes out as a late answer.
             if not late and respond(text) is not False:
+                return
+            if job:  # something was done: the user hears of it whenever that is
+                self._deliver("think", answer)
                 return
             if time.monotonic() - t0 > THINK_STALE:
                 # An answer arriving minutes later was read out at an unrelated moment: don't say it.
@@ -1541,6 +1613,32 @@ class LiveSession:
                                      question=question, context=f"\nExtra context: {context}" if context else "")
         answer = (child.run_turn(prompt, max_steps=self.think_steps) or "").strip()
         return answer or "I couldn't find an answer"
+
+    JOB_STEPS = 25
+
+    def think_job(self, question: str, context: str = "") -> str:
+        """Have a job done that needs a tool the live model doesn't have. The model that does it gets all of those, MCP
+        servers' included, with the same permissions; the screen and the browser stay with the live conversation, whose
+        thread they belong to."""
+        from alice.agent import Agent
+
+        parent = self.agent
+        here = {str(s.get("function", s).get("name")) for s in self._specs()} - set(THINK_TOOLS)
+        tools = [t for name, t in getattr(parent, "tools", {}).items() if name not in here]
+        child = Agent(parent.config, parent.router, tools, parent.ctx, parent.permissions, parent.ui,
+                      getattr(parent, "decider", None), system_prompt=parent.messages[0]["content"], is_child=True)
+        child.role = self._think_role(parent.router, question)
+        history = self.history_text()
+        prompt = JOB_PROMPT.format(history=("\nRecent conversation:\n" + history + "\n") if history else "",
+                                   question=question, context=f"\nExtra context: {context}" if context else "")
+        child._enable_groups_for(question)
+        answer = (child.run_turn(prompt, max_steps=self.JOB_STEPS) or "").strip()
+        used = [c["function"]["name"] for m in child.messages for c in m.get("tool_calls") or []]
+        self.log(f"live job done with: {', '.join(dict.fromkeys(used)) or 'no tool'}")
+        turn = getattr(self, "_turn", None)
+        if isinstance(turn, dict) and any(n not in THINK_TOOLS for n in used):
+            turn["ok"] = turn.get("ok", 0) + 1  # "yaptım" is accurate
+        return answer or "It ended without an answer; say that you can't tell whether it was done."
 
     THINK_ROLE = "live-think"
 
