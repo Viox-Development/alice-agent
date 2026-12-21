@@ -30,6 +30,13 @@ the sidebar.
   every click, key, typing, browser command or screen action waits in the card for your **Allow**. **Skip**, or no
   answer within 30 seconds, leaves that step undone and ALICE goes on another way or tells you what is left. It is kept
   for the next start. Guide and Preview never act, so they don't ask.
+- **What ALICE Live sends and keeps** (in the mode menu, and shown once the first time the bar opens; the same list
+  is in Settings → ALICE → Computer control): what you type or say goes to the chat model, your voice to the
+  speech-to-text services set up on this computer, and the screen, when ALICE looks at it, to the chat model or the
+  vision model. On this computer stay Live's conversation as text (no pictures or sound, until you start it over), a
+  small log of screen steps (goals, window titles and button names), long tool results for 7 days and voice timing
+  (lengths only). ALICE saves no audio and no screenshots. The list also shows the system permissions ALICE needs
+  here (screen recording, accessibility, microphone...) and how to turn on a missing one.
 - **Stop:** while ALICE works, the red Stop button (or Esc twice) stops her.
 
 Above the bar a card opens when there is something to see: the steps ALICE has taken and the one she is on, her

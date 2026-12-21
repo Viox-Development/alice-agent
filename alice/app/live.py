@@ -94,6 +94,7 @@ def live_state(state: Any) -> dict[str, Any]:
         "keep_focus": keep_focus(cfg),
         "auto_stop": auto_stop(cfg),
         "confirm_each": _confirm_each(chat),  # ask before each step (#1560)
+        "privacy_seen": _privacy_seen(),  # the bar shows what it sends and keeps the first time (#1559)
         "talk": talking(),  # the talk key is down now (#1554): a bar that has just opened starts listening
         "talk_key": talk_key(cfg),
         # the step Live's chat is on (the phone shows it; the bar reads the event stream itself)
@@ -233,6 +234,75 @@ def set_confirm_each(state: Any, on: bool) -> dict[str, Any]:
     snap = live_state(state)
     state.bus.publish({"type": "live", **snap})
     return snap
+
+
+# ---------------------------------------------------------------------------------------------------- privacy
+# #1559: what ALICE Live sends where and what stays on this computer, said plainly in the bar and in Settings. Every
+# line is read from this computer's setup (the models, the speech-to-text chain, the OS permissions), not a promise.
+PERMISSIONS = ("screen_recording", "accessibility", "microphone", "elevation", "uia", "at_spi", "display")
+
+
+def _first_model(state: Any, role: str) -> str:
+    try:
+        chain = state.router.chain(role)
+    except Exception:  # noqa: BLE001 - a role that can't be resolved now is left out, never guessed
+        return ""
+    return str(chain[0]) if chain else ""
+
+
+def _speech_to_text(cfg: Any) -> list[str]:
+    import os
+
+    data = getattr(cfg, "data", None) or {}
+    v = data.get("voice", {}) or {}
+    out: list[str] = []
+    for ref in v.get("stt", ["groq:whisper-large-v3-turbo", "local:large-v3-turbo"]) or []:
+        kind = str(ref).partition(":")[0]
+        if kind == "groq":
+            env = (data.get("providers", {}) or {}).get("groq", {}).get("api_key_env", "GROQ_API_KEY")
+            if os.environ.get(str(env)):
+                out.append("Groq")
+        elif kind == "local":
+            out.append("local")
+    if os.environ.get(str(v.get("eleven_api_key_env", "ELEVENLABS_API_KEY"))) and v.get("stt_eleven", "scribe_v2"):
+        out.append("ElevenLabs")
+    return list(dict.fromkeys(out))
+
+
+def privacy(state: Any) -> dict[str, Any]:
+    """What Live sends and keeps (#1559), and the OS permissions it needs with how each stands now."""
+    cfg = getattr(state, "cfg", None)
+    models = [m for m in dict.fromkeys(_first_model(state, r) for r in ("brain", "fast")) if m]
+    vision = _first_model(state, "vision")
+    perms: list[dict[str, str]] = []
+    try:
+        from alice.safety.readiness import check_computer_use_readiness
+
+        report = check_computer_use_readiness(cfg, getattr(state, "router", None), voice=True)
+        perms = [{"name": c.name, "label": c.label, "status": c.status, "detail": c.detail, "fix": c.fix}
+                 for c in report.checks if c.name in PERMISSIONS and c.status != "skip"]
+    except Exception:  # noqa: BLE001 - the list shows without the permissions it couldn't read
+        perms = []
+    return {
+        "models": models,  # what gets your words and, unless a vision model reads them first, screenshots
+        "vision": vision if vision and vision not in models else "",
+        "speech": _speech_to_text(cfg),  # what gets your voice when you talk ("local": Whisper on this computer)
+        "seen": bool(_privacy_seen()),
+        "permissions": perms,
+    }
+
+
+def _privacy_seen() -> bool:
+    from alice import session as sess
+
+    return bool((sess.load_meta().get(sess.LIVE_SID) or {}).get("privacy_seen"))
+
+
+def privacy_seen() -> None:
+    """The user read the panel once: the bar no longer opens it by itself."""
+    from alice import session as sess
+
+    sess.set_meta(sess.LIVE_SID, privacy_seen=True)
 
 
 class LiveModeError(ValueError):

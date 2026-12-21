@@ -4795,6 +4795,10 @@ def make_handler(state: AppState):
             if u.path == "/api/quick/pending":
                 pending, state.quick_pending = state.quick_pending, None
                 return self._json(pending or {})
+            if u.path == "/api/live/privacy":  # ALICE Live: what it sends and keeps, and the OS permissions (#1559)
+                from alice.app import live
+
+                return self._json({"ok": True, **live.privacy(state)})
             if u.path == "/api/live/state":
                 from alice.app import live
 
@@ -5513,6 +5517,11 @@ def make_handler(state: AppState):
                         return self._json({"ok": True, **live.set_live_mode(state, str(d.get("mode") or ""))})
                     except live.LiveModeError as e:
                         return self._json({"ok": False, "error": e.reason, **live.live_state(state)}, 400)
+                if p == "/api/live/privacy":  # the user read the panel: the bar doesn't open it by itself again
+                    from alice.app import live
+
+                    live.privacy_seen()
+                    return self._json({"ok": True})
                 if p == "/api/live/confirm":  # ALICE Live: ask before each step, on or off (#1560)
                     from alice.app import live
 

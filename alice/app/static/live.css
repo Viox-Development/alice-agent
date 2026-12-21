@@ -97,6 +97,28 @@ button { font: inherit; }
 .lv-turn.is-now { padding-bottom: 0; }  /* what was asked now; the card's steps and answer follow right under it */
 #histBtn[aria-pressed=true] { background: var(--at-ghost-sel); color: var(--at-text); }
 
+/* what Live sends and keeps (#1559): two short lists of icon rows, a line on what is never saved, the OS permissions
+   with a chip each, and Got it */
+.lv-priv[hidden] { display: none; }
+.lv-priv { display: flex; flex-direction: column; gap: var(--at-s-2); }
+.lv-priv-list, .lv-priv-perms { display: flex; flex-direction: column; gap: 6px; }
+.lv-priv-perms:empty { display: none; }
+.lv-priv-h { margin: 4px 0 0; font-size: var(--at-fs-tiny); font-weight: 600; letter-spacing: .02em;
+  text-transform: uppercase; color: var(--at-text-2); }
+.lv-priv-l { display: flex; align-items: flex-start; gap: var(--at-s-3); }
+.lv-priv-l > .at-ic { --k: var(--at-tint-gray); }
+.lv-priv-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.lv-priv-t > b { font-weight: 500; font-size: var(--at-fs-small); }
+.lv-priv-t > small { font-size: var(--at-fs-tiny); line-height: 1.4; color: var(--at-text-2); overflow-wrap: anywhere; }
+.lv-priv-foot { margin: 2px 0 0; padding: 8px 10px; border-radius: var(--at-r-md); background: var(--at-ghost);
+  font-size: var(--at-fs-tiny); line-height: 1.4; color: var(--at-text-2); }
+.lv-perm { display: flex; align-items: center; gap: var(--at-s-3); }
+.lv-perm > .at-chip { flex: none; }
+.lv-perm[data-status=ok] > .at-chip { color: var(--at-green); }
+.lv-perm[data-status=missing] > .at-chip { color: var(--at-red); }
+.lv-perm[data-status=warn] > .at-chip { color: var(--at-yellow); }
+.lv-priv-b { display: flex; justify-content: flex-end; }
+
 /* a line of state: a tinted icon tile, a title and a grey line under it */
 .lv-note { display: flex; align-items: flex-start; gap: var(--at-s-3); padding: 10px 12px; border-radius: var(--at-r-lg);
   background: color-mix(in srgb, var(--k) 10%, transparent); }

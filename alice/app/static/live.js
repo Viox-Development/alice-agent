@@ -19,6 +19,11 @@ const ICON = {
   dry_run: '<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>',
   background: '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="m2 12 8.58 3.91a2 2 0 0 0 1.66 0L21 12"/><path d="m2 17 8.58 3.91a2 2 0 0 0 1.66 0L21 17"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
+  shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+  mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/>',
+  text: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+  monitor: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>',
+  folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
   step: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
   pause: '<path d="M9 6v12"/><path d="M15 6v12"/>',
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
@@ -46,6 +51,8 @@ const live = {
   autoStop: 0,
   // ask before each step (#1560): every click, key or typing waits for the user's Allow
   confirmEach: false,
+  // what Live sends and keeps (#1559): the server's answer, and whether the panel is open
+  privacy: null, privacyOpen: false,
 };
 
 /* ------------------------------------------------------------------ talking to ALICE */
@@ -87,6 +94,7 @@ function statusText() {
 }
 
 function cardTitle() {
+  if (live.privacyOpen) return _("What ALICE Live sends and keeps");
   if (live.histOpen && live.phase === "idle") return _("Conversation");
   if (live.phase === "taken") return live.paused ? _("Paused") : _("Stopped");
   if (live.phase === "asking") return _("ALICE needs you");
@@ -136,7 +144,77 @@ function drawMenu() {
     drawMenu();
   });
   row.append(ic, t, sw);
-  menu.append(el("hr", "lv-menu-hr"), row);
+  // #1559: what Live sends and keeps, any time
+  const pv = el("button", "lv-opt");
+  pv.type = "button";
+  pv.setAttribute("role", "menuitem");
+  const pic = el("span", "at-ic");
+  pic.innerHTML = SVG(ICON.shield);
+  const pt = el("span", "lv-opt-t");
+  pt.append(el("b", null, _("What ALICE Live sends and keeps")));
+  pv.append(pic, pt);
+  pv.addEventListener("click", () => { openMenu(false); openPrivacy(); });
+  menu.append(el("hr", "lv-menu-hr"), row, pv);
+}
+
+/* ------------------------------------------------------------------ what Live sends and keeps (#1559) */
+const speechName = (s) => (s === "local" ? _("Whisper on this computer") : s);
+function privLine(icon, title, text) {
+  const li = el("div", "lv-priv-l");
+  const ic = el("span", "at-ic");
+  ic.innerHTML = SVG(ICON[icon]);
+  const t = el("span", "lv-priv-t");
+  t.append(el("b", null, title), el("small", null, text));
+  li.append(ic, t);
+  return li;
+}
+function drawPrivacy() {
+  const box = $("#privacy");
+  box.hidden = !live.privacyOpen || !live.privacy;
+  if (box.hidden) return;
+  const p = live.privacy;
+  const models = (p.models || []).join(", ") || _("the chat model");
+  const speech = (p.speech || []).map(speechName).join(", ") || _("no speech-to-text is set up");
+  const list = $("#privList");
+  list.replaceChildren(
+    el("h3", "lv-priv-h", _("Sent")),
+    privLine("text", _("What you type or say"), _("To the chat model: {models}", { models })),
+    privLine("mic", _("Your voice, while you talk"), _("To speech-to-text: {speech}", { speech })),
+    privLine("monitor", _("The screen, when ALICE looks at it"), p.vision
+      ? _("To {vision}, which describes it for the chat model", { vision: p.vision })
+      : _("To the chat model: {models}", { models })),
+    el("h3", "lv-priv-h", _("Kept on this computer")),
+    privLine("folder", _("Live's conversation, as text"), _("Until you start it over with the pen button. No pictures or sound.")),
+    privLine("folder", _("Screen steps"), _("Goals, window titles and button names, in a small log that trims itself")),
+    privLine("folder", _("Long tool results"), _("7 days")),
+    privLine("folder", _("Voice timing"), _("Lengths only, never your words")),
+  );
+  const perms = $("#privPerms");
+  perms.replaceChildren();
+  if ((p.permissions || []).length) perms.append(el("h3", "lv-priv-h", _("Permissions on this computer")));
+  for (const c of p.permissions || []) {
+    const r = el("div", "lv-perm");
+    r.dataset.status = c.status;
+    const chip = el("span", "at-chip", c.status === "ok" ? _("Allowed") : c.status === "missing" ? _("Not allowed") : _("Check"));
+    const t = el("span", "lv-priv-t");
+    t.append(el("b", null, c.label), el("small", null, c.status === "ok" ? c.detail : (c.fix || c.detail)));
+    r.append(t, chip);
+    perms.append(r);
+  }
+}
+async function openPrivacy() {
+  const r = await api("/api/live/privacy");
+  if (!r || r.ok === false) { showError((r && r.error) || _("could not read it")); return; }
+  live.privacy = r;
+  live.privacyOpen = true;
+  live.histOpen = false;
+  live.cardHidden = false;
+  draw();
+}
+function closePrivacy() {
+  live.privacyOpen = false;
+  if (live.privacy && !live.privacy.seen) { live.privacy.seen = true; api("/api/live/privacy", {}); }
+  draw();
 }
 
 function drawSteps() {
@@ -233,6 +311,7 @@ function draw() {
   }
   drawSteps();
   drawHistory();
+  drawPrivacy();
   replyEl.hidden = !live.reply;
   replyEl.classList.toggle("is-err", live.replyErr);
   if (live.reply) replyEl.innerHTML = live.replyErr ? "" : md(live.reply);
@@ -243,7 +322,8 @@ function draw() {
   const n = live.steps.length;
   chip.hidden = !n;
   chip.textContent = n === 1 ? _("1 step") : _("{n} steps", { n });
-  const has = Boolean(live.taken || live.ask || live.choice || n || live.reply || live.plan || live.histOpen);
+  const has = Boolean(live.taken || live.ask || live.choice || n || live.reply || live.plan || live.histOpen
+    || live.privacyOpen);
   // a question never hides: it waits on the user
   card.hidden = !has || (live.cardHidden && !live.ask && !live.choice);
   fitWindow();
@@ -297,6 +377,7 @@ async function loadHistory() {
 
 function toggleHistory(open) {
   live.histOpen = open ?? !live.histOpen;
+  if (live.histOpen) live.privacyOpen = false;
   if (live.histOpen) { live.cardHidden = false; loadHistory(); }
   draw();
 }
@@ -596,7 +677,11 @@ $("#close").addEventListener("click", () => {
   const api = window.pywebview && window.pywebview.api;
   if (api && api.hide) api.hide(); else window.close();
 });
-$("#cardHide").addEventListener("click", () => { live.cardHidden = true; live.histOpen = false; draw(); });
+$("#cardHide").addEventListener("click", () => {
+  if (live.privacyOpen) { closePrivacy(); return; }
+  live.cardHidden = true; live.histOpen = false; draw();
+});
+$("#privOk").addEventListener("click", closePrivacy);
 $("#histBtn").addEventListener("click", () => toggleHistory());
 $("#histNew").addEventListener("click", newConversation);
 $("#askYes").addEventListener("click", () => live.ask && answer(live.ask.id, "y"));
@@ -639,6 +724,8 @@ window.addEventListener("pywebviewready", fitWindow);
   applyState(ls);
   // opened by the hold-to-talk key: it is still held, so the bar listens at once (#1554)
   if (ls && ls.talk) startRec();
+  // the first time: what Live sends and keeps, before anything is said (#1559)
+  else if (ls && ls.privacy_seen === false) openPrivacy();
   if (ls && ls.busy) setBusy(true);
   q.focus();
 })();

@@ -767,6 +767,28 @@ SX_DRAW.computer = async () => {
     sxLine(_("How ALICE should use your computer"), _("In your own words; ALICE follows it whenever she uses the screen, mouse or keyboard"),
       sxNote(v, "live", "instructions", _("How ALICE should use your computer"), _("e.g. Never close my browser tabs. Use Firefox, not Edge.")), { stack: true }));
 
+  // #1559: what ALICE Live sends and keeps, from this computer's own setup, as the bar shows it
+  const pv = await api("/api/live/privacy").catch(() => null);
+  if (pv && pv.ok !== false) {
+    const models = (pv.models || []).join(", ") || _("the chat model");
+    const speech = (pv.speech || []).map((s) => (s === "local" ? _("Whisper on this computer") : s)).join(", ")
+      || _("no speech-to-text is set up");
+    const sec = sxSection(page, _("What ALICE Live sends and keeps"), _("ALICE saves no audio and no screenshots. Each service above has its own rules for what it keeps."));
+    sec.append(
+      sxLine(_("What you type or say"), _("To the chat model: {models}", { models })),
+      sxLine(_("Your voice, while you talk"), _("To speech-to-text: {speech}", { speech })),
+      sxLine(_("The screen, when ALICE looks at it"), pv.vision
+        ? _("To {vision}, which describes it for the chat model", { vision: pv.vision }) : _("To the chat model: {models}", { models })),
+      sxLine(_("Live's conversation, as text"), _("Until you start it over with the pen button. No pictures or sound.")),
+      sxLine(_("Screen steps"), _("Goals, window titles and button names, in a small log that trims itself")),
+      sxLine(_("Long tool results"), _("7 days")),
+      sxLine(_("Voice timing"), _("Lengths only, never your words")));
+    for (const c of pv.permissions || []) {
+      sec.append(sxLine(c.label, c.status === "ok" ? c.detail : (c.fix || c.detail), null,
+        { state: c.status === "ok" ? "ok" : c.status === "missing" ? "bad" : "warn" }));
+    }
+  }
+
   const drive = sxSection(page, _("Drive mode"), _("ALICE moves the real mouse and types on the real keyboard. Any move, click or key of yours takes control back."));
   drive.append(
     sxLine(_("Let ALICE use the mouse and keyboard"), _("Off: ALICE shows you the steps instead and never clicks or types itself"),
