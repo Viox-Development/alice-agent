@@ -4,6 +4,7 @@ before the user saw what would and said Upload; Stop takes it back; a PC that al
 from __future__ import annotations
 
 import json
+import os
 from types import SimpleNamespace
 
 from alice.config import alice_home
@@ -21,7 +22,8 @@ def test_the_yes_the_stop_and_another_account(tmp_path):
     assert not migration.approved(home, "")
     migration.start(home, ACCOUNT, now=10.0)
     assert migration.state(home, ACCOUNT) == "on" and migration.approved(home, ACCOUNT)
-    assert (home / "upload.json").stat().st_mode & 0o077 == 0  # private, like the rest of the sync state
+    if os.name == "posix":  # private, like the rest of the sync state (Windows has no mode bits for it)
+        assert (home / "upload.json").stat().st_mode & 0o077 == 0
     assert migration.state(home, "acc-2") == "ask"  # signed in to another account: asked again
     migration.stop(home, ACCOUNT)
     assert migration.state(home, ACCOUNT) == "stopped" and not migration.approved(home, ACCOUNT)
