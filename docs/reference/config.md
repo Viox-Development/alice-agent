@@ -405,7 +405,12 @@ enabled = false
 # 5 min.
 mode = "live"
 live_voice = "Kore"
-live_models = ["gemini-3.8-live", "gemini-3.1-flash-live-preview", "gemini-2.5-flash-native-audio-latest"]
+# Gemini Live models, tried in order. "auto": the newest your key has (now gemini-live-1), then the next newest when it
+# refuses or is at its limit.
+live_models = "auto"
+# The tools Gemini Live calls itself; a job for any other tool goes to the strong model through think. "*" = all of them
+# (about 100, 37,000 tokens that every answer reads again: slower, and dearer with a paid key).
+live_tools = ["reflex", "windows", "browser", "youtube", "media", "spotify", "weather", "notes", "now", "web_search", "memory", "schedule", "list_dir", "flight", "feedback", "ui_elements", "ui_act", "computer", "computer_task", "task_control", "run_plan"]
 # Back end of the live conversation: auto (ChatGPT Realtime first — through the local Claude Code proxy, the most
 # natural voice —, otherwise Gemini Live), chatgpt (ChatGPT only), gemini (Gemini only).
 live_backend = "auto"
