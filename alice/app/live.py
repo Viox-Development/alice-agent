@@ -506,6 +506,9 @@ def _shape_windows(hwnd: int, rects: list[tuple[int, int, int, int, int]], scale
         user.SetWindowRgn(hwnd, region, True)  # the system owns the region from here
 
 
+ASIDE_SECONDS = 100  # a little longer than an area may take to pick (live_attach.PICK_SECONDS)
+
+
 class WindowApi:
     """What live.js may ask of its window: fit it to the page's shapes, hide it, move it while dragged."""
 
@@ -514,6 +517,7 @@ class WindowApi:
         self.screen = screen
         self.height = BAR_H
         self.previous = 0  # Windows: the window in front when the bar opened
+        self._back: threading.Timer | None = None  # brings the bar back when it stepped aside
 
     def fit(self, height: Any, menu: Any = False) -> bool:
         """Grow or shrink the window upwards to `height`: the bar stays where it is, the card (or the menu) opens above
@@ -561,6 +565,23 @@ class WindowApi:
         except Exception:  # noqa: BLE001 - the keyboard stays in the bar
             return False
         return False
+
+    def aside(self, on: Any) -> bool:
+        """Out of the way while the user picks a part of the screen, and back after it (#1588)."""
+        if self.window is None:
+            return False
+        if self._back is not None:
+            self._back.cancel()
+            self._back = None
+        if on:
+            self.window.hide()
+            # comes back by itself if the page never says so (it was reloaded, ALICE stopped)
+            self._back = threading.Timer(ASIDE_SECONDS, self.window.show)
+            self._back.daemon = True
+            self._back.start()
+        else:
+            self.window.show()
+        return True
 
     def hide(self) -> bool:
         if self.window is not None:

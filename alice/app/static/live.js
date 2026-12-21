@@ -54,7 +54,7 @@ const live = {
   confirmEach: false,
   // what Live sends and keeps (#1559): the server's answer, and whether the panel is open
   privacy: null, privacyOpen: false,
-  // the window attached to the next message (#1558): {title, app, image, text}
+  // what goes with the next message (#1558, #1588): {kind: "window" | "selection" | "area", title, app, image, text}
   attached: null,
   // the user's own commands (#1562): [{name, description, phrases}] while the list is open, else null
   commands: null,
@@ -216,25 +216,49 @@ function drawCommands() {
   }
 }
 
-/* ------------------------------------------------------------------ attach the window in front (#1558) */
+/* ------------------------------------------------------------------ attach the window in front (#1558), the text
+   selected in it or a part of the screen (#1588) */
 function drawAttached() {
   const box = $("#att"), a = live.attached;
   box.hidden = !a;
   if (!a) return;
-  $("#attImg").src = "data:image/png;base64," + a.image;
-  $("#attTitle").textContent = a.title || a.app || _("The window");
-  const n = (a.text || "").length;
-  $("#attText").textContent = n ? _("Picture and {n} characters of its text", { n }) : _("Picture only: its text couldn't be read");
+  const n = (a.text || "").length, name = a.title || a.app;
+  $("#attImg").hidden = !a.image;
+  if (a.image) $("#attImg").src = "data:image/png;base64," + a.image;
+  $("#attIcon").hidden = $("#attWhole").hidden = a.kind !== "selection";
+  if (a.kind === "selection") {
+    $("#attTitle").textContent = a.text.trim().replace(/\s+/g, " ").slice(0, 160);
+    $("#attText").textContent = (a.cut ? _("The first {n} characters of the selected text", { n }) : _("Selected text, {n} characters", { n })) + (name ? " · " + name : "");
+  } else if (a.kind === "area") {
+    $("#attTitle").textContent = _("A part of the screen");
+    $("#attText").textContent = _("Picture, {w} × {h}", { w: a.w, h: a.h });
+  } else {
+    $("#attTitle").textContent = name || _("The window");
+    $("#attText").textContent = n ? _("Picture and {n} characters of its text", { n }) : _("Picture only: its text couldn't be read");
+  }
 }
-async function attachWindow() {
-  if (live.busy) return;
-  const r = await api("/api/live/attach", {});
+// ask: {} the window or what is selected in it, {whole: true} the window anyway, {part: "area"} picked with the mouse
+async function attach(ask) {
+  if (live.busy || live.attaching) return;
+  live.attaching = true;
+  const win = ask.part === "area" && window.pywebview && window.pywebview.api;
+  let r;
+  try {
+    if (win && win.aside) await win.aside(true);  // the bar is not in the picture, nor over what the user picks
+    r = await api("/api/live/attach", ask);
+  } finally {
+    live.attaching = false;
+    if (win && win.aside) win.aside(false);
+  }
+  if (r && r.cancelled) { q.focus(); return; }  // Esc: what was attached before stays
   if (!r || r.ok === false) { showError((r && r.error) || _("could not attach the window")); return; }
-  live.attached = { title: r.title || "", app: r.app || "", image: r.image, text: r.text || "" };
+  live.attached = { kind: r.kind || "window", title: r.title || "", app: r.app || "", image: r.image || "", text: r.text || "", cut: Boolean(r.cut), w: r.w, h: r.h };
   live.cardHidden = false;
   draw();
   q.focus();
 }
+const attachWindow = () => attach({});
+const attachArea = () => attach({ part: "area" });
 
 /* ------------------------------------------------------------------ what Live sends and keeps (#1559) */
 const speechName = (s) => (s === "local" ? _("Whisper on this computer") : s);
@@ -590,9 +614,10 @@ async function send(text, first) {
   const body = { text, sid: live.session };
   if (first) body.first = first;
   const att = live.attached;
-  if (att) {  // the window the user attached goes with this message: its picture, and its text as a file (#1558)
-    body.images = [att.image];
-    if (att.text) body.files = [{ name: (att.title || "window").slice(0, 60) + ".txt", text: att.text }];
+  if (att) {  // what the user attached goes with this message: its picture, and its text as a file (#1558)
+    if (att.image) body.images = [att.image];
+    const name = (att.title || att.app || "window").slice(0, 60);
+    if (att.text) body.files = [{ name: (att.kind === "selection" ? "Selected text - " : "") + name + ".txt", text: att.text }];
   }
   const r = await api("/api/send", body);
   if (r.ok && att) { live.attached = null; draw(); }
@@ -942,6 +967,8 @@ $("#cardHide").addEventListener("click", () => {
   live.cardHidden = true; live.histOpen = false; draw();
 });
 $("#attachBtn").addEventListener("click", attachWindow);
+$("#areaBtn").addEventListener("click", attachArea);
+$("#attWhole").addEventListener("click", () => attach({ whole: true }));
 $("#attDrop").addEventListener("click", () => { live.attached = null; draw(); });
 $("#histBtn").addEventListener("click", () => toggleHistory());
 $("#histNew").addEventListener("click", newConversation);
@@ -964,6 +991,9 @@ document.addEventListener("keydown", (e) => {
   } else if (e.ctrlKey && e.shiftKey && e.code === "KeyA") {
     e.preventDefault();
     attachWindow();
+  } else if (e.ctrlKey && e.shiftKey && e.code === "KeyS") {
+    e.preventDefault();
+    attachArea();
   } else if (e.ctrlKey && e.code === "Space" && !spaceHeld) {
     e.preventDefault();
     spaceHeld = true;

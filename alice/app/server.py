@@ -5600,13 +5600,16 @@ def make_handler(state: AppState):
                     live.log_first_action(d.get("first_action_ms"),
                                           getattr(getattr(chat and chat.agent, "pilot", None), "model", ""))
                     return self._json({"ok": True})
-                if p == "/api/live/attach":  # ALICE Live: the window in front, its picture and text (#1558)
+                if p == "/api/live/attach":  # ALICE Live: the window in front (#1558), its selection or an area (#1588)
                     from alice.app import live_attach
 
                     if str(self.client_address[0]) not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
                         return self._json({"ok": False, "error": "local only"}, 403)  # this computer's own screen
                     try:
-                        return self._json({"ok": True, **live_attach.capture(state.cfg)})
+                        if d.get("part") == "area":
+                            got = live_attach.area(state.cfg)
+                            return self._json({"ok": True, **got} if got else {"ok": True, "cancelled": True})
+                        return self._json({"ok": True, **live_attach.capture(state.cfg, whole=d.get("whole") is True)})
                     except live_attach.AttachError as e:
                         return self._json({"ok": False, "error": str(e)}, 409)
                 if p == "/api/live/privacy":  # the user read the panel: the bar doesn't open it by itself again

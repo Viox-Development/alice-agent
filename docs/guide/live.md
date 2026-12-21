@@ -87,6 +87,13 @@ the sidebar.
   a picture of it and the text its accessibility tree reads, and shows it in the card; it goes with your next message,
   so "what is this?" needs no extra step. The × takes it back. An app you excluded from screen captures
   (`[safety] never_capture_apps`) is never taken.
+- **Attach the selected text:** when text is selected in that window, the same button takes only that text, without a
+  picture; **Whole window** in the card takes the window instead. The text is read through accessibility, so it needs an
+  app that says what is selected in it; in one that doesn't, the whole window is attached. ALICE doesn't press Ctrl+C
+  for you and leaves the clipboard alone. At most 20,000 characters.
+- **Attach a part of the screen** (the button next to it, or Ctrl+Shift+S in the bar): the screen dims, you draw a box
+  with the mouse, and only that part goes with your next message; Esc cancels. An excluded app inside the box is painted
+  black.
 - **What ALICE Live sends and keeps** (in the mode menu, and shown once the first time the bar opens; the same list
   is in Settings → ALICE → Computer control): what you type or say goes to the chat model, your voice to
   ChatGPT's live voice model when that is set up and otherwise to the speech-to-text services of this computer, and the screen, when ALICE looks at it, to the chat model or the
