@@ -106,6 +106,27 @@ def test_bad_bodies_get_clean_4xx(app):
     assert client.get("/api/state").status_code == 200
 
 
+def test_the_answer_to_a_bad_body_is_not_lost_to_a_reset(app):
+    """#1518: answered before its body was read, the server closed with bytes unread, the OS reset the connection,
+    and on Windows the answer was lost (10053). The body that was already sent is now read off first: the connection
+    ends with a normal close (on Linux a reset shows as ECONNRESET after the answer)."""
+    import socket
+
+    state, srv, client = app
+    body = b"{" + b" " * 200_000 + b"}"
+    head = (f"POST /api/send HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Alice-Token: {state.token}\r\n"
+            "Content-Type: application/json\r\nContent-Length: abc\r\n\r\n").encode()
+    with socket.create_connection(("127.0.0.1", srv.httpd.server_address[1]), timeout=10) as s:
+        s.sendall(head + body)
+        got = b""
+        while True:
+            chunk = s.recv(65536)  # a reset raises ConnectionResetError here
+            if not chunk:
+                break
+            got += chunk
+    assert got.startswith(b"HTTP/1.") and b" 400 " in got.split(b"\r\n", 1)[0]
+
+
 def test_large_body_with_images_is_not_dropped(app, monkeypatch):
     state, srv, client = app
     seen = {}

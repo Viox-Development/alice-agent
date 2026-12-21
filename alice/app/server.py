@@ -4461,6 +4461,31 @@ def make_handler(state: AppState):
             self._drain()
             self._send(403, b"forbidden", "text/plain")
 
+        def _drain_waiting(self, limit: int = 1 << 20, wait: float = 0.2) -> None:
+            """Read and drop what the client already sent of a body whose length can't be trusted (an invalid or too
+            large Content-Length, #1518): _drain needs a valid length. Up to `limit` bytes, waiting at most `wait`
+            between chunks, so an answer to a bad body isn't lost to a TCP reset on Windows."""
+            sock = self.connection
+            try:
+                old = sock.gettimeout()
+                sock.settimeout(wait)
+            except OSError:
+                return
+            try:
+                got = 0
+                while got < limit:
+                    chunk = self.rfile.read1(65536)  # type: ignore[attr-defined]
+                    if not chunk:
+                        break
+                    got += len(chunk)
+            except (OSError, ValueError):
+                pass  # nothing more within the wait, or the client went away
+            finally:
+                try:
+                    sock.settimeout(old)
+                except OSError:
+                    pass
+
         def _drain(self) -> None:
             """Read and drop an unread request body before answering early. Closing the socket with body bytes
             still unread makes the OS send a TCP reset instead of a normal close, and on Windows the reset discards
@@ -5025,6 +5050,7 @@ def make_handler(state: AppState):
             try:
                 d = self._body()
             except BadRequest as e:
+                self._drain_waiting()  # the body is unread or half read: an answer before it would be reset (#1518)
                 return self._json({"ok": False, "error": str(e)}, e.code)
             p = u.path
             try:
