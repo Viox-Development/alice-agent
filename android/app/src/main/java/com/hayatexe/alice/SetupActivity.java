@@ -183,6 +183,8 @@ public class SetupActivity extends Activity {
                     if (!before.isEmpty()) Prefs.saveFromUrl(this, before); else Prefs.clear(this);
                     return;
                 }
+                // Another PC replaced the paired one: its chats kept on the phone go (#1284).
+                if (PairedPc.replaced(before, Prefs.lanUrl(this))) PhoneUi.forgetPageData();
                 status.setText(fHost.isEmpty() ? getString(R.string.setup_connected) : getString(R.string.setup_connected_host, fHost));
                 EventService.start(this);
                 Intent i = new Intent(this, MainActivity.class);
