@@ -394,8 +394,18 @@ async function liveShots() {
   await page.goto(`${base}/live?t=${token}&win=1`, { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => window.LIVE && document.readyState === "complete", null, { timeout: 30000 });
   await page.waitForTimeout(800);
-  for (const theme of THEMES) {
+  // English first, then Turkish (the owner's language): the page's own catalog, applied over the English it opened with
+  for (const [lang, theme] of [["en", "light"], ["en", "dark"], ["tr", "light"], ["tr", "dark"]]) {
+    if (lang === "tr" && !(await page.evaluate(() => window.ALICE_CATALOG && window.ALICE_CATALOG.Drive))) {
+      await page.evaluate(async () => {
+        await new Promise((ok, bad) => { const sc = document.createElement("script"); sc.src = "/static/i18n/tr.js"; sc.onload = ok; sc.onerror = bad; document.head.append(sc); });
+        const cat = window.ALICE_CATALOG || {};
+        window._ = (t, v) => { const o = cat[t] || t; return v ? o.replace(/\{(\w+)\}/g, (m, k) => (k in v ? String(v[k]) : m)) : o; };
+        i18nApply();
+      });
+    }
     await setTheme(page, theme);
+    const tag = lang === "en" ? theme : `${lang}-${theme}`;
     for (const [name, steps] of Object.entries(LIVE_SCENES)) {
       try {
         await page.evaluate(([th, steps]) => {
@@ -413,7 +423,7 @@ async function liveShots() {
             if (k === "menu") document.getElementById("mode").click();
             else if (k === "mode") L.mode = a;
             else if (k === "user") h.user({});
-            else if (k === "busy") { L.busy = a; if (!a) { for (const s of L.steps) if (s.state === "now") s.state = "done"; if (L.phase !== "preview" && !L.taken) L.phase = "done"; } else if (L.phase === "idle") L.phase = "thinking"; }
+            else if (k === "busy") { L.busy = a; if (!a) { for (const s of L.steps) if (s.state === "now") s.state = L.taken ? "stop" : "done"; if (L.phase !== "preview" && !L.taken) L.phase = "done"; } else if (L.phase === "idle") L.phase = "thinking"; }
             else if (k === "tool") h.tool_start({ id: a, name: "computer", summary: b });
             else if (k === "end") h.tool_end({ id: a, name: "computer", is_error: false });
             else if (k === "ask") h.permission({ id: "p1", name: "safety_gate", summary: a, seconds: 10, pill: true });
@@ -426,8 +436,8 @@ async function liveShots() {
           draw();
         }, [theme, steps]);
         await page.waitForTimeout(350);
-        await page.screenshot({ path: join(out, `live-${theme}-${name}.jpg`), type: "jpeg", quality: 82 });
-      } catch (e) { errors.push(`live ${theme} ${name}: ${e.message}`); }
+        await page.screenshot({ path: join(out, `live-${tag}-${name}.jpg`), type: "jpeg", quality: 82 });
+      } catch (e) { errors.push(`live ${tag} ${name}: ${e.message}`); }
     }
   }
   await ctx.close();

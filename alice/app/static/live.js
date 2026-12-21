@@ -19,6 +19,7 @@ const ICON = {
   dry_run: '<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>',
   background: '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="m2 12 8.58 3.91a2 2 0 0 0 1.66 0L21 12"/><path d="m2 17 8.58 3.91a2 2 0 0 0 1.66 0L21 17"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
+  pause: '<path d="M9 6v12"/><path d="M15 6v12"/>',
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
 };
 // The four ways ALICE works (alice/modes/policy.py MODES), each with its tint.
@@ -119,6 +120,7 @@ function drawSteps() {
     const n = el("span", "lv-step-n");
     if (s.state === "done") n.innerHTML = SVG(ICON.check);
     else if (s.state === "fail") n.innerHTML = SVG(ICON.x);
+    else if (s.state === "stop") n.innerHTML = SVG(ICON.pause);
     else n.textContent = String(i + 1);
     li.append(n, el("span", "lv-step-t", s.text));
     li.title = s.text;
@@ -254,7 +256,8 @@ function setBusy(on) {
     if (["idle", "done", "preview", "taken"].includes(live.phase)) live.phase = "thinking";
     pollState();
   } else {
-    for (const s of live.steps) if (s.state === "now") s.state = "done";
+    // the step ALICE was on when she stopped: finished, or (after a takeover) left where she stopped
+    for (const s of live.steps) if (s.state === "now") s.state = live.taken ? "stop" : "done";
     if (!live.taken && live.phase !== "preview") live.phase = (live.steps.length || live.reply) ? "done" : "idle";
   }
   draw();

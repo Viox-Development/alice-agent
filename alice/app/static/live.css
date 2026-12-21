@@ -31,8 +31,9 @@ button { font: inherit; }
 .lv-orb > img { position: relative; width: 32px; height: 32px; border-radius: 50%; object-fit: cover; }
 #live:is([data-phase=thinking], [data-phase=acting]) .lv-orb::before { box-shadow: 0 0 0 2.5px var(--k); }
 #live[data-phase=listening] .lv-orb::before { box-shadow: 0 0 0 calc(2.5px + var(--lv-level, 0) * 6px) var(--k); }
-#live[data-phase=taken] .lv-orb { --k: var(--at-tint-green); }
-#live[data-phase=asking] .lv-orb { --k: var(--at-tint-orange); }
+/* the user's control is green, a question waiting for the user orange, a finished job green: the ring and the line */
+#live:is([data-phase=taken], [data-phase=done]) :is(.lv-orb, .lv-mid) { --k: var(--at-tint-green); }
+#live[data-phase=asking] :is(.lv-orb, .lv-mid) { --k: var(--at-tint-orange); }
 
 /* the field, with what ALICE is doing on a small line above it */
 .lv-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 1px; }
@@ -56,7 +57,7 @@ button { font: inherit; }
 .lv-mode:hover, .lv-mode[aria-expanded=true] { background: color-mix(in srgb, var(--k) 26%, transparent); }
 .lv-mode > .at-i { width: 15px; height: 15px; }
 .lv-mode > .lv-chev { width: 13px; height: 13px; opacity: .7; transition: transform var(--at-fast) var(--at-ease); }
-.lv-mode[aria-expanded=false] > .lv-chev { transform: rotate(180deg); }
+.lv-mode[aria-expanded=true] > .lv-chev { transform: rotate(180deg); }  /* the menu opens upwards */
 
 #mic[aria-pressed=true] { background: color-mix(in srgb, var(--at-red) 14%, transparent); color: var(--at-red); }
 .lv-stop { flex: none; }
@@ -118,6 +119,7 @@ button { font: inherit; }
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--k) 55%, transparent); }
 .lv-step[data-state=fail] .lv-step-n { background: color-mix(in srgb, var(--at-red) 14%, transparent); color: var(--at-red); }
 .lv-step[data-state=plan] { color: var(--at-text); }
+.lv-step[data-state=stop] .lv-step-n { color: var(--at-text-2); }
 
 /* ALICE's answer: short, plain text and a little markdown */
 .lv-reply { font-size: var(--at-fs-body); line-height: 1.5; overflow-wrap: anywhere; }
