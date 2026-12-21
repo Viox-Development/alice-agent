@@ -49,7 +49,7 @@ Uses a Claude, ChatGPT or other subscription through the CLIProxyAPI proxy that 
 
 ### Reflex (System One)
 
-Fast screen loop: turns the screen into a list of candidates and picks one action per step; one-step commands (scroll, tabs, open, focus) run instantly with no model call; each newer part can be turned off on its own ([computer_use] flags); a dry run shows the planned steps on the HUD and sends nothing; in Drive mode a move, click or key of the user's stops ALICE at once, Drive can be turned off and its speed chosen.
+Fast screen loop: turns the screen into a list of candidates and picks one action per step; one-step commands (scroll, tabs, open, focus) run instantly with no model call, and so does one plain click on something you can see (by name, kind, position or the pointer); when several things fit ALICE asks which one; each newer part can be turned off on its own ([computer_use] flags); a dry run shows the planned steps on the HUD and sends nothing; in Drive mode a move, click or key of the user's stops ALICE at once, Drive can be turned off and its speed chosen.
 
 | | |
 |---|---|

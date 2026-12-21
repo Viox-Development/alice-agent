@@ -72,12 +72,13 @@ def test_three_step_task_is_planned_with_hud_previews_and_the_app_untouched(hud)
 
 def test_part_that_cannot_be_planned_from_this_screen_is_listed_not_dropped():
     app = FixtureApp()
-    brain = Brain([{"action": "click", "item": "Save"}, {"action": "click", "missing": 0.95, "conf": 0.1}])
+    # "click Save" is planned by the rules of target.py, without the decision engine
+    brain = Brain([{"action": "click", "missing": 0.95, "conf": 0.1}])
     plan = PreviewPlan("save then open the report")
     preview_reflex(ScreenAgent(app, brain, settle=0), RecordingObserver(app, plan, hud=False), plan, "goal",
-                   ["click Save", "open the Report tab"])
+                   ["click Save", "open the Archive tab"])
     assert [s.verb for s in plan.steps] == ["click", "next"]
-    assert plan.steps[1].target == "open the Report tab" and "not planned from this screen" in plan.steps[1].note
+    assert plan.steps[1].target == "open the Archive tab" and "not planned from this screen" in plan.steps[1].note
 
 
 def test_card_lists_the_steps_with_run_live_and_cancel():

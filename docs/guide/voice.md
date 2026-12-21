@@ -137,8 +137,9 @@ With `[voice] mode = "live"` (the default), speech-to-speech conversation after 
     answer, that conversation goes to Gemini Live and the next one tries ChatGPT again.
   - `[voice] live_realtime_model = "gpt-realtime-2.1"`, `live_realtime_voice = "marin"`.
   - Fast tools the live model calls itself are listed in `live_realtime_tools` (YouTube, media, windows, weather,
-    notes, time, Spotify, memory); everything else goes through `think`. A prepared session is kept waiting
-    (`live_realtime_prewarm`, `live_realtime_keep_warm`) so "Alice" doesn't wait for the connection.
+    notes, time, Spotify, memory); clicks on the screen go to `on_screen`, everything else goes through `think`. A
+    prepared session is kept waiting (`live_realtime_prewarm`, `live_realtime_keep_warm`) so "Alice" doesn't wait for
+    the connection.
   - After 5 seconds of silence the session and connection close; nothing is sent while nobody is talking. On a quota
     or rate-limit error ALICE goes back to the regular voice path for an hour instead of retrying.
   - Note: this path uses the Codex live voice model. The ChatGPT app's GPT-Live / "Quip" voice isn't offered in the
@@ -147,6 +148,14 @@ With `[voice] mode = "live"` (the default), speech-to-speech conversation after 
     accounts → the "Claude Code proxy" card.
 - **Gemini Live (fallback):** with `GEMINI_API_KEY` the earlier live conversation works as before (Gemini voices,
   `live_models`, `live_voice`).
+
+**Clicking what you see:** "ekrandaki videoya tıkla", "click the second link", "şuna tıkla" work the same on both
+backends, in every app and on every site: ALICE clicks what is on your screen and never searches for it. ChatGPT Realtime
+has an `on_screen` tool for this (always there, whatever `live_realtime_tools` says); Gemini Live uses `reflex` on the
+window you see. If the voice model picks another tool for such a sentence (a YouTube search, `think`), ALICE makes the
+click instead. The window is read as soon as you stop talking, while the model is still answering, and a target that
+your words fully determine is clicked without asking a model (see [Architecture](architecture.md#two-systems)). If
+several things fit, ALICE asks which one instead of guessing. Buttons like Send, Pay and Delete still wait for a yes.
 
 **Prepare while you talk** (`[voice] live_prepare = true`, off by default): while you are still speaking, ALICE reads
 the foreground window's elements on your computer (nothing is sent anywhere) and matches the words heard so far. When
@@ -186,6 +195,7 @@ aloud. In quiet mode notifications are text only.
 
 ```powershell
 alice voice gecikme --days 7      # latency: time from going quiet to ALICE's first sound (summary)
+                                  # and for clicks on the screen: model, reading the screen, choosing, click
 alice voice corpus                # the real voice corpus: stats | import | label | rm <id>
 alice voice replay --runs 3       # replay the corpus: false and missed wake-ups, voice trace (--threshold to try one)
 ```

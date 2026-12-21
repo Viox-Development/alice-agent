@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 KEEP_DAYS = 30
+STAGES = (("think_s", "model"), ("read_s", "reading the screen"), ("pick_s", "choosing"), ("click_s", "click"))
 _lock = threading.Lock()
 
 
@@ -110,6 +111,13 @@ def summary(days: float = 7) -> str:
         plain = [r["s"] for r in rows if r["kind"] == kind and not r.get("tools")]
         if tool and plain:
             line += f" (turns with tools median {statistics.median(tool):.1f}, without {statistics.median(plain):.1f} s)"
+        stages = [r for r in rows if r["kind"] == kind and r.get("how")]
+        if stages:  # a click on the screen: from the last word to the click (alice/voice/on_screen.py)
+            line += "; of that: " + ", ".join(  # a stage that took no time is not in the row
+                f"{name} {statistics.median(r[k] if _number(r.get(k)) else 0.0 for r in stages):.1f} s"
+                for k, name in STAGES)
+            rules = sum(r.get("how") == "rules" for r in stages)
+            line += f" ({rules} of {len(stages)} without asking a model)"
         lines.append(line)
     return "\n".join(lines)
 

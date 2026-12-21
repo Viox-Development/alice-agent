@@ -69,6 +69,7 @@ class Item:
     context: str = ""
     ref: Any = None  # handle used by observer for action (UIA element number, DOM number)
     fresh: bool = False  # was not in previous observation (in games: newly appeared in this step/turn)
+    full: str = ""  # the whole name when `label` is cut (a video's length and views stand at the end of its name)
 
     @property
     def center(self) -> tuple[float, float] | None:
@@ -100,6 +101,7 @@ class Screen:
     items: list[Item] = field(default_factory=list)
     focused: str = ""
     image: Any = None  # PIL image (for visual fallback), otherwise None
+    rest: list[Item] = field(default_factory=list)  # what the decision engine's list had no room for
 
     def signature(self) -> str:
         """Did the screen contents change? (item names and rough locations)"""

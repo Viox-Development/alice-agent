@@ -52,6 +52,16 @@ through the loop as usual; `open` / `switch to` take the fast path only for a re
 refuses the acting commands, a dry run only describes them, and `close tab` still stops for confirmation unless the
 user asked for it.
 
+One plain click on something you can see ("click the video on the screen", "ikinci bağlantıya tıkla", "press Save",
+"şuna tıkla") is found by rules too, in about a millisecond (`alice/reflex/target.py`): by its name (Turkish suffixes
+and one misheard letter included), its kind (video, link, button, tab, picture), its place ("the second", "on the
+right") or the mouse pointer ("this"). A video is recognized by its length or view count, its length badge, or the
+player's own play button. When the window in front doesn't have it, the other windows you can see are read too (another
+monitor, the window behind the ALICE Live bar). If several things fit equally, or the decision engine itself is torn
+between two, nothing is clicked: the tool answers `needs_choice` with the candidates and you are asked which one. A click
+that changed nothing is tried once more with the real mouse, then reported. The confirmation for steps that can't be
+undone, Guide mode and dry run apply as in the loop.
+
 Each step picks the cheapest route that can do it (`alice/reflex/router.py`): a native route (the instant path
 above), then the structured candidates from the page's DOM or the window's accessibility tree, decided by System One
 without a screenshot. The screenshot (vision) is added only when no structured candidate matches the goal, when System

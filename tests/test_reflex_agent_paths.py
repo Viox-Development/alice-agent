@@ -262,7 +262,8 @@ def test_single_click_goal_keeps_evidence_when_tracking_changes():
 def test_single_click_goal_goes_on_when_the_screen_cannot_be_read_after_the_click():
     obs = panel()
     obs.screen_error, obs.screen_ok = OSError("UIA timeout"), 1  # the first read works, the rest fail
-    res = ScreenAgent(obs, Script({"item": "i2"}), settle=0).run("Ayarlar düğmesine tıkla")
+    # "preferences" is not written on the button: the decision engine picks it, not the rules of target.py
+    res = ScreenAgent(obs, Script({"item": "i2"}), settle=0).run("tercihler düğmesine tıkla")
     assert obs.acts == [("click", "Ayarlar", "", "")]
     assert res.status == "error" and "could not read the screen" in res.reason  # the next step's read fails too
 
@@ -277,7 +278,7 @@ def test_refused_image_request_goes_on_with_the_list_only():
     brain = Script(DeciderError("images not allowed"), {"done": 0.95}, images=True)
     seen = []
     agent = ScreenAgent(obs, brain, emit=seen.append, settle=0)
-    res = agent.run("ayarları aç")
+    res = agent.run("tercihleri aç")
     assert res.status == "done" and agent.visual is False
     assert brain.calls[0][2] and brain.calls[1][2] is None and "screen" not in brain.calls[1][0]
     assert "target" not in brain.calls[1][1]  # the visual questions are not asked without the image
@@ -287,7 +288,7 @@ def test_refused_image_request_goes_on_with_the_list_only():
 def test_a_second_decision_error_ends_the_run():
     obs = panel(image=screen_image)
     brain = Script(DeciderError("images not allowed"), DeciderError("rate limit"), images=True)
-    res = ScreenAgent(obs, brain, settle=0).run("ayarları aç")
+    res = ScreenAgent(obs, brain, settle=0).run("tercihleri aç")
     assert res.status == "error" and res.reason == "decision engine error: rate limit"
 
 
@@ -349,5 +350,5 @@ def test_consultant_without_json_gives_no_advice(text):
 
 
 def test_a_decision_error_without_an_image_ends_the_run():
-    res = ScreenAgent(panel(), Script(DeciderError("rate limit")), settle=0).run("ayarları aç")
+    res = ScreenAgent(panel(), Script(DeciderError("rate limit")), settle=0).run("tercihleri aç")
     assert res.status == "error" and res.reason == "decision engine error: rate limit" and res.steps == 0

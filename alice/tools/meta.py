@@ -383,7 +383,8 @@ class Reflex(Tool):
         from alice.tools.computer import as_bool
         from alice.reflex.agent import for_context, multi_part_goal
         from alice.reflex.instant import match_instant_command, resolvable, run_instant
-        from alice.reflex.observers import BrowserObserver, DesktopObserver
+        from alice.reflex.observers import BrowserObserver, DesktopObserver, foreground_title, look_elsewhere
+        from alice.reflex.target import parse
 
         if target == "desktop":
             # Readiness (#1380): a missing OS permission or an excluded app fails here with its fix, not mid-task.
@@ -420,11 +421,18 @@ class Reflex(Tool):
             raise ToolError("the decision engine is not configured")
         if as_bool(dry_run, "dry_run") or preview.active(ctx):
             return self._preview(ctx, goal, target, url, title, inputs, notes, text, keys, press_first)
+        spec = parse(goal) if not (inputs or text or keys or press_first) else None
+        if target == "browser" and not url and spec is not None and hidden_browser(ctx):
+            # "Click the video on the screen" about a page in the user's own browser: the browser tool drives ALICE's
+            # own browser, which they don't see, so the click landed in another page altogether.
+            target = "desktop"
         if target == "browser":
             observer = BrowserObserver(ctx, url)
         else:
-            observer = DesktopObserver(ctx, title, goal, echoes=_last_user_text(ctx))
+            observer = _prepared(ctx, title) or DesktopObserver(ctx, title, goal, echoes=_last_user_text(ctx))
         loop = for_context(ctx, observer, allow_irreversible=allow_irreversible)
+        if target == "desktop" and not (title or "").strip():
+            loop.elsewhere = lambda s, g: look_elsewhere(ctx, s, g, skip=foreground_title())
         if hold_seconds:
             observer.hold_seconds = max(0.05, min(float(hold_seconds), 10.0))
         extra = {k: v for k, v in (("text", text), ("keys", keys), ("press_first", press_first)) if v}
@@ -435,6 +443,8 @@ class Reflex(Tool):
         if cp is not None and len(cp.parts) >= 2:
             extra = {"plan": cp.parts, "start": cp.pending_step}
         res = loop.run(goal, max_steps=max_steps, inputs=inputs, notes=notes or "", **extra)
+        if isinstance(getattr(ctx, "state", None), dict):
+            ctx.state["screen_timing"] = dict(getattr(loop, "timing", None) or {})  # read by the live voice sessions
         status = getattr(res, "status", "")
         verdict = reflex_verdict(status)
         kept = _keep_checkpoint(ctx, goal, res, cp)
@@ -450,6 +460,36 @@ class Reflex(Tool):
     @staticmethod
     def _preview(ctx: ToolContext, *args: Any) -> ToolResult:
         return _preview_reflex(ctx, *args)
+
+
+PREPARED = "prepared_screen"  # ctx.state key: a DesktopObserver that has already read the window (prepare_screen)
+
+
+def prepare_screen(ctx: ToolContext) -> None:
+    """Read the window in front now, on the thread the tools run on, for a reflex call that is about to come: a live
+    voice session knows what the user asked for before its model has written the call. Reads only."""
+    from alice.reflex.observers import DesktopObserver
+
+    try:
+        observer = DesktopObserver(ctx, None, "", echoes=())
+        observer.prepare()
+    except Exception:  # noqa: BLE001 - the call reads the screen itself
+        ctx.state.pop(PREPARED, None)
+        return
+    ctx.state[PREPARED] = observer
+
+
+def _prepared(ctx: ToolContext, title: str | None) -> Any:
+    state = getattr(ctx, "state", None)
+    observer = state.pop(PREPARED, None) if isinstance(state, dict) else None
+    return observer if observer is not None and observer.ready and not (title or "").strip() else None
+
+
+def hidden_browser(ctx: ToolContext) -> bool:
+    """Does the browser tool drive ALICE's built-in browser (in the app's side panel), not the user's own?"""
+    state = getattr(ctx, "state", None) or {}
+    agent = getattr(getattr(ctx, "config", None), "agent", None) or {}
+    return callable(state.get("builtin_browser")) and str(agent.get("browser", "builtin") or "builtin").lower() == "builtin"
 
 
 def plan_i_kind(plan: Any) -> str:
@@ -538,6 +578,9 @@ def reflex_verdict(status: str) -> str:
             "acted": "RESULT: an action was taken and the screen changed; whether what was asked happened must be verified separately.",
             "needs_confirmation": "RESULT: STOPPED at a button that may be irreversible (send/pay/delete/confirm). If the user "
                                   "didn't ask for this explicitly, ask them; if they did, call again with allow_irreversible=true.",
+            "needs_choice": "RESULT: nothing was clicked: several things on the screen fit. Ask the user in one short "
+                            "question which one they mean (use the names above, at most three), then call reflex again "
+                            "with that name in the goal.",
             "needs_login": "RESULT: STOPPED, a sign-in/session screen appeared (the goal was NOT done). Don't sign in for the user "
                            "or type numbers/passwords. If the app's desktop version is installed try it (app open/flow "
                            "picks it when installed); otherwise tell the user they need to sign in.",
