@@ -78,6 +78,16 @@ def _name() -> str:
     return (platform.node() or "PC")[:60]
 
 
+def _io(client: Any, vault_name: str) -> items.ClientIO:
+    """A vault of this PC's account, with the revisions this PC has seen of its items kept across passes (#1284):
+    ALICE_HOME/sync/revs-<vault>.json. Memory blobs are named by their SHA-256 and checked by it, so they need none."""
+    from alice.config import alice_home
+
+    book = items.RevBook(alice_home() / "sync" / f"revs-{vault_name}.json", str(getattr(client, "account", "") or ""),
+                         untracked=(mem.BLOB,))
+    return items.ClientIO(client, vault_name, book)
+
+
 class PcSync:
     def __init__(self, client: Callable[[], Any] = signed_in_client, clock: Callable[[], float] = time.time,
                  running: Callable[[], list[str]] | None = None,
@@ -104,7 +114,7 @@ class PcSync:
             return {"signed_in": False}
         out: dict[str, Any] = {"signed_in": True}
         try:
-            out["chats"] = self.chats.tick(items.ClientIO(c, "devices"), c.keys.device_id, _name())
+            out["chats"] = self.chats.tick(_io(c, "devices"), c.keys.device_id, _name())
         except Exception as e:  # noqa: BLE001 - logged once an hour, tried again next time
             self._error("chats", e)
             out["chats"] = "error"
@@ -116,7 +126,7 @@ class PcSync:
             self._memory_last = now
             try:
                 sync = self.memory()
-                out["memory"] = (sync.run(items.ClientIO(c, "cloud"), scope=getattr(c, "account", None),
+                out["memory"] = (sync.run(_io(c, "cloud"), scope=getattr(c, "account", None),
                                           pcs=account_pcs(c), signer=getattr(c, "keys", None)).as_dict()
                                  if sync is not None else None)
             except Exception as e:  # noqa: BLE001
@@ -124,7 +134,7 @@ class PcSync:
                 out["memory"] = "error"
             try:
                 ls = self.logins()
-                out["logins"] = (ls.run({v: items.ClientIO(c, v) for v in lg.VAULTS},
+                out["logins"] = (ls.run({v: _io(c, v) for v in lg.VAULTS},
                                         scope=getattr(c, "account", None)).as_dict() if ls is not None else None)
             except Exception as e:  # noqa: BLE001
                 self._error("logins", e)

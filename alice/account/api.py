@@ -96,6 +96,16 @@ def _text(body: dict, key: str, limit: int = 1024) -> str:
     return value
 
 
+def _expect(body: dict) -> str | None:
+    """A conditional write's expect (#1284): absent for none, "" or a SHA-256 in hex."""
+    value = body.get("expect")
+    if value is None:
+        return None
+    if not isinstance(value, str) or (value and (len(value) != 64 or any(c not in "0123456789abcdef" for c in value))):
+        raise _Fail(400, "Bad expect.")
+    return value
+
+
 def _keys(body: dict) -> crypto.PublicKeys:
     try:
         return crypto.PublicKeys.from_dict(body["device"])
@@ -150,6 +160,8 @@ class AccountAPI:
             return Response(401, {"error": str(e)})
         except store.QuotaError as e:
             return Response(507, {"error": str(e)})
+        except store.ConflictError as e:
+            return Response(409, {"error": str(e)})
         except (store.AccountError, vault.VaultError, passwords.PasswordError, gw.GatewayError) as e:
             return Response(400, {"error": str(e)})
         except (json.JSONDecodeError, UnicodeDecodeError):
@@ -410,13 +422,14 @@ class AccountAPI:
         account, device = self._approved(method, path, headers, body)
         sealed = _blob(data.get("data"))
         self._charge_write(account, len(sealed))
-        self.store.put_item(account, device.id, _text(data, "vault", 16), _text(data, "name", 200), sealed)
+        self.store.put_item(account, device.id, _text(data, "vault", 16), _text(data, "name", 200), sealed,
+                            _expect(data))
         return {}
 
     def _delete(self, method, path, headers, body, data, address) -> dict[str, Any]:
         account, device = self._approved(method, path, headers, body)
         self._charge_write(account, 0)
-        self.store.delete_item(account, device.id, _text(data, "vault", 16), _text(data, "name", 200))
+        self.store.delete_item(account, device.id, _text(data, "vault", 16), _text(data, "name", 200), _expect(data))
         return {}
 
     def _rotate(self, method, path, headers, body, data, address) -> dict[str, Any]:

@@ -145,6 +145,8 @@ class AccountClient:
         self._pin: tuple[int, str] | None = None  # (seq, head) of the device log this device last checked
         self._lock = threading.RLock()  # the PC's gateway bridge and its Account page share one client
         self._seen = ev.Seen()
+        # {(vault, item): SHA-256 of the sealed bytes as last read}: what a conditional write expects (#1284)
+        self.digests: dict[tuple[str, str], str] = {}
         self._held: tuple[float, dict[str, vault.VaultKey]] | None = None  # (when, keys) for put/get in a row
         self._load()
 
@@ -562,6 +564,8 @@ class AccountClient:
         device rotated the vault meanwhile) makes this fetch the key once more."""
         key = self._key(name)
         blobs = {k: crypto.unb64(v) for k, v in stored.items()}
+        for k, b in blobs.items():
+            self.digests[(name, k)] = hashlib.sha256(b).hexdigest()
         if any(vault.item_generation(b) != key.generation for b in blobs.values() if len(b) >= 4):
             key = self._key(name, fresh=True)
         return {k: vault.open_item(key, self.account, k, b) for k, b in blobs.items()}
@@ -625,23 +629,32 @@ class AccountClient:
     def get(self, name: str, item: str) -> bytes | None:
         return self.get_items(name, [item]).get(item)
 
-    def put(self, name: str, item: str, value: bytes) -> None:
+    def put(self, name: str, item: str, value: bytes, expect: str | None = None) -> None:
         """Seal value here and store it in the vault. After a device was removed the server refuses writes to a vault
-        until rotate() has moved it to its next key."""
+        until rotate() has moved it to its next key. expect: the item's digest as this device read it (digests), ""
+        for "must not exist yet"; the server answers 409 when the item changed since (#1284)."""
         vault.check_name(item)
         for fresh in (False, True):
             key = self._key(name, fresh=fresh)
             sealed = vault.seal_item(key, self.account, item, value)
+            body: dict[str, Any] = {"vault": name, "name": item, "data": crypto.b64(sealed)}
+            if expect is not None:
+                body["expect"] = expect
             try:
-                self._request("POST", "/v1/vaults/put", {"vault": name, "name": item, "data": crypto.b64(sealed)})
+                self._request("POST", "/v1/vaults/put", body)
+                self.digests[(name, item)] = hashlib.sha256(sealed).hexdigest()
                 return
             except AccountClientError as e:
                 # another device may have rotated the vault since the key was cached: once more with the current key
-                if fresh or e.status in (401, 403, 413, 429, 507) or self._vault_keys().get(name) == key:
+                if fresh or e.status in (401, 403, 409, 413, 429, 507) or self._vault_keys().get(name) == key:
                     raise
 
-    def delete(self, name: str, item: str) -> None:
-        self._request("POST", "/v1/vaults/delete", {"vault": name, "name": vault.check_name(item)})
+    def delete(self, name: str, item: str, expect: str | None = None) -> None:
+        body: dict[str, Any] = {"vault": name, "name": vault.check_name(item)}
+        if expect is not None:
+            body["expect"] = expect
+        self._request("POST", "/v1/vaults/delete", body)
+        self.digests.pop((name, item), None)
 
     # ------------------------------------------------------------------------------------------------- device log
     def log_state(self) -> dl.State:
