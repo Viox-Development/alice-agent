@@ -50,8 +50,14 @@ the sidebar.
     (Gemini 4 Live, with no daily limit) hears the same words, and the bar says so. All of them take 65,000 tokens a
     minute on a free key; the stream of pictures is about 17,000 of them at most.
   - Made for speed: the bar connects while you talk, "Hey Alice" has a connection ready until two hours after the last
-    conversation, a sharp picture goes along as you begin to speak and with the result of every step, steps she is sure of come together in one answer, and "aşağı kaydır" or "yeni sekme aç" with the key runs
-    without waiting for the model.
+    conversation, a sharp picture goes along as you begin to speak and with the result of every step, steps she is sure of
+    come together in one answer, and "aşağı kaydır" or "yeni sekme aç" with the key runs without waiting for the model.
+  - "Şuna tıkla" and "ikinci video" mean the screen as you began to speak. If something else came up in that place
+    meanwhile, ALICE doesn't click it: she finds the thing you meant where it is now, or asks. For this the names on the
+    window are read on your computer when you begin to speak, and forgotten with the first step. In the first sentence of a
+    "Hey Alice" conversation that moment is when she hears her name.
+  - `python scripts/live_screen_check.py`, from ALICE's folder, asks Google's models whether they really use the pictures:
+    drawn ones, nothing of your screen. It uses eight sessions unless you say otherwise.
   - When the Gemini balance is empty or your spend cap is reached, no model of that key answers. ALICE then goes the old way
     at once, says so, and tries the key again every ten minutes.
   - Settings shows what it used today and about what that costs with a paid key (a free key pays nothing). Each answer reads
