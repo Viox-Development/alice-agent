@@ -739,6 +739,55 @@ SX_DRAW.permissions = async () => {
   return page;
 };
 
+/* ================================================================== Computer control */
+/* How ALICE uses this computer's screen, mouse and keyboard (#1351): Drive mode and its takeover guard, Guide mode, the
+   emergency stop, the apps it never sees, and the parts that can be turned off one by one. These were only in
+   config.toml; each takes effect at ALICE's next screen step, with no restart. */
+SX_DRAW.computer = async () => {
+  const v = await sxValues();
+  const page = sxPage(_("Computer control"), _("How ALICE uses this computer's screen, mouse and keyboard, and how you stop it."));
+
+  const drive = sxSection(page, _("Drive mode"), _("ALICE moves the real mouse and types on the real keyboard. Any move, click or key of yours stops it at once."));
+  drive.append(
+    sxLine(_("Let ALICE use the mouse and keyboard"), _("Off: ALICE shows you the steps instead and never clicks or types itself"),
+      sxOnOff(v, "drive", "allow_drive_mode", _("Let ALICE use the mouse and keyboard"))),
+    sxLine(_("Speed"), _("Deliberate shows each click longer before it happens and types slower"),
+      sxOptions([["deliberate", _("Deliberate")], ["balanced", _("Balanced")], ["fast", _("Fast")]], v["drive.speed"] || "balanced",
+        (x) => sxSet("drive", "speed", x, _("Speed")), _("Speed"))),
+    sxLine(_("Stop when I take over"), _("A move, click or key of yours stops ALICE at once"),
+      sxOnOff(v, "computer_use", "drive_takeover_guard", _("Stop when I take over"))),
+    sxLine(_("Pointer drift allowed"), _("Pixels the pointer may drift (a head pointer, a gamepad) before it counts as you taking over"),
+      sxOwn(v, "drive", "takeover_tolerance", _("Pointer drift allowed"), [["4", "4"], ["8", "8"], ["16", "16"], ["32", "32"]], 8, 1, 64), { stack: true }));
+
+  const stop = sxSection(page, _("Emergency stop"));
+  stop.append(
+    sxLine(_("Esc twice stops everything"), _("Pressing Esc twice within a second stops whatever ALICE is doing and lets go of every key and button. Off: Drive mode won't start"),
+      sxOnOff(v, "safety", "kill_switch", _("Esc twice stops everything"))));
+
+  const privacy = sxSection(page, _("Apps ALICE doesn't see"));
+  privacy.append(
+    sxLine(_("Never"), _("Their windows are blacked out of every screenshot and screen tasks on them are refused. Part of the window title or program name, separated by commas"),
+      sxNames(v, "safety", "never_capture_apps", _("Never"), "1Password, KeePass"), { stack: true }),
+    sxLine(_("Only when the task names them"), _("Seen only when you ask for something in that app, blacked out otherwise"),
+      sxNames(v, "safety", "private_target_only", _("Only when the task names them"), _("e.g. Bitwarden")), { stack: true }));
+
+  const parts = sxSection(page, _("How it works"), _("Each part can be turned off on its own if it misbehaves; ALICE goes back to the older way at once."));
+  parts.append(
+    sxLine(_("Guide mode"), _("When you ask how to do something, ALICE shows you the steps on screen instead of doing them"),
+      sxOnOff(v, "computer_use", "guide_mode", _("Guide mode"))),
+    sxLine(_("Instant commands"), _("Simple commands like scroll down, next tab or open Notepad run without asking a model"),
+      sxOnOff(v, "computer_use", "instant_commands", _("Instant commands"))),
+    sxLine(_("Read only what changed"), _("ALICE looks only at the part of the window that changed and stops waiting as soon as the screen settles"),
+      sxOnOff(v, "computer_use", "diff_perception", _("Read only what changed"))),
+    sxLine(_("Check every step"), _("After each action ALICE checks that something really changed, and never says done without proof"),
+      sxOnOff(v, "computer_use", "verify_outcomes", _("Check every step"))),
+    sxLine(_("Background actions"), _("ALICE works in a window without taking the mouse, keyboard or focus from you. Off until it has been tried on this computer"),
+      sxOnOff(v, "computer_use", "background_mode", _("Background actions"))),
+    sxLine(_("Prepare ahead"), _("ALICE prepares its next steps while the model is still answering. Off until it has been tried on this computer"),
+      sxOnOff(v, "computer_use", "streaming_prep", _("Prepare ahead"))));
+  return page;
+};
+
 /* ================================================================== Tools */
 const SX_TOOL_CATS = [
   [_("Files and code"), /^(read_file|write_file|edit_file|multi_edit|list_dir|glob|grep|file_ops|notebook_edit|apply_patch|git|github|find_files)$/],

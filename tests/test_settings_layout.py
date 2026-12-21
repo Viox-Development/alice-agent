@@ -39,7 +39,7 @@ def groups() -> list[tuple[str, list[tuple[str, str]]]]:
 def test_the_window_lists_the_new_order():
     assert groups() == [
         ("ALICE", [("general", "General"), ("models", "Models"), ("voice", "Voice"), ("permissions", "Permissions and safety"),
-                   ("kairos", "KAIROS"), ("tools", "Tools"), ("keys", "Shortcuts")]),
+                   ("computer", "Computer control"), ("kairos", "KAIROS"), ("tools", "Tools"), ("keys", "Shortcuts")]),
         ("Automations", [("auto", "Rules and tasks"), ("notify", "Notifications")]),
         ("Connections", [("connect", "Services"), ("apikeys", "Model keys and accounts"), ("account", "Phone and devices")]),
         ("System", [("health", "Health"), ("system", "Core"), ("usage", "Usage"), ("activity", "Activity")]),

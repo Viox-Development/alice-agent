@@ -2749,6 +2749,20 @@ class AppState:
         ("timeline", "enabled"): (True, False),
         ("timeline", "every"): (15, 30, 60, 120),
         ("timeline", "keep_days"): (7, 30, 90),
+        # Computer control (#1375, #1378, #1380, #1383): Settings → Computer control
+        ("drive", "allow_drive_mode"): (True, False),
+        ("drive", "speed"): ("deliberate", "balanced", "fast"),
+        ("drive", "takeover_tolerance"): (4, 8, 16, 32),
+        ("computer_use", "drive_takeover_guard"): (True, False),
+        ("computer_use", "guide_mode"): (True, False),
+        ("computer_use", "instant_commands"): (True, False),
+        ("computer_use", "diff_perception"): (True, False),
+        ("computer_use", "verify_outcomes"): (True, False),
+        ("computer_use", "background_mode"): (True, False),
+        ("computer_use", "streaming_prep"): (True, False),
+        ("safety", "kill_switch"): (True, False),
+        ("safety", "never_capture_apps"): "names",
+        ("safety", "private_target_only"): "names",
     }
     # Numbers that may also be a value of your own (Settings, #1095): any whole number in this range
     ASSISTANT_RANGES = {
@@ -2762,6 +2776,7 @@ class AppState:
         ("kairos", "daily_tokens"): (10_000, 20_000_000),
         ("timeline", "every"): (5, 3600),
         ("timeline", "keep_days"): (1, 365),
+        ("drive", "takeover_tolerance"): (1, 64),
     }
 
     def assistant_values(self) -> dict[str, Any]:

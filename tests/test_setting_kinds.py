@@ -116,3 +116,24 @@ def test_every_setting_is_in_the_default_config_or_read_with_a_default():
     data = default_config_dict()
     missing = [f"{s}.{k}" for s, k in AppState.ASSISTANT_SETTINGS if k not in (data.get(s) or {})]
     assert missing == ["thinking.vision"]  # vision falls back to thinking.default (providers/thinking.py level_for)
+
+
+@pytest.mark.parametrize(("section", "key", "good", "bad"), [
+    ("drive", "allow_drive_mode", False, "no"), ("drive", "speed", "deliberate", "turbo"),
+    ("drive", "takeover_tolerance", 12, 65), ("computer_use", "background_mode", True, 1),
+    ("computer_use", "drive_takeover_guard", False, None), ("safety", "kill_switch", False, "off")])
+def test_the_computer_control_settings(state, section, key, good, bad):
+    assert put(state, section, key, good)
+    assert not put(state, section, key, bad)
+
+
+def test_app_names_are_saved_as_a_tidy_list(state):
+    assert put(state, "safety", "never_capture_apps", " 1Password, KeePass,,1Password ")
+    assert state.written == [("safety", "never_capture_apps", ["1Password", "KeePass"])]
+    assert put(state, "safety", "private_target_only", ["Bitwarden"])
+    assert put(state, "safety", "never_capture_apps", "")  # an empty field clears the list
+    assert state.written[-1] == ("safety", "never_capture_apps", [])
+    for bad in ("a\nb\x07", ["x" * 61], [1], ",".join(f"app{i}" for i in range(51))):
+        assert not put(state, "safety", "never_capture_apps", bad), bad
+    assert why(state, "safety", "never_capture_apps", 3) == \
+        "up to 50 names separated by commas, each up to 60 characters"

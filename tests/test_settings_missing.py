@@ -18,7 +18,7 @@ NODE = shutil.which("node")
 
 # the kind of control each kind of value is drawn with (alice/app/static/settings.js)
 CONTROL = {setting_kinds.HOURS: "sxHours", setting_kinds.HOTKEY: "sxHotkey", setting_kinds.KEY_OR_OFF: "sxHotkey",
-           setting_kinds.TEXT: "sxWords", setting_kinds.SUBSET: "sxSubset"}
+           setting_kinds.TEXT: "sxWords", setting_kinds.SUBSET: "sxSubset", setting_kinds.NAMES: "sxNames"}
 
 
 def drawn_on(section: str, key: str) -> str:
