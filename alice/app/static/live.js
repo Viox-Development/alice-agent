@@ -241,12 +241,13 @@ function drawAttached() {
 async function attach(ask) {
   if (live.busy || live.attaching) return;
   live.attaching = true;
-  const win = ask.part === "area" && window.pywebview && window.pywebview.api;
+  const win = ask.part === "area" && winApi();
   let r;
   try {
-    // the bar is not in the picture, nor over what the user picks. Not only awaited: on macOS the window's answers never
-    // arrive (pywebview hands them back through eval, which this page's Content Security Policy doesn't allow)
-    if (win && win.aside) await Promise.race([win.aside(true), new Promise((ok) => setTimeout(ok, 300))]);
+    if (win && win.aside) {  // the bar is not in the picture, nor over what the user picks
+      win.aside(true);
+      await new Promise((ok) => setTimeout(ok, 150));
+    }
     r = await api("/api/live/attach", ask);
   } finally {
     live.attaching = false;
@@ -460,7 +461,7 @@ const PAD = 8, BAR = 56;
 function fitWindow() {
   cancelAnimationFrame(fitTimer);
   fitTimer = requestAnimationFrame(() => {
-    const api = window.pywebview && window.pywebview.api;
+    const api = winApi();
     const cardH = card.hidden ? 0 : card.scrollHeight + 2;
     const menuH = menu.hidden ? 0 : menu.scrollHeight + 2;
     const need = Math.ceil(Math.max(PAD + BAR + PAD + (cardH ? cardH + PAD : 0), menuH ? BAR + PAD * 3 + menuH : 0));
@@ -474,7 +475,7 @@ function fitWindow() {
   });
 }
 function shapeWindow() {
-  const api = window.pywebview && window.pywebview.api;
+  const api = winApi();
   if (!api || !api.shape) return;
   api.shape([bar, card, menu].filter((n) => !n.hidden).map((n) => {
     const r = n.getBoundingClientRect();
@@ -629,7 +630,7 @@ async function send(text, first) {
 }
 // Settings > Computer control > Keep the keyboard in the bar: off, the keyboard goes back to the window you were in
 function giveBack() {
-  const win = window.pywebview && window.pywebview.api;
+  const win = winApi();
   if (!live.keepFocus && win && win.give_back) { q.blur(); win.give_back(); }
 }
 
@@ -960,7 +961,7 @@ $("#mode").addEventListener("click", () => openMenu(menu.hidden));
 mic.addEventListener("click", () => { if (ear) ear.stop(); else if (rec) stopRec(); else startRec(true); });
 $("#stop").addEventListener("click", stop);
 $("#close").addEventListener("click", () => {
-  const api = window.pywebview && window.pywebview.api;
+  const api = winApi();
   if (api && api.hide) api.hide(); else window.close();
 });
 $("#cardHide").addEventListener("click", () => {
@@ -1008,7 +1009,7 @@ document.addEventListener("keyup", (e) => {
 document.addEventListener("pointerdown", (e) => {
   if (!menu.hidden && !menu.contains(e.target) && !$("#mode").contains(e.target)) openMenu(false);
 });
-window.addEventListener("pywebviewready", fitWindow);
+whenWinApi(fitWindow);
 
 /* ------------------------------------------------------------------ start */
 (async function boot() {

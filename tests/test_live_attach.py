@@ -350,7 +350,7 @@ def test_the_card_says_what_goes_along():
     assert 'id="areaBtn"' in html and 'id="attWhole"' in html
     assert 'e.ctrlKey && e.shiftKey && e.code === "KeyS"' in JS and "attach({ whole: true })" in JS
     assert "if (att.image) body.images = [att.image];" in JS  # a selection has no picture
-    assert "Promise.race([win.aside(true)," in JS and "win.aside(false);" in JS[JS.index("finally {"):]
+    assert "win.aside(true);" in JS and "win.aside(false);" in JS[JS.index("finally {"):]
 
 
 @pytest.mark.parametrize("picked,want", [((6, 11), "world"), ((3, 3), "")])

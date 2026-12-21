@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -256,3 +258,34 @@ def test_the_bars_window_has_no_square_frame_on_windows(monkeypatch, platform, s
     assert live.window_main("http://127.0.0.1:9000/live?t=x") == 0
     assert seen["shadow"] is shadow and seen["frameless"] and seen["started"]
     assert seen["js_api"]._window == "win" and "window" not in vars(seen["js_api"])
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node yok")
+def test_the_page_can_ask_its_window_on_macos_too():
+    """#1634: pywebview builds its functions with `new Function` there, which the page's Content Security Policy refuses:
+    the bar could not grow for its card."""
+    script = (STATIC / "window-api.js").read_text(encoding="utf-8") + """
+const sent = [];
+globalThis.window = { addEventListener: (_n, f) => { window.ready = f; } };
+let calls = 0;
+whenWinApi(() => { calls += 1; });
+if (winApi() !== null || calls) throw new Error("a browser has no window to ask");
+window.pywebview = { platform: "edgechromium", api: {} };
+window.ready();
+if (calls) throw new Error("ready before its functions are there");
+window.pywebview.api.fit = (h) => { sent.push(["fit", h]); return "later"; };
+window.ready(); window.ready();
+if (calls !== 1 || winApi().fit(300) !== "later" || winApi().aside) throw new Error("Windows: pywebview's own functions");
+window.pywebview = { platform: "cocoa", api: {}, _jsApiCallback: (name, args, id) => { if (!/^[0-9]+$/.test(id)) throw new Error(id); sent.push([name, ...args]); } };
+whenWinApi(() => { calls += 1; });
+winApi().fit(420, true); winApi().aside(false);
+if (calls !== 2 || winApi().then) throw new Error("macOS: " + calls);
+console.log(JSON.stringify(sent));
+process.exit(0);
+"""
+    p = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8")
+    assert p.returncode == 0, p.stderr
+    assert json.loads(p.stdout) == [["fit", 300], ["fit", 420, True], ["aside", False]]
+    html = (STATIC / "live.html").read_text(encoding="utf-8")
+    assert html.index("window-api.js") < html.index("/static/live.js")
+    assert "window.pywebview.api" not in (STATIC / "live.js").read_text(encoding="utf-8")
