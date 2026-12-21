@@ -597,6 +597,40 @@ def test_helper_admission_waits_for_a_slot(helper):
 
 
 @linux_only
+def test_helper_admission_is_first_come_first_served(helper):
+    """#1284: waiters re-polled every 2 s and the first to look after a slot freed took it, so a command that came
+    later could get in ahead of one that had waited for minutes."""
+    helper.conf(max_running=1)
+    stamp = ["sh", "-c", 'date +%s.%N; sleep "$0"']
+    first = helper("exec", "acc1", "c1", "--", *stamp, "3", background=True)
+    time.sleep(0.5)
+    waiting = helper("exec", "acc2", "c1", "--", *stamp, "1", background=True)  # looks again 2 s from now
+    first.wait(timeout=30)
+    # the slot is free and acc2 is between two looks: a newcomer that looks now must still go after it
+    late = helper("exec", "acc3", "c1", "--", *stamp, "0")
+    out, err = waiting.communicate(timeout=30)
+    assert waiting.returncode == 0 and late.returncode == 0, (err, late.stderr)
+    assert "queued" in late.stderr and "earlier commands first" in late.stderr
+    assert float(late.stdout.split()[0]) >= float(out.split()[0]) + 1  # it started after acc2's command ended
+    assert not [p.name for p in (helper.tmp / "run" / "queue").iterdir() if not p.name.startswith(".")]
+
+
+@linux_only
+def test_helper_admission_skips_a_ticket_whose_waiter_is_gone(helper):
+    queue = helper.tmp / "run" / "queue"
+    queue.mkdir(parents=True)
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    (queue / f"{1:012d}.{dead.pid}").touch()  # a waiter killed while it waited
+    old = queue / f"{2:012d}.{os.getpid()}"
+    old.touch()
+    os.utime(old, (time.time() - 3600, time.time() - 3600))  # one older than the caller's queue limit
+    r = helper("exec", "acc1", "c1", "--", "echo", "ran")
+    assert r.returncode == 0 and r.stdout == "ran\n" and "queued" not in r.stderr
+    assert not [p.name for p in queue.iterdir() if not p.name.startswith(".")]
+
+
+@linux_only
 def test_helper_admission_waits_for_memory(helper):
     helper.mem.write_text(str(10 * 1024 ** 3))
     p = helper("exec", "acc1", "c1", "--", "echo", "ran", background=True)

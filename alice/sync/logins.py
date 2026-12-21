@@ -191,21 +191,51 @@ def _json_object(data: bytes) -> bool:
         return False
 
 
+def _split(d: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """(d without its routing fields, only the routing fields), at any depth: an auth file can keep them inside an
+    object too ({"attributes": {"base_url": ...}}), and one there sent a refreshed login to another device's proxy
+    the same as a top-level one (#1284). The routing part keeps the nesting so it can be put back where it was."""
+    clean: dict[str, Any] = {}
+    routing: dict[str, Any] = {}
+    for k, v in d.items():
+        if k.lower() in ROUTING:
+            routing[k] = v
+        elif isinstance(v, dict):
+            clean[k], inner = _split(v)
+            if inner:
+                routing[k] = inner
+        else:
+            clean[k] = v
+    return clean, routing
+
+
 def _routing(d: dict[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in d.items() if k.lower() in ROUTING}
+    return _split(d)[1]
+
+
+def _with_routing(d: dict[str, Any], keep: dict[str, Any]) -> dict[str, Any]:
+    out = dict(d)
+    for k, v in keep.items():
+        if k.lower() not in ROUTING and isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _with_routing(out[k], v)
+        else:
+            out[k] = v
+    return out
 
 
 def portable(data: bytes) -> bytes:
-    """An auth file without its routing fields (ROUTING): what goes to the vault, and what the sync compares. The
-    same bytes when there are none."""
+    """An auth file without its routing fields (ROUTING, at any depth): what goes to the vault, and what the sync
+    compares. The same bytes when there are none."""
     try:
         d = json.loads(data)
     except ValueError:
         return data
-    if not isinstance(d, dict) or not _routing(d):
+    if not isinstance(d, dict):
         return data
-    return json.dumps({k: v for k, v in d.items() if k.lower() not in ROUTING}, ensure_ascii=False,
-                      indent=2).encode("utf-8")
+    clean, routing = _split(d)
+    if not routing:
+        return data
+    return json.dumps(clean, ensure_ascii=False, indent=2).encode("utf-8")
 
 
 def with_local_routing(data: bytes, local: bytes | None) -> bytes:
@@ -218,7 +248,7 @@ def with_local_routing(data: bytes, local: bytes | None) -> bytes:
     keep = _routing(mine) if isinstance(mine, dict) else {}
     if not keep or not isinstance(d, dict):
         return data
-    return json.dumps({**d, **keep}, ensure_ascii=False, indent=2).encode("utf-8")
+    return json.dumps(_with_routing(d, keep), ensure_ascii=False, indent=2).encode("utf-8")
 
 
 # -------------------------------------------------------------------------------------------------- vault records
@@ -264,7 +294,7 @@ def parse_record(item: str, where: str, value: Any, now: float | None = None) ->
                   at, by)
 
 
-def read_logins(ios: dict[str, items.VaultIO], now: float | None = None,
+def read_logins(ios: dict[str, items.VaultIO], now: float | None = None, unread: set[str] | None = None,
                 ) -> tuple[dict[str, Record], list[tuple[str, str]]]:
     """{name: the record that counts} over the given vaults, and the stale copies [(vault, item)] of logins found in
     both. The devices vault's copy always counts: only a device can write it, while the server can write the cloud
@@ -274,10 +304,14 @@ def read_logins(ios: dict[str, items.VaultIO], now: float | None = None,
     for where, io in ios.items():
         listing = io.list()
         names = sorted(n for n in listing if n.startswith(PROV) and not items.is_part(n))[:MAX_LOGINS * 2]
+        read = set()
         for item, value in items.read_json(io, names, listing, limit=MAX_LOGIN * 2).items():
             r = parse_record(item, where, value, now)
             if r is not None:
                 found.setdefault(r.name, {})[where] = r
+                read.add(item)
+        if unread is not None:  # listed but not read (a part missing, cut off, not a login): not the same as deleted
+            unread.update(n[len(PROV):] for n in names if n not in read)
     out, stale = {}, []
     for name, by_vault in found.items():
         out[name] = by_vault.get("devices") or by_vault["cloud"]
@@ -382,6 +416,7 @@ class LoginSync:
         self.env = env  # PC: its .env keys (config.read_env)
         self.state_path = self.home / "logins.json"
         self._no_folder = False
+        self._unread: set[str] = set()  # logins listed in the vault but not readable this pass
 
     def _state(self, scope: str | None) -> dict[str, Any]:
         st = _load(self.state_path)
@@ -403,7 +438,8 @@ class LoginSync:
         # nothing becomes a tombstone this pass; the logins come back here instead.
         self._no_folder = not self.auths.folder.is_dir()
         local = self.auths.list()
-        remote, stale = read_logins(ios, now)
+        self._unread = set()
+        remote, stale = read_logins(ios, now, self._unread)
         moves = read_prefs(self.home)["moves"] if not self.server else {}
         if not self.server:
             for where, item in stale:
@@ -440,6 +476,8 @@ class LoginSync:
                 synced.pop(name, None)
                 return
             if self.server:  # deleted or moved to devices only (or never in the cloud): not the server's anymore
+                if r is None and name in self._unread:
+                    return  # in the vault but unreadable this pass (#1284): deleting it here made the login flicker
                 if s is not None or (r is not None and r.deleted):
                     self.auths.delete(name)
                     synced.pop(name, None)

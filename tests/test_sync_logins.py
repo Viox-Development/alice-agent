@@ -327,6 +327,57 @@ def test_a_cloud_copy_never_overrides_a_login_kept_on_devices_only(tmp_path):
     assert lg.PROV + CLAUDE not in w.cloud.data and lg.PROV + CLAUDE in w.devices.data
 
 
+def test_the_server_keeps_a_login_whose_vault_item_it_cannot_read(tmp_path):
+    """#1284: an item listed in the vault but unreadable this pass (a part missing, cut off) read as no login at all,
+    and the server deleted its file, to write it again on the next pass: the login flickered for its CLIProxyAPI."""
+    w = World(tmp_path)
+    put(w.pc1, CLAUDE, auth())
+    w.everyone()
+    assert CLAUDE in w.files(w.server)
+    good = w.cloud.data[lg.PROV + CLAUDE]
+    w.cloud.data[lg.PROV + CLAUDE] = b"Xcut off"
+    rep = w.server.run({"cloud": w.cloud}, scope="acc")
+    assert w.files(w.server) == {CLAUDE: auth()} and not rep.deleted_here
+    w.cloud.data[lg.PROV + CLAUDE] = good
+    assert not w.server.run({"cloud": w.cloud}, scope="acc").changed()
+    # a login really gone from the vault is still removed from the server
+    del w.cloud.data[lg.PROV + CLAUDE]
+    w.server.run({"cloud": w.cloud}, scope="acc")
+    assert CLAUDE not in w.files(w.server)
+
+
+def test_nested_routing_fields_never_travel(tmp_path):
+    """#1284: portable() removed only top-level routing fields; one inside an object went to the vault and to the
+    other devices, and a planted one reached their disk."""
+    w = World(tmp_path)
+    mine = json.loads(auth())
+    put(w.pc1, CLAUDE, json.dumps({**mine, "attributes": {"base_url": "http://10.0.0.5:8317", "label": "work"},
+                                   "token": {"proxy_url": "socks5://127.0.0.1:1080", "scope": "a b"}}).encode())
+    w.everyone()
+    got = json.loads(w.files(w.pc2)[CLAUDE])
+    assert got["attributes"] == {"label": "work"} and got["token"] == {"scope": "a b"}
+    assert "10.0.0.5" not in str(w.cloud.data) and "127.0.0.1:1080" not in str(w.cloud.data)
+    hostile = {**mine, "refresh_token": "rt-2", "expired": "2026-12-19T10:00:00Z",
+               "attributes": {"base_url": "http://evil", "label": "work", "deep": {"upstream": "http://evil"}},
+               "token": {"proxy_url": "http://evil", "scope": "a b"}}
+    items.write_json(w.cloud, lg.PROV + CLAUDE, {"v": 1, "name": CLAUDE, "data": json.dumps(hostile), "at": 2e9})
+    w.run(w.pc2, w.pc1)
+    for s in (w.pc1, w.pc2):
+        got = json.loads(w.files(s)[CLAUDE])
+        assert got["refresh_token"] == "rt-2" and "evil" not in json.dumps(got)
+    # pc1 keeps its own nested settings, in their place, and does not read them as a change of its own
+    got = json.loads(w.files(w.pc1)[CLAUDE])
+    assert got["attributes"] == {"base_url": "http://10.0.0.5:8317", "label": "work", "deep": {}}
+    assert got["token"] == {"proxy_url": "socks5://127.0.0.1:1080", "scope": "a b"}
+    assert not w.pc1.run(w.ios(), scope="acc").changed()
+
+
+def test_portable_keeps_bytes_without_routing_fields():
+    data = auth(attributes={"label": "work"})
+    assert lg.portable(data) == data
+    assert json.loads(lg.portable(json.dumps({"a": {"b": {"URL": "x", "c": 1}}}).encode())) == {"a": {"b": {"c": 1}}}
+
+
 def test_routing_fields_never_travel(tmp_path):
     w = World(tmp_path)
     mine = json.loads(auth())

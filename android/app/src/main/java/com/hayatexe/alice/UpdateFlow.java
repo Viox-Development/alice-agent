@@ -110,6 +110,25 @@ final class UpdateFlow {
         return r;
     }
 
+    /** A download of one release asset. */
+    interface Fetch {
+        String get() throws IOException;
+    }
+
+    /**
+     * An optional release asset (the checksum file, ALICE.apk.json): "" when the release lists it but GitHub answers
+     * 404 for it. Such a release has no checksum (NO_SUM from expectedSha) rather than being no release at all: the 404
+     * read as NO_RELEASE told the user that the release was missing (#1284).
+     */
+    static String optional(Fetch f) throws IOException {
+        try {
+            return f.get();
+        } catch (HttpError e) {
+            if (e.code == 404) return "";
+            throw e;
+        }
+    }
+
     /** The checksum in a "<sha256>  ALICE.apk" file (sha256sum's format), or "" when there is none. */
     static String sumOf(String text) {
         if (text == null) return "";

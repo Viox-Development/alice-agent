@@ -968,6 +968,22 @@ def reflex_cmd(cfg: Config, a: argparse.Namespace) -> int:
     router = Router(cfg)
     decider = Decider.from_config(cfg, router, on_event=lambda s: console.print(f"[dim]{s}[/]"))
     ctx = ToolContext(cwd=Path.cwd(), config=cfg, router=router, decider=decider)
+    from alice.modes.dry_run import scripts_default_to_dry_run
+
+    if getattr(a, "dry_run", False) or (scripts_default_to_dry_run() and not getattr(a, "live", False)):
+        # Preview (#1374): the same planning, every step printed and nothing sent; run again with --live to act.
+        from alice.tools.meta import _preview_reflex
+
+        try:
+            out = _preview_reflex(ctx, a.goal, a.target, a.url, a.title, inputs, "", "", None, None)
+        except ToolError as e:
+            console.print(f"[red]{escape(str(e))}[/]")
+            return 1
+        finally:
+            cleanup(ctx)
+        console.print(escape(out.text))
+        console.print(_("[dim]Dry run: nothing was done. Run again with --live to do it.[/]"))
+        return 0
     try:
         # The same screen agent the agent's reflex tool runs (#1265), so the command shows what ALICE would do.
         observer = BrowserObserver(ctx, a.url) if a.target == "browser" else DesktopObserver(ctx, a.title, a.goal)
@@ -1322,6 +1338,10 @@ def _reflex_parser() -> TrArgumentParser:
     rp.add_argument("--close", action="store_true", help=_("close the browser right away when done"))
     rp.add_argument("--allow-irreversible", action="store_true",
                     help=_("may press buttons that can't be undone (send, pay, delete); without it reflex stops there"))
+    run = rp.add_mutually_exclusive_group()
+    run.add_argument("--dry-run", action="store_true",
+                     help=_("only plan and show the steps, click and type nothing (default when ALICE_DRY_RUN=1)"))
+    run.add_argument("--live", action="store_true", help=_("act on the screen even when ALICE_DRY_RUN=1"))
     return rp
 
 

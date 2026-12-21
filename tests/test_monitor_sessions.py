@@ -270,6 +270,33 @@ def test_stop_cancels_a_tasks_wait_for_its_usage_limit(monkeypatch, workdir):
         state.shutdown()
 
 
+def test_a_stop_while_the_turn_runs_into_its_limit_plans_no_resume(monkeypatch, workdir):
+    """#1284: Stop cancelled the wait before it stopped the turn, and the turn's own end then counted as "limit": a
+    turn that hit the usage limit just as the user stopped it planned the automatic resume anyway."""
+    stopping = threading.Event()
+
+    def fake_turn(self, prompt, images=None, max_steps=None):
+        if prompt.startswith("[Session finished]"):
+            return "ok"
+        self.messages.append({"role": "user", "content": prompt})
+        stopping.set()
+        assert self.cancel.wait(5)  # the Stop arrives, and the provider answers with its usage limit at that moment
+        self.halt_reason, self.limit_reset = "limit", time.time() + 3600
+        return "usage limit"
+
+    state = _app(monkeypatch, workdir, fake_turn)
+    try:
+        api = state.chat.ctx.state["sessions"]
+        sid, _ = api.start("big job", "Deploy", fork=False)
+        assert stopping.wait(5)
+        assert api.stop(sid) == ""
+        assert _idle(state, sid)
+        assert state.resumer.planned(sid) == 0
+        assert _outcome(sid) == "stopped"
+    finally:
+        state.shutdown()
+
+
 def _outcome(sid: str) -> str:
     from alice import session as sess
 
@@ -499,6 +526,30 @@ def test_resume_with_model_mine_and_unknown_models(monkeypatch, workdir):
         assert api.message(sid, "continue", model="mine") == ""
         assert _wait(lambda: len(prompts) == 1)
         assert prompts[0] == ("continue", "b:astra")
+    finally:
+        release.set()
+        state.shutdown()
+
+
+def test_a_model_switch_is_undone_when_its_message_is_not_sent(monkeypatch, workdir):
+    """#1284: message(model=...) switched the task's model before sending; a send that failed left the switch, and the
+    next resume used that model although nobody had sent anything with it."""
+    release, prompts = threading.Event(), []
+    state, _reset = _limit_app(monkeypatch, workdir, release, prompts)
+    try:
+        api = state.chat.ctx.state["sessions"]
+        sid, _ = api.start("big job", "Deploy", fork=False)
+        assert _wait(lambda: state.resumer.planned(sid) > 0)
+        assert _idle(state, sid)
+        real_send = state.send
+        monkeypatch.setattr(state, "send", lambda text, **kw: (False, "the PC is busy"))
+        assert api.message(sid, "continue", model="b:m2") == "the PC is busy"
+        chat = state.find_chat(sid)
+        assert chat is None or chat.router.role_overrides.get("brain") != ["b:m2"]
+        monkeypatch.setattr(state, "send", real_send)
+        assert api.message(sid, "continue") == ""
+        assert _wait(lambda: len(prompts) == 1)
+        assert prompts[0][0] == "continue" and prompts[0][1] != "b:m2"
     finally:
         release.set()
         state.shutdown()

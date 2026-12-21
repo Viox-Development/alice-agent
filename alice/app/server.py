@@ -1436,10 +1436,12 @@ class SessionsAPI:
                 return err or "could not send"
             self.last_send = "it was running: the message joins its current work; " + self.app.request_model(live, chain)
             return ""
+        undo: Callable[[], None] | None = None
         if model.strip():
             chat = self.app.chat_for(sid)
             if chat is None:
                 return f"the limit of {self.app.MAX_BACKGROUND} background chats is reached; try again when one finishes"
+            undo = self._switch_undo(chat)
             try:
                 switched = self._switch_model(chat, model.strip(), text)
             except ToolError as e:
@@ -1450,12 +1452,31 @@ class SessionsAPI:
         # what it was doing for whatever the message mentioned (#1390).
         ok, err = self.app.send(text, sid=sid, note=FOCUS_NOTE)
         if not ok:
+            if undo is not None:
+                undo()  # nothing was sent: the task keeps the model it had, not one the next resume would use unasked
             return err or "could not send"
         how = f" with model {switched}" if switched else ""
         self.last_send = ("it was running: the message joins its current work" if live is not None and live.busy
                           else f"it had {before}; it started a new turn{how} in the same task with this message and its result "
                                "comes here when it ends")
         return ""
+
+    def _switch_undo(self, chat: "Chat") -> Callable[[], None]:
+        """Puts the task chat's model back as it is now (#1284: a switch stayed after its message failed to send)."""
+        overrides = chat.router.role_overrides
+        had, brain, pending = "brain" in overrides, overrides.get("brain"), chat.pending_model
+
+        def undo() -> None:
+            if had:
+                overrides["brain"] = brain
+            else:
+                overrides.pop("brain", None)
+            chat.pending_model = pending
+            self.app.publish_status(chat.sid)
+            if chat is not self.app.chat:
+                self.app._drop_if_idle(chat)  # opened only for this message: close it again
+
+        return undo
 
     def _switch_model(self, chat: "Chat", want: str, prompt: str) -> str:
         """The task chat's own model, as if picked from its model menu; returns the model it starts with."""
@@ -1980,10 +2001,12 @@ class AppState:
 
         release_all_held()  # Stop lifts any key/modifier/mouse button a computer-use action still holds (#1378)
         busy = chat is not None and chat.busy
+        if chat is not None:
+            # Before the wait is stopped: a turn that ends in between sees the Stop and plans no resume (#1284).
+            chat.agent.stop()
         waited = self.stop_wait(sid or (chat.sid if chat is not None else ""))
         if chat is None:
             return waited
-        chat.agent.stop()
         if busy:
             threading.Thread(target=self._unstick, args=(chat,), daemon=True, name="alice-unstick").start()
         return busy or waited
@@ -4059,6 +4082,9 @@ class AppState:
         from alice import work
 
         at = self.resumer.plan(chat.sid, reset)
+        if chat.agent.cancel.is_set():  # Stop pressed while this turn was ending: no automatic resume after it
+            self.resumer.cancel(chat.sid)
+            return
         data = {"at": int(at), "reset": int(reset)}
         try:
             # One card per stop: the turns that hit the limit again while it waits (a task's report arriving, a retry)
@@ -4165,7 +4191,8 @@ class AppState:
                     chat.last_final = agent.run_turn(prompt, images=images or None) or ""
                 finally:
                     agent.ui = shown
-                # A progress reply or a pause for confirmation never ends the task as done (#1349, #1382).
+                # A progress reply or a pause for confirmation never ends the task as done (#1349, #1382); a Stop
+                # that came while the turn ran into a usage limit wins over "limit" (#1284).
                 chat.outcome = turn_outcome(halt_reason=agent.halt_reason, cancelled=agent.cancel.is_set(),
                                             detached=bool(chat.ctx.state.get("report_to")),
                                             todos=chat.ctx.state.get("todos"), final=chat.last_final,

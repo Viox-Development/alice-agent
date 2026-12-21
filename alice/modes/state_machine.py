@@ -217,7 +217,7 @@ def turn_outcome(*, halt_reason: str, cancelled: bool, detached: bool, todos: li
                  state: dict[str, Any] | None = None, since: float = 0.0) -> str:
     """How a chat's turn ended, as the session list shows it. A turn that only reported progress or stopped for a
     confirmation is never "done" (#1349, #1382). `since`: when the turn started; a pause it made counts."""
-    if halt_reason:
+    if halt_reason and not (halt_reason == "limit" and cancelled):  # "limit" would plan a resume after a Stop
         return halt_reason
     if cancelled:
         return "stopped"

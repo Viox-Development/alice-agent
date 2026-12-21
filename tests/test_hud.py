@@ -255,10 +255,13 @@ def test_focus_ring_and_island_render_fast():
     assert an.frame(0.0, sp)[1] > 1 and an.frame(1.0, sp)[1] == 1  # the focus ring settles in from outside
     isl = style.Island(1920, 1080)
     isl.update(style.entries(m.visible()), 0.0)
-    t0 = _t.perf_counter()
-    for i in range(60):
-        isl.frame(i / 60)
-    assert (_t.perf_counter() - t0) / 60 < 0.03  # under 30 ms per frame (alongside the game)
+    batches = []
+    for _ in range(3):  # the fastest batch: other tests on the same CI cores only ever slow some of them (#1499)
+        t0 = _t.perf_counter()
+        for i in range(60):
+            isl.frame(i / 60)
+        batches.append((_t.perf_counter() - t0) / 60)
+    assert min(batches) < 0.03  # under 30 ms per frame (alongside the game)
 
 
 def test_edge_point_and_direction():

@@ -321,6 +321,11 @@ class BrowserObserver:
         from alice.modes.policy import guard
 
         guard(getattr(self, "ctx", None), "reflex", action)  # Guide mode: refused before any Playwright input (#1366)
+        from alice.modes.dry_run import intercept
+
+        if intercept(getattr(self, "ctx", None), "reflex", action, target=getattr(item, "label", "") or "",
+                     text=text, keys=keys) is not None:
+            return  # Dry run: recorded, nothing sent (#1374)
         if action not in ("wait", "scroll_down", "scroll_up"):
             self._guard(action)  # stale_target: the page navigated after it was read (#1363)
         page = self.b.page
@@ -477,8 +482,9 @@ class DesktopObserver:
         self.goal = goal or self.goal
         from alice.modes.policy import current_mode
 
-        # Guide mode never brings a window to the front on its own: reading the screen must not steal the focus.
-        if self.title and current_mode(getattr(self, "ctx", None)) != "guide":
+        # Guide mode and a dry run never bring a window to the front on their own: reading the screen must not steal
+        # the focus.
+        if self.title and current_mode(getattr(self, "ctx", None)) not in ("guide", "dry_run"):
             try:
                 focus_window(self.title)  # the image is taken from the foreground window
             except WindowNotFound:
@@ -488,7 +494,10 @@ class DesktopObserver:
             except Exception:  # noqa: BLE001 - focus failed (focus lock etc.): window exists, continue with foreground
                 pass
         img = self.snapshot(self._target_hwnd())
-        if not self._unparked and self._rect is not None:
+        # Guide mode and a dry run send no input at all, not even the move that takes a parked mouse out of its
+        # corner (#1368: a guide reads the screen for minutes while the user works).
+        if not self._unparked and self._rect is not None and \
+                current_mode(getattr(self, "ctx", None)) not in ("guide", "dry_run"):
             self._unparked = True
             try:
                 from alice.tools.computer import unpark_mouse
@@ -675,17 +684,31 @@ class DesktopObserver:
     def act(self, action: str, item: Item | None = None, text: str = "", keys: str = "",
             drop: Item | None = None) -> None:
         from alice.modes.policy import guard
-        from alice.safety.killswitch import abortable_sleep, mouse_button_held
-        from alice.tools.computer import _pyautogui, press_keys_game, type_text
-        from alice.tools.desktop import ui_act
 
         guard(getattr(self, "ctx", None), "reflex", action)  # Guide mode: refused before any input API (#1366)
+        from alice.modes.dry_run import intercept
+
+        if intercept(getattr(self, "ctx", None), "reflex", action, target=getattr(item, "label", "") or "",
+                     text=text, keys=keys) is not None:
+            return  # Dry run: recorded, no input API called (#1374)
         if action in ("click", "double_click", "right_click", "type_text", "drag") and item is None:
             raise ValueError(f"{action} needs an element")
         if item is not None and action in ("click", "double_click", "right_click", "type_text", "drag"):
             self._frame(item, action)
         if action != "wait":
             self._guard(action)  # stale_target / off_target_window: nothing is sent (#1363)
+        from alice.modes import drive
+
+        # Drive mode: refused when it is off in the settings or the user has taken over; the user is watched while
+        # ALICE's own input runs (#1375).
+        with drive.driving(getattr(self, "ctx", None)):
+            self._send(action, item, text, keys, drop)
+
+    def _send(self, action: str, item: Item | None, text: str, keys: str, drop: Item | None) -> None:
+        from alice.safety.killswitch import abortable_sleep, mouse_button_held
+        from alice.tools.computer import _pyautogui, press_keys_game, type_text
+        from alice.tools.desktop import ui_act
+
         pg = _pyautogui()
         self._acted = True  # the next screen() walks the tree again, whatever the pixels say
         self._reset_outcome()  # ui_act writes the verified outcome here; never read a stale one

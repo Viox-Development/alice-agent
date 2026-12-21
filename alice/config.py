@@ -310,12 +310,21 @@ diff_perception = true
 guide_mode = true
 # Background actions that do not steal focus. Off until it passes its tests on this system.
 background_mode = false
-# Guard for Drive mode taking over the mouse and keyboard.
+# Guard for Drive mode taking over the mouse and keyboard: a move, click or key of yours stops ALICE at once (#1375).
 drive_takeover_guard = true
 # Check after each action that it really changed something, and never report "done" without proof (#1362).
 verify_outcomes = true
 # Prepare the next steps while the model is still answering. Off until it passes its tests on this system.
 streaming_prep = false
+
+# Drive mode: ALICE using the real mouse and keyboard (#1375).
+[drive]
+# false: ALICE refuses to use the mouse and keyboard and shows the steps instead (Guide).
+allow_drive_mode = true
+# How deliberately ALICE drives: "deliberate" (longer click preview, slower typing), "balanced" or "fast".
+speed = "balanced"
+# Pixels the pointer may drift (a head pointer, a gamepad) before it counts as you taking over.
+takeover_tolerance = 8
 
 # ALICE's voice and ears (`alice voice`). Choosing a voice: `alice voice audition`.
 [voice]

@@ -854,6 +854,11 @@ def ui_act(ctx: ToolContext, element_id: int, action: str, text: str | None = No
     from alice.tools.computer import as_number
 
     guard(ctx, "ui_act", action)  # Guide mode: no UI Automation input (#1366)
+    from alice.modes.dry_run import intercept
+
+    previewed = intercept(ctx, "ui_act", action, target=f"element {element_id}", text=str(text or ""))
+    if previewed is not None:  # Dry run: recorded, no UI Automation call (#1374)
+        return previewed
 
     element_id = as_number(element_id, "element_id", int)
     text = None if text is None else str(text)

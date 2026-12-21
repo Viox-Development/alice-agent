@@ -103,6 +103,41 @@ def pytest_runtest_protocol(item, nextitem):
         timer.cancel()
 
 
+# CI splits the suite into parallel jobs on the slow runners (#1468: one Windows job set every PR's wait time).
+# ALICE_TEST_SHARD=<k>/<n> keeps every n-th test of the collection, starting at the k-th, so the n jobs together run
+# each test exactly once. The order is the sorted test ids, not the collection order: every job and every xdist
+# worker computes the same split, whatever plugins reorder. A value that is not k/n stops the run instead of quietly
+# running nothing or everything.
+def _shard(env: dict[str, str] | None = None) -> tuple[int, int] | None:
+    env = dict(os.environ) if env is None else env
+    raw = (env.get("ALICE_TEST_SHARD") or "").strip()
+    if not raw:
+        return None
+    try:
+        k, n = (int(x) for x in raw.split("/", 1))
+    except ValueError:
+        raise pytest.UsageError(f"ALICE_TEST_SHARD must look like 1/3, not {raw!r}") from None
+    if not 1 <= k <= n:
+        raise pytest.UsageError(f"ALICE_TEST_SHARD {raw!r}: the shard number must be between 1 and {n}")
+    return k, n
+
+
+def _in_shard(nodeids: list[str], k: int, n: int) -> set[str]:
+    return {nid for i, nid in enumerate(sorted(nodeids)) if i % n == k - 1}
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config, items):
+    shard = _shard()
+    if shard is None:
+        return
+    keep = _in_shard([it.nodeid for it in items], *shard)
+    dropped = [it for it in items if it.nodeid not in keep]
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+        items[:] = [it for it in items if it.nodeid in keep]
+
+
 @pytest.fixture(autouse=True)
 def no_real_browser(monkeypatch):
     """Tests never start a real browser: web_fetch escalates blocked/empty pages to the stealth renderer, and a fake
@@ -285,6 +320,13 @@ def no_real_keyboard(monkeypatch):
 
     monkeypatch.setattr(computer, "send_unicode", lambda text: False)
     monkeypatch.setattr(computer, "unpark_mouse", lambda x, y: False)  # and must not move the real mouse
+    from alice.modes import drive
+
+    # nor listen to the real mouse and keyboard (the Drive takeover guard, #1375), nor keep a takeover between tests
+    monkeypatch.setattr(drive.UserTakeoverMonitor, "listen", lambda self: False)
+    drive.monitor.reset()
+    drive.monitor.disarm()
+    monkeypatch.setattr(drive.monitor, "tag", drive.InjectedInputTag())  # no grace left from an earlier test's input
 
 
 @pytest.fixture(autouse=True)

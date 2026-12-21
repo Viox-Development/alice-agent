@@ -367,14 +367,20 @@ class Reflex(Tool):
                                                                  "buy, confirm/accept may be pressed. Default false: "
                                                                  "reflex stops at such a button (needs_confirmation)."},
         "max_steps": {"type": "integer", "description": "Maximum steps. Default 20."},
+        "dry_run": {"type": "boolean", "description": "true when the user wants to see the plan first: the steps are "
+                                                      "planned and shown on the HUD and in a card with Run live / "
+                                                      "Cancel, nothing is clicked or typed. Default false."},
     }, ["goal", "target"])
     risk = COMPUTER
 
     def run(self, ctx: ToolContext, goal: str, target: str, url: str | None = None, title: str | None = None,
             inputs: dict[str, str] | None = None, notes: str = "", max_steps: int = 20, text: str = "",
             keys: list[str] | None = None, hold_seconds: float | None = None,
-            press_first: list[str] | None = None, allow_irreversible: bool = False) -> ToolResult:
+            press_first: list[str] | None = None, allow_irreversible: bool = False,
+            dry_run: bool = False) -> ToolResult:
+        from alice.modes import dry_run as preview
         from alice.modes.policy import guard
+        from alice.tools.computer import as_bool
         from alice.reflex.agent import for_context, multi_part_goal
         from alice.reflex.instant import match_instant_command, resolvable, run_instant
         from alice.reflex.observers import BrowserObserver, DesktopObserver
@@ -396,17 +402,24 @@ class Reflex(Tool):
         if plan is not None and resolvable(plan):
             state = getattr(ctx, "state", None)
             mode = (state.get("execution_mode") if isinstance(state, dict) else None) or "drive"
+            if as_bool(dry_run, "dry_run"):
+                mode = "dry_run"
             res_i = run_instant(plan, title=title, allow_irreversible=allow_irreversible, goal=goal, mode=str(mode))
             verdict = reflex_verdict({"done": "done", "acted": "acted"}.get(res_i.status, res_i.status))
             if res_i.status == "refused":
                 verdict = "RESULT: REFUSED by the execution mode; nothing was done on screen."
             elif res_i.status == "preview":
                 verdict = "RESULT: dry run; nothing was done on screen."
+                plan_i = preview.start_plan(ctx, goal)
+                preview.DryRunExecutor(plan_i).record("reflex", plan_i_kind(res_i.plan), target=res_i.plan.describe())
+                return ToolResult(res_i.report() + "\n" + verdict, card=plan_i.card())
             return ToolResult(res_i.report() + ("\n" + verdict if verdict else ""), is_error=res_i.status == "error")
         # Anything past the fast path acts on the screen through the loop: never in Guide mode (#1366).
         guard(ctx, "reflex", "run")
         if ctx.decider is None or ctx.router is None:
             raise ToolError("the decision engine is not configured")
+        if as_bool(dry_run, "dry_run") or preview.active(ctx):
+            return self._preview(ctx, goal, target, url, title, inputs, notes, text, keys, press_first)
         if target == "browser":
             observer = BrowserObserver(ctx, url)
         else:
@@ -433,6 +446,52 @@ class Reflex(Tool):
                         "it stopped and call the rest one by one with short single-job goals (one menu, one field, one "
                         "key per call).")
         return ToolResult(res.report() + ("\n" + verdict if verdict else ""), is_error=status == "error")
+
+    @staticmethod
+    def _preview(ctx: ToolContext, *args: Any) -> ToolResult:
+        return _preview_reflex(ctx, *args)
+
+
+def plan_i_kind(plan: Any) -> str:
+    """An instant plan's kind as a preview verb (key -> press_key, the rest as they are)."""
+    return {"key": "press_key"}.get(str(getattr(plan, "kind", "")), str(getattr(plan, "kind", "") or "step"))
+
+
+def _preview_reflex(ctx: ToolContext, goal: str, target: str, url: str | None, title: str | None,
+                    inputs: dict[str, str] | None, notes: str, text: str, keys: list[str] | None,
+                    press_first: list[str] | None) -> ToolResult:
+    """Dry run of the reflex loop (#1374): the same planning, each step recorded and shown, nothing sent."""
+    from alice.modes import dry_run as preview
+    from alice.modes.policy import STATE_KEY
+    from alice.reflex.agent import for_context
+    from alice.reflex.observers import BrowserObserver, DesktopObserver
+
+    state = ctx.state
+    before = state.get(STATE_KEY)
+    state[STATE_KEY] = preview.DRY_RUN  # the observers read the screen without focusing or navigating
+    try:
+        plan = preview.start_plan(ctx, goal)
+        if target == "browser":
+            if url:
+                preview.DryRunExecutor(plan).record("reflex", "goto", target=url,
+                                                    note="not opened in the preview: the next steps are planned "
+                                                         "on the current tab")
+            observer: Any = BrowserObserver(ctx, None)
+        else:
+            observer = DesktopObserver(ctx, title, goal, echoes=_last_user_text(ctx))
+        loop = for_context(ctx, observer)
+        parts = loop._plan_parts(goal) if not (text or press_first) else []
+        extra = {k: v for k, v in (("text", text), ("keys", keys), ("press_first", press_first)) if v}
+        preview.preview_reflex(loop, preview.RecordingObserver(observer, plan), plan, goal, parts, inputs=inputs,
+                               notes=notes or "", **extra)
+    finally:
+        if before is None:
+            state.pop(STATE_KEY, None)
+        else:
+            state[STATE_KEY] = before
+    return ToolResult(f"{plan.describe()}\nRESULT: DRY RUN (preview): {len(plan.steps)} planned step(s), nothing was "
+                      "done on screen. The user sees the steps with Run live / Cancel; run the same goal without "
+                      "dry_run only when they choose Run live.", card=plan.card())
 
 
 def _keep_checkpoint(ctx: ToolContext, goal: str, res: Any, before: Any) -> str:

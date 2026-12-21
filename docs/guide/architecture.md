@@ -65,6 +65,53 @@ and `computer`, `ui_act`, `browser`, `computer_task`, `reflex` and the reflex ob
 any input API. Only observation and guidance (`point`, `highlight`, `say`, ...) pass; a refused call returns a
 `guide_mode_refusal` error that is never retried, and reading the screen never brings a window to the front.
 
+For a task of several steps the `guide` tool runs a coaching loop (`alice/modes/guide.py`): it circles the control of
+step 1 and shows its instruction on the HUD, reads the window again every 100 ms through a read-only observer (in Guide
+mode, whatever mode the chat is in), and once the user has done the step (the control holds text, a text appears on
+screen, or the screen changed) it clears the ink and shows step 2. When the user changes another control instead, the
+step is explained and circled again. Next skips a step; Stop, Esc twice or ten minutes without the last step end the guide and clear the
+HUD. The loop never clicks, types or moves the mouse.
+
+A dry run (`execution_mode = dry_run`, or the reflex tool's `dry_run=true` when the user wants to see the plan first)
+plans the real acting steps but sends nothing (`alice/modes/dry_run.py`). The same tools record each step at the same
+boundary, right before any mouse, keyboard, UI Automation or Playwright call, into a `PreviewPlan`, and the HUD shows
+where each click or typed text would land; any other call that would write, run or send is recorded by the tool
+dispatcher instead of run. The reflex loop decides one step for each part of the goal on the current screen (a part
+whose target only appears after an earlier step is listed as not planned from this screen), and the chat shows the
+steps with **Run live** and **Cancel**: Run live runs the same goal for real.
+
+Background mode acts on one app while the user keeps working in another. On Windows the executor
+(`alice/modes/background/win32.py`) is bound to one target, its process id, the process's start time and its window,
+so a closed window or a reused process id ends the run as `target_gone`. It uses UI Automation patterns that do not
+activate a window (Invoke, Toggle, Value, SelectionItem), and for a click, typed characters or the wheel it posts
+messages only to windows of the target's own process; the real pointer is never moved. Shortcuts with Ctrl, Alt or the
+Windows key are refused as `requires_drive_mode`. Every action reads the foreground window and the cursor before and
+after (a change is `focus_stolen`, and the user's window is given back) and reads the target's state back: an app that
+ignores background input, like the Windows 11 Notepad, returns `background_unsupported`, never a false "ok".
+
+macOS (`alice/modes/background/macos.py`) works the same way with Accessibility actions (`AXPress`, `AXPick`, setting
+`AXValue`), keys posted to the target's process only (`CGEventPostToPid`) and the frontmost app checked around every
+action. Linux (`alice/modes/background/linux.py`) uses AT-SPI actions and editable text under X11; under Wayland ALICE
+can't see which window is in front or be stopped with a global shortcut, so every Background action is refused at once
+with that reason. What each OS supports (`alice/modes/background/capabilities.py`, also read at run time):
+
+| Action | windows | macos | linux-x11 | linux-wayland |
+|---|---|---|---|---|
+| press a button, link or menu item | UIA Invoke | AXPress | AT-SPI Action | no |
+| switch a check box or toggle | UIA Toggle | AXPress | AT-SPI Action | no |
+| select a list or tab item | UIA SelectionItem | AXPick | AT-SPI Selection | no |
+| set a field's text | UIA Value | AXValue | AT-SPI EditableText | no |
+| type into a field with no settable value | WM_CHAR to the target's own window | CGEventPostToPid, focused element only | no | no |
+| click at a position in the window | WM_LBUTTONDOWN/UP to the target's window | no | no | no |
+| scroll the wheel | WM_MOUSEWHEEL to the target's window | no | no | no |
+| press keys | no | no | no | no |
+| shortcuts with Ctrl, Alt, Command or Win | no | no | no | no |
+
+- **windows:** Modern apps that drop posted messages (the Windows 11 Notepad) return background_unsupported.
+- **macos:** ALICE needs the Accessibility permission.
+- **linux-x11:** GTK4 apps can show an empty accessibility tree: nothing to act on.
+- **linux-wayland:** No way to check the front window or to stop ALICE with a global shortcut without a portal.
+
 A goal with several parts is first split into short steps (up to eight), each verified on its own. Every step is written to
 `~/.alice/reflex-trace.jsonl`. A task moves through explicit states (`alice/modes/state_machine.py`: queued, planning,
 acting, verifying, then a pause or an end); a pause (a confirmation, a sign-in screen, the user taking over) is never
@@ -76,6 +123,18 @@ component.
 `alice reflex "goal"` runs the same screen agent from the command line, set up the same way as the tool, so you can
 try a goal without a chat: `--target browser --url ...` or `--target desktop --title ...`, `--input field=text` for
 fields to fill, and `--allow-irreversible` to let it press send, pay or delete (without it, it stops at such a button).
+`--dry-run` only prints the planned steps and clicks or types nothing; with `ALICE_DRY_RUN=1` in the environment,
+scripts preview by default and act only with `--live`.
+
+Drive mode, where ALICE uses the real mouse and keyboard (`computer`, the reflex loop on a desktop window), keeps the
+user in charge (`alice/modes/drive.py`). `[drive] allow_drive_mode = false` makes every such input refuse before
+anything moves. While ALICE drives, and for 15 seconds after its last input, a listener watches the physical mouse and
+keyboard: a move of more than `takeover_tolerance` pixels from where ALICE left the pointer (so a head pointer's or a
+gamepad's drift does not count), a click or a key press stops ALICE at once, with the same abort as the double Esc
+(held keys and buttons are let go, the loops stop), and the next input refuses until the user's next message. ALICE's
+own events never count: the OS marks them injected where it can, and the ones during and right after its own input are
+hers. `[drive] speed` (`deliberate`, `balanced`, `fast`) sets how long the HUD shows where a click will land and the
+pause between typed characters.
 
 ### Feature flags and rollback
 

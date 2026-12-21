@@ -21,6 +21,30 @@ const settle = () => new Promise((r) => setImmediate(r));
 async function idle(box) { await settle(); await box.kick(); await settle(); }
 
 const tests = {
+  async "a message restored after a restart is tried again on the timer, without a kick"() {
+    const sent = [], t = clock();
+    let up = false;
+    const box = B.makeOutbox({ store: memory([{ id: "a", text: "1", seq: 1 }]), timers: t,
+      send: async (i) => { sent.push(i.id); return up ? { ok: true } : { down: true }; } });
+    await box.list();  // what the page does when it opens: load the queue, nothing else
+    assert.equal(t.q.length, 1);
+    await t.fire(); await settle();
+    assert.deepEqual(sent, ["a"]);
+    assert.equal(t.q.length, 1);  // still down: the next try is planned, with the wait doubled
+    assert.ok(t.q[0].ms > 2000);
+    up = true;
+    await t.fire(); await settle();
+    assert.deepEqual(sent, ["a", "a"]);
+    assert.equal(box.pending, 0);
+    assert.equal(t.q.length, 0);
+  },
+  async "an empty restored queue plans no timer"() {
+    const t = clock();
+    const box = B.makeOutbox({ store: memory([{ id: "f", text: "1", seq: 1, failed: "refused" }]), timers: t,
+      send: async () => ({ ok: true }) });
+    await box.list();
+    assert.equal(t.q.length, 0);
+  },
   async "sends in the order written, once each"() {
     const sent = [], t = clock();
     const box = B.makeOutbox({ store: memory(), timers: t, send: async (i) => { sent.push(i.id); return { ok: true }; } });

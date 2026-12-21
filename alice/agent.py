@@ -860,9 +860,11 @@ class Agent:
         self.cancel.clear()
         if not self.is_child:
             # A new top-level turn: the kill switch abort belonged to the turn that was stopped (#1378)
+            from alice.modes import drive
             from alice.safety.killswitch import global_kill_switch
 
             global_kill_switch.reset()
+            drive.new_turn()  # and so did the user's takeover of the mouse and keyboard (#1375)
         if self.stop_check is not None and self.stop_check():
             self.cancel.set()
         self.refresh_memory()
@@ -2121,12 +2123,23 @@ class Agent:
         from alice.modes.policy import ModePolicy, ModeRefusalError
 
         policy = ModePolicy.of(self.ctx)
-        if not policy.guide:
+        if not policy.guide and policy.mode != "dry_run":
             return None
         try:
             risk = tool.risk_for(args)
         except Exception:  # noqa: BLE001 - unknown risk: treat as the tool's declared one
             risk = tool.risk
+        if policy.mode == "dry_run":
+            # Dry run (#1374): the computer-use tools record their own steps at the input boundary; any other call
+            # that would change the computer, its files or the outside world is recorded here and not run.
+            from alice.modes.dry_run import SELF_PREVIEWING, DryRunExecutor, plan_of
+            from alice.modes.policy import GUIDE_ALLOWED_TOOLS, MUTATING_RISKS
+
+            if tool.name in SELF_PREVIEWING or tool.name in GUIDE_ALLOWED_TOOLS or str(risk) not in MUTATING_RISKS:
+                return None
+            step = DryRunExecutor(plan_of(self.ctx), hud=False).record(tool.name, str(args.get("action") or "run"),
+                                                                       target=tool.summary(args)[:120])
+            return ToolResult(f"DRY RUN (preview mode): nothing was run. Step {step.n} would be: {step.describe()}")
         try:
             policy.check_tool(tool.name, risk, str(args.get("action") or ""))
         except ModeRefusalError as e:

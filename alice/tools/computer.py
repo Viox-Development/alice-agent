@@ -7,6 +7,7 @@ immediately aborts ALICE's mouse/keyboard actions.
 
 from __future__ import annotations
 
+import contextlib
 import re
 import sys
 import time
@@ -233,12 +234,13 @@ def send_unicode(text: str) -> bool:
     return True
 
 
-def type_text(text: str) -> None:
+def type_text(text: str, interval: float = 0.01) -> None:
+    """interval: seconds between typed characters (the Drive speed, #1375)."""
     pg = _pyautogui()
     if text.isascii() and "\n" not in text and len(text) <= PASTE_OVER:
         # Letters, digits and spaces are on the same keys in every layout; symbols ('*', '=', '@') are not: they go as Unicode.
         if all(c.isalnum() or c == " " for c in text) or not send_unicode(text):
-            pg.write(text, interval=0.01)
+            pg.write(text, interval=interval)
         return
     # Turkish characters can't be typed with pyautogui.write; multi-line/long text also vanishes when typed key by key
     # (typing lines 1-10 one by one into Notepad left only "9, 10" in the file): paste from the clipboard.
@@ -422,6 +424,17 @@ class Computer(Tool):
         from alice.modes.policy import guard
 
         guard(ctx, "computer", action)  # Guide mode: no mouse or keyboard input at all (#1366)
+        from alice.modes.dry_run import intercept
+
+        point = None
+        if x is not None and y is not None and action not in ("screenshot", "cursor_position", "wait"):
+            try:
+                point = tuple(round(v) for v in to_real(ctx, as_number(x, "x"), as_number(y, "y")))
+            except (ToolError, KeyError, TypeError, ValueError):
+                point = None
+        previewed = intercept(ctx, "computer", action, text=str(text or ""), keys=str(keys or ""), point=point)
+        if previewed is not None:  # Dry run: recorded and shown on the HUD, nothing sent (#1374)
+            return ToolResult(previewed)
         monitor = as_number(1 if monitor is None else monitor, "monitor", int)
         if monitor < 0:
             raise ToolError(f"monitor must be 0 or positive, got {monitor}")
@@ -441,56 +454,63 @@ class Computer(Tool):
         gated = needs_gate(action)  # only a mutating action needs proof that it did something
         ctx.state["last_outcome"] = None  # never leave a stale verdict from an earlier action
         before = _screen_signature(monitor) if gated else None
-        if action == "screenshot":
-            b64, desc = grab_screen(ctx, grid=as_bool(grid, "grid"), monitor=monitor)
-            return ToolResult(desc, images=[b64])
-        if action == "wait":
-            seconds = as_number(1.0 if seconds is None else seconds, "seconds")
-            time.sleep(max(0.0, min(seconds, 30.0)))
-            msg = f"{seconds} sn beklendi"
-        elif action == "cursor_position":
-            pg = _pyautogui()
-            px, py = pg.position()
-            s = ctx.state.get("screen") or {"scale": 1.0, "left": 0, "top": 0}
-            return ToolResult(f"cursor: ({(px - s['left']) / s['scale']:.0f}, {(py - s['top']) / s['scale']:.0f}) in screenshot space")
-        elif action == "type":
-            if text is None:
-                raise ToolError("type needs text")
-            text = str(text)
-            type_text(text)
-            msg = f"typed {len(text)} characters"
-        elif action == "key":
-            if not keys:
-                raise ToolError("key needs keys")
-            keys = str(keys)
-            press_keys(keys)
-            msg = f"key: {keys}"
-        else:
-            pg = _pyautogui()
-            if x is None or y is None:
-                raise ToolError(f"{action} needs x and y")
-            rx, ry = to_real(ctx, x, y)
-            from alice.hud import views
+        from alice.modes import drive
 
-            views.click_target(rx, ry, action)  # if the HUD is open, show where the click will land beforehand
-            if action in ("click", "double_click", "right_click", "middle_click"):
-                button = {"right_click": "right", "middle_click": "middle"}.get(action, "left")
-                pg.click(rx, ry, clicks=2 if action == "double_click" else 1, button=button, interval=0.08)
-            elif action == "move":
-                pg.moveTo(rx, ry, duration=0.1)
-            elif action == "drag":
-                if to_x is None or to_y is None:
-                    raise ToolError("drag needs to_x and to_y")
-                tx, ty = to_real(ctx, to_x, to_y)
-                pg.moveTo(rx, ry)
-                with mouse_button_held("left"):  # an abort during the drag lifts the left button
-                    pg.dragTo(tx, ty, duration=0.4, button="left")
-            elif action == "scroll":
-                pg.moveTo(rx, ry)
-                # Wheel delta unit: 120 = one notch on Windows, one notch on X11, one line on macOS.
-                unit = {"win32": 120, "darwin": 5}.get(sys.platform, 1)
-                pg.scroll(as_number(-5 if amount is None else amount, "amount", int) * unit)
-            msg = f"{action} ({x:.0f},{y:.0f})"
+        acting = action not in ("screenshot", "wait", "cursor_position")
+        pace = drive.speed(ctx.config)
+        # Drive mode (#1375): refused when off in the settings or after the user took over; watched while it runs.
+        with drive.driving(ctx) if acting else contextlib.nullcontext():
+            if action == "screenshot":
+                b64, desc = grab_screen(ctx, grid=as_bool(grid, "grid"), monitor=monitor)
+                return ToolResult(desc, images=[b64])
+            if action == "wait":
+                seconds = as_number(1.0 if seconds is None else seconds, "seconds")
+                time.sleep(max(0.0, min(seconds, 30.0)))
+                msg = f"{seconds} sn beklendi"
+            elif action == "cursor_position":
+                pg = _pyautogui()
+                px, py = pg.position()
+                s = ctx.state.get("screen") or {"scale": 1.0, "left": 0, "top": 0}
+                return ToolResult(f"cursor: ({(px - s['left']) / s['scale']:.0f}, {(py - s['top']) / s['scale']:.0f}) in screenshot space")
+            elif action == "type":
+                if text is None:
+                    raise ToolError("type needs text")
+                text = str(text)
+                type_text(text, interval=pace.type_interval)
+                msg = f"typed {len(text)} characters"
+            elif action == "key":
+                if not keys:
+                    raise ToolError("key needs keys")
+                keys = str(keys)
+                press_keys(keys)
+                msg = f"key: {keys}"
+            else:
+                pg = _pyautogui()
+                if x is None or y is None:
+                    raise ToolError(f"{action} needs x and y")
+                rx, ry = to_real(ctx, x, y)
+                from alice.hud import views
+
+                # if the HUD is open, show where the click will land beforehand, as long as the Drive speed says
+                views.click_target(rx, ry, action, pause=pace.preview)
+                if action in ("click", "double_click", "right_click", "middle_click"):
+                    button = {"right_click": "right", "middle_click": "middle"}.get(action, "left")
+                    pg.click(rx, ry, clicks=2 if action == "double_click" else 1, button=button, interval=0.08)
+                elif action == "move":
+                    pg.moveTo(rx, ry, duration=0.1)
+                elif action == "drag":
+                    if to_x is None or to_y is None:
+                        raise ToolError("drag needs to_x and to_y")
+                    tx, ty = to_real(ctx, to_x, to_y)
+                    pg.moveTo(rx, ry)
+                    with mouse_button_held("left"):  # an abort during the drag lifts the left button
+                        pg.dragTo(tx, ty, duration=0.4, button="left")
+                elif action == "scroll":
+                    pg.moveTo(rx, ry)
+                    # Wheel delta unit: 120 = one notch on Windows, one notch on X11, one line on macOS.
+                    unit = {"win32": 120, "darwin": 5}.get(sys.platform, 1)
+                    pg.scroll(as_number(-5 if amount is None else amount, "amount", int) * unit)
+                msg = f"{action} ({x:.0f},{y:.0f})"
         # Post-action verification (issue #1362): a pixel action is only "verified" when the screen really changed.
         # An unchanged screen or a missing capture is "unverified" and the exact reason is added to the reply, so
         # the caller never reads a plain "click (10,20)" as success.
@@ -534,6 +554,17 @@ class ComputerTask(Tool):
         from alice.modes.policy import guard
 
         guard(ctx, "computer_task", "run")  # a screen agent that acts: never in Guide mode (#1366)
+        from alice.modes.dry_run import intercept
+
+        previewed = intercept(ctx, "computer_task", "run", target=goal,
+                              note="the slow screen agent cannot plan without acting; use reflex for a step preview")
+        if previewed is not None:
+            return ToolResult(previewed)
+        from alice.modes import drive
+        from alice.modes.policy import current_mode
+
+        if current_mode(ctx) == "drive":
+            drive.before_input(ctx)  # Drive off in the settings, or the user took over: no screen agent (#1375)
 
         if ctx.router is None:
             raise ToolError("no model router")

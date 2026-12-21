@@ -112,7 +112,7 @@ def test_wait_with_string_or_null_seconds(ctx, sleeps):
 
 def test_type_and_key_non_string(ctx, pg, monkeypatch):
     typed: list[str] = []
-    monkeypatch.setattr(computer, "type_text", typed.append)
+    monkeypatch.setattr(computer, "type_text", lambda text, **kw: typed.append(text))
     assert computer.Computer().run(ctx, action="type", text=2024).text == "typed 4 characters"
     assert typed == ["2024"]
     computer.Computer().run(ctx, action="key", keys=5)

@@ -1,0 +1,45 @@
+name: Run the test suite
+description: >-
+  Python, the dev dependencies (installed with uv) and pytest in parallel. Shared by the test jobs in ci.yml, so a
+  sharded job and a whole-suite job install and run the suite the same way.
+inputs:
+  python-version:
+    description: Python version for actions/setup-python.
+    required: true
+  shard:
+    description: "Part of the suite to run, as k/n (tests/conftest.py, ALICE_TEST_SHARD). Empty runs all of it."
+    required: false
+    default: ""
+  pytest-args:
+    description: Extra pytest arguments (coverage).
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v7
+      id: python
+      with:
+        python-version: ${{ inputs.python-version }}
+    # pip resolved and installed every package on every run (about 26 s on Windows, #1468) although its download
+    # cache was warm. uv installs the same packages from its cache in a few seconds.
+    - uses: astral-sh/setup-uv@v7
+      with:
+        enable-cache: true
+        cache-dependency-glob: pyproject.toml
+    - name: Install dependencies
+      shell: bash
+      run: uv pip install --python "${{ steps.python.outputs.python-path }}" -e ".[dev]" pytest-cov
+    # Tests run in parallel (pytest-xdist). The suite mostly waits (subprocesses, local servers, short sleeps) rather
+    # than computes, so one worker per core left the cores half idle: two per core (on 4 cores, 79 s instead of
+    # 110 s). `-n auto` reads this number.
+    - name: Workers (two per core)
+      shell: bash
+      run: python -c "import os; open(os.environ['GITHUB_ENV'], 'a').write(f'PYTEST_XDIST_AUTO_NUM_WORKERS={2 * (os.cpu_count() or 1)}\n')"
+    # worksteal: a worker that runs out of tests takes queued ones from the others, so a few long tests at the end of
+    # one worker's queue no longer hold the job while the other workers sit idle.
+    - name: Tests
+      shell: bash
+      env:
+        ALICE_TEST_SHARD: ${{ inputs.shard }}
+      run: python -m pytest -q -n auto --dist worksteal --durations=25 ${{ inputs.pytest-args }}
