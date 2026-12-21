@@ -483,14 +483,26 @@ class Computer(Tool):
         from alice.modes.policy import guard
 
         guard(ctx, "computer", action)  # Guide mode: no mouse or keyboard input at all (#1366)
-        from alice.modes.dry_run import intercept
-
         point = None
         if x is not None and y is not None and action not in ("screenshot", "cursor_position", "wait"):
             try:
                 point = tuple(round(v) for v in to_real(ctx, as_number(x, "x"), as_number(y, "y")))
             except (ToolError, KeyError, TypeError, ValueError):
                 point = None
+        from alice.hud import views
+        from alice.modes import dry_run
+
+        # If the HUD is open, the pointer goes to the target now, while the checks below run (#1597).
+        aimed = point is not None and action not in ("type", "key") and not dry_run.active(ctx)
+        with views.Aim(*(point or (0, 0)), action, on=aimed) as aim:
+            return self._run(ctx, aim, point, action, x, y, to_x, to_y, text, keys, amount, seconds, grid, monitor,
+                             screenshot_after)
+
+    def _run(self, ctx: ToolContext, aim: Any, point: tuple[int, int] | None, action: str, x: Any, y: Any, to_x: Any,
+             to_y: Any, text: Any, keys: Any, amount: Any, seconds: Any, grid: Any, monitor: Any,
+             screenshot_after: Any) -> ToolResult:
+        from alice.modes.dry_run import intercept
+
         previewed = intercept(ctx, "computer", action, text=str(text or ""), keys=str(keys or ""), point=point)
         if previewed is not None:  # Dry run: recorded and shown on the HUD, nothing sent (#1374)
             return ToolResult(previewed)
@@ -517,6 +529,7 @@ class Computer(Tool):
 
         acting = action not in ("screenshot", "wait", "cursor_position")
         pace = drive.speed(ctx.config)
+        aim.settle(pace.preview)  # what is still missing of the preview, as long as the Drive speed says
         # Drive mode (#1375): refused when off in the settings or after the user took over; watched while it runs.
         with drive.driving(ctx) if acting else contextlib.nullcontext():
             if action == "screenshot":
@@ -548,10 +561,6 @@ class Computer(Tool):
                 if x is None or y is None:
                     raise ToolError(f"{action} needs x and y")
                 rx, ry = to_real(ctx, x, y)
-                from alice.hud import views
-
-                # if the HUD is open, show where the click will land beforehand, as long as the Drive speed says
-                views.click_target(rx, ry, action, pause=pace.preview)
                 if action in ("click", "double_click", "right_click", "middle_click"):
                     button = {"right_click": "right", "middle_click": "middle"}.get(action, "left")
                     pg.click(rx, ry, clicks=2 if action == "double_click" else 1, button=button, interval=0.08)

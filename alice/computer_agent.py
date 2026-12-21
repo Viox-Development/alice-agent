@@ -266,8 +266,14 @@ class Screen:
         from alice.modes import drive
 
         if kind not in ("open", "wait"):
-            with drive.driving(self.ctx):  # the same checks as every other real input, for each one (#1613)
-                return self._send(str(kind), a, shot)
+            from alice.hud import views
+
+            pace = drive.speed(getattr(self.ctx, "config", None))
+            spot = None if kind in ("type", "key") else self.point(a, shot)
+            with views.Aim(*(spot or (0, 0)), str(kind), on=spot is not None) as aim:
+                aim.settle(pace.preview)  # as long as the Drive speed says (#1597)
+                with drive.driving(self.ctx):  # the same checks as every other real input, for each one (#1613)
+                    return self._send(str(kind), a, shot, spot or (0, 0), pace.type_interval)
         drive.hear_out(self.ctx)
         if kind == "open":
             from alice.tools.desktop import open_app
@@ -301,12 +307,12 @@ class Screen:
             return "aborted"
         return "waited"
 
-    def _send(self, kind: str, a: dict[str, Any], shot: Shot) -> str:
+    def _send(self, kind: str, a: dict[str, Any], shot: Shot, spot: tuple[int, int], interval: float) -> str:
         from alice.safety.killswitch import mouse_button_held
         from alice.tools.computer import _pyautogui, press_keys, type_text
 
         if kind == "type":
-            type_text(str(a.get("text", "")))
+            type_text(str(a.get("text", "")), interval=interval)
             if a.get("enter"):
                 press_keys("enter")
             return f"typed: {str(a.get('text', ''))[:60]}"
@@ -314,10 +320,7 @@ class Screen:
             press_keys(str(a.get("keys", "")))
             return f"key: {a.get('keys')}"
         pg = _pyautogui()
-        x, y = self.point(a, shot)
-        from alice.hud import views
-
-        views.click_target(x, y, kind)  # preview where it will click if HUD is active
+        x, y = spot
         if kind in ("click", "double_click", "right_click"):
             pg.click(x, y, clicks=2 if kind == "double_click" else 1, button="right" if kind == "right_click" else "left",
                      interval=0.08)

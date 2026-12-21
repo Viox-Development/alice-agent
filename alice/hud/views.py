@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import re
 import time
+from typing import Any
 
 from alice.hud import client
 from alice.i18n import _
 
 CARD_TTL = {"critical": 12.0, "warn": 9.0, "info": 7.0}
-CLICK_PREVIEW = 0.4  # sec: ALICE's cursor slides and settles on the target, then actual click (preview action)
 _LIST = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+(.+)$")
 
 
@@ -55,20 +55,69 @@ def speech(text: str) -> bool:
                        id="speech")
 
 
-def click_target(x: float, y: float, action: str = "click", wait: bool = True, pause: float | None = None,
-                 tint: str = "blue") -> bool:
-    """During computer use, ALICE's cursor slides to the click target, ring spreads on click (physical pixel). pause:
-    how long the preview shows before the click (the Drive speed, #1375); CLICK_PREVIEW when not given. The pointer
-    has ALICE Live's tint and a small tag with her name, so it is never taken for the user's own (#1538)."""
-    if not client.active:
-        return False
-    label = {"double_click": _("double-clicking"), "right_click": _("right-clicking"), "drag": _("dragging"),
-             "move": _("moving here"), "scroll": _("scrolling"), "type": _("typing")}.get(action) or _("clicking")
-    ok = client.show("cursor", x=round(x), y=round(y), action=action, text=label, severity="info", ttl=1.5,
-                     id="computer", tint=tint, name="ALICE")
-    if ok and wait:
-        time.sleep(CLICK_PREVIEW if pause is None else max(0.0, pause))
-    return ok
+def _doing(action: str) -> str:
+    return {"double_click": _("double-clicking"), "right_click": _("right-clicking"), "drag": _("dragging"),
+            "move": _("moving here"), "scroll": _("scrolling"), "type": _("typing")}.get(action) or _("clicking")
+
+
+def _pointer(x: float, y: float, action: str, label: str, ttl: float = 1.5, tint: str = "blue") -> bool:
+    return client.show("cursor", x=round(x), y=round(y), action=action, text=label, severity="info", ttl=ttl,
+                       id="computer", tint=tint, name="ALICE")
+
+
+def click_target(x: float, y: float, action: str = "click", tint: str = "blue") -> bool:
+    """During computer use, ALICE's cursor slides to the click target, ring spreads on click (physical pixel); it does
+    not wait (see `Aim`). The pointer has ALICE Live's tint and a small tag with her name, so it is never taken for the
+    user's own (#1538)."""
+    return client.active and _pointer(x, y, action, _doing(action), tint=tint)
+
+
+def rest(since: float | None, pause: float) -> None:
+    """Wait for what is still missing of a preview that has been on the screen since `since` (monotonic); None: nothing
+    is shown, so there is nothing to wait for. The kill switch ends the wait, and the input with it."""
+    from alice.safety.killswitch import abortable_sleep
+    from alice.tools.base import ToolError
+
+    if since is None:
+        return
+    missing = pause - (time.monotonic() - since)
+    if missing > 0 and abortable_sleep(missing, time.sleep, time.monotonic):
+        raise ToolError("aborted by the kill switch")
+
+
+class Aim:
+    """ALICE's pointer goes to the target as soon as the target is known, while the checks before the input still run
+    (#1597). `settle` waits only for what is missing of the preview. If the input is not sent after all (a check
+    refuses it, the user skips it or speaks), the pointer is taken off the screen again.
+
+        with Aim(x, y, "click") as aim:
+            checks()
+            aim.settle(pause)
+            click()
+    """
+
+    HOLD = 35.0  # s: the pointer stays while the user reads a question about the step (step_confirm.STEP_SECONDS)
+
+    def __init__(self, x: float, y: float, action: str = "click", on: bool = True) -> None:
+        self.x, self.y, self.action = x, y, action
+        self.on, self.settled = on, False
+        self.at: float | None = None  # when it was first shown
+
+    def __enter__(self) -> "Aim":
+        if self.on and client.active and _pointer(self.x, self.y, "move", _doing(self.action), self.HOLD):
+            self.at = time.monotonic()
+        return self
+
+    def settle(self, pause: float) -> None:
+        """Right before the input: the rest of the preview, then the ring that spreads at the click."""
+        rest(self.at, pause)
+        self.settled = True
+        if self.at is not None:
+            click_target(self.x, self.y, self.action)
+
+    def __exit__(self, kind: Any, *_exc: Any) -> None:
+        if self.at is not None and (kind is not None or not self.settled):
+            client.clear("computer")
 
 
 TASK_TTL = 45.0  # sec: screen task refreshes on each step; if task hangs and dies, status clears automatically
@@ -205,15 +254,11 @@ PAGE_TTL = 1.5  # sec: frame of clicked/typed element in browser
 SHOW_TTL = 6.0  # sec: element shown to user (browser action=highlight) stays longer
 
 
-def page_target(x: float, y: float, w: float, h: float, label: str = "", ttl: float = PAGE_TTL,
-                wait: bool = False) -> bool:
+def page_target(x: float, y: float, w: float, h: float, label: str = "", ttl: float = PAGE_TTL) -> bool:
     """Frame an element on the page on screen (physical screen pixel, x/y top-left corner)."""
     if not client.active or w < 2 or h < 2:
         return False
-    ok = client.show("box", x=x, y=y, w=w, h=h, text=label[:40], severity="info", ttl=ttl, id="browser")
-    if ok and wait:
-        time.sleep(CLICK_PREVIEW)
-    return ok
+    return client.show("box", x=x, y=y, w=w, h=h, text=label[:40], severity="info", ttl=ttl, id="browser")
 
 
 PILL_ID = "confirm"
