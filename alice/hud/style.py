@@ -53,6 +53,13 @@ TINT = (255, 255, 255, 176)      # light veil of the glass: white, over the blur
 TINT_SOLID = (*ATHENS, 242)      # if the background can't be captured: Athens Gray
 HAIRLINE = (*SHARK, 22)          # hairline separating the glass from the background
 HIGHLIGHT = (255, 255, 255, 200)  # light reflection on the top edge (sense of glass thickness)
+# Guide's label (#1572), chosen in Settings → Computer control: how large its text is and what it sits on. Glass takes
+# on the colours of the screen behind it; light and dark are solid, so the words read the same over anything.
+LABEL_SIZES = {"normal": 1.0, "large": 1.35}
+LABEL_BACKGROUNDS = ("glass", "light", "dark")
+LABEL_LINES = 4                  # a Guide label wraps up to this many lines (120 characters fit at the large size)
+SOLID = {"light": (255, 255, 255, 252), "dark": (*SHARK, 248)}
+INK = {"dark": ATHENS}           # text on that background; LABEL on the others
 TRACKING = -0.022                # em: on apple.com, -0.374 px at 17 px text; tight, solid look
 SS = 3                           # magnification for edge smoothing
 
@@ -322,6 +329,9 @@ class Entry:
     angle: float = 0.0
     progress: float | None = None
     seq: int = 0
+    size: str = "normal"     # LABEL_SIZES: Guide's label only, everything else keeps the one size
+    bg: str = "glass"        # LABEL_BACKGROUNDS
+    wrap: bool = False       # a sentence for the user to read whole: it wraps instead of running off the Island
 
     @property
     def rgb(self) -> tuple:
@@ -337,6 +347,12 @@ def _split(text: str) -> tuple[str, str]:
     return (m.group(1), m.group(2)) if m and m.group(1) else (t, "")
 
 
+def label_style(d: dict[str, Any]) -> tuple[str, str]:
+    """(size, background) of a Guide label's message; what isn't known is the default."""
+    size, bg = str(d.get("label_size") or ""), str(d.get("label_bg") or "")
+    return size if size in LABEL_SIZES else "normal", bg if bg in LABEL_BACKGROUNDS else "glass"
+
+
 def entries(items: list[Item]) -> list[Entry]:
     """HUD commands -> Island contents, in order of importance (critical first, then newer ones at the same level).
     The edge light and focus ring are drawn separately; the focus ring's text goes to the Island."""
@@ -344,7 +360,12 @@ def entries(items: list[Item]) -> list[Entry]:
     for it in items:
         d, key = it.data, it.id or f"#{it.seq}"
         sev = d.get("severity", "info")
-        if it.kind == "arrow":
+        if it.kind in ("label", "box", "cursor", "circle", "guide_arrow") and "label_size" in d:  # Guide (#1572)
+            words = " ".join(str(d.get("text") or "").split())
+            size, bg = label_style(d)
+            if words:  # as written: "Click 2" is one sentence, not a name and its value
+                out.append(Entry(key, "status", "cursor", words, severity=sev, seq=it.seq, size=size, bg=bg, wrap=True))
+        elif it.kind == "arrow":
             title, value = _split(d.get("text") or "Tehdit")
             c = clock_of(d.get("clock"))
             out.append(Entry(key, "status", "arrow" if c else "radar", title, value, severity=sev,
@@ -380,6 +401,11 @@ class Layout:
     r: float
 
 
+def _title_lines(title: str, k: float, ek: float) -> list[str]:
+    """A Guide label's lines: at most as wide as the Island gets. k: the screen's scale, ek: with the label's size."""
+    return _wrap(title, font(round(15 * ek), 600), round(Island.MAX_W * k - 59 * ek), LABEL_LINES)
+
+
 def island_layout(e: Entry | None, k: float) -> Layout:
     """Island size the content asks for. Compact: 38 pt tall capsule; expanded (card): 400 pt wide, corner 26."""
     if e is None:
@@ -391,6 +417,12 @@ def island_layout(e: Entry | None, k: float) -> Layout:
         lines = _wrap(e.body, fb, round(w - 72 * k)) if e.body else []
         h = (20 + 22 + (6 + 19 * len(lines) if lines else 0) + 18) * k
         return Layout(w, max(h, 64 * k), 26 * k)
+    if e.wrap:
+        ek = k * LABEL_SIZES[e.size]
+        lines = _title_lines(e.title, k, ek)
+        w = 59 * ek + max(_tw(ln, font(round(15 * ek), 600)) for ln in lines)
+        h = (18 + 20 * len(lines)) * ek
+        return Layout(max(w, 112 * ek), h, 19 * ek)
     ft = font(round(15 * k), 600)
     w = 14 * k + 20 * k + 9 * k + _tw(e.title, ft) + (10 * k + _tw(e.value, ft) if e.value else 0) + 16 * k
     if e.progress is not None:
@@ -408,7 +440,7 @@ def _ss_mask(W: int, H: int, box: tuple, r: float) -> Image.Image:
 
 
 @lru_cache(maxsize=64)
-def _glass_parts(w: int, h: int, r: int, crit: bool | str, pulse_q: float, k: float) -> tuple:
+def _glass_parts(w: int, h: int, r: int, crit: bool | str, pulse_q: float, k: float, dark: bool = False) -> tuple:
     """Frosted glass parts (once per size): (shadow or glow, shape mask, hairline + light)."""
     m = round(MARGIN * k)
     W, H = w + 2 * m, h + 2 * m
@@ -435,9 +467,11 @@ def _glass_parts(w: int, h: int, r: int, crit: bool | str, pulse_q: float, k: fl
     big = _big((W, H))
     d = ImageDraw.Draw(big)
     pts = [(x * SS, y * SS) for x, y in squircle(box, r)]
-    d.line(pts + [pts[0]], fill=(*RED, 220) if crit else HAIRLINE,
+    d.line(pts + [pts[0]], fill=(*RED, 220) if crit else (*ATHENS, 46) if dark else HAIRLINE,
            width=max(1, round((1.6 if crit else 1.0) * k * SS)))
     over = big.resize((W, H), Image.LANCZOS)
+    if dark:  # the light on the top edge belongs to the light glass; on a dark surface it reads as a scratch
+        return under, mask, over
     # Top-edge light: inner shape minus the inner shape shifted down by 1 px = a thin strip only on the top edge, fading
     # toward the sides. (Tracing the outline points in order left a "ear" at the corners; seen on the live screen.)
     inner = _ss_mask(W, H, (box[0] + k, box[1] + k, box[2] - k, box[3] - k), max(0.0, r - k))
@@ -453,11 +487,15 @@ def _glass_parts(w: int, h: int, r: int, crit: bool | str, pulse_q: float, k: fl
     return under, mask, over
 
 
-def _glass(w: int, h: int, r: int, crit: bool | str, pulse_q: float, k: float, behind: Image.Image | None) -> Image.Image:
-    """One glass surface: the (blurred) screen behind + light veil, clipped to the shape; hairline and light on top."""
-    under, mask, over = _glass_parts(w, h, r, crit, pulse_q, k)
+def _glass(w: int, h: int, r: int, crit: bool | str, pulse_q: float, k: float, behind: Image.Image | None,
+           bg: str = "glass") -> Image.Image:
+    """One glass surface: the (blurred) screen behind + light veil, clipped to the shape; hairline and light on top.
+    bg: a solid surface instead of the glass (Guide's label, #1572)."""
+    under, mask, over = _glass_parts(w, h, r, crit, pulse_q, k, bg == "dark")
     img = under.copy()
-    if behind is not None and behind.size == under.size:
+    if bg in SOLID:
+        fill = Image.new("RGBA", under.size, SOLID[bg])
+    elif behind is not None and behind.size == under.size:
         fill = behind.convert("RGBA")
         fill.alpha_composite(Image.new("RGBA", fill.size, TINT))
     else:
@@ -471,7 +509,7 @@ def _glass(w: int, h: int, r: int, crit: bool | str, pulse_q: float, k: float, b
 @lru_cache(maxsize=64)
 def _content(sig: tuple, w: int, h: int, k: float) -> Image.Image:
     """The Island's content (icon, text, value), drawn once at the target size."""
-    kind, gname, title, value, body, sev, angle, progress = sig
+    kind, gname, title, value, body, sev, angle, progress, size, bg, wrap = sig
     rgb = COLORS.get(sev, BLUE)
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     if kind == "card":
@@ -486,6 +524,17 @@ def _content(sig: tuple, w: int, h: int, k: float) -> Image.Image:
             for ln in _wrap(body, fb, round(w - tx - pad)):
                 text(d, (tx, y), ln, fb, LABEL_2, "la", tracking=-0.01)
                 y += 19 * k
+        return img
+    if wrap:
+        ek = k * LABEL_SIZES[size]
+        ink = INK.get(bg, LABEL)
+        lines = _title_lines(title, k, ek)
+        y = h / 2 - 10 * ek * (len(lines) - 1)  # middle of the first line; the icon stays beside it
+        glyph(img, gname, 24 * ek, y, 18 * ek, rgb, float(angle))
+        d = ImageDraw.Draw(img)
+        for ln in lines:
+            text(d, (43 * ek, y), ln, font(round(15 * ek), 600), (*ink, 255), "lm")
+            y += 20 * ek
         return img
     cy = h / 2
     glyph(img, gname, 24 * k, cy, 18 * k, rgb, float(angle))
@@ -503,7 +552,7 @@ def _content(sig: tuple, w: int, h: int, k: float) -> Image.Image:
 
 def _sig(e: Entry) -> tuple:
     return (e.kind, e.glyph, e.title, e.value, e.body, e.severity, round(e.angle),
-            None if e.progress is None else round(e.progress, 2))
+            None if e.progress is None else round(e.progress, 2), e.size, e.bg, e.wrap)
 
 
 def _fade(img: Image.Image, a: float) -> Image.Image:
@@ -529,7 +578,7 @@ def draw_island(img: Image.Image, e: Entry | None, box: tuple, r: float, k: floa
     m = round(MARGIN * k)
     px, py = round(x0) - m, round(y0) - m
     body = _glass(w, h, round(min(r, h / 2)), glow, round(pulse * 6) / 6 if glow else 0.0, k,
-                  _behind(backdrop, px, py, w + 2 * m, h + 2 * m))
+                  _behind(backdrop, px, py, w + 2 * m, h + 2 * m), e.bg if e is not None else "glass")
     img.alpha_composite(body, (px, py))
     if e is None or content_alpha <= 0.01:
         return
@@ -546,7 +595,7 @@ def draw_minimal(img: Image.Image, e: Entry, cx: float, cy: float, d_: float, k:
     d = max(2, round(d_))
     m = round(MARGIN * k)
     px, py = round(cx - d / 2) - m, round(cy - d / 2) - m
-    layer = _glass(d, d, d // 2, e.severity == "critical", 0.0, k, _behind(backdrop, px, py, d + 2 * m, d + 2 * m))
+    layer = _glass(d, d, d // 2, e.severity == "critical", 0.0, k, _behind(backdrop, px, py, d + 2 * m, d + 2 * m), e.bg)
     glyph(layer, e.glyph, m + d / 2, m + d / 2, 16 * k, COLORS.get(e.severity, BLUE), e.angle)
     img.alpha_composite(_fade(layer, alpha), (px, py))
 
@@ -604,8 +653,8 @@ class Island:
         top = ents[0] if ents else None
         cur = self.current
         if top is not None and (cur is None or top.key != cur.key or (top.title, top.value, top.body, top.angle,
-                                                                        top.progress) !=
-                                (cur.title, cur.value, cur.body, cur.angle, cur.progress)):
+                                                                        top.progress, top.size, top.bg) !=
+                                (cur.title, cur.value, cur.body, cur.angle, cur.progress, cur.size, cur.bg)):
             same = cur is not None and top.key == cur.key
             if not same:
                 self.prev, self.changed_at = cur, now
@@ -716,7 +765,59 @@ def layout(items: list[Item], sw: int, sh: int) -> list[Sprite]:
             sp = _arrow_sprite(key, it, k)
             if _on_screen(sp, sw, sh):
                 out.append(sp)
+        if it.data.get("label_near") is True and it.kind in ("box", "circle", "guide_arrow", "cursor"):
+            tag = _tag_sprite(key, it, sw, sh, k)
+            if tag is not None:
+                out.append(tag)
     return out
+
+
+TAG_W = 280  # px at k=1: the label beside a shape stays a small tag; a longer one wraps
+TAG_GAP = 14  # px at k=1 between the shape and its label: clear of the ring's own glow
+
+
+def _tag_layout(d: dict[str, Any], k: float) -> tuple[list[str], int, int, float]:
+    """(lines, width, height, scale with the label's size) of the label beside a shape."""
+    ek = k * LABEL_SIZES[label_style(d)[0]]
+    f = font(round(14 * ek), 600)
+    lines = _wrap(" ".join(str(d.get("text") or "").split()), f, round(max(TAG_W * k, 200 * ek) - 24 * ek), 3)
+    if not lines:
+        return [], 0, 0, ek
+    return lines, round(max(_tw(ln, f) for ln in lines) + 24 * ek), round((12 + 18 * len(lines)) * ek), ek
+
+
+def _tag_sprite(key: str, it: Item, sw: int, sh: int, k: float) -> Sprite | None:
+    """Guide's label next to the shape itself (#1572): under it, else above, right or left of it, wherever it fits on
+    the screen whole; inside a shape that fills the screen. An arrow's sits at its tail, on the side away from its
+    head, so it covers neither the stroke nor the control. The pointer's sits beside the pointer."""
+    d = it.data
+    lines, w, h, _ek = _tag_layout(d, k)
+    if not lines:
+        return None
+    order = ["below", "above", "right", "left"]
+    if it.kind == "guide_arrow":
+        x, y = float(d["x1"]), float(d["y1"])
+        dx, dy = float(d["x2"]) - x, float(d["y2"]) - y
+        away = ("left" if dx > 0 else "right") if abs(dx) >= abs(dy) else ("above" if dy > 0 else "below")
+        order = [away] + [o for o in order if o != away]
+        l, t, r, b = x, y, x, y
+    elif it.kind == "cursor":
+        x, y = float(d["x"]), float(d["y"])
+        l, t, r, b = x, y, x + 16 * k, y + 24 * k  # the drawn arrow: its tip is the point
+    else:
+        l, t = float(d["x"]), float(d["y"])
+        r, b = l + float(d["w"]), t + float(d["h"])
+    if r < 0 or b < 0 or l >= sw or t >= sh:
+        return None  # its shape isn't on this screen
+    gap, edge = TAG_GAP * k, 8 * k
+    cx = min(max((l + r - w) / 2, edge), sw - w - edge)
+    cy = min(max((t + b - h) / 2, edge), sh - h - edge)
+    spots = {"below": (cx, b + gap), "above": (cx, t - gap - h), "right": (r + gap, cy), "left": (l - gap - w, cy)}
+    x, y = next(((x, y) for x, y in (spots[o] for o in order)
+                 if x >= edge and y >= edge and x + w <= sw - edge and y + h <= sh - edge),
+                (cx, min(max(b - gap - h, edge), sh - h - edge)))
+    m = round(MARGIN * k)
+    return Sprite(key + ":tag", replace(it, kind="tag"), round(x) - m, round(y) - m, w + 2 * m, h + 2 * m)
 
 
 def _on_screen(sp: Sprite, sw: int, sh: int) -> bool:
@@ -849,7 +950,17 @@ def render(sp: Sprite, sh: int, alpha: float = 1.0, grow: float = 1.0, pulse: fl
     rgb = GLOW.get(sev, GLOW["info"]) if sp.item.kind == "edge" else BLUE  # edge light is vivid; the ring is brand blue
     if sp.item.kind in ("box", "circle", "guide_arrow") and sp.item.data.get("tint"):
         rgb = tint_rgb(sp.item.data.get("tint"))  # Guide's drawings in ALICE Live's Guide tint (#1538)
-    if sp.item.kind == "frame":
+    if sp.item.kind == "tag":  # Guide's label beside a shape, on the background chosen for it (#1572)
+        lines, w, h, ek = _tag_layout(sp.item.data, k)
+        bg = label_style(sp.item.data)[1]
+        m = round(MARGIN * k)
+        img.alpha_composite(_glass(w, h, round(min(12 * ek, h / 2)), False, 0.0, k, None, bg))
+        dr = ImageDraw.Draw(img)
+        y = m + h / 2 - 9 * ek * (len(lines) - 1)
+        for ln in lines:
+            text(dr, (m + w / 2, y), ln, font(round(14 * ek), 600), (*INK.get(bg, LABEL), 255), "mm")
+            y += 18 * ek
+    elif sp.item.kind == "frame":
         side = FRAME_SIDES.get(round(sp.angle) % 360, "top")
         mask = _frame_mask(img.width, img.height, side, max(8, round(FRAME_DEPTH * k)), round(k, 3), sh)
         light = Image.new("RGBA", img.size, (*tint_rgb(sp.item.data.get("tint")), 0))
