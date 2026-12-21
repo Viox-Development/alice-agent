@@ -125,6 +125,9 @@ def test_a_typed_request_is_one_line_without_the_words(app):
     assert at["model_at"] <= at["token_at"] <= at["end_at"] and "words_at" in at and "calls=1" in line
     assert not any(k in line for k in ("received_at", "stt_ms", "route_ms", "tool_at", "input_at", "secret", "diary", "pudding"))
     assert request.STATE_KEY not in state.live_chat().ctx.state
+    end = time.monotonic() + 15  # its row is written right after its line
+    while time.monotonic() < end and not latency.load():
+        time.sleep(0.02)
     assert latency.load()[-1]["via"] == "typed"
 
 

@@ -6,6 +6,7 @@ feed the results back -> the turn ends when the model stops calling tools.
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import os
@@ -100,6 +101,10 @@ class NullUI:
 
 class Cancelled(Exception):
     pass
+
+
+class _Overtaken(Exception):
+    """The running model call was given up for a better one before it said anything."""
 
 
 class _Sink:
@@ -513,6 +518,10 @@ class Agent:
         # The next turn's first reply when it is already known (one assistant message, used once): a click the words
         # fully say, or the step the live voice model chose while it listened (alice/app/live_voice.py).
         self.first: dict[str, Any] | None = None
+        # ALICE Live: the routing that runs beside this turn's first model call (jev_route.Beside), and the model with
+        # the warm cache an easy message stays on.
+        self._routing: Any = None
+        self._route_sticky: str | None = None
         # The live model that takes this turn's steps in the chat model's place, for one turn (#1590,
         # alice/voice/one_model_bar.py). When it fails or gives the job back, the chat model goes on in the same turn.
         self.pilot: Any = None
@@ -908,7 +917,7 @@ class Agent:
         try:
             final = self._run_turn(user_text, max_steps, images, recall)
         finally:
-            self.first = None  # a turn that ended before using it must not hand it to the next one
+            self.first = self._routing = None  # a turn that ended before using them must not hand them to the next one
             self._drop_pilot()
             self._last_turn_role = self.role  # so the next turn's routing can stay on the model with the warm cache
             self.role = old_role
@@ -954,12 +963,21 @@ class Agent:
                     and not m.get("_error"):
                 prev = m["content"]
                 break
-        t0 = time.monotonic()
-        r = jev_route.route(self.config, user_text, prev, log=log)
-        took = time.monotonic() - t0
-        # An answer, or a wait that ended in none; without a key it is decided here and nothing was waited for.
-        if (r.latency or took > 0.01) and (clock := request.of(self.ctx)) is not None:
-            clock.took("route", took)
+        if getattr(self, "profile", "") == "live" and jev_route.ready(self.config):
+            # The screen should move as the user speaks (#1583): the first call starts now, Jev answers beside it.
+            self._routing = jev_route.Beside(lambda: jev_route.timed(self.config, user_text, prev, log))
+            self._route_sticky = sticky
+            if sticky is not None:
+                return None if sticky == "brain" else sticky
+            return self._tier_role("light")
+        return self._role_for(jev_route.route(self.config, user_text, prev, log=log), sticky)
+
+    def _role_for(self, r: Any, sticky: str | None) -> str | None:
+        """The role for Jev's answer; None = the brain chain."""
+        log = getattr(self.router, "on_event", None) or (lambda s: None)
+        # An answer, or a wait that ended in none; without a key it was decided here and nothing was waited for.
+        if r.latency and (clock := request.of(self.ctx)) is not None:
+            clock.took("route", r.latency)
         try:
             log(_("routing: {tier} ({reason}) {signals} {secs} s", tier=r.tier, reason=_(r.reason), signals=r.signals, secs=f"{r.latency:.2f}"))
         except Exception:  # noqa: BLE001
@@ -970,17 +988,31 @@ class Agent:
             # stays on the same model.
             log(_("routing: the cache is warm, staying on {model} instead of the light model", model=sticky))
             return None if sticky == "brain" else sticky
-        role = self.ROUTE_ROLES.get(r.tier)
+        return self._tier_role(r.tier)
+
+    def _tier_role(self, tier: str) -> str | None:
+        from alice.providers import jev_route
+
+        role = self.ROUTE_ROLES.get(tier)
         if role is None:
             return None
         try:
-            chain = jev_route.tier_chain(router, self.config, r.tier)
+            chain = jev_route.tier_chain(self.router, self.config, tier)
         except Exception:  # noqa: BLE001 - if the chain can't be built, today's behavior
             return None
         if not chain:
             return None
-        router.role_overrides[role] = chain
+        self.router.role_overrides[role] = chain
         return role
+
+    def _overtaken(self, sink: "_Sink") -> bool:
+        return self._routing.strong and not sink.first_at
+
+    def _take_route(self) -> None:
+        """Between two model calls of a Live turn: the tier Jev chose meanwhile, if it has answered."""
+        r = self._routing.take() if self._routing is not None else None
+        if r is not None and r.reason != "jev error":  # an error is not an answer: the turn goes on where it is
+            self.role = self._role_for(r, self._route_sticky) or "brain"
 
     STICKY_TOKENS = 6000  # if the context is shorter than this, the cache cost of switching models is negligible
 
@@ -1121,8 +1153,7 @@ class Agent:
         self._call_counts.clear()
         self._fail_counts.clear()
         self._error_streak = 0
-        sink = _Sink(self.ui, self.cancel)
-        sink.early, sink.early_reset = self._early_start, self._early_clear
+        sink = self._new_sink()
         self.end_turn = self.halted = False
         self.halt_reason, self.limit_reset = "", 0.0
         self._turn_tools: set[str] = set()
@@ -1166,15 +1197,22 @@ class Agent:
                     if done is not None:
                         return done
                     continue
+                self._take_route()
                 specs = self._specs()
                 self._cache_before(specs)
+                streams = self.stream and not hidden and not held
+                # A hard request overtakes the light model that Live started on, as long as that has said nothing (#1583)
+                over = functools.partial(self._overtaken, sink) if self._routing is not None and streams else None
                 ask = self.router.chat if self.pilot is None or hidden else self._ask_pilot
                 if (clock := request.of(self.ctx)) is not None:
                     clock.mark("model", t_call)
                 try:
-                    res = self._interruptible(ask, self.role, list(self.messages), tools=specs,
-                                              stream=sink if self.stream and not hidden and not held else None,
-                                              cache=self._cache_hint())
+                    res = self._interruptible(ask, self.role, list(self.messages), tools=specs, give_up=over,
+                                              stream=sink if streams else None, cache=self._cache_hint())
+                except _Overtaken:
+                    sink.dead = True  # the call that was given up must not write into this one's answer
+                    sink = self._new_sink()
+                    continue
                 except AllProvidersFailed as e:
                     # If the remaining models' context is too small for the conversation: compact enough to fit that model and try once more.
                     room = fits_after_compact(e.errors)
@@ -1426,6 +1464,11 @@ class Agent:
         self.ui.stream_start()
         self.ui.stream_end(text, "")
         return text
+
+    def _new_sink(self) -> _Sink:
+        sink = _Sink(self.ui, self.cancel)
+        sink.early, sink.early_reset = self._early_start, self._early_clear
+        return sink
 
     def _ask_pilot(self, role: str, messages: list[dict[str, Any]], **kw: Any) -> ChatResult:
         """The live model's next step; the chat model's when it can't give one."""
@@ -1843,9 +1886,10 @@ class Agent:
         kill_foreground(self.ctx, skip=moved)
         abort_browser(self.ctx, "stop")  # a stuck browser call (only if one is running)
 
-    def _interruptible(self, fn, *args: Any, **kwargs: Any) -> Any:
+    def _interruptible(self, fn, *args: Any, give_up: Callable[[], bool] | None = None, **kwargs: Any) -> Any:
         """Run fn in a separate thread and check for a stop request while waiting for it to finish. If stopped,
-        raises Cancelled without waiting; the background call finishes on its own and its result is dropped."""
+        raises Cancelled without waiting; the background call finishes on its own and its result is dropped. The same
+        with _Overtaken once give_up() says so."""
         box: dict[str, Any] = {}
         done = threading.Event()
 
@@ -1861,6 +1905,8 @@ class Agent:
         while not done.wait(0.05):
             if self.cancel.is_set():
                 raise Cancelled
+            if give_up is not None and give_up():
+                raise _Overtaken
         if "err" in box:
             raise box["err"]
         return box["res"]

@@ -387,8 +387,14 @@ def first_step(chat: Any, text: str, step: dict[str, Any] | None = None) -> dict
     from alice.reflex import instant
     from alice.reflex.target import on_screen_request
     from alice.voice.live_command import _call
+    from alice.voice import clock
     from alice.voice.on_screen import plain_args, reflex_args
 
+    if step is None:
+        told = clock.answer(text)  # "saat kaç?": this computer knows, no model has to
+        if told:
+            instant.forget()
+            return {"role": "assistant", "content": told}
     tools = getattr(chat.agent, "tools", None) or {}
     if current_mode(chat.ctx) == "dry_run":
         return None  # a Preview's plan is the chat model's work

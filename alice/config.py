@@ -683,6 +683,7 @@ min_confidence = 0.55
 #   light : chat or a short question           -> "light" (if empty the fast chain), then the brain chain
 #   normal: everything else                     -> the brain chain
 # Without a TypeSafe key, when Jev fails or when a model is pinned from the menu, always the normal chain.
+# ALICE Live starts on "light" without waiting for Jev; strong work changes over as soon as Jev says so (#1583).
 [routing]
 enabled = true
 strong = ["cliproxy:claude-opus-5-5", "chatgpt:gpt-5.6-terra"]

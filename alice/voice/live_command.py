@@ -21,7 +21,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from alice.voice import on_screen
+from alice.voice import clock, on_screen
 from alice.voice.live import LiveError
 from alice.voice.live_chatgpt import RealtimeSession
 
@@ -158,12 +158,17 @@ class CommandSession(RealtimeSession):
             if closed and now - closed > self.DECIDE_WAIT:
                 raise LiveError("realtime did not decide in time")
             heard = " ".join(w for w in words.values() if w).strip()
-            if closed and heard and heard != looked and not waiting and not talking and not decided and self._can_click():
-                # The words alone may say it: a plain command, or a click on something in sight. Then nobody has to
-                # wait for the model's choice.
+            if closed and heard and heard != looked and not waiting and not talking and not decided:
+                # The words alone may say it: the time, a plain command, or a click on something in sight. Then nobody
+                # has to wait for the model's choice.
                 looked = heard
-                args = on_screen.plain_args(heard, getattr(self.agent, "ctx", None), self.cfg) or (
-                    on_screen.reflex_args(heard) if on_screen.on_screen_request(heard) else None)
+                out.text = clock.answer(heard)
+                if out.text:
+                    decided = now
+                args = None
+                if not out.text and self._can_click():
+                    args = on_screen.plain_args(heard, getattr(self.agent, "ctx", None), self.cfg) or (
+                        on_screen.reflex_args(heard) if on_screen.on_screen_request(heard) else None)
                 if args is not None:
                     out.call, decided = _call("reflex", args), now
             if decided and (not waiting or now - decided > self.WORDS_GRACE):
