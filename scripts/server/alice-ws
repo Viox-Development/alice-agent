@@ -281,11 +281,41 @@ busy_count() {  # workspaces other than $1 running commands
   echo "$n"
 }
 
+# The admission queue is first come, first served: each waiter takes a numbered ticket, and a free slot goes to the
+# oldest ticket. Waiters re-polled every 2 s and whoever looked first after a slot freed took it, so under load an old
+# command could wait until the caller's 30-minute limit while newer ones got in (#1284). A ticket names its waiter's
+# pid: one whose process is gone, or older than that limit, no longer holds the line. All of it under admit.lock.
+QUEUE_STALE=$((1800 + 60))  # s: alice/workspace.py QUEUE_MAX, with a margin
+take_ticket() {
+  local n=0 f=$run_dir/queue/.next t
+  [[ -r $f ]] && n=$(<"$f")
+  [[ $n =~ ^[0-9]+$ ]] || n=0
+  n=$((n + 1))
+  echo "$n" >"$f"
+  printf -v t '%012d.%d' "$n" "$$"
+  : >"$run_dir/queue/$t"
+  echo "$t"
+}
+queue_head() {  # the oldest ticket whose waiter is still there
+  local f name pid cutoff
+  cutoff=$(($(date +%s) - QUEUE_STALE))
+  for f in "$run_dir"/queue/[0-9]*; do
+    [[ -e $f ]] || continue
+    name=${f##*/}
+    pid=${name##*.}
+    if [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null && (($(mtime "$f") >= cutoff)); then
+      echo "$name"
+      return 0
+    fi
+    rm -f -- "$f"
+  done
+}
+
 ACTIVE_FD=
 admit() {
-  local acc=$1 g reason mem busy limit queued=0 t0=$SECONDS
+  local acc=$1 g reason mem busy limit queued=0 t0=$SECONDS ticket='' head
   limit=$(bytes "$pool_memory")
-  mkdir -p "$run_dir/active"
+  mkdir -p "$run_dir/active" "$run_dir/queue"
   while :; do
     exec {g}>"$run_dir/admit.lock"
     flock -x "$g"
@@ -293,16 +323,23 @@ admit() {
     mem=$(pool_mem)
     if ((mem > limit)); then
       reason="workspace memory $((mem / 1048576)) MB > $((limit / 1048576)) MB"
-    elif ! is_busy "$acc"; then
+    elif ! is_busy "$acc"; then  # a workspace already running a command takes no new slot: it never queues
       busy=$(busy_count "$acc")
-      if ((busy >= max_running)); then reason="$busy workspaces busy"; fi
+      if ((busy >= max_running)); then
+        reason="$busy workspaces busy"
+      else
+        head=$(queue_head)
+        if [[ -n $head && $head != "$ticket" ]]; then reason="$busy workspaces busy, earlier commands first"; fi
+      fi
     fi
     if [[ -z $reason ]]; then
+      [[ -z $ticket ]] || rm -f -- "$run_dir/queue/$ticket"
       exec {ACTIVE_FD}>"$run_dir/active/$acc.lock"
       flock -s "$ACTIVE_FD"
       exec {g}>&-
       break
     fi
+    if [[ -z $ticket ]]; then ticket=$(take_ticket); fi
     exec {g}>&-
     if ((!queued)); then
       echo "[alice-ws] queued (sırada): $reason" >&2
