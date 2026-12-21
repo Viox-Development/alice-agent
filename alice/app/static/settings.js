@@ -586,6 +586,12 @@ async function showSettings(tab) {
   const wasOpen = !layer.hidden && !layer.classList.contains("is-leaving");
   atStay(layer);
   if (!wasOpen) { SX.shown = ""; SX.index = null; }
+  if (!wasOpen) {  // what opens over Settings (below) would cover a window that opens now: it closes first
+    if (!$("#overlay").hidden) closeDialog();
+    closeMenu();
+    closeFind();
+    closePalette();
+  }
   // the window and the page's place in the list show at once; the page follows when its data has come
   sxNav(tab);
   if (!wasOpen) {

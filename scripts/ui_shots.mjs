@@ -225,6 +225,14 @@ async function settingsLayers() {
         if (await open(layer)) errors.push(`settings layers ${theme}: Escape left ${what} open`);
         await settingsStay(`Escape in ${what}`);
       }
+      // and Settings, opened while one of them is open, is not behind it
+      await page.evaluate(() => { closeSettingsWindow(); });
+      await page.waitForTimeout(400);
+      await page.keyboard.press("Control+k");
+      await page.waitForTimeout(200);
+      await page.keyboard.press("Control+,");
+      await page.waitForTimeout(400);
+      await check("Settings opened from the search", "#setDlg");
     } catch (e) { errors.push(`settings layers ${theme}: ${e.message.split("\n")[0]}`); }
   }
   await ctx.close();

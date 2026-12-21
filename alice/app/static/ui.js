@@ -1530,7 +1530,8 @@ document.addEventListener("keydown", (e) => {
   if (mod && e.shiftKey && e.key.toLowerCase() === "p") { e.preventDefault(); openPalette(); return; }
   if (mod && e.key.toLowerCase() === "j") { e.preventDefault(); togglePanel(); return; }
   if (mod && e.key.toLowerCase() === "o" && !e.shiftKey) { e.preventDefault(); toggleVerbose(); return; }
-  if (mod && e.key === ",") { e.preventDefault(); showSettings("general"); return; }
+  // not from under a dialog: opening Settings closes it, with what was typed in it
+  if (mod && e.key === ",") { e.preventDefault(); if ($("#overlay").hidden) showSettings("general"); return; }
   // The permission card is answered with 1-4; while typing a message the digits go into the text.
   const typing = (document.activeElement === input && input.value) ||
     (document.activeElement && document.activeElement !== input && /INPUT|TEXTAREA/.test(document.activeElement.tagName));
