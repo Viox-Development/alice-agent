@@ -164,4 +164,27 @@ public class UpdateFlowTest {
         assertEquals(UpdateFlow.Reason.NO_SUM, UpdateFlow.reason(new UpdateFlow.Failure(UpdateFlow.Reason.NO_SUM, "x")));
         assertEquals(UpdateFlow.Reason.OTHER, UpdateFlow.reason(new IllegalStateException("x")));
     }
+
+    @Test
+    public void aListedChecksumThatIsGoneIsNoChecksumNotNoRelease() throws Exception {
+        // #1284: the release lists ALICE.apk.sha256 but GitHub answers 404 for it
+        assertEquals("", UpdateFlow.optional(() -> {
+            throw new UpdateFlow.HttpError(404);
+        }));
+        assertEquals("text", UpdateFlow.optional(() -> "text"));
+        try {
+            UpdateFlow.optional(() -> {
+                throw new UpdateFlow.HttpError(503);
+            });
+            fail("only a 404 means the asset is gone");
+        } catch (UpdateFlow.HttpError e) {
+            assertEquals(503, e.code);
+        }
+        try {
+            UpdateFlow.expectedSha(UpdateFlow.sumOf(""), "", "");
+            fail("no checksum at all must not install");
+        } catch (UpdateFlow.Failure f) {
+            assertEquals(UpdateFlow.Reason.NO_SUM, f.reason);
+        }
+    }
 }
