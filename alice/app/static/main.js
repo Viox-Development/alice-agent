@@ -13,7 +13,9 @@ const handlers = {
   team_live: onTeamLive,
   project_note: onProjectNote,
   subagent: onSubagentEvent,
-  user: (ev) => addUser(ev.text, ev.mi, ev.images),
+  user: (ev) => { addUser(ev.text, ev.mi, ev.images); if (ev.rid) wvMarkReceipt(ev.rid, ev.receipt, ev.text); },
+  // a message sent while ALICE works: queued, delivered, read or not delivered (#1397)
+  receipt: (ev) => wvMarkReceipt(ev.mid, ev.state),
   report: (ev) => addReport(ev),
   btw: (ev) => addBtw(ev),
   // a message written while ALICE works is answered at once; the work goes on

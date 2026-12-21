@@ -97,6 +97,11 @@ or the voiceprint can't be put back, so Settings asks first.
 - **Editing a message:** press Edit under a message you sent, or double-click it. The message turns back
   into an input box; Enter or Send rewinds the conversation to before that message and sends the new text. If ALICE
   is working, it is stopped first. Changes made by the file tools after that message are undone. Esc cancels.
+- A message you send while ALICE works, in a chat or to a task, shows its state under it, on the computer and the
+  phone: **Queued** while it waits for the running step, **Delivered** once it is in the conversation the model is
+  sent, **Read** once a model answer that included it has come back, and **Not delivered: the work stopped first** when
+  the work stopped before taking it in. Read means the model has seen it, not that it has done what it says. A page
+  opened later shows the same states; a message resent by the phone after a lost connection is not added twice.
 - File edits open as colored diffs with line numbers. Commands are shown in a terminal view with their exit code.
 - Code blocks are syntax highlighted (Python, JS/TS, PowerShell, bash, JSON, CSS, Lua, SQL, the C family...).
 - When ALICE keeps a plan, the task list is drawn with a progress bar, and the current task sits above the input box

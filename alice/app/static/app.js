@@ -1326,7 +1326,10 @@ function renderHistory(items) {
   const start = historyStart(HIST.items, HIST.shown);
   if (start > 0) add(earlierButton(start), true);
   for (const it of HIST.items.slice(start)) {
-    if (it.type === "user") { const row = addUser(it.text, it.mi); remember(it.text); if (it.reactions) showReactions(row, it.reactions); }
+    if (it.type === "user") {
+      const row = addUser(it.text, it.mi); remember(it.text); if (it.reactions) showReactions(row, it.reactions);
+      if (it.rids && typeof wvMarkReceipt === "function") wvMarkReceipt(it.rids, it.receipt, it.text);
+    }
     else if (it.type === "report") addReport(it);
     else if (it.type === "assistant") addAiStatic(it.text, it);
     else if (it.type === "info") addNote(it.text);

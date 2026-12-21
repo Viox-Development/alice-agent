@@ -446,3 +446,13 @@ python -m pytest -q -n auto
 
 ALICE is licensed under the [GNU Affero General Public License v3.0](LICENSE). Contributions are accepted under
 the [Contributor License Agreement](CLA.md).
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=viox-development%2Falice-agent&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=viox-development/alice-agent&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=viox-development/alice-agent&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=viox-development/alice-agent&type=date&legend=top-left" />
+ </picture>
+</a>

@@ -149,4 +149,5 @@ def test_the_phone_client_and_files_still_reach_send(sends):
     r = client.post("/api/send", json={"text": "özetle", "files": files, "client_message_id": MID},
                     headers={"X-Alice-Client": "phone"})
     assert r.json()["ok"]
-    assert calls == [("özetle", [], "", {"files": files, "client": "phone"})]
+    # the message's id goes along too: it is the id of its receipt when the chat is working (#1397)
+    assert calls == [("özetle", [], "", {"files": files, "client": "phone", "mid": MID})]
