@@ -36,8 +36,11 @@ const OFF = {
 
 const live = {
   mode: "drive", allowed: { drive: true, guide: true, dry_run: true, background: false },
-  phase: "idle", busy: false, session: "", taken: false, paused: false, keepFocus: false,
+  // session: ALICE Live's own chat (alice-live, #1546); the bar sends there and draws only its events (#1547)
+  phase: "idle", busy: false, session: "alice-live", taken: false, paused: false, keepFocus: false,
   steps: [], reply: "", replyErr: false, ask: null, choice: null, plan: null, cardHidden: false, listening: false,
+  // the conversation so far (#1561): [{you, alice, steps}], read from Live's own chat when the history is open
+  histOpen: false, history: [],
 };
 
 /* ------------------------------------------------------------------ talking to ALICE */
@@ -79,6 +82,7 @@ function statusText() {
 }
 
 function cardTitle() {
+  if (live.histOpen && live.phase === "idle") return _("Conversation");
   if (live.phase === "taken") return live.paused ? _("Paused") : _("Stopped");
   if (live.phase === "asking") return _("ALICE needs you");
   if (live.phase === "preview") return _("The plan");
@@ -128,6 +132,37 @@ function drawSteps() {
   });
 }
 
+// the turns shown under "Conversation": the one the card shows now is drawn below them, not twice
+function shownHistory() {
+  const current = live.busy || live.steps.length || live.reply;
+  return current ? live.history.slice(0, -1) : live.history;
+}
+
+function drawHistory() {
+  const box = $("#hist"), list = $("#histList");
+  box.hidden = !live.histOpen;
+  $("#histBtn").setAttribute("aria-pressed", String(live.histOpen));
+  $("#histNew").hidden = !live.histOpen;
+  $("#histNew").disabled = live.busy;
+  if (!live.histOpen) return;
+  const turns = shownHistory();
+  box.classList.toggle("has-now", Boolean(live.busy || live.steps.length || live.reply || live.ask || live.choice
+    || live.taken || live.plan));
+  $("#histEmpty").hidden = turns.length > 0;
+  list.replaceChildren();
+  for (const t of turns) {
+    const li = el("li", "lv-turn");
+    li.append(el("p", "lv-turn-you", t.you));
+    if (t.alice) {
+      const a = el("div", "lv-turn-alice");
+      a.innerHTML = md(t.alice);
+      li.append(a);
+    }
+    if (t.steps) li.append(el("small", "lv-turn-n", t.steps === 1 ? _("1 step") : _("{n} steps", { n: t.steps })));
+    list.append(li);
+  }
+}
+
 function draw() {
   const m = MODES[live.mode] || MODES.drive;
   root.dataset.mode = live.mode;
@@ -161,6 +196,7 @@ function draw() {
     });
   }
   drawSteps();
+  drawHistory();
   replyEl.hidden = !live.reply;
   replyEl.classList.toggle("is-err", live.replyErr);
   if (live.reply) replyEl.innerHTML = live.replyErr ? "" : md(live.reply);
@@ -171,7 +207,7 @@ function draw() {
   const n = live.steps.length;
   chip.hidden = !n;
   chip.textContent = n === 1 ? _("1 step") : _("{n} steps", { n });
-  const has = Boolean(live.taken || live.ask || live.choice || n || live.reply || live.plan);
+  const has = Boolean(live.taken || live.ask || live.choice || n || live.reply || live.plan || live.histOpen);
   // a question never hides: it waits on the user
   card.hidden = !has || (live.cardHidden && !live.ask && !live.choice);
   fitWindow();
@@ -207,6 +243,39 @@ function shapeWindow() {
 }
 window.addEventListener("resize", () => requestAnimationFrame(shapeWindow));
 
+/* ------------------------------------------------------------------ the conversation (#1561) */
+async function loadHistory() {
+  const items = await api("/api/history?brief=1&sid=" + encodeURIComponent(live.session));
+  const turns = [];
+  let cur = null;
+  for (const it of Array.isArray(items) ? items : []) {
+    if (it.type === "user") { cur = { you: String(it.text || ""), alice: "", steps: 0 }; turns.push(cur); }
+    else if (!cur) continue;
+    else if (it.type === "assistant" && it.text) cur.alice = String(it.text);  // her last line of the turn
+    else if (it.type === "tool") cur.steps += 1;
+  }
+  live.history = turns.slice(-20);
+  draw();
+  if (live.histOpen) requestAnimationFrame(() => { card.scrollTop = card.scrollHeight; });
+}
+
+function toggleHistory(open) {
+  live.histOpen = open ?? !live.histOpen;
+  if (live.histOpen) { live.cardHidden = false; loadHistory(); }
+  draw();
+}
+
+async function newConversation() {
+  if (live.busy) return;
+  const r = await api("/api/clear", { sid: live.session });
+  if (r && r.ok === false) { showError(r.error || _("could not start over")); return; }
+  newTurn();
+  live.phase = "idle";
+  live.history = [];
+  draw();
+  q.focus();
+}
+
 /* ------------------------------------------------------------------ the mode */
 function openMenu(open) {
   menu.hidden = !open;
@@ -226,6 +295,7 @@ async function chooseMode(key) {
 
 function applyState(s) {
   if (!s || typeof s !== "object") return;
+  if (s.sid) live.session = s.sid;
   if (s.mode && MODES[s.mode]) live.mode = s.mode;
   if (s.allowed) live.allowed = Object.assign({}, live.allowed, s.allowed);
   if (typeof s.keep_focus === "boolean") live.keepFocus = s.keep_focus;
@@ -265,6 +335,7 @@ function setBusy(on) {
     // the step ALICE was on when she stopped: finished, or (after a takeover) left where she stopped
     for (const s of live.steps) if (s.state === "now") s.state = live.taken ? "stop" : "done";
     if (!live.taken && live.phase !== "preview") live.phase = (live.steps.length || live.reply) ? "done" : "idle";
+    if (live.histOpen) loadHistory();
   }
   draw();
 }
@@ -290,9 +361,7 @@ async function send(text) {
   if (!text) return;
   openMenu(false);
   if (!live.busy) newTurn();
-  const st = await api("/api/state");
-  if (st && st.session) live.session = st.session;
-  const r = await api("/api/send", { text });
+  const r = await api("/api/send", { text, sid: live.session });
   if (!r.ok) { showError(r.error || _("could not send")); return; }
   q.value = "";
   // Settings > Computer control > Keep the keyboard in the bar: off, the keyboard goes back to the window you were in
@@ -303,7 +372,7 @@ async function send(text) {
 async function stop() {
   live.ask = null;
   live.choice = null;
-  await api("/api/stop", {});
+  await api("/api/stop", { sid: live.session });
   draw();
 }
 
@@ -330,7 +399,6 @@ function answer(id, ans) {
 }
 
 const handlers = {
-  status: (ev) => { if (ev.session) live.session = ev.session; },
   live: (ev) => applyState(ev),
   user: () => { if (!live.busy) newTurn(); live.phase = "thinking"; draw(); },
   busy: (ev) => setBusy(Boolean(ev.value)),
@@ -392,7 +460,9 @@ function connect() {
   es.onmessage = (m) => {
     let ev;
     try { ev = JSON.parse(m.data); } catch { return; }
-    if (ev.sid && live.session && ev.sid !== live.session) return;  // another chat's events (the phone, background)
+    // only Live's own chat (#1547): the chat in front, the phone's and background work never show here; "live" (the
+    // mode, a takeover) is the bar's own
+    if (ev.type !== "live" && ev.sid !== live.session) return;
     if (handlers[ev.type]) handlers[ev.type](ev);
   };
 }
@@ -458,7 +528,9 @@ $("#close").addEventListener("click", () => {
   const api = window.pywebview && window.pywebview.api;
   if (api && api.hide) api.hide(); else window.close();
 });
-$("#cardHide").addEventListener("click", () => { live.cardHidden = true; draw(); });
+$("#cardHide").addEventListener("click", () => { live.cardHidden = true; live.histOpen = false; draw(); });
+$("#histBtn").addEventListener("click", () => toggleHistory());
+$("#histNew").addEventListener("click", newConversation);
 $("#askYes").addEventListener("click", () => live.ask && answer(live.ask.id, "y"));
 $("#askNo").addEventListener("click", () => live.ask && answer(live.ask.id, "n"));
 $("#planYes").addEventListener("click", () => { const p = live.plan; live.plan = null; if (p) send(p.run); });
@@ -495,8 +567,7 @@ window.addEventListener("pywebviewready", fitWindow);
   if (window.i18nApply) i18nApply();
   draw();
   connect();
-  const [st, ls] = await Promise.all([api("/api/state"), api("/api/live/state")]);
-  if (st && st.session) live.session = st.session;
+  const ls = await api("/api/live/state");
   applyState(ls);
   if (ls && ls.busy) setBusy(true);
   q.focus();

@@ -1,7 +1,7 @@
 # ALICE Live
 
 Checked against `alice/app/live.py`, `alice/app/static/live.html`, `live.css`, `live.js` and the `[live]` defaults in
-`alice/config.py` (#1538).
+`alice/config.py` (#1538, #1546).
 
 ALICE Live is a small bar that stays on top of every window at the bottom of the screen while ALICE uses the computer.
 Open it with **Ctrl+Alt+Space** (whatever program you are in), or the pointer button next to Settings at the bottom of
@@ -28,15 +28,24 @@ tag, glides to where she clicks; the light turns green while you have control an
 Guide's circles and arrows are drawn in Guide's aqua. (This needs the HUD, `[hud] enabled`.)
 
 **On the phone:** the Computer screen starts with an ALICE Live card. It shows what ALICE is doing on the computer,
-with a Stop button while she works; when she is free, pick how she should work and tell her what to do there.
+with a Stop button while she works; when she is free, pick how she should work and tell her what to do there. It
+talks to the same Live chat as the bar.
 
 **Settings → ALICE → Computer control:** the shortcut, whether the keyboard stays in the bar after you send (off by
 default: it goes back to the window you were in, where ALICE works), your own instructions for how ALICE should use
-your computer (she reads them in every chat), what a takeover does (pause or stop) and how long ALICE waits after you
+your computer (she reads them in Live and in every chat), what a takeover does (pause or stop) and how long ALICE waits after you
 let go.
 
-The mode belongs to the chat in front in the ALICE window, so a chat you open elsewhere keeps its own. The shortcut is
-in the `[live]` section (`hotkey`); it works wherever the quick bar's shortcuts work (see [Quick bar](quick-bar.md)).
+**Its own conversation:** what you tell the bar runs in ALICE Live's own chat, never in the chat that is open in the
+ALICE window, and the bar shows only that conversation, not what you type elsewhere. It is not in the chat list. The
+clock button in the bar opens it in the card: what you asked and ALICE's answers, oldest first. The pen button there
+starts it over (its history goes; the mode stays). Live's chat uses a short system prompt and only the tools a spoken
+command needs (opening apps and sites, the browser, on-screen work, a web search); ALICE opens any other tool by name
+when a request needs it.
+
+The mode belongs to Live's chat and is kept for the next start; a chat in the ALICE window keeps its own. The shortcut
+is in the `[live]` section (`hotkey`); it works wherever the quick bar's shortcuts work (see
+[Quick bar](quick-bar.md)).
 
 On Windows and macOS the bar is its own small window without a frame (it needs the app extra's pywebview); elsewhere
 it opens as an app window of Edge or Chrome.

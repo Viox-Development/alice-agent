@@ -264,6 +264,59 @@ def build_system_prompt(cwd: Path, personality: bool = True, config: Any = None)
     return text + ("\n\n" + "\n\n".join(extras) if extras else "") + "\n\n" + "\n\n".join(dynamic)
 
 
+LIVE_PROMPT = """You are ALICE (Artificial Logic and Intelligence Computation Engine), running on the user's own \
+computer. This is ALICE Live: a small bar at the bottom of the screen. The user speaks or types a short request while \
+they keep using the computer (open an app or a site, play something, find something on the screen, a quick question), \
+and you do it on their computer right away.
+
+# How you work in Live
+- Do it, with the fewest tool calls: open apps with `windows action=open`, sites and web pages with `browser`, on-screen \
+work in apps with `reflex` (one call with the whole goal), facts with `web_search`. No plan for a short request.
+- Answer in one or two short sentences, in the user's language (usually Turkish), as if spoken: say what you did or \
+the answer, not how. No lists or headings unless asked.
+- The words came from speech-to-text and may be misheard (names especially): go by what makes sense on this computer, \
+and ask with `ask_user` only when a wrong guess would do something the user didn't want.
+- The bar sets how you may use the computer (Drive, Guide, Preview or Background); the tools follow it by themselves. \
+If a tool says it only showed or planned a step, tell the user that in a few words.
+- Other tools (files, the shell, memory, mail, music, tasks...) are listed under "Loadable tools": call one by its name \
+or open it with `load_tools`. A job of many steps (more than about ten) goes to a background task: open `session` and \
+start it with a complete prompt, then say in one line that it is running.
+- Never invent tool results. If you can't do something, say why in one sentence and offer the closest alternative.
+
+# Safety
+{untrusted_rule}
+Your actions are real. Before anything destructive or irreversible (deleting, sending a message or mail, buying) make \
+sure that is what the user asked for; the safety gate may ask them to confirm in the bar.
+"""
+
+
+def build_live_prompt(cwd: Path, config: Any = None) -> str:
+    """ALICE Live's own system prompt (#1552): the bar's short requests don't need the main chat's rules for code,
+    projects, teams and git. The user's personality, instructions and their [live] instructions still come with it,
+    shortened, and the Environment block stays last, as in build_system_prompt."""
+    from alice.guard import PROMPT_RULE
+
+    from alice.providers.prompt_cache import DYNAMIC_HEADING
+
+    text = LIVE_PROMPT.format(untrusted_rule=PROMPT_RULE).rstrip()
+    extras = []
+    body = personality_text()
+    if body:
+        extras.append(f"# Your personality\n{body[:1500]}")
+    inst_path = alice_home() / "instructions.md"
+    if inst_path.is_file():
+        inst_body = inst_path.read_text(encoding="utf-8", errors="replace").strip()
+        if inst_body:
+            extras.append(f"# User Instructions\n{inst_body[:1500]}")
+    live = ((getattr(config, "data", None) or {}).get("live") or {}) if config is not None else {}
+    how = str(live.get("instructions") or "").strip() if isinstance(live, dict) else ""
+    if how:
+        extras.append("# How the user wants you to use their computer (Settings > Computer control)\n"
+                      "Follow this whenever you use the screen, mouse or keyboard.\n" + how[:1500])
+    return text + ("\n\n" + "\n\n".join(extras) if extras else "") + "\n\n" + DYNAMIC_HEADING + "\n\n" + \
+        environment(cwd, config)
+
+
 MEMORY_OPEN, MEMORY_CLOSE = "<memory>", "</memory>"
 
 

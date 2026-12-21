@@ -407,7 +407,16 @@ const LIVE_SCENES = {
     ["end", "t2"], ["reply", "Your three newest downloads are **report.pdf**, **photo.jpg** and **setup.exe**."], ["busy", false]],
   background: [["mode", "background"], ["user"], ["busy", true], ["tool", "t1", "Renaming 24 photos in Pictures\\Trip"]],
   listening: [["listen"]],
+  // #1561: the conversation, alone and over a turn that is working
+  history: [["hist"]],
+  "history-working": [["hist", 2], ["user"], ["busy", true], ["tool", "t1", "Opened YouTube"], ["end", "t1"],
+    ["tool", "t2", "Searching for \"OpenAI GPT Astra\""]],
 };
+const LIVE_HISTORY = [
+  { you: "open Spotify and play my liked songs", alice: "Spotify is open and **Liked Songs** is playing.", steps: 2 },
+  { you: "turn the volume down a bit", alice: "Done, the volume is at 30%.", steps: 1 },
+  { you: "what's the weather tomorrow?", alice: "Tomorrow in Ankara: 4°C, cloudy, light snow in the evening.", steps: 1 },
+];
 async function liveShots() {
   const ctx = await browser.newContext({ viewport: { width: 640, height: 460 }, deviceScaleFactor: 1.5, reducedMotion: "reduce", bypassCSP: true });
   const page = await ctx.newPage();
@@ -430,14 +439,14 @@ async function liveShots() {
     const tag = lang === "en" ? theme : `${lang}-${theme}`;
     for (const [name, steps] of Object.entries(LIVE_SCENES)) {
       try {
-        await page.evaluate(([th, steps]) => {
+        await page.evaluate(([th, steps, hist]) => {
           // a stand-in desktop behind the transparent window: a wallpaper and a window, to see the bar over them
           document.documentElement.style.background = th === "dark"
             ? "radial-gradient(60% 80% at 20% 10%, #3b4a6b, transparent), linear-gradient(160deg, #1c2233, #2d2238 60%, #3a2b26)"
             : "radial-gradient(60% 80% at 20% 10%, #b9cdf0, transparent), linear-gradient(160deg, #d9e4f5, #ecd9e6 60%, #f4e1cf)";
           const { handlers: h, live: L, draw } = window.LIVE;
           Object.assign(L, { mode: "drive", phase: "idle", busy: false, taken: false, paused: false, steps: [], reply: "", replyErr: false,
-            ask: null, choice: null, plan: null, cardHidden: false, listening: false,
+            ask: null, choice: null, plan: null, cardHidden: false, listening: false, histOpen: false, history: [],
             allowed: { drive: true, guide: true, dry_run: true, background: true } });
           document.getElementById("menu").hidden = true;
           document.documentElement.style.removeProperty("--lv-level");
@@ -453,11 +462,12 @@ async function liveShots() {
             else if (k === "paused") { L.taken = true; L.paused = true; L.phase = "taken"; }
             else if (k === "plan") h.tool_end({ id: "t1", name: "reflex", card: { kind: "next_step", recap: "Preview, nothing was done:\n" + a.split("\n").map((l, i) => `${i + 1}. ${l}`).join("\n"), options: ["Run live", "Cancel"] } });
             else if (k === "reply") h.stream_end({ text: a });
+            else if (k === "hist") { L.histOpen = true; L.history = hist.slice(0, a || hist.length); }
             else if (k === "listen") { L.listening = true; L.phase = "listening"; document.getElementById("live").style.setProperty("--lv-level", "0.6"); }
             draw();
           }
           draw();
-        }, [theme, steps]);
+        }, [theme, steps, LIVE_HISTORY]);
         await page.waitForTimeout(350);
         await page.screenshot({ path: join(out, `live-${tag}-${name}.jpg`), type: "jpeg", quality: 82 });
       } catch (e) { errors.push(`live ${tag} ${name}: ${e.message}`); }

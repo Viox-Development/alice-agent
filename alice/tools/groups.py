@@ -37,6 +37,13 @@ PRELOAD = frozenset({"windows", "browser", "reflex", "file_ops", "todo_write", "
 # for, so only the planning and reaction tools come preloaded there (keeps coding requests small).
 PRELOAD_CODE = frozenset({"todo_write", "react"})
 
+# ALICE Live (#1552): a spoken or typed command from the bar ("open YouTube", "turn the volume down", "what's on my
+# screen") needs a handful of tools, not the main chat's whole core. Live's own chat sends these with full (lean)
+# definitions; every other tool, the file and shell tools of CORE included, is listed by name and opens with load_tools
+# or by calling it, as the loadable groups do in the main chat.
+LIVE_CORE = frozenset({"load_tools", "ask_user", "web_search"})
+LIVE_PRELOAD = frozenset({"windows", "browser", "reflex"})
+
 
 def preload_set(setting: Any, project: bool = False) -> frozenset[str]:
     """The tools [agent] preload_tools asks for: true/missing = PRELOAD (PRELOAD_CODE in a code project),
@@ -354,30 +361,40 @@ def select_groups(text: str, *, cwd=None, mode: str = "", tool_names=()) -> set[
     return out
 
 
-def visible_tools(tools: dict[str, Tool], enabled: set[str], preload: frozenset[str] = frozenset()) -> list[Tool]:
-    """Core tools + preloaded tools + open groups + tools that belong to no group (MCP etc.)."""
+def visible_tools(tools: dict[str, Tool], enabled: set[str], preload: frozenset[str] = frozenset(),
+                  core: frozenset[str] | set[str] | None = None) -> list[Tool]:
+    """Core tools + preloaded tools + open groups + tools that belong to no group (MCP etc.). core: the tools sent
+    always in place of CORE (ALICE Live's LIVE_CORE); the CORE tools left out of it are sent once opened, by name."""
     out = []
-    always = CORE | preload | plugins.always_tools()
+    base = CORE if core is None else core
+    always = set(base) | preload | plugins.always_tools()
     for name, t in tools.items():
         g = group_of(name)
-        if name in always or g is None or g in enabled or name in enabled:
+        hidden_core = core is not None and name in CORE and name not in base
+        if name in always or g in enabled or name in enabled or (g is None and not hidden_core):
             out.append(t)
     return out
 
 
-def catalog(tools: dict[str, Tool], preload: frozenset[str] = frozenset()) -> str:
-    """Short system-prompt list: names (with groups) of tools whose definitions are not sent on each request."""
-    always = CORE | preload | plugins.always_tools()
+def catalog(tools: dict[str, Tool], preload: frozenset[str] = frozenset(),
+            core: frozenset[str] | set[str] | None = None) -> str:
+    """Short system-prompt list: names (with groups) of tools whose definitions are not sent on each request. With
+    core (ALICE Live), the CORE tools left out of it are listed too, as the group "core"."""
+    base = CORE if core is None else core
+    always = set(base) | preload | plugins.always_tools()
     by_group: dict[str, list[str]] = {}
     for name in tools:
         g = group_of(name)
+        if g is None and core is not None and name in CORE and name not in base:
+            g = "core"
         if name not in always and g is not None:
             by_group.setdefault(g, []).append(name)
     groups = all_groups()
     lines = []
     for g, names in by_group.items():
-        desc = groups[g][1] if g in groups else ""
-        shown = sorted(names)[:8] + (["…"] if len(names) > 8 else [])
+        desc = groups[g][1] if g in groups else ("files, the shell, memory and tasks; open one by its name"
+                                                  if g == "core" else "")
+        shown = sorted(names) if g == "core" else sorted(names)[:8] + (["…"] if len(names) > 8 else [])
         lines.append(f"- {g} ({', '.join(shown)}): {_clip(desc, 90)}" if desc else f"- {g} ({', '.join(shown)})")
     if not lines:
         return ""
@@ -415,8 +432,11 @@ class LoadTools(Tool):
             groups = [g.strip() for g in groups.split(",")]
         servers = mcp_servers(ctx.state.get("tool_names", ()))
         groups_ = all_groups()
-        known = set(groups_) | {"mcp:" + s for s in servers}
+        # A core tool by its name, or "core" for all of them: ALICE Live sends only a few of them (#1552).
+        known = set(groups_) | {"mcp:" + s for s in servers} | set(CORE) | {"core"}
         groups = [self._resolve(g, known, servers) for g in groups]
+        if "core" in groups:
+            groups = [g for g in groups if g != "core"] + sorted(CORE)
         if any(str(g).strip().lower() in ("all", "*", "hepsi") for g in groups):
             # Opening every group made the tool list several times bigger, bloated the prompt and rewrote the cache
             # from scratch. Let it pick the group it needs.
@@ -430,7 +450,7 @@ class LoadTools(Tool):
         enabled: set[str] = ctx.state.setdefault("tool_groups", set())
         enabled |= wanted
         names = sorted(n for g in wanted if g in groups_ for n in groups_[g][0])
-        names += sorted(g for g in wanted if g.startswith("mcp:"))
+        names += sorted(g for g in wanted if g.startswith("mcp:") or g in CORE)
         text = f"opened: {', '.join(names)}"
         agent = ctx.state.get("agent")
         deferred = agent.deferred_tools() if agent is not None and hasattr(agent, "deferred_tools") else set()

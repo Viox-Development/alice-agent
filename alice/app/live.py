@@ -12,9 +12,11 @@ The four modes are the execution modes of `alice.modes.policy` (#1366, #1374, #1
 - ``dry_run`` (Preview): ALICE plans and shows the steps; nothing runs until the user presses Run live;
 - ``background``: ALICE works without taking the screen, the pointer or the focus (#1511); the bar only shows status.
 
-The mode is the front chat's (``ctx.state["execution_mode"]``), so what the bar sends runs under it and a chat the
-user opens elsewhere keeps its own. The page is static/live.html; it reads the same event stream as the other screens
-and asks `live_state` for what the stream doesn't carry (the mode, what is allowed, a takeover).
+What the bar sends runs in ALICE Live's own chat (``sess.LIVE_SID``, `AppState.live_chat`, #1546), never in the
+chat in front: it has its own small system prompt and tools (#1552), its mode (``ctx.state["execution_mode"]``) is
+its own and kept for the next start, and the bar draws only that chat's events (#1547). The page is static/live.html;
+it reads the same event stream as the other screens and asks `live_state` for what the stream doesn't carry (the
+mode, what is allowed, a takeover).
 
 The window: on Windows and macOS a frameless pywebview window that stays on top (`python -m alice.app.live URL`, its
 own process, so it never shares a GUI loop with the main window); on Windows its shape follows the capsule and the card
@@ -47,12 +49,29 @@ def hotkey(cfg: Any) -> str:
     return value or DEFAULT_HOTKEY
 
 
+def _live_chat(state: Any, make: bool = False) -> Any:
+    """Live's own chat: opened (made) only when asked to, so a page that only reads the state doesn't start it."""
+    if make:
+        return state.live_chat()
+    return getattr(state, "live", None)
+
+
+def _mode(state: Any, chat: Any) -> str:
+    from alice import session as sess
+    from alice.modes.policy import DEFAULT_MODE, MODES, current_mode
+
+    if chat is not None:
+        return current_mode(chat.ctx)
+    saved = str((sess.load_meta().get(sess.LIVE_SID) or {}).get("live_mode") or "")
+    return saved if saved in MODES else DEFAULT_MODE
+
+
 def live_state(state: Any) -> dict[str, Any]:
-    """What the bar shows besides the event stream: the front chat's mode, which modes may be chosen now, and whether
-    the user has taken the mouse and keyboard back (#1375)."""
+    """What the bar shows besides the event stream: Live's own chat (its id, mode and whether it works), which modes
+    may be chosen now, and whether the user has taken the mouse and keyboard back (#1375)."""
     from alice import feature_flags
+    from alice import session as sess
     from alice.modes import drive
-    from alice.modes.policy import current_mode
 
     cfg = getattr(state, "cfg", None)
     mon = drive.monitor
@@ -60,17 +79,19 @@ def live_state(state: Any) -> dict[str, Any]:
         background = feature_flags.enabled("background_mode", cfg)
     except Exception:  # noqa: BLE001 - an unreadable config: Background stays off, as by default
         background = False
+    chat = _live_chat(state)
     return {
-        "mode": current_mode(state.ctx),
+        "sid": sess.LIVE_SID,
+        "mode": _mode(state, chat),
         "allowed": {"drive": drive.drive_allowed(cfg), "guide": True, "dry_run": True, "background": background},
         "taken": bool(mon.taken),
         "paused": bool(mon.paused),  # she waits for the user to let go and goes on (on_takeover = "pause")
         "why": mon.why,
-        "busy": bool(state.agent.busy or getattr(state, "_queued", False)),
+        "busy": bool(chat is not None and chat.busy),
         "hotkey": hotkey(cfg),
         "keep_focus": keep_focus(cfg),
-        # the step the front chat is on (the phone shows it; the bar reads the event stream itself)
-        "step": _step(state),
+        # the step Live's chat is on (the phone shows it; the bar reads the event stream itself)
+        "step": _step(chat),
     }
 
 
@@ -82,12 +103,14 @@ def keep_focus(cfg: Any) -> bool:
     return value is True or str(value).strip().lower() in ("1", "true", "yes", "on")
 
 
-def _step(state: Any) -> str:
-    try:
-        act = state.ui.activity or {}
-    except Exception:  # noqa: BLE001 - no front chat yet
+def _step(chat: Any) -> str:
+    if chat is None:
         return ""
-    return str(act.get("text") or "")[:160] if act.get("kind") == "tool" and state.agent.busy else ""
+    try:
+        act = chat.ui.activity or {}
+    except Exception:  # noqa: BLE001 - a chat still being made
+        return ""
+    return str(act.get("text") or "")[:160] if act.get("kind") == "tool" and chat.agent.busy else ""
 
 
 class LiveModeError(ValueError):
@@ -99,8 +122,9 @@ class LiveModeError(ValueError):
 
 
 def set_live_mode(state: Any, mode: str) -> dict[str, Any]:
-    """Switch the front chat to `mode`. Drive needs [drive] allow_drive_mode, Background the background_mode switch
-    (Settings > Computer control): a mode that is off is refused, never switched to silently."""
+    """Switch Live's own chat to `mode` (kept for the next start). Drive needs [drive] allow_drive_mode, Background the
+    background_mode switch (Settings > Computer control): a mode that is off is refused, never switched to silently."""
+    from alice import session as sess
     from alice.modes.policy import set_mode
 
     mode = str(mode or "").strip().lower().replace("-", "_")
@@ -109,7 +133,8 @@ def set_live_mode(state: Any, mode: str) -> dict[str, Any]:
     allowed = live_state(state)["allowed"]
     if not allowed[mode]:
         raise LiveModeError("drive_off" if mode == "drive" else "background_off")
-    set_mode(state.ctx, mode)
+    set_mode(_live_chat(state, make=True).ctx, mode)
+    sess.set_meta(sess.LIVE_SID, live_mode=mode)
     snap = live_state(state)
     state.bus.publish({"type": "live", **snap})
     return snap

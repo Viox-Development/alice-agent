@@ -434,6 +434,9 @@ class Agent:
         self.decider = decider
         self.is_child = is_child
         self.role = "brain"  # the voice assistant uses "voice": models whose first word arrives fastest
+        # "live": ALICE Live's own chat (#1552): a small core of tools (groups.LIVE_CORE, LIVE_PRELOAD) with short
+        # definitions, so a spoken command doesn't carry the main chat's whole tool list.
+        self.profile = ""
         self.messages: list[dict[str, Any]] = [{"role": "system",
                                                 "content": system_prompt or build_system_prompt(ctx.cwd, config=config)}]
         a = config.agent
@@ -539,7 +542,10 @@ class Agent:
         Subagents, project agents and voice keep the small core: they have their own tools and a tighter budget."""
         if self.is_child or self.role == "voice":
             return frozenset()
-        from alice.tools.groups import is_project, preload_set
+        from alice.tools.groups import LIVE_PRELOAD, is_project, preload_set
+
+        if self.profile == "live":
+            return LIVE_PRELOAD
 
         cwd = str(self.ctx.cwd)
         cached = self.__dict__.get("_preload_project")
@@ -547,6 +553,14 @@ class Agent:
             cached = (cwd, is_project(cwd))
             self.__dict__["_preload_project"] = cached
         return preload_set(self.config.agent.get("preload_tools", True), project=cached[1])
+
+    def _core(self) -> frozenset[str] | None:
+        """The tools always sent in place of groups.CORE: Live's small core (#1552), else None (CORE)."""
+        if self.profile != "live":
+            return None
+        from alice.tools.groups import LIVE_CORE
+
+        return LIVE_CORE
 
     def tool_specs(self) -> list[dict[str, Any]]:
         """Tools sent to the model: core tools + groups opened in this session (see tools/groups.py), less the ones
@@ -556,7 +570,8 @@ class Agent:
             return [t.spec() for t in self.tools.values() if not tool_is_off(t.name, off)]
         from alice.tools.groups import visible_tools
 
-        tools = visible_tools(self.tools, self.ctx.state.setdefault("tool_groups", set()), self.preloaded())
+        tools = visible_tools(self.tools, self.ctx.state.setdefault("tool_groups", set()), self.preloaded(),
+                              core=self._core())
         tools = [t for t in tools if not tool_is_off(t.name, off)]
         if self.role == "voice":  # a spoken conversation has no use for a script, and its definition is a long one
             tools = [t for t in tools if t.name != "workflow"]
@@ -653,7 +668,8 @@ class Agent:
         no longer has to spend a turn on load_tools first."""
         from alice.tools.groups import CORE, group_of
 
-        if name in CORE or name in self.preloaded():
+        core = self._core()
+        if name in (CORE if core is None else core) or name in self.preloaded():
             return  # a preloaded tool is already sent: calling it must not open its whole group
         enabled: set[str] = self.ctx.state.setdefault("tool_groups", set())
         g = group_of(name)
@@ -849,7 +865,7 @@ class Agent:
         system = self.messages[0]["content"]
         if _CATALOG_RX.search(system) and self._defer_new_tools():
             return  # the system prompt is cached: the list (e.g. a newly connected MCP server) is updated once the cache goes cold
-        text = catalog(self.tools, self.preloaded())
+        text = catalog(self.tools, self.preloaded(), core=self._core())
         body = _CATALOG_RX.sub("", system)
         new = body + ("\n\n" + text if text else "")
         if new != system:
@@ -2660,7 +2676,7 @@ class Agent:
 
     def _specs(self) -> list[dict[str, Any]]:
         specs = self.tool_specs()
-        return lean_specs(specs) if getattr(self, "_lean", False) else specs
+        return lean_specs(specs) if getattr(self, "_lean", False) or self.profile == "live" else specs
 
     def compact(self) -> bool:
         return self._maybe_compact(force=True)

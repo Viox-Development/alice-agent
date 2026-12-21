@@ -430,7 +430,8 @@ renderPc = function () {
 };
 /* ALICE Live on the phone (#1538): what ALICE is doing on the computer right now, Stop from the phone, and a job to
    start there in one of the four ways she works. It reads /api/live/state every two seconds while the Computer part is
-   open, and talks to the computer's front chat (the one the bar on the computer shows), not the phone's own chat. */
+   open, and talks to ALICE Live's own chat on the computer (alice-live, the one the bar shows, #1546), never to the
+   phone's own chat or the computer's front chat. */
 const DM_LIVE_MODES = [["drive", "blue", () => _("Drive")], ["guide", "aqua", () => _("Guide")],
   ["dry_run", "yellow", () => _("Preview mode")], ["background", "violet", () => _("Background")]];
 const DM_LIVE = { st: null, mode: "drive", timer: 0 };
@@ -466,7 +467,7 @@ function dmLiveCard() {
   stop.addEventListener("click", async () => {
     haptic();
     stop.disabled = true;
-    const r = await api("/api/stop", {});  // no chat named: the computer's front chat, the one ALICE works in
+    const r = await api("/api/stop", { sid: (DM_LIVE.st && DM_LIVE.st.sid) || "alice-live" });  // Live's own chat
     stop.disabled = false;
     toast(r && r.ok ? _("Stopped") : (r && r.error) || _("could not reach the computer"));
     dmLiveRefresh();
@@ -504,7 +505,8 @@ function dmLiveCard() {
     haptic();
     go.disabled = true;
     const m = await api("/api/live/mode", { mode: DM_LIVE.mode });
-    const r = m && m.ok === false ? m : await api("/api/send", { text });  // the computer's front chat (no sid)
+    const sid = (DM_LIVE.st && DM_LIVE.st.sid) || "alice-live";
+    const r = m && m.ok === false ? m : await api("/api/send", { text, sid });  // Live's own chat (#1546)
     go.disabled = false;
     if (!r || r.ok === false) { toast((r && r.error) ? dmLiveWhy(r.error) : _("could not reach the computer")); return; }
     f.value = "";
