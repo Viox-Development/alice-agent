@@ -13,6 +13,10 @@ in charge:
   (#1378), which lifts every held key and button and stops the loops; the next input step refuses (`UserTakeover`).
   ALICE's own synthetic events never count: the OS marks them injected where it can (Windows, Xorg), and while
   ALICE's own input runs (`InjectedInputTag`) its events are hers.
+- What a takeover does is `on_takeover` (#1538, ALICE Live): ``pause`` (the default) lifts every key and button
+  ALICE holds and waits at her next input until the user has let go of the mouse and keyboard for `resume_after`
+  seconds, then she goes on from there; ``stop`` stops her as above. A pause ends in a stop when the kill switch or
+  Stop is pressed, or when the user keeps control for MAX_PAUSE seconds.
 
 `drive_takeover_guard` in the computer-use feature flags (#1383) turns the monitor off; the opt-in and the speed stay.
 """
@@ -31,6 +35,9 @@ from alice.tools.base import ToolError
 SECTION = "drive"
 ARM_SECONDS = 15.0  # the monitor stays armed this long after ALICE's last input: a takeover between steps counts too
 DEFAULT_TOLERANCE = 8.0  # px of pointer drift that is not a takeover
+DEFAULT_RESUME_AFTER = 2.5  # s the user leaves the mouse and keyboard alone before ALICE goes on after a takeover
+MAX_PAUSE = 120.0  # s a takeover may last before ALICE gives the job back instead of waiting
+ON_TAKEOVER = ("pause", "stop")
 
 
 @dataclass(frozen=True)
@@ -55,6 +62,13 @@ class UserTakeover(ToolError):
     kind = "user_takeover"
 
 
+class UserResumed(ToolError):
+    """After a pausing takeover the user let go: the step ALICE was about to take was chosen on the screen as it was
+    before, so it is not sent; she looks again and goes on (the reflex loop reads it as a stale target)."""
+
+    kind = "user_resumed"
+
+
 def settings(config: Any) -> dict[str, Any]:
     data = getattr(config, "data", None)
     sec = data.get(SECTION) if isinstance(data, dict) else None
@@ -77,6 +91,20 @@ def tolerance(config: Any) -> float:
     except (TypeError, ValueError):
         return DEFAULT_TOLERANCE
     return value if math.isfinite(value) and value >= 0 else DEFAULT_TOLERANCE
+
+
+def on_takeover(config: Any) -> str:
+    """What a takeover does: "pause" (wait for the user to let go, then go on) or "stop"."""
+    value = str(settings(config).get("on_takeover") or "pause").strip().lower()
+    return value if value in ON_TAKEOVER else "pause"
+
+
+def resume_after(config: Any) -> float:
+    try:
+        value = float(settings(config).get("resume_after", DEFAULT_RESUME_AFTER))
+    except (TypeError, ValueError):
+        return DEFAULT_RESUME_AFTER
+    return min(30.0, max(0.5, value)) if math.isfinite(value) else DEFAULT_RESUME_AFTER
 
 
 class InjectedInputTag:
@@ -113,6 +141,16 @@ def _abort_all() -> None:
     global_kill_switch.trigger_abort("the user took over the mouse or keyboard")
 
 
+def _let_go() -> None:
+    """A pausing takeover: lift every key and button ALICE holds, so nothing stays pressed under the user's hand."""
+    from alice.safety.killswitch import release_all_held
+
+    try:
+        release_all_held()
+    except Exception:  # noqa: BLE001 - nothing held, or no input library: nothing to lift
+        pass
+
+
 class UserTakeoverMonitor:
     """Physical mouse and keyboard events while ALICE drives. mouse() / key() take the events (from the OS listener or
     a test); on_takeover runs once, in the thread of the event that took over."""
@@ -128,6 +166,8 @@ class UserTakeoverMonitor:
         self.anchor: tuple[float, float] | None = None  # where ALICE left the pointer
         self.taken_at: float | None = None
         self.why = ""
+        self.pausing = False  # a takeover pauses ALICE (on_takeover = "pause") instead of stopping her
+        self.last_user_at = 0.0  # the user's last own event while they have control
         self._armed_until = 0.0
         self._lock = threading.Lock()
         self._listeners: list[Any] = []
@@ -152,13 +192,31 @@ class UserTakeoverMonitor:
         with self._lock:
             self._armed_until = 0.0
 
+    @property
+    def paused(self) -> bool:
+        """The user has control and ALICE waits for them to let go."""
+        return self.taken and self.pausing
+
+    def idle_for(self) -> float:
+        """Seconds since the user's last own event while they have control."""
+        return max(0.0, self.clock() - self.last_user_at)
+
     def reset(self) -> None:
         """A new turn: an earlier takeover no longer stops ALICE."""
         with self._lock:
             self.taken_at, self.why = None, ""
 
+    def resume(self, pointer: tuple[float, float] | None = None) -> None:
+        """The user let go: ALICE drives again from where the pointer is now."""
+        with self._lock:
+            self.taken_at, self.why = None, ""
+            if pointer is not None:
+                self.anchor = (float(pointer[0]), float(pointer[1]))
+
     # ------------------------------------------------------------------ events
     def _ignored(self, injected: bool) -> bool:
+        if self.taken and not injected and not self.tag.active:
+            self.last_user_at = self.clock()  # still the user's hand: a pause waits until it rests
         return injected or self.tag.active or not self.armed or self.taken
 
     def mouse(self, x: float, y: float, injected: bool = False) -> bool:
@@ -185,6 +243,7 @@ class UserTakeoverMonitor:
             if self.taken_at is not None:
                 return False
             self.taken_at, self.why = self.clock(), why
+            self.last_user_at = self.taken_at
             self._armed_until = 0.0
         try:
             self.on_takeover()
@@ -256,12 +315,43 @@ def before_input(ctx: Any, mon: UserTakeoverMonitor | None = None) -> None:
     if not feature_flags.enabled("drive_takeover_guard"):
         return
     m = mon or monitor
+    m.pausing = on_takeover(config) == "pause"
+    m.on_takeover = _let_go if m.pausing else _abort_all
     if m.taken:
-        raise UserTakeover(f"user_takeover: the user took over ({m.why}); stop and ask before using the mouse or "
-                           "keyboard again")
+        if not m.pausing:
+            raise UserTakeover(f"user_takeover: the user took over ({m.why}); stop and ask before using the mouse or "
+                               "keyboard again")
+        wait_for_user(ctx, m, resume_after(config))
+        m.tolerance = tolerance(config)
+        m.listen()
+        m.arm(_pointer(m))
+        raise UserResumed("user_resumed: the user had the mouse and keyboard and has let go; the screen may have "
+                          "changed, so this step was not sent. Look at the screen again, then go on.")
     m.tolerance = tolerance(config)
     m.listen()
     m.arm(_pointer(m))
+
+
+def wait_for_user(ctx: Any, m: UserTakeoverMonitor, after: float, max_pause: float = MAX_PAUSE,
+                  sleep: Callable[[float], None] = time.sleep) -> None:
+    """A pausing takeover: wait until the user has left the mouse and keyboard alone for `after` seconds, then let
+    ALICE go on. The kill switch, Stop, or the user keeping control for `max_pause` seconds end it in a stop."""
+    from alice.safety.killswitch import global_kill_switch
+
+    state = getattr(ctx, "state", None)
+    agent = state.get("agent") if isinstance(state, dict) else None
+    cancel = getattr(agent, "cancel", None)
+    started = m.clock()
+    while m.taken:
+        if global_kill_switch.aborted or (cancel is not None and cancel.is_set()):
+            raise UserTakeover("user_takeover: the user took over and then stopped ALICE; do not go on")
+        if m.idle_for() >= after:
+            m.resume(_pointer(m))
+            return
+        if m.clock() - started >= max_pause:
+            raise UserTakeover(f"user_takeover: the user kept control for {int(max_pause)} s ({m.why}); stop and ask "
+                               "before using the mouse or keyboard again")
+        sleep(0.1)
 
 
 @contextmanager

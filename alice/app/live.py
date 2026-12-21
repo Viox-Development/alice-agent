@@ -64,6 +64,7 @@ def live_state(state: Any) -> dict[str, Any]:
         "mode": current_mode(state.ctx),
         "allowed": {"drive": drive.drive_allowed(cfg), "guide": True, "dry_run": True, "background": background},
         "taken": bool(mon.taken),
+        "paused": bool(mon.paused),  # she waits for the user to let go and goes on (on_takeover = "pause")
         "why": mon.why,
         "busy": bool(state.agent.busy or getattr(state, "_queued", False)),
         "hotkey": hotkey(cfg),
