@@ -26,9 +26,11 @@ import json
 import re
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any, Callable
 
 from alice.decider import Box, Choice, DeciderError, Noul, padded_fraction, prepare_image
+from alice.reflex import chain
 from alice.reflex.loop import ReflexResult, login_text, single_click_goal
 from alice.reflex.observers import KEYS, WAIT_SECONDS
 from alice.reflex.verify import needs_gate
@@ -487,28 +489,111 @@ class ScreenAgent:
             if plan and len(plan) >= 2 and 0 <= start < len(plan):
                 parts = list(plan)
             else:
-                parts, start = (self._plan_parts(goal) if not (text or press_first) else []), 0
+                parts, start = [], 0
+                res = None
+                if not (text or press_first or inputs or plan):
+                    res, parts, start = self._run_chain(goal)
+                    if res is not None:
+                        return self._finish(goal, res, clocks)
+                if not parts and not (text or press_first):
+                    parts = self._plan_parts(goal)
             if len(parts) >= 2:
                 res = self._run_plan(goal, parts, max_steps, inputs or {}, notes, start=start)
             else:
                 res = self._run(goal, max_steps, inputs or {}, notes)
                 res = self._consult_loop(goal, max_steps, inputs or {}, notes, res)
-            if self._first is not None and self.last is not None:
-                # The part of the screen that changed since the start goes into the report: the main model used to spend
-                # a separate reflex and screenshot turn just to read the result (e.g. the number on a calculator).
-                res.changes = screen_changes(self._first.items, self.last.items)
-            # Result line: so the trace shows whether "clicked"/"done" came at the right moment.
-            self._trace({"ts": time.time(), "goal": goal, "result": res.status, "steps": res.steps, "reason": res.reason,
-                         "window": res.title})
-            status = _trace_status(res)
-            clocks.finalize(status=status, error=res.reason if status == "failed" else "",
-                            meta={"result": res.status, "reason": res.reason, "window": res.title, "steps": res.steps})
-            return res
+            return self._finish(goal, res, clocks)
         except BaseException as e:
             clocks.finalize(status=exception_status(e), error=f"{type(e).__name__}: {e}")
             raise
         finally:
             self._clocks = None
+
+    def _finish(self, goal: str, res: ReflexResult, clocks: SixClocksTracker) -> ReflexResult:
+        if self._first is not None and self.last is not None:
+            # The part of the screen that changed since the start goes into the report: the main model used to spend
+            # a separate reflex and screenshot turn just to read the result (e.g. the number on a calculator).
+            res.changes = screen_changes(self._first.items, self.last.items)
+        # Result line: so the trace shows whether "clicked"/"done" came at the right moment.
+        self._trace({"ts": time.time(), "goal": goal, "result": res.status, "steps": res.steps, "reason": res.reason,
+                     "window": res.title})
+        status = _trace_status(res)
+        clocks.finalize(status=status, error=res.reason if status == "failed" else "",
+                        meta={"result": res.status, "reason": res.reason, "window": res.title, "steps": res.steps})
+        return res
+
+    def _run_chain(self, goal: str) -> tuple[ReflexResult | None, list[str], int]:
+        """Several certain steps without a decision between them (alice/reflex/chain.py). (result, [], 0), or (None, the
+        steps, how many are done): the rest goes the usual way. Every step passes its own gate and "ask before each step"."""
+        none: tuple[None, list[str], int] = (None, [], 0)
+        if (self.track_changes or self.stop_after_change or no_touch_goal(goal)
+                or self.execution_mode not in ("drive", "background")):
+            return none
+        acts = chain.read(goal)
+        first = self._safe_screen(goal) if acts else None
+        if first is None:
+            return none
+        targets: list[Item | None] = []
+        for act in acts:
+            item = chain.find(act, first, self._pointer(self.obs))
+            if act.kind != "press_key" and (item is None or login_item(item, goal) or (act.kind == "type_text" and not item.editable)):
+                return none  # not everything is on this screen
+            targets.append(item)
+        self._first = self.last = scr = first
+        self._mark_intent()
+        self._say("in one go: " + " | ".join(a.said for a in acts))
+        log: list[str] = []
+        unsure: list[str] = []
+        parts = [a.said for a in acts]
+        for n, (act, item) in enumerate(zip(acts, targets)):
+            if global_kill_switch.aborted:
+                return self._aborted_result(n, log, "several steps"), [], 0
+            if n:
+                now = self._safe_screen(goal)
+                there = chain.find(act, now, self._pointer(self.obs)) if now is not None else None
+                if now is None or (now.title, now.location) != (first.title, first.location) or (
+                        item is not None and (there is None or not chain.same_place(item, there))):
+                    log.append(f"{n + 1}. {act.said}: the screen is not the same any more, so the rest goes step by step")
+                    self._say(log[-1])
+                    return None, parts, n
+                scr, item = now, there
+            said = {"key": SimpleNamespace(value=act.keys), "text": SimpleNamespace(value=act.text)}
+            stopped = self._gate(act.kind, item, said, goal, n + 1, log, scr)
+            if stopped is not None:
+                stopped.plan, stopped.plan_at = parts, n
+                return stopped, [], 0
+            what = f"{act.kind} {act.keys or (item.describe(False) if item is not None else '')}"
+            sig = scr.signature()
+            try:
+                self._mark_action()
+                self.timing.setdefault("t_act", time.monotonic())
+                if act.kind == "type_text" and item is not None and already_has(item.value, act.text):
+                    log.append(f"{n + 1}. not typed: the field already contains '{act.text[:40]}'")
+                    continue
+                self.obs.act(act.kind, item, text=act.text, keys=act.keys)
+            except Exception as e:  # noqa: BLE001
+                log.append(f"{n + 1}. {what} -> ERROR {e}")
+                if classify(error=e) is FailureKind.MODE_REFUSED:
+                    return ReflexResult("refused", n, str(e)[:200], log, scr.title, scr.location), [], 0
+                return None, parts, n
+            outcome = self._observer_outcome()
+            log.append(f"{n + 1}. {what}" + (f" '{act.text[:40]}'" if act.text else ""))
+            if self._settle_after_action():
+                return self._aborted_result(n + 1, log, "several steps"), [], 0
+            if act.kind == "type_text":
+                if outcome is not None and not outcome.verified:
+                    log[-1] += f" ({outcome.status}: {outcome.evidence})"
+                    return None, parts, n  # the text did not land: nothing goes on top of that
+                sure = outcome is not None
+            else:
+                sure = bool(outcome is not None and outcome.verified) or bool(self._changed_since(scr, sig, goal))
+            if not sure and not (act.kind == "click" and item is not None and item.editable):  # a click into a field shows nothing
+                unsure.append(f"{n + 1}. {act.said}")
+        if unsure:
+            return ReflexResult("steps_done", len(acts), "all steps were done; nothing on the screen confirms these: "
+                                + "; ".join(unsure), log, scr.title, scr.location), [], 0
+        self._mark_verified()
+        return ReflexResult("done", len(acts), f"all {len(acts)} steps were done in one go", log, scr.title, scr.location), [], 0
 
     def _plan_parts(self, goal: str) -> list[str]:
         """If the goal holds several tasks, the ordered short steps; otherwise (or if no plan could be made) an empty

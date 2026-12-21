@@ -70,6 +70,12 @@ between two, nothing is clicked: the tool answers `needs_choice` with the candid
 that changed nothing is tried once more with the real mouse, then reported. The confirmation for steps that can't be
 undone, Guide mode and dry run apply as in the loop.
 
+Several such steps in one sentence ("arama kutusuna tıkla, lofi yaz ve Enter'a bas") run in one go, without a decision
+between them (`alice/reflex/chain.py`), when the words say every step completely and everything they name is on the screen
+now. Before each step the screen is read again; if the window changed, or the next thing moved or is gone, the rest goes
+step by step through the loop. Each step passes its own confirmation and "ask before each step"; Esc twice and taking the
+mouse stop between two of them.
+
 Each step picks the cheapest route that can do it (`alice/reflex/router.py`): a native route (the instant path
 above), then the structured candidates from the page's DOM or the window's accessibility tree, decided by System One
 without a screenshot. The screenshot (vision) is added only when no structured candidate matches the goal, when System
