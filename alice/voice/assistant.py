@@ -305,6 +305,7 @@ class VoiceAssistant:
         self.live = live  # Gemini Live: speech-to-speech live talk after "Hey Alice"
         if live is not None:
             live.gated = live_gate  # frames sent to Live are gated: only those with real sound get through
+            live.quiet_for = lambda: self.live_gate.quiet if self.live_gate is not None else 0.0
             if hasattr(live, "barge_ok"):
                 # While the live model speaks, a frame can barge in only if it passed voice-print verification.
                 live.barge_ok = lambda: self.live_gate is not None and self.live_gate.verify is not None

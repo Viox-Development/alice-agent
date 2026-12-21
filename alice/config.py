@@ -606,7 +606,8 @@ keep_focus = false
 # How you want ALICE to use your computer, in your own words; she reads it in every chat (up to 1500 characters).
 instructions = ""
 # Stop listening on its own after this many seconds of silence once you have spoken (#1553). 0: only when you let go
-# of Ctrl+Space or press the microphone again (push-to-talk).
+# of Ctrl+Space or press the microphone again (push-to-talk). After a whole command ("scroll down") it ends sooner,
+# after half a sentence ("open Spotify and") a second later (#1595). While a key is held, only letting go ends it.
 auto_stop = 0
 # A key to hold in any app (#1554): the bar opens if it is closed and listens while the key is down, with no need to
 # click it first. One key, as "<f9>", "<f10>", "<pause>" or "<scroll_lock>" (voice mode's push-to-talk key too).

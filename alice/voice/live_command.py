@@ -71,6 +71,7 @@ class CommandSession(RealtimeSession):
                  connect: Callable[..., Any] | None = None):
         super().__init__(cfg, agent, log=log, connect=connect)
         self.think = False  # hand_over takes its place
+        self.so_far = ""  # what was said, once the user is quiet and all of it has been transcribed
 
     # ------------------------------------------------------------------ setup
     def _instructions(self) -> str:
@@ -106,6 +107,13 @@ class CommandSession(RealtimeSession):
         return cfg
 
     # ------------------------------------------------------------------ one request
+    EARLY_MS = 250  # of silence after which the words are transcribed when a pause ends the request (#1595)
+
+    def tell_early(self) -> None:
+        """The bar ends this request by itself after a pause: have the words soon enough to say whether they are a whole
+        command (alice/voice/complete.py). A pause still never makes the model answer."""
+        self.silence_ms = min(self.silence_ms, self.EARLY_MS)
+
     def decide(self, frames: "queue.Queue[bytes]", ended: threading.Event, stop: threading.Event) -> Decision:
         """Stream `frames` (24 kHz PCM16) until `ended` is set and return what to do. Raises LiveError."""
         ws, warm = self._take()
@@ -171,6 +179,7 @@ class CommandSession(RealtimeSession):
                         on_screen.reflex_args(heard) if on_screen.on_screen_request(heard) else None)
                 if args is not None:
                     out.call, decided = _call("reflex", args), now
+            self.so_far = "" if waiting or talking else heard
             if decided and (not waiting or now - decided > self.WORDS_GRACE):
                 return self._finish(out, heard, closed, decided)
             try:

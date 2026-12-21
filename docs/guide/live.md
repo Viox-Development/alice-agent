@@ -10,7 +10,11 @@ the sidebar.
 - **The field:** type what ALICE should do and press Enter, or press the microphone (or hold Ctrl+Space) and speak.
   By default ALICE listens until you let go of Ctrl+Space or press the microphone again. With **Stop listening after
   a pause** (Settings → ALICE → Computer control, `[live] auto_stop`: 0.8, 1.2 or 2 seconds) she stops by herself once
-  you have spoken and then been quiet that long, so one press of the microphone is enough. Each recording's timing
+  you have spoken and then been quiet that long, so one press of the microphone is enough. Your words change that wait:
+  after a whole plain command ("aşağı kaydır", "Spotify'ı aç") she stops as soon as she knows the words, and after half
+  a sentence ("Spotify'ı aç ve", "Chrome'da") she waits one second longer. While you hold a key, only letting go
+  ends it. Without the live voice model the early look at your words uses speech-to-text on this computer; a cloud one
+  is asked only once per request unless **Start while I'm still talking** is on. Each recording's timing
   (from your last word to the upload, and the speech-to-text call) goes to `logs/voice-timing.log`, without the words.
   **Start while I'm still talking** (`[live] stream`, off by default): the bar opens Live's chat and loads the
   speech-to-text model as soon as you start talking, sends what you have said so far every two seconds, shows the
