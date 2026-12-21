@@ -95,7 +95,7 @@ def _book(io: Any) -> RevBook:
         book = RevBook()
         try:
             io.book = book
-        except AttributeError:
+        except AttributeError:  # an IO that takes no new attributes (__slots__): the book lasts for this call only
             pass
     return book
 
