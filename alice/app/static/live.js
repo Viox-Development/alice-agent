@@ -265,7 +265,9 @@ function drawPrivacy() {
   list.replaceChildren(
     el("h3", "lv-priv-h", _("Sent")),
     privLine("text", _("What you type or say"), _("To the chat model: {models}", { models })),
-    privLine("mic", _("Your voice, while you talk"), _("To speech-to-text: {speech}", { speech })),
+    privLine("mic", _("Your voice, while you talk"), p.voice
+      ? _("To {voice}'s live voice model; when it doesn't answer, to speech-to-text: {speech}", { voice: p.voice, speech })
+      : _("To speech-to-text: {speech}", { speech })),
     privLine("monitor", _("The screen, when ALICE looks at it"), p.vision
       ? _("To {vision}, which describes it for the chat model", { vision: p.vision })
       : _("To the chat model: {models}", { models })),
@@ -565,12 +567,14 @@ function stepText(ev) {
   return (s.charAt(0).toUpperCase() + s.slice(1)).slice(0, 140);
 }
 
-async function send(text) {
+// first: the key of the step the live voice model chose for these words (server: alice/app/live_voice.py), if any
+async function send(text, first) {
   text = (text ?? q.value).trim();
   if (!text) return;
   openMenu(false);
   if (!live.busy) newTurn();
   const body = { text, sid: live.session };
+  if (first) body.first = first;
   const att = live.attached;
   if (att) {  // the window the user attached goes with this message: its picture, and its text as a file (#1558)
     body.images = [att.image];
@@ -723,6 +727,53 @@ async function sendPartial(now) {
     partialBusy = false;
   }
 }
+/* the sound itself, to the live voice model while the user talks (alice/app/live_voice.py): 24 kHz PCM16, about ten
+   pieces a second, in order. The recording below goes on all the same; it is what is sent when this path is not there
+   or fails, so nothing said is lost. */
+const VOICE_RATE = 24000, VOICE_PIECE = 2400;
+function openVoice(ctx, src) {
+  const v = { id: "", dead: false, queue: Promise.resolve(), buf: new Int16Array(VOICE_PIECE), n: 0, sum: 0, cnt: 0, pos: 0 };
+  const push = (pcm) => {
+    v.queue = v.queue.then(async () => {
+      if (v.dead || !v.id) return;
+      let bin = "";
+      for (const b of new Uint8Array(pcm.buffer)) bin += String.fromCharCode(b);
+      const r = await api("/api/live/voice/mic", { id: v.id, pcm: btoa(bin) });
+      if (!r || r.ok === false) v.dead = true;
+    });
+  };
+  v.queue = api("/api/live/voice/start", {}).then((r) => { if (r && r.live && r.id) v.id = r.id; else v.dead = true; });
+  // The device's own sample rate: in some WebViews a context at another rate gets silence from the microphone.
+  const step = ctx.sampleRate / VOICE_RATE;
+  const flush = () => { if (v.n) push(v.buf.slice(0, v.n)); v.n = 0; };
+  v.proc = ctx.createScriptProcessor(1024, 1, 1);
+  v.proc.onaudioprocess = (e) => {
+    if (v.dead) return;
+    for (const x of e.inputBuffer.getChannelData(0)) {
+      v.sum += x; v.cnt += 1; v.pos += 1;  // the mean of the samples that fall into one: no whistling from the high ones
+      if (v.pos < step) continue;
+      v.pos -= step;
+      v.buf[v.n++] = Math.max(-1, Math.min(1, v.sum / v.cnt)) * 32767;
+      v.sum = v.cnt = 0;
+      if (v.n === VOICE_PIECE) flush();
+    }
+  };
+  src.connect(v.proc);
+  v.proc.connect(ctx.destination);  // it runs only while connected; its output is silent
+  // what the user asked for ({text, first}), or null: transcribe the recording
+  v.end = async () => {
+    v.proc.onaudioprocess = null;
+    flush();
+    await v.queue;
+    if (!v.id) return null;
+    if (v.dead) { api("/api/live/voice/cancel", { id: v.id }); return null; }
+    const r = await api("/api/live/voice/end", { id: v.id });
+    return r && r.ok && r.text ? r : null;
+  };
+  v.cancel = () => { v.dead = true; v.queue.then(() => { if (v.id) api("/api/live/voice/cancel", { id: v.id }); }); };
+  return v;
+}
+
 async function startRec() {
   wantRec = true;
   if (rec || opening) return;
@@ -736,7 +787,10 @@ async function startRec() {
     const ctx = new AudioContext();
     const an = ctx.createAnalyser();
     an.fftSize = 512;
-    ctx.createMediaStreamSource(stream).connect(an);
+    const src = ctx.createMediaStreamSource(stream);
+    src.connect(an);
+    let voice = null;
+    try { voice = openVoice(ctx, src); } catch (e) { voice = null; }
     const buf = new Uint8Array(an.fftSize);
     const level = () => {
       an.getByteTimeDomainData(buf);
@@ -746,7 +800,8 @@ async function startRec() {
       root.style.setProperty("--lv-level", String(lv));
       const now = performance.now();
       if (lv > VOICE) { voiceTimes.heard = voiceTimes.heard || now; voiceTimes.last = now; }
-      if (live.stream && voiceTimes.heard && !partialBusy && now - lastPartial > PARTIAL_EVERY && chunks.length) sendPartial(now);
+      const direct = voice && voice.id && !voice.dead;  // it hears the user already: no speech-to-text on the side
+      if (live.stream && !direct && voiceTimes.heard && !partialBusy && now - lastPartial > PARTIAL_EVERY && chunks.length) sendPartial(now);
       if (rec && rec.state === "recording" && endOfSpeech(now)) { stopRec(); return; }
       meter = requestAnimationFrame(level);
     };
@@ -759,15 +814,23 @@ async function startRec() {
     rec.onstop = async () => {
       cancelAnimationFrame(meter);
       root.style.removeProperty("--lv-level");
+      const asked = voice ? voice.end() : Promise.resolve(null);  // before the microphone closes
       ctx.close();
       stream.getTracks().forEach((t) => t.stop());
       const blob = new Blob(chunks, { type: rec.mimeType });
       rec = null;
       live.listening = false;
       live.partial = "";
-      live.phase = live.busy ? "acting" : (live.steps.length || live.reply ? "done" : "idle");
+      if (blob.size < 2000) {
+        if (voice) voice.cancel();
+        live.phase = live.busy ? "acting" : (live.steps.length || live.reply ? "done" : "idle");
+        draw();
+        return;
+      }
+      live.phase = live.busy ? "acting" : "thinking";
       draw();
-      if (blob.size < 2000) return;
+      const got = await asked;
+      if (got) { live.lastWordAt = voiceTimes.last || 0; await send(got.text, got.first); return; }
       const b64 = await new Promise((res) => {
         const fr = new FileReader();
         fr.onload = () => res(String(fr.result).split(",")[1]);
@@ -777,6 +840,7 @@ async function startRec() {
       // the speech-to-text time, so a shorter wait shows in logs/voice-timing.log (#1553)
       const tail = voiceTimes.heard ? Math.round(performance.now() - voiceTimes.last) : 0;
       const r = await api("/api/transcribe", { audio: b64, mime: blob.type, source: "live", tail_ms: tail });
+      if (!live.busy && live.phase === "thinking") live.phase = live.steps.length || live.reply ? "done" : "idle";
       if (!r.ok) { showError(_("not understood: {error}", { error: r.error || "" })); return; }
       if (r.text) { live.lastWordAt = voiceTimes.last || 0; send(r.text); }
     };

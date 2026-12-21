@@ -752,6 +752,10 @@ auto_stop = 0
 # click it first. One key, as "<f9>", "<f10>", "<pause>" or "<scroll_lock>" (voice mode's push-to-talk key too).
 # "" = off. Takes effect at ALICE's next start.
 talk_key = ""
+# The bar's microphone goes straight to ChatGPT's live voice model ([voice] live_realtime_model, over the same Claude
+# Code proxy as "Hey Alice") while you talk, and it chooses the first step itself; nothing waits for speech-to-text.
+# Without the proxy, or when it doesn't answer, the recording is transcribed as before. false: always transcribe.
+direct_voice = true
 # Start while you are still talking (#1555): the bar sends what you have said so far every two seconds, shows what it
 # heard and gets ALICE's tools ready for it; nothing is done before you finish. Each of those is one more
 # speech-to-text call (Groq's free plan allows 100 a day). false: the recording is sent once, when you finish.

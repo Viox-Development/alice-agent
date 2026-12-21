@@ -20,8 +20,20 @@ the sidebar.
   **Hold to talk** (`[live] talk_key`: F9, F10, Pause or Scroll Lock; off by default) works in any app without
   clicking the bar first: hold the key and speak, let go and ALICE gets it. If the bar is closed, it opens. It takes
   effect at ALICE's next start.
+  **Straight to the live voice model** (`[live] direct_voice`, on by default): while you talk, the sound goes to
+  ChatGPT's live voice model (the one behind "Hey Alice", through the Claude Code proxy) with the last few lines of
+  Live's conversation, and it picks the first step
+  itself when you finish: opening an app or a site, a click on what you see, or handing the request to the chat model.
+  Nothing waits for speech-to-text. The step runs as the first step of a normal Live turn, so the mode, "Ask before each
+  step", the confirmation before something that can't be undone and Stop work the same, and the answer is written in the
+  card. The bar keeps recording meanwhile: without the proxy, on a usage limit, or with no answer within 4 seconds, the
+  recording is transcribed as before. A pause while you talk never ends the request; you do, with the key, the
+  microphone button or **Stop listening after a pause**.
   The bar's microphone is separate from voice mode ("Hey Alice", Gemini Live), where the voice service itself decides
   when you have finished.
+- **Clicking what you see:** "ekrandaki videoya tıkla" or "click the second link", said or typed, clicks it on your
+  screen right away, with no model asked when your words are enough (see
+  [Architecture](architecture.md#two-systems)). If several things fit, ALICE asks which one.
 - **The mode** (the coloured chip): how ALICE works this time.
   - **Drive:** ALICE uses the mouse and keyboard. Moving the mouse or pressing a key yourself takes control back:
     she lets go of everything and waits ("You have control"), and once your mouse and keyboard have rested for 2.5
@@ -45,8 +57,8 @@ the sidebar.
   so "what is this?" needs no extra step. The × takes it back. An app you excluded from screen captures
   (`[safety] never_capture_apps`) is never taken.
 - **What ALICE Live sends and keeps** (in the mode menu, and shown once the first time the bar opens; the same list
-  is in Settings → ALICE → Computer control): what you type or say goes to the chat model, your voice to the
-  speech-to-text services set up on this computer, and the screen, when ALICE looks at it, to the chat model or the
+  is in Settings → ALICE → Computer control): what you type or say goes to the chat model, your voice to
+  ChatGPT's live voice model when that is set up and otherwise to the speech-to-text services of this computer, and the screen, when ALICE looks at it, to the chat model or the
   vision model. On this computer stay Live's conversation as text (no pictures or sound, until you start it over), a
   small log of screen steps (goals, window titles and button names), long tool results for 7 days and voice timing
   (lengths only). ALICE saves no audio and no screenshots. The list also shows the system permissions ALICE needs

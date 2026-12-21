@@ -95,8 +95,8 @@ def live_state(state: Any) -> dict[str, Any]:
         "auto_stop": auto_stop(cfg),
         "confirm_each": _confirm_each(chat),  # ask before each step (#1560)
         "privacy_seen": _privacy_seen(),  # the bar shows what it sends and keeps the first time (#1559)
-        "talk": talking(),
-        "stream": stream_on(cfg),  # start while the user is still talking (#1555)  # the talk key is down now (#1554): a bar that has just opened starts listening
+        "talk": talking(),  # the talk key is down now (#1554): a bar that has just opened starts listening
+        "stream": stream_on(cfg),  # start while the user is still talking (#1555)
         "talk_key": talk_key(cfg),
         # the step Live's chat is on (the phone shows it; the bar reads the event stream itself)
         "step": _step(chat),
@@ -352,10 +352,19 @@ def privacy(state: Any) -> dict[str, Any]:
     return {
         "models": models,  # what gets your words and, unless a vision model reads them first, screenshots
         "vision": vision if vision and vision not in models else "",
+        "voice": _direct_voice(state),  # the live voice model that hears you first; "" = none
         "speech": _speech_to_text(cfg),  # what gets your voice when you talk ("local": Whisper on this computer)
         "seen": bool(_privacy_seen()),
         "permissions": perms,
     }
+
+
+def _direct_voice(state: Any) -> str:
+    """The live voice model the microphone goes to, when that path is on and set up here."""
+    try:
+        return "ChatGPT" if state.live_voice.available() else ""
+    except Exception:  # noqa: BLE001 - said only when it is sure
+        return ""
 
 
 def _privacy_seen() -> bool:
