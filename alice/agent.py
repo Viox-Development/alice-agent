@@ -14,7 +14,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 from alice.config import Config, alice_home
 from alice.decider import Decider
@@ -490,6 +490,15 @@ class Agent:
         # reply with the message, so it doesn't answer it again (note_reply).
         self._replies: dict[str, str] = {}
         self._steer_notes: dict[str, str] = {}  # a steered message's own head for the model (steer's note)
+        # Receipts for messages sent to a working chat (#1397), by the id the app gave each one: queued (in the inbox),
+        # delivered (in the conversation the model is sent), read (a model call that included it came back). The ids
+        # run beside _inbox; delivered ones wait in _unread for the next model answer. on_receipt(mid, state) tells
+        # the app; the state is also kept on the message (_mid, _receipt), so it is still there after a restart.
+        self._inbox_ids: list[str] = []
+        self._unread: list[str] = []
+        self.taken_ids: list[str] = []  # the ids take_inbox handed back with the messages it took
+        self.next_turn_ids: list[str] = []  # ids of the messages the next run_turn's prompt carries (the app sets it)
+        self.on_receipt: Callable[[str, str], Any] | None = None
         self._call_counts: dict[str, int] = {}
         self._fail_counts: dict[str, int] = {}
         self._error_streak = 0
@@ -1058,7 +1067,13 @@ class Agent:
             msg["_kind"] = kind
         if images:
             msg["_user_images"] = len(images)
+        mids, self.next_turn_ids = [m for m in self.next_turn_ids if m], []
+        if mids:  # messages that missed a running turn and start this one: delivered now (#1397)
+            msg["_mids"], msg["_receipt"] = mids, "delivered"
         self.messages.append(msg)
+        for mid in mids:
+            self._unread.append(mid)
+            self._receipt(mid, "delivered")
         self._reopen_recent_tools()
         # Guess tools from what the user wrote, not from ALICE's own plan-mode note ("adım adım", "ekrana dokunan"
         # in it opened the plan tools and the computer tool on every plan-mode turn).
@@ -1130,6 +1145,7 @@ class Agent:
                                               stream=sink if self.stream and not hidden and not held else None,
                                               cache=self._cache_hint())
                 self._count_call(res, t_call, sink.first_at)
+                self._mark_read()
                 self._cache_after(res)
                 msg = res.message
                 _sanitize_calls(msg)
@@ -1412,7 +1428,7 @@ class Agent:
         tools = sorted(({"tool": k, **v} for k, v in self.usage_tools.items()), key=lambda r: -r["tokens"])
         return {**self.stats_view(), "models": models, "tools": tools}
 
-    def steer(self, text: str, images: list[str] | None = None, note: str = "") -> bool:
+    def steer(self, text: str, images: list[str] | None = None, note: str = "", mid: str = "") -> bool:
         """Add a message to the running turn. True if the turn can take it (the message goes to the model at the next
         step); otherwise False, and the caller should run the message as a new turn. note: the head the model reads
         with it instead of STEER_HEAD (a task's parent writing, #1390)."""
@@ -1420,6 +1436,7 @@ class Agent:
             if not (self.busy and self._steering) or self.cancel.is_set():
                 return False
             self._inbox.append((text, list(images or [])))
+            self._inbox_ids.append(mid)
             if note:
                 self._steer_notes[text] = note
         if not text.startswith("["):  # a user's message, not the result of some background work
@@ -1464,10 +1481,16 @@ class Agent:
                 and self.ctx.state.get("sessions") is not None and not self.ctx.state.get("report_to")
                 and self.permissions.mode != "plan" and "session" not in self._turn_tools)
 
+    def queued(self) -> list[tuple[str, str]]:
+        """(text, receipt id) of the messages still waiting in the inbox, for a page that opens the chat now (#1397)."""
+        with self._inbox_lock:
+            return [(t, m) for (t, _imgs), m in zip(self._inbox, self._inbox_ids) if m]
+
     def take_inbox(self) -> list[tuple[str, list[str]]]:
         """Messages the turn could not take (the turn ended/was stopped): the caller runs them as a new turn."""
         with self._inbox_lock:
             out, self._inbox = self._inbox, []
+            self.taken_ids, self._inbox_ids = [m for m in self._inbox_ids if m], []
             self._steer_notes.clear()  # they go in as a new turn of their own
             return out
 
@@ -1475,9 +1498,12 @@ class Agent:
         """Add pending user messages to the conversation. Called only after tool results (no message goes between
         tool_calls and their results). True if anything was added. The lock is held until they are in the history:
         a quick reply arriving meanwhile (note_reply) finds its message either in the inbox or in the history."""
+        delivered: list[str] = []
         with self._inbox_lock:
             items, self._inbox = self._inbox, []
-            for text, images in items:
+            ids, self._inbox_ids = self._inbox_ids, []
+            ids += [""] * (len(items) - len(ids))
+            for (text, images), mid in zip(items, ids):
                 self._mark_background(text)
                 reply = self._replies.pop(text, "")
                 head = self._steer_notes.pop(text, "") or STEER_HEAD
@@ -1491,9 +1517,37 @@ class Agent:
                     msg["_reply"] = reply
                 if images:
                     msg["_user_images"] = len(images)
+                if mid:
+                    msg["_mid"], msg["_receipt"] = mid, "delivered"
+                    delivered.append(mid)
                 self.messages.append(msg)
                 self._enable_groups_for(text)
+        for mid in delivered:  # outside the lock: the app publishes it
+            self._unread.append(mid)
+            self._receipt(mid, "delivered")
         return bool(items)
+
+    def _receipt(self, mid: str, state: str) -> None:
+        if callable(self.on_receipt):
+            try:
+                self.on_receipt(mid, state)
+            except Exception:  # noqa: BLE001 - a receipt that can't be shown must not stop the turn
+                log.debug("receipt not delivered", exc_info=True)
+
+    def _mark_read(self) -> None:
+        """A model call came back: every message that went in before it was read (#1397). Not before: a call that
+        failed or was stopped read nothing, and the messages stay delivered."""
+        if not self._unread:
+            return
+        order, self._unread = list(dict.fromkeys(self._unread)), []
+        unread = set(order)
+        for m in self.messages[-80:]:
+            if m.get("role") != "user":
+                continue
+            if m.get("_mid") in unread or set(m.get("_mids") or ()) & unread:
+                m["_receipt"] = "read"
+        for mid in order:
+            self._receipt(mid, "read")
 
     def _halt(self, text: str, error: bool = False) -> str:
         """When a turn ends without an answer (no model, step limit), write that into the chat as an assistant message:

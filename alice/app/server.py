@@ -544,6 +544,16 @@ def card_notes(messages: list[dict[str, Any]], cards: list[dict[str, Any]],
     return out
 
 
+def _queued_items(agent: Any) -> list[dict[str, Any]]:
+    """Messages sent while the chat works that the turn hasn't taken in yet: a page opened now shows them as queued
+    after the history, with the ids their receipts will use (#1397)."""
+    try:
+        rows = agent.queued()
+    except AttributeError:  # an agent without receipts (tests' fakes)
+        return []
+    return [{"type": "user", "text": t, "mi": None, "n_images": 0, "rids": [mid], "receipt": "queued"} for t, mid in rows]
+
+
 def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None = None,
                     archive: list[dict[str, Any]] | None = None,
                     cards: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
@@ -594,6 +604,9 @@ def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None
                 # A message inserted mid-turn while running has no rewind point: no index is assigned.
                 items.append({"type": "user", "text": text, "mi": None if m.get("_steer") else i,
                               "n_images": m.get("_user_images", 0)})
+                rids = [str(x) for x in ([m["_mid"]] if m.get("_mid") else m.get("_mids") or []) if x]
+                if rids and m.get("_receipt"):  # sent while ALICE worked: delivered, or read by the model (#1397)
+                    items[-1].update(rids=rids, receipt=str(m["_receipt"]))
                 if m.get("_reactions"):  # ALICE's emoji reactions on it (react tool)
                     items[-1]["reactions"] = list(m["_reactions"])
                 if m.get("_reply"):  # answered at once while the work ran (quick reply): shown right under it
@@ -987,6 +1000,8 @@ class Chat:
             except Exception:  # noqa: BLE001 - if record cannot be restored, fallback to old behavior: must read first
                 pass
         self.agent.on_step = self.save
+        # receipts of messages sent while it works (#1397): every page showing this chat updates the message's label
+        self.agent.on_receipt = lambda mid, st: self.ui.publish({"type": "receipt", "mid": mid, "state": st})
         self.agent.on_compact = lambda old: sess.archive(self.sid, old)  # keep summarized messages on screen
         self.queued = False
         # Task results and system notes that arrived while a turn worked (#1219): each starts its own turn after this
@@ -1761,11 +1776,11 @@ class AppState:
 
         if not sid or sid == self.chat.sid:
             return display_history(self.agent.messages, self.agent.tools, sess.load_archive(self.chat.sid),
-                                   work.feed_for(self.chat.sid))
+                                   work.feed_for(self.chat.sid)) + _queued_items(self.agent)
         live = self.find_chat(sid)
         if live is not None:
             return display_history(live.agent.messages, live.agent.tools, sess.load_archive(live.sid),
-                                   work.feed_for(live.sid))
+                                   work.feed_for(live.sid)) + _queued_items(live.agent)
         loaded = sess.load(sid) if self._SID_RX.fullmatch(sid) else None
         if not loaded:
             return []
@@ -3550,12 +3565,14 @@ class AppState:
 
     def send(self, text: str, images: list[str] | None = None, sid: str = "",
              background: bool = False, files: list[dict[str, str]] | None = None,
-             client: str = "", note: str = "") -> tuple[bool, str | None]:
+             client: str = "", note: str = "", mid: str = "") -> tuple[bool, str | None]:
         """background: a result of ALICE's own background work, not something the user typed.
         files: text files attached to the message ({name, text}, already checked by attachments.clean_files).
         client: where the user wrote it ("phone" from the phone app, "" on this computer): ALICE is told, so it doesn't
         act as if the user could see this computer's screen.
-        note: a line only the model reads with the message (FOCUS_NOTE); the chat shows the message as written."""
+        note: a line only the model reads with the message (FOCUS_NOTE); the chat shows the message as written.
+        mid: the message's id (the phone's client_message_id); a message for a working chat gets one if it has none,
+        and its receipt (queued, delivered, read, or dropped) follows it as "receipt" events (#1397)."""
         chat = self.chat if not sid or sid == self.chat.sid else self.chat_for(sid)
         if chat is not None and not background:
             # The user writes to a chat waiting for a usage limit: they take over. The chat answers with its own model
@@ -3589,11 +3606,13 @@ class AppState:
             if choice and not text.startswith("/") and chat.ui.answer_choice(choice["id"], text):
                 chat.ui.publish({"type": "user", "text": text, "mi": None, "images": [], "steer": True})
                 return True, None
-            if not text.startswith("/") and chat.agent.steer(text, images, note=note):
+            rid = mid or "m" + secrets.token_hex(6)
+            if not text.startswith("/") and chat.agent.steer(text, images, note=note, mid=rid):
                 # Delivered to the running turn: ALICE sees this on the next step without stopping work. Previously
-                # the message waited in the UI queue, never reaching ALICE until work finished.
+                # the message waited in the UI queue, never reaching ALICE until work finished. Until the turn takes
+                # it in, it is only queued, and its label says so (#1397).
                 chat.ui.publish({"type": "user", "text": text, "mi": None, "images": (images or [])[:6],
-                                 "steer": True})
+                                 "steer": True, "rid": rid, "receipt": "queued"})
                 # The user also gets an answer now, not when the work ends: a question is answered, an instruction
                 # acknowledged, like a coordinator who keeps talking while the job runs (quick reply).
                 if self.cfg.agent.get("quick_replies", True):
@@ -3639,7 +3658,7 @@ class AppState:
             kw: dict[str, Any] = {"files": files} if files else {}
             if client:
                 kw["client"] = client
-            ok, err = self.send(text, images, sid, **kw)
+            ok, err = self.send(text, images, sid, mid=mid, **kw)
             if not ok:
                 return 409, {"ok": False, "error": err}
             self._sent_ids[mid] = digest
@@ -4119,8 +4138,12 @@ class AppState:
                 left = agent.take_inbox()
                 if left and not agent.cancel.is_set() and not chat.abandoned:
                     joined = "\n\n".join(t for t, _ts in left)
+                    agent.next_turn_ids = list(agent.taken_ids)  # delivered when the new turn takes them (#1397)
                     self._start_turn(chat, joined, joined, [img for _ts, imgs in left for img in imgs][:6])
                 else:
+                    for rid in agent.taken_ids:  # stopped before the turn took them: say so, never "delivered"
+                        chat.ui.publish({"type": "receipt", "mid": rid, "state": "dropped"})
+                    agent.taken_ids = []
                     self._report_to_parent(chat)
                     self._notify_done(chat)
                     self._finished(chat)
