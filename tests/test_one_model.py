@@ -77,19 +77,20 @@ class Service:
             self.inbox.put(m)
 
     def recv(self, timeout=None):
-        end = time.monotonic() + (timeout or 60)
-        while time.monotonic() < end:
+        end = time.monotonic() + (60 if timeout is None else timeout)
+        while True:
             try:
-                m = self.inbox.get(timeout=0.02)
+                m = self.inbox.get(timeout=0.005)
             except queue.Empty:
                 if self.closed:
                     raise ConnectionError("closed") from None
+                if time.monotonic() > end:
+                    raise TimeoutError from None
                 continue
             if isinstance(m, Exception):
                 self.closed = True
                 raise m
             return json.dumps(m)
-        raise TimeoutError
 
     def close(self):
         self.closed = True
@@ -127,6 +128,7 @@ def here(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-0000")
     monkeypatch.setattr(live_models, "look", lambda key: None)
     monkeypatch.setattr(one_model.ScreenSession, "coarse", set())
+    monkeypatch.setattr(one_model.ScreenSession, "flat", set())
     monkeypatch.setattr("alice.safety.privacy.announce_frames", lambda who: None)
     live_models._reset()
     global_kill_switch.reset()
@@ -283,13 +285,139 @@ def test_it_sees_the_screen_first_acts_and_sees_what_the_step_did():
     s.converse("mavi videoya tıkla", queue.Queue(), threading.Event())
     kinds = [next(iter(m)) + ("/video" if "video" in m.get("realtimeInput", {}) else "") for m in ws.sent]
     assert kinds[:3] == ["setup", "realtimeInput/video", "clientContent"]
-    assert kinds.index("toolResponse") > 3 and kinds[kinds.index("toolResponse") - 1] == "realtimeInput/video"
+    row = ws.of("toolResponse")[0]["functionResponses"][0]  # the screen the step left comes with its result
+    assert row["parts"][0]["inlineData"]["mimeType"] == "image/jpeg" and row["response"]["result"] == "done"
     assert ag.ran[0][0] == "reflex" and not s.lost and "talk_over" not in ag.ctx.state
     setup = ws.sent[0]["setup"]
     assert setup["contextWindowCompression"] and "You see the screen" in setup["systemInstruction"]["parts"][0]["text"]
     n = len(ws.pictures)
     time.sleep(0.1)
     assert len(ws.pictures) == n and s.feed._stop.is_set()  # nothing after the conversation
+
+
+def turns():
+    return lambda m, s: "clientContent" in m and m["clientContent"]["turnComplete"] and s.say(says("Merhaba."))
+
+
+def test_the_next_alice_finds_the_connection_open_and_nothing_went_over_it_meanwhile(monkeypatch):
+    opened = []
+    s, ws = hey(turns())
+    s._connect = lambda *a, **k: opened.append(1) or ws
+    s.converse("selam", queue.Queue(), threading.Event())
+    assert not ws.closed and s._parked
+    n = len(ws.sent)
+    time.sleep(0.2)
+    assert len(ws.sent) == n
+    s.converse("nasılsın", queue.Queue(), threading.Event())
+    assert opened == [1] and len(ws.of("clientContent")) == 2 and s.model == "one-model gemini-live-1"
+    s._parked["at"] -= 60
+    s._history.append((time.time() + 1, "öbür yolda söylenen", "tamam"))
+    s.converse("saat kaç", queue.Queue(), threading.Event())
+    note = ws.of("clientContent")[2]
+    assert not note["turnComplete"] and "it is " in note["turns"][0]["parts"][0]["text"] and "öbür yolda" in json.dumps(note, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("what", ["goaway", "dead", "old", "voice"])
+def test_a_connection_that_is_no_good_any_more_is_replaced(what):
+    services = [Service(turns()), Service(turns())]
+    s, _ = hey(None)
+    left: list = []
+    s._connect = lambda *a, **k: (left.append(1), services[len(left) - 1])[1]
+    s.converse("selam", queue.Queue(), threading.Event())
+    first = services[0]
+    if what == "goaway":
+        first.say({"goAway": {"timeLeft": "5s"}})
+    elif what == "dead":
+        first.say(ConnectionError("gone"))
+    elif what == "old":
+        s._parked["at"] -= 3600
+    else:
+        s.voice = "Puck"
+    s.converse("selam", queue.Queue(), threading.Event())
+    assert len(left) == 2 and services[1].of("clientContent")
+    until(lambda: first.closed)
+
+
+def test_the_keeper_opens_ahead_and_closes_when_turned_off(monkeypatch):
+    monkeypatch.setattr(OneModelSession, "EVERY", 0.02)
+    s, ws = hey(turns())
+    stop = threading.Event()
+    s.keep_warm(lambda: True, stop)
+    until(lambda: s._parked)
+    assert [next(iter(m)) for m in ws.sent] == ["setup"]  # no sound, no picture
+    s.cfg.data["live"]["one_model"] = False
+    s._parked["checked"] = 0
+    until(lambda: ws.closed)
+    stop.set()
+
+
+def test_a_connection_of_the_real_library_is_kept_and_read_without_losing_anything():
+    from websockets.sync.client import connect
+    from websockets.sync.server import serve
+
+    got = []
+
+    def handler(conn):
+        for raw in conn:
+            m = json.loads(raw)
+            got.append(m)
+            if "setup" in m:
+                conn.send(json.dumps({"setupComplete": {}}))
+            elif "clientContent" in m:
+                time.sleep(0.25)  # longer than one short read
+                conn.send(json.dumps(says("Merhaba.")))
+
+    with serve(handler, "127.0.0.1", 0) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port, opened = server.socket.getsockname()[1], []
+
+        def open_it(url, **k):
+            opened.append(1)
+            return connect(f"ws://127.0.0.1:{port}", open_timeout=5, max_size=None)
+
+        logs = []
+        s = OneModelSession(config(), agent(), connect=open_it, out_factory=Out, log=logs.append)
+        s.grab, s.idle = picture, 0.5
+        for _ in range(2):
+            s.converse("selam", queue.Queue(), threading.Event())
+            assert not s.lost
+            if s._parked:
+                s._parked["checked"] = 0  # asked again over the wire
+        assert len(opened) == 1 and sum("Merhaba." in line for line in logs) == 2
+        s._parked["ws"].close()
+        assert s._unpark() is None
+        server.shutdown()
+
+
+def test_a_model_that_takes_no_picture_in_a_result_gets_it_in_the_stream():
+    s, ws = hey(lambda m, s: None)
+    s._take()
+    s.model = "one-model gemini-live-1"
+    s._shown = True
+    s._ended("ConnectionClosedError: received 1007 invalid argument")
+    assert "gemini-live-1" in s.flat and not s.coarse
+    n = len(ws.pictures)
+    row: dict = {}
+    s._show(row)
+    assert not row and len(ws.pictures) == n + 1
+    s.feed.stop()
+
+
+def test_the_same_call_twice_is_one_step_and_the_tool_list_is_short():
+    ag = agent()
+    ag.tools |= {n: NS(spec=lambda n=n: {"function": {"name": n, "description": n}}) for n in ("youtube", "run_command", "memory", "blender")}
+
+    def on(m, s):
+        if "clientContent" in m:
+            s.say(calls("reflex", goal="x", target="desktop"), calls("reflex", goal="x", target="desktop"))
+        elif "toolResponse" in m:
+            s.say(says("Oldu."))
+
+    s, ws = hey(on, ag)
+    s.converse("x'e bas", queue.Queue(), threading.Event())
+    assert len(ag.ran) == 1
+    names = {t["name"] for t in ws.sent[0]["setup"]["tools"][0]["functionDeclarations"]}
+    assert names == {"reflex", "youtube", "memory", "think"}
 
 
 class Today:
@@ -473,6 +601,32 @@ def test_the_bar_hears_a_request_and_keeps_the_session_for_the_job():
     until(lambda: ws.closed)
 
 
+def test_a_plain_command_does_not_wait_for_the_model():
+    s, ws = bar(lambda m, w: "activityEnd" in m.get("realtimeInput", {}) and w.say(heard("aşağı "), heard("kaydır")))
+    d = s.decide(*held(LOUD))  # the model never answers
+    assert json.loads(d.call["function"]["arguments"])["goal"] == "aşağı kaydır" and d.pilot is None and d.times["ready_ms"] < 1500
+    until(lambda: ws.closed)
+    s, ws = bar(lambda m, w: "activityEnd" in m.get("realtimeInput", {}) and w.say(heard("aşağı kaydır ve oku")))
+    s.DECIDE_WAIT = 0.5
+    with pytest.raises(LiveError):  # more than that is the model's
+        s.decide(*held(LOUD))
+
+
+def test_a_step_that_comes_after_dur_is_not_taken():
+    s, ws = bar(lambda m, w: None, open_mic=True)
+    s.connect()
+    took = []
+    s.on_step = took.append
+    s.enter()
+    ws.say(heard("dur"))
+    until(lambda: s._stopped > 0)
+    s.leave()
+    ws.say(calls("reflex", cid="late", goal="x", target="desktop"))
+    until(lambda: ws.of("toolResponse"))
+    assert not took and ws.of("toolResponse")[0]["functionResponses"][0]["scheduling"] == "SILENT"
+    s.close()
+
+
 def test_a_job_for_the_main_model_and_silence_leave_nothing_open():
     s, ws = bar(lambda m, w: "activityEnd" in m.get("realtimeInput", {}) and w.say(heard("maillerimi özetle"), calls("hand_over", request="x")))
     d = s.decide(*held(LOUD))
@@ -544,8 +698,7 @@ def test_a_whole_job_runs_on_the_live_model_with_a_picture_before_every_result(a
     assert st.send(got["text"], sid=chat.sid, first=got["first"])[0]
     idle(chat)
     assert ran == ["ayarlar", "ses"] and chat.agent.messages[-1]["content"] == "Ses kısıldı."
-    at = [i for i, m in enumerate(ws.sent) if "toolResponse" in m]
-    assert all("video" in ws.sent[i - 1].get("realtimeInput", {}) for i in at)
+    assert all(m["functionResponses"][-1]["parts"] for m in ws.of("toolResponse"))
     assert ws.closed and chat.agent.pilot is None and "talk_over" not in chat.ctx.state
     assert not [m for m in chat.agent.messages if m.get("content") == "Ana model bitirdi."]
 

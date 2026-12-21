@@ -60,6 +60,13 @@ class ScreenFeed:
         self._stop.set()
         self._log(f"live screen: {self.sent} pictures sent, {self.same} skipped (nothing new)")
 
+    def shot(self) -> str | None:
+        """The screen as it is now, for whoever puts it in a message of their own (a tool's result): it doesn't wait for
+        the rest of the second. None when no picture may go out."""
+        got: list[str] = []
+        self._tick(True, got.append)
+        return got[0] if got else None
+
     def push(self) -> bool:
         """The screen as it is now, changed or not. Waits for the rest of the second if one has just gone out."""
         if self._stop.wait(max(0.0, self._sent_at + self.every - time.monotonic())):
@@ -82,7 +89,7 @@ class ScreenFeed:
                 continue
             self._tick(False)
 
-    def _tick(self, force: bool) -> bool:
+    def _tick(self, force: bool, send: Callable[[str], None] | None = None) -> bool:
         with self._lock:
             if self._stop.is_set() or self._blocked():
                 return False
@@ -98,7 +105,7 @@ class ScreenFeed:
             if self._stop.is_set() or self._blocked():  # turned off while the picture was being taken
                 return False
             try:
-                self._send(frame)
+                (send or self._send)(frame)
             except Exception:  # noqa: BLE001 - the connection is gone; whoever reads it says so
                 self._stop.set()
                 return False

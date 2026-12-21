@@ -46,6 +46,10 @@ the sidebar.
   - The model is the newest Gemini Live your key has that hears, sees and uses tools (now `gemini-live-1`; Settings shows
     its name), and a newer one is taken up by itself; `one_model_name` fixes one. Google counts the sessions of the newest
     on a free key (20 a day); after that Gemini 4 Live goes on.
+  - Made for speed: the bar connects while you talk, "Hey Alice" keeps one connection open for the next time (nothing goes
+    over it meanwhile; two hours after the last conversation it isn't renewed), the screen a step left goes back with that
+    step's result, steps she is sure of come together in one answer, and "aşağı kaydır" or "yeni sekme aç" with the key runs
+    without waiting for the model.
   - Work that is not about the screen (files, mail, code, long answers) goes to the chat model.
   - The safety gate, "Ask before each step", Esc twice, Stop and taking the mouse work as always. If the live model can't
     be reached, drops or hits a limit, the request goes the way it goes without it, and a step already made is never

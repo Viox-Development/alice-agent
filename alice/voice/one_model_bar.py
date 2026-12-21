@@ -32,7 +32,7 @@ from alice.voice import on_screen
 from alice.voice.audio import Audio
 from alice.voice.live import LiveError, declarations
 from alice.voice.live_command import HAND_OVER, Decision, NothingHeard, _call
-from alice.voice.one_model import FAIL_REST, LIMIT_REST, ONE_MODEL_PROMPT, ScreenSession, enabled, stop_words
+from alice.voice.one_model import FAIL_REST, LIMIT_REST, ONE_MODEL_PROMPT, TOOLS, ScreenSession, enabled, stop_words
 
 BAR_PROMPT = """
 # The bar
@@ -49,10 +49,6 @@ OPEN_PROMPT = """The microphone stays open, so you also hear what is not meant f
 what the user says to you. For anything else stay silent and call nothing.
 """
 
-# What a spoken request to the bar needs; everything else is the main model's (`hand_over`).
-TOOLS = ("reflex", "windows", "browser", "youtube", "media", "spotify", "weather", "notes", "now", "web_search", "ask_user",
-         "ui_elements", "ui_act")
-
 
 class HandOver(LiveError):
     """The model gave the request to the chat model."""
@@ -67,12 +63,15 @@ class Step:
     heard: str = ""
     at: float = 0.0
     usage: dict[str, int] = field(default_factory=dict)
+    plain: bool = False  # read from the words, not chosen by the model
 
 
 class BarSession(ScreenSession):
     DECIDE_WAIT = 6.0  # s after the user finished, to the first step
     STEP_WAIT = 20.0  # s for each step after that
-    WORDS_GRACE = 0.6  # s: how long a decided step waits for the transcript of what was said
+    SETTLED = 0.15  # s without a new piece of transcript after they finished: these are all their words
+    REFUSE = 3.0  # s after "dur": a step the model had still on its way is not taken
+    WORDS_GRACE = 0.3  # s: how long a decided step waits for the transcript of what was said
     HOLD = 1.5  # s: no input is sent this long after the user's last word, until the model has answered it
 
     def __init__(self, cfg: Any, agent: Any, log: Callable[[str], None] = lambda s: None,
@@ -94,6 +93,9 @@ class BarSession(ScreenSession):
         self._calls: dict[str, tuple[str, str]] = {}  # our id -> the service's id and name, waiting for a result
         self._carry: list[str] = []  # results of steps the service no longer waits for
         self._words = ""
+        self._heard_at = 0.0
+        self._stopped = -1e9
+        self._ran: set[str] = set()
         self._stream: Any = None
         self._ending: threading.Timer | None = None
         self._closed = False
@@ -157,6 +159,7 @@ class BarSession(ScreenSession):
     def _ended(self, why: str) -> None:
         if not self._closed and not self.killed:
             self.lost = self.lost or f"the connection ended: {why}"
+            self._refused(why)
 
     def _send(self, obj: dict[str, Any]) -> None:
         if self.wire is None:
@@ -200,6 +203,7 @@ class BarSession(ScreenSession):
             self.gone.add(str(i))
         heard = str((sc.get("inputTranscription") or {}).get("text") or "")
         if heard:
+            self._heard_at = time.monotonic()
             late = self._late
             if late is not None and time.monotonic() - late.at < self.WORDS_GRACE:
                 late.heard += heard
@@ -213,7 +217,11 @@ class BarSession(ScreenSession):
             now.text += piece
             if self._stream is not None and not self._calls:
                 self._stream.on_delta(piece)
-        now.calls += (ev.get("toolCall") or {}).get("functionCalls") or []
+        for fc in (ev.get("toolCall") or {}).get("functionCalls") or []:
+            if fc.get("id") and str(fc["id"]) in self._ran:
+                continue  # the same call twice is one step
+            self._ran.add(str(fc.get("id")))
+            now.calls.append(fc)
         if now.calls or sc.get("turnComplete"):
             self._finish()
         if "goAway" in ev:
@@ -225,6 +233,9 @@ class BarSession(ScreenSession):
         self.sound.clear()
         if not step.calls and not step.text.strip():
             return  # not meant for ALICE, or nothing to say: a job that runs goes on
+        if step.calls and not step.heard and time.monotonic() - self._stopped < self.REFUSE:
+            self._answer(step.calls, "not done: the user said stop. Wait for the user.")
+            return
         step.at = time.monotonic()
         self._late = None if step.heard else step
         if self.in_turn and self._calls and step.heard and not step.calls:
@@ -246,13 +257,28 @@ class BarSession(ScreenSession):
             if now is self._now and self.in_turn and stop_words(now.heard):
                 self.log("live bar: stopped by voice")
                 self._now = Step()
+                self._stopped = time.monotonic()
                 self.on_stop()
 
         self._ending = threading.Timer(0.35, check)
         self._ending.daemon = True
         self._ending.start()
 
-    def _next(self, wait: float, stopped: Callable[[], bool]) -> Step:
+    def _plain(self) -> Step | None:
+        """"Aşağı kaydır", "yeni sekme aç": the words say the whole step, so nobody has to think about it."""
+        from alice.feature_flags import enabled as flag
+        from alice.reflex.instant import match_instant_command, resolvable
+
+        words = " ".join(self._now.heard.split())
+        if not words or not self._can_click() or time.monotonic() - self._heard_at < self.SETTLED \
+                or not flag("instant_commands", self.cfg):
+            return None
+        plan = match_instant_command(words)
+        if plan is None or not resolvable(plan):
+            return None
+        return Step(calls=[{"name": "reflex", "args": on_screen.reflex_args(words)}], heard=words, at=time.monotonic(), plain=True)
+
+    def _next(self, wait: float, stopped: Callable[[], bool], plain: bool = False) -> Step:
         """The model's next answer, with the words it was given for."""
         end = time.monotonic() + wait
         while True:
@@ -261,6 +287,8 @@ class BarSession(ScreenSession):
                 break
             except queue.Empty:
                 pass
+            if plain and (step := self._plain()) is not None:
+                break
             if stopped() or self.killed or self._closed:
                 raise LiveError("stopped")
             if self.lost:
@@ -311,7 +339,7 @@ class BarSession(ScreenSession):
         try:
             self.connect()
             closed = self._one_request(frames, ended, stop)
-            got = self.first(self._next(self.DECIDE_WAIT, stop.is_set), closed)
+            got = self.first(self._next(self.DECIDE_WAIT, stop.is_set, plain=True), closed)
         except BaseException:
             self.close()
             raise
@@ -341,11 +369,11 @@ class BarSession(ScreenSession):
         if name == "hand_over":
             self._answer(calls, "the main model does it now")
         elif calls:
-            swap = on_screen.reroute(name, calls[0].get("args") or {}, words) if self._can_click() else None
+            swap = on_screen.reroute(name, calls[0].get("args") or {}, words) if self._can_click() and not step.plain else None
             if swap is not None:
                 calls = [{**calls[0], "run": ("reflex", swap)}]
             out.calls = [self._as_call(c) for c in calls]
-            out.call, out.pilot = out.calls[0], self
+            out.call, out.pilot = out.calls[0], None if step.plain else self
         else:
             out.text = step.text.strip()
         now = time.monotonic()
@@ -414,7 +442,8 @@ class BarSession(ScreenSession):
         self.redirect = False
         if set(calls) - set(results) or not (calls or notes):
             raise LiveError("the conversation went on without it")
-        rows = []
+        rows: list[dict[str, Any]] = []
+        shots: list[dict[str, Any]] = []  # the screen, with a note that takes a result's place
         for cid, (gid, name) in calls.items():
             if gid in self.gone:  # the service dropped the call when the user spoke, but it was made
                 notes.append(f"[what came of {name}, the step that ran while the user spoke] {results[cid][:3000]}")
@@ -429,11 +458,13 @@ class BarSession(ScreenSession):
                         {**r, "scheduling": "SILENT"} for r in rows]}})
             else:
                 notes, self._carry = self._carry + notes, []
-                if calls and self.feed is not None:
-                    self.feed.push()  # the screen the step left, before its result
+                if calls:  # the screen the last step left, with its result
+                    last = rows[-1] if rows else {}
+                    self._show(last)
+                    shots = [] if rows else last.get("parts", [])
                 if notes:
                     text = "\n\n".join(notes) + ("" if rows else "\n\nGo on with what the user wants, if anything is left.")
-                    self._send({"clientContent": {"turns": [{"role": "user", "parts": [{"text": text}]}],
+                    self._send({"clientContent": {"turns": [{"role": "user", "parts": [{"text": text}, *shots]}],
                                                   "turnComplete": not rows}})
                 if rows:
                     self._send({"toolResponse": {"functionResponses": rows}})
