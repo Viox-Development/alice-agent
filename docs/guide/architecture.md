@@ -88,6 +88,12 @@ dispatcher instead of run. The reflex loop decides one step for each part of the
 whose target only appears after an earlier step is listed as not planned from this screen), and the chat shows the
 steps with **Run live** and **Cancel**: Run live runs the same goal for real.
 
+Whichever OS runs it, a Background step goes through a focus-preservation check
+(`alice/modes/background/guard.py`): ALICE reads the front window and the pointer itself around every step, whatever
+the backend reports. The first unexpected change stops Background mode on that app for the rest of the session, gives
+the user's window back where the OS allows it, and offers **Switch to Drive**, **Guide me** or **Cancel** in the chat
+instead of an error in a loop; a press sends its label as the user's own message, so the switch is always the user's.
+
 Background mode acts on one app while the user keeps working in another. On Windows the executor
 (`alice/modes/background/win32.py`) is bound to one target, its process id, the process's start time and its window,
 so a closed window or a reused process id ends the run as `target_gone`. It uses UI Automation patterns that do not
