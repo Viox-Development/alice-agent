@@ -121,7 +121,7 @@ async function desktopLayers({ browser, base, token, out, errors, w, h }) {
 
   // 3. what opens while typing
   for (const t of ["/", "@"]) await check(`the list for ${t}`, async (p) => { await p.fill("#input", t); await p.waitForTimeout(500); }, "#popup", `popup ${t === "/" ? "commands" : "files"}`);
-  await check("the companion", async (p) => { await p.waitForSelector(".buddy:not([hidden])", { timeout: 4000 }); }, ".buddy .bd-art");
+  await check("the companion", async (p) => { await p.waitForSelector(".buddy:not([hidden])", { timeout: 4000 }); }, ".buddy");
   await check("the companion's menu", async (p) => { await p.waitForSelector(".buddy:not([hidden]) .bd-more", { timeout: 4000 }); await p.evaluate(() => document.querySelector(".buddy .bd-more").click()); }, ".buddy .bd-menu", "companion menu");
   await page.evaluate(() => document.body.click());
 
