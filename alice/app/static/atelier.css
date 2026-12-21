@@ -49,14 +49,23 @@
   --at-r-2xl: 24px;
   --at-r-full: 999px;
 
-  /* what opens over what, one order for every file: a window (Settings) covers the page; a dialog, a menu, the command
-     palette, the drop hint and a toast can all open from inside it, so each sits above it */
+  /* what opens over what, one order for every file (#1592). On the page: a site preview's frame, the phone's tab bar,
+     the Memory page's own menus and previews, the phone's "not connected" line. Over the page: a window (Settings, a
+     call), the setup, a full-screen picture. A dialog, a menu, the search and the palette, the drop hint and a toast can
+     open from inside any of those, so each sits above them. Last, the notice that stops the app (backend.js). */
+  --at-z-frame: 5;
+  --at-z-bar: 30;
+  --at-z-pop: 50;
+  --at-z-banner: 90;
   --at-z-window: 100;
+  --at-z-setup: 300;
+  --at-z-viewer: 400;
   --at-z-dialog: 500;
   --at-z-menu: 600;
   --at-z-palette: 700;
   --at-z-drop: 800;
   --at-z-toast: 900;
+  --at-z-stop: 1000;
 
   /* space: a 4px step */
   --at-s-1: 4px;

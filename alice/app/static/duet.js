@@ -471,7 +471,7 @@ function findItems() {
   items.push({ kind: "page", label: _("Tasks"), go: () => goSection("tasks") });
   items.push({ kind: "page", label: _("Create"), go: () => goSection("projects") });
   items.push({ kind: "page", label: _("New channel"), go: () => dChannelDialog(null) });
-  for (const [k, l] of SETTINGS_TABS) items.push({ kind: "page", label: l, go: () => showSettings(k) });
+  for (const [k, l] of SETTINGS_TABS) items.push({ kind: "page", label: l, settings: true, go: () => showSettings(k) });
   for (const a of paletteItems()) {
     if (a.group === _("Chats") || a.group === _("Go to")) continue;
     items.push({ kind: "action", group: a.group, label: a.label, hint: a.hint || "", key: a.key || "", go: a.run, onlyAsked: true });
@@ -525,7 +525,12 @@ function closeFind() { $("#findLayer").hidden = true; }
 function pickFind(i) {
   const it = FIND.shown[i];
   closeFind();
-  if (it) it.go();
+  if (!it) return;
+  // Opened over Settings: a chat, a page or a panel picked here would open behind it. Another Settings page just shows
+  // in it, and a choice (theme, mode, thinking, model) leaves it open.
+  const stays = it.settings || [_("Theme"), _("Permission mode"), _("Thinking level"), _("Model")].includes(it.group);
+  if (!stays && !$("#setLayer").hidden) closeSettingsWindow();
+  it.go();
 }
 
 /* ================================================================== dictation */

@@ -221,7 +221,7 @@ async function phoneLayers({ browser, base, token, bundle, out, errors }) {
       const sh = document.querySelector("#sheet"); if (!sh.hidden) { closeSheet(null); sh.hidden = true; }
       const v = document.querySelector("#viewer"); if (!v.hidden) { closeViewer(); v.hidden = true; }
       document.querySelectorAll(".dmc-viewer").forEach((n) => n.remove());
-      document.querySelector("#toast").hidden = true; document.querySelector("#offline").hidden = true;
+      document.querySelector("#toast").hidden = true; showOffline(false);
       if (DM.drawer) dmDrawer(false);
       const c = document.querySelector("#call"); if (c) { CALL = null; drawCall(); }
     });
@@ -240,8 +240,8 @@ async function phoneLayers({ browser, base, token, bundle, out, errors }) {
     const call = () => { CALL = { id: "x", state: "active", mode: "listening", queue: [], t0: Date.now(), caption: "", heard: "", audio: new Audio() }; drawCall(); };
     const pic = () => { const c = document.createElement("canvas"); c.width = c.height = 40; const v = el("div", "dmc-viewer open"); v.append(el("div", "dmc-viewer-top"), Object.assign(el("img"), { src: c.toDataURL() })); document.body.appendChild(v); };
     const say = () => toast("Something to say about it");
-    const off = () => { document.querySelector("#offline").hidden = false; };
-    for (const tab of ["chat", "tasks", "create", "pc", "more"]) {
+    const off = () => showOffline(true);
+    for (const tab of await page.evaluate(() => Object.keys(RENDER))) {
       const ok = await page.evaluate((t) => { try { show(t); return true; } catch (e) { return false; } }, tab);
       if (!ok) continue;
       await page.waitForTimeout(500);
@@ -249,7 +249,12 @@ async function phoneLayers({ browser, base, token, bundle, out, errors }) {
       await check(`${tab}: a question`, ask, "#sheet .sheet-card", "", true);
       await check(`${tab}: a toast over a question`, say, "#toast");
       await check(`${tab}: a toast`, say, "#toast");
-      await check(`${tab}: the offline line`, off, "#offline", true);
+      await check(`${tab}: the offline line`, off, "#offline", true, true);
+      for (const id of ["#drawerBtn", "#dmTabs"]) {  // it does not cover the header, and the tab bar is still whole
+        const bad = await page.evaluate((s) => { const n = document.querySelector(s); return !n || !n.getClientRects().length; }, id) ? "" : await covered(page, id);
+        if (bad) errors.push(`${at}: ${tab}: with the offline line, ${id} ${bad}`);
+      }
+      await clear();
     }
     await page.evaluate(() => show("chat"));
     await check("a call", call, "#call", "", true);

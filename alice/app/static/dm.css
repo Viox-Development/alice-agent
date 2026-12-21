@@ -27,6 +27,10 @@
 html, body.dm { height: 100%; margin: 0; padding: 0; overflow: hidden; background: var(--dm-surface); color: var(--dm-text); }
 body.dm { font-family: var(--font-sans-serif, system-ui, sans-serif); }
 body.dm #root { height: 100dvh; }
+/* the phone can't reach the computer: the page starts under the line that says so (m.js showOffline). The shell's own
+   height reads the banner variable. */
+body.dm.is-offline { --hold-notice-banner-height: var(--offline-h, 0px); }
+body.dm.is-offline #root { box-sizing: border-box; padding-top: var(--offline-h, 0px); }
 body.dm #root > div, body.dm #root > div > div { height: 100%; }
 
 /* m.css's fixed frame is gone: the views sit in Duet's content box */

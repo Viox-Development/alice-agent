@@ -78,7 +78,8 @@ const menu = {{
   style: {{}},
   replaceChildren() {{}},
 }};
-const $ = (sel) => sel === "#menu" ? menu : null;
+const composer = {{ getBoundingClientRect: () => ({{ top: 500, bottom: 580, left: 200, right: 700 }}) }};
+const $ = (sel) => sel === "#menu" ? menu : composer;
 const uiZoom = () => 1;
 const window = {{ innerHeight: 600, innerWidth: 800 }};
 {fn_src}
@@ -117,6 +118,14 @@ if (t5 < 8 || t5 + menu.offsetHeight > 400) throw new Error("Long list above: to
 full = 150;
 openMenu({{ getBoundingClientRect: () => ({{ top: 200, bottom: 230, left: 20, right: 120 }}) }}, () => {{}}, "right", true);
 if (menu.style.maxHeight || parseFloat(menu.style.top) !== 234) throw new Error("Short menu after a long one: " + JSON.stringify(menu.style));
+// 6. A command's menu has no button on screen: it opens at the composer, and drawn again it stays with its button
+const none = {{ getBoundingClientRect: () => ({{ top: 0, bottom: 0, left: 0, right: 0 }}) }};
+menu.hidden = true;
+openMenu(none, () => {{}});
+if (menu.style.left !== "200px" || menu.style.top !== "344px") throw new Error("No button: " + JSON.stringify(menu.style));
+openMenu({{ getBoundingClientRect: () => ({{ top: 200, bottom: 230, left: 20, right: 120 }}) }}, () => {{}}, null, true);
+openMenu(none, () => {{}}, null, true);
+if (menu.style.left !== "20px" || menu.style.top !== "234px") throw new Error("Drawn again: " + JSON.stringify(menu.style));
 console.log("OK");
 """
     p = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8")
