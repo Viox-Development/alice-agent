@@ -23,6 +23,7 @@ import re
 import stat
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -325,6 +326,33 @@ def hook_context(out: dict[str, Any]) -> str:
     if isinstance(spec, dict):
         return str(spec.get("additionalContext") or "")
     return str(out.get("additionalContext") or "")
+
+
+STOP_RETRY_DELAYS = (0.5, 1.0, 2.0)
+
+
+def window_unanswered(session_id: str) -> bool:
+    """True when beyin holds an open receipt window for the session that its Stop has not answered yet.
+
+    beyin's Stop reads the receipts with a one-second sqlite timeout and fails open on any error, leaving the
+    window's marker (.edited) in place and writing no .done: a receipt closes the window (marker removed), a
+    reminder writes .done. Edited without done after a Stop therefore means the read missed (#1541)."""
+    folder = state_dir() / "receipt-reminders"
+    digest = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
+    return (folder / (digest + ".edited")).is_file() and not (folder / (digest + ".done")).is_file()
+
+
+def stop(session_id: str, **fields: Any) -> dict[str, Any]:
+    """beyin's Stop, asked again a few times when its index read was missed (a busy or locked index, notably on
+    Windows). The Stop is idempotent while the window is open and unanswered: no reminder was given and no state
+    changed, so asking again only repeats the read."""
+    out = hook("Stop", session_id, **fields)
+    for delay in STOP_RETRY_DELAYS:
+        if stop_reminder(out)[0] or fields.get("stop_hook_active") or not window_unanswered(session_id):
+            break
+        time.sleep(delay)
+        out = hook("Stop", session_id, **fields)
+    return out
 
 
 def stop_reminder(out: dict[str, Any]) -> tuple[str, str]:

@@ -4,6 +4,7 @@ One vault is installed for the module (the installer takes a few seconds) and th
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import sys
@@ -333,6 +334,33 @@ def test_a_vault_note_written_through_the_shell_reminds_like_claude_code(vault, 
     reminders = [s for s in seen[2:] if "receipt" in s]
     assert len(reminders) == 1, seen
     assert not list(kasa.state_dir().rglob("*.jsonl")), "the turn's transcript is not kept"
+
+
+def test_a_stop_whose_index_read_was_missed_is_asked_again(vault, monkeypatch):
+    """beyin's Stop fails open when its one-second index read hits a lock (#1541); the window stays open and
+    unanswered, so ALICE asks again instead of losing the reminder."""
+    sid = "20261215-090006"
+    folder = kasa.state_dir() / "receipt-reminders"
+    folder.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(sid.encode("utf-8")).hexdigest()
+    (folder / (digest + ".edited")).write_text("{}", encoding="utf-8")
+    assert kasa.window_unanswered(sid)
+    monkeypatch.setattr(kasa.time, "sleep", lambda s: None)
+    answers = [{}, {}, {"decision": "block", "reason": "write the receipt"}]
+    calls = []
+
+    def fake_hook(event, session_id, **fields):
+        calls.append(event)
+        return answers.pop(0)
+
+    monkeypatch.setattr(kasa, "hook", fake_hook)
+    assert kasa.stop_reminder(kasa.stop(sid))[0] == "write the receipt"
+    assert calls == ["Stop"] * 3
+    # answered (.done) or no window: one call only
+    (folder / (digest + ".done")).write_text("{}", encoding="utf-8")
+    calls.clear()
+    answers[:] = [{}]
+    assert kasa.stop(sid) == {} and calls == ["Stop"]
 
 
 def test_memory_page_reads_links_searches_and_saves(vault):
