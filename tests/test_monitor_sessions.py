@@ -385,7 +385,7 @@ def test_resume_a_stopped_task_with_another_model_keeps_one_task(monkeypatch, wo
         # a second resume right after: it joins the running turn, no second task and no second turn (#1398)
         from alice.agent import Agent
 
-        monkeypatch.setattr(Agent, "steer", lambda self, text, images=None, note="": True)
+        monkeypatch.setattr(Agent, "steer", lambda self, text, images=None, note="", mid="": True)
         res = Session().run(state.chat.ctx, "message", id=sid, prompt="continue", model="b:m2")
         assert "joins its current work; it already uses b:m2" in res.text
         assert [r["id"] for r in api.linked()] == [sid]
@@ -406,7 +406,7 @@ def test_a_running_task_switches_model_when_its_turn_ends(monkeypatch, workdir):
     release, prompts = threading.Event(), []
     state, _reset = _limit_app(monkeypatch, workdir, release, prompts)
     steered: list[str] = []
-    monkeypatch.setattr(Agent, "steer", lambda self, text, images=None, note="": (steered.append(text), True)[1])
+    monkeypatch.setattr(Agent, "steer", lambda self, text, images=None, note="", mid="": (steered.append(text), True)[1])
     try:
         api = state.chat.ctx.state["sessions"]
         sid, _ = api.start("big job", "Deploy", fork=False)
