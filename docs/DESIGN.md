@@ -28,7 +28,7 @@ its theme tokens (`--cds-*`) the colours follow them, so ALICE's screens match t
 | Primary | `--at-primary`, `--at-on-primary` | The one main act on a screen (a button, a switch that is on), and its text. |
 | States | `--at-red`, `--at-green`, `--at-yellow`, `--at-blue` | Errors and removal; running and fine; warnings; links and focus. |
 | Overlay | `--at-scrim`, `--at-shadow` | Behind a window or sheet; under a window. |
-| Layers | `--at-z-window` < `--at-z-dialog` < `--at-z-menu` < `--at-z-palette` < `--at-z-drop` < `--at-z-toast` | What opens over what. Anything fixed to the window takes its `z-index` from here, so what opens from inside a window is never behind it. |
+| Layers | `--at-z-frame` < `--at-z-bar` < `--at-z-pop` < `--at-z-banner` < `--at-z-window` < `--at-z-setup` < `--at-z-viewer` < `--at-z-dialog` < `--at-z-menu` < `--at-z-palette` < `--at-z-drop` < `--at-z-toast` < `--at-z-stop` | What opens over what. Anything fixed to the window takes its `z-index` from here, so what opens from inside a window is never behind it. |
 | Tints | `--at-tint-blue`, `-orange`, `-aqua`, `-yellow`, `-violet`, `-pink`, `-green`, `-red`, `-gray` | One colour per kind or section. |
 | Radii | `--at-r-xs` 8, `--at-r-sm` 10, `--at-r-md` 13, `--at-r-lg` 16, `--at-r-xl` 18, `--at-r-2xl` 24, `--at-r-full` | Chips and options; buttons; fields and thumbnails; groups; cards; heroes; pills. |
 | Space | `--at-s-1` 4 … `--at-s-6` 28 | A 4px step: 8 inside a row, 12 between a row's parts, 22 between parts of a page. |

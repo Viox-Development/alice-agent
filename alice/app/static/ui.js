@@ -6,13 +6,17 @@
 
 /* ==================================================================== menus */
 function openMenu(anchor, build, align, below) {
-  const m = $("#menu");
+  const m = $("#menu"), wasOpen = !m.hidden;
   m.replaceChildren();
   build(m);
   m.style.maxHeight = "";
   m.hidden = false;
   const scale = uiZoom();
-  const box = anchor.getBoundingClientRect();
+  // A command (/model) or a redraw can open a menu whose button isn't on screen: it opens at the composer then, not in
+  // the window's corner. An open menu that is drawn again stays where it is.
+  let box = anchor.getBoundingClientRect();
+  if (box.left === box.right && box.top === box.bottom) box = (wasOpen && m._box) || $("#composer").getBoundingClientRect();
+  m._box = box;
   // getBoundingClientRect gives screen (scaled) pixels; the menu is in zoomLayer's logical coordinates.
   const r = { top: box.top / scale, bottom: box.bottom / scale, left: box.left / scale, right: box.right / scale };
   const vh = window.innerHeight / scale, vw = window.innerWidth / scale;
@@ -1490,8 +1494,10 @@ function applyZoom() {
   return true;
 }
 applyZoom();
-window.addEventListener("resize", applyZoom);
-function uiZoom() { return zoom; }
+window.addEventListener("resize", () => { applyZoom(); closeMenu(); });  // an open menu was placed for the old size
+// How much larger the layer is drawn than laid out, read from the screen: the choice alone put menus in the wrong place
+// whenever the layer wasn't really scaled by it.
+function uiZoom() { const n = $("#zoomLayer"); return (n.offsetWidth && n.getBoundingClientRect().width / n.offsetWidth) || 1; }
 
 function setZoom(val) {
   const want = cleanZoom(val), limit = zoomLimit();
