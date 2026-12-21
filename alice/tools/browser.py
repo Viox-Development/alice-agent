@@ -773,6 +773,25 @@ class Browser(Tool):
 
     risk = COMPUTER
 
+    def desktop_keys(self, ctx: ToolContext, args: dict[str, Any]) -> tuple[str, ...]:
+        """A browser that is not on the user's screen (the app's built-in one, or a headless ALICE profile) needs only
+        its profile: it runs while another chat drives the mouse (#1376). The user's own browser (the extension) or a
+        visible window is part of the desktop."""
+        from alice.tools import scoped_lock
+
+        if args.get("separate"):
+            return scoped_lock.EVERYTHING
+        b = ctx.state.get("browser")
+        builtin = ctx.state.get("builtin_browser")
+        a = ctx.config.agent if ctx.config is not None else {}
+        builtin_on = callable(builtin) and str(a.get("browser", "builtin") or "builtin").lower() == "builtin"
+        if (b is not None and getattr(b, "builtin", False)) or (b is None and builtin_on):
+            return (scoped_lock.browser_profile("builtin"),)
+        if (b is not None and getattr(b, "headless", False) and not getattr(b, "extension", False)) \
+                or (b is None and not builtin_on and bool(a.get("browser_headless", False))):
+            return (scoped_lock.browser_profile(),)
+        return scoped_lock.EVERYTHING
+
     def risk_for(self, args: dict[str, Any]) -> str:
         a = args.get("action")
         if a in ("snapshot", "text", "screenshot", "tabs", "highlight", "downloads"):

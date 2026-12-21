@@ -65,6 +65,14 @@ and `computer`, `ui_act`, `browser`, `computer_task`, `reflex` and the reflex ob
 any input API. Only observation and guidance (`point`, `highlight`, `say`, ...) pass; a refused call returns a
 `guide_mode_refusal` error that is never retried, and reading the screen never brings a window to the front.
 
+Chats that run at the same time share the machine through a resource-scoped lock (`alice/tools/scoped_lock.py`). The
+real mouse, keyboard and foreground focus (`physical_hid`), each browser profile (`browser_profile:<name>`) and each
+Background target app (`app_target:<id>`) have one owner at a time, and HUD overlays (`hud_guide:<id>`) are shared. A
+tool call takes the keys it needs all at once and keeps them until the chat's turn ends; a tool that says nothing takes
+the whole desktop, as before. So a chat in the app's built-in or a headless browser runs while another chat drives the
+mouse, while two chats that both need the mouse still go one after the other. A request that would close a wait cycle
+between two chats is refused with an error instead of waiting forever.
+
 A dry run (`execution_mode = dry_run`, or the reflex tool's `dry_run=true` when the user wants to see the plan first)
 plans the real acting steps but sends nothing (`alice/modes/dry_run.py`). The same tools record each step at the same
 boundary, right before any mouse, keyboard, UI Automation or Playwright call, into a `PreviewPlan`, and the HUD shows
