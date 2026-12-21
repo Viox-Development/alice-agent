@@ -159,7 +159,7 @@ async function hidden(page, sel) {
 }
 
 // What opens from inside Settings opens over it: the model list (with as many models as a real account has), and a model
-// in it can be clicked; the toast after that; a confirm dialog; the command palette. Escape and a click outside close
+// in it can be clicked; the toast after that; a confirm dialog; the search and the command palette. Escape and a click outside close
 // the list first and leave Settings open. The models are made up here: the shots server has only one.
 async function settingsLayers() {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, reducedMotion: "reduce", bypassCSP: true });
@@ -188,7 +188,7 @@ async function settingsLayers() {
       await page.evaluate(() => showSettings("models"));
       await page.waitForSelector(pick, { timeout: 15000 });
       await page.waitForTimeout(500);
-      await page.click(pick);
+      await page.click(pick, { timeout: 5000 });
       await page.waitForTimeout(300);
       await check("the model list", "#menu");
       const over = await page.evaluate(() => { const m = document.querySelector("#menu").getBoundingClientRect(), b = document.querySelectorAll("#setRows .sx-pick")[1].getBoundingClientRect(); return m.top < b.bottom && m.bottom > b.top; });
@@ -199,12 +199,12 @@ async function settingsLayers() {
       if (pins.fast !== "delta:delta-model-7") errors.push(`settings layers ${theme}: the clicked model was not saved`);
       await check("the toast", "#toast");
       await page.screenshot({ path: join(out, `desktop-${theme}-settings-model-picked.jpg`), type: "jpeg", quality: 80 });
-      await page.click(pick);
+      await page.click(pick, { timeout: 5000 });
       await page.waitForTimeout(200);
       await page.keyboard.press("Escape");
       if (await open("#menu")) errors.push(`settings layers ${theme}: Escape left the model list open`);
       await settingsStay("Escape in the model list");
-      await page.click(pick);
+      await page.click(pick, { timeout: 5000 });
       await page.waitForTimeout(200);
       await page.mouse.click(6, 450);
       if (await open("#menu")) errors.push(`settings layers ${theme}: a click outside left the model list open`);
@@ -216,14 +216,16 @@ async function settingsLayers() {
       await page.keyboard.press("Escape");
       if (await open("#overlay")) errors.push(`settings layers ${theme}: Escape left the confirm dialog open`);
       await settingsStay("Escape in the confirm dialog");
-      await page.keyboard.press("Control+k");
-      await page.waitForTimeout(300);
-      await check("the command palette", "#palette .pal");
-      await page.screenshot({ path: join(out, `desktop-${theme}-settings-palette.jpg`), type: "jpeg", quality: 80 });
-      await page.keyboard.press("Escape");
-      if (await open("#palette")) errors.push(`settings layers ${theme}: Escape left the command palette open`);
-      await settingsStay("Escape in the command palette");
-    } catch (e) { errors.push(`settings layers ${theme}: ${e.message}`); }
+      for (const [keys, what, sel, layer, shot] of [["Control+k", "the search", "#findDlg", "#findLayer", "search"], ["Control+Shift+p", "the command palette", "#palette .pal", "#palette", "palette"]]) {
+        await page.keyboard.press(keys);
+        await page.waitForTimeout(300);
+        await check(what, sel);
+        await page.screenshot({ path: join(out, `desktop-${theme}-settings-${shot}.jpg`), type: "jpeg", quality: 80 });
+        await page.keyboard.press("Escape");
+        if (await open(layer)) errors.push(`settings layers ${theme}: Escape left ${what} open`);
+        await settingsStay(`Escape in ${what}`);
+      }
+    } catch (e) { errors.push(`settings layers ${theme}: ${e.message.split("\n")[0]}`); }
   }
   await ctx.close();
 }

@@ -631,8 +631,9 @@ function closeSettingsWindow() {
   // ✕, Escape and a click on the dimmed page close the window.
   $("#setClose").addEventListener("click", closeSettingsWindow);
   $("#setSearch").addEventListener("input", sxFilter);
-  // What is open over the window (a menu, a dialog, the command palette) closes first and leaves the window open.
-  const over = () => ["#overlay", "#menu", "#palette"].some((id) => !$(id).hidden);
+  // What is open over the window (a menu, a dialog, the search, the command palette) closes first and leaves the
+  // window open.
+  const over = () => ["#overlay", "#menu", "#findLayer", "#palette"].some((id) => !$(id).hidden);
   $("#setLayer").addEventListener("mousedown", (e) => { if (!e.target.closest("#setDlg") && !over()) closeSettingsWindow(); });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !$("#setLayer").hidden && !$("#setLayer").classList.contains("is-leaving") && !over()) { e.stopPropagation(); closeSettingsWindow(); }

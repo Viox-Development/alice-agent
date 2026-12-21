@@ -231,7 +231,7 @@ const closeSettingsWindow = () => {{ closed++; }};
 const esc = () => keys.forEach((f) => f({{ key: "Escape", stopPropagation() {{}} }}));
 const outside = () => $("#setLayer").on.mousedown({{ target: {{ closest: () => null }} }});
 $("#setLayer").hidden = false;
-["#overlay", "#menu", "#palette"].forEach((id) => {{
+["#overlay", "#menu", "#findLayer", "#palette"].forEach((id) => {{
   $(id).hidden = false;
   esc(); outside();
   if (closed) throw new Error("Settings closed under an open " + id);

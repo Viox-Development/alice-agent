@@ -1547,6 +1547,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Escape") {
     if (!$("#palette").hidden) closePalette();
+    else if (!$("#findLayer").hidden) closeFind();
     else if (!$("#menu").hidden) closeMenu();
     else if (!$("#overlay").hidden) closeDialog();
     else if (S.busy) stop();
