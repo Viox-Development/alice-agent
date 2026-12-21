@@ -308,8 +308,9 @@ renderBell = function () {
   }
   for (const a of S.taskAsks) now.push(dmRow(a.title, dmAgo(a.ts), _("Needs your reply"), "needs", a.task || "", () => { DM.tasksTab = "pending"; renderBell(); }));
   for (const w of DM.work.tasks || []) {
-    const run = w.state === "running";
-    (run ? now : later).push(dmRow(w.title, dmAgo(w.updated), run ? _("Working") : _("Ready for review"), run ? "run" : "ready", w.summary || "", () => dmWorkPage(w)));
+    const run = w.state === "running", st = wvTaskState(w), needs = st === "needs";
+    (run || needs ? now : later).push(dmRow(w.title, dmAgo(w.updated), wvStateLabel(st), needs ? "needs" : run ? "run" : "ready",
+      wvTaskLine(w, dmAgo) || w.summary || "", () => dmWorkPage(w)));
   }
   for (const p of S.projects || []) {
     const kind = p.questions ? "needs" : p.status === "failed" ? "err" : p.status === "done" ? "ready" : p.active ? "run" : "idle";

@@ -143,7 +143,9 @@ function dmWorkPage(w) {
         acts.push(other);
       }
       body.appendChild(dmwIn(dmwOpen(state, _("Task"), w.title, wvSummary(said.ask || w.summary || "", 200),
-        [w.updated ? _("updated {ago}", { ago: rel(w.updated) }) : ""], acts), 1));
+        [w.updated ? _("updated {ago}", { ago: rel(w.updated) }) : ""], acts,
+        // the state, then why it waits or stopped, or what it did last and when (#1396)
+        [dmwLabel(state), w.state === "done" ? "" : wvTaskLine(w, rel)].filter(Boolean).join(" · ")), 1));
       if (!items) { body.appendChild(el("span", "at-skel")); return; }
       const steps = wvTaskSteps(items, w.state === "running", (it) => verb(String(it.name || "")));
       if (steps.length) {
