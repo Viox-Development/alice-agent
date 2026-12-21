@@ -1267,6 +1267,13 @@ async function submit(textArg) {
   const files = textArg === undefined ? S.textFiles.slice() : [];
   if (!text && !images.length && !files.length) return;
   hidePopup();
+  if (isCloud()) {  // a cloud chat (cloud.js): no commands, files or queue; the cloud runs messages in order itself
+    if (await cloudSubmit(text, images, files) && textArg === undefined) {
+      remember(text);
+      input.value = ""; S.attachments = []; S.textFiles = []; drawAttachments(); autosize();
+    }
+    return;
+  }
   if (text.startsWith("/") && !images.length && !files.length && (await runCommand(text))) {
     if (textArg === undefined) { input.value = ""; autosize(); }
     return;
@@ -1334,13 +1341,13 @@ function drawQueue() {
   });
 }
 async function flushQueue() {
-  if (S.busy || !S.queue.length) return;
+  if (S.busy || !S.queue.length || isCloud()) return;
   const item = S.queue.shift();
   drawQueue();
   const r = await api("/api/send", item);
   if (!r.ok) toast(r.error || _("Could not send the queued message"));
 }
-function stop() { api("/api/stop", {}); S.queue = []; drawQueue(); }
+function stop() { if (isCloud()) return cloudStop(); api("/api/stop", {}); S.queue = []; drawQueue(); }
 
 input.addEventListener("input", () => { autosize(); updatePopup(); });
 input.addEventListener("click", updatePopup);
@@ -1425,7 +1432,7 @@ $("#branchChip").addEventListener("click", branchMenu);
 $("#newChat").addEventListener("click", newChat);
 $("#chatTitle").addEventListener("click", () => {
   const s = (S.sessions || []).find((x) => x.id === S.status.session);
-  if (s) renameSession(s, $("#chatTitle"));
+  if (s && s.host !== "cloud") renameSession(s, $("#chatTitle"));  // a cloud chat keeps its title for now
 });
 $$(".sg").forEach((b) => b.addEventListener("click", () => {
   input.value = b.dataset.text; autosize(); input.focus();

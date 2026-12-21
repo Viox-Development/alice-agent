@@ -1,0 +1,215 @@
+"use strict";
+/* ALICE — the account's cloud chats on the desktop (#1050 step 11).
+
+   A PC signed in to an ALICE account (Settings → Connections → Phone and devices) lists its cloud chats in Sessions
+   beside its own, marked with a cloud, and opens, writes to and stops them here. A cloud chat runs on the account's
+   server, not on this PC: it goes on with the PC off, and the phone sees the same chat.
+
+   The page never talks to the account server: it asks this PC's server (/api/cloud/<op>, alice/app/cloud_chats.py),
+   which signs each request with the PC's own keys. While a cloud chat is open:
+   - CLOUD.sid is its id, S.status.session too, and #app has the class cloud-chat;
+   - its events come over a second event stream (/api/cloud/events) and are drawn by the same handlers as the PC's;
+     the PC's own events only say when one of its chats finished or waits (onBackground);
+   - history, state, send and stop go to /api/cloud/...; the PC's folder, model, mode and commands don't apply to it.
+   Opening any of the PC's chats (or a new one) leaves the cloud chat (leaveCloud). */
+
+const CLOUD = { sid: "", es: null, retry: 0, rows: [], on: false, listedAt: 0, listing: null, stateAt: 0 };
+const CLOUD_IMAGE = 700 * 1024;  // bytes of one picture the cloud takes (alice/account/cloud_app.py MAX_IMAGE)
+const CLOUD_IMAGES = 4;  // pictures with one message (MAX_IMAGES)
+const CLOUD_LIST_EVERY = 20000;  // ms between two reads of the cloud's chat list, unless a turn just ended
+// Fields of a cloud chat's state that describe the cloud's ALICE, not this PC's: the top bar keeps the PC's.
+const CLOUD_NOT_SHOWN = ["main", "version", "update", "update_mode", "user", "team", "language", "default_model", "default_mode"];
+
+function isCloud() { return !!CLOUD.sid; }
+function cloudStatus(s) {
+  const out = { ...(s || {}) };
+  for (const k of CLOUD_NOT_SHOWN) delete out[k];
+  delete out.type;
+  return out;
+}
+
+/* ------------------------------------------------------------------ the list */
+// The PC's chats and the cloud's in one list, newest first (Sessions puts pinned ones on top itself).
+function withCloudSessions(pcRows) {
+  const rows = [...(pcRows || []), ...CLOUD.rows];
+  return CLOUD.rows.length ? rows.sort((a, b) => (b.updated || 0) - (a.updated || 0)) : rows;
+}
+function cloudRow(id) { return CLOUD.rows.find((r) => r.id === id); }
+// Reads whether this PC is signed in and the cloud's chats, at most every CLOUD_LIST_EVERY unless forced. A cloud that
+// can't be reached keeps the last list rather than emptying it.
+function refreshCloudSessions(force) {
+  if (CLOUD.listing) return CLOUD.listing;
+  if (!force && Date.now() - CLOUD.listedAt < CLOUD_LIST_EVERY) return Promise.resolve();
+  CLOUD.listedAt = Date.now();
+  CLOUD.listing = (async () => {
+    const acc = await api("/api/cloud/status");
+    const on = !!(acc && acc.signed_in);
+    if (on !== CLOUD.on) { CLOUD.on = on; drawCloudButton(); }
+    const rows = on ? await api("/api/cloud/sessions") : [];
+    const next = Array.isArray(rows) ? rows : CLOUD.rows;
+    if (JSON.stringify(next) === JSON.stringify(CLOUD.rows)) return;
+    CLOUD.rows = next;
+    S.sessions = withCloudSessions(S.pcSessions);
+    drawSessions();
+  })().finally(() => { CLOUD.listing = null; });
+  return CLOUD.listing;
+}
+
+// Sessions' header gets a second button beside New chat: New cloud chat, while this PC is signed in to an account.
+function drawCloudButton() {
+  let b = $("#newCloudChat");
+  if (!b) {
+    const plus = $("#newChat");
+    if (!plus) return;
+    b = plus.cloneNode(true);
+    b.id = "newCloudChat";
+    b.removeAttribute("aria-keyshortcuts");
+    b.removeAttribute("data-i18n-attr");
+    b.title = _("New cloud chat: runs on your ALICE account, even with this PC off");
+    b.setAttribute("aria-label", _("New cloud chat"));
+    setCdsIcon(b.querySelector('[data-cds="Icon"]'), "cloud");
+    b.addEventListener("click", newCloudChat);
+    plus.before(b);
+  }
+  b.hidden = !CLOUD.on;
+}
+function cloudMenu(anchor, s) {
+  openMenu(anchor, (m) => {
+    menuItem(m, IC.trash, _("Delete"), _("From your account, on every device"), async () => {
+      if (!(await confirmDialog(_("Delete the chat?"), _("\"{title}\" will be deleted from your account permanently.", { title: s.title || _("(empty)") }), _("Delete")))) return;
+      const r = await api("/api/cloud/session/delete", { id: s.id });
+      if (!r || r.ok === false) return toast((r && r.error) || _("Could not delete"));
+      if (s.id === CLOUD.sid) newChat();
+      refreshCloudSessions(true);
+    });
+  }, "right", true);
+}
+
+/* ------------------------------------------------------------------ open, leave */
+async function openCloud(id) {
+  if (app.dataset.sec !== "chat") markSection("chat");
+  if (S.proj) { closeProject(); drawSessions(); }
+  if (id === CLOUD.sid) { closeSideOnMobile(); return; }
+  const r = await api("/api/cloud/resume", { id, detached: true });
+  if (!r || !r.ok) return toast((r && r.error) || _("Could not open the cloud chat"));
+  enterCloud(r.sid || id, Array.isArray(r.history) ? r.history : null, r);
+  closeSideOnMobile();
+}
+async function newCloudChat() {
+  if (S.proj) closeProject();
+  markSection("chat");
+  const r = await api("/api/cloud/new", { detached: true });
+  if (!r || !r.ok) return toast((r && r.error) || _("Could not open a new cloud chat"));
+  enterCloud(r.sid, [], r);
+  input.focus();
+}
+function enterCloud(sid, history, state) {
+  leaveChat();
+  leaveCloud();
+  CLOUD.sid = sid;
+  app.classList.add("cloud-chat");
+  renderHistory(history || []);
+  applyStatus(cloudStatus(state));
+  if (!history) loadCloudHistory();  // an open that brought no history
+  cloudEvents();
+}
+// Back to the PC's chats: the caller draws the PC chat it opened.
+function leaveCloud() {
+  if (!CLOUD.sid) return;
+  CLOUD.sid = "";
+  clearTimeout(CLOUD.retry);
+  if (CLOUD.es) { CLOUD.es.close(); CLOUD.es = null; }
+  app.classList.remove("cloud-chat");
+  drawChatTitle();  // the composer's placeholder goes back to the PC's
+}
+
+/* ------------------------------------------------------------------ the chat */
+function cloudEvents() {
+  const sid = CLOUD.sid;
+  const es = new EventSource("/api/cloud/events?sid=" + encodeURIComponent(sid) + "&t=" + encodeURIComponent(TOKEN));
+  CLOUD.es = es;
+  let opened = false;
+  es.onopen = () => {
+    // Back after a drop: what was said meanwhile is only in the history.
+    if (opened && CLOUD.es === es) loadCloudHistory();
+    opened = true;
+  };
+  es.onerror = () => {
+    if (CLOUD.es !== es || es.readyState !== EventSource.CLOSED) return;  // the browser tries again by itself
+    // Closed for good (the PC signed out, the cloud is down): try again while the chat is open.
+    CLOUD.es = null;
+    CLOUD.retry = setTimeout(() => { if (CLOUD.sid === sid && !CLOUD.es) cloudEvents(); }, 5000);
+  };
+  es.onmessage = (m) => {
+    if (CLOUD.es !== es) return;
+    let ev;
+    try { ev = JSON.parse(m.data); } catch { return; }
+    if (ev.sid && ev.sid !== CLOUD.sid) return;
+    if (ev.type === "status") return applyStatus(cloudStatus(ev));
+    const h = handlers[ev.type];
+    if (h) h(ev);
+    if (ev.type === "busy" && !ev.value) refreshCloudSessions(true);  // a new title, a new time
+  };
+}
+async function loadCloudHistory() {
+  const sid = CLOUD.sid;
+  const items = await api("/api/cloud/history?sid=" + encodeURIComponent(sid));
+  if (CLOUD.sid !== sid) return;
+  if (!Array.isArray(items)) return toast((items && items.error) || _("Could not load the cloud chat"));
+  renderHistory(items);
+  if (S.busy) showWorking(_("Working"));
+}
+async function refreshCloudStatus() {
+  // The event stream keeps the state; this only puts right a missed busy, so it asks the cloud less often.
+  if (Date.now() - CLOUD.stateAt < 30000) return;
+  CLOUD.stateAt = Date.now();
+  const sid = CLOUD.sid;
+  const s = await api("/api/cloud/state?sid=" + encodeURIComponent(sid));
+  if (CLOUD.sid === sid && s && s.session === sid) applyStatus(cloudStatus(s));
+}
+function cloudMessageId() {
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+// A picture of the composer (PNG, base64) made small enough for the cloud: JPEG, smaller and plainer until it fits.
+async function fitCloudImage(b64) {
+  if (b64.length * 3 / 4 <= CLOUD_IMAGE) return b64;
+  const img = await new Promise((ok) => {
+    const i = new Image();
+    i.onload = () => ok(i);
+    i.onerror = () => ok(null);
+    i.src = "data:image/png;base64," + b64;
+  });
+  if (!img) return "";
+  for (const [side, q] of [[1600, 0.85], [1280, 0.8], [1024, 0.75], [800, 0.7], [640, 0.6]]) {
+    const scale = Math.min(1, side / Math.max(img.width, img.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    const out = c.toDataURL("image/jpeg", q).split(",")[1];
+    if (out.length * 3 / 4 <= CLOUD_IMAGE) return out;
+  }
+  return "";
+}
+// Sends what the composer holds to the open cloud chat. true: sent (the composer is emptied); false: it said why.
+async function cloudSubmit(text, images, files) {
+  if (files.length) { toast(_("Files can't be sent to the cloud yet; pictures can")); return false; }
+  if (text.startsWith("/")) { toast(_("Commands work in this PC's chats, not in a cloud chat")); return false; }
+  if (images.length > CLOUD_IMAGES) { toast(_("At most {n} pictures in one cloud message", { n: CLOUD_IMAGES })); return false; }
+  const pictures = [];
+  for (const b64 of images) {
+    const fit = await fitCloudImage(b64);
+    if (!fit) { toast(_("A picture is too large for the cloud")); return false; }
+    pictures.push(fit);
+  }
+  const body = { sid: CLOUD.sid, text, client_message_id: cloudMessageId() };
+  if (pictures.length) body.images = pictures;
+  const r = await api("/api/cloud/send", body);
+  if (!r || !r.ok) { toast((r && r.error) || _("Could not send")); return false; }
+  return true;
+}
+function cloudStop() { api("/api/cloud/stop", { sid: CLOUD.sid }); }

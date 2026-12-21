@@ -251,7 +251,14 @@ function drawSessions() {
     const title = tips[0].querySelector("span");
     title.textContent = s.title || _("(empty)");
     title.classList.add("st");
-    const folder = (s.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "";
+    // A cloud chat (cloud.js) runs on the account, not in a folder of this PC: a cloud instead of the code icon.
+    const cloud = s.host === "cloud";
+    const folder = cloud ? _("Cloud") : (s.cwd || "").split(/[\\/]/).filter(Boolean).pop() || "";
+    if (cloud) {
+      a.classList.add("d-sess-cloud");
+      a.title = `${s.title}\n${_("Cloud chat: runs on your ALICE account, even with this PC off")}`;
+      setCdsIcon(a.querySelector('[data-cds="Icon"]'), "cloud");
+    }
     const sub = tips[1].firstElementChild;
     sub.replaceChildren();
     const state = el("span", running.has(s.id) ? "text-tint-blue" : "", running.has(s.id) ? _("Working") : dAgo(s.updated));
@@ -259,9 +266,15 @@ function drawSessions() {
     sub.append(state, document.createTextNode(folder ? " · " + folder : ""));
     const dot = a.querySelector('[data-part="new-dot"]');
     if (dot) dot.hidden = !s.unread;
-    const more = dIconBtn(IC.more, _("Chat actions"), () => sessionMenu(more, s));
+    const more = dIconBtn(IC.more, _("Chat actions"), () => (cloud ? cloudMenu : sessionMenu)(more, s));
     more.classList.add("d-row-more");
     a.appendChild(more);
+    if (cloud) {  // opened through the account; no rename on the cloud yet
+      a.addEventListener("click", () => openCloud(s.id));
+      a.addEventListener("keydown", (e) => { if (e.key === "Enter") openCloud(s.id); });
+      nav.appendChild(li);
+      continue;
+    }
     a.addEventListener("click", () => resume(s.id));
     a.addEventListener("keydown", (e) => { if (e.key === "Enter") resume(s.id); if (e.key === "F2") renameSession(s); });
     a.addEventListener("dblclick", (e) => { e.preventDefault(); renameSession(s); });
@@ -1674,7 +1687,8 @@ function dMarkChannel() {
     if (ic) ic.replaceWith(dChanToken(c.channel.tint));
     input.placeholder = _("Message #{name}", { name: c.title });
   } else if (!S.proj) {
-    input.placeholder = DUET.ph;
+    // a cloud chat (cloud.js) says where the message goes
+    input.placeholder = isCloud() ? _("Message your cloud ALICE (works with this PC off)") : DUET.ph;
   }
 }
 function dChanSubEl(h) {
@@ -1847,7 +1861,8 @@ applyStatus = function (s) {
   }
 };
 function dOnMain() {
-  if (!DUET.main && S.status.session && !S.status.main) dSetMain(S.status.session, true);
+  // a cloud chat (cloud.js) is never the PC's main chat
+  if (!DUET.main && S.status.session && !S.status.main && !isCloud()) dSetMain(S.status.session, true);
   return app.dataset.sec === "chat" && !S.proj && !dCurChannel() && S.status.session === DUET.main;
 }
 function dMarkEverything() {
@@ -1869,7 +1884,7 @@ async function dGoEverything() {
   markSection("chat");
   if (DUET.main && S.status.session !== DUET.main) {
     const r = await api("/api/resume", { id: DUET.main });
-    if (r.ok) { leaveChat(); renderHistory(r.history); applyStatus(r); refreshChanges(); }
+    if (r.ok) { leaveCloud(); leaveChat(); renderHistory(r.history); applyStatus(r); refreshChanges(); }
     else { await newChat(); dSetMain(S.status.session, true); }
   }
   showChat();
