@@ -49,7 +49,7 @@ from alice.tools.base import DesktopLock, ToolError, ToolResult
 
 STATIC = Path(__file__).parent / "static"
 STATIC_FILES = {"app.js": "text/javascript", "kasa.js": "text/javascript", "kasa.css": "text/css", "g2plot.min.js": "text/javascript", "js-yaml.min.js": "text/javascript", "papaparse.min.js": "text/javascript", "projects.js": "text/javascript", "tasks.js": "text/javascript", "procs.js": "text/javascript", "ui.js": "text/javascript", "wizard.js": "text/javascript", "buddy.js": "text/javascript",
-                "main.js": "text/javascript", "app.css": "text/css", "duet.css": "text/css", "pane.js": "text/javascript", "duet-mode.js": "text/javascript", "duet.js": "text/javascript",
+                "main.js": "text/javascript", "cloud.js": "text/javascript", "app.css": "text/css", "duet.css": "text/css", "pane.js": "text/javascript", "duet-mode.js": "text/javascript", "duet.js": "text/javascript",
                 "marked.min.js": "text/javascript",
                 "purify.min.js": "text/javascript", "highlight.js": "text/javascript", "icon.svg": "image/svg+xml", "alice.png": "image/png", "quick.js": "text/javascript",
                 "quick.css": "text/css", "m.css": "text/css", "m.js": "text/javascript", "dm.css": "text/css", "dm.js": "text/javascript", "dm-more.js": "text/javascript", "dm-more.css": "text/css", "dm-create.css": "text/css", "atelier.css": "text/css", "atelier.js": "text/javascript", "settings.css": "text/css", "settings.js": "text/javascript", "settings-alice.js": "text/javascript", "settings-auto.js": "text/javascript", "settings-connect.js": "text/javascript", "settings-system.js": "text/javascript", "dm-create.js": "text/javascript", "m-kasa.js": "text/javascript", "m-settings.js": "text/javascript", "m-settings.css": "text/css", "kb.js": "text/javascript", "i18n.js": "text/javascript",
@@ -4950,6 +4950,10 @@ def make_handler(state: AppState):
                 return self._json(state.setup.view())
             if u.path == "/api/features":
                 return self._json(state.features.view())
+            if u.path.startswith("/api/cloud/"):  # the account's cloud chats on the desktop (#1050 step 11)
+                if self.phone:  # the phone talks to the cloud itself, with its own keys
+                    return self._json({"ok": False, "error": _("Open this on the PC.")}, 403)
+                return self._cloud_get(u.path.removeprefix("/api/cloud/"), {k: v[0] for k, v in q.items() if v})
             if u.path == "/api/account":  # Settings → Connections → Phone and devices; never through the phone server
                 if self.phone:
                     return self._json({"ok": False, "error": _("Open this on the PC.")}, 403)
@@ -5040,6 +5044,37 @@ def make_handler(state: AppState):
                 pass  # the client closed the event stream
             finally:
                 state.bus.unsubscribe(q)
+
+        def _cloud_get(self, op: str, query: dict[str, str]) -> None:
+            """GET /api/cloud/<op>: a cloud chat call sent on with this PC's account (alice/app/cloud_chats.py); the
+            event stream is passed on line by line while both ends keep it open."""
+            from alice.app import cloud_chats
+
+            account = cloud_chats.account_of(state)
+            if op != "events":
+                status, answer = cloud_chats.call(account, "GET", op, query)
+                self._json(answer, status)
+                return
+            status, body, lines = cloud_chats.events(account, query)
+            if lines is None:
+                self._json(body, status)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            stream = lines()
+            try:
+                for line in stream:
+                    self.wfile.write(line)
+                    if line in (b"\n", b"\r\n"):  # an event ends: the page gets it now
+                        self.wfile.flush()
+            except OSError:
+                pass  # the page closed the stream
+            finally:
+                stream.close()
 
         # -------------------------------------------------------------- POST
         def do_POST(self) -> None:  # noqa: N802
@@ -5195,6 +5230,14 @@ def make_handler(state: AppState):
                 if p == "/api/voice/preview":
                     r = state.voice_preview(str(d.get("voice", "")))
                     return self._json(r, 200 if r.get("ok") else 400)
+                if p.startswith("/api/cloud/"):  # the account's cloud chats on the desktop (#1050 step 11)
+                    if self.phone:
+                        return self._json({"ok": False, "error": _("Open this on the PC.")}, 403)
+                    from alice.app import cloud_chats
+
+                    status, answer = cloud_chats.call(cloud_chats.account_of(state), "POST",
+                                                      p.removeprefix("/api/cloud/"), data=d)
+                    return self._json(answer, status)
                 if p == "/api/account/action":
                     if self.phone:
                         return self._json({"ok": False, "error": _("Open this on the PC.")}, 403)

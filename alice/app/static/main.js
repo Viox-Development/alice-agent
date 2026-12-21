@@ -96,6 +96,12 @@ function connect() {
   es.onmessage = (m) => {
     let ev;
     try { ev = JSON.parse(m.data); } catch { return; }
+    // A cloud chat is in front (cloud.js): the PC's chats are all in the background, and its state isn't the page's.
+    if (typeof isCloud === "function" && isCloud()) {
+      if (ev.type === "update") return renderUpdate(ev);
+      if (ev.sid) onBackground(ev);
+      return;
+    }
     // Events of a chat running in the background aren't drawn into the chat in front; it is only notified.
     if (ev.sid && S.status.session && ev.sid !== S.status.session) return onBackground(ev);
     const h = handlers[ev.type];

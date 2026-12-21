@@ -41,6 +41,8 @@ MAX_ANSWER = 4 * api.MAX_BODY  # an answer may be larger than a request: a whole
 GET_BATCH = 2 * 1024 * 1024  # sealed bytes asked for in one /v1/vaults/get, well under the server's 3 MB
 KEY_TTL = 60.0  # seconds the opened vault keys are reused before they are fetched again
 LOOPBACK = api.LOOPBACK
+APP_PREFIX = "/v1/app/api/v1/"  # the account's cloud chats (alice/account/cloud_app.py)
+MAX_APP_ANSWER = 32 * 1024 * 1024  # a long cloud chat's history
 
 Transport = Callable[[str, str, dict[str, str], bytes], tuple[int, dict[str, Any]]]
 
@@ -86,9 +88,9 @@ def check_url(url: str) -> str:
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/"), "", ""))
 
 
-def http_transport(base: str, timeout: float = TIMEOUT) -> Transport:
-    """Calls over HTTP(S) with certificate checks on and redirects refused (a redirect could carry the request, with
-    its token, somewhere else)."""
+def _opener() -> urllib.request.OpenerDirector:
+    """HTTP(S) with certificate checks on and redirects refused (a redirect could carry the request, with its token,
+    somewhere else)."""
     context = ssl.create_default_context()
     context.minimum_version = ssl.TLSVersion.TLSv1_2
 
@@ -96,7 +98,12 @@ def http_transport(base: str, timeout: float = TIMEOUT) -> Transport:
         def redirect_request(self, *args, **kwargs):  # noqa: ANN002, ANN003
             return None
 
-    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context), NoRedirect)
+    return urllib.request.build_opener(urllib.request.HTTPSHandler(context=context), NoRedirect)
+
+
+def http_transport(base: str, timeout: float = TIMEOUT) -> Transport:
+    """Calls over HTTP(S) through _opener()."""
+    opener = _opener()
 
     def call(method: str, path: str, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, Any]]:
         request = urllib.request.Request(base + path, data=body or None, method=method,
@@ -234,6 +241,63 @@ class AccountClient:
         self._tokens = answer["tokens"]
         self._save()
         return True
+
+    # ---------------------------------------------------------------------------------------- the cloud chats
+    def app_open(self, method: str, rest: str, data: dict[str, Any] | None = None, *,
+                 timeout: float = TIMEOUT) -> Any:
+        """A signed request to the account's cloud chat API (/v1/app/api/v1/<rest>, alice/account/cloud_app.py), for
+        the desktop's cloud chats (#1050 step 11). The answer is the open HTTP response, any status, to read and close:
+        the event stream is read line by line while it lasts. Signed and refreshed once on a 401 like _request."""
+        if not rest or rest.startswith("/") or ".." in rest or "#" in rest:
+            raise AccountClientError("Not a cloud chat request.")
+        path = APP_PREFIX + rest
+        body = b"" if data is None else json.dumps(data).encode()
+        opener = self._app_opener()
+        for attempt in (1, 2):
+            access = str(self._tokens.get("access") or "")
+            if not access:
+                raise AccountClientError("This device isn't signed in.", 401)
+            headers = {**api.sign_request(self.keys, method, path, body, now=self._clock()),
+                       "Authorization": "Bearer " + access}
+            if body:
+                headers["Content-Type"] = "application/json"
+            request = urllib.request.Request(self.url + path, data=body or None, method=method, headers=headers)
+            try:
+                response = opener.open(request, timeout=timeout)
+            except urllib.error.HTTPError as e:
+                response = e  # a response like any other: its status, headers and body
+            except (urllib.error.URLError, OSError) as e:
+                raise AccountClientError(f"Can't reach the account server: {getattr(e, 'reason', e)}") from None
+            if response.status == 401 and attempt == 1:
+                response.close()
+                if self._refresh(access):
+                    continue
+                raise AccountClientError("This device's sign-in ended; sign in again.", 401)
+            return response
+        raise AccountClientError("This device's sign-in ended; sign in again.", 401)
+
+    def app(self, method: str, rest: str, data: dict[str, Any] | None = None) -> tuple[int, Any]:
+        """One cloud chat call: (status, the JSON answer: a dict, a list, or None when it isn't JSON)."""
+        response = self.app_open(method, rest, data)
+        try:
+            status, raw = response.status, response.read(MAX_APP_ANSWER + 1)
+        except OSError as e:
+            raise AccountClientError(f"Can't reach the account server: {e}") from None
+        finally:
+            response.close()
+        if len(raw) > MAX_APP_ANSWER:
+            raise AccountClientError("The account server's answer is too large.")
+        try:
+            return status, json.loads(raw) if raw else None
+        except ValueError:
+            return status, None
+
+    _opener_cache: urllib.request.OpenerDirector | None = None
+
+    def _app_opener(self) -> urllib.request.OpenerDirector:
+        if self._opener_cache is None:
+            self._opener_cache = _opener()
+        return self._opener_cache
 
     def _device_fields(self) -> dict[str, Any]:
         return {"device": self.keys.public.to_dict(), "device_name": self.name, "kind": self.kind}

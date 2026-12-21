@@ -6,6 +6,7 @@
 // CLOUD_URL (its third line): a fake ALICE cloud chat (scripts/ui_shots_server.py FakeCloud). The bundled UI is opened
 // again as the app opens it with no PC, window.ALICE_BACKEND = {kind: "cloud"}: a cloud chat, then a message written
 // while the cloud can't be reached waiting in the phone's outbox ("sırada · gönderilecek"), then sent once it is back.
+// The same fake cloud is the desktop's account too: its chat in Sessions with a cloud, opened, written to (#1050 step 11).
 // Needs playwright-core and an installed Chrome (CI: ubuntu-latest has one). Not part of the test suite.
 // Any error ends the run with exit code 1, so a job that took no pictures is red, not green with nothing to see (#1173).
 import { chromium } from "playwright-core";
@@ -270,6 +271,52 @@ async function phoneCloud() {
   await ctx.close();
 }
 
+// The desktop with the account's cloud chats (#1050 step 11): the fake cloud's chat in Sessions with a cloud, opened, and
+// a message written to it. After phoneCloud, whose count of sent messages must not see this one.
+async function desktopCloud() {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, reducedMotion: "reduce", bypassCSP: true });
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => errors.push(`desktop cloud: ${e.message}`));
+  page.on("console", (m) => { if (m.type() === "error") errors.push(`desktop cloud console: ${m.text()}`); });
+  const ids = async () => Object.keys((await (await fetch(`${cloudBase}/../__stats`)).json()).sent || {}).length;
+  await page.goto(`${base}/?desktop&t=${token}`, { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => typeof openCloud === "function" && document.readyState === "complete", null, { timeout: 30000 });
+  await page.waitForSelector("#sessions .d-sess-cloud", { timeout: 20000 }).catch(() => errors.push("desktop cloud: no cloud chat in Sessions"));
+  const button = await page.evaluate(() => { const b = document.getElementById("newCloudChat"); return !!b && !b.hidden; });
+  if (!button) errors.push("desktop cloud: no New cloud chat button for a signed-in PC");
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    await page.screenshot({ path: join(out, `desktop-cloud-${theme}-list.jpg`), type: "jpeg", quality: 80 });
+  }
+  await setTheme(page, "light");
+  await page.click("#sessions .d-sess-cloud");
+  await page.waitForFunction(() => isCloud() && document.querySelectorAll("#messages .turn-user").length > 0, null, { timeout: 15000 })
+    .catch(() => errors.push("desktop cloud: the cloud chat did not open with its messages"));
+  await page.waitForTimeout(600);
+  const ph = await page.evaluate(() => document.getElementById("input").placeholder);
+  if (!/cloud|bulut/i.test(ph)) errors.push("desktop cloud: the composer does not say the message goes to the cloud");
+  const pills = await page.evaluate(() => { const p = document.querySelector("#composer .d-pills"); return !!p && p.offsetParent !== null; });
+  if (pills) errors.push("desktop cloud: the PC's folder / model / mode pills still show in a cloud chat");
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    await page.screenshot({ path: join(out, `desktop-cloud-${theme}-chat.jpg`), type: "jpeg", quality: 80 });
+  }
+  await setTheme(page, "light");
+  const before = await ids();
+  await page.fill("#input", "Move the review to Thursday");
+  await page.evaluate(() => submit());
+  await page.waitForFunction(() => document.querySelectorAll("#messages .turn-user").length > 1, null, { timeout: 15000 })
+    .catch(() => errors.push("desktop cloud: the sent message did not come back from the cloud"));
+  await page.waitForTimeout(800);
+  if ((await ids()) !== before + 1) errors.push("desktop cloud: expected the message to reach the cloud once");
+  await page.screenshot({ path: join(out, "desktop-cloud-light-sent.jpg"), type: "jpeg", quality: 80 });
+  // back to one of the PC's chats: the cloud's events stop drawing here
+  await page.evaluate(() => newChat());
+  await page.waitForTimeout(500);
+  if (await page.evaluate(() => isCloud() || document.getElementById("app").classList.contains("cloud-chat"))) errors.push("desktop cloud: a new PC chat did not leave the cloud chat");
+  await ctx.close();
+}
+
 // Settings → Phone and devices for a PC signed in to an account whose data hasn't gone up yet (#1050 step 13): what
 // Upload would send and what stays. The shots server has no account, so the page's account answers are made up here,
 // for this picture only; then the first run's last step, which offers the account.
@@ -331,6 +378,7 @@ try {
     try { await phone(); } catch (e) { errors.push(`phone: ${e.message}`); }
   }
   if (bundle && cloudBase) { try { await phoneCloud(); } catch (e) { errors.push(`phone cloud: ${e.message}`); } }
+  if (bundle && cloudBase) { try { await desktopCloud(); } catch (e) { errors.push(`desktop cloud: ${e.message}`); } }
 } finally {
   await browser.close();
   writeFileSync(join(out, "errors.txt"), errors.join("\n") + "\n");

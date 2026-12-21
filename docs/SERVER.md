@@ -190,6 +190,14 @@ only a fixed list of tools (`CLOUD_ENABLED` in `alice/tools/placement.py`): the 
 GitHub, tests, web and `run_command`; no plugins, MCP servers or PC tools. Its files and commands live in the cloud
 workspace below; without it a cloud chat has no file, shell or code tools.
 
+The desktop app shows them too (#1050 step 11): a PC signed in to the account (Settings → Connections → Phone and
+devices) lists its cloud chats in Sessions with a cloud icon, beside its own chats, and has a New cloud chat button.
+The window never talks to the server itself: it asks the PC's own app server (`/api/cloud/<op>`,
+`alice/app/cloud_chats.py`), which sends only this vocabulary on, signed with the PC's device keys like the phone's
+requests. A cloud chat opened on the PC runs on the server all the same, so it goes on with the PC off and the phone
+sees the same chat. The PC's folder, model, mode and commands don't apply to it, and files can't be sent to it yet
+(pictures can).
+
 Try it from a PC (the account is a throwaway test account; its device files stay in `--home`):
 
 ```bash

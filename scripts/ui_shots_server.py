@@ -175,7 +175,7 @@ class FakeCloud:
         self.down = False
         self.queue = queue
         self.subscribers: list = []
-        self.sid = "0123456789abcdef0123456789abcdef"
+        self.sid = "20261221-091500-c1d2"  # an id of alice.session.new_session_id()'s shape, as the desktop checks
         self.sent: dict[str, int] = {}
         self.turns: list[dict[str, Any]] = [
             {"type": "user", "text": "What should I plan for the week?"},
@@ -301,6 +301,32 @@ class FakeCloud:
         return f"http://127.0.0.1:{httpd.server_address[1]}/cloud"
 
 
+class ShotsAccount:
+    """The PC's account for the pictures: AccountClient.app and app_open (alice/app/cloud_chats.py) on the fake cloud,
+    with no keys and no signing."""
+
+    def __init__(self, base: str) -> None:
+        self.base = base
+
+    def app_open(self, method: str, rest: str, data: dict[str, Any] | None = None, *, timeout: float = 30) -> Any:
+        import urllib.error
+        import urllib.request
+
+        body = None if data is None else json.dumps(data).encode()
+        request = urllib.request.Request(f"{self.base}/api/v1/{rest}", data=body, method=method,
+                                         headers={"Content-Type": "application/json"})
+        try:
+            return urllib.request.urlopen(request, timeout=timeout)  # noqa: S310 - the fake cloud on 127.0.0.1
+        except urllib.error.HTTPError as e:
+            return e
+
+    def app(self, method: str, rest: str, data: dict[str, Any] | None = None) -> tuple[int, Any]:
+        response = self.app_open(method, rest, data)
+        with response:
+            raw = response.read()
+        return response.status, json.loads(raw) if raw else None
+
+
 def main() -> None:
     work = Path(tempfile.mkdtemp(prefix="alice-shots-work-"))
     cfg = make_config({"brain": ["a:m"], "fast": ["a:m"], "vision": ["a:m"]})
@@ -320,8 +346,15 @@ def main() -> None:
     state = AppState(cfg, work, mode, provider_factory=factory)
     bundle = serve_bundle(os.environ.get("SHOTS_BUNDLE", ""))
     srv = AppServer(state, port=int(os.environ.get("SHOTS_PORT", "0"))).start()
-    # With a bundle: the third line is the fake cloud's base address, for the phone's cloud picture (ui_shots.mjs).
-    print(srv.url + (f"\n{bundle}\n{FakeCloud().start()}" if bundle else ""), flush=True)
+    # With a bundle: the third line is the fake cloud's base address, for the phone's cloud picture (ui_shots.mjs), and
+    # the desktop's Sessions list that cloud's chat beside its own (#1050 step 11), as a PC signed in to an account does.
+    cloud_url = FakeCloud().start() if bundle else ""
+    if cloud_url:
+        from alice.app import cloud_chats
+
+        account = ShotsAccount(cloud_url)
+        cloud_chats.account_of = lambda _state: account
+    print(srv.url + (f"\n{bundle}\n{cloud_url}" if bundle else ""), flush=True)
     try:
         while True:
             time.sleep(3600)
