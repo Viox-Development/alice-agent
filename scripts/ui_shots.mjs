@@ -12,6 +12,7 @@
 import { chromium } from "playwright-core";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { covered, layerChecks } from "./ui_layers.mjs";
 
 const [url, out = "ui-shots", bundle = "", cloudBase = ""] = process.argv.slice(2);
 if (!url) { console.error("usage: node scripts/ui_shots.mjs URL [outdir]"); process.exit(2); }
@@ -146,23 +147,6 @@ async function desktop() {
   await ctx.close();
 }
 
-// What opens is in front and inside the window: every part of it answers to the pointer (nothing covers it) and none of
-// it runs off the window. Returns "" when it is so, and what is wrong when it isn't.
-async function hidden(page, sel) {
-  return page.evaluate((s) => {
-    const n = document.querySelector(s);
-    if (!n || n.hidden) return "not open";
-    const r = n.getBoundingClientRect(), w = innerWidth, h = innerHeight;
-    if (!r.width || !r.height) return "has no size";
-    if (r.left < 0 || r.top < 0 || r.right > w + 1 || r.bottom > h + 1) return `runs off the window: ${[r.left, r.top, r.right, r.bottom].map(Math.round)} in ${w}x${h}`;
-    for (const fx of [.08, .5, .92]) for (const fy of [.05, .25, .5, .75, .95]) {
-      const at = document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy);
-      if (!at || !n.contains(at)) return `is behind ${at ? at.id || at.className || at.tagName : "nothing"} at ${fx},${fy}`;
-    }
-    return "";
-  }, sel);
-}
-
 // What opens from inside Settings opens over it: the model list (with as many models as a real account has), and a model
 // in it can be clicked; the toast after that; a confirm dialog; the search and the command palette. Escape and a click outside close
 // the list first and leave Settings open. The models are made up here: the shots server has only one.
@@ -185,7 +169,7 @@ async function settingsLayers() {
   const open = (id) => page.evaluate((i) => !document.querySelector(i).hidden, id);
   const pick = "#setRows .sx-pick >> nth=1";  // Quick tasks
   for (const theme of THEMES) {
-    const check = async (what, sel) => { const bad = await hidden(page, sel); if (bad) errors.push(`settings layers ${theme}: ${what} ${bad}`); };
+    const check = async (what, sel) => { const bad = await covered(page, sel); if (bad) errors.push(`settings layers ${theme}: ${what} ${bad}`); };
     const settingsStay = async (after) => { if (!(await open("#setLayer"))) { errors.push(`settings layers ${theme}: ${after} closed Settings too`); await page.evaluate(() => showSettings("models")); await page.waitForTimeout(400); } };
     try {
       await setTheme(page, theme);
@@ -631,6 +615,7 @@ async function wzLoadForShot(page) {
 try {
   const only = process.env.SHOTS_ONLY || "";  // "cloud", "live" or "layers": just those pictures (a quick local run)
   if (!only || only === "layers") { try { await settingsLayers(); } catch (e) { errors.push(`settings layers: ${e.message}`); } }
+  if (!only || only === "layers") await layerChecks({ browser, base, token, bundle, out, errors, setTheme });
   if (!only || only === "live") { try { await liveShots(); } catch (e) { errors.push(`live: ${e.message}`); } }
   if (!only) {
     try { await desktop(); } catch (e) { errors.push(`desktop: ${e.message}`); }

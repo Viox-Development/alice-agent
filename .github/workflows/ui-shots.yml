@@ -10,10 +10,15 @@ on:
     paths:
       - "alice/app/static/**"
       - "scripts/ui_shots*"
+      - "scripts/ui_layers.mjs"
       - "scripts/bundle_phone_ui.py"
       - "alice/locales/**"
       - ".github/workflows/ui-shots.yml"
   workflow_dispatch:
+    inputs:
+      only:
+        description: 'Only one group of pictures: "layers", "live" or "cloud" (empty: all)'
+        default: ""
 
 concurrency:
   group: ui-shots-${{ github.ref }}
@@ -43,9 +48,11 @@ jobs:
           for i in $(seq 1 60); do [ "$(wc -l < url.txt)" -ge 3 ] && break; sleep 1; done
           cat url.txt
       - name: Take the screenshots
+        env:
+          SHOTS_ONLY: ${{ inputs.only }}
         run: |
           mkdir -p /tmp/shots-tool && cd /tmp/shots-tool && npm init -y >/dev/null && npm i --no-audit --no-fund playwright-core@1.50
-          cp "$GITHUB_WORKSPACE/scripts/ui_shots.mjs" /tmp/shots-tool/
+          cp "$GITHUB_WORKSPACE/scripts/ui_shots.mjs" "$GITHUB_WORKSPACE/scripts/ui_layers.mjs" /tmp/shots-tool/
           node /tmp/shots-tool/ui_shots.mjs "$(head -1 "$GITHUB_WORKSPACE/url.txt")" "$GITHUB_WORKSPACE/ui-shots" "$(sed -n 2p "$GITHUB_WORKSPACE/url.txt")" "$(sed -n 3p "$GITHUB_WORKSPACE/url.txt")"
       - if: always()
         run: cp server.log ui-shots/ 2>/dev/null || true
