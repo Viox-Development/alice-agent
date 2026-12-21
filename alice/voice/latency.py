@@ -28,7 +28,8 @@ def log_path() -> Path:
 
 def record(kind: str, seconds: float, **extra: Any) -> None:
     """Latency of a turn. kind: "live" (Gemini Live), "classic" (transcribe + model + audio), "bar" (the ALICE Live
-    bar, from the last word to the first action) or "instant" (a plain command there, from its words to the action)."""
+    bar, from the last word to the first action) or "instant" (a plain command there, from its words to the action),
+    or "routing" (Jev choosing the model for a Live request, which no longer waits for it: #1583)."""
     row = {"ts": round(time.time(), 1), "kind": kind, "s": round(float(seconds), 2)}
     row.update({k: v for k, v in extra.items() if v not in (None, "", False)})
     path = log_path()
@@ -42,8 +43,8 @@ def record(kind: str, seconds: float, **extra: Any) -> None:
                 path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
     except OSError:
         pass  # latency stats are optional; never break a turn
-    if kind == "instant":
-        return  # no model answered; the command wrote its own trace (alice/reflex/instant.py)
+    if kind in ("instant", "routing"):
+        return  # no model answered: the command wrote its own trace (alice/reflex/instant.py), routing is no turn
     try:
         _trace_turn(kind, seconds, row)
     except Exception:  # noqa: BLE001 - telemetry is optional too; never break a turn
@@ -114,6 +115,8 @@ def summary(days: float = 7) -> str:
                 f"above {_p(vals, 90):.1f} s, longest {vals[-1]:.1f} s")
         if kind == "instant":
             line += " (0 model calls)"
+        elif kind == "routing":
+            line += " (beside the first model call: the request did not wait for it)"
         tool = [r["s"] for r in rows if r["kind"] == kind and r.get("tools")]
         plain = [r["s"] for r in rows if r["kind"] == kind and not r.get("tools")]
         if tool and plain:

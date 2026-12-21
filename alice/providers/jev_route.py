@@ -9,6 +9,9 @@ the message; the code decides which tier to use (truth table below):
   light   chat or a short question, at most one task on the computer      -> fast chain + brain chain
   normal  everything else, and every case where Jev cannot be reached      -> brain chain (today's behavior)
 
+ALICE Live never waits for this (`Beside`): it starts on the light tier and Jev is asked meanwhile. "strong" takes the
+request over if the light model has not said anything yet; otherwise the tier holds from the turn's next step on.
+
 The questions, criteria and thresholds are only in this file. If the Jev call fails, that does not count as an answer:
 it falls back to "normal" and is written to the event log.
 """
@@ -16,6 +19,7 @@ it falls back to "normal" and is written to the event log.
 from __future__ import annotations
 
 import os
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -140,6 +144,46 @@ def route(config, request: str, previous_reply: str = "", engine: Any = None,
         return Route("normal", "jev error")
     r.latency = time.monotonic() - t0
     return r
+
+
+def ready(config) -> bool:
+    """Would `route` ask Jev now, rather than answer "normal" by itself?"""
+    return _get_engine(config) is not None and time.monotonic() >= _broken_until
+
+
+def timed(config, request: str, previous_reply: str = "", log: Callable[[str], None] | None = None) -> Route:
+    """`route`, with how long it took in the timing log (`alice voice latency`): what each Live request used to wait."""
+    from alice.voice import latency
+
+    t0 = time.monotonic()
+    r = route(config, request, previous_reply, log=log)
+    latency.record("routing", time.monotonic() - t0, tier=r.tier)
+    return r
+
+
+class Beside:
+    """Routing that nobody waits for (#1583): Jev is asked while the first model already works. `answer` is None until
+    it is there."""
+
+    def __init__(self, ask: Callable[[], Route]):
+        self.answer: Route | None = None
+        self.taken = False  # its answer has been used, or came to nothing
+
+        def run() -> None:
+            self.answer = ask()
+
+        threading.Thread(target=run, daemon=True, name="alice-route").start()
+
+    @property
+    def strong(self) -> bool:
+        return not self.taken and self.answer is not None and self.answer.tier == "strong"
+
+    def take(self) -> Route | None:
+        """The answer, once."""
+        if self.taken or self.answer is None:
+            return None
+        self.taken = True
+        return self.answer
 
 
 def _dedupe(refs: list[str]) -> list[str]:

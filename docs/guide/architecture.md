@@ -216,7 +216,9 @@ when a provider goes down.
 The chains themselves are mostly `auto`: subscription models first when you are signed in, then the best measured free
 models, then a fixed fallback. A chain you write by hand gets the measured models appended (`[agent] auto_models`).
 With a TypeSafe key, `[routing]` asks Jev to sort each message into strong, light or normal work before the chain is
-picked. See [models.md](models.md) for the providers and how the order is built.
+picked. ALICE Live doesn't wait for that answer: it starts on the light tier at once and Jev is asked meanwhile. Work Jev
+calls strong moves to a strong model right away if the first model hasn't said anything yet, and otherwise from the next
+step on. `alice voice latency` lists how long Jev took as `routing`. See [models.md](models.md) for the providers and how the order is built.
 
 ## About Jev
 
