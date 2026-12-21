@@ -1,0 +1,1 @@
+Saat {now:%H:%M}, bugün {weekday}. Tomorrow is {tomorrow.day} {tomorrow:%B}.
