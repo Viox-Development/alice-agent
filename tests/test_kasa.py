@@ -129,6 +129,11 @@ def test_the_agent_gets_context_and_is_reminded_to_write_the_receipt(vault, tmp_
     agent = Agent(cfg, router, all_tools(), ctx, Permissions("auto"), NullUI("y"), system_prompt="sys")
     assert kasa.attach(agent, "test")
     assert "Your memory: the beyin vault" in agent.messages[0]["content"]
+    # The prompt hook waits 1.5 s for its source sync and otherwise answers from the last index; on a busy Windows
+    # runner that sync took longer and the index from the install had no companion notes yet. Synced first, the
+    # last index has them either way.
+    code, out = kasa.cli(["sync"])
+    assert code == 0, out
     agent.run_turn("Bir not yaz")
     assert "850-Companion/Core.md" in seen[0]  # the companion notes came with the first message
     assert any("receipt" in s for s in seen[2:]), seen  # no receipt after the edit: beyin's reminder sent it back
