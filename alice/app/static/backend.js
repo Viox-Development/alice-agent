@@ -106,6 +106,9 @@
         if (Array.isArray(x)) items = x.filter((i) => i && i.id).concat(items);
         sortItems();
         for (const it of items) { if (typeof it.seq === "number" && it.seq >= nextSeq) nextSeq = it.seq + 1; }
+        // Messages left from before a restart wait on the same timer as new ones: with no online event, no hello and
+        // no event stream (the backend still down when the app opened) nothing else would ever try them again.
+        if (next() && timer === null && !running) later();
       }).catch(() => {}));
     const save = () => Promise.resolve().then(() => o.store.save(items.slice()));
     const emit = (ev) => listeners.forEach((f) => { try { f(ev); } catch (e) { /* a listener's own error */ } });
