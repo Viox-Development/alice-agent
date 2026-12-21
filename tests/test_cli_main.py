@@ -583,10 +583,17 @@ def test_doctor_reports_providers_and_decider(monkeypatch, out):
             raise DeciderError("motor yok")
 
     monkeypatch.setattr(cli.Decider, "from_config", staticmethod(lambda cfg, router, **kw: Dec()))
+    # The feature checks probe the real machine (sandbox backends, OCR, screen control): 20 s on a Windows runner
+    # (#1468). They have their own tests in test_doctor.py; here only their rows matter.
+    from alice import doctor
+
+    monkeypatch.setattr(doctor, "run_all", lambda cfg, cwd=None, network=True: [
+        doctor.Check("Command sandbox", "warn", "no backend", "install bubblewrap")])
     assert cli.doctor(cfg) == 0
     text = out()
     assert sorted(calls) == ["a:m1", "b:m2"]
     assert "working" in text and "401 yetkisiz" in text and "decision engine not working: motor yok" in text
+    assert "Command sandbox" in text and "no backend" in text and "install bubblewrap" in text
     assert "Decision engines: llm:fast" in text and "playwright" in text
 
 

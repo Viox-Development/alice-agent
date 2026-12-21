@@ -156,11 +156,16 @@ def test_plugin_template_and_shortcut(monkeypatch):
     assert p.action("shortcut", {})["error"] == "sadece Windows"
 
 
-def test_doctor_runs_in_background(workdir):
+def test_doctor_runs_in_background(workdir, monkeypatch):
     import httpx
 
+    from alice import doctor
     from alice.app.server import AppServer, AppState
     from tests.conftest import FakeProvider
+
+    # The feature checks probe the real machine (sandbox backends, OCR, screen control, the home folder's skills):
+    # 15 s on a Windows runner (#1468). test_doctor.py tests them; this test is about the job running in the background.
+    monkeypatch.setattr(doctor, "run_all", lambda cfg, cwd=None, network=True: [doctor.Check("Memory", "ok", "on")])
 
     c = make_config({"brain": ["a:m"], "fast": ["a:m"], "vision": ["a:m"]})
     state = AppState(c, workdir, "auto", provider_factory=lambda pc: FakeProvider("a", []))

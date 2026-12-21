@@ -39,6 +39,7 @@ jobs:
           pip install -e ".[dev]" "pyright==1.1.414"
       - run: pyright
 
+  # Linux runs the whole suite in one job per Python version; the Python 3.13 job also measures coverage.
   test:
     name: test (${{ matrix.os }}, py${{ matrix.python }})
     runs-on: ${{ matrix.os }}
@@ -48,47 +49,89 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, python: "3.12" }
-          - { os: macos-latest, python: "3.12" }
           - { os: ubuntu-latest, python: "3.11" }
-          - { os: ubuntu-latest, python: "3.13" }
+          - { os: ubuntu-latest, python: "3.13", coverage: true }
+    env:
+      PYTHONUTF8: "1"
+      # Python 3.12+ lets coverage use sys.monitoring instead of a trace function: same report, about 20% faster.
+      COVERAGE_CORE: sysmon
+    steps:
+      - uses: actions/checkout@v7
+      # Coverage measurement slows the tests; it is enabled only in the job that uploads the report.
+      - uses: ./.github/actions/pytest
+        with:
+          python-version: ${{ matrix.python }}
+          pytest-args: ${{ matrix.coverage && '--cov=alice --cov-report=term --cov-report=xml' || '' }}
+      # Coverage table in the job summary (#452), reusing the XML from the step above.
+      - name: Coverage summary
+        if: matrix.coverage
+        run: python .github/scripts/coverage_summary.py coverage.xml "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: matrix.coverage
+        with:
+          name: coverage
+          path: coverage.xml
+
+  # Windows and macOS run the suite in parallel parts (#1468): one Windows job took 6 to 7.5 minutes and set the wait
+  # time of every PR. tests/conftest.py splits the tests by ALICE_TEST_SHARD so the parts together run each test once.
+  # The two OSes are separate jobs so the Windows result below does not wait for the macOS runners.
+  test-windows:
+    name: test (windows-latest, py3.12, part ${{ matrix.shard }})
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/3, 2/3, 3/3]
     env:
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: ./.github/actions/pytest
         with:
-          python-version: ${{ matrix.python }}
-          cache: pip
-          cache-dependency-path: pyproject.toml
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]" pytest-cov
-      # Tests run in parallel (pytest-xdist). The suite mostly waits (subprocesses, local servers, short sleeps) rather
-      # than computes, so one worker per core left the cores half idle: two per core (on 4 cores, 79 s instead of
-      # 110 s). `-n auto` reads this number.
-      - name: Workers (two per core)
-        run: python -c "import os; open(os.environ['GITHUB_ENV'], 'a').write(f'PYTEST_XDIST_AUTO_NUM_WORKERS={2 * (os.cpu_count() or 1)}\n')"
-      # Coverage measurement slows the tests; it is enabled only in the job that uploads the report.
-      - name: Tests
-        if: ${{ !(matrix.os == 'ubuntu-latest' && matrix.python == '3.13') }}
-        run: python -m pytest -q -n auto --durations=25
-      - name: Tests (with coverage)
-        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
-        # Python 3.12+ lets coverage use sys.monitoring instead of a trace function: same report, about 20% faster.
+          python-version: "3.12"
+          shard: ${{ matrix.shard }}
+
+  test-macos:
+    name: test (macos-latest, py3.12, part ${{ matrix.shard }})
+    runs-on: macos-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/2, 2/2]
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/pytest
+        with:
+          python-version: "3.12"
+          shard: ${{ matrix.shard }}
+
+  # One check per OS under the name the parts replaced, so branch protection keeps requiring
+  # "test (windows-latest, py3.12)" and macOS stays one check to wait for. It fails when any part did not pass.
+  test-windows-result:
+    name: test (windows-latest, py3.12)
+    needs: test-windows
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every part passed
         env:
-          COVERAGE_CORE: sysmon
-        run: python -m pytest -q -n auto --durations=25 --cov=alice --cov-report=term --cov-report=xml
-      # Coverage table in the job summary (#452), reusing the XML from the step above.
-      - name: Coverage summary
-        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
-        run: python .github/scripts/coverage_summary.py coverage.xml "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
-        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
-        with:
-          name: coverage
-          path: coverage.xml
+          RESULT: ${{ needs.test-windows.result }}
+        run: test "$RESULT" = success
+
+  test-macos-result:
+    name: test (macos-latest, py3.12)
+    needs: test-macos
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every part passed
+        env:
+          RESULT: ${{ needs.test-macos.result }}
+        run: test "$RESULT" = success
 
   # Coverage badge (#228): on every push to main, the coverage rate from the Python 3.13 test job is written as a
   # shields.io endpoint file (coverage.json) to this repo's own `coverage-badge` branch, with the built-in token.

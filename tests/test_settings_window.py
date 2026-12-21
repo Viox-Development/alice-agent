@@ -199,7 +199,11 @@ def test_settings_paths_in_the_code_name_pages_that_exist():
     for p in sorted(root.rglob("*")):
         if p.suffix not in (".py", ".js", ".toml") or "locales" in p.parts or p.name.endswith(".min.js"):
             continue
-        for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+        text = p.read_text(encoding="utf-8")
+        # Most files name no page at all: skip them before the per-line regexes, which took 37 s on Windows (#1468).
+        if " → " not in text:
+            continue
+        for n, line in enumerate(text.splitlines(), 1):
             where = f"{p.relative_to(root)}:{n}"
             for m in re.finditer(r"\b(ALICE|Automations|Connections|System) → ", line):
                 if not starts(line[m.end():], pages[m.group(1)]) and "were System → Setup" not in line:
