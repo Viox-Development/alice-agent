@@ -1,8 +1,11 @@
 package com.hayatexe.alice;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import android.webkit.WebResourceResponse;
+import android.webkit.WebStorage;
 
 import androidx.webkit.WebViewAssetLoader;
 import androidx.webkit.WebViewFeature;
@@ -35,6 +38,23 @@ final class PhoneUi {
 
     static boolean ours(String url) {
         return url != null && url.startsWith(ORIGIN + "/");
+    }
+
+    /**
+     * Delete what the bundled page keeps on the phone (#1284): its IndexedDB (the chats kept for offline reading and
+     * the outbox of messages not sent yet) and its local storage, for every backend. Used on signing out of the ALICE
+     * account and when another PC replaces the paired one: the old chats' text must not stay behind. WebStorage wants
+     * the main thread.
+     */
+    static void forgetPageData() {
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                WebStorage.getInstance().deleteOrigin(ORIGIN);
+                Log.i(TAG, "the phone's copies of the chats were deleted");
+            } catch (RuntimeException e) {
+                Log.w(TAG, "could not delete the page's data", e);
+            }
+        });
     }
 
     /** Serves /ui/ and /static/ from the bundle; anything else on the origin is not found. */

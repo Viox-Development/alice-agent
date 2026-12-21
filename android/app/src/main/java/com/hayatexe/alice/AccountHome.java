@@ -115,7 +115,8 @@ final class AccountHome {
         return tunnel;
     }
 
-    /** Sign out on the server and forget the account here. The device keys stay: signing in again reuses them. */
+    /** Sign out on the server and forget the account here, with the chats the phone kept (PhoneUi.forgetPageData).
+     *  The device keys stay: signing in again reuses them. */
     static void signOut(Context c) {
         AccountClient a;
         synchronized (AccountHome.class) {
@@ -127,6 +128,7 @@ final class AccountHome {
             client = null;
             tunnel = null;
         }
+        PhoneUi.forgetPageData();
     }
 
     static String deviceName() {

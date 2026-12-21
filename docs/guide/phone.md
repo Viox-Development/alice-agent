@@ -86,7 +86,9 @@ app's own origin `https://appassets.androidplatform.net` and reaches its data th
 cloud (below), without changing the screens. The chat list, the chats you opened and the last state are kept on the
 phone, so they stay readable when the backend can't be reached ("Not connected to the PC" / "...the cloud"). A text
 message written then waits in the phone's outbox ("queued · will be sent", with a Cancel) and goes out by itself, once
-and in order, when the backend is back; each carries a `client_message_id` so the server never takes it twice. When the
+and in order, when the backend is back; each carries a `client_message_id` so the server never takes it twice.
+Signing out of the ALICE account, or pairing the app with another computer, deletes all of this from the phone (the kept
+chats and any message still waiting in the outbox). When the
 computer's ALICE is older than the versioned API below, or the phone goes through the ALICE account to a computer, the
 app opens the computer's page as before.
 
