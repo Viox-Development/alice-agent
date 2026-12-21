@@ -47,10 +47,18 @@ the `reflex` tool:
 Before any of this, a one-step command that its words fully determine (`scroll down`, `page up`, `next tab`,
 `previous tab`, `close tab`, `volume up`, `open Notepad`, `switch to Chrome`, `what window is active`, and their
 Turkish forms) skips the decision engine: `alice/reflex/instant.py` matches it with a strict grammar and runs it with
-zero model calls. Anything with a second job or a qualifier ("open the report inside Notion and delete row 2") goes
-through the loop as usual; `open` / `switch to` take the fast path only for a real app or an open window. Guide mode
-refuses the acting commands, a dry run only describes them, and `close tab` still stops for confirmation unless the
-user asked for it.
+zero model calls. Politeness ("aşağı kaydırır mısın", "could you ..."), small and large amounts ("biraz", "a lot") and
+missing Turkish letters don't stand in its way, and it also knows back, forward, reload, undo, the top and bottom of a
+page, full screen, Enter / Escape / Space / Tab / arrow keys, minimize, maximize and close window, the desktop, and
+pause, resume, next and previous for what is playing. "Biraz daha" and "tekrar" repeat the last scroll or volume
+change for 15 seconds. Anything with a second job or a qualifier ("open the report inside Notion and delete row 2") goes
+through the loop as usual. A command also takes the fast path only when it can be done without guessing: `open` /
+`switch to` for a real app or an open window, back and reload with a browser in front, pause while something plays. Guide
+mode refuses the acting commands, Background mode too, a dry run only describes them, "Ask before each step" asks, and
+closing a tab or a window waits for **Confirm** (without anyone to ask it stops, unless the user asked for it).
+
+In ALICE Live these commands, typed or spoken, run before any model is asked, and the turn ends without one:
+`alice voice latency` lists them as `instant`.
 
 One plain click on something you can see ("click the video on the screen", "ikinci bağlantıya tıkla", "press Save",
 "şuna tıkla") is found by rules too, in about a millisecond (`alice/reflex/target.py`): by its name (Turkish suffixes

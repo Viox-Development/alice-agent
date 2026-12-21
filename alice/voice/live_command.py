@@ -136,7 +136,7 @@ class CommandSession(RealtimeSession):
         waiting: set[str] = set()  # sentences sent whose words haven't come back
         words: dict[str, str] = {}
         out = Decision()
-        said = ""
+        said = looked = ""
         while not stop.is_set():
             try:
                 while True:
@@ -158,10 +158,14 @@ class CommandSession(RealtimeSession):
             if closed and now - closed > self.DECIDE_WAIT:
                 raise LiveError("realtime did not decide in time")
             heard = " ".join(w for w in words.values() if w).strip()
-            if closed and heard and not waiting and not talking and not decided and self._can_click() \
-                    and on_screen.on_screen_request(heard):
-                # The words alone say it: no need to wait for the model's choice.
-                out.call, decided = _call("reflex", on_screen.reflex_args(heard)), now
+            if closed and heard and heard != looked and not waiting and not talking and not decided and self._can_click():
+                # The words alone may say it: a plain command, or a click on something in sight. Then nobody has to
+                # wait for the model's choice.
+                looked = heard
+                args = on_screen.plain_args(heard, getattr(self.agent, "ctx", None), self.cfg) or (
+                    on_screen.reflex_args(heard) if on_screen.on_screen_request(heard) else None)
+                if args is not None:
+                    out.call, decided = _call("reflex", args), now
             if decided and (not waiting or now - decided > self.WORDS_GRACE):
                 return self._finish(out, heard, closed, decided)
             try:

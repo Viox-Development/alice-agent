@@ -24,6 +24,7 @@ from alice.voice import on_screen
 from alice.voice.lang import correction, foreign, junk
 from alice.voice.listen import FOLLOW_MAX, ends_with_hush, is_yes
 from alice.voice.lang import not_for_me
+from alice.voice.renew import Renewing
 from alice.voice.vocab import known_names
 
 URL = ("wss://generativelanguage.googleapis.com/ws/"
@@ -732,19 +733,25 @@ class LiveSession:
         for model in self.models:
             want = (self.affective or self.proactive) and model not in self._no_extras
             for extras in ([True, False] if want else [False]):
+                url = (URL_ALPHA if extras else URL).format(key=self.key)
                 try:
-                    ws = connect((URL_ALPHA if extras else URL).format(key=self.key), open_timeout=8, max_size=None)
+                    ws = connect(url, open_timeout=8, max_size=None)
                 except Exception as e:  # noqa: BLE001
                     raise LiveError(f"could not connect: {e}") from e
                 try:
-                    ws.send(json.dumps(self._setup(model, extras)))
+                    setup = self._setup(model, extras)["setup"]
+                    ws.send(json.dumps({"setup": setup if model in self._no_resume else {**setup, "sessionResumption": {}}}))
                     msg = decode(ws.recv(timeout=10))
                     if "setupComplete" in msg:
                         self.model = model
-                        return ws
+                        return Renewing(ws, self._reopener(connect, url, setup), self.log)
                     errors.append(f"{model}{' (affective)' if extras else ''}: {str(msg)[:120]}")
                 except Exception as e:  # noqa: BLE001 - no model/turned off, or it doesn't support the feature
                     errors.append(f"{model}{' (affective)' if extras else ''}: {e}")
+                if "resumption" in errors[-1].lower() and model not in self._no_resume:
+                    self._no_resume.add(model)
+                    _close(ws)
+                    return LiveSession._open(self)
                 if extras:
                     self._no_extras.add(model)  # it did not open with these features: don't try them in later sessions
                     self.log(f"live {model}: affective dialog/proactive audio not supported, opening without them")
@@ -753,6 +760,25 @@ class LiveSession:
                 except Exception:  # noqa: BLE001
                     pass
         raise LiveError("; ".join(errors) or "no live model")
+
+    _no_resume: set[str] = set()  # models that refused the field, in any session
+
+    @staticmethod
+    def _reopener(connect: Callable[..., Any], url: str, setup: dict[str, Any]) -> Callable[[str], Any]:
+        """Opens the next connection of the same session (alice/voice/renew.py)."""
+        def reopen(handle: str) -> Any:
+            ws = connect(url, open_timeout=8, max_size=None)
+            try:
+                ws.send(json.dumps({"setup": {**setup, "sessionResumption": {"handle": handle}}}))
+                msg = decode(ws.recv(timeout=10))
+                if "setupComplete" in msg:
+                    return ws
+                raise LiveError(str(msg)[:200])
+            except BaseException:
+                _close(ws)
+                raise
+
+        return reopen
 
     def prefetch(self, owner: Any = None) -> None:
         """Start opening the connection as soon as speech ends (alongside the wake check): saves ~0.8 s.

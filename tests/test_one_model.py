@@ -1320,3 +1320,67 @@ def test_the_check_by_hand_tells_a_model_that_sees_from_one_that_does_not(how, m
     assert good["right"] and good["seen"] and good["parts"] and not good["error"] and good["first"] is not None
     assert not bad["right"] and not bad["seen"]
     assert "| 2 | 1/2 | 1/2 | yes |" in check.table([good, bad])
+    talks = lambda *a, **k: Service(lambda m, w: (asks(m) and w.say(calls("reflex", goal="aşağı kaydır", target="desktop")),  # noqa: E731
+                                                  "toolResponse" in m and how == "typed" and w.say(says("Kaydırdım."))))
+    assert check.run("gemini-live-1", "quiet", connect=talks)["seen"] is (how != "typed")
+
+
+# ------------------------------------------------------------------------------------------------- done, without words (#1603)
+@pytest.mark.parametrize("words, result, yes", [
+    ("aşağı kaydır", "instant command (scroll down): acted: scrolled down [0 model calls]", True),
+    ("Hey Alice, aşağı kaydır", "instant command (scroll down): acted: scrolled down [0 model calls]", True),
+    ("aşağı kaydır", "instant command (scroll down): error: no window", False),
+    ("ikinci videoya tıkla", "reflex: done (1 steps) - clicked\nRESULT: goal done.", True),
+    ("ikinci videoya tıkla", "reflex: needs_help\nRESULT: the goal was NOT done", False),
+    ("ikinci videoya tıkla ve ne dediğini söyle", "RESULT: goal done.", False),
+    ("ekranda ne yazıyor?", "RESULT: goal done.", False), ("", "RESULT: goal done.", False)])
+def test_when_a_step_needs_no_words(words, result, yes):
+    assert one_model.finished(words, result) is yes
+
+
+def test_hey_alice_does_one_plain_step_without_a_word_and_hears_the_next():
+    def on(m, w):
+        if asks(m):
+            w.say(calls("reflex", goal="aşağı kaydır", target="desktop"))
+
+    ag = agent(lambda c: ToolResult("instant command (scroll down): acted: scrolled down [0 model calls]"))
+    s, ws = hey(on, ag)
+    s.idle, t0 = 0.4, time.monotonic()
+    s.converse("aşağı kaydır", queue.Queue(), threading.Event())
+    row = ws.of("toolResponse")[0]["functionResponses"][0]
+    assert row["scheduling"] == "SILENT" and "scrolled" in row["response"]["result"] and row["parts"]
+    assert s.over and time.monotonic() - t0 < 4  # it does not wait for an answer that will not come
+
+
+def test_hey_alice_still_speaks_about_a_step_that_failed():
+    def on(m, w):
+        if asks(m):
+            w.say(calls("reflex", goal="aşağı kaydır", target="desktop"))
+        elif "toolResponse" in m:
+            w.say(says("Olmadı."))
+
+    s, ws = hey(on, agent(lambda c: ToolResult("instant command (scroll down): error: no window", is_error=True)))
+    s.converse("aşağı kaydır", queue.Queue(), threading.Event())
+    assert "scheduling" not in ws.of("toolResponse")[0]["functionResponses"][0]
+
+
+def test_the_open_microphone_ends_a_plain_step_without_asking_the_model(app, monkeypatch):
+    st, _ = app
+    n = []
+
+    def on(m, w):
+        if "audio" in m.get("realtimeInput", {}) and not n:
+            n.append(1)
+            w.say(heard("aşağı kaydır"), calls("reflex", goal="aşağı kaydır", target="desktop"))
+
+    ws = connect_bar(monkeypatch, on)
+    chat = st.live_chat()
+    ran = reflexes(chat, monkeypatch, lambda kw: ToolResult("instant command (scroll down): acted: scrolled down [0 model calls]"))
+    v, tid = ear_of(st, monkeypatch)
+    for _ in range(4):
+        v.mic(tid, LOUD)
+    until(lambda: (v.mic(tid, QUIET), time.sleep(0.02), ran)[2])
+    until(lambda: not chat.busy, 10)
+    assert chat.agent.messages[-1]["role"] == "assistant" and not chat.agent.messages[-1].get("tool_calls")
+    assert ws.of("toolResponse")[0]["functionResponses"][0]["scheduling"] == "SILENT" and v.ear is not None
+    v.end(tid)

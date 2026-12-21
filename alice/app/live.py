@@ -267,6 +267,9 @@ def prewarm(state: Any) -> None:
                 warm = getattr(engine, "warm_up", None)
                 if callable(warm):
                     warm()
+            from alice.tools.desktop import start_apps
+
+            start_apps()  # so "open Spotify" is known to be an app without asking a model (alice/reflex/instant.py)
         except Exception:  # noqa: BLE001 - a warm-up that fails leaves the first request as it was, never broken
             pass
 
