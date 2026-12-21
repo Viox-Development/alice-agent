@@ -44,7 +44,7 @@ jobs:
             python3 .github/scripts/release_highlights.py "$HIGHLIGHTS" --changed "$changed" --released "$released"
             echo "$delimiter"
           } >> "$GITHUB_OUTPUT"
-      - uses: release-drafter/release-drafter@v7
+      - uses: release-drafter/release-drafter@v8
         with:
           header: ${{ steps.highlights.outputs.header }}
         env:
