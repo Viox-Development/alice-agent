@@ -90,6 +90,16 @@ fields to fill, and `--allow-irreversible` to let it press send, pay or delete (
 `--dry-run` only prints the planned steps and clicks or types nothing; with `ALICE_DRY_RUN=1` in the environment,
 scripts preview by default and act only with `--live`.
 
+Drive mode, where ALICE uses the real mouse and keyboard (`computer`, the reflex loop on a desktop window), keeps the
+user in charge (`alice/modes/drive.py`). `[drive] allow_drive_mode = false` makes every such input refuse before
+anything moves. While ALICE drives, and for 15 seconds after its last input, a listener watches the physical mouse and
+keyboard: a move of more than `takeover_tolerance` pixels from where ALICE left the pointer (so a head pointer's or a
+gamepad's drift does not count), a click or a key press stops ALICE at once, with the same abort as the double Esc
+(held keys and buttons are let go, the loops stop), and the next input refuses until the user's next message. ALICE's
+own events never count: the OS marks them injected where it can, and the ones during and right after its own input are
+hers. `[drive] speed` (`deliberate`, `balanced`, `fast`) sets how long the HUD shows where a click will land and the
+pause between typed characters.
+
 ### Feature flags and rollback
 
 Each newer part of screen control can be turned off on its own in `[computer_use]`, so a regression on one system

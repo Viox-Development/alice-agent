@@ -33,6 +33,8 @@ HOST_SECTIONS = frozenset({
     "safety",
     # screen control rollout switches (#1383): a regression is about this machine's OS, so they are not synced
     "computer_use",
+    # Drive mode (#1375): this machine's mouse and keyboard, and the user's pointer at it
+    "drive",
     # Local model servers: the address means this machine.
     "providers.ollama", "providers.cliproxy",
 })
