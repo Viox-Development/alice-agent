@@ -1435,10 +1435,12 @@ class SessionsAPI:
                 return err or "could not send"
             self.last_send = "it was running: the message joins its current work; " + self.app.request_model(live, chain)
             return ""
+        undo: Callable[[], None] | None = None
         if model.strip():
             chat = self.app.chat_for(sid)
             if chat is None:
                 return f"the limit of {self.app.MAX_BACKGROUND} background chats is reached; try again when one finishes"
+            undo = self._switch_undo(chat)
             try:
                 switched = self._switch_model(chat, model.strip(), text)
             except ToolError as e:
@@ -1449,12 +1451,31 @@ class SessionsAPI:
         # what it was doing for whatever the message mentioned (#1390).
         ok, err = self.app.send(text, sid=sid, note=FOCUS_NOTE)
         if not ok:
+            if undo is not None:
+                undo()  # nothing was sent: the task keeps the model it had, not one the next resume would use unasked
             return err or "could not send"
         how = f" with model {switched}" if switched else ""
         self.last_send = ("it was running: the message joins its current work" if live is not None and live.busy
                           else f"it had {before}; it started a new turn{how} in the same task with this message and its result "
                                "comes here when it ends")
         return ""
+
+    def _switch_undo(self, chat: "Chat") -> Callable[[], None]:
+        """Puts the task chat's model back as it is now (#1284: a switch stayed after its message failed to send)."""
+        overrides = chat.router.role_overrides
+        had, brain, pending = "brain" in overrides, overrides.get("brain"), chat.pending_model
+
+        def undo() -> None:
+            if had:
+                overrides["brain"] = brain
+            else:
+                overrides.pop("brain", None)
+            chat.pending_model = pending
+            self.app.publish_status(chat.sid)
+            if chat is not self.app.chat:
+                self.app._drop_if_idle(chat)  # opened only for this message: close it again
+
+        return undo
 
     def _switch_model(self, chat: "Chat", want: str, prompt: str) -> str:
         """The task chat's own model, as if picked from its model menu; returns the model it starts with."""
