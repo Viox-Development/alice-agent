@@ -13,7 +13,7 @@ from typing import Any
 
 from alice.i18n import _
 
-KINDS = ("arrow", "edge", "label", "card", "box", "progress", "cursor", "circle", "guide_arrow")
+KINDS = ("arrow", "edge", "label", "card", "box", "progress", "cursor", "circle", "guide_arrow", "frame")
 MIN_SHAPE = 2.0  # px: a box or circle narrower or lower than this is degenerate and is not drawn (#1367)
 MIN_ARROW = 8.0  # px: a pointing arrow shorter than this points nowhere
 CONTROL = ("clear", "toggle", "mode", "context", "history")
@@ -27,6 +27,7 @@ MAX_ITEMS = 6          # at most this many items at once: the HUD informs, it do
 MAX_BYTES = 4096
 TTL_DEFAULT, TTL_MIN, TTL_MAX = 3.0, 0.2, 60.0
 SEVERITIES = ("info", "warn", "critical")
+FRAME_TINTS = ("blue", "aqua", "yellow", "violet", "orange", "green")  # ALICE Live's mode and state tints
 
 
 @dataclass
@@ -92,6 +93,8 @@ def _valid(msg: dict[str, Any]) -> bool:
         return ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5 >= MIN_ARROW
     if kind == "progress":
         return _num(msg.get("value")) is not None
+    if kind == "frame":  # ALICE Live (#1538): the light round the screen's edge while ALICE works on it
+        return str(msg.get("tint") or "") in FRAME_TINTS
     return bool(str(msg.get("text") or msg.get("title") or ""))  # label, card: empty text is not drawn
 
 

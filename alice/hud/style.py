@@ -29,6 +29,7 @@ import math
 import re
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
@@ -54,6 +55,29 @@ HAIRLINE = (*SHARK, 22)          # hairline separating the glass from the backgr
 HIGHLIGHT = (255, 255, 255, 200)  # light reflection on the top edge (sense of glass thickness)
 TRACKING = -0.022                # em: on apple.com, -0.374 px at 17 px text; tight, solid look
 SS = 3                           # magnification for edge smoothing
+
+
+def _atelier_tints() -> dict[str, tuple[int, int, int]]:
+    """ALICE Live (#1538): what ALICE draws while she works on the screen takes the tints of ALICE Atelier's design
+    language, read from atelier.css itself (docs/DESIGN.md: the palette lives only there), so the screen and the bar
+    are one colour: Drive blue, Guide aqua, Preview yellow, Background violet, a question orange, the user's control
+    green."""
+    css = ""
+    try:
+        css = (Path(__file__).resolve().parents[1] / "app" / "static" / "atelier.css").read_text(encoding="utf-8")
+    except OSError:
+        pass  # a stripped install: the drawings keep the brand blue
+    found = {name: (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+             for name, h in re.findall(r"--at-tint-(\w+):\s*#([0-9a-fA-F]{6})\b", css)}
+    return found or {"blue": BRAND_BLUE}
+
+
+TINTS = _atelier_tints()
+
+
+def tint_rgb(name: Any, default: tuple[int, int, int] | None = None) -> tuple[int, int, int]:
+    """An Atelier tint by name ("blue", "aqua", ...); `default` (the brand blue) for no name or an unknown one."""
+    return TINTS.get(str(name or "").strip().lower(), default or BRAND_BLUE)
 
 FADE_IN, FADE_OUT, TURN = 0.22, 0.18, 0.2   # sec
 PULSE = 1.6                                 # sec: critical breath (0.6 Hz: far below the limit of 3 flashes per second)
@@ -679,6 +703,8 @@ def layout(items: list[Item], sw: int, sh: int) -> list[Sprite]:
         key = it.id or f"#{it.seq}"
         if it.kind == "edge":
             out.append(_edge_sprite(key, it, sw, sh, k))
+        elif it.kind == "frame":
+            out.extend(_frame_sprites(key, it, sw, sh, k))
         elif it.kind in ("box", "circle"):
             d = it.data
             pad = round(16 * k)
@@ -742,6 +768,61 @@ def _edge_sprite(key: str, it: Item, sw: int, sh: int, k: float) -> Sprite:
                   length, depth, ang)
 
 
+FRAME_DEPTH = 60   # px at k=1: how far the light reaches in from the screen's edge
+FRAME_PEAK = 0.40  # its strongest at the very edge; the screen stays readable under it
+FRAME_SIDES = {0: "top", 90: "right", 180: "bottom", 270: "left"}
+
+
+def _frame_sprites(key: str, it: Item, sw: int, sh: int, k: float) -> list[Sprite]:
+    """ALICE Live (#1538): while ALICE works on the screen, a soft light of her tint all round its edge. Four strips
+    (a window each) that meet without overlapping: the top and bottom ones whole, the sides between them."""
+    d = max(8, round(FRAME_DEPTH * k))
+    if sw <= 2 * d or sh <= 2 * d:
+        return []
+    return [Sprite(key + ":top", it, 0, 0, sw, d, 0.0), Sprite(key + ":bottom", it, 0, sh - d, sw, d, 180.0),
+            Sprite(key + ":left", it, 0, d, d, sh - 2 * d, 270.0), Sprite(key + ":right", it, sw - d, d, d, sh - 2 * d, 90.0)]
+
+
+def frame_light(x: float, y: float, sw: float, sh: float, depth: float) -> float:
+    """The frame's strength at a point of the screen (0..1 of FRAME_PEAK): each edge's light falls off inwards, and
+    they add up as light does (1 - the product of what each lets through), so the corners round off instead of
+    meeting at a seam."""
+    through = 1.0
+    for dist in (x, sw - x, y, sh - y):
+        u = max(0.0, 1 - dist / depth)
+        through *= 1 - u ** 2.2
+    return 1 - through
+
+
+@lru_cache(maxsize=16)
+def _frame_mask(w: int, h: int, side: str, depth: int, k: float, sh: int) -> Image.Image:
+    """One strip of the frame, worked out at a quarter of its size from the strip's place on the screen, then
+    smoothed; a fine line right at the screen's edge, so it reads as a frame and not as a shadow."""
+    q = 4
+    # the strip's place on the screen: the top and bottom strips span it, so their width is the screen's; a side
+    # strip only needs its own edge, the far one is out of reach
+    far = 10 ** 6
+    sw = w if side in ("top", "bottom") else far
+    ox, oy = {"top": (0, 0), "bottom": (0, sh - h), "left": (0, depth), "right": (far - w, depth)}[side]
+    sx, sy = max(2, -(-w // q)), max(2, -(-h // q))
+    mask = Image.new("L", (sx, sy), 0)
+    px = mask.load()
+    assert px is not None
+    for j in range(sy):
+        for i in range(sx):
+            px[i, j] = int(255 * FRAME_PEAK * frame_light(ox + (i + 0.5) * q, oy + (j + 0.5) * q, sw, sh, depth))
+    mask = mask.resize((w, h), Image.BICUBIC).filter(ImageFilter.GaussianBlur(2))
+    line = Image.new("L", (w, h), 0)
+    lw = max(1, round(1.5 * k))
+    d = ImageDraw.Draw(line)
+    edges = {"top": [(0, 0, w, lw - 1), (0, 0, lw - 1, h), (w - lw, 0, w, h)],
+             "bottom": [(0, h - lw, w, h), (0, 0, lw - 1, h), (w - lw, 0, w, h)],
+             "left": [(0, 0, lw - 1, h)], "right": [(w - lw, 0, w, h)]}[side]
+    for box in edges:
+        d.rectangle(box, fill=int(255 * 0.62))
+    return ImageChops.lighter(mask, line)
+
+
 @lru_cache(maxsize=16)
 def _edge_mask(w: int, h: int, left: bool, top: bool) -> Image.Image:
     sx, sy = max(2, w // 4), max(2, h // 4)
@@ -766,7 +847,15 @@ def render(sp: Sprite, sh: int, alpha: float = 1.0, grow: float = 1.0, pulse: fl
     img = Image.new("RGBA", (max(1, sp.w), max(1, sp.h)), (0, 0, 0, 0))
     sev = sp.item.data.get("severity", "info")
     rgb = GLOW.get(sev, GLOW["info"]) if sp.item.kind == "edge" else BLUE  # edge light is vivid; the ring is brand blue
-    if sp.item.kind == "edge":
+    if sp.item.kind in ("box", "circle", "guide_arrow") and sp.item.data.get("tint"):
+        rgb = tint_rgb(sp.item.data.get("tint"))  # Guide's drawings in ALICE Live's Guide tint (#1538)
+    if sp.item.kind == "frame":
+        side = FRAME_SIDES.get(round(sp.angle) % 360, "top")
+        mask = _frame_mask(img.width, img.height, side, max(8, round(FRAME_DEPTH * k)), round(k, 3), sh)
+        light = Image.new("RGBA", img.size, (*tint_rgb(sp.item.data.get("tint")), 0))
+        light.putalpha(mask)
+        img.alpha_composite(light)
+    elif sp.item.kind == "edge":
         peak = (0.7 + 0.25 * (1 - pulse)) if sev == "critical" else 0.6
         mask = _edge_mask(img.width, img.height, sp.x <= 0, sp.y <= 0).point(lambda v: int(v * peak))
         glow = Image.new("RGBA", img.size, (*rgb, 0))
@@ -778,10 +867,10 @@ def render(sp: Sprite, sh: int, alpha: float = 1.0, grow: float = 1.0, pulse: fl
         g = 4 * k
         box = [pad - g, pad - g, pad + float(d["w"]) + g, pad + float(d["h"]) + g]
         halo = Image.new("RGBA", img.size, (0, 0, 0, 0))
-        ImageDraw.Draw(halo).ellipse(box, outline=(*BLUE, 150), width=round(6 * k))
+        ImageDraw.Draw(halo).ellipse(box, outline=(*rgb, 150), width=round(6 * k))
         img.alpha_composite(halo.filter(ImageFilter.GaussianBlur(5 * k)))
         big = _big(img.size)
-        ImageDraw.Draw(big).ellipse([v * SS for v in box], outline=(*BLUE, 240), width=round(3 * k * SS))
+        ImageDraw.Draw(big).ellipse([v * SS for v in box], outline=(*rgb, 240), width=round(3 * k * SS))
         img.alpha_composite(_down(big, img.size))
     elif sp.item.kind == "guide_arrow":  # Guide arrow: a curved stroke with a head at the target
         d = sp.item.data
@@ -790,13 +879,13 @@ def render(sp: Sprite, sh: int, alpha: float = 1.0, grow: float = 1.0, pulse: fl
         big = _big(img.size)
         dr = ImageDraw.Draw(big)
         w = max(2, round(4 * k * SS))
-        dr.line([(x * SS, y * SS) for x, y in pts], fill=(*BLUE, 240), width=w, joint="curve")
+        dr.line([(x * SS, y * SS) for x, y in pts], fill=(*rgb, 240), width=w, joint="curve")
         (ax, ay), (bx, by) = pts[-3], pts[-1]
         ang = math.atan2(by - ay, bx - ax)
         size = 16 * k
         head = [(bx, by), (bx - size * math.cos(ang - 0.45), by - size * math.sin(ang - 0.45)),
                 (bx - size * math.cos(ang + 0.45), by - size * math.sin(ang + 0.45))]
-        dr.polygon([(x * SS, y * SS) for x, y in head], fill=(*BLUE, 245))
+        dr.polygon([(x * SS, y * SS) for x, y in head], fill=(*rgb, 245))
         img.alpha_composite(_down(big, img.size))
     elif sp.item.kind == "box":  # macOS focus ring: blue, concentric continuous corner, soft outer glow
         d = sp.item.data
@@ -806,10 +895,10 @@ def render(sp: Sprite, sh: int, alpha: float = 1.0, grow: float = 1.0, pulse: fl
         g = 3 * k
         box = (pad - g, pad - g, pad + bw + g, pad + bh + g)
         halo = Image.new("RGBA", img.size, (0, 0, 0, 0))
-        ImageDraw.Draw(halo).line(squircle(box, r + g) + [squircle(box, r + g)[0]], fill=(*BLUE, 150),
+        ImageDraw.Draw(halo).line(squircle(box, r + g) + [squircle(box, r + g)[0]], fill=(*rgb, 150),
                                   width=round(6 * k))
         img.alpha_composite(halo.filter(ImageFilter.GaussianBlur(5 * k)))
-        _shape(img, box, r + g, (0, 0, 0, 0), (*BLUE, 235), 3 * k)
+        _shape(img, box, r + g, (0, 0, 0, 0), (*rgb, 235), 3 * k)
     return adjust(img, alpha, grow)
 
 
@@ -894,6 +983,8 @@ class Pointer:
         self.click = False
         self.shown_at: float | None = None
         self.gone_at: float | None = None
+        self.rgb = BRAND_BLUE  # ALICE Live's tint for the mode she works in (#1538)
+        self.name = ""  # a small tag beside the pointer saying whose it is ("ALICE"); none outside ALICE Live
 
     @property
     def active(self) -> bool:
@@ -954,14 +1045,33 @@ class Pointer:
             d = ImageDraw.Draw(big)
             rr = (7 + 34 * ease_out(tr)) * k
             d.ellipse([(c - rr) * SS, (c - rr) * SS, (c + rr) * SS, (c + rr) * SS],
-                      outline=(*BRAND_BLUE, int(210 * (1 - tr))), width=round(2.6 * k * SS))
+                      outline=(*self.rgb, int(210 * (1 - tr))), width=round(2.6 * k * SS))
             img.alpha_composite(_down(big, img.size))
-        _pointer_glyph(img, c, c, 26 * k, k)
+        _pointer_glyph(img, c, c, 26 * k, k, self.rgb)
+        if self.name:
+            img.alpha_composite(_name_tag(self.name, k, self.rgb), (round(c + 18 * k), round(c + 24 * k)))
         return _with_alpha(img, alpha), x - c, y - c, moving
 
 
-@lru_cache(maxsize=4)
-def _pointer_layer(size: int, s: float, k: float) -> Image.Image:
+@lru_cache(maxsize=8)
+def _name_tag(text: str, k: float, rgb: tuple[int, int, int]) -> Image.Image:
+    """The tag beside ALICE's pointer: her name on a pill of her tint, white text (ALICE Live, #1538)."""
+    f = font(max(10, round(13 * k)), 600, display=False)
+    l, t, r, b = f.getbbox(text)
+    pad_x, pad_y = 7 * k, 3.5 * k
+    w, h = round(r - l + 2 * pad_x), round(b - t + 2 * pad_y)
+    out = Image.new("RGBA", (w + 4, h + 4), (0, 0, 0, 0))
+    big = _big(out.size)
+    d = ImageDraw.Draw(big)
+    d.rounded_rectangle([1 * SS, 1 * SS, (w + 1) * SS, (h + 1) * SS], radius=h / 2 * SS, fill=(*rgb, 242),
+                        outline=(255, 255, 255, 230), width=round(1.2 * k * SS))
+    out.alpha_composite(_down(big, out.size))
+    ImageDraw.Draw(out).text((1 + pad_x - l, 1 + pad_y - t), text, font=f, fill=(255, 255, 255, 255))
+    return out
+
+
+@lru_cache(maxsize=8)
+def _pointer_layer(size: int, s: float, k: float, rgb: tuple[int, int, int] = BRAND_BLUE) -> Image.Image:
     """Blue arrow whose tip sits at (cx, cy): white edge, slight shadow (so it stands out on any background)."""
     pts = [(0, 0), (0, 0.78), (0.21, 0.6), (0.36, 0.95), (0.5, 0.89), (0.35, 0.55), (0.62, 0.55)]
     c = size / 2
@@ -971,14 +1081,15 @@ def _pointer_layer(size: int, s: float, k: float) -> Image.Image:
     out = shadow.filter(ImageFilter.GaussianBlur(3 * k))
     big = _big((size, size))
     d = ImageDraw.Draw(big)
-    d.polygon([(x * SS, y * SS) for x, y in poly], fill=(*BRAND_BLUE, 255), outline=(255, 255, 255, 255),
+    d.polygon([(x * SS, y * SS) for x, y in poly], fill=(*rgb, 255), outline=(255, 255, 255, 255),
               width=round(2.2 * k * SS))
     out.alpha_composite(_down(big, (size, size)))
     return out
 
 
-def _pointer_glyph(img: Image.Image, cx: float, cy: float, s: float, k: float) -> None:
-    layer = _pointer_layer(img.width, s, k)
+def _pointer_glyph(img: Image.Image, cx: float, cy: float, s: float, k: float,
+                   rgb: tuple[int, int, int] = BRAND_BLUE) -> None:
+    layer = _pointer_layer(img.width, s, k, rgb)
     img.alpha_composite(layer, (round(cx - img.width / 2), round(cy - img.height / 2)))
 
 

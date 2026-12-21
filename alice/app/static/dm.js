@@ -407,7 +407,7 @@ renderPc = function () {
   });
   const pc = el("div", "dm-pane");
   pc.id = "dmPanePc";
-  pc.append($("#shutBanner"), $("#hero"), power, dmPcSec(_("Status"), mode), $("#tele"), $("#nowp"), cmd, $("#cmdActs"), $("#wins"));
+  pc.append(dmLiveCard(), $("#shutBanner"), $("#hero"), power, dmPcSec(_("Status"), mode), $("#tele"), $("#nowp"), cmd, $("#cmdActs"), $("#wins"));
 
   // Sessions: a new one, this chat's settings, the earlier ones
   const sess = el("div", "dm-pane");
@@ -428,6 +428,150 @@ renderPc = function () {
   dmDrawSessions();
   drawChips();
 };
+/* ALICE Live on the phone (#1538): what ALICE is doing on the computer right now, Stop from the phone, and a job to
+   start there in one of the four ways she works. It reads /api/live/state every two seconds while the Computer part is
+   open, and talks to the computer's front chat (the one the bar on the computer shows), not the phone's own chat. */
+const DM_LIVE_MODES = [["drive", "blue", () => _("Drive")], ["guide", "aqua", () => _("Guide")],
+  ["dry_run", "yellow", () => _("Preview mode")], ["background", "violet", () => _("Background")]];
+const DM_LIVE = { st: null, mode: "drive", timer: 0 };
+const DM_LIVE_ICONS = {
+  drive: '<path d="M4.04 4.69a.5.5 0 0 1 .65-.65l16 6.5a.5.5 0 0 1-.06.95l-6.13 1.58a2 2 0 0 0-1.43 1.43l-1.58 6.13a.5.5 0 0 1-.95.06z"/>',
+  guide: '<path d="M12 13v8"/><path d="M12 3v3"/><path d="M18 6a2 2 0 0 1 1.39.56l2.3 2.22a1 1 0 0 1 0 1.44l-2.3 2.22A2 2 0 0 1 18 13H6a2 2 0 0 1-1.39-.56l-2.3-2.22a1 1 0 0 1 0-1.44l2.3-2.22A2 2 0 0 1 6 6z"/>',
+  dry_run: '<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>',
+  background: '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="m2 12 8.58 3.91a2 2 0 0 0 1.66 0L21 12"/><path d="m2 17 8.58 3.91a2 2 0 0 0 1.66 0L21 17"/>',
+};
+function dmLiveIcon(paths, cls) {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 24 24");
+  s.setAttribute("class", "at-i" + (cls ? " " + cls : ""));
+  s.innerHTML = paths;
+  return s;
+}
+function dmLiveCard() {
+  const card = el("section", "dm-live");
+  card.id = "dmLive";
+  card.dataset.tint = "blue";
+  const head = el("div", "dm-live-hd");
+  const ic = el("span", "at-ic");
+  ic.appendChild(dmLiveIcon('<path d="M4.04 4.69a.5.5 0 0 1 .65-.65l16 6.5a.5.5 0 0 1-.06.95l-6.13 1.58a2 2 0 0 0-1.43 1.43l-1.58 6.13a.5.5 0 0 1-.95.06z"/>'));
+  const t = el("span", "dm-live-t");
+  t.append(el("b", "", "ALICE Live"), el("small", "dm-live-st", _("Ready")));
+  const chip = el("span", "at-chip dm-live-chip");
+  head.append(ic, t, chip);
+  const step = el("p", "dm-live-step");
+  step.hidden = true;
+  const stop = el("button", "at-btn is-d dm-live-stop");
+  stop.append(dmLiveIcon('<rect x="6" y="6" width="12" height="12" rx="2"/>'), el("span", "", _("Stop")));
+  stop.hidden = true;
+  stop.addEventListener("click", async () => {
+    haptic();
+    stop.disabled = true;
+    const r = await api("/api/stop", {});  // no chat named: the computer's front chat, the one ALICE works in
+    stop.disabled = false;
+    toast(r && r.ok ? _("Stopped") : (r && r.error) || _("could not reach the computer"));
+    dmLiveRefresh();
+  });
+  // a job to start on the computer: the way ALICE works, then what to do
+  const start = el("div", "dm-live-start");
+  // the four ways, two by two: each its icon and its name in its tint, so no name is cut on a narrow phone
+  const seg = el("div", "dm-live-modes");
+  seg.setAttribute("role", "radiogroup");
+  seg.setAttribute("aria-label", _("How ALICE works"));
+  for (const [k, tint, name] of DM_LIVE_MODES) {
+    const o = el("button", "dm-live-mode");
+    o.type = "button";
+    o.setAttribute("role", "radio");
+    o.dataset.k = k;
+    o.dataset.tint = tint;
+    o.append(dmLiveIcon(DM_LIVE_ICONS[k]), el("span", "", name()));
+    o.addEventListener("click", () => dmLiveMode(k));
+    seg.appendChild(o);
+  }
+  const note = el("p", "at-note dm-live-note");
+  const form = el("form", "dm-live-form");
+  const f = el("input", "at-field");
+  f.placeholder = _("Tell ALICE what to do");
+  f.setAttribute("aria-label", _("What should ALICE do on the computer?"));
+  const go = el("button", "dm-live-go");
+  go.type = "submit";
+  go.setAttribute("aria-label", _("Start"));
+  go.appendChild(dmLiveIcon('<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>'));
+  form.append(f, go);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const text = f.value.trim();
+    if (!text) return;
+    haptic();
+    go.disabled = true;
+    const m = await api("/api/live/mode", { mode: DM_LIVE.mode });
+    const r = m && m.ok === false ? m : await api("/api/send", { text });  // the computer's front chat (no sid)
+    go.disabled = false;
+    if (!r || r.ok === false) { toast((r && r.error) ? dmLiveWhy(r.error) : _("could not reach the computer")); return; }
+    f.value = "";
+    toast(_("Sent to the computer"));
+    dmLiveRefresh();
+  });
+  start.append(seg, note, form);
+  card.append(head, step, stop, start);
+  dmLiveRefresh();
+  return card;
+}
+function dmLiveWhy(err) {
+  return err === "drive_off" ? _("Turned off in Settings > Computer control.")
+    : err === "background_off" ? _("Turn on Background actions in Settings > Computer control.") : String(err);
+}
+function dmLiveMode(k) {
+  const st = DM_LIVE.st || {};
+  if (st.allowed && st.allowed[k] === false) { toast(dmLiveWhy(k === "drive" ? "drive_off" : "background_off")); return; }
+  DM_LIVE.mode = k;
+  dmLiveDraw();
+}
+function dmLiveDraw() {
+  const card = $("#dmLive");
+  if (!card) return;
+  const st = DM_LIVE.st || {};
+  const mode = DM_LIVE_MODES.find((m) => m[0] === DM_LIVE.mode) || DM_LIVE_MODES[0];
+  const busy = !!st.busy, taken = !!st.taken;
+  const phase = !st.mode ? "off" : taken ? "taken" : busy ? "working" : "idle";
+  card.dataset.phase = phase;
+  const running = DM_LIVE_MODES.find((m) => m[0] === st.mode) || mode;
+  card.dataset.tint = taken ? "green" : busy ? running[1] : mode[1];
+  card.querySelector(".dm-live-st").textContent = phase === "off" ? _("could not reach the computer")
+    : taken ? (st.paused ? _("You have control, I'll go on when you let go") : _("You have control"))
+    : busy ? _("Working on the computer") : _("Ready");
+  const chip = card.querySelector(".dm-live-chip");
+  chip.textContent = running[2]();
+  chip.hidden = !busy;
+  const step = card.querySelector(".dm-live-step");
+  step.textContent = st.step || "";
+  step.hidden = !busy || !st.step;
+  card.querySelector(".dm-live-stop").hidden = !busy;
+  card.querySelector(".dm-live-start").hidden = busy || phase === "off";
+  for (const o of card.querySelectorAll(".dm-live-mode")) {
+    o.setAttribute("aria-checked", String(o.dataset.k === DM_LIVE.mode));
+    // a way that is off stays tappable: the tap says where to turn it on
+    o.setAttribute("aria-disabled", String(!!(st.allowed && st.allowed[o.dataset.k] === false)));
+  }
+  card.querySelector(".dm-live-note").textContent = {
+    drive: _("ALICE uses the mouse and keyboard. Move the mouse to take over."),
+    guide: _("ALICE only shows you the way. She never clicks or types."),
+    dry_run: _("ALICE plans the steps and shows them. Nothing runs until you say so."),
+    background: _("ALICE works out of sight, without taking your screen or pointer."),
+  }[DM_LIVE.mode];
+}
+async function dmLiveRefresh() {
+  clearTimeout(DM_LIVE.timer);
+  const r = await api("/api/live/state");
+  const first = !DM_LIVE.st;
+  DM_LIVE.st = r && r.ok ? r : {};
+  if (first && DM_LIVE.st.mode) DM_LIVE.mode = DM_LIVE.st.mode;  // start from the way the computer's bar is set
+  dmLiveDraw();
+  const pane = $("#dmPanePc");
+  if (pane && !pane.hidden && S.tab === "pc") DM_LIVE.timer = setTimeout(dmLiveRefresh, 2000);
+}
+window.DM_LIVE = DM_LIVE;  // scripts/ui_shots.mjs draws its states
+window.dmLiveDraw = dmLiveDraw;
+
 function dmPcPick(k) {
   if (k === DM.pcSeg) return;
   DM.pcSeg = k;
@@ -452,7 +596,7 @@ function dmPcShow(k) {
   cur.classList.add("dm-pane-in");
   const body = $("#pcBody");
   if (body) body.scrollTop = 0;
-  if (k === "pc") grabShot();
+  if (k === "pc") { grabShot(); dmLiveRefresh(); }
 }
 const _dmGrabShot = grabShot;
 // eslint-disable-next-line no-func-assign

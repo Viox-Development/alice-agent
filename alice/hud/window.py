@@ -411,6 +411,8 @@ class HudWindow:
                 except Exception:  # noqa: BLE001
                     origin = None
             p.go(float(cur.data["x"]), float(cur.data["y"]), str(cur.data.get("action") or ""), now, origin)
+            p.rgb = style.tint_rgb(cur.data.get("tint"))  # ALICE Live's tint and her name tag (#1538)
+            p.name = str(cur.data.get("name") or "")[:16]
         elif cur is None:
             p.leave(now)
         slot = self.slots.get(POINTER_KEY)

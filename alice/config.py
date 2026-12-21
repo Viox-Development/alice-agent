@@ -579,6 +579,11 @@ clipboard_hotkey = "<ctrl>+<alt>+c"
 # or the phone. Needs the quick bar's shortcuts ([quick] enabled).
 [live]
 hotkey = "<ctrl>+<alt>+<space>"
+# true: after you send, the keyboard stays in the bar for your next message. false: it goes back to the window you
+# were in, where ALICE works.
+keep_focus = false
+# How you want ALICE to use your computer, in your own words; she reads it in every chat (up to 1500 characters).
+instructions = ""
 
 # Thinking and effort per role. Thinking: off | auto | on; effort: low | medium | high | xhigh | max. Write one
 # ("off", "medium") or both joined with "+" ("on+high", "off+low": on Claude effort still counts with thinking off);

@@ -55,15 +55,17 @@ def speech(text: str) -> bool:
                        id="speech")
 
 
-def click_target(x: float, y: float, action: str = "click", wait: bool = True, pause: float | None = None) -> bool:
+def click_target(x: float, y: float, action: str = "click", wait: bool = True, pause: float | None = None,
+                 tint: str = "blue") -> bool:
     """During computer use, ALICE's cursor slides to the click target, ring spreads on click (physical pixel). pause:
-    how long the preview shows before the click (the Drive speed, #1375); CLICK_PREVIEW when not given."""
+    how long the preview shows before the click (the Drive speed, #1375); CLICK_PREVIEW when not given. The pointer
+    has ALICE Live's tint and a small tag with her name, so it is never taken for the user's own (#1538)."""
     if not client.active:
         return False
     label = {"double_click": _("double-clicking"), "right_click": _("right-clicking"), "drag": _("dragging"),
              "move": _("moving here"), "scroll": _("scrolling"), "type": _("typing")}.get(action) or _("clicking")
     ok = client.show("cursor", x=round(x), y=round(y), action=action, text=label, severity="info", ttl=1.5,
-                     id="computer")
+                     id="computer", tint=tint, name="ALICE")
     if ok and wait:
         time.sleep(CLICK_PREVIEW if pause is None else max(0.0, pause))
     return ok
@@ -224,6 +226,7 @@ def confirm_pill(summary: str, seconds_left: float, target: dict | None = None) 
     if not client.active:
         return False
     left = max(0, round(seconds_left))
+    live_frame("orange", max(1.5, seconds_left + 1.0))  # a question waits for the user: ALICE Live's orange (#1538)
     ok = client.show("card", title=_("Confirm: {action}", action=" ".join((summary or "").split())[:80]),
                      text=_("Cancels in {n} s unless you press Now in ALICE", n=left), severity="warn",
                      ttl=max(1.5, seconds_left + 1.0), id=PILL_ID)
@@ -236,3 +239,20 @@ def confirm_pill(summary: str, seconds_left: float, target: dict | None = None) 
 
 def confirm_pill_clear() -> bool:
     return client.clear(PILL_ID) if client.active else False
+
+
+# ALICE Live (#1538): a soft light of the mode's tint round the screen's edge while ALICE works on it. Drive blue while
+# she uses the mouse and keyboard, green while the user has taken them back, orange while a question waits.
+FRAME_ID = "live-frame"
+
+
+def live_frame(tint: str, ttl: float = 6.0) -> bool:
+    """Show (or recolour) the frame; it fades by itself `ttl` seconds after the last call, so a stopped job leaves
+    nothing on the screen."""
+    if not client.active:
+        return False
+    return client.show("frame", tint=tint, severity="info", ttl=ttl, id=FRAME_ID)
+
+
+def live_frame_clear() -> bool:
+    return client.clear(FRAME_ID) if client.active else False

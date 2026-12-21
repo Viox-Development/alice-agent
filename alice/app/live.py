@@ -68,7 +68,26 @@ def live_state(state: Any) -> dict[str, Any]:
         "why": mon.why,
         "busy": bool(state.agent.busy or getattr(state, "_queued", False)),
         "hotkey": hotkey(cfg),
+        "keep_focus": keep_focus(cfg),
+        # the step the front chat is on (the phone shows it; the bar reads the event stream itself)
+        "step": _step(state),
     }
+
+
+def keep_focus(cfg: Any) -> bool:
+    """[live] keep_focus: after a message is sent the keyboard stays in the bar (true) or goes back to the window the
+    user was in, where ALICE works (false, the default)."""
+    data = getattr(cfg, "data", None) or {}
+    value = (data.get("live", {}) or {}).get("keep_focus", False)
+    return value is True or str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _step(state: Any) -> str:
+    try:
+        act = state.ui.activity or {}
+    except Exception:  # noqa: BLE001 - no front chat yet
+        return ""
+    return str(act.get("text") or "")[:160] if act.get("kind") == "tool" and state.agent.busy else ""
 
 
 class LiveModeError(ValueError):
@@ -180,6 +199,7 @@ class WindowApi:
         self.window: Any = None
         self.screen = screen
         self.height = BAR_H
+        self.previous = 0  # Windows: the window in front when the bar opened
 
     def fit(self, height: Any) -> bool:
         """Grow or shrink the window upwards to `height`: the bar stays where it is, the card opens above it."""
@@ -209,6 +229,22 @@ class WindowApi:
             return False
         return True
 
+    def give_back(self) -> bool:
+        """The keyboard goes back to the window the user was in before the bar (where ALICE works)."""
+        try:
+            if sys.platform == "win32" and self.previous:
+                import ctypes
+
+                return bool(ctypes.windll.user32.SetForegroundWindow(self.previous))  # type: ignore[attr-defined]
+            if sys.platform == "darwin":
+                from AppKit import NSApplication  # type: ignore[import-not-found]
+
+                NSApplication.sharedApplication().hide_(None)  # the app in front before takes the keyboard back
+                return True
+        except Exception:  # noqa: BLE001 - the keyboard stays in the bar
+            return False
+        return False
+
     def hide(self) -> bool:
         if self.window is not None:
             self.window.destroy()
@@ -237,6 +273,13 @@ def window_main(url: str) -> int:
 
     sw, sh = screen_size()
     api = WindowApi((sw, sh))
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            api.previous = int(ctypes.windll.user32.GetForegroundWindow() or 0)  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001
+            api.previous = 0
     x, y = window_position(sw, sh)
     win = webview.create_window("ALICE Live", url + "&win=1", js_api=api, width=WIDTH, height=BAR_H, x=x, y=y, resizable=False,
                                 frameless=True, easy_drag=False, on_top=True, transparent=sys.platform == "darwin",

@@ -192,6 +192,26 @@ async function phone() {
     } catch (e) { errors.push(`phone ${theme} reactions: ${e.message}`); }
     try { await shotFiles(page, `phone-${theme}-files`); } catch (e) { errors.push(`phone ${theme} files: ${e.message}`); }
   }
+  // ALICE Live on the phone's Computer screen (#1538): ready to start a job, working with Stop, and the user's control
+  try {
+    await page.evaluate(() => { show("pc"); if (typeof dmPcPick === "function") dmPcPick("pc"); });
+    await page.waitForTimeout(1500);
+    await page.evaluate(() => { clearTimeout(window.DM_LIVE.timer); window.dmLiveRefresh = () => {}; });
+    const scenes = {
+      ready: { ok: true, mode: "drive", busy: false, taken: false, allowed: { drive: true, guide: true, dry_run: true, background: false } },
+      working: { ok: true, mode: "drive", busy: true, taken: false, step: "Clicking Send in Mail", allowed: { drive: true, guide: true, dry_run: true, background: true } },
+      paused: { ok: true, mode: "drive", busy: true, taken: true, paused: true, step: "Scrolling to Display", allowed: { drive: true, guide: true, dry_run: true, background: true } },
+      preview: { ok: true, mode: "dry_run", busy: false, taken: false, allowed: { drive: true, guide: true, dry_run: true, background: true } },
+    };
+    for (const theme of THEMES) {
+      await setTheme(page, theme);
+      for (const [name, st] of Object.entries(scenes)) {
+        await page.evaluate((x) => { window.DM_LIVE.st = x; window.DM_LIVE.mode = x.mode; window.dmLiveDraw(); const b = document.querySelector("#pcBody"); if (b) b.scrollTop = 0; }, st);
+        await page.waitForTimeout(300);
+        await page.screenshot({ path: join(out, `phone-${theme}-live-${name}.jpg`), type: "jpeg", quality: 80 });
+      }
+    }
+  } catch (e) { errors.push(`phone live: ${e.message}`); }
   // the computer's Settings pages on the phone (More → Settings, m-settings.js), in the light theme only: the dark one is
   // the same pages in the colours already seen above, and the log carries every picture
   await setTheme(page, "light");

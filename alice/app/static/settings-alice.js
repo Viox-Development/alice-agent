@@ -747,15 +747,30 @@ SX_DRAW.computer = async () => {
   const v = await sxValues();
   const page = sxPage(_("Computer control"), _("How ALICE uses this computer's screen, mouse and keyboard, and how you stop it."));
 
-  const drive = sxSection(page, _("Drive mode"), _("ALICE moves the real mouse and types on the real keyboard. Any move, click or key of yours stops it at once."));
+  // ALICE Live (#1538): the bar that starts, shows and stops computer control
+  const live = sxSection(page, "ALICE Live", _("The bar at the bottom of the screen that starts, shows and stops ALICE's work on this computer."));
+  live.append(
+    sxLine(_("Open ALICE Live"), _("Works in any app, like the quick bar's shortcuts"), sxHotkey(v, "live", "hotkey", _("Open ALICE Live"))),
+    sxLine(_("Keep the keyboard in the bar"), _("Off: after you send, the keyboard goes back to the window you were in, where ALICE works"),
+      sxOnOff(v, "live", "keep_focus", _("Keep the keyboard in the bar"))),
+    sxLine(_("How ALICE should use your computer"), _("In your own words; ALICE follows it whenever she uses the screen, mouse or keyboard"),
+      sxNote(v, "live", "instructions", _("How ALICE should use your computer"), _("e.g. Never close my browser tabs. Use Firefox, not Edge.")), { stack: true }));
+
+  const drive = sxSection(page, _("Drive mode"), _("ALICE moves the real mouse and types on the real keyboard. Any move, click or key of yours takes control back."));
   drive.append(
     sxLine(_("Let ALICE use the mouse and keyboard"), _("Off: ALICE shows you the steps instead and never clicks or types itself"),
       sxOnOff(v, "drive", "allow_drive_mode", _("Let ALICE use the mouse and keyboard"))),
     sxLine(_("Speed"), _("Deliberate shows each click longer before it happens and types slower"),
       sxOptions([["deliberate", _("Deliberate")], ["balanced", _("Balanced")], ["fast", _("Fast")]], v["drive.speed"] || "balanced",
         (x) => sxSet("drive", "speed", x, _("Speed")), _("Speed"))),
-    sxLine(_("Stop when I take over"), _("A move, click or key of yours stops ALICE at once"),
-      sxOnOff(v, "computer_use", "drive_takeover_guard", _("Stop when I take over"))),
+    sxLine(_("Watch for me taking over"), _("ALICE notices your own move, click or key while she drives. Off: she doesn't watch, and Esc twice is the only way to stop her"),
+      sxOnOff(v, "computer_use", "drive_takeover_guard", _("Watch for me taking over"))),
+    sxLine(_("When you take over"), _("Pause: ALICE waits and goes on from where she was once you let go. Stop: she stops and asks"),
+      sxOptions([["pause", _("Pause")], ["stop", _("Stop")]], v["drive.on_takeover"] || "pause",
+        (x) => sxSet("drive", "on_takeover", x, _("When you take over")), _("When you take over"))),
+    sxLine(_("Go on after"), _("How long the mouse and keyboard rest before ALICE goes on after a pause"),
+      sxOptions([["1.5", "1.5 s"], ["2.5", "2.5 s"], ["4", "4 s"], ["8", "8 s"]], String(v["drive.resume_after"] ?? 2.5),
+        (x) => sxSet("drive", "resume_after", Number(x), _("Go on after")), _("Go on after"))),
     sxLine(_("Pointer drift allowed"), _("Pixels the pointer may drift (a head pointer, a gamepad) before it counts as you taking over"),
       sxOwn(v, "drive", "takeover_tolerance", _("Pointer drift allowed"), [["4", "4"], ["8", "8"], ["16", "16"], ["32", "32"]], 8, 1, 64), { stack: true }));
 

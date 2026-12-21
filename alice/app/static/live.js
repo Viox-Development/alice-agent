@@ -36,7 +36,7 @@ const OFF = {
 
 const live = {
   mode: "drive", allowed: { drive: true, guide: true, dry_run: true, background: false },
-  phase: "idle", busy: false, session: "", taken: false, paused: false,
+  phase: "idle", busy: false, session: "", taken: false, paused: false, keepFocus: false,
   steps: [], reply: "", replyErr: false, ask: null, choice: null, plan: null, cardHidden: false, listening: false,
 };
 
@@ -228,6 +228,7 @@ function applyState(s) {
   if (!s || typeof s !== "object") return;
   if (s.mode && MODES[s.mode]) live.mode = s.mode;
   if (s.allowed) live.allowed = Object.assign({}, live.allowed, s.allowed);
+  if (typeof s.keep_focus === "boolean") live.keepFocus = s.keep_focus;
   if (typeof s.paused === "boolean") live.paused = s.paused;
   if (typeof s.taken === "boolean" && s.taken !== live.taken) {
     live.taken = s.taken;
@@ -294,6 +295,9 @@ async function send(text) {
   const r = await api("/api/send", { text });
   if (!r.ok) { showError(r.error || _("could not send")); return; }
   q.value = "";
+  // Settings > Computer control > Keep the keyboard in the bar: off, the keyboard goes back to the window you were in
+  const win = window.pywebview && window.pywebview.api;
+  if (!live.keepFocus && win && win.give_back) { q.blur(); win.give_back(); }
 }
 
 async function stop() {

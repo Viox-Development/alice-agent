@@ -14,8 +14,9 @@ HOTKEY = "hotkey"  # a pynput key: "<ctrl>+<alt>+a", "<scroll_lock>"
 KEY_OR_OFF = "key or off"  # one key held down (push-to-talk): "<scroll_lock>", or "" to turn it off
 TEXT = "text"  # one short line (a city)
 SUBSET = "subset"  # some of CHOICES[(section, key)], in the list's own order
+NOTE = "note"  # a few lines of free text (ALICE Live's instructions for computer control), up to NOTE_MAX
 NAMES = "names"  # a list of short names (apps ALICE never sees): a list, or one text with the names split by commas
-KINDS = (HOURS, HOTKEY, KEY_OR_OFF, TEXT, SUBSET, NAMES)
+KINDS = (HOURS, HOTKEY, KEY_OR_OFF, TEXT, SUBSET, NAMES, NOTE)
 NAMES_MAX = 50
 
 # What a SUBSET may hold. The order is the one the window shows; a saved list keeps the order it was given.
@@ -25,6 +26,7 @@ CHOICES: dict[tuple[str, str], tuple[str, ...]] = {
 }
 
 TEXT_MAX = 60
+NOTE_MAX = 1500
 _TIME = r"(?:[01]\d|2[0-3]):[0-5]\d"
 _HOURS = re.compile(rf"({_TIME})\s*-\s*({_TIME})")
 # pynput's names: <ctrl>, <alt_gr>, <f13>, <scroll_lock> ... or one plain character, joined with "+"
@@ -74,6 +76,10 @@ def check(kind: str, value: Any, choices: tuple[str, ...] = ()) -> Any:
         if len(text) > TEXT_MAX or any(ord(c) < 32 for c in text):
             return None
         return text
+    if kind == NOTE:
+        if len(text) > NOTE_MAX or any(ord(c) < 32 and c not in "\n\t" for c in text):
+            return None
+        return text
     return None
 
 
@@ -86,6 +92,8 @@ def refusal(kind: str, choices: tuple[str, ...] = ()) -> str:
         return _("one key like <scroll_lock>, or empty to turn it off")
     if kind == TEXT:
         return _("one line of up to {n} characters", n=TEXT_MAX)
+    if kind == NOTE:
+        return _("text of up to {n} characters", n=NOTE_MAX)
     if kind == NAMES:
         return _("up to {n} names separated by commas, each up to {m} characters", n=NAMES_MAX, m=TEXT_MAX)
     return _("some of: {choices}", choices=", ".join(choices))

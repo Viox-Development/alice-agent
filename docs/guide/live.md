@@ -9,7 +9,9 @@ the sidebar.
 
 - **The field:** type what ALICE should do and press Enter, or press the microphone (or hold Ctrl+Space) and speak.
 - **The mode** (the coloured chip): how ALICE works this time.
-  - **Drive:** ALICE uses the mouse and keyboard. Moving the mouse yourself stops her at once ("You have control").
+  - **Drive:** ALICE uses the mouse and keyboard. Moving the mouse or pressing a key yourself takes control back:
+    she lets go of everything and waits ("You have control"), and once your mouse and keyboard have rested for 2.5
+    seconds she looks at the screen again and goes on. Stop, Esc twice or two minutes of your control end the job.
     Needs Drive mode on in Settings → ALICE → Computer control.
   - **Guide:** ALICE only shows you the way on the screen; she never clicks or types.
   - **Preview:** ALICE plans the steps and lists them. Nothing runs until you press **Run live**.
@@ -20,6 +22,18 @@ the sidebar.
 Above the bar a card opens when there is something to see: the steps ALICE has taken and the one she is on, her
 answer, or a question that waits for you. Before a step that can't be undone (sending, deleting, paying) ALICE asks
 in the card with a 10 second countdown: **Confirm** goes ahead, **Cancel** or the end of the countdown doesn't.
+
+While ALICE drives, a soft blue light runs round the edge of the screen and her own pointer, with a small "ALICE"
+tag, glides to where she clicks; the light turns green while you have control and orange while a question waits.
+Guide's circles and arrows are drawn in Guide's aqua. (This needs the HUD, `[hud] enabled`.)
+
+**On the phone:** the Computer screen starts with an ALICE Live card. It shows what ALICE is doing on the computer,
+with a Stop button while she works; when she is free, pick how she should work and tell her what to do there.
+
+**Settings → ALICE → Computer control:** the shortcut, whether the keyboard stays in the bar after you send (off by
+default: it goes back to the window you were in, where ALICE works), your own instructions for how ALICE should use
+your computer (she reads them in every chat), what a takeover does (pause or stop) and how long ALICE waits after you
+let go.
 
 The mode belongs to the chat in front in the ALICE window, so a chat you open elsewhere keeps its own. The shortcut is
 in the `[live]` section (`hotkey`); it works wherever the quick bar's shortcuts work (see [Quick bar](quick-bar.md)).

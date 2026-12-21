@@ -226,7 +226,7 @@ def test_phone_disc_splits_the_computer_and_the_sessions_into_two_parts():
     show = js[js.index("function dmPcPick("):js.index("const _dmDrawChips")]
     assert 'localStorage.setItem("alice.pcSeg", k)' in show and 'localStorage.getItem("alice.pcSeg")' in js
     assert 'if (!target && S.tab === "pc" && DM.pcSeg === "sess") return' in show
-    assert 'if (k === "pc") grabShot();' in show
+    assert 'if (k === "pc") { grabShot(); dmLiveRefresh(); }' in show
     # light motion: the part rises in block by block, and none of it with reduced motion
     assert "@keyframes dm-rise" in css and "body.dm .dm-pane-in > * {" in css
     motion = css[css.index("@media (prefers-reduced-motion: reduce) {\n  body.dm .dm-pane-in"):]
