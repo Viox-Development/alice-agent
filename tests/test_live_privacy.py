@@ -82,7 +82,7 @@ def test_the_first_start_shows_it_once():
 
 def test_the_bar_and_settings_show_it():
     html = (STATIC / "live.html").read_text(encoding="utf-8")
-    assert 'id="privacy"' in html and 'id="privOk"' in html
+    assert 'id="privacy"' in html and 'el("div", "lv-priv-grid")' in JS  # the chevron closes it and marks it read
     assert "ALICE saves no audio and no screenshots." in html
     assert 'else if (ls && ls.privacy_seen === false) openPrivacy();' in JS
     assert '_("What ALICE Live sends and keeps")' in JS and 'api("/api/live/privacy", {})' in JS

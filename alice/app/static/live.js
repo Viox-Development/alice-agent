@@ -251,6 +251,16 @@ function drawPrivacy() {
   const p = live.privacy;
   const models = (p.models || []).join(", ") || _("the chat model");
   const speech = (p.speech || []).map(speechName).join(", ") || _("no speech-to-text is set up");
+  const kept = el("div", "lv-priv-grid");
+  for (const [title, text] of [
+    [_("Live's conversation, as text"), _("Until you start it over with the pen button. No pictures or sound.")],
+    [_("Screen steps"), _("Goals, window titles and button names, in a small log that trims itself")],
+    [_("Long tool results"), _("7 days")],
+    [_("Voice timing"), _("Lengths only, never your words")]]) {
+    const t = el("span", "lv-priv-t");
+    t.append(el("b", null, title), el("small", null, text));
+    kept.append(t);
+  }
   const list = $("#privList");
   list.replaceChildren(
     el("h3", "lv-priv-h", _("Sent")),
@@ -260,10 +270,7 @@ function drawPrivacy() {
       ? _("To {vision}, which describes it for the chat model", { vision: p.vision })
       : _("To the chat model: {models}", { models })),
     el("h3", "lv-priv-h", _("Kept on this computer")),
-    privLine("folder", _("Live's conversation, as text"), _("Until you start it over with the pen button. No pictures or sound.")),
-    privLine("folder", _("Screen steps"), _("Goals, window titles and button names, in a small log that trims itself")),
-    privLine("folder", _("Long tool results"), _("7 days")),
-    privLine("folder", _("Voice timing"), _("Lengths only, never your words")),
+    kept,
   );
   const perms = $("#privPerms");
   perms.replaceChildren();
@@ -351,6 +358,7 @@ function draw() {
   root.dataset.mode = live.mode;
   root.dataset.tint = m.tint;
   root.dataset.phase = live.phase;
+  root.dataset.ask = live.ask && live.ask.step ? "step" : "";
   $("#modeIcon").innerHTML = ICON[live.mode];
   $("#modeName").textContent = m.name();
   const st = statusText();
@@ -798,7 +806,6 @@ $("#cardHide").addEventListener("click", () => {
   if (live.commands) { live.commands = null; draw(); return; }
   live.cardHidden = true; live.histOpen = false; draw();
 });
-$("#privOk").addEventListener("click", closePrivacy);
 $("#attachBtn").addEventListener("click", attachWindow);
 $("#attDrop").addEventListener("click", () => { live.attached = null; draw(); });
 $("#histBtn").addEventListener("click", () => toggleHistory());
