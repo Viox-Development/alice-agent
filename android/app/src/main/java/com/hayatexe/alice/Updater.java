@@ -130,8 +130,9 @@ final class Updater {
         sp(c).edit().putLong("checked_at", System.currentTimeMillis()).apply();
         long remoteCode = 0;
         String infoSha = "";
-        if (!r.infoUrl.isEmpty()) {
-            JSONObject info = new JSONObject(get(r.infoUrl, null, 20000));
+        String infoText = r.infoUrl.isEmpty() ? "" : UpdateFlow.optional(() -> get(r.infoUrl, null, 20000));
+        if (!infoText.isEmpty()) {
+            JSONObject info = new JSONObject(infoText);
             remoteCode = info.optLong("version_code", 0);
             infoSha = info.optString("sha256", "");
         }
@@ -144,7 +145,7 @@ final class Updater {
             return;
         }
         set(c, "available", r);
-        String sum = r.sumUrl.isEmpty() ? "" : UpdateFlow.sumOf(get(r.sumUrl, null, 20000));
+        String sum = r.sumUrl.isEmpty() ? "" : UpdateFlow.sumOf(UpdateFlow.optional(() -> get(r.sumUrl, null, 20000)));
         String sha = UpdateFlow.expectedSha(sum, infoSha, r.digest);
         if (!c.getPackageManager().canRequestPackageInstalls()) {
             log(c, "install permission missing: asking for \"install unknown apps\"");
