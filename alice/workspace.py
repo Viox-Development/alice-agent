@@ -83,7 +83,7 @@ class Settings:
         return cls(**out)
 
 
-_settings_cache: dict[str, tuple[float, Settings]] = {}
+_settings_cache: dict[str, tuple[tuple[int, int], Settings]] = {}
 _settings_lock = threading.Lock()
 
 
@@ -101,9 +101,12 @@ def settings() -> Settings:
     """The current settings, read again when the config file changes."""
     path = server_config_path()
     try:
-        mtime = path.stat().st_mtime
+        st = path.stat()
     except OSError:
         return Settings()
+    # the size too, in nanoseconds: two writes inside one tick of a coarse clock (Windows) kept the same st_mtime, and
+    # the second config was never read (#1569)
+    mtime = (st.st_mtime_ns, st.st_size)
     with _settings_lock:
         hit = _settings_cache.get(str(path))
         if hit and hit[0] == mtime:
