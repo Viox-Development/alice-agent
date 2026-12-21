@@ -108,6 +108,7 @@ function enterCloud(sid, history, state) {
   leaveCloud();
   CLOUD.sid = sid;
   app.classList.add("cloud-chat");
+  if (typeof dFitComposer === "function") dFitComposer();  // the PC's folder / model / mode pills go (duet.css)
   renderHistory(history || []);
   applyStatus(cloudStatus(state));
   if (!history) loadCloudHistory();  // an open that brought no history
@@ -120,6 +121,7 @@ function leaveCloud() {
   clearTimeout(CLOUD.retry);
   if (CLOUD.es) { CLOUD.es.close(); CLOUD.es = null; }
   app.classList.remove("cloud-chat");
+  if (typeof dFitComposer === "function") dFitComposer();
   drawChatTitle();  // the composer's placeholder goes back to the PC's
 }
 

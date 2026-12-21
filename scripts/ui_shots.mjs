@@ -295,6 +295,8 @@ async function desktopCloud() {
   await page.waitForTimeout(600);
   const ph = await page.evaluate(() => document.getElementById("input").placeholder);
   if (!/cloud|bulut/i.test(ph)) errors.push("desktop cloud: the composer does not say the message goes to the cloud");
+  const pills = await page.evaluate(() => { const p = document.querySelector("#composer .d-pills"); return !!p && p.offsetParent !== null; });
+  if (pills) errors.push("desktop cloud: the PC's folder / model / mode pills still show in a cloud chat");
   for (const theme of THEMES) {
     await setTheme(page, theme);
     await page.screenshot({ path: join(out, `desktop-cloud-${theme}-chat.jpg`), type: "jpeg", quality: 80 });

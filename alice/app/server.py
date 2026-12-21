@@ -5053,10 +5053,12 @@ def make_handler(state: AppState):
             account = cloud_chats.account_of(state)
             if op != "events":
                 status, answer = cloud_chats.call(account, "GET", op, query)
-                return self._json(answer, status)
+                self._json(answer, status)
+                return
             status, body, lines = cloud_chats.events(account, query)
             if lines is None:
-                return self._json(body, status)
+                self._json(body, status)
+                return
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-store")
