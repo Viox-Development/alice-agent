@@ -29,6 +29,7 @@ from alice.session import (ACK_SUMMARY, NUDGE_PREFIX, PLAN_NOTE, SHOT_REMOVED, S
 from alice.providers.router import (COOLING_RX, AllProvidersFailed, Router, cache_write_tokens, cached_tokens,  # noqa: F401
                                     estimate_tokens, strip_images)
 from alice.tools.base import COMPUTER, DANGER, SEND, Tool, ToolContext, ToolError, ToolResult, check_args, truncate, unknown_params
+from alice.tools.scoped_lock import EVERYTHING, LockCycle
 
 # Trace for swallowed errors: silent by default, visible with `logging.basicConfig(level=logging.DEBUG)`.
 # Prefix of a failed tool result. Older builds wrote "HATA:"; readers accept both (ERROR_PREFIXES).
@@ -2210,8 +2211,11 @@ class Agent:
             return refused
         # Tools run in this thread (Playwright and UI Automation objects are bound to their thread). When stopped,
         # stop() kills the commands the tools started, so a waiting tool returns right away too.
-        if not self._take_desktop(tool):
-            return ToolResult(STOPPED, is_error=True)
+        try:
+            if not self._take_desktop(tool, args):
+                return ToolResult(STOPPED, is_error=True)
+        except LockCycle as e:  # waiting would deadlock with another chat: let the model try another way or later
+            return ToolResult(f"{e}; try again once that chat's turn is over", is_error=True)
         t0 = time.monotonic()
         try:
             res = tool.run(self.ctx, **args)
@@ -2253,15 +2257,19 @@ class Agent:
         except Exception:
             pass  # the tool log must not break a turn
 
-    def _take_desktop(self, tool: Tool) -> bool:
-        """Several chats can run at once in the app; a tool that drives the screen/browser is used one at a time (see
-        DesktopLock). Does nothing when there is no lock (CLI, voice, core)."""
+    def _take_desktop(self, tool: Tool, args: dict[str, Any] | None = None) -> bool:
+        """Several chats can run at once in the app; a tool that drives the screen/browser takes the parts of the
+        machine it uses (Tool.desktop_keys), one chat at a time per part (see DesktopLock). Does nothing when there is
+        no lock (CLI, voice, core). Raises LockCycle when waiting would deadlock."""
         lock = self.ctx.state.get("desktop_lock")
         owner = self.ctx.state.get("lock_owner") or self.ctx  # a subagent holds it on behalf of the main chat
-        if lock is None or getattr(tool, "risk", "") != COMPUTER or lock.held_by(owner):
+        if lock is None or getattr(tool, "risk", "") != COMPUTER:
+            return True
+        keys = tool.desktop_keys(self.ctx, args or {}) if hasattr(tool, "desktop_keys") else EVERYTHING
+        if lock.held_by(owner, keys):
             return True
         return lock.acquire(owner, self.cancel.is_set, on_wait=lambda: self.ui.info(
-            _("another chat is using the screen/browser; I'll carry on when its turn is done")))
+            _("another chat is using the screen/browser; I'll carry on when its turn is done")), keys=keys)
 
     def _release_desktop(self) -> None:
         lock = self.ctx.state.get("desktop_lock")

@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
+from alice.tools.scoped_lock import EVERYTHING, ScopedResourceLock
+
 if TYPE_CHECKING:
     from alice.config import Config
     from alice.decider import Decider
@@ -69,47 +71,23 @@ class ToolContext:
         return p.resolve()
 
 
-class DesktopLock:
-    """The screen, mouse/keyboard and the user's browser are a single resource: only one chat uses them at a time. The
-    lock is held until the chat's turn ends, so no other chat can step into an unfinished screen action.
-    The owner is the ToolContext (sub-agents share the same context and do not make their chats wait).
+class DesktopLock(ScopedResourceLock):
+    """The screen, mouse/keyboard and the user's browser, as resources (alice/tools/scoped_lock.py): a tool that drives
+    them is used by one chat at a time, and chats that use different ones (a headless browser, Background mode on
+    another app) run together. Keys are held until the chat's turn ends, so no other chat can step into an unfinished
+    screen action. The owner is the ToolContext (sub-agents share the same context and do not make their chats wait).
 
-    When the owner changes, the previous owner's browser connection is dropped: the browser bridge serves a single
-    client, so the old connection would stay silently dead and its next call would hang."""
+    When a key passes to another owner, the previous owner's browser connection is dropped: the browser bridge serves
+    a single client, so the old connection would stay silently dead and its next call would hang."""
 
     def __init__(self) -> None:
-        import threading
+        super().__init__(on_handoff=_drop_browser)
 
-        self._cond = threading.Condition()
-        self.owner: ToolContext | None = None
-        self.last: ToolContext | None = None
 
-    def held_by(self, ctx: ToolContext) -> bool:
-        return self.owner is ctx
-
-    def acquire(self, ctx: ToolContext, cancelled: Callable[[], bool], on_wait: Callable[[], None] | None = None) -> bool:
-        """Wait for our turn; return False if cancelled."""
-        with self._cond:
-            told = False
-            while self.owner is not None and self.owner is not ctx:
-                if cancelled():
-                    return False
-                if not told and on_wait is not None:
-                    on_wait()
-                    told = True
-                self._cond.wait(0.25)
-            prev, self.owner, self.last = self.last, ctx, ctx
-        if prev is not None and prev is not ctx:
-            b = prev.state.get("browser")
-            if b is not None and hasattr(b, "abort"):
-                b.abort("handoff")
-        return True
-
-    def release(self, ctx: ToolContext) -> None:
-        with self._cond:
-            if self.owner is ctx:
-                self.owner = None
-                self._cond.notify_all()
+def _drop_browser(prev: Any, _new: Any) -> None:
+    b = getattr(prev, "state", {}).get("browser")
+    if b is not None and hasattr(b, "abort"):
+        b.abort("handoff")
 
 
 def _call_args(run: Any, args: tuple, kw: dict[str, Any]) -> dict[str, Any]:
@@ -173,6 +151,11 @@ class Tool:
     def parallel_for(self, ctx: "ToolContext", args: dict[str, Any]) -> bool:
         """Can this call run at the same time as neighbouring calls in the same reply? Default: parallel_safe."""
         return self.parallel_safe
+
+    def desktop_keys(self, ctx: "ToolContext", args: dict[str, Any]) -> tuple[str, ...]:
+        """The parts of the machine a COMPUTER-risk call holds until the chat's turn ends (alice/tools/scoped_lock.py).
+        Default: all of the desktop. A tool that only needs one browser profile or one Background app says so."""
+        return EVERYTHING
 
     def exclusive_key(self, args: dict[str, Any]) -> str:
         """If not empty: two calls carrying the same key never run at once (e.g. two git commands in the same repo)."""
