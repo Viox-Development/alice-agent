@@ -265,7 +265,7 @@ def test_the_bar_steps_aside_for_the_picker_and_comes_back_by_itself(monkeypatch
     did = []
     api = live.WindowApi((1920, 1080))
     assert api.aside(True) is False  # no window yet
-    api.window = SimpleNamespace(hide=lambda: did.append("hide"), show=lambda: did.append("show"))
+    api._window = SimpleNamespace(hide=lambda: did.append("hide"), show=lambda: did.append("show"))
     api.aside(True)
     api.aside(False)
     assert did == ["hide", "show"] and api._back is None

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -142,9 +143,9 @@ class FakeWindow:
 
 def test_fit_grows_the_window_upwards_and_keeps_the_bar_in_place():
     api = live.WindowApi((1920, 1080))
-    api.window = FakeWindow()
+    api._window = FakeWindow()
     assert api.fit(300)
-    assert api.window.calls == [("resize", live.WIDTH, 300), ("move", 640, 936 + live.BAR_H - 300)]
+    assert api._window.calls == [("resize", live.WIDTH, 300), ("move", 640, 936 + live.BAR_H - 300)]
     api.fit(10_000)
     assert api.height == live.MAX_H
     api.fit(1)
@@ -155,9 +156,9 @@ def test_fit_grows_the_window_upwards_and_keeps_the_bar_in_place():
     assert api.height == live.MENU_H > live.MAX_H
     # with the bar high on the screen the window takes the room there is, and the bar does not move down
     api.fit(1)
-    api.window.x, api.window.y = 640, 300
+    api._window.x, api._window.y = 640, 300
     api.fit(10_000, True)
-    assert api.height == 300 + live.BAR_H and api.window.calls[-1] == ("move", 640, 0)
+    assert api.height == 300 + live.BAR_H and api._window.calls[-1] == ("move", 640, 0)
 
 
 def test_quick_bar_registers_the_live_shortcut(monkeypatch):
@@ -238,3 +239,20 @@ def test_sidebar_has_the_live_button():
     index = (STATIC / "index.html").read_text(encoding="utf-8")
     assert index.count('id="liveBtn"') == 1
     assert '$("#liveBtn").addEventListener("click", () => api("/api/live/open", {}))' in (STATIC / "pane.js").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("platform,shadow", [("win32", False), ("darwin", True)])
+def test_the_bars_window_has_no_square_frame_on_windows(monkeypatch, platform, shadow):
+    """The cut-away corners were drawn white, with a border around the whole square, because of the window's shadow."""
+    import types
+
+    from alice.app import quick
+
+    seen = {}
+    monkeypatch.setattr(live.sys, "platform", platform)
+    monkeypatch.setattr(quick, "screen_size", lambda: (1920, 1080))
+    monkeypatch.setitem(sys.modules, "webview", types.SimpleNamespace(
+        create_window=lambda *a, **kw: seen.update(kw) or "win", start=lambda: seen.update(started=True)))
+    assert live.window_main("http://127.0.0.1:9000/live?t=x") == 0
+    assert seen["shadow"] is shadow and seen["frameless"] and seen["started"]
+    assert seen["js_api"]._window == "win" and "window" not in vars(seen["js_api"])
