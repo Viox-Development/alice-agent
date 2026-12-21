@@ -1,6 +1,6 @@
 """Does the one live model really use the pictures it gets? Asks Google's service itself; run by hand (#1601).
 
-    python scripts/live_screen_check.py                      the two newest models, typed and spoken, twice each
+    python scripts/live_screen_check.py                      the two newest models, twice each way
     python scripts/live_screen_check.py --models gemini-live-1 --times 4 --how typed
 
 It needs GEMINI_API_KEY in the environment. Nothing of your screen is sent and nothing is clicked: the pictures are drawn
@@ -11,6 +11,7 @@ the spoken runs the sentence is read by Edge's free voice, or give your own reco
 What the table says, per model:
   right card      it picked the card that was asked for, which only the picture tells apart
   sees the step   it named the word that only the picture after the step shows
+  says nothing    after a plain step whose result asks for silence ("quiet" runs, #1603)
   in the result   that picture was taken inside the tool's result; "no" = it was refused and went as video instead
 """
 
@@ -32,6 +33,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 ASK = "Ekrandaki üstteki mavi karta tıkla, sonra ekranda hangi hayvanın adı yazdığını söyle."
+SCROLL = "Aşağı kaydır."
 CARDS = ("Mavi kart 17", "Mavi kart 71")
 WORDS = ("ZEBRA", "KAPLAN", "PENGUEN", "FLAMİNGO", "KANGURU", "TİMSAH")
 
@@ -101,23 +103,25 @@ def run(model: str, how: str, pcm: bytes = b"", connect: Any = None) -> dict[str
 
     def execute(calls: list[dict[str, Any]]) -> list[ToolResult]:
         window.click(str(json.loads(calls[0]["function"]["arguments"]).get("goal") or ""))
+        if how == "quiet":
+            return [ToolResult("instant command (scroll down): acted: scrolled down [0 model calls]")]
         return [ToolResult("done: clicked; the screen changed")]
 
     cfg = SimpleNamespace(data={"voice": {"live_fillers": False, "live_think": False, "language": "tr"}, "providers": {}, "live": {}})
     agent = SimpleNamespace(messages=[{"role": "system", "content": "You are ALICE, the user's assistant on their computer."}],
                             ctx=SimpleNamespace(state={}, config=None), ui=None, tools={"reflex": Reflex()}, tool_specs=lambda: [],
                             _enable_groups_for=lambda **k: None, _execute_calls=execute)
-    kind = one_model.OneModelSession if how == "typed" else one_model_bar.BarSession
-    s = kind(cfg, agent, log=log.append, connect=connect, **({"out_factory": Silent} if how == "typed" else {}))
+    kind = one_model.OneModelSession if how != "spoken" else one_model_bar.BarSession
+    s = kind(cfg, agent, log=log.append, connect=connect, **({"out_factory": Silent} if how != "spoken" else {}))
     s.grab, s.still = window.picture, lambda: window.picture(one_model.STILL_WIDTH)
     s.moment = Moment(None)  # the names of the real window are not read
     began, error = time.monotonic(), ""
     try:
-        if how == "typed":
+        if how != "spoken":
             saw = s._saw
             s._saw = lambda msg: (said.append(str(((msg.get("serverContent") or {}).get("outputTranscription") or {}).get("text") or "")),
                                   saw(msg))[1]
-            s.converse(ASK, queue.Queue(), threading.Event())
+            s.converse(SCROLL if how == "quiet" else ASK, queue.Queue(), threading.Event())
             error = s.lost
         else:
             frames: queue.Queue[bytes] = queue.Queue()
@@ -141,16 +145,19 @@ def run(model: str, how: str, pcm: bytes = b"", connect: Any = None) -> dict[str
     except Exception as e:  # noqa: BLE001 - told in the table
         error = f"{type(e).__name__}: {e}"
     finally:
-        if how != "typed":
+        if how == "spoken":
             s.leave()
             s.close()
-    return {"model": model, "how": how, "right": window.clicked == window.cards[0], "seen": _folded(window.word) in _folded("".join(said)),
+    text = " ".join("".join(said).split())
+    quiet = how == "quiet"
+    return {"model": model, "how": how, "right": bool(window.clicked) if quiet else window.clicked == window.cards[0],
+            "seen": not text if quiet else _folded(window.word) in _folded(text),
             "parts": "parts" in s._used and "parts" not in s.refused.get(model, ()), "first": window.at - began if window.at else None,
-            "said": " ".join("".join(said).split()), "error": error, "log": log}
+            "said": text, "error": error, "log": log}
 
 
 def table(rows: list[dict[str, Any]]) -> str:
-    out = ["| Model | Asked | Runs | Right card | Sees the step | In the result | First step |", "|---|---|---|---|---|---|---|"]
+    out = ["| Model | Asked | Runs | Right card | Sees the step (quiet: says nothing) | In the result | First step |", "|---|---|---|---|---|---|---|"]
     for model, how in dict.fromkeys((r["model"], r["how"]) for r in rows):
         mine = [r for r in rows if (r["model"], r["how"]) == (model, how)]
         times = sorted(r["first"] for r in mine if r["first"] is not None)
@@ -166,7 +173,7 @@ def main() -> int:
 
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     ap.add_argument("--models", nargs="*", help="default: the two newest your key has")
-    ap.add_argument("--how", choices=["typed", "spoken", "both"], default="both")
+    ap.add_argument("--how", choices=["typed", "spoken", "quiet", "all"], default="all")
     ap.add_argument("--times", type=int, default=2)
     ap.add_argument("--wav", help=f"your own recording of: {ASK}")
     a = ap.parse_args()
@@ -176,7 +183,7 @@ def main() -> int:
         return 2
     live_models.look(key)
     models = a.models or live_models.models(None)[:2]
-    ways = ["typed", "spoken"] if a.how == "both" else [a.how]
+    ways = ["typed", "spoken", "quiet"] if a.how == "all" else [a.how]
     pcm = b""
     if "spoken" in ways:
         pcm = Audio.from_wav(Path(a.wav).read_bytes()).resample(24000).pcm if a.wav else spoken(ASK)

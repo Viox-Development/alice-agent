@@ -847,7 +847,7 @@ async function startRec(open) {
   lastPartial = performance.now();
   api("/api/live/prewarm", {});  // Live's chat and speech-to-text get ready while the user talks (#1555)
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: { ideal: "all" }, noiseSuppression: true, autoGainControl: true } });  // "all": what other apps play too, where the browser can; elsewhere it counts as true
     // the ring around ALICE follows the voice's level: it moves only while someone speaks
     const ctx = new AudioContext();
     const an = ctx.createAnalyser();
