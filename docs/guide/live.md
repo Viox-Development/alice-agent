@@ -96,7 +96,10 @@ the sidebar.
   your words. `alice voice latency` sums them up: the median and the slowest 10% of each step.
 - **Clicking what you see:** "ekrandaki videoya tıkla" or "click the second link", said or typed, clicks it on your
   screen right away, with no model asked when your words are enough (see
-  [Architecture](architecture.md#two-systems)). If several things fit, ALICE asks which one.
+  [Architecture](architecture.md#two-systems)). If several things fit, ALICE asks which one. When a model has to
+  choose the step, the window you are in is read on your computer while it does, not after; a window that changed in
+  between is read again, and an app in `[safety] never_capture_apps` is not read at all. `[voice] live_prepare = true`
+  (off by default) lets ALICE read it while you are still talking.
 - **The mode** (the coloured chip): how ALICE works this time.
   - **Drive:** ALICE uses the mouse and keyboard. Moving the mouse or pressing a key yourself takes control back:
     she lets go of everything and waits ("You have control"), and once your mouse and keyboard have rested for 2.5

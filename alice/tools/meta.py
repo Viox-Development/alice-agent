@@ -450,7 +450,9 @@ class Reflex(Tool):
             extra = {"plan": cp.parts, "start": cp.pending_step}
         res = loop.run(goal, max_steps=max_steps, inputs=inputs, notes=notes or "", **extra)
         if isinstance(getattr(ctx, "state", None), dict):
-            ctx.state["screen_timing"] = dict(getattr(loop, "timing", None) or {})  # read by the live voice sessions
+            timing = ctx.state["screen_timing"] = dict(getattr(loop, "timing", None) or {})  # read by the live voice sessions
+            if (clock := request.of(ctx)) is not None and timing.get("read_ms") is not None:
+                clock.took("read", timing["read_ms"] / 1000)
         status = getattr(res, "status", "")
         verdict = reflex_verdict(status)
         kept = _keep_checkpoint(ctx, goal, res, cp)
@@ -515,23 +517,46 @@ PREPARED = "prepared_screen"  # ctx.state key: a DesktopObserver that has alread
 
 
 def prepare_screen(ctx: ToolContext) -> None:
-    """Read the window in front now, on the thread the tools run on, for a reflex call that is about to come: a live
-    voice session knows what the user asked for before its model has written the call. Reads only."""
-    from alice.reflex.observers import DesktopObserver
+    """Read the window the user is in now, on the thread the tools run on, for a reflex call that is about to come: a
+    live voice session or the Live bar knows what the user asked for before a model has written the call. Reads only, on
+    this computer: no window is moved, nothing is sent. An app in [safety] never_capture_apps is not read."""
+    from alice.reflex.observers import DesktopObserver, front_title
 
+    old = ctx.state.pop(PREPARED, None)
     try:
-        observer = DesktopObserver(ctx, None, "", echoes=())
+        if _excluded(getattr(ctx, "config", None)):
+            return
+        if old is not None and old.title in (None, "", front_title()):
+            observer = old  # its last read of this window makes the next one quick where nothing changed
+        else:
+            observer = DesktopObserver(ctx, None, "", echoes=())
         observer.prepare()
     except Exception:  # noqa: BLE001 - the call reads the screen itself
-        ctx.state.pop(PREPARED, None)
         return
     ctx.state[PREPARED] = observer
+
+
+def _excluded(cfg: Any) -> bool:
+    """Is the window the user is in one that ALICE may never look at, or may it be one?"""
+    from alice.reflex.observers import _bar_in_front, user_windows
+    from alice.safety import privacy
+
+    policy = privacy.policy_from(cfg)
+    if not policy.active:
+        return False
+    win = next(iter(user_windows()), None) if _bar_in_front() else privacy.foreground_window()
+    return win is None or bool(privacy.excluded_app(win, policy))
 
 
 def _prepared(ctx: ToolContext, title: str | None) -> Any:
     state = getattr(ctx, "state", None)
     observer = state.pop(PREPARED, None) if isinstance(state, dict) else None
-    return observer if observer is not None and observer.ready and not (title or "").strip() else None
+    if observer is None or not observer.ready or (title or "").strip():
+        return None
+    clock = request.of(ctx)
+    if clock is not None:
+        clock.count("read_ahead")
+    return observer
 
 
 def hidden_browser(ctx: ToolContext) -> bool:

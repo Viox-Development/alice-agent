@@ -175,7 +175,8 @@ the foreground window's elements on your computer (nothing is sent anywhere) and
 you stop, the island switches to "I'm thinking" at once and a screen job starts from the warm reading instead of a new
 capture. It never clicks, types or presses anything before you finish and the usual checks (Guide mode, dry run, the
 confirmation for steps that can't be undone) pass. With it off, nothing is read until you stop talking. Each prepared
-turn is traced as task type `voice_stream` in the Six Clocks log.
+turn is traced as task type `voice_stream` in the Six Clocks log. The [Live bar](live.md) reads the window while you
+talk too when this is on.
 
 If neither is available or they can't connect, ALICE goes back to the regular voice path (transcribe → model →
 speech) for 5 minutes. Model and voice names are changed in `~/.alice/config.toml` under `[voice]`.

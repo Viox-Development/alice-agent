@@ -528,6 +528,10 @@ class Agent:
         # The live model that takes this turn's steps in the chat model's place, for one turn (#1590,
         # alice/voice/one_model_bar.py). When it fails or gives the job back, the chat model goes on in the same turn.
         self.pilot: Any = None
+        # Done once on this thread while the turn's first model call is under way (the app sets it for one turn): the
+        # window is read beside the model's choice, not after it (#1587).
+        self.meanwhile: Callable[[], Any] | None = None
+        self._beside: Callable[[], Any] | None = None
         # Session statistics (panels in the status bar): turns, steps, model and tool time, time to first word, tokens.
         self.stats: dict[str, float] = {"turns": 0, "steps": 0, "llm_s": 0.0, "tool_s": 0.0, "ttft_s": 0.0,
                                         "ttft_n": 0, "gen_s": 0.0, "gen_tokens": 0, "input": 0, "cached": 0, "written": 0,
@@ -921,7 +925,7 @@ class Agent:
         try:
             final = self._run_turn(user_text, max_steps, images, recall)
         finally:
-            self.first = self._routing = None  # a turn that ended before using them must not hand them to the next one
+            self.first = self.meanwhile = self._routing = None  # a turn that ended before using them must not hand them to the next one
             self._drop_pilot()
             self._last_turn_role = self.role  # so the next turn's routing can stay on the model with the warm cache
             self.role = old_role
@@ -1236,6 +1240,7 @@ class Agent:
                 ask = self.router.chat if self.pilot is None or hidden else self._ask_pilot
                 if (clock := request.of(self.ctx)) is not None:
                     clock.mark("model", t_call)
+                self._beside, self.meanwhile = self.meanwhile, None
                 try:
                     res = self._interruptible(ask, self.role, list(self.messages), tools=specs, give_up=over,
                                               stream=sink if streams else None, cache=self._cache_hint())
@@ -1940,6 +1945,12 @@ class Agent:
                 done.set()
 
         threading.Thread(target=work, daemon=True, name="alice-call").start()
+        beside, self._beside = self._beside, None
+        if beside is not None and not self.cancel.is_set():
+            try:
+                beside()
+            except Exception:  # noqa: BLE001 - getting ready early never costs the user their answer
+                log.debug("nothing was made ready beside the model call", exc_info=True)
         while not done.wait(0.05):
             if self.cancel.is_set():
                 raise Cancelled
