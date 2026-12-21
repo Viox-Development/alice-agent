@@ -138,6 +138,11 @@ team_notify = true
 keep_images = 2
 # The largest width a screenshot is scaled down to before it is sent to the model.
 screenshot_max_width = 1366
+# How the model sees the screen while it uses the mouse and keyboard (#1556). "step": a screenshot only when the model
+# asks for one. "change": after each click, key or typing ALICE waits for the screen to settle and adds a new
+# screenshot to the action's result, but only when the screen changed, so the model does not spend a turn asking
+# for it. Each frame goes to the model's provider like any screenshot.
+screen_context = "step"
 # Browser: false = visible window. If browser_executable is empty, the default browser (if it is Chromium-based, e.g.
 # Opera GX), otherwise Chrome, Edge and Playwright Chromium are tried in order.
 browser_headless = false
