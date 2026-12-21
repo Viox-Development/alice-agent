@@ -146,7 +146,7 @@ def test_make_stt_reads_hints_from_config_on_every_call(monkeypatch):
     assert data["voice"]["stt_hints"] == []
     cfg = Config(data)
     r = make_stt(cfg)
-    g, lw = r.engines
+    g, lw = r.engines[0], r.engines[-1]  # Scribe stands between them (#1550)
     assert g.hints() == [] and lw.hints() == [] and r.second_ear.hints() == []
     cfg.data["voice"]["stt_hints"] = ["GPT-6.3 Astra"]  # what Settings → Voice does
     assert g.hints() == lw.hints() == r.second_ear.hints() == ["GPT-6.3 Astra"]

@@ -95,6 +95,10 @@ whether a microphone was found and which speech recognition is ready, and has a 
   a model name, in Settings → Voice → Names to spell right (`[voice] stt_hints`). The app's microphone and ALICE Live
   use them at once. With "Hey Alice" they go to the ElevenLabs second ear only (the Whisper hint there stays short so
   noise can't echo it), after the core restarts.
+- When Groq's limit is reached (its daily 100 requests on the free tier), Groq is left alone until the time it gives,
+  and Scribe stands in before the local model, which is loaded in the background meanwhile so it isn't a cold start
+  (`stt_eleven_fallback = true`; needs `ELEVENLABS_API_KEY`). For "Hey Alice" Scribe stands in only when the local
+  wake gate (faster-whisper) is there, so sentences that weren't meant for ALICE don't use up its credits.
 - `[voice] end_silence = 0.5` is the silence (seconds) after which your sentence counts as finished.
 
 ## Intelligence in voice conversations

@@ -497,6 +497,9 @@ stt_eleven = "scribe_v2"
 # Names speech recognition should spell right, on top of GPT, OpenAI, Claude, YouTube and the like (#1548), such as
 # ["GPT-6.3 Astra"]. Settings → Voice. The app's mic uses them at once.
 stt_hints = []
+# While Groq's limit is reached, Scribe (with ELEVENLABS_API_KEY) stands in before the local model, which can take a
+# minute to load. false = straight to the local model.
+stt_eleven_fallback = true
 # Speech language (recognition and speaking): "auto" = the interface language ([ui] language), or a code
 # such as "tr" or "en".
 language = "auto"

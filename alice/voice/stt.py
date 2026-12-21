@@ -22,7 +22,11 @@ from alice.voice.audio import Audio
 
 
 class STTError(Exception):
-    pass
+    def __init__(self, message: str = "", retry_after: float | None = None):
+        super().__init__(message)
+        # Seconds the service asked to wait (a 429): the router keeps the engine off that long, not just the default
+        # five minutes, so a daily limit isn't asked again every few minutes (#1550).
+        self.retry_after = retry_after
 
 
 class STT(Protocol):
@@ -84,11 +88,33 @@ def _cuda_ok(model) -> bool:
         return False
 
 
+_TRY_AGAIN = re.compile(r"try again in\s+(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:([\d.]+)s)?", re.I)
+DAILY_HINTS = ("per day", "rpd", "daily")
+RETRY_MAX = 86400.0
+
+
+def limit_wait(r: httpx.Response) -> float | None:
+    """How long a 429 asks to wait, by the rule the chat models' router uses: the Retry-After header, else the time in
+    the body ("Please try again in 14m2.5s", Groq), else until the daily quota resets for a daily limit."""
+    from alice.providers.openai_compat import parse_retry_after
+
+    wait = parse_retry_after(r.headers.get("retry-after"))
+    if wait is None and (m := _TRY_AGAIN.search(r.text or "")) and any(m.groups()):
+        h, mi, sec = m.groups()
+        wait = int(h or 0) * 3600 + int(mi or 0) * 60 + float(sec or 0)
+    if wait is None and any(h in (r.text or "").lower() for h in DAILY_HINTS):
+        from alice.providers.router import seconds_until_reset
+
+        wait = seconds_until_reset("groq")
+    return None if wait is None else min(max(wait, 0.0), RETRY_MAX)
+
+
 def _answer(r: httpx.Response, who: str) -> dict:
     """The JSON object of a cloud engine's answer. A body that is not JSON, or JSON that is not an object (an HTML
     error page from a proxy, a bare list), used to escape as ValueError/AttributeError instead of STTError."""
     if r.status_code != 200:
-        raise STTError(f"{who} {r.status_code}: {r.text[:200]}")
+        wait = limit_wait(r) if r.status_code == 429 else None
+        raise STTError(f"{who} {r.status_code}: {r.text[:200]}", retry_after=wait)
     try:
         data = r.json()
     except ValueError as e:
@@ -127,12 +153,23 @@ class ElevenScribe:
         """The fixed flight terms, the everyday names (#1548) and the user's own ([voice] stt_hints), once each."""
         return _unique([*self.KEYTERMS, *NAMES, *self.hints()])[: self.MAX_KEYTERMS]
 
+    # Paid by the character of audio: in the chain it only stands in while Groq is off (#1550), and the voice
+    # assistant sends it only what the local wake gate let through (STTRouter.transcribe).
+    metered = True
+
     def transcribe(self, audio: Audio) -> str:
-        data = {"model_id": self.model, "language_code": self.language, "tag_audio_events": "false",
+        return self._send(audio.resample(16000).to_wav(), "speech.wav", "audio/wav")
+
+    def transcribe_file(self, data: bytes, filename: str) -> str:
+        """A recording from the browser (webm/ogg): Scribe decodes it itself."""
+        return self._send(data, filename, "application/octet-stream")
+
+    def _send(self, data: bytes, filename: str, mime: str) -> str:
+        form = {"model_id": self.model, "language_code": self.language, "tag_audio_events": "false",
                 "keyterms": self.keyterms()}
         try:
-            r = self.client.post(self.URL, headers={"xi-api-key": self.api_key}, data=data,
-                                 files={"file": ("speech.wav", audio.resample(16000).to_wav(), "audio/wav")})
+            r = self.client.post(self.URL, headers={"xi-api-key": self.api_key}, data=form,
+                                 files={"file": (filename, data, mime)})
         except httpx.HTTPError as e:
             raise STTError(f"elevenlabs connection error: {e}") from e
         return fix_names(str(_answer(r, "elevenlabs").get("text") or "").strip())
@@ -252,6 +289,27 @@ class LocalWhisper:
             segments, _ = self._model().transcribe(io.BytesIO(data), language=self.language, vad_filter=True,
                                                    beam_size=1, initial_prompt=prompt or None)
             return " ".join(s.text.strip() for s in segments).strip()
+
+    def warm_up(self) -> None:
+        """Load the model in the background, so the first sentence after the cloud engine stops isn't a cold start
+        (a cold large-v3-turbo load outlasted the app's 60 s wait, #1550). Nothing happens if it's loaded or loading."""
+        if self._models.get("cpu") is not None or self._models.get("cuda") is not None or self._warming:
+            return
+        self._warming = True
+
+        def run() -> None:
+            try:
+                with self._lock:
+                    self.last_used = time.monotonic()  # loaded for a reason: don't drop it as idle at once
+                    self._model()
+            except Exception:  # noqa: BLE001 - not installed, no memory: the sentence that needs it says why
+                pass
+            finally:
+                self._warming = False
+
+        threading.Thread(target=run, daemon=True, name="alice-stt-warm").start()
+
+    _warming = False
 
     def trim(self, gpu_ok: bool) -> None:
         """In flight (GPU not allowed) release the model on the graphics card; also drop backup models that have
@@ -502,11 +560,24 @@ class STTRouter:
         self.down: dict[str, float] = {}
         self.last = ""
 
+    RETRY_MAX = RETRY_MAX
+
     def transcribe(self, audio: Audio) -> str:
-        return self._try(lambda e: e.transcribe(audio))
+        # Voice-assistant audio: a metered engine (Scribe) only when the local wake gate decides what reaches the
+        # cloud; without it every sentence in the room would go there and use up the credits within minutes.
+        gate = self.wake_gate
+        metered = gate is not None and gate.available()
+        return self._try(lambda e: e.transcribe(audio), metered=metered)
 
     def transcribe_file(self, data: bytes, filename: str) -> str:
         return self._try(lambda e: e.transcribe_file(data, filename))
+
+    def warm_up(self) -> None:
+        """Load the local engines in the background (ALICE Live opening, or the cloud engine stopping), so a
+        fallback isn't a cold start (#1550)."""
+        for e in self.engines:
+            if hasattr(e, "warm_up"):
+                e.warm_up()
 
     def trim(self, gpu_ok: bool) -> None:
         """On each turn of the core: if the graphics card permission changed, move the models; drop idle backups."""
@@ -518,11 +589,11 @@ class STTRouter:
             if hasattr(e, "trim"):
                 e.trim(gpu_ok)
 
-    def _try(self, fn) -> str:
+    def _try(self, fn, metered: bool = True) -> str:
         errors = []
         now = time.monotonic()
-        for e in self.engines:
-            if self.down.get(e.name, 0) > now:
+        for i, e in enumerate(self.engines):
+            if self.down.get(e.name, 0) > now or (getattr(e, "metered", False) and not metered):
                 continue
             try:
                 text = fix_names(fn(e))
@@ -530,8 +601,13 @@ class STTRouter:
                 return text
             except Exception as ex:  # noqa: BLE001 - CUDA memory, model download, broken response:
                 # move on to the next engine
-                self.down[e.name] = now + self.cooldown
+                wait = getattr(ex, "retry_after", None)
+                self.down[e.name] = now + max(self.cooldown, min(wait or 0.0, self.RETRY_MAX))
                 errors.append(f"{e.name}: {ex}" if isinstance(ex, STTError) else f"{e.name}: {type(ex).__name__}: {ex}")
+                # The cloud engine is off for a while: get the local one ready for the sentences after this one.
+                for later in self.engines[i + 1:]:
+                    if hasattr(later, "warm_up"):
+                        later.warm_up()
         raise STTError("; ".join(errors) or "no speech recognition engine")
 
 
@@ -666,6 +742,11 @@ def make_stt(cfg: Config) -> STTRouter:
             engines.append(LocalWhisper(model or "large-v3-turbo", v.get("stt_cpu_model", "small"), lang,
                                         allow_gpu=lambda: core_policy().get("local_gpu", True) is not False,
                                         prompt=PROMPT, compute=compute, hints=hints))
+    # While Groq is off (its daily limit), Scribe stands in before the local model: a cold local load can take a minute
+    # (#1550). Only behind Groq, so it is never the first engine and every sentence doesn't use up its credits.
+    if second is not None and v.get("stt_eleven_fallback", True) and engines and isinstance(engines[0], GroqWhisper):
+        at = next((i for i, e in enumerate(engines) if not isinstance(e, GroqWhisper)), len(engines))
+        engines.insert(at, second)
     router = STTRouter(engines)
     router.second_ear = second
     gate_model = v.get("wake_local", "base")
