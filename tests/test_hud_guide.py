@@ -77,6 +77,44 @@ def test_guide_text_reaches_the_island():
     assert [e.title for e in style.entries(m.visible())] == ["Click Save here"]
 
 
+@pytest.mark.parametrize("shape", ["circle", "box", "arrow", "pointer"])
+def test_a_steps_sentence_is_in_the_island_and_not_the_name_of_what_it_points_at(shape):
+    """Guide draws the sentence and then the shape (#1580): the newer one used to take its place."""
+    m, sent = HudModel(max_items=10), []
+    g = GuideOverlay(send=lambda kind, **f: sent.append({"kind": kind, **f}) or True, bounds=lambda: BOUNDS)
+    target = Target(rect=(900, 130, 1000, 170))
+
+    def titles():
+        for msg in sent:
+            m.apply(msg, 0.0)
+        return [e.title for e in style.entries(m.visible())]
+
+    g.label("2/4  Click Save to keep your changes")
+    if shape == "arrow":
+        g.arrow(Target(point=(400, 400)), target, "Save")
+    else:
+        getattr(g, "point" if shape == "pointer" else shape)(target, "Save")
+    assert titles() == ["2/4 Click Save to keep your changes", "Save"]
+    # only Guide's own names step back: news still comes first
+    m.apply({"kind": "label", "id": "mail", "text": "New mail", "ttl": 5}, 0.0)
+    assert [e.title for e in style.entries(m.visible())][0] == "New mail"
+
+
+def test_a_running_guide_shows_the_steps_sentence_on_the_hud(monkeypatch):
+    from alice.modes import guide
+
+    m = HudModel()
+    monkeypatch.setattr(guide_overlay, "_ensure_hud", lambda cfg: "")
+    monkeypatch.setattr(guide_overlay, "screen_bounds", lambda: BOUNDS)
+    monkeypatch.setattr(client, "show", lambda kind, **f: m.apply({"kind": kind, **f}, 0.0))
+    draw, _clear = guide.hud_drawer()
+    draw(2, 4, guide.GuideStep("Click Save to keep your changes", target="Save"), (900, 130, 1000, 170))
+    isl = style.Island(1920, 1080)
+    isl.update(style.entries(m.visible()), 0.0)
+    assert isl.current.title == "2/4 Click Save to keep your changes"
+    assert {s.key for s in style.layout(m.visible(), 1920, 1080)} >= {"guide:circle"}
+
+
 # ------------------------------------------------------------------------------------------- snapping and clipping
 @pytest.mark.parametrize("scale", [1.0, 1.25, 1.5])
 def test_box_snaps_to_the_live_element_rect_at_any_dpi(scale):
