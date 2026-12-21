@@ -323,6 +323,11 @@ def test_a_vault_note_written_through_the_shell_reminds_like_claude_code(vault, 
     ctx.state["session_id"] = "20261215-090005"
     agent = Agent(cfg, router, all_tools(), ctx, Permissions("auto"), NullUI("y"), system_prompt="sys")
     assert kasa.attach(agent, "uygulama")
+    # The prompt hook starts beyin's source sync and lets a slow one run on in the background; while it writes the
+    # index, the Stop hook's read of the receipts (a one-second sqlite timeout) fails and beyin fails open, with no
+    # reminder (#1496). Synced first, the turn's own sync has nothing left to write.
+    code, out = kasa.cli(["sync"])
+    assert code == 0, out
     agent.run_turn("kasaya not yaz")
     assert note.is_file()
     reminders = [s for s in seen[2:] if "receipt" in s]
