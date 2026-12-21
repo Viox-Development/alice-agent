@@ -787,6 +787,13 @@ class Browser(Tool):
         from alice.modes.policy import guard
 
         guard(ctx, "browser", action)  # Guide mode: read and highlight only, no DOM input or navigation (#1366)
+        from alice.modes.dry_run import intercept
+
+        target = next((f"{k} {kw[k]}" for k in ("element_id", "url", "index") if kw.get(k) not in (None, "")), "")
+        previewed = intercept(ctx, "browser", action, target=target, text=str(kw.get("text") or ""),
+                              keys=str(kw.get("keys") or ""))
+        if previewed is not None:  # Dry run: recorded, no Playwright input or navigation (#1374)
+            return ToolResult(previewed)
         with tracing("browser", f"browser {action}") as clocks:
             clocks.mark_feedback()  # the command was accepted
             clocks.mark_intent()  # deterministic route: the action comes from the caller, no model call
