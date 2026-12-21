@@ -15,7 +15,7 @@
 /* ================================================================== pages */
 const SX_PAGES = [
   [_("ALICE"), [["general", _("General")], ["models", _("Models")], ["voice", _("Voice")], ["permissions", _("Permissions and safety")],
-    ["kairos", _("KAIROS")], ["tools", _("Tools")], ["keys", _("Shortcuts")]]],
+    ["computer", _("Computer control")], ["kairos", _("KAIROS")], ["tools", _("Tools")], ["keys", _("Shortcuts")]]],
   [_("Automations"), [["auto", _("Rules and tasks")], ["notify", _("Notifications")]]],
   [_("Connections"), [["connect", _("Services")], ["apikeys", _("Model keys and accounts")], ["account", _("Phone and devices")]]],
   [_("System"), [["health", _("Health")], ["system", _("Core")], ["usage", _("Usage")], ["activity", _("Activity")]]],
@@ -382,6 +382,18 @@ function sxWords(v, section, key, label, placeholder, o) {
   return f;
 }
 const sxHours = (v, section, key, label) => sxWords(v, section, key, label, "23:00-07:00", { mono: true });
+/* A list of names (apps) as one field, the names split by commas; saved when you leave it, the server cleans it up. */
+function sxNames(v, section, key, label, placeholder) {
+  const shown = (x) => (Array.isArray(x) ? x : []).join(", ");
+  const f = sxField(placeholder, shown(v[section + "." + key]), { label });
+  let saved = f.value;
+  f.addEventListener("change", async () => {
+    if (f.value.trim() === saved.trim()) { f.removeAttribute("aria-invalid"); return; }
+    if (await sxSet(section, key, f.value, label)) { saved = f.value; f.removeAttribute("aria-invalid"); }
+    else f.setAttribute("aria-invalid", "true");
+  });
+  return f;
+}
 /* A key that works anywhere on the computer (pynput's names, "<ctrl>+<alt>+a"): shown as the keyboard shows it, and
    "Change" takes the next keys you press; Escape leaves it as it was. single: one key held down (push-to-talk), so the
    modifiers are left out and "Turn off" saves an empty key. */

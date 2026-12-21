@@ -14,7 +14,9 @@ HOTKEY = "hotkey"  # a pynput key: "<ctrl>+<alt>+a", "<scroll_lock>"
 KEY_OR_OFF = "key or off"  # one key held down (push-to-talk): "<scroll_lock>", or "" to turn it off
 TEXT = "text"  # one short line (a city)
 SUBSET = "subset"  # some of CHOICES[(section, key)], in the list's own order
-KINDS = (HOURS, HOTKEY, KEY_OR_OFF, TEXT, SUBSET)
+NAMES = "names"  # a list of short names (apps ALICE never sees): a list, or one text with the names split by commas
+KINDS = (HOURS, HOTKEY, KEY_OR_OFF, TEXT, SUBSET, NAMES)
+NAMES_MAX = 50
 
 # What a SUBSET may hold. The order is the one the window shows; a saved list keeps the order it was given.
 CHOICES: dict[tuple[str, str], tuple[str, ...]] = {
@@ -38,6 +40,15 @@ def check(kind: str, value: Any, choices: tuple[str, ...] = ()) -> Any:
         if len(set(value)) != len(value) or any(x not in choices for x in value):
             return None
         return list(value)
+    if kind == NAMES:
+        if isinstance(value, str):
+            value = re.split(r"[,\n]", value)
+        if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+            return None
+        names = list(dict.fromkeys(x.strip() for x in value if x.strip()))
+        if len(names) > NAMES_MAX or any(len(x) > TEXT_MAX or any(ord(c) < 32 for c in x) for x in names):
+            return None
+        return names
     if not isinstance(value, str):
         return None
     text = value.strip()
@@ -75,4 +86,6 @@ def refusal(kind: str, choices: tuple[str, ...] = ()) -> str:
         return _("one key like <scroll_lock>, or empty to turn it off")
     if kind == TEXT:
         return _("one line of up to {n} characters", n=TEXT_MAX)
+    if kind == NAMES:
+        return _("up to {n} names separated by commas, each up to {m} characters", n=NAMES_MAX, m=TEXT_MAX)
     return _("some of: {choices}", choices=", ".join(choices))

@@ -50,7 +50,7 @@ def _tabs() -> list[str]:
 
 def test_every_page_is_listed_once_and_has_a_builder():
     tabs = _tabs()
-    assert len(tabs) == len(set(tabs)) == 16 and "account" in tabs
+    assert len(tabs) == len(set(tabs)) == 17 and "account" in tabs
     built = re.findall(r"^SX_DRAW\.([a-z]+) = async", "".join(PAGE_JS.values()), re.M)
     assert sorted(built) == sorted(tabs)
     # the command palette still lists [tab, label] pairs
