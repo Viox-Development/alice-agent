@@ -166,14 +166,16 @@ def test_subagents_list_empty(ctx):
 
 
 def test_subagents_list_shows_status_progress_and_results(ctx):
-    add_sub(ctx, "a1", steps=3, last="reading files", child=FakeChild())
+    add_sub(ctx, "a1", steps=3, last="reading files", child=FakeChild(), model="anthropic:opus",
+            workdir="/w/.alice/wt/a1")
     add_sub(ctx, "a2", status="done", steps=9, last="ignored when done", result="r" * 300)
     add_sub(ctx, "a3", status="failed", steps=1)
     lines = meta.SubagentsTool().run(ctx, action="list").text.split("\n")
-    assert lines[0] == "a1 [running] job a1 · 3 steps · son: reading files"
-    assert lines[1] == "a2 [done] job a2 · 9 steps"
+    assert lines[0] == ("a1 [running] job a1 · 3 steps · model anthropic:opus · folder /w/.alice/wt/a1 · son: reading "
+                        "files")
+    assert lines[1] == "a2 [done] job a2 · 9 steps · model the chat model · folder the chat folder"
     assert lines[2] == "   result: " + "r" * 200
-    assert lines[3] == "a3 [failed] job a3 · 1 steps"
+    assert lines[3] == "a3 [failed] job a3 · 1 steps · model the chat model · folder the chat folder"
 
 
 def test_subagents_stop_a_running_one(ctx):
@@ -193,6 +195,93 @@ def test_subagents_stop_one_that_is_not_running(ctx):
 def test_subagents_stop_unknown(ctx):
     with pytest.raises(ToolError, match="no such subagent: a9"):
         meta.SubagentsTool().run(ctx, action="stop", id="a9")
+
+
+# subagents remove / show / message and model + folder (#1389)
+def test_subagents_remove_drops_a_finished_entry(ctx):
+    events = []
+    ctx.state["publish"] = events.append
+    add_sub(ctx, "a1", status="done", result="", workdir="/w/wt/a1")
+    out = meta.SubagentsTool().run(ctx, action="remove", id="a1").text
+    assert out == "a1 removed from the list; its folder /w/wt/a1 is kept"
+    assert "a1" not in subagents.registry(ctx)
+    assert events == [{"type": "subagent", "id": "a1", "removed": True}]
+
+
+def test_subagents_remove_refuses_a_running_one(ctx):
+    add_sub(ctx, "a1", child=FakeChild())
+    with pytest.raises(ToolError, match="still running; stop it first"):
+        meta.SubagentsTool().run(ctx, action="remove", id="a1")
+    assert "a1" in subagents.registry(ctx)
+
+
+@pytest.mark.parametrize("action", ["show", "remove", "message"])
+def test_subagents_actions_need_an_id(ctx, action):
+    with pytest.raises(ToolError, match="needs id"):
+        meta.SubagentsTool().run(ctx, action=action, prompt="go on")
+
+
+def test_subagents_show_explains_an_empty_finish(ctx):
+    sub = add_sub(ctx, "a2", status="done", result="(the subagent returned an empty answer)", steps=4,
+                  model="openai:gpt", workdir="/w/wt/a2", last="read_file a.py")
+    sub.history = [{"q": "fix a.py", "a": "(the subagent returned an empty answer)"}]
+    sub.history_messages = [
+        {"role": "user", "content": "fix a.py"},
+        {"role": "assistant", "tool_calls": [
+            {"function": {"name": "read_file", "arguments": '{"path": "b.py"}'}},
+            {"function": {"name": "edit_file", "arguments": '{"path": "a.py", "old": "x", "new": "y"}'}},
+            {"function": {"name": "apply_patch", "arguments": {"files": [{"path": "c.py"}, {"path": "a.py"}]}}},
+            {"function": {"name": "write_file", "arguments": "not json"}}]}]
+    text = meta.SubagentsTool().run(ctx, action="show", id="a2").text
+    assert "ended: finished with an empty answer (the model returned nothing) · last step: read_file a.py" in text
+    assert "model: openai:gpt" in text and "folder: /w/wt/a2" in text and "steps: 4 in 1 turn(s)" in text
+    assert "files it wrote: a.py, c.py" in text  # read_file is not a write; a.py once
+    assert "action=message id=a2" in text and "action=remove id=a2" in text
+
+
+def test_subagents_show_a_failed_one_gives_its_error(ctx):
+    add_sub(ctx, "a3", status="failed", result="alt ajan hata verdi: boom")
+    text = meta.SubagentsTool().run(ctx, action="show", id="a3").text
+    assert "ended: failed" in text and "files it wrote: none recorded" in text
+
+
+def test_subagents_message_resumes_in_the_background(ctx, monkeypatch):
+    calls = []
+
+    def fake_resume(c, sid, text, background=False):
+        calls.append((sid, text, background))
+        return subagents.registry(c)[sid]
+
+    monkeypatch.setattr(subagents, "resume", fake_resume)
+    add_sub(ctx, "a4", status="stopped")
+    out = meta.SubagentsTool().run(ctx, action="message", id="a4", prompt=" try again with the fix ").text
+    assert calls == [("a4", "try again with the fix", True)]
+    assert "continuing in the background with its own context" in out
+    with pytest.raises(ToolError, match="message needs prompt"):
+        meta.SubagentsTool().run(ctx, action="message", id="a4", prompt=" ")
+
+
+def test_the_model_and_folder_survive_a_restart(ctx):
+    add_sub(ctx, "a5", status="done", model="anthropic:haiku", workdir="/w/wt/a5")
+    rows = subagents.export(ctx)
+    ctx.state["subagents"] = {}
+    subagents.restore(ctx, rows)
+    sub = subagents.registry(ctx)["a5"]
+    assert (sub.model, sub.workdir) == ("anthropic:haiku", "/w/wt/a5")
+    assert sub.snapshot()["model"] == "anthropic:haiku"
+
+
+def test_model_of_reads_the_head_of_the_child_chain():
+    class Router:
+        def chain(self, role):
+            return {"sub:a1": ["x:big", "x:small"]}[role]
+
+    class Child:
+        router, role = Router(), "sub:a1"
+
+    assert subagents.model_of(Child()) == "x:big"
+    Child.role = "unknown"
+    assert subagents.model_of(Child()) == ""
 
 
 # ================================================================== projects

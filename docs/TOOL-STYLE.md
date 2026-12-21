@@ -46,7 +46,7 @@ SendUserFile, ExitPlanMode…) are written. `tests/test_tool_style.py` and `test
 | BashOutput / KillShell | process_output / process_stop |
 | Monitor | monitor (background watch); process_wait when the next step needs the result now |
 | WebFetch / WebSearch | web_fetch / web_search |
-| Agent (subagent) | task, team, subagents (list or stop) |
+| Agent (subagent) | task, team, subagents (list, show, stop, remove or message) |
 | AskUserQuestion | ask_user |
 | TodoWrite / TaskCreate | todo_write |
 | Skill | skill |
