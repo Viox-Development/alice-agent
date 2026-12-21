@@ -411,6 +411,8 @@ const LIVE_SCENES = {
   "menu-step": [["confirm"], ["menu"]],
   step: [["confirm"], ["user"], ["busy", true], ["tool", "t1", "Opened Mail"], ["end", "t1"],
     ["askstep", "click “Send” (reflex)"]],
+  // #1558: the window attached to the next message
+  attached: [["attach"]],
   // #1559: what Live sends and keeps, as the first start shows it
   privacy: [["privacy"]],
   // #1561: the conversation, alone and over a turn that is working
@@ -452,7 +454,7 @@ async function liveShots() {
             : "radial-gradient(60% 80% at 20% 10%, #b9cdf0, transparent), linear-gradient(160deg, #d9e4f5, #ecd9e6 60%, #f4e1cf)";
           const { handlers: h, live: L, draw } = window.LIVE;
           Object.assign(L, { mode: "drive", phase: "idle", busy: false, taken: false, paused: false, steps: [], reply: "", replyErr: false,
-            ask: null, choice: null, plan: null, cardHidden: false, listening: false, histOpen: false, history: [], confirmEach: false, privacyOpen: false, privacy: null,
+            ask: null, choice: null, plan: null, cardHidden: false, listening: false, histOpen: false, history: [], confirmEach: false, privacyOpen: false, privacy: null, attached: null,
             allowed: { drive: true, guide: true, dry_run: true, background: true } });
           document.getElementById("menu").hidden = true;
           document.documentElement.style.removeProperty("--lv-level");
@@ -466,6 +468,16 @@ async function liveShots() {
             else if (k === "ask") h.permission({ id: "p1", name: "safety_gate", summary: a, seconds: 10, pill: true });
             else if (k === "askstep") h.permission({ id: "p2", name: "safety_gate", summary: a, seconds: 30, pill: true, step: true });
             else if (k === "confirm") L.confirmEach = true;
+            else if (k === "attach") {  // a stand-in picture: a small window drawn on a canvas
+              const c = document.createElement("canvas");
+              c.width = 360; c.height = 240;
+              const g = c.getContext("2d");
+              g.fillStyle = "#f4f6fa"; g.fillRect(0, 0, 360, 240);
+              g.fillStyle = "#3b82f6"; g.fillRect(0, 0, 360, 34);
+              g.fillStyle = "#d6dbe4"; for (let i = 0; i < 5; i++) g.fillRect(20, 54 + i * 34, 220 + (i % 2) * 80, 16);
+              L.attached = { title: "Invoice 2026-118.pdf - Adobe Acrobat", app: "Acrobat.exe",
+                image: c.toDataURL("image/png").split(",")[1], text: "x".repeat(1840) };
+            }
             else if (k === "privacy") {
               L.privacy = { models: ["chatgpt:gpt-6.3-astra"], vision: "", speech: ["Groq", "local"], seen: false,
                 permissions: [{ name: "uia", label: "UI Automation", status: "ok", detail: "available", fix: "" },

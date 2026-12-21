@@ -5517,6 +5517,15 @@ def make_handler(state: AppState):
                         return self._json({"ok": True, **live.set_live_mode(state, str(d.get("mode") or ""))})
                     except live.LiveModeError as e:
                         return self._json({"ok": False, "error": e.reason, **live.live_state(state)}, 400)
+                if p == "/api/live/attach":  # ALICE Live: the window in front, its picture and text (#1558)
+                    from alice.app import live_attach
+
+                    if str(self.client_address[0]) not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+                        return self._json({"ok": False, "error": "local only"}, 403)  # this computer's own screen
+                    try:
+                        return self._json({"ok": True, **live_attach.capture(state.cfg)})
+                    except live_attach.AttachError as e:
+                        return self._json({"ok": False, "error": str(e)}, 409)
                 if p == "/api/live/privacy":  # the user read the panel: the bar doesn't open it by itself again
                     from alice.app import live
 

@@ -30,6 +30,10 @@ the sidebar.
   every click, key, typing, browser command or screen action waits in the card for your **Allow**. **Skip**, or no
   answer within 30 seconds, leaves that step undone and ALICE goes on another way or tells you what is left. It is kept
   for the next start. Guide and Preview never act, so they don't ask.
+- **Attach the window** (the window button in the bar, or Ctrl+Shift+A in the bar): takes the window you were using,
+  a picture of it and the text its accessibility tree reads, and shows it in the card; it goes with your next message,
+  so "what is this?" needs no extra step. The × takes it back. An app you excluded from screen captures
+  (`[safety] never_capture_apps`) is never taken.
 - **What ALICE Live sends and keeps** (in the mode menu, and shown once the first time the bar opens; the same list
   is in Settings → ALICE → Computer control): what you type or say goes to the chat model, your voice to the
   speech-to-text services set up on this computer, and the screen, when ALICE looks at it, to the chat model or the

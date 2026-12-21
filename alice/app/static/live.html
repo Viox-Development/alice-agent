@@ -29,6 +29,14 @@
         <svg class="at-i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
       </button>
     </div>
+    <!-- the window attached to the next message (#1558): its picture, its name and how much text came with it -->
+    <div id="att" class="lv-att" hidden>
+      <img id="attImg" class="lv-att-img" alt="">
+      <span class="lv-att-t"><b id="attTitle"></b><small id="attText"></small></span>
+      <button id="attDrop" class="at-ib lv-ib-sm" title="Remove" aria-label="Remove" data-i18n-attr="title aria-label">
+        <svg class="at-i" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
     <!-- what Live sends where and keeps, and the OS permissions it needs (#1559) -->
     <div id="privacy" class="lv-priv" hidden>
       <div id="privList" class="lv-priv-list"></div>
@@ -86,6 +94,9 @@
     <button id="mode" class="lv-mode" aria-haspopup="menu" aria-expanded="false" title="How ALICE works" data-i18n-attr="title">
       <svg class="at-i" viewBox="0 0 24 24" id="modeIcon"></svg><span id="modeName"></span>
       <svg class="at-i lv-chev" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg>
+    </button>
+    <button id="attachBtn" class="at-ib" title="Attach the window you were using (Ctrl+Shift+A)" aria-label="Attach the window you were using" data-i18n-attr="title aria-label">
+      <svg class="at-i" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4"/><path d="M2 8h20"/><path d="M6 4v4"/></svg>
     </button>
     <button id="histBtn" class="at-ib" title="Conversation" aria-label="Conversation" aria-pressed="false" data-i18n-attr="title aria-label">
       <svg class="at-i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>

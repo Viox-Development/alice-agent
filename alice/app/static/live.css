@@ -97,6 +97,16 @@ button { font: inherit; }
 .lv-turn.is-now { padding-bottom: 0; }  /* what was asked now; the card's steps and answer follow right under it */
 #histBtn[aria-pressed=true] { background: var(--at-ghost-sel); color: var(--at-text); }
 
+/* the attached window (#1558): a thumbnail, the window's name and what came with it, and a way to take it back */
+.lv-att[hidden] { display: none; }
+.lv-att { display: flex; align-items: center; gap: var(--at-s-3); padding: 8px; border-radius: var(--at-r-lg);
+  background: var(--at-ghost); }
+.lv-att-img { width: 72px; height: 48px; flex: none; object-fit: cover; object-position: top left; border-radius: var(--at-r-sm);
+  box-shadow: inset 0 0 0 1px var(--at-line); background: var(--at-surface); }
+.lv-att-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.lv-att-t > b { font-weight: 500; font-size: var(--at-fs-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lv-att-t > small { font-size: var(--at-fs-tiny); color: var(--at-text-2); }
+
 /* what Live sends and keeps (#1559): two short lists of icon rows, a line on what is never saved, the OS permissions
    with a chip each, and Got it */
 .lv-priv[hidden] { display: none; }

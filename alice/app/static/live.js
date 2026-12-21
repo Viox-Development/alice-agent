@@ -53,6 +53,8 @@ const live = {
   confirmEach: false,
   // what Live sends and keeps (#1559): the server's answer, and whether the panel is open
   privacy: null, privacyOpen: false,
+  // the window attached to the next message (#1558): {title, app, image, text}
+  attached: null,
 };
 
 /* ------------------------------------------------------------------ talking to ALICE */
@@ -94,6 +96,7 @@ function statusText() {
 }
 
 function cardTitle() {
+  if (live.attached && live.phase === "idle" && !live.histOpen && !live.privacyOpen) return _("Goes with your next message");
   if (live.privacyOpen) return _("What ALICE Live sends and keeps");
   if (live.histOpen && live.phase === "idle") return _("Conversation");
   if (live.phase === "taken") return live.paused ? _("Paused") : _("Stopped");
@@ -155,6 +158,26 @@ function drawMenu() {
   pv.append(pic, pt);
   pv.addEventListener("click", () => { openMenu(false); openPrivacy(); });
   menu.append(el("hr", "lv-menu-hr"), row, pv);
+}
+
+/* ------------------------------------------------------------------ attach the window in front (#1558) */
+function drawAttached() {
+  const box = $("#att"), a = live.attached;
+  box.hidden = !a;
+  if (!a) return;
+  $("#attImg").src = "data:image/png;base64," + a.image;
+  $("#attTitle").textContent = a.title || a.app || _("The window");
+  const n = (a.text || "").length;
+  $("#attText").textContent = n ? _("Picture and {n} characters of its text", { n }) : _("Picture only: its text couldn't be read");
+}
+async function attachWindow() {
+  if (live.busy) return;
+  const r = await api("/api/live/attach", {});
+  if (!r || r.ok === false) { showError((r && r.error) || _("could not attach the window")); return; }
+  live.attached = { title: r.title || "", app: r.app || "", image: r.image, text: r.text || "" };
+  live.cardHidden = false;
+  draw();
+  q.focus();
 }
 
 /* ------------------------------------------------------------------ what Live sends and keeps (#1559) */
@@ -312,6 +335,7 @@ function draw() {
   drawSteps();
   drawHistory();
   drawPrivacy();
+  drawAttached();
   replyEl.hidden = !live.reply;
   replyEl.classList.toggle("is-err", live.replyErr);
   if (live.reply) replyEl.innerHTML = live.replyErr ? "" : md(live.reply);
@@ -323,7 +347,7 @@ function draw() {
   chip.hidden = !n;
   chip.textContent = n === 1 ? _("1 step") : _("{n} steps", { n });
   const has = Boolean(live.taken || live.ask || live.choice || n || live.reply || live.plan || live.histOpen
-    || live.privacyOpen);
+    || live.privacyOpen || live.attached);
   // a question never hides: it waits on the user
   card.hidden = !has || (live.cardHidden && !live.ask && !live.choice);
   fitWindow();
@@ -482,7 +506,14 @@ async function send(text) {
   if (!text) return;
   openMenu(false);
   if (!live.busy) newTurn();
-  const r = await api("/api/send", { text, sid: live.session });
+  const body = { text, sid: live.session };
+  const att = live.attached;
+  if (att) {  // the window the user attached goes with this message: its picture, and its text as a file (#1558)
+    body.images = [att.image];
+    if (att.text) body.files = [{ name: (att.title || "window").slice(0, 60) + ".txt", text: att.text }];
+  }
+  const r = await api("/api/send", body);
+  if (r.ok && att) { live.attached = null; draw(); }
   if (!r.ok) { showError(r.error || _("could not send")); return; }
   q.value = "";
   // Settings > Computer control > Keep the keyboard in the bar: off, the keyboard goes back to the window you were in
@@ -682,6 +713,8 @@ $("#cardHide").addEventListener("click", () => {
   live.cardHidden = true; live.histOpen = false; draw();
 });
 $("#privOk").addEventListener("click", closePrivacy);
+$("#attachBtn").addEventListener("click", attachWindow);
+$("#attDrop").addEventListener("click", () => { live.attached = null; draw(); });
 $("#histBtn").addEventListener("click", () => toggleHistory());
 $("#histNew").addEventListener("click", newConversation);
 $("#askYes").addEventListener("click", () => live.ask && answer(live.ask.id, "y"));
@@ -700,6 +733,9 @@ document.addEventListener("keydown", (e) => {
     const now = Date.now();
     if (live.busy) { if (now - lastEsc < 700) stop(); lastEsc = now; return; }
     $("#close").click();
+  } else if (e.ctrlKey && e.shiftKey && e.code === "KeyA") {
+    e.preventDefault();
+    attachWindow();
   } else if (e.ctrlKey && e.code === "Space" && !spaceHeld) {
     e.preventDefault();
     spaceHeld = true;
