@@ -428,17 +428,44 @@ cmd_stop() {
   name=$(ctr "$1")
   pm stop -t 5 "$name" >/dev/null 2>&1 || true
   pm rm -f --ignore "$name" >/dev/null
+  rm -f -- "$run_dir/dirty-$1"
 }
 
 # ---------------------------------------------------------------------------------------------------------- exec
-EXEC_ACC='' CHILD=''
-abort() {
-  # Stop the command's process group inside the container (killing the podman client alone leaves it running).
-  trap - TERM INT HUP
-  if [[ -n $EXEC_ACC ]]; then
-    # A process group or a pidfile in tenant-controlled /tmp cannot reliably stop descendants.
-    cmd_stop "$EXEC_ACC" || true
+EXEC_ACC='' EXEC_TAG='' CHILD=''
+
+# The processes of one command inside the container: each carries the command's random ALICE_EXEC tag in its
+# environment (podman exec sets it, children inherit it). Run inside the container as the tenant, so it can only
+# reach the tenant's own processes.
+kill_tagged() {
+  pm exec --env "T=$2" "$(ctr "$1")" /bin/sh -c \
+    'for d in /proc/[0-9]*; do tr "\0" "\n" <"$d/environ" 2>/dev/null | grep -qx "ALICE_EXEC=$T" && kill -KILL "${d#/proc/}" 2>/dev/null; done; exit 0' \
+    </dev/null >/dev/null 2>&1 || true
+}
+
+# End what one stopped command left behind. Stopping the container is the only sure way (a process can drop the tag,
+# a process group or a pidfile in tenant-controlled /tmp can't be trusted), but it also killed the account's other
+# chats' commands running at the same time (#1284). So: when no other command of the account runs (the account's
+# lock can be had exclusively), stop the container; otherwise kill the tagged processes and mark the account dirty,
+# and the last of its running commands stops the container when it ends.
+end_command() {
+  local acc=$1 tag=$2 lk
+  [[ -z $ACTIVE_FD ]] || exec {ACTIVE_FD}>&-
+  ACTIVE_FD=
+  exec {lk}>"$run_dir/active/$acc.lock"
+  if flock -n -x "$lk"; then
+    cmd_stop "$acc" || true
+  else
+    [[ -z $tag ]] || kill_tagged "$acc" "$tag"
+    : >"$run_dir/dirty-$acc"
   fi
+  exec {lk}>&-
+}
+
+abort() {
+  # Stop the command inside the container (killing the podman client alone leaves it running).
+  trap - TERM INT HUP
+  [[ -z $EXEC_ACC ]] || end_command "$EXEC_ACC" "$EXEC_TAG"
   [[ -z $CHILD ]] || kill "$CHILD" 2>/dev/null || true
   exit 143
 }
@@ -463,10 +490,12 @@ cmd_exec() {
   verify_limits "$acc"
   egress_loaded || die 'egress policy not enforced'
   EXEC_ACC=$acc
+  EXEC_TAG=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
   trap 'abort' TERM INT HUP
   exec 3<&0
   echo '[alice-ws] ready' >&2
-  pm exec -i --workdir "/ws/$chat${rel:+/$rel}" --env HOME=/ws/.home --env ALICE_CHAT="$chat" "$(ctr "$acc")" \
+  pm exec -i --workdir "/ws/$chat${rel:+/$rel}" --env HOME=/ws/.home --env ALICE_CHAT="$chat" \
+    --env ALICE_EXEC="$EXEC_TAG" "$(ctr "$acc")" \
     /usr/bin/timeout --kill-after=5 1800 "$@" \
     <&3 3<&- {ACTIVE_FD}>&- &
   CHILD=$!
@@ -475,6 +504,8 @@ cmd_exec() {
   rc=$?
   set -e
   stamp "$acc" "$chat"
+  # A command of the account was stopped while others ran: the last one to end stops the container.
+  if [[ -e $run_dir/dirty-$acc ]]; then end_command "$acc" ''; fi
   exit "$rc"
 }
 

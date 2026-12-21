@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -443,7 +444,8 @@ case $1 in
   container) [[ -e $st/c-${@: -1} ]] && echo true || exit 125 ;;
   run) while (($#)); do [[ $1 == --name ]] && { touch "$st/c-$2"; break; }; shift; done ;;
   stop|rm) rm -f "$st/c-${@: -1}" ;;
-  exec) shift; while [[ $1 == -* ]]; do case $1 in -i) shift ;; *) shift 2 ;; esac; done; shift; exec "$@" ;;
+  exec) shift; envs=(); while [[ $1 == -* ]]; do case $1 in -i) shift ;; --env) envs+=("$2"); shift 2 ;; *) shift 2 ;; esac
+        done; shift; exec env "${envs[@]}" "$@" ;;
 esac
 """
 
@@ -671,3 +673,50 @@ def test_workspace_images_must_be_inline_pictures():
                 "x", [png] * (workspace.MAX_IMAGES + 1), [1]):
         with pytest.raises(workspace.WorkspaceError):
             workspace._checked_images(bad)
+
+
+def _alive(pid: int) -> bool:
+    """Running (a killed process whose parent died too can stay a zombie until init reaps it)."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return False
+    return stat.rsplit(")", 1)[1].split()[0] != "Z"
+
+
+def _started(helper, name: str, seconds: int):
+    """A background exec whose command writes its pid to <name>.pid and sleeps."""
+    pidfile = helper.tmp / f"{name}.pid"
+    p = helper("exec", "acc1", name, "--", "sh", "-c", f'echo $$ > "{pidfile}"; exec sleep {seconds}', background=True)
+    for _ in range(100):
+        if pidfile.exists() and pidfile.read_text().strip():
+            return p, int(pidfile.read_text())
+        time.sleep(0.1)
+    raise AssertionError(p.stderr.read() if p.stderr else "no pid")
+
+
+@linux_only
+def test_helper_stopped_command_alone_stops_the_container(helper):
+    p, pid = _started(helper, "c1", 30)
+    p.send_signal(signal.SIGTERM)
+    assert p.wait(timeout=30) == 143
+    assert not (helper.state / "c-alice-ws-acc1").exists()
+
+
+@linux_only
+def test_helper_stopped_command_leaves_the_accounts_other_commands_running(helper):
+    """#1284: a timed-out command stopped the whole container, with the account's other chats' commands in it."""
+    other, other_pid = _started(helper, "c1", 3)
+    p, pid = _started(helper, "c2", 30)
+    p.send_signal(signal.SIGTERM)
+    assert p.wait(timeout=30) == 143
+    time.sleep(0.3)
+    assert not _alive(pid), "the stopped command's process is killed by its tag"
+    assert _alive(other_pid) and other.poll() is None
+    assert (helper.state / "c-alice-ws-acc1").exists()
+    assert (helper.tmp / "run" / "dirty-acc1").exists()
+    assert other.wait(timeout=30) == 0
+    # the last command to end stops the container, so nothing the stopped one left behind outlives it
+    assert not (helper.state / "c-alice-ws-acc1").exists()
+    assert not (helper.tmp / "run" / "dirty-acc1").exists()
+
