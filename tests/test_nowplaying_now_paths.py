@@ -28,20 +28,31 @@ def test_session_asks_windows_for_the_current_media_session(monkeypatch):
 
 
 def test_watcher_backs_off_after_a_failing_read_and_stops_at_once():
-    reads, failed = [], threading.Event()
+    # Counts the watcher's own waits instead of timing a real sleep, so a slow runner cannot squeeze in an extra
+    # read (#1425). The first three waits return at once; the fourth blocks for the full 30 s interval.
+    log: list[str] = []
+    blocking = threading.Event()
+
+    class Waits(threading.Event):
+        def wait(self, timeout=None):
+            log.append("wait")
+            if log.count("wait") <= 3:
+                return self.is_set()
+            blocking.set()
+            return super().wait(timeout)
 
     def read():
-        reads.append(time.monotonic())
-        failed.set()
+        log.append("read")
         raise OSError("media service gone")
 
-    w = nowplaying.Watcher(lambda n: None, every=0.05, read=read).start()
-    assert failed.wait(5)
-    time.sleep(0.12)  # one failed read waits a whole extra interval before the next poll
-    assert 1 <= len(reads) <= 2
-    w.every = 30.0  # stop() must wake the back-off: it used to sleep through it with time.sleep
+    w = nowplaying.Watcher(lambda n: None, every=30.0, read=read)
+    w._stop = Waits()
+    w.start()
+    assert blocking.wait(5)
+    # a failed read waits a whole extra interval (two waits) before the next poll
+    assert log == ["wait", "read", "wait", "wait", "read", "wait"]
     t0 = time.monotonic()
-    w.stop()
+    w.stop()  # stop() must wake the 30 s back-off: it used to sleep through it with time.sleep
     threads = [t for t in threading.enumerate() if t.name == "alice-nowplaying"]
     for t in threads:
         t.join(5)
