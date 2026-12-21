@@ -29,6 +29,11 @@
         <svg class="at-i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
       </button>
     </div>
+    <!-- the user's own commands and what to say for them (#1562) -->
+    <div id="cmds" class="lv-cmds" hidden>
+      <p id="cmdsEmpty" class="lv-hist-empty" data-i18n hidden>No commands of your own yet. Each Markdown file in .alice/commands in your ALICE folder is one; "phrases:" in its header says what to say for it here.</p>
+      <ul id="cmdsList" class="lv-cmds-list"></ul>
+    </div>
     <!-- the window attached to the next message (#1558): its picture, its name and how much text came with it -->
     <div id="att" class="lv-att" hidden>
       <img id="attImg" class="lv-att-img" alt="">

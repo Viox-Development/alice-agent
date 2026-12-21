@@ -97,6 +97,19 @@ button { font: inherit; }
 .lv-turn.is-now { padding-bottom: 0; }  /* what was asked now; the card's steps and answer follow right under it */
 #histBtn[aria-pressed=true] { background: var(--at-ghost-sel); color: var(--at-text); }
 
+/* the user's own commands (#1562): the name in mono, what it does, and the phrases to say for it as chips */
+.lv-cmds[hidden] { display: none; }
+.lv-cmds-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.lv-cmd { display: flex; flex-direction: column; gap: 4px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--at-r-md);
+  background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.lv-cmd:hover { background: var(--at-ghost); }
+.lv-cmd-top { display: flex; align-items: baseline; gap: var(--at-s-2); min-width: 0; }
+.lv-cmd-n { flex: none; font-family: var(--at-font-mono); font-size: var(--at-fs-small); }
+.lv-cmd-d { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--at-fs-small);
+  color: var(--at-text-2); }
+.lv-cmd-p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.lv-cmd-p > small { font-size: var(--at-fs-tiny); color: var(--at-text-2); margin-inline-end: 2px; }
+
 /* the attached window (#1558): a thumbnail, the window's name and what came with it, and a way to take it back */
 .lv-att[hidden] { display: none; }
 .lv-att { display: flex; align-items: center; gap: var(--at-s-3); padding: 8px; border-radius: var(--at-r-lg);

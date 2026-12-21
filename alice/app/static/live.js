@@ -24,6 +24,7 @@ const ICON = {
   text: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
   monitor: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>',
   folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  command: '<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/>',
   step: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
   pause: '<path d="M9 6v12"/><path d="M15 6v12"/>',
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
@@ -55,6 +56,8 @@ const live = {
   privacy: null, privacyOpen: false,
   // the window attached to the next message (#1558): {title, app, image, text}
   attached: null,
+  // the user's own commands (#1562): [{name, description, phrases}] while the list is open, else null
+  commands: null,
 };
 
 /* ------------------------------------------------------------------ talking to ALICE */
@@ -96,6 +99,7 @@ function statusText() {
 }
 
 function cardTitle() {
+  if (live.commands) return _("Your commands");
   if (live.attached && live.phase === "idle" && !live.histOpen && !live.privacyOpen) return _("Goes with your next message");
   if (live.privacyOpen) return _("What ALICE Live sends and keeps");
   if (live.histOpen && live.phase === "idle") return _("Conversation");
@@ -157,7 +161,53 @@ function drawMenu() {
   pt.append(el("b", null, _("What ALICE Live sends and keeps")));
   pv.append(pic, pt);
   pv.addEventListener("click", () => { openMenu(false); openPrivacy(); });
-  menu.append(el("hr", "lv-menu-hr"), row, pv);
+  // #1562: the user's own commands, said or typed here
+  const cm = el("button", "lv-opt");
+  cm.type = "button";
+  cm.setAttribute("role", "menuitem");
+  const cic = el("span", "at-ic");
+  cic.innerHTML = SVG(ICON.command);
+  const ct = el("span", "lv-opt-t");
+  ct.append(el("b", null, _("Your commands")), el("small", null, _("Say one of its phrases, or pick it here")));
+  cm.append(cic, ct);
+  cm.addEventListener("click", () => { openMenu(false); openCommands(); });
+  menu.append(el("hr", "lv-menu-hr"), row, pv, cm);
+}
+
+/* ------------------------------------------------------------------ the user's own commands (#1562) */
+async function openCommands() {
+  const r = await api("/api/live/commands");
+  if (!r || r.ok === false) { showError((r && r.error) || _("could not read your commands")); return; }
+  live.commands = r.commands || [];
+  live.histOpen = live.privacyOpen = false;
+  live.cardHidden = false;
+  draw();
+}
+function drawCommands() {
+  const box = $("#cmds");
+  box.hidden = !live.commands;
+  if (!live.commands) return;
+  $("#cmdsEmpty").hidden = live.commands.length > 0;
+  const list = $("#cmdsList");
+  list.replaceChildren();
+  for (const c of live.commands) {
+    const li = el("li");
+    const b = el("button", "lv-cmd");
+    b.type = "button";
+    const top = el("span", "lv-cmd-top");
+    top.append(el("code", "lv-cmd-n", "/" + c.name), el("span", "lv-cmd-d", c.description || ""));
+    b.append(top);
+    if ((c.phrases || []).length) {
+      const says = el("span", "lv-cmd-p");
+      says.append(el("small", null, _("Say")));
+      for (const p of c.phrases) says.append(el("span", "at-chip", p));
+      b.append(says);
+    }
+    // picked here: the command goes into the field, to add words and send
+    b.addEventListener("click", () => { q.value = "/" + c.name + " "; live.commands = null; draw(); q.focus(); });
+    li.append(b);
+    list.append(li);
+  }
 }
 
 /* ------------------------------------------------------------------ attach the window in front (#1558) */
@@ -231,6 +281,7 @@ async function openPrivacy() {
   live.privacy = r;
   live.privacyOpen = true;
   live.histOpen = false;
+  live.commands = null;
   live.cardHidden = false;
   draw();
 }
@@ -336,6 +387,7 @@ function draw() {
   drawHistory();
   drawPrivacy();
   drawAttached();
+  drawCommands();
   replyEl.hidden = !live.reply;
   replyEl.classList.toggle("is-err", live.replyErr);
   if (live.reply) replyEl.innerHTML = live.replyErr ? "" : md(live.reply);
@@ -347,7 +399,7 @@ function draw() {
   chip.hidden = !n;
   chip.textContent = n === 1 ? _("1 step") : _("{n} steps", { n });
   const has = Boolean(live.taken || live.ask || live.choice || n || live.reply || live.plan || live.histOpen
-    || live.privacyOpen || live.attached);
+    || live.privacyOpen || live.attached || live.commands);
   // a question never hides: it waits on the user
   card.hidden = !has || (live.cardHidden && !live.ask && !live.choice);
   fitWindow();
@@ -401,7 +453,7 @@ async function loadHistory() {
 
 function toggleHistory(open) {
   live.histOpen = open ?? !live.histOpen;
-  if (live.histOpen) live.privacyOpen = false;
+  if (live.histOpen) { live.privacyOpen = false; live.commands = null; }
   if (live.histOpen) { live.cardHidden = false; loadHistory(); }
   draw();
 }
@@ -710,6 +762,7 @@ $("#close").addEventListener("click", () => {
 });
 $("#cardHide").addEventListener("click", () => {
   if (live.privacyOpen) { closePrivacy(); return; }
+  if (live.commands) { live.commands = null; draw(); return; }
   live.cardHidden = true; live.histOpen = false; draw();
 });
 $("#privOk").addEventListener("click", closePrivacy);

@@ -411,6 +411,8 @@ const LIVE_SCENES = {
   "menu-step": [["confirm"], ["menu"]],
   step: [["confirm"], ["user"], ["busy", true], ["tool", "t1", "Opened Mail"], ["end", "t1"],
     ["askstep", "click “Send” (reflex)"]],
+  // #1562: the user's own commands
+  commands: [["commands"]],
   // #1558: the window attached to the next message
   attached: [["attach"]],
   // #1559: what Live sends and keeps, as the first start shows it
@@ -454,7 +456,7 @@ async function liveShots() {
             : "radial-gradient(60% 80% at 20% 10%, #b9cdf0, transparent), linear-gradient(160deg, #d9e4f5, #ecd9e6 60%, #f4e1cf)";
           const { handlers: h, live: L, draw } = window.LIVE;
           Object.assign(L, { mode: "drive", phase: "idle", busy: false, taken: false, paused: false, steps: [], reply: "", replyErr: false,
-            ask: null, choice: null, plan: null, cardHidden: false, listening: false, histOpen: false, history: [], confirmEach: false, privacyOpen: false, privacy: null, attached: null,
+            ask: null, choice: null, plan: null, cardHidden: false, listening: false, histOpen: false, history: [], confirmEach: false, privacyOpen: false, privacy: null, attached: null, commands: null,
             allowed: { drive: true, guide: true, dry_run: true, background: true } });
           document.getElementById("menu").hidden = true;
           document.documentElement.style.removeProperty("--lv-level");
@@ -468,6 +470,10 @@ async function liveShots() {
             else if (k === "ask") h.permission({ id: "p1", name: "safety_gate", summary: a, seconds: 10, pill: true });
             else if (k === "askstep") h.permission({ id: "p2", name: "safety_gate", summary: a, seconds: 30, pill: true, step: true });
             else if (k === "confirm") L.confirmEach = true;
+            else if (k === "commands") L.commands = [
+              { name: "morning", description: "Start my morning", phrases: ["good morning", "günaydın rutini"] },
+              { name: "standup", description: "Write today's standup from my commits", phrases: ["standup"] },
+              { name: "review", description: "Review the changes in this project", phrases: [] }];
             else if (k === "attach") {  // a stand-in picture: a small window drawn on a canvas
               const c = document.createElement("canvas");
               c.width = 360; c.height = 240;

@@ -11,11 +11,23 @@ the project folder's .alice/commands/ (.claude/commands/ is also read, for Claud
 
 Typing `/review performans` sends the file body to ALICE as a normal message, with $ARGUMENTS replaced by
 "performans" (Turkish for "performance"); the words after the name can be in any language.
+
+A command can also be said in ALICE Live (#1562): `phrases:` in its header lists what to say for it, separated by
+commas or `|`. A request to the bar that starts with one of them (case, punctuation and extra spaces don't matter)
+runs the command, and the words after the phrase are its $ARGUMENTS:
+
+      ---
+      description: Start my morning
+      phrases: good morning, günaydın rutini
+      ---
+      Open my mail and calendar and tell me today's first three things. $ARGUMENTS
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+import unicodedata
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from alice.config import alice_home
@@ -158,6 +170,7 @@ class CustomCommand:
     description: str
     body: str
     path: Path
+    phrases: list[str] = field(default_factory=list)  # what to say for it in ALICE Live (#1562)
 
     def expand(self, args: str) -> str:
         if "$ARGUMENTS" in self.body:
@@ -168,6 +181,7 @@ class CustomCommand:
 def _parse(path: Path) -> CustomCommand:
     text = path.read_text(encoding="utf-8", errors="replace")
     desc = ""
+    phrases: list[str] = []
     if text.startswith("---"):
         end = text.find("\n---", 3)
         if end != -1:
@@ -175,11 +189,13 @@ def _parse(path: Path) -> CustomCommand:
                 k, _sep, v = line.partition(":")
                 if k.strip() == "description":
                     desc = v.strip()
+                elif k.strip() == "phrases":
+                    phrases = [p.strip().strip("\"'") for p in re.split(r"[,|]", v)]
             text = text[end + 4:]
     body = text.strip()
     if not desc:
         desc = body.splitlines()[0][:80] if body else ""
-    return CustomCommand(path.stem.lower(), desc, body, path)
+    return CustomCommand(path.stem.lower(), desc, body, path, [p for p in phrases if norm_phrase(p)][:10])
 
 
 def load_custom(cwd: Path) -> dict[str, CustomCommand]:
@@ -212,6 +228,32 @@ def expand_custom(text: str, cwd: Path) -> str | None:
     name, args = _split(text)
     cmd = load_custom(cwd).get(name.lower())
     return cmd.expand(args) if cmd else None
+
+
+def norm_phrase(text: str) -> str:
+    """Words only, lower case, one space between them: "Günaydın, rutini!" and "günaydın rutini" are the same. The
+    Turkish dotted capital İ lowers to i (not i plus a combining dot), and ı counts as i, since a capital I lowers to
+    i in Python and speech-to-text writes either: "GÜNAYDIN" matches "günaydın"."""
+    text = unicodedata.normalize("NFC", str(text or "")).replace("İ", "i")
+    words = re.findall(r"[\w']+", text.lower().replace("ı", "i"))
+    return " ".join(w.strip("'") for w in words if w.strip("'"))
+
+
+def match_phrase(text: str, cwd: Path) -> tuple[CustomCommand, str] | None:
+    """A request said to ALICE Live that starts with one of a custom command's phrases: (the command, the words after
+    the phrase). The longest matching phrase wins; a phrase only matches whole words."""
+    said = norm_phrase(text)
+    if not said:
+        return None
+    best: tuple[int, CustomCommand, str] | None = None
+    for cmd in load_custom(cwd).values():
+        for p in cmd.phrases:
+            n = norm_phrase(p)
+            if n and (said == n or said.startswith(n + " ")) and (best is None or len(n) > best[0]):
+                # the words after the phrase as they were said (their case and punctuation), not normalized
+                rest = str(text).split()[len(n.split()):]
+                best = (len(n), cmd, " ".join(rest).lstrip(",.;:!?-– ").strip())
+    return (best[1], best[2]) if best else None
 
 
 def _split(text: str) -> tuple[str, str]:

@@ -30,6 +30,11 @@ the sidebar.
   every click, key, typing, browser command or screen action waits in the card for your **Allow**. **Skip**, or no
   answer within 30 seconds, leaves that step undone and ALICE goes on another way or tells you what is left. It is kept
   for the next start. Guide and Preview never act, so they don't ask.
+- **Your commands** (in the mode menu): your own slash commands (Markdown files in `~/.alice/commands/`, see
+  [Terminal](terminal.md)), each with the phrases
+  to say for it. Add `phrases: good morning, günaydın rutini` to a command's header and saying "good morning, start
+  with mail" in the bar runs that command, with "start with mail" as its `$ARGUMENTS`. Picking one puts it in the
+  field.
 - **Attach the window** (the window button in the bar, or Ctrl+Shift+A in the bar): takes the window you were using,
   a picture of it and the text its accessibility tree reads, and shows it in the card; it goes with your next message,
   so "what is this?" needs no extra step. The × takes it back. An app you excluded from screen captures

@@ -3788,6 +3788,13 @@ class AppState:
                 return True, None
             return False, _("ALICE is running right now")
         prompt = text
+        if chat.live and not text.startswith("/"):
+            # ALICE Live (#1562): a request that starts with a custom command's phrase runs that command
+            from alice.commands import match_phrase
+
+            hit = match_phrase(text, chat.ctx.cwd)
+            if hit is not None:
+                prompt = hit[0].expand(hit[1])
         if text.startswith("/"):
             from alice.commands import builtin_prompt, expand_custom
 
@@ -4795,6 +4802,13 @@ def make_handler(state: AppState):
             if u.path == "/api/quick/pending":
                 pending, state.quick_pending = state.quick_pending, None
                 return self._json(pending or {})
+            if u.path == "/api/live/commands":  # ALICE Live: the user's own commands and what to say for them
+                from alice.commands import load_custom
+
+                cwd = state.live.ctx.cwd if state.live is not None else Path.home()
+                return self._json({"ok": True, "commands": [
+                    {"name": c.name, "description": c.description, "phrases": c.phrases}
+                    for c in sorted(load_custom(cwd).values(), key=lambda c: c.name)]})
             if u.path == "/api/live/privacy":  # ALICE Live: what it sends and keeps, and the OS permissions (#1559)
                 from alice.app import live
 
