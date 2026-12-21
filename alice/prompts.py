@@ -247,6 +247,12 @@ def build_system_prompt(cwd: Path, personality: bool = True, config: Any = None)
             body = p.read_text(encoding="utf-8", errors="replace").strip()
             if body:
                 extras.append(f"# Instructions from {p}\n{body[:6000]}")
+    # ALICE Live (#1538): how the user wants ALICE to use the computer (Settings > Computer control), their own words
+    live = ((getattr(config, "data", None) or {}).get("live") or {}) if config is not None else {}
+    how = str(live.get("instructions") or "").strip() if isinstance(live, dict) else ""
+    if how:
+        extras.append("# How the user wants you to use their computer (Settings > Computer control)\n"
+                      "Follow this whenever you use the screen, mouse or keyboard.\n" + how[:1500])
     from alice.skills import agents_note, skills_prompt
 
     sk = skills_prompt(cwd)

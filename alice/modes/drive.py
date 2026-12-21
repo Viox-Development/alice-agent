@@ -135,10 +135,27 @@ class InjectedInputTag:
                 self._until = self.clock() + self.grace
 
 
+def _frame(tint: str | None, ttl: float = 6.0) -> None:
+    """ALICE Live's light round the screen (#1538): blue while ALICE drives, green while the user has the mouse and
+    keyboard, none once she stops. Only when the HUD runs; drawing never gets in the way of the input."""
+    try:
+        from alice.hud import client, views
+
+        if not client.active:
+            return
+        if tint:
+            views.live_frame(tint, ttl)
+        else:
+            views.live_frame_clear()
+    except Exception:  # noqa: BLE001 - the frame is a picture: no HUD, no frame
+        pass
+
+
 def _abort_all() -> None:
     from alice.safety.killswitch import global_kill_switch
 
     global_kill_switch.trigger_abort("the user took over the mouse or keyboard")
+    _frame(None)
 
 
 def _let_go() -> None:
@@ -149,6 +166,7 @@ def _let_go() -> None:
         release_all_held()
     except Exception:  # noqa: BLE001 - nothing held, or no input library: nothing to lift
         pass
+    _frame("green", MAX_PAUSE + 5)  # the user's control, until ALICE goes on or gives the job back
 
 
 class UserTakeoverMonitor:
@@ -344,11 +362,14 @@ def wait_for_user(ctx: Any, m: UserTakeoverMonitor, after: float, max_pause: flo
     started = m.clock()
     while m.taken:
         if global_kill_switch.aborted or (cancel is not None and cancel.is_set()):
+            _frame(None)
             raise UserTakeover("user_takeover: the user took over and then stopped ALICE; do not go on")
         if m.idle_for() >= after:
             m.resume(_pointer(m))
+            _frame("blue")
             return
         if m.clock() - started >= max_pause:
+            _frame(None)
             raise UserTakeover(f"user_takeover: the user kept control for {int(max_pause)} s ({m.why}); stop and ask "
                                "before using the mouse or keyboard again")
         sleep(0.1)
@@ -365,6 +386,7 @@ def driving(ctx: Any, mon: UserTakeoverMonitor | None = None) -> Iterator[None]:
         return
     m = mon or monitor
     before_input(ctx, m)
+    _frame("blue")  # ALICE has the mouse and keyboard: the screen says so (ALICE Live, #1538)
     try:
         with m.tag.ours():
             yield

@@ -138,6 +138,7 @@ class GuideOverlay:
         _register_kill_switch_clear()
 
     def _show(self, kind: str, key: str, ttl: float, **fields: Any) -> dict[str, Any]:
+        fields.setdefault("tint", "aqua")  # Guide's tint in ALICE Live (#1538): the bar and the screen match
         msg = {"kind": kind, "id": PREFIX + key, "ttl": ttl, "severity": "info", **fields}
         ok = self._send(kind, ttl=ttl, id=msg["id"], severity="info", **fields)
         out = {**msg, "sent": bool(ok)}
