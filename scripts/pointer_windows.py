@@ -39,8 +39,8 @@ param($Dark, $Log)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
 [void][W.U]::SetProcessDPIAware()
-$back = if ($Dark -eq '1') { [Drawing.Color]::FromArgb(24,24,28) } else { [Drawing.Color]::White }
-$ink = if ($Dark -eq '1') { [Drawing.Color]::Gainsboro } else { [Drawing.Color]::FromArgb(30,30,30) }
+$back = if ($Dark -eq '2') { [Drawing.Color]::FromArgb(60,130,240) } elseif ($Dark -eq '1') { [Drawing.Color]::FromArgb(24,24,28) } else { [Drawing.Color]::White }
+$ink = if ($Dark -ne '0') { [Drawing.Color]::Gainsboro } else { [Drawing.Color]::FromArgb(30,30,30) }
 $f = New-Object Windows.Forms.Form
 $f.Text = 'ALICE deneme penceresi'; $f.StartPosition = 'Manual'; $f.Location = '30,30'; $f.Size = '940,680'
 $f.BackColor = $back; $f.ForeColor = $ink; $f.Font = New-Object Drawing.Font('Segoe UI', 11)
@@ -104,14 +104,14 @@ class Check:
         self.say(("ok   " if ok else "FAIL ") + line)
 
     # -------------------------------------------------------------- the pieces
-    def open_form(self, dark: bool) -> None:
+    def open_form(self, look: str) -> None:
         script = HOME / "form.ps1"
         script.write_text(FORM, encoding="utf-8-sig")
         ready = Path(f"{self.log}.ready")
         ready.unlink(missing_ok=True)
         self.log.write_text("", encoding="utf-8")
         self.form = subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-WindowStyle", "Hidden",  # noqa: S603, S607
-                                      "-File", str(script), "1" if dark else "0", str(self.log)])
+                                      "-File", str(script), {"light": "0", "dark": "1", "blue": "2"}[look], str(self.log)])
         until(ready.exists, 60, "the window did not open")
         time.sleep(1.0)
         from pywinauto import Desktop
@@ -188,12 +188,12 @@ class Check:
         time.sleep(0.3)
         clean = self.grab()
         text = self.draw({"shape": "circle", "box": self.box("Kaydet"), "text": "Buraya bas"},
-                         {"shape": "number", "box": self.box("Paylaş"), "text": "2", "color": "orange"},
-                         {"shape": "arrow", "box": self.box("Seç 3"), "color": "pink"},
-                         {"shape": "note", "box": self.box("Seç 5"), "text": "Sırayla:\n[x] Satırı seç\n[ ] Kaydet'e bas\n[ ] Paylaş", "color": "green"})
+                         {"shape": "number", "box": self.box("Paylaş"), "text": "2"},
+                         {"shape": "arrow", "box": self.box("Seç 3")},
+                         {"shape": "note", "box": self.box("Seç 5"), "text": "Sırayla:\n[x] Satırı seç\n[ ] Kaydet'e bas\n[ ] Paylaş"})
         self.expect('circle on "Kaydet"' in text and 'number on "Paylaş"' in text and 'arrow on "Seç 3"' in text,
                     f"{look}: a box that is a few pixels off lands on the button that was meant")
-        self.draw({"shape": "highlight", "box": self.box("Seç 8", 0)}, {"shape": "pen", "points": [[620, 60], [600, 90], [640, 130], [605, 170], [630, 215]], "color": "violet"})
+        self.draw({"shape": "highlight", "box": self.box("Seç 8", 0)}, {"shape": "pen", "points": [[620, 60], [600, 90], [640, 130], [605, 170], [630, 215]]})
         time.sleep(0.8)
         self.shot(f"{look}-1-drawings")
 
@@ -349,13 +349,14 @@ class Check:
 
         _dpi_aware()
         self.open_hud()
-        for dark in (False, True):
-            look = "dark" if dark else "light"
-            self.open_form(dark)
+        for look in ("light", "blue", "dark"):  # blue: her own colour can't be seen there
+            self.open_form(look)
             try:
                 self.drawings(look)
+                if look == "blue":
+                    continue
                 self.words(look)
-                if not dark:
+                if look == "light":
                     self.live()
                 else:
                     self.cost()
