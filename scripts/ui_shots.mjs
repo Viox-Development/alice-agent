@@ -14,6 +14,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { covered, layerChecks } from "./ui_layers.mjs";
 import { desktopShots } from "./ui_desktop.mjs";
+import { phoneShots } from "./ui_phone.mjs";
 
 const [url, out = "ui-shots", bundle = "", cloudBase = ""] = process.argv.slice(2);
 if (!url) { console.error("usage: node scripts/ui_shots.mjs URL [outdir]"); process.exit(2); }
@@ -695,18 +696,19 @@ async function wzLoadForShot(page) {
 }
 
 try {
-  const only = process.env.SHOTS_ONLY || "";  // "cloud", "live", "layers" or "desktop": just those pictures (a quick local run)
+  const only = process.env.SHOTS_ONLY || "";  // "cloud", "live", "layers", "desktop" or "phone": just those pictures (a quick local run)
   if (!only || only === "layers") { try { await settingsLayers(); } catch (e) { errors.push(`settings layers: ${e.message}`); } }
   if (!only || only === "layers") await layerChecks({ browser, base, token, bundle, out, errors, setTheme });
   if (!only || only === "desktop") { try { await desktopShots(browser, url, out, errors, setTheme); } catch (e) { errors.push(`desktop: ${e.message}`); } }
+  if (!only || only === "phone") { try { await phoneShots(browser, url, out, errors, setTheme); } catch (e) { errors.push(`phone: ${e.message}`); } }
   if (!only || only === "live") { try { await liveShots(); } catch (e) { errors.push(`live: ${e.message}`); } }
   if (!only) {
     try { await desktop(); } catch (e) { errors.push(`desktop: ${e.message}`); }
     try { await desktopAccountUpload(); } catch (e) { errors.push(`desktop account: ${e.message}`); }
     try { await phone(); } catch (e) { errors.push(`phone: ${e.message}`); }
   }
-  if (bundle && cloudBase && only !== "desktop") { try { await phoneCloud(); } catch (e) { errors.push(`phone cloud: ${e.message}`); } }
-  if (bundle && cloudBase && only !== "desktop") { try { await desktopCloud(); } catch (e) { errors.push(`desktop cloud: ${e.message}`); } }
+  if (bundle && cloudBase && !["desktop", "phone"].includes(only)) { try { await phoneCloud(); } catch (e) { errors.push(`phone cloud: ${e.message}`); } }
+  if (bundle && cloudBase && !["desktop", "phone"].includes(only)) { try { await desktopCloud(); } catch (e) { errors.push(`desktop cloud: ${e.message}`); } }
 } finally {
   await browser.close();
   writeFileSync(join(out, "errors.txt"), errors.join("\n") + "\n");

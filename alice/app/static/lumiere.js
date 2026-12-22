@@ -386,8 +386,8 @@ function pickFind(i) {
 
 /* ================================================================== dictation */
 const DICT = { rec: null, chunks: [] };
-async function luDictate() {
-  const mic = $("#micBtn");
+// what is said goes into the box the pressed microphone belongs to
+async function luDictate(mic, box, grown) {
   if (DICT.rec) { DICT.rec.stop(); return; }
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
@@ -409,9 +409,9 @@ async function luDictate() {
     const b64 = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.readAsDataURL(blob); });
     const r = await api("/api/transcribe", { audio: b64, mime: blob.type });
     if (!r || !r.ok || !r.text) { toast((r && r.error) || _("Couldn't make out the audio")); return; }
-    input.value = (input.value ? input.value.replace(/\s*$/, " ") : "") + r.text;
-    autosize();
-    input.focus();
+    box.value = (box.value ? box.value.replace(/\s*$/, " ") : "") + r.text;
+    grown();
+    box.focus();
   };
   rec.start();
   toast(_("Listening… press the microphone again to stop"));
@@ -515,7 +515,7 @@ function luMarkNav(sec) {
   });
   $("#findLayer").addEventListener("mousedown", (e) => { if (!e.target.closest("#findDlg")) closeFind(); });
   // The microphone: it records, the computer writes it down (/api/transcribe), the text goes into the message box.
-  $("#micBtn").addEventListener("click", luDictate);
+  $("#micBtn").addEventListener("click", () => luDictate($("#micBtn"), input, autosize));
   $("#railMore").addEventListener("click", (e) => {
     e.stopPropagation();
     openMenu($("#railMore"), (m) => {
@@ -591,7 +591,6 @@ async function loadCreated() {
   if (Array.isArray(r)) { LUM.created = r; drawCreate(); }
   return LUM.created;
 }
-function luCreatedOpen(f) { return openFile(f); }
 function luCreatedMenu(anchor, f) {
   openMenu(anchor, (m) => {
     menuItem(m, IC.expand, _("Open"), "", () => openFile(f));
@@ -604,113 +603,84 @@ function luCreatedMenu(anchor, f) {
     });
   }, "right", true);
 }
-// A thumbnail shows the file itself: a small sheet with the document's first lines, the picture, or the type's badge.
-// Read once per file version (path + time).
-LUM.thumbs = LUM.thumbs || {};
-function luThumbSheet(r) {
-  const sheet = el("div", "lu-thumb-sheet");
-  if (r.kind === "office") {
-    sheet.innerHTML = DOMPurify.sanitize(r.html || "", { ALLOWED_TAGS: ["h1", "h2", "h3", "h4", "p", "strong", "em", "ul", "li", "table", "tr", "td", "section"], ALLOWED_ATTR: [] });
-  } else if (r.kind === "markdown") {
-    sheet.replaceChildren(renderMd((r.text || "").slice(0, 1500)));
-  } else {
-    sheet.classList.add("lu-thumb-code");
-    sheet.textContent = (r.text || "").slice(0, 900);
-  }
-  return sheet;
-}
-function luTileThumb(box, f) {
-  if (!box) return;
-  const [, tint] = luFileKind(f.name);
-  const wrap = el("div", "lu-thumb");
-  box.appendChild(wrap);
-  const badge = () => {
-    const b = el("span", "lu-thumb-badge", (f.name.split(".").pop() || "").slice(0, 4).toUpperCase());
-    b.dataset.tint = tint;
-    wrap.replaceChildren(b);
-    wrap.classList.add("lu-thumb-plain");
-  };
-  if (!PREVIEWABLE.test(f.name) || /\.pdf$/i.test(f.name)) return badge();
-  const key = f.path + "|" + f.ts;
-  const fill = (r) => {
-    if (!r || !r.ok) return badge();
-    wrap.classList.remove("lu-thumb-plain");
-    if (r.kind === "image") { const i = el("img"); i.alt = ""; i.src = `data:${r.mime};base64,${r.b64}`; wrap.replaceChildren(i); return; }
-    if (r.kind === "html") return badge();
-    const b = el("span", "lu-thumb-badge lu-thumb-corner", (f.name.split(".").pop() || "").slice(0, 4).toUpperCase());
-    b.dataset.tint = tint;
-    wrap.replaceChildren(luThumbSheet(r), b);
-  };
-  if (LUM.thumbs[key]) return fill(LUM.thumbs[key]);
-  badge();
-  api("/api/file_preview?path=" + encodeURIComponent(f.path)).then((r) => {
-    if (r && r.ok && r.kind !== "image") delete r.b64;
-    LUM.thumbs[key] = r;
-    fill(r);
-  });
-}
+LUM.make = { type: "all", q: "", kind: "", all: false, key: "", fresh: false };
+const LU_MADE_FEW = 12;
 function drawCreate() {
   if (!app.classList.contains("create-max")) return;
-  const grid = $("#createGrid");
-  const rows = LUM.created || [];
-  const shown = LUM.allProjects ? rows : rows.slice(0, 12);
-  // the same tiles: leave them be (a redraw under the mouse cancels the click it is in the middle of)
-  const key = JSON.stringify([ALICE_LOCALE, !!LUM.allProjects, shown.map((f) => [f.path, f.size, f.ts])]);
-  if (key === LUM.createKey && grid.childElementCount) { if (shown.length) LUM.createFresh = false; return; }
-  LUM.createKey = key;
-  grid.dataset.empty = LUM.created ? _("Nothing here yet. The documents, pages and files ALICE makes for you show up here.") : "…";
-  grid.replaceChildren();
-  for (const f of shown) {
-    const li = el("li", "lu-file");
-    li.title = f.path;
-    const look = el("span", "lu-file-look");
-    luTileThumb(look, f);
-    const t = el("span", "lu-file-t");
-    t.append(el("b", "lu-cut", f.name), el("small", "lu-cut", [luFileKind(f.name)[0], fmtSize(f.size || 0), luAgo(f.ts)].filter(Boolean).join(" · ")));
-    const open = el("div", "lu-file-b");
-    open.setAttribute("aria-label", f.name);
-    open.append(look, t);
-    luOpens(open, () => luCreatedOpen(f));
-    const more = luIconBtn("ellipsis", _("More options for {name}", { name: f.name }), () => luCreatedMenu(more, f));
-    li.append(open, more);
-    grid.appendChild(li);
+  const grid = $("#createGrid"), m = LUM.make, all = LUM.created || [];
+  const types = prTypesIn(all);
+  if (m.type !== "all" && !types.includes(m.type)) m.type = "all";  // its last file was archived
+  const rows = prView(all, { type: m.type, q: m.q, sort: PR_VIEW.sort });
+  const shown = m.all ? rows : rows.slice(0, LU_MADE_FEW);
+  // the same cards: leave them be (a redraw under the mouse cancels the click it is in the middle of), only the times move on
+  const key = JSON.stringify([ALICE_LOCALE, !!LUM.created, m.all, m.type, m.q, PR_VIEW.sort, all.length, shown.map((f) => [f.path, f.size, f.ts])]);
+  if (key === m.key) {
+    for (const t of grid.querySelectorAll(".pr-ago")) t.textContent = luAgo(+t.dataset.ts);
+    return;
   }
-  // the first tiles of this opening grow in one after another (the files arrive after the page has opened)
-  if (LUM.createFresh && shown.length) { LUM.createFresh = false; atEnter(grid); }
-  const all = $("#createAll");
-  all.hidden = rows.length <= 12;
-  all.textContent = LUM.allProjects ? _("Show less") : _("Show all");
+  m.key = key;
+  luMadeTypes(types);
+  for (const id of ["createFind", "createSort"]) $("#" + id).hidden = !all.length;
+  const none = $("#createNone");
+  none.hidden = !!shown.length;
+  none.textContent = !LUM.created ? _("Loading") : all.length ? _("No files match.")
+    : _("Nothing here yet. The documents, pages and files ALICE makes for you show up here.");
+  grid.replaceChildren(...shown.map(luMadeCard));
+  prWatch(grid, $("#createTab"));
+  // the first cards of this opening rise in one after another (the files arrive after the page has opened)
+  if (m.fresh && shown.length) { m.fresh = false; atEnter(grid); }
+  const more = $("#createAll");
+  more.hidden = rows.length <= LU_MADE_FEW;
+  more.textContent = m.all ? _("Show less") : _("Show all");
+}
+function luMadeCard(f) {
+  const li = el("li", "lu-made-f");
+  li.title = f.path;
+  const open = el("div", "lu-made-b");
+  open.setAttribute("aria-label", f.name);
+  const t = el("span", "lu-made-t");
+  t.append(el("b", "lu-cut", f.name), prLine(f, luAgo, fmtSize));
+  open.append(prLook(f), t);
+  luOpens(open, () => openFile(f));
+  const more = luIconBtn("ellipsis", _("More options for {name}", { name: f.name }), () => luCreatedMenu(more, f));
+  li.append(open, more);
+  return li;
+}
+function luMadeTypes(types) {
+  const box = $("#createTypes"), m = LUM.make;
+  box.replaceChildren();
+  if (types.length < 2) return;  // nothing to choose between
+  for (const k of ["all", ...types]) {
+    const b = el("button", "lu-chip", k === "all" ? _("All") : prTypeLabel(k));
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(m.type === k));
+    b.addEventListener("click", () => { m.type = k; drawCreate(); box.querySelector('[aria-pressed="true"]')?.focus(); });
+    box.appendChild(b);
+  }
 }
 // A kind stands in front of the text ("Web page x"); Enter hands the request to ALICE, who makes it as a task (and
 // starts an agent team for a big one, as she does for any message).
-const LU_KINDS = {
-  doc: { label: _("Document"), icon: "file-text", tint: "blue", ask: _("Make a document") },
-  site: { label: _("Web page"), icon: "globe", tint: "orange", ask: _("Make a web page") },
-  sheet: { label: _("Spreadsheets"), icon: "table", tint: "aqua", ask: _("Make a spreadsheet") },
-  deck: { label: _("Presentation"), icon: "presentation", tint: "yellow", ask: _("Make a presentation") },
-  data: { label: _("Data"), icon: "chart-line", tint: "violet", ask: _("Make a data analysis") },
-  design: { label: _("Design"), icon: "palette", tint: "violet", ask: _("Make a design") },
-};
 function luCreateKind(kind) {
-  LUM.createKind = LU_KINDS[kind] ? kind : "";
-  const k = LU_KINDS[LUM.createKind];
-  const pill = $("#createPill");
+  const k = PR_KINDS[kind];
+  LUM.make.kind = k ? kind : "";
+  prMarkKind($("#createKinds"), LUM.make.kind);
+  const pill = $("#createPill"), ask = $("#createAsk");
   pill.hidden = !k;
-  for (const b of $$("#createKinds [data-kind]")) b.setAttribute("aria-pressed", String(b.dataset.kind === LUM.createKind));
-  if (!k) return;
-  pill.dataset.k = k.tint;
+  $("#createInput").placeholder = prExample(kind);
+  if (!k) { delete ask.dataset.tint; return; }
+  ask.dataset.tint = k.tint;
   setIcon($("#createKindIcon"), k.icon);
-  $("#createKindLabel").textContent = k.label;
+  $("#createKindLabel").textContent = k.label();
 }
 function luCreateGo() {
   const inp = $("#createInput");
   const v = inp.value.trim();
-  const k = LU_KINDS[LUM.createKind];
+  const k = PR_KINDS[LUM.make.kind];
   if (!v && !k) { inp.focus(); return; }
-  const text = k ? (v ? `${k.ask}: ${v}` : k.ask) : v;
+  const text = k ? (v ? `${k.ask()}: ${v}` : k.ask()) : v;
   inp.value = "";
-  inp.dispatchEvent(new Event("input"));
   luCreateKind("");
+  inp.dispatchEvent(new Event("input"));
   // what is asked for here starts as a task: you land on its page in Focus and follow it there
   luWorkAct("start", { text, title: text.split("\n")[0].slice(0, 80) }, _("Started as a task")).then((r) => {
     if (!r || !r.id) return;
@@ -721,30 +691,36 @@ function luCreateGo() {
   });
 }
 (() => {
-  const inp = $("#createInput");
+  const inp = $("#createInput"), m = LUM.make;
   const sync = () => {
-    inp.style.height = "auto";
-    inp.style.height = Math.min(inp.scrollHeight, 200) + "px";
-    $("#createSend").disabled = !inp.value.trim() && !LUM.createKind;
+    inp.style.height = "";
+    if (inp.scrollHeight > inp.clientHeight) inp.style.height = Math.min(inp.scrollHeight, 200) + "px";
+    $("#createSend").disabled = !inp.value.trim() && !m.kind;
   };
   inp.addEventListener("input", sync);
   inp.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); luCreateGo(); }
-    else if (e.key === "Backspace" && !inp.value && LUM.createKind) { luCreateKind(""); sync(); }
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); luCreateGo(); }
+    else if (e.key === "Backspace" && !inp.value && m.kind) { luCreateKind(""); sync(); }
   });
   $("#createSend").addEventListener("click", luCreateGo);
+  $("#createMic").addEventListener("click", () => luDictate($("#createMic"), inp, sync));
   $("#createKindX").addEventListener("click", () => { luCreateKind(""); sync(); inp.focus(); });
-  for (const [id, k] of Object.entries(LU_KINDS)) {
-    const b = el("button", "lu-kind");
-    b.type = "button";
-    b.dataset.kind = id;
-    b.dataset.k = k.tint;
-    b.setAttribute("aria-pressed", "false");
-    b.append(atIc(k.icon), el("span", "", k.label));
-    b.addEventListener("click", () => { luCreateKind(LUM.createKind === id ? "" : id); sync(); inp.focus(); });
-    $("#createKinds").appendChild(b);
-  }
-  $("#createAll").addEventListener("click", () => { LUM.allProjects = !LUM.allProjects; drawCreate(); });
+  prKindsRow($("#createKinds"), (kind) => { luCreateKind(m.kind === kind ? "" : kind); sync(); inp.focus(); });
+  luCreateKind("");
+  const q = $("#createQ"), find = $("#createFind");
+  const search = (on) => {
+    q.hidden = !on;
+    find.setAttribute("aria-expanded", String(on));
+    if (on) q.focus(); else if (m.q) { m.q = q.value = ""; drawCreate(); }
+  };
+  find.addEventListener("click", () => search(q.hidden));
+  q.addEventListener("input", () => { m.q = q.value; drawCreate(); });
+  q.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); search(false); find.focus(); } });
+  $("#createSort").addEventListener("click", () => openMenu($("#createSort"), (menu) => {
+    for (const [k, name] of [["recent", _("Recent")], ["name", _("Name")], ["size", _("Size")]])
+      menuItem(menu, "", name, "", () => { PR_VIEW.sort = k; prKeepView(); drawCreate(); }, PR_VIEW.sort === k);
+  }, "right", true));
+  $("#createAll").addEventListener("click", () => { m.all = !m.all; drawCreate(); });
 })();
 
 /* ================================================================== an open team (a project) */
@@ -2084,7 +2060,7 @@ markSection = function (sec) {  // eslint-disable-line no-func-assign
   if (now === was) return;
   if (sec === "tasks") LUM.tasksOpens = (LUM.tasksOpens || 0) + 1;
   if (sec === "chat") atEnter($("#scroller"), undefined, "fade");
-  else if (sec === "projects" && !S.proj) { LUM.createFresh = true; atEnter($("#createTab"), undefined, "fade"); }
+  else if (sec === "projects" && !S.proj) { LUM.make.fresh = true; atEnter($("#createTab"), undefined, "fade"); }
   else if (sec === "projects") atEnter($("#projectView"));
 };
 // another chat opened (or the same one rewound): its messages fade in rather than appear all at once

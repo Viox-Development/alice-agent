@@ -31,6 +31,7 @@
   --at-on-primary: #fff;
   --at-mine: #fdceba;
   --at-hers: rgba(11, 11, 11, .05);
+  --at-prism: #efebfc;
   --at-scrim: rgba(0, 0, 0, .32);
   --at-shadow: 0 1px 2px rgba(0, 0, 0, .06), 0 12px 32px -12px rgba(0, 0, 0, .18);
   --at-shadow-near: 0 1px 2px rgba(0, 0, 0, .10), 0 1px 6px rgba(0, 0, 0, .14);
@@ -131,6 +132,7 @@
   --at-card: #232323;
   --at-mine: #562412;
   --at-hers: rgba(255, 255, 255, .1);
+  --at-prism: #242031;
   --at-ghost: rgba(255, 255, 255, .06);
   --at-ghost-sel: rgba(255, 255, 255, .12);
   --at-primary: #f2f2f2;

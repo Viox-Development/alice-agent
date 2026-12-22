@@ -20,14 +20,16 @@ const FILES = [["Cold start.md", 3600], ["December expenses.csv", 120], ["Test t
 const scene = (id, title, tint) => ({ id, title, cwd: "", updated: now - 500, channel: { tint, purpose: "What we are building and why" } });
 const SESSIONS = [scene("k1", "Portfolio site", "mineral"), scene("k2", "Flight notes", "cornflower"), scene("k3", "House budget", "cactus"),
   { id: "s1", title: "Fix the failing date test", cwd: "/home/ada/dates", updated: now - 2280 }, { id: "s2", title: "Plan the week", cwd: "/home/ada", updated: now - 90000 }];
-const HISTORY = [{ type: "user", text: "test_dates.py fails, can you fix it?" }, { type: "assistant", text: "Let me run the tests first to see what fails." },
+export const HISTORY = [{ type: "user", text: "test_dates.py fails, can you fix it?" }, { type: "assistant", text: "Let me run the tests first to see what fails." },
   { type: "tool", name: "run_command", summary: "pytest -q test_dates.py", is_error: true, text: "2 failed" }, { type: "tool", name: "read_file", summary: "dates.py", text: "ok" },
   { type: "tool", name: "edit_file", summary: "dates.py", text: "ok" }, { type: "tool", name: "run_command", summary: "pytest -q test_dates.py", text: "2 passed" },
   { type: "assistant", text: "Fixed. `days_between` counted only the days in between, now it counts both ends.\n\n| | Before | After |\n|---|---|---|\n| Same day | 0 | 1 |\n| Jan 1 to Jan 7 | 6 | 7 |\n\n```python\nreturn (end - start).days + 1\n```\n\nBoth tests pass." },
   { type: "user", text: "great, now fit the site to a phone too" }];
-const TEXT = { "Cold start.md": "# Cold start\n\n1. Battery: ON\n2. APU: ON, wait for the green light\n3. Right engine: CRANK\n4. At 10% throttle: IDLE", "December expenses.csv": "Groceries,6420\nPower,1180\nInternet,649\nTravel,1350" };
+const TEXT = { "Cold start.md": "# Cold start\n\n1. Battery: ON\n2. APU: ON, wait for the green light\n3. Right engine: CRANK\n4. At 10% throttle: IDLE", "December expenses.csv": "Groceries,6420\nPower,1180\nInternet,649\nTravel,1350",
+  "portfolio.html": "<body style='margin:0;font:18px/1.5 sans-serif;color:#222'><header style='padding:48px 40px;background:#fff3ea'><h1 style='margin:0 0 8px;font-size:44px'>Hi, I'm Ada.</h1><p>I build games and small tools. My latest work is below, all of it open.</p></header><main style='padding:32px 40px'><h2>Latest work</h2><p>A cockpit panel, a date library and a cat that types.</p></main></body>",
+  "Test times.html": "<body style='margin:0;padding:36px;font:18px sans-serif'><h1>Test times, seconds</h1><div style='display:flex;align-items:end;gap:18px;height:330px'>" + [92, 80, 84, 55, 41, 34].map((h) => `<i style='flex:1;height:${h}%;background:#9a7cff;border-radius:8px 8px 0 0'></i>`).join("") + "</div></body>" };
 
-async function feed(page) {
+export async function feed(page) {
   await page.route("**/api/**", (r) => {
     const p = new URL(r.request().url());
     const send = (json) => r.fulfill({ json });
@@ -38,7 +40,7 @@ async function feed(page) {
       if (p.pathname.endsWith("/api/history")) return send(HISTORY);
       if (p.pathname.endsWith("/api/file_preview")) {
         const n = (p.searchParams.get("path") || "").split("/").pop();
-        return send(TEXT[n] ? { ok: true, kind: n.endsWith(".md") ? "markdown" : "text", text: TEXT[n] } : { ok: false });
+        return send(TEXT[n] ? { ok: true, kind: n.endsWith(".md") ? "markdown" : n.endsWith(".html") ? "html" : "text", text: TEXT[n] } : { ok: false });
       }
     }
     // a made-up chat can't be opened by the server: it answers with its own state and the made-up conversation
@@ -48,6 +50,16 @@ async function feed(page) {
     }
     return r.continue();
   });
+}
+
+// text wider than its box, where nothing cuts it on purpose
+export async function wider(page, name, notes) {
+  const wide = await page.evaluate(() => [...document.querySelectorAll("#app *, #findDlg *, #menu *, #dialog *, #root *, #sheet *")].filter((n) => {
+    if (n.scrollWidth <= n.clientWidth + 1 || !n.clientWidth) return false;
+    const c = getComputedStyle(n);
+    return c.display !== "inline" && c.textOverflow !== "ellipsis" && !["auto", "scroll"].includes(c.overflowX) && !n.closest("svg, .pr-look");
+  }).slice(0, 6).map((n) => `${n.id || n.className || n.tagName} ${n.scrollWidth}>${n.clientWidth}`));
+  if (wide.length) appendFileSync(notes, `${name}: wider than its box: ${wide.join(" | ")}\n`);
 }
 
 export async function desktopShots(browser, url, out, errors, setTheme) {
@@ -75,6 +87,8 @@ export async function desktopShots(browser, url, out, errors, setTheme) {
     ["focus", async () => { await sec("tasks"); }],
     ["focus-task", async () => { await click('#tpList .lu-job-b >> nth=3'); }],
     ["prism", async () => { await sec("projects"); }],
+    ["prism-kind", async () => { await click('#createKinds [data-kind="sheet"]'); await page.fill("#createInput", "December's invoices, added up by type, with a total under each one and a small chart of the months next to it"); }],
+    ["prism-find", async () => { await page.fill("#createInput", ""); await click("#createKindX"); await click("#createFind"); await page.fill("#createQ", "t"); }, async () => { await click("#createFind"); }],
     ["memory", async () => { await sec("kasa"); }],
     ["narrow", async () => { await page.setViewportSize({ width: 860, height: 700 }); await sec("chat"); }],
     ["narrow-pane", async () => { await click("#tasksBtn"); }],
@@ -92,12 +106,7 @@ export async function desktopShots(browser, url, out, errors, setTheme) {
         await go();
         await page.waitForTimeout(500);
         await page.screenshot({ path: join(out, `desk-${name}-${t}.jpg`), type: "jpeg", quality: 82 });
-        const wide = await page.evaluate(() => [...document.querySelectorAll("#app *, #findDlg *, #menu *, #dialog *")].filter((n) => {
-          if (n.scrollWidth <= n.clientWidth + 1 || !n.clientWidth) return false;
-          const c = getComputedStyle(n);
-          return c.display !== "inline" && c.textOverflow !== "ellipsis" && !["auto", "scroll"].includes(c.overflowX) && !n.closest("svg, .lu-thumb");
-        }).slice(0, 6).map((n) => `${n.id || n.className || n.tagName} ${n.scrollWidth}>${n.clientWidth}`));
-        if (wide.length) appendFileSync(join(out, "notes.txt"), `desk-${name}-${t}: wider than its box: ${wide.join(" | ")}\n`);
+        await wider(page, `desk-${name}-${t}`, join(out, "notes.txt"));
         if (after) await after();
       } catch (e) { errors.push(`desktop ${name} ${t}: ${String(e.message).split("\n")[0]}`); await close(); }
     }

@@ -17,6 +17,7 @@
 <style>@layer base; @import url("/static/app.css") layer(base);</style>
 <link rel="stylesheet" href="/static/atelier.css">
 <link rel="stylesheet" href="/static/parts.css">
+<link rel="stylesheet" href="/static/prism.css">
 <link rel="stylesheet" href="/static/lumiere.css">
 <link rel="stylesheet" href="/static/settings.css">
 <link rel="stylesheet" href="/static/kasa.css">
@@ -32,6 +33,7 @@
 <script defer src="/static/tasks.js"></script>
 <script defer src="/static/pane.js"></script>
 <script defer src="/static/parts.js"></script>
+<script defer src="/static/prism.js"></script>
 <script defer src="/static/wizard.js"></script>
 <script defer src="/static/buddy.js"></script>
 <script defer src="/static/procs.js"></script>
@@ -225,15 +227,26 @@
     <!-- ============================================================ Prism -->
     <section id="createTab" class="lu-prism" aria-labelledby="createTitle" hidden>
       <div class="lu-prism-in">
-        <h1 id="createTitle" data-i18n>Prism</h1>
-        <div class="lu-ask">
-          <span id="createPill" class="lu-ask-kind" hidden><i id="createKindIcon"></i><span id="createKindLabel"></span><button type="button" id="createKindX" title="Remove the kind" aria-label="Remove the kind" data-i18n-attr="title aria-label"><i data-ic="x"></i></button></span>
-          <textarea id="createInput" rows="1" enterkeyhint="send" data-1p-ignore placeholder="Describe what to create" aria-label="Describe what to create" data-i18n-attr="placeholder aria-label"></textarea>
-          <button type="button" id="createSend" class="lu-go" title="Send" aria-label="Send" data-i18n-attr="title aria-label" disabled><i data-ic="arrow-up"></i></button>
+        <div class="pr-open">
+          <h1 id="createTitle" data-i18n>What shall ALICE make?</h1>
+          <div class="pr-ask" id="createAsk">
+            <span id="createPill" class="pr-pill" hidden><i id="createKindIcon"></i><span id="createKindLabel"></span><button type="button" id="createKindX" title="Remove the kind" aria-label="Remove the kind" data-i18n-attr="title aria-label"><i data-ic="x"></i></button></span>
+            <textarea id="createInput" rows="1" enterkeyhint="send" data-1p-ignore aria-labelledby="createTitle"></textarea>
+            <button type="button" id="createMic" class="lu-ib" title="Voice" aria-label="Voice" data-i18n-attr="title aria-label"><i data-ic="mic"></i></button>
+            <button type="button" id="createSend" class="lu-go" title="Make it" aria-label="Make it" data-i18n-attr="title aria-label" disabled><i data-ic="arrow-up"></i></button>
+          </div>
+          <div id="createKinds" class="pr-kinds" role="group" aria-label="Start from a kind" data-i18n-attr="aria-label"></div>
         </div>
-        <div id="createKinds" class="lu-kinds" role="group" aria-label="Create something new" data-i18n-attr="aria-label"></div>
-        <header class="lu-made-head"><h2 data-i18n>Recent</h2><button type="button" id="createAll" class="lu-more" data-i18n hidden>Show all</button></header>
+        <header class="lu-made-head">
+          <h2 data-i18n>Your latest files</h2>
+          <div id="createTypes" class="lu-made-types" role="group" aria-label="Which files" data-i18n-attr="aria-label"></div>
+          <input id="createQ" class="lu-made-q" type="search" placeholder="Search by name" aria-label="Search the files" data-i18n-attr="placeholder aria-label" hidden>
+          <button type="button" id="createFind" class="lu-ib" aria-expanded="false" aria-controls="createQ" title="Search the files" aria-label="Search the files" data-i18n-attr="title aria-label"><i data-ic="search"></i></button>
+          <button type="button" id="createSort" class="lu-ib" aria-haspopup="menu" title="Sort by" aria-label="Sort by" data-i18n-attr="title aria-label"><i data-ic="arrow-down-up"></i></button>
+        </header>
         <ul id="createGrid" class="lu-made"></ul>
+        <p id="createNone" class="lu-made-none" role="status" hidden></p>
+        <button type="button" id="createAll" class="lu-more lu-made-all" hidden></button>
       </div>
     </section>
   </div>

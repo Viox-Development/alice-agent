@@ -12,13 +12,14 @@ on:
       - "scripts/ui_shots*"
       - "scripts/ui_layers.mjs"
       - "scripts/ui_desktop.mjs"
+      - "scripts/ui_phone.mjs"
       - "scripts/bundle_phone_ui.py"
       - "alice/locales/**"
       - ".github/workflows/ui-shots.yml"
   workflow_dispatch:
     inputs:
       only:
-        description: 'Only one group of pictures: "desktop", "layers", "live" or "cloud" (empty: all)'
+        description: 'Only one group of pictures: "desktop", "phone", "layers", "live" or "cloud" (empty: all)'
         default: ""
       lang:
         description: 'Interface language ("en", "tr")'
@@ -58,7 +59,7 @@ jobs:
           SHOTS_ONLY: ${{ inputs.only }}
         run: |
           mkdir -p /tmp/shots-tool && cd /tmp/shots-tool && npm init -y >/dev/null && npm i --no-audit --no-fund playwright-core@1.50
-          cp "$GITHUB_WORKSPACE/scripts/ui_shots.mjs" "$GITHUB_WORKSPACE/scripts/ui_layers.mjs" "$GITHUB_WORKSPACE/scripts/ui_desktop.mjs" /tmp/shots-tool/
+          cp "$GITHUB_WORKSPACE/scripts/ui_shots.mjs" "$GITHUB_WORKSPACE/scripts/ui_layers.mjs" "$GITHUB_WORKSPACE/scripts/ui_desktop.mjs" "$GITHUB_WORKSPACE/scripts/ui_phone.mjs" /tmp/shots-tool/
           node /tmp/shots-tool/ui_shots.mjs "$(head -1 "$GITHUB_WORKSPACE/url.txt")" "$GITHUB_WORKSPACE/ui-shots" "$(sed -n 2p "$GITHUB_WORKSPACE/url.txt")" "$(sed -n 3p "$GITHUB_WORKSPACE/url.txt")"
       - if: always()
         run: cp server.log ui-shots/ 2>/dev/null || true

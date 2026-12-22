@@ -1261,15 +1261,16 @@ function renameSession(s) {
 /* Three ways: the phone's speech recognition in the Android app (live text), the browser microphone on a secure connection,
    and when neither is there, the phone's voice recorder (a file), transcribed on the computer (/api/transcribe). */
 let voice = null;
-function voiceSheet() {
-  if (!NATIVE && !(navigator.mediaDevices && window.isSecureContext && window.MediaRecorder)) { $("#audioPick").click(); return; }
-  voice = { text: "", partial: "", t0: Date.now(), timer: null, rec: null, chunks: [], stream: null };
+// put(text): where what was said goes; without it, into the chat and off
+function voiceSheet(put) {
+  if (!NATIVE && !(navigator.mediaDevices && window.isSecureContext && window.MediaRecorder)) { audioInto = put; $("#audioPick").click(); return; }
+  voice = { put, text: "", partial: "", t0: Date.now(), timer: null, rec: null, chunks: [], stream: null };
   let wave, heard, info, root;
   openSheet((c) => {
     root = el("div", "voice");
     const top = el("div", "row");
     info = el("span", "", _("Listening · 0:00"));
-    top.append(info, el("span", "", _("Sends when you stop talking")));
+    top.append(info, el("span", "", put ? _("Goes into the box when you stop talking") : _("Sends when you stop talking")));
     wave = el("div", "wave");
     for (let i = 0; i < 18; i++) wave.appendChild(el("i"));
     heard = el("div", "heard", "");
@@ -1340,7 +1341,7 @@ async function stopVoice(sendIt) {
     try { if (sendIt) NATIVE.stopListening(); else NATIVE.cancelListening(); } catch (e) { /* yok */ }
     const text = (v.text + " " + v.partial).trim();
     closeSheet();
-    if (sendIt && text) putAndSend(text);
+    if (sendIt && text) (v.put || putAndSend)(text);
     return;
   }
   if (v.rec) {
@@ -1351,19 +1352,20 @@ async function stopVoice(sendIt) {
   }
   closeSheet();
   if (!sendIt || !v.chunks.length) return;
-  transcribeAndSend(new Blob(v.chunks, { type: v.rec.mimeType || "audio/webm" }));
+  transcribeAndSend(new Blob(v.chunks, { type: v.rec.mimeType || "audio/webm" }), v.put);
 }
+let audioInto = null;
 $("#audioPick").addEventListener("change", (e) => {
   const f = e.target.files && e.target.files[0];
   e.target.value = "";
-  if (f) transcribeAndSend(f);
+  if (f) transcribeAndSend(f, audioInto);
 });
-async function transcribeAndSend(blob) {
+async function transcribeAndSend(blob, put) {
   toast(_("Transcribing…"));
   const b64 = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.readAsDataURL(blob); });
   const r = await api("/api/transcribe", { audio: b64, mime: blob.type || "audio/webm" });
   if (!r || !r.ok || !r.text) return toast((r && r.error) || _("Couldn't make out the audio"));
-  putAndSend(r.text);
+  (put || putAndSend)(r.text);
 }
 function putAndSend(text) {
   const ta = $("#q");
