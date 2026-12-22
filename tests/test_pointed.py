@@ -49,6 +49,7 @@ def test_a_little_beside_it_the_one_named_is_clicked_and_not_its_neighbour(scree
 
 def test_a_name_in_another_language_does_not_stop_it_and_is_told(screen):
     screen.things = [("Black", "Button", (-520, 230, -460, 260))]
+    screen.reflex(goal='"Siyah" rengini seç', at=[500, 500])  # looked at first (test_live_tells_the_truth.py)
     text = screen.reflex(goal='"Siyah" rengini seç', at=[500, 500])
     assert screen.clicks() == [(-500, 250)] and "'Black' (Button)" in text and CLICK_DONE not in text and not deeds.failed(text)
 

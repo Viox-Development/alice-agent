@@ -69,8 +69,10 @@ light or dark look chosen in ALICE's settings.
   - **"Ben dur diyene kadar devam et":** she goes on, step after step, until you say "dur" or press Stop. A sentence of hers,
     a pause or a broken connection doesn't end it, and neither does the step limit. It ends by itself only when she says
     twice why she can't go on, or after an hour without a word from you. "Devam et" takes up one that ended.
-  - **She says it when it is so:** she points at what she sees and clicks there, in under a second, and looks whether the screen
-    changed. "Yaptım" without a step behind it goes back to her before you see it, and if she can't do it she says so.
+  - **She says it when it is so:** she points at what she sees and clicks there, in under a second. She says beforehand what
+    should be there afterwards, and judges by that. When it isn't clear whether a step worked, she looks before she does
+    anything again, and where something else than what you named lies under her point, she looks closer before she clicks.
+    "Yaptım" without a step behind it goes back to her before you see it, and if she can't do it she says so.
   - What you attach (a window, selected text, a part of the screen) goes to the live model too, with the microphone open as
     well: attach, then ask "bu ne?". A text of more than 8,000 characters is read by the chat model.
   - The screen goes to Google, up to one picture a second (the service's limit, so she doesn't see motion), only when

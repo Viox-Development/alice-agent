@@ -7,6 +7,8 @@ while there are any:
 - on Windows the control under a drawing is found by UI Automation. The drawing takes the control's own box, so a model's
   box that is a few pixels off still ends up on the button, and it moves along with the control. A control that is scrolled
   away, closed or covered takes its drawing with it;
+- when the model says what the thing is called, the control that lies there must have that name. If it has another one, the
+  thing with the name is looked for (alice/tools/named.py): the tab next door is as good a fit for a box as the right one;
 - where there is no such control (a picture, a game, a canvas) the drawing moves with its window, and is taken off when what
   is under it changes. A place that never rests (a video) is left alone: there only the window and the time count;
 - drawings made together stay together: a note or an arrow's tail in an empty place goes where the control goes.
@@ -28,6 +30,7 @@ Rect = tuple[float, float, float, float]  # left, top, right, bottom in pixels o
 
 EVERY = 0.08  # s between two looks
 SNAP_WAIT = 0.35  # s: a program whose controls can't be read in this time gets the box as it was given
+NAME_WAIT = 1.5  # s: the same while a thing is looked for by its name. Later than at once is better than at the wrong thing
 FIT = 0.38  # how much of the given box and the control's box must be shared for the control to be the thing meant
 HIDDEN = 2  # looks in a row after it moved: the control is no longer to be seen where it says it is
 COVERED = 3  # looks in a row: a tooltip that flashes by covers nothing
@@ -53,8 +56,13 @@ class Mark:
     until: float
     group: int = 0
     snap: bool = True  # is there a thing under it? A note stands in an empty place
+    want: str = ""  # what the thing is called, as the model reads it
+    screen: Rect | None = None  # the monitor the model was shown
     control: Any = None
     name: str = ""
+    sure: bool = False  # it has the name that was given
+    far: list[tuple[str, Rect]] = field(default_factory=list)  # not there, but these have the name
+    drawn: Rect | None = None  # where it was drawn, until the next look: the control may have been found after that
     at: Rect | None = None  # the control's box, or the window's
     window: int = 0
     patch: Any = None
@@ -70,6 +78,7 @@ class Eyes:
     """How the desktop is asked; tests put their own here. Each may return None: it can't be known on this computer."""
 
     control: Callable[[Rect], tuple[Any, str, Rect] | None] = lambda r: None  # the control that fits a box
+    named: Callable[[Rect, str, Rect | None], Any] = lambda r, n, s: None  # alice.tools.named.Found: what has this name
     box: Callable[[Any], Rect | None] = lambda c: None  # where it is now; None = gone or scrolled away
     there: Callable[[Any, Rect], bool] = lambda c, r: True  # is the control what is to be seen in the middle of this box?
     window: Callable[[float, float], int] = lambda x, y: 0  # the window seen at a point
@@ -114,7 +123,7 @@ class Follower:
             if not self._running:
                 self._running = True
                 threading.Thread(target=self._run, daemon=True, name="alice-ink").start()
-        ask.done.wait(SNAP_WAIT)
+        ask.done.wait(NAME_WAIT if any(m.want for m in marks) else SNAP_WAIT)
         return marks
 
     def forget(self, keys: list[str] | None = None) -> None:
@@ -163,12 +172,31 @@ class Follower:
         cx, cy = (m.rect[0] + m.rect[2]) / 2, (m.rect[1] + m.rect[3]) / 2
         m.window = self.eyes.window(cx, cy)
         got = self.eyes.control(m.rect) if m.snap else None
+        if m.want:
+            got = self._by_name(m, got)
         if got is not None:
             m.control, m.name, m.at = got
             m.rect = m.at
             return
         m.at = self.eyes.window_box(m.window) if m.window else None
         m.patch = self.eyes.patch(m.rect)
+
+    def _by_name(self, m: Mark, got: tuple[Any, str, Rect] | None) -> tuple[Any, str, Rect] | None:
+        """The control with the name the model gave; `got`, what lies at its box, when no other has it."""
+        from alice.tools.named import called
+
+        if got is not None and called(m.want, got[1]):
+            m.sure = True
+            return got
+        found = self.eyes.named(m.rect, m.want, m.screen)
+        if found is None:
+            return got
+        one = found.near or (found.far[0] if len(found.far) == 1 else None)
+        if one is not None:
+            m.sure = True
+            return one.el, one.name[:80], one.rect
+        m.far = [(t.name[:80], t.rect) for t in found.far]
+        return got
 
     # -------------------------------------------------------------- one look at all of them
     def look(self) -> None:
@@ -180,6 +208,12 @@ class Follower:
         led = {m.group for m in marks if m.control is not None and m.group}
         moves: dict[int, tuple[float, float]] = {}
         gone: list[Mark] = []
+        for m in marks:
+            if m.drawn is not None:  # found only after it was drawn: it goes there now
+                by = tuple((m.rect[i] + m.rect[i + 2] - m.drawn[i] - m.drawn[i + 2]) / 2 for i in (0, 1))
+                m.drawn = None
+                if m.control is not None and max(map(abs, by)) >= 1:
+                    self._send({"kind": "move", "id": m.key, "dx": by[0], "dy": by[1]})
         for m in marks:
             if m.control is not None:
                 by = self._control_moved(m)
@@ -314,7 +348,7 @@ class _Windows:
         self.point: Any = None
 
     def eyes(self) -> Eyes:
-        return Eyes(self.control, self.box, self.there, self.window, self.window_box, _patch, self.begin)
+        return Eyes(self.control, self.named, self.box, self.there, self.window, self.window_box, _patch, self.begin)
 
     def begin(self) -> None:
         try:
@@ -356,6 +390,11 @@ class _Windows:
         if best is None:
             return None
         return best[1], str(best[1].CurrentName or "")[:80], best[2]
+
+    def named(self, rect: Rect, name: str, screen: Rect | None) -> Any:
+        from alice.tools.named import Search
+
+        return None if self.uia is None or screen is None else Search(self.uia, self.window)(rect, name, screen)
 
     def box(self, el: Any) -> Rect | None:
         try:

@@ -8,6 +8,7 @@ on:
     paths:
       - "alice/tools/hands.py"
       - "alice/tools/pointed.py"
+      - "alice/tools/named.py"
       - "alice/tools/computer.py"
       - "alice/reflex/play.py"
       - "alice/reflex/agent.py"
