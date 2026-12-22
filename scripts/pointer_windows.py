@@ -374,6 +374,54 @@ class Check:
         ALICE.wipe()
         time.sleep(0.4)
 
+    def written(self, look: str) -> None:
+        """A note, a label and Guide's sentence are written letter by letter; with Windows' animations off they are there."""
+        import ctypes
+
+        import pyautogui
+        from PIL import Image
+
+        from alice.hud import client
+        from alice.hud.companion import ALICE
+
+        def film(name: str) -> list[Any]:
+            seen, t0 = [], time.monotonic()
+            self.draw({"shape": "circle", "box": self.box("Kaydet"), "text": "Buraya basınca dosyan kaydolur"},
+                      {"shape": "note", "box": self.box("Seç 5"), "text": "Nasıl kaydedilir\n1. Dosya menüsünü aç\n2. Farklı kaydet'e bas\n[x] Klasörü seç\n- Adını yaz: Şığ, İnce, Güz"})
+            client.show("label", id="guide:label", ttl=9, text="Önce Kaydet düğmesine bas, sonra klasörü seç ve adını yaz", icon="cursor",
+                        severity="info", label_size="normal", label_bg="light", tint="aqua")
+            while time.monotonic() - t0 < 2.4:
+                seen.append(self.grab().convert("RGB"))
+            some = [seen[round(i * (len(seen) - 1) / 8)] for i in range(9)]
+            w, h = some[0].width // 2, some[0].height // 2
+            sheet = Image.new("RGB", (w * 3, h * 3))
+            for i, p in enumerate(some):
+                sheet.paste(p.resize((w, h)), (i % 3 * w, i // 3 * h))
+            sheet.save(self.out / f"{look}-9-{name}.png")
+            return seen
+
+        pyautogui.moveTo(300, 560)
+        time.sleep(0.3)
+        clean = self.grab()
+        user32 = ctypes.windll.user32
+        user32.SystemParametersInfoW(0x1043, 0, ctypes.c_void_p(1), 0)  # SPI_SETCLIENTAREAANIMATION: a server has them off
+        time.sleep(1.2)
+        seen = film("written")
+        last = seen[-1]
+        ways = [self.differs(p, last) for p in seen]
+        self.expect(sum(a > b + 20 for a, b in zip(ways, ways[1:])) >= 3 and self.differs(clean, last) > 3000,
+                    f"{look}: the words come one after the other ({len(seen)} pictures, still missing in each: {ways[:12]})")
+        ALICE.wipe()
+        time.sleep(0.6)
+        self.expect(self.differs(clean, self.grab(), (30, 30, 960, 120)) < 400, f"{look}: wiped, nothing written is left")
+        user32.SystemParametersInfoW(0x1043, 0, ctypes.c_void_p(0), 0)
+        time.sleep(1.2)
+        seen = film("animations-off")
+        ALICE.wipe()
+        user32.SystemParametersInfoW(0x1043, 0, ctypes.c_void_p(1), 0)
+        time.sleep(1.2)
+        self.say(f"     animations off, still missing in each picture: {[self.differs(p, seen[-1]) for p in seen][:12]}")
+
     def live(self) -> None:
         """The live bar's session with a service that only greets: its words come out beside the pointer."""
         import pyautogui
@@ -556,6 +604,7 @@ class Check:
                 if look == "blue":
                     continue
                 self.words(look)
+                self.written(look)
                 if look == "light":
                     self.live()
                 else:

@@ -729,6 +729,8 @@ class Island:
         self.minimals = ents[1:1 + self.MINIMALS]
         lay = island_layout(self.current or self.prev, self.k)
         self.w.target, self.h.target, self.r.target = lay.w, lay.h, lay.r
+        if self.current is not None and self.current.wrap and self.shown < 0.01:
+            self.w.settle(), self.h.settle(), self.r.settle()  # opening for a sentence: the hand would run into its edge
         return self.current is not None or self.shown > 0.01
 
     def frame(self, now: float) -> tuple[Image.Image, bool]:
