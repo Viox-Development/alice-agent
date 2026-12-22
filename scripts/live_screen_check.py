@@ -85,7 +85,7 @@ def spoken(text: str) -> bytes:
     """The sentence as 24 kHz PCM."""
     from alice.voice.tts import EdgeTTS
 
-    return EdgeTTS().synth(text).resample(24000).pcm
+    return EdgeTTS().synth(text).resample(16000).pcm
 
 
 def run(model: str, how: str, pcm: bytes = b"", connect: Any = None) -> dict[str, Any]:
@@ -186,7 +186,7 @@ def main() -> int:
     ways = ["typed", "spoken", "quiet"] if a.how == "all" else [a.how]
     pcm = b""
     if "spoken" in ways:
-        pcm = Audio.from_wav(Path(a.wav).read_bytes()).resample(24000).pcm if a.wav else spoken(ASK)
+        pcm = Audio.from_wav(Path(a.wav).read_bytes()).resample(16000).pcm if a.wav else spoken(ASK)
     before, rows = live_usage.today(), []
     print(f"{len(models) * len(ways) * a.times} sessions: {', '.join(models)}")
     for model in models:

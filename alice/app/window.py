@@ -185,6 +185,57 @@ def page_zoom(win: Any, factor: float) -> bool:
     return False
 
 
+def _origin(url: str) -> str:
+    from urllib.parse import urlsplit
+
+    u = urlsplit(url)
+    return f"{u.scheme}://{u.netloc}".lower()
+
+
+def microphone_answer(asked: str, page: str) -> bool:
+    """May this address have the microphone in ALICE's own window? Only the page the window was opened for, on this
+    computer; anything else that got into the window may not."""
+    own = _origin(page)
+    return own.startswith("http://127.0.0.1:") and _origin(asked) == own
+
+
+def allow_microphone(win: Any, page: Callable[[], str]) -> bool:
+    """Windows: WebView2 asked "http://127.0.0.1:… wants to use your microphone" each time a window was opened, as its
+    profile is a new one every time. The user already said yes by pressing the microphone in ALICE's own window, so ALICE
+    answers for them: yes to `page()` (the address the window shows), no to every other address. Windows' own microphone
+    setting still counts. Nothing is saved in the browser."""
+    if sys.platform != "win32":
+        return False
+
+    def asked(_sender: Any, args: Any) -> None:
+        from Microsoft.Web.WebView2.Core import CoreWebView2PermissionKind as Kind  # type: ignore
+        from Microsoft.Web.WebView2.Core import CoreWebView2PermissionState as State  # type: ignore
+
+        if args.PermissionKind != Kind.Microphone:
+            return
+        try:
+            args.SavesInProfile = False
+        except Exception:  # noqa: BLE001 - an older WebView2 saves nothing here anyway
+            pass
+        args.State = State.Allow if microphone_answer(str(args.Uri), page()) else State.Deny
+
+    def ready(sender: Any, args: Any) -> None:
+        if args.IsSuccess:
+            sender.CoreWebView2.PermissionRequested += asked
+
+    def hook() -> None:  # the window exists, its page isn't loaded yet
+        wv = getattr(getattr(getattr(win, "native", None), "browser", None), "webview", None)
+        if wv is not None and hasattr(wv, "CoreWebView2InitializationCompleted"):
+            wv.CoreWebView2InitializationCompleted += ready
+
+    try:
+        win.events.before_show += hook
+    except Exception:  # noqa: BLE001 - an older pywebview: the browser asks, as before
+        log.warning("the window will ask for the microphone each time", exc_info=True)
+        return False
+    return True
+
+
 class WindowPage:
     """What the page may ask of its window (window.pywebview.api)."""
 
@@ -366,8 +417,15 @@ def open_window(url: str, title: str = "ALICE", prefer: str = "auto",
                                         background_color="#16161a", minimized=quiet, js_api=page, **place)
             page._window = win
             tracker.attach(win)
+            shown = {"url": url}  # follows the core to its new address
+            allow_microphone(win, lambda: shown["url"])
+
+            def load(new: str) -> None:
+                shown["url"] = new
+                win.load_url(new)
+
             if watch is not None:
-                _watch(watch, win.destroy, win.load_url)
+                _watch(watch, win.destroy, load)
             kwargs = {"icon": str(icon)} if icon.exists() else {}
             try:
                 try:

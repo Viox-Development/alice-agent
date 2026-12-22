@@ -1,0 +1,197 @@
+"""The ALICE Live bar's microphone in the page: what counts as a voice, and that a microphone without sound is said and
+given back."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+STATIC = Path(__file__).resolve().parents[1] / "alice" / "app" / "static"
+JS = (STATIC / "live.js").read_text(encoding="utf-8")
+pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+
+# A browser with one microphone whose loudness the test sets (`sound(t)`, t in ms), on a clock the test moves.
+HEAD = """
+let now = 0, sound = () => 0, frames = [], tracks = 0, opened = [], shown = [];
+const sent = [];
+globalThis.performance = { now: () => now };
+const requestAnimationFrame = (f) => { frames.push(f); return frames.length; }, cancelAnimationFrame = () => { frames = []; };
+const root = { style: { setProperty() {}, removeProperty() {} } };
+const live = { phase: "idle", listening: false, busy: false, autoStop: 1.2, early: 0, stream: false, one: false, ear: false, steps: [], reply: "", note: "",
+  hears: { state: "", said: "" }, micNote: null, partial: "" };
+const _ = (t, v) => (v ? t.replace(/\\{(\\w+)\\}/g, (m, k) => String(v[k])) : t);
+const draw = () => {}, giveBack = () => {}, showError = (t) => shown.push(t), note = (t) => { live.note = t; };
+const send = (text) => sent.push(text);
+let transcript = "aşağı kaydır", voiceStart = { ok: true, live: false }, voiceEnd = { ok: true, done: true }, posts = [];
+async function api(path, body) {
+  posts.push([path, body]);
+  if (path === "/api/transcribe") return { ok: true, text: transcript };
+  if (path === "/api/live/voice/start") return voiceStart;
+  if (path === "/api/live/voice/end") return voiceEnd;
+  return { ok: true };
+}
+const track = () => ({ label: "Headset (1532:0555)", stop: () => { tracks -= 1; } });
+Object.defineProperty(globalThis, "navigator", { value: { mediaDevices: { getUserMedia: async (want) => {
+  opened.push(want.audio); tracks += 1;
+  if (globalThis.refuse) { tracks -= 1; const e = new Error("no"); e.name = "NotAllowedError"; throw e; }
+  const t = track();
+  return { getTracks: () => [t], getAudioTracks: () => [t] };
+} } } });
+class AudioContext {
+  constructor(o) {
+    this.sampleRate = (o && o.sampleRate) || 48000;
+    this.audioWorklet = { addModule: async (url) => { if (globalThis.noWorklet) throw new Error("no " + url); } };
+    this.state = "running"; this.destination = {};
+  }
+  createAnalyser() { return { fftSize: 0, getFloatTimeDomainData: (b) => b.fill(sound(now)) }; }
+  createMediaStreamSource(mediaStream) { return { mediaStream, connect() {} }; }
+  createScriptProcessor() { return { connect() {} }; }
+  close() { this.state = "closed"; }
+}
+class AudioWorkletNode {  // the test says when a piece comes: pieces(n, loudest)
+  constructor(ctx) {
+    nodes.push(this);
+    this.port = { postMessage: () => setImmediate(() => this.port.onmessage({ data: { end: true } })) };
+  }
+}
+const nodes = [], pieces = async (n, loudest) => {
+  for (let i = 0; i < n; i++) { now += 64; nodes[nodes.length - 1].port.onmessage({ data: { pcm: new Int16Array(1024).fill(7).buffer, loudest } }); }
+  await settle();
+};
+class MediaRecorder {
+  constructor() { this.state = "inactive"; this.mimeType = "audio/webm"; }
+  start() { this.state = "recording"; }
+  stop() { this.state = "inactive"; if (this.ondataavailable) this.ondataavailable({ data: new Blob(["x".repeat(5000)]) }); if (this.onstop) return this.onstop(); }
+}
+class FileReader { readAsDataURL() { this.result = "data:x;base64,eA=="; setTimeout(() => this.onload(), 0); } }
+const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r)); await new Promise((r) => setTimeout(r, 5)); };
+async function run(ms) { for (const end = now + ms; now < end;) { now += 16; const f = frames; frames = []; f.forEach((x) => x()); if (now % 160 < 16) await settle(); } await settle(); }
+"""
+
+
+def page(tmp_path, script):
+    code = JS[JS.index("let rec = null, chunks = []"):JS.index("/* ------------------------------------------------------------------ controls and keys")]
+    f = tmp_path / "mic.js"
+    f.write_text(HEAD + code + "\n(async () => {\n" + script + "\nprocess.exit(0);\n})();", encoding="utf-8")
+    res = subprocess.run(["node", str(f)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert res.returncode == 0, res.stderr
+    return json.loads(res.stdout.strip().splitlines()[-1])
+
+
+def test_one_press_and_a_quiet_voice_are_enough(tmp_path):
+    """The voice stays under the old fixed level (0.15) all the time."""
+    got = page(tmp_path, """
+      sound = (t) => (t > 1000 && t < 2500 ? 0.05 : 0.002);
+      await startRec(true); await settle(); await run(2400);
+      const during = [live.listening, tracks];
+      await run(2500);
+      console.log(JSON.stringify({ during, after: [live.listening, tracks], sent }));""")
+    assert got == {"during": [True, 1], "after": [False, 0], "sent": ["aşağı kaydır"]}
+
+
+def test_steady_noise_is_not_a_voice(tmp_path):
+    got = page(tmp_path, """
+      sound = (t) => (t > 3000 && t < 4000 ? 0.4 : 0.06);
+      await startRec(true); await settle(); await run(2900);
+      const before = voiceTimes.heard;
+      await run(3500);
+      console.log(JSON.stringify({ before, sent, listening: live.listening }));""")
+    assert got == {"before": 0, "sent": ["aşağı kaydır"], "listening": False}
+
+
+def test_a_microphone_without_sound_is_tried_plain_then_named_and_given_back(tmp_path):
+    got = page(tmp_path, """
+      await startRec(true); await settle(); await run(1700); await settle();
+      const plain = opened.map((a) => a.echoCancellation);
+      await run(4500);
+      const said = live.micNote && live.micNote.title;
+      await run(9000);
+      console.log(JSON.stringify({ plain, said, tracks, listening: live.listening, sent,
+        transcribed: posts.filter((p) => p[0] === "/api/transcribe").length }));""")
+    assert got == {"plain": [True, False], "said": "No sound from Headset", "tracks": 0, "listening": False, "sent": [], "transcribed": 0}
+
+
+def test_silence_that_whisper_makes_words_of_sends_nothing_and_is_said(tmp_path):
+    got = page(tmp_path, """
+      transcript = ""; sound = (t) => (t < 600 ? 0.3 : 0.01);
+      await startRec(true); await settle(); await run(4000);
+      console.log(JSON.stringify({ sent, said: live.micNote.title, phase: live.phase, tracks }));""")
+    assert got == {"sent": [], "said": "I made out no words", "phase": "idle", "tracks": 0}
+
+
+OPEN = """live.one = true; voiceStart = { ok: true, live: true, open: true, id: "e1" };
+  const mics = () => posts.filter((p) => p[0].endsWith("/mic")).reduce((n, p) => n + Buffer.from(p[1].pcm, "base64").length, 0);
+"""
+
+
+def test_with_the_live_model_on_there_is_one_way_for_the_sound(tmp_path):
+    """No recording on the side, no speech-to-text, the browser's own settings as in Google's example, and what is said while
+    the server answers is not lost."""
+    got = page(tmp_path, OPEN + """
+      let go; const real = api; const first = new Promise((r) => { go = r; });
+      const slow = voiceStart; voiceStart = first.then(() => slow);
+      const opening1 = startRec(true); await settle();
+      await pieces(5, 0.4);
+      const early = [live.listening, live.ear, mics()];
+      go(); await opening1; await settle();
+      await pieces(5, 0.4);
+      heardBy({ ear_id: "e1", hears: "hearing", said: "ayarları" });
+      const during = [live.ear, live.listening, tracks, mics(), live.hears.said, opened];
+      closeOne(); await settle();
+      const start = posts.find((p) => p[0].endsWith("/start"))[1];
+      console.log(JSON.stringify({ early, during, start, after: [live.ear, live.listening, tracks, live.phase],
+        recorded: typeof rec === "object" && rec !== null, sent,
+        paths: [...new Set(posts.map((p) => p[0]))].filter((p) => /transcribe|partial|pause/.test(p)) }));""")
+    assert got["early"] == [True, False, 0] and got["during"] == [True, True, 1, 20480, "ayarları", [True]]
+    assert got["start"] == {"one": True, "open": True, "mic": "Headset", "rate": 16000}
+    assert got["after"] == [False, False, 0, "idle"] and not got["recorded"] and got["paths"] == [] and got["sent"] == []
+
+
+@pytest.mark.parametrize("start, why", [
+    ({"ok": True, "live": False, "why": "There is no Gemini API key."}, "There is no Gemini API key."),
+    ({"ok": False, "error": "HTTP 500"}, "HTTP 500")])
+def test_when_gemini_cannot_listen_the_microphone_is_given_back_and_the_bar_says_why(tmp_path, start, why):
+    got = page(tmp_path, OPEN + f"voiceStart = {json.dumps(start)};" + """
+      await startRec(true); await settle();
+      console.log(JSON.stringify({ title: live.micNote.title, text: live.micNote.text, state: [live.ear, live.listening, tracks, sent.length],
+        stt: posts.filter((p) => p[0] === "/api/transcribe").length }));""")
+    assert got == {"title": "Gemini Live can't hear you now", "text": why, "state": [False, False, 0, 0], "stt": 0}
+
+
+def test_a_held_key_sends_what_was_said_when_it_is_let_go(tmp_path):
+    got = page(tmp_path, OPEN + """
+      voiceStart = { ok: true, live: true, id: "t1" }; voiceEnd = { ok: true, live: true, text: "sesi kıs", first: "k" };
+      await startRec(); await settle(); await pieces(12, 0.4);
+      stopRec(); await settle(); await settle();
+      console.log(JSON.stringify({ sent, after: [live.listening, tracks], bytes: mics() }));""")
+    assert got == {"sent": ["sesi kıs"], "after": [False, 0], "bytes": 12 * 2048}
+
+
+def test_a_silent_microphone_is_tried_plain_at_its_own_rate_and_then_named(tmp_path):
+    got = page(tmp_path, OPEN + """
+      await startRec(true); await settle(); await pieces(30, 0); await settle();
+      const rates = posts.filter((p) => p[0].endsWith("/start")).map((p) => p[1].rate);
+      await pieces(80, 0);
+      console.log(JSON.stringify({ rates, plain: opened.map((a) => (a === true ? true : a.echoCancellation)), said: live.micNote.title, tracks }));""")
+    assert got == {"rates": [16000, 48000], "plain": [True, False], "said": "No sound from Headset", "tracks": 1}
+
+
+def test_an_error_never_leaves_the_microphone_open(tmp_path):
+    got = page(tmp_path, """
+      globalThis.refuse = true;
+      await startRec(true); await settle();
+      const refused = shown.length; globalThis.refuse = false;
+      const Rec = MediaRecorder.prototype.start; MediaRecorder.prototype.start = () => { throw new Error("busy"); };
+      await startRec(true); await settle();
+      const left = tracks; MediaRecorder.prototype.start = Rec;
+      await startRec(true); await settle();
+      const again = live.listening; dropRec(); await settle();
+      live.one = true; globalThis.noWorklet = true;  // the way of the one live model
+      const before = shown.length;
+      await startRec(true); await settle();
+      console.log(JSON.stringify({ refused, left, again, one: [shown.length - before, tracks, live.listening] }));""")
+    assert got == {"refused": 1, "left": 0, "again": True, "one": [1, 0, False]}

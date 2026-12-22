@@ -8,9 +8,10 @@ Open it with **Ctrl+Alt+Space** (whatever program you are in), or the pointer bu
 the sidebar.
 
 - **The field:** type what ALICE should do and press Enter, or press the microphone (or hold Ctrl+Space) and speak.
-  By default ALICE listens until you let go of Ctrl+Space or press the microphone again. With **Stop listening after
-  a pause** (Settings → ALICE → Computer control, `[live] auto_stop`: 0.8, 1.2 or 2 seconds) she stops by herself once
-  you have spoken and then been quiet that long, so one press of the microphone is enough. Your words change that wait:
+  One press of the microphone is enough: ALICE stops by herself once you have spoken and then been quiet for a moment
+  (**Stop listening after a pause**, Settings → ALICE → Computer control, `[live] auto_stop`: 0.8, 1.2 or 2 seconds; 1.2
+  by default). The button is red for as long as the microphone is on. When no sound comes from it, the bar names the
+  microphone it listens to, and when no words were understood it says so instead of sending something. Your words change that wait:
   after a whole plain command ("aşağı kaydır", "Spotify'ı aç") she stops as soon as she knows the words, and after half
   a sentence ("Spotify'ı aç ve", "Chrome'da") she waits one second longer. While you hold a key, only letting go
   ends it. Without the live voice model the early look at your words uses speech-to-text on this computer; a cloud one
@@ -37,8 +38,12 @@ the sidebar.
   when you have finished.
 - **One live model does it all** (`[live] one_model`, off by default; Settings → ALICE → Computer control): with a Gemini
   API key, one Google Gemini Live model hears you, watches the screen and clicks, in one stream, instead of recognition,
-  routing, screen reading and clicking one after the other. It serves "Hey Alice" and this bar in **Drive**; Guide,
-  Preview, Background and typed requests stay as they are.
+  routing, screen reading and clicking one after the other. It serves "Hey Alice" and this bar in every mode, spoken and
+  typed; the model you chose for the chat is only asked for the jobs it hands over.
+  - Your voice goes straight to it: 16 kHz sound, as Google's own example sends it, with no filter in between. Nothing is
+    transcribed on the side and nobody else gets the sound. The bar shows what is understood while you speak ("I hear you…",
+    then your words). When Gemini can't be reached or is at its limit, the microphone closes and the bar says why.
+    "Hey Alice" still finds her name on your computer first, and says it aloud when Gemini can't answer.
   - **"Hey Alice" and the bar are one** (`[live] one_alice`, off by default, the line under it in Settings; it turns the one
     live model on as well). Two ways to call the same ALICE, in one conversation: "now the other one" said by voice can be
     about what the bar did, and the other way round.
@@ -48,16 +53,15 @@ the sidebar.
       and waits for your "evet". What can't be undone is not done on a spoken yes: she says what she was about to do.
     - One at a time: a request to the bar ends the voice conversation, with what it did already known; "Hey Alice" while the
       bar works gives your words to that job, and she tells its end aloud.
-    - What you say by voice is kept in Live's conversation, until you start it over with the pen button. If Gemini can't be
-      reached, the usual voice answers and knows the same conversation. Phone calls stay as they are. It needs the app to run
+    - What you say by voice is kept in Live's conversation, until you start it over with the pen button. Phone calls stay as they are. It needs the app to run
       in the core, as it does unless `[app] in_core = false`.
   - One press of the microphone keeps it open (a ring round the button) until you press it again. Talk whenever you want,
     also while ALICE works: she sends no input while you speak, goes on with the new wish, and "dur" or "stop" ends the
-    job. Holding Ctrl+Space or the talk key still sends one request, or a correction to the job that runs. With an
-    enrolled voice only yours counts. Ten minutes without a word close the microphone.
+    job. Holding Ctrl+Space or the talk key still sends one request, or a correction to the job that runs. A
+    minute without a word closes the microphone, and the bar says so.
   - The screen goes to Google, up to one picture a second (the service's limit, so she doesn't see motion), only when
-    something changed, and right after each step. After 15 seconds of quiet neither sound nor pictures go out until you
-    speak. Apps in `[safety] never_capture_apps` are black in them. On a free key Google may use what it gets to improve
+    something changed, and right after each step. After 15 seconds of quiet no more pictures go out until you
+    speak; the sound goes on while the microphone is open. Apps in `[safety] never_capture_apps` are black in them. On a free key Google may use what it gets to improve
     its products. The panel **What ALICE Live sends and keeps** says all this once more after you turn it on.
   - Small text and icons: the pictures are smaller than your screen, so when it can't read something it asks for a sharp
     close-up of that part (`look`). A close-up clicks nothing.
@@ -84,17 +88,16 @@ the sidebar.
     say meanwhile is sent afterwards. Google doesn't say whether this counts as one of a free key's daily sessions.
   - ALICE's hands wait as soon as you begin to speak (0.15 s), before your words are known. The bar answers in writing, so
     there is no voice to stop; "dur" ends the work.
-  - The open microphone filters out what your computer plays, where the browser can ("echo cancellation" for all sound). A
-    call or a video on other speakers can still be heard as speech; enrol your voice and only yours counts.
-  - When the Gemini balance is empty or your spend cap is reached, no model of that key answers. ALICE then goes the old way
-    at once, says so, and tries the key again every ten minutes.
+  - The open microphone also hears a call or a video on your speakers. The model is told to act only on what you say to it.
+  - When the Gemini balance is empty or your spend cap is reached, no model of that key answers. ALICE says so.
+  - Every time the microphone closes, one line in `~/.alice/voice.log` says which microphone it was, how loud the sound
+    got, how much of it was sent and to which model, and why it closed. Never what you said.
   - Settings shows what it used today and about what that costs with a paid key (a free key pays nothing). Each answer reads
     everything the session still remembers, and Google bills it so; the session therefore forgets old pictures early, and
     nothing is sent while nobody talks. The numbers stay in `~/.alice/voice/live-usage.jsonl`, without words.
   - Work that is not about the screen (files, mail, code, long answers) goes to the chat model.
-  - The safety gate, "Ask before each step", Esc twice, Stop and taking the mouse work as always. If the live model can't
-    be reached, drops or hits a limit, the request goes the way it goes without it, and a step already made is never
-    made twice. Off means off from your next request on, for both, without a restart.
+  - The safety gate, "Ask before each step", Esc twice, Stop and taking the mouse work as always. If the live model
+    drops in the middle, a step already made is never made twice. Off means off from your next request on, for both, without a restart.
   - `alice voice latency` shows both ways side by side ("one live model").
 - **Plain commands at once:** "aşağı kaydır", "biraz daha", "geri dön", "sonraki sekme", "sesi kıs", "Spotify'ı açar
   mısın", "videoyu durdur", "enter'a bas" and the like, typed or spoken, English or Turkish, run in **Drive** without

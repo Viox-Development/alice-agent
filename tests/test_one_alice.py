@@ -20,7 +20,7 @@ from alice.voice import floor, one_alice, one_model
 from alice.voice.audio import Audio
 from alice.voice.one_model import OneModelSession, OneModelSwitch
 from tests.conftest import FakeProvider, make_config
-from tests.test_one_model import Out, Service, agent, asks, calls, here, idle, picture, reflexes, says, until  # noqa: F401
+from tests.test_one_model import Out, Service, agent, asks, calls, heard, here, idle, picture, reflexes, says, until  # noqa: F401
 from tests.test_voice_assistant_paths import make
 
 FIRST = '"Mavi" videosuna tıkla'
@@ -219,9 +219,18 @@ def test_hey_alice_during_the_bars_job_joins_it_and_the_end_is_told_aloud(both, 
         return "İkinci videoyu açtım. Ses açık. Başka bir şey var mı?"
 
     both.provider.script = answer
+
+    def on(m, w):
+        if asks(m):
+            w.say(calls("hand_over", request="bir video bul"))
+        elif "activityEnd" in m.get("realtimeInput", {}):
+            w.say(heard("Hey Alice, ikincisini aç"), calls("reflex", goal="ikinci", target="desktop"))
+
+    services = []
+    monkeypatch.setattr(one_model.ScreenSession, "_open", lambda s: (services.append(Service(on)), setattr(s, "model", "m"), services[-1])[2])
     assert both.st.send("bir video bul", sid=sess.LIVE_SID)[0]
-    until(lambda: chat.busy)
-    both.va.stt = NS(transcribe=lambda audio: "Hey Alice, ikincisini aç")
+    until(lambda: chat.busy and chat.agent.pilot is None and services)  # the chat model has it
+    both.va.stt = NS(transcribe=lambda audio: pytest.fail("speech-to-text was asked"))
     both.va._live_q = queue.Queue()
     both.va._handle_job(Audio(b"\1\0" * 16000, 16000))
     assert both.va._live_q is None and not both.mind.ran

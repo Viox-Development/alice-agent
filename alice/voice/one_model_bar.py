@@ -13,8 +13,11 @@ It listens in one of two ways:
   works counts at once (#1582). While they speak she sends no input. If they want something else, the step that is running
   ends and the same turn goes on with the new one; "dur" or "stop" ends the job without asking a model.
 
-An open microphone hears more than the user. `Ear` lets only speech through, and only the user's own once their voice is
-enrolled. After some quiet it sends nothing, neither sound nor pictures, until they speak again.
+`Ear` passes on all of the open microphone's sound, from the press on; the service alone decides what is speech. The filters
+in front of it (speech detection, the voiceprint) used to throw the user's own words away without a sign. The speech
+detection on this computer now only helps: it lets ALICE's hands wait early and stops the pictures while nobody talks. There
+is no second way for the sound: when no live model can be used the microphone is closed and the bar says why. What it hears
+and what becomes of it is shown in the bar (`tell`) and counted in voice.log (`Ear.facts`, never the words).
 """
 
 from __future__ import annotations
@@ -35,7 +38,7 @@ from alice.voice.live import LiveError, declarations
 from alice.voice.live_command import HAND_OVER, Decision, NothingHeard, _call
 from alice.voice.kept_line import shut
 from alice.voice.one_alice import recent
-from alice.voice.one_model import MARK, ONE_MODEL_PROMPT, TOOLS, ScreenSession, enabled, finished, rest_after, stop_words
+from alice.voice.one_model import MARK, ONE_MODEL_PROMPT, TOOLS, ScreenSession, enabled, finished, stop_words
 
 BAR_PROMPT = """
 # The bar
@@ -48,6 +51,17 @@ Give the request to `hand_over` when it is not about the screen or a tool you ha
 text to write, or anything you are not sure about. It is not a failure, ALICE's main model does it with every tool she has.
 {on_screen}
 """
+MODES_PROMPT = """
+# How you may use the computer
+The bar is in one of four modes, and the tools refuse what a mode doesn't allow. You begin in Drive; a note tells you when
+the user has chosen another one.
+- Drive: click and type for them with `reflex`.
+- Guide: never act. Show them where: `guide` with action=circle or point and a short label on the thing you see, or
+  action=steps when there are several steps, and say in one short sentence what to do.
+- Preview: call `reflex` as in Drive. Nothing runs: the steps are shown as a plan, and the user decides.
+- Background: never the mouse or the screen in front. `browser` for sites, `ui_act` for apps.
+"""
+MODE_NAMES = {"drive": "Drive", "guide": "Guide", "dry_run": "Preview", "background": "Background"}
 OPEN_PROMPT = """The microphone stays open, so you also hear what is not meant for you: other people, a call, a video. Act only on
 what the user says to you. For anything else stay silent and call nothing.
 """
@@ -90,6 +104,7 @@ class BarSession(ScreenSession):
         self.on_stop: Callable[[], None] = lambda: None  # "dur"
         # Open microphone, while no turn of its own runs: the user speaks. True: ALICE is at work on a typed request.
         self.on_speech: Callable[[], bool] = lambda: False
+        self.on_heard: Callable[[str], None] = lambda text: None  # the service understood these words
         self.in_turn = False
         self.leaving = False
         self.lost = ""  # why the connection is no longer usable
@@ -108,6 +123,8 @@ class BarSession(ScreenSession):
         self._stream: Any = None
         self._ending: threading.Timer | None = None
         self._closed = False
+        self.typed = False  # the turn begins with something typed: connected when it is asked for its first step
+        self._mode = "drive"  # what the service knows of the bar's mode
 
     # ------------------------------------------------------------------ setup
     def _setup(self, model: str, extras: bool = False) -> dict[str, Any]:
@@ -115,16 +132,16 @@ class BarSession(ScreenSession):
 
         voice = self.cfg.data.get("voice", {})
         have = getattr(self.agent, "tools", None) or {}
-        tools = declarations([have[n].spec() for n in TOOLS if n in have] + [HAND_OVER])
+        tools = declarations([have[n].spec() for n in (*TOOLS, "guide") if n in have] + [HAND_OVER])
         for t in tools:  # their default goes on without the result; here the next step depends on it
             t["behavior"] = "NON_BLOCKING" if t["name"] == "hand_over" else "BLOCKING"
         rule = on_screen.RULE.replace("`on_screen`", "`reflex`").replace("hand it to `think`", "`hand_over` it")
-        system = (self.agent.messages[0]["content"] + "\n" + ONE_MODEL_PROMPT + (BAR_PROMPT + (OPEN_PROMPT if self.open_mic else ""))
+        system = (self.agent.messages[0]["content"] + "\n" + ONE_MODEL_PROMPT + MODES_PROMPT + (BAR_PROMPT + (OPEN_PROMPT if self.open_mic else ""))
                   .replace("{on_screen}", rule).replace("{language}", speech_language_name(voice.get("language", "auto"))))
         before = self._recent()
         if before:
             system += "\n# Before this (read \"it\", \"the other one\" in its light)\n" + before
-        hearing = ({"startOfSpeechSensitivity": "START_SENSITIVITY_LOW", "prefixPaddingMs": 200,  # "dur" is short
+        hearing = ({"startOfSpeechSensitivity": "START_SENSITIVITY_HIGH", "prefixPaddingMs": 200,  # a quiet voice, "dur"
                     "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH", "silenceDurationMs": self.silence_ms}
                    if self.open_mic else {"disabled": True})  # the key says when they are done: no guess from silence
         return {"setup": self._shape({
@@ -147,14 +164,26 @@ class BarSession(ScreenSession):
         wire = self._watch(self._again() or self._open(), self._saw, self._ended)
         wire.keep = self._park if self.line is not None else None
         global_kill_switch.register_callback(self._kill)
+        self._tell_mode()
         threading.Thread(target=self._read, daemon=True, name="alice-live-bar-in").start()
+
+    def _tell_mode(self) -> None:
+        """The user chose another mode in the bar: said before what they say next."""
+        from alice.modes.policy import current_mode
+
+        mode = current_mode(getattr(self.agent, "ctx", None))
+        if mode == self._mode or self.wire is None:
+            return
+        self._mode = mode
+        self.wire.ws.send(json.dumps({"clientContent": {"turns": [{"role": "user", "parts": [
+            {"text": f"[A note, not the user: the bar is in {MODE_NAMES.get(mode, mode)} mode now]"}]}], "turnComplete": False}}))
 
     def _again(self) -> Any:
         """The connection of the last use, told what was said since."""
         row = self.line.take(lambda r: r.model == MARK + live_models.models(self.cfg)[0]) if self.line is not None else None
         if row is None:
             return None
-        self.model = row.model
+        self.model, self._mode = row.model, row.facts.get("mode", "drive")
         before = self._recent()
         if before and len(self.agent.messages) != row.facts["said"]:
             try:
@@ -170,7 +199,8 @@ class BarSession(ScreenSession):
     def _park(self, wire: Any) -> bool:
         if self.lost or self.killed or not enabled(self.cfg) or not wire.quiet():
             return False
-        self.line.put(wire.ws, self.model, owed=wire.owed, calls=list(wire.calls.items()), said=len(self.agent.messages))
+        self.line.put(wire.ws, self.model, owed=wire.owed, calls=list(wire.calls.items()), said=len(self.agent.messages),
+                      mode=self._mode)
         return True
 
     def look(self) -> None:
@@ -247,6 +277,7 @@ class BarSession(ScreenSession):
                 late.heard += heard
             else:
                 now.heard += heard
+                self.on_heard(now.heard)
                 if self.in_turn:
                     self.hold(self.HOLD)
                     self._end_soon()
@@ -371,9 +402,11 @@ class BarSession(ScreenSession):
         return " ".join((step.heard or str(args.get("request") or args.get("goal") or "")).split())
 
     # ------------------------------------------------------------------ listening
-    def hear(self, pcm: bytes) -> None:
-        """16 kHz PCM16 of the user's voice."""
-        if self.open_mic and any(pcm):
+    def hear(self, pcm: bytes, speech: bool = True) -> None:
+        """16 kHz PCM16 from the microphone. `speech`: somebody seems to be speaking in it."""
+        if self.open_mic and speech and any(pcm):
+            if self.wire is not None and not (self.in_turn or self.wire.owed):  # a message of its own would cut an answer off
+                self._tell_mode()
             self._speaking()
         self.sound += pcm
         del self.sound[:-20 * 32000]
@@ -393,7 +426,7 @@ class BarSession(ScreenSession):
                     raise LiveError(self.lost or "closed") from None
                 continue
             spoke = spoke or any(pcm)
-            self.hear(Audio(pcm, 24000).resample(16000).pcm)
+            self.hear(pcm)
         if stop.is_set():
             raise LiveError("stopped")
         self._send({"realtimeInput": {"activityEnd": {}}})
@@ -402,7 +435,7 @@ class BarSession(ScreenSession):
         return time.monotonic()
 
     def decide(self, frames: "queue.Queue[bytes]", ended: threading.Event, stop: threading.Event) -> Decision:
-        """Pass `frames` (24 kHz PCM16) on until `ended` is set and return the first step. The session stays open as the
+        """Pass `frames` (16 kHz PCM16) on until `ended` is set and return the first step. The session stays open as the
         decision's `pilot` when there is more to do; otherwise it is closed. Raises LiveError."""
         try:
             self.connect()
@@ -500,6 +533,8 @@ class BarSession(ScreenSession):
         if not enabled(self.cfg):
             raise LiveError("turned off")
         t0 = time.monotonic()
+        if self.typed and self.wire is None:
+            self.connect()
         tail: list[dict[str, Any]] = []
         for m in reversed(messages):  # what came since the model's last step
             if m.get("role") == "assistant":
@@ -542,7 +577,7 @@ class BarSession(ScreenSession):
                     self._show(last)
                     shots = [] if rows else last.get("parts", [])
                 if notes:
-                    text = "\n\n".join(notes) + ("" if rows else "\n\nGo on with what the user wants, if anything is left.")
+                    text = "\n\n".join(notes) + ("" if rows or not calls else "\n\nGo on with what the user wants, if anything is left.")
                     self._send({"clientContent": {"turns": [{"role": "user", "parts": [{"text": text}, *shots]}],
                                                   "turnComplete": not rows}})
                 if rows:
@@ -570,39 +605,48 @@ def _text(m: dict[str, Any]) -> str:
 
 
 class Ear:
-    """The bar's open microphone, from one press to the next.
+    """The bar's open microphone, from one press to the next. All of its sound goes to the service.
 
-    `make()` gives a session that is not connected yet, `old_way(pcm)` takes one utterance (16 kHz) to speech-to-text and
-    the chat model: that is where the user's words go while the live model can't be used, so the microphone stays useful."""
+    `make()` gives a session that is not connected yet."""
 
-    SLEEP = 15.0  # s without speech or work before nothing more is sent, sound or picture
-    STEADY = 30.0  # s: a connection that lived this long and ended is opened again at once
-    AWAY = 600.0  # s without speech before the microphone is closed too
+    SLEEP = 15.0  # s without speech or work before no more pictures are sent
+    AWAY = 60.0  # s without speech or work before the microphone is closed
+    REPLY = 7.0  # s after the user's last word in which an answer or a step is expected
+    TRIES = 3  # connections that end or don't open, one after the other, before it gives up
+    STEADY = 30.0  # s: one that lived this long doesn't count as such a failure
     GONE = 4.0  # s without sound from the page: the bar was closed
     FRAME = 960  # bytes: 30 ms at 16 kHz
     PIECE = 3200  # bytes sent at a time: 100 ms
+    KEEP = 20 * 32000  # bytes said while a connection opens
     BEGAN = 1.0  # s that her hands wait once speech has begun, said again while it goes on
 
-    def __init__(self, make: Callable[[], BarSession], old_way: Callable[[bytes], None], on_close: Callable[[str], None],
-                 gate: Any, log: Callable[[str], None] = lambda s: None, on: Callable[[], bool] = lambda: True):
+    def __init__(self, make: Callable[[], BarSession], on_close: Callable[[str], None], gate: Any,
+                 log: Callable[[str], None] = lambda s: None, on: Callable[[], bool] = lambda: True,
+                 tell: Callable[..., None] = lambda state, **more: None):
+        self._make, self._on_close, self.gate, self.log = make, on_close, gate, log
         self._on = on  # still turned on in Settings
-        self._make, self._old_way, self._on_close, self.gate, self.log = make, old_way, on_close, gate, log
+        # What the bar shows: "hearing" (with the words understood so far), "listening", "unheard" (speech, but no words
+        # came back), "unanswered" (words, but no answer)
+        self._tell, self._told = tell, "listening"
         self.session: BarSession | None = None
         self.closed = threading.Event()
-        self._q: queue.Queue[bytes] = queue.Queue(maxsize=600)
-        self._wait = bytearray()  # said while the connection opens
+        self._q: queue.Queue[tuple[bytes, int]] = queue.Queue(maxsize=600)
+        self._wait = bytearray()  # not sent yet
         self._opening = False
-        self._said = bytearray()  # one utterance for the old way
-        self._quiet = 0
-        self._rest_until = self._since = 0.0
+        self._failures = 0
+        self._since = 0.0  # when the connection opened
         self._spoke = time.monotonic()
+        self._due = 0.0  # when an answer to what was said is overdue; 0 = nothing was said
+        self._words = ""  # what the service understood last
+        self.facts = {"open": self._spoke, "sound": 0.0, "loudest": 0.0, "speech": 0.0, "odds": 0.0, "sent": 0.0, "letters": 0.0}
+        self._open()  # at the press: the first word must not wait for anything here to notice it
         threading.Thread(target=self._run, daemon=True, name="alice-live-ear").start()
 
-    def feed(self, pcm: bytes) -> bool:
+    def feed(self, pcm: bytes, rate: int = 16000) -> bool:
         if self.closed.is_set():
             return False
         try:
-            self._q.put_nowait(pcm)
+            self._q.put_nowait((pcm, rate))
         except queue.Full:
             self.close("the sound piled up")
             return False
@@ -612,17 +656,44 @@ class Ear:
         if self.closed.is_set():
             return
         self.closed.set()
-        if self.session is not None:
-            self.session.close()
-        self.log("live bar: microphone closed" + (f" ({why})" if why else ""))
+        s, f = self.session, self.facts
+        if s is not None:
+            s.close()
+        # Every link of the chain, without a word of what was said: the next "it doesn't hear me" is answered by this line.
+        self.log(f"live bar: microphone closed ({why or 'pressed again'}): open {time.monotonic() - f['open']:.1f} s, sound "
+                 f"{f['sound']:.1f} s, loudest {f['loudest']:.3f}, speech {f['speech']:.1f} s (odds {f['odds']:.2f}, "
+                 f"{type(getattr(self.gate, 'vad', self.gate)).__name__}), sent {f['sent']:.1f} s to "
+                 f"{getattr(s, 'model', '') or 'nobody'}, {f['letters']:.0f} letters understood")
         self._on_close(why)
+
+    # ------------------------------------------------------------------ what the bar is told
+    def _say(self, state: str, **more: Any) -> None:
+        if state != self._told or more:
+            self._told = state
+            self._tell(state, **more)
+
+    def understood(self, text: str) -> None:
+        """The service made out words: a surer sign that somebody spoke than anything measured here."""
+        self.facts["letters"] = max(self.facts["letters"], len(text))
+        self._spoke = time.monotonic()
+        self._due, self._words = self._spoke + self.REPLY, text
+        s = self.session
+        if s is not None and s.asleep:
+            s.asleep = False
+            s.look()
+        self._say("hearing", text=text.strip()[-200:])
+
+    def answered(self) -> None:
+        """A step or a sentence came for what was said."""
+        self._due, self._words = 0.0, ""
+        self._say("listening")
 
     # ------------------------------------------------------------------ the sound
     def _run(self) -> None:
         rest, last = b"", time.monotonic()
         while not self.closed.is_set():
             try:
-                pcm = self._q.get(timeout=0.25)
+                pcm, rate = self._q.get(timeout=0.25)
             except queue.Empty:
                 if time.monotonic() - last > self.GONE:
                     self.close("the bar is gone")
@@ -632,141 +703,136 @@ class Ear:
             if not self._on():
                 self.close("turned off")
                 return
+            self.facts["sound"] += len(pcm) / 2 / rate
+            self.facts["loudest"] = max(self.facts["loudest"], loudest(pcm))
+            raw = pcm if rate == 16000 else Audio(pcm, rate).resample(16000).pcm
             try:
-                rest += Audio(pcm, 24000).resample(16000).pcm
-                out = b""
-                while len(rest) >= self.FRAME:
-                    frame, rest = rest[:self.FRAME], rest[self.FRAME:]
-                    out += b"".join(self.gate.feed(frame))
-                    self._began()
-                if out:
-                    self._pass_on(out)
-                self._tick()
-            except Exception as e:  # noqa: BLE001 - one bad piece must not end the listening
-                self.log(f"live bar: microphone error ({type(e).__name__}: {e})")
+                rest, speech = self._listen(rest + raw)
+            except Exception as e:  # noqa: BLE001 - the help on this computer; the service hears without it
+                self.log(f"live bar: speech detection failed ({type(e).__name__}: {e})")
+                rest, speech = b"", True
+            self._pass_on(raw, speech)
+            self._tick()
 
-    def _began(self) -> None:
-        """Her hands wait from the first 0.15 s of speech (#1635). What is sent comes later, with an enrolled voice almost
-        a second later, and she would do another step meanwhile."""
-        s = self.session
-        if s is None or not s.in_turn or not s.usable:
-            return
-        if getattr(self.gate, "starting", False):
-            s.hold(self.BEGAN)
-        elif getattr(self.gate, "refused", False):
-            self.gate.refused = False
-            s.hold(0)
+    def _listen(self, pcm: bytes) -> tuple[bytes, bool]:
+        """Does somebody seem to speak? Never decides what is sent."""
+        speech = False
+        while len(pcm) >= self.FRAME:
+            frame, pcm = pcm[:self.FRAME], pcm[self.FRAME:]
+            speech = any(any(f) for f in self.gate.feed(frame)) or speech
+            self.facts["odds"] = max(self.facts["odds"], getattr(getattr(self.gate, "vad", None), "prob", 0.0))
+            s = self.session
+            if s is not None and s.in_turn and s.usable and getattr(self.gate, "starting", False):
+                s.hold(self.BEGAN)  # her hands wait from the first 0.15 s of speech (#1635), before the service has words
+        return pcm, speech
 
-    def _pass_on(self, pcm: bytes) -> None:
-        speech = any(pcm)
+    def _pass_on(self, pcm: bytes, speech: bool) -> None:
         if speech:
             self._spoke = time.monotonic()
-        if time.monotonic() < self._rest_until:
-            self._by_the_old_way(pcm, speech)
-            return
+            self.facts["speech"] += len(pcm) / 32000
+            self._due = self._spoke + self.REPLY
+            if self._told != "hearing":
+                self._say("hearing")
+        self._wait += pcm
         s = self.session
         if s is None or not s.usable:
-            if s is not None and s.lost:
-                self._failed(s, s.lost)
-                self._by_the_old_way(pcm, speech)
-                return
-            if speech and not self._opening:  # asleep: the user speaks
-                self._opening = True
-                self._wait.clear()
-                threading.Thread(target=self._wake, daemon=True, name="alice-live-ear-wake").start()
-            if self._opening:
-                self._wait += pcm
+            del self._wait[:-self.KEEP]
             return
-        if s.asleep:
-            if not speech:
-                return
+        if s.asleep and speech:
             s.asleep = False
             s.look()
-        self._wait += pcm
         while len(self._wait) >= self.PIECE:
-            piece, self._wait = bytes(self._wait[:self.PIECE]), self._wait[self.PIECE:]
+            piece = bytes(self._wait[:self.PIECE])
             try:
-                s.hear(piece)
+                s.hear(piece, speech)
             except LiveError:
-                return  # seen at the next piece
+                return  # `_tick` sees that it is lost, and the piece goes to the next one
+            del self._wait[:self.PIECE]
+            self.facts["sent"] += len(piece) / 32000
+
+    # ------------------------------------------------------------------ the connection
+    def _open(self) -> None:
+        self._opening = True
+        threading.Thread(target=self._wake, daemon=True, name="alice-live-ear-wake").start()
 
     def _wake(self) -> None:
-        s = self._make()
+        s: BarSession | None = None
         try:
+            s = self._make()
+            s.on_heard = self.understood
             s.connect()
-        except Exception as e:  # noqa: BLE001 - whatever it was, the words go the old way
-            s.sound[:] = self._wait
-            self._failed(s, f"{type(e).__name__}: {e}", limited=isinstance(e, LiveError) and e.limited)
-        else:
-            self.session, self._since = s, time.monotonic()
-            if self.closed.is_set():
-                s.close()
-        finally:
+        except Exception as e:  # noqa: BLE001 - whatever it was: tried again, or said
             self._opening = False
+            if s is not None:
+                s.close()
+            self._failed(f"{type(e).__name__}: {e}" if not isinstance(e, LiveError) else str(e), s)
+            return
+        self.session, self._since = s, time.monotonic()
+        self._opening = False
+        self.log(f"live bar: listening through {getattr(s, 'model', '')}")
+        if self.closed.is_set():
+            s.close()
+
+    def _failed(self, why: str, s: BarSession | None) -> None:
+        """A connection ended, or didn't open. Another one hears what had no answer yet; after TRIES the microphone closes."""
+        if self.closed.is_set():
+            return
+        self._failures += 1
+        limited = LiveError(why).limited
+        hopeless = s is None or live_models.unpaid(s.cfg) or (limited and not live_models.fresh(s.cfg))
+        if hopeless or self._failures >= self.TRIES:
+            self.log(f"live bar: the live model can't be used ({why[:300]})")
+            self.close(FAILED + why)
+            return
+        self.log(f"live bar: the connection ended ({why[:200]}), opening another")
+        if s is not None:
+            self._wait[:0] = s.sound
+        self._open()
 
     def _tick(self) -> None:
         now, s = time.monotonic(), self.session
-        if s is not None and s.killed:
+        if self._due and s is not None and s.in_turn:
+            self._due = 0.0
+        elif self._due and now > self._due and not self._opening:
+            self._due = 0.0
+            got, self._words = self._words, ""
+            self.log("live bar: speech was heard and " + ("no answer came" if got else "no words were understood"))
+            self._say("unanswered" if got else "unheard")
+        if s is None:
+            return
+        if s.killed:
             self.close("stopped")
-        elif s is not None and s.lost:
-            self._failed(s, s.lost)
-        elif s is not None and s.in_turn:
-            self._spoke = max(self._spoke, now - self.SLEEP / 2)
-        elif s is not None and s.usable and s.leaving and now - self._spoke > 2:
-            s.close()  # the service is about to end it; the next words open another
+        elif s.lost:
+            if now - self._since > self.STEADY:
+                self._failures = 0
             self.session = None
-        elif s is not None and s.usable and self.SLEEP < now - self._spoke <= self.AWAY:
-            s.asleep = True
+            s.close()
+            self._failed(s.lost, s)
+        elif s.in_turn:
+            self._spoke = max(self._spoke, now - self.SLEEP / 2)
+        elif s.leaving and now - self._spoke > 2:
+            self.session = None
+            s.close()  # the service is about to end it
+            self._open()
         elif now - self._spoke > self.AWAY:
             self.close("nobody spoke for a while")
+        elif now - self._spoke > self.SLEEP:
+            s.asleep = True  # its pictures stop; the sound goes on, or the next word would be lost
 
-    def _failed(self, s: BarSession, why: str, limited: bool | None = None) -> None:
-        opened = limited is None  # it was in use; else it could not be opened
-        limited = LiveError(why).limited if limited is None else limited
-        if opened and (live_models.fresh(s.cfg) if limited else time.monotonic() - self._since > self.STEADY):
-            # The next model hears the same words, or the same one over a new connection
-            self.log(f"live bar: the connection ended ({why[:200]}), opening another")
-            self.session, self._wait = None, bytearray(s.sound)
-            s.close()
-            if any(self._wait):
-                self._opening = True
-                threading.Thread(target=self._wake, daemon=True, name="alice-live-ear-wake").start()
-            return
-        self._rest_until = time.monotonic() + rest_after(s.cfg, limited)
-        self.session = None
-        self.log(f"live bar: the live model can't be used now ({why[:200]}); speech-to-text for a while")
-        self._said = bytearray(s.sound)  # not answered yet; what follows belongs to it
-        self._quiet = 0
-        s.close()
 
-    QUIET = 0.6  # s of silence that end an utterance on the old way
+FAILED = "failed: "  # in front of the reason in `on_close`
 
-    def _by_the_old_way(self, pcm: bytes, speech: bool) -> None:
-        if not speech and not any(self._said):
-            self._said.clear()
-            return
-        self._said += pcm
-        self._quiet = 0 if speech else self._quiet + len(pcm)
-        if self._quiet < self.QUIET * 32000 and len(self._said) < 60 * 32000:
-            return
-        said, self._said, self._quiet = bytes(self._said), bytearray(), 0
-        threading.Thread(target=self._old_way, args=(said,), daemon=True, name="alice-live-ear-stt").start()
+
+def loudest(pcm: bytes) -> float:
+    """The highest sample of PCM16 sound, 0..1."""
+    import array
+
+    a = array.array("h", pcm[:len(pcm) // 2 * 2])
+    return max(max(a), -min(a)) / 32768 if a else 0.0
 
 
 def voice_gate(cfg: Any, log: Callable[[str], None] = lambda s: None) -> Any:
-    """What the open microphone lets through: speech, and with an enrolled voice only the user's."""
+    """What the open microphone lets through: speech, whoever's it is (see the top of this file)."""
     from alice.voice.listen import SpeechGate
 
-    gate = SpeechGate()
-    gate.short_ok = True  # "dur" is too short for a voiceprint
-    try:
-        from alice.voice.speaker_id import SpeakerGate
-
-        voice = SpeakerGate.load(cfg, log=log)
-    except Exception as e:  # noqa: BLE001 - without the package every voice counts, as in voice mode
-        log(f"live bar: the voiceprint can't be checked: {e}")
-        voice = None
-    if voice is not None and voice.active:
-        gate.verify = lambda pcm: voice.check(pcm, 16000)
-    return gate
-
+    return SpeechGate()
