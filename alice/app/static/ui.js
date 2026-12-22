@@ -1197,8 +1197,21 @@ function drawPopup() {
     p.appendChild(row);
   });
   p.hidden = false;
+  besideComposer(p, 300);
   p.querySelector(".sel")?.scrollIntoView({ block: "nearest" });
 }
+// A list at the composer opens above it. In an empty chat the composer stands high, and the list's top went under the
+// top bar and out of the window: it opens below then, where the room is. Never taller than its side.
+const BAR_FADE = 100;  // what scrolls up fades out under the top bar down to here
+function besideComposer(p, tall) {
+  p.style.top = p.style.bottom = "";
+  p.style.maxHeight = tall + "px";
+  const c = $("#composer").getBoundingClientRect(), r = p.getBoundingClientRect();
+  const up = r.bottom - BAR_FADE, down = window.innerHeight - c.bottom - 14, below = r.top < BAR_FADE && down > up;
+  p.style.maxHeight = Math.max(80, Math.min(tall, below ? down : up)) + "px";
+  if (below) { p.style.top = c.bottom + 6 - p.offsetParent.getBoundingClientRect().top + "px"; p.style.bottom = "auto"; }
+}
+window.addEventListener("resize", () => { if (S.popup) drawPopup(); });
 function hidePopup() { S.popup = null; $("#popup").hidden = true; }
 function choosePopup(i) {
   const it = S.popup.items[i];

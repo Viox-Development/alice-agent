@@ -86,6 +86,8 @@
     });
     item(_("Hide"), () => { setHidden(true); B.box.hidden = true; toast(_("BUDDY hidden; you can bring it back in Settings > General")); });
     B.box.appendChild(m);
+    // Above it, and below in an empty chat, where the composer stands high and the first rows went under the top bar.
+    m.classList.toggle("down", m.getBoundingClientRect().top < 60);
   }
 
   function mount() {

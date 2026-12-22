@@ -119,11 +119,17 @@ async function desktopLayers({ browser, base, token, out, errors, w, h }) {
   }, "#menu:not([hidden]), #toast:not([hidden])");
   await page.setViewportSize({ width: w, height: h });
 
-  // 3. what opens while typing
-  for (const t of ["/", "@"]) await check(`the list for ${t}`, async (p) => { await p.fill("#input", t); await p.waitForTimeout(500); }, "#popup", `popup ${t === "/" ? "commands" : "files"}`);
-  await check("the companion", async (p) => { await p.waitForSelector(".buddy:not([hidden])", { timeout: 4000 }); }, ".buddy");
-  await check("the companion's menu", async (p) => { await p.waitForSelector(".buddy:not([hidden]) .bd-more", { timeout: 4000 }); await p.evaluate(() => document.querySelector(".buddy .bd-more").click()); }, ".buddy .bd-menu", "companion menu");
-  await page.evaluate(() => document.body.click());
+  // 3. what opens while typing, in the chat as it is and in an empty one, where the composer stands high (#1642)
+  const typing = async (where) => {
+    for (const t of ["/", "@"]) await check(`the list for ${t}${where}`, async (p) => { await p.fill("#input", t); await p.waitForTimeout(500); }, "#popup", `popup ${t === "/" ? "commands" : "files"}${where}`);
+    await check(`the companion${where}`, async (p) => { await p.waitForSelector(".buddy:not([hidden])", { timeout: 4000 }); }, ".buddy");
+    await check(`the companion's menu${where}`, async (p) => { await p.waitForSelector(".buddy:not([hidden]) .bd-more", { timeout: 4000 }); await p.evaluate(() => document.querySelector(".buddy .bd-more").click()); }, ".buddy .bd-menu", `companion menu${where}`);
+    await page.evaluate(() => document.body.click());
+  };
+  await typing("");
+  await page.evaluate(() => newChat());
+  await page.waitForTimeout(800);
+  await typing(" in an empty chat");
 
   // 4. every dialog, then a toast and a menu over it
   const dialogs = {
