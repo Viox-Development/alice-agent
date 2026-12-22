@@ -11,7 +11,7 @@ from typing import Any, Iterator
 
 WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOUSEHWHEEL = 0x0200, 0x020A, 0x020E
 WM_KEYDOWN, WM_KEYUP, WM_CHAR, WM_SYSKEYDOWN, WM_SYSKEYUP = 0x0100, 0x0101, 0x0102, 0x0104, 0x0105
-GA_ROOT, GWL_STYLE, GWL_EXSTYLE, WS_EX_NOACTIVATE = 2, -16, -20, 0x08000000
+GA_ROOT, GWL_STYLE, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOPMOST = 2, -16, -20, 0x08000000, 0x8
 PT_TOUCH, PT_PEN, FEEDBACK_NONE = 2, 3, 3
 INRANGE, INCONTACT, FIRST, SECOND, DOWN, UPDATE, UP = 0x2, 0x4, 0x10, 0x20, 0x10000, 0x20000, 0x40000
 NOT_READY = (21, 170)  # ERROR_NOT_READY, ERROR_BUSY: the frame before this one is still on its way
@@ -159,6 +159,9 @@ class Win32:
         left, top, right, bottom = self.rect(hwnd)
         return left <= clip.left and top <= clip.top and right >= clip.right and bottom >= clip.bottom
 
+    def stays_on_top(self, hwnd: int) -> bool:
+        return bool(int(self.u.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)) & WS_EX_TOPMOST)
+
     def alive(self, hwnd: int) -> bool:
         return bool(hwnd and self.u.IsWindow(hwnd) and self.u.IsWindowVisible(hwnd) and not self.u.IsIconic(hwnd))
 
@@ -266,6 +269,17 @@ class Win32:
                 if not cloaked.value:
                     yield self.rect(hwnd)
             hwnd = int(self.u.GetWindow(hwnd, 2) or 0)
+
+    def above(self, hwnd: int) -> set[int]:
+        """The windows before this one, from the front."""
+        out: set[int] = set()
+        while (hwnd := int(self.u.GetWindow(hwnd, 3) or 0)) and hwnd not in out and len(out) < 500:  # GW_HWNDPREV
+            out.add(hwnd)
+        return out
+
+    def raise_quietly(self, root: int) -> None:
+        """Before the other windows, without the keyboard: that stays in the user's."""
+        self.u.SetWindowPos(root, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)  # HWND_TOP; NOSIZE | NOMOVE | NOACTIVATE
 
     @contextmanager
     def not_to_front(self, root: int) -> Iterator[None]:

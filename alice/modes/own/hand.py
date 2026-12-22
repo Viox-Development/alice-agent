@@ -21,6 +21,7 @@ MESSAGE, TOUCH, ELEMENT, REAL = "message", "touch", "element", "real"
 WINUI = ("Microsoft.UI.Content.", "Windows.UI.Core.CoreWindow", "Windows.UI.Composition.DesktopWindowContentBridge", "Windows.UI.Input.InputSite",
          "ApplicationFrameWindow", "WinUIDesktopWin32WindowClass")
 WPF = ("HwndWrapper[",)
+MENU = "#32768"  # Windows' own menus ask where the pointer was when a message was sent, and that is the user's
 TK = ("TkTopLevel", "TkChild")  # takes a click from a message, but asks the system where the pointer is when it moves
 OLE_DRAG = "CLIPBRDWNDCLASS"  # the window that has the mouse while the system carries something from one place to another
 BUTTONS = {"left": (0x01, 0x0201, 0x0202, 0x0203, 0x0001), "right": (0x02, 0x0204, 0x0205, 0x0206, 0x0002),
@@ -62,6 +63,7 @@ class Hand:
         self.pointer: Any = None  # pyautogui as this hand (alice/modes/own/pointer.py)
         self.at: tuple[int, int] | None = None  # where ALICE's pointer is
         self.window = 0  # the top window of her last click: her keyboard goes there
+        self._below = 0  # the one a menu or a list opened from, while she works in that
         self._window_since = 0.0
         self._front_then = 0  # the user's window at that moment
         self.whole = False  # a stroke is under way that the real mouse would do again from the start (own.stroke)
@@ -69,7 +71,7 @@ class Hand:
         self._kept: dict[int, Any] = {}  # windows kept from coming to the front -> (how it ends, when)
         self._grip: dict[str, int] = {}  # keys that stay down through the inputs that come (alice/tools/held.py)
         self._told: dict[str, int] = {}  # which of them an app has heard of -> its window
-        self._users: tuple[int, set[int], float] = (0, set(), 0.0)  # the user's window, the processes she touched, when
+        self._users: tuple[int, set[int], float, int] = (0, set(), 0.0, 0)  # the user's window, the processes she touched, when, which window
         self._down: dict[str, Any] | None = None  # a press that hasn't ended
         self._misses: dict[tuple[str, str], tuple[int, float]] = {}  # (kind of window, kind of input) -> inputs that showed nothing, when
         self._proven: set[tuple[str, str]] = set()
@@ -82,6 +84,8 @@ class Hand:
     # ------------------------------------------------------------------ which way
     def ways(self, hwnd: int, what: str) -> tuple[str, ...]:
         kinds = (self.api.cls(hwnd), self.api.cls(self.api.root(hwnd)))
+        if MENU in kinds:
+            return {"click": (ELEMENT, TOUCH), "keys": (MESSAGE,)}.get(what, ())
         if any(k.startswith(WPF) for k in kinds):
             return {"click": (ELEMENT, TOUCH), "scroll": (ELEMENT,), "text": (ELEMENT, MESSAGE), "keys": (MESSAGE,)}.get(what, ())
         if any(k.startswith(TK) for k in kinds):
@@ -139,8 +143,20 @@ class Hand:
             for key in sent:
                 self._misses.pop(key, None)
         elif changed is False:
+            if any(what == "click" for _app, what in sent) and self._half_hidden(self.window):
+                # A person clicks there to have it in front. She gets to see it, the keyboard stays where the user is
+                self.api.raise_quietly(self.window)
+                return
             for key in sent - self._proven:
                 self._misses[key] = (self._misses.get(key, (0, 0.0))[0] + 1, self.clock())
+
+    def _half_hidden(self, root: int) -> bool:
+        """Does the user's window lie over part of this one?"""
+        front = self.api.foreground()
+        if not root or not front or front == root or not self.api.alive(root) or not self.api.alive(front):
+            return False
+        (a, b, c, d), (e, f, g, h) = self.api.rect(root), self.api.rect(front)
+        return a < g and e < c and b < h and f < d and root not in self.api.above(front)
 
     # ------------------------------------------------------------------ before each input
     def _window(self, x: int, y: int) -> int:
@@ -164,13 +180,19 @@ class Hand:
                 raise _pyautogui().FailSafeException("the mouse is in a corner of the screen")
         self._corner = there
 
-    def _post(self, hwnd: int, msg: int, wparam: int, lparam: int) -> None:
-        if not self.api.post(hwnd, msg, wparam, lparam):
+    def _post(self, hwnd: int, msg: int, wparam: int, lparam: int, may_go: bool = False) -> None:
+        """may_go: the window may be gone by now, because of the press right before: a menu, a message with an OK."""
+        if not self.api.post(hwnd, msg, wparam, lparam) and not (may_go and not self.api.alive(hwnd)):
             raise ToolError(f"Windows let no input of ALICE's reach '{self.api.title(self.api.root(hwnd))}': it runs as administrator, or it has "
                             "just been closed. Nothing was done; tell the user.")
 
     def _mine(self, hwnd: int) -> None:
-        self.window, self._window_since, self._front_then = self.api.root(hwnd), self.clock(), self._front()
+        root = self.api.root(hwnd)
+        if not self.api.alive(root) and self.api.alive(self.window):
+            root = self.window  # what she pressed has closed: a line of a menu
+        elif self.window and root != self.window and self.api.pid(root) == self.api.pid(self.window):
+            self._below = self.window  # a menu, a list that dropped down: the keyboard is back there when that is gone
+        self.window, self._window_since, self._front_then = root, self.clock(), self._front()
         self._worked = self.window
 
     def _moved(self, x: int, y: int, show: bool = True) -> None:
@@ -229,6 +251,7 @@ class Hand:
     def lent(self, keyboard: bool) -> Iterator[None]:
         """Round one input of the real mouse or keyboard. The user, who was in another window, has it and their pointer back after it."""
         front, at = self._front(), self.api.cursor()
+        above = self.api.above(front) if front else set()
         there = self.keyboard_window() if keyboard else 0
         if there and there != front:
             self.api.bring_back(there)
@@ -245,16 +268,28 @@ class Hand:
             self.sleep(0.01)
         self.api.put_cursor(*at)
         self.api.bring_back(front)
+        if now in above:  # the two lay the other way round before: hers would be gone from the screen
+            self.api.raise_quietly(now)
 
     def _front(self) -> int:
         """The window the user is in. Not the one that has come to the front a moment ago because ALICE touched it: that one
         goes back."""
         now = self.api.foreground()
-        users, pids, when = self._users
+        users, pids, when, touched = self._users
         if users and now != users and self.clock() - when < CAME and self.api.pid(now) in pids and self.api.alive(users):
-            self.api.bring_back(users)
+            self._give_back(users, now, touched)
             return users
         return now
+
+    def _give_back(self, users: int, hers: int, touched: int) -> None:
+        """The keyboard to the user's window again. Hers goes behind it, but not one that has only now opened, which she has to
+        see, nor one that lay before the user's all along, as she could not have pressed there otherwise."""
+        x, y = self.at or (0, 0)
+        left, top, right, bottom = self.api.rect(users)
+        shown = hers != touched or left <= x < right and top <= y < bottom
+        self.api.bring_back(users)
+        if shown:
+            self.api.raise_quietly(hers)
 
     def _keep_front(self, front: int, hwnd: int) -> None:
         """An app that comes to the front because ALICE touched it goes back behind the user's window. Not a window that opens
@@ -263,15 +298,16 @@ class Hand:
         if not front or self.api.pid(front) in pids or front != self.api.foreground() and self.api.pid(self.api.foreground()) not in pids:
             return
 
-        self._users = (front, pids, self.clock())
+        self._users = (front, pids, self.clock(), self.api.root(hwnd))
 
         def look() -> bool:
             now = self.api.foreground()
             if now and now != front and self.api.pid(now) in pids and self.api.alive(front):
                 if self.clock() - self._lifted > PROMOTED and self.api.user_presses() \
-                        and self.api.root(self.api.window_at(*self.api.cursor())) == self.api.root(hwnd):
+                        and self.api.root(self.api.window_at(*self.api.cursor())) in (now, self.api.root(hwnd)):
+                    self._users = (0, set(), 0.0, 0)
                     return False  # the user went there
-                self.api.bring_back(front)
+                self._give_back(front, now, self.api.root(hwnd))
             return True
 
         def watch() -> None:
@@ -305,6 +341,12 @@ class Hand:
 
     def _count(self, vks: tuple[int, ...], down: bool) -> None:
         self.api.held((*vks, *(k for vk in self._grip.values() for k in MODIFIERS[vk])), down)
+
+    def _up(self, shared: bool, vk: int) -> None:
+        """The button no longer counts as held, what she holds on the keyboard does. As with a real one before the app takes the
+        "up": some ask for the button itself and would miss that it went (Tk opened no menu under the right one)."""
+        if shared:
+            self.api.held((vk,), False)
 
     def _tell(self, hwnd: int) -> None:
         """The app hears of a held key as of any other, once, in the window where she works. Not of Alt: that opens the menu."""
@@ -359,10 +401,14 @@ class Hand:
         else:
             d["mk"] = mk = mk | self._mk()
             self._down = d
-            root = self.api.root(hwnd)
+            root, on_top = self.api.root(hwnd), self.api.stays_on_top(self.api.root(hwnd))
+            both = self.api.root(self.api.window_at(*self.api.cursor())) == root
+            if both and on_top:  # as it is pressed it raises itself over the shield too
+                self._down = None
+                raise NotOwn("the user's pointer lies on this window as well, and the window keeps itself on top of everything")
             self.api.shield(root, x, y)
             self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), _pack(*self.api.client(hwnd, x, y)))
-            if self.api.root(self.api.window_at(*self.api.cursor())) in (root, self.api.over):
+            if both:
                 self.api.caught_up(hwnd)  # what it had heard of the user's pointer before the shield was there
                 self.sleep(SETTLED)
             self.sleep(OVER)
@@ -371,7 +417,12 @@ class Hand:
                 self._count((), True)
                 self._tell(hwnd)
                 self._count((vk,), True)
+            # Once more: a button that saw the user's pointer leave as the shield came would forget the press
+            self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), _pack(*self.api.client(hwnd, x, y)))
             self._post(hwnd, down, mk, _pack(*self.api.client(hwnd, x, y)))
+            if on_top:
+                self.api.caught_up(hwnd)
+                self.api.shield(root, x, y)  # over it again, in case the user's pointer comes by
         from alice.safety.killswitch import held_tracker
 
         held_tracker.register_callback(self.let_go)  # double Esc lifts it, whatever this thread is doing
@@ -392,6 +443,7 @@ class Hand:
             else:
                 self.api.caught_up(d["hwnd"])
                 self._system_drag(d)
+                self._up(d["shared"], d["vk"])
                 self._post(d["hwnd"], BUTTONS[d["button"]][2], 0, _pack(*self.api.client(d["hwnd"], *d["at"])))
                 self.api.caught_up(d["hwnd"])
         finally:
@@ -484,8 +536,13 @@ class Hand:
                     if not users:
                         self.sleep(PRESS)
                         self.api.caught_up(hwnd)
-                    self._post(hwnd, up, self._mk(), at)
+                        self._up(shared, vk)
+                    self._post(hwnd, up, self._mk(), at, True)
                     self.api.caught_up(hwnd)
+                    if users and shared:  # both went as one: an app that asks for the button itself sees it go up with the next move
+                        self._up(shared, vk)
+                        self._post(hwnd, w.WM_MOUSEMOVE, self._mk(), at, True)
+                        self.api.caught_up(hwnd)
                 finally:
                     if shared:
                         self._count((vk,), False)
@@ -586,6 +643,8 @@ class Hand:
         """The top window ALICE types into: the one she clicked last, until the user goes to another one; then the user's. Never
         one of ALICE's own. 0: there is none."""
         front = self.api.foreground()
+        if self.window and not self.api.alive(self.window):
+            self.window, self._below = self._below, 0
         if self.window and self.api.alive(self.window) and self.clock() - self._window_since < STAYS_MINE and front in (self._front_then, self.window):
             return self.window
         if front and not _alices(self.api.title(front)):

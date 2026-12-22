@@ -380,9 +380,8 @@ Feature: [Reflex (System One)](../FEATURES.md#reflex-system-one)
 # false: ALICE refuses to use the mouse and keyboard and shows the steps instead (Guide).
 allow_drive_mode = true
 # Windows: ALICE clicks, types and drags with a mouse and a keyboard of her own, so yours stay free while she works. Where
-# an app doesn't take that, she uses yours for that one step. false: always yours. Off by default: some menus
-# and copying by dragging don't work with hers yet (#1747).
-own_pointer = false
+# an app doesn't take that, she uses yours for that one step. false: always yours.
+own_pointer = true
 # How deliberately ALICE drives: "deliberate" (longer click preview, slower typing), "balanced" or "fast".
 speed = "balanced"
 # Pixels the pointer may drift (a head pointer, a gamepad) before it counts as you taking over.

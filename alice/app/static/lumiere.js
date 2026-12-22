@@ -1505,11 +1505,11 @@ closeThought = function (c) {
   if (was) c.thought.d.open = false;
 };
 /* ================================================================== "This chat" = one page */
-// The open chat's page (dChatPage) and its parts are drawn by side.js (#1094); this keeps it fresh while it is open.
+// The open chat's page (luChatPage) and its parts are drawn by side.js (#1094); this keeps it fresh while it is open.
 // a new reply, a plan change or a new title redraws the chat's page while it is open
 {
   let t = 0;
-  const redraw = () => { t = 0; if (PREFS.panel && PREFS.tab === "plan" && app.classList.contains("panel-open")) dChatPage(); };
+  const redraw = () => { t = 0; if (PREFS.panel && PREFS.tab === "plan" && app.classList.contains("panel-open")) luChatPage(); };
   new MutationObserver(() => { if (!t) t = setTimeout(redraw, 400); }).observe($("#messages"), { childList: true });
 }
 {
