@@ -252,14 +252,16 @@ def page(check: Any, do: Any, screen: Any, out: Path) -> None:
               for p in (("Google", "Chrome", "Application", "chrome.exe"), ("Microsoft", "Edge", "Application", "msedge.exe"))]
     exe = next((p for p in places if p.exists()), None)
     if exe is None:
-        return check("a real browser", False, "no Chrome or Edge here")
+        check("a real browser", False, "no Chrome or Edge here")
+        return
     site = ThreadingHTTPServer(("127.0.0.1", 0), Site)
     threading.Thread(target=site.serve_forever, daemon=True).start()
     p = subprocess.Popen([str(exe), f"--app=http://127.0.0.1:{site.server_port}/", f"--user-data-dir={tempfile.mkdtemp()}", "--no-first-run",
                           "--no-default-browser-check", "--window-position=40,30", "--window-size=930,620"])
     try:
         if not got("up", wait=40):
-            return check("a real browser", False, "the page did not open")
+            check("a real browser", False, "the page did not open")
+            return
         time.sleep(2)
         for _try in range(5):
             _pyautogui().moveTo(400 + _try * 5, 300)
@@ -267,7 +269,8 @@ def page(check: Any, do: Any, screen: Any, out: Path) -> None:
                 break
         where = got("at", wait=1)
         if not where:
-            return check("a real browser", False, "the page does not see the mouse")
+            check("a real browser", False, "the page does not see the mouse")
+            return
         left, top, k = where[0]["x"], where[0]["y"], where[0]["k"]
 
         def at(x: float, y: float) -> list[float]:

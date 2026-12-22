@@ -25,17 +25,20 @@ from typing import Callable
 LISTEN = 4.0  # s without a new word from the bar that it still records
 UNDERSTAND = 10.0  # s for speech-to-text after the user has finished
 
+_STOP_WORD = (r"(?:dur(?:dur)?(?:sana|un)?|sus(?:sana)?|kes(?: (?:sesini|[sş]unu|[sş]una))?|b[ıi]rak|bekle|yeter|iptal(?: et)?|"
+              r"vazge[cç](?:tim)?|bo[sş] ?ver|stop(?: it| that| this)?|cancel(?: it| that)?|wait|never ?mind)")
+_AROUND = r"(?:hey|hay[ıi]r|yok|ya|tamam|l[uü]tfen|please|no|ok|okay|alice)"
 _STOP = re.compile(
-    r"(alice )?(tamam )?(dur|durdur|dursana|sus|kes|b[ıi]rak|bekle|yeter|iptal|iptal et|vazge[cç]|vazge[cç]tim|stop|stop it|"
-    r"stop that|cancel|cancel that|wait|never ?mind)( (alice|art[ıi]k|l[uü]tfen|ya|please|now))*", re.I)
+    rf"(?:{_AROUND} ){{0,3}}{_STOP_WORD}(?: (?:{_STOP_WORD}|alice|art[ıi]k|l[uü]tfen|ya|yaa|abi|lan|be|hemen|bunu|[sş]unu|"
+    r"(?:bi|bir) (?:dakika|dk|saniye|sn)|please|now)){0,4}", re.I)
 _FINE = (r"(?:alice|tamam|tamamd[ıi]r|ok|okay|olur|evet|aynen|he|h[ıi] h[ıi]|g[uü]zel|s[uü]per|harika|iyi|m[uü]kemmel|do[gğ]ru|"
-         r"devam|devam et|b[oö]yle devam|te[sş]ekk[uü]rler|te[sş]ekk[uü]r ederim|sa[gğ] ?ol|eyvallah|peki|anlad[ıi]m|hadi|"
+         r"aferin|[cç]ok (?:iyi|g[uü]zel)|aynen [oö]yle|s[uü]persin|bravo|devam|devam et|b[oö]yle devam|te[sş]ekk[uü]rler|te[sş]ekk[uü]r ederim|sa[gğ] ?ol|eyvallah|peki|anlad[ıi]m|hadi|"
          r"yes|yeah|yep|fine|good|great|nice|perfect|right|cool|thanks|thank you|alright|go on|carry on|continue|keep going)")
 _GO_ON = re.compile(f"{_FINE}(?: {_FINE}){{0,4}}", re.I)
 _LATER = re.compile(r"(bir de|ayr[ıi]ca|sonra|sonras[ıi]nda|ondan sonra|bittikten sonra|bitince|also|then|after that|afterwards|"
                     r"and then|when you'?re done|when it'?s done)\b", re.I)
-_QUESTION = re.compile(r"^(ne(?!yse)|neden|niye|nas[ıi]l|nerede\w*|ka[cç]|kim|hangi|what|why|how|where|when|which|who|is|are|did|does|do)\b|"
-                       r"\bm[ıiuü]$|\b(ne kadar|ne zaman|ne yap[ıi]yorsun)\b", re.I)
+_QUESTION = re.compile(r"^(ne(?!yse)|neden|niye|nas[ıi]l|nerede\w*|ka[cç]\w*|kim|hangi|what|why|how|where|when|which|who|is|are|did|does|do)\b|"
+                       r"\bm[ıiuü]$|\b(ne kadar|ne zaman|ka[cç]ta|ne yap[ıi]yorsun)\b", re.I)
 # A wish in the form of a question ("şuna tıklar mısın", "can you open the other one"), or a correction inside one.
 _WISH = re.compile(r"\bm[ıiuü]s[ıiuü]n\w*|\b(can|could|would|will) you\b|\bhow about\b|"
                    r"\b(hay[ıi]r|yok|de[gğ]il|[oö]b[uü]r\w*|di[gğ]er\w*|ba[sş]ka\w*|yanl[ıi][sş]\w*|onu|[sş]unu|bunu|[sş]una|buna|ona|yerine|"

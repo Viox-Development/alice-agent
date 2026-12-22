@@ -235,6 +235,7 @@ def test_every_real_input_of_reflex_passes_the_drive_checks(hand, monkeypatch, a
     hand.move((700.0, 100.0))
     with pytest.raises(drive.UserTakeover):
         act(ob)
+    killswitch.global_kill_switch.reset()  # the takeover's abort; a new turn forgets both
     drive.new_turn()
     agent.waiting.append("yok, öbürü")
     with pytest.raises(drive.UserSpoke):

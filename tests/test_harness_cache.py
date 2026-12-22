@@ -194,13 +194,16 @@ def test_provider_error_is_shown_but_not_sent_or_remembered(workdir):
     agent.run_turn("devam et")
     assert not any("half done" in str(m.get("content")) for m in seen[0])
     roles = [m["role"] for m in seen[0][1:]]
-    assert roles == ["user", "user"]  # the two user messages, with no fake assistant turn in between
+    # Between the two user messages one line says that the first was not finished: with nothing there, a harmless "merhaba"
+    # after three failed requests reached the model as four open ones.
+    assert roles == ["user", "assistant", "user"] and "was not finished" in seen[0][2]["content"]
 
 
 def test_clean_messages_drops_display_only():
     msgs = [{"role": "user", "content": "a"}, {"role": "assistant", "content": "hata", "_error": True},
             {"role": "assistant", "content": "not", "_display_only": True}, {"role": "assistant", "content": "ok"}]
-    assert [m["content"] for m in clean_messages(msgs)] == ["a", "ok"]
+    got = [m["content"] for m in clean_messages(msgs)]
+    assert got[0] == "a" and got[-1] == "ok" and len(got) == 3 and "hata" not in got[1] and "was not finished" in got[1]
 
 
 def test_session_roundtrip_keeps_the_error_flag(workdir, tmp_path):
@@ -210,7 +213,8 @@ def test_session_roundtrip_keeps_the_error_flag(workdir, tmp_path):
             {"role": "assistant", "content": "Seçtiğin model cevap veremedi", "_error": True, "_notice": True}]
     sess.save("t-err", msgs, workdir)
     _, back = sess.load("t-err")
-    assert back[-1].get("_error") and clean_messages(back) == [{"role": "user", "content": "x"}]
+    assert back[-1].get("_error") and clean_messages(back)[0] == {"role": "user", "content": "x"}
+    assert "cevap veremedi" not in str(clean_messages(back))
 
 
 # ------------------------------------------------------------------------------- measurement

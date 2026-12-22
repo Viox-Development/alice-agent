@@ -13,7 +13,7 @@ import sys
 import time
 from typing import Any, Callable
 
-from alice.safety.killswitch import abortable_sleep, held_tracker, mouse_button_held
+from alice.safety.killswitch import abortable_sleep, global_kill_switch, held_tracker, mouse_button_held
 from alice.tools.base import COMPUTER, READ, Tool, ToolContext, ToolError, ToolResult, obj
 
 _DPI_SET = False
@@ -352,10 +352,11 @@ def press_keys(keys: str) -> None:
     parts = split_keys(keys, alias)
     if not parts:
         raise ToolError("no key given")
-    if len(parts) == 1:
-        pg.press(parts[0])
-    else:
-        pg.hotkey(*parts)
+    with global_kill_switch.own_esc(parts):
+        if len(parts) == 1:
+            pg.press(parts[0])
+        else:
+            pg.hotkey(*parts)
 
 
 # Windows: keys go out as hardware scan codes (see press_keys_game). Tests turn it off.
@@ -421,13 +422,14 @@ def press_keys_game(keys: str, seconds: float | None = None, rest: Callable[[flo
             send(vk, True)
 
     held_tracker.register_callback(release)  # registered before the key goes down: an abort never misses it (#1378)
-    try:
-        for vk in vks:
-            send(vk, False)
-        rest(hold)
-    finally:
-        held_tracker.unregister_callback(release)
-        release()
+    with global_kill_switch.own_esc(names):
+        try:
+            for vk in vks:
+                send(vk, False)
+            rest(hold)
+        finally:
+            held_tracker.unregister_callback(release)
+            release()
 
 
 def hold_keys(keys: str, seconds: float, rest: Callable[[float], Any] = _hold) -> None:
@@ -646,12 +648,14 @@ class ComputerTask(Tool):
         from alice.modes.policy import guard
 
         guard(ctx, "computer_task", "run")  # a screen agent that acts: never in Guide mode (#1366)
-        from alice.modes.dry_run import intercept
+        from alice.modes import dry_run
 
-        previewed = intercept(ctx, "computer_task", "run", target=goal,
-                              note="the slow screen agent cannot plan without acting; use reflex for a step preview")
-        if previewed is not None:
-            return ToolResult(previewed)
+        # Only a preview is stopped here. "Ask before each step" asks for each of its actions (Screen.act): one Allow
+        # for the job used to stand for up to 60 clicks and keys.
+        if dry_run.active(ctx):
+            return ToolResult(dry_run.intercept(
+                ctx, "computer_task", "run", target=goal,
+                note="the slow screen agent cannot plan without acting; use reflex for a step preview") or "")
         from alice.modes import drive
         from alice.modes.policy import current_mode
 
