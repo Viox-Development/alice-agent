@@ -20,7 +20,7 @@ from typing import Any, Callable
 
 from alice.i18n import _, speech_language, speech_language_name, speech_tag
 from alice.tools.base import ToolResult
-from alice.voice import live_models, on_screen
+from alice.voice import deeds, live_models, on_screen
 from alice.voice.audio import in_use, silence
 from alice.voice.lang import correction, foreign, junk
 from alice.voice.listen import FOLLOW_MAX, ends_with_hush, is_goodbye, is_yes
@@ -1340,14 +1340,14 @@ class LiveSession(CutIn):
                 hud()
                 now = time.monotonic()
                 on_step = now - state.get("tool_done_at", -1e9) < self.ANSWER_WAIT and working()
-                if out.playing or self._bg or on_step:
+                if out.playing or self._bg or on_step or self._goes_on():
                     state["did_at"] = now
                 elif self.gated and self.quiet_for() < 1 and now - state["did_at"] > (self.ROOM if state["ever"] else self.LONGEST):
                     # A TV or people in the room kept the session open for good, with all they said going to the service.
                     self.log(f"live: {now - state['did_at']:.0f} s of talk with nothing for ALICE in it, closing")
                     state["endless"], state["pending"] = not state["ever"] and any(state["heard"]), False
                     break
-                if out.playing or self._bg:  # _bg: a running think (a background screen task does not keep the session open)
+                if out.playing or self._bg or self._goes_on():  # _bg: a running think (a background screen task does not keep the session open)
                     touch()
                 elif state["pending"] and time.monotonic() - state.get("asked", 0) < self.ANSWER_WAIT:
                     touch()  # the user spoke and an answer is expected: don't close while the model thinks
@@ -1478,7 +1478,7 @@ class LiveSession(CutIn):
     _DONE_RX = re.compile(
         r"\b(yapt[ıi]m|g[öo]nderdim|ba[şs]latt[ıi]m|indirdim|kurdum|a[çc]t[ıi]m|kapatt[ıi]m|de[ğg]i[şs]tirdim|"
         r"ekledim|kaydettim|ayarlad[ıi]m|not (ettim|ald[ıi]m)|yazd[ıi]m|sildim|tamamlad[ıi]m|kayd[ıi]rd[ıi]m|"
-        r"g[öo]nderildi|kuruldu|indirildi|tamamland[ıi])\b", re.I)
+        r"g[öo]nderildi|kuruldu|indirildi|tamamland[ıi]|t[ıi]klad[ıi]m|bast[ıi]m|se[çc]tim|[çc]izdim|oynad[ıi]m|ge[çc]tim)\b", re.I)
 
     def _check_claim(self, ws, state: dict[str, Any], send: bool = True) -> None:
         """The answer claims a task was done, but no tool that did the work succeeded in this request:
@@ -2029,6 +2029,10 @@ class LiveSession(CutIn):
             self._ran_ids |= {cid}
         return False
 
+    def _goes_on(self) -> bool:
+        """Is the next step of a job without an end on its way? (alice/voice/one_model.py)"""
+        return False
+
     def _hands_off(self) -> None:
         """Nothing is left to do for this request: the user's next move is not a takeover (#1623)."""
         if not self._tool_running:
@@ -2162,7 +2166,10 @@ class LiveSession(CutIn):
                          "or briefly tell the user it didn't work. Don't ask the user to change a setting."))
         else:
             fails[name] = 0
-            turn["ok"] = turn.get("ok", 0) + 1
+            if name in ("reflex", "hands", "ui_act") and deeds.failed(text):  # it ran, and did not do what it was for
+                turn.setdefault("errors", []).append(f"{name}: {text[:120]}")
+            else:
+                turn["ok"] = turn.get("ok", 0) + 1
         timer.cancel()
         if not approval:  # repeating the call after the user's "evet" (yes) is what was asked for: don't block it
             self._remember(fc, text)

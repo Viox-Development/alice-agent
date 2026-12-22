@@ -736,7 +736,7 @@ def closing_words(result: str) -> str:
     from alice.i18n import _
 
     m = _REPORT.match(result or "")
-    if m is None:
+    if m is None or "NOT CONFIRMED" in result:
         return ""
     if m.group(1) == "declined":
         return _("Okay, I left it.")

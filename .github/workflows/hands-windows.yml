@@ -7,6 +7,7 @@ on:
   pull_request:
     paths:
       - "alice/tools/hands.py"
+      - "alice/tools/pointed.py"
       - "alice/tools/computer.py"
       - "alice/reflex/play.py"
       - "alice/reflex/agent.py"
@@ -16,8 +17,10 @@ on:
       - "alice/modes/interject.py"
       - "alice/safety/killswitch.py"
       - "alice/voice/one_model*.py"
+      - "alice/voice/deeds.py"
       - "scripts/hands_check.py"
       - "scripts/skydive_check.py"
+      - "scripts/job_check.py"
       - ".github/workflows/hands-windows.yml"
   workflow_dispatch:
 
@@ -30,8 +33,20 @@ permissions:
 
 jobs:
   hands:
+    # Each on a desktop of its own, at the same time
+    name: ${{ matrix.what }}
     runs-on: windows-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - what: Draw, drag, type and stop on a real desktop
+            script: hands_check
+          - what: The video's requests, from the words to the screen
+            script: skydive_check
+          - what: 2048 until "dur" and a plane in Paint, with a live model that talks instead of acting
+            script: job_check
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -40,15 +55,11 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: pip install -e ".[dev,computer]" pynput
-      - name: Draw, drag, type and stop on a real desktop
+      - name: Do it
         env:
           PYTHONUTF8: "1"
-        run: python -u scripts/hands_check.py hands
-      - name: The video's requests, from the words to the screen
-        if: always()
-        env:
-          PYTHONUTF8: "1"
-        run: python -u scripts/skydive_check.py hands
+          SCRIPT: ${{ matrix.script }}
+        run: python -u "scripts/$env:SCRIPT.py" hands
       # The pictures also go into the log, in pieces, for a reader that can fetch the log but not the artifact.
       - name: Pictures in the log
         if: always()
@@ -56,6 +67,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: hands-windows
+          name: hands-windows-${{ matrix.script }}
           path: hands/
           retention-days: 7

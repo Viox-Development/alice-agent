@@ -170,7 +170,7 @@ class Check:
                            {"serverContent": {"generationComplete": True}})
 
         self.answered, self.hurry = False, False  # hurry: it answers only what the user has pressed the button after
-        self.words, self.reply = WORDS, "Tamam, açtım."
+        self.words, self.reply = WORDS, "Tamam, seni duydum."
         one_model.ScreenSession._open = lambda s: (setattr(s, "model", "one-model fake"), Service(service))[1]  # type: ignore[method-assign]
         one_model.ScreenSession.grab = staticmethod(picture)  # type: ignore[assignment]
         real = feature_flags.enabled
@@ -234,7 +234,7 @@ class Check:
 
         ImageGrab.grab().save(self.out / f"{name}.png")
 
-    def hear(self, page: Page, name: str, said: bytes, words: str = WORDS, reply: str = "Tamam, açtım.") -> None:
+    def hear(self, page: Page, name: str, said: bytes, words: str = WORDS, reply: str = "Tamam, seni duydum.") -> None:
         self.words, self.reply = words, reply
         self.sound.clear()
         self.answered = False

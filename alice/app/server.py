@@ -1890,6 +1890,7 @@ class AppState:
                 cwd = sess.saved_cwd(sess.LIVE_SID) or Path.home()
                 self.live = Chat(self, cwd, self.new_mode(), sid=sess.LIVE_SID,
                                  messages=loaded[1] if loaded else None, live=True)
+                self.live.agent.keeps_on = True  # "ben dur diyene kadar devam et"
                 meta = sess.load_meta().get(sess.LIVE_SID) or {}
                 if meta.get("confirm_each"):  # ask before each step, chosen in the bar (#1560)
                     self.live.ctx.state["confirm_each"] = True

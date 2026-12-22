@@ -1600,7 +1600,7 @@ class Sess:
     def __init__(self, fail=None):
         self.fail, self.got, self.sound = fail, bytearray(), bytearray()
         self.lost, self.killed, self.in_turn, self.asleep, self.closed = "", False, False, False, False
-        self.leaving, self.looked, self.cfg = False, 0, config()
+        self.leaving, self.looked, self.cfg, self.mending = False, 0, config(), False
 
     usable = property(lambda self: not self.closed and not self.lost)
 

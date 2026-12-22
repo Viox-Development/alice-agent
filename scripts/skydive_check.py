@@ -57,7 +57,14 @@ class Live:
         live_models.look = lambda key: None  # type: ignore[assignment]
         one_model_bar.voice_gate = lambda cfg, log=None: Gate()  # type: ignore[assignment]
         self.ws = Service(self._on)
-        one_model.ScreenSession._open = lambda s: (setattr(s, "model", "one-model stand-in"), self.ws)[1]  # type: ignore[method-assign]
+        self.last: Any = ""  # its last answer, given again when ALICE sends it back
+
+        def opened(s: Any) -> Any:
+            s.model = "one-model stand-in"
+            if self.ws.closed:
+                self.ws = Service(self._on)
+            return self.ws
+        one_model.ScreenSession._open = opened  # type: ignore[method-assign]
         self.st = AppState(cfg, HOME, "auto", provider_factory=lambda pc: FakeProvider("a", ["the main model was asked"]))
         self.chat = self.st.live_chat()
         self.brain: Iterator[Any] | None = None
@@ -79,6 +86,8 @@ class Live:
             time.sleep(0.1)
 
     def _on(self, m: dict[str, Any], _ws: Any) -> None:
+        if (m.get("clientContent") or {}).get("turnComplete") and self.last:
+            self.ws.say(says(self.last))  # "are you sure?": this model is, for the practice window shows nothing
         if "toolResponse" in m:
             rows = m["toolResponse"]["functionResponses"]
             self.results += rows
@@ -91,6 +100,7 @@ class Live:
             answer = brain.send(rows) if brain is not None else None  # type: ignore[attr-defined]
         except StopIteration:
             return
+        self.last = answer if isinstance(answer, str) else ""
         if isinstance(answer, str):
             self.ws.say(says(answer))
         elif answer:

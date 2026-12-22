@@ -66,6 +66,11 @@ light or dark look chosen in ALICE's settings.
     finished the sentence; the rest of the sentence follows. Closing something always waits for the whole of it.
   - **A lasting rule:** "bundan sonra her parmak şıklattığımda Gönder'e bas". She keeps to it, also when a sound starts it,
     until you say "dur" or that she should forget it, or close ALICE. Only what you say makes a rule, never a page or a video.
+  - **"Ben dur diyene kadar devam et":** she goes on, step after step, until you say "dur" or press Stop. A sentence of hers,
+    a pause or a broken connection doesn't end it, and neither does the step limit. It ends by itself only when she says
+    twice why she can't go on, or after an hour without a word from you. "Devam et" takes up one that ended.
+  - **She says it when it is so:** she points at what she sees and clicks there, in under a second, and looks whether the screen
+    changed. "Yaptım" without a step behind it goes back to her before you see it, and if she can't do it she says so.
   - What you attach (a window, selected text, a part of the screen) goes to the live model too, with the microphone open as
     well: attach, then ask "bu ne?". A text of more than 8,000 characters is read by the chat model.
   - The screen goes to Google, up to one picture a second (the service's limit, so she doesn't see motion), only when
