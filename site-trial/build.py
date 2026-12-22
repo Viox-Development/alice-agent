@@ -269,7 +269,7 @@ def lumiere() -> tuple[str, str, str]:
 def jobs() -> tuple[str, str, str]:
     ticks = "".join(f"<li>{art('tick')}{t}</li>" for t in (L("Battery", "Akü"), "APU", L("Right engine", "Sağ motor")))
     done = L("passes", "geçiyor")
-    code = (f'“test_dates.py <span class="cut">{L("fails,", "kırılıyor,")}{art("strike")}<i class="hand" data-w aria-hidden="true">{done}</i></span> {L("can you fix it?", "düzeltir misin?")}”')
+    code = (f'“test_dates.py <span class="cut">{L("fails,", "kırılıyor,")}{art("strike")}<i class="hand" data-w aria-hidden="true">{done}</i></span><br>{L("can you fix it?", "düzeltir misin?")}”')
     body = f"""<h1 class="sr">{L("Jobs", "İşler")}</h1>
 <div class="pair f-green" style="padding-top:max(30px, 2vw)">{tail(((82, -3), (96, -3)), ((69, 3.6), (99.5, 6)), ((54, 7.5), (99.5, 40)), ((48.6, 22), (99.5, 80)), ((50.5, 62), None), ((42, 95), (99.5, 95)), (None, (84, 99.6)))}
 <section class="row pdf st"><h2 class="q">{L("“Find the PDF I downloaded yesterday and send me a summary”", "“Dün indirdiğim PDF'i bul, bana özetini çıkar”")}</h2>{art("sheet")}
@@ -300,12 +300,12 @@ def app() -> tuple[str, str, str]:
 <h2>{L("Prism", "Prizma")}</h2><p class="lead">{L("Documents, web pages, spreadsheets, presentations, charts and designs. You say what you need, and the files she made stay below, newest first.", "Belge, web sayfası, tablo, sunum, grafik ve tasarım. Ne istediğini söylersin, hazırladığı dosyalar altta, en yenisi başta sıralanır.")}</p>
 <figure class="pic"><div class="crop">{pair_img("prism", 2000, 1250, L("Prism: a box to say what ALICE should make, six kinds and the latest files", "Prizma: ALICE'in ne yapacağını yazdığın kutu, altı tür ve son dosyalar"))}{art("mark_prism")}</div><figcaption>{L("The files in this picture are examples.", "Resimdeki dosyalar örnektir.")}</figcaption></figure>
 <p class="hand" data-w>{L("You write it like this, and the spreadsheet comes here.", "Böyle yazarsın, tablo buraya gelir.")}</p></section>
-<section class="telefon f-aqua st">{tail(((.9, 10), (.5, 3)), ((.6, 46), (.5, 9)), ((.7, 74), (.5, 57)), ((8, 90), None), ((30, 93), (24, 74)), ((60, 74), (50, 80)), ((75, 56), None), ((97, 66), (99.5, 86)), ((93, 97), (90, 99.8)))}
+<section class="telefon f-aqua st">{tail(((.9, 10), (.5, 3)), ((.6, 46), (.5, 9)), ((.7, 74), (.5, 57)), ((8, 90), None), ((30, 93), (24, 74)), ((60, 74), (50, 80)), ((75, 56), None), ((97, 66), (99.5, 86)), ((94, 95), (90, 99.8)))}
 <div class="txt"><h2>{L("On your phone", "Telefonunda")}</h2><p class="lead">{L("The Android app has the same chats and jobs as your computer. She sends her questions as a notification, and you answer with Allow or Deny.", "Android uygulamasında bilgisayarındaki sohbetler ve işler var. Bir şey soracağında bildirim gelir, İzin ver ya da Reddet dersin.")}</p>
 <p>{L("It connects to ALICE on your computer by scanning a code.", "Bilgisayarındaki ALICE'e bir kod okutarak bağlanır.")}</p>
 <p class="os2"><span class="yes">Android{art("yes")}</span> <span class="no"><span class="sr">{L("no: ", "yok: ")}</span>iPhone{art("no")}</span></p></div>
 <figure class="ph a">{pair_img("phone-focus", 780, 1544, L("Focus on the phone", "Telefonda Odak"))}</figure><figure class="ph b">{pair_img("phone-prism", 780, 1544, L("Prism on the phone", "Telefonda Prizma"))}</figure></section>
-{door("lumiere/control", "peach", ((90, 10), (96, 10)), ((94, 50), (97, 50)), ((88, 104), (96, 104)))}"""
+{door("lumiere/control", "peach", ((91, 12), (96, 10)), ((90, 50), (97, 50)), ((88, 104), (96, 104)))}"""
     return (L("The ALICE Lumière app", "ALICE Lumière uygulaması"), L("Focus, Prism and the phone app: what ALICE Lumière looks like, in real pictures.", "Odak, Prizma ve telefon: ALICE Lumière'in gerçek ekranları."), body)
 
 
@@ -484,9 +484,9 @@ def privacy() -> tuple[str, str, str]:
 
 
 def missing() -> tuple[str, str, str]:
-    four = lambda x: [((x + 17, 4), (x + 17, 4)), ((x + 8, 38), (x + 8, 38)), ((x + 3, 62), (x + 3, 62)), ((x + 12, 65), (x + 12, 65)), ((x + 25, 63), (x + 25, 63)), ((x + 27, 48), (x + 27, 48)), ((x + 21, 40), (x + 21, 40)), ((x + 18, 52), (x + 18, 52), "f"), ((x + 18, 80), (x + 18, 80), "f")]  # noqa: E731
-    zero = [((36, 96), (36, 96)), ((44, 94), (44, 94)), ((39, 50), (39, 50)), ((47, 6), (47, 6)), ((58, 8), (58, 8)), ((62, 50), (62, 50)), ((56, 90), (56, 90)), ((47, 92), (47, 92)), ((58, 99), (58, 99)), ((66, 70), (66, 70)), ((70, 20), (70, 20))]
-    body = f"""<section class="lost f-yellow"><div class="knot" aria-hidden="true">{tail(*four(2), *zero, *four(68), ((88, 98), (88, 98)))}</div><h1>{L("This page doesn't exist", "Böyle bir sayfa yok")}</h1>
+    # one line without lifting the tail: a stem upwards, the slope, the bar, round the nought and a bit more, and the second four
+    way = [(22, 97), (22.4, 40), (21.6, 9), (17, 12), (4, 54), (7, 63), (31, 62), (36.6, 70), (41, 88), (49.5, 96), (59, 84), (62, 50), (58, 15), (49.5, 4), (41, 15), (37.4, 50), (41, 86), (50, 97), (68, 101), (85, 99), (89.6, 84), (90, 40), (89, 9), (84.6, 12), (71.6, 54), (74.6, 63), (99, 61)]
+    body = f"""<section class="lost f-yellow"><div class="knot" aria-hidden="true">{tail(*((p, p) for p in way))}</div><h1>{L("This page doesn't exist", "Böyle bir sayfa yok")}</h1>
 <p class="lead" style="margin-top:14px">{L("The address may be mistyped, or the page has moved.", "Adres yanlış yazılmış ya da sayfa taşınmış olabilir.")}</p>{buttons((L("Go to the home page", "Ana sayfaya git"), url("")), (L("Download", "İndir"), url("download")))}</section>"""
     return (L("Page not found", "Sayfa bulunamadı"), "", body)
 

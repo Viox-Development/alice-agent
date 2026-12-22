@@ -26,7 +26,7 @@ for (const [size, w, h] of [["desk", 1440, 900], ["wide", 1920, 960], ["low", 13
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth); if (wide > 0) log.push(`WIDE ${size} ${lang} ${n} ${wide}`);
     if (theme === "light") for (const c of await page.evaluate(cross)) log.push(`CROSS ${size} ${lang} ${n}: ${c}`);
     if (["desk", "phone"].includes(size)) { await page.evaluate(axe); for (const v of (await page.evaluate(() => axe.run())).violations) log.push(`AXE ${size} ${theme} ${lang} ${n}: ${v.id} x${v.nodes.length} ${v.nodes[0].html.slice(0, 120)} ${(v.nodes[0].any[0] || {}).message || ""}`); if (theme === "light" && lang === "tr") log.push(`LONG ${size} ${n} ${await page.evaluate(() => (document.documentElement.scrollHeight / innerHeight).toFixed(1))}`); }
-    if (lang === "en" && n !== "404" && (theme === "dark" || size !== "desk")) continue; if (["wide", "tab"].includes(size) && !["home", "control", "download"].includes(n)) continue;
+    if (lang === "en" && n !== "404" && (theme === "dark" || !["desk", "phone"].includes(size))) continue; if (["wide", "tab"].includes(size) && !["home", "control", "download"].includes(n)) continue;
     await shot(page, `${size}-${n}-${lang}-${theme}`, { fullPage: size !== "low", quality: 50 });
   }
   await page.context().close();
