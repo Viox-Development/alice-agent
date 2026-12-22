@@ -1540,11 +1540,12 @@ def test_a_file_in_the_bar_goes_with_the_next_words_said(app, monkeypatch, over)
     ear, seen = v.ear, []
     monkeypatch.setattr(chat.ui, "publish", lambda ev, real=chat.ui.publish: (seen.append(ev), real(ev))[1])
     text = "Kira 900 lira. " * 3000
-    got = st.live_voice_action("files", {"id": tid, "files": [_kept("sözleşme.txt", text.encode())], "images": ["UE5H"]})
+    got = st.live_voice_action("files", {"id": tid, "files": [_kept("sözleşme.txt", text.encode())], "images": ["UE5H", "/9j/AA=="]})
     assert got["ok"]
     until(lambda: (v.mic(tid, LOUD), time.sleep(0.02), not chat.busy and chat.agent.messages[-1].get("role") == "assistant")[2], 10)
     row, = [m for m in ws.of("clientContent") if "attached files" in json.dumps(m)]
-    note, picture = row["turns"][0]["parts"]
+    note, picture, page = row["turns"][0]["parts"]
+    assert page["inlineData"] == {"mimeType": "image/jpeg", "data": "/9j/AA=="}  # a page of a scanned PDF
     assert "sözleşme.txt" in note["text"] and "Kira 900 lira." in note["text"] and len(note["text"]) < v.FILES_ROOM + 2000
     assert "hand_over" in note["text"] and picture["inlineData"] == {"mimeType": "image/png", "data": "UE5H"}
     said = next(m for m in chat.agent.messages if m.get("role") == "user" and "bunu özetle" in json.dumps(m, ensure_ascii=False))

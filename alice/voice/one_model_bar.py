@@ -305,8 +305,8 @@ class BarSession(ScreenSession):
                                                    "the other model gets the files whole.]" if files else "]")
                                                 + (f"\n{text}" if text else "")}]
         for p in pictures:
-            head, comma, data = p.rpartition(";base64,")
-            parts.append({"inlineData": {"mimeType": head.removeprefix("data:") if comma else "image/png", "data": data}})
+            # a page of a scanned PDF is a JPEG, what the bar takes a PNG
+            parts.append({"inlineData": {"mimeType": "image/jpeg" if p.startswith("/9j/") else "image/png", "data": p}})
         try:
             self._send({"clientContent": {"turns": [{"role": "user", "parts": parts}], "turnComplete": False}})
         except LiveError:
