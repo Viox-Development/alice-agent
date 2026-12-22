@@ -230,9 +230,21 @@ def test_phone_plus_offers_a_file_and_sends_it():
     assert "{ text, images, files, sid, " in send and "S.files = S.files.filter(" in send
 
 
-def test_phone_page_has_the_file_picker_and_both_plus_buttons_open_the_menu():
+def test_phone_page_has_the_file_picker_and_its_plus_button_opens_the_menu():
     html = (STATIC / "m.html").read_text(encoding="utf-8")
     assert 'id="filePick"' in html and html.index("/static/attach.js") < html.index("/static/m.js")
-    for name in ("m.js", "dm.js"):
-        src = (STATIC / name).read_text(encoding="utf-8")
-        assert "attachMenu();" in src and '$("#imgPick").click(); });' not in src, name
+    src = (STATIC / "dm.js").read_text(encoding="utf-8")
+    assert "attachMenu();" in src and '$("#imgPick").click(); });' not in src
+
+
+def test_a_tasks_reply_takes_files_and_dictation():
+    """The task page's reply box has a working + and microphone; what is attached goes to the task's own chat."""
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    js = (STATIC / "lumiere.js").read_text(encoding="utf-8")
+    box = page[page.index('id="tpFiles"'):page.index('id="tpSend"')]
+    assert all(f'id="{i}"' in box for i in ("tpAttach", "tpPick", "tpReply", "tpMic"))
+    assert 'luDictate($("#tpMic"), reply, fit)' in js
+    assert 'home: () => "pc"' in js, "a cloud chat open behind must not take the task's files"
+    tell = js[js.index("const tell = async"):js.index("const answer = async")]
+    assert "attachPayload(rest)" in tell and "sid: w.id" in tell
+    assert tell.index("Could not send") < tell.index('reply.value = ""'), "a refused reply stays in the box"

@@ -221,10 +221,10 @@ function greet() {
 
 /* ================================================================== mesajlar */
 // A turn ALICE put in the chat herself (#1219): a task's result or a system note ({type: "report", kind, text}). It
-// goes to the model only and is never the user's bubble: the chat shows ALICE's reply to it. Duet hangs a task's
-// result on that reply as the task's label (duet.js).
+// goes to the model only and is never the user's bubble: the chat shows ALICE's reply to it. lumiere.js hangs a
+// task's result on that reply as the task's label.
 // eslint-disable-next-line no-unused-vars
-function addReport(it) { return null; }
+function addReport() {}  // lumiere.js has it
 function addUser(text, mi, images) {
   const wrap = el("div", "turn-user");
   wrap.dataset.say = text;  // when the answer gets a 👎, know which request it answered
@@ -260,20 +260,7 @@ function addUser(text, mi, images) {
 }
 
 // The indicator also shows the time spent, so the interface doesn't look frozen during a long step.
-function showWorking(label) {
-  if (S.working) { S.working.querySelector(".lbl").textContent = label; return; }
-  const w = el("div", "working");
-  w.appendChild(svg(IC.spark, "spark"));
-  w.appendChild(el("span", "lbl shimmer", label));
-  const secs = el("span", "secs");
-  w.appendChild(secs);
-  const t0 = S.turnStart || performance.now();
-  w._timer = setInterval(() => {
-    const s = Math.round((performance.now() - t0) / 1000);
-    secs.textContent = s >= 3 ? fmtSecs(s) : "";
-  }, 1000);
-  S.working = add(w);
-}
+function showWorking() {}  // lumiere.js has it
 function hideWorking() { if (S.working) { clearInterval(S.working._timer); S.working.remove(); S.working = null; } }
 function fmtSecs(s) { return s < 60 ? _("{secs} s", { secs: s }) : _("{m} min {s} s", { m: Math.floor(s / 60), s: s % 60 }); }
 
@@ -341,23 +328,7 @@ function closeThought(c) {
   c.thought.sum.lastChild.textContent = _("thought for {secs} s", { secs });
 }
 
-function onDelta(t) {
-  const c = ensureAi();
-  closeThought(c);
-  c.text += t;
-  if (!c.raf) {
-    c.raf = true;
-    requestAnimationFrame(() => {
-      c.raf = false;
-      if (S.cur !== c) return;
-      const stick = nearBottom();
-      setMd(c.prose, c.text);
-      c.prose.classList.add("cursor");
-      if (stick) scroller.scrollTop = scroller.scrollHeight;
-      else updateJump();
-    });
-  }
-}
+function onDelta() {}  // lumiere.js has it
 function onStreamEnd(text, source) {
   const c = S.cur;
   if (!text) {
@@ -389,8 +360,8 @@ function showReactions(row, emojis) {
   let box = row.querySelector(".reacts");
   if (!emojis || !emojis.length) { if (box) box.remove(); return; }
   // the pill sits on the bubble's bottom corner (absolute, so it never changes the layout): the bubble is the row's
-  // .bubble / Duet's [data-row-bubble], or the row itself on the phone's plain .u
-  if (!box) { box = el("div", "reacts"); (row.querySelector("[data-row-bubble], .bubble") || row).appendChild(box); }
+  // the bubble, or the row itself on the phone's plain .u
+  if (!box) { box = el("div", "reacts"); (row.querySelector(".lu-mine, .bubble") || row).appendChild(box); }
   box.replaceChildren(...emojis.map((e) => el("span", "react", e)));
 }
 // the user bubble a reaction event is about: by its place in the history, else by its text (a message sent while
@@ -824,28 +795,7 @@ function fileKind(name) {
   for (const [rx, label, color] of FILE_KIND) if (rx.test(name)) return [label, color];
   return [_("file"), "var(--faint)"];
 }
-function fileCards(files) {
-  const box = el("div", "file-cards");
-  for (const f of files) {
-    const [kind, color] = fileKind(f.name);
-    const card = el("div", "file-card");
-    const ext = el("span", "fc-ext", (f.name.split(".").pop() || "").slice(0, 4).toUpperCase());
-    ext.style.setProperty("--fc", color);
-    const meta = el("span", "fc-meta");
-    const dir = (f.path || "").replace(/[\\/][^\\/]*$/, "");
-    meta.append(el("b", "", f.name), el("small", "", `${kind} · ${fmtSize(f.size || 0)}` + (dir ? ` · ${dir}` : "")));
-    const acts = el("span", "fc-acts");
-    const open = el("button", "btn ghost", _("Open"));
-    open.addEventListener("click", () => openFile(f));
-    const folder = iconAct(IC.folder, _("Show in folder"), () => api("/api/reveal", { path: f.path, folder: true }));
-    acts.append(open, folder);
-    card.title = f.path;
-    card.append(ext, meta, acts);
-    meta.addEventListener("click", () => openFile(f));
-    box.appendChild(card);
-  }
-  return box;
-}
+function fileCards() {}  // lumiere.js has it
 // Show a file without leaving the app: markdown is rendered, code highlighted, CSV becomes a table, HTML is in an isolated frame.
 async function previewFile(f) {
   const r = await api("/api/file_preview?path=" + encodeURIComponent(f.path));
@@ -855,9 +805,9 @@ async function previewFile(f) {
     // a file window: what it is on the left; the computer's program (only when there is one), its folder, close
     const head = el("div", "pv-head");
     const ext = el("span", "pv-ext", (r.name.split(".").pop() || "").slice(0, 4).toUpperCase());
-    if (typeof dFileKind === "function") ext.dataset.tint = dFileKind(r.name)[1];
+    if (typeof luFileKind === "function") ext.dataset.tint = luFileKind(r.name)[1];
     const title = el("span", "pv-title");
-    const kind = typeof dFileKind === "function" ? dFileKind(r.name)[0] : fileKind(r.name)[0];
+    const kind = typeof luFileKind === "function" ? luFileKind(r.name)[0] : fileKind(r.name)[0];
     title.append(el("b", "", r.name), el("small", "", kind + (r.size ? " · " + fmtSize(r.size) : "")));
     const acts = el("span", "pv-acts");
     if (r.app) {
@@ -923,9 +873,9 @@ async function previewFile(f) {
 
 /* End-of-turn box (next_step tool): a short summary, a single question if there is one, and buttons. A button sends
    its text as the answer. Only the last box is clickable; once a new message is written the older ones fade. */
-// Everything's day cards and suggestion cards (the Duet look draws them: duet.js replaces this)
+// the day's cards and suggestion cards (lumiere.js draws them and replaces this)
 // eslint-disable-next-line no-unused-vars
-function cardNode(card) { return null; }
+function cardNode() {}  // lumiere.js has it
 function nextStepCard(card, live) {
   $$(".next-step").forEach((n) => n.classList.add("stale"));
   const box = el("div", "next-step" + (live ? "" : " stale"));
@@ -1313,7 +1263,7 @@ function earlierButton(hidden) {
     if (S.busy) { toast(_("Wait until the reply finishes")); return; }
     const fromBottom = scroller.scrollHeight - scroller.scrollTop;
     HIST.shown += HISTORY_WINDOW;
-    HIST.more = true;  // a flag, not an argument: duet.js wraps renderHistory(items)
+    HIST.more = true;  // a flag, not an argument: lumiere.js wraps renderHistory(items)
     try { renderHistory(fresh); } finally { HIST.more = false; }
     const keep = () => { scroller.scrollTop = scroller.scrollHeight - fromBottom; updateJump(); };
     keep();

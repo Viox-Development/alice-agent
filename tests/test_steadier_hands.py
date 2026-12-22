@@ -331,6 +331,9 @@ def test_what_she_did_in_the_same_moment_as_the_picture_is_her_own_too(look, mon
 
 def test_the_picture_it_was_chosen_from_counts_and_not_the_newest(look):
     look.img = app((300, 230, "Save"), (300, 300, "Delete all"))
+    asked, begun = look.seen.asked_at, time.monotonic()
+    while time.monotonic() <= max(asked, begun):  # Windows' clock goes in steps of 16 ms: the same one would count as before
+        time.sleep(0.001)
     look.seen.picture(jpeg(look.img, 0.6))  # it went out while the answer was being made
     assert look.check().landing(300, 300) == stale.LOOKS
     look.seen.refused = None
@@ -371,7 +374,7 @@ def test_keys_do_not_go_to_a_window_that_came_to_the_front_by_itself(look, monke
 
 def test_the_rest_of_the_call_is_not_sent_and_the_model_hears_why(keyed, monkeypatch):
     lands = ["", stale.LOOKS]
-    monkeypatch.setattr(stale.Check, "landing", lambda self, x, y, pixels=True: lands.pop(0))
+    monkeypatch.setattr(stale.Check, "landing", lambda self, x, y, pixels=True, click=False: lands.pop(0))
     with pytest.raises(why.Failed, match=r"where step 2 would land(.|\n)*1 of 3 steps") as e:
         keyed.do(*({"do": "click", "points": [[200 * n, 500]]} for n in (1, 2, 3)))
     assert e.value.why == why.CHANGED and sum(c[0] == "click" for c in keyed.pg.calls) == 1
@@ -379,13 +382,13 @@ def test_the_rest_of_the_call_is_not_sent_and_the_model_hears_why(keyed, monkeyp
 
 def test_a_melody_is_not_held_up(keyed, monkeypatch):
     looked = []
-    monkeypatch.setattr(stale.Check, "landing", lambda self, x, y, pixels=True: looked.append(x) or "")
+    monkeypatch.setattr(stale.Check, "landing", lambda self, x, y, pixels=True, click=False: looked.append(x) or "")
     keyed.do({"do": "click", "points": [[500, 100], [500, 200], [500, 300]], "every": 0.01})
     assert len(looked) == 1
 
 
 def test_a_bare_point_is_held_against_the_picture_and_a_name_that_is_found_is_not(keyed, monkeypatch):
-    monkeypatch.setattr(stale.Check, "landing", lambda self, x, y, pixels=True: stale.LOOKS)
+    monkeypatch.setattr(stale.Check, "landing", lambda self, x, y, pixels=True, click=False: stale.LOOKS)
     with pytest.raises(why.Failed, match="NOT RUN"):
         pointed.run(keyed.ctx, "siyah renk", at=[500, 500])
     assert not any(c[0] == "click" for c in keyed.pg.calls)

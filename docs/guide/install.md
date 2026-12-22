@@ -2,7 +2,7 @@
 
 English · [Türkçe](tr/install.md)
 
-The app is called ALICE Lumière. The installer, the icon and the window still say ALICE.
+The app is called ALICE Lumière. The installer and the icon still say ALICE.
 
 ## Windows
 

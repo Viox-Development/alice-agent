@@ -1,5 +1,5 @@
-/* ALICE phone app. The same Duet palette as the desktop (app.css :root: warm charcoal surfaces, clay accent) and Geist;
-   the layout is a bottom tab layout with a floating tab bar. Mostly rows separated by lines instead of cards: content first, decoration second. */
+/* ALICE on the phone: the base layer. m.html imports it into the low "alice" layer, so atelier.css, parts.css and dm.css win
+   over it; it draws the pieces m.js makes itself (sheets, projects, the computer, a call). */
 @font-face { font-family: "Geist"; src: url("/static/Geist.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "Geist Mono"; src: url("/static/GeistMono.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 :root {
@@ -26,7 +26,6 @@
   --mono: "Geist Mono", ui-monospace, monospace;
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
-  --tabs-h: 72px;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -59,7 +58,6 @@ code, pre, .mono { font-family: var(--mono); }
 a { color: var(--accent); }
 
 /* ------------------------------------------------------------------ iskelet */
-#views { position: fixed; inset: 0 0 calc(var(--tabs-h) + var(--safe-b)) 0; }
 .view { position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden; }
 .scroll { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 0 16px 24px; }
 .page { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; background: var(--bg); }
@@ -94,24 +92,6 @@ a { color: var(--accent); }
 .lbl b { color: var(--text); font-weight: 600; font-size: 13px; }
 .empty { color: var(--faint); text-align: center; padding: 40px 20px; font-size: 14px; }
 .empty img { width: 56px; height: 56px; border-radius: 16px; display: block; margin: 0 auto 14px; }
-
-/* alt sekmeler */
-#tabs {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: var(--at-z-bar); display: grid; grid-template-columns: repeat(5, 1fr);
-  height: calc(var(--tabs-h) + var(--safe-b)); padding: 0 20px calc(12px + var(--safe-b)); background: transparent;
-}
-/* Duet: the bar floats as a frosted pill above the content instead of a full-width strip. */
-#tabs::before { content: ""; position: absolute; left: 16px; right: 16px; top: 0; bottom: calc(12px + var(--safe-b)); z-index: -1;
-  border-radius: 999px; background: var(--bar); border: 1px solid var(--line); box-shadow: 0 4px 20px rgba(0, 0, 0, .08);
-  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
-#tabs button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--muted);
-  font-size: 10px; font-weight: 400; border-radius: 999px; margin: 5px 0; }
-#tabs button svg { width: 22px; height: 22px; }
-#tabs button.on { color: var(--text); background: var(--sunken); }
-.badge { position: absolute; top: 0; left: calc(50% + 5px); min-width: 17px; height: 17px; border-radius: 9px; padding: 0 5px;
-  background: var(--err); color: #fff; font: 600 10.5px/17px var(--font); font-style: normal; text-align: center; }
-body.kb #tabs { display: none; }
-body.kb #views { bottom: 0; }
 
 /* ------------------------------------------------------------------ sohbet */
 #msgs { display: flex; flex-direction: column; gap: 12px; padding-top: 6px; }
@@ -150,9 +130,6 @@ body.kb #views { bottom: 0; }
 .step b { font-weight: 500; flex: none; }
 .step span { color: var(--muted); font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .step.err b { color: var(--err); }
-.typing { display: flex; gap: 4px; padding: 6px 2px; }
-.typing i { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); animation: blink 1.2s infinite; }
-.typing i:nth-child(2) { animation-delay: .2s; } .typing i:nth-child(3) { animation-delay: .4s; }
 .perm-inline { border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: 14px; background: var(--card); padding: 12px; }
 
 .chips { flex: none; display: flex; gap: 6px; padding: 6px 12px 0; overflow-x: auto; scrollbar-width: none; }
@@ -161,21 +138,6 @@ body.kb #views { bottom: 0; }
   background: var(--card); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
 .chip svg { width: 14px; height: 14px; }
 .chip.warn { color: var(--err); border-color: color-mix(in srgb, var(--err) 40%, var(--line)); }
-.comp { flex: none; display: flex; align-items: flex-end; gap: 8px; padding: 8px 12px 10px; }
-.comp .in { flex: 1; min-width: 0; display: flex; flex-direction: column; border-radius: 14px; background: var(--card); border: 1px solid var(--line);
-  box-shadow: 0 .25rem 1.25rem rgba(0, 0, 0, .06); }
-.comp textarea { width: 100%; border: 0; outline: 0; resize: none; background: none; padding: 11px 16px; max-height: 140px; line-height: 1.4; font-size: 15.5px; display: block; }
-.comp .att { display: flex; gap: 6px; padding: 8px 10px 0; }
-.comp .att > span { position: relative; }
-.comp .att img { width: 52px; height: 52px; object-fit: cover; border-radius: 10px; display: block; }
-.comp .att > span > button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 50%; background: var(--text); color: var(--bg); display: grid; place-items: center; }
-.comp .att > span > button svg { width: 12px; height: 12px; stroke-width: 2.4; }
-.comp .plus { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--line); background: var(--card); flex: none; }
-.round { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); flex: none; }
-.round svg { width: 22px; height: 22px; }
-.round.stop { background: var(--text); color: var(--bg); }
-.round.stop svg { fill: currentColor; stroke: none; width: 16px; height: 16px; }
-
 /* ses paneli */
 .voice { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 4px 4px 8px; min-height: 360px; }
 .voice .row { display: flex; justify-content: space-between; align-items: center; width: 100%; color: var(--muted); font-size: 14px; }
@@ -411,7 +373,7 @@ textarea.field { resize: none; min-height: 110px; line-height: 1.45; }
 .notep div { font-size: 15px; margin-top: 2px; white-space: pre-wrap; }
 
 /* bildirim (toast) */
-.toast { position: fixed; left: 50%; bottom: calc(var(--tabs-h) + var(--safe-b) + 14px); transform: translateX(-50%); z-index: var(--at-z-toast); max-width: 88vw;
+.toast { position: fixed; left: 50%; bottom: calc(var(--safe-b) + 86px); transform: translateX(-50%); z-index: var(--at-z-toast); max-width: 88vw;
   background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 14px; font-size: 14px; box-shadow: var(--shadow); animation: up .2s; }
 
 /* ================================================================== ARAMA */
@@ -419,7 +381,6 @@ textarea.field { resize: none; min-height: 110px; line-height: 1.45; }
   background: radial-gradient(120% 70% at 50% 28%, #24242a 0%, #111114 55%, #08080a 100%);
   padding: calc(var(--safe-t) + 28px) 24px calc(var(--safe-b) + 28px); animation: fade .2s; }
 .call[hidden] { display: none; }
-body.in-call #tabs { visibility: hidden; }
 body.in-call .toast { bottom: calc(var(--safe-b) + 150px); }
 .c-top { text-align: center; display: flex; flex-direction: column; gap: 4px; }
 .c-top b { font-size: 22px; font-weight: 600; letter-spacing: -.01em; }
@@ -487,29 +448,9 @@ body.in-call .toast { bottom: calc(var(--safe-b) + 150px); }
 .wf-line b { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wf-line small { color: var(--faint); font-size: 12.5px; font-variant-numeric: tabular-nums; flex: none; }
 
-/* ------------------------------------------------- Duet phone layout */
-/* Tab bar: the first four tabs share a frosted pill; "More" is a separate round button next to it, like Duet's sessions button. */
-#tabs { display: flex; align-items: center; gap: 10px; padding: 0 16px calc(12px + var(--safe-b)); }
-#tabs::before { right: 74px; }
-#tabs button { flex: 1; height: 50px; margin: 5px 0; }
-#tabs button[data-tab="more"] {
-  flex: none; width: 48px; height: 48px; margin: 0 0 0 6px; border-radius: 50%; background: var(--bg); border: 1px solid var(--line);
-  box-shadow: 0 4px 20px rgba(0, 0, 0, .08);
-}
-#tabs button[data-tab="more"] span { display: none; }
-#tabs button[data-tab="more"].on { background: var(--sunken); }
-/* Composer: one card; the "+" sits inside it on the left. */
-.comp { position: relative; margin: 0 12px 8px; padding: 4px; gap: 4px; align-items: flex-end; border-radius: 14px; background: var(--card);
-  border: 1px solid var(--line); box-shadow: 0 .25rem 1.25rem rgba(0, 0, 0, .06); }
-.comp .in { background: none; border: 0; box-shadow: none; border-radius: 10px; }
-.comp .plus { width: 36px; height: 36px; border: 0; background: none; }
-.comp .round { width: 36px; height: 36px; border-radius: 10px; }
-.comp .round svg { width: 18px; height: 18px; }
-.comp textarea { padding: 8px 4px; }
-
 /* ALICE's emoji reactions on a user message (react tool): one pill on the bubble's bottom-left corner, like Messages.
    Absolute, so adding or taking off 👀 never moves the chat. */
-.turn-user .bubble, .turn-user [data-row-bubble], .u { position: relative; }
+.lu-mine, .u { position: relative; }
 .reacts { position: absolute; left: -6px; bottom: -12px; display: flex; gap: 2px; padding: 2px 5px; border-radius: 999px; z-index: 1;
   background: var(--card, var(--ai-card, Canvas)); border: 1px solid var(--line, rgba(127, 127, 127, .3)); box-shadow: 0 1px 3px rgba(0, 0, 0, .18);
   font-size: 13px; line-height: 1.2; white-space: nowrap; pointer-events: none; }

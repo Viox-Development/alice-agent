@@ -83,7 +83,7 @@ A real browser with a persistent profile, and an extension for working in your o
 
 ### Desktop app
 
-The app window: chats, Tasks, Create, Memory, sessions and the Settings window.
+The app window: chats, Focus, Prism, Memory, sessions and the Settings window.
 
 | | |
 |---|---|
@@ -461,7 +461,7 @@ Keeps the text you see on screen, encrypted and only on this computer, so you ca
 
 ### Making pictures
 
-The generate_image tool and Create's Image kind, trying the image providers in order.
+The generate_image tool and ALICE's pictures, trying the image providers in order.
 
 | | |
 |---|---|

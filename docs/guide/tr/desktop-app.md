@@ -11,14 +11,14 @@ yerdedir.
 
 | | |
 |---|---|
-| **Her şey** | ALICE ile ana sohbetin |
-| **Görevler** | üzerinde çalıştıkları, seni bekleyenler, zamanlanmış olanlar |
-| **Oluştur** | hazırladığı belgeler, sunumlar, tablolar, web sayfaları, tasarımlar ve resimler |
+| **ALICE** | ALICE ile ana sohbetin |
+| **Odak** | üzerinde çalıştıkları, seni bekleyenler, zamanlanmış olanlar |
+| **Prizma** | hazırladığı belgeler, sunumlar, tablolar, web sayfaları, tasarımlar ve resimler |
 | **Hafıza** | [hatırladıkları](memory.md) |
-| **Kanallar** | tek bir konuya ayrılmış, adı ve amacı olan sohbetler |
+| **Sahneler** | tek bir konuya ayrılmış, adı ve amacı olan sohbetler |
 | **Oturumlar** | eski sohbetler |
 
-**Sağda** Ctrl+J iki sekmeli bir bölme açar. **Görevler** işleri listeler. **Bu sohbet** planı, değişen her dosyayı
+**Sağda** Ctrl+J iki sekmeli bir bölme açar. **Odak** işleri listeler. **Bu sohbet** planı, değişen her dosyayı
 farklarıyla, bağlamın ne kadar dolduğunu ve tarayıcıyı gösterir.
 
 **Ctrl+K** her şeyi bulur: sohbetler, görevler, ayarlar, komutlar.
@@ -58,9 +58,9 @@ Mesajını değiştirip yeniden göndermek için altındaki **Düzenle**, ondan 
 O zamandan beri dosya araçlarıyla değiştirdiği dosyalar eski haline döner. Kabuk komutunun değiştirdiği böyle geri
 gelmez.
 
-## Görevler
+## Odak
 
-**Görevler** sayfasının altına bir iş yaz, ALICE yandan halletsin. Her işin durumu ve neden beklediği yazar: onayın,
+Görevler **Odak**'ta durur. Listenin üstündeki satıra bir iş yaz, ALICE yandan halletsin. Her işin durumu ve neden beklediği yazar: onayın,
 bir cevap, limit, hata. **Önerilen** onun fikirleri; sen başlatmadan hiçbiri başlamaz.
 
 İçinde zaman geçen her iş ("her sabah 9'da") [zamanlanmış görev](core.md#zamanlanmış-görevler) olur.

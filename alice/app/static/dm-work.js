@@ -92,7 +92,7 @@ function dmwPage(build) {
     if (t) t.remove();
     body.classList.add("dmw-scroll");
     build(body, entry);
-  }, _("Tasks"));
+  }, _("Focus"));
 }
 
 /* ================================================================== walking through the list */

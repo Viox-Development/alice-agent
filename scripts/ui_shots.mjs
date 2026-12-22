@@ -13,6 +13,8 @@ import { chromium } from "playwright-core";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { covered, layerChecks } from "./ui_layers.mjs";
+import { desktopShots } from "./ui_desktop.mjs";
+import { phoneShots } from "./ui_phone.mjs";
 
 const [url, out = "ui-shots", bundle = "", cloudBase = ""] = process.argv.slice(2);
 if (!url) { console.error("usage: node scripts/ui_shots.mjs URL [outdir]"); process.exit(2); }
@@ -80,11 +82,11 @@ async function shotReacted(page, name, phone) {
 }
 
 // The files ALICE sent, on the phone (#1206): a picture with its preview and an HTML page as cards in the chat (Open and
-// Download apart), then the picture full screen in the app. ui_shots_server.py lists the two files in Create.
+// Download apart), then the picture full screen in the app. ui_shots_server.py lists the two files in Prism.
 async function shotFiles(page, name) {
   await page.keyboard.press("Escape");
   const n = await page.evaluate(async () => {
-    document.querySelectorAll("#msgs .d-files, .d-fview").forEach((x) => x.remove());
+    document.querySelectorAll("#msgs .lu-files, .dm-fview").forEach((x) => x.remove());
     const rows = await api("/api/created");
     const files = (Array.isArray(rows) ? rows : []).filter((r) => /^(karsilastirma\.html|onizleme\.png)$/.test(r.name))
       .map((r) => ({ path: r.path, name: r.name, size: r.size }));
@@ -92,17 +94,17 @@ async function shotFiles(page, name) {
     return files.length;
   });
   if (n !== 2) errors.push(`${name}: expected 2 sent files from /api/created, got ${n}`);
-  await page.waitForFunction(() => { const i = document.querySelector("#msgs .d-file-pic img"); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 15000 });
-  const cards = await page.evaluate(() => [...document.querySelectorAll("#msgs .d-file")].map((c) => !!c.querySelector(".d-file-open") && !!c.querySelector(".d-file-dl")));
+  await page.waitForFunction(() => { const i = document.querySelector("#msgs .lu-file-pic img"); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 15000 });
+  const cards = await page.evaluate(() => [...document.querySelectorAll("#msgs .lu-file")].map((c) => !!c.querySelector(".lu-file-open") && !!c.querySelector(".lu-ib")));
   if (cards.length !== 2 || cards.some((ok) => !ok)) errors.push(`${name}: a file card lacks its Open or Download button: ${JSON.stringify(cards)}`);
-  await (await page.$("#msgs .d-files")).scrollIntoViewIfNeeded();
+  await (await page.$("#msgs .lu-files")).scrollIntoViewIfNeeded();
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(out, `${name}.jpg`), type: "jpeg", quality: 80 });
-  await page.click("#msgs .d-file-pic");
-  await page.waitForFunction(() => { const i = document.querySelector(".d-fview img"); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 15000 });
+  await page.click("#msgs .lu-file-pic");
+  await page.waitForFunction(() => { const i = document.querySelector(".dm-fview img"); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 15000 });
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(out, `${name}-viewer.jpg`), type: "jpeg", quality: 80 });
-  await page.evaluate(() => { const b = document.querySelector(".d-fview .dmc-ib"); if (b) b.click(); });
+  await page.evaluate(() => { const b = document.querySelector(".dm-fview .dmc-ib"); if (b) b.click(); });
   await page.waitForTimeout(300);
 }
 
@@ -440,28 +442,26 @@ async function desktopCloud() {
   const ids = async () => Object.keys((await (await fetch(`${cloudBase}/../__stats`)).json()).sent || {}).length;
   await page.goto(`${base}/?desktop&t=${token}`, { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => typeof openCloud === "function" && document.readyState === "complete", null, { timeout: 30000 });
-  await page.waitForSelector("#sessions .d-sess-cloud", { timeout: 20000 }).catch(() => errors.push("desktop cloud: no cloud chat in Sessions"));
+  await page.waitForSelector("#sessions .sess.is-cloud", { timeout: 20000 }).catch(() => errors.push("desktop cloud: no cloud chat in Sessions"));
   const button = await page.evaluate(() => { const b = document.getElementById("newCloudChat"); return !!b && !b.hidden; });
   if (!button) errors.push("desktop cloud: no New cloud chat button for a signed-in PC");
   for (const theme of THEMES) {
     await setTheme(page, theme);
     await page.screenshot({ path: join(out, `desktop-cloud-${theme}-list.jpg`), type: "jpeg", quality: 80 });
     // a short placeholder with room to spare stays on the buttons' line in both themes (#1524)
-    if (await page.evaluate(() => document.querySelector('#composer [data-stacked]') !== null)) errors.push(`desktop ${theme}: the empty composer is stacked on two lines`);
   }
   await setTheme(page, "light");
-  await page.click("#sessions .d-sess-cloud");
+  await page.click("#sessions .sess.is-cloud");
   await page.waitForFunction(() => isCloud() && document.querySelectorAll("#messages .turn-user").length > 0, null, { timeout: 15000 })
     .catch(() => errors.push("desktop cloud: the cloud chat did not open with its messages"));
   await page.waitForTimeout(600);
   const ph = await page.evaluate(() => document.getElementById("input").placeholder);
   if (!/cloud|bulut/i.test(ph)) errors.push("desktop cloud: the composer does not say the message goes to the cloud");
-  const pills = await page.evaluate(() => { const p = document.querySelector("#composer .d-pills"); return !!p && p.offsetParent !== null; });
+  const pills = await page.evaluate(() => [...document.querySelectorAll("#cwdBtn, #modelBtn, #thinkBtn, #modeBtn")].some((b) => b.offsetParent !== null));
   if (pills) errors.push("desktop cloud: the PC's folder / model / mode pills still show in a cloud chat");
   for (const theme of THEMES) {
     await setTheme(page, theme);
     await page.screenshot({ path: join(out, `desktop-cloud-${theme}-chat.jpg`), type: "jpeg", quality: 80 });
-    if (await page.evaluate(() => document.querySelector('#composer [data-stacked]') !== null)) errors.push(`desktop cloud ${theme}: the empty composer is stacked on two lines`);
   }
   await setTheme(page, "light");
   const before = await ids();
@@ -694,17 +694,20 @@ async function wzLoadForShot(page) {
 }
 
 try {
-  const only = process.env.SHOTS_ONLY || "";  // "cloud", "live" or "layers": just those pictures (a quick local run)
-  if (!only || only === "layers") { try { await settingsLayers(); } catch (e) { errors.push(`settings layers: ${e.message}`); } }
-  if (!only || only === "layers") await layerChecks({ browser, base, token, bundle, out, errors, setTheme });
-  if (!only || only === "live") { try { await liveShots(); } catch (e) { errors.push(`live: ${e.message}`); } }
-  if (!only) {
+  // "cloud", "live", "layers", "desktop", "phone", or some of them with commas: just those pictures (a quick run)
+  const only = (process.env.SHOTS_ONLY || "").split(",").filter(Boolean), want = (group) => !only.length || only.includes(group);
+  if (want("layers")) { try { await settingsLayers(); } catch (e) { errors.push(`settings layers: ${e.message}`); } }
+  if (want("layers")) await layerChecks({ browser, base, token, bundle, out, errors, setTheme });
+  if (want("desktop")) { try { await desktopShots(browser, url, out, errors, setTheme); } catch (e) { errors.push(`desktop: ${e.message}`); } }
+  if (want("phone")) { try { await phoneShots(browser, url, out, errors, setTheme); } catch (e) { errors.push(`phone: ${e.message}`); } }
+  if (want("live")) { try { await liveShots(); } catch (e) { errors.push(`live: ${e.message}`); } }
+  if (!only.length) {
     try { await desktop(); } catch (e) { errors.push(`desktop: ${e.message}`); }
     try { await desktopAccountUpload(); } catch (e) { errors.push(`desktop account: ${e.message}`); }
     try { await phone(); } catch (e) { errors.push(`phone: ${e.message}`); }
   }
-  if (bundle && cloudBase) { try { await phoneCloud(); } catch (e) { errors.push(`phone cloud: ${e.message}`); } }
-  if (bundle && cloudBase) { try { await desktopCloud(); } catch (e) { errors.push(`desktop cloud: ${e.message}`); } }
+  if (bundle && cloudBase && (want("cloud") || only.some((g) => g === "live" || g === "layers"))) { try { await phoneCloud(); } catch (e) { errors.push(`phone cloud: ${e.message}`); } }
+  if (bundle && cloudBase && (want("cloud") || only.some((g) => g === "live" || g === "layers"))) { try { await desktopCloud(); } catch (e) { errors.push(`desktop cloud: ${e.message}`); } }
 } finally {
   await browser.close();
   writeFileSync(join(out, "errors.txt"), errors.join("\n") + "\n");

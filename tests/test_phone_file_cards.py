@@ -190,7 +190,8 @@ def test_the_phone_page_opens_and_saves_files_without_a_silent_path():
     # every way ends in a toast
     assert '_("Saved to Downloads")' in js and "dmFileFailed(f, e)" in js
     # the Open and Download buttons are separate, and a picture opens in the app's viewer, not a new window
-    assert "d-file-open" in js and "d-file-dl" in js and "window.open(img.src" not in js
+    cards = js[js.index("function dmFileCards(files)"):]
+    assert 'el("button", "lu-file-open")' in cards and "dmFileSave(f)" in cards and "window.open(img.src" not in js
     java = (Path(server.__file__).parents[2] / "android/app/src/main/java/com/hayatexe/alice/MainActivity.java")
     if java.exists():
         src = java.read_text(encoding="utf-8")

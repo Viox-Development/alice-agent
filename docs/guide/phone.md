@@ -20,9 +20,9 @@ Phone and computer must be on the same Wi-Fi for this. The code holds the key to
 
 | | |
 |---|---|
-| **Chat** | the same chats as on the computer, with pictures, files and dictation |
-| **Tasks** | what waits for you, what is running, what is scheduled |
-| **Create** | documents, pages and pictures she made, and new ones |
+| **ALICE** | the same chats as on the computer, with pictures, files and dictation |
+| **Focus** | what waits for you, what is running, what is scheduled |
+| **Prism** | documents, pages and pictures she made, and new ones |
 | **Computer** | its screen, open windows, temperatures and music; lock, sleep, shut down; [ALICE Live](live.md) |
 | **More** | all settings, notes, health, the app itself |
 
