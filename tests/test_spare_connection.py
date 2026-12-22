@@ -31,7 +31,8 @@ class Server:
 
     def __init__(self, context: ssl.SSLContext | None = None, drop: bool = False):
         self.context, self.drop = context, drop
-        self.opened = 0
+        self.opened = 0  # counted where connections arrive, one after the other
+        self.dropped = threading.Event()
         self.requests: list[bytes] = []
         self.sock = socket.create_server(("127.0.0.1", 0))
         self.port = self.sock.getsockname()[1]
@@ -43,15 +44,16 @@ class Server:
                 conn, _addr = self.sock.accept()
             except OSError:
                 return
-            threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
+            self.opened += 1
+            threading.Thread(target=self._serve, args=(conn, self.opened), daemon=True).start()
 
-    def _serve(self, conn: socket.socket) -> None:
+    def _serve(self, conn: socket.socket, nth: int) -> None:
         try:
             if self.context is not None:
                 conn = self.context.wrap_socket(conn, server_side=True)
-            self.opened += 1
-            if self.drop and self.opened == 1:
+            if self.drop and nth == 1:
                 conn.close()
+                self.dropped.set()
                 return
             data = b""
             while True:
@@ -137,7 +139,7 @@ def test_a_line_the_server_closed_is_not_used(tls):
     context, trust = tls
     srv = Server(context, drop=True)
     p = _provider(f"https://localhost:{srv.port}", httpx.Client(verify=trust))
-    assert p.warm_up() and _wait(lambda: srv.opened == 1)
+    assert p.warm_up() and srv.dropped.wait(5)
     time.sleep(0.1)
     assert p.chat("m", [{"role": "user", "content": "x"}]).text == "hi"
     assert srv.opened == 2 and p.warmed_at == 0.0
