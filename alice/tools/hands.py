@@ -734,12 +734,16 @@ class Hands(Tool):
             else:
                 images.append(jpeg)
         if judge and before is not None:
-            changed = what_changed(monitor, earlier, before, REACT_KEYS if all(s.do == "key" for s in acts) else REACT)
+            typed = all(s.do in ("key", "type") for s in acts)
+            changed = what_changed(monitor, earlier, before, REACT_KEYS if typed else REACT)
             outcome = (unverified("click", "something there moves by itself, so only the picture can tell") if changed is None
                        else verify_visual("click", changed=changed))
             ctx.state["last_outcome"] = outcome
             line = outcome_line(outcome)
-            notes.append(f"{NOT_SEEN} {line}" if line and changed is False else line)
+            if changed is False:  # after keys, most often another window or no field had the keyboard
+                line = f"{NOT_SEEN}: it was sent, but nothing on the screen changed." + (
+                    " Click the game, window or field first, then send it again." if typed else "")
+            notes.append(line)
         elif acts and not seen and judge:
             computer.settle_screen(monitor, max_wait=SETTLE)
         return ToolResult("\n".join([said, *(t for t in notes if t)]), images=images)

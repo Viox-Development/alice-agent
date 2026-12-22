@@ -168,6 +168,8 @@ class Page:
                 break
         at = self.got("at")[0]
         self.left, self.top, self.k = at["x"], at["y"], at["k"]
+        _pyautogui().click(round((self.left + 700) * self.k), round((self.top + 14) * self.k))  # the user was just in this window
+        time.sleep(0.3)
 
     def got(self, ev: str, n: int = 1, wait: float = 0.0) -> list[dict[str, Any]]:
         end = time.monotonic() + wait
