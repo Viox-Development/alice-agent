@@ -19,6 +19,14 @@
   <p class="ap-lead" id="lead"></p>
   <p class="ap-say" id="say" role="alert" hidden></p>
 
+  <section id="v-start" hidden>
+    <div class="ap-more">
+      <button class="at-btn is-p ap-wide" id="join" data-join type="button" data-i18n>Create an account</button>
+      <button class="at-btn ap-wide" id="to-password" data-to="password" type="button" data-i18n>Sign in</button>
+    </div>
+    <p class="at-note ap-center" data-i18n>ALICE on your computer works without an account too.</p>
+  </section>
+
   <section id="v-ways" hidden>
     <button class="ap-google" id="google" type="button"><img id="logo" alt="" width="20" height="20" hidden><span data-i18n>Continue with Google</span></button>
     <div class="ap-or" id="or"><span data-i18n>or</span></div>
@@ -27,15 +35,22 @@
       <input class="at-field" id="address" type="email" autocomplete="username webauthn" autocapitalize="off" spellcheck="false" maxlength="254" placeholder="Your e-mail address" data-i18n-attr="placeholder" required>
       <button class="at-btn is-p ap-wide" data-i18n>Continue</button>
     </form>
-    <p class="at-note ap-center" id="ways-note" hidden></p>
-    <div class="ap-links"><button class="ap-link" id="to-other" data-to="other" type="button" data-i18n>Sign in another way</button></div>
+    <p class="at-note ap-center" id="ways-note" hidden data-i18n>If this address has an account already, you sign in to it.</p>
+    <div class="ap-swap" data-swap hidden>
+      <div class="ap-or"><span data-i18n>No account yet?</span></div>
+      <button class="at-btn ap-wide" data-join type="button" data-i18n>Create an account</button>
+    </div>
+    <div class="ap-links">
+      <button class="ap-link" id="to-other" data-to="other" type="button" data-i18n>Sign in another way</button>
+      <button class="ap-link" id="have" type="button" hidden data-i18n>I already have an account</button>
+      <button class="ap-link" id="to-invite" data-to="invite" type="button" hidden data-i18n>I have an invitation code</button>
+    </div>
   </section>
 
   <section id="v-other" hidden>
     <div class="ap-more">
       <button class="at-btn ap-wide" id="passkey" type="button" data-i18n>Fingerprint, face or screen lock</button>
       <button class="at-btn ap-wide" id="password" type="button" data-i18n>Name and password</button>
-      <button class="at-btn ap-wide" id="to-invite" data-to="invite" type="button" data-i18n>I have an invitation</button>
     </div>
     <div class="ap-links"><button class="ap-link" id="other-back" data-to="ways" type="button" data-i18n>Back</button></div>
   </section>
@@ -70,7 +85,11 @@
       <input class="at-field" id="secret" type="password" autocomplete="current-password" maxlength="1024" placeholder="Password" data-i18n-attr="placeholder" required>
       <button class="at-btn is-p ap-wide" data-i18n>Continue</button>
     </form>
-    <p class="at-note ap-center" id="soon" hidden data-i18n>New accounts can't be opened yet.</p>
+    <button class="at-btn ap-wide ap-next" id="login-passkey" type="button" hidden data-i18n>Fingerprint, face or screen lock</button>
+    <div class="ap-swap" data-swap hidden>
+      <div class="ap-or"><span data-i18n>No account yet?</span></div>
+      <button class="at-btn ap-wide" data-join type="button" data-i18n>Create an account</button>
+    </div>
     <div class="ap-links"><button class="ap-link" id="login-back" data-to="other" type="button" data-i18n>Back</button></div>
   </section>
 
@@ -80,16 +99,26 @@
       <input class="at-field ap-digits" id="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" maxlength="8" required>
       <button class="at-btn is-p ap-wide" data-i18n>Continue</button>
     </form>
+    <div class="ap-swap" data-swap hidden>
+      <p class="at-note ap-center" data-i18n>You set this app up when you made your account. If you never made one, create it first.</p>
+      <button class="at-btn ap-wide" data-join type="button" data-i18n>Create an account</button>
+    </div>
     <div class="ap-links"><button class="ap-link" data-to="password" type="button" data-i18n>Back</button></div>
+  </section>
+
+  <section id="v-full" hidden>
+    <div class="ap-more">
+      <button class="at-btn is-p ap-wide" id="full-back" data-to="ways" type="button" data-i18n>Back</button>
+    </div>
   </section>
 
   <section id="v-invite" hidden>
     <form id="invite">
-      <label class="ap-sr" for="ticket" data-i18n>Invitation code</label>
+      <label class="ap-label" for="ticket" data-i18n>Invitation code</label>
       <input class="at-field ap-digits" id="ticket" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" required>
       <button class="at-btn is-p ap-wide" data-i18n>Continue</button>
     </form>
-    <div class="ap-links"><button class="ap-link" data-to="other" type="button" data-i18n>Back</button></div>
+    <div class="ap-links"><button class="ap-link" id="invite-back" data-to="ways" type="button" data-i18n>Back</button></div>
   </section>
 
   <section id="v-new" hidden>

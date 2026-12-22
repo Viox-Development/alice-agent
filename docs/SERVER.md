@@ -112,13 +112,13 @@ starts when the phone asks and ends `core_idle_minutes` after the last request. 
 
 The account page is `https://<your address>/account`. ALICE opens it, the person signs in there, and ALICE goes on by
 itself. A new account needs a mail address that was proven with a code or with Google, so set up at least one of the two
-below. Until then the page only signs in the people who have an account, with a name and a password.
+below. Until then **Create an account** asks for an invitation code.
 
 For a few people of your own you can do without both. This prints a code that opens one account within seven days, with a
-passkey or a password. They type it on the sign-in page under **Sign in another way** → **I have an invitation**:
+passkey or a password. They press **Create an account** on the sign-in page and type it there:
 
 ```bash
-sudo -u alice env ALICE_HOME=/var/lib/alice /opt/alice/venv/bin/alice server invite
+sudo -u alice env ALICE_HOME=/var/lib/alice ALICE_KEY_FILE=/etc/alice/device.key /opt/alice/venv/bin/alice server invite
 ```
 
 | `[server]` setting | Default | Meaning |
