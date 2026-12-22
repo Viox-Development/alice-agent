@@ -624,6 +624,11 @@ def run(port: int, hud: dict[str, Any], alive: Callable[[], bool] = lambda: True
         print(_("The HUD can't open on this desktop: {reason}", reason=e), file=sys.stderr)
         return EXIT_UNSUPPORTED
     sock = bind(port)
+    for _wait in range(5):  # somebody may only be looking whether a HUD is there (ondemand.listening), for a moment
+        if sock is not None:
+            break
+        time.sleep(0.03)
+        sock = bind(port)
     if sock is None:
         return EXIT_BUSY
     inbox: queue.Queue[dict[str, Any]] = queue.Queue()

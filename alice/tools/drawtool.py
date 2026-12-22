@@ -116,7 +116,7 @@ class _Drawn:
             fx, fy = (0.6, 0.72) if r - l > 8 else (0.5, 0.5)
             self.fields.update(x=round(l + fx * (r - l)), y=round(t + fy * (b - t)))
         elif self.shape == "number":
-            self.fields.update(x=round(l), y=round(t)) if r - l > 8 else self.fields.update(x=round((l + r) / 2), y=round((t + b) / 2))
+            self.fields.update(x=round(l + min(10, 0.2 * (r - l))), y=round(t)) if r - l > 8 else self.fields.update(x=round((l + r) / 2), y=round((t + b) / 2))
         elif self.shape == "note" and "beside" in self.fields:
             self.fields["beside"] = [round(v) for v in self.about.rect]
         elif self.shape == "arrow" and "from" in self.fields:

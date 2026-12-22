@@ -34,7 +34,7 @@ MAX_BYTES = 8192
 TTL_DEFAULT, TTL_MIN, TTL_MAX = 3.0, 0.2, 60.0
 SEVERITIES = ("info", "warn", "critical")
 SAY_STATES = ("say", "heard")  # beside ALICE's pointer: her words, or that she heard you and is thinking
-READ_SPEED, READ_LEAST = 18.0, 2.2  # characters a second somebody reads while looking at something else; s for one word
+READ_SPEED, READ_LEAST = 22.0, 2.2  # characters a second somebody reads while looking at something else; s for one word
 FRAME_TINTS = ("blue", "aqua", "yellow", "violet", "orange", "green")  # ALICE Live's mode and state tints
 
 

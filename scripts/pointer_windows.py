@@ -68,6 +68,24 @@ def until(what: Callable[[], Any], seconds: float, why: str) -> Any:
     raise TimeoutError(why)
 
 
+def taken() -> bool:
+    """Has a HUD the port? Looked up, not tried: trying takes the port for a moment, and ALICE herself is looking too."""
+    import psutil
+
+    return any(c.laddr and c.laddr.port == PORT for c in psutil.net_connections(kind="udp4"))
+
+
+def windows_of(pids: set[int]) -> int:
+    """How many windows of these processes are on the screen."""
+    import win32gui
+    import win32process
+
+    found: list[int] = []
+    win32gui.EnumWindows(lambda h, _: found.append(h) if win32gui.IsWindowVisible(h)
+                         and win32process.GetWindowThreadProcessId(h)[1] in pids else None, None)
+    return len(found)
+
+
 class Check:
     def __init__(self, out: Path) -> None:
         self.out, self.lines, self.failed = out, [], False
@@ -112,9 +130,7 @@ class Check:
         code = ("from alice.hud import window; window.Win32.exclude_from_capture = lambda s, h: True; "
                 f"import sys; sys.exit(window.run({PORT}, {{'opacity': 0.95}}))")
         self.hud = subprocess.Popen([sys.executable, "-c", code], cwd=ROOT)  # noqa: S603
-        from alice.hud import ondemand
-
-        until(lambda: ondemand.listening(PORT), 30, "the HUD did not start")
+        until(lambda: taken(), 30, "the HUD did not start")
 
     def close_hud(self) -> None:
         if self.hud is not None:
@@ -247,7 +263,7 @@ class Check:
             time.sleep(0.05)
         ALICE.say(self.cfg, answer, final=True)
         self.shot(f"{look}-6-at-the-button")
-        time.sleep(8.5)
+        time.sleep(8)
         self.shot(f"{look}-7-second-page")
         ALICE.wipe()
         pyautogui.moveTo(*[v - 12 for v in pyautogui.size()])
@@ -293,13 +309,13 @@ class Check:
         from alice.hud.companion import ALICE
 
         self.close_hud()
-        until(lambda: not ondemand.listening(PORT), 5, "the port stayed taken")
+        until(lambda: not taken(), 5, "the port stayed taken")
         ondemand.HUD.last = 0.0
         t0 = time.monotonic()
         ALICE.warm(self.cfg)
         self.say(f"     warm() came back after {1000 * (time.monotonic() - t0):.1f} ms")
         try:
-            until(lambda: ondemand.listening(PORT), 40, "the HUD did not open")
+            until(lambda: taken(), 40, "the HUD did not open")
         except TimeoutError:
             sv = ondemand.HUD.sv
             self.say(f"     supervisor: {sv and sv.argv()}, exit {sv and sv.proc and sv.proc.poll()}, started again {sv and sv.restarts} times")
@@ -314,10 +330,13 @@ class Check:
         self.draw({"shape": "circle", "box": self.box("Kaydet"), "text": "Buraya bas"}, {"shape": "highlight", "box": self.box("Paylaş")})
         ALICE.say(self.cfg, "Bunu yalnız sen görüyorsun.", final=True)
         time.sleep(0.8)
-        seen = self.differs(clean, self.grab())
-        self.expect(seen < 60, f"ALICE's own pictures of the screen don't show her marks ({seen} px differ)")
         proc = psutil.Process(ondemand.HUD.sv.proc.pid)
         both = [proc, *proc.children(recursive=True)]
+        shown = windows_of({p.pid for p in both})
+        self.expect(shown >= 4, f"the marks, the pointer and the words are on the screen ({shown} windows)")
+        seen = self.differs(clean, self.grab())
+        self.expect(seen < 60, f"ALICE's own pictures of the screen don't show her marks ({seen} px differ)")
+        time.sleep(5)  # the words are gone, the marks rest
         for p in both:
             p.cpu_percent()
         time.sleep(3)
