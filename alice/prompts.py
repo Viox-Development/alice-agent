@@ -226,7 +226,9 @@ def build_system_prompt(cwd: Path, personality: bool = True, config: Any = None)
 
     from alice.providers.prompt_cache import DYNAMIC_HEADING
 
-    text = SYSTEM_PROMPT.format(untrusted_rule=PROMPT_RULE).rstrip()
+    from alice import places
+
+    text = places.here(SYSTEM_PROMPT.format(untrusted_rule=PROMPT_RULE)).rstrip()
     env = environment(cwd, config)
     from alice import workspace
 

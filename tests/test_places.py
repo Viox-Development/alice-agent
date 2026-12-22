@@ -49,7 +49,10 @@ def names(found):
 
 
 # ------------------------------------------------------------------------------------------------------------- tools
-def test_on_a_computer_nothing_changes():
+def test_on_a_computer_nothing_changes(workdir):
+    from alice.prompts import build_system_prompt
+
+    assert places._ON_PC in build_system_prompt(workdir)
     assert names(builtin_tools()) <= names(all_tools()) and places.missing() == {} and places.words() == ""
     assert places.refusal("system", "stop") is None and places.needs("games") == {}
 
@@ -83,6 +86,7 @@ def test_the_prompt_says_where_she_is(web, workdir):
     from alice.prompts import build_system_prompt
 
     text = build_system_prompt(workdir)
+    assert places._ON_WEB in text and "on the user's own computer with full" not in text
     assert "needs ALICE installed on their computer" in text and "send_file" in places.words()
 
 

@@ -120,6 +120,16 @@ def tools(found: Iterable[Tool]) -> list[Tool]:
     return [t for t in found if gives(t)]
 
 
+_ON_PC = "directly on the user's own computer with full access to its files, shell, screen, mouse, keyboard, windows and web browser."
+_ON_WEB = ("on ALICE's server, in a small Linux computer that is the user's own, with full access to its files. It has no "
+           "screen; the user is in a web browser somewhere else.")
+
+
+def here(prompt: str) -> str:
+    """The system prompt's first sentence, true for where she runs."""
+    return prompt.replace(_ON_PC, _ON_WEB, 1) if hosts.place() == hosts.WEB else prompt
+
+
 def words() -> str:
     """For the system prompt's Environment block: where she is, so that she says what needs their computer. "" on one."""
     if hosts.place() != hosts.WEB:
