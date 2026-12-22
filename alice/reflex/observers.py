@@ -5,8 +5,9 @@ from __future__ import annotations
 import re
 import sys
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Iterator, Protocol
 
 from alice.reflex.diff_capture import Diff, TileCache, reread_regions
 from alice.reflex.perceive import (MAX_ITEMS, Item, Screen, build_items, changed_regions, mark_fresh, ocr_available, ocr_changed,
@@ -615,6 +616,9 @@ class DesktopObserver:
 
     def screen(self, goal: str = "") -> Screen:
         """The window's accessibility items + on-screen text (OCR), with positions as fractions of the window."""
+        from alice.telemetry import request
+
+        request.saw(self.ctx)
         self.goal = goal or self.goal
         self.warm = self.ready
         kept, self._ready = self._ready, None
@@ -863,7 +867,11 @@ class DesktopObserver:
 
         # Drive mode: refused when it is off in the settings or the user has taken over; the user is watched while
         # ALICE's own input runs (#1375). ui_act below is this step, not a second one to ask about.
+        from alice.telemetry import request
+
         with drive.driving(getattr(self, "ctx", None)), step_confirm.allowed():
+            if action != "wait":
+                request.acted(getattr(self, "ctx", None))
             self._send(action, item, text, keys, drop)
 
     def _send(self, action: str, item: Item | None, text: str, keys: str, drop: Item | None) -> None:
@@ -1038,15 +1046,19 @@ class DesktopObserver:
         self._rect = box
         return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
 
-    def _drive(self, action: str) -> Any:
+    @contextmanager
+    def _drive(self, action: str) -> Iterator[None]:
         """Round every real input that doesn't go through act(): the mode, the Drive switch, the user's takeover and what
         they say meanwhile count for it too (#1613)."""
         from alice.modes import drive
         from alice.modes.policy import guard
+        from alice.telemetry import request
 
         ctx = getattr(self, "ctx", None)
         guard(ctx, "reflex", action)
-        return drive.driving(ctx)
+        with drive.driving(ctx):
+            request.acted(ctx)
+            yield
 
     def click_at(self, fx: float, fy: float) -> None:
         from alice.tools.computer import _pyautogui

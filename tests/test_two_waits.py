@@ -148,7 +148,7 @@ def test_speech_to_text_starts_in_the_pause_and_counts_only_if_quiet_follows():
     assert got["asked"][0] == ["/api/live/pause", "head+tail"]
     # what was heard in the pause is what is sent: not transcribed a second time
     stop = JS[JS.index("rec.onstop = async"):]
-    assert stop.index("send(early.text)") < stop.index('api("/api/transcribe"')
+    assert stop.index("send(early.text, ") < stop.index('api("/api/transcribe"')
 
 
 # ------------------------------------------------------------------------------------------------- the server's side
@@ -206,7 +206,9 @@ def test_the_pause_route(app, monkeypatch):  # noqa: F811
     monkeypatch.setattr(live, "early_ms", lambda cfg: 0)
     assert http.post("/api/live/pause", json=body).status_code == 409
     monkeypatch.setattr(live, "early_ms", lambda cfg: 150)
-    assert http.post("/api/live/pause", json=body).json() == {"ok": True, "text": "Spotify'ı aç ve", "pause": "open"}
+    got = http.post("/api/live/pause", json=body).json()
+    assert got.pop("stt_ms") >= 0  # goes into the request's own record (#1584)
+    assert got == {"ok": True, "text": "Spotify'ı aç ve", "pause": "open"}
 
 
 # ------------------------------------------------------------------------------------------------- "Hey Alice"

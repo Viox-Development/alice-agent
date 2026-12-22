@@ -333,6 +333,8 @@ def test_plain_commands_run_with_no_model_call_at_all(app, monkeypatch, tmp_path
     assert chat.agent.messages[-1]["content"] == "Done." and not drive.monitor.armed
     rows = [r for r in latency.load() if r["kind"] == "instant"]
     assert len(rows) == 2 and "instant: 2 turns" in latency.summary() and "0 model calls" in latency.summary()
+    asked = [r for r in latency.load() if r["kind"] == "bar"]
+    assert len(asked) == 2 and all("input_at" in r and "model_at" not in r for r in asked)  # one record each (#1584)
     say("bugün nasılsın")  # not a command: the model answers, and "tekrar" is no longer about the scroll
     say("tekrar")
     assert len(did) == 2 and len(turns) == 2

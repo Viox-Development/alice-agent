@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from alice.i18n import _
+from alice.telemetry import request
 from alice.tools.base import COMPUTER, READ, WRITE, Tool, ToolContext, ToolError, ToolResult, obj
 
 
@@ -470,7 +472,6 @@ def _run_plain(ctx: ToolContext, plan: Any, title: str, goal: str, mode: str, al
     """One plain command (alice/reflex/instant.py) with what every step on the screen goes through: Background mode's
     refusal, "ask before each step", the confirmation before something that can't be undone, and Drive's watch over
     the user's own mouse and keyboard. An InstantResult, or the ToolResult to answer with when it was not allowed."""
-    import time
     from contextlib import nullcontext
 
     from alice.modes import step_confirm
@@ -500,8 +501,11 @@ def _run_plain(ctx: ToolContext, plan: Any, title: str, goal: str, mode: str, al
         allowed = asked = True
     if front is not None and (behind or asked or plan.kind == "window"):
         title = front.title  # a press on the bar's button put the bar in front: back to the window that was meant
+    began = time.monotonic()
     with driving(ctx) if plan.kind in ("scroll", "key", "again") else nullcontext():
         res = instant.run_instant(plan, title=title or None, allow_irreversible=allowed, goal=goal, mode=mode)
+    if getattr(res, "first_action_ms", None) is not None:
+        request.acted(ctx, began + res.first_action_ms / 1000)
     if res.status in ("done", "acted") and isinstance(getattr(ctx, "state", None), dict):
         ctx.state["instant_at"] = time.monotonic()  # read at the end of a turn that was only this (agent._first_step)
     return res
