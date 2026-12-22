@@ -154,6 +154,20 @@ def test_another_model_or_another_seed_is_said():
     assert "nothing to compare" in score.compare(run([row()]), run([row(say="başka")]))[0]  # the job was changed since
 
 
+def test_a_kept_run_compares_like_the_whole_one_and_names_nothing_said():
+    whole = run([row(), row(job="k", reached=False)])
+    kept = score.slim(whole)
+    assert score.compare(kept, whole) == score.compare(whole, whole)
+    assert "reply" not in kept["runs"][0]
+
+
+def test_the_kept_runs_are_of_stand_ins():
+    for path in screen_main.BASELINE.glob("*.json"):
+        kept = score.read(path)
+        assert kept["meta"]["habit"] == path.stem in standin.HABITS
+        assert all(set(r) == set(score.KEEP) for r in kept["runs"])
+
+
 # ------------------------------------------------------------------ the stand-ins
 def test_a_habit_is_laid_over_any_plan():
     plan = [[cases.click("a")], [cases.keys("x")]]
@@ -176,6 +190,17 @@ def test_a_stand_in_answers_on_its_line():
     with pytest.raises(TimeoutError):
         line.recv(timeout=0.6)
     line.send(json.dumps({"toolResponse": {"functionResponses": [{"id": call["id"]}]}}))
+    assert "Oldu." in line.recv(timeout=5)
+
+
+def test_a_step_that_was_refused_is_tried_again_but_not_for_ever():
+    s = standin.StandIn("good")
+    s.begin(iter([[cases.click("a")]]), lambda steps: [("reflex", {"goal": steps[0]["at"][0]})])
+    line = s.open()
+    line.send(json.dumps({"clientContent": {"turnComplete": True}}))
+    for _ in range(3):
+        call = json.loads(line.recv(timeout=5))["toolCall"]["functionCalls"][0]
+        line.send(json.dumps({"toolResponse": {"functionResponses": [{"id": call["id"], "response": {"result": "NOT DONE: it was not there"}}]}}))
     assert "Oldu." in line.recv(timeout=5)
 
 

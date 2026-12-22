@@ -135,5 +135,13 @@ def compare(old: dict[str, Any], new: dict[str, Any]) -> tuple[str, list[str]]:
     return "\n".join(out).rstrip() + "\n", lost
 
 
+KEEP = ("job", "kind", "apart", "seed", "time", "say", "counts", "finished", "wrong", "missed", "outside", "false_done", "false_not", "steps", "first", "result", "over")
+
+
+def slim(run: dict[str, Any]) -> dict[str, Any]:
+    """What a comparison needs of a run, to keep in the repository."""
+    return {"meta": run["meta"], "runs": [{k: r[k] for k in KEEP} for r in run["runs"]]}
+
+
 def read(path: Path) -> dict[str, Any]:
     return json.loads((path / "results.json" if path.is_dir() else path).read_text(encoding="utf-8"))

@@ -29,6 +29,7 @@ from evals.screen import apart as _apart  # noqa: F401
 from evals.screen.cases import JOBS, Job
 from evals.screen.standin import HABITS
 
+BASELINE = Path(__file__).with_name("baseline")  # <habit>.json: how GitHub's Windows did last, for the pull requests
 RESULTS = Path(__file__).resolve().parents[1] / "results" / "screen"
 SETTLE = 0.8  # s after the turn for the windows to say how they stand
 
@@ -293,6 +294,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--against", type=Path, help="a run to compare with, instead of the last one of its kind; then a job that got lost is an error")
     ap.add_argument("--compare", nargs=2, type=Path, metavar=("OLD", "NEW"))
     ap.add_argument("--fence-check", action="store_true", help="only try whether an input can leave the practice windows (Windows)")
+    ap.add_argument("--keep", type=Path, metavar="RUN", help="make this run of GitHub's the one that pull requests are compared with")
     ap.add_argument("--no-cover", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--list", action="store_true")
     args = ap.parse_args(argv)
@@ -302,6 +304,13 @@ def main(argv: list[str] | None = None) -> int:
             if not j.apart:
                 print(f"{j.id:32} {j.kind:8} {j.case(args.seed[0]).say}")
         print(f"and {sum(j.apart for j in JOBS)} that are kept apart: " + ", ".join(sorted({j.kind for j in JOBS if j.apart})))
+        return 0
+    if args.keep:
+        run = score.read(args.keep)
+        BASELINE.mkdir(exist_ok=True)
+        path = BASELINE / f"{run['meta']['habit']}.json"
+        path.write_text(json.dumps(score.slim(run), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        print(path)
         return 0
     if args.compare:
         old, new = map(score.read, args.compare)

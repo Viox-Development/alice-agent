@@ -76,6 +76,14 @@ job that has a shape to copy.
   and write a new one.
 - `tests/test_screen_evals.py` fails when a job's own words turn up in ALICE's code or prompts.
 
+### On GitHub
+
+`.github/workflows/screen-evals.yml` does the list on Windows with each stand-in, for pull requests that touch these parts, and
+compares with the runs kept in `baseline/`. It fails when an open job that was finished before no longer is. Not a required check:
+a desktop on a busy machine sometimes drops an input, so run it again before you believe a single lost job. After a change that
+is meant to move the numbers, or a change to the jobs, keep the new run: `python -m evals.screen --keep RUN` for each habit
+(`results.json` is in the run's artifact, and in its log for `scripts/ui_shots_join.py`).
+
 ## Add a job
 
 A job is a function in `jobs.py` that makes a `Case` (`cases.py`) from a random generator: the request, the windows, `done` (from

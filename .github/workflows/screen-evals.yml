@@ -57,7 +57,10 @@ jobs:
           PYTHONUTF8: "1"
           HABIT: ${{ matrix.habit }}
           SEED: ${{ inputs.seed || '1' }}
-        run: python -X faulthandler -u -m evals.screen --habit $env:HABIT --seed $env:SEED --out out
+        run: |
+          $before = "evals/screen/baseline/$env:HABIT.json"
+          $against = if (Test-Path $before) { @("--against", $before) } else { @() }
+          python -X faulthandler -u -m evals.screen --habit $env:HABIT --seed $env:SEED --out out @against
       - if: always()
         shell: bash
         run: cat out/report.md >> "$GITHUB_STEP_SUMMARY" || true
