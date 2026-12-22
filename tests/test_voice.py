@@ -1621,7 +1621,8 @@ def test_follow_up_window_her_kelimeye_cevap_vermez():
         va.handle_text("Hey Alice, GPU kaç derece?", direct=False)
         assert wait_for(lambda va=va: va.armed_until > time.monotonic())
         va.handle_text(hush, direct=False)
-        assert va.muted and va.armed_until == 0, hush
+        assert va.armed_until == 0, hush
+        assert va.muted is (hush != "tamam teşekkürler"), hush  # a goodbye: what she was asked for is still told
         for said in ("peki", "ya dün", "hmm bilmem", "sonra bakarız"):  # room chatter is no longer a command
             va.handle_text(said, direct=False)
         time.sleep(0.1)

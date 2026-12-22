@@ -573,7 +573,7 @@ def listening_va(monkeypatch, audios=(), **kw):
     va.stop_event = FastEvent()
     va._utter_q = queue.Queue()  # sentences stay here: the worker thread reads the old queue
 
-    def fake_utterances(frames, vad, stop, end_silence, on_start, preroll):
+    def fake_utterances(frames, vad, stop, end_silence, on_start, preroll, hand_over):
         seen = list(frames)
         va.frames_seen = seen
         yield from audios
@@ -670,7 +670,7 @@ def test_a_digitally_silent_mic_is_reopened(monkeypatch, log):
     # the second frame comes too soon after the first reopen, so reset the timer between them
     assert calls == [1] and "microphone reopened: Headset" in log
     va.stop_event.clear()
-    va._mic_retry = time.monotonic() - 20
+    va._mic_retry = time.monotonic() - va.MIC_REOPEN - 1  # sound has come from it by now: a noise gate, tried less often
     mic.reads = [silent]
     va._listen(mic, None, None)
     assert "could not reopen the microphone: busy" in log

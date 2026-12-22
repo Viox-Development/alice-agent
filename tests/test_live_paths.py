@@ -22,7 +22,7 @@ import pytest
 from alice.config import alice_home
 from alice.tools.base import ToolResult
 from alice.voice import live
-from alice.voice.live import AudioOut, LiveError, LiveSession, LiveUI
+from alice.voice.live import AudioOut, LiveError, LiveSession, LiveUI, NoAnswer
 
 PCM = base64.b64encode(b"\x01\x00" * 100).decode()
 
@@ -467,7 +467,8 @@ def test_the_mic_sender_streams_real_sound_and_stops_on_a_send_error():
     s, _logs = session(ws, live_idle=3)
     s.gated = True
     t0 = time.monotonic()
-    s.converse("selam", frames, threading.Event())
+    with pytest.raises(NoAnswer, match="socket closed"):
+        s.converse("selam", frames, threading.Event())
     assert len(audio_sends) == 2 and time.monotonic() - t0 < 2.5  # the failed send ended the session
 
 
@@ -507,7 +508,8 @@ def test_closing_waits_for_the_last_sentence_and_keeps_a_pending_question(monkey
     first = s._ask
     s._connect = lambda url, **k: ScriptWS()
     s._out_factory = FakeOut
-    s.converse("hmm", queue.Queue(), threading.Event())
+    with pytest.raises(NoAnswer):
+        s.converse("hmm", queue.Queue(), threading.Event())
     assert s._ask == first
 
 
@@ -932,5 +934,6 @@ def test_log_marks_an_empty_cut():
 def test_the_server_going_away_ends_the_conversation():
     s, logs = session(ScriptWS([{"goAway": {"timeLeft": "1s"}}]), live_idle=3)
     t0 = time.monotonic()
-    s.converse("selam", queue.Queue(), threading.Event())
-    assert time.monotonic() - t0 < 2.5 and logs[-1] == "live closed"
+    with pytest.raises(NoAnswer):  # so that "selam" gets its answer another way
+        s.converse("selam", queue.Queue(), threading.Event())
+    assert time.monotonic() - t0 < 2.5 and "live closed" in logs

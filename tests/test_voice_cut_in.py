@@ -277,7 +277,7 @@ class Talking(FakeLive):
         self.waits.append(seconds)
         return self.playing
 
-    def hush(self):
+    def hush(self, words=""):
         self.hushed = True
 
 
@@ -337,8 +337,17 @@ def test_dur_is_understood_here_without_the_service(monkeypatch, text, hushed):
     hear(True, 10)
     hear(False, 8)
     assert wait_for(lambda: asked) and asked[0] < 1.2
-    time.sleep(0.05)
-    assert live.hushed is hushed
+    assert wait_for(lambda: live.hushed, 0.4) is hushed  # as long as "Dur, onu değil ötekini aç" needs to go on
+
+
+def test_a_dur_that_goes_on_is_left_to_the_service(monkeypatch):
+    ear = NS(transcribe=lambda audio: ("Dur", -0.3))
+    va, live, hear, _ = cutting(monkeypatch, stt=NS(wake_gate=ear))
+    hear(True, 10)
+    hear(False, 8)
+    time.sleep(0.02)
+    hear(True, 10)  # ", onu değil ötekini aç"
+    assert not wait_for(lambda: live.hushed, 0.4)
 
 
 def test_the_classic_path_goes_on_after_somebody_elses_sentence(monkeypatch):

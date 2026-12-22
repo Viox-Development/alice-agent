@@ -15,6 +15,7 @@ import pytest
 
 from alice.tools.base import ToolResult
 from alice.voice.audio import Audio
+from alice.voice.live import NoAnswer
 from alice.voice.spoken_numbers import normalize, say_ordinal
 from alice.voice.tone import SentenceSplitter, drop_emoji, for_speech
 
@@ -272,7 +273,8 @@ def test_dropped_connection_ends_session_instead_of_hanging(monkeypatch):
 
     threading.Thread(target=drop, daemon=True).start()
     t0 = time.monotonic()
-    s.converse("selam", queue.Queue(), threading.Event())
+    with pytest.raises(NoAnswer):  # the assistant answers it another way
+        s.converse("selam", queue.Queue(), threading.Event())
     assert time.monotonic() - t0 < 5
     assert any("live connection ended" in m for m in logs) and any("live closed" in m for m in logs)
 
