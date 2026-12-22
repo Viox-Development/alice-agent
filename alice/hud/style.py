@@ -753,10 +753,14 @@ class Sprite:
     angle: float = 0.0
 
 
-def layout(items: list[Item], sw: int, sh: int) -> list[Sprite]:
-    """Drawn outside the Island: edge light for a critical/warning threat, and the focus ring
-    around the place to click."""
+def layout(items: list[Item], sw: int, sh: int, screens: list[tuple[float, float, float, float]] | None = None) -> list[Sprite]:
+    """Drawn outside the Island: edge light for a critical/warning threat, the focus ring around the place to click, and
+    what ALICE draws to point something out (alice/hud/ink.py). `screens`: every monitor (left, top, width, height), so a
+    drawing on the second one is seen too; without them, the one of `sw` x `sh`."""
+    from alice.hud import ink
+
     k = scale_for(sh)
+    screens = screens or [(0, 0, sw, sh)]
     out: list[Sprite] = []
     for it in items:
         key = it.id or f"#{it.seq}"
@@ -764,19 +768,19 @@ def layout(items: list[Item], sw: int, sh: int) -> list[Sprite]:
             out.append(_edge_sprite(key, it, sw, sh, k))
         elif it.kind == "frame":
             out.extend(_frame_sprites(key, it, sw, sh, k))
-        elif it.kind in ("box", "circle"):
+        elif it.kind in ink.KINDS:
+            sp = ink.place(key, it, k, screens)
+            if _on_screen(sp, screens):
+                out.append(sp)
+        elif it.kind == "box":
             d = it.data
             pad = round(16 * k)
             sp = Sprite(key, it, round(float(d["x"])) - pad, round(float(d["y"])) - pad,
                         round(float(d["w"])) + 2 * pad, round(float(d["h"])) + 2 * pad)
-            if _on_screen(sp, sw, sh):
+            if _on_screen(sp, screens):
                 out.append(sp)
-        elif it.kind == "guide_arrow":
-            sp = _arrow_sprite(key, it, k)
-            if _on_screen(sp, sw, sh):
-                out.append(sp)
-        if it.data.get("label_near") is True and it.kind in ("box", "circle", "guide_arrow", "cursor"):
-            tag = _tag_sprite(key, it, sw, sh, k)
+        if it.data.get("label_near") is True and it.kind in ("box", "circle", "guide_arrow", "cursor", "highlight"):
+            tag = _tag_sprite(key, it, screens, k)
             if tag is not None:
                 out.append(tag)
     return out
@@ -796,7 +800,7 @@ def _tag_layout(d: dict[str, Any], k: float) -> tuple[list[str], int, int, float
     return lines, round(max(_tw(ln, f) for ln in lines) + 24 * ek), round((12 + 18 * len(lines)) * ek), ek
 
 
-def _tag_sprite(key: str, it: Item, sw: int, sh: int, k: float) -> Sprite | None:
+def _tag_sprite(key: str, it: Item, screens: list[tuple[float, float, float, float]], k: float) -> Sprite | None:
     """Guide's label next to the shape itself (#1572): under it, else above, right or left of it, wherever it fits on
     the screen whole; inside a shape that fills the screen. An arrow's sits at its tail, on the side away from its
     head, so it covers neither the stroke nor the control. The pointer's sits beside the pointer."""
@@ -817,8 +821,12 @@ def _tag_sprite(key: str, it: Item, sw: int, sh: int, k: float) -> Sprite | None
     else:
         l, t = float(d["x"]), float(d["y"])
         r, b = l + float(d["w"]), t + float(d["h"])
-    if r < 0 or b < 0 or l >= sw or t >= sh:
-        return None  # its shape isn't on this screen
+    if not any(r >= sx and b >= sy and l < sx + sw and t < sy + sh for sx, sy, sw, sh in screens):
+        return None  # its shape isn't on a screen
+    from alice.hud.ink import screen_of
+
+    sx, sy, sw, sh = screen_of((l + r) / 2, (t + b) / 2, screens)
+    l, t, r, b = l - sx, t - sy, r - sx, b - sy  # on that monitor
     gap, edge = TAG_GAP * k, 8 * k
     cx = min(max((l + r - w) / 2, edge), sw - w - edge)
     cy = min(max((t + b - h) / 2, edge), sh - h - edge)
@@ -827,12 +835,12 @@ def _tag_sprite(key: str, it: Item, sw: int, sh: int, k: float) -> Sprite | None
                  if x >= edge and y >= edge and x + w <= sw - edge and y + h <= sh - edge),
                 (cx, min(max(b - gap - h, edge), sh - h - edge)))
     m = round(MARGIN * k)
-    return Sprite(key + ":tag", replace(it, kind="tag"), round(x) - m, round(y) - m, w + 2 * m, h + 2 * m)
+    return Sprite(key + ":tag", replace(it, kind="tag"), round(x + sx) - m, round(y + sy) - m, w + 2 * m, h + 2 * m)
 
 
-def _on_screen(sp: Sprite, sw: int, sh: int) -> bool:
-    """A shape entirely off the screen is not drawn (its window would sit outside every monitor)."""
-    return sp.x + sp.w > 0 and sp.y + sp.h > 0 and sp.x < sw and sp.y < sh
+def _on_screen(sp: Sprite, screens: list[tuple[float, float, float, float]]) -> bool:
+    """A shape entirely off the screens is not drawn (its window would sit outside every monitor)."""
+    return any(sp.x + sp.w > x and sp.y + sp.h > y and sp.x < x + w and sp.y < y + h for x, y, w, h in screens)
 
 
 def arrow_curve(x1: float, y1: float, x2: float, y2: float, bend: float = 0.18, n: int = 24) -> list[tuple[float, float]]:
@@ -847,15 +855,6 @@ def arrow_curve(x1: float, y1: float, x2: float, y2: float, bend: float = 0.18, 
         a, b, c = (1 - t) ** 2, 2 * (1 - t) * t, t * t
         pts.append((a * x1 + b * cx + c * x2, a * y1 + b * cy + c * y2))
     return pts
-
-
-def _arrow_sprite(key: str, it: Item, k: float) -> Sprite:
-    d = it.data
-    pts = arrow_curve(float(d["x1"]), float(d["y1"]), float(d["x2"]), float(d["y2"]))
-    pad = round(24 * k)
-    x0, y0 = min(p[0] for p in pts), min(p[1] for p in pts)
-    x1, y1 = max(p[0] for p in pts), max(p[1] for p in pts)
-    return Sprite(key, it, round(x0) - pad, round(y0) - pad, round(x1 - x0) + 2 * pad, round(y1 - y0) + 2 * pad)
 
 
 def _edge_sprite(key: str, it: Item, sw: int, sh: int, k: float) -> Sprite:
@@ -953,12 +952,17 @@ def _edge_mask(w: int, h: int, left: bool, top: bool) -> Image.Image:
     return mask.resize((w, h), Image.BICUBIC).filter(ImageFilter.GaussianBlur(3))
 
 
-def render(sp: Sprite, sh: int, alpha: float = 1.0, grow: float = 1.0, pulse: float = 0.0) -> Image.Image:
+def render(sp: Sprite, sh: int, alpha: float = 1.0, grow: float = 1.0, pulse: float = 0.0, share: float = 1.0) -> Image.Image:
+    """`share`: how much of a stroke is drawn already (alice/hud/ink.py)."""
+    from alice.hud import ink
+
     k = scale_for(sh)
+    if sp.item.kind in ink.KINDS:
+        return adjust(ink.draw(sp, k, share), alpha, grow)
     img = Image.new("RGBA", (max(1, sp.w), max(1, sp.h)), (0, 0, 0, 0))
     sev = sp.item.data.get("severity", "info")
     rgb = GLOW.get(sev, GLOW["info"]) if sp.item.kind == "edge" else BLUE  # edge light is vivid; the ring is brand blue
-    if sp.item.kind in ("box", "circle", "guide_arrow") and sp.item.data.get("tint"):
+    if sp.item.kind == "box" and sp.item.data.get("tint"):
         rgb = tint_rgb(sp.item.data.get("tint"))  # Guide's drawings in ALICE Live's Guide tint (#1538)
     if sp.item.kind == "tag":  # Guide's label beside a shape, on the background chosen for it (#1572)
         lines, w, h, ek = _tag_layout(sp.item.data, k)
@@ -982,32 +986,6 @@ def render(sp: Sprite, sh: int, alpha: float = 1.0, grow: float = 1.0, pulse: fl
         glow = Image.new("RGBA", img.size, (*rgb, 0))
         glow.putalpha(mask)
         img.alpha_composite(glow)
-    elif sp.item.kind == "circle":  # Guide circle: an ellipse around the element, with the focus ring's glow
-        d = sp.item.data
-        pad = 16 * k
-        g = 4 * k
-        box = [pad - g, pad - g, pad + float(d["w"]) + g, pad + float(d["h"]) + g]
-        halo = Image.new("RGBA", img.size, (0, 0, 0, 0))
-        ImageDraw.Draw(halo).ellipse(box, outline=(*rgb, 150), width=round(6 * k))
-        img.alpha_composite(halo.filter(ImageFilter.GaussianBlur(5 * k)))
-        big = _big(img.size)
-        ImageDraw.Draw(big).ellipse([v * SS for v in box], outline=(*rgb, 240), width=round(3 * k * SS))
-        img.alpha_composite(_down(big, img.size))
-    elif sp.item.kind == "guide_arrow":  # Guide arrow: a curved stroke with a head at the target
-        d = sp.item.data
-        ox, oy = sp.x, sp.y
-        pts = [(x - ox, y - oy) for x, y in arrow_curve(float(d["x1"]), float(d["y1"]), float(d["x2"]), float(d["y2"]))]
-        big = _big(img.size)
-        dr = ImageDraw.Draw(big)
-        w = max(2, round(4 * k * SS))
-        dr.line([(x * SS, y * SS) for x, y in pts], fill=(*rgb, 240), width=w, joint="curve")
-        (ax, ay), (bx, by) = pts[-3], pts[-1]
-        ang = math.atan2(by - ay, bx - ax)
-        size = 16 * k
-        head = [(bx, by), (bx - size * math.cos(ang - 0.45), by - size * math.sin(ang - 0.45)),
-                (bx - size * math.cos(ang + 0.45), by - size * math.sin(ang + 0.45))]
-        dr.polygon([(x * SS, y * SS) for x, y in head], fill=(*rgb, 245))
-        img.alpha_composite(_down(big, img.size))
     elif sp.item.kind == "box":  # macOS focus ring: blue, concentric continuous corner, soft outer glow
         d = sp.item.data
         pad = 16 * k
@@ -1105,6 +1083,7 @@ class Pointer:
         self.shown_at: float | None = None
         self.gone_at: float | None = None
         self.rgb = BRAND_BLUE  # ALICE Live's tint for the mode she works in (#1538)
+        self.tag = ""
         self.name = ""  # a small tag beside the pointer saying whose it is ("ALICE"); none outside ALICE Live
 
     @property

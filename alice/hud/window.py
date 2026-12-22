@@ -22,10 +22,11 @@ import socket
 import sys
 import threading
 import time
+from dataclasses import replace
 from typing import Any, Callable
 
-from alice.hud import PORT, backend, style
-from alice.hud.model import HudModel, parse
+from alice.hud import PORT, backend, ink, style
+from alice.hud.model import DRAWN, HudModel, parse, shifted
 from alice.i18n import _
 
 IS_WIN = sys.platform == "win32"
@@ -50,6 +51,12 @@ EXIT_BUSY = 3           # port is used by another HUD: exit code (the supervisor
 EXIT_UNSUPPORTED = 4    # no window backend on this desktop: the supervisor stops restarting the HUD
 ISLAND_KEY = "__ada__"  # the Island's window
 POINTER_KEY = "__imlec__"  # ALICE's cursor window
+BUBBLE_KEY = "__say__"  # what she says, beside it
+PLACED = (*DRAWN, "cursor")  # items with a place on the desktop
+OWN = (ISLAND_KEY, POINTER_KEY, BUBBLE_KEY)
+REST = (34, 30)  # px at k=1: where her pointer stands from yours when she only has something to say
+FAR = 460  # px at k=1: yours is this far away and still, so hers comes over
+STILL = 0.4  # s
 BACKDROP_EVERY = 0.12   # sec: the frosted glass backdrop is refreshed this often (in a game, the glass moves when the background does)
 CALM_EVERY = 1 / 15     # sec: while only the pulse is beating, the Island is drawn at most this often
 
@@ -113,8 +120,16 @@ def _dpi_aware() -> None:
 
 def monitor_rect(index: int = 0) -> tuple[int, int, int, int] | None:
     """(x, y, width, height) of monitor #index in physical pixels; 0 is the primary monitor."""
-    if not IS_WIN:
+    rects = monitor_rects()
+    if not rects:
         return None
+    return rects[index] if 0 <= index < len(rects) else rects[0]
+
+
+def monitor_rects() -> list[tuple[int, int, int, int]]:
+    """Every monitor, the primary one first, then left to right; empty where this can't be asked."""
+    if not IS_WIN:
+        return []
     import ctypes
     import ctypes.wintypes as wintypes
 
@@ -137,9 +152,7 @@ def monitor_rect(index: int = 0) -> tuple[int, int, int, int] | None:
 
     user32.EnumDisplayMonitors(None, None, proc(cb), 0)
     rects.sort(key=lambda p: (not p[0], p[1][0], p[1][1]))  # primary monitor first, then left to right
-    if not rects:
-        return None
-    return rects[index][1] if 0 <= index < len(rects) else rects[0][1]
+    return [r for _primary, r in rects]
 
 
 class Win32:
@@ -286,13 +299,18 @@ class HudWindow:
             root = tk.Tk()
             root.withdraw()  # for the event loop; it is never visible itself
         self.root = root
+        native = rect is not None
         if rect is None:
             rect = monitor_rect(monitor) or (0, 0, root.winfo_screenwidth(), root.winfo_screenheight())
         self.ox, self.oy, self.w, self.h = rect
         self.win32 = win32 if win32 is not None else (Win32() if IS_WIN else None)
         self.make_slot = make_slot
+        around = [] if native else monitor_rects()
+        self.screens: list[ink.Screen] = [(x - self.ox, y - self.oy, w, h) for x, y, w, h in around] or [(0, 0, self.w, self.h)]
         self.island = style.Island(self.w, self.h)
         self.pointer = style.Pointer(self.h)
+        self.bubble = ink.Bubble(self.pointer.k)
+        self._mouse: tuple[tuple[float, float], float] = ((-1.0, -1.0), 0.0)  # yours: where, since when
         if isinstance(self.win32, Win32):  # on a real screen: the glass backdrop really gets blurred
             self.island.backdrop = self._backdrop_source()
         self._island_painted = 0.0
@@ -322,9 +340,13 @@ class HudWindow:
         sp = slot.sprite
         alpha, grow, pulse, moving = slot.anim.frame(now, sp)
         pulse = round(pulse * 8) / 8  # breathing has 9 steps: so the cache holds
-        key = (sp.item.seq, sp.w, sp.h, round(sp.angle), pulse)
+        share = 1.0
+        if ink.draws_on(sp):  # a stroke is drawn from its start to its end
+            share = round(style.ease_out((now - slot.anim.shown_at) / ink.DRAW_ON), 2)
+            moving = moving or share < 1
+        key = (sp.item.seq, sp.w, sp.h, round(sp.angle), pulse, share)
         if slot.base is None or slot.base[0] != key:
-            slot.base = (key, style.render(sp, self.h, pulse=pulse))
+            slot.base = (key, style.render(sp, self.h, pulse=pulse, share=share))
         a = alpha * self.opacity
         frame = (round(a, 2), round(grow, 3), key, sp.x, sp.y)
         if frame == slot.last:
@@ -396,38 +418,68 @@ class HudWindow:
                 self.win32.show(slot.hwnd, True)
         slot.visible = True
 
+    def _mouse_at(self, now: float) -> tuple[float, float] | None:
+        """Your own cursor, from this monitor's corner; how long it has been still is kept in `_mouse`."""
+        ask = getattr(self.win32, "cursor_pos", None)
+        try:
+            real = ask() if ask is not None else None
+        except Exception:  # noqa: BLE001
+            real = None
+        if real is None:
+            return None
+        at = (float(real[0] - self.ox), float(real[1] - self.oy))
+        if math.dist(at, self._mouse[0]) > 3:
+            self._mouse = (at, now)
+        return at
+
+    def _rest_spot(self, mouse: tuple[float, float] | None) -> tuple[float, float]:
+        """Where her pointer stands when it points at nothing: beside yours, never under it."""
+        k = self.pointer.k
+        if mouse is None:
+            return self.w / 2, self.h * 0.72
+        x, y, w, h = ink.screen_of(*mouse, self.screens)
+        dx = REST[0] if mouse[0] + (REST[0] + 40) * k < x + w else -REST[0] - 20
+        dy = REST[1] if mouse[1] + (REST[1] + 40) * k < y + h else -REST[1] - 20
+        return mouse[0] + dx * k, mouse[1] + dy * k
+
     def _paint_pointer(self, items: list, now: float) -> None:
-        """ALICE's cursor: slides to the newest cursor command; fades out when no command is left."""
+        """ALICE's cursor: slides to the newest cursor command; fades out when no command is left. While she has something
+        to say it stays, or comes to yours if it was not on the screen, and her words stand beside it."""
         cur = max((i for i in items if i.kind == "cursor"), key=lambda i: i.seq, default=None)
-        p = self.pointer
+        say = max((i for i in items if i.kind == "say"), key=lambda i: i.seq, default=None)
+        p, mouse = self.pointer, self._mouse_at(now) if cur is not None or say is not None else None
         if cur is not None and cur.seq != p.seq:
             p.seq = cur.seq
-            origin = None
-            pos = getattr(self.win32, "cursor_pos", None)
-            if pos is not None:
-                try:
-                    real = pos()
-                    origin = None if real is None else (real[0] - self.ox, real[1] - self.oy)
-                except Exception:  # noqa: BLE001
-                    origin = None
-            p.go(float(cur.data["x"]), float(cur.data["y"]), str(cur.data.get("action") or ""), now, origin)
+            p.go(float(cur.data["x"]), float(cur.data["y"]), str(cur.data.get("action") or ""), now, mouse)
             p.rgb = style.tint_rgb(cur.data.get("tint"))  # ALICE Live's tint and her name tag (#1538)
-            p.name = str(cur.data.get("name") or "")[:16]
+            p.tag = str(cur.data.get("name") or "")[:16]
+        elif cur is not None and (cur.data["x"], cur.data["y"]) != p.end:  # what it points at moved
+            p.go(float(cur.data["x"]), float(cur.data["y"]), "", now, mouse)
+        elif cur is None and say is not None:
+            if not p.active or p.gone_at is not None:
+                p.go(*self._rest_spot(mouse), "", now, mouse)
+                p.rgb, p.tag = style.tint_rgb(say.data.get("tint")), ""
+            elif mouse is not None and now - self._mouse[1] > STILL and math.dist(mouse, p.end) > FAR * p.k:
+                p.go(*self._rest_spot(mouse), "", now, mouse)
         elif cur is None:
             p.leave(now)
-        slot = self.slots.get(POINTER_KEY)
-        if not p.active:
-            if slot is not None:
-                self._drop(POINTER_KEY)
-            return
-        img, x, y, moving = p.frame(now)
+        self.bubble.update(say, now)
+        p.name = "" if self.bubble.active else p.tag  # her words say whose it is
+        img, x, y, moving = p.frame(now) if p.active else (None, 0.0, 0.0, False)
+        self._put(POINTER_KEY, img, x, y, (p.name, p.rgb), moving, now)
+        img, x, y, moving = self.bubble.frame(now, p.at(now), self.screens)
+        self._put(BUBBLE_KEY, img, x, y, (self.bubble.seq, self.bubble.page), moving, now)
+
+    def _put(self, key: str, img: Any, x: float, y: float, what: tuple, moving: bool, now: float) -> None:
+        """One of the HUD's own windows: painted while it moves, left alone while it doesn't, gone without a picture."""
+        slot = self.slots.get(key)
         if img is None:
             if slot is not None:
-                self._drop(POINTER_KEY)
+                self._drop(key)
             return
         if slot is None:
-            slot = self.slots[POINTER_KEY] = self._new_slot(now)
-        sig = (round(x), round(y), moving)
+            slot = self.slots[key] = self._new_slot(now)
+        sig = (round(x), round(y), moving, what)
         if not moving and slot.last == sig:
             return
         slot.last = sig
@@ -439,6 +491,12 @@ class HudWindow:
                 self.win32.show(slot.hwnd, True)
         slot.visible = True
 
+    def _here(self, items: list) -> list:
+        """Places come in pixels of the whole desktop; the windows are placed from this monitor's corner."""
+        if not (self.ox or self.oy):
+            return items
+        return [replace(i, data=shifted(i.data, -self.ox, -self.oy)) if i.kind in PLACED else i for i in items]
+
     def tick(self) -> None:
         now = time.monotonic()
         while True:
@@ -447,7 +505,8 @@ class HudWindow:
             except queue.Empty:
                 break
         self.model.expire(now)
-        sprites = {sp.key: sp for sp in style.layout(self.model.visible(), self.w, self.h)}
+        items = self._here(self.model.visible())
+        sprites = {sp.key: sp for sp in style.layout(items, self.w, self.h, self.screens)}
         for key, sp in sprites.items():
             slot = self.slots.get(key)
             if slot is not None and slot.anim.gone_at is not None:  # came back while fading out: start over
@@ -457,16 +516,16 @@ class HudWindow:
                 slot = self.slots[key] = self._new_slot(now)
             slot.sprite = sp
         for key, slot in self.slots.items():
-            if key not in (ISLAND_KEY, POINTER_KEY) and key not in sprites and slot.anim.gone_at is None:
+            if key not in OWN and key not in sprites and slot.anim.gone_at is None:
                 slot.anim.gone_at = now  # fade out as it disappears
         for key, slot in list(self.slots.items()):
-            if key in (ISLAND_KEY, POINTER_KEY):
+            if key in OWN:
                 continue
             moving = self._paint(slot, now)
             if slot.anim.gone_at is not None and not moving:
                 self._drop(key)
         self._paint_island(now)
-        self._paint_pointer(self.model.visible(), now)
+        self._paint_pointer(items, now)
         self.shown = bool(self.slots)
         if self.shown and self.win32 is not None and now - self._topmost_at > TOPMOST_EVERY:
             self._topmost_at = now

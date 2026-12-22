@@ -35,7 +35,7 @@ from alice.voice.live import LiveError, declarations
 from alice.voice.live_command import HAND_OVER, Decision, NothingHeard, _call
 from alice.voice.kept_line import shut
 from alice.voice.one_alice import recent
-from alice.voice.one_model import MARK, ONE_MODEL_PROMPT, TOOLS, ScreenSession, enabled, finished, rest_after, stop_words
+from alice.voice.one_model import MARK, ONE_MODEL_PROMPT, TOOLS, WIPED, ScreenSession, enabled, finished, rest_after, stop_words
 
 BAR_PROMPT = """
 # The bar
@@ -247,6 +247,7 @@ class BarSession(ScreenSession):
                 late.heard += heard
             else:
                 now.heard += heard
+                self._pointer("heard")
                 if self.in_turn:
                     self.hold(self.HOLD)
                     self._end_soon()
@@ -255,6 +256,7 @@ class BarSession(ScreenSession):
         piece = str((sc.get("outputTranscription") or {}).get("text") or "")
         if piece:
             now.text += piece
+            self._pointer("say", now.text)
             if self._stream is not None and not self._calls:
                 self._stream.on_delta(piece)
         for fc in (ev.get("toolCall") or {}).get("functionCalls") or []:
@@ -274,6 +276,10 @@ class BarSession(ScreenSession):
         if self._unmet and not step.heard:
             step.heard = self._unmet
         self._unmet = ""
+        self._pointer("said" if step.text.strip() else "quiet", step.text)
+        if self._wipes(step.heard) and step.calls:
+            self._answer(step.calls, WIPED)
+            step.calls, step.text = [], step.text or _("Done.")
         if not step.calls and not step.text.strip():
             return  # not meant for ALICE, or nothing to say: a job that runs goes on
         if step.calls and not step.heard and time.monotonic() - self._stopped < self.REFUSE:

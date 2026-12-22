@@ -9,6 +9,8 @@ run, `client.active` stayed False, so the `guide` tool answered "the HUD is off"
 - a HUD already listens on the port (the core's): this process sends to it too;
 - otherwise, unless `[hud] start_for_guide = false`, this process starts one (a child that exits with it)
   and stops it again after IDLE_STOP seconds with nothing drawn;
+- it is there for the drawings and ALICE's pointer only (`client.drawing`, not `client.active`): notifications and page
+  cards stay where they are without a HUD, and no click waits for its preview;
 - otherwise it says why nothing can be shown, in words the model reads, so it tells the steps in words instead.
 """
 
@@ -83,7 +85,7 @@ class OnDemandHud:
             if self.sv is not None and self.sv.alive():
                 return ""
             if self.listen(port):  # the core's HUD (or one started earlier that outlived us)
-                client.configure(port, True)
+                client.for_drawing(port)
                 return ""
             if not allowed:
                 return OFF
@@ -95,7 +97,7 @@ class OnDemandHud:
             if self.sv is not None:
                 self.sv.stop()
             self.sv = self.make(port)
-            client.configure(port, True)
+            client.for_drawing(port)
             self._watch()
         # Outside the lock: a HUD takes a moment to bind its port, and a datagram sent before that is lost.
         deadline = self.clock() + START_WAIT
@@ -113,7 +115,7 @@ class OnDemandHud:
             if self.sv is None or self.clock() - self.last < IDLE_STOP:
                 return False
             sv, self.sv = self.sv, None
-            client.configure(self.port, False)
+            client.for_drawing(self.port, False)
         sv.stop()
         return True
 

@@ -65,20 +65,20 @@ def test_reaches_a_hud_that_already_listens(world):
     world.bound.add(41999)
     h = hud(world)
     assert h.ensure(cfg()) == ""
-    assert world.started == [] and client.active and client._port == 41999
+    assert world.started == [] and client.pointing() and not client.active and client._port == 41999
 
 
 def test_starts_a_hud_when_none_listens_and_closes_it_when_idle(world):
     h = hud(world)
     assert h.ensure(cfg()) == ""
-    assert [s.port for s in world.started] == [41999] and client.active
+    assert [s.port for s in world.started] == [41999] and client.drawing and not client.active
     world.now += 60
     assert h.ensure(cfg()) == "" and len(world.started) == 1  # running: not started twice
     world.now += IDLE_STOP - 1
     assert h.stop_if_idle() is False
     world.now += 2
     assert h.stop_if_idle() is True
-    assert world.started[0].stopped and client.active is False
+    assert world.started[0].stopped and client.pointing() is False
     world.bound.clear()
     assert h.ensure(cfg()) == "" and len(world.started) == 2  # the next drawing starts it again
 

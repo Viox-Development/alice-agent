@@ -2852,6 +2852,7 @@ class AppState:
         ("hud", "guide_label_size"): ("normal", "large"),
         ("hud", "guide_label_background"): ("glass", "light", "dark"),
         ("hud", "guide_label_near"): (True, False),
+        ("hud", "pointer_text"): (True, False),
         ("computer_use", "instant_commands"): (True, False),
         ("computer_use", "diff_perception"): (True, False),
         ("computer_use", "verify_outcomes"): (True, False),
