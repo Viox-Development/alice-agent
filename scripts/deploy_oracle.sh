@@ -85,7 +85,7 @@ fi
 # answering after a few failed tries. A machine behind another address (NAT) can't tell, so only a name that leads to
 # another place than the present one is refused.
 if [ -n "$HOST" ]; then
-  now=$(sed -n 's/^[[:space:]]*public_host[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$CFG" 2>/dev/null | head -n 1)
+  now=$(sed -n 's/^[[:space:]]*public_host[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$CFG" 2>/dev/null | head -n 1) || true
   to=$(getent ahostsv4 "$HOST" | awk 'NR == 1 {print $1}') || true
   if [ -z "$to" ]; then
     echo "$HOST leads nowhere yet: add its A record, wait a few minutes and run this again. Nothing was changed." >&2; exit 1

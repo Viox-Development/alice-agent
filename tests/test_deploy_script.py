@@ -67,3 +67,22 @@ def test_a_new_name_keeps_the_old_one_answering(tmp_path):
     host, back = new_config(tmp_path, text, want="1-2-3-4.sslip.io")
     assert back["server"]["former_hosts"] == ["account.example.com"]
     assert "former_hosts" not in new_config(tmp_path, "", want="account.example.com", most="5")[1]["server"]
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="needs bash")
+@pytest.mark.parametrize(("leads_to", "config", "goes_on"), [
+    ("192.0.2.1", True, True), ("192.0.2.9", True, False), ("", True, False), ("192.0.2.1", False, True)])
+def test_a_new_name_must_lead_to_this_server_first(tmp_path, leads_to, config, goes_on):
+    check = "# A new name" + SH.split("# A new name")[1].split("\nstep() {")[0]
+    if config:
+        (tmp_path / "config.toml").write_text('[server]\npublic_host = "old.example.com"\n', encoding="utf-8")
+    names = tmp_path / "getent"
+    names.write_text(f"""#!/bin/sh
+case "$2" in old.example.com) echo "192.0.2.1 STREAM";; *) [ -n "{leads_to}" ] && echo "{leads_to} STREAM";; esac
+""", encoding="utf-8")
+    names.chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "CFG": str(tmp_path / "config.toml"),
+           "HOST": "account.example.com"}
+    done = subprocess.run(["bash", "-euo", "pipefail", "-c", check + "\necho went on"], env=env, capture_output=True, text=True)
+    assert ("went on" in done.stdout) == goes_on and (done.returncode == 0) == goes_on
+    assert goes_on or "Nothing was changed." in done.stderr
