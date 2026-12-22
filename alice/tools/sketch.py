@@ -449,19 +449,28 @@ class Artist:
         before = self.shot()
         self.take("pen")
         self.choose(line.colour)
-        self.send(self.step(line))
         self.lines += 1
         near = self.band([line], 40)
-        end, ink, beside, last = time.monotonic() + APPEARS, 0, 0, -1
         size, long = self.rect.width * self.rect.height, max(line.length(), 1.0)
-        while True:
-            self.wait(0.05)
-            marks = self.changed(before, self.shot())
-            ink, all_ = ImageChops.darker(marks, near).histogram()[255], marks.histogram()[255]
-            beside = all_ - ink
-            if ink >= 0.4 * long and all_ == last or time.monotonic() > end:
+        for turn in range(2):
+            self.send(self.step(line))
+            end, ink, beside, last = time.monotonic() + APPEARS, 0, 0, -1
+            while True:
+                self.wait(0.05)
+                marks = self.changed(before, self.shot())
+                ink, all_ = ImageChops.darker(marks, near).histogram()[255], marks.histogram()[255]
+                beside = all_ - ink
+                if ink >= 0.4 * long and all_ == last or time.monotonic() > end:
+                    break
+                last = all_
+            if turn or all_ or self.tools.pen is None:  # without a place for the pen it may be a rubber
                 break
-            last = all_
+            # Nothing at all: a click on the pen or the colour was lost, and white on white can't be seen. Once more, slowly.
+            # No undo: if the app took no line, that would take back something of the user's
+            self.holding = ""
+            self.hover = HOVER_LONG
+            self.take("pen")
+            self.again(line.colour)
         if beside > max(0.03 * size, 3 * ink):
             self.send(Step("key", keys=["ctrl+z"]))
             raise ToolError("NOT DONE: the first line changed a large part of the canvas, so what is chosen in the app is not a pen but "
