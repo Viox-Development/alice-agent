@@ -67,6 +67,7 @@
         const panes = $$("[data-cast]", this.sec).filter((n) => n.offsetParent).map((n) => { const b = n.getBoundingClientRect(); return { n, x: b.left, w: b.width, h: b.height, base: b.bottom - r.top }; });
         if (!panes.length) return;
         this.off = Math.min(...panes.map((p) => p.base)); this.reach = H - this.off; this.box.style.top = this.off + "px";
+        if (head && !panes[0].n.matches(".stand")) this.phi = clamp(this.off - (small ? 74 : 82) - panes[0].h / .74, 90, 260);     // so low a sun that the light of these panes runs far
         if (head) {
           const horizon = this.top + this.off - this.phi, x = small ? W * .17 : Math.max(58, W * .045), y = this.top + (small ? 74 : 82);
           S = { horizon, sun: { x, y, e: horizon - y } }; this.sec.style.setProperty("--horizon", this.off - this.phi + "px");
@@ -87,7 +88,7 @@
             const o = strip(tint, p, p.h), low = G.reach(rest, p.h * (slim ? .6 : .5));
             add(o, G.word(G.text(text), rest, { x: p.x, w: p.w, a1: 8, low, right: W - (slim ? 8 : 60), fill: .62, wide: 1.25, cap: p.w * .24 })); this.items.push(this.shapes($("svg", n), p, o.g, r.top));
           } else if (media) { if (tint) add(strip(tint, p, p.h)); this.pics.push(this.picture(p, media)); }
-          else add(strip(tint, p, p.h), text && G.word(G.text(text), rest, { x: p.x, w: p.w, a1: 12, low: slim ? Math.min(this.reach * .7, 190) : this.reach * .46, right: W - (slim ? 30 : 90), fill: .6, wide: 1.2, cap: Math.min(p.w * .26, slim ? 46 : 92) }));
+          else add(strip(tint, p, p.h), text && G.word(G.text(text), rest, { x: p.x, w: p.w, a1: 12, low: Math.min(slim ? Math.min(this.reach * .72, 200) : this.reach * .62, G.reach(rest, p.h) * .9), right: W - (slim ? 30 : 90), fill: .6, wide: 1.2, cap: Math.min(p.w * .26, slim ? 46 : 92) }));
         }
       }
       // a word fades when the light stands so low that it lies stretched out over everything below
@@ -104,7 +105,7 @@
       // the light through a window: its picture on the floor, line by line, the way a slide falls on a table. A film and a drawing fall live
       picture(p, media) {
         const small = document.createElement("canvas"), board = media.tagName === "CANVAS", film = media.tagName === "VIDEO", sw = small.width = board ? 900 : 420, sh = small.height = Math.round(sw * p.h / p.w), c = small.getContext("2d"), ctx = this.ctx, poster = media.poster && new Image();
-        const take = () => { const src = film ? (media.readyState > 1 && media.currentTime > 0 ? media : poster) : media; if (src && src.complete !== false) try { if (board) c.clearRect(0, 0, sw, sh); c.drawImage(src, 0, 0, sw, sh); } catch { /* not there yet */ } };
+        const take = () => { const src = film ? (media.readyState > 1 && media.currentTime > 0 ? media : poster) : media; if (src && src.complete !== false) try { if (board) { c.clearRect(0, 0, sw, sh); c.globalAlpha = .34; c.fillStyle = "#4c8dff"; c.fillRect(0, 0, sw, sh); c.globalAlpha = 1; } c.drawImage(src, 0, 0, sw, sh); } catch { /* not there yet */ } };
         if (poster) { poster.onload = () => { take(); ask(); }; poster.src = media.poster; }
         take();
         return { p, take, live: () => film ? !media.paused : board && media.busy, draw: (L) => {

@@ -289,11 +289,11 @@ def home() -> tuple[str, str, str]:
 <section class="part last"><h2>{L("You ask, she does it", "Sen istersin, o yapar")}</h2>
 <p class="mid">{L("Type it, or say “Hey Alice”. She opens the programs, clicks, types and works with your files.", "Yazarsın ya da “Hey Alice” dersin. O da programları açar, tıklar, yazar ve dosyalarınla çalışır.")}</p>
 {asks(0, 1, 2, 4)}{buttons((L("Everything she can do", "Yapabildiği her şey"), url(p['id']), False))}</section></div>
-{lit("give", 150, .62, f'''<div class="two"><div><h2>{L("Have her draw something", "Ona bir şey çizdir")}</h2>
+{lit("give", 120, .82, f'''<div class="two"><div><h2>{L("Have her draw something", "Ona bir şey çizdir")}</h2>
 <p class="mid">{L("In the app she draws in Paint with her own pointer. Here she draws on glass, and the light does the rest.", "Uygulamada kendi imleciyle Paint'te çizer. Burada cama çiziyor, gerisini ışık yapıyor.")}</p>
 <div class="jobs">{job("cat", "Draw a cat", "Kedi çiz")}{job("house", "Draw a house", "Ev çiz")}{job("bicycle", "Draw a bicycle", "Bisiklet çiz")}<button type="button" data-job="mine" aria-pressed="false">{L("I'll draw", "Ben çizeyim")}</button><button type="button" data-job="stop" disabled>{L("Stop", "Dur")}</button>{job("wipe", "Wipe", "Sil")}</div>
 <p class="job-says" role="status"></p><p class="small">{L("No model runs on this page. These three drawings were made beforehand.", "Bu sayfada model çalışmıyor. Bu üç çizim önceden hazırlandı.")}</p></div>
-<div class="board" data-cast data-tint="blue" data-starts="cat"><canvas role="img" aria-label="{L('A sheet of glass ALICE draws on', 'ALICE&#39;in üzerine çizdiği cam')}"></canvas></div></div>''', '{"phi":120,"rest":0.66}')}
+<div class="board" data-cast data-tint="blue" data-starts="cat"><canvas role="img" aria-label="{L('A sheet of glass ALICE draws on', 'ALICE&#39;in üzerine çizdiği cam')}"></canvas></div></div>''', '{"phi":120,"rest":0.72}')}
 {more}
 {lit("get", 160, .55, f'''<h2>{L("Download ALICE Lumière", "ALICE Lumière'i indir")}</h2>
 <p class="mid">{L(f"Version {VER}, {day(NEW['date'])}. No trial and no ads.", f"Sürüm {VER}, {day(NEW['date'])}. Deneme süresi ve reklam yok.")}</p>{system_panes(False)}''', '{"phi":210,"rest":0.47}')}"""
@@ -426,7 +426,7 @@ def releases() -> tuple[str, str, str]:
         rows += f'<li><h2><a href="{e(to)}">{ver}</a></h2><span>{day(r["date"])}</span><span>{", ".join(kinds) or L("Source code only", "Yalnız kaynak kod")}</span><span>{where}</span></li>'
         if len(top) < 5:
             top.append((TINTS[len(top)], ver, day(r["date"]).rsplit(" ", 1)[0], "", to))
-    body = f"""{opening(L("Versions", "Sürümler"), L("The five newest stand here, with the day they came out in their light. The file to install is on the", "En yeni beşi burada duruyor, çıktıkları gün ışıklarında yazıyor. Kuracağın dosya") + f' <a href="{url("download")}">{L("download page", "indirme sayfasında")}</a>.', top)}
+    body = f"""{opening(L("Versions", "Sürümler"), L("The five newest and the day each came out. The file to install is on the", "En yeni beş sürüm ve çıktıkları gün. Kuracağın dosya") + f' <a href="{url("download")}">{L("download page", "indirme sayfasında")}</a>.', top)}
 <section class="part"><h2 class="sub">{L("Everything released so far", "Bugüne kadar yayınlananlar")}</h2><ul class="vers" style="margin-top:28px">{rows}</ul></section>"""
     return (L("Versions of ALICE Lumière", "ALICE Lumière sürümleri"), L("Every released version of ALICE Lumière with its date and files.", "ALICE Lumière'in yayınlanan bütün sürümleri, tarihleri ve dosyalarıyla."), body)
 
@@ -508,7 +508,7 @@ def privacy() -> tuple[str, str, str]:
 def missing() -> tuple[str, str, str]:
     return (L("Page not found", "Sayfa bulunamadı"), "", opening(L("This page doesn't exist", "Böyle bir sayfa yok"),
             L("The address may be mistyped, or the page has moved.", "Adres yanlış yazılmış ya da sayfa taşınmış olabilir.") + buttons((L("Go to the home page", "Ana sayfaya git"), url(""), True), (L("Download", "İndir"), url("download"), False)),
-            [("blue", "4", "4", "", ""), ("orange", "0", "0", "", ""), ("violet", "4", "4", "", "")]))
+            [("blue", "4", "4", "", ""), ("orange", "0", "0", "", ""), ("violet", "4", "4", "", "")]).replace("panes ", "panes big ", 1))
 
 
 PAGES = {"": home, "lumiere": lumiere, "download": download, "lumiere/releases": releases,
@@ -540,8 +540,7 @@ def frame(page: str, main: str) -> str:
     def here(p: str) -> str:
         return ' aria-current="page"' if page == p else (' aria-current="true"' if p and page.startswith(p + "/") else "")
     links = f'<a class="home" href="{url("")}"{here("")}>ALICE</a><a href="{url("lumiere")}"{here("lumiere")}>Lumière</a>' + (f'<a class="extra" href="{url("models")}"{here("models")}>{L("Models", "Modeller")}</a>' if MODELS else "") + f'<a href="{url("download")}"{here("download")}>{L("Download", "İndir")}</a>'
-    swap = f'<a class="lang" href="{url(page, other)}" lang="{other}" hreflang="{other}" data-lang="{other}"><span class="long">{"Türkçe" if other == "tr" else "English"}</span><span class="short" aria-hidden="true">{other.upper()}</span></a>'
-    swap = swap.replace('data-lang=', f'aria-label="{"Türkçe" if other == "tr" else "English"}" data-lang=')
+    swap = f'<a class="lang" href="{url(page, other)}" lang="{other}" hreflang="{other}" data-lang="{other}"><span class="long">{"Türkçe" if other == "tr" else "English"}</span><span class="short">{other.upper()}</span></a>'
     foot = [(L("Site", "Site"), [("ALICE", url("")), ("ALICE Lumière", url("lumiere")), *([(L("Models", "Modeller"), url("models"))] if MODELS else []), (L("Download", "İndir"), url("download")), (L("Versions", "Sürümler"), url("lumiere/releases"))]),
             (L("Help", "Yardım"), [(L("Guide", "Rehber"), guide()), (L("Fix a problem", "Sorun giderme"), guide("troubleshooting")), (L("Ask a question", "Soru sor"), GH + "/discussions"), (L("Report a bug", "Hata bildir"), GH + "/issues/new/choose")]),
             (L("Project", "Proje"), [(L("Code on GitHub", "GitHub'da kod"), GH), (L("Report a security problem", "Güvenlik açığı bildir"), GH + "/security/policy"), (L("License (AGPL v3)", "Lisans (AGPL v3)"), GH + "/blob/main/LICENSE"), *([(L("Privacy", "Gizlilik"), url("privacy"))] if PRIVACY else [])])]

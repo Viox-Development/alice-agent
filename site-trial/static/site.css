@@ -57,7 +57,7 @@ h3 { font: 600 17px/1.4 var(--sans); } p { text-wrap: pretty; } figcaption, .sma
 .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 52px; padding: 0 28px; border: 0; border-radius: 14px; background: var(--primary); color: var(--on-primary); font: 600 18px/1.1 var(--sans); text-decoration: none; cursor: pointer; transition: transform .15s var(--ease); }
 .btn:active { transform: scale(.97); } .btn:hover { background: color-mix(in srgb, var(--primary) 86%, var(--tint-violet)); } .btn.plain { background: var(--ghost-sel); color: var(--text); } .btn.plain:hover { background: color-mix(in srgb, var(--text) 18%, transparent); }
 .go { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-top: 24px; }
-mark { background: color-mix(in srgb, var(--tint-yellow) 34%, transparent); color: inherit; border-radius: 5px; padding: 1px 6px; }
+mark { background: color-mix(in srgb, var(--tint-yellow) 34%, transparent); color: var(--text); border-radius: 5px; padding: 1px 6px; }
 kbd { padding: 1px 7px; border-radius: 6px; background: var(--ghost-sel); font: 500 .9em/1.5 var(--sans); } code, pre { font-family: var(--mono); font-size: .88em; }
 
 /* --- the light itself: a button you can take. Once its sky has gone by it hangs in the strip of sky that stays at the window's top. */
@@ -109,7 +109,7 @@ kbd { padding: 1px 7px; border-radius: 6px; background: var(--ghost-sel); font: 
 .stand img, .stand video { width: 100%; height: auto; } .stand { box-shadow: 0 0 0 1px var(--line); border-radius: 12px 12px 0 0; overflow: hidden; background: var(--paper); }
 .film { padding-bottom: 400px; } .film .row { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: clamp(28px, 4vw, 72px); align-items: end; } .film h1 { font-size: clamp(42px, 5vw, 84px); } .film .lead { margin-top: 18px; } .film .small { margin-top: 18px; }
 
-.give { background: color-mix(in srgb, var(--tint-blue) 13%, var(--floor)); padding-bottom: clamp(330px, 44vh, 460px); transition: background-color .25s; } .give .two { align-items: center; grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr); } .give .mid { margin-top: 18px; }
+.give { background: color-mix(in srgb, var(--tint-blue) 13%, var(--floor)); padding-bottom: 430px; transition: background-color .25s; } .give .two { align-items: center; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); } .give .two > .board { order: -1; } .give .mid { margin-top: 18px; }
 .board { position: relative; border-radius: 14px 14px 0 0; background: color-mix(in srgb, var(--paper) 62%, transparent); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--tint-blue) 55%, transparent); } .board canvas { display: block; width: 100%; aspect-ratio: 3 / 2; border-radius: inherit; } .board.is-mine canvas { cursor: crosshair; touch-action: none; }
 .is-night .board { background: color-mix(in srgb, #e9e6f5 88%, transparent); }
 .jobs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 26px; } .jobs button, .again { min-height: 46px; padding: 0 18px; border: 0; border-radius: 12px; background: var(--ghost-sel); color: var(--text); font: 550 16px/1 var(--sans); cursor: pointer; transition: transform .15s var(--ease); } .jobs button:hover:not(:disabled), .again:hover { background: color-mix(in srgb, var(--text) 18%, transparent); } .jobs button:active:not(:disabled) { transform: scale(.96); } .jobs button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); } .jobs button:disabled { opacity: .45; cursor: default; }
@@ -131,7 +131,7 @@ kbd { padding: 1px 7px; border-radius: 6px; background: var(--ghost-sel); font: 
 .panes { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 0 clamp(8px, 1.6vw, 26px); margin-top: 54px; width: calc(100% - 13%); max-width: calc(var(--n) * 380px); padding: 0; list-style: none; }
 .panes :is(a, div) { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; height: clamp(150px, 19vw, 260px); padding: 0 8px; border-radius: 14px 14px 0 0; background: color-mix(in srgb, var(--k) 46%, var(--floor)); color: var(--text); font: 600 clamp(19px, 2.5vw, 38px)/1.08 var(--sans); letter-spacing: -.02em; text-align: center; text-decoration: none; text-wrap: balance; transition: background-color .2s; }
 .panes a:hover { background: color-mix(in srgb, var(--k) 66%, var(--floor)); } .panes a:focus-visible { outline-offset: -6px; } .panes small { font: 500 15px/1.3 var(--sans); letter-spacing: 0; } .panes .solid { background: #4a4754; color: #fff; }
-.panes.few { width: 60%; }
+.panes.few { width: 60%; } .panes.big span { font-size: clamp(56px, 10vw, 150px); }
 
 /* --- the parts one reads and uses */
 .text > * + * { margin-top: 14px; } .text ul, .text ol { padding-left: 1.25em; } .text ul { list-style: disc; } .text li + li { margin-top: 8px; } .text h2, .text h3 { margin-top: 44px; } .text h2:first-child, .text h3:first-child { margin-top: 0; } .text h2 { font-size: clamp(27px, 2.6vw, 38px); line-height: 1.15; } .text.long { max-width: 44em; } .text { overflow-wrap: anywhere; }
@@ -150,6 +150,7 @@ dl { margin: 18px 0 0; } dl div { padding: 11px 0; border-bottom: 1px solid var(
   .top { right: 8px; gap: 0; } .top a { padding: 10px 9px; }
   .lamp { width: 64px; height: 64px; } .lamp b { left: 47px; top: 47px; } .track.is-up .lamp svg { transform: scale(.6); } .track.is-up .lamp b { display: none; }
   .asks, .modes { grid-template-columns: 1fr; gap: 38px; margin-top: 44px; } .modes { gap: 26px; }
+  .give { padding-bottom: 330px; } .give .two > .board { order: 0; }
   .two, .film .row, .give .two, .os, .duo, .duo.rev { grid-template-columns: minmax(0, 1fr); } .film .row > div:last-child { order: -1; } .keeps { grid-template-columns: 1fr 1fr; }
   .lit.first { padding-top: 124px; } .film { padding-bottom: 260px; } .focus { padding-bottom: 330px; } .pocket { padding-bottom: 280px; } .pocket .row { grid-template-columns: 1fr 1fr; justify-items: center; } .pocket .row > div:first-child { grid-column: 1 / -1; justify-self: start; margin-bottom: 30px; } .pocket .stand { width: min(100%, 280px); border-radius: 18px 18px 0 0; }
   .again { margin-top: 230px; } .foot .cols { grid-template-columns: 1fr 1fr; } .vers li { grid-template-columns: 1fr 1fr; } .vers span:nth-of-type(n+2) { grid-column: 1 / -1; } .vers span:empty { display: none; } .baked.wide { display: none; }
