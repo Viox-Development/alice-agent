@@ -24,18 +24,29 @@ games or read their memory: it only draws its own window, like the Discord or OB
   window moved or at another display scale; nothing is drawn off the screen, and your own mouse pointer never moves.
   The marks fade after a few seconds, and double Esc takes them all off at once. Guide and Preview don't need
   `[hud] enabled`: when no HUD is running, the first drawing opens one, which closes again after 10 minutes with
-  nothing drawn (Settings → Computer control → Drawings on screen, `[hud] start_for_guide`). The colour is
+  nothing drawn (Settings → Computer control → Drawings on screen, `[hud] start_for_guide`). Such a HUD shows only the
+  pointer and the drawings: notifications stay where they are, and no click waits for its preview. The colour is
   set there too (`guide_tint`, aqua by default), and so is the label: its text size (`guide_label_size`, normal or
   large), what it sits on (`guide_label_background`: see-through glass, or solid light or dark) and whether it is also
   written beside the shape (`guide_label_near`, off by default: only at the top of the screen). A change shows at the
   next drawing. With it off and no HUD, ALICE says the steps in words.
+- **ALICE's own pointer, and her words beside it**: what ALICE says in [ALICE Live](live.md) and "Hey Alice" is written
+  next to her pointer while she says it. If the pointer isn't on the screen it comes to yours; if she is pointing at
+  something the words stand there. They stay as long as they take to read, a long answer goes on page after page, and at
+  the screen's edge they change sides. While she has heard you and is thinking, three dots stand there instead.
+  `[hud] pointer_text = false` turns the words off (Settings → Computer control → Drawings on screen).
+- **Her drawings**: the live model has a `draw` tool: a circle, a box, an arrow, a line, a highlighter, a freehand pen,
+  numbers, notes with a checklist, and her pointer. A mark goes on the control under it and moves along when the page is
+  scrolled or the window dragged; when that thing is covered, closed or replaced the mark goes away. On Windows the
+  controls are found through UI Automation; where there is none (a picture, a game, macOS, Linux) a mark is taken off
+  when what is under it changes. "Sil", "çizimleri temizle", "dur", the Stop button and double Esc take everything off.
 - **Voice**: "I'm listening", "I'm thinking", "I'm speaking" or "I'm working" while a [voice](voice.md) session runs,
   and a written card for a spoken answer that holds a list or several numbers.
 - **Now playing**: the song and artist for a few seconds when the track changes.
 - **System gauges**: a small bar when the CPU or GPU temperature, RAM or graphics memory gets close to its limit,
   without speaking.
 
-At most six items are on the screen at once, and each disappears after its time.
+At most six items are on the screen at once, and 24 drawings beside them; each disappears after its time.
 
 ## How much it shows
 

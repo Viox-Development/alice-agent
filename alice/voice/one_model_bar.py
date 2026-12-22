@@ -38,7 +38,7 @@ from alice.voice.live import LiveError, declarations
 from alice.voice.live_command import HAND_OVER, Decision, NothingHeard, _call
 from alice.voice.kept_line import shut
 from alice.voice.one_alice import recent
-from alice.voice.one_model import MARK, ONE_MODEL_PROMPT, TOOLS, ScreenSession, enabled, finished, stop_words
+from alice.voice.one_model import MARK, ONE_MODEL_PROMPT, TOOLS, WIPED, ScreenSession, enabled, finished, stop_words
 
 BAR_PROMPT = """
 # The bar
@@ -56,8 +56,8 @@ MODES_PROMPT = """
 The bar is in one of four modes, and the tools refuse what a mode doesn't allow. You begin in Drive; a note tells you when
 the user has chosen another one.
 - Drive: click and type for them with `reflex`.
-- Guide: never act. Show them where: `guide` with action=circle or point and a short label on the thing you see, or
-  action=steps when there are several steps, and say in one short sentence what to do.
+- Guide: never act. Show them where: `draw` a circle or an arrow with a short label on the thing you see, numbers when there
+  are several steps, and say in one short sentence what to do.
 - Preview: call `reflex` as in Drive. Nothing runs: the steps are shown as a plan, and the user decides.
 - Background: never the mouse or the screen in front. `browser` for sites, `ui_act` for apps.
 """
@@ -140,7 +140,7 @@ class BarSession(ScreenSession):
 
         voice = self.cfg.data.get("voice", {})
         have = getattr(self.agent, "tools", None) or {}
-        tools = declarations([have[n].spec() for n in (*TOOLS, "guide") if n in have] + [HAND_OVER])
+        tools = declarations([have[n].spec() for n in TOOLS if n in have] + [HAND_OVER])
         for t in tools:  # their default goes on without the result; here the next step depends on it
             t["behavior"] = "NON_BLOCKING" if t["name"] == "hand_over" else "BLOCKING"
         rule = on_screen.RULE.replace("`on_screen`", "`reflex`").replace("hand it to `think`", "`hand_over` it")
@@ -285,6 +285,7 @@ class BarSession(ScreenSession):
                 late.heard += heard
             else:
                 now.heard += heard
+                self._pointer("heard")
                 self.on_heard(now.heard)
                 if self.in_turn:
                     self.hold(self.HOLD)
@@ -294,6 +295,8 @@ class BarSession(ScreenSession):
         piece = str((sc.get("outputTranscription") or {}).get("text") or "")
         if piece:
             now.text += piece
+            if not self._done:  # what still comes after its end belongs to an answer that is shown already
+                self._pointer("say", now.text)
             if self._stream is not None and not self._calls:
                 self._stream.on_delta(piece)
         for fc in (ev.get("toolCall") or {}).get("functionCalls") or []:
@@ -332,6 +335,10 @@ class BarSession(ScreenSession):
         if self._unmet and not step.heard:
             step.heard = self._unmet
         self._unmet = ""
+        self._pointer("said" if step.text.strip() else "quiet", step.text)
+        if self._wipes(step.heard) and step.calls:
+            self._answer(step.calls, WIPED)
+            step.calls, step.text = [], step.text or _("Done.")
         if not step.calls and not step.text.strip():
             if asked and not self.in_turn:  # a request, and the model has nothing to say to it: known now, not after the wait
                 step.at = time.monotonic()
