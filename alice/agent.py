@@ -108,6 +108,10 @@ class _Overtaken(Exception):
     """The running model call was given up for a better one before it said anything."""
 
 
+STOPPED_NOTE = ("[The user stopped this here. It is over: what was not done stays undone. Don't go on with it unless the user asks "
+                "again.]")
+
+
 class _Sink:
     def __init__(self, ui: UI, cancel: threading.Event):
         self.ui = ui
@@ -500,6 +504,7 @@ class Agent:
         self._inbox: list[tuple[str, list[str]]] = []
         self._inbox_lock = threading.Lock()
         self._steering = False  # is the turn at a point where it can take the inbox (closed in finally)
+        self._expected = False  # a turn has been accepted and is about to start (expect_turn)
         # The same messages as the running screen job sees them: it ends for one that asks for something else (#1582).
         self.interjection = Interjection(self._user_waiting)
         # Quick replies the app gave to such messages right away, by the message's text: the turn's model sees the
@@ -1405,6 +1410,7 @@ class Agent:
                 self.messages.append({"role": "assistant", "content": partial + " [" + _("stopped") + "]"})
                 self.ui.stream_end(partial, "")
             self._repair_after_interrupt()
+            self._close_request(STOPPED_NOTE)
             self.ui.info(_("stopped"), "warn")
             return final
         except AllProvidersFailed as e:
@@ -1453,7 +1459,8 @@ class Agent:
             raise
         finally:
             with self._inbox_lock:
-                self._steering = False  # a message arriving after this becomes a new turn (the rest are picked up with take_inbox)
+                # a message arriving after this becomes a new turn (the rest are picked up with take_inbox)
+                self._steering = self._expected = False
             self.busy = False
             self._release_desktop()
 
@@ -1641,7 +1648,8 @@ class Agent:
         step); otherwise False, and the caller should run the message as a new turn. note: the head the model reads
         with it instead of STEER_HEAD (a task's parent writing, #1390)."""
         with self._inbox_lock:
-            if not (self.busy and self._steering) or self.cancel.is_set():
+            soon = self._expected and not (self.stop_check is not None and self.stop_check())
+            if not soon and (not (self.busy and self._steering) or self.cancel.is_set()):
                 return False
             self._inbox.append((text, list(images or [])))
             self._inbox_ids.append(mid)
@@ -1654,6 +1662,12 @@ class Agent:
             # The message used to wait until the command ended, which can take half an hour.
             background_foreground(self.ctx, "message", grace=2.0)
         return True
+
+    def expect_turn(self) -> None:
+        """A turn has been accepted and waits for its thread (ALICE Live reads the screen there first): what the user says
+        until it starts goes into it. It used to be refused as "running right now" and the words were gone."""
+        with self._inbox_lock:
+            self._expected = True
 
     def _user_waiting(self) -> list[str]:
         """What the user wrote or said and the turn has not read yet (not a background result or a parent's note)."""
@@ -1703,6 +1717,7 @@ class Agent:
     def take_inbox(self) -> list[tuple[str, list[str]]]:
         """Messages the turn could not take (the turn ended/was stopped): the caller runs them as a new turn."""
         with self._inbox_lock:
+            self._expected = False
             out, self._inbox = self._inbox, []
             self.taken_ids, self._inbox_ids = [m for m in self._inbox_ids if m], []
             self._steer_notes.clear()  # they go in as a new turn of their own
@@ -1762,6 +1777,14 @@ class Agent:
                 m["_receipt"] = "read"
         for mid in order:
             self._receipt(mid, "read")
+
+    def _close_request(self, note: str) -> None:
+        """A stopped request stays in the history, and the next message found it there still open: "write to the group
+        that I'm not coming", "dur", "merhaba" had the model read two requests. This line closes it, for the model
+        only (`_quiet`: the pages don't show it). An answer that broke off says so itself ("... [stopped]")."""
+        last = self.messages[-1] if self.messages else {}
+        if not self.is_child and not (last.get("role") == "assistant" and last.get("content") and not last.get("tool_calls")):
+            self.messages.append({"role": "assistant", "content": note, "_quiet": True})
 
     def _halt(self, text: str, error: bool = False) -> str:
         """When a turn ends without an answer (no model, step limit), write that into the chat as an assistant message:
@@ -1922,8 +1945,16 @@ class Agent:
         from alice.tools.browser import abort_browser
         from alice.tools.shell import background_foreground, kill_foreground
 
+        if not self.is_child:  # what ALICE wrote and drew on the screen goes too
+            from alice.hud.companion import ALICE
+
+            ALICE.wipe()
         moved = background_foreground(self.ctx, "stop")  # before cancel: the waiting command must see it first
         self.cancel.set()
+        plan = self.ctx.state.get("active_task")
+        if plan is not None and not self.is_child:
+            # run_plan's steps run in agents of their own: "dur" silenced ALICE, and the job went on to its last step.
+            plan.stop()
         if not self.is_child:  # the agents of this chat's workflows stop with it
             from alice.tools.workflow import stop_runs
 
@@ -2371,6 +2402,26 @@ class Agent:
             return ToolResult(str(e), is_error=True)
         return None
 
+    # They ask for themselves, step by step (the first five), or send the computer no input (the rest).
+    ASKS_ITSELF = frozenset({"computer", "computer_task", "reflex", "ui_act", "browser", "ui_elements",
+                             "run_plan", "clipboard", "app"})
+
+    def _step_refusal(self, tool: Tool, args: dict[str, Any]) -> ToolResult | None:
+        """"Ask before each step" (#1560) for the tools that act on the computer without passing the input boundary:
+        `windows` closed a window, `media` and `youtube` pressed keys, and nobody was asked."""
+        from alice.modes import step_confirm
+
+        if tool.name in self.ASKS_ITSELF or not step_confirm.active(self.ctx):
+            return None
+        try:
+            if tool.risk_for(args) != COMPUTER:
+                return None
+        except Exception:  # noqa: BLE001 - unknown risk: ask
+            pass
+        what = str(args.get("target") or args.get("title") or args.get("query") or args.get("text") or "")
+        skipped = step_confirm.gate(self.ctx, tool.name, str(args.get("action") or "run"), target=what)
+        return None if skipped is None else ToolResult(skipped)
+
     def _note_read(self, tool: Tool, args: dict[str, Any], result: ToolResult) -> None:
         """Register a magic doc that was read (# MAGIC DOC:). Called on the sequential, parallel and early-start paths
         alike: since read_file is parallel-safe it mostly goes through those, and the doc was never registered."""
@@ -2430,7 +2481,7 @@ class Agent:
         actionlog.log(tool.name, summary, outcome, args, detail)
 
     def _run_tool(self, tool: Tool, args: dict[str, Any]) -> ToolResult:
-        refused = self._mode_refusal(tool, args)
+        refused = self._mode_refusal(tool, args) or self._step_refusal(tool, args)
         if refused is not None:
             return refused
         # Tools run in this thread (Playwright and UI Automation objects are bound to their thread). When stopped,

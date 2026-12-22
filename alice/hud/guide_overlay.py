@@ -150,10 +150,30 @@ class GuideOverlay:
         fields.setdefault("tint", guide_tint(cfg))
         fields = {**guide_label(cfg), **fields}  # the label's size, background and place, chosen there too (#1572)
         msg = {"kind": kind, "id": PREFIX + key, "ttl": ttl, "severity": "info", **fields}
+        if self._send is client.show:
+            self._stay(msg)
         ok = self._send(kind, ttl=ttl, id=msg["id"], severity="info", **fields)
         out = {**msg, "sent": bool(ok)}
         self.drawn.append(out)
         return out
+
+    @staticmethod
+    def _stay(msg: dict[str, Any]) -> None:
+        """The drawing goes along when what it is on moves, and goes away with it (alice/hud/follow.py)."""
+        import time
+
+        from alice.hud.companion import ALICE
+        from alice.hud.follow import Mark
+
+        if msg["kind"] == "guide_arrow":
+            at = (msg["x2"] - 6, msg["y2"] - 6, msg["x2"] + 6, msg["y2"] + 6)
+        elif msg["kind"] == "cursor":
+            at = (msg["x"] - 6, msg["y"] - 6, msg["x"] + 6, msg["y"] + 6)
+        elif "w" in msg:
+            at = (msg["x"], msg["y"], msg["x"] + msg["w"], msg["y"] + msg["h"])
+        else:
+            return  # the label at the top of the screen is about no place
+        ALICE.follower.place([Mark(msg["id"], at, time.monotonic() + msg["ttl"])])
 
     def _rect(self, target: Target) -> Rect:
         r = self._resolve(self.ctx, target)
@@ -238,7 +258,9 @@ def _register_kill_switch_clear() -> None:
     try:
         from alice.safety.killswitch import global_kill_switch
 
-        global_kill_switch.register_callback(lambda: client.send({"kind": "clear", "prefix": PREFIX}))
+        from alice.hud.companion import ALICE
+
+        global_kill_switch.register_callback(ALICE.wipe)
         _kill_hooked = True
     except Exception:  # noqa: BLE001 - no kill switch here: TTL and clear() still remove the annotations
         pass

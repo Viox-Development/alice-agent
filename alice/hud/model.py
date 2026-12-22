@@ -13,20 +13,28 @@ from typing import Any
 
 from alice.i18n import _
 
-KINDS = ("arrow", "edge", "label", "card", "box", "progress", "cursor", "circle", "guide_arrow", "frame")
+KINDS = ("arrow", "edge", "label", "card", "box", "progress", "cursor", "circle", "guide_arrow", "frame", "say", "line",
+         "highlight", "pen", "note", "badge")
+# What ALICE draws on the screen to show something. They have a limit of their own, so three circles and an arrow never
+# push a notification out, nor the other way round.
+DRAWN = ("box", "circle", "guide_arrow", "line", "highlight", "pen", "note", "badge")
 MIN_SHAPE = 2.0  # px: a box or circle narrower or lower than this is degenerate and is not drawn (#1367)
 MIN_ARROW = 8.0  # px: a pointing arrow shorter than this points nowhere
-CONTROL = ("clear", "toggle", "mode", "context", "history")
+CONTROL = ("clear", "toggle", "mode", "context", "history", "move")
 # Density: auto is "game" in a game and "all" on the desktop. game: only threats, warnings and game-related;
 # quiet: only critical. A user setting like in game HUDs (reduce, not remove).
 MODES = ("auto", "all", "game", "quiet")
 MODE_NAMES = {"auto": "automatic", "all": "all", "game": "game", "quiet": "quiet"}  # shown via _()
-GAME_KEEP = ("kill", "voice", "__mode__")  # still shown in game mode even at info level (id prefixes)
+GAME_KEEP = ("kill", "voice", "say", "__mode__")  # still shown in game mode even at info level (id prefixes)
 HISTORY_MAX, HISTORY_SHOW = 8, 3
 MAX_ITEMS = 6          # at most this many items at once: the HUD informs, it does not cover the screen
-MAX_BYTES = 4096
+MAX_DRAWN = 24         # drawings at once
+MAX_POINTS = 64        # of a freehand line
+MAX_BYTES = 8192
 TTL_DEFAULT, TTL_MIN, TTL_MAX = 3.0, 0.2, 60.0
 SEVERITIES = ("info", "warn", "critical")
+SAY_STATES = ("say", "heard")  # beside ALICE's pointer: her words, or that she heard you and is thinking
+READ_SPEED, READ_LEAST = 22.0, 2.2  # characters a second somebody reads while looking at something else; s for one word
 FRAME_TINTS = ("blue", "aqua", "yellow", "violet", "orange", "green")  # ALICE Live's mode and state tints
 
 
@@ -38,6 +46,11 @@ class Item:
     until: float
     id: str = ""
     seq: int = field(default=0, compare=False)
+
+
+def read_seconds(text: str) -> float:
+    """How long these words stay so that they can be read."""
+    return max(READ_LEAST, 1.0 + len(text) / READ_SPEED)
 
 
 def parse(raw: bytes) -> dict[str, Any] | None:
@@ -72,8 +85,31 @@ def _num(value: Any) -> float | None:
     return v if v == v and v not in (float("inf"), float("-inf")) else None
 
 
+def points_of(value: Any) -> list[tuple[float, float]]:
+    """[[x, y], ...] as numbers; empty when any of it is not one."""
+    if not isinstance(value, list) or not 2 <= len(value) <= MAX_POINTS:
+        return []
+    out = []
+    for p in value:
+        x, y = (_num(p[0]), _num(p[1])) if isinstance(p, (list, tuple)) and len(p) == 2 else (None, None)
+        if x is None or y is None:
+            return []
+        out.append((x, y))
+    return out
+
+
 def _valid(msg: dict[str, Any]) -> bool:
     kind = msg["kind"]
+    if kind == "say":
+        return msg.get("state") == "heard" or bool(str(msg.get("text") or "").strip())
+    if kind == "pen":
+        pts = points_of(msg.get("points"))
+        return bool(pts) and max(abs(x - pts[0][0]) + abs(y - pts[0][1]) for x, y in pts) >= MIN_SHAPE
+    if kind in ("note", "badge"):
+        near = msg.get("beside")
+        if near is not None and not (isinstance(near, list) and len(near) == 4 and all(_num(v) is not None for v in near)):
+            return False
+        return all(_num(msg.get(k)) is not None for k in ("x", "y")) and bool(str(msg.get("text") or "").strip())
     if kind == "edge":
         return clock_of(msg.get("clock")) is not None
     if kind == "arrow":  # unknown-direction threat (directionless lock/missile warning) shown too: arrowless, pulsing
@@ -82,10 +118,10 @@ def _valid(msg: dict[str, Any]) -> bool:
         return clock_of(msg.get("clock")) is not None
     if kind == "cursor":
         return all(_num(msg.get(k)) is not None for k in ("x", "y"))
-    if kind in ("box", "circle"):
+    if kind in ("box", "circle", "highlight"):
         vals = [_num(msg.get(k)) for k in ("x", "y", "w", "h")]
         return all(v is not None for v in vals) and vals[2] >= MIN_SHAPE and vals[3] >= MIN_SHAPE  # type: ignore[operator]
-    if kind == "guide_arrow":
+    if kind in ("guide_arrow", "line"):
         pts = [_num(msg.get(k)) for k in ("x1", "y1", "x2", "y2")]
         if any(v is None for v in pts):
             return False
@@ -96,6 +132,21 @@ def _valid(msg: dict[str, Any]) -> bool:
     if kind == "frame":  # ALICE Live (#1538): the light round the screen's edge while ALICE works on it
         return str(msg.get("tint") or "") in FRAME_TINTS
     return bool(str(msg.get("text") or msg.get("title") or ""))  # label, card: empty text is not drawn
+
+
+def shifted(data: dict[str, Any], dx: float, dy: float) -> dict[str, Any]:
+    """An item's data with every place in it moved."""
+    out = dict(data)
+    for names, by in ((("x", "x1", "x2"), dx), (("y", "y1", "y2"), dy)):
+        for name in names:
+            if _num(out.get(name)) is not None:
+                out[name] = float(out[name]) + by
+    if "beside" in out:
+        l, t, r, b = out["beside"]
+        out["beside"] = [l + dx, t + dy, r + dx, b + dy]
+    if "points" in out:
+        out["points"] = [(x + dx, y + dy) for x, y in points_of(out["points"])]
+    return out
 
 
 class HudModel:
@@ -130,6 +181,8 @@ class HudModel:
             return changed
         if kind == "history":
             return self._show_history(now)
+        if kind == "move":
+            return self._move(msg)
         if kind == "clear":
             key = str(msg.get("id") or "")
             prefix = str(msg.get("prefix") or "")
@@ -161,10 +214,25 @@ class HudModel:
             self.items = [i for i in self.items if i.id != key]
         self._seq += 1
         self.items.append(Item(kind, data, now, now + ttl, key, self._seq))
-        while len(self.items) > self.max_items:  # drop the oldest non-critical item first
-            calm = [i for i in self.items if i.data["severity"] != "critical"]
-            self.items.remove(min(calm or self.items, key=lambda i: i.seq))
+        for drawn, most in ((True, MAX_DRAWN), (False, self.max_items)):
+            group = [i for i in self.items if (i.kind in DRAWN) is drawn]
+            while len(group) > most:  # drop the oldest non-critical item first
+                calm = [i for i in group if i.data["severity"] != "critical"]
+                gone = min(calm or group, key=lambda i: i.seq)
+                self.items.remove(gone)
+                group.remove(gone)
         self.version += 1
+
+    def _move(self, msg: dict[str, Any]) -> bool:
+        """What a drawing points at moved (the page was scrolled, the window dragged): the drawing goes along. It is still
+        the same drawing: it keeps its time and does not appear anew."""
+        key, dx, dy = str(msg.get("id") or ""), _num(msg.get("dx")), _num(msg.get("dy"))
+        it = next((i for i in self.items if key and i.id == key), None)
+        if it is None or dx is None or dy is None or not (dx or dy):
+            return False
+        it.data = shifted(it.data, dx, dy)
+        self.version += 1
+        return True
 
     def _show_history(self, now: float) -> bool:
         """Recently missed notifications on one card (Ada is not clicked: it is opened with a shortcut)."""

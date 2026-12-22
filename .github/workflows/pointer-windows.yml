@@ -1,0 +1,47 @@
+name: Pointer on Windows
+
+# ALICE's pointer, her words beside it and her drawings on a real Windows desktop: whether a mark lands on the control that was
+# meant and goes along with it, whether clicks go through, and pictures of it all. The other tests draw into memory.
+# Not a required check. scripts/pointer_windows.py says what it does.
+on:
+  pull_request:
+    paths:
+      - "alice/hud/**"
+      - "alice/tools/drawtool.py"
+      - "scripts/pointer_windows.py"
+      - ".github/workflows/pointer-windows.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: pointer-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pointer:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[dev,app,computer]"
+      - name: Point, write and draw on a real desktop
+        env:
+          PYTHONUTF8: "1"
+        run: python scripts/pointer_windows.py pointer
+      # The pictures also go into the log, in pieces, for a reader that can fetch the log but not the artifact.
+      - name: Pictures in the log
+        if: always()
+        run: python scripts/ui_shots_log.py pointer
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pointer-windows
+          path: pointer/
+          retention-days: 7

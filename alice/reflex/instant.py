@@ -372,16 +372,46 @@ def _open_windows() -> list[str]:
         return []
 
 
+# Everyday words that also begin an app's name: "ses aç" is not Ses Kaydedicisi, "film aç" not Filmler ve TV.
+_NOT_AN_APP = frozenset("ses film filmler muzik video videolar sarki oyun kitap resim foto fotograf not hava saat takvim yeni "
+                        "sound volume music movie game book picture photo new news".split())
+
+
+def _start_app(name: str, apps: list[tuple[str, str]]) -> bool:
+    """Is there a Start-menu app called `name`, or whose name begins with that word? A piece of a word is not enough."""
+    want = norm(name).split()
+    if not want:
+        return False
+    names = [norm(n).split() for n, _id in apps]
+    return want in names or (not (len(want) == 1 and want[0] in _NOT_AN_APP) and any(n[:len(want)] == want for n in names))
+
+
+def _app_window(name: str, windows: list[Any]) -> bool:
+    """Is one of the open windows this app's own? Its title ends with the app's name, or its process has it. A word in a
+    title is not an app: with a YouTube tab open "kitap aç" started a program called "kitap" and said it was done."""
+    from alice.reflex.observers import app_name
+
+    want = norm(name).strip()
+    for w in windows:
+        title, process = (w, "") if isinstance(w, str) else (w.title or "", getattr(w, "process", "") or "")
+        own = norm(app_name(title)).strip()
+        if want and (own == want or norm(process).strip().removesuffix(".exe") == want
+                     or own.startswith(want + " ") and own == norm(title).strip() and want not in _NOT_AN_APP
+                     and len(own.split()) <= 2):
+            return True
+    return False
+
+
 def known_app(name: str) -> bool:
     """Is `name` an app this machine can open, known without a slow lookup? The Start-menu list counts only once it is
-    cached (building it runs PowerShell for seconds); then the PATH, macOS /Applications, and open windows."""
+    cached (building it runs PowerShell for seconds); then the PATH, macOS /Applications, and the open windows' apps."""
     import shutil
     from pathlib import Path
 
     try:
         from alice.tools import desktop
 
-        if getattr(desktop, "_START_APPS", None) and desktop.match_start_app(name):
+        if _start_app(name, getattr(desktop, "_START_APPS", None) or []):
             return True
     except Exception:  # noqa: BLE001
         pass
@@ -389,7 +419,7 @@ def known_app(name: str) -> bool:
         return True
     if _IS_MAC and Path("/Applications", f"{name}.app").exists():
         return True
-    return any(name.lower() in w.lower() for w in _open_windows())
+    return _app_window(name, [*_open_windows(), *_windows()])
 
 
 # How a browser signs its window title: "Inbox - Google Chrome", "Mozilla Firefox".
@@ -521,8 +551,11 @@ def _default_actions() -> dict[str, Callable[..., Any]]:
         press_keys_game(way)
 
     def open_app(name: str) -> str:
+        from alice.tools.desktop import focus_window, running_window
         from alice.tools.desktop import open_app as _open
 
+        if open_already := running_window(name):  # as the `windows` tool does: an app that runs is not started twice
+            return f"already open, brought to the front: {focus_window(open_already)}"
         return _open(name)
 
     def focus(name: str) -> str:
@@ -658,6 +691,8 @@ def closing_words(result: str) -> str:
         return ""
     if m.group(1) == "declined":
         return _("Okay, I left it.")
+    if "was not found among installed programs" in m.group(2):
+        return ""  # a start command was sent for a name nobody knows: not "Done."
     if window := _ACTIVE.match(m.group(2)):
         return _("The window in front is “{title}”.", title=window.group(1))
     return _("Done.")
