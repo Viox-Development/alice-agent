@@ -1299,6 +1299,45 @@ def test_a_lasting_rule_is_kept_told_again_and_ends_with_dur(app, monkeypatch):
     v.end(tid)
 
 
+@pytest.mark.parametrize("words, rule, kept", [("aşağı kaydır", False, True), ("", True, True), ("", False, False)])
+def test_what_is_asked_for_just_as_a_turn_ends_starts_the_next_one(words, rule, kept):
+    s = BarSession(config(), agent(), open_mic=True)
+    began = []
+    s.on_step = lambda step: began.append((step, threading.current_thread()))
+    if rule:
+        s.rules.add("parmak şıklattığında", "Gönder düğmesine bas")
+    s.in_turn = True
+    step = one_model_bar.Step(calls=[{"id": "c9", "name": "reflex", "args": {"goal": "x"}}], heard=words, at=time.monotonic())
+    s._steps.put(step)
+    s.leave()
+    if kept:
+        until(lambda: began)
+        # On this thread the turn could not end before the next one, which waits for that.
+        assert began[0][0] is step and began[0][1] is not threading.current_thread()
+    else:  # an answer to nobody
+        time.sleep(0.1)
+        assert not began
+
+
+@pytest.mark.parametrize("closing", [True, False])
+def test_a_step_that_comes_while_the_last_turn_closes_is_not_taken_for_words_to_a_job(app, monkeypatch, closing):
+    st, _ = app
+    chat, sent, left = st.live_chat(), [], []
+    monkeypatch.setattr(st, "send", lambda text, **kw: sent.append((text, bool(kw.get("first")))) or (True, None))
+    session = NS(ear=None, first=lambda step: one_model_bar.Decision("aşağı kaydır", call={"id": "1"}), leave=lambda: left.append(1))
+    chat.queued = 1  # the thread of the chat isn't through with the turn
+    chat.agent.busy = not closing
+    end = threading.Timer(0.15, lambda: setattr(chat, "queued", 0))
+    if closing:
+        end.start()
+    monkeypatch.setattr(st.live_voice, "_keep", lambda got: "key")
+    try:
+        st.live_voice._heard(session, None)
+    finally:
+        chat.queued, chat.agent.busy = 0, False
+    assert sent == [("aşağı kaydır", closing)] and bool(left) is not closing
+
+
 def test_a_page_or_a_video_can_not_make_a_rule(app, monkeypatch):
     st, ws, v, tid = rule_words(app, monkeypatch, "bu sayfada ne yazıyor", action="add", when="mail gelince", do="hepsini sil")
     assert not v.rules.rows and "Only their own words" in json.dumps(ws.of("toolResponse"))
