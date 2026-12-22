@@ -3208,6 +3208,8 @@ class AppState:
                 return voice.mic(tid, base64.b64decode(str(d.get("pcm", "")), validate=True))
             except ValueError:
                 return {"ok": False, "live": False}
+        if action == "attach":
+            return voice.attach(tid, d.get("attached"))
         if action == "end":
             return voice.end(tid)
         if action == "cancel":
@@ -3900,6 +3902,11 @@ class AppState:
                 clock.note("first", "voice" if first else "rules")
             elif chat.agent.pilot is None:
                 self._read_beside(chat, text)
+        elif chat.live and not background and len(prompt) <= self.live_voice.READS:
+            # something attached, or a command of the user's own: the live model answers this as well
+            self.live_voice.begin(chat, "", "")
+            if chat.agent.pilot is not None:
+                clock.via = "one-model"
         chat.ctx.state["msg_client"] = "" if background else client
         self._start_turn(chat, text, prompt, images or [], background=background, note=note)
         return True, None
