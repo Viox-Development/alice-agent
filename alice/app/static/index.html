@@ -202,7 +202,11 @@
           </header>
           <div id="tpScroll" class="lu-job-scroll"></div>
           <div class="lu-write is-small">
+            <div id="tpFiles" class="lu-write-files" hidden></div>
+            <button type="button" id="tpAttach" class="lu-ib" title="Attach" aria-label="Attach" data-i18n-attr="title aria-label"><i data-ic="plus"></i></button>
+            <input type="file" id="tpPick" multiple hidden>
             <textarea id="tpReply" rows="1" placeholder="Reply to the task" aria-label="Reply to the task" data-i18n-attr="placeholder aria-label"></textarea>
+            <button type="button" id="tpMic" class="lu-ib" title="Voice" aria-label="Voice" data-i18n-attr="title aria-label" aria-pressed="false"><i data-ic="mic"></i></button>
             <button type="button" id="tpSend" class="lu-go" title="Send" aria-label="Send" data-i18n-attr="title aria-label" disabled><i data-ic="arrow-up"></i></button>
           </div>
         </section>

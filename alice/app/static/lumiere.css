@@ -211,7 +211,9 @@ body { color: var(--at-text); font: 400 var(--at-fs-body)/1.5 var(--at-font); }
 .lu-job-page > header { display: flex; align-items: center; gap: 2px; flex: none; height: 44px; padding: 0 8px; }
 .lu-job-page > header h2 { flex: 1; visibility: hidden; }
 .lu-job-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 26px; }
-.lu-write.is-small { flex: none; flex-wrap: nowrap; margin: 6px 14px 14px; padding-inline-start: 12px; }
+.lu-write.is-small { flex: none; margin: 6px 14px 14px; padding-inline-start: 8px; }
+.lu-write-files { display: flex; flex: 0 0 100%; flex-wrap: wrap; gap: 8px; max-height: 30vh; padding: 6px 4px 2px; overflow-y: auto; }
+.lu-write-files[hidden] { display: none; }
 #app.tasks-max .lu-talk { display: none; }
 #app.tasks-max .lu-side { border: 0; }
 #app.tasks-max #paneClose, #app.tasks-max #tpBack { display: none; }

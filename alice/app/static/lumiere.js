@@ -4,7 +4,7 @@
    Prism, the search window, an open team, the day's cards. Loaded after app.js, ui.js, projects.js, tasks.js and
    pane.js, whose renderers of the same name it replaces, and before main.js starts the app. lumiere.css draws it. */
 
-const LUM = { pageTask: null };
+const LUM = { pageTask: null, replyFiles: [], replyTo: null, drafts: {} };
 
 function luActions(root, buttons) {
   const strip = el("div", "lu-acts");
@@ -293,6 +293,8 @@ function taskPage(r) {
   // the narrow pane: the page covers the list, which must not take clicks; the Focus page has them side by side
   $("#tasksPane").inert = !app.classList.contains("tasks-max");
   $("#tpPageTitle").textContent = r.title || _("(untitled)");
+  LUM.replyOf(r.key);
+  $("#tpAttach").hidden = !r.work;  // a scheduled task and a suggestion take only words
   const says = r.work ? (r.done ? _("Mark as not done") : _("Mark as done")) : r.suggestion ? _("Start") : _("Run now");
   $("#tpDone").hidden = !(r.work || r.suggestion || r.task);
   $("#tpDone").title = says;
@@ -463,11 +465,70 @@ function luMarkNav(sec) {
   });
   $("#tpMenu").addEventListener("click", (e) => { const r = open(); e.stopPropagation(); if (r) luTaskMenu($("#tpMenu"), r); });
   const reply = $("#tpReply"), send = $("#tpSend");
-  const fit = () => { reply.style.height = "auto"; reply.style.height = Math.min(reply.scrollHeight, 160) + "px"; send.disabled = !reply.value.trim(); };
+  const fit = () => {
+    reply.style.height = "auto";
+    reply.style.height = Math.min(reply.scrollHeight, 160) + "px";
+    send.disabled = !reply.value.trim() && !LUM.replyFiles.length;
+  };
   reply.addEventListener("input", fit);
+  // What the reply takes along; it goes to the task's chat, which is the PC's, whichever chat is open behind.
+  const drawFiles = () => {
+    const box = $("#tpFiles");
+    box.replaceChildren(...LUM.replyFiles.map((f) => attachChip(f, () => drop(f))));
+    box.hidden = !LUM.replyFiles.length;
+    fit();
+  };
+  const drop = (f) => { const i = LUM.replyFiles.indexOf(f); if (i >= 0) LUM.replyFiles.splice(i, 1); drawFiles(); };
+  // every task keeps its own unsent reply: opening another one doesn't carry it along
+  LUM.replyOf = (key) => {
+    if (LUM.replyTo === key) return;
+    if (LUM.replyTo) LUM.drafts[LUM.replyTo] = { text: reply.value, files: LUM.replyFiles };
+    const was = LUM.drafts[key] || { text: "", files: [] };
+    LUM.replyTo = key;
+    LUM.replyFiles = was.files;
+    reply.value = was.text;
+    drawFiles();
+  };
+  const take = (files) => {
+    const have = LUM.replyFiles, key = LUM.replyTo;  // the reply they were picked for, also when another task is open by then
+    const add = (f) => { have.push(f); if (LUM.replyTo === key) drawFiles(); };
+    return attachFiles(files, { home: () => "pc", add, drop, fail: (msg) => toast(msg),
+      image: (file, other) => attachPicture(file, (b64) => add({ name: file.name || _("Image"), size: file.size, image: b64 }), other) },
+    { files: have.filter((f) => !f.image).length, images: have.filter((f) => f.image).length });
+  };
+  $("#tpAttach").addEventListener("click", () => $("#tpPick").click());
+  $("#tpPick").addEventListener("change", (e) => { const fs = Array.from(e.target.files); e.target.value = ""; take(fs); });
+  reply.addEventListener("paste", (e) => {
+    if ($("#tpAttach").hidden) return;
+    const files = attachDropped(e.clipboardData, (msg) => toast(msg));
+    if (files.length) { e.preventDefault(); take(files); }
+  });
+  $("#tpMic").addEventListener("click", () => luDictate($("#tpMic"), reply, fit));
+  // To the task's own chat. What was written stays in the box until it is sent: a chat at work takes no files.
+  const tell = async (w, text, files) => {
+    if (send.dataset.busy) return;
+    send.dataset.busy = "1";
+    try {
+      if (attachBusy(files)) {
+        toast(_("Sending once the files are uploaded"));
+        if (!(await attachSettled(files)) || LUM.pageTask !== "w:" + w.id) return;
+      }
+      const body = { text, sid: w.id }, pics = files.filter((f) => f.image), rest = files.filter((f) => !f.image);
+      if (pics.length) body.images = pics.map((f) => f.image);
+      if (rest.length) body.files = attachPayload(rest);
+      const x = await api("/api/send", body);
+      if (!x || !x.ok) { toast((x && x.error) || _("Could not send")); return; }
+      LUM.replyFiles = [];
+      reply.value = "";
+      drawFiles();
+      toast(_("Sent to the task"));
+      luWorkSoon();
+    } finally { delete send.dataset.busy; }
+  };
   const answer = async () => {
-    const v = reply.value.trim(), r = open();
-    if (!v || !r) return;
+    const v = reply.value.trim(), r = open(), files = r && r.work ? LUM.replyFiles : [];
+    if ((!v && !files.length) || !r) return;
+    if (r.work) return tell(r.work, v, files);
     reply.value = "";
     fit();
     if (r.approval) taskCall("answer", { id: r.approval.id, decision: "reply", reply: v }).then(taskAfter(_("answer sent")));
@@ -476,11 +537,6 @@ function luMarkNav(sec) {
       await luWorkAct("dismiss", { id: g.id });
       const s = await luWorkAct("start", { text: g.prompt + "\n\n" + v, title: g.title }, _("Started as a task"));
       if (s && s.id) { LUM.pageTask = "w:" + s.id; drawPane(); }
-    } else if (r.work) {
-      const x = await api("/api/send", { text: v, sid: r.work.id });
-      if (!x || !x.ok) return toast((x && x.error) || _("Could not send"));
-      toast(_("Sent to the task"));
-      luWorkSoon();
     } else if (r.task) taskDialog(Object.assign({}, r.task, { responsibility: (r.task.responsibility || "") + "\n" + v }));
   };
   reply.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); answer(); } });

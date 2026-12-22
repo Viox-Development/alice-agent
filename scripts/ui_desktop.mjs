@@ -15,7 +15,7 @@ const WORK = { done: [task("z", "Rename the holiday photos", "done", 90000, "214
     task("c", "Put December's expenses in a table", "running", 120, "Read 7 of the 12 invoices.", "", "working", "", [1, 4]),
     task("d", "Fix the failing date test", "ready", 2280, "Both tests pass.", "done", "finished"),
     task("e", "A cold start checklist with quite a long name that does not fit on one line", "ready", 3700, "One page, ready to print.", "done", "finished")] };
-const FILES = [["Cold start.md", 3600], ["December expenses.csv", 120], ["Test times.html", 90000], ["portfolio.html", 91000], ["Slides for Friday.pptx", 200000], ["cat.png", 400000]]
+const FILES = [["Cold start.md", 3600], ["December expenses.csv", 120], ["Test times.html", 90000], ["portfolio.html", 91000], ["Slides for Friday.pptx", 200000], ["cat.png", 400000], ["Old plan.pdf", 500000]]
   .map(([name, ago]) => ({ path: "/home/ada/" + name, name, size: 8400, ts: now - ago, sid: "d" }));
 const scene = (id, title, tint) => ({ id, title, cwd: "", updated: now - 500, channel: { tint, purpose: "What we are building and why" } });
 const SESSIONS = [scene("k1", "Portfolio site", "mineral"), scene("k2", "Flight notes", "cornflower"), scene("k3", "House budget", "cactus"),
@@ -28,6 +28,9 @@ export const HISTORY = [{ type: "user", text: "test_dates.py fails, can you fix 
 const TEXT = { "Cold start.md": "# Cold start\n\n1. Battery: ON\n2. APU: ON, wait for the green light\n3. Right engine: CRANK\n4. At 10% throttle: IDLE", "December expenses.csv": "Groceries,6420\nPower,1180\nInternet,649\nTravel,1350",
   "portfolio.html": "<body style='margin:0;font:18px/1.5 sans-serif;color:#222'><header style='padding:48px 40px;background:#fff3ea'><h1 style='margin:0 0 8px;font-size:44px'>Hi, I'm Ada.</h1><p>I build games and small tools. My latest work is below, all of it open.</p></header><main style='padding:32px 40px'><h2>Latest work</h2><p>A cockpit panel, a date library and a cat that types.</p></main></body>",
   "Test times.html": "<body style='margin:0;padding:36px;font:18px sans-serif'><h1>Test times, seconds</h1><div style='display:flex;align-items:end;gap:18px;height:330px'>" + [92, 80, 84, 55, 41, 34].map((h) => `<i style='flex:1;height:${h}%;background:#9a7cff;border-radius:8px 8px 0 0'></i>`).join("") + "</div></body>" };
+const CAT = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200"><rect width="320" height="200" fill="#f6c28b"/><circle cx="250" cy="52" r="24" fill="#fff1d6"/><path d="M0 160q80-26 160-8t160-6v54H0z" fill="#7a9e7e"/><path d="M112 84l8-34 24 18h32l24-18 8 34q8 20 0 40-14 30-48 30t-48-30q-8-20 0-40z" fill="#3b3a42"/><circle cx="141" cy="100" r="7" fill="#f7e27a"/><circle cx="179" cy="100" r="7" fill="#f7e27a"/><path d="M156 114h8l-4 5z" fill="#f29ca3"/></svg>`;
+const LOOKS = { "cat.png": { kind: "image", mime: "image/svg+xml", b64: Buffer.from(CAT).toString("base64") },
+  "Slides for Friday.pptx": { kind: "office", html: "<section><h2>Friday review</h2><p>What we shipped this week</p><ul><li>The date library counts both ends</li><li>The site fits a phone</li></ul></section>" } };
 
 export async function feed(page) {
   await page.route("**/api/**", (r) => {
@@ -40,6 +43,7 @@ export async function feed(page) {
       if (p.pathname.endsWith("/api/history")) return send(HISTORY);
       if (p.pathname.endsWith("/api/file_preview")) {
         const n = (p.searchParams.get("path") || "").split("/").pop();
+        if (LOOKS[n]) return send({ ok: true, ...LOOKS[n] });
         return send(TEXT[n] ? { ok: true, kind: n.endsWith(".md") ? "markdown" : n.endsWith(".html") ? "html" : "text", text: TEXT[n] } : { ok: false });
       }
     }
@@ -87,6 +91,11 @@ export async function desktopShots(browser, url, out, errors, setTheme) {
     ["scene", async () => { await click("#projects .lu-scene >> nth=0"); }],
     ["focus", async () => { await sec("tasks"); }],
     ["focus-task", async () => { await click('#tpList .lu-job-b >> nth=3'); }],
+    ["focus-reply", async () => {
+      await page.setInputFiles("#tpPick", [{ name: "December invoices.csv", mimeType: "text/csv", buffer: Buffer.from("a,b\n1,2") }]);
+      await page.fill("#tpReply", "Use this one instead");
+      await page.waitForSelector("#tpFiles .at-file", { timeout: 4000 });
+    }],
     ["prism", async () => { await sec("projects"); }],
     ["prism-kind", async () => { await click('#createKinds [data-kind="sheet"]'); await page.fill("#createInput", "December's invoices, added up by type, with a total under each one and a small chart of the months next to it"); }],
     ["prism-find", async () => { await page.fill("#createInput", ""); await click("#createKindX"); await click("#createFind"); await page.fill("#createQ", "t"); }, async () => { await click("#createFind"); }],

@@ -152,10 +152,14 @@ function prSheet(r, name) {
   } else { s.classList.add("is-plain"); s.textContent = (r.text || "").slice(0, 900); }
   return s;
 }
+// what stands there until the look has come, and for a file there is no look into: what kind of thing it is, drawn
+const PR_TYPE_ART = { image: "design", pdf: "doc", page: "site", sheet: "sheet", deck: "deck", doc: "doc" };
 function prLook(f) {
-  const box = el("span", "pr-look");
-  box.dataset.tint = prTint(prType(f.name));
-  box.appendChild(el("span", "pr-ext", prExt(f.name) || "·"));
+  const box = el("span", "pr-look"), type = prType(f.name), mark = el("span", "pr-mark");
+  box.dataset.tint = prTint(type);
+  if (PR_TYPE_ART[type]) mark.appendChild(prArt(PR_TYPE_ART[type]));
+  mark.appendChild(el("span", "pr-ext", prExt(f.name) || "·"));
+  box.appendChild(mark);
   box._file = f;
   return box;
 }

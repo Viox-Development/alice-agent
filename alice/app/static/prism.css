@@ -19,7 +19,7 @@
 .pr-kinds { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); width: 100%; margin-top: 22px; }
 .pr-kind { display: grid; justify-items: center; gap: 2px; padding: 6px 2px 8px; border-radius: var(--at-r-lg); text-align: center; color: var(--at-text); }
 .pr-art { display: block; width: 118px; height: 102px; }
-.pr-kind .pr-art svg { display: block; width: 100%; height: 100%; overflow: visible; fill: var(--k); stroke: none; }
+:is(.pr-kind, .pr-mark) .pr-art svg { display: block; width: 100%; height: 100%; overflow: visible; fill: var(--k); stroke: none; }
 .pr-pane, .pr-floor { transition: transform var(--at-base) var(--at-ease), opacity var(--at-base) ease; }
 .pr-kind-t { font-size: var(--at-fs-body); font-weight: 500; white-space: nowrap; }
 .pr-kind:is(:hover, :focus-visible, [aria-pressed="true"]) .pr-pane { transform: translateY(-4px); }
@@ -34,6 +34,9 @@
 /* a look into a file: its first lines on a sheet that stands on the colour of its type, or the picture */
 .pr-look { position: relative; display: flex; justify-content: center; overflow: hidden; border-radius: var(--at-r-lg); background: color-mix(in srgb, var(--k) 13%, var(--at-surface)); }
 .pr-ext { align-self: center; font-size: 15px; font-weight: 600; letter-spacing: .04em; color: color-mix(in srgb, var(--k) 78%, var(--at-text)); }
+.pr-mark { display: flex; flex-direction: column; align-items: center; align-self: center; gap: 2px; }
+.pr-mark .pr-art { width: 84px; height: 73px; }
+.pr-mark .pr-ext { font-size: 12px; }
 .pr-look > img { width: 100%; height: 100%; object-fit: cover; }
 .pr-sheet { display: block; width: 74%; height: 130%; margin-top: 20px; padding: 13px 15px; overflow: hidden; border-radius: 7px 7px 0 0; background: var(--at-raised); box-shadow: var(--at-shadow-near);
   color: var(--at-text-2); font-size: 11px; line-height: 1.55; text-align: start; pointer-events: none; user-select: none; overflow-wrap: anywhere; }
