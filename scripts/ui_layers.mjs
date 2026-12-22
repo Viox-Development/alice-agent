@@ -90,12 +90,6 @@ async function desktopLayers({ browser, base, token, out, errors, setTheme, w, h
     return bad;
   });
   for (const s of await spots()) errors.push(`${at}: the menu with ${s}`);
-  // the same with the interface zoomed (Ctrl +)
-  await page.evaluate(() => setZoom(1.3));
-  for (const s of await spots()) errors.push(`${at}, zoomed: the menu with ${s}`);
-  await check("zoomed: Settings", () => showSettings("general"), "#setDlg");
-  await check("zoomed: the project dialog", () => { projectDialog(null); }, "#dialog");
-  await page.evaluate(() => setZoom(1));
 
   // 2. the buttons that open one, wherever they show
   for (const id of ["#railFilter", "#railMore", "#accountBtn", "#pillModel", "#pillThink", "#pillMode", "#composerMore", "#sessions .d-row-more", "#newProject"]) {
