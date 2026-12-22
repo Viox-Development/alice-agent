@@ -245,7 +245,9 @@ def test_old_copies_go_and_new_ones_stay(monkeypatch):
     for age, i in ((40, 0), (2, 1), (1, 2)):
         os.utime(attachments.find(ids[i]), (now - age * 86400,) * 2)
     half = attachments.upload({"name": "half", "size": 9, "data": _b(b"x")})["id"]
-    (attachments.folder() / "0123456789abcdef.part").write_bytes(b"left by a crash")
+    left = attachments.folder() / "0123456789abcdef.part"
+    left.write_bytes(b"left by a crash")
+    os.utime(left, (now - 2 * 86400,) * 2)
     attachments.prune(now)
     assert [attachments.find(i) is not None for i in ids] == [False, True, True]
     assert (attachments.folder() / f"{half}.part").exists() and not (attachments.folder() / "0123456789abcdef.part").exists()
@@ -436,3 +438,34 @@ def test_the_limits_are_the_same_on_both_sides():
     assert int(re.search(r"ATTACH_PIECE = (\d+)", js).group(1)) * 16 / 9 + 2000 < envelope.MAX_BODY
 
 
+
+
+def test_files_uploaded_at_the_same_time_do_not_touch_each_other():
+    """Starting an upload tidies the folder, and used to take away the first piece of one that was just starting."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(i: int) -> bool:
+        data = bytes([i]) * 3000
+        r = attachments.upload({"name": f"{i}.bin", "size": 3000, "data": _b(data[:1000])})
+        while not r["done"]:
+            r = attachments.upload({"id": r["id"], "offset": r["got"], "data": _b(data[r["got"]: r["got"] + 1000])})
+        return attachments.find(r["id"]).read_bytes() == data
+
+    with ThreadPoolExecutor(16) as pool:
+        assert all(pool.map(one, range(200)))
+
+
+def test_tidying_right_after_an_upload_made_its_file_leaves_it(monkeypatch):
+    real = os.open
+
+    def opened(path, *a, **k):
+        fd = real(path, *a, **k)
+        if str(path).endswith(".part") and not tidied:
+            tidied.append(1)
+            attachments.prune()  # what another upload starting at this moment does
+        return fd
+
+    tidied: list[int] = []
+    monkeypatch.setattr(attachments.os, "open", opened)
+    r = attachments.upload({"name": "a.pdf", "size": 3, "data": _b(b"abc")})
+    assert tidied and r["done"] and attachments.find(r["id"]).read_bytes() == b"abc"

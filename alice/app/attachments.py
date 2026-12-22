@@ -169,11 +169,16 @@ def _begin(d: dict[str, Any]) -> str:
             raise UploadError(_("there is not enough free space on the disk for {name}", name=name), 507)
         fid = secrets.token_hex(8)
         up = _Upload(name, size, folder() / f"{fid}.part")
-        os.close(os.open(up.part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        with _lock:  # known before its file exists: prune() of another upload takes a piece nobody knows for a leftover
+            _uploads[fid] = up
+        try:
+            os.close(os.open(up.part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        except OSError:
+            with _lock:
+                _uploads.pop(fid, None)
+            raise
     except OSError as e:
         raise UploadError(_("the file could not be saved: {error}", error=e.strerror or e), 500) from None
-    with _lock:
-        _uploads[fid] = up
     return fid
 
 
@@ -212,9 +217,12 @@ def prune(now: float | None = None) -> None:
     for e in entries:
         try:
             if e.suffix == ".part":
-                if e.stem not in _uploads or now - _uploads[e.stem].at > 86400:
-                    with _lock:
+                with _lock:
+                    up = _uploads.get(e.stem)
+                    idle = now - (up.at if up is not None else e.stat().st_mtime)
+                    if idle > 86400:
                         _uploads.pop(e.stem, None)
+                if idle > 86400:
                     e.unlink(missing_ok=True)
             elif _ID.fullmatch(e.name) and e.is_dir():
                 files = [f.stat() for f in e.iterdir()]
