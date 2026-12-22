@@ -28,6 +28,8 @@ MAX_SECONDS = 60.0  # s of one call, waits included: after that the model looks 
 FRAME = 0.012  # s between two moves of a line
 DRAG = 0.35  # s for a drag that names no time
 GRIP = 0.05  # s the button is down before a drag moves, and before it lets go: drag and drop needs to notice both
+FIRST_GRIP = 0.25  # s before it lets go of the first thing it moves in a call: a browser begins its first drag late, and a button
+# that was up again by then dropped the thing with the next one, in another place
 GAP = 0.03  # s between two inputs of a step that names no time
 CHUNK = 40  # characters typed at a time: between two the user can stop her
 PACE = 0.003  # s after each of them (Windows)
@@ -63,6 +65,7 @@ class Step:
     every: float = 0.0
     colour: tuple[int, int, int] | None = None  # of the thing to follow
     said: int = 0  # points as the model gave them, before a curve was laid through
+    grip: float = GRIP  # s it holds on at the end of a drag
 
     def describe(self) -> str:
         what = self.do.replace("_", " ")
@@ -395,7 +398,7 @@ def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:
             _rest(ctx, time.monotonic() + GRIP)
             _glide(ctx, step.points, seconds,  # dragTo without a press of its own: on a Mac a move is not a drag
                    lambda x, y: pg.dragTo(x, y, button=step.button, mouseDownUp=False, _pause=False))
-            _rest(ctx, time.monotonic() + GRIP)
+            _rest(ctx, time.monotonic() + step.grip)
         finally:
             pg.mouseUp(button=step.button, _pause=False)
 
@@ -694,6 +697,9 @@ class Hands(Tool):
         ctx.state["last_outcome"] = None
         planned = dry_run.active(ctx)
         acts = [s for s in plan if s.do not in ("wait", "watch", "move", "follow")]
+        moved = next((s for s in plan if s.do == "drag" and len(s.points) == 2), None)
+        if moved is not None:
+            moved.grip = FIRST_GRIP
         judge = judge and bool(acts) and not planned
         earlier = picture(monitor) if judge and needs_gate("click") else None
         before = picture(monitor) if earlier is not None else None

@@ -435,3 +435,15 @@ def test_an_input_that_left_no_mark_on_the_screen_says_so(desk, monkeypatch, ste
     monkeypatch.setattr(hands, "picture", lambda monitor: other if not dead and (desk.pg.calls or desk.keys) else blank)
     text = desk.do(step)
     assert (hands.NOT_SEEN in text) is dead and ("Click the game" in text) is (dead and tip)
+
+
+def test_the_first_thing_moved_is_held_until_a_browser_has_noticed(desk):
+    """The first card of eight went into the box of the second in every other run."""
+    ups = []
+    desk.pg.on_call = lambda name: ups.append(time.monotonic()) if name in ("drag", "up") else None
+    drag = {"do": "drag", "points": [[200, 100], [800, 900]], "seconds": 0.05}
+    desk.do(drag)
+    assert ups[-1] - ups[-2] >= hands.FIRST_GRIP - 0.02
+    ups.clear()
+    desk.do(drag, drag)
+    assert ups[-1] - ups[-2] < hands.FIRST_GRIP
