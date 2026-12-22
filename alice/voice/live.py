@@ -1967,6 +1967,9 @@ class LiveSession(CutIn):
         key = name + json.dumps(args, sort_keys=True, ensure_ascii=False)
         last = turn.get("last")
         repeatable = any(w in str(args.get("action", "")) for w in ("scroll", "key", "wait", "press", "screenshot"))
+        from alice.tools.web import LATE
+
+        repeatable = repeatable or LATE in str(turn.get("seen", {}).get(key) or (last[2] if last and last[0] == key else ""))
         if last and last[0] == key and time.monotonic() - last[1] < 5 and not repeatable:
             self.log(f"live same tool call repeated, not run: {name}")
             return ("You made exactly this call a moment ago; it was not run again. The previous result: " + last[2][:1500]

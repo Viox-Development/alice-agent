@@ -82,8 +82,9 @@ def main(out: Path) -> int:
         took = time.monotonic() - began
         (out / f"{where}-{name}.jpg").write_bytes(base64.b64decode(res.images[0]))
         said = res.text.split("RESULT")[0]
-        pen = ctx.state["sketch"].pen
-        check(f"{where}: {name}", res.text.startswith("done:") and "NOT " not in said and took < most, f"{' '.join(said.split())}; {took:.1f} s, a pen of {pen:.1f} px, {ctx.state['sketch'].corner * 1000:.0f} ms a corner")
+        done = ctx.state["sketch"]
+        check(f"{where}: {name}", res.text.startswith("done:") and "NOT " not in said and took < most, f"{' '.join(said.split())}; {took:.1f} s, a pen of {done.pen:.1f} px, "
+              f"{done.paces[done.at]}, drawn again: {done.again_for}")
         return res.text
 
     def stop(where: str, **args: Any) -> None:

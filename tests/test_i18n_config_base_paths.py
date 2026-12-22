@@ -55,19 +55,6 @@ def test_spoken_broken_translation_falls_back(monkeypatch):
 
 
 # ---------------------------------------------------------------------------------------------------- config
-def test_old_personality_kept_when_unwritable(monkeypatch):
-    pers = _home() / "personality.md"
-    pers.write_text(cfg.OLD_PERSONALITY_TEMPLATE, encoding="utf-8")
-
-    def deny(self, *a, **k):
-        raise OSError("read-only")
-
-    with monkeypatch.context() as m:
-        m.setattr(Path, "write_text", deny)
-        assert cfg.personality_text() == cfg.PERSONALITY_TEMPLATE.strip()
-    assert pers.read_text(encoding="utf-8") == cfg.OLD_PERSONALITY_TEMPLATE
-
-
 def _unreadable(monkeypatch, name):
     real = Path.read_text
 

@@ -1,8 +1,7 @@
 """Weekly "ne yaptın" (what did you do) summary: once on Sunday evening, short and spoken.
 
 Data: the week's flights (~/.alice/flights), the programs most used on the computer (pc.foreground), time spent in
-flight and development mode, conversation summaries and completed reminders. The fast model writes the text in the
-personality; without a model, template sentences. Which week was already announced is kept in the file, so it is not
+flight and development mode, and internet outages. The fast model writes the text in the personality; without a model, template sentences. Which week was already announced is kept in the file, so it is not
 repeated even if ALICE restarts.
 """
 
@@ -47,7 +46,7 @@ def app_minutes(samples: list[tuple[float, str]]) -> dict[str, float]:
     return out
 
 
-def gather(store, mem=None, now: float | None = None, flights: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def gather(store, now: float | None = None, flights: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     now = time.time() if now is None else now
     since = now - 7 * 86400
     data: dict[str, Any] = {}
@@ -79,25 +78,13 @@ def gather(store, mem=None, now: float | None = None, flights: list[dict[str, An
             mins = sum(b - a for a, b in store.mode_spans(mode, since, now)) / 60
             if mins >= 30:
                 data[label] = f"{mins / 60:.1f} h"
-    if mem is not None:
-        try:
-            sums = [s.text for s in mem.summaries(30, within_days=7)]
-            if sums:
-                data["conversations"] = " | ".join(x[:160] for x in sums[:12])
-            done = [f.text for f in mem.followups(include_done=True)
-                    if f.done and f.kind == "remind" and float(f.due or 0) >= since]
-            if done:
-                data["completed reminders"] = "; ".join(done[:6])
-        except Exception:  # noqa: BLE001 - produce a summary even without memory
-            pass
     return data
 
 
 PROMPT = """Give the user a short spoken summary of their week. Your personality is below; speak as that \
 character. Rules: in the user's language, at most 5 short sentences, no lists/markdown/emoji, round the numbers
 ("about 6 hours"). \
-First the overall mood of the week, then the highlights (flights, what took the most time, one or two themes from what \
-you talked about), last a single light suggestion for next week. Don't judge, just point things out. Don't make \
+First the overall mood of the week, then the highlights (flights, what took the most time), last a single light suggestion for next week. Don't judge, just point things out. Don't make \
 anything up: use only what is below.
 
 Personality (summary):
@@ -123,13 +110,13 @@ def compose(data: dict[str, Any], router=None) -> str:
             pass
     parts = [_("Your week in summary.")]
     for k, v in data.items():
-        if k != "conversations" and v:
+        if v:
             label = _(k)
             parts.append(f"{label[0].upper() + label[1:]}: {v}.")
     return " ".join(parts)
 
 
-def maybe_send(store, mem, router, send: Callable[[str, str], bool], now: float | None = None,
+def maybe_send(store, router, send: Callable[[str, str], bool], now: float | None = None,
                path: Path | None = None, **kw) -> str | None:
     now = time.time() if now is None else now
     path = path or state_path()
@@ -145,7 +132,7 @@ def maybe_send(store, mem, router, send: Callable[[str, str], bool], now: float 
         st = {}  # a state file holding other JSON (a list, null) would otherwise stop the summary every round
     if st.get("week") == week:
         return None
-    data = gather(store, mem, now, **kw)
+    data = gather(store, now, **kw)
     text = compose(data, router) if data else None
     if text and not send(_("Your week in summary"), text):
         return None  # the mode muted it (you are flying): retry in the next round

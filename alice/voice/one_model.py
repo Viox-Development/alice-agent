@@ -148,6 +148,8 @@ def seen_specs(have: dict[str, Any], names: tuple[str, ...]) -> list[dict[str, A
 def seen_args(name: str, args: dict[str, Any]) -> dict[str, Any]:
     """Its `reflex` call with what the tool itself asks for, and any call without what is only for the session (`LEFT`)."""
     args = {k: v for k, v in args.items() if k != "left"} if name in STEPS else args
+    if name == "web_search":  # somebody is waiting: alice/tools/web.py quick_search
+        return {**args, "quick": True}
     return {"goal": "", "target": "desktop", **args} if name == "reflex" else args
 
 

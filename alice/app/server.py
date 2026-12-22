@@ -1404,7 +1404,7 @@ class SessionsAPI:
                 own = list(chat.router.chain("brain"))
             except KeyError:
                 own = []
-            chain = subagents.pick_chain(parent, chat.router, opts.model, prompt, own)
+            chain = subagents.pick_chain(parent, chat.router, opts.model, own)
             chat.router.role_overrides["brain"] = chain
             notes.append(f"model {chain[0]}" + (f" ({opts.model})" if opts.model != chain[0] else ""))
         if opts.thinking == "default":
@@ -1558,7 +1558,7 @@ class SessionsAPI:
                 own = list(chat.router.chain("brain"))
             except KeyError:
                 own = []
-            chain = subagents.pick_chain(self.chat.agent, chat.router, want, prompt, own)
+            chain = subagents.pick_chain(self.chat.agent, chat.router, want, own)
         return [str(r) for r in chain]
 
     def stop(self, sid: str) -> str:
@@ -2874,6 +2874,7 @@ class AppState:
         ("timeline", "keep_days"): (7, 30, 90),
         # Computer control (#1375, #1378, #1380, #1383): Settings → Computer control
         ("drive", "allow_drive_mode"): (True, False),
+        ("drive", "own_pointer"): (True, False),
         ("drive", "speed"): ("deliberate", "balanced", "fast"),
         ("drive", "takeover_tolerance"): (4, 8, 16, 32),
         ("drive", "on_takeover"): ("pause", "stop"),

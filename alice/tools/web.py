@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import json
+import logging
 import os
 import re
 import threading
@@ -19,6 +20,8 @@ import httpx
 
 from alice.tools import reader, stealth
 from alice.tools.base import NETWORK, Tool, ToolContext, ToolError, ToolResult, obj, truncate
+
+log = logging.getLogger("alice.web")
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Safari/537.36"
 
@@ -433,9 +436,12 @@ class WebSearch(Tool):
         return str(args.get("query", ""))
 
     def run(self, ctx: ToolContext, query: str, max_results: int = 8, allowed_domains: list[str] | None = None,
-            blocked_domains: list[str] | None = None) -> ToolResult:
+            blocked_domains: list[str] | None = None, quick: bool = False) -> ToolResult:
+        """quick: somebody waits for the answer in a live conversation (alice/voice/one_model.py seen_args), see quick_search."""
         allowed = [d for d in (allowed_domains or []) if d]
         blocked = [d for d in (blocked_domains or []) if d]
+        if quick and not allowed and not blocked:
+            return ToolResult(quick_search(ctx, query, max_results))
         gkey = os.environ.get("GEMINI_API_KEY", "").strip()
         if gkey and not allowed and not blocked and ctx.config.agent.get("search_grounding", True):
             ckey = ("search", "gemini", query)
@@ -482,23 +488,40 @@ GROUNDING_PROMPT = ("Search Google for this question and write what you find as 
                     "keep dates, numbers, versions and names exactly; say when you're unsure; add no commentary.\n"
                     "Search: {query}")
 _grounding = {"down_until": 0.0}
+_no_level: set[str] = set()  # models that refused a thinking level
 
 
 def grounding_model(ctx: ToolContext) -> str:
     return str(ctx.config.agent.get("grounding_model", "gemini-flash-latest"))
 
 
-def gemini_search(query: str, key: str, model: str, timeout: float = 25.0) -> dict[str, Any]:
-    """{'text': summary, 'sources': [{'title', 'url'}], 'queries': [...]}; quota/error raises ValueError."""
+class NoSuchModel(ValueError):
+    """The model isn't there, or doesn't take this request. It says nothing about Google search itself."""
+
+
+def gemini_search(query: str, key: str, model: str, timeout: float = 25.0, prompt: str = GROUNDING_PROMPT,
+                  optional: bool = False) -> dict[str, Any]:
+    """{'text': summary, 'sources': [{'title', 'url'}], 'queries': [...]}; quota/error raises ValueError. optional: there is
+    another model to ask, so one that isn't there raises NoSuchModel and doesn't turn Google search off."""
     if time.monotonic() < _grounding["down_until"]:
         raise ValueError("Google search is temporarily off (quota/error)")
+    body: dict[str, Any] = {"contents": [{"role": "user", "parts": [{"text": prompt.format(query=query)}]}],
+                            "tools": [{"google_search": {}}]}
+    # Left alone, Flash thinks at "medium" before it writes, and a search is only read and summed up. Flash-Lite hardly
+    # thinks and refuses the setting.
+    if "lite" not in model and model not in _no_level:
+        body["generationConfig"] = {"thinkingConfig": {"thinkingLevel": "low"}}
     try:
-        r = httpx.post(GROUNDING_URL.format(model=model), headers={"x-goog-api-key": key},
-                       json={"contents": [{"role": "user", "parts": [{"text": GROUNDING_PROMPT.format(query=query)}]}],
-                             "tools": [{"google_search": {}}]}, timeout=timeout)
+        r = httpx.post(GROUNDING_URL.format(model=model), headers={"x-goog-api-key": key}, json=body, timeout=timeout)
+        if r.status_code == 400 and body.pop("generationConfig", None):  # an older model: it has no levels
+            r = httpx.post(GROUNDING_URL.format(model=model), headers={"x-goog-api-key": key}, json=body, timeout=timeout)
+            if r.status_code < 400:
+                _no_level.add(model)
     except httpx.HTTPError as e:
         _grounding["down_until"] = time.monotonic() + 300
         raise ValueError(f"connection: {e}") from e
+    if optional and r.status_code in (400, 404):
+        raise NoSuchModel(f"HTTP {r.status_code}: {r.text[:160]}")
     if r.status_code >= 400:
         _grounding["down_until"] = time.monotonic() + (3600 if r.status_code == 429 else 900)
         raise ValueError(f"HTTP {r.status_code}: {r.text[:160]}")
@@ -519,6 +542,124 @@ def format_grounded(res: dict[str, Any]) -> str:
     src = "\n".join(f"{i}. {s['title']}\n{s['url']}" for i, s in enumerate(res["sources"], 1))
     return (f"Google search summary (Gemini, with sources):\n{res['text']}\n\nSources (web_fetch for details; "
             f"the title is the site's name):\n{src}")
+
+
+# ------------------------------------------------------------------ for somebody who is waiting
+# In a live conversation a question to the web took as long as Google's summary did, 10 s and more, and up to its timeout of
+# 25 s, before the plain results were even asked for. Here everything is asked at once, and no one is waited for long.
+QUICK_PROMPT = ("Search Google for this question and answer it in at most 3 short sentences: the facts asked for, with dates, numbers, "
+                "versions and names exactly, and the date they are from when it matters. Say so when you're unsure; no commentary.\n"
+                "Search: {query}")
+QUICK = 4.0  # s for Google's summary; after that the plain results do, if there are any
+QUICK_MOST = 10.0  # s for anything at all
+LATE = "Google's summary is on its way"  # in a result: the same call again is no repeat (alice/voice/live.py _guard)
+_asked: dict[tuple, "_Answers"] = {}  # searches under way: the same question again waits for the same answer
+
+
+class _Answers:
+    """What came of one question, from Google's summary and from the plain engines, each as it comes."""
+
+    def __init__(self) -> None:
+        self.changed = threading.Condition()
+        self.google: dict[str, Any] | None = None
+        self.plain: list[dict[str, str]] = []
+        self.waiting = {"google": 1, "plain": 0}  # who has still to answer
+        self.given = False  # the plain results were given already
+
+    def came(self, who: str, got: Any) -> None:
+        with self.changed:
+            self.waiting[who] -= 1
+            if got and who == "google":
+                self.google = got
+            elif got and not self.plain:
+                self.plain = got
+            self.changed.notify_all()
+
+    def best(self, waited: float) -> str:
+        """What there is to give after so many seconds: "google", "plain", "nothing", or "" to wait on."""
+        if self.google:
+            return "google"
+        if self.plain and not self.given and (waited >= QUICK or not self.waiting["google"]):
+            return "plain"
+        return "nothing" if waited >= QUICK_MOST or not any(self.waiting.values()) else ""
+
+
+def _ask(ctx: ToolContext, query: str, want: int, ckey: tuple) -> _Answers:
+    out = _Answers()
+    cfg = ctx.config.agent
+    gkey = os.environ.get("GEMINI_API_KEY", "").strip()
+    brave = os.environ.get("BRAVE_SEARCH_API_KEY") or cfg.get("brave_api_key")
+
+    def google() -> dict[str, Any] | None:
+        if not gkey or not cfg.get("search_grounding", True):
+            return None
+        model, light = grounding_model(ctx), str(cfg.get("grounding_quick_model", "gemini-flash-lite-latest") or "")
+        got = None
+        if light and light != model and light not in _missing:
+            try:
+                got = gemini_search(query, gkey, light, prompt=QUICK_PROMPT, optional=True)
+            except NoSuchModel:
+                _missing.add(light)
+        if got is None:
+            got = gemini_search(query, gkey, model, prompt=QUICK_PROMPT)
+        cache_put(ckey, got)
+        return got
+
+    plain = ([lambda: brave_search(query, brave, want)] if brave else []) + [
+        lambda: ddg_search(query, want), lambda: bing_search(query, want)]
+    out.waiting["plain"] = len(plain)
+
+    def run(who: str, fn: Any) -> None:
+        got = None
+        try:
+            got = fn()
+        except Exception as e:  # noqa: BLE001 - the others may still have it
+            log.info("quick web search, %s: %s", who, str(e)[:200])
+        finally:
+            out.came(who, got)
+            if who == "google":
+                _asked.pop(ckey, None)
+
+    _asked[ckey] = out
+    for who, fn in [("google", google), *(("plain", f) for f in plain)]:
+        threading.Thread(target=run, args=(who, fn), daemon=True, name=f"alice-search-{who}").start()
+    return out
+
+
+_missing: set[str] = set()  # light models that this key doesn't have
+
+
+def quick_search(ctx: ToolContext, query: str, want: int = 8) -> str:
+    """The first answer that will do. Google's summary has QUICK seconds; then the plain results are given, and the summary
+    goes on: asked the same again, it is there."""
+    ckey = ("search", "gemini-quick", " ".join(query.lower().split()))
+    hit = cache_get(ckey)
+    if hit is not None:
+        return _quick_text(hit)
+    t0 = time.monotonic()
+    asked = _asked.get(ckey) or _ask(ctx, query, min(want, 5), ckey)
+    with asked.changed:
+        while not (what := asked.best(time.monotonic() - t0)):
+            if ctx.cancelled():
+                raise ToolError("stopped")
+            asked.changed.wait(0.05)
+        google, plain, late = asked.google, asked.plain, asked.waiting["google"] > 0
+        asked.given = asked.given or what == "plain"
+    log.info("quick web search: %s after %.1f s", what, time.monotonic() - t0)
+    if what == "google" and google is not None:
+        return _quick_text(google)
+    if what == "plain":
+        return ("Search results (titles and snippets, not checked):\n" + "\n".join(
+            f"{i}. {r['title']} ({urlparse(r['url']).hostname or ''}): {r['snippet'][:300]}" for i, r in enumerate(plain, 1))
+            + "\n\nAnswer from these only what they say plainly." + (
+                f" If they don't answer it, say in a word that you are still looking and call web_search with exactly the same query again: {LATE}." if late else " If they don't answer it, say so."))
+    raise ToolError("the search brought nothing" + (" in time" if any(asked.waiting.values()) else "") + "; tell the user so, don't answer from memory as if you had looked")
+
+
+def _quick_text(res: dict[str, Any]) -> str:
+    """Without the addresses: a live model has no use for eight long links, and each result stays in its short memory."""
+    sites = list(dict.fromkeys(s["title"] for s in res["sources"] if s["title"]))[:5]
+    return f"Google search summary:\n{res['text']}\n\nFrom: {', '.join(sites)}"
 
 
 _ENV_RX = re.compile(r"\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}")

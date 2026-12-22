@@ -79,6 +79,16 @@ def test_when_it_looked_and_all_is_there_its_word_counts(app, monkeypatch):
     assert len(ran) == 1 and said == ["Evet, ikisi de tamamlandı."] and sum("part by part" in s for s in sent) == 1
 
 
+@pytest.mark.parametrize("back, brought", [(says("Evet, ikisi de tamamlandı."), "its word stands"),
+                                           (calls("reflex", cid="c2", goal='"Gönder" düğmesine tıkla', at=[300, 300]), "it goes on: reflex")])
+def test_the_log_tells_what_a_look_cost_and_brought(app, monkeypatch, back, brought):
+    """Each look is waited for: only the log of real use can tell whether it was worth that."""
+    lines = []
+    monkeypatch.setattr("alice.app.live_voice.LiveVoice._log", lambda self, text: lines.append(text))
+    run(app, monkeypatch, "Mavi'yi seç ve formu gönder", {"says": ["Yaptım.", "Gönderildi."], "back": [back]})
+    assert [t for t in lines if "that look took" in t and brought in t]
+
+
 def test_a_request_of_one_step_is_not_asked_about(app, monkeypatch):
     _ran, said, sent, _shown = run(app, monkeypatch, "Mavi'yi seç", {"says": ["Seçtim."], "back": []})
     assert said[-1] == "Seçtim." and not any("part by part" in s for s in sent)

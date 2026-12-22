@@ -242,10 +242,15 @@ def main(out: Path) -> int:
     ctx = scene("F8")
     do(ctx, {"do": "click", "points": [at(300, 280)]}, {"do": "wait", "seconds": 1})
     locked = [r["on"] for r in page.got("lock")]
+    # The click was ALICE's own mouse's, the turning is the real one's: the page takes the way between the two for a turn, once
+    do(ctx, {"do": "move", "by": [0, 1]}, {"do": "wait", "seconds": 0.1})
+    page.got("turn", wait=1)
+    first = ([r for r in in_order() if r["ev"] == "turn"] or [{"x": 0, "y": 0}])[-1]
     page.rows.clear()
     text, took = do(ctx, {"do": "move", "by": [-50, 200], "seconds": 0.5}, {"do": "click", "here": True}, {"do": "move", "by": [0, -100], "hold": "right_button"})
     page.got("turn", wait=1)
-    turn = ([r for r in in_order() if r["ev"] == "turn"] or [{"x": 0, "y": 0}])[-1]
+    last = ([r for r in in_order() if r["ev"] == "turn"] or [first])[-1]
+    turn = {k: last[k] - first[k] for k in ("x", "y")}
     want = (screen.width * 0.1 / page.k, -screen.height * 0.05 / page.k)  # Windows' own pointer speed is in what a page is told, as with a real mouse
     check("mouse: looking round in a page that has caught the pointer", locked == [True] and all(0.5 < g / w < 2 for g, w in zip((turn["x"], turn["y"]), want)),
           f"caught {locked}, turned {turn['x']}, {turn['y']} of {want}, {inputs()} in {took:.2f} s | {text[:100]}")
