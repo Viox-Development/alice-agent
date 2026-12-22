@@ -660,6 +660,7 @@ async function accountShots() {
             document.getElementById("toast").hidden = true;  // what the state before said
             await refreshCloudSessions(true);
             await showSettings("account");
+            document.getElementById("setRows").scrollTop = 0;
           });
           await page.waitForTimeout(250);
           for (const step of steps) { await step(page, shoot); await page.waitForTimeout(350); }
@@ -743,6 +744,7 @@ const DOOR_VIEWS = {
   add: [{ mode: "add" }, []],
   "add-other": [{ mode: "add" }, [tap("to-other")]],
   confirm: [{ mode: "confirm" }, []],
+  failed: [{ next: "failed", error: "That way to sign in was removed or changed meanwhile. Start again." }, [], {}, "light"],
   "stop-gone": [no(410, "gone", "This page ran out. Go back to ALICE and start again."), []],
   "stop-tries": [{ next: "code", address: DOOR_MAIL }, [type("digits", "123456", true)], { "email/code": no(410, "tries", "Too many wrong codes. Go back to ALICE and start again.") }],
   "stop-full": [{ next: "create", address: DOOR_MAIL }, [tap("create")], { create: no(403, "full", "There is no room for new accounts right now. ALICE on your computer works without one.") }],

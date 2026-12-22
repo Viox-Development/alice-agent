@@ -172,7 +172,7 @@ def test_a_passkey_signs_in_but_opens_no_account():
         await load();
         await press("to-other");
         await press("passkey");
-        has("No passkey was used");
+        has("That wasn't confirmed");
         if ($("passkey").disabled) throw new Error("it can't be tried again");
         """)
 
@@ -303,7 +303,7 @@ def test_adding_a_way_and_confirming_make_no_account():
     run("""
         answers.open = { ...OPEN, mode: "confirm" };
         await load();
-        has("Is it you?", "so that nobody else can do this with your computer");
+        has("Is it you?", "so that nobody else who has your device can do this");
         hasNot("we open one for you");
         await press("to-other");
         await press("password");

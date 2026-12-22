@@ -320,7 +320,7 @@ def test_everything_can_be_taken_back_and_the_notes_deleted():
         eq(box("Delete the notes that are in the cloud").hidden, false);
         has(box("Delete the notes").textContent, "40 are there from before");
         tick("Claude", false);
-        tick("GROQ_API_KEY", false);
+        tick("Your Groq key", false);
         tick("Delete the notes", true);
         const go = button(dialog, "Take everything back");
         eq(go.disabled, false);

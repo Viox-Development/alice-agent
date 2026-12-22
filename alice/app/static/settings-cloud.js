@@ -268,7 +268,7 @@ async function sxCloudPending(page, d) {
     }, 4000);
   } else wait.remove();
   const o = others;
-  o.appendChild(sxLine(_("From another computer"), _("There: Cloud, this computer's name, Approve. It asks for this code and this fingerprint:"), typed, { stack: true }));
+  o.appendChild(sxLine(_("From another computer"), _("On that one, open Cloud and press Approve next to this computer's name. It asks for this code and this fingerprint:"), typed, { stack: true }));
   const rc = sxField(_("Recovery code"), "", { mono: true });
   o.appendChild(sxLine(_("With your recovery code"), _("The one you kept when you opened the account."),
     sxEntry(rc, sxBtn(_("Continue"), async () => { const c = await acctAct("recover", { recovery_code: rc.value }); if (c.ok) { await sxRedraw(); acctIn(""); } })), { stack: true }));
@@ -413,7 +413,7 @@ async function sxGive(first) {
     };
     const ticks = [];
     for (const x of logins) ticks.push(["login", box(sxLoginName(x), sxLoginWho(x), x.name, r.state === "on" && x.where === "cloud")]);
-    for (const k of keys) ticks.push(["key", box(sxKeyName(k), SX_KEYS[k] ? k : _("API key"), k, (p.keys || []).includes(k))]);
+    for (const k of keys) ticks.push(["key", box(sxKeyName(k), _("API key"), k, (p.keys || []).includes(k))]);
     // sent before, and left there when it isn't ticked: nothing but this deletes it
     const drop = m.on && m.in_cloud ? box(_("Delete the notes that are in the cloud"), _("{n} are there from before. Left alone, the server can go on reading them.", { n: m.in_cloud }), "forget", false) : null;
     const dropLine = drop && list.lastChild;
@@ -476,7 +476,7 @@ function sxCloudUses(page, up, r) {
       sxSwitch(cloud, async (v) => { const a = await acctAct("secret_where", { name: x.name, devices_only: !v }); if (!a.ok) return false; }, x.name)));
   }
   for (const k of r.env || []) {
-    s.appendChild(sxLine(sxKeyName(k.name), (SX_KEYS[k.name] ? k.name : _("API key")) + (k.marked && !k.in_cloud ? " · " + _("on its way") : ""),
+    s.appendChild(sxLine(sxKeyName(k.name), _("API key") + (k.marked && !k.in_cloud ? " · " + _("on its way") : ""),
       sxSwitch(k.marked, async (v) => { const a = await acctAct("secret_env", { name: k.name, on: v }); if (!a.ok) return false; }, k.name)));
   }
   s.appendChild(sxLine(_("What ALICE remembers about you"), _("Your memory notes, kept the same here and in the cloud. The server can read them."),

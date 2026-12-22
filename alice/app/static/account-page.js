@@ -48,7 +48,7 @@
   function words(view) {
     const signin = info.mode === "signin";
     const t = {
-      ways: info.mode === "confirm" ? [_("Is it you?"), _("Sign in once more, so that nobody else can do this with your computer.")]
+      ways: info.mode === "confirm" ? [_("Is it you?"), _("Sign in once more, so that nobody else who has your device can do this.")]
         : info.mode === "add" ? [_("Another way to sign in"), _("Choose what you want to add to your account.")]
           : [_("Sign in to ALICE Lumière"), ""],
       other: signin ? [_("Sign in another way"), _("These only open an account you already have.")] : [_("Another way to sign in"), ""],
@@ -162,7 +162,7 @@
   /* WebAuthn: the browser asks for the fingerprint, face or screen lock. */
   async function ceremony(path, create) {
     const pk = window.PublicKeyCredential;
-    if (!pk || !pk.parseCreationOptionsFromJSON) throw new Refused({ error: "This browser can't use passkeys. Choose another way." }, 0);
+    if (!pk || !pk.parseCreationOptionsFromJSON) throw new Refused({ error: "This browser can't use your fingerprint or face here. Choose another way." }, 0);
     if (filling) { filling.abort(); filling = null; }
     const { publicKey } = await post(path, {});
     let credential;
@@ -171,8 +171,8 @@
         ? await navigator.credentials.create({ publicKey: pk.parseCreationOptionsFromJSON(publicKey) })
         : await navigator.credentials.get({ publicKey: pk.parseRequestOptionsFromJSON(publicKey) });
     } catch (e) {
-      throw new Refused({ error: create ? "No passkey was made. Try again, or choose another way."
-        : "No passkey was used. Try again, or choose another way." }, 0);
+      throw new Refused({ error: create ? "That wasn't confirmed, so nothing was added. Try again, or choose another way."
+        : "That wasn't confirmed. Try again, or choose another way." }, 0);
     }
     next(await post(path + "/finish", { challenge: publicKey.challenge, credential: credential.toJSON() }));
   }
@@ -264,6 +264,7 @@
     $("or").hidden = !(info.google && info.email);
     $("passkey").hidden = !info.passkey || !window.PublicKeyCredential;
     $("new-passkey").hidden = $("passkey").hidden;
+    if (info.mode === "add") $("to-other").textContent = _("Add your fingerprint or a password");
     $("to-invite").hidden = !signin || !info.invites;
     $("password").hidden = first === "password";
     $("ways-note").hidden = !signin || info.signup === "closed";
