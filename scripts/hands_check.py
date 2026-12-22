@@ -397,11 +397,12 @@ $t = New-Object System.Windows.Forms.Timer
 $t.Interval = 40; $t.Add_Tick({ $b.Left = ($b.Left + 14) % 270 }); $t.Start()
 $n = 0
 foreach ($w in @('Kaydet', 'Boya', 'Beklet')) {
-  $l = New-Object System.Windows.Forms.Label
-  $l.Text = $w; $l.Size = '160,60'; $l.BorderStyle = 'FixedSingle'; $l.TextAlign = 'MiddleCenter'
+  $l = New-Object System.Windows.Forms.Button
+  $l.Text = $w; $l.Size = '160,60'; $l.FlatStyle = 'Flat'; $l.TabStop = $false; $l.BackColor = 'Gainsboro'
+  $l.FlatAppearance.BorderSize = 0; $l.FlatAppearance.MouseOverBackColor = 'Gainsboro'; $l.FlatAppearance.MouseDownBackColor = 'Gainsboro'
   $l.Location = New-Object System.Drawing.Point(480, (30 + 110 * $n)); $n++
-  $l.Add_MouseDown({ [Console]::Out.WriteLine($this.Text); [Console]::Out.Flush()
-    if ($this.Text -eq 'Boya') { $this.BackColor = 'Green' }
+  $l.Add_Click({ [Console]::Out.WriteLine($this.Text); [Console]::Out.Flush()
+    if ($this.Text -eq 'Boya') { $f.BackColor = 'Green' }
     if ($this.Text -eq 'Beklet') { $t.Stop() } })
   $f.Controls.Add($l)
 }
