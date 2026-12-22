@@ -202,6 +202,7 @@ def test_a_step_that_was_refused_is_tried_again_but_not_for_ever():
         call = json.loads(line.recv(timeout=5))["toolCall"]["functionCalls"][0]
         line.send(json.dumps({"toolResponse": {"functionResponses": [{"id": call["id"], "response": {"result": "NOT DONE: it was not there"}}]}}))
     assert "Oldu." in line.recv(timeout=5)
+    assert s.refused == ["NOT DONE: it was not there"] * 3
 
 
 # ------------------------------------------------------------------ what it may touch

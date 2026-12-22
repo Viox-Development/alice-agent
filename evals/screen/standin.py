@@ -85,9 +85,10 @@ class StandIn:
         self._last: Any = None
         self._again = 0
         self.trouble = ""
+        self.refused: list[str] = []  # why ALICE didn't make a step it asked for
 
     def begin(self, plan: Iterator[Any], calls: Callable[[list[dict[str, Any]]], Calls]) -> None:
-        self._answers, self._calls, self.trouble = answers(plan, self.habit), calls, ""
+        self._answers, self._calls, self.trouble, self._last, self.refused = answers(plan, self.habit), calls, "", None, []
 
     def open(self) -> Line:
         self.line = Line(self._go)
@@ -98,7 +99,10 @@ class StandIn:
         time.sleep(THINKS)
         with self._one:
             try:
-                self._again = self._again + 1 if isinstance(self._last, list) and REFUSED.search(result) else 0
+                back = isinstance(self._last, list) and bool(REFUSED.search(result))
+                if back:
+                    self.refused.append(" ".join(result.split())[:300])
+                self._again = self._again + 1 if back else 0
                 self._last = answer = self._last if 0 < self._again <= 2 else next(self._answers)
                 if isinstance(answer, str):
                     msg: dict[str, Any] = {"serverContent": {"outputTranscription": {"text": answer}, "turnComplete": True}}

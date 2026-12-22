@@ -94,6 +94,8 @@ def one(job: Job, seed: int, n: int, desk: Any, alice: Any, out: Path) -> dict[s
                    result=round(max(0.0, since[0] - begun), 1) if reached and since and inputs and not case.cannot else None)
         if not job.apart:
             row["results"] = alice.results()
+        if alice.model is not None:
+            row["refused"] = list(alice.model.refused)
         if alice.model is not None and alice.model.trouble:
             row["trouble"] = f"the stand-in's plan broke: {alice.model.trouble}"
         if touched.is_set() and not alice.habit:
