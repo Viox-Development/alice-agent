@@ -105,6 +105,8 @@ body.dm #go.dm-go-on { background: var(--dm-primary); color: var(--dm-on-primary
 body.dm #go.dm-pulse { animation: dm-pulse 1s ease-in-out 4; border-radius: 999px; }
 @keyframes dm-pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--dm-primary) 35%, transparent); } }
 @media (prefers-reduced-motion: reduce) { body.dm #go.dm-pulse { animation: none; outline: 2px solid var(--dm-primary); } }
+/* a message keeps its line breaks, as on the desktop: the names of its files stand on a line of their own */
+body.dm .turn-user [data-slot="text"] { white-space: pre-wrap; }
 /* one line across the whole card that scrolls sideways: many files must not push the conversation off the screen */
 body.dm #att:not([hidden]) { display: flex; gap: 8px; padding: 8px 8px 6px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
   margin-inline: calc(-1 * var(--cmp-lead-w, 0px)) calc(-1 * var(--cmp-trail-w, 0px)); }

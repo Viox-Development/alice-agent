@@ -148,8 +148,10 @@ def upload(d: dict[str, Any]) -> dict[str, Any]:
             if up.got >= up.size:
                 with _lock:
                     _uploads.pop(fid, None)
-    _mark_outside(up.target)
-    _reading(up.target)
+    kept = find(fid)
+    if kept is not None:
+        _mark_outside(kept)
+        _reading(kept)
     return {"id": fid, "got": up.size, "done": True, "name": up.name}
 
 
