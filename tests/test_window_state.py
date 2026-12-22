@@ -25,7 +25,7 @@ def _write(data):
     return path
 
 
-DEFAULT = {"width": 1320, "height": 880, "x": None, "y": None, "maximized": False}
+DEFAULT = {"width": 1320, "height": 880, "x": None, "y": None, "maximized": False, "zoom": 1.0}
 
 
 # --------------------------------------------------------------------- load
@@ -46,7 +46,7 @@ def test_a_broken_file_gives_the_defaults(text):
 def test_valid_values_are_used():
     _write({"width": 1500, "height": 900, "x": 2200, "y": 100, "maximized": True})
     assert window.load_window_state([PRIMARY, RIGHT]) == {"width": 1500, "height": 900, "x": 2200, "y": 100,
-                                                          "maximized": True}
+                                                          "maximized": True, "zoom": 1.0}
 
 
 def test_a_size_below_the_minimum_is_raised_to_it():
@@ -114,11 +114,12 @@ def test_only_a_true_maximized_counts():
 
 # --------------------------------------------------------------------- save
 def test_save_and_load_round_trip():
-    state = {"width": 1600, "height": 1000, "x": 40, "y": 30, "maximized": False, "other": "dropped"}
+    state = {"width": 1600, "height": 1000, "x": 40, "y": 30, "maximized": False, "zoom": 1.2, "other": "dropped"}
     assert window.save_window_state(state) is True
     saved = json.loads(window.window_state_path().read_text(encoding="utf-8"))
-    assert saved == {"width": 1600, "height": 1000, "x": 40, "y": 30, "maximized": False}
-    assert window.load_window_state([PRIMARY]) == {"width": 1600, "height": 1000, "x": 40, "y": 30, "maximized": False}
+    assert saved == {"width": 1600, "height": 1000, "x": 40, "y": 30, "maximized": False, "zoom": 1.2}
+    assert window.load_window_state([PRIMARY]) == {"width": 1600, "height": 1000, "x": 40, "y": 30, "maximized": False,
+                                                   "zoom": 1.2}
     assert not window.window_state_path().with_suffix(".tmp").exists()
 
 
@@ -141,7 +142,7 @@ def test_tracker_follows_normal_moves_and_resizes():
     t = window.WindowTracker(dict(DEFAULT), clock=Clock())
     t.resized(1500, 950)
     t.moved(200, 120)
-    assert t.state == {"width": 1500, "height": 950, "x": 200, "y": 120, "maximized": False}
+    assert t.state == {"width": 1500, "height": 950, "x": 200, "y": 120, "maximized": False, "zoom": 1.0}
 
 
 def test_tracker_keeps_the_normal_size_while_maximized():
@@ -155,7 +156,7 @@ def test_tracker_keeps_the_normal_size_while_maximized():
     t.moved(0, 0)
     t.maximized()
     t.resized(1920, 1040)  # and again while maximized
-    assert t.state == {"width": 1500, "height": 950, "x": 200, "y": 120, "maximized": True}
+    assert t.state == {"width": 1500, "height": 950, "x": 200, "y": 120, "maximized": True, "zoom": 1.0}
     t.restored()
     assert t.state["maximized"] is False
     t.resized(1400, 900)
@@ -270,7 +271,7 @@ def test_open_window_uses_the_saved_place_and_saves_the_new_one(monkeypatch):
     assert (kw["width"], kw["height"], kw["x"], kw["y"], kw["maximized"]) == (1500, 900, 2200, 100, True)
     assert kw["min_size"] == window.WINDOW_MIN and kw["minimized"] is False
     saved = json.loads(window.window_state_path().read_text(encoding="utf-8"))
-    assert saved == {"width": 1700, "height": 1000, "x": 2300, "y": 150, "maximized": False}
+    assert saved == {"width": 1700, "height": 1000, "x": 2300, "y": 150, "maximized": False, "zoom": 1.0}
 
 
 def test_open_window_centres_a_window_whose_monitor_is_gone(monkeypatch):
@@ -328,3 +329,62 @@ def test_a_failing_memory_hint_never_breaks_the_window():
     t = WindowTracker({"width": 1, "height": 1, "x": None, "y": None, "maximized": False}, on_minimized=boom)
     t.minimized_()
     assert t.minimized
+
+
+def test_the_page_zooms_its_window_and_the_choice_is_remembered(monkeypatch):
+    """#1609: Ctrl + changed a number and nothing on the screen. The window answers by calling the page: a return value
+    never arrives on macOS."""
+    _write({"width": 1500, "height": 900, "zoom": 1.2})
+    asked, told = [], []
+
+    def user(win):
+        win.run_js = told.append
+        for factor in (0, 1.3, 9, "x", 1.5):
+            assert seen["kw"]["js_api"].zoom(factor) is None
+
+    monkeypatch.setattr(window, "page_zoom", lambda win, z: asked.append(z) or True)
+    seen = _fake_webview(monkeypatch, [PRIMARY], during_start=user)
+    window.open_window("http://127.0.0.1:9000/", quiet=False)
+    assert asked == [1.2, 1.3, 2.0, 1.0, 1.5]
+    assert told[:2] == ["zoomIs(1.2, false)", "zoomIs(1.3, true)"]  # the first: what the last launch had
+    assert json.loads(window.window_state_path().read_text(encoding="utf-8"))["zoom"] == 1.5
+
+
+def test_a_window_that_cannot_zoom_says_so(monkeypatch):
+    import types
+
+    told = []
+    page = window.WindowPage({"zoom": 1.0})
+    page.zoom(1.2)  # no window yet
+    page._window = types.SimpleNamespace(evaluate_js=told.append)  # an older pywebview
+    monkeypatch.setattr(window.sys, "platform", "linux")
+    page.zoom(1.2)
+    monkeypatch.setattr(window, "page_zoom", lambda win, z: 1 / 0)
+    page.zoom(1.2)
+    assert told == ["zoomIs(0, true)"] * 2 and page._state["zoom"] == 1.0
+
+
+@pytest.mark.parametrize("bad", [None, True, "2", 0, -1, float("nan"), float("inf")])
+def test_a_broken_saved_zoom_is_one(bad):
+    assert window.clean_zoom(bad) == 1.0
+
+
+def test_webview2_and_webkit_scale_the_page(monkeypatch):
+    import types
+
+    did = []
+    monkeypatch.setitem(sys.modules, "System", types.SimpleNamespace(Action=lambda f: f))
+    wv = type("WebView2", (), {"ZoomFactor": 1.0, "BeginInvoke": lambda self, f: f()})()
+    win = types.SimpleNamespace(native=types.SimpleNamespace(browser=types.SimpleNamespace(webview=wv)), uid="master")
+    monkeypatch.setattr(window.sys, "platform", "win32")
+    assert window.page_zoom(win, 1.3) and wv.ZoomFactor == 1.3
+    assert not window.page_zoom(object(), 1.3)
+    view = types.SimpleNamespace(respondsToSelector_=lambda s: s == "setPageZoom:", setPageZoom_=did.append)
+    helper = types.SimpleNamespace(callAfter=lambda f, *a: f(*a))
+    monkeypatch.setitem(sys.modules, "PyObjCTools", types.SimpleNamespace(AppHelper=helper))
+    cocoa = types.SimpleNamespace(BrowserView=types.SimpleNamespace(instances={"master": types.SimpleNamespace(webview=view)}))
+    for name, mod in (("webview", types.ModuleType("webview")), ("webview.platforms", types.ModuleType("p")), ("webview.platforms.cocoa", cocoa)):
+        monkeypatch.setitem(sys.modules, name, mod)
+    monkeypatch.setattr(window.sys, "platform", "darwin")
+    assert window.page_zoom(win, 1.4) and did == [1.4]
+    assert not window.page_zoom(types.SimpleNamespace(uid="gone"), 1.4)

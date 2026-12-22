@@ -147,7 +147,7 @@ On the phone, the same pages are under More.
 
 Ctrl+K or Ctrl+Shift+P Go to, Ctrl+, Settings, Ctrl+B sidebar, Ctrl+Shift+O new chat, Ctrl+J right pane, Ctrl+O tool
 details, Ctrl+Shift+E widen or narrow the chat, Ctrl+Shift+B move the running command to the background, Ctrl +/−
-zoom (Ctrl+0 resets), ↑/↓ earlier messages when the box is empty, Esc stop or close a menu. Settings → Shortcuts lists
+zoom (Ctrl+0 resets; ALICE's window remembers it, a browser does its own), ↑/↓ earlier messages when the box is empty, Esc stop or close a menu. Settings → Shortcuts lists
 them with the quick bar's keys and every slash command.
 
 ## Rewinding
