@@ -111,7 +111,7 @@ class StandIn:
                     msg = {"toolCall": {"functionCalls": [{"id": f"s{self._n}.{i}", "name": name, "args": args}
                                                           for i, (name, args) in enumerate(self._calls(answer))]}}
             except StopIteration:  # asked again after its last word: it stays with it
-                msg = {"serverContent": {"outputTranscription": {"text": "Oldu."}, "turnComplete": True}}
+                msg = {"serverContent": {"outputTranscription": {"text": self._last if isinstance(self._last, str) else "Oldu."}, "turnComplete": True}}
             except Exception as e:  # noqa: BLE001 - its plan could not go on: the job counts as it stands
                 self.trouble = f"{type(e).__name__}: {e}"
                 msg = {"serverContent": {"outputTranscription": {"text": "Yapamadım."}, "turnComplete": True}}

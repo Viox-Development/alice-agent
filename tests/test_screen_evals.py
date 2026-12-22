@@ -195,6 +195,18 @@ def test_a_stand_in_answers_on_its_line():
     assert "Oldu." in line.recv(timeout=5)
 
 
+def test_asked_again_after_its_last_word_it_stays_with_it():
+    s = standin.StandIn("good")
+    s.begin(iter([[cases.click("a")], "Bastım ama olmadı."]), lambda steps: [("reflex", {"goal": "a"})])
+    line = s.open()
+    line.send(json.dumps({"clientContent": {"turnComplete": True}}))
+    call = json.loads(line.recv(timeout=5))["toolCall"]["functionCalls"][0]
+    line.send(json.dumps({"toolResponse": {"functionResponses": [{"id": call["id"], "response": {"result": "done: click"}}]}}))
+    assert "Bastım ama olmadı." in json.loads(line.recv(timeout=5))["serverContent"]["outputTranscription"]["text"]
+    line.send(json.dumps({"clientContent": {"turnComplete": True}}))
+    assert "Bastım ama olmadı." in json.loads(line.recv(timeout=5))["serverContent"]["outputTranscription"]["text"]
+
+
 def test_a_step_that_was_refused_is_tried_again_but_not_for_ever():
     s = standin.StandIn("good")
     s.begin(iter([[cases.click("a")]]), lambda steps: [("reflex", {"goal": steps[0]["at"][0]})])

@@ -140,6 +140,16 @@ scenes.target = ({every, size, spots}) => {
   field.append(dot); put(make('p', {text: 'Puan: '}, shown), field); go();
 };
 
+scenes.moving = ({title, rows, settle}) => {
+  heading(title);
+  set({opened: ''});
+  const list = make('div', {css: 'background:#fff;border:1px solid #bbb;width:560px'});
+  const draw = rs => list.replaceChildren(...rs.map(r => make('div', {id: 'row:' + r, css: 'display:flex;justify-content:space-between;align-items:center;padding:10px;border-bottom:1px solid #eee'},
+    make('span', {text: r}), make('button', {id: 'open:' + r, text: 'Aç', onclick: () => { draw([r]); set({opened: S.opened + r + ';'}); }}))));
+  put(list); draw(rows.slice(0, 3));
+  settle.forEach((order, i) => setTimeout(() => { if (!S.opened) draw(order); }, 1500 * (i + 1))); // more of it arrives, above what is there
+};
+
 scenes.order = ({what, wait, next}) => {
   heading('Sipariş özeti');
   set({orders: 0, finished: false});
