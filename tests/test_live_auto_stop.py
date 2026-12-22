@@ -25,13 +25,15 @@ def cfg(value):
 
 @pytest.mark.parametrize("value, want", [(0, 0.0), (None, 0.0), ("x", 0.0), (-1, 0.0), (0.8, 0.8), ("1.2", 1.2),
                                          (2, 2.0), (30, live.AUTO_STOP_MAX)])
-def test_auto_stop_is_off_by_default_and_never_cuts_a_sentence(value, want):
+def test_auto_stop_never_cuts_a_sentence(value, want):
     assert live.auto_stop(cfg(value)) == want
 
 
-def test_default_config_keeps_push_to_talk():
-    assert default_config_dict()["live"]["auto_stop"] == 0
-    assert live.auto_stop(SimpleNamespace(data={})) == 0.0
+def test_one_press_and_a_sentence_are_enough_by_default():
+    """Off by default, a press recorded for up to a minute and nothing said was sent until the next press: "it doesn't hear
+    me and never lets go of the microphone"."""
+    assert default_config_dict()["live"]["auto_stop"] == live.AUTO_STOP == 1.2
+    assert live.auto_stop(SimpleNamespace(data={})) == 1.2
 
 
 def test_the_bar_reads_it_from_the_state():
@@ -48,10 +50,10 @@ def test_settings_offer_it_on_the_computer_page():
 
 def test_the_page_ends_the_recording_after_the_pause():
     assert "function endOfSpeech(now)" in JS and "live.autoStop * 1000" in JS
-    assert "if (lv > VOICE)" in JS and "endOfSpeech(now)) { stopRec(); return; }" in JS
-    # nothing heard yet: only the hard limit ends it, never a pause before the first word
+    assert "if (isVoice(lv, now))" in JS and "endOfSpeech(now)) { stopRec(); return; }" in JS
+    # nothing heard yet: a held key waits, a press gives up after ten seconds and says so
     body = JS[JS.index("function endOfSpeech"):JS.index("async function startRec")]
-    assert "if (!voiceTimes.heard) return now - voiceTimes.start > MAX_REC;" in body
+    assert "if (!voiceTimes.heard) return now - voiceTimes.start > (voiceTimes.held ? MAX_REC : NOBODY);" in body
     assert 'source: "live", tail_ms: tail' in JS
 
 
@@ -83,3 +85,15 @@ def test_a_bad_tail_is_logged_as_unknown(app, monkeypatch):
                                          "source": "<script>"})
     log = (alice_home() / "logs" / "voice-timing.log").read_text(encoding="utf-8")
     assert "source=script tail_ms=-1" in log
+
+
+@pytest.mark.parametrize("text, nothing", [
+    ("Altyazı M.K.", True), ("ALTYAZI M.K.", True), (" ... ", True), ("İzlediğiniz için teşekkürler.", True),
+    ("Abone olmayı unutmayın.", True), ("Thanks for watching!", True),
+    ("altyazıyı aç", False), ("kanala abone ol", False), ("Ne?", False), ("teşekkürler", False), ("dur", False)])
+def test_what_whisper_makes_up_in_silence_is_no_request(app, monkeypatch, text, nothing):
+    state, client = app
+    monkeypatch.setattr(state, "_stt", SimpleNamespace(transcribe_file=lambda data, name: text))
+    r = client.post("/api/transcribe", json={"audio": base64.b64encode(b"x" * 3000).decode(), "mime": "audio/webm", "source": "live"})
+    assert r.json()["text"] == ("" if nothing else text)
+    assert live.pause(state, b"x", "speech.webm")["text"] == ("" if nothing else text.strip())

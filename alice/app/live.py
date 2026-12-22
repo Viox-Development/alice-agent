@@ -52,6 +52,12 @@ def hotkey(cfg: Any) -> str:
     return value or DEFAULT_HOTKEY
 
 
+def _one(cfg: Any) -> bool:
+    from alice.voice import one_model
+
+    return one_model.enabled(cfg)
+
+
 def _live_chat(state: Any, make: bool = False) -> Any:
     """Live's own chat: opened (made) only when asked to, so a page that only reads the state doesn't start it."""
     if make:
@@ -98,6 +104,7 @@ def live_state(state: Any) -> dict[str, Any]:
         "confirm_each": _confirm_each(chat),  # ask before each step (#1560)
         "privacy_seen": _privacy_seen(cfg),  # the bar shows what it sends and keeps the first time (#1559)
         "talk": talking(),  # the talk key is down now (#1554): a bar that has just opened starts listening
+        "one": _one(cfg),  # the one live model hears and answers (#1590): the page sends it the sound itself
         "stream": stream_on(cfg),  # start while the user is still talking (#1555)
         "talk_key": talk_key(cfg),
         # the step Live's chat is on (the phone shows it; the bar reads the event stream itself)
@@ -184,6 +191,7 @@ class TalkKey:
         self._listener.stop()
 
 
+AUTO_STOP = 1.2  # s: the default
 AUTO_STOP_MAX = 5.0  # s; a longer pause is the user thinking, and the bar would cut them off mid-sentence
 
 
@@ -192,7 +200,7 @@ def auto_stop(cfg: Any) -> float:
     recording ends when Ctrl+Space is let go or the microphone is pressed again)."""
     data = getattr(cfg, "data", None) or {}
     try:
-        value = float((data.get("live", {}) or {}).get("auto_stop", 0) or 0)
+        value = float((data.get("live", {}) or {}).get("auto_stop", AUTO_STOP) or 0)
     except (TypeError, ValueError):
         return 0.0
     return 0.0 if value <= 0 else min(value, AUTO_STOP_MAX)
@@ -350,8 +358,11 @@ def listening(state: Any, on: bool, words: bool = False) -> None:
 def partial(state: Any, data: bytes, filename: str) -> str:
     """The words of the recording so far; the tool groups they point to are opened in Live's chat."""
     from alice.reflex.target import about_the_screen
+    from alice.voice.stt import nothing_said
 
     text = _stt(state).transcribe_file(data, filename)
+    if nothing_said(text):
+        return ""
     if text.strip():
         try:
             chat = state.live_chat()
@@ -376,10 +387,12 @@ def early_ms(cfg: Any) -> int:
 def pause(state: Any, data: bytes, filename: str) -> dict[str, Any]:
     """The user is quiet: what they said, and whether it is a whole command (alice/voice/complete.py)."""
     from alice.voice.complete import verdict
+    from alice.voice.stt import nothing_said
 
     warm_models(state)  # these may be the last words
     began = time.monotonic()
     text = _stt(state).transcribe_file(data, filename).strip()
+    text = "" if nothing_said(text) else text
     heard(state, text)
     return {"text": text, "pause": verdict(text), "stt_ms": round((time.monotonic() - began) * 1000)}
 
@@ -687,6 +700,7 @@ def window_main(url: str) -> int:
     import webview  # type: ignore[import-not-found]
 
     from alice.app.quick import screen_size
+    from alice.app.window import allow_microphone
 
     sw, sh = screen_size()
     api = WindowApi((sw, sh))
@@ -704,6 +718,7 @@ def window_main(url: str) -> int:
                                 shadow=sys.platform != "win32",
                                 background_color="#000000" if sys.platform == "darwin" else "#FFFFFF")
     api._window = win
+    allow_microphone(win, lambda: url)
     webview.start()
     return 0
 

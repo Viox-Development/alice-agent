@@ -78,6 +78,11 @@
       <p id="choiceText" class="lv-choice-t"></p>
       <div id="choiceBtns" class="lv-choice-b"></div>
     </div>
+    <!-- the microphone gives no sound, or the live model the user chose can't take it now -->
+    <div id="micNote" class="lv-note" data-tint="orange" hidden>
+      <span class="at-ic"><svg class="at-i" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/></svg></span>
+      <span class="lv-note-t"><b id="micNoteTitle"></b><small id="micNoteText"></small></span>
+    </div>
     <ol id="steps" class="lv-steps"></ol>
     <div id="reply" class="lv-reply" hidden></div>
     <!-- a Preview's plan (#1374): nothing ran; Run live is the user's go-ahead -->

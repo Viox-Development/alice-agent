@@ -328,6 +328,7 @@ class VoiceAssistant:
             live.echo = self.echo
         self._live_q: queue.Queue | None = None  # while set, mic frames go to Live
         self._live_down = 0.0
+        self._spoken: Audio | None = None  # the sentence whose transcript is being handled
         self.keep_turns = keep_turns
         self.idle_reset = idle_reset  # new conversation after this many seconds of silence
         self._last_turn = 0.0
@@ -525,8 +526,14 @@ class VoiceAssistant:
         if self._busy.is_set():
             self.ui.mute()
             self.agent.stop()
-        self._jobs.put(text)
+        # The transcript was for finding her name in it; the one live model hears the sentence itself
+        self._jobs.put(self._spoken if self._spoken is not None and self._only_live() else text)
         return None
+
+    def _only_live(self) -> bool:
+        """[live] one_model is on: what is said goes to it and to nobody else, no speech-to-text in its place."""
+        uses = getattr(self.live, "uses_one", None)
+        return callable(uses) and uses() is True
 
     def _second_ear(self, audio: Audio, head: str = "") -> str:
         """If the wake word was missed: Groq first (free, ~0.5 s), then ElevenLabs Scribe if needed ("" = not found)."""
@@ -759,7 +766,11 @@ class VoiceAssistant:
                 and (strip_wake(text, strict=self._strict()) is not None or self._armed())
                 and not self._is_user(audio, wake=strip_wake(text, strict=self._strict()) is not None)):
             return self._decide("gri")
-        self.handle_text(text, direct)
+        self._spoken = audio
+        try:
+            self.handle_text(text, direct)
+        finally:
+            self._spoken = None
         return None
 
     # Voice-print scores overlap between the user and others (the lowest 10% of accepts are at 0.38, the highest
@@ -1111,10 +1122,12 @@ class VoiceAssistant:
         audio = job if isinstance(job, Audio) else None
         if self.shared is not None and self.shared.busy:
             self._live_q = None
-            text = self._words_of(audio) if audio is not None else str(job)
-            if text:
-                voice_log(f"for the job that runs in ALICE Live: {text}")
-                self.shared.join(text)
+            if audio is not None:
+                voice_log(f"for the job that runs in ALICE Live: {audio.seconds:.1f} s of audio")
+                self.shared.join_sound(audio)
+            elif job:
+                voice_log(f"for the job that runs in ALICE Live: {job}")
+                self.shared.join(str(job))
             return
         if audio is not None:
             # If Live cannot be opened, the old path: transcribe first.
@@ -1130,6 +1143,9 @@ class VoiceAssistant:
             # Only the live conversation drains the queue opened on wake-up. If Live went back to "not ready" meanwhile
             # (it just errored), the queue stayed open, every mic frame went there and ALICE heard nothing.
             self._live_q = None
+            if self._only_live():
+                self._announce(_("Gemini Live can't hear you now. Try again in a moment"))
+                return
             text = self._words_of(audio)
             if not text:
                 return
