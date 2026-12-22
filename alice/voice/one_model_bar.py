@@ -46,8 +46,9 @@ from alice.voice.one_model import (MARK, ONE_MODEL_PROMPT, STEPS, TOOLS, WIPED, 
 BAR_PROMPT = """
 # The bar
 The user talks to a small bar on their screen, usually in {language}. Do what they ask, step by step, until it is done.
-While there is something to do, answer with a tool call and no words; when it is done, or nothing needs doing, one short
-sentence in {language}. Say that something is done only when a picture or a tool result shows it.
+While there is something to do, answer with a tool call and no words. When it is done, two or three words in {language} ("Açtım.",
+"Oldu."): they see it themselves, and wait while you speak. When it can't be done, or nothing needs doing, one short sentence.
+Say that something is done only when a picture or a tool result shows it.
 If they say something while you work: when they want something else, do that from now on and don't repeat steps that are
 already done; when it changes nothing, go on.
 Give the request to `hand_over` when it is not about the screen or a tool you have here: files, mail, code, research, a long
@@ -86,6 +87,7 @@ RULE = {
         "do": {"type": "string", "description": "What to do then, in their words ('Gönder düğmesine bas')"}},
         "required": ["action"]},
 }
+_SENTENCE = re.compile(r"[.!?…](?=\s|$)")  # the end of a sentence
 # Words of a lasting rule. The model alone can't make one: a page it reads or a video it hears might say it as well.
 _LASTING = re.compile(r"\b(bundan sonra|bundan b[oö]yle|art[ıi]k|her|ne zaman|s[uü]rekli|hep|dan sonra|d[ıiuü][gğ][ıiuü]mda|from now on|"
                       r"every time|each time|whenever|always|when i|as soon as)\b|\w+[dt][ıiuü][gğ][ıiuü]m(da|de|zaman)\b", re.I)
@@ -127,6 +129,9 @@ class Step:
     at: float = 0.0
     usage: dict[str, int] = field(default_factory=dict)
     plain: bool = False  # read from the words, not chosen by the model
+    going: bool = False  # an answer that is shown while it is still coming in; its turn runs already
+    words: str = ""  # ...and what the user had said for it (`heard` is what they say from then on)
+    began: float = 0.0  # when its first word came
 
 
 class BarSession(ScreenSession):
@@ -143,6 +148,7 @@ class BarSession(ScreenSession):
     ASIDE = 2.5  # s: ...and no longer than this for words that ask for nothing else: talking to somebody is no reason to stop
     EARLY = 0.35  # s without a new piece, after which words that say a whole plain command are one ("aşağı kaydır")
     ANSWERS = 8.0  # s in which the model still answers words that were acted on already
+    GLANCE = 0.03  # s between two looks at whether an answer that is coming in can be shown
     REMIND = 60.0  # s after which it is told the lasting rules again: it forgets the oldest part of the session
 
     def __init__(self, cfg: Any, agent: Any, log: Callable[[str], None] = lambda s: None,
@@ -159,6 +165,9 @@ class BarSession(ScreenSession):
         # Open microphone, while no turn of its own runs: the user speaks. True: ALICE is at work on a typed request.
         self.on_speech: Callable[[], bool] = lambda: False
         self.on_heard: Callable[[str], None] = lambda text: None  # the service understood these words
+        # Open microphone, no turn runs: an answer in words has begun (`begin_answer`). False: it is taken when it is whole;
+        # None: not now, ask again.
+        self.on_answer: Callable[[Step], bool | None] | None = None
         self.rules = Rules()
         self._told_rules = -1e9
         self._held_from = 0.0  # when the hands began to wait for what is being said now
@@ -171,6 +180,9 @@ class BarSession(ScreenSession):
         self.sound = bytearray()  # what the user said and has no answer yet (16 kHz)
         self._steps: queue.Queue[Step] = queue.Queue()
         self._now = Step()  # the answer that is coming in
+        self._after: Step | None = None  # the user talks into that answer: the words are for the next one
+        self._going: Step | None = None  # an answer whose turn has begun and hasn't come to `chat` yet
+        self._turns = threading.RLock()  # who takes an answer: its turn, or its end
         self._late: Step | None = None  # a finished one whose words are still on the way
         self._awaited: Step | None = None  # ...and somebody waits for them
         self._asked = False  # held key: the request is out, and nothing has come of it yet
@@ -188,6 +200,7 @@ class BarSession(ScreenSession):
         self._ending: threading.Timer | None = None
         self._attached: list[Any] = []  # what the user attached before it was connected
         self._closed = False
+        self._piece_at = -1e9  # when the last piece of an answer came
         self._half = -1e9  # when the last sound went out that the service still waits for the end of, or has not answered
         self.typed = False  # the turn begins with something typed: connected when it is asked for its first step
         self._mode = "drive"  # what the service knows of the bar's mode
@@ -280,6 +293,7 @@ class BarSession(ScreenSession):
             self.log(f"live bar: no new connection in the middle of a job ({str(e)[:200]})")
             return False
         self._now, self._late, self._done, self._cut, self._half = Step(), None, False, False, -1e9
+        self._after = self._going = None
         self._calls, self.gone = {}, set()
         while not self._steps.empty():
             self._steps.get_nowait()
@@ -462,6 +476,13 @@ class BarSession(ScreenSession):
                 if self._stops(late.heard):  # "dur" a moment after a step she took by herself: it is no word for that step
                     self.hold(self.HOLD)
                     self._end_soon(late)
+            elif self.in_turn and not self._calls and now.began and self._voice_at > now.began:
+                self._after = self._after or Step()
+                self._after.heard += heard
+                self.on_heard(self._after.heard)
+                self._end_soon(self._after)
+            elif now.going:
+                now.words += heard  # the end of what it answers
             else:
                 now.heard += heard
                 self._pointer("heard")
@@ -475,13 +496,22 @@ class BarSession(ScreenSession):
                     self._act_soon()
         piece = str((sc.get("outputTranscription") or {}).get("text") or "")
         if piece:
-            now.text += piece
+            self._piece_at = time.monotonic()
+            with self._turns:
+                now.text += piece
+                if self._stream is not None and not (self._calls or self._done):
+                    self._quiet_claim = self._quiet_claim or not self._pushed and bool(self._baseless(now) or self._half_done(now))
+                    if not self._quiet_claim:  # else it is shown whole when it holds
+                        self._stream.on_delta(piece)
             if not self._done:  # what still comes after its end belongs to an answer that is shown already
                 self._pointer("say", now.text)
-            if self._stream is not None and not self._calls:
-                self._quiet_claim = self._quiet_claim or not self._pushed and bool(self._baseless(now) or self._half_done(now))
-                if not self._quiet_claim:  # else it is shown whole when it holds
-                    self._stream.on_delta(piece)
+                if not now.began and now.text.strip():
+                    now.began = self._piece_at
+                    self._show_soon(now)
+                if self._talks_on(now):
+                    self._done = True
+                    self._finish()
+                    now = self._now
         for fc in (ev.get("toolCall") or {}).get("functionCalls") or []:
             if fc.get("id") and str(fc["id"]) in self._ran:
                 continue  # the same call twice is one step
@@ -511,6 +541,65 @@ class BarSession(ScreenSession):
         if step is self._now and not self._closed:
             self._done = True
             self._finish()
+
+    # ------------------------------------------------------------------ an answer in words, shown while it comes in
+    # The service has no written answers: the words come as fast as they would be spoken, and an answer that was shown when it
+    # was whole came 5 s after the question. Now its turn begins with its first words.
+    def _may_show(self, step: Step) -> bool:
+        """Is this surely an answer to the user, and one they may read before it is whole? "Açıyorum" is not: with no step
+        behind it, it goes back to the model (deeds.py). Neither is the first half of a sentence said to an order."""
+        words, text = " ".join(step.heard.split()), step.text.strip()
+        if (step.calls or not words or not text or self._early is not None or self._pushed or self._cut or self._done or not self.usable
+                or time.monotonic() - self._heard_at < self.SETTLED):
+            return False
+        whole = _SENTENCE.search(text) is not None
+        if not whole and (len(text.split()) < 2 or deeds.order(words)):
+            return False
+        return not (deeds.says_it_acts(text, words) or deeds.until_stop(words) or stop_words(words) or ALICE.drawn and wipe_words(words))
+
+    def _show_soon(self, step: Step) -> None:
+        if not self.open_mic or self.in_turn or self.on_answer is None:
+            return
+
+        def run() -> None:
+            while step is self._now and not (self.in_turn or step.calls or self._closed):
+                if self._may_show(step) and self.on_answer is not None and self.on_answer(step) is not None:
+                    return
+                time.sleep(self.GLANCE)
+
+        threading.Thread(target=run, daemon=True, name="alice-live-bar-answer").start()
+
+    def begin_answer(self, step: Step, closed: float | None = None) -> Decision | None:
+        """The turn of an answer that is still coming in; None when it is whole by now. `closed`: when the user finished."""
+        with self._turns:
+            if step is not self._now or step.calls or not self.usable:
+                return None
+            words, step.at = " ".join(step.heard.split()), time.monotonic()
+            self.enter()
+            step.going, step.words, step.heard, self._going, self._wanted = True, words, "", step, words
+        self.moment.drop()
+        if closed is None and self.ear is not None:
+            closed = self.ear.last_word(self._heard_at, step.began)
+        out = Decision(words, pilot=self, going=True)
+        if closed is not None:
+            out.times = {"decided_ms": round((step.began - closed) * 1000), "ready_ms": round((step.at - closed) * 1000)}
+        self.log(f"live bar [{self.model}]: answer" + (f" {step.at - closed:.2f} s after the user finished" if closed is not None else ""))
+        return out
+
+    def drop_answer(self, step: Step) -> None:
+        """Its turn could not begin: it is taken when it is whole, like any other."""
+        with self._turns:
+            step.going, self._going = False, None
+            step.heard, step.words = " ".join(f"{step.words} {step.heard}".split()), ""
+        self.leave()  # (one that is whole by now is started there)
+
+    def _talks_on(self, step: Step) -> bool:
+        """"Tamam, açıyorum. Şimdi sana ..." and no step: the model has gone past the place where the step would have come. It goes
+        back now, not when the rest has been spoken as well (`_finish`)."""
+        words = step.heard or step.words or self._wanted
+        m = _SENTENCE.search(step.text)
+        return (m is not None and bool(words) and not self._pushed and bool(step.text[m.end():].strip()) and deeds.order(words)
+                and deeds.says_it_acts(step.text[:m.end()], words) and bool(self._baseless(step)))
 
     def pause_hands(self, seconds: float) -> None:
         """The user is speaking while ALICE works: she waits for what they want. Not for words that change nothing, and not for
@@ -575,7 +664,9 @@ class BarSession(ScreenSession):
         return False
 
     def _finish(self) -> None:
-        step, self._now, self._quiet_claim = self._now, Step(), False
+        with self._turns:
+            step, after = self._now, self._after
+            self._now, self._after, self._quiet_claim = after or Step(), None, False
         asked, self._asked = self._asked, False
         self.hold(0)
         self.sound.clear()
@@ -669,10 +760,10 @@ class BarSession(ScreenSession):
         if not step.calls:
             self.moment.drop()
         step.at = time.monotonic()
-        self._late = None if step.heard or self._nobody_spoke() else step
+        self._late = None if step.heard or step.going or after or self._nobody_spoke() else step  # its words are known, or on their way
         if self.in_turn and self._calls and step.heard and not step.calls:
             self.on_said(step.text.strip())
-        elif not self.in_turn and self.on_step is not None:
+        elif not (self.in_turn or step.going) and self.on_step is not None:
             threading.Thread(target=self._start_with, args=(step,), daemon=True, name="alice-live-bar-step").start()
         else:
             if self.in_turn and self._calls and step.heard:
@@ -811,8 +902,9 @@ class BarSession(ScreenSession):
         return Step(calls=[{"name": "reflex", "args": on_screen.reflex_args(words)}], heard=words, at=time.monotonic(), plain=True)
 
     def _next(self, wait: float, stopped: Callable[[], bool], plain: bool = False) -> Step:
-        """The model's next answer, with the words it was given for."""
-        end = time.monotonic() + wait
+        """The model's next answer, with the words it was given for. `plain`: the first of a request. An answer in words may be
+        one that is still coming in then (`begin_answer`)."""
+        since = time.monotonic()
         while True:
             try:
                 step = self._steps.get(timeout=0.03)
@@ -822,11 +914,14 @@ class BarSession(ScreenSession):
                 pass
             if plain and (step := self._plain()) is not None:
                 break
+            if plain and self._may_show(step := self._now):
+                step.going = True
+                break
             if stopped() or self.killed or self._closed:
                 raise LiveError("stopped")
             if self.lost:
                 raise LiveError(self.lost)
-            if time.monotonic() > end:
+            if time.monotonic() > max(since, self._piece_at) + wait:  # a long answer takes as long as it takes
                 raise LiveError("the model did not answer in time")
         return step
 
@@ -900,7 +995,10 @@ class BarSession(ScreenSession):
         try:
             self.connect()
             closed = self._one_request(frames, ended, stop)
-            got = self.first(self._next(self.DECIDE_WAIT, stop.is_set, plain=True), closed)
+            step = self._next(self.DECIDE_WAIT, stop.is_set, plain=True)
+            got = self.begin_answer(step, closed) if step.going else self.first(step, closed)
+            if got is None:  # it became whole in that moment
+                got = self.first(self._next(self.DECIDE_WAIT, stop.is_set), closed)
         except BaseException:
             self.close()
             raise
@@ -929,6 +1027,8 @@ class BarSession(ScreenSession):
         out = Decision(words)
         if closed is None and self.ear is not None:
             closed = self.ear.last_word(self._heard_at, step.at)
+            if closed is not None and closed < self._left and not step.heard:
+                closed = None  # nobody has spoken since the last turn: she goes on with it, and nobody waited since that word
         calls = step.calls
         name = str(calls[0].get("name") or "") if calls else ""
         if name == "hand_over":
@@ -978,7 +1078,7 @@ class BarSession(ScreenSession):
         self.in_turn = True
         self._acted, self._last, self._wanted, self._pushed, self._mended = False, "", "", 0, 0
         self._steps_made, self._left_over, self._looked_over = [], "", 0
-        self._entered = time.monotonic()
+        self._entered, self._going = time.monotonic(), None
         self._listen_in()
 
     def leave(self) -> None:
@@ -986,7 +1086,7 @@ class BarSession(ScreenSession):
         if self._acted or self._calls:  # (a first step that ended the turn by itself has not come to `chat`)
             self._acted_until = time.monotonic()
         self.in_turn = self._acted = False
-        self._wanted = ""
+        self._wanted, self._going = "", None
         self._left = time.monotonic()
         self._let_go()
         calls, self._calls = self._calls, {}
@@ -1026,7 +1126,10 @@ class BarSession(ScreenSession):
         shown = [p for m in tail if m.get("role") == "user" for p in _pictures(m)]  # what the user attached to it
         calls, self._calls = self._calls, {}
         self.redirect = False
-        if set(calls) - set(results) or not (calls or notes or shown):
+        going, self._going = self._going, None
+        if going is not None:  # the service has heard the user, and its answer is on the way
+            notes, shown = [], []
+        elif set(calls) - set(results) or not (calls or notes or shown):
             raise LiveError("the conversation went on without it")
         self._wanted = wish = _wish(messages)
         if calls:
@@ -1039,7 +1142,10 @@ class BarSession(ScreenSession):
                 notes.append(f"[what came of {name}, the step that ran while the user spoke] {results[cid][:3000]}")
             else:
                 rows.append({"id": gid, "name": name, "response": {"result": results[cid][:6000]}})
-        self._stream = stream
+        with self._turns:
+            if going is not None and going.text and going is self._now and stream is not None:
+                stream.on_delta(going.text)
+            self._stream = stream
         lasting = str(getattr(self.agent, "lasting", "") or "")
         if (len(rows) == 1 and rows[0]["name"] == "reflex" and self._single and not lasting and not self.lost and not notes and self._steps.empty()
                 and finished(self._single, rows[0]["response"]["result"])):

@@ -3,6 +3,8 @@
 import json
 import random
 import re
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -262,3 +264,13 @@ def test_no_key_no_run(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr("sys.platform", "win32")
     assert screen_main.main(["--gemini", "--yes"]) == 2
     assert "GEMINI_API_KEY" in capsys.readouterr().out
+
+
+def test_the_answer_of_a_talk_is_in_the_bar_with_its_first_words(tmp_path):
+    """evals/screen/talk.py on its own: a process of its own, as it puts stand-ins into ALICE's modules."""
+    out = tmp_path / "talk.md"
+    r = subprocess.run([sys.executable, "-m", "evals.screen.talk", "--times", "1", "--out", str(out)], cwd=Path(__file__).parents[1], capture_output=True, text=True, timeout=120, encoding="utf-8")
+    assert r.returncode == 0, r.stderr[-2000:]
+    row = next(line for line in out.read_text(encoding="utf-8").splitlines() if line.startswith("| a question"))
+    words, _step, end = (c.strip() for c in row.split("|")[2:5])
+    assert float(end) - float(words) > 2  # it is read while the rest is still being said
