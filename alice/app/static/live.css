@@ -102,6 +102,7 @@ button { font: inherit; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* something that waits for the user, or that is wrong, colours the card itself: no box in the box */
 .lv-card:has(> :is(.lv-ask, #micNote):not([hidden])) { --k: var(--at-tint-orange); background: color-mix(in srgb, var(--k) 10%, transparent); }
+#live[data-ask=step] .lv-card:has(> .lv-ask:not([hidden])) { --k: inherit; }  /* a step: the mode's tint */
 .lv-card:has(> #taken:not([hidden])) { --k: var(--at-tint-green); background: color-mix(in srgb, var(--k) 10%, transparent); }
 
 /* the user's own commands (#1562): the name in mono, what it does, and the phrases to say for it as chips */
@@ -123,6 +124,7 @@ button { font: inherit; }
 .lv-att-img[hidden], .lv-att > .at-ic[hidden], .lv-att > .at-btn[hidden] { display: none; }
 .lv-att > .at-ic { --k: var(--at-tint-gray); margin-inline: -3px; }
 .lv-att > .at-btn { flex: none; }
+#attDrop { margin-inline-end: calc(-1 * var(--at-s-1)); }  /* under the card's own arrow */
 .lv-att-img { width: 72px; height: 48px; flex: none; object-fit: cover; object-position: top left; border-radius: var(--at-r-sm);
   box-shadow: inset 0 0 0 1px var(--at-line); background: var(--at-surface); }
 .lv-att-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -139,7 +141,7 @@ button { font: inherit; }
 .lv-priv-l > .at-ic { width: 24px; height: 24px; border-radius: 7px; }
 .lv-priv-l > .at-ic > .at-i { width: 14px; height: 14px; }
 .lv-priv-perms:empty { display: none; }
-.lv-priv-h { margin: var(--at-s-1) 0 0; font-size: var(--at-fs-tiny); font-weight: 600; letter-spacing: .02em;
+.lv-priv-h { margin: var(--at-s-2) 0 0; font-size: var(--at-fs-tiny); font-weight: 600; letter-spacing: .02em;
   text-transform: uppercase; color: var(--at-text-2); }
 .lv-priv-l { display: flex; align-items: flex-start; gap: var(--lv-at); }
 .lv-priv-l > .at-ic { --k: var(--at-tint-gray); }
