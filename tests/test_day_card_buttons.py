@@ -2,7 +2,7 @@
 
 On the phone, "Show me" on the "Tool of the day" card for channels called show("chat"), the tab the card already
 sits on, so nothing happened; the phone card opened Settings on the phone itself, and "Not now" gave no sign at all.
-Each "go" in work.TOOLS_OF_DAY must reach a real action on the desktop (duet.js dToolGo) and on the phone
+Each "go" in work.TOOLS_OF_DAY must reach a real action on the desktop (duet.js luToolGo) and on the phone
 (dm.js dmToolGo), and an answer that fails must say so and give the buttons back.
 """
 
@@ -31,7 +31,7 @@ const calls = [];
 const rec = (name) => (...a) => { calls.push([name, ...a.map((x) => (typeof x === "string" ? x : typeof x))]); };
 const q = { value: "" }, go = { classList: { add: rec("pulse"), remove: () => {} } };
 global.$ = (sel) => (sel === "#q" ? q : sel === "#go" ? go : sel === "#micBtn" ? go : sel === "#input" ? { focus: rec("focus") } : null);
-for (const n of ["show", "send", "submit", "toast", "dmChannelSheet", "dChannelDialog", "goSection", "showSettings"]) global[n] = rec(n);
+for (const n of ["show", "send", "submit", "toast", "dmChannelSheet", "luSceneDialog", "goSection", "showSettings"]) global[n] = rec(n);
 global._ = (s) => s;
 global.setTimeout = () => 0;
 eval(require("fs").readFileSync(process.argv[2], "utf8") + ";global.f=" + process.argv[3] + ";");
@@ -55,7 +55,7 @@ def _run(tmp_path, file: str, name: str) -> dict:
 
 
 def test_every_tool_of_the_day_has_a_go_both_screens_know():
-    for file, name in (("dm.js", "dmToolGo"), ("duet.js", "dToolGo")):
+    for file, name in (("dm.js", "dmToolGo"), ("duet.js", "luToolGo")):
         body = _function((STATIC / file).read_text(encoding="utf-8"), name)
         for g in GOES:
             assert f'card.go === "{g}"' in body, (file, g)
@@ -76,10 +76,10 @@ def test_show_me_on_the_phone_changes_something_for_every_tool(tmp_path):
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node yok")
 def test_show_me_on_the_desktop_changes_something_for_every_tool(tmp_path):
-    out = _run(tmp_path, "duet.js", "dToolGo")
+    out = _run(tmp_path, "duet.js", "luToolGo")
     for g in GOES:
         assert out[g], g
-    assert out["channels"] == [["dChannelDialog", "object"]]
+    assert out["channels"] == [["luSceneDialog", "object"]]
     assert out["send"] == [["submit", "What do you remember about me?"]]
 
 
@@ -88,11 +88,11 @@ def test_an_answer_shows_at_once_and_a_failed_one_gives_the_buttons_back():
     assert "delete DM_CHOICE[card.id]; redraw(); toast(" in phone
     assert phone.index("redraw();") < phone.index('api("/api/feed/answer"')  # the choice line shows before the answer
     desk = (STATIC / "duet.js").read_text(encoding="utf-8")
-    m = re.search(r"^async function dAnswerCard\(card, choice\) {\n.*?^}\n", desk, re.M | re.S)
-    assert m and "delete D_CHOICE[card.id]; redraw(); toast(" in m.group(0)
+    m = re.search(r"^async function luAnswerCard\(card, choice\) {\n.*?^}\n", desk, re.M | re.S)
+    assert m and "delete LU_CHOICE[card.id]; redraw(); toast(" in m.group(0)
 
 
 def test_not_now_says_it_was_heard():
-    for file, name in (("dm.js", "dmTool"), ("duet.js", "dToolCard")):
+    for file, name in (("dm.js", "dmTool"), ("duet.js", "luToolCard")):
         body = _function((STATIC / file).read_text(encoding="utf-8"), name)
         assert "toast(_(\"Okay. There's a new one tomorrow\"))" in body, file

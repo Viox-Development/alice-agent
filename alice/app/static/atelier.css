@@ -1,25 +1,36 @@
-/* ALICE Atelier's design language: the tokens and components every screen is drawn with, on the desktop (index.html)
-   and on the phone (m.html). It grew out of the phone's Create and Computer screens: calm surfaces, one tint per kind
-   mixed into them, rounded groups of rows, a serif display title, motion that rises in and stops. docs/DESIGN.md says
-   what each piece is for. A new or changed screen takes its colours, radii, sizes and motion from here instead of
-   writing its own values, so light and dark, the desktop and the phone, stay one look.
+/* ALICE Lumière's design language: the tokens and components every screen is drawn with, on the desktop (index.html)
+   and on the phone (m.html). Calm surfaces, one tint per kind mixed into them, rounded groups of rows, a serif display
+   title, motion that rises in and stops. docs/DESIGN.md says what each piece is for. A new or changed screen takes its
+   colours, radii, sizes and motion from here instead of writing its own values, so light and dark, the desktop and the
+   phone, stay one look.
 
-   Everything is prefixed: tokens --at-*, classes .at-*. Colours follow the page's theme tokens (--cds-*) where the page
-   has them, with plain fallbacks, and <html data-mode="dark"> (set by duet-mode.js on both pages) switches the rest. */
+   Everything is prefixed: tokens --at-*, classes .at-*. <html data-mode="dark"> (set by mode.js on both pages) switches
+   the colours that change. */
+
+/* the reading face; Geist and Geist Mono come with app.css and m.css */
+@font-face { font-family: "Source Serif 4"; src: url("/static/SourceSerif4-latin.woff2") format("woff2"); font-weight: 200 900; font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Source Serif 4"; src: url("/static/SourceSerif4-latin-ext.woff2") format("woff2"); font-weight: 200 900; font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
 
 /* ================================================================== tokens */
 :root {
   /* ink and paper */
-  --at-text: var(--cds-text-primary, rgba(0, 0, 0, .9));
-  --at-text-2: var(--cds-text-secondary, rgba(0, 0, 0, .6));
-  --at-line: var(--cds-border-line-muted, rgba(0, 0, 0, .1));
-  --at-surface: var(--cds-surface-1, #fff);
-  --at-surface-2: var(--cds-surface-0, #f9f9f9);
-  --at-raised: var(--cds-surface-popover, #fff);
+  --at-text: rgba(0, 0, 0, .9);
+  --at-text-2: rgba(0, 0, 0, .6);
+  --at-text-3: rgba(0, 0, 0, .54);
+  --at-line: rgba(0, 0, 0, .1);
+  --at-surface: #fff;
+  --at-surface-2: #f9f9f9;
+  --at-side: #fafafa;
+  --at-raised: #fff;
+  --at-card: #fff;
   --at-ghost: rgba(0, 0, 0, .05);
   --at-ghost-sel: rgba(0, 0, 0, .1);
   --at-primary: #191919;
   --at-on-primary: #fff;
+  --at-mine: #fdceba;
+  --at-hers: rgba(11, 11, 11, .05);
   --at-scrim: rgba(0, 0, 0, .32);
   --at-shadow: 0 1px 2px rgba(0, 0, 0, .06), 0 12px 32px -12px rgba(0, 0, 0, .18);
   --at-shadow-near: 0 1px 2px rgba(0, 0, 0, .10), 0 1px 6px rgba(0, 0, 0, .14);
@@ -29,6 +40,12 @@
   --at-green: #006c10;
   --at-yellow: #895902;
   --at-blue: #2c6fd6;
+  --at-run: #257de0;
+
+  /* the same colours as ink: a word, an icon or its tile in the colour of a state or a kind ([data-k] below) */
+  --at-ink-blue: #1757ac; --at-ink-orange: #90370f; --at-ink-green: #006c10; --at-ink-yellow: #895902; --at-ink-violet: #5b45c4;
+  --at-ink-aqua: #0b7a62; --at-ink-pink: #a3286b; --at-ink-peach: #9a5a3c; --at-ink-red: #a42528; --at-ink-gray: rgba(0, 0, 0, .6);
+  --at-ink-mix: 12%;
 
   /* the tint palette: one per kind or section, mixed into the surfaces with color-mix ([data-tint] below) */
   --at-tint-blue: #4c8dff;
@@ -77,9 +94,9 @@
   --at-s-6: 28px;
 
   /* type */
-  --at-font: var(--font-sans-serif, system-ui, sans-serif);
-  --at-font-serif: var(--font-serif, Georgia, serif);
-  --at-font-mono: var(--font-mono, ui-monospace, monospace);
+  --at-font: "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --at-font-serif: "Source Serif 4", Georgia, Cambria, "Times New Roman", serif;
+  --at-font-mono: "Geist Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
   --at-fs-display: 24px;
   --at-fs-head: 17px;
   --at-fs-row: 15px;
@@ -103,7 +120,17 @@
   --at-shimmer: 1.2s;  /* one pass of a shimmer: a placeholder, or the line saying what ALICE is doing (Live) */
 }
 :root[data-mode="dark"] {
-  --at-line: var(--cds-border-line-muted, rgba(255, 255, 255, .1));
+  --at-text: rgba(255, 255, 255, .93);
+  --at-text-2: rgba(255, 255, 255, .57);
+  --at-text-3: rgba(255, 255, 255, .5);
+  --at-line: rgba(255, 255, 255, .1);
+  --at-surface: #191919;
+  --at-surface-2: #0b0b0b;
+  --at-side: #1f1f1f;
+  --at-raised: #303030;
+  --at-card: #232323;
+  --at-mine: #562412;
+  --at-hers: rgba(255, 255, 255, .1);
   --at-ghost: rgba(255, 255, 255, .06);
   --at-ghost-sel: rgba(255, 255, 255, .12);
   --at-primary: #f2f2f2;
@@ -115,6 +142,10 @@
   --at-green: #7fd18b;
   --at-yellow: #f0c060;
   --at-blue: #6ea4f5;
+  --at-run: #4a96ea;
+  --at-ink-blue: #6aabf1; --at-ink-orange: #f18a59; --at-ink-green: #53c556; --at-ink-yellow: #e49c06; --at-ink-violet: #a89af0;
+  --at-ink-aqua: #2bc6a5; --at-ink-pink: #ee7fac; --at-ink-peach: #e0a88c; --at-ink-red: #f17778; --at-ink-gray: rgba(255, 255, 255, .6);
+  --at-ink-mix: 16%;
 }
 
 /* a tint names a colour; --k carries it into whatever is inside */
@@ -127,6 +158,18 @@
 [data-tint=green] { --k: var(--at-tint-green); }
 [data-tint=red] { --k: var(--at-tint-red); }
 [data-tint=gray] { --k: var(--at-tint-gray); }
+
+/* the same for ink: a state's or a kind's colour as text, an icon, a small lit tile */
+[data-k=blue] { --k: var(--at-ink-blue); }
+[data-k=orange] { --k: var(--at-ink-orange); }
+[data-k=green] { --k: var(--at-ink-green); }
+[data-k=yellow] { --k: var(--at-ink-yellow); }
+[data-k=violet] { --k: var(--at-ink-violet); }
+[data-k=aqua] { --k: var(--at-ink-aqua); }
+[data-k=pink] { --k: var(--at-ink-pink); }
+[data-k=peach] { --k: var(--at-ink-peach); }
+[data-k=red] { --k: var(--at-ink-red); }
+[data-k=gray] { --k: var(--at-ink-gray); }
 
 /* ================================================================== icons and text */
 .at-i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }

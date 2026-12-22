@@ -244,11 +244,11 @@ var newChat = async () => { S.sid = "new"; return true; };
 # ------------------------------------------------------------------------------------------------ the desktop
 _DESK = r"""
 const S = { status: { session: "old" } };
-const DUET = { main: "old" };
+const LUM = { main: "old" };
 global.api = async (path, body) => { calls.push(["api", path, body && body.id]); return { ok: true }; };
 global.toast = rec("toast");
 global.drawSessions = () => {};
-global.dOnMain = () => S.status.session === DUET.main;
+global.dOnMain = () => S.status.session === LUM.main;
 var newChat = async () => { calls.push(["newChat"]); S.status.session = "new"; return NEW_OK; };
 var runCommand = async (text) => { calls.push(["page", text]); return true; };
 """
@@ -256,8 +256,8 @@ var runCommand = async (text) => { calls.push(["page", text]); return true; };
 
 def _desk(tmp_path: Path, text: str, new_ok: bool = True) -> list:
     src = _src("duet.js")
-    code = (_DESK.replace("NEW_OK", json.dumps(new_ok)) + _function(src, "dSetMain")
-            + _block(src, "const _dRunCommandMain = runCommand;"))
+    code = (_DESK.replace("NEW_OK", json.dumps(new_ok)) + _function(src, "luSetMain")
+            + _block(src, "const _luRunCommandMain = runCommand;"))
     return _run(tmp_path, code, f"calls.push(['done', await runCommand({json.dumps(text)})]);")
 
 

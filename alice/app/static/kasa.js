@@ -1558,7 +1558,7 @@ async function kasaCareRun() {
 /* ================================================================== graph */
 function kasaSaveGset() { try { localStorage.setItem("kasa.graph", JSON.stringify(KASA.gset)); } catch { /* private mode */ } }
 
-// Folder colours in Duet's quiet register: its orange, blue, green and yellow first, then softer neighbours.
+// Folder colours in the app's quiet register: its orange, blue, green and yellow first, then softer neighbours.
 const KASA_PALETTE = ["#d97757", "#257de0", "#3a9a5b", "#c08a1e", "#8b6fcb", "#c4566d", "#2e9aa6", "#7d8794", "#a9744f", "#5f8f3a"];
 
 function kasaGraphTab(main, tab) {
@@ -1658,17 +1658,17 @@ function kasaGraphView(box, data, opts) {
   let byDeg = [];
   const posMemo = KASA.posMemo || (KASA.posMemo = new Map());
 
-  // Duet's own tokens (duet.css), so the graph reads like the rest of the app in light and dark.
+  // the app's own tokens (atelier.css), so the graph reads like the rest of the app in light and dark.
   const css = (v, d) => (getComputedStyle(box).getPropertyValue(v).trim() || d);
   const colors = () => {
     const dark = kasaDark();
     return {
-      ink: css("--d-text-2", dark ? "rgba(255,255,255,.57)" : "rgba(0,0,0,.6)"),
+      ink: css("--at-text-2", dark ? "rgba(255,255,255,.57)" : "rgba(0,0,0,.6)"),
       node: dark ? "#8a8a8a" : "#9b9b9b",
       line: dark ? "rgba(255,255,255,.16)" : "rgba(0,0,0,.14)",
-      text: css("--d-text", dark ? "rgba(255,255,255,.93)" : "rgba(0,0,0,.9)"),
-      bg: css("--d-surface-1", dark ? "#191919" : "#fff"),
-      accent: css("--d-fill-primary", dark ? "#efefef" : "#191919"),
+      text: css("--at-text", dark ? "rgba(255,255,255,.93)" : "rgba(0,0,0,.9)"),
+      bg: css("--at-surface", dark ? "#191919" : "#fff"),
+      accent: css("--at-primary", dark ? "#efefef" : "#191919"),
       font: getComputedStyle(document.body).fontFamily || "system-ui, sans-serif",
     };
   };
@@ -2075,21 +2075,17 @@ document.addEventListener("keydown", (e) => {
 window.addEventListener("beforeunload", () => { for (const t of KASA.tabs) if (t.dirty) kasaSave(t); });
 
 document.addEventListener("DOMContentLoaded", () => {
-  // the rail: a "Memory" row under Create, built from Create's row so it looks the same
-  const create = document.querySelector('[data-sec="projects"][data-part="page-row"]');
-  if (create && !document.querySelector('[data-sec="kasa"]')) {
-    const li = create.closest("li").cloneNode(true);
-    const a = li.querySelector("[data-sec]");
-    a.dataset.sec = "kasa";
-    a.id = "railKasa";
-    const label = a.querySelector("[data-i18n]");
-    if (label) label.textContent = _("Memory");
-    const dot = a.querySelector("[data-part=new-dot]");
-    if (dot) dot.remove();
-    const icon = a.querySelector("[data-cds=Icon]");
-    if (icon) icon.replaceChildren(svg(IC.brain, "kasa-rail-ic"));
-    a.addEventListener("click", () => goSection("kasa"));
-    create.closest("li").after(li);
+  // the rail: the "Memory" row, under Prism
+  const rail = $("#rail");
+  if (rail && !document.querySelector('[data-sec="kasa"]')) {
+    const li = el("li"), b = el("button", "lu-nav-b");
+    b.type = "button";
+    b.id = "railKasa";
+    b.dataset.sec = "kasa";
+    b.append(atIc("brain"), el("span", "lu-cut", _("Memory")));
+    b.addEventListener("click", () => goSection("kasa"));
+    li.appendChild(b);
+    rail.appendChild(li);
   }
   if (typeof handlers === "object" && handlers) {
     const prev = handlers.kasa;

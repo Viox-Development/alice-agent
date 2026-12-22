@@ -82,12 +82,12 @@ function dmcSave() {
 }
 
 const DMC_IC = {
-  up: CDS_ICONS["arrow-up"], x: CDS_ICONS.x, search: CDS_ICONS.search, down: CDS_ICONS["chevron-down"],
+  up: AT_ICONS["arrow-up"], x: AT_ICONS.x, search: AT_ICONS.search, down: AT_ICONS["chevron-down"],
   more: '<circle cx="12" cy="5" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="12" cy="19" r="1.2"/>',
   grid: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
   list: '<rect x="4" y="5" width="5" height="5" rx="1.2"/><rect x="4" y="14" width="5" height="5" rx="1.2"/><path d="M12 7.5h8M12 16.5h8"/>',
-  doc: CDS_ICONS.file, site: CDS_ICONS.globe, sheet: CDS_ICONS.table, deck: CDS_ICONS.presentation,
-  data: CDS_ICONS["chart-line"], design: CDS_ICONS.palette, dl: CDS_ICONS["arrow-down"],
+  doc: AT_ICONS.file, site: AT_ICONS.globe, sheet: AT_ICONS.table, deck: AT_ICONS.presentation,
+  data: AT_ICONS["chart-line"], design: AT_ICONS.palette, dl: AT_ICONS["arrow-down"],
 };
 function dmcSvg(name, cls) { return svg(DMC_IC[name] || "", cls || "dmc-i"); }
 

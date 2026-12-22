@@ -268,7 +268,7 @@ def test_the_pages_use_the_design_language():
 def test_this_chat_takes_its_title_from_the_shared_rule():
     side = (STATIC / "side.js").read_text(encoding="utf-8")
     phone = (STATIC / "dm-work.js").read_text(encoding="utf-8")
-    assert "wvChatTitle(row, DUET.main)" in side
+    assert "wvChatTitle(row, LUM.main)" in side
     assert "wvChatTitle(row, DM.main)" in phone
 
 

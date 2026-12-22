@@ -65,4 +65,4 @@ def test_alices_reply_bubble_is_as_wide_as_its_text_and_never_spills():
     assert re.search(r"body\.dm \.dm-a table, body\.dm \.dm-prose table \{[^}]*overflow-x: auto", css)
     # the desktop keeps the same rule
     duet = (STATIC / "duet.css").read_text(encoding="utf-8")
-    assert re.search(r"\.d-turn \[data-reply-sheet\] \{[^}]*width: fit-content; max-width: 100%", duet)
+    assert re.search(r"\.lu-turn \[data-reply-sheet\] \{[^}]*width: fit-content; max-width: 100%", duet)

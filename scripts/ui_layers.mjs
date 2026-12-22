@@ -92,7 +92,7 @@ async function desktopLayers({ browser, base, token, out, errors, setTheme, w, h
   for (const s of await spots()) errors.push(`${at}: the menu with ${s}`);
 
   // 2. the buttons that open one, wherever they show
-  for (const id of ["#railFilter", "#railMore", "#accountBtn", "#pillModel", "#pillThink", "#pillMode", "#composerMore", "#sessions .d-row-more", "#newProject"]) {
+  for (const id of ["#railFilter", "#railMore", "#accountBtn", "#pillModel", "#pillThink", "#pillMode", "#composerMore", "#sessions .lu-row-more", "#newProject"]) {
     const there = await page.evaluate((s) => { const n = document.querySelector(s); return !!n && n.getClientRects().length > 0; }, id);
     if (!there) continue;
     await check(`the menu of ${id}`, async (p) => { await p.click(id, { timeout: 4000, force: true }); }, "#menu:not([hidden]), #overlay:not([hidden]) #dialog", `menu ${id}`);

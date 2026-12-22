@@ -52,7 +52,7 @@ updateComposer = function () {
   if (go.dataset.kind === kind) return;
   go.dataset.kind = kind;
   const ic = go.querySelector('[data-cds="Icon"]');
-  setCdsIcon(ic, DM_ICON[kind]);
+  setIcon(ic, DM_ICON[kind]);
   const name = kind === "stop" ? _("Stop") : kind === "send" ? _("Send") : _("Dictate");
   go.setAttribute("aria-label", name);
   go.title = name;
@@ -916,10 +916,10 @@ function dmLand(rect) {
 }
 const _dmWaitDelta = handlers.delta;
 handlers.delta = (ev) => {
-  if (S.cur || !typingEl || !typingEl.classList.contains("d-wait")) return _dmWaitDelta(ev);
+  if (S.cur || !typingEl || !typingEl.classList.contains("lu-wait")) return _dmWaitDelta(ev);
   DMW.pre += ev.text || "";
   if (DMW.landing) return;
-  DMW.rect = typingEl.querySelector(".d-wait-shape").getBoundingClientRect();
+  DMW.rect = typingEl.querySelector(".lu-wait-shape").getBoundingClientRect();
   DMW.landing = DWait.dots(typingEl).then(() => {
     const pre = DMW.pre;
     DMW.pre = "";
@@ -931,7 +931,7 @@ handlers.delta = (ev) => {
 };
 const _dmWaitEnd = handlers.stream_end;
 handlers.stream_end = (ev) => {
-  const rect = typingEl && typingEl.classList.contains("d-wait") ? typingEl.querySelector(".d-wait-shape").getBoundingClientRect() : DMW.rect;
+  const rect = typingEl && typingEl.classList.contains("lu-wait") ? typingEl.querySelector(".lu-wait-shape").getBoundingClientRect() : DMW.rect;
   const fresh = !S.cur && DMW.landing;
   DMW.pre = "";
   if (fresh && ev && ev.text) {
@@ -1107,13 +1107,13 @@ function dmFileViewer(f, url) {
   return v;
 }
 function dmFileCards(files) {
-  const box = el("div", "d-files");
+  const box = el("div", "lu-files");
   for (const f of files || []) {
     if (!f || !f.name) continue;
     let kind = _("file"), tint = "gray";
     for (const [rx, label, t] of DM_FILE_KIND) if (rx.test(f.name)) { kind = label(); tint = t; break; }
     if (DM_PIC.test(f.name)) {
-      const pic = el("button", "d-file-pic");
+      const pic = el("button", "lu-file-pic");
       pic.type = "button";
       pic.setAttribute("aria-label", _("Open") + ": " + f.name);
       const img = el("img");
@@ -1124,13 +1124,13 @@ function dmFileCards(files) {
       pic.addEventListener("click", () => { haptic(); dmFileViewer(f); });
       box.appendChild(pic);
     }
-    const card = el("div", "d-file");
+    const card = el("div", "lu-file");
     const open = el("button", "d-file-open");
     open.type = "button";
     open.setAttribute("aria-label", _("Open") + ": " + f.name);
-    const tile = el("span", "d-file-tile", (f.name.split(".").pop() || "").slice(0, 4).toUpperCase());
+    const tile = el("span", "lu-file-tile", (f.name.split(".").pop() || "").slice(0, 4).toUpperCase());
     tile.dataset.tint = tint;
-    const meta = el("span", "d-file-meta");
+    const meta = el("span", "lu-file-meta");
     meta.append(el("b", "", f.name), el("small", "", kind + " · " + dmSize(f.size || 0)));
     open.append(tile, meta);
     open.addEventListener("click", () => { haptic(); dmFileOpen(f); });

@@ -294,7 +294,7 @@ function sxOrder(page, all) {
       const move = (to, name, icon) => {
         const b = sxBtn("", () => { const next = refs.slice(); next.splice(i, 1); next.splice(to, 0, r.ref); return save(next); }, "q");
         b.classList.add("is-icon");
-        b.innerHTML = cdsIcon(icon);
+        b.innerHTML = atIcon(icon);
         b.title = name;
         b.setAttribute("aria-label", _("{action}: {model}", { action: name, model: r.model }));
         b.disabled = to < 0 || to >= refs.length;

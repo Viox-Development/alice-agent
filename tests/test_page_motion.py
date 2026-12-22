@@ -7,14 +7,14 @@ import re
 from pathlib import Path
 
 STATIC = Path(__file__).resolve().parents[1] / "alice" / "app" / "static"
-DUET = (STATIC / "duet.js").read_text(encoding="utf-8")
+LUM = (STATIC / "duet.js").read_text(encoding="utf-8")
 DUET_CSS = (STATIC / "duet.css").read_text(encoding="utf-8")
 KASA = (STATIC / "kasa.js").read_text(encoding="utf-8")
 
 
 def _motion_block():
-    start = DUET.index("/* ================================================================== motion")
-    return DUET[start:]
+    start = LUM.index("/* ================================================================== motion")
+    return LUM[start:]
 
 
 def test_each_desktop_page_has_its_own_movement():
@@ -38,17 +38,17 @@ def test_a_page_moves_only_when_it_really_opens():
     assert "if (now === was) return;" in block
     assert '"chan:" + S.proj.id' in block
     # Create's tiles grow once per opening, not on every redraw of the list
-    draw = DUET[DUET.index("function drawCreate()"):]
+    draw = LUM[LUM.index("function drawCreate()"):]
     draw = draw[:draw.index("\n}\n")]
-    assert "DUET.createFresh && shown.length" in draw
-    assert "DUET.createFresh = false; atEnter(grid);" in draw
+    assert "LUM.createFresh && shown.length" in draw
+    assert "LUM.createFresh = false; atEnter(grid);" in draw
 
 
 def test_the_motion_wrappers_come_last():
     # every other markSection wrapper must already be in place, or a later one would skip the movement
-    block_at = DUET.index("const _dMarkSectionMotion = markSection;")
-    assert all(m.start() < block_at for m in re.finditer(r"\nmarkSection = function", DUET[:block_at]))
-    assert DUET[block_at:].count("\nmarkSection = function") == 1
+    block_at = LUM.index("const _luMarkSectionMotion = markSection;")
+    assert all(m.start() < block_at for m in re.finditer(r"\nmarkSection = function", LUM[:block_at]))
+    assert LUM[block_at:].count("\nmarkSection = function") == 1
 
 
 def test_less_motion_switches_the_page_movements_off():
@@ -91,10 +91,10 @@ def test_the_task_list_comes_in_row_by_row_only_when_it_opens():
     js = (STATIC / "duet.js").read_text(encoding="utf-8")
     block = js[js.index("/* ================================================================== motion"):]
     assert '$("#tpList").classList.add("at-stagger")' in block
-    assert "drawPane = function" in block and "DUET.tasksOpens" in block
+    assert "drawPane = function" in block and "LUM.tasksOpens" in block
     # the key is the opening, the tab and whether rows came: the 15 second refresh and a folded group don't move it
-    assert "[DUET.tasksOpens || 0, PANE.tab," in block
-    assert 'if (sec === "tasks") DUET.tasksOpens' in block
+    assert "[LUM.tasksOpens || 0, PANE.tab," in block
+    assert 'if (sec === "tasks") LUM.tasksOpens' in block
 
 
 def test_the_phone_task_and_chat_pages_rise_once():

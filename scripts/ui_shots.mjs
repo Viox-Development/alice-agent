@@ -84,7 +84,7 @@ async function shotReacted(page, name, phone) {
 async function shotFiles(page, name) {
   await page.keyboard.press("Escape");
   const n = await page.evaluate(async () => {
-    document.querySelectorAll("#msgs .d-files, .d-fview").forEach((x) => x.remove());
+    document.querySelectorAll("#msgs .lu-files, .d-fview").forEach((x) => x.remove());
     const rows = await api("/api/created");
     const files = (Array.isArray(rows) ? rows : []).filter((r) => /^(karsilastirma\.html|onizleme\.png)$/.test(r.name))
       .map((r) => ({ path: r.path, name: r.name, size: r.size }));
@@ -92,13 +92,13 @@ async function shotFiles(page, name) {
     return files.length;
   });
   if (n !== 2) errors.push(`${name}: expected 2 sent files from /api/created, got ${n}`);
-  await page.waitForFunction(() => { const i = document.querySelector("#msgs .d-file-pic img"); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 15000 });
-  const cards = await page.evaluate(() => [...document.querySelectorAll("#msgs .d-file")].map((c) => !!c.querySelector(".d-file-open") && !!c.querySelector(".d-file-dl")));
+  await page.waitForFunction(() => { const i = document.querySelector("#msgs .lu-file-pic img"); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 15000 });
+  const cards = await page.evaluate(() => [...document.querySelectorAll("#msgs .lu-file")].map((c) => !!c.querySelector(".d-file-open") && !!c.querySelector(".d-file-dl")));
   if (cards.length !== 2 || cards.some((ok) => !ok)) errors.push(`${name}: a file card lacks its Open or Download button: ${JSON.stringify(cards)}`);
-  await (await page.$("#msgs .d-files")).scrollIntoViewIfNeeded();
+  await (await page.$("#msgs .lu-files")).scrollIntoViewIfNeeded();
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(out, `${name}.jpg`), type: "jpeg", quality: 80 });
-  await page.click("#msgs .d-file-pic");
+  await page.click("#msgs .lu-file-pic");
   await page.waitForFunction(() => { const i = document.querySelector(".d-fview img"); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 15000 });
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(out, `${name}-viewer.jpg`), type: "jpeg", quality: 80 });
@@ -456,7 +456,7 @@ async function desktopCloud() {
   await page.waitForTimeout(600);
   const ph = await page.evaluate(() => document.getElementById("input").placeholder);
   if (!/cloud|bulut/i.test(ph)) errors.push("desktop cloud: the composer does not say the message goes to the cloud");
-  const pills = await page.evaluate(() => { const p = document.querySelector("#composer .d-pills"); return !!p && p.offsetParent !== null; });
+  const pills = await page.evaluate(() => { const p = document.querySelector("#composer .lu-pills"); return !!p && p.offsetParent !== null; });
   if (pills) errors.push("desktop cloud: the PC's folder / model / mode pills still show in a cloud chat");
   for (const theme of THEMES) {
     await setTheme(page, theme);

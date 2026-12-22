@@ -221,8 +221,8 @@ function greet() {
 
 /* ================================================================== mesajlar */
 // A turn ALICE put in the chat herself (#1219): a task's result or a system note ({type: "report", kind, text}). It
-// goes to the model only and is never the user's bubble: the chat shows ALICE's reply to it. Duet hangs a task's
-// result on that reply as the task's label (duet.js).
+// goes to the model only and is never the user's bubble: the chat shows ALICE's reply to it. lumiere.js hangs a
+// task's result on that reply as the task's label.
 // eslint-disable-next-line no-unused-vars
 function addReport(it) { return null; }
 function addUser(text, mi, images) {
@@ -389,8 +389,8 @@ function showReactions(row, emojis) {
   let box = row.querySelector(".reacts");
   if (!emojis || !emojis.length) { if (box) box.remove(); return; }
   // the pill sits on the bubble's bottom corner (absolute, so it never changes the layout): the bubble is the row's
-  // .bubble / Duet's [data-row-bubble], or the row itself on the phone's plain .u
-  if (!box) { box = el("div", "reacts"); (row.querySelector("[data-row-bubble], .bubble") || row).appendChild(box); }
+  // the bubble, or the row itself on the phone's plain .u
+  if (!box) { box = el("div", "reacts"); (row.querySelector(".lu-mine, .bubble") || row).appendChild(box); }
   box.replaceChildren(...emojis.map((e) => el("span", "react", e)));
 }
 // the user bubble a reaction event is about: by its place in the history, else by its text (a message sent while
@@ -855,9 +855,9 @@ async function previewFile(f) {
     // a file window: what it is on the left; the computer's program (only when there is one), its folder, close
     const head = el("div", "pv-head");
     const ext = el("span", "pv-ext", (r.name.split(".").pop() || "").slice(0, 4).toUpperCase());
-    if (typeof dFileKind === "function") ext.dataset.tint = dFileKind(r.name)[1];
+    if (typeof luFileKind === "function") ext.dataset.tint = luFileKind(r.name)[1];
     const title = el("span", "pv-title");
-    const kind = typeof dFileKind === "function" ? dFileKind(r.name)[0] : fileKind(r.name)[0];
+    const kind = typeof luFileKind === "function" ? luFileKind(r.name)[0] : fileKind(r.name)[0];
     title.append(el("b", "", r.name), el("small", "", kind + (r.size ? " · " + fmtSize(r.size) : "")));
     const acts = el("span", "pv-acts");
     if (r.app) {
@@ -923,7 +923,7 @@ async function previewFile(f) {
 
 /* End-of-turn box (next_step tool): a short summary, a single question if there is one, and buttons. A button sends
    its text as the answer. Only the last box is clickable; once a new message is written the older ones fade. */
-// Everything's day cards and suggestion cards (the Duet look draws them: duet.js replaces this)
+// the day's cards and suggestion cards (lumiere.js draws them and replaces this)
 // eslint-disable-next-line no-unused-vars
 function cardNode(card) { return null; }
 function nextStepCard(card, live) {

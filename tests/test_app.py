@@ -135,7 +135,7 @@ console.log(JSON.stringify(out));
 
 
 def test_composer_pill_rules_do_not_reach_the_one_tap_answers_in_the_chat():
-    """#966: the one-tap answers and the composer's model / thinking / permissions pills share the d-pill(s) classes.
+    """#966: the one-tap answers and the composer's model / thinking / permissions pills share the lu-pill(s) classes.
 
     Unscoped, the composer's 160px cap made long answers draw over each other, and the answers row's top padding
     pushed the composer pills below the mic and send buttons. Each set of rules has to stay on its own row."""
@@ -146,14 +146,14 @@ def test_composer_pill_rules_do_not_reach_the_one_tap_answers_in_the_chat():
     css = (STATIC / "duet.css").read_text(encoding="utf-8")
     js = (STATIC / "duet.js").read_text(encoding="utf-8")
     # both rows still use the shared classes, so the scoping below is what keeps them apart
-    assert 'el("div", "d-pills flex items-center")' in js
+    assert 'el("div", "lu-pills flex items-center")' in js
     assert 'row.dataset.part = "stock-answer-pills"' in js
     assert re.search(r'el\("span", "[^"]*\bd-pill"\)', js)
     rules = [r.strip() for r in re.split(r"[{}]", re.sub(r"/\*.*?\*/", "", css, flags=re.S))[::2]]
     for sel in (part.strip() for r in rules for part in r.split(",")):
-        if re.search(r"\.d-pills?\b", sel):
+        if re.search(r"\.lu-pills?\b", sel):
             assert sel.startswith(("#composer ", '[data-part="stock-answer-pills"]')), sel
-    assert re.search(r"#composer \.d-pill \{[^}]*max-width: 160px", css)
+    assert re.search(r"#composer \.lu-pill \{[^}]*max-width: 160px", css)
     assert re.search(r'\[data-part="stock-answer-pills"\] \{[^}]*padding-top', css)
 
 
