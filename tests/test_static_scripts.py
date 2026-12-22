@@ -134,6 +134,39 @@ console.log("OK");
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node yok")
+def test_the_list_at_the_composer_opens_where_the_room_is():
+    """An empty chat's composer stands high: the list for / ran out of the window's top (#1642)."""
+    ui_js = (STATIC / "ui.js").read_text(encoding="utf-8")
+    m = re.search(r"const BAR_FADE = .*?\nfunction besideComposer\(p, tall\)\s*\{.*?\n\}", ui_js, re.S)
+    assert m is not None
+    script = """
+let composer, band = 0, full = 400;
+const $ = () => ({ getBoundingClientRect: () => composer });
+const window = { innerHeight: 560 };
+const p = { style: {}, offsetParent: { getBoundingClientRect: () => ({ top: band }) },
+  getBoundingClientRect() {
+    const h = Math.min(full, parseFloat(p.style.maxHeight)), top = p.style.top ? band + parseFloat(p.style.top) : composer.top - 6 - h;
+    return { top, bottom: top + h };
+  } };
+const open = (top, tall) => { composer = { top, bottom: top + 44 }; band = top; full = tall; besideComposer(p, 300); return p.getBoundingClientRect(); };
+""" + m.group(0) + """
+const say = (what, r) => { throw new Error(what + ": " + JSON.stringify([r, p.style])); };
+let r = open(476, 400);  // a chat with messages: above, as ever
+if (r.bottom !== 470 || r.top !== 170) say("low composer", r);
+r = open(170, 400);  // an empty one: below, inside the window
+if (r.top !== 220 || r.bottom > 552) say("high composer", r);
+r = open(170, 50);  // a short list fits above even there
+if (r.bottom !== 164 || p.style.top) say("short list", r);
+r = open(300, 400);  // the middle: no higher than the bar, no lower than the window
+if (r.top < BAR_FADE || r.bottom > 552) say("middle", r);
+console.log("OK");
+"""
+    p = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8")
+    assert p.returncode == 0, p.stderr or p.stdout
+    assert p.stdout.strip() == "OK"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node yok")
 def test_keys_do_not_reach_the_chat_behind_what_is_open():
     """With Settings or the search open, a letter went to the chat box, a digit answered a permission card and
     Ctrl+Shift+O opened a new chat, all behind it (#1610)."""
