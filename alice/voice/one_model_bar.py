@@ -593,6 +593,7 @@ class BarSession(ScreenSession):
                 self.log("live bar: it said it did something and had not; sent back to do it")
                 try:
                     self._send({"clientContent": {"turns": [{"role": "user", "parts": [{"text": note}]}], "turnComplete": True}})
+                    self._no_better(step)
                     return
                 except LiveError:
                     pass  # known by `lost`
@@ -645,6 +646,21 @@ class BarSession(ScreenSession):
             if self.in_turn and self._calls and step.heard:
                 self.redirect = True  # the step that runs is no longer wanted
             self._steps.put(step)
+
+    BETTER = 3.5  # s: how long a claim that went back may stay without another answer
+
+    def _no_better(self, step: Step) -> None:
+        """It went back, and nothing comes: then it counts as said twice, and the user isn't left without a word."""
+        now = self._now
+
+        def check() -> None:
+            if now is self._now and self._pushed and not (now.calls or now.text) and self.usable:
+                now.text = step.text
+                self._finish()
+
+        timer = threading.Timer(self.BETTER, check)
+        timer.daemon = True
+        timer.start()
 
     def _baseless(self, step: Step) -> str:
         """"Tıkladım", "hemen açıyorum", with no step behind it, or on top of a step that failed: what the model is told."""

@@ -91,6 +91,17 @@ def test_said_twice_with_nothing_done_the_user_hears_the_truth(app, monkeypatch)
     assert chat.agent.messages[-1]["content"] == deeds.honest()
 
 
+def test_nothing_at_all_after_a_promise_is_told_as_well(app, monkeypatch):
+    st, _ = app
+    monkeypatch.setattr("alice.voice.one_model_bar.BarSession.BETTER", 0.3)
+    connect_bar(monkeypatch, lambda m, w: "activityEnd" in m.get("realtimeInput", {}) and w.say(heard("Paint'i aç"), says("Açıyorum.")))
+    chat = st.live_chat()
+    got = talk(st)
+    st.send(got["text"], sid=chat.sid, first=got["first"])
+    until(lambda: chat.agent.messages[-1]["role"] == "assistant")
+    assert got["text"] == "Paint'i aç" and chat.agent.messages[-1]["content"] == deeds.honest()
+
+
 def test_a_question_and_a_chat_are_answered_as_they_are(app, monkeypatch):
     st, _ = app
     sent = []
