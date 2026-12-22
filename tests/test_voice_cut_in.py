@@ -447,7 +447,7 @@ def test_dur_is_long_enough_for_the_service_when_the_filter_is_there():
 def test_her_hands_wait_before_the_words_are_sent(monkeypatch):
     holds = []
     sess = NS(in_turn=True, usable=True, asleep=False, lost="", killed=False, leaving=False, sound=bytearray(),
-              hold=holds.append, hear=lambda pcm, speech=True: None, close=lambda: None)
+              pause_hands=holds.append, hear=lambda pcm, speech=True: None, close=lambda: None)
     g, says = gate(over=False)
     sess.connect = lambda: None
     e = Ear(lambda: sess, lambda why: None, g)

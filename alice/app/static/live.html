@@ -16,16 +16,11 @@
 <script src="/static/live.js" defer></script>
 </head>
 <body>
-<!-- ALICE Live (#1538): the card above (what ALICE does, says and asks), the mode menu, and the bar. -->
+<!-- ALICE Live (#1538): the bar, the menu, and a card that is there only while there is something to answer or to read. -->
 <main id="live" data-phase="idle" data-mode="drive" data-tint="blue">
   <section id="card" class="lv-card lv-glass" aria-live="polite" hidden>
     <div class="lv-card-head">
       <span id="cardTitle" class="lv-card-t"></span>
-      <span id="cardChip" class="at-chip" hidden></span>
-      <!-- #1561: start Live's conversation over (its history goes, Settings and the mode stay) -->
-      <button id="histNew" class="at-ib lv-ib-sm" title="New conversation" aria-label="New conversation" data-i18n-attr="title aria-label" hidden>
-        <svg class="at-i" viewBox="0 0 24 24"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.38 2.62a2.12 2.12 0 1 1 3 3L12.36 14.64a2 2 0 0 1-.85.5l-2.87.84a.5.5 0 0 1-.62-.62l.84-2.87a2 2 0 0 1 .5-.85z"/></svg>
-      </button>
       <button id="cardHide" class="at-ib lv-ib-sm" title="Hide" aria-label="Hide" data-i18n-attr="title aria-label">
         <svg class="at-i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
       </button>
@@ -50,11 +45,6 @@
       <div id="privList" class="lv-priv-list"></div>
       <p class="lv-priv-foot" data-i18n>ALICE saves no audio and no screenshots. Each service above has its own rules for what it keeps.</p>
       <div id="privPerms" class="lv-priv-perms"></div>
-    </div>
-    <!-- what was said to Live before this turn (#1561), oldest first; only Live's own chat, never the main one -->
-    <div id="hist" class="lv-hist" hidden>
-      <p id="histEmpty" class="lv-hist-empty" data-i18n hidden>Nothing here yet. What you ask ALICE Live shows up here.</p>
-      <ol id="histList" class="lv-hist-list"></ol>
     </div>
     <!-- the user took the mouse and keyboard back (#1375) -->
     <div id="taken" class="lv-note" data-tint="green" hidden>
@@ -97,24 +87,15 @@
   <div id="menu" class="lv-menu lv-glass" role="menu" aria-label="How ALICE works" data-i18n-attr="aria-label" hidden></div>
 
   <div id="bar" class="lv-bar lv-glass pywebview-drag-region">
-    <span id="orb" class="lv-orb" aria-hidden="true"><img src="/static/alice.png" alt=""></span>
-    <div class="lv-mid">
-      <span id="status" class="lv-status" hidden></span>
+    <span id="orb" class="lv-orb pywebview-drag-region" aria-hidden="true"><img src="/static/alice.png" alt=""></span>
+    <div class="lv-mid pywebview-drag-region">
+      <span id="status" class="lv-status pywebview-drag-region" hidden></span>
       <input id="q" class="lv-input" type="text" autocomplete="off" spellcheck="false" placeholder="Talk or type"
              aria-label="Tell ALICE what to do" data-i18n-attr="placeholder aria-label">
     </div>
     <button id="mode" class="lv-mode" aria-haspopup="menu" aria-expanded="false" title="How ALICE works" data-i18n-attr="title">
       <svg class="at-i" viewBox="0 0 24 24" id="modeIcon"></svg><span id="modeName"></span>
       <svg class="at-i lv-chev" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg>
-    </button>
-    <button id="attachBtn" class="at-ib" title="Attach the window you were using, or the text selected in it (Ctrl+Shift+A)" aria-label="Attach the window you were using" data-i18n-attr="title aria-label">
-      <svg class="at-i" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4"/><path d="M2 8h20"/><path d="M6 4v4"/></svg>
-    </button>
-    <button id="areaBtn" class="at-ib" title="Attach a part of the screen (Ctrl+Shift+S)" aria-label="Attach a part of the screen" data-i18n-attr="title aria-label">
-      <svg class="at-i" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/><path d="M12 7v10"/></svg>
-    </button>
-    <button id="histBtn" class="at-ib" title="Conversation" aria-label="Conversation" aria-pressed="false" data-i18n-attr="title aria-label">
-      <svg class="at-i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
     </button>
     <button id="mic" class="at-ib" title="Talk" aria-label="Talk" aria-pressed="false" data-i18n-attr="title aria-label">
       <svg class="at-i" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/></svg>

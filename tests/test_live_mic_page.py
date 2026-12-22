@@ -24,7 +24,7 @@ const root = { style: { setProperty() {}, removeProperty() {} } };
 const live = { phase: "idle", listening: false, busy: false, autoStop: 1.2, early: 0, stream: false, one: false, ear: false, steps: [], reply: "", note: "",
   hears: { state: "", said: "" }, micNote: null, partial: "" };
 const _ = (t, v) => (v ? t.replace(/\\{(\\w+)\\}/g, (m, k) => String(v[k])) : t);
-const draw = () => {}, giveBack = () => {}, showError = (t) => shown.push(t), note = (t) => { live.note = t; };
+const over = () => {}, draw = () => {}, giveBack = () => {}, showError = (t) => shown.push(t), note = (t) => { live.note = t; };
 const send = (text) => sent.push(text);
 let transcript = "aşağı kaydır", voiceStart = { ok: true, live: false }, voiceEnd = { ok: true, done: true }, posts = [];
 async function api(path, body) {
@@ -34,7 +34,7 @@ async function api(path, body) {
   if (path === "/api/live/voice/end") return voiceEnd;
   return { ok: true };
 }
-const track = () => ({ label: "Headset (1532:0555)", stop: () => { tracks -= 1; } });
+const track = () => ({ addEventListener(type, f) { if (type === "ended") globalThis.unplug = f; }, label: "Headset (1532:0555)", stop: () => { tracks -= 1; } });
 Object.defineProperty(globalThis, "navigator", { value: { mediaDevices: { getUserMedia: async (want) => {
   opened.push(want.audio); tracks += 1;
   if (globalThis.refuse) { tracks -= 1; const e = new Error("no"); e.name = "NotAllowedError"; throw e; }
@@ -74,7 +74,7 @@ async function run(ms) { for (const end = now + ms; now < end;) { now += 16; con
 
 
 def page(tmp_path, script):
-    code = JS[JS.index("let rec = null, chunks = []"):JS.index("/* ------------------------------------------------------------------ controls and keys")]
+    code = JS[JS.index("async function attachToVoice"):JS.index("const attachWindow =")] + JS[JS.index("let rec = null, chunks = []"):JS.index("/* ------------------------------------------------------------------ controls and keys")]
     f = tmp_path / "mic.js"
     f.write_text(HEAD + code + "\n(async () => {\n" + script + "\nprocess.exit(0);\n})();", encoding="utf-8")
     res = subprocess.run(["node", str(f)], capture_output=True, text=True, encoding="utf-8", timeout=60)
@@ -160,6 +160,25 @@ def test_when_gemini_cannot_listen_the_microphone_is_given_back_and_the_bar_says
       console.log(JSON.stringify({ title: live.micNote.title, text: live.micNote.text, state: [live.ear, live.listening, tracks, sent.length],
         stt: posts.filter((p) => p[0] === "/api/transcribe").length }));""")
     assert got == {"title": "Gemini Live can't hear you now", "text": why, "state": [False, False, 0, 0], "stt": 0}
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["before the press", "while it listens"])
+def test_what_is_attached_goes_with_what_is_said(tmp_path, first):
+    got = page(tmp_path, OPEN + f"const first = {json.dumps(first)};" + """
+      const att = { kind: "window", title: "Fatura.pdf", image: "UE5H", text: "120 TL" };
+      if (first) live.attached = att;
+      await startRec(true); await settle(); await pieces(3, 0.4);
+      if (!first) { live.attached = att; await attachToVoice(one); }
+      console.log(JSON.stringify([live.attached, live.ear, posts.filter((p) => p[0].endsWith("/attach")).map((p) => p[1])]));""")
+    assert got == [None, True, [{"id": "e1", "attached": {"kind": "window", "title": "Fatura.pdf", "image": "UE5H", "text": "120 TL"}}]]
+
+
+def test_an_unplugged_microphone_is_said_and_not_left_on(tmp_path):
+    got = page(tmp_path, OPEN + """
+      await startRec(true); await settle(); await pieces(5, 0.4);
+      globalThis.unplug(); await settle();
+      console.log(JSON.stringify([live.ear, live.listening, tracks, live.micNote.title]));""")
+    assert got == [False, False, 0, "Headset is gone"]
 
 
 def test_a_held_key_sends_what_was_said_when_it_is_let_go(tmp_path):

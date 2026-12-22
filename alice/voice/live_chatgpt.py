@@ -1195,7 +1195,7 @@ class RealtimeSession(CutIn):
 
     def _think_role(self, request: str = "") -> str | None:
         """Temporary role for think: live_think_models, or if empty, the measured fast voice models + brain chain.
-        If Jev routing is on, heavy jobs ([routing] voice_strong, e.g. Sonnet 5.5) are moved to the front."""
+        If Jev routing is on, heavy jobs ([routing] voice_strong, the newest Sonnet) are moved to the front."""
         router = getattr(self.agent, "router", None)
         if router is None or not hasattr(router, "role_overrides"):
             return None

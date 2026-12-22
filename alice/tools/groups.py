@@ -148,11 +148,11 @@ GROUPS: dict[str, tuple[set[str], str, str]] = {
                                   "vote)",
              r"takım|ekip|paralel|aynı anda|ajanlar|ajan çağır|orkestra|alt ajan|subagent|multi.?agent|büyük (iş|proje|"
              r"kod)|codebase|kod tabanı|refactor|yeniden düzenle|kurul|eleştir|tartış|savun|artı.*eksi|incele"),
-    "personal": ({"notes", "report", "media", "youtube", "weather", "feedback", "phone_call"},
-                 "notes, morning/PC report, music, playing videos on YouTube, volume, weather, disliked answers, "
+    "personal": ({"notes", "report", "media", "pc_sound", "youtube", "weather", "feedback", "phone_call"},
+                 "notes, morning/PC report, music, hearing what the PC plays (a video written down), playing videos on YouTube, volume, weather, disliked answers, "
                  "calling the user's phone",
                  r"\bnot\b|notlar|not al|rapor|özet|sabah|müzik|şarkı|ses seviyesi|sesi aç|sesi kıs|spotify|"
-                 r"kapat .*dakika|dakika sonra|youtube|video|klip|izle|\bçal\b|hava|yağmur|kar yağ|derece|sıcak|soğuk|"
+                 r"kapat .*dakika|dakika sonra|youtube|video|klip|izle|yazıya dök|altyazı|ne (diyor|söylüyor)|\bçal\b|hava|yağmur|kar yağ|derece|sıcak|soğuk|"
                  r"şemsiye|beğenmedim|yanlış (yaptın|cevap)|kötü cevap|beni ara|ara beni|telefon(la|dan)? ara"),
     "projects": ({"projects"}, "the user's projects (repo, Unity, Python...) and their details",
                  r"proje|repo\b|depo(su|m|yu)?\b|unity|godot|kodum|oyunum|oyunumu|uygulamam|scriptim|programım|"
@@ -191,6 +191,7 @@ TOOL_HINTS: dict[str, str] = {
     "guide": r"göster(ir misin)?|nereye tıkla|nerede\b|nasıl yapılır|rehber|guide|show me|where (do|is)|point",
     "draw": r"çiz|işaretle|daire içine|ok (çiz|koy)|altını çiz|ekrana (yaz|not)|göster(ir misin)?|nerede\b|draw|circle|"
             r"point (to|at|out)|highlight|annotat|mark (it|the)",
+    "pc_sound": r"yazıya dök|altyazı|ne (diyor|söylüyor|anlatıyor)|video(yu|da|nun)?\b|dinle|podcast|transcri|what (is|are) .* saying|subtitle",
     "computer_task": r"ekranda .*(yap|doldur|gir)|bilgisayarı kullan|oyun|kurulum yap",
     "hands": r"sürükle|\bçiz|oyna|ritim|melodi|zaman çizgisi|kurgula|drag|draw|play (it|the game)|timeline",
     "look": r"yakından bak|yakınlaştır|küçük (yazı|simge|ikon)|closer look|zoom in",

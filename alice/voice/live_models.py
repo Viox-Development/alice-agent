@@ -182,6 +182,14 @@ def rest(model: str, seconds: float = REST) -> None:
         _rests[model] = time.monotonic() + seconds
 
 
+_PASSING = re.compile(r"\b(1011|1012|1013|1014|500|502|503|504)\b|timed out|timeout|internal error|unavailable|overloaded", re.I)
+
+
+def passing(why: str) -> bool:
+    """A hiccup of the service that says nothing about the model: over in a moment."""
+    return bool(_PASSING.search(why))
+
+
 def counts_sessions(model: str) -> bool:
     """Google counts the sessions of this one on a free key (20 a day), so none is opened ahead for nothing."""
     return bool(_NEW.fullmatch(model))

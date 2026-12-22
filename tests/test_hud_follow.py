@@ -149,3 +149,27 @@ def test_a_broken_question_never_keeps_a_drawing_from_being_made():
     f.place([m])
     assert m.rect == BUTTON and f.any
     f.forget()
+
+
+def _draw_with_guide(monkeypatch):
+    from types import SimpleNamespace
+
+    from alice.hud import client
+    from alice.hud.guide_overlay import GuideOverlay, Target
+
+    monkeypatch.setattr(client, "active", True)
+    monkeypatch.setattr(client, "send", lambda m: True)
+    GuideOverlay(SimpleNamespace(config=None, state={}), bounds=lambda: (0, 0, 1000, 1000)).circle(Target(rect=(10, 10, 80, 60)))
+
+
+def test_marks_of_a_test_take_no_pictures_of_the_screen(monkeypatch):
+    """They did, on a thread that outlived the test, and the next test's fake screen saw them (tests/conftest.py)."""
+    import time
+
+    from alice.tools import imaging
+
+    seen: list = []
+    monkeypatch.setattr(imaging, "screen_capture", lambda: seen.append(1))
+    _draw_with_guide(monkeypatch)
+    time.sleep(0.3)
+    assert not seen

@@ -128,6 +128,6 @@ def test_a_step_question_is_an_ordinary_one_not_a_danger():
 
 
 def test_the_bar_offers_the_switch_and_asks_allow_or_skip():
-    assert '"/api/live/confirm", { on: !live.confirmEach }' in JS and 'el("div", "lv-opt lv-opt-sw")' in JS
+    assert 'flip("/api/live/confirm", !live.confirmEach)' in JS and 'el("div", "lv-opt lv-opt-sw")' in JS
     assert 'live.ask.step ? _("Allow") : _("Confirm")' in JS and 'live.ask.step ? _("Skip") : _("Cancel")' in JS
     assert "step: Boolean(ev.step)" in JS
