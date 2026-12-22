@@ -6,10 +6,7 @@ one on a small Linux machine. If you only want to use an account, see [Phone](gu
 - [Set it up](#set-it-up) · [Update](#update) · [Where things are](#where-things-are)
 - [Accounts](#accounts) · [Limits](#limits) · [What the server can read](#what-the-server-can-read)
 - [Cloud chats for the phone](#cloud-chats-for-the-phone) · [Cloud workspaces](#cloud-workspaces) ·
-  [Subscription models](#subscription-models)
-- [ALICE in the browser](#alice-in-the-browser) · [Sync](#sync) · [Passkeys](#passkeys) · [Secrets](#secrets-and-changing-them) · [Backups](#backups)
-
-  [ALICE in the browser](#alice-in-the-browser) · [Subscription models](#subscription-models)
+  [Subscription models](#subscription-models) · [ALICE in the browser](#alice-in-the-browser)
 - [Sync](#sync) · [Passkeys](#passkeys) · [Secrets](#secrets-and-changing-them) · [Backups](#backups)
 
 How accounts are protected, and what is still open, is in [ACCOUNT-SECURITY.md](ACCOUNT-SECURITY.md).
@@ -285,23 +282,6 @@ How it is locked down: the ALICE user never starts a container. The root helper 
 fixed set of operations. The container runs without root as `alice-ws`, on a read-only file system, and accounts can't
 raise their own limits.
 
-## ALICE in the browser
-
-Prepared, and off by default (`workspace_app_slots = 0`). When it is on, each account that opens ALICE in the browser
-gets a container of its own that runs the whole app: files, commands, Prism's local servers, memory and tasks. The
-account server only checks who asks and passes the requests on.
-
-| Setting | Default | |
-|---|---|---|
-| `workspace_app_slots` | `0` | how many accounts can ever have one. Set it once: each gets 2048 user ids of its own from this range |
-| `workspace_app_memory`, `workspace_app_disk` | `1g`, `2g` | for one account |
-| `workspace_app_max_running` | `20` | at once; whoever comes after that is told that the server is full |
-
-The container has a read-only system, no capabilities, a short list of system calls and no folder of the host. It can
-reach web, git and IMAP ports on the internet, never a private network, the metadata service or a mail server, and has a
-limit on speed and connections. The user ids on the host differ from account to account. Programs are installed into the
-person's own folder (`pip install`, `npm install -g`); `apt` and `sudo` don't work in it.
-
 ## Subscription models
 
 If an account's cloud vault has a subscription sign-in, its core runs a CLIProxyAPI of its own, so cloud chats answer
@@ -315,29 +295,63 @@ with that subscription. It listens on 127.0.0.1 only and ends when the last sign
 
 ## ALICE in the browser
 
-In progress: `[server.web]` gives the server a second name at which people use the whole app in a browser, with nothing
-installed. It stays off, and says so in `journalctl -u alice-api`, until this version can start each person's ALICE in a
-container of their own (`web_app_command()` in `alice/account/webapps.py`).
+A second name at which people use the whole app in a browser, with nothing installed. It is off until you give it a name.
+Add an A record for that name, then:
+
+```powershell
+scripts\deploy_oracle.ps1 -WebHost app.example.com
+```
+
+That writes `[server.web] host` and `workspace_app_slots`, makes the app image, and adds the name to Caddy. To turn it off,
+take `[server.web]` out of `config.toml` and run the deploy again.
 
 ```toml
 [server.web]
 host = "app.example.com"   # a name of its own, beside public_host
 max_running = 8            # people's ALICEs at once
 idle_minutes = 15          # how long one runs on after its last tab was closed
+new_account_tools = false  # may accounts that you haven't allowed commands run them here
 ```
 
 | | |
 |---|---|
 | The page | the app's own files, sent by `alice-api` (`alice/account/web.py`) |
 | What it asks | goes on to that person's ALICE over a Unix socket; a few things the server answers itself or refuses (`alice/account/web_rules.py`) |
-| Sign-in | on the account page, which comes back only to this name |
+| Sign-in | on the account page, which comes back only to this name. An e-mail code or Google is only the first step: a passkey, the password with its authenticator, or a backup code comes after it |
+| A new account | gets a passkey (or a password with an authenticator) and ten backup codes before it is made |
+| An account with a computer or phone | is closed to browsers until its owner opens it in ALICE: Settings, Cloud and phone, ALICE in a browser |
 | A session | half an hour unused and eight hours in all; on a computer the person says is their own, 7 and 30 days. It is listed with the account's devices and can be ended there |
-| A full server | says so. Nobody with an open tab, and no ALICE at work, is stopped for somebody else |
+| A full server | the ALICE whose person has been gone longest makes room. Nobody with an open tab, and no ALICE at work, is stopped for somebody else; when there is none to stop, whoever comes is told that the server is full |
 
-The reverse proxy passes the name through unchanged, without buffering, and takes requests up to 32 MB there.
+**Commands.** An account runs no programs until you allow it, here as in its cloud chats (`alice server tools <id> on`).
+Its ALICE then really can't start one, and what needs programs (commands, git, Prism's local servers, Memory) says so. In
+the browser each account has a container of its own, so you may decide differently there: `new_account_tools = true` under
+`[server.web]` lets every account run commands in its container. Taking the right away stops a running ALICE at once.
+
+**Each person's container** runs the whole app: files, commands, memory, tasks. It has a read-only system, no
+capabilities, a short list of system calls and no folder of the host. It reaches web, git and IMAP ports on the internet,
+never a private network, the metadata service or a mail server, and has a limit on speed and connections. The user ids on
+the host differ from account to account. Programs are installed into the person's own folder (`pip install`,
+`npm install -g`); `apt` and `sudo` don't work in it. What they keep is in `/srv/alice-ws/app.<id>`; it goes with the
+account. **It isn't in the nightly backup yet.**
+
+| `[server]` setting | Default | |
+|---|---|---|
+| `workspace_app_slots` | `0` | how many accounts can ever have one. Set it once: each gets 2048 user ids of its own from this range |
+| `workspace_app_memory`, `workspace_app_disk` | `1g`, `2g` | for one account |
+| `workspace_app_max_running` | `20` | at once, as `max_running` above; the smaller one counts |
+
+`alice-api` starts none of them itself. It asks at `/run/alice-ws/control.sock`, where `alice-app.socket` runs the root helper
+for a start, a stop or a removal and nothing else. `sudo alice-ws app-status` lists them, `journalctl -u 'alice-app@*'`
+says why one didn't start.
+
+**Tasks while nobody is there.** Before an ALICE is stopped she says when she has something to do again, only the time.
+The server starts her then, if a quarter of the places stay free, at most every quarter of an hour, and stops her when it
+is done. Feeds, watched pull requests and mail are looked at once an hour that way.
 
 To see it on your own machine, with a demo behind it: `python scripts/web_app/run.py`; `scripts/web_app/drive.py` then goes
-through it as a browser would.
+through it as a browser would. With a proxy of your own, pass the name through unchanged, without buffering, and take
+requests up to 32 MB there.
 
 ## Sync
 
