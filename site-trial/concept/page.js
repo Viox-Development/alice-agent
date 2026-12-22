@@ -80,13 +80,13 @@
     tail.L = 0; grow(share * tail.all);
   }
   function grow(L) {
-    tail.L = L = clamp(L, tail.L, tail.all); let last = null;
+    tail.L = L = clamp(L, tail.L, tail.all); let last = null; if (L <= 0) return;
     for (const p of tail.parts) {
       if (p.state === 2) { last = p; continue; }
       if (p.from >= L && p.from > 0) break;
       last = p; const whole = p.to <= L; let e = p.b, extra = "";
       if (!whole) { e = p.a; while (tail.len[e + 1] <= L) e++; const q = (L - tail.len[e]) / (tail.len[e + 1] - tail.len[e]), [x, y] = tail.pts[e], [u, v] = tail.pts[e + 1]; extra = `L${x + (u - x) * q} ${y + (v - y) * q}`; }
-      p.black.setAttribute("d", path(p.a, e) + extra); p.body.setAttribute("d", path(Math.max(0, p.a - 1), e) + extra);
+      p.black.setAttribute("d", path(Math.max(0, p.a - 2), e) + extra); p.body.setAttribute("d", path(Math.max(0, p.a - 3), e) + extra);    // each piece starts a little inside the one before, so no seam shows
       for (const [at, n] of p.stripes) if (at <= L) n.style.display = "";
       p.state = whole ? 2 : 1;
     }
@@ -98,7 +98,7 @@
 
   /* ---------------------------------------------------------------- what she does by herself, sheet by sheet */
   const stations = $$(".st"); let life = {};
-  const finish = (s) => { geo(s).forEach(bare); s.classList.remove("on"); s.classList.add("done"); };
+  const finish = (s) => { geo(s).forEach(bare); $$(".al-read", s).forEach((n) => { n.parentElement.textContent = n.textContent; }); s.classList.remove("on"); s.classList.add("done"); };
   const from = () => { const v = view(); if (her.y < v.y - 60 || her.y > v.y + v.h + 60) her.at(clamp(her.x, v.x + 40, v.x + v.w - 90), her.y < v.y ? v.y - 40 : v.y + v.h + 20); her.show(); };   // she comes in from the edge she left by
   async function letters(n, token) { const b = her.box(n); await her.go(b.x + 4, b.y + b.h * .7, { slow: 1 }); if (token.off) return; n.style.opacity = 1; const done = write(n, n.textContent, { token, pace: .7 }); await her.go(b.x + Math.min(b.w, 420), b.y + b.h * .7, { slow: 1.6 }); return done; }
   async function play(s, token) {
@@ -144,13 +144,13 @@
   /* ---------------------------------------------------------------- the jobs you give her */
   const dock = $(".dock"), wipe = $("[data-wipe]"), halt = $("[data-halt]"), tell = (t) => { said.textContent = t; };
   const busy = (on) => document.body.classList.toggle("busy", on);
-  function give(fn, words) { life.off = true; const on = stations.find((s) => s.matches(".on")); if (on) finish(on); stopped = false; halt.textContent = "Dur"; busy(true); tell(words); job = async (t) => { from(); await fn(t); if (life === t) busy(false); wipe.hidden = !made.children.length; if (!t.off) tell("Bitti."); if (calm) her.hide(); }; wake(); }
+  function give(fn, words) { life.off = true; const on = stations.find((s) => s.matches(".on")); if (on) finish(on); stopped = false; halt.textContent = "Dur"; busy(true); tell(words); job = async (t) => { from(); try { await fn(t); } finally { if (life === t) busy(false); } wipe.hidden = !made.children.length; if (!t.off) tell("Bitti."); if (calm) her.hide(); }; wake(); }
   function stop() {
     life.off = true; job = null; stopped = !stopped; halt.textContent = stopped ? "Devam et" : "Dur"; busy(false); $(".al-note", her.layer)?.remove(); picking(false); wipe.hidden = !made.children.length;
     if (stopped) { from(); const v = view(); her.note("Durdum.", clamp(her.x + 26, v.x + 12, v.x + v.w - 130), her.y + 54); setTimeout(() => $(".al-note", her.layer)?.remove(), 1800); tell("Durdum."); } else tell("Devam ediyorum.");
     wake();
   }
-  const art = {}, art$ = async (n) => art[n] ||= await (await fetch(`kit/sketches/${n}.svg`)).text();
+  const art = {}, art$ = async (n) => art[n] ||= (await (await fetch(`kit/sketches/${n}.svg`)).text()).replace(/<svg (?!xmlns)/, '<svg xmlns="http://www.w3.org/2000/svg" ');
   const coats = [null, { "#ff7f27": "#9a9a9a", "#b97a57": "#4a4a4a", "#b5e61d": "#ffc90e" }, { "#ff7f27": "#4c8dff", "#b97a57": "#1757ac", "#b5e61d": "#fff200" }, { "#ff7f27": "#ffaec9", "#b97a57": "#e2649f", "#b5e61d": "#99d9ea" }]; let coat = 1;
   async function big(name, vb, box, { fit = "xMidYMid meet", keep = () => true, ms = 1900, colour } = {}, token) {
     let text = await art$(name); if (colour) text = text.replace(/#[0-9a-f]{6}/g, (c) => colour[c] || c);

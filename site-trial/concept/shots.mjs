@@ -26,7 +26,7 @@ const walk = async (p, step = 420, ms = 700) => { const H = await p.evaluate(() 
 const parts = async (p, name, list) => { for (const [n, s, dy] of list) { await at(p, s, dy); await p.waitForTimeout(500); await shot(p, `${name}-${n}`); } };
 const LIST = [["hero", "main", 0], ["film", ".film", -120], ["click", ".click", -80], ["hey", ".hey", -60], ["pair", ".pair", -60], ["gpu", ".gpu", -60], ["fly", ".fly", -20], ["odak", ".odak", 60], ["prizma", ".prizma", 0], ["tel", ".telefon", 0], ["kontrol", ".kontrol", 0], ["indir", ".indir", -120], ["end", "footer", -600]];
 let p = await open({ ua: WIN }); await frames(p, "desk", 7, 480); await check(p, "desk");
-await walk(p); await parts(p, "d", LIST);
+await walk(p, 500, 600); await parts(p, "d", LIST.filter((x) => ["film", "pair", "fly", "odak", "indir", "end"].includes(x[0])));
 const job = async (p, k) => { if (!(await p.isVisible(`[data-job=${k}]`))) await p.click(".open"); await p.click(`[data-job=${k}]`); };
 p = await open(); await p.waitForTimeout(4200); await job(p, "cat"); await frames(p, "jcat", 3, 1000);
 await p.click("[data-wipe]"); await p.waitForTimeout(150); await shot(p, "jwipe"); await p.waitForTimeout(900);

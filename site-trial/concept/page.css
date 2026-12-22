@@ -45,6 +45,7 @@ h1 { margin: 0; font-weight: 600; } .caps { display: block; position: relative; 
 .say { width: min(46vw, 780px); margin-top: clamp(18px, 3.2vh, 44px); }
 .get { display: flex; align-items: center; gap: 44px; margin: clamp(16px, 3vh, 34px) 0 clamp(12px, 2vh, 24px); position: relative; }
 .btn { position: relative; display: grid; place-items: center; width: 188px; height: 66px; border-radius: 16px; background: var(--primary); color: var(--on-primary); font: 650 25px/1 var(--sans); text-decoration: none; transition: transform .15s var(--ease); } .btn:active { transform: scale(.97); }
+.get .hand { max-width: 24em; }
 .round { position: absolute; left: -24px; top: 50%; margin-top: -57px; } .round path { stroke-width: 5; }
 .small { font-size: 16px; line-height: 1.4; color: var(--text-2); max-width: 34em; }
 .cat { position: absolute; z-index: 2; right: var(--m); bottom: 0; width: var(--cw); height: auto; }
