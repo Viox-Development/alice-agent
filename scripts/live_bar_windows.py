@@ -39,6 +39,7 @@ os.environ.update(ALICE_HOME=str(HOME), ALICE_KASA="0", ALICE_LANG=os.environ.ge
 from alice import feature_flags  # noqa: E402
 from alice.app import live  # noqa: E402
 from alice.app.server import AppServer, AppState  # noqa: E402
+from alice.config import alice_home  # noqa: E402
 from alice.voice import one_model  # noqa: E402
 from tests.conftest import FakeProvider, make_config  # noqa: E402
 from tests.test_one_model import Service, heard, picture, says  # noqa: E402
@@ -186,6 +187,7 @@ class Check:
         # pywebview writes this setting at the end of the browser's arguments; WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS does not
         # count beside its own ones
         args = (f"{PORT} --remote-allow-origins=* --use-fake-device-for-media-stream "
+                "--disable-features=ElasticOverscroll,AudioServiceSandbox,AudioServiceOutOfProcess --no-sandbox "
                 f"--use-file-for-fake-audio-capture={mic}%noloop")
         # The bar's own process, as live.window_command starts it
         code = (f"import sys, webview; webview.settings['REMOTE_DEBUGGING_PORT'] = {args!r}; "
@@ -222,6 +224,8 @@ class Check:
         self.shot(f"listening-{name}")
         until(lambda: len(self.sound) > 32000 * 8, 20, "the sound stopped")
         got = alike(bytes(self.sound), said)
+        top = max(loudness(bytes(self.sound)))
+        self.say(f"     {len(self.sound) / 32000:.1f} s arrived, loudest 20 ms {top:.4f}, the page's own settings {page.run('plainMic')}")
         self.expect(got["same"] > 0.8 and got["level"] > 0.3, f"{name}: Gemini got the sentence {got}")
         self.expect(until(lambda: page.run("live.reply"), 10, "no answer in the bar") == "Tamam, açtım.", f"{name}: the answer is in the bar")
         self.shot(f"answer-{name}")
@@ -288,7 +292,7 @@ def main() -> int:
             pass
     finally:
         c.close()
-        log = HOME / "voice.log"
+        log = alice_home() / "voice.log"
         c.say("voice.log:\n" + (log.read_text(encoding="utf-8")[-6000:] if log.exists() else "(none)"))
         (out / "report.txt").write_text("\n".join(c.lines), encoding="utf-8")
     sys.stdout.flush()

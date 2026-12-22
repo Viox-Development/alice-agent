@@ -1109,6 +1109,7 @@ let dropRec = () => {};  // gives the microphone back without sending anything
 
 async function startRec(open) {
   wantRec = true;
+  if (live.privacyOpen) closePrivacy();  // read: what the microphone does or can't do is said in its place
   if (live.one) { startOne(open === true); return; }
   if (rec || opening || one) return;
   opening = true;
