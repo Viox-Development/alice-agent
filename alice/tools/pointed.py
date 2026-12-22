@@ -1,0 +1,234 @@
+"""One step at the place a live model points at, without another model in between.
+
+A live model sees the screen and knows where the thing is. `reflex` used to take only its name: the whole window was read,
+the name was looked for, and when it wasn't found ("black" where the button is called "Siyah", an icon, the 201st element of
+a web page) a decision model on the network was asked, step after step. On the user's PC one click took 7 to 38 s that way,
+"press the down arrow" took 14 s, and the wrong thing was clicked.
+
+Here the model gives the point with the name. What Windows says is at that point is compared with the name:
+
+- it is that thing, or nothing there tells its name (a canvas, a game): it is clicked;
+- it is another thing, but the one named lies right beside the point: that one is clicked;
+- it is another thing and the named one isn't near: the point counts, as names differ from language to language, and the
+  answer says what was there. A window's close button is never clicked by mistake.
+
+Keys and text need no search at all: they are sent. Everything goes out through alice/tools/hands.py, so the mode, "ask
+before each step", the safety gate, Stop, the user's own hand and voice hold here as for every other input.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+import time
+from typing import Any, Callable
+
+from alice.reflex.target import norm, parse, same_word, tokens
+from alice.tools import hands
+from alice.tools.base import ToolContext, ToolError, ToolResult
+from alice.tools.hands import NOT_SEEN, Step, picture, what_changed
+
+HOVER = 0.08  # s for a thing to show that the pointer is on it, before the picture its click is judged by
+REACT = 1.0  # s at most for the first sign that a click did something: a page takes a moment
+NEAR = ((0, -14), (0, 14), (-16, 0), (16, 0), (0, -28), (0, 28), (-34, 0), (34, 0), (-26, -22), (26, -22), (-26, 22), (26, 22))
+LOOK_NEAR = 0.35  # s at most for looking round a point
+
+NOT_DONE = "NOT DONE"  # alice/voice/deeds.py knows a step that failed by it
+
+POINT_AT_IT = (f"RESULT: {NOT_DONE}. You see the screen: call reflex again with at=[y, x], the middle of the thing in the newest "
+               "picture, one click for each call; to press keys give keys, to type give text; for drawing, dragging or a game use hands. Don't tell the user that it is done.")
+WHICH = (f"RESULT: {NOT_DONE}: nothing was clicked, as several things have that name. You see which one they mean: call reflex again "
+         "with at=[y, x] on it. Only if you can't tell either, ask them.")
+
+NOTHING_MOVED = (f"RESULT: {NOT_SEEN}: it was sent, but nothing on the screen changed. It may be at its end already, or the pointer is over "
+                 "something that doesn't scroll: look at the picture, and use hands with a scroll step over the right place.")
+
+_PRESS = re.compile(r"\b(press\w*|hit|tap|spam\w*|tus\w*|ok tus\w*|bas|basar\w*|basip|basmaya|tusla\w*)\b")
+_DOUBLE = re.compile(r"\b(double[- ]?click\w*|cift tikla\w*|iki kere tikla\w*)\b")
+_RIGHT = re.compile(r"\b(right[- ]?click\w*|sag tikla\w*|sag tus\w*)\b")
+
+Under = tuple[str, str, tuple[int, int, int, int]]
+
+
+def under(x: int, y: int, up: int = 4) -> list[Under]:
+    """(name, role, rectangle) of what is at the point, then of what holds it. Empty where the app or the system doesn't
+    say. Only as far up as things are still controls: a page or a window holds everything and says nothing."""
+    if sys.platform != "win32":
+        return []
+    out: list[Under] = []
+    try:
+        from pywinauto import Desktop
+
+        el = Desktop(backend="uia").from_point(x, y).element_info
+        for _ in range(up):
+            role = str(el.control_type or "")
+            if role in ("Window", "Document", "Pane") and out:
+                break
+            r = el.rectangle
+            out.append((str(el.name or "").strip()[:120], role, (r.left, r.top, r.right, r.bottom)))
+            if role in ("Window", "Document", "Pane") or el.parent is None:
+                break
+            el = el.parent
+    except Exception:  # noqa: BLE001 - nothing readable there
+        pass
+    return out
+
+
+def wanted(goal: str) -> tuple[str, ...]:
+    """The words that should be on the thing itself; () when the goal names nothing."""
+    quoted = [m for pair in re.findall(r"\"([^\"]{1,120})\"|“([^”]{1,120})”|''([^']{1,120})''", goal or "") for m in pair if m]
+    if quoted:
+        return tuple(tokens(quoted[0]))
+    spec = parse(goal)
+    return () if spec is None else tuple(spec.exact.split()) or spec.name
+
+
+def is_it(want: tuple[str, ...], chain: list[Under]) -> Under | None:
+    """The one of these that has the name."""
+    for row in chain:
+        have = tokens(row[0])
+        if have and all(any(same_word(w, h) for h in have) for w in want):
+            return row
+    return None
+
+
+def _call(row: Under) -> str:
+    return f"'{row[0][:70]}'" + (f" ({row[1]})" if row[1] else "")
+
+
+def _inside(row: Under, x: int, y: int) -> tuple[int, int]:
+    """Where to click it: the point itself if it lies well inside, else its middle."""
+    left, top, right, bottom = row[2]
+    if left + 2 <= x <= right - 3 and top + 2 <= y <= bottom - 3:
+        return x, y
+    return (left + right) // 2, (top + bottom) // 2
+
+
+def settle_on(goal: str, x: int, y: int, on: Any) -> tuple[int, int, str, bool]:
+    """(x, y, what is there, whether it is the thing named). `on(x, y)`: is this point on the screen the model saw?"""
+    from alice.reflex.observers import is_window_chrome
+
+    want, chain = wanted(goal), under(x, y)
+    named = next((r for r in chain if r[0] and r[1] not in ("Window", "Document", "Pane")), None)
+    if not want or named is None:
+        return x, y, _call(named) if named is not None else "", False
+    hit = is_it(want, chain)
+    if hit is not None:
+        return *_inside(hit, x, y), _call(hit), True
+    end = time.monotonic() + LOOK_NEAR
+    for dx, dy in NEAR:
+        if time.monotonic() > end:
+            break
+        if on(x + dx, y + dy) and (hit := is_it(want, under(x + dx, y + dy))) is not None:
+            return *_inside(hit, x + dx, y + dy), _call(hit), True
+    if is_window_chrome(named[1], named[0], goal):
+        raise ToolError(f"{NOT_DONE}: at that point is {_call(named)} of the window, not what you named. Nothing was clicked. "
+                        "Look at the newest picture and give the right point.")
+    return x, y, _call(named), False
+
+
+def watch_for_it() -> Callable[[], bool | None] | None:
+    """Look at the screen now; called after an input, the answer says whether it changed anything. None: it can't be told."""
+    try:
+        _screen, monitor = hands.the_screen()
+        earlier = picture(monitor)
+        before = picture(monitor)
+    except Exception:  # noqa: BLE001 - no picture of this screen: the input is worth more than its proof
+        return None
+    return None if before is None else lambda: what_changed(monitor, earlier, before, hands.REACT)
+
+
+# ------------------------------------------------------------------ the step
+def direct(goal: str, at: Any, text: str, keys: list[str] | None, press_first: list[str] | None, sees: bool) -> bool:
+    """Can this call be done as it is, with nothing left to find? With a point, and for keys and text alone. Of a model that
+    doesn't see the screen (`sees`) only keys that the goal itself says to press: there `keys` are options for the search."""
+    if at not in (None, [], ""):
+        return True
+    if not (text or keys or press_first):
+        return False
+    if sees:
+        return True
+    said = norm(re.sub(r"\"[^\"]*\"", " ", goal))
+    return bool(keys) and not text and bool(_PRESS.search(said)) and parse(goal) is None and not re.search(r"\b(then|sonra|ardindan)\b", said)
+
+
+def _point(at: Any) -> list[float]:
+    if isinstance(at, str):
+        at = [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", at)]
+    if isinstance(at, (list, tuple)) and at and isinstance(at[0], (list, tuple)):
+        at = at[0]
+    try:
+        p = [float(v) for v in at]
+    except (TypeError, ValueError):
+        p = []
+    if len(p) == 4 and p[2] >= p[0] and p[3] >= p[1]:  # a box, as vision models give them: its middle
+        p = [(p[0] + p[2]) / 2, (p[1] + p[3]) / 2]
+    if len(p) != 2 or not all(0 <= v <= 1000 for v in p):
+        raise ToolError("at is one point [y, x], each 0-1000 of the newest picture, y first")
+    return p
+
+
+def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[str] | None = None,
+        press_first: list[str] | None = None, hold_seconds: float | None = None, title: str = "") -> ToolResult:
+    """Click the point, then press, type and press again: whichever of them were given, in this order."""
+    from alice.agent import CLICK_DONE
+    from alice.modes import dry_run, step_confirm
+    from alice.modes.policy import current_mode, guard
+
+    guard(ctx, "reflex", "run")
+    if title and current_mode(ctx) == "drive" and not dry_run.active(ctx):
+        from alice.reflex.observers import foreground_title
+        from alice.tools.desktop import focus_window
+
+        if norm(title) not in norm(foreground_title()):
+            focus_window(title)
+    screen, monitor = hands.the_screen()
+    tool, planned = hands.Hands(), dry_run.active(ctx)
+    said = norm(goal)
+    here, known, did, notes = "", False, [], []
+    earlier = None if planned else picture(monitor)
+    before = earlier
+    spot: tuple[int, int] | None = None
+    if at not in (None, [], ""):
+        y, x = _point(at)
+        px, py = screen.point(y, x)
+        px, py, here, known = settle_on(goal, px, py, screen.holds)
+        spot = (px, py)
+        do = "double_click" if _DOUBLE.search(said) else "right_click" if _RIGHT.search(said) else "click"
+        if not planned:
+            if current_mode(ctx) == "drive" and not step_confirm.active(ctx):  # what lights up under the pointer is not what the click did
+                tool._run(ctx, [Step("move", [spot], said=1)], screen, monitor, judge=False)
+                time.sleep(HOVER)
+            before = picture(monitor)
+        res = tool._run(ctx, [Step(do, [spot], seconds=hold_seconds, said=1)], screen, monitor, judge=False)
+        if planned or "not sent" in res.text or not res.text.startswith("done:"):
+            return res  # a preview, or the user said no to this step
+        did.append(f"{do.replace('_', ' ')} on {here or 'the point'}")
+    rest: list[Step] = [Step("key", keys=[str(k)], said=0) for k in press_first or [] if str(k).strip()]
+    if text:
+        rest.append(Step("type", text=str(text).replace("\r\n", "\n")))
+    pressed = [k for combo in keys or [] for k in str(combo).split()]
+    if pressed:
+        rest.append(Step("key", keys=pressed, seconds=hold_seconds))
+    changed: bool | None = None
+    if rest:
+        if spot is not None:
+            time.sleep(0.12)  # the field takes the keyboard
+        res = tool._run(ctx, rest, screen, monitor, judge=False)
+        if planned or not res.text.startswith("done:"):
+            return res
+        did += [s.describe() for s in rest]
+    changed = what_changed(monitor, earlier, before, REACT)
+    line = "done: " + ", then ".join(did)
+    if here and not known and wanted(goal):
+        notes.append(f"What is at that point is called {here}. If that is not what they meant, the picture shows it: put it right.")
+    if changed:
+        single = spot is not None and known and not rest
+        notes.append(CLICK_DONE if single else "RESULT: sent, and the screen changed. Look at the picture that comes with this: does it show "
+                     "what they asked for? Only this was done; if more is left, take the next step.")
+    elif changed is None:
+        notes.append("RESULT: sent. The screen can't tell by itself whether it worked: look at the picture.")
+    else:
+        notes.append(f"RESULT: {NOT_SEEN}: it was sent, but nothing on the screen changed. Unless the picture shows that it was so "
+                     "already, it did not work: try another point or another way, and don't say it is done.")
+    return ToolResult("\n".join([line, *notes]))

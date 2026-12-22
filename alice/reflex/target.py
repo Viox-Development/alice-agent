@@ -60,7 +60,7 @@ _CLICKS = re.compile(rf"^({_TIKLA}|bas(ar|sana|in|iver|abilir)?|click|clicking|t
 _ANY_ONE = {"a", "an", "bir", "bi", "any", "some", "herhangi"}
 # Another kind of action, a second job or a key press: not one plain click, the screen agent plans it.
 _NOT_A_CLICK = re.compile(
-    r"\b(yaz\w*|gir|doldur\w*|gonder\w*|kopyala\w*|yapistir\w*|surukle\w*|kaydir\w*|sonra|ardindan|ve|ya da|veya|"
+    r"\b(yaz(?!an\b|ili\b)\w*|gir|doldur\w*|gonder\w*|kopyala\w*|yapistir\w*|surukle\w*|kaydir\w*|sonra|ardindan|ve|ya da|veya|"
     r"cift|sag tikla\w*|sag tus\w*|basili|uzun|tuslari\w*|enter|escape|type|write|enter|fill|drag|scroll|then|and|or|"
     r"double|right[- ]click\w*|hold|shortcut|kisayol\w*|arat\w*|search for|ctrl|alt|shift|f\d{1,2})\b|[,;>]")
 # "Gönder düğmesine bas", "the Enter button": there the word is what the button is called.
@@ -110,7 +110,7 @@ _SORT = _noun("kanal", "klasor", "dosya", "kisi", "sohbet", "grup", "grub", "sun
               "uygulama", "secenek", "seceneg", "yazi", "baslik", "baslig", "sonuc", "sonuca", "oyun", "film", "dizi",
               "kart", "satir", "hesap", "hesab", "profil", "mesaj", "bolum", "channel", "folder", "file", "chat",
               "group", "server", "page", "option", "text", "title", "card", "row", "result", "entry", "movie", "game",
-              "account", "message", "section", "app")
+              "account", "message", "section", "app", "renk", "reng", "arac", "color", "colour", "tool", "swatch")
 # What each kind is called in the accessibility tree and the DOM.
 _ROLES = {"link": {"hyperlink", "link", "a"}, "button": {"button", "splitbutton", "input[submit]", "input[button]"},
           "tab": {"tabitem", "tab"}, "menu": {"menuitem", "menubar", "menu", "button", "splitbutton"},
@@ -146,7 +146,7 @@ def parse(goal: str) -> Spec | None:
     """The request as a `Spec`, or None when it is not one plain click (typing, keys, a double click, two jobs)."""
     from alice.reflex.agent import no_touch_goal
 
-    goal = " ".join((goal or "").split()).rstrip(".!?… ")
+    goal = " ".join((goal or "").split()).rstrip(".!?… ").replace("''", '"')
     if not goal or len(goal) > 200 or no_touch_goal(goal):
         return None
     goal = re.sub(r"(?:(?<=\s)|^)(\d{1,2})\.\s*(?=[^\W\d_])", r"\1inci ", goal)  # "3. videoya"

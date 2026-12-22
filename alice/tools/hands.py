@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 import sys
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Any, Iterator
 
@@ -38,6 +39,11 @@ REACH = 110  # px each way round a followed thing in which it is looked for in t
 WATCHED = "changes while watching"  # in the result of a call that has pictures of what it watched
 ROUGHLY = 80  # 0-255: the same for the colour as the model names it
 ALIKE = 48  # 0-255: a pixel whose channels are all this close to the followed colour belongs to it
+A_CLICK = 1.0  # s: Gemini fills in "seconds": 1 for every click. Holding a button that long is another thing than clicking it
+REACT = 0.8  # s at most for the first sign that clicks or drags did something...
+REACT_KEYS = 0.35  # s ...and that keys did: in a game many of them rightly change nothing, and the next ones wait
+CALM = 0.6  # s at most after that for the screen to come to rest
+NOT_SEEN = "NOT CONFIRMED"  # in the result of an input that left no mark on the screen (alice/voice/deeds.py)
 
 CLICKS = {"click": ("left", 1), "double_click": ("left", 2), "right_click": ("right", 1)}
 POINTED = (*CLICKS, "move", "drag", "scroll", "follow")
@@ -93,9 +99,7 @@ def read_step(raw: Any, n: int, screen: Region) -> Step:
     if do not in DOES:
         raise ToolError(f"step {n}: do is one of {', '.join(DOES)}, not '{do}'")
     step = Step(do)
-    points = raw.get("points") or []
-    if points and not isinstance(points[0], (list, tuple)):  # one point, without the outer list
-        points = [points]
+    points = pairs(raw.get("points") or [], do)
     for p in points:
         if not isinstance(p, (list, tuple)) or len(p) != 2:
             raise ToolError(f"step {n}: a point is [y, x], each 0-1000 of the picture")
@@ -120,6 +124,8 @@ def read_step(raw: Any, n: int, screen: Region) -> Step:
             raise ToolError(f"step {n}: type needs text")
     if raw.get("seconds") is not None:
         step.seconds = _number(raw["seconds"], "seconds", 0.0, MAX_SECONDS)
+        if do in CLICKS and step.seconds <= A_CLICK:
+            step.seconds = None
     if raw.get("amount") is not None:
         step.amount = int(_number(raw["amount"], "amount", -100, 100))
     button = str(raw.get("button") or "left").lower()
@@ -136,6 +142,22 @@ def read_step(raw: Any, n: int, screen: Region) -> Step:
     if step.times * max(1, len(step.points) if do in CLICKS else len(step.keys)) > MAX_TIMES:
         raise ToolError(f"step {n}: at most {MAX_TIMES} clicks or keys in one step")
     return step
+
+
+def pairs(points: Any, do: str) -> list[Any]:
+    """The points as a list of [y, x]. gemini-live-1 also writes them without the inner lists, [350, 420, 400, 550], and
+    three calls in a row were refused for that. For a click four numbers are a box, as vision models give the place of a
+    thing: its middle is meant. Whatever is no list of pairs stays as it is and is refused by the caller."""
+    if not isinstance(points, (list, tuple)) or not points or isinstance(points[0], (list, tuple)):
+        return list(points) if isinstance(points, (list, tuple)) else [points]
+    flat = list(points)
+    if len(flat) % 2:
+        return [flat]
+    if do in CLICKS and len(flat) == 4 and all(isinstance(v, (int, float)) for v in flat):
+        top, left, bottom, right = flat
+        if 0 <= bottom - top <= 200 and 0 <= right - left <= 400:
+            return [[(top + bottom) / 2, (left + right) / 2]]
+    return [flat[i:i + 2] for i in range(0, len(flat), 2)]
 
 
 def _inside(screen: Region, x: int, y: int) -> tuple[int, int]:
@@ -237,8 +259,8 @@ def _off_limits(ctx: ToolContext, step: Step) -> None:
 
 
 def _not_her_own(step: Step) -> None:
-    """ALICE's bar lies above the screen the user means: a click would press her own buttons, and the keyboard may still
-    be hers from when the user spoke."""
+    """A click on ALICE's own window would press her buttons, and the keyboard may still be hers from when the user spoke.
+    (Her bar is taken out of the way instead, drive.clear_of_bar: the pictures leave it out, so nobody can point beside it.)"""
     from alice.modes import drive
 
     if step.do in ("key", "type"):
@@ -251,8 +273,55 @@ def _not_her_own(step: Step) -> None:
                 raise ToolError("ALICE's own window has the keyboard and there is no other one; click where to type first")
             focus_window(str(behind.title))
     elif step.do in POINTED:
-        if drive._alices_window(step.points[0]) is True:
-            raise ToolError("ALICE's own bar is at that point, not the user's app. Point beside it, or use the keyboard")
+        if drive._alices_window(step.points[0]) is True and not _the_bar(step.points[0]):
+            raise ToolError("ALICE's own window is at that point, not the user's app. Point beside it, or use the keyboard")
+
+
+def _the_bar(at: tuple[int, int]) -> bool:
+    from alice.modes import drive
+    from alice.reflex.observers import BAR_TITLE
+
+    found = drive._window_at(at)
+    return found is not None and found[1].strip() == BAR_TITLE
+
+
+# ------------------------------------------------------------------ did it do anything?
+def picture(monitor: int) -> Any:
+    from alice.tools import computer
+
+    return computer._screen_signature(monitor)
+
+
+def differences(before: Any, now: Any, moving: Any = ()) -> list[Any]:
+    """The places that changed, without those that move by themselves. Fine enough for the ring round a colour in Paint:
+    the share of the whole screen that `image_changed` asks for is a hundred times that."""
+    from alice.reflex.perceive import changed_regions, touches
+
+    return [r for r in changed_regions(before, now) or [] if not touches(r, moving)]
+
+
+def what_changed(monitor: int, earlier: Any, before: Any, most: float = REACT) -> bool | None:
+    """Wait until the screen shows that the input did something, then until it is at rest. None: it can't be told.
+    `earlier` and `before` are both from before the input: what differs between them, a video, moves by itself."""
+    from alice.reflex.perceive import moving_places
+    from alice.safety.killswitch import abortable_sleep
+    from alice.tools import computer
+
+    if before is None:
+        return None
+    moving = moving_places(earlier, before) if earlier is not None and earlier.size == before.size else []
+    end = time.monotonic() + most
+    while True:
+        now = picture(monitor)
+        if now is None:
+            return None
+        if now.size != before.size or differences(before, now, moving):
+            computer.settle_screen(monitor, max_wait=CALM)
+            return True
+        if time.monotonic() > end:
+            return None if moving else False
+        if abortable_sleep(0.05, time.sleep, time.monotonic):
+            return None
 
 
 # ------------------------------------------------------------------ the input itself
@@ -585,8 +654,9 @@ class Hands(Tool):
                 "keys": {"type": "string", "description": "For key: one key or combination, or several separated by spaces, "
                                                           "pressed in order: 'right', 'ctrl+z', 'up up left'."},
                 "text": {"type": "string", "description": "For type. A new line presses Enter."},
-                "seconds": {"type": "number", "description": "click and key: hold it down this long. drag, move: how long the "
-                                                             "way takes (default 0.35; slower for a drawing). wait, watch, follow: how long."},
+                "seconds": {"type": "number", "description": "Leave it out unless it matters. drag, move: how long the way takes "
+                                                             "(0.35 without it, which is right for nearly every line). click, key: only to hold it down that long, never for a "
+                                                             "plain click or key. wait, watch, follow: how long."},
                 "amount": {"type": "integer", "description": "For scroll: notches, positive down, negative up. Default 5."},
                 "button": {"type": "string", "enum": ["left", "right", "middle"], "description": "For drag and click."},
                 "colour": {"type": "string", "description": "For follow: the thing's colour, #rrggbb."},
@@ -614,16 +684,19 @@ class Hands(Tool):
         plan = [read_step(raw, n, screen) for n, raw in enumerate(steps, 1)]  # all are checked before the first is sent
         return self._run(ctx, plan, screen, monitor)
 
-    def _run(self, ctx: ToolContext, plan: list[Step], screen: Region, monitor: int) -> ToolResult:
+    def _run(self, ctx: ToolContext, plan: list[Step], screen: Region, monitor: int, judge: bool = True) -> ToolResult:
+        """`judge`: say whether the screen shows that it did something (alice/tools/pointed.py says it itself)."""
         from alice.modes import dry_run
         from alice.reflex.verify import needs_gate, outcome_line, unverified, verify_visual
         from alice.tools import computer
-        from alice.tools.computer import _pyautogui, _screen_signature, settle_screen
+        from alice.tools.computer import _pyautogui
 
         ctx.state["last_outcome"] = None
         planned = dry_run.active(ctx)
         acts = [s for s in plan if s.do not in ("wait", "watch", "move", "follow")]
-        before = _screen_signature(monitor) if acts and not planned and needs_gate("click") else None
+        judge = judge and bool(acts) and not planned
+        earlier = picture(monitor) if judge and needs_gate("click") else None
+        before = picture(monitor) if earlier is not None else None
         pg = _pyautogui()
         if acts and not planned:  # a mouse left in a corner before the job is no emergency stop
             computer.unpark_mouse(screen.left + screen.width // 2, screen.top + screen.height // 2)
@@ -660,14 +733,15 @@ class Hands(Tool):
                 eyes.append(jpeg)
             else:
                 images.append(jpeg)
-        elif acts:
-            settle_screen(monitor, max_wait=SETTLE)
-        if acts and before is not None:
-            after = _screen_signature(monitor)
-            outcome = (verify_visual("click", before=before, after=after) if after is not None
-                       else unverified("click", "no screen capture was available to verify it"))
+        if judge and before is not None:
+            changed = what_changed(monitor, earlier, before, REACT_KEYS if all(s.do == "key" for s in acts) else REACT)
+            outcome = (unverified("click", "something there moves by itself, so only the picture can tell") if changed is None
+                       else verify_visual("click", changed=changed))
             ctx.state["last_outcome"] = outcome
-            notes.append(outcome_line(outcome))
+            line = outcome_line(outcome)
+            notes.append(f"{NOT_SEEN} {line}" if line and changed is False else line)
+        elif acts and not seen and judge:
+            computer.settle_screen(monitor, max_wait=SETTLE)
         return ToolResult("\n".join([said, *(t for t in notes if t)]), images=images)
 
     @staticmethod
@@ -714,7 +788,8 @@ class Hands(Tool):
                 if step.do == "type":
                     self._type(ctx, stroke)
                     continue
-                with drive.driving(ctx):
+                clear = drive.clear_of_bar(stroke.points[0], stroke.points[-1]) if stroke.points and step.do != "move" else nullcontext()
+                with drive.driving(ctx), clear:
                     request.acted(ctx)
                     if not i:
                         start = time.monotonic()  # the beat counts from the first one, not from the checks before it

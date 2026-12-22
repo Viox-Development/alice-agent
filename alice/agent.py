@@ -7,6 +7,7 @@ feed the results back -> the turn ends when the model stops calling tools.
 from __future__ import annotations
 
 import functools
+import itertools
 import json
 import logging
 import os
@@ -535,6 +536,12 @@ class Agent:
         # The live model that takes this turn's steps in the chat model's place, for one turn (#1590,
         # alice/voice/one_model_bar.py). When it fails or gives the job back, the chat model goes on in the same turn.
         self.pilot: Any = None
+        # ALICE Live's chat: "ben dur diyene kadar devam et" holds until the user says stop (alice/voice/deeds.py)
+        self.keeps_on = False
+        self.lasting = ""  # those words, while they hold
+        self._lasted = ""  # those of the last such job that nobody stopped: "devam et" takes it up again
+        self._lasts_since = 0.0
+        self._idle = 0  # answers without a step since the last step
         # Done once on this thread while the turn's first model call is under way (the app sets it for one turn): the
         # window is read beside the model's choice, not after it (#1587).
         self.meanwhile: Callable[[], Any] | None = None
@@ -1195,6 +1202,8 @@ class Agent:
         final = ""
         steps = max_steps or self.step_limit()
         self.busy = True
+        self.lasting, self._idle = "", 0
+        self._keep_on(user_text)
         self._call_counts.clear()
         self._fail_counts.clear()
         self._error_streak = 0
@@ -1219,7 +1228,9 @@ class Agent:
         self._steering = not self.is_child
         tool_steps = 0  # model steps that called tools: for the hand-off note
         try:
-            for _step in range(steps):
+            for _step in itertools.count():
+                if _step >= steps and not self.lasting:
+                    break
                 if self.cancel.is_set():
                     raise Cancelled
                 if self._drain_inbox() and (checking or kasa_from):
@@ -1339,6 +1350,10 @@ class Agent:
                 if not msg.get("tool_calls"):
                     if self._drain_inbox():
                         continue  # the user said something new while the answer was being written: handle it before the turn ends
+                    more = self._not_over(msg.get("content") or "")
+                    if more:
+                        self.messages.append({"role": "user", "content": NUDGE_PREFIX + more, "_nudge": True})
+                        continue
                     if kasa_stops and self.kasa and not self.is_child:
                         back = self._kasa_stop(kasa_stops < KASA_STOPS)
                         if back:
@@ -1373,6 +1388,7 @@ class Agent:
                     self.messages.append({"role": "user", "content": nudge, "_nudge": True})
                     continue
                 self._turn_tools.update(c["function"]["name"] for c in msg["tool_calls"])
+                self._idle = 0
                 t_tools = time.monotonic()
                 if hidden:  # a hidden round's steps don't show in the chat; permission questions still do
                     shown, self.ui = self.ui, _HiddenUI(self.ui)
@@ -1407,6 +1423,7 @@ class Agent:
                                "carry on from where I was.", steps=steps)) or final
         except (KeyboardInterrupt, Cancelled, StreamCancelled):
             sink.dead = True
+            self.lasting = self._lasted = ""  # they said stop
             partial = "".join(sink.parts)
             if partial and not (self.messages[-1]["role"] == "assistant" and self.messages[-1].get("content") == partial):
                 self.messages.append({"role": "assistant", "content": partial + " [" + _("stopped") + "]"})
@@ -1476,7 +1493,11 @@ class Agent:
         self.ui.stream_end(text, "")
         calls = msg.get("tool_calls") or []
         if not calls:
-            return text
+            more = self._not_over(text)
+            if not more:
+                return text
+            self.messages.append({"role": "user", "content": NUDGE_PREFIX + more, "_nudge": True})
+            return None
         self._turn_tools.update(c["function"]["name"] for c in calls)
         started = time.monotonic()
         self._run_tools(calls)
@@ -1493,7 +1514,7 @@ class Agent:
             waiting = bool(self._inbox)
         if self.end_turn:
             return text
-        if not first.get("_close") or waiting:
+        if not first.get("_close") or waiting or self.lasting:
             return None
         from alice.reflex.instant import closing_words
 
@@ -1511,6 +1532,39 @@ class Agent:
         self.ui.stream_end(text, "")
         return text
 
+    LASTS = 3600.0  # s after the user's last word at which even a job "until I say stop" ends: they may have left
+
+    def _keep_on(self, words: str) -> None:
+        """The user's words, at the start of the turn or while it runs: do they want this to go on until they say stop?"""
+        from alice.voice import deeds
+
+        if not self.keeps_on or not words:
+            return
+        if deeds.until_stop(words):
+            self.lasting = self._lasted = words
+        elif self._lasted and not self.lasting and deeds.resumes(words):
+            self.lasting = self._lasted
+        elif not self.lasting and deeds.order(words):
+            self._lasted = ""  # another job: a later "devam et" is about this one
+        self._lasts_since = time.monotonic()
+
+    def _not_over(self, answer: str) -> str:
+        """In a job that lasts until "dur", a sentence is no end: what the model is told then ("" = the turn may end). It
+        ends when the model says twice, with no step in between, why it can't go on, or finds no step in four answers."""
+        from alice.voice import deeds
+
+        if not self.lasting or self.cancel.is_set():
+            return ""
+        if time.monotonic() - self._lasts_since > self.LASTS:
+            self.lasting = ""
+            self._halt(_("I've been going for an hour without hearing from you, so I'm pausing. Say \"continue\" and I'll go on."))
+            return ""
+        self._idle += 1
+        if self._idle > 4 or (self._idle > 1 and not deeds.goes_on(answer)):
+            self.lasting = ""
+            return ""
+        return deeds.go_on(self.lasting)
+
     def _new_sink(self) -> _Sink:
         sink = _Sink(self.ui, self.cancel)
         sink.early, sink.early_reset = self._early_start, self._early_clear
@@ -1527,6 +1581,7 @@ class Agent:
             log.info("the live model left the turn (%s); the chat model goes on", e)
         finally:
             words = pilot.take_words()
+            self._keep_on(words)
             if words:  # said while ALICE worked: before the answer to it
                 self.messages.append({"role": "user", "content": f"{STEER_HEAD}\n{words}", "_steer": True,
                                       "_display": words})
@@ -1708,7 +1763,8 @@ class Agent:
 
     def _may_hand_off(self) -> bool:
         """The main chat of the app, working on a job step by step, can move it to a background task."""
-        return (self.handoff_after > 0 and not self.is_child and self.role != "voice" and "session" in self.tools
+        return (self.handoff_after > 0 and not self.is_child and self.pilot is None and not self.lasting
+                and self.role != "voice" and "session" in self.tools
                 and self.ctx.state.get("sessions") is not None and not self.ctx.state.get("report_to")
                 and self.permissions.mode != "plan" and "session" not in self._turn_tools)
 
@@ -1753,6 +1809,7 @@ class Agent:
                     msg["_mid"], msg["_receipt"] = mid, "delivered"
                     delivered.append(mid)
                 self.messages.append(msg)
+                self._keep_on(text)
                 self._enable_groups_for(text)
         for mid in delivered:  # outside the lock: the app publishes it
             self._unread.append(mid)
@@ -1843,7 +1900,9 @@ class Agent:
         "Windows sürümü yok" (there is no Windows version) while the release page had a Setup.exe: it filled in the screen/
         tool results with its assumptions. This is not specific to one tool; it can happen in any task."""
         used = getattr(self, "_turn_tools", set())
-        if (not used or self.role == "voice" or self.permissions.mode == "plan" or self.is_child
+        # A live model has the picture after each step in front of it, and what it says is held against its steps at once
+        # (alice/voice/deeds.py). This check took seconds, with the turn still open, and the user never saw what came of it.
+        if (not used or self.role == "voice" or self.permissions.mode == "plan" or self.is_child or self.pilot is not None
                 or not self.config.agent.get("verify_claims", True) or not _CLAIM_RX.search(text)):
             return ""
         start = getattr(self, "_turn_start", 0)
@@ -2081,6 +2140,8 @@ class Agent:
             return ""
         self._error_streak = 0
         n = self._call_counts[key]
+        if self.lasting or self.pilot is not None:
+            return ""  # the same key again is what a game is made of, and a live model sees what each step did
         if n >= 3 and call["function"]["name"] not in ("todo_write",):
             return REPEAT_OK_NOTE.format(n=n)
         return ""
@@ -2456,7 +2517,7 @@ class Agent:
 
         if not outcome.IS_WIN:
             return None
-        if tool.name == "hands":  # it has waited for the screen itself, and is called again and again in a game
+        if tool.name in ("hands", "reflex"):  # it has waited for the screen itself, and is called again and again in a game
             return outcome.Watch(settled=True)
         return outcome.Watch(opening=tool.name in ("windows", "app") and args.get("action") in ("open", "launch"))
 
@@ -2528,11 +2589,13 @@ class Agent:
                 "tool": name,
                 "args": summary_args,
                 "dur": round(dur, 3),
-                "ok": not res.is_error,
+                "ok": not res.is_error,  # it ran; whether it did what it was for is in "said"
                 "len": len(res.text or "")
             }
             if res.is_error:
                 entry["err"] = (res.text or "")[:150]
+            elif name in ("reflex", "hands", "ui_act", "windows"):  # "clicked, and nothing changed" looked like a success
+                entry["said"] = " | ".join((res.text or "").splitlines())[:400]
             with open(log_file, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")
         except Exception:

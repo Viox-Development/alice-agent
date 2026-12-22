@@ -274,7 +274,7 @@ def test_her_own_bar_is_not_clicked_and_not_typed_into(desk, monkeypatch):
     from alice.tools import desktop
 
     monkeypatch.setattr(drive, "_alices_window", lambda at=None: True)
-    with pytest.raises(ToolError, match="own bar"):
+    with pytest.raises(ToolError, match="own window"):
         desk.do({"do": "click", "points": [[500, 500]]})
     front = []
     monkeypatch.setattr(observers, "user_windows", lambda windows=None: [privacy.WindowInfo("2048", "chrome.exe", None)])

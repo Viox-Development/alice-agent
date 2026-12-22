@@ -38,7 +38,7 @@ from alice.safety.gate import IRREVERSIBLE_RX
 from alice.modes import step_confirm
 from alice.modes.drive import DriveNotAllowed, JobEnded
 from alice.safety.killswitch import abortable_sleep, global_kill_switch
-from alice.reflex.perceive import (Item, Screen, changed_crops, changed_places, image_changed, image_key,
+from alice.reflex.perceive import (Item, Screen, changed_crops, changed_places, changed_regions, image_changed, image_key,
                                    moving_places, place, screen_changes, touches)
 from alice.reflex.recovery import FailureKind, RecoveryLadder, classify, stuck_report
 from alice.reflex.router import ActionRouter, DecisionCache, decision_cache
@@ -231,6 +231,9 @@ class ScreenAgent:
         self.stop_after_change = False
         # If the user explicitly asked (send the message, delete the file), irreversible buttons may be pressed.
         self.allow_irreversible = False
+        # A live model that sees the screen called: what the code can't find by its name goes back to it at once, and it
+        # points. Asking the decision engine, a planner and an adviser over the network took 7 to 38 s and often chose wrong.
+        self.rules_only = False
         # Function that asks for the next concrete step when stuck (state dict -> {"next": "...", "give_up": bool}).
         self.consult: Callable[[dict[str, Any]], dict[str, Any]] | None = None
         # Function that splits a multi-part goal into short sequential steps (goal -> step list). See _run_plan.
@@ -622,7 +625,7 @@ class ScreenAgent:
     def _plan_parts(self, goal: str) -> list[str]:
         """If the goal holds several tasks, the ordered short steps; otherwise (or if no plan could be made) an empty
         list. No plan in a game session (moves + reflection run on their own schedule) or for a reading goal."""
-        if (self.plan is None or self.track_changes or self.stop_after_change or not multi_part_goal(goal)
+        if (self.plan is None or self.rules_only or self.track_changes or self.stop_after_change or not multi_part_goal(goal)
                 or no_touch_goal(goal)):
             return []
         try:
@@ -684,7 +687,7 @@ class ScreenAgent:
         """When stuck, consult from the inside (like jev-mcp's consult): instead of spending a full main-model turn and
         starting a new reflex, ask for the next concrete step with a short prompt, do it, and continue with the real
         goal. In the general exam most of the time went into the needs_help -> main model turn -> new reflex loop."""
-        if self.consult is None:
+        if self.consult is None or self.rules_only:
             return res
         log, steps = list(res.log), res.steps
         for n in range(1, MAX_CONSULTS + 1):
@@ -729,7 +732,7 @@ class ScreenAgent:
         # translation is needed only if the rules find nothing, so it is not started.
         spec = None if (self.track_changes or self.stop_after_change or getattr(self, "_keyboard_text", "")) else parse(goal)
         self.timing = {}
-        english = (lambda: self._english(goal)) if spec is not None else self._translation(goal)
+        english = (lambda: self._english(goal)) if spec is not None or self.rules_only else self._translation(goal)
         en = goal
         keys = list(dict.fromkeys(list(KEYS) + goal_keys(goal) + [k.lower().replace(" ", "")
                                                                    for k in getattr(self, "_extra_keys", [])]))
@@ -799,6 +802,9 @@ class ScreenAgent:
                     direct = self._direct_click(spec, goal, scr, log)
                     if direct is not None:
                         return direct
+                if self.rules_only:
+                    return ReflexResult("needs_help", 0, "nothing on the screen was found by that name" if spec is not None else
+                                        "this is not one plain click on something that has a name", log, scr.title, scr.location)
                 moved_on = getattr(self.obs, "moved_on", None)
                 if callable(moved_on) and moved_on():  # read ahead, and the window has changed since: look again
                     self.last = scr = self.obs.screen(goal)
@@ -1365,7 +1371,11 @@ class ScreenAgent:
         if now is not None:
             changed = image_changed(scr.image, now, apart_from=moving)
             if not moving:
-                return changed
+                # A chosen colour in Paint gets a ring of a few pixels: counted as "nothing changed", it was clicked again and
+                # the model was told that it had failed. A mouse click also lights up what it is on, so this is only for others.
+                return changed or (item is not None and item.source.startswith("ax") and item.rect is not None
+                                   and now.size == scr.image.size and any(
+                                       touches(item.rect, [r]) for r in changed_regions(scr.image, now) or []))
             later = None if abortable_sleep(STILL_AFTER, time.sleep, time.monotonic) else self._shot()
             if later is None:
                 return changed or None

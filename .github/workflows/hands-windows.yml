@@ -7,6 +7,7 @@ on:
   pull_request:
     paths:
       - "alice/tools/hands.py"
+      - "alice/tools/pointed.py"
       - "alice/tools/computer.py"
       - "alice/reflex/play.py"
       - "alice/reflex/agent.py"
@@ -16,8 +17,10 @@ on:
       - "alice/modes/interject.py"
       - "alice/safety/killswitch.py"
       - "alice/voice/one_model*.py"
+      - "alice/voice/deeds.py"
       - "scripts/hands_check.py"
       - "scripts/skydive_check.py"
+      - "scripts/job_check.py"
       - ".github/workflows/hands-windows.yml"
   workflow_dispatch:
 
@@ -31,7 +34,7 @@ permissions:
 jobs:
   hands:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -49,6 +52,11 @@ jobs:
         env:
           PYTHONUTF8: "1"
         run: python -u scripts/skydive_check.py hands
+      - name: 2048 until "dur" and a plane in Paint, with a live model that talks instead of acting
+        if: always()
+        env:
+          PYTHONUTF8: "1"
+        run: python -u scripts/job_check.py hands
       # The pictures also go into the log, in pieces, for a reader that can fetch the log but not the artifact.
       - name: Pictures in the log
         if: always()

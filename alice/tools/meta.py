@@ -377,11 +377,12 @@ class Reflex(Tool):
     }, ["goal", "target"])
     risk = COMPUTER
 
-    def run(self, ctx: ToolContext, goal: str, target: str, url: str | None = None, title: str | None = None,
+    def run(self, ctx: ToolContext, goal: str = "", target: str = "desktop", url: str | None = None, title: str | None = None,
             inputs: dict[str, str] | None = None, notes: str = "", max_steps: int = 20, text: str = "",
             keys: list[str] | None = None, hold_seconds: float | None = None,
             press_first: list[str] | None = None, allow_irreversible: bool = False,
-            dry_run: bool = False) -> ToolResult:
+            dry_run: bool = False, at: Any = None) -> ToolResult:
+        """`at`: where a live model, which sees the screen, points (alice/tools/pointed.py). Only such a model is told of it."""
         from alice.modes import dry_run as preview
         from alice.modes.policy import guard
         from alice.tools.computer import as_bool
@@ -389,7 +390,15 @@ class Reflex(Tool):
         from alice.reflex.instant import match_instant_command, resolvable
         from alice.reflex.observers import BrowserObserver, DesktopObserver, foreground_title, look_elsewhere
         from alice.reflex.target import parse
+        from alice.tools import pointed
 
+        keys = [keys] if isinstance(keys, str) else keys
+        press_first = [press_first] if isinstance(press_first, str) else press_first
+        sees = isinstance((getattr(ctx, "state", None) or {}).get("close_looks"), list)  # a live model that is shown the screen
+        if sees and not url:
+            target = "desktop"  # the screen the user and the model look at
+        if not (goal or at or text or keys or press_first):
+            raise ToolError("goal is missing: what is to be clicked, typed or pressed")
         if target == "desktop":
             # Readiness (#1380): a missing OS permission or an excluded app fails here with its fix, not mid-task.
             from alice.safety.readiness import preflight
@@ -402,16 +411,21 @@ class Reflex(Tool):
         from alice.feature_flags import enabled
 
         # [computer_use] instant_commands = false (#1383): every goal goes through the decision loop, as before #1357.
-        plan = (match_instant_command(goal) if target == "desktop" and not (inputs or text or keys or press_first)
+        plan = (match_instant_command(goal) if target == "desktop" and not (inputs or text or keys or press_first or at)
                 and enabled("instant_commands", getattr(ctx, "config", None)) else None)
         if plan is not None and resolvable(plan):
             state = getattr(ctx, "state", None)
             mode = (state.get("execution_mode") if isinstance(state, dict) else None) or "drive"
             if as_bool(dry_run, "dry_run"):
                 mode = "dry_run"
+            # A live model tells the user "kaydırdım" on this answer alone: with the pointer over a panel that doesn't
+            # scroll, nothing had moved.
+            look = pointed.watch_for_it() if sees and mode == "drive" and plan.kind in ("scroll", "key") and "volume" not in plan.arg else None
             res_i = _run_plain(ctx, plan, title or "", goal, str(mode), allow_irreversible)
             if isinstance(res_i, ToolResult):
                 return res_i
+            if look is not None and res_i.status in ("done", "acted") and look() is False:
+                return ToolResult(res_i.report() + "\n" + pointed.NOTHING_MOVED)
             verdict = reflex_verdict({"done": "done", "acted": "acted"}.get(res_i.status, res_i.status))
             if res_i.status == "refused":
                 verdict = "RESULT: REFUSED by the execution mode; nothing was done on screen."
@@ -423,6 +437,9 @@ class Reflex(Tool):
             return ToolResult(res_i.report() + ("\n" + verdict if verdict else ""), is_error=res_i.status == "error")
         # Anything past the fast path acts on the screen through the loop: never in Guide mode (#1366).
         guard(ctx, "reflex", "run")
+        if target == "desktop" and not inputs and not as_bool(dry_run, "dry_run") \
+                and pointed.direct(goal, at, text, keys, press_first, sees):
+            return pointed.run(ctx, goal, at, text, keys, press_first, hold_seconds, title or "")
         if ctx.decider is None or ctx.router is None:
             raise ToolError("the decision engine is not configured")
         if as_bool(dry_run, "dry_run") or preview.active(ctx):
@@ -437,6 +454,7 @@ class Reflex(Tool):
         else:
             observer = _prepared(ctx, title) or DesktopObserver(ctx, title, goal, echoes=_last_user_text(ctx))
         loop = for_context(ctx, observer, allow_irreversible=allow_irreversible)
+        loop.rules_only = sees
         if target == "desktop" and not (title or "").strip():
             loop.elsewhere = lambda s, g: look_elsewhere(ctx, s, g, skip=foreground_title())
         if hold_seconds:
@@ -455,6 +473,8 @@ class Reflex(Tool):
                 clock.took("read", timing["read_ms"] / 1000)
         status = getattr(res, "status", "")
         verdict = reflex_verdict(status)
+        if sees and status in ("needs_help", "needs_choice"):
+            verdict = pointed.POINT_AT_IT if status == "needs_help" else pointed.WHICH
         kept = _keep_checkpoint(ctx, goal, res, cp)
         if kept:
             verdict += "\n" + kept
