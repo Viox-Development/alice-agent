@@ -246,7 +246,10 @@ def main(out: Path) -> int:
     win.scene("tiles")
 
     def memory() -> Iterator[Any]:
-        rows = yield [("hands", {"steps": [{"do": "click", "points": [at(110, 280)]}, {"do": "watch", "seconds": 1.6}]})]
+        start = [("hands", {"steps": [{"do": "click", "points": [at(110, 280)]}, {"do": "watch", "seconds": 1.6}]})]
+        rows = yield start
+        if "NOT RUN" in str(rows[0]["response"]):  # the window came after the picture this model was shown: it looks again
+            rows = yield start
         sheet = picture_of(rows[0])
         sheet.save(out / "tiles-as-the-model-gets-them.png")
         yield [("hands", {"steps": [{"do": "click", "points": [at(285 + 80 * (i % 5), 125 + 80 * (i // 5)) for i in lit(sheet)]}]})]

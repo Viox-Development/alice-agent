@@ -24,7 +24,7 @@ import time
 from typing import Any, Callable
 
 from alice.reflex.target import norm, parse, same_word, tokens
-from alice.tools import hands
+from alice.tools import hands, stale, typed, why
 from alice.tools.base import ToolContext, ToolError, ToolResult
 from alice.tools.hands import HOVER, LITTLE, NOT_SEEN, SEE, Step, drives, picture, places, what_changed
 
@@ -70,6 +70,9 @@ def under(x: int, y: int, up: int = 4) -> list[Under]:
         return []
     out: list[Under] = []
     try:
+        from alice import uia
+
+        uia.ready()
         from pywinauto import Desktop
 
         el = Desktop(backend="uia").from_point(x, y).element_info
@@ -183,8 +186,8 @@ def settle_on(goal: str, x: int, y: int, on: Any, screen: Edges | None = None, s
         if on(*mid) and any(r[0] and (r[0] in one.name or one.name in r[0]) for r in under(*mid)):  # it can really be seen there
             return *mid, f"'{one.name[:70]}'", True
     if is_window_chrome(named[1], named[0], goal):
-        raise ToolError(f"{NOT_DONE}: at that point is {_call(named)} of the window, not what you named. Nothing was clicked. "
-                        "Look at the newest picture and give the right point.")
+        raise why.Failed(f"{NOT_DONE}: at that point is {_call(named)} of the window, not what you named. Nothing was clicked. "
+                         "Look at the newest picture and give the right point.", why.WRONG_TARGET)
     if quoted and named[1] in CONTROLS and (named[0], norm(quoted)) not in seen:
         raise Ask((named[0], norm(quoted)), _call(named))
     return x, y, _call(named), False
@@ -301,7 +304,10 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
             return _ask(ctx, screen, px, py, *e.args)
         if not planned and (again := _unclear_again(ctx, screen, px, py)) is not None:
             return again
-        spot = (px, py)
+        spot, landed = (px, py), stale.Check(ctx, screen)
+        # A thing that has the name is the right one wherever it has gone; a bare point is only right on the picture it is from
+        if not planned and not known and place != "close_up" and (wrong := landed.landing(px, py)):
+            raise why.Failed(stale.told(wrong, 1, 1), why.WRONG_WINDOW if wrong == stale.WINDOW else why.CHANGED)
         do = "double_click" if _DOUBLE.search(said) else "right_click" if _RIGHT.search(said) else "click"
         if not planned:
             if drives(ctx):  # what lights up under the pointer is not what the click did
@@ -309,9 +315,10 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
                 time.sleep(HOVER)
             # Both from now: a button that lit up under the pointer would count as something that moves by itself
             earlier, before = picture(monitor), picture(monitor)
-        res = tool._run(ctx, [Step(do, [spot], seconds=hold_seconds, said=1)], screen, monitor, judge=False)
+        res = tool._run(ctx, [Step(do, [spot], seconds=hold_seconds, said=1)], screen, monitor, judge=False, looked=True)
         if planned or "not sent" in res.text or not res.text.startswith("done:"):
             return res  # a preview, or the user said no to this step
+        landed.did([spot])
         did.append(f"{do.replace('_', ' ')} on {here or 'the point'}")
     rest: list[Step] = [Step("key", keys=[str(k)], said=0) for k in press_first or [] if str(k).strip()]
     if text:
@@ -322,13 +329,16 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
     changed: bool | str | None = None
     if rest:
         if spot is not None:
-            time.sleep(0.12)  # the field takes the keyboard
+            typed.wait_for_field(spot)
         elif not planned:
             earlier, before = picture(monitor), picture(monitor)
-        res = tool._run(ctx, rest, screen, monitor, judge=False)
+        res = tool._run(ctx, rest, screen, monitor, judge=False, looked=spot is not None, clicked=spot)
         if planned or not res.text.startswith("done:"):
             return res
         did += [s.describe() for s in rest]
+        if text and not pressed and typed.LANDED in res.text:  # read in the field: there is nothing to wait for and to compare
+            return ToolResult("\n".join(["done: " + ", then ".join(did), f"RESULT: {typed.LANDED} {hands.expected(expect)}".rstrip()]))
+        notes += [line for line in res.text.splitlines()[1:] if line.strip()]
     changed = what_changed(monitor, earlier, before, REACT, places(screen, [Step("click", [spot])]) if spot is not None else ())
     line = "done: " + ", then ".join(did)
     if here and not known and (wanted(goal) or here.endswith(tuple(f"({role})" for role in CONTROLS))):

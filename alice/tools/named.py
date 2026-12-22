@@ -157,6 +157,9 @@ class Search:
 
 
 def _asks() -> Search:
+    from alice import uia
+
+    uia.ready()
     from pywinauto.uia_defines import IUIA
 
     from alice.hud.follow import _Windows

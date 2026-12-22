@@ -394,15 +394,21 @@ class UserTakeoverMonitor:
         return True
 
     # ------------------------------------------------------------------ events
-    def _ignored(self, injected: bool) -> bool:
-        if self.taken and not injected and not self.tag.active:
-            self.last_user_at = self.clock()  # still the user's hand: a pause waits until it rests
-        return injected or self.tag.active or not self.armed or self.taken
+    # `sure`: the system marks ALICE's own events, so one without the mark is the user's, also while she is sending. Without it a
+    # user who reached for the mouse was not noticed before a long drag or a key held for seconds was over.
+    def _hers(self, injected: bool, sure: bool = False) -> bool:
+        return injected or (self.tag.active and not sure)
 
-    def mouse(self, x: float, y: float, injected: bool = False) -> bool:
+    def _ignored(self, injected: bool, sure: bool = False) -> bool:
+        hers = self._hers(injected, sure)
+        if self.taken and not hers:
+            self.last_user_at = self.clock()  # still the user's hand: a pause waits until it rests
+        return hers or not (self.armed or self.tag.sending) or self.taken
+
+    def mouse(self, x: float, y: float, injected: bool = False, sure: bool = False) -> bool:
         """A pointer position. True when it was the user taking over."""
-        if self._ignored(injected) or self._questions:
-            if injected or self.tag.active or self._questions:
+        if self._ignored(injected, sure) or self._questions:
+            if self._hers(injected, sure) or self._questions:
                 self.anchor = (float(x), float(y))  # ALICE's own move, or the user's way to her question
             return False
         if self.anchor is None:
@@ -412,21 +418,21 @@ class UserTakeoverMonitor:
             return False  # drift, not a deliberate move
         return self._take("the mouse moved", moved=True)
 
-    def click(self, injected: bool = False, at: tuple[float, float] | None = None) -> bool:
+    def click(self, injected: bool = False, at: tuple[float, float] | None = None, sure: bool = False) -> bool:
         if self._pressed(at or self.anchor, injected):
             return False
-        return self._press("a mouse button was pressed", injected, at or self.anchor)
+        return self._press("a mouse button was pressed", injected, at or self.anchor, sure)
 
-    def key(self, name: str = "", injected: bool = False) -> bool:
+    def key(self, name: str = "", injected: bool = False, sure: bool = False) -> bool:
         if name and name in self.talk_keys:
             return False
         if self._pressed(None, injected):
             return False
-        return self._press(f"a key was pressed{f' ({name})' if name else ''}", injected)
+        return self._press(f"a key was pressed{f' ({name})' if name else ''}", injected, sure=sure)
 
-    def _press(self, why: str, injected: bool, at: tuple[float, float] | None = None) -> bool:
-        if self._ignored(injected):
-            if self.taken and not injected and not self.tag.active:
+    def _press(self, why: str, injected: bool, at: tuple[float, float] | None = None, sure: bool = False) -> bool:
+        if self._ignored(injected, sure):
+            if self.taken and not self._hers(injected, sure):
                 self.moved_only = False
             return False
         return self._take(why, to_alice=self.own_window(at) is True)
@@ -458,15 +464,18 @@ class UserTakeoverMonitor:
             # pynput >= 1.8 passes the OS's "injected" flag as the last argument where the platform has one.
             return bool(args) and type(args[-1]) is bool and args[-1]
 
+        def sure(args: tuple[Any, ...]) -> bool:
+            return sys.platform == "win32" and bool(args) and type(args[-1]) is bool
+
         def on_move(x: Any, y: Any, *rest: Any) -> None:
-            self.mouse(float(x), float(y), injected(rest))
+            self.mouse(float(x), float(y), injected(rest), sure(rest))
 
         def on_click(x: Any, y: Any, button: Any, pressed: Any, *rest: Any) -> None:
             if pressed:
-                self.click(injected(rest), (float(x), float(y)))
+                self.click(injected(rest), (float(x), float(y)), sure(rest))
 
         def on_press(key: Any, *rest: Any) -> None:
-            self.key(str(getattr(key, "name", "") or getattr(key, "char", "") or ""), injected(rest))
+            self.key(str(getattr(key, "name", "") or getattr(key, "char", "") or ""), injected(rest), sure(rest))
 
         try:
             ms = mouse.Listener(on_move=on_move, on_click=on_click)

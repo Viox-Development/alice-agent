@@ -270,7 +270,8 @@ class Artist:
 
     # -------------------------------------------------------------- input
     def send(self, *steps: Step) -> None:
-        res = self.hands._run(self.ctx, list(steps), self.screen, self.monitor, judge=False)
+        res = self.hands._run(self.ctx, list(steps), self.screen, self.monitor, judge=False,
+                              looked=bool(self.lines or self.holding))  # it finds the canvas and the colours itself, and looks at each line
         if not res.text.startswith("done:"):
             raise ToolError(res.text)
 

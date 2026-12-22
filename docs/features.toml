@@ -65,7 +65,7 @@ id = "computer"
 name = "Computer control"
 area = "Core"
 summary = "Screenshots, mouse and keyboard, clipboard, app windows and UI Automation; drags, plays and taps a beat at the points it sees, many steps in one call; draws whole pictures and writes by hand in any app with a canvas."
-code = ["alice/tools/computer.py", "alice/tools/hands.py", "alice/tools/sketch.py", "alice/tools/penplan.py", "alice/tools/lettering.py", "alice/tools/svg.py", "alice/tools/pointed.py", "alice/tools/desktop.py", "alice/computer_agent.py"]
+code = ["alice/tools/computer.py", "alice/tools/hands.py", "alice/tools/mouse.py", "alice/tools/held.py", "alice/tools/until.py", "alice/tools/stale.py", "alice/tools/typed.py", "alice/tools/why.py", "alice/tools/sketch.py", "alice/tools/penplan.py", "alice/tools/lettering.py", "alice/tools/svg.py", "alice/tools/pointed.py", "alice/tools/desktop.py", "alice/computer_agent.py"]
 extra = "computer"
 docs = ["README.md#using-it"]
 
