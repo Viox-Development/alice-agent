@@ -225,11 +225,11 @@ def test_both_failing_is_a_failed_turn_and_no_model_is_asked_twice():
 def test_a_first_model_that_breaks_off_mid_answer_goes_on_down_the_chain():
     class Breaks(Model):
         def chat_stream(self, model, messages, on_delta, **kw):
-            time.sleep(0.02)
             on_delta("half")
             raise ProviderError("network", "dropped")
 
-    res, sink = _ask(_router("fast", Breaks("groq"), Model("nvidia", says="whole")))
+    # It begins long before a second model would be asked, also on a machine that takes its time.
+    res, sink = _ask(_router("fast", Breaks("groq"), Model("nvidia", says="whole"), after=5))
     assert res.text == "whole" and sink.text == ["whole"] and res.raced == ""
 
 

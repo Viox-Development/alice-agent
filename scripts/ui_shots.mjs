@@ -478,6 +478,7 @@ async function desktopAccountUpload() {
 }
 // ALICE Live (#1538): the computer-control bar in its own window, over a stand-in desktop, light and dark. Each state is
 // drawn through the page's own event handlers (window.LIVE), as the event stream would draw it.
+const LONG_ANSWER = "Here is what is on your calendar tomorrow:\n\n* **09:30** Stand-up with the team\n* **11:00** Dentist, Tunalı Hilmi Caddesi\n* **14:00** Call with Selin about the budget\n* **16:30** Pick up the package\n\nThe dentist and the call are an hour apart from each other, so you have time for lunch in between. Shall I set a reminder for the package?";
 const LIVE_SCENES = {
   idle: [],
   menu: [["menu"]],
@@ -512,17 +513,14 @@ const LIVE_SCENES = {
   privacy: [["privacy"]],
   privacyone: [["privacy", "one"]],
   ear: [["ear"]],
+  hearing: [["ear"], ["hearing", "merhaba, alışveriş listesini"]],
   earacting: [["ear"], ["user"], ["busy", true], ["tool", "t1", "Clicked the second video"]],
-  // #1561: the conversation, alone and over a turn that is working
-  history: [["hist"]],
-  "history-working": [["hist", 2, "open YouTube and find the OpenAI GPT Astra video"], ["user"], ["busy", true], ["tool", "t1", "Opened YouTube"], ["end", "t1"],
-    ["tool", "t2", "Searching for \"OpenAI GPT Astra\""]],
+  // the answer is long; the microphone gives nothing; a job ended with an error; ALICE herself is gone
+  long: [["user"], ["busy", true], ["reply", LONG_ANSWER], ["busy", false]],
+  micnote: [["micnote"]],
+  error: [["user"], ["busy", true], ["error", "Gemini Live couldn't be reached: the connection was refused"], ["busy", false]],
+  gone: [["gone"]],
 };
-const LIVE_HISTORY = [
-  { you: "open Spotify and play my liked songs", alice: "Spotify is open and **Liked Songs** is playing.", steps: 2 },
-  { you: "turn the volume down a bit", alice: "Done, the volume is at 30%.", steps: 1 },
-  { you: "what's the weather tomorrow?", alice: "Tomorrow in Ankara: 4°C, cloudy, light snow in the evening.", steps: 1 },
-];
 async function liveShots() {
   const ctx = await browser.newContext({ viewport: { width: 640, height: 460 }, deviceScaleFactor: 1.5, reducedMotion: "reduce", bypassCSP: true });
   const page = await ctx.newPage();
@@ -545,14 +543,14 @@ async function liveShots() {
     const tag = lang === "en" ? theme : `${lang}-${theme}`;
     for (const [name, steps] of Object.entries(LIVE_SCENES)) {
       try {
-        await page.evaluate(([th, steps, hist]) => {
+        await page.evaluate(([th, steps]) => {
           // a stand-in desktop behind the transparent window: a wallpaper and a window, to see the bar over them
           document.documentElement.style.background = th === "dark"
             ? "radial-gradient(60% 80% at 20% 10%, #3b4a6b, transparent), linear-gradient(160deg, #1c2233, #2d2238 60%, #3a2b26)"
             : "radial-gradient(60% 80% at 20% 10%, #b9cdf0, transparent), linear-gradient(160deg, #d9e4f5, #ecd9e6 60%, #f4e1cf)";
           const { handlers: h, live: L, draw } = window.LIVE;
           Object.assign(L, { mode: "drive", phase: "idle", busy: false, taken: false, paused: false, steps: [], reply: "", replyErr: false,
-            ask: null, choice: null, plan: null, cardHidden: false, listening: false, ear: false, histOpen: false, history: [], confirmEach: false, privacyOpen: false, privacy: null, attached: null, commands: null, partial: "",
+            ask: null, choice: null, plan: null, cardHidden: false, listening: false, ear: false, gone: false, note: "", micNote: null, one: true, oneKey: true, hears: { state: "", said: "" }, confirmEach: false, privacyOpen: false, privacy: null, attached: null, commands: null, partial: "",
             allowed: { drive: true, guide: true, dry_run: true, background: true } });
           document.getElementById("menu").hidden = true;
           document.documentElement.style.removeProperty("--lv-level");
@@ -597,16 +595,16 @@ async function liveShots() {
             else if (k === "paused") { L.taken = true; L.paused = true; L.phase = "taken"; }
             else if (k === "plan") h.tool_end({ id: "t1", name: "reflex", card: { kind: "next_step", recap: "Preview, nothing was done:\n" + a.split("\n").map((l, i) => `${i + 1}. ${l}`).join("\n"), options: ["Run live", "Cancel"] } });
             else if (k === "reply") h.stream_end({ text: a });
-            else if (k === "hist") {  // the conversation so far; b: what is being asked now (the card's own turn)
-              L.histOpen = true;
-              L.history = hist.slice(0, a || hist.length).concat(b ? [{ you: b, alice: "", steps: 0 }] : []);
-            }
+            else if (k === "hearing") L.hears = { state: "hearing", said: a };
+            else if (k === "error") h.info({ level: "err", text: a });
+            else if (k === "gone") L.gone = true;
+            else if (k === "micnote") L.micNote = { title: "No sound from Microphone (Realtek(R) Audio)", text: "Check that it isn't muted and that it is the input chosen in Windows' sound settings." };
             else if (k === "ear") { L.ear = L.listening = true; L.phase = "listening"; }
             else if (k === "listen") { L.listening = true; L.phase = "listening"; document.getElementById("live").style.setProperty("--lv-level", "0.6"); }
             draw();
           }
           draw();
-        }, [theme, steps, LIVE_HISTORY]);
+        }, [theme, steps]);
         await page.waitForTimeout(350);
         await page.screenshot({ path: join(out, `live-${tag}-${name}.jpg`), type: "jpeg", quality: 82 });
       } catch (e) { errors.push(`live ${tag} ${name}: ${e.message}`); }

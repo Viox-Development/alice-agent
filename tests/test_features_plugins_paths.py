@@ -100,9 +100,11 @@ def test_start_with_nothing_picked_is_refused():
     assert features.Installer(runner=lambda c, s: 0).start(["nope"]) == {"ok": False, "error": "no feature picked"}
 
 
-def test_a_second_start_while_installing_is_refused():
+def test_a_second_start_while_installing_is_refused(monkeypatch):
+    # With the packages there already, the first start has nothing to install and is over before the second (#1676).
+    monkeypatch.setattr(features, "installed", lambda f: False)
     gate = threading.Event()
-    inst = features.Installer(runner=lambda c, s: gate.wait(5) and 0)
+    inst = features.Installer(runner=lambda c, s: gate.wait(60) and 0)
     try:
         assert inst.start(["computer"])["ok"]
         assert inst.start(["voice"]) == {"ok": False, "error": "an install is already running"}

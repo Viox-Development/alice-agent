@@ -31,6 +31,71 @@ socketserver.BaseServer.serve_forever = _serve_forever_quick_stop  # type: ignor
 from alice.config import Config, default_config_dict  # noqa: E402
 from alice.providers.openai_compat import ChatResult, ProviderError, normalize_message  # noqa: E402
 
+# A test that replaces a function of the standard library (time.sleep, os.replace, subprocess.run) replaces it for the whole
+# process, and threads that an earlier test left behind (daemons; some wait for minutes) got the fake too: their sleeps
+# stood in the test's list, their looks at the clock moved it on, their saved file was the one that had to fail, and the
+# test failed now and then on a busy machine (#1682). Those threads keep the real function.
+import functools  # noqa: E402
+import inspect  # noqa: E402
+import sys  # noqa: E402
+import threading  # noqa: E402
+import types  # noqa: E402
+
+_left_behind: set[threading.Thread] = set()
+_real_setattr = pytest.MonkeyPatch.setattr
+_FUNCTIONS = (types.FunctionType, types.MethodType, types.BuiltinFunctionType, functools.partial)
+
+
+def _of_the_standard_library(owner: Any) -> bool:
+    name = owner.__name__ if inspect.ismodule(owner) else owner.__module__ if inspect.isclass(owner) else ""
+    return name.partition(".")[0] in sys.stdlib_module_names
+
+
+def _for_this_test_only(real: Callable[..., Any], fake: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(fake)
+    def call(*a: Any, **kw: Any) -> Any:
+        return (real if threading.current_thread() in _left_behind else fake)(*a, **kw)
+
+    call.replaces = real  # type: ignore[attr-defined]
+    return call
+
+
+def _setattr(self, *a, **kw):
+    before = len(self._setattr)
+    _real_setattr(self, *a, **kw)
+    if len(self._setattr) == before:
+        return
+    owner, name, old = self._setattr[-1]
+    fake = inspect.getattr_static(owner, name, None)
+    kinds = types.FunctionType if inspect.isclass(owner) else _FUNCTIONS  # in a class anything else has no self to pass on
+    if (_of_the_standard_library(owner) and isinstance(fake, kinds) and isinstance(old, (*_FUNCTIONS, type))
+            and not hasattr(fake, "replaces") and not inspect.iscoroutinefunction(fake)
+            and getattr(fake, "__globals__", None) is not globals()):  # this file's own guards hold for every thread
+        setattr(owner, name, _for_this_test_only(getattr(old, "replaces", old), fake))
+
+
+pytest.MonkeyPatch.setattr = _setattr  # type: ignore[method-assign]
+
+
+@pytest.fixture(autouse=True)
+def threads_left_behind():
+    """Which threads are not this test's own."""
+    _left_behind.clear()
+    _left_behind.update(t for t in threading.enumerate() if t is not threading.current_thread())
+    yield
+
+
+@pytest.fixture(autouse=True)
+def nothing_left_said():
+    """What one test has ALICE say beside the pointer is over with it: the next "stop" would take words off the screen
+    that nobody said (#1682)."""
+    from alice.hud.companion import ALICE
+
+    yield
+    with ALICE._wake:
+        ALICE._next, ALICE._words, ALICE._open, ALICE._said = None, False, False, ""
+
+
 # A hung test must fail with its name instead of holding the CI job until it is cancelled (#966: py3.13 sat at 98%
 # for 16 minutes, and faulthandler's dump stopped at 100 threads, before the test's own thread). After HANG_LIMIT
 # seconds the watchdog prints the test's id and the stack of the thread running it, then ends the worker: xdist then
@@ -185,6 +250,18 @@ def no_real_hud(monkeypatch):
 
     monkeypatch.setattr(ondemand, "HUD", ondemand.OnDemandHud(listen=lambda port: client.active, make=no_hud,
                                                               unsupported=lambda: "tests open no HUD", watch=False))
+
+
+@pytest.fixture(autouse=True)
+def no_marks_left(monkeypatch):
+    """What one test draws is not looked after in the next: the follower's own thread would go on taking pictures of the
+    screen there, for as long as the marks live (#1679). In a test it sees no desktop at all."""
+    from alice.hud.companion import ALICE
+    from alice.hud.follow import Eyes
+
+    monkeypatch.setattr(ALICE.follower, "eyes", Eyes())
+    yield
+    ALICE.follower.forget()
 
 
 @pytest.fixture(autouse=True)

@@ -19,7 +19,7 @@ Feature: [Agent and tools](../FEATURES.md#agent-and-tools)
 
 ```toml
 [agent]
-advisor = ""                             # advisor model (advisor tool): e.g. "cliproxy:claude-opus-5-5"; empty = off
+advisor = ""                             # advisor model (advisor tool): e.g. "cliproxy:claude-opus-5-6"; empty = off
 suggestions = true                       # 1-2 suggestion buttons for the next message when a turn ends
 turn_token_budget = 0                    # tokens a turn may spend (input without cache + output); 0 = unlimited
 # sub_turn_token_budget = 200000         # separate limit for subagents (otherwise the one above applies)
@@ -871,12 +871,14 @@ Feature: [Models, router and providers](../FEATURES.md#models-router-and-provide
 # ALICE Live starts on "light" without waiting for Jev; strong work changes over as soon as Jev says so (#1583).
 [routing]
 enabled = true
-strong = ["cliproxy:claude-opus-5-5", "chatgpt:gpt-5.6-terra"]
+# A name without a version ("claude-opus") is the newest of that family your account offers; "claude-opus-5-5" stays
+# on that one.
+strong = ["cliproxy:claude-opus", "chatgpt:gpt-terra"]
 light = []
 # Route voice conversation's think too? In voice speed comes first: only heavy work (strong) goes to voice_strong,
 # the rest continues in the order of [voice] live_think_models.
 voice = true
-voice_strong = ["cliproxy:claude-sonnet-5-5"]
+voice_strong = ["cliproxy:claude-sonnet"]
 # Seconds a light turn (route-light, fast, voice, live-think) waits for a model's first answer before moving to the
 # next model in its chain. The usual limit (30 s, longer for long prompts) let one slow free model hold a one-word
 # Live question for 41 s. The last model of a chain keeps the usual limit, so a slow chain still answers, and a

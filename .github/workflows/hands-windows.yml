@@ -8,6 +8,7 @@ on:
     paths:
       - "alice/tools/hands.py"
       - "alice/tools/computer.py"
+      - "alice/reflex/play.py"
       - "alice/modes/drive.py"
       - "alice/safety/killswitch.py"
       - "scripts/hands_check.py"

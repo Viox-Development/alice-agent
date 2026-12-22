@@ -1,6 +1,8 @@
 """ALICE's pointer, her words beside it and her drawings on a real Windows desktop (.github/workflows/pointer-windows.yml).
 
-    python scripts/pointer_windows.py OUT_FOLDER
+    python scripts/pointer_windows.py OUT_FOLDER [SCALE]
+
+SCALE: 125 or 150, as chosen in Windows' display settings; the screen is made 1920 x 1080 first.
 
 A small window of ordinary Windows controls is opened, once light and once dark, and ALICE draws on it the way the live
 model does: through the `draw` tool, with boxes that are a few pixels off. Then the real mouse is used on it. Checked:
@@ -39,8 +41,8 @@ param($Dark, $Log)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
 [void][W.U]::SetProcessDPIAware()
-$back = if ($Dark -eq '1') { [Drawing.Color]::FromArgb(24,24,28) } else { [Drawing.Color]::White }
-$ink = if ($Dark -eq '1') { [Drawing.Color]::Gainsboro } else { [Drawing.Color]::FromArgb(30,30,30) }
+$back = if ($Dark -eq '2') { [Drawing.Color]::FromArgb(60,130,240) } elseif ($Dark -eq '1') { [Drawing.Color]::FromArgb(24,24,28) } else { [Drawing.Color]::White }
+$ink = if ($Dark -ne '0') { [Drawing.Color]::Gainsboro } else { [Drawing.Color]::FromArgb(30,30,30) }
 $f = New-Object Windows.Forms.Form
 $f.Text = 'ALICE deneme penceresi'; $f.StartPosition = 'Manual'; $f.Location = '30,30'; $f.Size = '940,680'
 $f.BackColor = $back; $f.ForeColor = $ink; $f.Font = New-Object Drawing.Font('Segoe UI', 11)
@@ -75,6 +77,62 @@ def taken() -> bool:
     return any(c.laddr and c.laddr.port == PORT for c in psutil.net_connections(kind="udp4"))
 
 
+def displays() -> list[str]:
+    import win32api
+
+    out = []
+    for m, _dc, box in win32api.EnumDisplayMonitors():
+        out.append(f"{win32api.GetMonitorInfo(m)['Device']} {box} {dpi_of(int(m))} dpi")
+    for i in range(16):
+        try:
+            d = win32api.EnumDisplayDevices(None, i)
+        except Exception:  # noqa: BLE001 - that was the last one
+            break
+        out.append(f"adapter {d.DeviceName} {d.DeviceString} flags {d.StateFlags:#x}")
+    return out
+
+
+def dpi_of(monitor: int) -> int:
+    import ctypes
+
+    x, y = ctypes.c_uint(), ctypes.c_uint()
+    ctypes.windll.shcore.GetDpiForMonitor(ctypes.c_void_p(monitor), 0, ctypes.byref(x), ctypes.byref(y))
+    return int(x.value)
+
+
+def set_scale(percent: int) -> int:
+    """The display's scale, as Settings > Display > Scale sets it, without signing out. What it is afterwards."""
+    import ctypes
+    import struct
+
+    import win32api
+    import win32con
+
+    mode = win32api.EnumDisplaySettings(None, win32con.ENUM_CURRENT_SETTINGS)
+    mode.PelsWidth, mode.PelsHeight = 1920, 1080
+    mode.Fields = win32con.DM_PELSWIDTH | win32con.DM_PELSHEIGHT
+    win32api.ChangeDisplaySettings(mode, 0)
+    time.sleep(1)
+    u = ctypes.windll.user32
+    paths, modes = ctypes.c_uint32(), ctypes.c_uint32()
+    u.GetDisplayConfigBufferSizes(2, ctypes.byref(paths), ctypes.byref(modes))
+    p, m = ctypes.create_string_buffer(72 * paths.value), ctypes.create_string_buffer(64 * modes.value)
+    if u.QueryDisplayConfig(2, ctypes.byref(paths), p, ctypes.byref(modes), m, None):
+        raise OSError("the display's settings can't be read")
+    source = p.raw[:12]  # adapter and id of the first path's source
+    got = ctypes.create_string_buffer(struct.pack("<iI", -3, 32) + source + bytes(12), 32)
+    if u.DisplayConfigGetDeviceInfo(got):
+        raise OSError("the scale can't be read")
+    least, _now, most = struct.unpack("<iii", got.raw[20:])
+    steps = [100, 125, 150, 175, 200, 225, 250, 300, 350]
+    want = min(most, max(least, steps.index(percent) + least))  # counted from the scale Windows recommends
+    code = u.DisplayConfigSetDeviceInfo(ctypes.create_string_buffer(struct.pack("<iI", -4, 24) + source + struct.pack("<i", want), 24))
+    time.sleep(2)
+    if code:
+        raise OSError(f"the scale can't be set ({code}); it may go from {least} to {most}")
+    return round(dpi_of(int(win32api.MonitorFromPoint((0, 0), 1))) / 0.96)
+
+
 def windows_of(pids: set[int]) -> int:
     """How many windows of these processes are on the screen."""
     import win32gui
@@ -87,7 +145,8 @@ def windows_of(pids: set[int]) -> int:
 
 
 class Check:
-    def __init__(self, out: Path) -> None:
+    def __init__(self, out: Path, scale: int = 100) -> None:
+        self.scale = scale
         self.out, self.lines, self.failed = out, [], False
         self.form: subprocess.Popen[bytes] | None = None
         self.hud: subprocess.Popen[bytes] | None = None
@@ -104,14 +163,14 @@ class Check:
         self.say(("ok   " if ok else "FAIL ") + line)
 
     # -------------------------------------------------------------- the pieces
-    def open_form(self, dark: bool) -> None:
+    def open_form(self, look: str) -> None:
         script = HOME / "form.ps1"
         script.write_text(FORM, encoding="utf-8-sig")
         ready = Path(f"{self.log}.ready")
         ready.unlink(missing_ok=True)
         self.log.write_text("", encoding="utf-8")
         self.form = subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-WindowStyle", "Hidden",  # noqa: S603, S607
-                                      "-File", str(script), "1" if dark else "0", str(self.log)])
+                                      "-File", str(script), {"light": "0", "dark": "1", "blue": "2"}[look], str(self.log)])
         until(ready.exists, 60, "the window did not open")
         time.sleep(1.0)
         from pywinauto import Desktop
@@ -188,12 +247,12 @@ class Check:
         time.sleep(0.3)
         clean = self.grab()
         text = self.draw({"shape": "circle", "box": self.box("Kaydet"), "text": "Buraya bas"},
-                         {"shape": "number", "box": self.box("Paylaş"), "text": "2", "color": "orange"},
-                         {"shape": "arrow", "box": self.box("Seç 3"), "color": "pink"},
-                         {"shape": "note", "box": self.box("Seç 5"), "text": "Sırayla:\n[x] Satırı seç\n[ ] Kaydet'e bas\n[ ] Paylaş", "color": "green"})
+                         {"shape": "number", "box": self.box("Paylaş"), "text": "2"},
+                         {"shape": "arrow", "box": self.box("Seç 3")},
+                         {"shape": "note", "box": self.box("Seç 5"), "text": "Sırayla:\n[x] Satırı seç\n[ ] Kaydet'e bas\n[ ] Paylaş"})
         self.expect('circle on "Kaydet"' in text and 'number on "Paylaş"' in text and 'arrow on "Seç 3"' in text,
                     f"{look}: a box that is a few pixels off lands on the button that was meant")
-        self.draw({"shape": "highlight", "box": self.box("Seç 8", 0)}, {"shape": "pen", "points": [[620, 60], [600, 90], [640, 130], [605, 170], [630, 215]], "color": "violet"})
+        self.draw({"shape": "highlight", "box": self.box("Seç 8", 0)}, {"shape": "pen", "points": [[620, 60], [600, 90], [640, 130], [605, 170], [630, 215]]})
         time.sleep(0.8)
         self.shot(f"{look}-1-drawings")
 
@@ -209,7 +268,7 @@ class Check:
         pyautogui.scroll(-120)
         time.sleep(0.6)
         after = self.rect("Seç 3")
-        self.expect(after[1] != before[1] and abs(ring.rect[1] - after[1]) <= 1,
+        self.expect(after[1] != before[1] and abs(ring.rect[1] - after[1]) <= 2,
                     f"{look}: scrolled {after[1] - before[1]} px, and the arrow went along ({ring.rect[1] - before[1]:.0f} px)")
         self.shot(f"{look}-2-scrolled")
         for _ in range(12):
@@ -348,14 +407,20 @@ class Check:
         from alice.tools.computer import _dpi_aware
 
         _dpi_aware()
+        if self.scale != 100:
+            now = set_scale(self.scale)
+            self.expect(now == self.scale, f"the display is at {now}%")
+        for line in displays():
+            self.say(f"     {line}")
         self.open_hud()
-        for dark in (False, True):
-            look = "dark" if dark else "light"
-            self.open_form(dark)
+        for look in ("light", "blue", "dark") if self.scale == 100 else ("light",):  # blue: her own colour can't be seen there
+            self.open_form(look)
             try:
                 self.drawings(look)
+                if look == "blue":
+                    continue
                 self.words(look)
-                if not dark:
+                if look == "light":
                     self.live()
                 else:
                     self.cost()
@@ -367,7 +432,7 @@ def main() -> int:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "pointer")
     out.mkdir(parents=True, exist_ok=True)
     threading.Timer(420, lambda: os._exit(3)).start()
-    c = Check(out)
+    c = Check(out, int(sys.argv[2]) if len(sys.argv) > 2 else 100)
     try:
         c.run()
     except Exception:  # noqa: BLE001

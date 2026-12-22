@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import math
 import re
+import sys
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
@@ -93,9 +94,35 @@ WAVE_SPEED = 7.0                            # waveform phase / sec
 PRIORITY = {"critical": 0, "warn": 1, "info": 2}
 
 
-def scale_for(screen_h: int) -> float:
-    """1 at 1080p; 1.33 at 1440p; 2 at 4K."""
-    return max(1.0, min(2.0, screen_h / 1080))
+def display_scale() -> float:
+    """The size chosen in Windows' display settings for the main monitor: 1.5 at 150%. 1 where it can't be asked."""
+    if sys.platform != "win32":
+        return 1.0
+    try:
+        import ctypes
+
+        x, y = ctypes.c_uint(), ctypes.c_uint()
+        main = ctypes.windll.user32.MonitorFromWindow
+        main.restype = ctypes.c_void_p
+        if ctypes.windll.shcore.GetDpiForMonitor(ctypes.c_void_p(main(None, 1)), 0, ctypes.byref(x), ctypes.byref(y)):
+            return 1.0
+        return max(1.0, x.value / 96)
+    except Exception:  # noqa: BLE001 - an older Windows, or a test that only says it is one
+        return 1.0
+
+
+_chosen = 1.0  # display_scale() of the HUD's own process, asked once when it opens
+
+
+def use_display_scale() -> None:
+    global _chosen
+    _chosen = display_scale()
+
+
+def scale_for(screen_h: int, chosen: float | None = None) -> float:
+    """1 at 1080p; 1.33 at 1440p; 2 at 4K. A laptop at 150% has everything drawn 1.5 times as large, and so are ALICE's
+    words, or they would be the smallest on the screen."""
+    return max(1.0, min(2.0, max(screen_h / 1080, _chosen if chosen is None else chosen)))
 
 
 # ------------------------------------------------------------------ text
@@ -963,10 +990,12 @@ def render(sp: Sprite, sh: int, alpha: float = 1.0, grow: float = 1.0, pulse: fl
     sev = sp.item.data.get("severity", "info")
     rgb = GLOW.get(sev, GLOW["info"]) if sp.item.kind == "edge" else BLUE  # edge light is vivid; the ring is brand blue
     if sp.item.kind == "box" and sp.item.data.get("tint"):
-        rgb = tint_rgb(sp.item.data.get("tint"))  # Guide's drawings in ALICE Live's Guide tint (#1538)
+        rgb = ink.ink_of(sp.item)  # Guide's drawings in ALICE Live's Guide tint (#1538)
     if sp.item.kind == "tag":  # Guide's label beside a shape, on the background chosen for it (#1572)
         lines, w, h, ek = _tag_layout(sp.item.data, k)
         bg = label_style(sp.item.data)[1]
+        if bg == "glass" and sp.item.data.get("top") is False:  # one of her own marks: the surface her words stand on
+            bg = "light"
         m = round(MARGIN * k)
         img.alpha_composite(_glass(w, h, round(min(12 * ek, h / 2)), False, 0.0, k, None, bg))
         dr = ImageDraw.Draw(img)
