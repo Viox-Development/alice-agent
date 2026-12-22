@@ -487,7 +487,7 @@ function over() {  // the last request is done with
    window can't be see-through (`soft`), it is cut to the shape of the page instead, and what opens is simply there.
    Heights go in fours: at 125, 150 and 175 % those are whole pixels, and the bar doesn't move by one. */
 const PAD = 8, BAR = 56, OPEN_MS = 180;
-let fitTimer = 0, tall = 0, moving = null, soft = false;  // tall: the height of what is open, as it is on the screen now
+let fitTimer = 0, tall = 0, moving = null, soft = false, last = null;  // tall: the height of what is open, as it is on the screen now
 function fitWindow() {
   cancelAnimationFrame(fitTimer);
   fitTimer = requestAnimationFrame(() => { settle(); });
@@ -500,6 +500,10 @@ async function settle() {
   const want = up ? up.scrollHeight : 0, need = Math.ceil((PAD + BAR + want + PAD) / 4) * 4, slide = soft && tall !== want && !still();
   const hold = (h) => { topBox.style.height = h === null ? "" : h + "px"; topBox.classList.toggle("is-moving", h !== null); };
   hold(slide ? tall : null);
+  if (up) last = up;
+  // it goes back into the bar with what is on it, not as an empty box
+  const leave = (n) => { for (const one of [menu, card]) one.classList.toggle("is-leaving", one === n); };
+  leave(slide && !up ? last : null);
   try {
     // which way it opens is known before the window grows, so that the bar never jumps to the other end of it
     if (!tall && want && api && api.side) root.dataset.down = String((await api.side(need)) === "down");
@@ -519,7 +523,7 @@ async function settle() {
     tall = want;
     if (!mine.gone) { more(); shapeWindow(); }
   } finally {
-    if (moving === mine) { moving = null; hold(null); }
+    if (moving === mine) { moving = null; hold(null); leave(null); }
   }
 }
 // more of it is further down

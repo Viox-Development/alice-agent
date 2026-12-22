@@ -171,10 +171,12 @@ def test_the_menu_grows_out_of_the_bar_and_goes_back_into_it(tmp_path):
     got = page(tmp_path, WINDOW + """
       $.mode.click(); await wait(100); const half = did.slice(); await wait(300);
       const open = [$.shell.dataset.open, $.top.style.height]; did.length = 0;
+      const leaves = []; $.menu.classList.toggle = (name, on) => { if (name === "is-leaving") leaves.push(on); };
       $.mode.click(); await wait(100); const closing = did.slice(); await wait(300);
-      out({ half, open, closing, closed: did, end: [$.shell.dataset.open, $.top.style.height, win.innerHeight] });""")
+      out({ half, open, closing, closed: did, leaves: [leaves[0], leaves[leaves.length - 1]], end: [$.shell.dataset.open, $.top.style.height, win.innerHeight] });""")
     assert got == {"half": [["window", 592, "0px"], ["slide", "0px", "518px"]], "open": ["true", ""],
                    "closing": [["slide", "518px", "0px"]], "closed": [["slide", "518px", "0px"], ["window", 72, ""]],
+                   "leaves": [True, False],  # seen until it is back in the bar
                    "end": ["false", "", 72]}
 
 
