@@ -257,22 +257,23 @@ def test_steps_are_recorded_bounded_and_counted(tmp_path):
 
 
 def test_serialisation_overhead_is_under_two_ms(tmp_path):
-    tracker = SixClocksTracker("reflex", "overhead", trace_dir=tmp_path / "t", cold_start=True,
-                               measure_resources=False)
-    rounds = 50
-    t0 = time.perf_counter()
-    for i in range(rounds):
-        tracker.add_step(i, ms=1.5, action="click", done=0.5)
-    t1 = time.perf_counter()
-    row = tracker.finalize(status="verified")
-    t2 = time.perf_counter()
+    """The best of five: what it costs, not what else a busy machine did meanwhile (one append took 153 ms once)."""
+    rounds, step_ms, end_ms = 50, [], []
+    for n in range(5):
+        tracker = SixClocksTracker("reflex", f"overhead{n}", trace_dir=tmp_path / "t", cold_start=True,
+                                   measure_resources=False)
+        t0 = time.perf_counter()
+        for i in range(rounds):
+            tracker.add_step(i, ms=1.5, action="click", done=0.5)
+        t1 = time.perf_counter()
+        json.dumps(tracker.finalize(status="verified"))  # includes the JSONL append
+        step_ms.append((t1 - t0) / rounds * 1000)
+        end_ms.append((time.perf_counter() - t1) * 1000)
 
-    per_step_ms = (t1 - t0) / rounds * 1000
-    assert per_step_ms < 2.0, f"add_step took {per_step_ms:.3f} ms"
-    assert (t2 - t1) * 1000 < 100.0  # finalize includes the JSONL append
-    json.dumps(row)
+    assert min(step_ms) < 2.0, f"add_step took {min(step_ms):.3f} ms"
+    assert min(end_ms) < 100.0
     path = tmp_path / "t" / "six_clocks.jsonl"
-    assert len(path.read_text(encoding="utf-8").splitlines()) == 1
+    assert len(path.read_text(encoding="utf-8").splitlines()) == 5
 
 
 def test_out_of_order_stages_are_raised_to_keep_the_chain_monotonic():
