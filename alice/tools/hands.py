@@ -20,7 +20,8 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Iterator
 
 from alice.reflex.close_up import Region
-from alice.tools import held, stale, typed, until, why
+from alice.tools import held, mouse, stale, typed, until, why
+from alice.tools.computer import AGAIN
 from alice.tools.base import COMPUTER, Tool, ToolContext, ToolError, ToolResult, obj
 from alice.tools.carried import Carry
 
@@ -54,9 +55,11 @@ SEE = ("RESULT: UNCLEAR: sent. Something on the screen moves by itself, so this 
        "picture shows what they asked for, it is done, and say so; if it doesn't, it isn't. Look before you do it again.")
 NOT_SEEN = "NOT CONFIRMED"  # in the result of an input that left no mark on the screen (alice/voice/deeds.py)
 
-CLICKS = {"click": ("left", 1), "double_click": ("left", 2), "right_click": ("right", 1)}
+CLICKS = {"click": ("left", 1), "double_click": ("left", 2), "triple_click": ("left", 3), "right_click": ("right", 1)}
+BUTTONS = ("left", "right", "middle", *mouse.SIDE)
 POINTED = (*CLICKS, "move", "drag", "scroll", "follow")
-DOES = (*POINTED, "key", "type", "wait", "watch")
+DOES = (*POINTED, "press", "release", "key", "type", "wait", "watch")
+FAR = 3000  # thousandths of the picture: the most one step moves the mouse by
 
 
 @dataclass
@@ -75,6 +78,9 @@ class Step:
     grip: float = GRIP  # s it holds on at the end of a drag
     hold: list[str] = field(default_factory=list)  # keys and buttons that stay down meanwhile (alice/tools/held.py)
     until: str = ""  # wait: what for (alice/tools/until.py)
+    by: tuple[int, int] | None = None  # move: so many pixels right and down from where the pointer is
+    here: bool = False  # click where the pointer is, and don't move it
+    sideways: bool = False  # scroll
     press: float = GRIP  # s the button is down before it moves
     corners: bool = False  # go from point to point and stay on each, nothing between them
     carry: Carry | None = None  # it moves a thing from one place to another: was it picked up? (alice/tools/carried.py)
@@ -88,6 +94,10 @@ class Step:
             what += f" until {self.until}"
         elif self.text:
             what += f" {len(self.text)} characters"
+        if self.by is not None:
+            what += f" by {self.by[0]} right, {self.by[1]} down"
+        if self.sideways:
+            what += " sideways"
         if len(self.points) > 1:
             what += f" through {self.said} points" if self.do in ("drag", "move") else f" on {len(self.points)} points"
         return what + (f" x{self.times}" if self.times > 1 else "") + (f" holding {'+'.join(self.hold)}" if self.hold else "")
@@ -109,8 +119,18 @@ def _number(value: Any, name: str, low: float, high: float) -> float:
     return min(high, max(low, as_number(value, name)))
 
 
-def read_step(raw: Any, n: int, screen: Region) -> Step:
-    """One step as the model wrote it. ToolError says which one is wrong, before any of them is sent."""
+def read_plan(raw: list[Any], screen: Region) -> list[Step]:
+    """All steps, read before the first is sent. What a `press` leaves down is held by those after it, up to its `release`."""
+    pressed: list[str] = []
+    plan = []
+    for n, one in enumerate(raw, 1):
+        plan.append(read_step(one, n, screen, pressed))
+    return plan
+
+
+def read_step(raw: Any, n: int, screen: Region, pressed: list[str] | None = None) -> Step:
+    """One step as the model wrote it. ToolError says which one is wrong, before any of them is sent. `pressed`: what earlier
+    steps have left down; a press or a release changes it."""
     if not isinstance(raw, dict):
         raise ToolError(f"step {n} must be an object with `do`")
     do = str(raw.get("do") or "").strip().lower()
@@ -125,7 +145,15 @@ def read_step(raw: Any, n: int, screen: Region) -> Step:
         if not (0 <= y <= 1000 and 0 <= x <= 1000):
             raise ToolError(f"step {n}: [{y:g}, {x:g}] is outside the picture; a point is [y, x], each 0-1000 of it")
         step.points.append(_inside(screen, *screen.point(y, x)))
-    if do in POINTED and not step.points:
+    if do == "move" and raw.get("by") is not None and not step.points:
+        by = raw["by"]
+        if not isinstance(by, (list, tuple)) or len(by) != 2:
+            raise ToolError(f"step {n}: by is [down, right], each in thousandths of the picture; a minus is up or left")
+        down, right = (_number(v, "by", -FAR, FAR) for v in by)
+        step.by = round(right / 1000 * screen.width), round(down / 1000 * screen.height)
+    step.here = raw.get("here") is True and do in CLICKS and not step.points
+    step.sideways = raw.get("sideways") is True and do == "scroll"
+    if do in POINTED and not step.points and step.by is None and not step.here:
         raise ToolError(f"step {n}: {do} needs points")
     step.said = len(step.points)
     if raw.get("curve") is True and do in ("drag", "move"):
@@ -136,7 +164,7 @@ def read_step(raw: Any, n: int, screen: Region) -> Step:
         step.keys = str(raw.get("keys") or "").split()
         if not step.keys:
             raise ToolError(f"step {n}: key needs keys, e.g. 'right' or 'ctrl+s' or 'up up left'")
-    _held(step, raw, n)
+    _held(step, raw, n, pressed if pressed is not None else [])
     if do == "wait" and raw.get("until"):
         _until(step, raw, n)
     if do == "type":
@@ -150,8 +178,8 @@ def read_step(raw: Any, n: int, screen: Region) -> Step:
     if raw.get("amount") is not None:
         step.amount = int(_number(raw["amount"], "amount", -100, 100))
     button = str(raw.get("button") or "left").lower()
-    if button not in ("left", "right", "middle"):
-        raise ToolError(f"step {n}: button is left, right or middle")
+    if button not in BUTTONS:
+        raise ToolError(f"step {n}: button is one of {', '.join(BUTTONS)}")
     step.button = button
     if raw.get("colour"):
         rgb = re.fullmatch(r"#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})", str(raw["colour"]).strip().lower())
@@ -165,16 +193,26 @@ def read_step(raw: Any, n: int, screen: Region) -> Step:
     return step
 
 
-def _held(step: Step, raw: dict[str, Any], n: int) -> None:
+def _held(step: Step, raw: dict[str, Any], n: int, pressed: list[str]) -> None:
     from alice.tools.computer import KEY_NAMES, split_keys
 
-    step.hold = held.read(raw.get("hold"), n)
+    if step.do in ("press", "release"):
+        names = held.read(raw.get("keys") or (f"{raw['button']}_button" if raw.get("button") else None), n)
+        if step.do == "press" and not names:
+            raise ToolError(f"step {n}: press needs keys: what goes down, e.g. 'left_button' or 'shift'")
+        if missing := [k for k in names if (k in pressed) == (step.do == "press")]:
+            raise ToolError(f"step {n}: {', '.join(missing)} is {'down already' if step.do == 'press' else 'not down'}")
+        pressed[:] = [*pressed, *names] if step.do == "press" else [k for k in pressed if names and k not in names]
+        step.hold = list(pressed)
+        return
+    step.hold = list(dict.fromkeys([*pressed, *held.read(raw.get("hold"), n)]))
     if not step.hold:
         return
     if step.do in ("type", "watch", "follow"):
         raise ToolError(f"step {n}: {step.do} goes without hold; for a combination use key, e.g. 'ctrl+a'")
-    if step.do in ("drag", *CLICKS) and any(held.button(k) for k in step.hold):
-        raise ToolError(f"step {n}: {step.do} presses the button itself; hold only keys there")
+    own = str(raw.get("button") or CLICKS.get(step.do, ("left",))[0]).lower()
+    if step.do in ("drag", *CLICKS) and own in [held.button(k) for k in step.hold]:
+        raise ToolError(f"step {n}: {step.do} presses the {own} button itself, and it is down already")
     # "shift+w" while shift is held is w: pressed again it would come up in the middle
     left = [[k for k in split_keys(combo, KEY_NAMES) if k not in step.hold] for combo in step.keys]
     if not all(left):
@@ -322,7 +360,7 @@ def _not_her_own(step: Step) -> None:
             if behind is None:
                 raise ToolError("ALICE's own window has the keyboard and there is no other one; click where to type first")
             focus_window(str(behind.title))
-    elif step.do in POINTED:
+    elif step.do in POINTED and step.points:
         if drive._alices_window(step.points[0]) is True and not _the_bar(step.points[0]):
             raise ToolError("ALICE's own window is at that point, not the user's app. Point beside it, or use the keyboard")
 
@@ -546,7 +584,7 @@ def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:
     seconds, carried = DRAG if step.seconds is None else step.seconds, False
     pg.moveTo(*step.points[0], _pause=False)
     with mouse_button_held(step.button):  # an abort lifts the button by itself
-        pg.mouseDown(button=step.button, _pause=False)
+        mouse.press(pg, step.button)
         try:
             _rest(ctx, time.monotonic() + step.press)
             if step.corners:
@@ -564,12 +602,13 @@ def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:
         step.carry.put_down(lambda till: _rest(ctx, till))
 
 
-def _hold(ctx: ToolContext, pg: Any, x: int, y: int, button: str, seconds: float) -> None:
+def _hold(ctx: ToolContext, pg: Any, at: tuple[int, int] | None, button: str, seconds: float) -> None:
     from alice.safety.killswitch import lift, mouse_button_held
 
-    pg.moveTo(x, y, _pause=False)
+    if at is not None:
+        pg.moveTo(*at, _pause=False)
     with mouse_button_held(button):
-        pg.mouseDown(button=button, _pause=False)
+        mouse.press(pg, button)
         try:
             _rest(ctx, time.monotonic() + seconds)
         finally:
@@ -594,8 +633,14 @@ def _send(ctx: ToolContext, pg: Any, step: Step) -> None:
         button, clicks = CLICKS[step.do]
         button = step.button if step.button != "left" else button
         x, y = step.points[0]
-        if step.seconds and clicks == 1:
-            _hold(ctx, pg, x, y, button, step.seconds)
+        if step.here or button in mouse.SIDE:
+            if not step.here:
+                pg.moveTo(x, y, _pause=False)
+            for i in range(clicks):
+                _rest(ctx, time.monotonic() + (0.06 if i else 0.0))
+                _hold(ctx, pg, None, button, step.seconds or held.TAKES)
+        elif step.seconds and clicks == 1:
+            _hold(ctx, pg, (x, y), button, step.seconds)
         else:
             pg.click(x, y, clicks=clicks, button=button, interval=0.06 if clicks > 1 else 0.0, _pause=False)
     elif step.do == "drag":
@@ -609,15 +654,32 @@ def _send(ctx: ToolContext, pg: Any, step: Step) -> None:
             else:
                 pg.moveTo(x, y, _pause=False)
 
-        if len(step.points) == 1:
+        if step.by is not None:
+            _nudge(ctx, pg, step.by, DRAG if step.seconds is None else step.seconds, button)
+        elif len(step.points) == 1:
             move(*step.points[0])
         else:
             _glide(ctx, step.points, DRAG if step.seconds is None else step.seconds, move)
     elif step.do == "scroll":
         pg.moveTo(*step.points[0], _pause=False)
+        if step.sideways:
+            mouse.sideways(pg, step.amount)
+            return
         pg.scroll(-step.amount * {"win32": 120, "darwin": 5}.get(sys.platform, 1), _pause=False)
     elif step.do == "key":
         _key(ctx, step.keys[0], step.seconds)
+
+
+def _nudge(ctx: ToolContext, pg: Any, by: tuple[int, int], seconds: float, button: str) -> None:
+    """Many small moves that come to exactly this much."""
+    count = max(1, round(seconds / FRAME))
+    start, gone = time.monotonic(), (0, 0)
+    for n in range(1, count + 1):
+        now = round(by[0] * n / count), round(by[1] * n / count)
+        if now != gone:
+            mouse.nudge(pg, now[0] - gone[0], now[1] - gone[1], button)
+            gone = now
+        _rest(ctx, start + seconds * n / count)
 
 
 def _played(keys: list[str]) -> None:
@@ -822,7 +884,7 @@ class Call:
         if step.do in ("key", "type"):
             if self.check.keyboard():
                 raise why.Failed(stale.FRONT, why.WRONG_WINDOW)
-        elif step.do in (*CLICKS, "drag") and (first or not step.every):  # a melody has no time to look, and lights up by itself
+        elif step.do in (*CLICKS, "drag") and not step.here and (first or not step.every):  # a melody has no time to look, and lights up by itself
             line = step.do == "drag" and len(step.points) > 2  # of a drawing only the first is looked at: the others go on in it
             for p in dict.fromkeys((step.points[0], step.points[0] if line else step.points[-1])):
                 if wrong := self.check.landing(*p, pixels=not (line and self.drawing)):
@@ -853,10 +915,10 @@ class Hands(Tool):
         "steps": {"type": "array", "description": f"At most {MAX_STEPS}, done in order.", "items": {
             "type": "object", "properties": {
                 "do": {"type": "string", "enum": list(DOES), "description":
-                       "click/double_click/right_click: on each of the points, one after another. drag: press at the first "
+                       "click/double_click/triple_click/right_click: on each of the points, one after another. drag: press at the first "
                        "point, go through the others, let go at the last; two points move a thing, more draw a line."
                        " move: the pointer only. scroll: over the point. key: press keys. type: text into "
-                       "the field that has the keyboard. wait: `seconds`, or better `until` something is so. follow: keep the pointer on the moving thing at the point; give its colour, for it has moved on since the picture. watch: look at "
+                       "the field that has the keyboard. wait: `seconds`, or better `until` something is so. press / release: `keys` (also 'left_button') go down, or come up again, as steps of their own with others between them; with a point it goes there first. follow: keep the pointer on the moving thing at the point; give its colour, for it has moved on since the picture. watch: look at "
                        "the screen and get a picture of every change, for things that show only briefly."},
                 "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}},
                            "description": "[[y, x], ...]"},
@@ -868,8 +930,12 @@ class Hands(Tool):
                 "seconds": {"type": "number", "description": "Leave it out unless it matters. drag, move: how long the way takes "
                                                              "(0.35 without it, which is right for nearly every line). click, key: only to hold it down that long, never for a "
                                                              "plain click or key. wait, watch, follow: how long."},
+                "by": {"type": "array", "items": {"type": "number"}, "description": "For move without points: [down, right] from where the pointer is, in "
+                       "thousandths of the picture, a minus is up or left. For games and 3D programs that catch the pointer to look round."},
+                "here": {"type": "boolean", "description": "For a click without points: where the pointer is, without moving it."},
                 "amount": {"type": "integer", "description": "For scroll: notches, positive down, negative up. Default 5."},
-                "button": {"type": "string", "enum": ["left", "right", "middle"], "description": "For drag and click."},
+                "sideways": {"type": "boolean", "description": "For scroll: to the right, with a minus to the left. To zoom: hold ctrl."},
+                "button": {"type": "string", "enum": list(BUTTONS), "description": "For drag and click. back and forward are the buttons at the side."},
                 "hold": {"type": "string", "description": "Keys or a mouse button that stay down during this step: 'shift' while a line is dragged, "
                                                           "'ctrl' while several things are clicked, 'w', 'right_button' while the mouse moves. Steps "
                                                           "after each other that name the same don't let it go in between."},
@@ -899,7 +965,7 @@ class Hands(Tool):
             raise ToolError(f"at most {MAX_STEPS} steps in one call; send the first ones and look at the result")
         guard(ctx, self.name, "hands")
         screen, monitor = the_screen()
-        plan = [read_step(raw, n, screen) for n, raw in enumerate(steps, 1)]  # all are checked before the first is sent
+        plan = read_plan(steps, screen)  # all are checked before the first is sent
         return self._run(ctx, plan, screen, monitor, expect=expect)
 
     def _run(self, ctx: ToolContext, plan: list[Step], screen: Region, monitor: int, judge: bool = True, expect: str = "",
@@ -1027,9 +1093,12 @@ class Hands(Tool):
         from alice.modes import drive
 
         def pause(seconds: float) -> None:
-            if step.hold:  # the user's hand is watched for as long as something is down
-                drive.monitor.arm()
-            _rest(ctx, time.monotonic() + seconds)
+            end = time.monotonic() + seconds
+            while step.hold and (left := end - time.monotonic()) > 0:
+                drive.monitor.arm()  # the user's hand is watched for as long as something is down
+                _rest(ctx, time.monotonic() + min(left, AGAIN))
+                call.grip.again()
+            _rest(ctx, end)
 
         start = time.monotonic()
         if not step.until:
@@ -1076,12 +1145,36 @@ class Hands(Tool):
                 call.grip.change(step.hold)
         _rest(ctx, time.monotonic() + held.TAKES)
 
+    def _press_or_release(self, ctx: ToolContext, step: Step, call: Call, n: int) -> None:
+        """One half of a click or a drag, or of a key. With points: a press goes there first, and what is let go is carried there."""
+        from alice.modes import drive
+        from alice.telemetry import request
+        from alice.tools.computer import mouse_position
+
+        there = Step("drag" if step.do == "release" else "click", step.points[:1], said=1)
+        button = any(held.button(k) for k in (call.grip.down if step.do == "release" else step.hold) if (k in step.hold) != (k in call.grip.down))
+        if step.points:
+            _not_her_own(there)
+            _off_limits(ctx, there)
+            if button:
+                call.landing(there, n, True)
+            if step.do == "release" and button:  # what it is dropped on
+                _gate(ctx, there)
+            with drive.clear_of_bar(step.points[0]), drive.driving(ctx):
+                request.acted(ctx)
+                way = [mouse_position() or step.points[0], *step.points] if step.do == "release" else step.points[:1]
+                _send(ctx, call.grip.pg, replace(step, do="move", points=way, hold=call.grip.down))
+                if button:
+                    _rest(ctx, time.monotonic() + GRIP)
+        self._hold(ctx, step, call)
+        call.did(there if step.points else step)
+
     def _one(self, ctx: ToolContext, step: Step, call: Call, n: int = 1) -> str:
         from alice.hud import views
         from alice.modes import drive
         from alice.modes.dry_run import intercept
         from alice.telemetry import request
-        from alice.tools.computer import _pyautogui
+        from alice.tools.computer import _pyautogui, mouse_position
 
         screen, seen, planned = call.screen, call.seen, call.planned
         if step.do in ("wait", "watch") and planned:
@@ -1103,6 +1196,11 @@ class Hands(Tool):
             if planned:
                 return skipped
             raise _Skipped(skipped)
+        if step.here:  # where that is, for the gate and for whose window it is
+            step.points = [mouse_position() or (0, 0)]
+        if step.do in ("press", "release"):
+            self._press_or_release(ctx, step, call, n)
+            return ""
         if step.hold and step.do in (*CLICKS, "drag"):  # before a key goes down that would be up again at once
             call.landing(step.strokes()[0], n, True)
         self._hold(ctx, step, call)

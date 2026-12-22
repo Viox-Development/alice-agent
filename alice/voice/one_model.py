@@ -499,6 +499,8 @@ class ScreenSession(LiveSession):
             ws.send(json.dumps({"clientContent": {"turns": [{"role": "user", "parts": [
                 {"text": "[The screen now, as the user begins to speak]"}, self._part(jpeg)]}], "turnComplete": False}}))
             self._used.add("still")
+            self.seen.picture(jpeg)
+            self.seen.ask()
         return bool(jpeg)
 
     def _speaking(self) -> None:

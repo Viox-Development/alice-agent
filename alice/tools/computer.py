@@ -384,6 +384,9 @@ SCANCODES = sys.platform == "win32"
 _EXTENDED_VK = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x5B, 0x5C, 0xA3, 0xA5}
 
 
+LATE, AGAIN = 0.5, 0.033  # s until a held key repeats itself, and between two repeats, as on a keyboard
+
+
 def _hold(seconds: float) -> None:
     abortable_sleep(seconds, time.sleep, time.monotonic)
 
@@ -459,6 +462,14 @@ def key_down(name: str) -> Callable[[], None]:
     send(vk, False)
     if once.locked():  # double Esc came between the two lines above: its "up" went out before the "down"
         send(vk, True)
+
+    def again() -> None:
+        if not once.locked():
+            send(vk, False)
+            if once.locked():
+                send(vk, True)
+
+    release.again = again  # type: ignore[attr-defined]
     return release
 
 
@@ -489,7 +500,16 @@ def press_keys_game(keys: str, seconds: float | None = None, rest: Callable[[flo
         try:
             for vk in vks:
                 send(vk, False)
-            rest(hold)
+            end = time.monotonic() + hold
+            if hold > LATE:  # a key held on a keyboard repeats itself, and a held arrow or backspace is held for that
+                rest(LATE)
+                left = hold - LATE
+                while left > 0 and time.monotonic() < end and not global_kill_switch.aborted:
+                    send(vks[-1], False)
+                    rest(min(left, AGAIN))
+                    left -= AGAIN
+            else:
+                rest(hold)
         finally:
             held_tracker.unregister_callback(release)
             release()

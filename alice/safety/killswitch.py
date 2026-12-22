@@ -148,11 +148,13 @@ def release_all_held(pyautogui_module: Any = None) -> list[str]:
 def lift(pg: Any, button: str, **how: Any) -> None:
     """The button up, wherever the pointer is: in a corner of the screen pyautogui raises its emergency stop before it does
     anything, also before it lets a button go, and the user was left with one that is held down."""
+    from alice.tools import mouse
+
     safe = getattr(pg, "FAILSAFE", None)
     if safe:
         pg.FAILSAFE = False
     try:
-        pg.mouseUp(button=button, **how)
+        mouse.up(pg, button, **how)
     finally:
         if safe:
             pg.FAILSAFE = safe

@@ -80,7 +80,7 @@ def test_a_held_button_goes_down_where_the_way_begins(keyed):
 
 
 @pytest.mark.parametrize("step, says", [
-    ({"do": "type", "text": "a", "hold": "ctrl"}, "without hold"), ({"do": "click", "points": [[1, 1]], "hold": "left_button"}, "only keys"),
+    ({"do": "type", "text": "a", "hold": "ctrl"}, "without hold"), ({"do": "click", "points": [[1, 1]], "hold": "left_button"}, "down already"),
     ({"do": "wait", "hold": "esc"}, "Esc can't"), ({"do": "key", "keys": "w", "hold": "w"}, "can't be pressed as well"),
     ({"do": "wait", "hold": "a b c d e"}, "at most 4"), ({"do": "wait", "until": "soon"}, "until is one of"),
     ({"do": "wait", "until": "there"}, "needs text")])
@@ -514,3 +514,94 @@ def test_one_picture_serves_all_places_of_a_moment(look, monkeypatch):
     check = look.check()
     check.expect([(300, 300), (600, 300), (800, 500)])
     assert [check.landing(*p) for p in check.windows] == ["", "", ""] and n[0] == 1
+
+
+# ------------------------------------------------------------------ 6. what a hand can do with a mouse
+@pytest.fixture
+def raw(keyed, monkeypatch):
+    """`keyed` on Windows, where some things go out as events of its own."""
+    from alice.tools import mouse
+
+    monkeypatch.setattr(mouse, "WINDOWS", True)
+    names = {mouse._XDOWN: "side down", mouse._XUP: "side up", mouse._HWHEEL: "wheel right", mouse._MOVE: "by"}
+    monkeypatch.setattr(mouse, "_event", lambda flags, dx=0, dy=0, data=0: keyed.pg.calls.append((names[flags], *((dx, dy) if flags == mouse._MOVE else (data,)))))
+    return keyed
+
+
+def test_press_and_release_are_steps_with_others_between(keyed):
+    keyed.do({"do": "press", "keys": "left_button", "points": [[200, 100]]}, {"do": "move", "points": [[400, 100]]}, {"do": "wait", "seconds": 0.02},
+             {"do": "key", "keys": "shift"}, {"do": "release", "keys": "left_button", "points": [[600, 100]]}, {"do": "click", "points": [[1, 1]]})
+    got = shape(keyed.pg.calls)
+    assert got == [("move",), ("down", "left"), ("drag",), ("press", "shift"), ("drag",), ("up", "left"), ("click", -998, 2, 1, "left")]
+    assert keyed.pg.calls[1] == ("move", -900, 100)
+
+
+def test_what_was_pressed_and_never_released_comes_up_at_the_end(keyed):
+    keyed.do({"do": "press", "keys": "w shift"}, {"do": "move", "points": [[1, 1]]}, {"do": "release", "keys": "shift"}, {"do": "move", "points": [[9, 9]]})
+    assert [c for c in keyed.pg.calls if c[0] != "move"] == [("key down", "w"), ("key down", "shift"), ("key up", "shift"), ("key up", "w")]
+
+
+@pytest.mark.parametrize("steps, says", [
+    ([{"do": "press"}], "press needs keys"), ([{"do": "press", "keys": "w"}, {"do": "press", "keys": "w"}], "step 2: w is down already"),
+    ([{"do": "release", "keys": "w"}], "w is not down"), ([{"do": "press", "keys": "left_button"}, {"do": "click", "points": [[1, 1]]}], "down already"),
+    ([{"do": "move", "by": 5}], "by is"), ([{"do": "move"}], "needs points"), ([{"do": "click"}], "needs points")])
+def test_halves_that_do_not_fit_are_refused_before_anything_is_sent(keyed, steps, says):
+    with pytest.raises(ToolError, match=says):
+        keyed.do(*steps)
+    assert keyed.pg.calls == []
+
+
+def test_a_thing_is_not_dropped_on_send_without_a_yes(keyed):
+    keyed.names[(-900, 300)] = ("Send", "Button")
+    with pytest.raises(ToolError, match="safety gate"):
+        keyed.do({"do": "press", "keys": "left_button", "points": [[200, 100]]}, {"do": "release", "points": [[600, 100]]})
+
+
+def test_a_move_by_an_amount_goes_out_as_one_and_comes_to_exactly_that(raw):
+    raw.do({"do": "move", "by": [-100, 250], "seconds": 0.1, "hold": "right_button"})
+    steps = [c for c in raw.pg.calls if c[0] == "by"]
+    assert (sum(c[1] for c in steps), sum(c[2] for c in steps)) == (250, -50) and len(steps) > 3  # of a screen of 1000x500
+    assert not any(c[0] == "move" for c in raw.pg.calls) and raw.pg.calls[-1] == ("up", "right")
+
+
+def test_the_side_buttons_the_wheel_sideways_and_three_clicks(raw):
+    raw.do({"do": "click", "points": [[500, 500]], "button": "back"}, {"do": "scroll", "points": [[500, 500]], "amount": 3, "sideways": True},
+           {"do": "triple_click", "points": [[500, 500]]}, {"do": "wait", "hold": "forward_button", "seconds": 0.01})
+    assert [c for c in raw.pg.calls if c[0] != "move"] == [("side down", 1), ("side up", 1), ("wheel right", 360), ("click", -500, 250, 3, "left"),
+                                                           ("side down", 2), ("side up", 2)]
+
+
+def test_a_click_where_the_pointer_is_does_not_move_it(keyed):
+    keyed.pg.at = (-300, 200)
+    keyed.names[(-300, 200)] = ("Send", "Button")
+    with pytest.raises(ToolError, match="safety gate"):  # what is under it counts as for any other
+        keyed.do({"do": "click", "here": True})
+    keyed.names.clear()
+    keyed.do({"do": "click", "here": True, "times": 2})
+    assert keyed.pg.calls == [("down", "left"), ("up", "left")] * 2
+
+
+def test_ctrl_and_the_wheel(keyed):
+    keyed.do({"do": "scroll", "points": [[500, 500]], "amount": -3, "hold": "ctrl"})
+    assert keyed.pg.calls == [("key down", "ctrl"), ("move", -500, 250), ("scroll", 3), ("key up", "ctrl")]
+
+
+def test_a_held_key_repeats_itself_like_on_a_keyboard(monkeypatch):
+    sent = []
+    monkeypatch.setattr(computer, "SCANCODES", True)
+    monkeypatch.setattr(computer, "_scan_codes", lambda names: ([ord(n) for n in names], lambda vk, up: sent.append((chr(vk), up))))
+    computer.press_keys_game("a+b", 0.7)
+    assert sent[:2] == [("a", False), ("b", False)] and sent[-2:] == [("b", True), ("a", True)]
+    assert len(sent) > 6 and set(sent[2:-2]) == {("b", False)}
+    sent.clear()
+    grip = held.Grip(None)
+    grip.change(["b"])
+    grip.again()
+    assert sent == [("b", False)]  # not yet
+    grip._since -= 1
+    grip.again()
+    global_kill_switch.trigger_abort()
+    grip.again()
+    grip.let_go()
+    global_kill_switch.reset()
+    assert sent == [("b", False), ("b", False), ("b", True)]

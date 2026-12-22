@@ -49,6 +49,7 @@ const scenes = {
     (function draw() {for (let i = 0; i < 80; i++) {g.fillStyle = `hsl(${Math.random() * 360} 70% ${Math.random() * 90}%)`;
       g.fillRect(Math.random() * 320, Math.random() * 180, 30, 30)} if (me == run) setTimeout(draw, 40)})();
     add('button', 500, 80, 'Arttır'); add('button', 500, 140, 'Azalt'); add('input', 500, 220).focus()},
+  F8: () => {const g = add('div', 40, 80, 'oyun'); g.style.cssText += 'width:600px;height:400px;background:#222;color:#fff'; g.onclick = () => g.requestPointerLock()},
   F7: () => {                                                        // fields
     add('input', 40, 80, '', {id: 'a', oninput: e => tell({ev: 'a', v: e.target.value})});
     add('input', 40, 130, '', {id: 'b', type: 'password', oninput: e => tell({ev: 'b', n: e.target.value.length})});
@@ -61,7 +62,10 @@ addEventListener('keydown', e => {if (scenes[e.key]) {e.preventDefault(); run++;
 addEventListener('keyup', e => {if (!scenes[e.key]) tell({ev: 'in', what: 'up ' + e.key.toLowerCase()})});
 for (const n of ['mousedown', 'mouseup']) addEventListener(n, e => tell({ev: 'in', what: n + e.button, mod: (e.shiftKey ? 's' : '') + (e.ctrlKey ? 'c' : ''), x: e.clientX, y: e.clientY}));
 addEventListener('contextmenu', e => e.preventDefault());
-addEventListener('mousemove', e => {tell({ev: 'at', x: e.screenX - e.clientX, y: e.screenY - e.clientY, k: devicePixelRatio}); tell({ev: 'go', mod: (e.shiftKey ? 's' : ''), b: e.buttons})});
+addEventListener('wheel', e => {e.preventDefault(); tell({ev: 'in', what: 'wheel ' + (e.deltaX > 0 ? 'right' : e.deltaX < 0 ? 'left' : e.deltaY > 0 ? 'down' : 'up'), mod: e.ctrlKey ? 'c' : ''})}, {passive: false});
+addEventListener('click', e => {if (e.detail > 1) tell({ev: 'in', what: 'click no. ' + e.detail})});
+let turned = [0, 0]; document.addEventListener('pointerlockchange', () => {turned = [0, 0]; tell({ev: 'lock', on: !!document.pointerLockElement})});
+addEventListener('mousemove', e => {if (document.pointerLockElement) {turned[0] += e.movementX; turned[1] += e.movementY; tell({ev: 'turn', x: turned[0], y: turned[1]}); return} tell({ev: 'at', x: e.screenX - e.clientX, y: e.screenY - e.clientY, k: devicePixelRatio}); tell({ev: 'go', mod: (e.shiftKey ? 's' : ''), b: e.buttons})});
 tell({ev: 'up'});
 </script>"""
 
@@ -192,6 +196,36 @@ def main(out: Path) -> int:
         got = inputs()
         check(f"held: {name}", was == [True] and began[1] - began[0] < 0.2 and "mousedown0" not in got and not held_tracker.held_mouse_buttons,
               f"up {1000 * (began[1] - began[0]):.0f} ms after it, over after {took:.1f} s, log: {logged().get('why')} | {got} | {text[:130]}")
+
+    # ------------------------------------------------------------------ what a hand can do with a mouse
+    ctx = scene("F2")
+    do(ctx, {"do": "press", "keys": "left_button", "points": [at(200, 300)]}, {"do": "move", "points": [at(400, 300)]}, {"do": "key", "keys": "q"},
+       {"do": "release", "points": [at(500, 400)]})
+    got = inputs()
+    ends_ = [(r["what"], r["x"], r["y"]) for r in page.rows if r["ev"] == "in" and r["what"].startswith("mouse")]
+    near = len(ends_) == 2 and all(abs(a - b) <= 3 for e, p in zip(ends_, ((200, 300), (500, 400))) for a, b in zip(e[1:], p))
+    check("mouse: press, carry, a key, release", got == ["mousedown0", "down q", "up q", "mouseup0"] and near, f"{got} {ends_}")
+    ctx = scene("F2")
+    text, _t = do(ctx, {"do": "scroll", "points": [at(400, 300)], "amount": 2, "sideways": True}, {"do": "scroll", "points": [at(400, 300)], "amount": -2, "sideways": True},
+                  {"do": "scroll", "points": [at(400, 300)], "amount": -2, "hold": "ctrl"}, {"do": "triple_click", "points": [at(400, 300)]},
+                  {"do": "click", "points": [at(400, 300)], "button": "forward"})
+    got = list(dict.fromkeys(inputs()))
+    check("mouse: sideways, ctrl and wheel, three clicks, a side button", got == ["wheel right", "wheel left", "down control", "wheel up[c]", "up control",
+          "mousedown0", "mouseup0", "click no. 2", "click no. 3", "mousedown4", "mouseup4"], f"{got} | {text[:100]}")
+    ctx = scene("F8")
+    do(ctx, {"do": "click", "points": [at(300, 280)]}, {"do": "wait", "seconds": 1})
+    locked = bool(page.got("lock"))
+    page.rows.clear()
+    text, took = do(ctx, {"do": "move", "by": [-50, 200], "seconds": 0.5}, {"do": "click", "here": True}, {"do": "move", "by": [0, -100], "hold": "right_button"})
+    turn = (page.got("turn", wait=1) or [{"x": 0, "y": 0}])[-1]
+    want = (screen.width * 0.1 / page.k, -screen.height * 0.05 / page.k)
+    check("mouse: looking round in a page that has caught the pointer", locked and abs(turn["x"] - want[0]) < 12 and abs(turn["y"] - want[1]) < 12,
+          f"turned {turn['x']}, {turn['y']} of {want}, {inputs()} in {took:.2f} s | {text[:100]}")
+    press_keys("esc")
+    ctx = scene("F2")
+    do(ctx, {"do": "key", "keys": "right", "seconds": 1.5})
+    again = sum(bool(r.get("rep")) for r in page.rows if r["ev"] == "in")
+    check("mouse: a held key repeats itself as on a keyboard", again > 8 and inputs() == ["down arrowright", "up arrowright"], f"{again} times in 1.5 s")
 
     # ------------------------------------------------------------------ 2. until
     ctx = scene("F3")
