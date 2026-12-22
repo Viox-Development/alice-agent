@@ -10,8 +10,11 @@ on:
       - "alice/tools/computer.py"
       - "alice/reflex/play.py"
       - "alice/modes/drive.py"
+      - "alice/modes/interject.py"
       - "alice/safety/killswitch.py"
+      - "alice/voice/one_model*.py"
       - "scripts/hands_check.py"
+      - "scripts/skydive_check.py"
       - ".github/workflows/hands-windows.yml"
   workflow_dispatch:
 
@@ -38,6 +41,11 @@ jobs:
         env:
           PYTHONUTF8: "1"
         run: python -u scripts/hands_check.py hands
+      - name: The video's requests, from the words to the screen
+        if: always()
+        env:
+          PYTHONUTF8: "1"
+        run: python -u scripts/skydive_check.py hands
       # The pictures also go into the log, in pieces, for a reader that can fetch the log but not the artifact.
       - name: Pictures in the log
         if: always()

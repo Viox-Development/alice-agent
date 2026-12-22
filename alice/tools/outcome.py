@@ -111,8 +111,9 @@ def uac_open() -> bool:
 class Watch:
     """Call `Watch()` before the action and `note()` after: new windows, dialog boxes, UAC."""
 
-    def __init__(self, opening: bool = False):
-        self.opening = opening
+    def __init__(self, opening: bool = False, settled: bool = False):
+        """`settled`: the tool returns only once the screen is at rest, so one look afterwards is enough."""
+        self.opening, self.settled = opening, settled
         try:
             self.before = windows()
             self.uac = uac_open()
@@ -130,7 +131,7 @@ class Watch:
     def _note(self, sleep) -> str:
         new: dict[int, dict[str, Any]] = {}
         waited = 0.0
-        for step in SETTLE + ((OPEN_WAIT - sum(SETTLE),) if self.opening else ()):
+        for step in (0.0,) if self.settled else SETTLE + ((OPEN_WAIT - sum(SETTLE),) if self.opening else ()):
             sleep(step)
             waited += step
             after = windows()

@@ -970,7 +970,7 @@ class OneModelSwitch:
 
     _OWN = frozenset({"today", "one", "cfg", "log", "active", "_last"})
     # Read by the assistant after a conversation: they belong to the session that had it.
-    _AFTER = frozenset({"hushed", "last_active", "declined"})
+    _AFTER = frozenset({"hushed", "goodbye", "last_active", "declined"})
 
     def __init__(self, cfg: Any, today: Any, one: OneModelSession, log: Callable[[str], None] = lambda s: None):
         for name, value in (("cfg", cfg), ("today", today), ("one", one), ("log", log), ("active", None), ("_last", None)):

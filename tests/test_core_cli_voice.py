@@ -235,7 +235,7 @@ def voice_env(monkeypatch, out):
 
     assistant = types.ModuleType("alice.voice.assistant")
     assistant.VoiceAssistant = FakeAssistant
-    assistant.build_voice_agent = lambda cfg: ("agent", env.speaker, None)
+    assistant.build_voice_agent = lambda cfg, inner_ui=None: ("agent", env.speaker, None)
     assistant.live_text_options = lambda v: {}
     assistant.make_live = lambda cfg, agent: None
     assistant.voice_log = env.logs.append

@@ -106,7 +106,11 @@ def correction(text: str) -> bool:
 
 
 # Narrow classes for corpus labeling (see corpus.correction_label)
-_NOT_FOR_ME = re.compile(r"\b(sana (de(me|mi)\w*|söyle(me|mi)\w*|konuşmu\w*|değil)|seslenmedim|seni çağırmadım)\b", re.I)
+# Only the negative: "sana demedim", "sana söylemiyorum". "Sana söylemiştim", "bunu sana söylemek istedim" are said to
+# ALICE, and so is "sana demedim mi" (didn't I tell you).
+_NOT_FOR_ME = re.compile(
+    r"\b(sana ((?:de|söyle)(?:me(?:di\w*|m|z\w*)|mi?yor\w*)|konuşm(?:uyor\w*|ad\w*|am)|değil)|seslenmedim|seni çağırmadım)\b"
+    r"(?!\s+m[ıiuü]\b)", re.I)
 _MISHEARD = re.compile(r"\b(yanlış anla\w*|yanlış duy\w*|anlamad[ıi]n|onu demedim|bunu demedim|öyle demedim)\b", re.I)
 
 

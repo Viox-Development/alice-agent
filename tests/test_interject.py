@@ -28,7 +28,8 @@ def test_a_wish_for_something_else_ends_the_job(text):
 
 
 @pytest.mark.parametrize("text", ["tamam", "Tamam, güzel.", "evet devam et", "ok thanks", "ne kadar kaldı?", "bitti mi", "What are you doing?",
-                                  "bir de sonunda ışığı kapat", "then close the window", "", "…", "süper"])
+                                  "bir de sonunda ışığı kapat", "then close the window", "", "…", "süper",
+                                  "daha hızlı", "daha da hızlan", "faster"])
 def test_words_that_change_nothing_let_it_go_on(text):
     assert not changes(text)
 
