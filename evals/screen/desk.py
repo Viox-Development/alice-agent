@@ -111,6 +111,9 @@ class Program:
         self.p.wait(5)
 
 
+SCRIPTS = {f"/{name}": HERE / "pages" / name for name in ("kit.js", "scenes.js", "apart.js")}
+
+
 def browser() -> Path | None:
     places = [Path(os.environ.get(v, "C:/"), *p) for v in ("ProgramFiles", "ProgramFiles(x86)", "LocalAppData")
               for p in (("Google", "Chrome", "Application", "chrome.exe"), ("Microsoft", "Edge", "Application", "msedge.exe"))]
@@ -138,8 +141,8 @@ class Page:
                 kind, body = "text/html", b""
                 if self.path == "/cmd":
                     kind, body = "application/json", json.dumps(inbox.pop(0) if inbox else None).encode()
-                elif self.path in ("/kit.js", "/scenes.js", "/apart.js"):
-                    kind, body = "text/javascript", (HERE / "pages" / self.path[1:]).read_bytes()
+                elif self.path in SCRIPTS:
+                    kind, body = "text/javascript", SCRIPTS[self.path].read_bytes()
                 elif self.path == "/":
                     text = (HERE / "pages" / "page.html").read_text(encoding="utf-8")
                     body = (text.replace("__TITLE__", page.title).replace("__SCENE__", scene)
