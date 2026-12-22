@@ -3,13 +3,20 @@
 /* the sign-in page without the portrait: the title stands where it stands today */
 .wd-ap { padding-top: calc(7vh + 64px + var(--at-s-5)); }
 
+/* the word mark on a page whose title doesn't say the name, where the portrait stood */
+.wd-ap.is-marked { padding-top: calc(7vh + 64px + var(--at-s-5) - 40px); }
+.wd-mark { margin: 0; height: 40px; text-align: center; font-weight: 600; }
+.wd-mark > span { color: var(--at-text-3); font-weight: 400; }
+
 /* first run: the word mark where the rail has it, then one page of Settings on its own */
 .wd-first { height: 100%; overflow-y: auto; background: var(--at-surface); color: var(--at-text); font-family: var(--at-font); }
 .wd-top { display: flex; align-items: center; gap: var(--at-s-4); height: 52px; padding: 0 20px; }
 .wd-top > h2 { flex: 1; margin: 0; font-size: var(--at-fs-body); font-weight: 600; }
+/* the phone's word mark has room under it of its own, for the drawer */
+.wd-top > h2.dm-brand { margin-bottom: 0 !important; }
 .wd-first > .sx-page { margin: 0 auto; padding: 72px 0 40px; }
 .wd-first .sx-list { margin-top: var(--at-s-6); border-top: 1px solid var(--at-line); }
-.sx-hint.wd-quiet { margin-top: var(--at-s-5); max-width: 60ch; }
+.sx-hint.wd-quiet { margin-top: var(--at-s-5); max-width: none; }
 .wd-link { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .wd-link:hover { color: var(--at-text); }
 .sx-key > .sx-item:has(+ .sx-sub) { border-bottom: 0; }
@@ -24,10 +31,18 @@
 /* a file that went with a message, over its bubble */
 .wd-sent { margin-bottom: 6px; padding-inline-end: var(--at-s-3); }
 
+/* bullets: the page's reset takes them from an answer's list too (app.css and lumiere.css say nothing back) */
+#messages .prose ul { list-style: disc; }
+
 /* the phone's list of chats: names only, in line with ALICE above */
 .wd-brand { padding-inline-start: var(--at-s-3); }
 .wd-chats .dm-door { padding-inline-start: 13px; }
+body.dm .wd-brand + .dm-doors + .dm-drawer-h { margin-inline-start: 13px !important; }
 .dm-doors.is-end .dm-av { flex: none; }
+
+/* a pushed page's title in line with what is under it */
+body.dm .mx-page > .hd { padding-inline: 20px; }
+body.dm .mx-page > .hd > .back { margin-inline-start: -5px; }
 
 /* the one button that deletes everything is a button, not a quiet word */
 .wd-del > .sx-btn.is-d { height: 30px; padding: 0 13px; border-color: var(--at-line); color: var(--at-red); }

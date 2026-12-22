@@ -51,6 +51,7 @@ function look() {
   for (let t; (t = walk.nextNode());) {
     const text = t.data.trim(), el = t.parentElement;
     if (!text || el.closest("script, style, .ap-sr")) continue;
+    if (getComputedStyle(el).visibility === "hidden") continue;
     if (over && !over.contains(el)) continue;           // the chat behind Settings
     if (drawer && el.closest(".dm-card")) continue;     // the page pushed aside by the drawer
     const range = document.createRange();
