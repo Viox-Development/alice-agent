@@ -406,3 +406,32 @@ def test_stop_does_not_wait_for_the_marks_to_go(monkeypatch):
     monkeypatch.setattr("alice.tools.workflow.stop_runs", lambda ctx: None)
     Agent.stop(SimpleNamespace(is_child=False, cancel=cancel, ctx=SimpleNamespace(state={})))
     assert seen == [True]
+
+
+# ------------------------------------------------------------- how live models really write it, and what came of it
+
+
+def test_points_without_the_inner_lists_and_a_box_for_one_thing(desk):
+    desk.do({"do": "drag", "points": [200, 100, 800, 100, 800, 900], "seconds": 0.05})
+    assert ("move", -900, 100) in desk.pg.calls and desk.pg.at == (-100, 400)
+    desk.pg.calls.clear()
+    desk.do({"do": "click", "points": [480, 460, 520, 540]})
+    assert desk.pg.calls == [("click", -500, 250, 1, "left")]
+
+
+def test_the_second_a_model_fills_in_does_not_hold_a_click_down(desk):
+    started = time.monotonic()
+    desk.do({"do": "click", "points": [[500, 500]], "seconds": 1})
+    assert desk.pg.calls == [("click", -500, 250, 1, "left")] and time.monotonic() - started < 0.5
+
+
+@pytest.mark.parametrize("step, tip", [({"do": "click", "points": [[500, 500]]}, False), ({"do": "key", "keys": "left"}, True)])
+@pytest.mark.parametrize("dead", [True, False])
+def test_an_input_that_left_no_mark_on_the_screen_says_so(desk, monkeypatch, step, tip, dead):
+    blank, other = Image.new("L", (400, 200), 255), Image.new("L", (400, 200), 255)
+    ImageDraw.Draw(other).rectangle((100, 60, 220, 140), fill=0)
+    monkeypatch.setattr(hands, "REACT", 0.1)
+    monkeypatch.setattr(hands, "REACT_KEYS", 0.1)
+    monkeypatch.setattr(hands, "picture", lambda monitor: other if not dead and (desk.pg.calls or desk.keys) else blank)
+    text = desk.do(step)
+    assert (hands.NOT_SEEN in text) is dead and ("Click the game" in text) is (dead and tip)
