@@ -45,10 +45,12 @@
   };
 
   // a word that lies straight on the floor, between a1 and a2 px below the pane, in the middle of the light of a pane (or a part of one) from x to x + w
-  G.sign = (g, R, { x, w, a1, a2, wide = 1, fill = .9 }) => {
-    const [bx0, , bx1] = g.b, mid = 1 + (a1 + a2) / 2 / R.phi, at = R.x + (x + w / 2 - R.x) * mid, k = Math.min((a2 - a1) / 710 * wide, w * mid * fill / (bx1 - bx0));
+  G.sign = (g, R, { x, w, a1, a2, wide = 1, fill = .9, right = 1e9 }) => {
+    const [bx0, , bx1] = g.b, mid = 1 + (a1 + a2) / 2 / R.phi, k = Math.min((a2 - a1) / 710 * wide, w * mid * fill / (bx1 - bx0)), at = Math.min(R.x + (x + w / 2 - R.x) * mid, right - (bx1 - bx0) / 2 * k);
     return G.map(G.parse(g.d), (u, v) => G.print(R, at + (u - (bx0 + bx1) / 2) * k, a2 - v / 710 * (a2 - a1)));
   };
+  // a pane as it stands: round at the top, straight on the floor
+  G.pane = ({ x, w, h }, base, r = 8) => `M${f(x)} ${f(base)}v${f(r - h)}a${r} ${r} 0 0 1 ${r} ${-r}h${f(w - 2 * r)}a${r} ${r} 0 0 1 ${r} ${r}v${f(h - r)}z`;
   // how far down the floor the light of a point y px up a pane falls
   G.reach = (R, y) => { const k = Math.min(.97, y / R.e); return R.phi * k / (1 - k); };
 

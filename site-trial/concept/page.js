@@ -43,7 +43,7 @@
       el("rect", { class: "floor-field", y: S.horizon, width: "100%", height: all }, this.ground);
       this.items = S.panes.map((p) => {
         const g = el("g", { "data-tint": p.tint }, this.ground), b = el("path", { class: "beam" }, g), t = el("path", { class: "word" }, g), f = el("g", { "data-tint": p.tint }, this.front);
-        el("rect", { class: "glass", x: p.x, y: S.base - p.h, width: p.w, height: p.h, rx: 8 }, f); el("path", { class: "letter", d: p.letter }, f);
+        el("path", { class: "glass", d: G.pane(p, S.base) }, f); el("path", { class: "letter", d: p.letter }, f);
         return { base: S.base, draw: (L) => { beam(b, L, p.x, p.w, p.h); t.setAttribute("d", G.cast(L, p.word)); } };
       });
     }
@@ -68,21 +68,19 @@
       const strip = (tint, p, y1, y0 = 0, x = p.x, w = p.w) => { const g = el("g", { "data-tint": tint }, this.svg), b = el("path", { class: "beam" }, g), t = el("path", { class: "word" }, g); return { g, t, draw: (L) => beam(b, L, x, w, y1, y0) }; };
       for (const p of panes) {
         const { n } = p, tint = n.dataset.tint, media = $("video, img", n);
-        // where panes stand in two rows on a narrow screen, only the light of a pane's lower part is drawn: it would end under the next row
-        const next = Math.min(1e9, ...panes.map((q) => q.base - q.h - p.base).filter((v) => v > 0)), high = next < 1e8 ? Math.min(p.h, G.height(next * .94, rest.e, this.phi)) : p.h;
         const add = (o, word) => this.items.push({ base: p.base, draw: (L) => { o.draw(L); if (word) this.speak(o.t, L, word); } });
         if (n.dataset.rows) {                                         // the lists in the picture: each throws its own colour and says what it is
           for (const [a, b, c, d, color, text] of JSON.parse(n.dataset.rows)[W < 700 ? "slim" : "wide"]) {
             const x = p.x + a * p.w, w = (b - a) * p.w, y1 = (1 - c) * p.h, y0 = (1 - d) * p.h, a0 = G.reach(rest, y0), a1 = G.reach(rest, y1), pad = (a1 - a0) * .24;
-            add(strip(color, p, y1, y0, x, w), G.sign(GLYPHS[text], rest, { x, w, a1: a0 + pad, a2: a1 - pad, fill: .8, wide: 1.15 }));
+            add(strip(color, p, y1, y0, x, w), G.sign(GLYPHS[text], rest, { x, w, a1: a0 + pad, a2: a1 - pad, fill: .8, wide: 1.15, right: W - 24 }));
           }
         } else if (n.dataset.count != null) { this.counter(p, rest, strip(tint, p, p.h)); }
         else if (n.matches(".six li")) {
-          const o = strip(tint, p, high), art = $("svg", n), word = GLYPHS[n.dataset.word], low = G.reach(rest, p.h * .5);
+          const o = strip(tint, p, p.h), art = $("svg", n), word = GLYPHS[n.dataset.word], low = G.reach(rest, p.h * (W < 700 ? .6 : .5));
           add(o, G.word(word, rest, { x: p.x, w: p.w, a1: 8, low, right: W - 6, fill: .62, wide: 1.25, cap: p.w * .24 }));
-          if (high === p.h) this.items.push(this.shapes(art, p, o.g, r.top));
+          this.items.push(this.shapes(art, p, o.g, r.top));
         } else if (media) this.pics.push(this.picture(p, media));
-        else add(strip(tint, p, high), G.word(GLYPHS[n.dataset.cast], rest, { x: p.x, w: p.w, a1: 12, low: W < 700 ? 128 : this.reach * .8, right: W - 10, fill: .6, wide: 1.2, cap: p.w * .3 }));
+        else add(strip(tint, p, p.h), G.word(GLYPHS[n.dataset.cast], rest, { x: p.x, w: p.w, a1: 12, low: W < 700 ? 170 : this.reach * .5, right: W - (W < 700 ? 8 : 40), fill: .6, wide: 1.2, cap: p.w * .27 }));
       }
     }
     // a word fades when the light stands so low that it lies stretched out over everything below
@@ -99,7 +97,7 @@
     // the light through a window: its picture on the floor, line by line, the way a slide falls on a table. A video falls live.
     picture(p, media) {
       const small = document.createElement("canvas"), sw = small.width = 420, sh = small.height = Math.round(420 * p.h / p.w), c = small.getContext("2d"), ctx = this.ctx, poster = media.poster && new Image();
-      const take = () => { const src = media.tagName === "VIDEO" ? (media.readyState > 1 ? media : poster) : media; if (src && (src.complete !== false)) try { c.drawImage(src, 0, 0, sw, sh); } catch { /* not there yet */ } };
+      const take = () => { const src = media.tagName === "VIDEO" ? (media.readyState > 1 && media.currentTime > 0 ? media : poster) : media; if (src && (src.complete !== false)) try { c.drawImage(src, 0, 0, sw, sh); } catch { /* not there yet */ } };
       if (poster) { poster.onload = () => { take(); ask(); }; poster.src = media.poster; }
       take();
       return { p, take, live: media.tagName === "VIDEO" ? media : null, draw: (L) => {
@@ -114,8 +112,8 @@
     }
     // ten seconds as a day: ALICE takes the light across the sky while the number runs down
     counter(p, rest, o) {
-      const mid = { ...rest, x: p.x + p.w / 2 }, a = W < 700 ? [16, 130] : [26, 230]; this.span = [p.x + p.w * .14, p.x + p.w * .86];
-      const sign = (t) => { o.word = G.sign(GLYPHS[t], t === "yapmaz" ? rest : mid, { x: p.x, w: p.w, a1: a[0], a2: Math.min(a[1], G.reach(rest, p.h) * .86), wide: 1.1, fill: .8 }); o.now = t; ask(); };
+      const mid = () => ({ ...rest, x: p.x + p.w / 2, e: Math.max(p.h * 1.3, this.light(p.base).e) }), a = W < 700 ? [14, 120] : [26, 205]; this.span = [p.x + p.w * .24, p.x + p.w * .76];
+      const sign = (t) => { const m = mid(), at = t === "yapmaz" ? { ...m, x: rest.x } : m; o.word = G.sign(GLYPHS[t], at, { x: p.x, w: p.w, a1: a[0], a2: Math.min(a[1], G.reach(at, p.h) * .9), wide: t === "yapmaz" ? .9 : 1.15, fill: .8, right: W - 24 }); o.now = t; ask(); };
       this.sign = sign; sign(this.now || "10");
       this.items.push({ base: p.base, draw: (L) => { o.draw(L); this.speak(o.t, L, o.word); } });
       Object.defineProperty(this, "now", { get: () => o.now, configurable: true });
@@ -137,7 +135,7 @@
   }
   function layout() {
     const w = document.documentElement.clientWidth, first = !W; W = w; VH = innerHeight; R = lamp.offsetWidth / 2 || 42;
-    opening.layout(); light.home = W < 900 ? 22 : 38;
+    opening.layout(); light.home = W < 900 ? 17 : 38;
     if (token.busy && !first) { /* the opening is on its way */ } else if (!taken || first) { light.x = S.sun.x; light.y = S.sun.y; light.dock = light.home; } else { light.x = clamp(light.x, 10, W - 10); light.y = clamp(light.y, 24, S.horizon - 10); }
     for (const s of stages) if (s !== opening) { s.layout(); if (s.rest) s.draw(true); }
     ask();
