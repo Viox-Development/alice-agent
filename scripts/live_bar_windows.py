@@ -243,16 +243,16 @@ class Check:
         self.expect(True, f"{name}: the microphone opened and nobody was asked")
         time.sleep(1)
         self.shot(f"listening-{name}")
+        seen = until(lambda: page.run("(!document.querySelector('#card').hidden && document.querySelector('#reply').innerText.trim()) || ''"), 25,
+                     "no answer in the bar")  # looked for first: a short answer leaves after five seconds
+        self.shot(f"answer-{name}")
         until(lambda: len(self.sound) > 32000 * 8, 20, "the sound stopped")
         got = alike(bytes(self.sound), said)
         top = max(loudness(bytes(self.sound)))
         self.say(f"     {len(self.sound) / 32000:.1f} s arrived, loudest 20 ms {top:.4f}")
         self.expect(not page.run("plainMic"), f"{name}: the first way of opening the microphone worked")
         self.expect(got["same"] > 0.8 and got["level"] > 0.3, f"{name}: Gemini got the sentence {got}")
-        seen = until(lambda: page.run("(!document.querySelector('#card').hidden && document.querySelector('#reply').innerText.trim()) || ''"), 10,
-                     "no answer in the bar")
         self.expect(seen == reply, f"{name}: the answer to \"{words}\" is in the bar: {seen}")
-        self.shot(f"answer-{name}")
         page.run("document.querySelector('#mic').click()")
         until(lambda: not page.run("live.listening || live.ear"), 5, "the microphone stayed on")
         self.expect(self.stt == 0, f"{name}: speech-to-text was never asked")
