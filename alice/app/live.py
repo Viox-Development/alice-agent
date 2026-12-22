@@ -278,10 +278,15 @@ def prewarm(state: Any) -> None:
 
 
 def listening(state: Any, on: bool, words: bool = False) -> None:
-    """The bar records while ALICE works: she sends no input until the words are here (#1582). `words`: the user has
+    """The bar records. While ALICE works she sends no input until the words are here (#1582). `words`: the user has
     finished and speech-to-text has them. A bar that says neither again holds her up for a few seconds at most."""
     from alice.modes import drive
+    from alice.voice import floor
 
+    if on:
+        floor.take(floor.BAR)  # "Hey Alice" and a call don't hear it as well
+    elif getattr(getattr(state, "live_voice", None), "ear", None) is None:  # its microphone stays open otherwise
+        floor.free(floor.BAR)
     chat = _live_chat(state)
     if chat is None or not chat.busy:
         return

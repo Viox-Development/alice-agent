@@ -110,6 +110,9 @@ the sidebar.
   is on before its next click and she goes on with that, without repeating what is done. "Tamam", a question or "bir de ..."
   lets the job go on. Reaching for the bar, its microphone or the talk key to speak is not taking control. The time from your
   last word to the stop or the change goes to `logs/voice-timing.log`.
+- **One sentence, one listener:** while the bar's microphone is on, "Hey Alice" and a phone call hear nothing, so a request
+  is done once. A stop is for all of them: "dur" to the bar, in a call or to "Hey Alice" ends the bar's work and ALICE's
+  voice, whichever heard it. To a bar that does nothing it asks no model.
 - **Ask before each step** (the switch under the modes in the mode menu; off by default): in Drive and Background,
   every click, key, typing, browser command or screen action waits in the card for your **Allow**, once. **Skip**, or no
   answer within 30 seconds, leaves that step undone and ALICE goes on another way or tells you what is left. It is kept

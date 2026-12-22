@@ -40,6 +40,7 @@ from alice.i18n import language as ui_language
 from alice.notes import level_of
 from alice.localhttp import LocalThreadingHTTPServer
 from alice.modes.interject import stop_words
+from alice.voice import floor
 from alice.modes.state_machine import turn_outcome
 from alice.permissions import MODES, Permissions
 from alice.providers.router import (DEFAULT_MODEL_KEY, PINNABLE_ROLES, ChatRouter, Router, default_model, parse_ref,
@@ -3216,7 +3217,7 @@ class AppState:
             if action == "decline":
                 return mgr.decline(cid)
             if action == "say":
-                return mgr.say(cid, str(d.get("text", "")))
+                return mgr.say(cid, str(d.get("text", "")), typed=bool(d.get("typed")))
             if action == "hangup":
                 return mgr.hangup(cid)
             if action == "mic":
@@ -3824,7 +3825,13 @@ class AppState:
         if chat.busy and chat.live and stop_words(text):  # "dur": no model is asked, and nothing waits for a step (#1582)
             chat.ui.publish({"type": "user", "text": text, "mi": None, "images": [], "steer": True})
             chat.agent.interjection.took_effect("stop")
+            floor.stop_all(floor.BAR)
             self.stop(chat.sid)
+            return True, None
+        if chat.live and not chat.busy and not background and not images and stop_words(text):
+            # Nothing runs here: it is for ALICE's voice or for work begun elsewhere (#1640)
+            floor.stop_all(floor.BAR)
+            chat.ui.publish({"type": "live_said", "text": _("Stopped")})
             return True, None
         if chat.busy:
             # If ALICE is waiting for an answer on a question card, the sent message is the answer to that question.

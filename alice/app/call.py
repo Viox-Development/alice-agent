@@ -135,6 +135,7 @@ class Call:
     stop: threading.Event = field(default_factory=threading.Event)
     mic_bytes: int = 0  # microphone audio coming from the phone (for diagnostics)
     mic_peak: int = 0
+    heard_elsewhere: bool = False  # the ALICE Live bar listens: what is said now is for it (alice/voice/floor.py)
 
     def view(self) -> dict[str, Any]:
         return {"id": self.id, "state": self.state, "outbound": self.outbound, "reason": self.reason,
@@ -205,6 +206,7 @@ class CallManager:
         chat._call_splitter = splitter_box  # type: ignore[attr-defined]
         chat.agent.messages.append({"role": "user", "content": note})
         c.chat = chat
+        self._has_floor(c)
 
     def _speech_engine(self) -> Any:
         if self._tts is None:
@@ -316,7 +318,7 @@ class CallManager:
             self._end(c, "declined")
         return {"ok": True}
 
-    def say(self, cid: str, text: str) -> dict[str, Any]:
+    def say(self, cid: str, text: str, typed: bool = False) -> dict[str, Any]:
         """User's utterance: ALICE voices her reply sentence-by-sentence. If received while ALICE is working (barge-in),
         previous work is stopped, and older sentences are not spoken."""
         from alice.voice.assistant import with_clock
@@ -328,12 +330,15 @@ class CallManager:
             return {"ok": False, "error": _("no call is open")}
         if not text:
             return {"ok": False, "error": _("empty")}
+        if c.heard_elsewhere and not typed:  # the bar at the computer heard the same words (#1640)
+            return {"ok": False, "error": _("ALICE Live at the computer is listening now")}
         if c.live:  # in call "Type" or phone's own speech recognition (if microphone couldn't be opened)
             if c.rt is None or not c.rt.inject(text):
                 return {"ok": False, "error": _("ALICE isn't ready yet; try again in a second")}
             c.lines.append({"who": "user", "text": text})
             self.publish({"type": "call_text", "id": c.id, "who": "user", "text": text})
             return {"ok": True, "turn": c.turn}
+        self._tell_stop(text)
         chat = c.chat
         if chat.busy:
             chat.agent.stop()
@@ -468,6 +473,7 @@ class CallManager:
         def heard(text: str) -> None:
             c.lines.append({"who": "user", "text": text})
             self.publish({"type": "call_text", "id": c.id, "who": "user", "text": text})
+            self._tell_stop(text)
             if _BYE.match(text):
                 c.hang_after_turn = True
 
@@ -488,6 +494,44 @@ class CallManager:
 
         rt.on_heard, rt.on_said = heard, said
         return rt
+
+    def _has_floor(self, c: Call) -> None:
+        """For as long as the call lasts, "Hey Alice" at the computer doesn't take what is said here (#1640), and a stop said
+        to the bar is for this voice too."""
+        from alice.voice import floor
+
+        stops = floor.Stops(floor.CALL)
+
+        def run() -> None:
+            n = 0
+            while c.state == "active":
+                if n % 10 == 0:
+                    c.heard_elsewhere = not floor.take(floor.CALL)
+                n += 1
+                if stops.new():
+                    self._silence(c)
+                c.stop.wait(0.1)
+            floor.free(floor.CALL)
+
+        threading.Thread(target=run, daemon=True, name="alice-call-floor").start()
+
+    @staticmethod
+    def _tell_stop(text: str) -> None:
+        """"Dur", said in the call, is for work begun at the computer too."""
+        from alice.modes.interject import stop_words
+        from alice.voice import floor
+        from alice.voice.listen import is_hush
+
+        if is_hush(text) or stop_words(text):
+            floor.stop_all(floor.CALL)
+
+    def _silence(self, c: Call) -> None:
+        if c.rt is not None:
+            c.rt.interrupt()
+        elif not c.live:  # sentences are waiting on the phone
+            self.publish({"type": "call_pcm_clear", "id": c.id})
+        if c.chat is not None:
+            c.chat.agent.stop()
 
     def _run_live(self, c: Call, opening: str) -> None:
         c.rt = self._make_session(c)
@@ -555,6 +599,8 @@ class CallManager:
         c.mic_bytes += even
         if even:
             c.mic_peak = max(c.mic_peak, max(abs(v) for v in array.array("h", pcm[:even])))
+        if c.heard_elsewhere:
+            pcm = bytes(even)
         for i in range(0, even, PCM_FRAME):
             frame = pcm[i:i + PCM_FRAME]
             try:
