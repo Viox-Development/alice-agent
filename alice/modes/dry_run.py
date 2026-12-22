@@ -26,7 +26,7 @@ from alice.modes.policy import GUIDE_ALLOWED_VERBS, current_mode
 PLAN_KEY = "preview_plan"
 # Tools that record their own steps at the input boundary (finer than one step per call); the agent records any
 # other acting tool call as one step.
-SELF_PREVIEWING = frozenset({"computer", "computer_task", "reflex", "ui_act", "browser"})
+SELF_PREVIEWING = frozenset({"computer", "computer_task", "reflex", "ui_act", "browser", "hands"})
 ENV_DEFAULT = "ALICE_DRY_RUN"
 DRY_RUN = "dry_run"
 

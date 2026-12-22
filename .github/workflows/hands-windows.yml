@@ -1,0 +1,49 @@
+name: Hands on Windows
+
+# ALICE's hands with a real mouse, keyboard and screen: drawing, dragging, keys, a beat, following something that moves,
+# Turkish text, and Stop and double Esc in the middle of each. The other tests replace all of that.
+# Not a required check. scripts/hands_check.py says what it does.
+on:
+  pull_request:
+    paths:
+      - "alice/tools/hands.py"
+      - "alice/tools/computer.py"
+      - "alice/modes/drive.py"
+      - "alice/safety/killswitch.py"
+      - "scripts/hands_check.py"
+      - ".github/workflows/hands-windows.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: hands-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  hands:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[dev,computer]" pynput
+      - name: Draw, drag, type and stop on a real desktop
+        env:
+          PYTHONUTF8: "1"
+        run: python -u scripts/hands_check.py hands
+      # The pictures also go into the log, in pieces, for a reader that can fetch the log but not the artifact.
+      - name: Pictures in the log
+        if: always()
+        run: python scripts/ui_shots_log.py hands
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: hands-windows
+          path: hands/
+          retention-days: 7
