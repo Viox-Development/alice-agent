@@ -276,7 +276,7 @@ def utterances(frames: Iterator[bytes], vad: Any, start_frames: int = 6, end_sil
 # Whisper spells "Hey Alice" many ways: "Hey Alis", "Ey Alıs", "Hey Ellis", "Heyalis", "Hey Alize"...
 _FILLERS = {"e", "ee", "eee", "şey", "ya", "hmm", "hı", "ıı", "a", "ah", "oh", "pardon"}
 _HEYS = {"hey", "hay", "hei", "heyy", "ey", "hi", "he", "hej", "hello", "helo", "selam", "alo",
-         "merhaba", "merhabalar", "selamlar", "slm", "gunaydin", "naber", "bak", "baksana"}
+         "merhaba", "merhabalar", "selamlar", "slm", "gunaydin", "naber", "bak", "baksana", "haydi", "hadi"}
 _NAMES = {"alice", "alis", "alise", "alize", "aliz", "alisa", "alys", "elis", "ellis", "elise", "ales", "ailis",
           "alıs", "alıse", "aliş", "alış", "allis", "alliss", "alist", "alish"}
 _TR = str.maketrans("ıİçÇşŞğĞöÖüÜ", "iIcCsSgGoOuU")
@@ -285,12 +285,24 @@ _TR = str.maketrans("ıİçÇşŞğĞöÖüÜ", "iIcCsSgGoOuU")
 _REAL_HEYS = {"hey", "hay", "hei", "heyy", "ey", "hej"}
 # Real Turkish names that look like "Alice": "Selam Aliye" must not wake it up.
 _NOT_NAMES = {"aliye", "alisan"}
+# Whisper's spellings of "Alice" that are also names of people and a form of "alışmak" (to get used to). Said without "hey"
+# they are hers, unless the next word says that somebody is talked about: "Elis geldi mi okuldan", "Aliş nerede".
+_ALSO_PEOPLE = {"elis", "elise", "ellis", "alis"}
+_ABOUT_SOMEBODY = re.compile(
+    r"nerede(?:ydi|ymis|n)?|nereye|kim(?:di|mis|in)?|artik|(?:gel|git|cik|kal|bit|don|var|gec|otur|uyu|al|ver|yap|bak|ye|ic|soyle|de|iste)"
+    r"(?:di|du|ti|tu|mis|mus|iyor|uyor|yor|ecek|acak|medi|madi)(?:ydi|mus|mis)?|gidiyor|gidecek|diyor|istiyor")
 
 
 # Continuations starting with "Ali ..." that clearly address ALICE (Turkish characters simplified)
 _ALI_CALLS = {"naber", "nbr", "haber", "nasilsin", "nasilsiniz", "selam", "merhaba", "orda", "orada", "burada",
               "burda", "uyan", "uyandin", "duyuyor", "dinliyor", ("ne", "haber"), ("ne", "var"), ("orada", "misin"), ("orda", "misin"), ("beni", "duyuyor"),
               ("duyuyor", "musun")}
+
+
+def _simple(word: str) -> str:
+    """Lowercase in Latin letters, and a drawn-out greeting as it is written: "Heeey" is "hey"."""
+    w = word.lower().translate(_TR)
+    return re.sub(r"^h(e+)(y+)$", "hey", w)
 
 
 def _name_like(word: str, after_hey: bool | str) -> bool:
@@ -306,7 +318,7 @@ def _name_like(word: str, after_hey: bool | str) -> bool:
     if after_hey and w in _NOT_NAMES:
         return False
     # Similarity only after "hey": sentences like "Alicem nerede" alone must not wake it up.
-    return after_hey and len(w) >= 4 and max(difflib.SequenceMatcher(None, w, n).ratio() for n in ("alis", "alice", "elis")) >= 0.8
+    return after_hey and len(w) >= 4 and max(difflib.SequenceMatcher(None, w, n).ratio() for n in ("alis", "alice", "elis", "eliz")) >= 0.8
 
 
 # Turkish and English answers (the speech language may be either).
@@ -342,6 +354,13 @@ def _mention(text: str, word: "re.Match[str]") -> bool:
     return bool(m) and not _VOCATIVE.match(m.group(1))
 
 
+def _somebody_else(words: "list[re.Match[str]]") -> bool:
+    """Is the name at the start another person's (or "alış"), with what they do right after it?"""
+    if len(words) < 2 or words[0].group().lower().translate(_TR) not in _ALSO_PEOPLE:
+        return False
+    return bool(_ABOUT_SOMEBODY.fullmatch(words[1].group().lower().translate(_TR)))
+
+
 def strip_wake(text: str, strict: bool = False) -> str | None:
     """'Hey Alice, saat kaç?' (what time is it?) -> 'saat kaç?'. None if there is no wake word.
     A filler word at the start ("ee", "şey") and Whisper's different spellings are allowed.
@@ -359,11 +378,11 @@ def strip_wake(text: str, strict: bool = False) -> str | None:
             if w.startswith(h) and len(w) > len(h) + 2 and _name_like(w[len(h):], True):
                 return text[words[i].end():].lstrip(" ,.!?;:-").strip()
     after_hey: bool | str = False
-    if i < len(words) and words[i].group().lower().translate(_TR) in _HEYS:
-        after_hey = words[i].group().lower().translate(_TR)
+    if i < len(words) and _simple(words[i].group()) in _HEYS:
+        after_hey = _simple(words[i].group())
         i += 1
         # "Hey hey Alice": a repeated greeting must not push the name off the start (ignored in Discord selective mode)
-        while i < len(words) - 1 and words[i].group().lower().translate(_TR) == after_hey:
+        while i < len(words) - 1 and _simple(words[i].group()) == after_hey:
             i += 1
     # The small model runs "Alice naber" together: "Alisneber", "Alisine ber", "Ali Cennaber" (3 of 6 in the voice test)
     if i < len(words) and i <= 1:
@@ -398,7 +417,7 @@ def strip_wake(text: str, strict: bool = False) -> str | None:
         rest = text[words[i + 1].end():]
         return re.sub(r"^['’]\w{1,3}", "", rest).lstrip(" ,.!?;:-'’").strip()
     if i < len(words) and i <= 2 and _name_like(words[i].group(), after_hey):
-        if _mention(text, words[i]):
+        if _mention(text, words[i]) or (not after_hey and _somebody_else(words[i:i + 2])):
             return None
         return re.sub(r"^['’]\w+", "", text[words[i].end():]).lstrip(" ,.!?;:-'’").strip()
     # Like "Bak şimdi Alice ...": the full name within the first three words (exact match, not similarity, so it
@@ -408,6 +427,8 @@ def strip_wake(text: str, strict: bool = False) -> str | None:
     for w in ([] if strict else words[:3]):
         if _name_like(w.group(), False):
             if _mention(text, w):
+                return None
+            if _somebody_else(list(re.finditer(r"\w+", text[w.start():]))[:2]):
                 return None
             rest = text[w.end():].lstrip(" ,.!?;:-'’").strip()
             meaningful = [x for x in re.findall(r"\w+", rest) if x.lower() not in _FILLERS | {"ya", "yaa", "be", "lan"}]

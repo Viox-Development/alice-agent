@@ -17,8 +17,9 @@ import tempfile
 import threading
 import time
 import wave
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 
 @dataclass
@@ -67,7 +68,40 @@ class Audio:
         return cls(a.tobytes(), rate)
 
     @classmethod
-    def silence(cls, seconds: float, rate: int = 24000) -> "Audio":
+    _devices = threading.RLock()  # the list of sound devices is being read again, or a stream is being opened
+_open_streams = 0
+
+
+@contextmanager
+def in_use() -> Iterator[None]:
+    """A sound stream of ours is open: `refresh_devices` leaves it alone."""
+    global _open_streams
+    with _devices:
+        _open_streams += 1
+    try:
+        yield
+    finally:
+        with _devices:
+            _open_streams -= 1
+
+
+def refresh_devices() -> bool:
+    """PortAudio lists the sound devices once, when it starts, so a microphone plugged in later was not found until ALICE
+    was restarted. Start it again; not while something plays or listens, as that would cut it off (False)."""
+    with _devices:
+        if _open_streams:
+            return False
+        try:
+            import sounddevice as sd
+
+            sd._terminate()
+            sd._initialize()
+            return True
+        except Exception:  # noqa: BLE001 - no sound library, or it can't start: opening the device says why
+            return False
+
+
+def silence(cls, seconds: float, rate: int = 24000) -> "Audio":
         return cls(b"\x00\x00" * int(seconds * rate), rate)
 
     def frames(self, samples: int = 480) -> list[bytes]:
@@ -214,7 +248,7 @@ class Player:
         if self.backend == "sounddevice":
             import sounddevice as sd
 
-            with sd.RawOutputStream(samplerate=audio.rate, channels=1, dtype="int16") as out:
+            with in_use(), sd.RawOutputStream(samplerate=audio.rate, channels=1, dtype="int16") as out:
                 chunk = audio.rate // 25 * 2  # 40 ms
                 i, last = 0, 0.0  # last: when the device runs out of what it was given
                 while i < len(audio.pcm):
@@ -310,13 +344,19 @@ class Microphone:
         return st
 
     def __enter__(self) -> "Microphone":
-        st = self._open()
+        used = in_use()
+        used.__enter__()
         try:
-            st.start()
-        except Exception:
-            st.close()
+            st = self._open()
+            try:
+                st.start()
+            except Exception:
+                st.close()
+                raise
+        except BaseException:
+            used.__exit__(None, None, None)
             raise
-        self._stream = st
+        self._stream, self._used = st, used
         return self
 
     def __exit__(self, *exc) -> None:
@@ -327,10 +367,14 @@ class Microphone:
             except Exception:  # noqa: BLE001
                 pass
             self._stream = None
+        used, self._used = getattr(self, "_used", None), None
+        if used is not None:
+            used.__exit__(None, None, None)
 
     def reopen(self) -> None:
         """When headphones sleep and wake up, the old stream keeps returning zeros: close it and reopen it."""
         self.__exit__()
+        refresh_devices()
         self.__enter__()
 
     def read(self) -> bytes:

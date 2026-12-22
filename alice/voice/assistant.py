@@ -17,7 +17,7 @@ from typing import Any, Callable
 
 from alice.i18n import _, speech_language, speech_language_name
 from alice.tools.base import ToolResult
-from alice.voice.audio import Audio, Microphone
+from alice.voice.audio import Audio, Microphone, refresh_devices
 from alice.voice.errors import describe
 from alice.voice.lang import correction
 from alice.voice.listen import (FOLLOW_MAX, PushToTalk, WakeWord, is_goodbye, is_hush, is_yes, make_vad, strip_wake,
@@ -571,6 +571,14 @@ class VoiceAssistant:
     JOIN_MAX = 2.0  # sec: an unwoken sentence this short can be joined with the next one ("Alice" ... "naber")
     JOIN_GAP = 2.5  # sec: a sentence arriving this long after the previous one ends
 
+    ROOM = (3, 120.0)  # this many sentences without her name within so many seconds: people talk, or the TV does
+
+    def _room_talks(self) -> bool:
+        """Then no connection is opened ahead of the wake check, since nearly every one of them would be for nothing;
+        "Hey Alice" said into such a room waits for its connection, about half a second."""
+        n, span = self.ROOM
+        return len(self._not_called) >= n and time.monotonic() - self._not_called[-n] < span
+
     def _take_unwoken(self) -> Audio | None:
         """The short sentence that just arrived without a wake word (handed out only once)."""
         prev, self._unwoken = getattr(self, "_unwoken", None), None
@@ -703,7 +711,7 @@ class VoiceAssistant:
             # Open the connection together with the wake check. In selective mode (Discord, games) nearly all sentences
             # are for friends, and each one opened a Live connection for nothing (95 wake-ups in 7,699 sentences).
             pre = (self._live_ready() and not self._busy.is_set() and audio.seconds >= 0.6
-                   and (armed or not self.social()))
+                   and (armed or not (self.social() or self._room_talks())))
             owner = object()  # this sentence's connection: a sentence without a wake word must not close it
             if pre:
                 self.live.prefetch(owner=owner)
@@ -748,12 +756,15 @@ class VoiceAssistant:
                 voice_log("hush lifted")
             if head is not None:
                 if not woke:
+                    if audio.seconds >= 0.6:
+                        self._not_called.append(time.monotonic())
                     if audio.seconds <= self.JOIN_MAX:
                         self._unwoken = (audio, time.monotonic())
                     if audio.seconds >= 0.6:
                         voice_log(f"no wake [{_gate_time(gate)}]: {head}")
                     return self._decide("uyandirma_yok")  # no wake word: never send the audio to the cloud
                 direct = True  # the local model heard "Hey Alice"; accept it even if the cloud transcript differs
+                self._not_called.clear()
                 if self._live_ready() and not self._busy.is_set():
                     # Live conversation: skip transcription, send the sentence's audio straight to Live (~0.5 s saved).
                     voice_log(f"woke [{_gate_time(gate)}]: {head}")
@@ -1345,6 +1356,7 @@ class VoiceAssistant:
                     voice_log(f"could not open the microphone, retrying every {retry:.0f} s: {e}")
                     self._trouble(_("could not open the microphone: {error}; I'll start listening when it is plugged in", error=e))
                 self.stop_event.wait(retry)
+                refresh_devices()  # it may be plugged in by now
                 continue
             if warned:
                 voice_log(f"microphone opened: {getattr(mic, 'name', '')}")
