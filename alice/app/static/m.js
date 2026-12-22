@@ -325,7 +325,11 @@ const handlers = {
   call_turn_done: (ev) => callTurnDone(ev),
   call_end: (ev) => callEnded(ev),
   call_pcm: (ev) => callPcm(ev),
-  call_pcm_clear: (ev) => { if (CALL && ev.id === CALL.id) liveClear(CALL); },
+  call_pcm_clear: (ev) => {
+    if (!CALL || ev.id !== CALL.id) return;
+    if (CALL.live) liveClear(CALL);
+    else if (CALL.mode !== "listening") bargeIn();
+  },
   call_mic_missing: (ev) => { if (CALL && ev.id === CALL.id) liveNativeMic(CALL, _("The microphone audio isn't reaching the computer; going on with the phone's speech recognition")); },
   call_text: (ev) => callText(ev),
 };
@@ -2299,14 +2303,14 @@ function levelOrb(lv) {
   const o = $("#call .c-orb");
   if (o) o.style.setProperty("--lv", String(Math.max(0, Math.min(1, lv))));
 }
-async function sayInCall(text) {
+async function sayInCall(text, typed = false) {
   const c = CALL;
   if (!c) return;
   if (c.live) {
     c.heard = text;
     c.mode = "thinking";
     drawCall();
-    const r = await api("/api/call/say", { id: c.id, text });
+    const r = await api("/api/call/say", { id: c.id, text, typed });
     if (CALL === c && (!r || !r.ok)) { toast((r && r.error) || _("Could not send")); liveMode(c); }
     return;
   }
@@ -2315,7 +2319,7 @@ async function sayInCall(text) {
   c.queue = [];
   c.turn += 1;  // delayed sentences of an old turn aren't read out
   drawCall();
-  const r = await api("/api/call/say", { id: c.id, text });
+  const r = await api("/api/call/say", { id: c.id, text, typed });
   if (CALL !== c) return;
   if (!r || !r.ok) { toast((r && r.error) || _("Could not send")); return startCallListening(); }
   c.turn = r.turn;
@@ -2351,7 +2355,7 @@ function typeInCall() {
     box.append(el("h3", "", _("Write to ALICE")));
     inp = el("input", "field");
     inp.placeholder = _("What you want to say…");
-    const go = () => { const t = inp.value.trim(); closeSheet(); if (t) { stopCallListening(); sayInCall(t); } };
+    const go = () => { const t = inp.value.trim(); closeSheet(); if (t) { stopCallListening(); sayInCall(t, true); } };
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
     const row = el("div", "btns");
     row.append(btn("btn", _("Cancel"), () => closeSheet()), btn("btn p", _("Send"), go));

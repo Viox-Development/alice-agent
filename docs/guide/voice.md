@@ -80,9 +80,18 @@ whether a microphone was found and which speech recognition is ready, and has a 
   whole sentence must be a hush: "pastayı ikiye kes" (cut the cake in two) or "sus diye bağırdı" (he shouted
   "hush") doesn't silence ALICE. In live conversation a strong word like "sus" also works at the end of a sentence;
   everyday words like "yeter", "kes", "dur" only alone or with the name ("Alice yeter").
-- With speakers, ALICE doesn't take its own voice for new speech and cut itself off: while Realtime is answering, the
-  microphone stream is muted. So by default wait for ALICE to finish instead of talking over it. With headphones you
-  can turn the old barge-in behavior back on with `[voice] live_realtime_echo_guard = false`.
+- You can talk over ALICE, whatever you say: it listens while it speaks and goes quiet about 0.2 s after you start, in
+  live conversation and on the classic path. If it was nothing (a cough, with an enrolled voiceprint somebody else), it
+  goes on where it stopped. A step on the screen that is running waits too. "Dur" and the like end the answer, the step
+  and the conversation; in live conversation the local Whisper also listens for such a short word, so it doesn't depend
+  on the service. `barge_in = false` turns this off; on Discord and in a game only "Alice" cuts in.
+- While the ALICE Live bar's microphone is on, or a phone call is open, "Hey Alice" hears nothing: the words are for the one
+  you opened. A stop said to any of the three stops all of them ([ALICE Live](live.md)).
+- With speakers, ALICE doesn't take its own voice for yours: it compares what the microphone hears with what it plays.
+  It needs about a second of its own voice after a start to learn how your speakers sound in the room; until then the
+  ChatGPT voice can only be cut off with an enrolled voiceprint. If the speakers are much louder at the microphone than
+  you are, it may miss you: turn them down or use headphones. voice.log says how fast it went quiet ("a voice over
+  ALICE's, quiet 150 ms after it began"). `[voice] live_realtime_echo_guard = false` leaves all of this to ChatGPT.
 - It doesn't wait for the whole answer; it speaks as soon as the first sentence is ready. If a tool will run, it
   first says it is looking. It doesn't read out code or long paths; it says it put them on the screen.
 - When something needs approval, it asks by voice and does it if you say "evet" (yes).

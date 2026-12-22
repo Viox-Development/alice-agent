@@ -3,7 +3,6 @@ doing nothing while the HUD is off or the browser is invisible. Fake page; no re
 
 from __future__ import annotations
 
-import time
 
 import pytest
 
@@ -51,7 +50,6 @@ def hud_on(monkeypatch):
     sent = []
     monkeypatch.setattr(client, "active", True)
     monkeypatch.setattr(client, "send", lambda msg: sent.append(msg) or True)
-    monkeypatch.setattr(views, "CLICK_PREVIEW", 0)
     return sent
 
 
@@ -65,9 +63,7 @@ def test_page_target_draws_a_box(hud_on):
 def test_page_target_does_nothing_when_hud_is_off(monkeypatch):
     monkeypatch.setattr(client, "active", False)
     monkeypatch.setattr(client, "send", lambda msg: pytest.fail("HUD kapalıyken gönderilmemeli"))
-    t0 = time.monotonic()
-    assert not views.page_target(10, 20, 30, 40, wait=True)
-    assert time.monotonic() - t0 < 0.1
+    assert not views.page_target(10, 20, 30, 40)
 
 
 @pytest.fixture

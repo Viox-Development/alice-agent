@@ -4,6 +4,7 @@ import math
 import queue
 import socket
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -592,15 +593,13 @@ def test_speech_summary_shows_lists_and_numbers_only():
     assert long.endswith("…") and len(long) <= 260
 
 
-def test_click_target_previews_before_click(hud_on, monkeypatch):
+def test_click_target_shows_alices_pointer(hud_on):
     from alice.hud import views
 
-    waited = []
-    monkeypatch.setattr(views.time, "sleep", waited.append)
     assert views.click_target(500, 300, "double_click")
     assert hud_on[0]["kind"] == "cursor" and (hud_on[0]["x"], hud_on[0]["y"]) == (500, 300)  # ALICE's pointer
     assert hud_on[0]["action"] == "double_click"
-    assert hud_on[0]["text"] == "double-clicking" and waited == [views.CLICK_PREVIEW]
+    assert hud_on[0]["text"] == "double-clicking"
 
 
 def test_voice_ui_sends_speech_card(hud_on):
@@ -755,28 +754,28 @@ def test_pointer_starts_from_real_cursor_when_first_shown():
     assert p.at(0.0) == (10, 10) and p.at(p.dur) == pytest.approx((800, 400))
 
 
-def test_window_draws_pointer_and_drops_it_when_done():
+def test_window_draws_pointer_and_drops_it_when_done(monkeypatch):
+    # Its own clock: on a slow runner drawing the first frame took longer than the whole glide, so only two places showed.
+    now = [100.0]
+    monkeypatch.setattr(window, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=time.sleep))
     hwnds = iter(range(100, 200))
     w = window.HudWindow(HudModel(), queue.Queue(), win32=FakeWin32(), root=object(), rect=(0, 0, 1920, 1080),
                          make_slot=lambda root: (FakeTop(), next(hwnds)))
     pos = []
     w.win32.update_layered = lambda hwnd, img, x, y: pos.append((hwnd, x, y))
     w.win32.cursor_pos = lambda: (5, 5)
-    # A long ttl, so a slow runner (macOS CI) can't let the pointer expire before the first checks; then tick until
-    # it is gone, with a deadline instead of a fixed number of ticks.
     w.inbox.put({"kind": "cursor", "x": 600, "y": 400, "action": "click", "text": "tıklıyorum", "ttl": 3.0,
                  "id": "computer"})
     for _ in range(30):
         w.tick()
-        time.sleep(0.01)
+        now[0] += 0.01
     assert window.POINTER_KEY in w.slots and window.ISLAND_KEY in w.slots  # pointer + "tıklıyorum" on the Island
     ph = w.slots[window.POINTER_KEY].hwnd
     xs = [x for h, x, _ in pos if h == ph]
     assert len(set(xs)) > 3  # the window glided step by step
-    deadline = time.monotonic() + 10
-    while window.POINTER_KEY in w.slots and time.monotonic() < deadline:
+    for _ in range(300):
         w.tick()
-        time.sleep(0.02)
+        now[0] += 0.02
     assert window.POINTER_KEY not in w.slots
 
 

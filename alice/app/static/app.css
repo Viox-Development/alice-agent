@@ -1993,6 +1993,7 @@ details > summary::marker { color: var(--faint); }
 .buddy .bd-more { position: absolute; top: 0; right: 0; border: 0; background: none; color: var(--faint); cursor: pointer; font-size: 16px; padding: 0 4px; }
 .buddy .bd-more:hover { color: var(--text); }
 .buddy .bd-menu { position: absolute; right: 0; bottom: calc(100% + 6px); display: flex; flex-direction: column; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--r-md); box-shadow: var(--shadow); padding: 4px; z-index: 6; }
+.buddy .bd-menu.down { bottom: auto; top: calc(100% + 6px); }
 .buddy .bd-menu button { border: 0; background: none; text-align: left; padding: 6px 10px; border-radius: var(--r-sm); color: var(--text); cursor: pointer; font: inherit; }
 .buddy .bd-menu button:hover { background: var(--hover); }
 .buddy .bd-say { position: absolute; bottom: calc(100% + 6px); right: 0; width: 170px; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--r-md); padding: 6px 9px; color: var(--text); box-shadow: var(--shadow); animation: bd-pop .2s ease-out; }

@@ -307,8 +307,24 @@ class VoiceAssistant:
             live.gated = live_gate  # frames sent to Live are gated: only those with real sound get through
             live.quiet_for = lambda: self.live_gate.quiet if self.live_gate is not None else 0.0
             if hasattr(live, "barge_ok"):
-                # While the live model speaks, a frame can barge in only if it passed voice-print verification.
-                live.barge_ok = lambda: self.live_gate is not None and self.live_gate.verify is not None
+                # While the live model speaks, a frame can barge in only if it passed voice-print verification, or is
+                # known not to be ALICE's own voice.
+                live.barge_ok = lambda: self.live_gate is not None and (self.live_gate.verify is not None
+                                                                        or self.live_gate.confirmed)
+        # Speech over ALICE's voice (#1635): what she plays is compared with what the microphone hears.
+        from alice.voice.echo import Echo
+
+        self.echo = Echo()
+        self._told_to_stop = 0.0  # when the bar or a call passed a stop on
+        self._quieted = 0.0  # when she went quiet because somebody began to speak
+        self._paused = False  # ...on the classic path, until the sentence is judged
+        player = getattr(speaker, "player", None)
+        if hasattr(player, "tap"):
+            player.tap, player.on_cut = self.echo.played, self.echo.cut
+        if self.live_gate is not None:
+            self.live_gate.echo = self.echo
+        if live is not None:
+            live.echo = self.echo
         self._live_q: queue.Queue | None = None  # while set, mic frames go to Live
         self._live_down = 0.0
         self.keep_turns = keep_turns
@@ -385,10 +401,15 @@ class VoiceAssistant:
             # started talking for no reason (Nov 7).
             self.armed_until = max(self.armed_until, self._speech_at)
         self._barge = self.barge_in and self.speaker.speaking and not self.social()
-        if self._barge and not self._gate_ready():
+        if self._barge and self._gate_ready() and self.echo.sure:
+            # Not ALICE's own voice: she is quiet at once, and goes on if the sentence turns out not to be the user's.
+            self._paused = self.speaker.hold(self.JUDGED) if hasattr(self.speaker, "hold") else False
+        elif self._barge and not self._gate_ready():
             # No voice print: the old behavior, stop as soon as speech starts. If there is one, handle_audio cuts
             # only once it hears the sound is the user's; clicks, breaths, or a friend cutting ALICE off must not.
             self._interrupt()
+
+    JUDGED = 10.0  # s: at most this long she waits for a sentence to be judged
 
     def _armed(self, at: float | None = None) -> bool:
         """Can speech be taken without 'Alice'? The moment the speech started is checked: a sentence that starts
@@ -416,6 +437,11 @@ class VoiceAssistant:
 
     def _hush(self, why: str = "") -> None:
         """'Alice sus' ("Be quiet"): stop talking, close the follow-up window, listen again only after 'Alice'."""
+        from alice.voice import floor
+
+        told, self._told_to_stop = self._told_to_stop, 0.0
+        if time.monotonic() - told > 5:  # else it was said to the bar or in a call, which know
+            floor.stop_all(floor.WAKE)
         self.muted = True
         self.armed_until = 0.0
         self.speaker.stop()
@@ -425,6 +451,17 @@ class VoiceAssistant:
         self._hud(None)
         voice_log(f"hushed{f': {why}' if why else ''} (no commands until 'Alice' is said again)")
         self.emit(_("Quiet now; I won't listen until you say 'Alice'"))
+
+    def _stopped_elsewhere(self) -> None:
+        """"Dur" was said to the ALICE Live bar or in a call (#1640): ALICE's voice and work here end too."""
+        if self._live_q is None and not self.speaker.speaking and not self._busy.is_set():
+            return  # nothing to stop, and no reason to stop listening
+        self._told_to_stop = time.monotonic()
+        hush = getattr(self.live, "hush", None)
+        if self._live_q is not None and callable(hush):
+            hush()  # the conversation's end does the rest
+        else:
+            self._hush("said elsewhere")
 
     def ask_yes_no(self, question: str, timeout: float = 10) -> bool:
         """Voice confirmation: say the question, and count the next utterance as the answer."""
@@ -575,6 +612,9 @@ class VoiceAssistant:
         try:
             self._handle_audio(audio, direct, started, ptt)
         finally:
+            if self._paused:  # not the user's, or it was cut off and there is nothing to go on with
+                self._paused = False
+                self.speaker.hold(0)
             d = self.decision
             d.pop("final", None)
             final = self._final_audio or audio  # audio the decision was made on (may be joined with the previous)
@@ -1001,13 +1041,54 @@ class VoiceAssistant:
         Discord/games the interrupting voice is also verified to be the user's."""
         gate = self.live_gate
         playing = bool(getattr(self.live, "playing", False))
-        gate.vad.boost = 2.5 if playing else 1.0
+        sure = self.echo.sure and (self.barge_in or bool(self.social()))
+        gate.vad.boost = (1.5 if sure else 2.5) if playing else 1.0  # her own voice is taken out already: hear better
+        gate.over = playing
         # Is the voice cutting in while ALICE speaks the user's (voice print)? If verified, the live model goes quiet
         # (barge_ok). It used to be verified only in Discord/games, and the ChatGPT session dropped every frame
         # arriving while it spoke: the user could never interrupt ALICE (7 November). Echo (ALICE's own voice)
         # cannot pass the voice print.
         verify = playing and self._gate_ready() and (self.barge_in or bool(self.social()))
         gate.verify = (lambda pcm: self.speaker_gate.check(pcm, 16000)) if verify else None
+        gate.short_ok = sure and not (playing and self.social())  # on Discord a friend's "dur" is not for her
+
+    WAITS = 1.2  # s of quiet after the last sound of a voice, before ALICE goes on with what she was saying
+
+    def _cut_in(self) -> None:
+        """Somebody speaks while ALICE does. She goes quiet at the first 0.15 s, without waiting for the service; what they
+        say then ends her answer, and if it was nothing (a cough, somebody else) she goes on where she stopped."""
+        gate, live = self.live_gate, self.live
+        wait = getattr(live, "wait_for_user", None)
+        if gate is None or not callable(wait) or not self.barge_in:
+            return
+        if gate.starting:
+            if not self.social() and wait(self.WAITS) and time.monotonic() - self._quieted > self.WAITS:
+                voice_log(f"live: a voice over ALICE's, quiet {gate.voiced * 30} ms after it began")
+            if gate.over:
+                self._quieted = time.monotonic()
+        elif gate.refused:
+            gate.refused = False
+            wait(0)
+            voice_log("live: it was not the user's voice, ALICE goes on")
+        word = gate.word()
+        if word is not None and not self.social():
+            wait(self.WAITS)
+            threading.Thread(target=self._short_word, args=(word,), daemon=True, name="alice-voice-word").start()
+
+    def _short_word(self, pcm: bytes) -> None:
+        """"Dur", said over her voice: heard here, so nothing depends on the service taking one short word for speech."""
+        ear, live = getattr(self.stt, "wake_gate", None), self.live
+        if ear is None or not hasattr(ear, "transcribe"):
+            return
+        try:
+            got = ear.transcribe(Audio(pcm, 16000))  # no hint: with one, a cough would become the word in it
+        except Exception as e:  # noqa: BLE001 - the service hears it too
+            voice_log(f"a short word could not be read: {e}")
+            return
+        text = got[0] if got else ""
+        if text and is_hush(text) and self._live_q is not None:
+            voice_log(f"live hushed here: {text[:80]}")
+            live.hush()
 
     def _handle_job(self, job) -> None:
         started = time.monotonic()  # speech ended and the job is queued: latency is counted from here to the first sound
@@ -1190,8 +1271,14 @@ class VoiceAssistant:
                 except Exception:  # noqa: BLE001
                     pass
 
+        from alice.voice import floor
+
+        stops = floor.Stops(floor.WAKE)
+
         def frames():
             while not self.stop_event.is_set():
+                if stops.new():
+                    self._stopped_elsewhere()
                 if ptt is not None and ptt.pressed.is_set():
                     self._interrupt()
                     try:
@@ -1199,7 +1286,8 @@ class VoiceAssistant:
                     except Exception as e:  # noqa: BLE001 - the mic dropped during push-to-talk: the loop must not die
                         mic_failed(e)
                         continue
-                    self._utter_q.put((audio, True, None, True, time.monotonic()))
+                    if floor.holder() != floor.BAR:  # else the same key opened the bar too, and it heard them
+                        self._utter_q.put((audio, True, None, True, time.monotonic()))
                     continue
                 try:
                     frame = mic.read()
@@ -1212,6 +1300,8 @@ class VoiceAssistant:
                         voice_log(f"microphone reopened: {getattr(mic, 'name', '')}")
                     except Exception as e:  # noqa: BLE001
                         voice_log(f"could not reopen the microphone: {e}")
+                if floor.taken():
+                    frame = bytes(len(frame))  # said to the bar or in a call: it is not for "Hey Alice" as well (#1640)
                 # Read it once: another thread can set it to None while Live closes; when that happened between the check
                 # and the put, the listening loop crashed and ALICE heard nothing until restarted (2026-11-02).
                 live_q = self._live_q
@@ -1225,6 +1315,8 @@ class VoiceAssistant:
                         self._tune_live_gate()
                     for f in (self.live_gate.feed(frame) if self.live_gate is not None else [frame]):
                         live_q.put(f)
+                    if self.live_gate is not None:
+                        self._cut_in()
                     continue
                 if wake is not None and wake.detect(frame):
                     self._interrupt()
@@ -1232,15 +1324,17 @@ class VoiceAssistant:
                     self.armed_until = time.monotonic() + self.follow_up
                     self.emit(_("I'm awake"))
                 # ALICE must not mistake its own voice for speech while it talks.
-                self.vad.boost = 2.5 if self.speaker.speaking else 1.0
+                self.vad.boost = (1.5 if self.echo.sure else 2.5) if self.speaker.speaking else 1.0
                 yield frame
 
         gate = getattr(self.stt, "wake_gate", None)
         if gate is not None and hasattr(gate, "warm_up"):
             gate.warm_up()
         # preroll 20 frames (0.6 s): a quiet "Alice" said right before speech is detected still makes it into the sentence
-        for audio in utterances(frames(), self.vad, stop=self.stop_event.is_set, end_silence=self.end_silence,
-                                on_start=self._on_speech_start, preroll=20):
+        from alice.voice.echo import NotHer
+
+        for audio in utterances(frames(), NotHer(self.vad, self.echo), stop=self.stop_event.is_set,
+                                end_silence=self.end_silence, on_start=self._on_speech_start, preroll=20):
             if self._social_skip():
                 continue
             started = self._speech_at or None

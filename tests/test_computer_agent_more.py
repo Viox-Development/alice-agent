@@ -218,7 +218,7 @@ def io_fakes(monkeypatch):
     pg = FakePG()
     log = []
     monkeypatch.setattr("alice.tools.computer._pyautogui", lambda: pg)
-    monkeypatch.setattr("alice.tools.computer.type_text", lambda t: log.append(("type", t)))
+    monkeypatch.setattr("alice.tools.computer.type_text", lambda t, interval=0: log.append(("type", t)))
     monkeypatch.setattr("alice.tools.computer.press_keys", lambda k: log.append(("keys", k)))
     monkeypatch.setattr("alice.tools.desktop.open_app", lambda t: log.append(("open", t)) or f"açıldı {t}")
     return pg, log

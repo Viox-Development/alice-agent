@@ -179,8 +179,11 @@ keyboard: a move of more than `takeover_tolerance` pixels from where ALICE left 
 gamepad's drift does not count), a click or a key press stops ALICE at once, with the same abort as the double Esc
 (held keys and buttons are let go, the loops stop), and the next input refuses until the user's next message. ALICE's
 own events never count: the OS marks them injected where it can, and the ones during and right after its own input are
-hers. `[drive] speed` (`deliberate`, `balanced`, `fast`) sets how long the HUD shows where a click will land and the
-pause between typed characters.
+hers, and neither do the ones the user answers her own question with. What the user says to her while she works, and Stop,
+count before the next input of every screen job (`drive.hear_out`, `alice/modes/interject.py`). `[drive] speed` (`deliberate`, `balanced`, `fast`) sets how long the HUD shows where a click will land and the
+pause between typed characters. The pointer goes to the target as soon as it is known, while the checks before the click run, and only
+what is missing of that time is waited (`hud/views.py` `Aim`); a click that is not sent takes the pointer off again.
+The browser extension's real clicks and keys go through the same checks; with Drive off they are done inside the page.
 
 ### Feature flags and rollback
 

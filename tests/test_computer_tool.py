@@ -429,7 +429,7 @@ def fake_agent_mod(monkeypatch):
     rec: dict = {"logs": [], "status": "done"}
 
     class FakeAgent:
-        def __init__(self, screen, ask, emit, stop):
+        def __init__(self, screen, ask, emit, stop, hear=None):
             rec["screen"], rec["ask"], rec["emit"], rec["stop"] = screen, ask, emit, stop
 
         def run(self, goal, max_steps):
@@ -478,7 +478,7 @@ def test_computer_task_shows_progress_on_hud(ctx, fake_agent_mod, monkeypatch):
     monkeypatch.setattr(client, "send", lambda m: sent.append(m) or True)
 
     class StepAgent:
-        def __init__(self, screen, ask, emit, stop):
+        def __init__(self, screen, ask, emit, stop, hear=None):
             self.emit = emit
 
         def run(self, goal, max_steps):
@@ -497,11 +497,13 @@ def test_computer_task_shows_progress_on_hud(ctx, fake_agent_mod, monkeypatch):
 
 def test_screen_act_frames_click_on_hud(monkeypatch):
     import alice.computer_agent as ca
-    from alice.hud import views
+    from alice.hud import client, views
     from alice.tools import computer as comp
 
     seen, clicks = [], []
-    monkeypatch.setattr(views, "click_target", lambda x, y, action="click", wait=True: seen.append((x, y, action)))
+    monkeypatch.setattr(client, "active", True)
+    monkeypatch.setattr(client, "send", lambda msg: True)
+    monkeypatch.setattr(views, "click_target", lambda x, y, action="click": seen.append((x, y, action)))
     monkeypatch.setattr(comp, "_pyautogui", lambda: type("PG", (), {"click": staticmethod(
         lambda *a, **k: clicks.append(a))})())
     shot = ca.Shot("", 0, 0, 1000, 1000, [], "")

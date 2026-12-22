@@ -134,9 +134,9 @@ def test_player_backend_choice(monkeypatch):
 def test_sounddevice_player_plays_in_chunks_and_stops(monkeypatch):
     sd = _fake_sounddevice(monkeypatch, stop_raises=True)
     p = Player()
-    sound = Audio(b"\x01\x00" * 4000, 16000)  # 0.25 s: three 100 ms chunks
+    sound = Audio(b"\x01\x00" * 4000, 16000)  # 0.25 s in 40 ms chunks: a stop or a pause takes effect at the next one
     assert p.play(sound) is True
-    assert [len(c) for c in sd.written] == [3200, 3200, 1600] and sd.opened["samplerate"] == 16000
+    assert [len(c) for c in sd.written] == [1280] * 6 + [320] and sd.opened["samplerate"] == 16000
     sd.written.clear()
     sd.on_write = p.stop  # stop during the first chunk; sd.stop() raising is ignored
     assert p.play(sound) is False
