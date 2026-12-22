@@ -286,20 +286,9 @@ class Screen:
 
     @staticmethod
     def _monitor(sct) -> dict[str, int]:
-        mon = sct.monitors[1]
-        try:
-            import ctypes
-            import ctypes.wintypes as wintypes
+        from alice.reflex.observers import user_monitor
 
-            r = wintypes.RECT()
-            ctypes.windll.user32.GetWindowRect(ctypes.windll.user32.GetForegroundWindow(), ctypes.byref(r))
-            cx, cy = (r.left + r.right) // 2, (r.top + r.bottom) // 2
-            for m in sct.monitors[1:]:
-                if m["left"] <= cx < m["left"] + m["width"] and m["top"] <= cy < m["top"] + m["height"]:
-                    return m
-        except Exception:  # noqa: BLE001
-            pass
-        return mon
+        return user_monitor(sct.monitors)
 
     def act(self, a: dict[str, Any], shot: Shot) -> str:
         from alice.safety.killswitch import abortable_sleep

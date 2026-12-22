@@ -277,9 +277,10 @@ def test_playing_follows_the_open_output():
 
 def test_unavailable_without_a_key_or_the_websockets_package(monkeypatch):
     s, _logs = session()
-    s.key = ""
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     assert s.available is False
-    s.key, s._connect = "k", None
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    s._connect = None
     monkeypatch.setitem(sys.modules, "websockets.sync.client", None)
     assert s.available is False
 

@@ -12,6 +12,9 @@ import os
 import re
 import sys
 import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -1477,19 +1480,75 @@ def agent_setting(cfg: "Config", key: str, default: Any = None) -> Any:
 _WRITE_LOCK = threading.RLock()
 
 
+class ConfigBroken(OSError):
+    """config.toml can't be read as it stands. Nothing is written to it: a setting "saved" into it was gone after a
+    restart, and the broken line stayed."""
+
+
+# Why the last load of config.toml gave the default settings ("" = it was read). The core tells the user.
+load_problem = ""
+
+
+@contextmanager
+def _config_lock() -> Iterator[None]:
+    """One writer at a time, in this process and the others: the core and the app both save settings."""
+    from alice.filelock import file_lock
+
+    with _WRITE_LOCK, file_lock(alice_home() / ".config.toml.lock"):
+        yield
+
+
+def _read_config(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8-sig")  # -sig: Notepad's BOM kept the first section header from matching
+    except UnicodeDecodeError as e:
+        raise ConfigBroken(_("config.toml isn't saved as UTF-8. Save it again with that encoding.")) from e
+
+
+def _write_config(path: Path, text: str) -> None:
+    """In one step: the file was emptied first, and another process that read it just then got every default."""
+    try:
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise ConfigBroken(_("config.toml has a mistake in it, so the setting wasn't saved: {error}", error=e)) from e
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    try:
+        if sys.platform != "win32":
+            os.chmod(tmp, path.stat().st_mode & 0o777)
+        for left in range(20, -1, -1):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:  # Windows: somebody is reading it at this moment
+                if not left:
+                    raise
+                time.sleep(0.02)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def set_config_value(section: str, key: str, value: Any) -> Path:
     """Write key under [section] in ~/.alice/config.toml (add if missing). value is converted to TOML."""
-    with _WRITE_LOCK:
+    with _config_lock():
         return _set_config_value(section, key, value)
 
 
-def _set_config_value(section: str, key: str, value: Any) -> Path:
+def _toml(value: Any) -> str:
     import json
 
+    if isinstance(value, dict):  # an inline table: JSON's {"x": 1} broke the whole file
+        return "{ " + ", ".join(f"{json.dumps(str(k), ensure_ascii=False)} = {_toml(v)}" for k, v in value.items()) + " }"
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(map(_toml, value)) + "]"
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _set_config_value(section: str, key: str, value: Any) -> Path:
     init_home()
     path = alice_home() / "config.toml"
-    text = path.read_text(encoding="utf-8-sig")  # ensure Notepad BOM does not prevent matching first section header
-    line = f"{key} = {json.dumps(value, ensure_ascii=False)}"
+    text = _read_config(path)
+    line = f"{key} = {_toml(value)}"
     sec = _section_header(text, section)
     if not sec:
         text = text.rstrip() + f"\n\n[{section}]\n{line}\n"
@@ -1503,17 +1562,17 @@ def _set_config_value(section: str, key: str, value: Any) -> Path:
         else:
             body = f"\n{line}" + body
         text = text[:sec.end()] + body + text[end:]
-    path.write_text(text, encoding="utf-8")
+    _write_config(path, text)
     return path
 
 
 def remove_config_value(section: str, key: str) -> bool:
     """Delete `key` from [section] in ~/.alice/config.toml; the section stays. False if it was not there."""
-    with _WRITE_LOCK:
+    with _config_lock():
         path = alice_home() / "config.toml"
         try:
-            text = path.read_text(encoding="utf-8-sig")
-        except OSError:
+            text = _read_config(path)
+        except FileNotFoundError:
             return False
         sec = _section_header(text, section)
         if not sec:
@@ -1528,24 +1587,25 @@ def remove_config_value(section: str, key: str) -> bool:
         if body[stop:stop + 1] == "\n":
             stop += 1
         body = body[:m.start()] + body[stop:]
-        path.write_text(text[:sec.end()] + body + text[end:], encoding="utf-8")
+        _write_config(path, text[:sec.end()] + body + text[end:])
         return True
 
 
 def remove_config_section(section: str) -> bool:
     """Delete [section] block from ~/.alice/config.toml (up to next section header). False if not found."""
-    path = alice_home() / "config.toml"
-    try:
-        text = path.read_text(encoding="utf-8-sig")
-    except OSError:
-        return False
-    sec = _section_header(text, section)
-    if not sec:
-        return False
-    nxt = re.search(r"(?m)^\[", text[sec.end():])
-    end = sec.end() + nxt.start() if nxt else len(text)
-    path.write_text((text[:sec.start()].rstrip() + "\n\n" + text[end:].lstrip()).strip() + "\n", encoding="utf-8")
-    return True
+    with _config_lock():
+        path = alice_home() / "config.toml"
+        try:
+            text = _read_config(path)
+        except FileNotFoundError:
+            return False
+        sec = _section_header(text, section)
+        if not sec:
+            return False
+        nxt = re.search(r"(?m)^\[", text[sec.end():])
+        end = sec.end() + nxt.start() if nxt else len(text)
+        _write_config(path, (text[:sec.start()].rstrip() + "\n\n" + text[end:].lstrip()).strip() + "\n")
+        return True
 
 
 def default_config_dict() -> dict[str, Any]:
@@ -1558,6 +1618,9 @@ def load_config(path: Path | None = None, cwd: Path | None = None) -> Config:
     load_env_file(home / ".env")
     data = default_config_dict()
     cfg_path = path or (home / "config.toml")
+    global load_problem
+    if path is None:
+        load_problem = ""
     if cfg_path.is_file():
         try:
             # utf-8-sig: tomllib rejects BOM added by Notepad.
@@ -1565,6 +1628,8 @@ def load_config(path: Path | None = None, cwd: Path | None = None) -> Config:
         except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
             # Prevent a single typo in manual edit from silently crashing core/app on launch: open with defaults.
             print(f"WARNING: could not read {cfg_path}, using the default settings: {e}", file=sys.stderr)
+            if path is None:
+                load_problem = str(e)
             user = {}
         _drop_legacy_defaults(user)
         # Role lists are not merged; the user's list takes precedence entirely.

@@ -1860,7 +1860,15 @@ class AppState:
                         pass
                 if not meta.get("title"):
                     sess.set_meta(sess.LIVE_SID, title="ALICE Live", live=True)
+            if not self.live.busy:
+                self._live_models(self.live.router)
             return self.live
+
+    def _live_models(self, router: Any) -> None:
+        """Live answers with the models of Settings as they are now. The bar has no model menu, so the one that was the
+        default when Live's chat was first made stayed for good, and once it was gone every request ended there."""
+        router.role_overrides = {role: list(refs) for role, refs in self.router.role_overrides.items()}
+        router.task_fallback = True  # and when that one can't answer, another does: nobody can pick one in the bar
 
     def chat_for(self, sid: str) -> "Chat | None":
         """Live chat for sid; otherwise opens background chat from disk (or creates new). Returns None if no room."""
@@ -4814,7 +4822,12 @@ def make_handler(state: AppState):
         def _fail(self) -> None:
             """Unexpected error: details logged to app.log, client receives a short message instead of traceback."""
             log_error()
+            from alice.config import ConfigBroken
+
+            why = sys.exc_info()[1]
             try:
+                if isinstance(why, ConfigBroken):  # said as it is: only the user can mend the file
+                    return self._json({"ok": False, "error": str(why)}, 409)
                 self._json({"ok": False, "error": _("server error (details in app.log)")}, 500)
             except OSError:
                 pass  # the client is gone; nothing to answer

@@ -119,10 +119,12 @@ def test_only_one_answer_reaches_the_stream_word_by_word():
 
 
 def test_a_tool_call_of_the_loser_never_runs():
+    answered = threading.Event()
+
     class Deaf(Model):
         def chat_stream(self, model, messages, on_delta, cancel=None, on_call=None, **kw):
             self.asked += 1
-            time.sleep(0.2)  # it doesn't look at the cancel, and calls its tool afterwards
+            answered.wait(10)  # it doesn't look at the cancel, and calls its tool afterwards
             on_call({"id": "late"})
             on_delta("late")
             self.cancelled.set()
@@ -131,6 +133,7 @@ def test_a_tool_call_of_the_loser_never_runs():
     slow, quick = Deaf("groq"), Model("nvidia", call={"id": "good"})
     r = _router("fast", slow, quick)
     res, sink = _ask(r)
+    answered.set()
     _settled(slow)
     time.sleep(0.05)
     assert sink.calls == [{"id": "good"}] and sink.text == [] and r.last_ref["fast"] == "nvidia:m"
@@ -138,15 +141,18 @@ def test_a_tool_call_of_the_loser_never_runs():
 
 
 def test_a_loser_that_fails_later_is_not_blamed():
+    answered = threading.Event()
+
     class Late(Model):
         def chat_stream(self, *a, **kw):
-            time.sleep(0.2)
+            answered.wait(10)
             self.cancelled.set()
             raise ProviderError("network", "the model hasn't given its first answer for 8 s")
 
     slow = Late("groq")
     r = _router("fast", slow, Model("nvidia"))
     assert _ask(r)[0].text == "nvidia"
+    answered.set()
     _settled(slow)
     time.sleep(0.05)
     assert r.available("groq:m")[0] and r.usage.today()["groq:m"]["errors"] == 0
@@ -182,6 +188,7 @@ def test_a_model_picked_by_hand_answers_alone_but_a_routed_turn_does_not():
     r.role_overrides["voice"] = ["groq:m", "nvidia:m"]
     assert _ask(r, "voice")[0].text == "groq" and b.asked == 0
     r.role_overrides["route-light"] = ["groq:m", "nvidia:m"]
+    a.wait = 10  # it is cancelled long before
     assert _ask(r, "route-light")[0].text == "nvidia"
 
 

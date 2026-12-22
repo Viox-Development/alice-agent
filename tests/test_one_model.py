@@ -519,7 +519,10 @@ def test_without_the_key_or_the_setting_there_is_nothing_new(monkeypatch):
     assert with_one_model(config(on=False), agent(), None) is None
     assert isinstance(with_one_model(config(on=False), agent(), today), OneModelSwitch)
     monkeypatch.delenv("GEMINI_API_KEY")
-    assert with_one_model(config(), agent(), today) is today
+    live = with_one_model(config(), agent(), today)
+    assert not live.uses_one() and live._pick() is today
+    monkeypatch.setenv("GEMINI_API_KEY", "k")  # pasted in Settings: no restart needed
+    assert live.uses_one() and live.available
     assert default_config_dict()["live"]["one_model"] is False
     assert AppState.ASSISTANT_SETTINGS[("live", "one_model")] == (True, False)
 
@@ -1041,8 +1044,8 @@ def test_every_mode_and_only_when_on(app, monkeypatch):
 def test_what_is_typed_is_answered_by_the_live_model_and_not_by_the_one_picked_for_the_chat(app, monkeypatch):
     st, provider = app
     ws = connect_bar(monkeypatch, lambda m, w: asks(m) and w.say(says("Merhaba!")))
+    st.router.role_overrides["brain"] = ["a:dead"]
     chat = st.live_chat()
-    chat.router.role_overrides["brain"] = ["a:dead"]
     monkeypatch.setattr(provider, "script", lambda *a, **k: pytest.fail("the chat's model was asked"), raising=False)
     assert st.send("selam, nasılsın", sid=chat.sid)[0]
     idle(chat)

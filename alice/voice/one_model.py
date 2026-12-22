@@ -1049,11 +1049,11 @@ class OneModelSwitch:
 
 
 def with_one_model(cfg: Any, agent: Any, today: Any, log: Callable[[str], None] = lambda s: None) -> Any:
-    """`today` (what make_live gave) with the one-model session beside it. Without a Gemini key, or in a setup with no
-    live conversation at all, it is returned as it is."""
+    """`today` (what make_live gave) with the one-model session beside it, which works as soon as there is a Gemini key and
+    the switch is on. In a setup with no live conversation at all `today` is returned as it is."""
     from alice.safety.killswitch import live_blocked_reason
 
-    if not has_key(cfg) or (today is None and not enabled(cfg)):
+    if today is None and not enabled(cfg):
         return today
     if today is None and live_blocked_reason(cfg):  # no emergency stop, no live mode
         return None

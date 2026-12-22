@@ -185,6 +185,30 @@ def front_title() -> str:
     return foreground_title()
 
 
+def user_monitor(monitors: list[dict[str, int]]) -> dict[str, int]:
+    """Of mss' monitors, the one with the window the user is working in. The ALICE Live bar is always on the main one, so
+    with it in front the model was shown that monitor while the user meant the other."""
+    rect = None
+    try:
+        if _bar_in_front():
+            rect = next((w.rect for w in user_windows()), None)
+        if rect is None:  # no windll elsewhere
+            import ctypes
+            import ctypes.wintypes as wintypes
+
+            r = wintypes.RECT()
+            ctypes.windll.user32.GetWindowRect(ctypes.windll.user32.GetForegroundWindow(), ctypes.byref(r))
+            rect = (r.left, r.top, r.right, r.bottom)
+    except Exception:  # noqa: BLE001 - not known: the main one
+        pass
+    if rect is not None:
+        x, y = (rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2
+        for m in monitors[1:]:
+            if m["left"] <= x < m["left"] + m["width"] and m["top"] <= y < m["top"] + m["height"]:
+                return m
+    return monitors[1]
+
+
 def user_windows(windows: list[Any] | None = None) -> list[Any]:
     """The windows the user can see, front to back, without ALICE's own: a video on the second monitor is "on the
     screen" too, though another window has the focus. Empty where the system gives no ordered list."""

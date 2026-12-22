@@ -186,7 +186,7 @@ def grab_screen(ctx: ToolContext, grid: bool = False, monitor: int = 1) -> tuple
             y += step
     b64, scale = image_to_png_b64(img, max_w)
     _announce_frames(ctx)
-    ctx.state["screen"] = {"scale": scale, "left": mon["left"], "top": mon["top"],
+    ctx.state["screen"] = {"scale": scale, "monitor": monitor, "left": mon["left"], "top": mon["top"],
                            "w": round(img.width / scale), "h": round(img.height / scale)}
     s = ctx.state["screen"]
     return b64, f"screenshot {s['w']}x{s['h']} (actual {img.width}x{img.height}, monitor {monitor})"
@@ -285,11 +285,12 @@ def send_unicode(text: str) -> bool:
         _fields_ = [("type", wintypes.DWORD), ("u", _U)]
 
     unicode_flag, keyup = 0x0004, 0x0002
-    for ch in text:
+    units = memoryview(text.encode("utf-16-le")).cast("H")  # an emoji is two of them
+    for unit in units:
         events = (INPUT * 2)()
         for n, flags in enumerate((unicode_flag, unicode_flag | keyup)):
             events[n].type = 1  # INPUT_KEYBOARD
-            events[n].ki = KEYBDINPUT(0, ord(ch), flags, 0, 0)
+            events[n].ki = KEYBDINPUT(0, unit, flags, 0, 0)
         ctypes.windll.user32.SendInput(2, ctypes.byref(events), ctypes.sizeof(INPUT))
         time.sleep(0.01)
     return True
@@ -298,7 +299,10 @@ def send_unicode(text: str) -> bool:
 def type_text(text: str, interval: float = 0.01) -> None:
     """interval: seconds between typed characters (the Drive speed, #1375)."""
     pg = _pyautogui()
-    if text.isascii() and "\n" not in text and len(text) <= PASTE_OVER:
+    short = "\n" not in text and len(text) <= PASTE_OVER
+    if short and not text.isascii() and send_unicode(text):
+        return  # "ışık" needs no clipboard, and the picture or file copied there stays
+    if short and text.isascii():
         # Letters, digits and spaces are on the same keys in every layout; symbols ('*', '=', '@') are not: they go as Unicode.
         if all(c.isalnum() or c == " " for c in text) or not send_unicode(text):
             pg.write(text, interval=interval)
@@ -319,7 +323,7 @@ def type_text(text: str, interval: float = 0.01) -> None:
     # The target app may handle the paste late (a busy tab, WhatsApp): if the clipboard is restored too early, the
     # user's old clipboard (possibly a password) gets pasted.
     time.sleep(0.5)
-    if old is not None:
+    if old:  # "": a picture or files were there, which this can't put back; an empty text would not be better
         try:
             pyperclip.copy(old)
         except Exception:  # noqa: BLE001
@@ -345,13 +349,25 @@ def split_keys(keys: str, alias: dict[str, str] | None = None) -> list[str]:
     return names
 
 
+# What models call the keys. pyautogui drops a name it doesn't know and presses the rest: "ArrowDown" did nothing and
+# "meta+r" typed an r.
+KEY_NAMES = {"control": "ctrl", "windows": "win", "return": "enter", "esc": "escape", "del": "delete", "ins": "insert",
+             "pgup": "pageup", "pgdn": "pagedown", "page_up": "pageup", "page_down": "pagedown", "spacebar": "space",
+             "arrowup": "up", "arrowdown": "down", "arrowleft": "left", "arrowright": "right", "caps": "capslock",
+             **({"cmd": "command", "meta": "command", "super": "command"} if sys.platform == "darwin" else
+                {"cmd": "ctrl", "command": "ctrl", "meta": "win", "super": "win", "option": "alt"})}
+
+
 def press_keys(keys: str) -> None:
     pg = _pyautogui()
-    alias = {"control": "ctrl", "cmd": "command", "win": "win", "windows": "win", "return": "enter",
-             "esc": "escape", "del": "delete", "pgup": "pageup", "pgdn": "pagedown"}
-    parts = split_keys(keys, alias)
+    parts = split_keys(keys, KEY_NAMES)
     if not parts:
         raise ToolError("no key given")
+    known = getattr(pg, "KEYBOARD_KEYS", None)
+    if isinstance(known, (list, tuple, set, frozenset)):
+        wrong = [p for p in parts if p not in known and len(p) > 1]
+        if wrong:
+            raise ToolError(f"unknown key: {', '.join(wrong)}; nothing was pressed")
     if len(parts) == 1:
         pg.press(parts[0])
     else:
@@ -378,8 +394,7 @@ def press_keys_game(keys: str, seconds: float | None = None) -> None:
 
     from pyautogui import _pyautogui_win as pw
 
-    alias = {"control": "ctrl", "windows": "win", "return": "enter", "esc": "escape", "del": "delete"}
-    names = split_keys(keys, alias)
+    names = split_keys(keys, KEY_NAMES)
     if not names:
         raise ToolError("no key given")
     vks = []
@@ -470,7 +485,7 @@ class Computer(Tool):
         "amount": {"type": "integer", "description": "Notches for scroll; positive up, negative down. Default -5."},
         "seconds": {"type": "number", "description": "Seconds for wait, at most 30. Default 1."},
         "grid": {"type": "boolean", "description": "Draw a coordinate grid on the screenshot (for precise clicks)."},
-        "monitor": {"type": "integer", "description": "1 main monitor, 2 second, 0 all side by side. Default 1."},
+        "monitor": {"type": "integer", "description": "1 main monitor, 2 second, 0 all side by side. Default: the one of your last screenshot, else 1."},
         "screenshot_after": {"type": "boolean", "description": "Return a new screenshot after the action."},
     }, ["action"])
     risk = COMPUTER
@@ -481,7 +496,7 @@ class Computer(Tool):
     def run(self, ctx: ToolContext, action: str, x: float | None = None, y: float | None = None,
             to_x: float | None = None, to_y: float | None = None, text: str | None = None,
             keys: str | None = None, amount: int = -5, seconds: float = 1.0, grid: bool = False,
-            monitor: int = 1, screenshot_after: bool = False) -> ToolResult:
+            monitor: int | None = None, screenshot_after: bool = False) -> ToolResult:
         from alice.modes.policy import guard
 
         guard(ctx, "computer", action)  # Guide mode: no mouse or keyboard input at all (#1366)
@@ -508,7 +523,9 @@ class Computer(Tool):
         previewed = intercept(ctx, "computer", action, text=str(text or ""), keys=str(keys or ""), point=point)
         if previewed is not None:  # Dry run: recorded and shown on the HUD, nothing sent (#1374)
             return ToolResult(previewed)
-        monitor = as_number(1 if monitor is None else monitor, "monitor", int)
+        if monitor is None:  # the one the last screenshot was of: x and y belong to it
+            monitor = (ctx.state.get("screen") or {}).get("monitor", 1)
+        monitor = as_number(monitor, "monitor", int)
         if monitor < 0:
             raise ToolError(f"monitor must be 0 or positive, got {monitor}")
         screenshot_after = as_bool(screenshot_after, "screenshot_after")
