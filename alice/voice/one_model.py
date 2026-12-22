@@ -424,6 +424,12 @@ class ScreenSession(LiveSession):
             setup["generationConfig"]["mediaResolution"] = "MEDIA_RESOLUTION_HIGH"
         return setup
 
+    def _order(self) -> list[str]:
+        return self.models  # chosen below, one at a time
+
+    def _limit(self, model: str, why: str) -> None:
+        pass  # _rest and _trouble say what a limit means here
+
     def _open(self) -> Any:
         """The newest model that takes the session; one that refuses rests a while (alice/voice/live_models.py)."""
         live_models.refresh(self.cfg)

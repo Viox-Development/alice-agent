@@ -343,7 +343,9 @@ class Reflex(Tool):
     )
     parameters = obj({
         "goal": {"type": "string", "description": "Short, concrete goal using the names as they appear on screen, "
-                                                  "e.g. 'click the song Impossible on screen'."},
+                                                  "e.g. 'click the song Impossible on screen'. Steps you are "
+                                                  "sure of, on things you see now, go in one goal and run in one go: "
+                                                  "'click the search box, type \"lofi\", press Enter'."},
         "target": {"type": "string", "enum": ["browser", "desktop"],
                    "description": "browser: the front tab of the browser the browser tool drives (the built-in "
                                   "one in the app) | desktop: a desktop window."},

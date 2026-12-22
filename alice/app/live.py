@@ -94,6 +94,7 @@ def live_state(state: Any) -> dict[str, Any]:
         "hotkey": hotkey(cfg),
         "keep_focus": keep_focus(cfg),
         "auto_stop": auto_stop(cfg),
+        "early": early_ms(cfg),  # transcribe in a pause, to end a whole command sooner (#1595)
         "confirm_each": _confirm_each(chat),  # ask before each step (#1560)
         "privacy_seen": _privacy_seen(cfg),  # the bar shows what it sends and keeps the first time (#1559)
         "talk": talking(),  # the talk key is down now (#1554): a bar that has just opened starts listening
@@ -287,6 +288,24 @@ def partial(state: Any, data: bytes, filename: str) -> str:
         except Exception:  # noqa: BLE001 - getting ready is a bonus; the words still go back to the bar
             pass
     return text
+
+
+def early_ms(cfg: Any) -> int:
+    """[ms of quiet] after which a bar that ends a request by itself has what was said so far transcribed (#1595); 0 =
+    only once the recording has ended. Speech-to-text on this computer costs nothing; a cloud one is asked twice for
+    one request only when the user turned that on ([live] stream), and then not at every breath."""
+    if _speech_to_text(cfg)[:1] == ["local"]:
+        return 150
+    return 400 if stream_on(cfg) else 0
+
+
+def pause(state: Any, data: bytes, filename: str) -> dict[str, Any]:
+    """The user is quiet: what they said, and whether it is a whole command (alice/voice/complete.py)."""
+    from alice.voice.complete import verdict
+
+    began = time.monotonic()
+    text = _stt(state).transcribe_file(data, filename).strip()
+    return {"text": text, "pause": verdict(text), "stt_ms": round((time.monotonic() - began) * 1000)}
 
 
 # ---------------------------------------------------------------------------------------------------- privacy

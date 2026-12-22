@@ -21,7 +21,9 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from alice.app.live import auto_stop
 from alice.i18n import _
+from alice.voice.complete import verdict
 
 FRAMES_MAX = 1200  # about two minutes of sound waiting for a connection
 FIRST_FOR = 30.0  # s: how long a decided first step waits for the bar's message
@@ -47,6 +49,7 @@ class Talk:
     decision: Any = None
     error: str = ""
     one: bool = False  # the one live model has it
+    pauses: bool = False  # a pause ends it (no key is held): the bar is told whether the words are a whole command
     joins: Any = None  # the session at work that hears it: more words for a running job
     kept: list[bytes] = field(default_factory=list)  # the sound so far, for the path that takes over
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -214,12 +217,21 @@ class LiveVoice:
             return {"ok": True, "live": False}
         talk = Talk(id=secrets.token_hex(8), session=pilot or (self._bar_session() if one else self._session()), one=one,
                     joins=pilot)
+        if open_mic and not one and pilot is None and auto_stop(self.state.cfg) > 0:
+            talk.pauses = True
+            self._early(talk.session)
         with self._lock:
             old, self._talk = self._talk, talk
         if old is not None:
             old.stop.set()
         threading.Thread(target=self._run, args=(talk,), daemon=True, name="alice-live-voice").start()
         return {"ok": True, "live": True, "id": talk.id}
+
+    @staticmethod
+    def _early(session: Any) -> None:
+        tell = getattr(session, "tell_early", None)
+        if callable(tell):
+            tell()
 
     def _run(self, talk: Talk) -> None:
         from alice.voice import live_models
@@ -295,6 +307,8 @@ class LiveVoice:
             talk.error = "the sound piled up"
             talk.stop.set()
             return {"ok": False, "live": False}
+        if talk.pauses:
+            return {"ok": True, "pause": verdict(getattr(talk.session, "so_far", ""))}
         return {"ok": True}
 
     def end(self, tid: str) -> dict[str, Any]:

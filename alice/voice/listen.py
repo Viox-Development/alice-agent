@@ -142,6 +142,7 @@ class SpeechGate:
         self.hangover = hangover
         self.start_frames = start_frames
         self.voiced = 0
+        self.quiet = 0.0  # s since the last frame with speech in it; the frames that go on (`hangover`) don't show this
         self.open_left = 0
         # verify: checks whether a sound that cuts in while ALICE speaks (Discord/game) is the user's; the gate
         # opens only after speech builds up to VERIFY_FRAMES and is verified. None = the old behavior.
@@ -154,8 +155,10 @@ class SpeechGate:
         """Take a frame and return the frames to send to Live (silence of the same length if there is no speech)."""
         if self.vad.is_speech(frame):
             self.voiced += 1
+            self.quiet = 0.0
         else:
             self.voiced = 0
+            self.quiet += len(frame) / 32000
         if self.open_left > 0:
             self.open_left = self.hangover if self.voiced else self.open_left - 1
             return [frame]

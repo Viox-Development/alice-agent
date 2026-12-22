@@ -5629,6 +5629,20 @@ def make_handler(state: AppState):
                         return self._json({"ok": True, "text": live.partial(state, data, f"speech.{ext}")})
                     except (STTError, ValueError) as e:
                         return self._json({"ok": False, "error": str(e)}, 502)
+                if p == "/api/live/pause":  # the user went quiet: is what they said a whole command? (#1595)
+                    import base64
+
+                    from alice.app import live
+                    from alice.voice.stt import STTError
+
+                    if not live.early_ms(state.cfg):
+                        return self._json({"ok": False, "error": "the recording is transcribed once, when it ends"}, 409)
+                    try:
+                        data = base64.b64decode(str(d.get("audio", "")))
+                        ext = "ogg" if "ogg" in str(d.get("mime", "")) else "webm"
+                        return self._json({"ok": True, **live.pause(state, data, f"speech.{ext}")})
+                    except (STTError, ValueError) as e:
+                        return self._json({"ok": False, "error": str(e)}, 502)
                 if p == "/api/live/attach":  # ALICE Live: the window in front, its picture and text (#1558)
                     from alice.app import live_attach
 
