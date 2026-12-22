@@ -9,6 +9,7 @@ it and checks, for a microphone of 48 kHz stereo, 44.1 kHz stereo and 16 kHz mon
 - nobody is asked for permission, and the sound flows;
 - what Gemini gets is the sentence: the same length, loudness and shape as the recording, with no hole in it;
 - speech-to-text is never asked;
+- a press right after the last word, before any answer, does not throw the words away;
 - a second press gives the microphone back, and the line in voice.log says what it was like.
 
 Pictures of the whole screen go to OUT_FOLDER, and the measurements to OUT_FOLDER/report.txt. Exits with 1 when a check fails."""
@@ -155,13 +156,15 @@ class Check:
             data = m.get("realtimeInput", {}).get("audio", {}).get("data")
             if data:
                 self.sound += base64.b64decode(data)
-                if not self.answered and len(self.sound) > 32000 * 7:
+            if data or m.get("realtimeInput", {}).get("audioStreamEnd"):
+                if not self.answered and (len(self.sound) > 32000 * 7 if not self.hurry else not data):
                     self.answered = True
                     # a greeting is answered too, and a written answer counts before the service would have spoken it to its end
                     ws.say(heard(self.words), {"serverContent": {"outputTranscription": {"text": self.reply}}},
                            {"serverContent": {"generationComplete": True}})
 
-        self.answered, self.words, self.reply = False, WORDS, "Tamam, açtım."
+        self.answered, self.hurry = False, False  # hurry: it answers only what the user has pressed the button after
+        self.words, self.reply = WORDS, "Tamam, açtım."
         one_model.ScreenSession._open = lambda s: (setattr(s, "model", "one-model fake"), Service(service))[1]  # type: ignore[method-assign]
         one_model.ScreenSession.grab = staticmethod(picture)  # type: ignore[assignment]
         real = feature_flags.enabled
@@ -242,6 +245,21 @@ class Check:
         until(lambda: not page.run("live.listening || live.ear"), 5, "the microphone stayed on")
         self.expect(self.stt == 0, f"{name}: speech-to-text was never asked")
 
+    def hear_in_a_hurry(self, page: Page, said: bytes) -> None:
+        self.words, self.reply, self.hurry, self.answered = "merhaba", "Merhaba, buradayım.", True, False
+        self.sound.clear()
+        page.run("document.querySelector('#mic').click()")
+        until(lambda: len(self.sound) > 32000 and page.run("live.hears.state === 'hearing'"), 15, "nobody was heard")
+        time.sleep(len(said) / 32000)
+        page.run("document.querySelector('#mic').click()")
+        until(lambda: not page.run("live.listening || live.ear"), 5, "the microphone stayed on")
+        self.shot("pressed-again")
+        seen = until(lambda: page.run("(!document.querySelector('#card').hidden && document.querySelector('#reply').innerText.trim()) || ''"), 10,
+                     "what was said before the press got no answer")
+        self.expect(seen == self.reply, f"pressed again right after the words: they are answered: {seen}")
+        self.expect(alike(bytes(self.sound), said)["same"] > 0.8, "pressed again right after the words: Gemini got the sentence")
+        self.hurry = False
+
     # What the browser's own cleaning does to the voice: the settings the bar used to ask for beside today's
     CLEANING = """(async (audio) => {
       const s = await navigator.mediaDevices.getUserMedia({ audio }), c = new AudioContext({ sampleRate: 16000 });
@@ -277,6 +295,11 @@ class Check:
             finally:
                 self.close()
         live.set_live_mode(self.state, "drive")
+        page = self.open(microphone(48000, 2))
+        try:
+            self.hear_in_a_hurry(page, said)
+        finally:
+            self.close()
         for name, want in (("today", "true"), ("before", '{ echoCancellation: { ideal: "all" }, noiseSuppression: true, autoGainControl: true }')):
             page = self.open(microphone(48000, 2))
             try:

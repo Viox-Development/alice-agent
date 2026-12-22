@@ -989,24 +989,29 @@ function micOff() {  // however it ends, the microphone is given back and the ba
 }
 function closeOne() {
   const o = micOff();
-  if (o) { o.mic.close(); if (o.out.id) api("/api/live/voice/" + (o.open ? "end" : "cancel"), { id: o.out.id }); }
+  if (o) { o.mic.close(); if (o.out.id) api("/api/live/voice/cancel", { id: o.out.id }); }
   draw();
 }
-async function endOne() {  // the key was let go: what was said is the request
+async function endOne() {  // the key was let go, or the button pressed again: what was said is the request
   const o = one;
   if (!o || o.ending) return;
   o.ending = true;
+  const waits = !o.open || live.hears.state === "hearing";
   await o.mic.end();
+  if (one !== o) return;  // closed meanwhile
   micOff();
-  live.phase = live.busy ? "acting" : "thinking";
+  if (live.busy || waits) live.phase = live.busy ? "acting" : "thinking";
   draw();
   await o.out.all();
   const last = o.m.heard ? o.m.last : 0;
   const r = await api("/api/live/voice/end", { id: o.out.id });
-  if (!live.busy && live.phase === "thinking") live.phase = live.steps.length || live.reply ? "done" : "idle";
+  const rest = () => { if (!live.busy && !one && live.phase === "thinking") live.phase = live.steps.length || live.reply ? "done" : "idle"; };
+  if (o.open && r && r.ok) setTimeout(() => { rest(); draw(); }, 600);  // the turn it began is on its way here
+  else rest();
   if (r && r.ok && r.text) { await send(r.text, r.first, { via: "voice", last, decided_ms: r.decided_ms, ready_ms: r.ready_ms }); return; }
   if (r && r.ok && r.done) giveBack();
   else if (r && r.why) notGemini(r.why);
+  else if (r && r.missed === "unanswered") live.micNote = { title: _("No answer came. Say it again"), text: "" };
   else unheard(o.m);
   draw();
 }
@@ -1069,7 +1074,8 @@ async function startOne(open) {
     if (live.busy) live.phase = "acting";
     draw();
     giveBack();  // what the user talks about is in their window, not in the bar
-  } else if (!wantRec) endOne();  // let go while it was opening
+  }
+  if (!wantRec) endOne();  // let go, or pressed again, while it was opening
 }
 
 /* The bar records: nobody else takes the words (#1640), and ALICE, if she works, sends no input (#1582). Said again as long
@@ -1251,10 +1257,16 @@ async function startRec(open) {
   }
 }
 const stopRec = () => { wantRec = false; if (one && !one.open) { endOne(); return; } if (rec && rec.state === "recording") rec.stop(); };
+function pressMic() {
+  if (one && one.open) { wantRec = false; if (one.out.id) endOne(); }  // what was said before the press is still answered
+  else if (one || rec) stopRec();
+  else if (opening) wantRec = false;
+  else startRec(true);
+}
 
 /* ------------------------------------------------------------------ controls and keys */
 $("#mode").addEventListener("click", () => openMenu(menu.hidden));
-mic.addEventListener("click", () => { if (one && one.open) closeOne(); else if (one || rec) stopRec(); else if (opening) wantRec = false; else startRec(true); });
+mic.addEventListener("click", pressMic);
 $("#stop").addEventListener("click", stop);
 $("#close").addEventListener("click", () => {
   const api = winApi();

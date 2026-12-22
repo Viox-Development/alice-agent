@@ -55,8 +55,8 @@ the sidebar.
       bar works gives your words to that job, and she tells its end aloud.
     - What you say by voice is kept in Live's conversation, until you start it over with the pen button. Phone calls stay as they are. It needs the app to run
       in the core, as it does unless `[app] in_core = false`.
-  - One press of the microphone keeps it open (a ring round the button) until you press it again. Talk whenever you want,
-    also while ALICE works: she sends no input while you speak, goes on with the new wish, and "dur" or "stop" ends the
+  - One press of the microphone keeps it open (a ring round the button) until you press it again. What you said just before that press
+    is still answered, and a job she is doing goes on. Talk whenever you want, also while ALICE works: she sends no input while you speak, goes on with the new wish, and "dur" or "stop" ends the
     job. Holding Ctrl+Space or the talk key still sends one request, or a correction to the job that runs. A
     minute without a word closes the microphone, and the bar says so.
   - The screen goes to Google, up to one picture a second (the service's limit, so she doesn't see motion), only when

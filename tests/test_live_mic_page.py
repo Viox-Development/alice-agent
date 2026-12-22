@@ -171,6 +171,20 @@ def test_a_held_key_sends_what_was_said_when_it_is_let_go(tmp_path):
     assert got == {"sent": ["sesi kıs"], "after": [False, 0], "bytes": 12 * 2048}
 
 
+@pytest.mark.parametrize("end, phase, said", [
+    ({"ok": True, "live": True, "done": True}, "thinking", None),
+    ({"ok": False, "live": True, "done": True, "missed": "unanswered"}, "idle", "No answer came. Say it again")])
+def test_pressed_again_before_the_answer_the_microphone_is_off_and_the_words_are_still_answered(tmp_path, end, phase, said):
+    got = page(tmp_path, OPEN + f"voiceEnd = {json.dumps(end)};" + """
+      await startRec(true); await settle(); await pieces(12, 0.4);
+      heardBy({ ear_id: "e1", hears: "hearing", said: "merhaba" });
+      pressMic(); await settle(); await settle();
+      const right = [live.listening, tracks, live.phase, live.micNote && live.micNote.title];
+      await new Promise((r) => setTimeout(r, 700));
+      console.log(JSON.stringify({ right, later: live.phase, bytes: mics(), paths: posts.map((p) => p[0].split("/").pop()).filter((p) => /end|cancel/.test(p)) }));""")
+    assert got == {"right": [False, 0, phase, said], "later": "idle", "bytes": 12 * 2048, "paths": ["end"]}
+
+
 def test_a_silent_microphone_is_tried_plain_at_its_own_rate_and_then_named(tmp_path):
     got = page(tmp_path, OPEN + """
       await startRec(true); await settle(); await pieces(30, 0); await settle();

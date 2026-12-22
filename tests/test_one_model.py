@@ -1130,6 +1130,71 @@ def test_the_open_microphone_does_requests_until_it_is_pressed_again(app, monkey
     assert len(ws.sent) == n and v.ear is None and not v.mic(tid, LOUD)["ok"]
 
 
+def test_a_press_right_after_the_words_does_not_throw_them_away(app, monkeypatch):
+    """He said "merhaba", pressed the button as one does when one is done, and nothing ever came."""
+    st, _ = app
+    ws = connect_bar(monkeypatch, lambda m, w: m.get("realtimeInput", {}).get("audioStreamEnd") and threading.Timer(
+        0.2, lambda: w.say(heard("merhaba"), written("Merhaba, buradayım."), done())).start())
+    chat = st.live_chat()
+    v, tid = ear_of(st, monkeypatch)
+    ear = v.ear
+    for _ in range(4):
+        v.mic(tid, LOUD)
+    assert v.end(tid) == {"ok": True, "live": True, "done": True, "missed": ""}
+    assert v.ear is None and not v.mic(tid, LOUD)["ok"]  # the microphone is off at once
+    until(lambda: chat.agent.messages[-1].get("content") == "Merhaba, buradayım.", 10)
+    assert sum("audioStreamEnd" in m for m in ws.of("realtimeInput")) == 1
+    until(ear.closed.is_set, 10)
+
+
+def test_a_press_while_alice_works_turns_the_microphone_off_and_the_job_goes_on(app, monkeypatch):
+    st, _ = app
+    n = []
+
+    def on(m, w):
+        if "audio" in m.get("realtimeInput", {}) and not n:
+            n.append(1)
+            w.say(heard("ayarları aç"), calls("reflex", goal="ayarlar", target="desktop"))
+        elif "toolResponse" in m:
+            w.say(says("Açtım."))
+
+    connect_bar(monkeypatch, on)
+    monkeypatch.setattr(Ear, "LATE", 0.1)
+    chat, go = st.live_chat(), threading.Event()
+    ran = reflexes(chat, monkeypatch, lambda kw: (go.wait(5), ToolResult("x"))[1])
+    v, tid = ear_of(st, monkeypatch)
+    ear = v.ear
+    for _ in range(4):
+        v.mic(tid, LOUD)
+    until(lambda: (v.mic(tid, QUIET), time.sleep(0.02), ran)[2])
+    t0 = time.monotonic()
+    assert v.end(tid)["ok"] and time.monotonic() - t0 < 1
+    time.sleep(0.8)
+    assert not ear.closed.is_set()
+    go.set()
+    until(lambda: not chat.busy, 10)
+    assert chat.agent.messages[-1]["content"] == "Açtım."  # from Gemini, not from the chat model
+    until(ear.closed.is_set, 10)
+
+
+def test_a_press_after_silence_ends_at_once_and_one_without_an_answer_says_so(monkeypatch):
+    a = Sess()
+    e, why = ear([a], monkeypatch, LATE=0.1, REPLY=0.3)
+    e.feed(QUIET)
+    assert not e.finish() and e.over.is_set()
+    until(lambda: why == [""] and a.closed)
+    b, c = Sess(), Sess()
+    e, why = ear([b, c], monkeypatch, LATE=0.1, REPLY=0.3)
+    for _ in range(4):
+        e.feed(LOUD)
+    until(lambda: b.got)
+    b.lost = "the connection ended"  # just as the button is pressed: the next one hears it all, and that it ended
+    assert e.finish()
+    until(lambda: c.ended)
+    assert e.over.wait(5) and e.missed == "unheard"
+    until(lambda: why == [""] and c.closed)
+
+
 def test_dur_stops_the_job_and_the_microphone_stays(app, monkeypatch):
     st, _ = app
     n = []
@@ -1222,6 +1287,11 @@ class Sess:
 
     def hear(self, pcm, speech=True):
         self.got += pcm
+
+    ended = 0
+
+    def no_more(self):
+        self.ended += 1
 
     def close(self):
         self.closed = True

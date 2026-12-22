@@ -188,8 +188,9 @@ class LiveVoice:
         from alice.app import live
         from alice.voice.live import LiveError
 
-        if self.ear is not None:
-            self.ear.answered()
+        ear = getattr(session, "ear", None) or self.ear  # one that was pressed again is no longer `self.ear`
+        if ear is not None:
+            ear.answered()
         try:
             got = session.first(step)
         except LiveError:  # an answer to nobody: a cough, the end of a stopped job
@@ -373,8 +374,7 @@ class LiveVoice:
         """The user finished. {"ok", "text", "first"}: what they said and the key of the first step ("" = none)."""
         ear = self._ear(tid)
         if ear is not None:
-            ear.close()
-            return {"ok": True, "live": True, "done": True}
+            return self._end_ear(ear)
         talk = self._get(tid)
         if talk is None:
             return {"ok": False, "live": False}
@@ -398,6 +398,23 @@ class LiveVoice:
             return {"ok": True, "live": True, "text": got.words.strip(), "first": ""}
         first = self._keep(got)
         return {"ok": True, "live": True, "text": got.words.strip(), "first": first, **got.times}
+
+    def _end_ear(self, ear: Any) -> dict[str, Any]:
+        """The open microphone was pressed again. Whoever says a sentence and presses is done with it, not taking it back:
+        it is answered, though nothing more is heard."""
+        from alice.voice import one_model
+        from alice.voice.one_model_bar import FAILED
+
+        waits = ear.finish()
+        with self._lock:
+            if self.ear is ear:
+                self.ear, self._ear_id = None, ""
+        self._listens_no_more()
+        if waits:
+            ear.over.wait(ear.REPLY * 2 + 10)  # a connection that is still opening counts too
+        if ear.why.startswith(FAILED):
+            return {"ok": False, "live": False, "why": one_model.why_text(self.state.cfg, ear.why[len(FAILED):])}
+        return {"ok": not (waits and ear.missed), "live": True, "done": True, "missed": ear.missed if waits else ""}
 
     def _why_nothing(self, talk: Talk) -> str:
         """Nothing came of what was said to the one live model: why, "" = no words were heard."""
