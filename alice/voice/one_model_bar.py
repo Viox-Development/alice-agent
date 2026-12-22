@@ -121,7 +121,7 @@ class BarSession(ScreenSession):
         recent = self._recent()
         if recent:
             system += "\n# Before this (read \"it\", \"the other one\" in its light)\n" + recent
-        hearing = ({"startOfSpeechSensitivity": "START_SENSITIVITY_LOW", "prefixPaddingMs": 400,
+        hearing = ({"startOfSpeechSensitivity": "START_SENSITIVITY_LOW", "prefixPaddingMs": 200,  # "dur" is short
                     "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH", "silenceDurationMs": self.silence_ms}
                    if self.open_mic else {"disabled": True})  # the key says when they are done: no guess from silence
         return {"setup": self._shape({
@@ -578,6 +578,7 @@ class Ear:
     GONE = 4.0  # s without sound from the page: the bar was closed
     FRAME = 960  # bytes: 30 ms at 16 kHz
     PIECE = 3200  # bytes sent at a time: 100 ms
+    BEGAN = 1.0  # s that her hands wait once speech has begun, said again while it goes on
 
     def __init__(self, make: Callable[[], BarSession], old_way: Callable[[bytes], None], on_close: Callable[[str], None],
                  gate: Any, log: Callable[[str], None] = lambda s: None, on: Callable[[], bool] = lambda: True):
@@ -634,11 +635,24 @@ class Ear:
                 while len(rest) >= self.FRAME:
                     frame, rest = rest[:self.FRAME], rest[self.FRAME:]
                     out += b"".join(self.gate.feed(frame))
+                    self._began()
                 if out:
                     self._pass_on(out)
                 self._tick()
             except Exception as e:  # noqa: BLE001 - one bad piece must not end the listening
                 self.log(f"live bar: microphone error ({type(e).__name__}: {e})")
+
+    def _began(self) -> None:
+        """Her hands wait from the first 0.15 s of speech (#1635). What is sent comes later, with an enrolled voice almost
+        a second later, and she would do another step meanwhile."""
+        s = self.session
+        if s is None or not s.in_turn or not s.usable:
+            return
+        if getattr(self.gate, "starting", False):
+            s.hold(self.BEGAN)
+        elif getattr(self.gate, "refused", False):
+            self.gate.refused = False
+            s.hold(0)
 
     def _pass_on(self, pcm: bytes) -> None:
         speech = any(pcm)
@@ -741,6 +755,7 @@ def voice_gate(cfg: Any, log: Callable[[str], None] = lambda s: None) -> Any:
     from alice.voice.listen import SpeechGate
 
     gate = SpeechGate()
+    gate.short_ok = True  # "dur" is too short for a voiceprint
     try:
         from alice.voice.speaker_id import SpeakerGate
 
