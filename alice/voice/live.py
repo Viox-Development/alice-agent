@@ -1767,7 +1767,7 @@ class LiveSession(CutIn):
         chain = [r for i, r in enumerate(refs) if r not in refs[:i]]
         if not chain:
             return "brain"
-        if question:  # Jev routing: heavy jobs -> [routing] voice_strong (e.g. Sonnet 5.5), the rest -> fast chain
+        if question:  # Jev routing: heavy jobs -> [routing] voice_strong (the newest Sonnet), the rest -> fast chain
             try:
                 from alice.providers import jev_route
 
