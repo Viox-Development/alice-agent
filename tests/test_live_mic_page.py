@@ -19,7 +19,10 @@ HEAD = """
 let now = 0, sound = () => 0, frames = [], tracks = 0, opened = [], shown = [];
 const sent = [];
 globalThis.performance = { now: () => now };
-const requestAnimationFrame = (f) => { frames.push(f); return frames.length; }, cancelAnimationFrame = () => { frames = []; };
+// the look at the level, every 16 ms of the test's clock; every other timer is a real one. No frames: the page may not be drawn
+const realTimeout = globalThis.setTimeout, realClear = globalThis.clearTimeout;
+globalThis.setTimeout = (f, ms, ...a) => { if (ms !== 16) return realTimeout(f, ms, ...a); frames.push(f); return "look"; };
+globalThis.clearTimeout = (id) => { if (id === "look") frames = []; else realClear(id); };
 const root = { style: { setProperty() {}, removeProperty() {} } };
 const live = { phase: "idle", listening: false, busy: false, autoStop: 1.2, early: 0, stream: false, one: false, ear: false, steps: [], reply: "", note: "",
   hears: { state: "", said: "" }, micNote: null, partial: "" };
@@ -47,7 +50,7 @@ class AudioContext {
     this.audioWorklet = { addModule: async (url) => { if (globalThis.noWorklet) throw new Error("no " + url); } };
     this.state = "running"; this.destination = {};
   }
-  createAnalyser() { return { fftSize: 0, getFloatTimeDomainData: (b) => b.fill(sound(now)) }; }
+  createAnalyser() { return { fftSize: 0, getFloatTimeDomainData: (b) => b.fill(sound(now), -2048) }; }
   createMediaStreamSource(mediaStream) { return { mediaStream, connect() {} }; }
   createScriptProcessor() { return { connect() {} }; }
   close() { this.state = "closed"; }
@@ -208,9 +211,10 @@ def test_a_silent_microphone_is_tried_plain_at_its_own_rate_and_then_named(tmp_p
     got = page(tmp_path, OPEN + """
       await startRec(true); await settle(); await pieces(30, 0); await settle();
       const rates = posts.filter((p) => p[0].endsWith("/start")).map((p) => p[1].rate);
-      await pieces(80, 0);
-      console.log(JSON.stringify({ rates, plain: opened.map((a) => (a === true ? true : a.echoCancellation)), said: live.micNote.title, tracks }));""")
-    assert got == {"rates": [16000, 48000], "plain": [True, False], "said": "No sound from Headset", "tracks": 1}
+      const before = mics(); await pieces(80, 0);
+      const sound = Math.round((mics() - before) / 2 / (80 * 1024 / 48000) / 100) * 100;  // samples a second: brought down here
+      console.log(JSON.stringify({ rates, sound, plain: opened.map((a) => (a === true ? true : a.echoCancellation)), said: live.micNote.title, tracks }));""")
+    assert got == {"rates": [16000, 16000], "sound": 16000, "plain": [True, False], "said": "No sound from Headset", "tracks": 1}
 
 
 def test_an_error_never_leaves_the_microphone_open(tmp_path):
@@ -228,3 +232,37 @@ def test_an_error_never_leaves_the_microphone_open(tmp_path):
       await startRec(true); await settle();
       console.log(JSON.stringify({ refused, left, again, one: [shown.length - before, tracks, live.listening] }));""")
     assert got == {"refused": 1, "left": 0, "again": True, "one": [1, 0, False]}
+
+
+def test_somebody_who_goes_on_talking_is_not_cut_off(tmp_path):
+    """#1714: a held key was cut after a minute in the middle of a word. A minute of quiet ends it, a key that got stuck."""
+    got = page(tmp_path, """
+      live.autoStop = 0; sound = (t) => (t < 90000 && t % 400 < 250 ? 0.4 : 0.01);
+      await startRec(); await settle(); await run(89000);
+      const talking = [live.listening, sent.length];
+      await run(50000); const quiet = live.listening;
+      await run(14000); await settle();
+      console.log(JSON.stringify({ talking, quiet, after: [live.listening, tracks, sent.length] }));""")
+    assert got == {"talking": [True, 0], "quiet": True, "after": [False, 0, 1]}
+
+
+def test_a_tap_too_short_to_hold_a_word_is_said(tmp_path):
+    got = page(tmp_path, """
+      sound = () => 0.3;
+      MediaRecorder.prototype.stop = function () { this.state = "inactive"; this.ondataavailable({ data: new Blob(["x".repeat(500)]) }); return this.onstop(); };
+      await startRec(); await settle(); stopRec(); await settle();
+      console.log(JSON.stringify([live.note, live.phase, sent, tracks]));""")
+    assert got == ["That was too short to hear. Say it again", "idle", [], 0]
+
+
+def test_a_page_that_is_not_drawn_still_hears_the_end(tmp_path):
+    """#1714: no frames come to such a page and its timers come once a second: the voice between two looks counts."""
+    got = page(tmp_path, """
+      const said = (t) => t > 1300 && t < 3600;
+      AudioContext.prototype.createAnalyser = function () {
+        return { fftSize: 0, getFloatTimeDomainData: (b) => b.forEach((_, i) => { b[i] = said(now - (b.length - i) / 48) && Math.floor((now - (b.length - i) / 48) / 300) % 3 === 0 ? 0.4 : 0.002; }) }; };
+      const look = async () => { now += 1000; const f = frames; frames = []; f.forEach((x) => x()); await settle(); };
+      await startRec(true); await settle();
+      const on = []; for (let i = 0; i < 7; i++) { await look(); on.push(live.listening); }
+      console.log(JSON.stringify([on, sent, tracks]));""")
+    assert got[0][:4] == [True] * 4 and got[0][-1] is False and got[1:] == [["aşağı kaydır"], 0]

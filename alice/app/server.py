@@ -377,7 +377,9 @@ class AppUI:
         self.publish({"type": "stream_reset"})
 
     def stream_end(self, text: str, source: str) -> None:
-        self.publish({"type": "stream_end", "text": text, "source": source})
+        # failed: the turn was cut short and this is why (no model, a budget, the step limit), not an answer (#1714)
+        failed = {"failed": True} if text and getattr(self.agent, "halted", False) else {}
+        self.publish({"type": "stream_end", "text": text, "source": source, **failed})
 
     def tool_start(self, call_id: str, name: str, summary: str) -> None:
         self.activity = {"kind": "tool", "text": " ".join(f"{name} {summary}".split())[:160], "at": time.time()}

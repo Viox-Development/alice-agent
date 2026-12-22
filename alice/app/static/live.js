@@ -51,7 +51,7 @@ const live = {
   mode: "drive", allowed: { drive: true, guide: true, dry_run: true, background: false },
   // session: ALICE Live's own chat (alice-live, #1546); the bar sends there and draws only its events (#1547)
   phase: "idle", busy: false, session: "alice-live", taken: false, paused: false, keepFocus: false,
-  steps: [], reply: "", replyErr: false, ask: null, choice: null, plan: null, cardHidden: false, listening: false,
+  steps: [], reply: "", replyErr: false, replyStays: false, ask: null, choice: null, plan: null, cardHidden: false, listening: false,
   // [live] auto_stop (#1553): seconds of silence after speech that end the recording; 0 = push-to-talk only
   autoStop: 0, early: 0,
   // ask before each step (#1560): every click, key or typing waits for the user's Allow
@@ -458,12 +458,12 @@ function draw() {
 }
 
 /* An answer leaves by itself once there was time to read it: nothing of a finished job stays over the user's work. Not while
-   ALICE works, and not under the pointer. */
+   ALICE works, not under the pointer, and not what a failed request says: nobody may have been looking (#1714). */
 let leaveTimer = 0, leaveFor = "";
 // a short one stands beside ALICE's pointer as well, so the bar needn't keep it for long
 const readFor = (text) => (!live.replyErr && !live.micNote && text.length <= live.beside ? 5000 : Math.min(30000, 7000 + text.length * 55));
 function leaveSoon(may) {
-  const text = may && !live.busy ? live.reply + (live.micNote ? live.micNote.title + live.micNote.text : "") : "";
+  const text = may && !live.busy && !live.replyStays ? live.reply + (live.micNote ? live.micNote.title + live.micNote.text : "") : "";
   if (text === leaveFor) return;
   leaveFor = text;
   clearTimeout(leaveTimer);
@@ -477,7 +477,7 @@ function leave() {
 function over() {  // the last request is done with
   live.steps = [];
   live.reply = "";
-  live.replyErr = false;
+  live.replyErr = live.replyStays = false;
   live.micNote = null;
   if (live.phase === "done") live.phase = live.listening ? "listening" : "idle";
 }
@@ -639,7 +639,7 @@ function applyState(s) {
 function newTurn() {
   live.steps = [];
   live.reply = "";
-  live.replyErr = false;
+  live.replyErr = live.replyStays = false;
   live.plan = null;
   live.commands = null;
   if (live.privacyOpen) closePrivacy();
@@ -648,9 +648,10 @@ function newTurn() {
   live.cardHidden = false;
 }
 
-function showError(text) {
+function showError(text, stays) {  // stays: the request failed, so it waits to be read
   live.reply = text;
   live.replyErr = true;
+  live.replyStays = Boolean(stays);
   live.cardHidden = false;  // an error nobody sees is worse than a card in the way
   draw();
 }
@@ -805,9 +806,16 @@ const handlers = {
   live_unheard: () => { live.hears = { state: "unheard", said: "" }; draw(); },
   live_said: (ev) => {
     live.reply = ev.text || "";
-    live.replyErr = false;
+    live.replyErr = live.replyStays = false;
     if (!live.busy && live.phase === "thinking") live.phase = "done";  // answered without a turn
     draw();
+  },
+  // what she answers to words said while she works (#1714): the job goes on, and its own words take this one's place
+  reply: (ev) => {
+    if (!ev.text) return;
+    live.fresh = true;
+    live.cardHidden = false;
+    handlers.live_said(ev);
   },
   user: () => {
     if (!live.busy) newTurn();
@@ -819,12 +827,16 @@ const handlers = {
   stream_start: () => { live.fresh = true; },
   delta: (ev) => {
     if (live.fresh || live.replyErr) live.reply = "";
-    live.fresh = live.replyErr = false;
+    live.fresh = live.replyErr = live.replyStays = false;
     live.reply += ev.text || "";
     draw();
   },
   stream_reset: () => { live.reply = ""; draw(); },
-  stream_end: (ev) => { if (ev.text) { live.reply = ev.text; live.replyErr = false; } draw(); },
+  stream_end: (ev) => {
+    if (ev.text && ev.failed) { showError(ev.text, true); return; }
+    if (ev.text) { live.reply = ev.text; live.replyErr = live.replyStays = false; }
+    draw();
+  },
   tool_start: (ev) => {
     for (const s of live.steps) if (s.state === "now") s.state = "done";
     live.steps.push({ id: ev.id, text: stepText(ev), state: "now" });
@@ -875,7 +887,7 @@ const handlers = {
       note(ev.text || "");
       return;
     }
-    if (ev.level === "err" || /error|failed/i.test(ev.text || "")) showError(ev.text || "");
+    if (ev.level === "err" || /error|failed/i.test(ev.text || "")) showError(ev.text || "", live.busy);
   },
 };
 window.LIVE = { handlers, live, draw, said };  // scripts/ui_shots.mjs draws each state through these
@@ -895,9 +907,11 @@ function connect() {
 
 /* ------------------------------------------------------------------ the microphone */
 let rec = null, chunks = [], meter = 0;
+const LOOK = 16;  // ms between two looks at how loud it is
 // End of speech (#1553): the level counts as voice above VOICE; with auto_stop on, that much silence after the user
-// has spoken ends the recording, as releasing Ctrl+Space does. MAX_REC ends a recording nobody stops.
-const VOICE = 0.15, MAX_REC = 60000, NOBODY = 10000;
+// has spoken ends the recording, as releasing Ctrl+Space does. MAX_QUIET ends a recording nobody stops, never one in which
+// somebody still talks (#1714); MAX_REC is for a room that is never quiet.
+const VOICE = 0.15, MAX_QUIET = 60000, MAX_REC = 600000, NOBODY = 10000;
 const voiceTimes = { heard: 0, last: 0, start: 0, stopped: 0, held: false };
 // Two waits (#1595, alice/voice/complete.py): what was said is a "whole" command and needs no more than WHOLE ms of
 // quiet, or an "open" half sentence that gets MORE. A key that is held means the user decides when they are done.
@@ -908,8 +922,9 @@ function quietEnds() {
   return live.autoStop * 1000 + (pauseSays === "open" ? MORE : 0);
 }
 function endOfSpeech(now) {
-  if (!voiceTimes.heard) return now - voiceTimes.start > (voiceTimes.held ? MAX_REC : NOBODY);  // pressed, and nobody spoke
-  return (live.autoStop > 0 && !voiceTimes.held && now - voiceTimes.last > quietEnds()) || now - voiceTimes.start > MAX_REC;
+  if (!voiceTimes.heard) return now - voiceTimes.start > (voiceTimes.held ? MAX_QUIET : NOBODY);  // pressed, and nobody spoke
+  const quiet = now - voiceTimes.last;
+  return (live.autoStop > 0 && !voiceTimes.held && quiet > quietEnds()) || quiet > MAX_QUIET || now - voiceTimes.start > MAX_REC;
 }
 // Is this level a voice? Measured against the room: a quiet microphone never reached a fixed level, so the bar waited for
 // a voice it had been hearing all along. levels: the last two seconds; the quietest of them is the room.
@@ -965,8 +980,35 @@ async function sendPartial(now) {
    pieces a second, in order. The recording below goes on all the same; it is what is sent when this path is not there
    or fails, so nothing said is lost. */
 const VOICE_RATE = 24000, VOICE_PIECE = 2400;
+/* Sound at one rate from sound at another, piece after piece without a seam (a windowed sinc). Going down, what the new
+   rate can't hold is taken out first, or it would fold into the speech; going up, the samples between are filled in, or
+   a headset at 16 kHz would play 1.5 times too fast (#1714). */
+function resampler(from, to) {
+  if (from === to) return (x) => x;
+  const step = from / to, cut = Math.min(1, to / from) * 0.9, half = Math.ceil(12 / cut), SUB = 128;
+  const h = new Float32Array(half * SUB + 1);
+  for (let i = 0; i < h.length; i++) {
+    const d = i / SUB, a = Math.PI * cut * d;
+    h[i] = cut * (i ? Math.sin(a) / a : 1) * (0.5 + 0.5 * Math.cos(Math.PI * d / half));
+  }
+  let kept = new Float32Array(half), at = half;  // at: where the next sample falls, counted in `kept` and what follows it
+  return (x) => {
+    const all = new Float32Array(kept.length + x.length), out = [];
+    all.set(kept);
+    all.set(x, kept.length);
+    for (; at + half < all.length; at += step) {
+      let s = 0;
+      for (let i = Math.ceil(at - half); i <= at + half; i++) s += all[i] * h[Math.round(Math.abs(i - at) * SUB)];
+      out.push(Math.max(-1, Math.min(1, s)));
+    }
+    const done = Math.max(0, Math.ceil(at - half));
+    kept = all.slice(done);
+    at -= done;
+    return out;
+  };
+}
 function openVoice(ctx, src, open) {
-  const v = { id: "", dead: false, queue: Promise.resolve(), buf: new Int16Array(VOICE_PIECE), n: 0, sum: 0, cnt: 0, pos: 0 };
+  const v = { id: "", dead: false, queue: Promise.resolve(), buf: new Int16Array(VOICE_PIECE), n: 0 };
   const push = (pcm) => {
     v.queue = v.queue.then(async () => {
       if (v.dead || !v.id) return;
@@ -981,17 +1023,13 @@ function openVoice(ctx, src, open) {
     if (r && r.live && r.id) v.id = r.id; else v.dead = true;
   });
   // The device's own sample rate: in some WebViews a context at another rate gets silence from the microphone.
-  const step = ctx.sampleRate / VOICE_RATE;
+  const at24 = resampler(ctx.sampleRate, VOICE_RATE);
   const flush = () => { if (v.n) push(v.buf.slice(0, v.n)); v.n = 0; };
   v.proc = ctx.createScriptProcessor(1024, 1, 1);
   v.proc.onaudioprocess = (e) => {
     if (v.dead) return;
-    for (const x of e.inputBuffer.getChannelData(0)) {
-      v.sum += x; v.cnt += 1; v.pos += 1;  // the mean of the samples that fall into one: no whistling from the high ones
-      if (v.pos < step) continue;
-      v.pos -= step;
-      v.buf[v.n++] = Math.max(-1, Math.min(1, v.sum / v.cnt)) * 32767;
-      v.sum = v.cnt = 0;
+    for (const x of at24(e.inputBuffer.getChannelData(0))) {
+      v.buf[v.n++] = Math.max(-1, Math.min(1, x)) * 32767;
       if (v.n === VOICE_PIECE) flush();
     }
   };
@@ -1021,8 +1059,8 @@ const micName = (stream) => {
    16 kHz PCM16 from the audio thread, straight on to the service, which alone decides what is speech. No speech-to-text,
    no filter, no recording on the side. What goes wrong is said in the card; nothing else quietly takes its place. */
 const ONE_RATE = 16000;
-// {name, rate, end(), close()}; onPiece(pcm, loudest) for every piece. plain: without the browser's cleaning, and at the
-// device's own rate, as some WebViews give silence at another one
+// {name, rate, end(), close()}; onPiece(pcm, loudest) for every piece, at `rate`. plain: without the browser's cleaning, and
+// taken at the device's own rate, as some WebViews give silence at another one
 async function capture(rate, plain, onPiece, onEnd) {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: plain ? { echoCancellation: false, noiseSuppression: false, autoGainControl: true } : true });
   let ctx = null;
@@ -1037,11 +1075,13 @@ async function capture(rate, plain, onPiece, onEnd) {
     await ctx.audioWorklet.addModule("/static/mic-worklet.js");
     const node = new AudioWorkletNode(ctx, "mic-pieces", { channelCount: 1, channelCountMode: "explicit" });
     let ended = () => {};
-    node.port.onmessage = (e) => { if (e.data.end) ended(); else onPiece(e.data.pcm, e.data.loudest); };
+    const same = ctx.sampleRate === rate, toRate = resampler(ctx.sampleRate, rate);
+    const bring = (pcm) => (same ? pcm : Int16Array.from(toRate(Float32Array.from(new Int16Array(pcm), (v) => v / 32768)), (v) => v * 32767).buffer);
+    node.port.onmessage = (e) => { if (e.data.end) ended(); else onPiece(bring(e.data.pcm), e.data.loudest); };
     ctx.createMediaStreamSource(stream).connect(node);
     // the last piece, then the microphone goes back
     const end = () => new Promise((ok) => { ended = ok; node.port.postMessage("end"); setTimeout(ok, 300); }).then(close);
-    return { name: micName(stream), rate: ctx.sampleRate, end, close };
+    return { name: micName(stream), rate, end, close };
   } catch (e) {
     close();
     throw e;
@@ -1247,17 +1287,22 @@ async function startRec(open) {
     ctx = new AudioContext();
     if (ctx.state === "suspended") ctx.resume();  // opened with the talk key: no click in the page yet
     const an = ctx.createAnalyser();
-    an.fftSize = 512;
+    an.fftSize = 32768;
     const src = ctx.createMediaStreamSource(stream);
     src.connect(an);
     let voice = null;
     try { voice = openVoice(ctx, src, open === true); } catch (e) { voice = null; }
     const buf = new Float32Array(an.fftSize);
     const mine = { loudest: 0, told: "", name: micName(stream) || _("The microphone") };
+    let looked = performance.now();
+    // On a timer, not with the frames: a page that isn't drawn gets none, and then nothing ended the recording (#1714). Such
+    // a page's timers are slow, so each look takes in all that came since the last one.
     const level = () => {
+      const since = performance.now() - looked, from = buf.length - Math.max(512, Math.min(buf.length, Math.ceil(since * ctx.sampleRate / 1000)));
+      looked += since;
       an.getFloatTimeDomainData(buf);
       let peak = 0;
-      for (const v of buf) peak = Math.max(peak, Math.abs(v));
+      for (let i = from; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i]));
       const lv = Math.min(1, peak * 2);
       root.style.setProperty("--lv-level", String(lv));
       const now = performance.now();
@@ -1273,7 +1318,7 @@ async function startRec(open) {
         draw();
       }
       if (rec && rec.state === "recording" && endOfSpeech(now)) { stopRec(); return; }
-      meter = requestAnimationFrame(level);
+      meter = setTimeout(level, LOOK);
     };
     Object.assign(voiceTimes, { heard: 0, last: 0, start: performance.now(), stopped: 0, held: open !== true });
     pauseSays = "";
@@ -1282,7 +1327,7 @@ async function startRec(open) {
     rec = new MediaRecorder(stream);
     opening = false;
     dropRec = () => {
-      cancelAnimationFrame(meter);
+      clearTimeout(meter);
       if (voice) voice.cancel();
       if (rec) { rec.onstop = null; if (rec.state === "recording") rec.stop(); }
       stream.getTracks().forEach((t) => t.stop());
@@ -1294,7 +1339,7 @@ async function startRec(open) {
     chunks = [];
     rec.ondataavailable = (e) => chunks.push(e.data);
     rec.onstop = async () => {
-      cancelAnimationFrame(meter);
+      clearTimeout(meter);
       root.style.removeProperty("--lv-level");
       const asked = voice ? voice.end() : Promise.resolve(null);  // before the microphone closes
       ctx.close();
@@ -1310,7 +1355,7 @@ async function startRec(open) {
       if (!said) {
         if (voice) voice.cancel();
         live.phase = live.busy ? "acting" : (live.steps.length || live.reply ? "done" : "idle");
-        if (blob.size >= 2000) unheard(mine);
+        if (blob.size >= 2000) unheard(mine); else note(_("That was too short to hear. Say it again"));
         draw();
         return;
       }

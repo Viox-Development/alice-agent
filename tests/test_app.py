@@ -9,6 +9,7 @@ import pytest
 
 from alice.app.server import AppServer, AppState, display_history
 from alice.config import alice_home
+from alice.providers.openai_compat import ProviderError
 from tests.conftest import FakeProvider, make_config, rm_rf, tool_call
 
 
@@ -921,3 +922,23 @@ def test_a_chat_switched_away_from_a_detached_session_does_not_report_to_itself(
     import time
     time.sleep(0.2)
     assert sent == []
+
+
+def test_the_words_of_a_turn_that_was_cut_short_are_marked_as_no_answer(app):
+    """#1714: Live's bar read "Done" over "No model could answer", as nothing told the two apart."""
+    state, _srv, client, prov = app
+
+    def ends(script):
+        prov.script = script
+        events, t = collect(state, lambda e: e["type"] == "busy" and e.get("value") is False)
+        assert client.post("/api/send", json={"text": "selam"}).json()["ok"]
+        t.join()
+        return [(e.get("failed", False), bool(e["text"])) for e in events if e["type"] == "stream_end" and e["text"]]
+
+    def down(*a, **kw):
+        raise ProviderError("auth", "down", 401)
+
+    assert ends(lambda *a, **kw: "Merhaba") == [(False, True)]
+    assert ends(down) == [(True, True)]
+    state.agent.router.dead_providers.clear()  # the provider is back
+    assert ends(lambda *a, **kw: "Merhaba") == [(False, True)]

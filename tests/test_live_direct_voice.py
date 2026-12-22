@@ -374,7 +374,7 @@ async function api(path, body) { await null; calls.push([path, body]); const k =
   const got = await v.end();
   const mic = calls.filter((c) => c[0].endsWith("/mic")).map((c) => Buffer.from(c[1].pcm, "base64"));
   const pcm = Buffer.concat(mic);
-  console.log(JSON.stringify({ got, order: calls.map((c) => c[0].split("/").pop()), bytes: pcm.length, first: pcm.length ? pcm.readInt16LE(0) : 0 }));
+  console.log(JSON.stringify({ got, order: calls.map((c) => c[0].split("/").pop()), bytes: pcm.length, mid: pcm.length ? pcm.readInt16LE(5000) : 0 }));
 })();
 """
 
@@ -393,4 +393,41 @@ def test_the_page_streams_24_khz_in_order(tmp_path, start, order, got):
                                     check=True).stdout)
     assert out["order"] == order and (out["got"] or {}).get("text") == got
     if got:
-        assert out["bytes"] == 10 * 1024 and out["first"] == 16383  # 48 kHz to 24 kHz, two bytes a sample
+        assert 10 * 1024 - 60 < out["bytes"] <= 10 * 1024 and abs(out["mid"] - 16383) < 100  # 48 kHz to 24 kHz, two bytes a sample
+
+
+TONES = """
+%s
+const out = [];
+for (const [from, to, hz] of JSON.parse(process.argv[2])) {
+  const bring = resampler(from, to), got = [];
+  // a second of a tone, in pieces of a changing length as they come from a microphone
+  for (let i = 0, k = 0; i < from; k++) {
+    const n = Math.min(from - i, [128, 1024, 333][k %% 3]);
+    got.push(...bring(Float32Array.from({ length: n }, (_, j) => 0.5 * Math.sin(2 * Math.PI * hz * (i + j) / from))));
+    i += n;
+  }
+  const mid = got.slice(to / 10, to * 0.9);
+  let ups = 0;
+  for (let i = 1; i < mid.length; i++) if (mid[i - 1] < 0 && mid[i] >= 0) ups += 1;
+  out.push({ n: got.length, hz: ups / 0.8, loud: Math.max(...mid.map(Math.abs)), step: Math.max(...mid.slice(1).map((v, i) => Math.abs(v - mid[i]))) });
+}
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_sound_from_any_microphone_keeps_its_speed_and_nothing_folds_into_the_speech(tmp_path):
+    """#1714: a headset at 16 kHz was sent to a 24 kHz model as it was, 1.5 times too fast; what lies above the new rate's half
+    came back as a tone in the middle of the speech."""
+    js = (STATIC / "live.js").read_text(encoding="utf-8")
+    f = tmp_path / "t.js"
+    f.write_text(TONES % js[js.index("function resampler"):js.index("function openVoice")], encoding="utf-8")
+    speech = [(8000, 24000, 440), (16000, 24000, 440), (24000, 24000, 440), (44100, 24000, 3000), (48000, 24000, 440), (48000, 16000, 5000), (44100, 16000, 440)]
+    above = [(48000, 16000, 11000), (48000, 24000, 15000), (44100, 16000, 9000)]
+    out = json.loads(subprocess.run(["node", str(f), json.dumps(speech + above)], capture_output=True, text=True, timeout=30, check=True).stdout)
+    for (_from, to, hz), r in zip(speech, out):
+        assert to - 60 < r["n"] <= to and abs(r["hz"] - hz) < 3 and 0.47 < r["loud"] < 0.52, (to, hz, r)
+        assert r["step"] < 0.5 * 2 * 3.1416 * hz / to * 1.03, (to, hz, r)  # no seam between two pieces
+    for r in out[len(speech):]:
+        assert r["loud"] < 0.01, r

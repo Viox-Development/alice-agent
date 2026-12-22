@@ -205,3 +205,29 @@ def test_the_bar_wears_the_look_chosen_in_alice(tmp_path):
     got = page(tmp_path, """const look = () => doc.documentElement.dataset.theme || "system"; const seen = [look()];
       for (const theme of ["dark", "light", "system"]) { send({ type: "live", theme }); seen.push(look()); } out(seen);""")
     assert got == ["system", "dark", "light", "system"]
+
+
+def test_what_alice_answers_while_she_works_is_shown(tmp_path):
+    """#1714: a word said during a job is answered at once with a `reply`, and the bar dropped it."""
+    got = page(tmp_path, JOB + """
+      $.cardHide.click(); send({ type: "user" }); send({ type: "reply", text: "Two more steps." });
+      const during = [line(), card()];
+      send({ type: "tool_end", id: "t", text: "ok" }); await wait(60000); const waits = card();
+      finish("Mail is open.");
+      out({ during, waits, done: [line(), card()] });""")
+    assert got == {"during": ["Thinking…", "Two more steps."], "waits": "Two more steps.", "done": ["Done", "Mail is open."]}
+
+
+def test_a_failed_request_is_not_done_and_its_reason_waits_to_be_read(tmp_path):
+    got = page(tmp_path, JOB + """
+      send({ type: "stream_start" }); send({ type: "delta", text: "No model could answer." });
+      send({ type: "stream_end", text: "No model could answer.", failed: true });
+      state.busy = false; send({ type: "busy", value: false });
+      const failed = [line(), card(), win.LIVE.said().failed];
+      await wait(600000); const later = [line(), card()];
+      send({ type: "user" }); finish("Mail is open."); const next = [line(), card()]; await wait(60000);
+      send({ type: "user" }); send({ type: "stream_end", text: "Again.", failed: true }); state.busy = false; send({ type: "busy", value: false });
+      $.cardHide.click();
+      out({ failed, later, next, left: card() });""")
+    assert got == {"failed": ["Stopped", "No model could answer.", True], "later": ["Stopped", "No model could answer."],
+                   "next": ["Done", "Mail is open."], "left": None}

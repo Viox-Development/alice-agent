@@ -2695,6 +2695,7 @@
  "That feature didn't work until ALICE was restarted. I'll look at the traceback, fix the cause, and keep the thread from dying for good again.": "O özellik ALICE yeniden başlatılana kadar çalışmadı. Hata yığınına bakıp kaynağını düzelteyim ve iş parçacığı bir daha kalıcı ölmesin.",
  "That isn't a chat.": "Bu bir sohbet değil.",
  "That mode can't be used now.": "Bu mod şu an kullanılamıyor.",
+ "That was too short to hear. Say it again": "Duyamayacağım kadar kısaydı. Bir daha söyle",
  "The \"{name}\" task, its log and its memory will be deleted.": "\"{name}\" görevi, kaydı ve hafızası silinecek.",
  "The ALICE core checks every few minutes; fixes arrive in the chat that opened the PR.": "Kontrolleri ALICE çekirdeği birkaç dakikada bir yapar; düzeltmeler PR'ı açan sohbete gelir.",
  "The ALICE server you run, or 127.0.0.1 for a test": "Çalıştırdığın ALICE sunucusu, deneme için 127.0.0.1",
