@@ -680,10 +680,10 @@ def test_stuck_chat_is_abandoned_not_the_app(app, monkeypatch):
     assert client.post("/api/stop", json={}).json()["ok"]
     assert _wait(lambda: state.chat is not old)
     assert state.sid == sid and not state.chat.busy and state.desktop_lock.owner is None
-    events, t = collect(state, lambda e: e["type"] == "busy" and e.get("value") is False and e.get("sid") == sid)
+    # Not by the "no longer busy" event: the one about the chat that was given up can still be on its way here
     assert client.post("/api/send", json={"text": "devam"}).json()["ok"]
-    t.join()
-    assert state.agent.messages[-1]["content"] == "ok" and stuck is not state.agent
+    assert _wait(lambda: state.agent.messages[-1]["content"] == "ok" and not state.chat.busy)
+    assert stuck is not state.agent
 
     seen = state.bus.subscribe()
     release.set()  # the stuck thread returned at last

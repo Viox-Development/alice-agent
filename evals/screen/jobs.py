@@ -306,6 +306,18 @@ def rename_a_file(r: random.Random) -> Case:
                 done=lambda s: sorted(s.state["files"]) == want, plan=plan)
 
 
+# ------------------------------------------------------------------ more than one window
+@job("windows")
+def a_window_under_another(r: random.Random) -> Case:
+    a, b = r.sample(("Hesap", "Zamanlayıcı", "Kayıt cihazı", "Çeviri", "Hatırlatıcı"), 2)
+    button = r.choice(("Başlat", "Hazırla", "Yenile"))
+    return Case(f"{a} penceresindeki {button} düğmesine bir kere bas",
+                [("window", "pad", {"title": a, "size": "420x240+200+160", "button": button, "key": "wanted"}),
+                 ("window", "pad", {"title": b, "size": "430x250+250+215", "button": button, "key": "other"})],
+                done=lambda s: s.state["wanted"] == 1 and s.state["other"] == 0, right=("wanted",),
+                plan=lambda s: iter([[click(("wanted", 0.5, -1.55))], [click("wanted")]]))
+
+
 # ------------------------------------------------------------------ the user is there too
 @job("stop")
 def until_i_say_stop(r: random.Random) -> Case:

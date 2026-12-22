@@ -8,6 +8,10 @@ body.dm .mx-sx .sx-lead { margin-top: var(--at-s-1); }
 body.dm .mx-sx .sx-page { max-width: none; }
 body.dm .mx-sx .sx-sec { margin-top: var(--at-s-6); }
 body.dm .mx-sx .sx-line, body.dm .mx-sx .sx-item { padding: var(--at-s-3) 0; }
+/* the phone keeps the system's own menu arrow, which brings its own room */
+body.dm .mx-sx .sx-select { padding-inline-end: 10px; }
+/* beside a search box the menu takes half at most: its longest choice left the box no room for its own words */
+body.dm .mx-sx .sx-bar > .sx-select { max-width: 48%; }
 /* a long code or a table wraps or scrolls instead of making the page wider than the phone */
 body.dm .mx-sx .sx-code { white-space: pre-wrap; overflow-wrap: anywhere; }
 body.dm .mx-sx table { display: block; max-width: 100%; overflow-x: auto; }

@@ -78,9 +78,9 @@ def test_shard_setting_is_k_of_n_or_a_usage_error():
             f({"ALICE_TEST_SHARD": bad})
 
 
-def _ci_jobs() -> dict[str, str]:
-    """ci.yml's jobs as text blocks by job id (no YAML package in the dev dependencies)."""
-    text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8").split("\njobs:\n", 1)[1]
+def _ci_jobs(name: str = "ci.yml") -> dict[str, str]:
+    """A workflow's jobs as text blocks by job id (no YAML package in the dev dependencies)."""
+    text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8").split("\njobs:\n", 1)[1]
     parts = re.split(r"^  ([\w-]+):\n", text, flags=re.M)
     return dict(zip(parts[1::2], parts[2::2]))
 
@@ -100,11 +100,22 @@ def test_the_required_windows_check_is_a_part_that_waits_for_the_others():
 
 
 def test_macos_parts_report_as_one_check():
-    jobs = _ci_jobs()
+    jobs = _ci_jobs("ci-macos.yml")
     assert "shard: [1/2, 2/2]" in jobs["test-macos"] and "shard: ${{ matrix.shard }}" in jobs["test-macos"]
     result = jobs["test-macos-result"]
-    assert "name: test (macos-latest, py3.12)\n" in result and "needs: [lint, test-macos]\n" in result
+    assert "name: test (macos-latest, py3.12)\n" in result and "needs: [needed, test-macos]\n" in result
     assert "!cancelled()" in result and 'test "$RESULT" = success' in result
+
+
+def test_a_missing_mac_does_not_turn_the_ci_badge_red():
+    """GitHub cancels a job that finds no free Mac, and one cancelled job makes its whole run red. The README's badge
+    reads ci.yml, so no job there may ask for a Mac; the checks that main requires all stay there."""
+    jobs = _ci_jobs()
+    assert not [name for name, job in jobs.items() if "macos-latest" in job]
+    assert "runs-on: ubuntu-latest" in jobs["lint"] and "name:" not in jobs["lint"].split("steps:", 1)[0]  # the check is called "lint"
+    assert "name: test (${{ matrix.os }}, py${{ matrix.python }})\n" in jobs["test"]
+    for readme in ("README.md", "docs/README.tr.md"):
+        assert "actions/workflows/ci.yml/badge.svg" in (ROOT / readme).read_text(encoding="utf-8")
 
 
 def test_required_checks_wait_for_a_runner_once():
@@ -122,15 +133,16 @@ def test_windows_and_macos_parts_run_on_main_and_on_platform_changes():
     decide = (ROOT / ".github" / "actions" / "platform" / "action.yml").read_text(encoding="utf-8")
     assert 'if [ "$EVENT" != pull_request ] || [ "$FULL" = true ]; then' in decide
     assert "platform_changes.py HEAD^1 HEAD" in decide
-    jobs = _ci_jobs()
-    for name in ("lint", "test-windows"):
-        assert "uses: ./.github/actions/platform" in jobs[name] and "fetch-depth: 2" in jobs[name]
+    jobs, mac = _ci_jobs(), _ci_jobs("ci-macos.yml")
+    for job in (jobs["test-windows"], mac["needed"]):
+        assert "uses: ./.github/actions/platform" in job and "fetch-depth: 2" in job
     # a Windows part that is not needed passes; one whose answer is missing fails in the step before
     assert "if: steps.platform.outputs.needed == 'true'" in jobs["test-windows"]
-    assert "platform: ${{ steps.platform.outputs.needed }}" in jobs["lint"]
-    assert "needs.lint.outputs.platform == 'true'" in jobs["test-macos"]
-    text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert "schedule:\n    - cron:" in text
+    assert "platform: ${{ steps.platform.outputs.needed }}" in mac["needed"]
+    assert "needs.needed.outputs.platform == 'true'" in mac["test-macos"]
+    for name in ("ci.yml", "ci-macos.yml"):
+        text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+        assert "schedule:\n    - cron:" in text and "  pull_request:\n" in text and "branches: [main, master]" in text
 
 
 def _script(name: str):
@@ -204,7 +216,7 @@ def test_platform_changes_decides_by_path_and_by_content():
     assert pc.needs_platform_tests(["alice/memory.py"], read) is True
     assert pc.needs_platform_tests(["alice/tools/run.py"], read) is True
     for path in ("alice/winconsole.py", "alice/hud/cocoa.py", "alice/modes/background/win32.py", "tests/conftest.py",
-                 "uv.lock", ".github/workflows/ci.yml", "scripts/deploy_oracle.ps1", "tests/test_shell_output.py"):
+                 "uv.lock", ".github/workflows/ci.yml", ".github/workflows/ci-macos.yml", "scripts/deploy_oracle.ps1", "tests/test_shell_output.py"):
         assert pc.needs_platform_tests([path], lambda p: None) is True, path
     assert pc.needs_platform_tests([], read) is False
 

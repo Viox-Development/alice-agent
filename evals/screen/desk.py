@@ -296,6 +296,8 @@ class Fence:
         """Round the lowest functions that send an input, so it holds whichever tool sends it."""
         if sys.platform != "win32":
             return
+        from alice.modes import own
+        from alice.modes.own.hand import Hand
         from alice.tools import computer, pace
         from alice.tools.base import ToolError
 
@@ -312,7 +314,7 @@ class Fence:
 
         def typed(fn: Any, what: str) -> Any:
             def go(*a: Any, **kw: Any) -> Any:
-                if not self.inside(None):
+                if not self.inside(None, own.current()):
                     self.outside.append(what)
                     raise ToolError("nothing was sent: no window of this task has the keyboard")
                 if what == "keys" and a and any(k in ("win", "winleft", "winright") for k in computer.split_keys(str(a[0]), computer.KEY_NAMES)):
@@ -323,19 +325,29 @@ class Fence:
         for name in ("click", "mouseDown", "scroll", "dragTo"):
             setattr(pg, name, pointed(getattr(pg, name), name))
         pace.every_move = pointed(pace.every_move, "dragTo")
+        window = Hand._window
+
+        def hers(hand: Any, x: int, y: int) -> int:
+            """The mouse of her own asks here which window is at a point, whatever it does there."""
+            if not self.inside((int(x), int(y))):
+                self.outside.append("own mouse")
+                raise ToolError("nothing was sent: that place is outside the windows of this task")
+            return window(hand, x, y)
+        Hand._window = hers  # type: ignore[method-assign]
         for name in ("press_keys", "press_keys_game", "hold_keys"):
             setattr(computer, name, typed(getattr(computer, name), "keys"))
         for name in ("send_unicode", "type_text"):
             setattr(computer, name, typed(getattr(computer, name), "text"))
 
-    def inside(self, at: tuple[int, int] | None) -> bool:
+    def inside(self, at: tuple[int, int] | None, hand: Any = None) -> bool:
+        """At this point; without one, where the keys go: `hand`'s window, or the one in front."""
         import ctypes
         from ctypes import wintypes
 
         from alice.modes.drive import _window_at
 
-        found = _window_at(at)
-        if found is None:
+        found = _window_at(at) if at is not None or hand is None else (hand.keyboard_window(), "")
+        if found is None or not found[0]:
             return False
         pid = wintypes.DWORD()
         ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(found[0]), ctypes.byref(pid))

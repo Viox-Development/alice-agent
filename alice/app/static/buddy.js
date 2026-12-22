@@ -35,7 +35,8 @@
     if (!B.box) return;
     B.box.hidden = !d || d.enabled === false || hidden();
     if (B.box.hidden) return;
-    B.box.className = "buddy" + (d.shiny ? " shiny" : "") + " r-" + d.rarity;
+    // "above" (its place, see mount) stays: a refresh used to drop it and the side pane cut the companion off
+    B.box.className = "buddy" + (d.shiny ? " shiny" : "") + " r-" + d.rarity + (B.box.classList.contains("above") ? " above" : "");
     const art = B.box.querySelector(".bd-art");
     art.textContent = (d.art || []).join("\n");
     art.title = `${d.name} · ${d.rarity_label || d.rarity} ${d.species} ${d.stars}\n${d.persona}\n` + _("Click to pet");

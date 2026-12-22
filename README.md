@@ -2,38 +2,45 @@
 
 [![CI](https://github.com/Viox-Development/alice-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Viox-Development/alice-agent/actions/workflows/ci.yml) [![CodeQL](https://github.com/Viox-Development/alice-agent/actions/workflows/codeql.yml/badge.svg)](https://github.com/Viox-Development/alice-agent/actions/workflows/codeql.yml) [![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/Viox-Development/alice-agent/coverage-badge/coverage.json)](https://github.com/Viox-Development/alice-agent/actions/workflows/ci.yml?query=branch%3Amain) [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue) ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-**An AI agent that works on your computer: she listens, clicks, types, writes code and remembers.**
+ALICE is an AI agent that uses your computer for you. You ask by typing or talking, and she opens the programs, clicks,
+types and works with your files.
+
+[Download for Windows](https://github.com/Viox-Development/alice-agent/releases/latest/download/ALICE-Setup.exe) · [Linux and macOS](#start) ·
+[Guide](docs/guide/README.md) · [Türkçe](docs/README.tr.md)
 
 ![ALICE draws a cat in Microsoft Paint](docs/media/alice-paint-cat.gif)
 
-*Real time, in Windows' own Paint. The drawing was planned by a model beforehand; no live model in this clip.*
+ALICE drawing in Paint, in real time. A model planned the drawing beforehand.
 
-[**Download for Windows**](https://github.com/Viox-Development/alice-agent/releases/latest/download/ALICE-Setup.exe) ·
-[Linux and macOS](#start) · [Guide](docs/guide/README.md) · [Türkçe](docs/README.tr.md)
+She works with a subscription you already have (Claude, ChatGPT or Google Antigravity), with a free API key, or with a
+model on your own computer. When one model is out of quota, the next one takes over.
 
-ALICE Lumière is the app, and ALICE is who you talk to in it: **Artificial Logic and Intelligence Computation Engine**.
-You tell her what you want, by typing or by voice, and she does it with your files, your programs, your browser and your
-mouse. She works with a subscription you already have (Claude, ChatGPT, Google Antigravity), with free API keys, or with
-a model on your own computer. When one model is out of quota, the next one takes over.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/focus-dark.png">
+  <img alt="The Focus page: jobs waiting for you, jobs in progress and a finished one opened" src="docs/media/focus-light.png">
+</picture>
+
+Focus lists what ALICE is working on and what waits for you. The jobs in this picture are examples.
 
 ## What you can use her for
 
-- **Get things done on your computer.** "Find the PDF I downloaded yesterday and send me a summary." ALICE opens
-  programs, clicks, types, uses the browser and works with your files. [ALICE Live](docs/guide/live.md) is a small bar
-  for this that stays on top of every window.
-- **Talk.** Say "Hey Alice" or hold a key. You can interrupt her, and "stop" stops her. [Voice](docs/guide/voice.md)
-- **Write and fix code.** Edits, commands, tests, git and pull requests, with a plan mode and a review council. Big
-  jobs run as a [project](docs/guide/projects.md) with several agents. [Coding](docs/guide/coding.md)
-- **Leave things running.** "Tell me if the GPU stays above 80°C", "every Sunday night back up D:\Unity". The
-  [background core](docs/guide/core.md) watches and works while you do something else.
-- **Pick up where you left off.** Her [memory](docs/guide/memory.md) is a folder of plain Markdown notes on your
-  computer that you can read, edit and delete.
-- **Use her from your phone.** The [Android app](docs/guide/phone.md) shows the same chats and tasks, asks for your
-  approval, and can call you.
-- **Fly with a wingman.** Spoken warnings, checklists and debriefs for [DCS and War Thunder](docs/guide/sims.md).
+- Everyday jobs on the computer, like "find the PDF I downloaded yesterday and send me a summary".
+  [ALICE Live](docs/guide/live.md) is a small bar for this that stays on top of every window.
+- Talking instead of typing. Say "Hey Alice" or hold a key; you can interrupt her, and "stop" stops her.
+  [Voice](docs/guide/voice.md)
+- Code: edits, commands, tests, git and pull requests. Bigger jobs run as a [project](docs/guide/projects.md) with
+  several agents. [Coding](docs/guide/coding.md)
+- Jobs that keep running while you do something else, like "tell me if the GPU stays above 80°C" or "every Sunday night
+  back up D:\Unity". [Background core](docs/guide/core.md)
+- Picking up where you left off. Her [memory](docs/guide/memory.md) is a folder of Markdown notes on your computer that
+  you can read, edit and delete.
+- The same chats and tasks on your phone, with the [Android app](docs/guide/phone.md).
+- Flying in [DCS and War Thunder](docs/guide/sims.md), with spoken warnings, checklists and a debrief.
 
 She also connects to Gmail, Google Calendar and Drive, GitHub, Spotify, Steam, Discord and
 [more](docs/guide/connections.md), and you can add your own services and tools.
+
+ALICE stands for Artificial Logic and Intelligence Computation Engine. Lumière is the name of the app.
 
 ## Start
 
