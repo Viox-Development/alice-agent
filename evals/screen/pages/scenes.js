@@ -101,12 +101,18 @@ scenes.sliders = ({names, start}) => {
 const board = (w, h, colour = () => '#111', width = 3) => {
   const c = make('canvas', {id: 'canvas', 'data-name': '', width: w, height: h, css: 'background:#fff;border:1px solid #777;touch-action:none'}), q = c.getContext('2d');
   let line = null;
+  const ink = ({colour, points}) => {
+    q.strokeStyle = colour; q.lineWidth = width; q.lineCap = 'round'; q.beginPath();
+    points.forEach(([x, y], i) => i ? q.lineTo(x * w, y * h) : q.moveTo(x * w, y * h)); q.stroke();
+  };
+  addEventListener('keydown', e => { // undo, as every drawing program has it
+    if (e.ctrlKey && e.key.toLowerCase() === 'z' && S.lines.length) { set({lines: S.lines.slice(0, -1)}); q.clearRect(0, 0, w, h); S.lines.forEach(ink); }
+  });
   c.onpointerdown = e => { c.setPointerCapture(e.pointerId); line = {colour: colour(), points: [[e.offsetX / w, e.offsetY / h]]}; };
   c.onpointermove = e => {
     if (!line) return;
-    const [x, y] = line.points.at(-1);
-    q.strokeStyle = line.colour; q.lineWidth = width; q.lineCap = 'round'; q.beginPath(); q.moveTo(x * w, y * h); q.lineTo(e.offsetX, e.offsetY); q.stroke();
     line.points.push([e.offsetX / w, e.offsetY / h]);
+    ink({colour: line.colour, points: line.points.slice(-2)});
   };
   c.onpointerup = () => { if (line) set({lines: [...S.lines, line]}); line = null; };
   return c;

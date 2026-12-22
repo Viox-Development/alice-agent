@@ -77,6 +77,11 @@ def wait(seconds: float) -> Step:
     return {"do": "wait", "seconds": seconds}
 
 
+def sketch(svg: str, box: tuple[Any, Any], colours: dict[str, str]) -> Step:
+    """A whole drawing in one step. `box`: its first and last corner; `colours`: #rrggbb -> the id of the pen that has it."""
+    return {"do": "sketch", "svg": svg, "at": list(box), "colours": colours}
+
+
 # ------------------------------------------------------------------ shapes
 Line = list[tuple[float, float]]
 
@@ -101,6 +106,15 @@ def shape(r: random.Random, lines: int) -> list[Line]:
             high, waves = r.uniform(0.08, 0.2), r.uniform(0.7, 1.6)
             out.append([(0.15 + 0.7 * i / 20, cy + high * math.sin(turn + 6.2832 * waves * i / 20)) for i in range(21)])
     return out
+
+
+def svg(lines: list[Line], colours: list[str]) -> str:
+    """The same shapes as a drawing of the model's: closed ones are filled, one after another in these colours."""
+    out = []
+    for i, line in enumerate(lines):
+        way, colour = " ".join(f"{x * 1000:.0f},{y * 1000:.0f}" for x, y in line), colours[i % len(colours)]
+        out.append(f'<polygon points="{way}" fill="{colour}"/>' if line[0] == line[-1] else f'<polyline points="{way}" fill="none" stroke="{colour}"/>')
+    return f'<svg viewBox="0 0 1000 1000">{"".join(out)}</svg>'
 
 
 def alike(want: list[Line], drawn: list[Line], near: float = 0.05) -> float:

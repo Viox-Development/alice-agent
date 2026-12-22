@@ -19,7 +19,7 @@ from evals.screen.desk import Desk, Screen
 from evals.screen.standin import Calls, StandIn
 
 # What works on the windows of a job. The other tools stay in the model's list, as in use, and answer that they are not there.
-WORKS = {"reflex", "hands", "ui_elements", "ui_act", "look", "draw", "windows", "ask_user", "now"}
+WORKS = {"reflex", "hands", "ui_elements", "ui_act", "look", "draw", "sketch", "windows", "ask_user", "now"}
 WINDOW_ACTIONS = {"list", "find", "focus"}
 
 
@@ -191,6 +191,9 @@ class Alice:
                 x, y = x + w // 2 + 9, y + min(h, 40) // 2 + 6
             return [round((y - monitor.top) / monitor.height * 1000, 1), round((x - monitor.left) / monitor.width * 1000, 1)]
         first = steps[0]
+        if first["do"] == "sketch":
+            return [("sketch", {"svg": first["svg"], "box": [v for corner in first["at"] for v in point(corner)],
+                                "colours": [{"colour": c, "at": point(pen)} for c, pen in first["colours"].items()]})]
         if len(steps) == 1 and first["do"] in ("click", "right_click"):
             what = first["at"][0]
             name = screen.name(what if isinstance(what, str) else what[0])
