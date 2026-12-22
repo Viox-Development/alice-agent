@@ -132,6 +132,8 @@ def test_alices_own_escapes_are_not_the_users(pg, monkeypatch):
     computer.press_keys("escape")
     computer.press_keys("esc")
     assert not switch.aborted
+    assert not switch.notify_esc(100.0) and switch.notify_esc(100.1)  # a clock of its own, as other tests use
+    switch.reset()
     time.sleep(0.06)
     esc_twice()
     assert switch.aborted

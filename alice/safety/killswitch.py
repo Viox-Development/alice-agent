@@ -213,7 +213,7 @@ class KillSwitch:
         t: monotonic seconds (tests pass their own clock; None = time.monotonic())."""
         now = time.monotonic() if t is None else float(t)
         with self._lock:
-            if self._own_esc or now < self._own_until:
+            if self._own_esc or 0 < self._own_until - now <= self.OWN_TAIL:
                 return False  # her own key: GetAsyncKeyState can't tell it from the user's
             last = self._last_esc
             fire = last is not None and 0.0 <= now - last <= self.double_tap_window
@@ -222,6 +222,8 @@ class KillSwitch:
             self.trigger_abort("double Esc")
             return True
         return False
+
+    OWN_TAIL = 0.05  # s after her own Esc that still see it: the poller looks every 10 ms
 
     @contextmanager
     def own_esc(self, keys: Any) -> Iterator[None]:
@@ -237,7 +239,7 @@ class KillSwitch:
         finally:
             with self._lock:
                 self._own_esc -= 1
-                self._own_until = time.monotonic() + 0.05  # the poller looks every 10 ms
+                self._own_until = time.monotonic() + self.OWN_TAIL
 
     def trigger_abort(self, reason: str = "") -> None:
         """Abort right now in this thread: set the flag, release the held inputs, run the abort callbacks."""
