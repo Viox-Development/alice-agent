@@ -80,7 +80,7 @@ class Draw(Tool):
         for m in drawn:
             m.about.group = group
         follower.place([m.about for m in drawn])
-        look = {**ondemand.guide_label(ctx.config), "label_near": True}
+        look = {**ondemand.guide_label(ctx.config), "label_near": True, "top": False}  # its label stands at the mark only
         tint = ondemand.guide_tint(ctx.config)
         said = []
         for m in drawn:
@@ -112,7 +112,9 @@ class _Drawn:
             gx, gy = ((r - l) * 0.12 + self.grow, (b - t) * 0.2 + self.grow) if self.kind == "circle" else (self.grow, self.grow)
             self.fields.update(x=round(l - gx), y=round(t - gy), w=round(r - l + 2 * gx), h=round(b - t + 2 * gy))
         elif self.shape == "point":
-            self.fields.update(x=round((l + r) / 2), y=round((t + b) / 2))
+            # its tip on the thing, below the middle: the words on it can still be read
+            fx, fy = (0.6, 0.72) if r - l > 8 else (0.5, 0.5)
+            self.fields.update(x=round(l + fx * (r - l)), y=round(t + fy * (b - t)))
         elif self.shape == "number":
             self.fields.update(x=round(l), y=round(t)) if r - l > 8 else self.fields.update(x=round((l + r) / 2), y=round((t + b) / 2))
         elif self.shape == "note" and "beside" in self.fields:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from alice.hud.follow import COVERED, Eyes, Follower, Mark, overlap
+from alice.hud.follow import COVERED, HIDDEN, Eyes, Follower, Mark, overlap
 
 BUTTON = (100.0, 100.0, 200.0, 130.0)
 
@@ -14,11 +14,13 @@ class Desk:
         self.button: tuple | None = BUTTON
         self.win: tuple | None = (0.0, 0.0, 800.0, 600.0)
         self.top = 7
+        self.visible = True
         self.content = 50
         self.now = 0.0
         self.sent: list[dict] = []
         eyes = Eyes(control=lambda r: ("btn", "Kaydet", self.button) if self.button and overlap(r, self.button) > 0.38 else None,
                     box=lambda c: self.button, window=lambda x, y: self.top, window_box=lambda h: self.win, patch=self.patch)
+        eyes.there = lambda c, r: self.visible
         self.f = Follower(self.sent.append, eyes, clock=lambda: self.now, thread=False)
 
     def patch(self, r):
@@ -55,6 +57,19 @@ def test_scrolled_with_its_control_and_gone_with_it():
     assert d.look() == []
     d.button = None
     assert d.look() == [{"kind": "clear", "id": "a"}] and not d.f.any
+
+
+def test_scrolled_out_of_its_list_it_goes_even_if_the_program_says_nothing():
+    d = Desk()
+    d.put()
+    d.visible = False
+    assert d.look(5) == [], "only a control that moved is asked about"
+    d.button = (100.0, 20.0, 200.0, 50.0)
+    assert [m["kind"] for m in d.look(HIDDEN)] == ["move", "clear"] and not d.f.any
+    d.button, d.visible = BUTTON, True
+    d.put()
+    d.button = (100.0, 60.0, 200.0, 90.0)
+    assert [m["kind"] for m in d.look(5)] == ["move"]
 
 
 def test_the_same_control_grown_into_something_else_is_not_followed():

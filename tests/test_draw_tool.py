@@ -222,3 +222,29 @@ def test_the_pointer_is_shown_and_no_click_waits_for_it(monkeypatch):
         aim.settle(5.0)
     assert time.monotonic() - t0 < 0.5 and [m["kind"] for m in sent] == ["cursor", "cursor"]
     assert views.notification(SimpleNamespace(kind="x", topic="", title="t", body="b", severity="info")) is False
+
+
+def test_words_wait_for_a_hud_that_is_still_opening():
+    sent, tried = [], []
+    her = comp.Companion(sent.append, ensure=lambda cfg: tried.append(1) or (ondemand.SLOW if len(tried) < 3 else ""),
+                         follower=Follower(sent.append, Eyes()))
+    her._hooked = True
+    her.say(CFG, "Merhaba", final=True)
+    end = time.monotonic() + 3
+    while not sent and time.monotonic() < end:
+        time.sleep(0.01)
+    assert len(tried) == 3 and says(sent)[0]["text"] == "Merhaba"
+
+
+def test_a_mark_has_its_label_beside_it_and_not_at_the_top_too(screen):
+    from alice.hud import style
+
+    draw(screen, {"shape": "circle", "box": [98, 98, 142, 152], "text": "Buraya bas"})
+    m = HudModel()
+    m.apply(screen.sent[0], 0.0)
+    assert m.items and style.entries(m.items) == []
+
+
+def test_her_pointer_leaves_the_words_on_a_button_free(screen):
+    draw(screen, {"shape": "point", "box": [98, 98, 142, 152]})
+    assert (screen.sent[0]["x"], screen.sent[0]["y"]) == (260, 129)

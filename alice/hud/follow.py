@@ -29,6 +29,7 @@ Rect = tuple[float, float, float, float]  # left, top, right, bottom in pixels o
 EVERY = 0.08  # s between two looks
 SNAP_WAIT = 0.35  # s: a program whose controls can't be read in this time gets the box as it was given
 FIT = 0.38  # how much of the given box and the control's box must be shared for the control to be the thing meant
+HIDDEN = 2  # looks in a row after it moved: the control is no longer to be seen where it says it is
 COVERED = 3  # looks in a row: a tooltip that flashes by covers nothing
 CHANGED = 14.0  # 0-255: a mean difference above this is another thing in that place
 PATCH = 40  # px: a place is compared at this size
@@ -59,6 +60,8 @@ class Mark:
     patch: Any = None
     checked: int = 0
     covered: int = 0
+    loose: bool = False  # it moved, and has not been seen in its new place yet
+    hidden: int = 0
     restless: bool = False
 
 
@@ -68,6 +71,7 @@ class Eyes:
 
     control: Callable[[Rect], tuple[Any, str, Rect] | None] = lambda r: None  # the control that fits a box
     box: Callable[[Any], Rect | None] = lambda c: None  # where it is now; None = gone or scrolled away
+    there: Callable[[Any, Rect], bool] = lambda c, r: True  # is the control what is to be seen in the middle of this box?
     window: Callable[[float, float], int] = lambda x, y: 0  # the window seen at a point
     window_box: Callable[[int], Rect | None] = lambda h: None
     patch: Callable[[Rect], Any] = lambda r: None  # a small picture of a place, without the HUD
@@ -226,6 +230,15 @@ class Follower:
         moved = by if abs(by[0]) >= 1 or abs(by[1]) >= 1 else (0, 0)
         if moved == (0, 0) and not self._seen(m):
             return None
+        # Many programs never say that a control was scrolled out of its list, only that its box is somewhere else now.
+        m.loose = m.loose or moved != (0, 0)
+        if m.loose:
+            if self.eyes.there(m.control, box):
+                m.hidden, m.loose = 0, moved != (0, 0)
+            else:
+                m.hidden += 1
+                if m.hidden >= HIDDEN:
+                    return None
         return moved
 
     def _place_moved(self, m: Mark) -> tuple[float, float] | None:
@@ -301,7 +314,7 @@ class _Windows:
         self.point: Any = None
 
     def eyes(self) -> Eyes:
-        return Eyes(self.control, self.box, self.window, self.window_box, _patch, self.begin)
+        return Eyes(self.control, self.box, self.there, self.window, self.window_box, _patch, self.begin)
 
     def begin(self) -> None:
         try:
@@ -349,6 +362,19 @@ class _Windows:
             return None if el.CurrentIsOffscreen else self._rect(el)
         except Exception:  # noqa: BLE001 - its window was closed
             return None
+
+    def there(self, el: Any, rect: Rect) -> bool:
+        try:
+            top = self.uia.ElementFromPoint(self.point(round((rect[0] + rect[2]) / 2), round((rect[1] + rect[3]) / 2)))
+            for _step in range(self.UP + 1):
+                if not top:
+                    return False
+                if self.uia.CompareElements(el, top):
+                    return True
+                top = self.walker.GetParentElement(top)
+            return False
+        except Exception:  # noqa: BLE001 - it can't be asked now: `box` says when the control is gone
+            return True
 
     def window(self, x: float, y: float) -> int:
         """The HUD's own windows let the mouse through, so they are never the answer."""

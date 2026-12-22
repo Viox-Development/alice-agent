@@ -19,6 +19,7 @@ from typing import Any, Callable
 from alice.hud import client
 from alice.hud.follow import Follower
 from alice.hud.model import read_seconds
+from alice.hud.ondemand import SLOW
 
 SAY_ID = "say"
 MOST = 1200  # characters; the whole answer is in the bar
@@ -179,11 +180,18 @@ class Companion:
                 pass
             time.sleep(0.03)  # words come in small pieces: at most thirty pictures a second
 
-    def _go(self, cfg: Any, msg: dict[str, Any] | None) -> None:
+    def _go(self, cfg: Any, msg: dict[str, Any] | None, tries: int = 1) -> None:
         now = self.clock()
         if now < self._shut_until:
             return
-        if self._ensure(cfg):
+        why = self._ensure(cfg)
+        if why == SLOW and self._threaded and tries < 3:  # a computer under load: it is still opening, the words wait for it
+            with self._wake:
+                newer = self._next
+            if newer is None or newer[1] is None:
+                self._go(cfg, msg, tries + 1)
+            return
+        if why:
             self._shut_until = now + OPEN_AGAIN
             return
         if msg is not None and (self._words or not self._threaded):  # not after `quiet`

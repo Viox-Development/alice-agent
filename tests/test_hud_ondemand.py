@@ -3,6 +3,10 @@ drawings and closed again when idle, or the model is told plainly that nothing c
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -48,6 +52,7 @@ class World:
 @pytest.fixture
 def world(monkeypatch):
     monkeypatch.setattr(client, "active", False)
+    monkeypatch.setattr(client, "drawing", False)
     monkeypatch.setattr(client, "_port", client._port)
     return World()
 
@@ -100,6 +105,15 @@ def test_a_hud_that_never_listens_times_out_with_a_reason(world):
     world.bind_on_start = False
     why = hud(world).ensure(cfg())
     assert "didn't start in time" in why and len(world.started) == 1
+
+
+def test_a_hud_that_opens_late_is_waited_for_and_not_started_again(world):
+    world.bind_on_start = False
+    h = hud(world)
+    assert h.ensure(cfg()) == ondemand.SLOW
+    assert h.ensure(cfg()) == ondemand.SLOW, "running, but nothing sent to it would arrive"
+    world.bound.add(41999)
+    assert h.ensure(cfg()) == "" and len(world.started) == 1
 
 
 def test_a_hud_that_exits_unsupported_says_so(world):
@@ -188,3 +202,18 @@ def test_listening_detects_a_bound_port():
         assert ondemand.listening(s.getsockname()[1]) is True
     finally:
         s.close()
+
+
+def test_the_hud_opens_without_the_command_line(tmp_path):
+    """The first mark waits for this process: the agent, the providers and the tools stay out of it."""
+    code = ("import runpy, sys\n"
+            "from alice.hud import window\n"
+            "window.run = lambda port, hud, alive: print('run', port, sorted(hud)[:1] != [], alive()) or 3\n"
+            "sys.argv = ['alice', 'hud', '--port', '41999', '--parent', str(__import__('os').getpid())]\n"
+            "try:\n    runpy.run_module('alice', run_name='__main__')\n"
+            "except SystemExit as e:\n    print('exit', e.code)\n"
+            "print([m for m in ('alice.cli', 'alice.agent', 'alice.tools.computer') if m in sys.modules])\n")
+    root = Path(__file__).resolve().parents[1]
+    p = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, encoding="utf-8",
+                       env={**os.environ, "ALICE_HOME": str(tmp_path), "PYTHONUTF8": "1"}, timeout=120)
+    assert p.stdout.split("\n")[:3] == ["run 41999 True True", "exit 3", "[]"], p.stderr[-2000:]

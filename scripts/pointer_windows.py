@@ -238,7 +238,7 @@ class Check:
         time.sleep(0.5)
         self.shot(f"{look}-5-hello")
         until(lambda: self.differs(clean, self.grab()) < 60, 6, "the words stayed")
-        self.expect(True, f"{look}: read, they went away by themselves after {time.monotonic() - t0:.1f} s")
+        self.say(f"ok   {look}: read, they went away by themselves after {time.monotonic() - t0:.1f} s")
         self.draw({"shape": "point", "box": self.box("Paylaş")})
         answer = ("Paylaş düğmesi burada. Basınca kiminle paylaşacağını sorar, kişiyi seçip Gönder dersen dosya ona gider. "
                   "İstersen önce Kaydet'e bas, yoksa son değişikliklerin karşı tarafa gitmez. Bir de unutma, paylaştığın kişi dosyayı değiştirebilir.")
@@ -247,7 +247,7 @@ class Check:
             time.sleep(0.05)
         ALICE.say(self.cfg, answer, final=True)
         self.shot(f"{look}-6-at-the-button")
-        time.sleep(5)
+        time.sleep(8.5)
         self.shot(f"{look}-7-second-page")
         ALICE.wipe()
         pyautogui.moveTo(*[v - 12 for v in pyautogui.size()])
@@ -298,7 +298,16 @@ class Check:
         t0 = time.monotonic()
         ALICE.warm(self.cfg)
         self.say(f"     warm() came back after {1000 * (time.monotonic() - t0):.1f} ms")
-        until(lambda: ondemand.listening(PORT), 15, "the HUD did not open")
+        try:
+            until(lambda: ondemand.listening(PORT), 40, "the HUD did not open")
+        except TimeoutError:
+            sv = ondemand.HUD.sv
+            self.say(f"     supervisor: {sv and sv.argv()}, exit {sv and sv.proc and sv.proc.poll()}, started again {sv and sv.restarts} times")
+            if sv:
+                sv.stop()
+                p = subprocess.run([sys.executable, *sv.argv()[1:]], cwd=ROOT, capture_output=True, text=True, timeout=20)  # noqa: S603
+                self.say(f"     by hand: {p.returncode} {p.stdout[-800:]} {p.stderr[-1500:]}")
+            raise
         self.say(f"     an ordinary HUD was open after {time.monotonic() - t0:.2f} s")
         time.sleep(0.5)
         clean = self.grab()

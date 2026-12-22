@@ -366,7 +366,7 @@ def entries(items: list[Item]) -> list[Entry]:
         if it.kind in ("label", "box", "cursor", "circle", "guide_arrow") and "label_size" in d:  # Guide (#1572)
             words = " ".join(str(d.get("text") or "").split())
             size, bg = label_style(d)
-            if words:  # as written: "Click 2" is one sentence, not a name and its value
+            if words and d.get("top") is not False:  # as written: "Click 2" is one sentence, not a name and its value
                 out.append(Entry(key, "status", "cursor", words, severity=sev, seq=it.seq, size=size, bg=bg, wrap=True))
         elif it.kind == "arrow":
             title, value = _split(d.get("text") or "Tehdit")
@@ -1147,7 +1147,7 @@ class Pointer:
             d.ellipse([(c - rr) * SS, (c - rr) * SS, (c + rr) * SS, (c + rr) * SS],
                       outline=(*self.rgb, int(210 * (1 - tr))), width=round(2.6 * k * SS))
             img.alpha_composite(_down(big, img.size))
-        _pointer_glyph(img, c, c, 26 * k, k, self.rgb)
+        _pointer_glyph(img, c, c, 30 * k, k, self.rgb)
         if self.name:
             img.alpha_composite(_name_tag(self.name, k, self.rgb), (round(c + 18 * k), round(c + 24 * k)))
         return _with_alpha(img, alpha), x - c, y - c, moving
