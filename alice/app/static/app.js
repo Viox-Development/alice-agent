@@ -53,7 +53,7 @@ async function api(path, body) {
   }
   try {
     const r = await fetch(path, opts);
-    aliceSignedOut(r.status);
+    aliceSignedOut(r.status, r);
     return await r.json();
   } catch (e) {
     return { ok: false, error: String(e) };
