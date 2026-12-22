@@ -69,7 +69,7 @@
         this.off = Math.min(...panes.map((p) => p.base)); this.reach = H - this.off; this.box.style.top = this.off + "px";
         if (head && !panes[0].n.matches(".stand")) this.phi = clamp(this.off - (small ? 74 : 82) - panes[0].h / .74, 90, 260);     // so low a sun that the light of these panes runs far
         if (head) {
-          const horizon = this.top + this.off - this.phi, x = small ? W * .17 : Math.max(58, W * .045), y = this.top + (small ? 74 : 82);
+          const horizon = this.top + this.off - this.phi, x = W < 700 ? W * .14 : Math.max(58, W * .045), y = this.top + (small ? 74 : 82);
           S = { horizon, sun: { x, y, e: horizon - y } }; this.sec.style.setProperty("--horizon", this.off - this.phi + "px");
         }
         this.k = slim ? 1 : .75; this.canvas.width = W * this.k; this.canvas.height = this.reach * this.k; this.svg.replaceChildren(); this.items = []; this.pics = [];
@@ -105,12 +105,12 @@
       // the light through a window: its picture on the floor, line by line, the way a slide falls on a table. A film and a drawing fall live
       picture(p, media) {
         const small = document.createElement("canvas"), board = media.tagName === "CANVAS", film = media.tagName === "VIDEO", sw = small.width = board ? 900 : 420, sh = small.height = Math.round(sw * p.h / p.w), c = small.getContext("2d"), ctx = this.ctx, poster = media.poster && new Image();
-        const take = () => { const src = film ? (media.readyState > 1 && media.currentTime > 0 ? media : poster) : media; if (src && src.complete !== false) try { if (board) { c.clearRect(0, 0, sw, sh); c.globalAlpha = .34; c.fillStyle = "#4c8dff"; c.fillRect(0, 0, sw, sh); c.globalAlpha = 1; } c.drawImage(src, 0, 0, sw, sh); } catch { /* not there yet */ } };
+        const take = () => { const src = film ? (media.readyState > 1 && media.currentTime > 0 ? media : poster) : media; if (src && src.complete !== false) try { if (board) c.clearRect(0, 0, sw, sh); c.drawImage(src, 0, 0, sw, sh); } catch { /* not there yet */ } };
         if (poster) { poster.onload = () => { take(); ask(); }; poster.src = media.poster; }
         take();
         return { p, take, live: () => film ? !media.paused : board && media.busy, draw: (L) => {
           const k = this.k, y0 = L.base, step = 1.25 / k; let last = sh;
-          ctx.save(); ctx.scale(k, k); ctx.beginPath(); ctx.clip(new Path2D(G.strip(L, p.x, p.w, p.h)));
+          ctx.save(); ctx.scale(k, k); ctx.beginPath(); const strip = new Path2D(G.strip(L, p.x, p.w, p.h)); ctx.clip(strip); if (board) { ctx.fillStyle = "rgba(76, 141, 255, .4)"; ctx.fill(strip); }
           for (let a = 0; a < this.reach; a += step) {
             const q = a / (L.phi + a), y = q * L.e; if (y >= p.h) break;
             const s = 1 / (1 - q), row = (1 - y / p.h) * sh; ctx.drawImage(small, 0, Math.max(0, row - .5), sw, Math.max(1, Math.min(last - row, sh - row)), (p.x - q * L.x) * s - 1, y0 + a, p.w * s + 2, step + .5); last = row;
@@ -120,7 +120,7 @@
       }
       // ten seconds as a day: the light crosses the sky while the number runs down
       counter(p, rest, o, end) {
-        const slim = W < 700, mid = () => ({ ...rest, x: p.x + p.w / 2, e: Math.max(60, this.light(p.base).e) }), a = slim ? [14, 120] : [26, 205]; this.span = [p.x + p.w * .24, p.x + p.w * .76]; this.end = end;
+        const slim = W < 700, mid = () => ({ ...rest, x: p.x + p.w / 2, e: this.live ? Math.max(60, this.light(p.base).e) : rest.e }), a = slim ? [14, 120] : [26, 205]; this.span = [p.x + p.w * .24, p.x + p.w * .76]; this.end = end;
         this.sign = (t) => { const m = mid(), done = t === end, at = done ? { ...m, x: rest.x } : m; o.word = G.sign(G.text(t), at, { x: p.x, w: p.w, a1: a[0], a2: Math.min(a[1], G.reach(at, p.h) * (done ? .74 : .9)), wide: done ? .9 : 1.15, fill: done ? .6 : .8, left: 16, right: W - 30 }); this.now = t; ask(); };
         this.sign(this.now || "10"); this.items.push({ base: p.base, draw: (L) => { o.draw(L); this.speak(o.t, L, o.word); } });
       }
@@ -277,7 +277,7 @@
     }
     let counted = false;
     async function count(stage) {
-      halt(); const t = token, x0 = light.x; t.count = true; counted = true; if (still()) return stage.sign("10");
+      halt(); const t = token, x0 = light.x; t.count = true; counted = true; stage.live = !still(); if (still()) return stage.sign("10");
       const sweep = play(10000, (u) => { light.x = mix(...stage.span, u); const n = String(Math.max(1, 10 - Math.floor(u * 10))); if (stage.now !== n) stage.sign(n); }, t);
       if (await sweep) { stage.sign(stage.end); await go({ x: taken ? x0 : S.sun.x }, 1100, soft); } else if (!dead && stage.now !== stage.end) stage.sign("10");
     }

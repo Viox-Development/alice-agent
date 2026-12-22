@@ -286,14 +286,14 @@ def home() -> tuple[str, str, str]:
 <h1 class="read">ALICE, <span lang="en">Artificial Logic and Intelligence Computation Engine</span></h1>
 <div class="say"><h2>{e(p['name'])}</h2><p class="lead">{L("An AI agent that uses your computer for you.", "Bilgisayarını senin yerine kullanan bir yapay zekâ ajanı.")}</p>
 {buttons((L("Download", "İndir"), url("download"), True), after=L("Free and open source", "Ücretsiz ve açık kaynak"))}</div></div>{still}
-<section class="part last"><h2>{L("You ask, she does it", "Sen istersin, o yapar")}</h2>
+<section class="part last"><h2>{L("What you can ask her", "Ondan ne isteyebilirsin")}</h2>
 <p class="mid">{L("Type it, or say “Hey Alice”. She opens the programs, clicks, types and works with your files.", "Yazarsın ya da “Hey Alice” dersin. O da programları açar, tıklar, yazar ve dosyalarınla çalışır.")}</p>
 {asks(0, 1, 2, 4)}{buttons((L("Everything she can do", "Yapabildiği her şey"), url(p['id']), False))}</section></div>
 {lit("give", 120, .82, f'''<div class="two"><div><h2>{L("Have her draw something", "Ona bir şey çizdir")}</h2>
-<p class="mid">{L("In the app she draws in Paint with her own pointer. Here she draws on glass, and the light does the rest.", "Uygulamada kendi imleciyle Paint'te çizer. Burada cama çiziyor, gerisini ışık yapıyor.")}</p>
+<p class="mid">{L("In the app she draws in Paint with her own pointer. Here she draws on glass, and the light throws the drawing on the floor.", "Uygulamada kendi imleciyle Paint'te çizer. Burada cama çiziyor, ışık da çizimi yere düşürüyor.")}</p>
 <div class="jobs">{job("cat", "Draw a cat", "Kedi çiz")}{job("house", "Draw a house", "Ev çiz")}{job("bicycle", "Draw a bicycle", "Bisiklet çiz")}<button type="button" data-job="mine" aria-pressed="false">{L("I'll draw", "Ben çizeyim")}</button><button type="button" data-job="stop" disabled>{L("Stop", "Dur")}</button>{job("wipe", "Wipe", "Sil")}</div>
 <p class="job-says" role="status"></p><p class="small">{L("No model runs on this page. These three drawings were made beforehand.", "Bu sayfada model çalışmıyor. Bu üç çizim önceden hazırlandı.")}</p></div>
-<div class="board" data-cast data-tint="blue" data-starts="cat"><canvas role="img" aria-label="{L('A sheet of glass ALICE draws on', 'ALICE&#39;in üzerine çizdiği cam')}"></canvas></div></div>''', '{"phi":120,"rest":0.72}')}
+<div class="board" data-cast data-starts="cat"><canvas role="img" aria-label="{L('A sheet of glass ALICE draws on', 'ALICE&#39;in üzerine çizdiği cam')}"></canvas></div></div>''', '{"phi":120,"rest":0.72}')}
 {more}
 {lit("get", 160, .55, f'''<h2>{L("Download ALICE Lumière", "ALICE Lumière'i indir")}</h2>
 <p class="mid">{L(f"Version {VER}, {day(NEW['date'])}. No trial and no ads.", f"Sürüm {VER}, {day(NEW['date'])}. Deneme süresi ve reklam yok.")}</p>{system_panes(False)}''', '{"phi":210,"rest":0.47}')}"""
@@ -334,7 +334,7 @@ def lumiere() -> tuple[str, str, str]:
 {lit("charge", 220, .5, f'''<div class="two"><h2>{L("You stay in charge", "Kontrol sende")}</h2><p class="lead">{L("Before she presses Send, Delete or Pay on your screen, she waits ten seconds for your Confirm. If you don't answer, she doesn't do it.", "Ekranında Gönder, Sil ya da Öde'ye basmadan önce on saniye onayını bekler. Cevap vermezsen yapmaz.")}</p></div>
 <div class="stand" data-cast data-tint="orange" data-count="{L("doesn't", "yapmaz")}">{pic("confirm", 1248, 206, L("ALICE is about to send a mail and waits: Cancel or Confirm, with a countdown from 10", "ALICE bir mail göndermek üzere ve bekliyor: Vazgeç ya da Onayla, 10'dan geri sayım"), "confirm-slim 968 206")}</div>
 <button class="again" type="button">{L("Count the ten seconds again", "On saniyeyi yeniden say")}</button><div class="keeps">{keeps}</div>''', '{"phi":190,"rest":0.42}')}
-{lit("pocket", 100, .9, f'''<div class="row"><div><h2>{L("On your phone", "Telefonunda")}</h2><p class="mid">{L("The Android app has the same chats and tasks as your computer. She sends you her questions as a notification, and you answer with Allow or Deny.", "Android uygulamasında bilgisayarındaki sohbetler ve işler var. Bir şey soracağında bildirim gelir, İzin ver ya da Reddet dersin.")}</p>
+{lit("pocket", 170, .92, f'''<div class="row"><div><h2>{L("On your phone", "Telefonunda")}</h2><p class="mid">{L("The Android app has the same chats and tasks as your computer. She sends you her questions as a notification, and you answer with Allow or Deny.", "Android uygulamasında bilgisayarındaki sohbetler ve işler var. Bir şey soracağında bildirim gelir, İzin ver ya da Reddet dersin.")}</p>
 <p class="mid">{L("It connects to ALICE on your computer by scanning a code. There is no iPhone app.", "Bilgisayarındaki ALICE'e bir kod okutarak bağlanır. iPhone uygulaması yok.")}</p></div>
 <div class="stand" data-cast>{pic("phone-focus", 780, 1544, L("Focus on the phone", "Telefonda Odak"))}</div><div class="stand" data-cast>{pic("phone-prism", 780, 1544, L("Prism on the phone", "Telefonda Prizma"))}</div></div>''')}
 <section class="part"><div class="duo"><h2 class="sub">{L("What she needs from you", "Neye ihtiyacı var")}</h2><div class="text">

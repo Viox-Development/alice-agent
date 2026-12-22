@@ -71,7 +71,7 @@
   const NAME = [["A", "Artificial", "blue"], ["L", "Logic and", "orange"], ["I", "Intelligence", "aqua"], ["C", "Computation", "yellow"], ["E", "Engine", "violet"]];
   G.hero = (W, H) => {
     const S = W < 900
-      ? { base: H * .555, phi: H * .4, sunX: W * .17, sunY: H * .1, x: 20, row: W * .72, gap: .1, tall: 1.75, a1: 14, low: H * .36, right: W - 12, fill: .64 }
+      ? { base: H * .555, phi: H * .4, sunX: W < 700 ? W * .14 : W * .08, sunY: H * .1, x: 20, row: W * .72, gap: .1, tall: 1.75, a1: 14, low: H * .36, right: W - 12, fill: .64 }
       : { base: H * .54, phi: H * .34, sunX: Math.max(58, W * .045), sunY: H * .1, x: W * .045, row: W * .555, gap: .07, tall: Math.min(1.62, H * .36 / (W * .555 / 5.28)), a1: H * .03, low: H * .4, right: W - 40, fill: .74 };
     if (W < 900) S.tall = Math.min(S.tall, Math.max(1.1, (S.base - (W < 700 ? 300 : 370)) / (S.row / 5.4)));    // never up to the button above
     S.base = Math.round(S.base); S.phi = Math.round(S.phi);
