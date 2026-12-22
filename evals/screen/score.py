@@ -118,7 +118,7 @@ def compare(old: dict[str, Any], new: dict[str, Any]) -> tuple[str, list[str]]:
         return "\n".join([*out, "The two runs have no job in common (another seed?), so there is nothing to compare."]) + "\n", []
     lost: list[str] = []
     for name, apart in (("The open jobs", False), ("The jobs kept apart", True)):
-        keys = [k for k in both if a[k]["apart"] is apart]
+        keys = [k for k in both if b[k]["apart"] is apart]  # as it is kept now: one may have been moved
         if not keys:
             continue
         won = [k for k in keys if b[k]["finished"] and not a[k]["finished"]]

@@ -1,25 +1,21 @@
 """Role-based model router.
 
-Each role (brain, fast, vision) has an ordered list of "provider:model" entries. A request goes to the first
-suitable model in the list; depending on the error type:
+Each role (brain, voice, fast, vision) has an ordered list of "provider:model" entries. A request goes to the first
+model of the list that can take it; when one fails, the next has its turn. What happens to the one that failed:
 
-  rate_limit -> that model is cooled down briefly (retry-after or 20 s)
-  quota      -> daily quota: closed until the provider's quota resets (Gemini: Pacific midnight), and
-                written to ~/.alice/cooldowns.json, so the same model is not retried in vain after a restart;
-                a quota error not identified as daily gets a 1 hour cooldown
-  per-minute quota (Gemini "PerMinute") -> like rate_limit, waits as long as Gemini says
-  auth       -> provider is closed for the session (key wrong/missing)
-  not_found  -> model is closed for the session (removed from the catalog); a 410 or "end of life" answer closes it
-                for a week, kept in ~/.alice/cooldowns.json, so it is not tried again on every start (#1549)
-  too_large  -> skipped for this request only (context doesn't fit that provider)
-  bad_request + tools -> model is used for tool-less work in this session
-  server/network -> 30 s cooldown (timeout 10 min)
-  consecutive errors -> cooldown doubles each time (max 6 hours), reset on the first success
-  reply hit max_tokens with no content -> the same model is retried once right away with a larger output budget
-  unreachable -> 10 min cooldown (no server, e.g. Ollama not running)
+  it is resting   the provider said when it opens again (a retry time, a daily quota): until then. It said nothing: 10
+                  seconds, or 10 minutes when a try costs the user a long wait (it hung, its server is off, its quota is
+                  full); twice as long each time it fails in a row, at most 6 hours, forgotten with the first answer.
+                  Waits for a full quota are kept in ~/.alice/cooldowns.json, so a restart doesn't try them in vain.
+  signed out      a refused sign-in or key closes the whole service, not one model after the other, and the user is
+                  told once. It opens again with a new sign-in or key.
+  gone            a model the provider no longer has is closed until ALICE starts again; after a 410 or "end of life"
+                  for a week, also across restarts (#1549).
 
-Free tiers change constantly, so instead of relying on a single provider, walking the chain this way keeps
-the system running.
+Some errors are about the request and not the model: too large, a picture it can't read, a tool parameter it refuses.
+They are remembered for such requests and the model stays in the order.
+
+The order itself is in order.py.
 """
 
 from __future__ import annotations
@@ -38,15 +34,17 @@ from alice.config import Config, ProviderConfig, alice_home
 from alice.i18n import _
 from alice.notes import Note
 from alice.mediatype import fit_messages, fix_messages, is_size_error, is_type_mismatch
-from alice.providers import context, menu, ranking, reasoning_caps, thinking
+from alice.providers import context, menu, order, reasoning_caps, thinking
 from alice.providers.anthropic_api import THINKING_KEY
 from alice.providers.chatgpt import make_client
 from alice.providers.openai_compat import (ChatResult, OpenAICompatProvider, ProviderError, StreamCancelled,
                                             redact)
 
-TIMEOUT_COOLDOWN = 600.0  # seconds: a model that timed out is skipped for this long
-COOLDOWNS = {"rate_limit": 20.0, "quota": 3600.0, "server": 30.0, "network": 30.0, "unreachable": 600.0,
-             "garbled": 1800.0}
+REST = 10.0  # s a model that failed rests, when nobody said for how long
+REST_LONG = 600.0  # s, when trying it again soon would only make the user wait: see _penalize
+REST_MOST = 6 * 3600.0  # s, however often it fails in a row
+REST_POOL = 900.0  # s at most behind the subscription proxy: another account there may be free long before
+SIGNED_OUT = 3600.0  # s a signed-out service of the proxy is left alone: the sign-in may be renewed outside ALICE
 # Letter ranges: if three of these are well represented in a reply, the model has collapsed and is producing
 # nonsense text (e.g. glm-4.7-flash, in long contexts, started mixing up and inventing Turkish, Chinese and
 # Greek words).
@@ -115,6 +113,9 @@ def is_ready(why: str) -> bool:
 def reason_text(why: str) -> str:
     """A reason from Router.available in the interface language, for the UI and the terminal."""
     if m := COOLING_RX.search(why):
+        if int(m.group(1)) >= REST_LONG:
+            opens = datetime.now() + timedelta(seconds=int(m.group(1)))
+            return _("resting until {time}", time=opens.strftime("%H:%M" if opens.date() == date.today() else "%d.%m %H:%M"))
         return _("cooling down ({secs} s)", secs=m.group(1))
     if why.startswith("no ") and " " not in why[3:]:
         return _("no {key}", key=why[3:])
@@ -123,8 +124,24 @@ def reason_text(why: str) -> str:
 
 
 def account_key(provider: str) -> str:
-    """Cooldown key for the account-wide daily quota (e.g. all of OpenRouter's :free models share one quota)."""
+    """Rest key for the account-wide daily quota (all of OpenRouter's :free models share one)."""
     return f"{provider}:*:free"
+
+
+def _proxied(provider: str) -> bool:
+    """The subscription proxy: many services and accounts behind one address."""
+    return provider == "cliproxy" or provider.startswith("cliproxy-")
+
+
+def service_key(ref: str) -> str:
+    """What one sign-in opens: the provider, or behind the subscription proxy the service (all Claude models, on either
+    of the proxy's endpoints)."""
+    provider, _sep, model = ref.partition(":")
+    if not _proxied(provider):
+        return provider
+    from alice.app.cliproxy import model_group
+
+    return f"cliproxy:{model_group(model)[0]}:*"
 
 
 def _hidden_match(ref: str, hidden: set[str]) -> bool:
@@ -137,7 +154,7 @@ def _hidden_match(ref: str, hidden: set[str]) -> bool:
 
 
 def _short_error(err: str) -> str:
-    """Readable part of a measurement error: '[quota] {"error":{"message":"…"}}' -> the message."""
+    """The readable part of a provider error: '[quota] {"error":{"message":"…"}}' -> the message."""
     m = re.search(r'\\?"message\\?"\s*:\s*\\?"((?:[^"\\]|\\[^"])*)', err)  # the record may be truncated
     if m:
         try:
@@ -145,6 +162,11 @@ def _short_error(err: str) -> str:
         except ValueError:
             return m.group(1)[:300]
     return re.sub(r"^\[\w+\]\s*", "", err).strip()[:300]
+
+
+def _shown_first(ref: str) -> tuple[Any, ...]:
+    """The order of a long list of models: ALICE's own order, then the newest."""
+    return order.place(ref), order.newness(ref), ref
 
 
 PINNABLE_ROLES = ("brain", "voice", "fast", "vision")
@@ -157,10 +179,16 @@ LIGHT_ROLES = ("route-light", "fast", "voice", "live-think")
 # hand-picked, and a light turn waited on a model that had answered 410 "end of life" the turn before (#1549).
 AUTOMATIC_ROLES = ("route-light", "route-strong", "live-think")
 # How long a model that answered 410 / "end of life" stays closed, also across restarts. A week, not forever: a
-# provider may bring a name back, and the next measurement or catalog read settles it.
+# provider may bring a name back, and its model list settles it.
 GONE_SECONDS = 7 * 24 * 3600
 _GONE_HINTS = ("end of life", "end-of-life", "decommissioned", "deprecated", "no longer available",
                "has been removed", "retired")
+
+
+def _shipped_roles() -> dict[str, list[str]]:
+    from alice.config import default_config_dict
+
+    return default_config_dict()["roles"]
 
 
 def pin_key(role: str) -> str:
@@ -414,7 +442,7 @@ class Router:
         sleep: Callable[[float], None] = time.sleep,
         max_wait: float = 65.0,
         on_event: Callable[[str], None] | None = None,
-        auto_cache: dict[str, Any] | None = None,
+        lists: dict[str, Any] | None = None,
         background: bool = False,
     ):
         self.config = config
@@ -425,16 +453,18 @@ class Router:
         self._factory = provider_factory or make_client
         self._real_clients = provider_factory is None
         self._subscription_models: list[str] | None = None  # used in tests instead of the proxy's model list
-        self._probe_checked = False
+        self._lists_checked = False
         self._clients: dict[str, Any] = {}
         self._catalog_cache: dict[str, tuple[float, set[str]]] = {}  # provider -> (time, chat model refs)
         self._catalog_ids: dict[str, set[str]] = {}  # provider -> every model id its live catalog listed
+        self._catalog_error: dict[str, str] = {}  # provider -> why its model list couldn't be read
         self._catalog_busy: set[str] = set()  # providers whose catalog is being read in the background
         self._catalog_lock = threading.Lock()
         self.cooldown_until: dict[str, float] = {}
         self.cooldown_kind: dict[str, str] = {}
         self.dead_models: set[str] = set()
-        self.dead_providers: set[str] = set()
+        self.dead_providers: set[str] = set()  # their sign-in or key was refused
+        self._told: set[str] = set()  # services whose lost sign-in the user has been told about
         self.no_tools: set[str] = set()
         self.no_thinking: set[str] = set()  # models that reject the thinking parameter
         self.thinking_overrides: dict[str, str] = {}  # per-session level set with /think
@@ -450,7 +480,9 @@ class Router:
         self.last_settings: dict[str, dict[str, Any]] = {}
         self.role_overrides: dict[str, list[str]] = {}
         self.log_path: Path | None = (usage_path.parent if usage_path else alice_home()) / "logs" / "providers.log"
-        self.auto_cache: dict[str, Any] = ranking.load_cache() if auto_cache is None else auto_cache
+        # The providers' model lists as last read (order.load_lists), until they have been read in this run.
+        self.lists_path: Path = order.lists_path()  # decided now, not when a background read ends
+        self.lists: dict[str, Any] = order.load_lists(self.lists_path) if lists is None else lists
         self.no_vision: set[str] = set()  # models assumed to support vision that rejected an image
         self.cooldown_path: Path = (usage_path.parent if usage_path else alice_home()) / "cooldowns.json"
         self._load_cooldowns()
@@ -501,9 +533,7 @@ class Router:
 
     # ------------------------------------------------------------------ helpers
     def chain(self, role: str) -> list[str]:
-        """The model order for a role. "auto" expands to the best measured free models; models that failed
-        permanently in measurement (retired, or closed for this key) are skipped; routers that pick a random
-        model are pushed to the very end."""
+        """The model order for a role: the user's own list, with ALICE's order (order.py) in place of "auto"."""
         if role in self.role_overrides:
             pinned = self.role_overrides[role]
             if role not in self.config.roles or not self.config.agent.get("pinned_fallback", False):
@@ -514,24 +544,6 @@ class Router:
             return pinned + [r for r in self._role_chain(role) if r not in pinned]
         return self._role_chain(role)
 
-    def brain_floor(self) -> int:
-        """Minimum intelligence score to enter the main model's auto order ([agent] min_brain_quality)."""
-        try:
-            return int(self.config.agent.get("min_brain_quality", ranking.BRAIN_MIN_QUALITY))
-        except (TypeError, ValueError):
-            return ranking.BRAIN_MIN_QUALITY
-
-    def strong_enough(self, refs: list[str]) -> list[str]:
-        """Those of the automatically found models that are strong enough for main work. If none passes the threshold
-        (a setup with only small models), the list is kept as is, so ALICE does not become completely unusable."""
-        floor = self.brain_floor()
-        if floor <= 0:
-            return refs
-        from alice.providers import picker
-
-        good = [r for r in refs if picker.quality(r) >= floor]
-        return good or refs
-
     def _role_chain(self, role: str) -> list[str]:
         if ":" in role and role.split(":", 1)[0] in self.providers_cfg:
             return [role]  # direct model reference
@@ -539,54 +551,84 @@ class Router:
         if raw is None:
             raise KeyError(f"undefined role: {role}")
         if "auto" not in raw and self.config.agent.get("auto_models", True):
-            # Hand-written chains are also backed by measured models: hand-written ones first, then the measured ones.
-            raw = list(raw) + ["auto"]
-        expanded: list[str] = []
+            raw = list(raw) + ["auto"]  # an order written by hand goes on with ALICE's own, so it never ends early
+        expanded: list[str | None] = []
         for ref in raw:
-            expanded += self.auto_chain(role) if ref == "auto" else [ref]
-        dead = self._cached_dead()
-        out: list[str] = []
-        for ref in expanded:
-            if ref not in out and ref not in dead and not self.retired(ref):
-                out.append(ref)
+            expanded += self.auto_chain(role) if ref == "auto" else [self.newest(ref)]
+        out = [r for r in dict.fromkeys(expanded) if r and not self.retired(r)]
         shown = [r for r in out if not self.is_hidden(r)]
         out = shown or out  # if all are hidden, the role must not become completely unusable
-        return [r for r in out if r not in ranking.RANDOM_ROUTERS] + [r for r in out if r in ranking.RANDOM_ROUTERS]
+        return [r for r in out if r not in order.RANDOM_ROUTERS] + [r for r in out if r in order.RANDOM_ROUTERS]
+
+    def names(self, refs: list[str]) -> list[str]:
+        """An order as it is written to the settings: a model that is the newest of its family goes without its version,
+        so the order moves on to the next one by itself."""
+        out = []
+        for ref in refs:
+            provider, _sep, model = ref.partition(":")
+            name = f"{provider}:{menu.family(model)[0].replace(' ', '-')}"
+            out.append(name if self.newest(name) == ref else ref)
+        return out
+
+    def orders(self) -> dict[str, dict[str, Any]]:
+        """Each job's order as it stands, for Settings → Models and `alice models`: the models with their state, and
+        whether it is ALICE's own or changed by the user."""
+        out = {}
+        for job in order.JOBS:
+            if job not in self.config.roles:
+                continue
+            rows = [{"ref": r, "model": r.partition(":")[2], "provider": r.partition(":")[0], "ok": ok,
+                     "status": reason_text(why)} for r in self._role_chain(job)
+                    if r.partition(":")[0] in self.providers_cfg for ok, why in [self.available(r)]]
+            out[job] = {"rows": rows, "own": list(self.config.roles[job]) != _shipped_roles().get(job)}
+        return out
+
+    def set_order(self, job: str, refs: list[str] | None) -> None:
+        """Save the order the user made for a job; None goes back to ALICE's own. "auto" stays in it, before a local
+        last resort, so the models of a key added later still find their place."""
+        if job not in order.JOBS:
+            raise ValueError(_("unknown role: {role}", role=job))
+        if refs is None:
+            new = list(_shipped_roles()[job])
+        else:
+            for ref in refs:
+                if parse_ref(ref)[0] not in self.providers_cfg:
+                    raise ValueError(_("unknown model or provider"))
+            new = [r for r in self.names(list(dict.fromkeys(refs))) if r != "auto"]
+            at = len(new)
+            while at and new[at - 1].startswith("ollama:"):
+                at -= 1
+            new.insert(at, "auto")
+        from alice.config import set_config_value
+
+        set_config_value("roles", job, new)
+        self.config.roles[job] = new
 
     def auto_chain(self, role: str) -> list[str]:
-        chains = self.auto_cache.get("chains") or {}
-        refs = chains.get(role) or (role == "voice" and chains.get("brain")) or ranking.DEFAULT_AUTO.get(role, [])
-        res = self.auto_cache.get("results") or {}
-        if role == "brain" and res:  # re-sort the last measured chain by current score weights
-            w = ranking.load_weights()
-            # Only models that worked in measurement are sorted by score; temporarily failing backups (saved with
-            # a time of 0, so they look "çok hızlı" (too fast)) stay last. A backup used to come before working models.
-            refs = sorted(refs, key=lambda r: (int(ranking.unreliable(r)), -ranking.role_score(
-                ranking.with_context(res[r], r, self.providers_cfg), "brain", w)) if r in res and res[r].get("ok", True)
-                          else (2, 0))
-        if role == "voice" and not chains.get("voice"):  # old measurement: sort the brain chain by the voice score
-            w = ranking.load_weights()
-            refs = sorted(refs or ranking.DEFAULT_AUTO["brain"],
-                          key=lambda r: (int(ranking.unreliable(r)), -ranking.role_score(
-                              ranking.with_context(res[r], r, self.providers_cfg), "voice", w))
-                          if r in res and res[r].get("ok", True) else (2, 0))
-        if role == "vision" and res:
-            refs = list(refs) + ranking.vision_backups(res, self.providers_cfg, list(refs))
-        refs = [r for r in refs if r.partition(":")[0] in self.providers_cfg and not self.manual_only(r)]
-        if role == "brain":
-            # When the strong models' quota runs out, the work falls to small models like flash-lite, gemma and step-5,
-            # and they could not handle long agent work either. Rather than talk nonsense with a weak model, it is
-            # right to stop and say "uygun model kalmadı" (no suitable model left).
-            refs = self.strong_enough(refs)
-        if role in self.SUBSCRIPTION_ROLES:
-            # Subscriptions (#459) head every role's automatic order, with models that fit the role; free models follow.
-            subs = self.subscription_chain(role)
-            if subs:
-                if any(r.startswith("cliproxy:gpt-") for r in subs):
-                    # A ChatGPT account is linked to the proxy: its direct login must not enter the order twice.
-                    refs = [r for r in refs if not r.startswith("chatgpt:")]
-                refs = subs + [r for r in refs if r not in subs]
-        return refs
+        """ALICE's own order for a role (order.py) with what the user's accounts and keys offer now: subscriptions
+        first, then the free keys."""
+        job = role if role in order.JOBS else "brain"
+        subs = self.subscription_chain(job)
+        free = order.of_free(job, self._free_models, [
+            n for n, pc in self.providers_cfg.items() if pc.custom and pc.enabled and pc.auto])
+        out = [r for r in dict.fromkeys(subs + free) if self._fits(r, job)]
+        if not out and job == "brain":
+            return self.auto_chain("fast")  # only small models here: better than none
+        return out
+
+    def _fits(self, ref: str, job: str) -> bool:
+        return order.suitable(ref) and not self.manual_only(ref) and (job != "vision" or self.supports_vision(ref))
+
+    def _free_models(self, provider: str) -> list[str]:
+        """What a provider with a free key offers now. Nothing without a key, or when the user keeps it for picking by
+        hand (it runs on credit)."""
+        pc = self.providers_cfg.get(provider)
+        if pc is None or not pc.enabled or not pc.auto:
+            return []
+        models = list(pc.models) or sorted(self.current_models(provider) or ()) or list(order.KNOWN.get(provider, ()))
+        if provider == "openrouter":
+            models = [m for m in models if m.endswith(":free")]
+        return [m for m in models if self._fits(f"{provider}:{m}", "") and not self.is_hidden(f"{provider}:{m}")]
 
     # Top-tier models that are only ever picked by hand: never in an automatic order ([agent] manual_only_models).
     MANUAL_ONLY = ("*fable*", "*mythos*", "*astra*")
@@ -600,74 +642,40 @@ class Router:
         model = ref.partition(":")[2].lower() or ref.lower()
         return any(fnmatchcase(model, str(p).lower()) or fnmatchcase(ref.lower(), str(p).lower()) for p in pats)
 
-    SUBSCRIPTION_ROLES = ("brain", "voice", "fast", "vision")
-    # Model size from its name, for picking subscription models that fit a role.
-    SMALL_TIER = ("haiku", "luna", "flash", "mini", "nano", "lite")
-    MID_TIER = ("sonnet",)
-
-    def _tier(self, ref: str) -> int:
-        """0 = small and fast, 1 = mid, 2 = large. Whole words of the model name only: "mini" inside "gemini" or
-        "minimax" made Gemini Pro a small model, so it led the quick-tasks order."""
-        words = set(re.split(r"[^a-z0-9]+", (ref.partition(":")[2] or ref).lower()))
-        if words & set(self.SMALL_TIER):
-            return 0
-        return 1 if words & set(self.MID_TIER) else 2
-
-    SUBSCRIPTION_ORDER = ("claude", "codex", "antigravity")
-    SUBSCRIPTION_PER_GROUP = 2
-    # Antigravity accounts expose models from multiple families (Gemini, Claude, GPT) under a single
-    # subscription; allow more models from that group so the best of each family can enter the chain.
-    SUBSCRIPTION_ANTIGRAVITY_PER_GROUP = 4
-
     def subscription_chain(self, role: str = "brain") -> list[str]:
-        """Models from the subscription proxy (CLIProxyAPI) head the role's automatic order: Claude first,
-        then ChatGPT, then Antigravity ([agent] subscription_order). The proxy itself switches between accounts of
-        the same service; if all of a service's accounts are full or failing, the next service is used. A service
-        with no usable account is skipped. Models in [agent] manual_only_models (Fable and the like) never enter.
-
-        Each role gets the models that fit it: the main brain the strongest few of each service; voice mid-size
-        models first (Sonnet), then small ones; quick jobs ("fast": summaries, background work) only small ones
-        (Haiku, gpt-luna, Flash), so background work doesn't use up the large models' limits; vision the brain's
-        models that understand images.
-
-        Antigravity accounts may also serve Claude & GPT models under their own quota; these are grouped under
-        "antigravity" (not "claude"/"codex") so they use the correct limits and account switching."""
-        from alice.providers import picker
-
-        floor = self.brain_floor()
+        """The subscriptions' models for a job, service by service ([agent] subscription_order). The proxy
+        (CLIProxyAPI) itself switches between accounts of one service; a service with no usable account is skipped, and
+        background work and quick jobs skip one whose quota is nearly spent (#459). What an Antigravity account serves
+        counts as Antigravity's, whatever the model is called: it has its own limits."""
         out: list[str] = []
+        services = [str(x) for x in self.config.agent.get("subscription_order") or order.SERVICES]
         cp = self.providers_cfg.get("cliproxy")
         if cp is not None and cp.enabled and (self._real_clients or self._subscription_models is not None):
-            try:
-                from alice.app import cliproxy
+            from alice.app import cliproxy
 
-                models = (self._subscription_models if self._subscription_models is not None
-                          else cliproxy.tidy_models(cliproxy.live_models()))
-                ready = {} if self._subscription_models is not None else cliproxy.groups_ready()
+            try:
+                known = self._subscription_models is not None
+                models = self._subscription_models if known else cliproxy.tidy_models(cliproxy.live_models())
+                ready = {} if known else cliproxy.groups_ready()
                 spare = self.background or role == "fast"
                 used = ({} if not spare else self._subscription_used if self._subscription_used is not None
                         else cliproxy.groups_used())
             except Exception:  # noqa: BLE001 - proxy is off: no proxy models in the order
                 models, ready, used = [], {}, {}
-            limit = self.background_quota_limit()
-            order = [str(x) for x in self.config.agent.get("subscription_order") or self.SUBSCRIPTION_ORDER]
-            for gid in order:
-                if ready.get(gid) is False:
-                    continue  # all accounts of this service are off / over quota / asking for a new login
-                if used.get(gid, 0) >= limit:
-                    continue  # background or quick job: this service's quota is kept for the user's own work
-                refs = [f"cliproxy:{m}" for m in models if cliproxy.model_group(m)[0] == gid]
-                per = self.SUBSCRIPTION_ANTIGRAVITY_PER_GROUP if gid == "antigravity" else self.SUBSCRIPTION_PER_GROUP
-                out += self._fit(refs, role, per, cp, floor, picker)
-        # ChatGPT signed in directly (no proxy): the models that worked in the last measurement, unless the proxy
-        # already has a ChatGPT account (the same plan must not enter twice).
+            for gid in services:
+                if ready.get(gid) is False or used.get(gid, 0) >= self.background_quota_limit():
+                    continue
+                per = order.PER_ANTIGRAVITY if gid == "antigravity" else order.PER_SERVICE
+                out += self._of_service(role, "cliproxy", [m for m in models or [] if cliproxy.model_group(m)[0] == gid], per)
         gpt = self.providers_cfg.get("chatgpt")
         if gpt is not None and gpt.enabled and not any(r.startswith("cliproxy:gpt-") for r in out):
-            res = self.auto_cache.get("results") or {}
-            refs = [r for r, v in res.items() if r.startswith("chatgpt:") and isinstance(v, dict)
-                    and (v.get("ok") or v.get("ever_ok"))]
-            out += self._fit(refs, role, self.SUBSCRIPTION_PER_GROUP, gpt, floor, picker)
+            # ChatGPT signed in directly, unless the proxy has the account already: one plan must not enter twice
+            out += self._of_service(role, "chatgpt", self.current_models("chatgpt") or [], order.PER_SERVICE)
         return out
+
+    def _of_service(self, role: str, provider: str, models: Any, per: int) -> list[str]:
+        fit = [m for m in models if self._fits(f"{provider}:{m}", role) and not self.is_hidden(f"{provider}:{m}")]
+        return [f"{provider}:{m}" for m in order.of_service(role, fit, per)]
 
     def background_quota_limit(self) -> int:
         """Quota use (percent) above which background work and quick jobs skip a subscription service
@@ -677,35 +685,10 @@ class Router:
         except (TypeError, ValueError):
             return 80
 
-    def _fit(self, refs: list[str], role: str, per: int, pc: ProviderConfig, floor: int, picker: Any) -> list[str]:
-        """The few models of one subscription service that fit the role, best first."""
-        refs = [r for r in refs if not self.is_hidden(r) and not ranking.excluded(r) and not self.manual_only(r)]
-        # With equal scores, the newer version goes first (gpt-6.1-terra before gpt-5.6-terra).
-        refs.sort(key=lambda r: (-picker.quality(r), [-int(x) for x in re.findall(r"\d+", r)]))
-        if role == "fast":
-            return [r for r in refs if self._tier(r) == 0][:per]
-        if role == "voice":
-            # Capable but quick to answer: mid-size first, then small; large models are too slow to start speaking.
-            return sorted([r for r in refs if self._tier(r) < 2], key=lambda r: -self._tier(r))[:per]
-        if role == "vision":
-            refs = [r for r in refs if pc.supports_vision(r.partition(":")[2])]
-        # Those above the threshold come first. So the service is not left out of the order entirely,
-        # the remaining slots are filled with its best models.
-        good = [r for r in refs if picker.quality(r) >= floor]
-        return (good + [r for r in refs if r not in good])[:per]
-
-    def _cached_dead(self) -> set[str]:
-        """Models the last measurement found gone (404) or closed for this key; forgotten after a week, since keys and
-        accounts change. Models missing from the provider's current catalog are caught by retired()."""
-        if ranking.cache_age(self.auto_cache) > 7 * 24 * 3600:
-            return set()
-        return {ref for ref, r in (self.auto_cache.get("results") or {}).items()
-                if isinstance(r, dict) and r.get("error_kind") in ("not_found", "auth")}
-
     def current_models(self, provider: str) -> set[str] | None:
-        """The model ids the provider offers now, if known: the live catalog read for the model menu, else the last
-        measurement's catalog (up to a week old), and for the proxy and a ChatGPT sign-in their own model lists.
-        None when unknown: nothing can be called retired then (a provider that is off, a local server)."""
+        """The model ids the provider offers now, if known: its model list as read in this run, else as last saved (up
+        to a week old), and for the proxy and a ChatGPT sign-in their own model lists. None when unknown: nothing can be
+        called retired then (a provider that is off, a local server)."""
         live = self._catalog_ids.get(provider)
         if live:
             if provider.startswith("cliproxy-") and self._real_clients:
@@ -728,10 +711,9 @@ class Router:
             from alice.providers.chatgpt import cached_models
 
             return set(cached_models()) or None
-        if ranking.cache_age(self.auto_cache) > 7 * 24 * 3600:
+        if order.age(self.lists) > order.FORGET:
             return None
-        measured = (self.auto_cache.get("catalog") or {}).get(provider)
-        return {str(m) for m in measured} if measured else None
+        return set((self.lists.get("catalog") or {}).get(provider) or ()) or None
 
     @staticmethod
     def _proxy_models() -> list[str]:
@@ -744,17 +726,12 @@ class Router:
             return []
 
     def retired(self, ref: str) -> bool:
-        """Has the provider stopped offering this model? It is missing from the provider's current model list, or
-        the last measurement got "model not found" for it. Fixed model lists (paid or custom providers) are the
-        user's own and never count as retired."""
+        """Has the provider stopped offering this model: is it missing from its current model list? Fixed model lists
+        (paid or custom providers) are the user's own and never count as retired."""
         provider, _sep, model = ref.partition(":")
         pc = self.providers_cfg.get(provider)
         if pc is None or not model:
             return False
-        r = (self.auto_cache.get("results") or {}).get(ref)
-        fresh = ranking.cache_age(self.auto_cache) <= 7 * 24 * 3600
-        if isinstance(r, dict) and r.get("error_kind") == "not_found" and fresh:
-            return True
         if getattr(pc, "models", None) and provider != "cliproxy":
             return False
         known = self.current_models(provider)
@@ -767,8 +744,6 @@ class Router:
         fam = menu.family(model)[0]
         offered = {f"{provider}:{m}" for m in self.current_models(provider) or ()}
         offered |= self._catalog_cache.get(provider, (0.0, set()))[1]
-        offered |= {r for r, v in (self.auto_cache.get("results") or {}).items()
-                    if r.startswith(provider + ":") and isinstance(v, dict) and v.get("ok")}
         same = [r for r in offered if r != ref and menu.chat_model(r.partition(":")[2])
                 and menu.family(r.partition(":")[2])[0] == fam and not self.retired(r)]
         if same:
@@ -791,18 +766,20 @@ class Router:
         if version or not fam:
             return ref
         offered = self.current_models(provider)
+        nothing = None
         if offered is None:  # not known yet (the proxy is still starting): the names in the config stand in
             offered = set(getattr(self.providers_cfg.get(provider), "models", None) or ())
-            if not offered:
-                return ref
+            if not offered:  # nor those: a name ALICE doesn't know may well be there, so it is asked as it is written
+                offered, nothing = set(order.KNOWN.get(provider, ())), ref
         if model in offered:
             return ref
-        same = [m for m in offered if menu.family(m)[0] == fam and menu.chat_model(m) and not menu.disguised(m)
-                and not self.is_hidden(f"{provider}:{m}") and not self.retired(f"{provider}:{m}")]
-        if not same:
-            return None
-        # Of one version, the plain name before its variants and dated copies.
-        return f"{provider}:" + max(same, key=lambda m: (menu.family(m)[1], -menu.family(m)[2], -len(m), m))
+        if provider == "openrouter":  # a name stands for the free one; a paid model is written out
+            offered = {m for m in offered if m.endswith(":free")}
+        for m in order.of_family(model, offered):
+            r = f"{provider}:{m}"
+            if menu.chat_model(m) and not menu.disguised(m) and not self.is_hidden(r) and not self.retired(r):
+                return r
+        return nothing
 
     def hidden(self) -> set[str]:
         """Models and providers hidden from the UI ([agent] hidden_models): not used in automatic chains."""
@@ -825,7 +802,6 @@ class Router:
         """The catalog is read on a throwaway client with a short timeout, not on the shared chat client: on a
         timeout the request is really cut off instead of trailing behind and keeping the chat client busy. The
         provider's own API style is used (including ones that are not OpenAI-compatible, like Anthropic)."""
-        from alice.providers.openai_compat import OpenAICompatProvider
 
         pc = self.providers_cfg[name]
         if pc.kind == "anthropic":
@@ -841,12 +817,23 @@ class Router:
             if close:
                 close()
 
+    def usable(self) -> list[str]:
+        """The models of every job's order that can take an agent's work now; one that rests for a moment counts."""
+        out: list[str] = []
+        for job in order.JOBS:
+            try:
+                out += self._role_chain(job)
+            except KeyError:
+                continue
+        return [r for r in dict.fromkeys(out) if r not in order.RANDOM_ROUTERS and r not in self.no_tools
+                and not self.manual_only(r) and ((why := self.available(r))[0] or COOLING_RX.search(why[1]))]
+
     def worker_models(self, ref: str, most: int = 4) -> list[str]:
         """Other current models of the same provider, for the cheaper stages of a workflow. Only from the catalog that
         was already read: this runs while a message is being sent."""
         provider, _sep, model = ref.partition(":")
-        rows = [{"ref": r, "model": r.partition(":")[2], "ok": self.available(r)[0], "hidden": self.is_hidden(r),
-                 "quality": ranking.quality(r)} for r in (self._catalog_cache.get(provider) or (0, ()))[1]
+        rows = [{"ref": r, "model": r.partition(":")[2], "ok": self.available(r)[0], "hidden": self.is_hidden(r)}
+                for r in sorted((self._catalog_cache.get(provider) or (0, ()))[1], key=_shown_first)
                 if not menu.disguised(r.partition(":")[2])]
         entry = {"name": provider, "enabled": True, "hidden": False, "models": rows,
                  "native": getattr(self.providers_cfg.get(provider), "kind", "") == "anthropic"}
@@ -856,8 +843,8 @@ class Router:
     def _catalog_refs(self, names: list[str]) -> set[str]:
         """The providers' chat models from cache. A catalog that was never read is read now, in parallel (the first
         open after start); a stale one is used as it is and read again in the background, so opening the model menu
-        or Settings → Models never waits on a provider. If one cannot be read the menu opens with its measured
-        models, the error goes to the log and a later open retries."""
+        or Settings → Models never waits on a provider. If one cannot be read the error goes to the log and a later
+        open retries."""
         now = time.monotonic()
         refs: set[str] = set()
         missing, stale = [], []
@@ -903,11 +890,22 @@ class Router:
         while self._catalog_busy and time.monotonic() < end:
             time.sleep(0.01)
 
+    def _listed(self) -> list[str]:
+        """The providers whose model list ALICE reads: they have a key and no fixed list."""
+        return [name for name, pc in self.providers_cfg.items()
+                if pc.enabled and not pc.models and name not in ("ollama", "cliproxy", "chatgpt")]
+
+    def read_lists(self, names: list[str] | None = None) -> None:
+        """Read the providers' model lists in the background: once a day, and when a key or a server is added."""
+        self._refresh_catalogs_later(self._listed() if names is None else [n for n in names if n in self._listed()])
+
+    def catalog_errors(self) -> dict[str, str]:
+        """The providers whose model list couldn't be read, and why."""
+        return dict(self._catalog_error)
+
     def _read_catalogs(self, names: list[str]) -> set[str]:
         """Read the given providers' catalogs in parallel with a short timeout and cache them."""
         import concurrent.futures
-
-        from alice.providers.discovery import _generic, _openrouter
 
         now = time.monotonic()
         refs: set[str] = set()
@@ -923,33 +921,34 @@ class Router:
         for fut in not_done:
             name = futs[fut]
             self._log(f"catalog unreadable ({name}): timeout")
+            self._catalog_error[name] = _("no answer")
             self._catalog_cache[name] = (miss_until, self._catalog_cache.get(name, (0.0, set()))[1])
         for fut in done:
             name = futs[fut]
             try:
                 models = fut.result()
-            except Exception as e:  # noqa: BLE001 - an unreadable catalog leaves the menu on the measured models
+            except Exception as e:  # noqa: BLE001 - an unreadable catalog must not close the menu
                 self._log(f"catalog unreadable ({name}): {e}")
+                self._catalog_error[name] = _short_error(str(e))
                 self._catalog_cache[name] = (miss_until, self._catalog_cache.get(name, (0.0, set()))[1])
                 continue
-            found = _openrouter(models) if name == "openrouter" else _generic(name, models)
-            if name == "openrouter":
-                found = [f for f in found if ranking.quality(f.ref)]
-            got = {f.ref for f in found}
+            self._catalog_error.pop(name, None)
+            got = {f"{name}:{m}" for m in order.listed(name, models)}
             ids = {str(m.get("id") or m.get("name") or "").removeprefix("models/") for m in models
                    if isinstance(m, dict)} - {""}
             self._catalog_cache[name] = (now, got)
             if ids:
                 self._catalog_ids[name] = ids  # what retired() checks: everything listed, not only chat models
             refs.update(got)
+        if self._real_clients and self._catalog_ids:
+            saved = {} if order.age(self.lists) > order.FORGET else dict(self.lists.get("catalog") or {})
+            self.lists = {"read_ts": time.time(), "catalog": {**saved, **{k: sorted(v) for k, v in self._catalog_ids.items()}}}
+            order.save_lists(self.lists["catalog"], self.lists_path)
         return refs
 
     def catalog_view(self) -> list[dict[str, Any]]:  # noqa: C901
-        """All known models grouped by provider: those that worked in measurement and those written in the chains."""
-        res = self.auto_cache.get("results") or {}
-        dead = self._cached_dead()
-        refs: set[str] = {r for r, v in res.items() if v.get("ok") or v.get("ever_ok")}
-        refs.update(r for chain in self.role_overrides.values() for r in chain)  # mark chosen model
+        """All known models grouped by provider: what each one lists, and what the orders and the user's picks name."""
+        refs: set[str] = {r for chain in self.role_overrides.values() for r in chain}  # mark chosen model
         for name, pc in self.providers_cfg.items():
             # Paid/manual models (Claude API) and user-added custom providers (e.g. 'evren') with an explicit models list
             if (not pc.auto or pc.custom) and pc.enabled and pc.models:
@@ -962,15 +961,9 @@ class Router:
                         models = [m for m in models if m in served]
                 refs.update(f"{name}:{m}" for m in models)
         if getattr(self, "_real_clients", False):
-            # Every provider without a fixed model list contributes its live catalog: the menu must not stay tied
-            # to the measurement cache, and models added to the API later must show up too. The results are cached
-            # for a while so the menu does not go to the network on every open. OpenRouter's hundreds of models
-            # would drown the menu, so its catalog is limited to free models with a known score (QUALITY table or
-            # LMArena).
-            names = [name for name, pc in self.providers_cfg.items()
-                     if pc.enabled and not getattr(pc, "models", None)
-                     and name not in ("ollama", "cliproxy", "chatgpt")]
-            refs.update(self._catalog_refs(names))
+            # Every provider without a fixed model list contributes its live catalog, read again after a while and not
+            # on every open. Of OpenRouter's hundreds of models only the free ones.
+            refs.update(self._catalog_refs(self._listed()))
         proxies = [name for name, pc in self.providers_cfg.items()
                    if pc.enabled and (name == "cliproxy" or name.startswith("cliproxy-"))]
         if proxies and getattr(self, "_real_clients", False):
@@ -989,12 +982,9 @@ class Router:
             from alice.providers.chatgpt import cached_models, ensure_models
 
             ensure_models(cg)  # read in background if missing or old; menu shows it on next open
-            refs.update(f"chatgpt:{m}" for m in cached_models())  # selectable after login, even before measurement
+            refs.update(f"chatgpt:{m}" for m in cached_models())
         for role in self.config.roles:
-            try:
-                refs.update(self.chain(role))
-            except KeyError:
-                pass  # role without a chain: nothing to add
+            refs.update(self._role_chain(role))  # also where a model is picked by hand: it is one click away again
         hidden = self.hidden()
         pins = {r for chain in self.role_overrides.values() for r in chain}
         refs = {r for r in refs if not menu.disguised(r.partition(":")[2])}
@@ -1005,26 +995,20 @@ class Router:
                 if ref.partition(":")[0] != name:
                     continue
                 gone = ref in self.dead_models or self.retired(ref)
-                if (gone or ref in dead) and ref not in pins:
-                    continue  # the provider no longer offers it (or closed it for this key): not a choice any more
-                r = res.get(ref) or {}
+                if gone and ref not in pins:
+                    continue  # the provider no longer offers it: not a choice any more
                 ok, why = self.available(ref)
                 rows.append({"ref": ref, "model": ref.partition(":")[2],
                              "status": _("no longer offered") if gone else reason_text(why), "ok": ok and not gone,
                              "hidden": ref in hidden or (_hidden_match(ref, hidden) and name == "cliproxy"),
-                             "quality": r.get("quality", ranking.quality(ref)), "retired": gone,
-                             "vision": self.supports_vision(ref),
-                             "latency": round(float(r.get("latency") or 0), 1), "tested": bool(r)})
-            rows.sort(key=lambda x: (-x["quality"], x["latency"] or 99, x["ref"]))
+                             "retired": gone, "vision": self.supports_vision(ref)})
+            rows.sort(key=lambda x: _shown_first(x["ref"]))
             entry = {"name": name, "enabled": bool(pc.enabled), "hidden": name in hidden,
                      "key": pc.api_key_env, "models": rows, "native": pc.kind == "anthropic"}
             if not rows and pc.enabled:
-                # No model works, but it was tried: show the provider's error. Before, a server added from the UI
-                # (e.g. OrcaRouter, whose free models are closed for this account) said "eklendi" (added),
-                # yet never appeared in the list.
-                failed = [v for r, v in res.items() if r.partition(":")[0] == name and not v.get("ok")]
-                if failed:
-                    entry["error"] = _short_error(str(failed[-1].get("error") or ""))
+                # Added, but its models can't be listed: say why instead of leaving it out.
+                if self._catalog_error.get(name):
+                    entry["error"] = self._catalog_error[name]
             if pc.auth == "chatgpt":
                 from alice.providers.chatgpt import limit_note, models_error, models_state
 
@@ -1081,9 +1065,6 @@ class Router:
             if ref and (ref in self.dead_models or self.retired(ref)):
                 out.append({"role": role, "ref": ref, "suggest": self.replacement(ref, role)})
         return out
-
-    def reload_auto(self, cache: dict[str, Any] | None = None) -> None:
-        self.auto_cache = ranking.load_cache() if cache is None else cache
 
     def _log(self, line: str) -> None:
         """Write provider errors to ~/.alice/providers.log (once it passes 1 MB, one old copy is kept)."""
@@ -1184,7 +1165,17 @@ class Router:
                 except Exception:  # noqa: BLE001
                     pass
             if n:
-                self.dead_providers.discard(n)
+                self.reopen(n)
+
+    def reopen(self, provider: str) -> None:
+        """A new key, or another sign-in: what its models rested for no longer counts."""
+        self.dead_providers.discard(provider)
+        mine = (provider + ":", provider + "-") if provider == "cliproxy" else (provider + ":",)
+        for ref in [r for r in self.cooldown_until if r.startswith(mine) and self.cooldown_kind.get(r) != "gone"]:
+            self.cooldown_until.pop(ref, None)
+            self.cooldown_kind.pop(ref, None)
+            self.strikes.pop(ref, None)
+        self._told = {s for s in self._told if s != provider and not s.startswith(mine)}
 
     def close(self) -> None:
         """Close the opened provider clients (their HTTP connection pools). They are reopened if used later."""
@@ -1228,12 +1219,16 @@ class Router:
             return False, "provider off (auth)"
         if ref in self.dead_models:
             return False, "model not found"
-        until = self.cooldown_until.get(ref, 0.0)
-        if ref.endswith(":free"):
-            until = max(until, self.cooldown_until.get(account_key(p), 0.0))
+        until, _kind = self.rest(ref)
         if until > now:
             return False, f"cooling down ({int(until - now)} s)"
         return True, "ready"
+
+    def rest(self, ref: str) -> tuple[float, str]:
+        """(until when the model rests (monotonic), why): its own rest or that of its account or sign-in."""
+        keys = [ref, service_key(ref)] + ([account_key(ref.partition(":")[0])] if ref.endswith(":free") else [])
+        key = max(keys, key=lambda k: self.cooldown_until.get(k, 0.0))
+        return self.cooldown_until.get(key, 0.0), self.cooldown_kind.get(key, "")
 
     def context_limit(self, ref: str) -> int:
         """The model's context window: its own value if known, else the provider setting (see context.py)."""
@@ -1262,11 +1257,18 @@ class Router:
     def first_available(self, role: str) -> str | None:
         # The model picked for this chat counts even while it cools down, as in chat(): otherwise a vision check
         # could look at a fallback (e.g. a local model without vision) instead of the model that will answer.
-        chosen = set(self.role_overrides.get(role) or [])
+        chosen = self._picked(role)
         for ref in self.chain(role):
             if self.available(ref, pinned=ref in chosen)[0]:
                 return ref
         return None
+
+    def _picked(self, role: str) -> set[str]:
+        """The model picked by hand for a role: it is asked even while it rests. A longer override is an order the code
+        built (a routed turn, a project agent's), and its models rest like in any other: they used to count as picked,
+        so an agent's every step tried the same full or signed-out models again."""
+        refs = self.role_overrides.get(role) or []
+        return set(refs) if len(refs) == 1 and role not in AUTOMATIC_ROLES else set()
 
     def model_for(self, role: str = "brain") -> str:
         """The model that serves `role` here (#1213): the one picked for it (in a chat, the chat's own model), else the
@@ -1360,20 +1362,19 @@ class Router:
         only: str = "",
     ) -> ChatResult:
         """chat() without the second model: the models of the chain one after another. `only`: that model, once."""
-        if not self._probe_checked:
-            # With real providers, model measurements older than a day are refreshed in the background.
-            self._probe_checked = True
-            if self._real_clients:
-                ranking.refresh_in_background(self, emit=self.on_event)
+        if not self._lists_checked:
+            self._lists_checked = True
+            if self._real_clients and order.age(self.lists) > order.MAX_AGE:
+                self.read_lists()
         chain = [only] if only else self.chain(role)
         trying = getattr(stream, "trying", None)  # one of two lanes (alice/providers/race.py)
-        # Hand-picked ones are tried even in cooldown; a chain the code built for this turn is not hand-picked.
-        chosen = set() if role in AUTOMATIC_ROLES else set(self.role_overrides.get(role) or [])
+        chosen = self._picked(role)
+        built = not chosen and bool(self.role_overrides.get(role))
         est = estimate_tokens(messages, tools)
         light = self.light_first_data(role)
         attempts = 0
         failed: list[str] = []
-        relaxed = False  # every model of an automatic chain was resting: try the resting ones once anyway
+        relaxed = False  # every model of a built chain was resting: try the resting ones once anyway
         while True:
             errors: list[str] = []
             tried = False
@@ -1455,8 +1456,6 @@ class Router:
                 kw = dict(tools=tools, temperature=temperature, max_tokens=out,
                           response_format=response_format, extra=extra or None)
                 emitted = [False]
-                first = [0.0]  # first-word time (for measuring speed in real use)
-                t_start = time.monotonic()
                 # A light turn moves on from a model that is slow to start (#1551). The last model that can still be
                 # tried keeps the usual limit, so a chain of slow models still answers; a provider's own
                 # first_data_timeout (local servers) is left alone.
@@ -1465,18 +1464,13 @@ class Router:
                         self.available(r, now, pinned=r in chosen)[0] for r in chain[i + 1:]):
                     cap = light
 
-                def call(kw=kw, client=client, model=model, msgs=msgs, emitted=emitted, first=first, cap=cap):
+                def call(kw=kw, client=client, model=model, msgs=msgs, emitted=emitted, cap=cap):
                     if stream is not None and hasattr(client, "chat_stream"):
                         def on_delta(piece: str, _flag=emitted, _sink=stream) -> None:
                             _flag[0] = True
                             _sink.on_delta(piece)
 
-                        def on_first(_first=first) -> None:
-                            _first[0] = time.monotonic()
-
                         extra_kw = {"on_tool": stream.on_tool} if hasattr(stream, "on_tool") else {}
-                        if isinstance(client, OpenAICompatProvider):
-                            extra_kw["on_first"] = on_first
                         if hasattr(stream, "on_call") and _accepts(client.chat_stream, "on_call"):
                             extra_kw["on_call"] = stream.on_call  # finished tool call reported before the reply ends
                         if cap and _accepts(client.chat_stream, "first_data"):
@@ -1530,25 +1524,19 @@ class Router:
                     if emitted[0]:
                         stream.on_reset()
                     self.usage.record(ref, {}, ok=False)
-                    if self._real_clients:
-                        ranking.record_outcome(ref, False, e.kind)
                     errors.append(f"{ref}: {e}")
                     self._penalize(ref, p, e, tools is not None, response_format is not None, est,
                                    images=vision and _has_images(msgs))
                     self._log(f"{role} {ref} ~{est}tk HATA {e}")
                     failed.append(f"{ref} ({e.status or e.kind})")
+                    if e.kind == "auth" and ref not in chosen:  # a model picked by hand says it in the chat itself
+                        self._tell_signed_out(ref)
                     continue
                 if getattr(stream, "lost", False):
                     raise StreamCancelled()  # answered, but too late: the turn belongs to the other lane
                 self.usage.record(ref, res.usage, ok=True)
                 self._log_cache(role, ref, res.usage, msgs, tools)
-                self.strikes.pop(ref, None)
-                if self._real_clients:
-                    ttft = first[0] - t_start if first[0] else 0.0
-                    gen = time.monotonic() - (first[0] or t_start)
-                    out_tokens = float((res.usage or {}).get("completion_tokens") or 0)
-                    ranking.record_outcome(ref, True, ttft=ttft,
-                                           tps=out_tokens / gen if first[0] and gen > 0.2 and out_tokens >= 20 else 0.0)
+                self._answered(ref)
                 # A retried same model used to be logged as "X hata verdi, X modeline geçildi" (X failed, moved to X).
                 others = [f for f in failed if f.rpartition(" (")[0] != ref]
                 if others:
@@ -1577,9 +1565,9 @@ class Router:
                 self.on_event(Note(_("all models are busy, waiting {s} s", s=f"{w:.0f}"), "warn"))
                 self.sleep(w)
                 continue
-            if role in AUTOMATIC_ROLES and not tried and not relaxed:
-                # These chains used to try every model even while it rested. Rather than fail a turn that has
-                # resting models left, give them one more pass; gone models and providers stay skipped.
+            if built and not tried and not relaxed:
+                # Rather than fail a turn that has resting models left, give them one more pass; gone models and
+                # signed-out providers stay skipped.
                 relaxed = True
                 continue
             gone = [r for r in chosen if r in self.dead_models]
@@ -1625,98 +1613,83 @@ class Router:
 
     def _penalize(self, ref: str, provider: str, e: ProviderError, had_tools: bool, had_format: bool,
                   est: int = 0, images: bool = False) -> None:
-        now = time.monotonic()
+        """What a failure means for the next requests (the module's docstring has the rules)."""
         low = str(e).lower()
-        if e.kind == "quota":
-            if provider == "cliproxy" or provider.startswith("cliproxy-"):
-                # The proxy fronts a pool of accounts (e.g. multiple Antigravity, Claude, or Grok accounts).
-                # On the first quota hit, use a brief pause (5s) to allow CLIProxy's round-robin / failover
-                # to switch to another available account in the pool. If consecutive errors accumulate,
-                # back off exponentially (up to 180s) indicating all accounts in the pool are exhausted.
-                n = self.strikes.get(ref, 1)
-                if n <= 1 and not e.retry_after:
-                    wait = 5.0  # quick failover to sibling credential in proxy pool
-                else:
-                    wait = min(max(float(e.retry_after or (30.0 * 2 ** min(n - 1, 3))), 15.0), 180.0)
-                self.cooldown_until[ref] = now + wait
-                self.cooldown_kind[ref] = "quota"
+        # ---- about this request, not the model
+        if e.kind == "bad_request" and images:
+            if is_type_mismatch(low) or is_size_error(low):
+                return  # the model can see: only the picture's label was wrong (#966), or it was too big (#1211)
+            if any(w in low for w in ("image", "vision", "multimodal", "modality")):
+                self.no_vision.add(ref)
                 return
-            pc = self.providers_cfg.get(provider)
-            daily = getattr(e, "daily", False)
-            wait = seconds_until_reset(provider, pc.base_url if pc else "") if daily else COOLDOWNS["quota"]
-            if e.retry_after and not daily:
-                # The provider said when it reopens (ChatGPT: resets_in_seconds). It used to be ignored.
-                # Never shorten the wait: retrying an account that opens in 15 days every 6 hours was pointless.
-                # (All accounts full: the provider already gives a short wait; cooldown clears when an account changes.)
-                wait = min(max(float(e.retry_after), 60.0), 30 * 86400)
-            self.cooldown_until[ref] = now + wait
-            self.cooldown_kind[ref] = "quota"
-            if daily and provider in ranking.ACCOUNT_QUOTA and ref.endswith(":free"):
-                self.cooldown_until[account_key(provider)] = now + wait
-                self.cooldown_kind[account_key(provider)] = "quota"
-            if daily:
-                self._save_cooldowns()
+        if e.kind == "bad_request" and had_tools and "thought_signature" not in low and ("tool" in low or "function" in low):
+            self.no_tools.add(ref)
             return
-        if e.kind == "bad_request" and images and is_type_mismatch(low):
-            # "specified using the image/png media type, but the image appears to be a image/jpeg image": the model
-            # can see, only the label was wrong (#966). That is no reason to drop every picture of the session.
+        if e.kind == "bad_request" and had_format and not had_tools:
             return
-        if e.kind == "bad_request" and images and is_size_error(low):
-            # "At least one of the image dimensions exceed max allowed size: 8000 pixels": the model can see, the
-            # picture was too big. Marking it blind dropped every later picture of the session (#1211).
-            return
-        if e.kind == "bad_request" and images and any(w in low for w in ("image", "vision", "multimodal", "modality")):
-            # A model believed to support images rejected one: don't send it images this session, move to the next.
-            self.no_vision.add(ref)
-            return
-        if e.kind == "auth" and (provider == "cliproxy" or provider.startswith("cliproxy-")):
-            # The proxy fronts many services and accounts: when the Claude login dropped, ChatGPT and
-            # Antigravity models were also shut off for the whole session. Now only this one is skipped for a while.
-            self.cooldown_until[ref] = now + 900
-            self.cooldown_kind[ref] = "auth"
-        elif e.kind == "auth":
-            self.dead_providers.add(provider)
-        elif e.kind == "not_found":
-            self.dead_models.add(ref)
-            if e.status == 410 or any(h in low for h in _GONE_HINTS):
-                # The provider says the model is gone for good: remember it past a restart, so a fresh start does not
-                # spend a turn finding out again.
-                self.cooldown_until[ref] = now + GONE_SECONDS
-                self.cooldown_kind[ref] = "gone"
-                self._save_cooldowns()
-        elif e.kind == "too_large" and "max_tokens" in low:
-            # Even the wide budget failed: the model is the problem, not the input. A flat 5-min penalty, in a job
-            # running every 20 min kept re-testing Cerebras qwen, burning 8192 thinking tokens (Nov 1). Now exponential.
-            n = self.strikes[ref] = self.strikes.get(ref, 0) + 1
-            self.cooldown_until[ref] = now + min(300 * 2 ** min(n - 1, 6), 6 * 3600)
-            self.cooldown_kind[ref] = "server"
-        elif e.kind == "too_large":
+        if e.kind == "too_large" and "max_tokens" not in low:
             # e.g. Groq's free tier allows 8K tokens per minute: don't send requests this size to this model again.
             if est:
                 self.size_limit[ref] = min(self.size_limit.get(ref, 10**9), int(est * 0.9))
-        elif e.kind == "bad_request":
-            if had_tools and "thought_signature" not in low and ("tool" in low or "function" in low):
-                self.no_tools.add(ref)
-            elif not had_format or had_tools:
-                self.cooldown_until[ref] = now + 60
+            return
+        # ---- signed out, or gone
+        if e.kind == "auth":
+            if _proxied(provider):
+                self._rest(service_key(ref), SIGNED_OUT, "auth")
+            else:
+                self.dead_providers.add(provider)
+            return
+        if e.kind == "not_found":
+            self.dead_models.add(ref)
+            if e.status == 410 or any(h in low for h in _GONE_HINTS):
+                self._rest(ref, GONE_SECONDS, "gone")
+            return
+        # ---- resting
+        n = self.strikes[ref] = self.strikes.get(ref, 0) + 1
+        long = (e.kind in ("unreachable", "garbled", "too_large") or "timed out" in low or "zaman aşımı" in low
+                or (e.kind == "quota" and not _proxied(provider)))
+        own = min((REST_LONG if long else REST) * 2 ** min(n - 1, 20), REST_MOST)
+        pc = self.providers_cfg.get(provider)
+        daily = e.kind == "quota" and getattr(e, "daily", False)
+        given = seconds_until_reset(provider, pc.base_url if pc else "") if daily else e.retry_after
+        # The provider's own time counts, up to a month (ChatGPT: "resets in 15 days"). One that names the same short
+        # time over and over (Gemini with its quota gone: "retry in 23 s") is believed twice.
+        wait = own if not given else max(float(given), 1.0, own if n > 2 else 0.0)
+        self._rest(ref, min(wait, REST_POOL if _proxied(provider) else 30 * 86400), e.kind)
+        if daily and provider == "openrouter" and ref.endswith(":free"):
+            self._rest(account_key(provider), wait, "quota")
+
+    def _rest(self, key: str, seconds: float, kind: str) -> None:
+        self.cooldown_until[key] = time.monotonic() + seconds
+        self.cooldown_kind[key] = kind
+        if kind == "gone" or (kind == "quota" and seconds > REST_LONG):
+            self._save_cooldowns()
+
+    def _answered(self, ref: str) -> None:
+        """It works: whatever it rested for is over, also for a model picked by hand that was tried all the same."""
+        self.strikes.pop(ref, None)
+        for key in (ref, service_key(ref)):
+            self.cooldown_until.pop(key, None)
+            self.cooldown_kind.pop(key, None)
+            self._told.discard(key)
+        self.dead_providers.discard(ref.partition(":")[0])
+
+    def _tell_signed_out(self, ref: str) -> None:
+        """Say once, until it works again, that a service needs a new sign-in: its models are skipped from here on."""
+        key = service_key(ref)
+        if key in self._told:
+            return
+        self._told.add(key)
+        if _proxied(ref.partition(":")[0]):
+            from alice.app.cliproxy import model_group
+
+            name = model_group(ref.partition(":")[2])[1]
         else:
-            base = COOLDOWNS.get(e.kind, 30.0)
-            if e.kind == "network" and ("zaman aşımı" in str(e) or "timed out" in str(e)):
-                # A model that hangs without replying (GLM-5.3 on NVIDIA), retried after 30 s, made every request
-                # kept waiting out the full timeout (180 s) each time: for a while, carry on with the next one.
-                base = TIMEOUT_COOLDOWN
-            n = self.strikes[ref] = self.strikes.get(ref, 0) + 1
-            wait = base * 2 ** min(n - 1, 5)  # GLM-5.3 was retried every 10 min, each time costing a 3 min wait
-            if e.retry_after and e.kind == "rate_limit":
-                # The provider's time is the basis; but if 429 still comes once it passes (Gemini quota gone,
-                # it says "23 sn sonra dene", i.e. retry in 23 s): we kept hitting the same model; it now escalates on repeats.
-                wait = max(e.retry_after, base * 2 ** min(n - 2, 5)) if n > 1 else e.retry_after
-            elif e.retry_after:
-                # 503 + Retry-After: the server says when it reopens. It used to be ignored and retried after 30 s, again
-                # on the same model, wasting a request and a wait every time.
-                wait = max(wait, e.retry_after)
-            self.cooldown_until[ref] = now + min(max(wait, 1.0), 6 * 3600)
-            self.cooldown_kind[ref] = e.kind
+            name = ref.partition(":")[0]
+        msg = Note(_("{service} refused the sign-in, so its models are skipped. Sign in again, or check the key, in "
+                     "Settings → Model keys and accounts.", service=name), "warn")
+        self.on_event(msg)
+        self._log(msg)
 
     def status(self) -> dict[str, list[tuple[str, str]]]:
         roles = set(self.config.roles) | set(self.role_overrides)
@@ -1783,8 +1756,9 @@ class ChatRouter(Router):
             return reason_text("provider off (auth)")
         if ref in self.dead_models:
             return reason_text("model not found")
-        left = self.cooldown_until.get(ref, 0.0) - time.monotonic()
-        if left > 0 and self.cooldown_kind.get(ref) in self.UNAVAILABLE_KINDS:
+        until, kind = self.rest(ref)
+        left = until - time.monotonic()
+        if left > 0 and kind in self.UNAVAILABLE_KINDS:
             return reason_text(f"cooling down ({int(left)} s)")
         return ""
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import time
-from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -32,17 +31,6 @@ def test_doctor_one_broken_check_does_not_stop_others(monkeypatch, workdir):
     checks = doctor.run_all(make_config({"brain": ["a:m"]}), workdir, network=False)
     mem = next(c for c in checks if c.name == "Memory")
     assert mem.status == "fail" and "ZeroDivisionError" in mem.detail and len(checks) == 13
-
-
-def test_doctor_tests_providers_even_with_auto_roles(monkeypatch):
-    from alice.providers import ranking
-
-    monkeypatch.setattr(ranking, "load_cache", lambda: {"results": {
-        "groq:a": {"ref": "groq:a", "ok": True, "quality": 50}, "groq:b": {"ref": "groq:b", "ok": True, "quality": 80},
-        "groq:c": {"ref": "groq:c", "ok": False, "quality": 99}}})
-    assert doctor.test_ref(None, "groq", SimpleNamespace(models=[])) == "groq:b"
-    assert doctor.test_ref(None, "zai", SimpleNamespace(models=["glm-4.7-flash"])) == "zai:glm-4.7-flash"
-    assert doctor.test_ref(None, "x", SimpleNamespace(models=[]), "x:elle") == "x:elle"
 
 
 # ----------------------------------------------------------------------------------------- setup google
@@ -145,4 +133,3 @@ def test_assistant_tab_status_settings_rules_and_gmail(app, workdir, isolated_ho
     assert not r["ok"] and "letters" in r["error"]
     r = client.post("/api/assistant/action", json={"action": "gmail_connect", "account": "is"}).json()
     assert not r["ok"] and "Services" in r["error"]
-

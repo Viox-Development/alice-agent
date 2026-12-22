@@ -1,20 +1,18 @@
-# ALICE plugins
+# Write a plugin
 
-A plugin adds new tools (abilities) to ALICE without touching the core code. A single Python file is enough.
+A plugin gives ALICE new tools. One Python file is enough. To install, turn off or remove plugins, see
+[Plugins](guide/plugins.md); for a plain web API you may not need code at all, see [Connect a service](CONNECT.md).
 
-## Quick start
-
+```bash
+alice plugins new spotify     # writes a template: ~/.alice/plugins/spotify.py
+alice plugins                 # lists plugins and their errors
 ```
-alice plugins new spotify     # creates the ~/.alice/plugins/spotify.py template
-alice plugins                 # lists installed plugins and their errors
-```
 
-Edit the file, then restart ALICE (core, app or voice).
+Edit the file and restart ALICE. [examples/plugins/](../examples/plugins/README.md) has complete ones to copy.
 
-For complete, working examples to read or copy (dice, unit conversion, a folder plugin with a data file), see
-[examples/plugins/](../examples/plugins/README.md).
+A plugin runs with your rights, like any program. Install only those you trust.
 
-## Plugin file
+## The file
 
 ```python
 from alice.plugins import Plugin
@@ -58,20 +56,21 @@ PLUGIN = Plugin(
 | `cleanup` | Closing open connections/processes. |
 | `version` | Informational. |
 
-## A good tool definition
+## Describe the tool well
 
-The model picks a tool by looking only at its name, description and parameter descriptions. The pattern in the
-built-in tools of Claude Code and Codex applies here too (built-in tools are checked by `tests/test_tool_specs.py`):
+The model chooses by the name and the descriptions alone, so they matter more than the code.
 
-- The first sentence says what the tool does; the model often reads only that.
-- When to use it and, most importantly, when NOT to use it: if there is a similar tool, name it ("use media for
-  pause/resume"). This is the part that does the most to prevent the wrong tool from being picked.
-- Every parameter has a `description`: its unit, default and a short example (`"Seconds. Default 120."`,
-  `"e.g. 'Coldplay Yellow'"`). For enum parameters such as `action`, say there what each value does.
-- The description stays under 1000 characters: Gemini Live cuts off the rest.
-- The error message is enough for the model to correct itself: it says what was wrong and what to do
-  (`"element not found; refresh with browser action=snapshot"`). A missing required parameter or an invalid enum
-  value is sent back to the model by ALICE, with an explanation, before the tool runs.
+- The first sentence says what the tool does.
+- Then say when to use it and when not to, and name the tool to use instead.
+- Every parameter has a `description` with its unit, its default and a short example. For an `enum`, say what each value
+  does.
+- Stay under 1000 characters. Gemini Live cuts the rest off.
+- An error says what was wrong and what to do: `"element not found; refresh with browser action=snapshot"`.
+
+A missing parameter or a wrong enum value goes back to the model before your code runs.
+[Tool style](TOOL-STYLE.md) has the rules for the built-in tools.
+
+## While it runs
 
 Use `ctx.state` (a dict) for state shared between tools, `ctx.config.data` for settings, and `ctx.emit("...")` for
 short messages to the user. Long loops should check `ctx.cancelled()`.
@@ -95,15 +94,19 @@ disabled = ["spotify"]
 A broken plugin does not stop ALICE: it is skipped, and its error shows up in the `alice plugins` output and in the
 startup messages. A plugin whose name clashes with a built-in tool or group is skipped too.
 
-## Tools ALICE writes itself
+## Tools ALICE writes herself
 
-If ALICE has no tool for a job, it can write one itself (`make_tool`, details in `alice/selftools.py`):
+When ALICE has no tool for a job, she can write one with `make_tool` ([alice/selftools.py](../alice/selftools.py)).
 
-1. It says what is missing and writes the plugin, its test and its **manifest**. The manifest says what the tool will access: internet addresses, folders, programs. Code that uses an address, folder or program not in the manifest is refused. `eval`, `exec`, `compile`, `__import__` and the `ctypes`, `winreg`, `importlib`, `marshal` and `pickle` modules are forbidden.
-2. The test runs in a sandbox. On Windows this means a low integrity level: the test can only write to a temporary folder and has a time limit.
-3. ALICE says in one sentence what the tool does and what it will access, and **always** asks for approval. Without approval, no file gets into that folder.
-4. After approval the tool is added as `~/.alice/plugins/<name>.py` and can be used in the same conversation. Its test lives under `_tests/`.
+1. She writes the plugin, a test and a **manifest**: which addresses, folders and programs the tool will use. Code that
+   uses anything else is refused, and so are `eval`, `exec`, `compile`, `__import__`, `ctypes`, `winreg`, `importlib`,
+   `marshal` and `pickle`.
+2. The test runs in a sandbox with a time limit. On Windows it can write only to a temporary folder.
+3. She says what the tool does and what it will reach, and always asks. Without your yes, no file is saved.
+4. The tool goes to `~/.alice/plugins/<name>.py` and works in the same chat.
 
-`~/.alice/selftools.json` keeps track of every tool: when and why it was written, how many times it was used, its last error. A tool that fails three times turns itself off. Tools with `asks_each_time` in their manifest (ones that change code, spend money, send messages or delete things) ask for approval again on every use. The answer to "Which tools did you write yourself?" is `make_tool action=list`. A removed tool is not deleted; it is moved to the `_kaldirilan/` folder.
+`~/.alice/selftools.json` keeps when and why each was written, how often it ran and its last error. A tool that fails
+three times turns itself off. One with `asks_each_time` in its manifest asks on every use. A removed tool moves to
+`~/.alice/plugins/_kaldirilan/`.
 
-Limitation: the manifest is checked by looking at the code. Network and file access are not restricted at the operating-system level while the tool runs.
+The manifest is checked by reading the code. While the tool runs, the operating system doesn't enforce it.

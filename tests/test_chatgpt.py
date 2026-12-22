@@ -271,15 +271,15 @@ def test_old_single_account_file_still_works(isolated_home):
 
 
 def test_switching_clears_previous_account_limit():
-    from types import SimpleNamespace
-
     from alice.app.setup_panel import SetupPanel
+    from alice.providers.router import Router
 
     chatgpt.save_auth(tokens())
     chatgpt.save_auth(tokens(email="x@y.z", acc="acc2"))
-    router = SimpleNamespace(cooldown_until={"chatgpt:gpt-5.5": 9e9, "g:m": 9e9}, cooldown_kind={"chatgpt:gpt-5.5": "rate_limit"},
-                             dead_providers={"chatgpt"})
-    p = SetupPanel(make_config({"brain": ["a:m"]}), router)
+    router = Router(make_config({"brain": ["a:m"]}), provider_factory=lambda pc: None, lists={})
+    router.cooldown_until = {"chatgpt:gpt-5.5": 9e9, "g:m": 9e9}
+    router.cooldown_kind, router.dead_providers = {"chatgpt:gpt-5.5": "rate_limit"}, {"chatgpt"}
+    p = SetupPanel(router.config, router)
     assert p.action("chatgpt_use", {"key": "acc1"})["ok"] and chatgpt.load_auth()["email"] == "a@b.c"
     assert router.cooldown_until == {"g:m": 9e9} and not router.dead_providers
     assert not p.action("chatgpt_use", {"key": "yok"})["ok"]
@@ -311,7 +311,7 @@ def test_limits_from_headers_usage_endpoint_and_model_menu():
 
     cfg = make_config({"brain": ["a:m"]}, {"chatgpt": dict(__import__("alice.config", fromlist=["x"])
                                                           .default_config_dict()["providers"]["chatgpt"])})
-    view = {p["name"]: p for p in Router(cfg, provider_factory=lambda p: None, auto_cache={}).catalog_view()}
+    view = {p["name"]: p for p in Router(cfg, provider_factory=lambda p: None, lists={}).catalog_view()}
     assert [m["ref"] for m in view["chatgpt"]["models"]] == ["chatgpt:gpt-5.5"]  # in the menu before being measured
     assert view["chatgpt"]["note"] == "5 h: 75%"
 
@@ -343,7 +343,7 @@ def test_models_fetched_later_if_login_was_before_list_existed(monkeypatch):
     from alice.config import default_config_dict
 
     cfg = make_config({"brain": ["a:m"]}, {"chatgpt": default_config_dict()["providers"]["chatgpt"]})
-    router = Router(cfg, provider_factory=lambda p: None, auto_cache={})
+    router = Router(cfg, provider_factory=lambda p: None, lists={})
     view = {p["name"]: p for p in router.catalog_view()}
     # The list is read in the background: on a fast machine the attempt may have finished and written its error
     # before this line (it happened sometimes on CI); both are correct states.

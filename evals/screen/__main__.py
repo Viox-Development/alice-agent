@@ -23,12 +23,11 @@ from typing import Any
 if __package__ in (None, ""):  # started as a file
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from evals.screen import score
-from evals.screen import jobs as _open  # noqa: F401 - the two lists fill cases.JOBS
-from evals.screen import apart as _apart  # noqa: F401
+from evals.screen import apart, jobs, score
 from evals.screen.cases import JOBS, Job
 from evals.screen.standin import HABITS
 
+LISTS = (jobs, apart)  # importing them fills JOBS
 BASELINE = Path(__file__).with_name("baseline")  # <habit>.json: how GitHub's Windows did last, for the pull requests
 RESULTS = Path(__file__).resolve().parents[1] / "results" / "screen"
 SETTLE = 0.8  # s after the turn for the windows to say how they stand

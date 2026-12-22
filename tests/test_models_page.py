@@ -1,6 +1,6 @@
 """Settings > Models, written from scratch in settings-alice.js: one line per job (main model, quick tasks, voice,
 images) saying what the job is for and the model it uses, chosen from a menu; a job's list only offers models that suit
-it; providers below; scores and the automatic order folded away under Advanced."""
+it; providers below; the order each job tries its models in below them."""
 
 import json
 import re
@@ -26,7 +26,7 @@ def test_every_job_that_keeps_a_pick_has_a_line():
 def test_catalog_rows_say_which_models_read_pictures(monkeypatch):
     cfg = make_config({"brain": ["a:m"]}, providers={"a": {"base_url": "https://a.example/v1", "api_key_env": ""}})
     r = Router(cfg, provider_factory=lambda pc: FakeProvider("a", []), sleep=lambda s: None,
-               auto_cache={"results": {"a:m": {"ok": True}}})
+               lists={})
     monkeypatch.setattr(Router, "supports_vision", lambda self, ref: ref == "a:m")
     rows = [m for p in r.catalog_view() for m in p["models"]]
     assert rows and all("vision" in m for m in rows) and rows[0]["vision"] is True
@@ -70,7 +70,7 @@ def test_a_jobs_list_only_offers_models_that_suit_it():
     assert got == {"brain": ["a:big"], "fast": ["a:big", "a:small"], "vision": ["a:big"]}
 
 
-def test_the_scores_and_the_order_are_folded_away_and_rows_can_be_found():
+def test_the_order_is_on_the_page_and_rows_can_be_found():
     models = JS[JS.index("SX_DRAW.models = async") : JS.index("SX_DRAW.voice = async")]
-    assert "sxDisclose(" in models and "sxScores()" in models
+    assert "sxOrder(page, all)" in models
     assert "sxLine(" in models and "sxItem(" in models  # both mark themselves data-settings-row for the search

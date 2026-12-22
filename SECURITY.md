@@ -30,4 +30,5 @@ Examples of issues we want to hear about:
 
 ## Supported versions
 
-Only the latest commit on `main` receives security fixes.
+Fixes go into `main` and into the next [release](https://github.com/Viox-Development/alice-agent/releases). Older releases
+get none of their own, so please update.

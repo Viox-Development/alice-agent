@@ -70,11 +70,6 @@ class Nobody:
 
 class Alice:
     def __init__(self, desk: Desk, habit: str, cfg: Any, home: Path) -> None:
-        if sys.platform == "win32":
-            # On a thread of its own beside others the first load of it took the whole process down twice in five runs (#1743)
-            from pywinauto import Desktop as Uia
-
-            Uia(backend="uia").windows()
         from alice.app.server import AppState
         from alice.voice import live_models, one_model
 

@@ -52,6 +52,10 @@ A stand-in doesn't read what ALICE tells the model. Better sentences in her prom
 
 Neither has the microphone in it: requests go in as typed ones. How fast and how well she hears is `alice voice latency`.
 
+How soon an answer in words is in the bar has a check of its own, without a screen: `python -m evals.screen.talk` (half a
+minute). Its stand-in listens to the open microphone and speaks at the pace of speech, as Gemini Live does. The time the
+network and the model take is set in the file, not measured; a real number comes from a real PC, with `alice voice latency`.
+
 ## What is measured
 
 | | |

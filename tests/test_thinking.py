@@ -49,7 +49,7 @@ def test_router_retries_without_thinking_when_rejected(tmp_path, monkeypatch):
             return ChatResult({"role": "assistant", "content": "ok"}, "gemini", model)
 
     cfg = load_config(tmp_path / "c.toml")
-    r = Router(cfg, provider_factory=lambda pc: Client(), usage_path=tmp_path / "u.json", auto_cache={})
+    r = Router(cfg, provider_factory=lambda pc: Client(), usage_path=tmp_path / "u.json", lists={})
     ref = "gemini:gemini-x"
     assert r.chat(ref, [{"role": "user", "content": "hi"}]).text == "ok"
     assert calls[0] == {"reasoning_effort": "low"} and calls[1] is None and ref in r.no_thinking

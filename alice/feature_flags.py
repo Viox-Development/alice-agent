@@ -6,14 +6,15 @@ Fast perception, verification, Guide, Background and Drive takeover land togethe
     [computer_use]
     instant_commands = true      # zero-model-call fast path for "scroll down", "open Notepad" (#1357)
     diff_perception = true       # dirty-region perception and settle (#1358)
-    guide_mode = true            # Guide mode policy gate (#1366)
+    guide_mode = true            # "how do I ...?" is shown on the screen (#1367); off: told in words (#1753)
     background_mode = false      # background actions without stealing focus; opt-in until its gate passes
     drive_takeover_guard = true  # Drive mode takeover guard
     verify_outcomes = true       # post-action verification and the no-false-done gate (#1362)
-    streaming_prep = false       # streaming preparation; opt-in until its gate passes
 
 Every subsystem asks `enabled(name)` at its entry; False sends it down the legacy path (the plain ScreenAgent /
-ComputerAgent behaviour from before the subsystem existed).
+ComputerAgent behaviour from before the subsystem existed). tests/test_feature_flags.py fails for a flag nobody asks.
+
+Guide mode's own gate (alice/modes/policy.py: no click, no key) has no flag: it is what keeps Guide from acting.
 
 Rollback without a restart: the flags are read from config.toml on disk, re-read whenever the file changes, so
 `alice config set computer_use.diff_perception false` (or an edit by hand) applies to the next step of a running core.
@@ -38,7 +39,6 @@ DEFAULTS: dict[str, bool] = {
     "background_mode": False,
     "drive_takeover_guard": True,
     "verify_outcomes": True,
-    "streaming_prep": False,
 }
 
 
@@ -50,7 +50,6 @@ class ComputerUseFlags:
     background_mode: bool = False
     drive_takeover_guard: bool = True
     verify_outcomes: bool = True
-    streaming_prep: bool = False
 
     @classmethod
     def from_section(cls, section: Any) -> "ComputerUseFlags":

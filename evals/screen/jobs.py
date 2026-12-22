@@ -284,6 +284,15 @@ def wait_for_the_page(r: random.Random) -> Case:
                 done=lambda s: s.state["orders"] == 1 and s.state["finished"], right=("order", "next"), plan=plan)
 
 
+@job("slow")
+def while_it_moves(r: random.Random) -> Case:
+    rows = r.sample(("Mart özeti", "Ders programı", "Uçuş bilgisi", "Kargo takibi", "Doğum günü", "Tamir randevusu", "Kitap listesi"), 6)
+    row = rows[0]
+    settle = [[rows[3], *rows[:3]], [rows[4], rows[3], *rows[:3]], [rows[5], rows[4], rows[3], *rows[:3]]]
+    return Case(f"{row} satırındaki Aç düğmesine bas", [("page", "moving", {"title": "Gelenler", "rows": rows[:3], "settle": settle})],
+                done=lambda s: s.state["opened"] == f"{row};", right=(f"open:{row}", f"row:{row}"), plan=lambda s: iter([[click(f"open:{row}")]]))
+
+
 @job("files", windows_only=True)
 def rename_a_file(r: random.Random) -> Case:
     names = [f"{n}.txt" for n in r.sample(("alışveriş", "adresler", "gezi", "notlar", "ölçüler", "şarkılar"), 5)]

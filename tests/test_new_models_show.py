@@ -68,7 +68,7 @@ def _settle() -> None:
 def _router(providers=None) -> Router:
     cfg = make_config({"brain": ["auto"]}, providers=providers or PROXY)
     fakes = {n: FakeProvider(n, []) for n in cfg.providers()}
-    r = Router(cfg, provider_factory=lambda pc: fakes[pc.name], sleep=lambda s: None, auto_cache={})
+    r = Router(cfg, provider_factory=lambda pc: fakes[pc.name], sleep=lambda s: None, lists={})
     r._real_clients = True
     return r
 
@@ -127,7 +127,7 @@ def test_the_claude_api_lists_what_it_offers_without_names_in_the_config(monkeyp
     assert not cfg.providers()["anthropic"].models
     monkeypatch.setattr(Router, "_fetch_catalog", lambda self, name: [{"id": "claude-opus-7"}]
                         if name == "anthropic" else [])
-    r = Router(cfg, provider_factory=lambda pc: FakeProvider(pc.name, []), sleep=lambda s: None, auto_cache={})
+    r = Router(cfg, provider_factory=lambda pc: FakeProvider(pc.name, []), sleep=lambda s: None, lists={})
     r._real_clients = True
     assert "anthropic:claude-opus-7" in _rows(r)
     assert not any(ref.startswith("anthropic:") for ref in r.chain("brain"))  # paid: still picked by hand only

@@ -123,8 +123,8 @@ def test_chat_router_shares_everything_else(app):
     assert isinstance(view, ChatRouter)
     view.cooldown_until["a:m"] = 123.0  # health and cooldowns are shared
     assert base.cooldown_until["a:m"] == 123.0
-    view._probe_checked = True  # a plain attribute written through a view lands on the shared router
-    assert base._probe_checked is True and "_probe_checked" not in view.__dict__
+    view._lists_checked = True  # a plain attribute written through a view lands on the shared router
+    assert base._lists_checked is True and "_lists_checked" not in view.__dict__
     view.last_ref["brain"] = "a:served"
     assert "brain" not in base.last_ref
     # Subagents and workflow agents copy the router: the copy is still a view of the same shared router.
