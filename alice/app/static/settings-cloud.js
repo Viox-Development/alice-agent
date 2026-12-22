@@ -425,7 +425,7 @@ async function sxGive(first) {
     const look = () => {
       const some = ticks.some(([, i]) => i.checked);
       if (drop) { dropLine.hidden = notes.checked; if (notes.checked) drop.checked = false; }
-      yes.textContent = r.state === "ask" ? _("Start") : some ? _("Save") : _("Take everything back");
+      yes.textContent = r.state === "ask" ? _("Begin") : some ? _("Save") : _("Take everything back");
       yes.disabled = !some && r.state === "ask";
     };
     list.addEventListener("change", look);

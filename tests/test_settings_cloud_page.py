@@ -104,7 +104,7 @@ def test_signing_in_goes_through_the_browser_and_shows_the_recovery_code_once():
         box.checked = true;
         [...dialog.all()].find((n) => n.className === "acct-list").fire("change");
         answers["/api/cloud/state"] = [{ ok: true, model_ready: false }, { ok: true, model_ready: true, model: "claude:x" }];
-        await press(dialog, "Start");
+        await press(dialog, "Begin");
         has(dialog.textContent, "Your first cloud chat is getting ready");
         await tick(12000);
         eq(calls.filter((c) => c[0] === "newCloudChat").length, 1);
@@ -219,7 +219,7 @@ def test_the_steps_lead_to_a_model_and_nothing_goes_up_unticked():
         eq(boxes.map((b) => b.checked), [false, true, false, false]);
         boxes[1].checked = false;
         boxes[0].checked = true;
-        await press(dialog, "Start");
+        await press(dialog, "Begin");
         eq(sent("give"), [{ action: "give", logins: ["claude-ada.json"], keys: [], memory: false, forget: false }]);
         has(page.textContent, "Getting its model");
         await tick(6000);
@@ -338,7 +338,7 @@ def test_the_first_yes_needs_something_ticked():
         """
         await draw();
         await press(page, "Choose");
-        eq(button(dialog, "Start").disabled, true);
+        eq(button(dialog, "Begin").disabled, true);
         """,
     )
 
