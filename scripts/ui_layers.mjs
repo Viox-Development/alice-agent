@@ -130,6 +130,9 @@ async function desktopLayers({ browser, base, token, out, errors, w, h }) {
   await page.evaluate(() => newChat());
   await page.waitForTimeout(800);
   await typing(" in an empty chat");
+  await setTheme(page, "dark");
+  await check("the list for / in an empty dark chat", async (p) => { await p.fill("#input", "/"); await p.waitForTimeout(500); }, "#popup", "popup commands in an empty dark chat");
+  await setTheme(page, "light");
 
   // 4. every dialog, then a toast and a menu over it
   const dialogs = {
