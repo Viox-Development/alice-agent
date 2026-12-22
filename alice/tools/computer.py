@@ -596,16 +596,18 @@ class Computer(Tool):
                 request.acted(ctx)  # after the preview: that wait is part of the time to the click (#1584)
                 if action in ("click", "double_click", "right_click", "middle_click"):
                     button = {"right_click": "right", "middle_click": "middle"}.get(action, "left")
-                    pg.click(rx, ry, clicks=2 if action == "double_click" else 1, button=button, interval=0.08)
+                    with drive.clear_of_bar((rx, ry)):
+                        pg.click(rx, ry, clicks=2 if action == "double_click" else 1, button=button, interval=0.08)
                 elif action == "move":
                     pg.moveTo(rx, ry, duration=0.1)
                 elif action == "drag":
                     if to_x is None or to_y is None:
                         raise ToolError("drag needs to_x and to_y")
                     tx, ty = to_real(ctx, to_x, to_y)
-                    pg.moveTo(rx, ry)
-                    with mouse_button_held("left"):  # an abort during the drag lifts the left button
-                        pg.dragTo(tx, ty, duration=0.4, button="left")
+                    with drive.clear_of_bar((rx, ry), (tx, ty)):
+                        pg.moveTo(rx, ry)
+                        with mouse_button_held("left"):  # an abort during the drag lifts the left button
+                            pg.dragTo(tx, ty, duration=0.4, button="left")
                 elif action == "scroll":
                     pg.moveTo(rx, ry)
                     # Wheel delta unit: 120 = one notch on Windows, one notch on X11, one line on macOS.

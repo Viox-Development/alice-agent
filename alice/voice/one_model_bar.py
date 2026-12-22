@@ -169,6 +169,7 @@ class BarSession(ScreenSession):
         self._awaited: Step | None = None  # ...and somebody waits for them
         self._asked = False  # held key: the request is out, and nothing has come of it yet
         self._done = False  # this answer was taken at generationComplete; the turnComplete that follows is not another one
+        self._cut = False  # the user spoke into this answer: that it ends empty says nothing about their words
         self._calls: dict[str, tuple[str, str]] = {}  # our id -> the service's id and name, waiting for a result
         self._carry: list[str] = []  # results of steps the service no longer waits for
         self._words = ""
@@ -181,6 +182,7 @@ class BarSession(ScreenSession):
         self._ending: threading.Timer | None = None
         self._attached: Any = None  # what the user attached before it was connected
         self._closed = False
+        self._half = -1e9  # when the last sound went out that the service still waits for the end of, or has not answered
         self.typed = False  # the turn begins with something typed: connected when it is asked for its first step
         self._mode = "drive"  # what the service knows of the bar's mode
 
@@ -307,8 +309,8 @@ class BarSession(ScreenSession):
         return row.ws
 
     def _park(self, wire: Any) -> bool:
-        if self.lost or self.killed or not enabled(self.cfg) or not wire.quiet():
-            return False
+        if self.lost or self.killed or not enabled(self.cfg) or time.monotonic() - self._half < self.STEP_WAIT or not wire.quiet():
+            return False  # (`_half`: the next request would be glued onto what was said of this one)
         self.line.put(wire.ws, self.model, owed=wire.owed, calls=list(wire.calls.items()), said=len(self.agent.messages),
                       mode=self._mode)
         return True
@@ -373,6 +375,7 @@ class BarSession(ScreenSession):
     def _saw(self, ev: dict[str, Any]) -> None:
         sc = ev.get("serverContent") or {}
         now = self._now
+        self._cut = self._cut or bool(sc.get("interrupted"))
         use = ev.get("usageMetadata") or {}
         if use:
             now.usage = {"prompt_tokens": int(use.get("promptTokenCount") or 0),
@@ -426,6 +429,8 @@ class BarSession(ScreenSession):
             tail = threading.Timer(self.TAIL, self._generated, (now,))
             tail.daemon = True
             tail.start()
+        if sc.get("turnComplete"):
+            self._cut = False
         if "goAway" in ev:
             self.leaving = True  # it says so a few minutes before
 
@@ -501,6 +506,7 @@ class BarSession(ScreenSession):
         asked, self._asked = self._asked, False
         self.hold(0)
         self.sound.clear()
+        self._half = -1e9
         if self._unmet and not step.heard:
             step.heard = self._unmet
         self._unmet = ""
@@ -533,6 +539,8 @@ class BarSession(ScreenSession):
                 self._steps.put(step)
             elif self.in_turn and not self._calls and not step.heard:
                 self._over_soon(step)
+            elif self.ear is not None and not (self.in_turn or self._cut):
+                self.ear.nothing()
             return  # not meant for ALICE, or nothing to say: a job that runs goes on
         if self._stops(step.heard):
             # Her next step, or her "tamam", came before `_end_soon` was sure of the "dur": while she plays fast that is the
@@ -675,6 +683,7 @@ class BarSession(ScreenSession):
                 self._tell_mode()
                 self._tell_rules()
             self._speaking()
+            self._half = time.monotonic()
         self.sound += pcm
         del self.sound[:-20 * 32000]
         self._send({"realtimeInput": {"audio": {"data": base64.b64encode(pcm).decode(), "mimeType": "audio/pcm;rate=16000"}}})
@@ -682,10 +691,12 @@ class BarSession(ScreenSession):
     def no_more(self) -> None:
         """The microphone was turned off: what was said is all there is."""
         self._send({"realtimeInput": {"audioStreamEnd": True}})
+        self._half = -1e9
 
     def _one_request(self, frames: "queue.Queue[bytes]", ended: threading.Event, stop: threading.Event) -> float:
         """Pass on what is said until the user is done; when that was."""
         self._send({"realtimeInput": {"activityStart": {}}})
+        self._half = float("inf")
         spoke = False
         while not stop.is_set():
             try:
@@ -702,6 +713,7 @@ class BarSession(ScreenSession):
             raise LiveError("stopped")
         self._asked = True
         self._send({"realtimeInput": {"activityEnd": {}}})
+        self._half = -1e9
         if not spoke:
             raise NothingHeard("no speech was heard")
         return time.monotonic()
@@ -739,6 +751,8 @@ class BarSession(ScreenSession):
         if not words:
             raise LiveError("the words of the request did not arrive")
         out = Decision(words)
+        if closed is None and self.ear is not None:
+            closed = self.ear.last_word(self._heard_at, step.at)
         calls = step.calls
         name = str(calls[0].get("name") or "") if calls else ""
         if name == "hand_over":
@@ -904,7 +918,9 @@ class Ear:
 
     SLEEP = 15.0  # s without speech or work before no more pictures are sent
     AWAY = 60.0  # s without speech or work before the microphone is closed
-    REPLY = 5.0  # s after the user's last word in which an answer or a step is expected
+    REPLY = 5.0  # s after the user's last word in which an answer or a step is expected; then the bar says that it waits
+    ANSWER = 20.0  # s after which nobody waits any longer: that connection is let go of, so nothing comes of the words later
+    CONNECT = 12.0  # s without a connection before the bar says why
     TRIES = 3  # connections that end or don't open, one after the other, before it gives up
     STEADY = 30.0  # s: one that lived this long doesn't count as such a failure
     LATE = 3.0  # s after the last press in which words that nobody noticed here may still be answered
@@ -920,7 +936,8 @@ class Ear:
         self._make, self._on_close, self.gate, self.log = make, on_close, gate, log
         self._on = on  # still turned on in Settings
         # What the bar shows: "hearing" (with the words understood so far), "listening", "unheard" (speech, but no words
-        # came back), "unanswered" (words, but no answer)
+        # came back), "unanswered" (words, and there will be no answer); beside these "waiting" (words, no answer yet, said
+        # again while it lasts) and "waited" (that is over)
         self._tell, self._told = tell, "listening"
         self.session: BarSession | None = None
         self.closed = threading.Event()
@@ -931,6 +948,12 @@ class Ear:
         self._since = 0.0  # when the connection opened
         self._spoke = time.monotonic()
         self._due = 0.0  # when an answer to what was said is overdue; 0 = nothing was said
+        self._said_at = 0.0  # when that was said
+        self._last_word = 0.0  # the last frame with speech in it
+        self._silent = False  # the model has ended its turn without an answer to it
+        self._waits = False  # the bar says that it is waiting for the answer
+        self._without = time.monotonic()  # since when there is no connection
+        self._reason = ""  # why the last one ended or did not open
         self._words = ""  # what the service understood last
         self._ending = threading.Event()  # pressed again: no more sound comes, and what was said still gets its answer
         self._ended = False  # ...and the service knows it
@@ -1005,17 +1028,34 @@ class Ear:
         """The service made out words: a surer sign that somebody spoke than anything measured here."""
         self.facts["letters"] = max(self.facts["letters"], len(text))
         self._spoke = time.monotonic()
-        self._due, self._words = self._spoke + self.REPLY, text
+        self._due, self._said_at, self._words, self._silent = self._spoke + self.REPLY, self._spoke, text, False
         self._until = max(self._until, self._due)
+        self._waiting(False)
         s = self.session
         if s is not None and s.asleep:
             s.asleep = False
             s.look()
         self._say("hearing", text=text.strip()[-200:])
 
+    def nothing(self) -> None:
+        """The model ended its turn and has nothing to say to these words: no answer will come."""
+        self._silent = True
+
+    def _waiting(self, on: bool) -> None:
+        if on or self._waits:
+            self._waits = on
+            self._tell("waiting" if on else "waited")
+
+    def last_word(self, heard_at: float, before: float) -> float | None:
+        """When the user said the last word that the answer of `before` can be about; None = not known. Speech detection goes
+        on with a TV in the room, and the transcript comes a moment after the words: the earlier one is nearer."""
+        known = [t for t in (self._last_word, heard_at) if t > 0]
+        return min(*known, before) if known else None
+
     def answered(self) -> None:
         """A step or a sentence came for what was said."""
         self._due, self._words = 0.0, ""
+        self._waiting(False)
         self.attached = None
         self._until = time.monotonic() + self.LATE  # its turn is about to begin
         self._say("listening")
@@ -1064,7 +1104,7 @@ class Ear:
                 s.no_more()
             except LiveError:
                 self._ended = False  # the next connection hears it again
-        if now > self._until and not self._opening and not (s is not None and s.in_turn):
+        if now > self._until and not (self._due or self._opening) and not (s is not None and s.in_turn):
             self.close()
 
     def _listen(self, pcm: bytes) -> tuple[bytes, bool]:
@@ -1073,6 +1113,8 @@ class Ear:
         while len(pcm) >= self.FRAME:
             frame, pcm = pcm[:self.FRAME], pcm[self.FRAME:]
             speech = any(any(f) for f in self.gate.feed(frame)) or speech
+            if speech and getattr(self.gate, "quiet", 0.0) == 0:  # not the quiet it lets through after a word
+                self._last_word = time.monotonic()
             self.facts["odds"] = max(self.facts["odds"], getattr(getattr(self.gate, "vad", None), "prob", 0.0))
             s = self.session
             if s is not None and s.in_turn and s.usable and getattr(self.gate, "starting", False):
@@ -1083,7 +1125,8 @@ class Ear:
         if speech:
             self._spoke = time.monotonic()
             self.facts["speech"] += len(pcm) / 32000
-            self._due = self._spoke + self.REPLY
+            self._due, self._said_at, self._silent = self._spoke + self.REPLY, self._spoke, False
+            self._waiting(False)
             if self._told != "hearing":
                 self._say("hearing")
         self._wait += pcm
@@ -1124,7 +1167,8 @@ class Ear:
         self.session, self._since = s, time.monotonic()
         self._show(s)  # attached just now
         if self._due:  # what was said meanwhile reaches it only now
-            self._due = max(self._due, self._since + self.REPLY)
+            self._due, self._said_at = max(self._due, self._since + self.REPLY), self._since
+        self._reason = ""
         self._opening = False
         self.log(f"live bar: listening through {getattr(s, 'model', '')}")
         if self.closed.is_set():
@@ -1135,6 +1179,7 @@ class Ear:
         if self.closed.is_set():
             return
         self._failures += 1
+        self._reason = why
         limited = LiveError(why).limited
         hopeless = s is None or live_models.unpaid(s.cfg) or (limited and not live_models.fresh(s.cfg))
         if hopeless or self._failures >= self.TRIES:
@@ -1147,20 +1192,46 @@ class Ear:
         self._ended = False
         self._open()
 
+    def _give_up(self, s: BarSession) -> None:
+        """No answer came for so long that the user is told to say it again. It must not come after all, so this connection
+        ends, and what it heard isn't told to the next one."""
+        self.session = None
+        self._without = time.monotonic()
+        s.line = None  # not kept either
+        s.close()
+        if self._ending.is_set():
+            self._until = 0.0
+        else:
+            self._open()
+
     def _tick(self) -> None:
         now, s = time.monotonic(), self.session
         if self._due and s is not None and s.in_turn:
             self._due = 0.0
-        elif self._due and now > self._due and not self._opening:
+        elif self._due and now > self._due and not self._opening and self._words and not self._silent \
+                and s is not None and s.usable and now - self._said_at < self.ANSWER:
+            self._due = min(now + self.REPLY, self._said_at + self.ANSWER)  # it may still come: "say it again" would do it twice
+            self._until = max(self._until, self._due + 0.5)
+            self._waiting(True)
+        elif self._due and now > self._due and not self._opening and not (s is not None and s.lost):  # else the next one hears it
             self._due = 0.0
+            self._waiting(False)
             got, self._words = self._words, ""
+            if got and not self._silent and s is not None and s.usable:
+                self._give_up(s)
+                s = None
             self.log("live bar: speech was heard and " + ("no answer came" if got else "no words were understood"))
             self.missed = "unanswered" if got else "unheard"
             self._say(self.missed)
             if self._ending.is_set():
                 self.over.set()
         if s is None:
+            if self._opening and now - self._without > self.CONNECT:
+                why = self._reason or "the service did not answer at the setup"
+                self.log(f"live bar: no connection in {now - self._without:.0f} s ({why[:300]})")
+                self.close(FAILED + why)
             return
+        self._without = now
         if s.killed:
             self.close("stopped")
         elif s.lost:

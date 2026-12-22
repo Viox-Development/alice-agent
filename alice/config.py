@@ -1786,6 +1786,12 @@ def read_env(path: Path | None = None) -> dict[str, str]:
     return out
 
 
+def overridden_keys() -> list[str]:
+    """Names of the keys in ~/.alice/.env that are not the ones in use: a variable of the system, or of the .env in the
+    folder ALICE was started in, comes before it (load_env_file), so a key saved in Settings had no effect after a restart."""
+    return [k for k, saved in read_env().items() if (now := os.environ.get(k, "").strip()) and now != saved]
+
+
 def mask_secret(value: str) -> str:
     """Masked representation for UI: only last 4 characters (full key never sent to browser)."""
     value = value.strip()

@@ -3334,9 +3334,9 @@ class AppState:
     def keys(self) -> dict[str, Any]:
         """API keys: which are populated, where to obtain them. Full values are never sent to browser.
         Also includes additional keys (GEMINI_API_KEY_2...) and pool status for model providers."""
-        from alice.config import env_catalog, env_path, mask_secret, read_env
+        from alice.config import env_catalog, env_path, mask_secret, overridden_keys, read_env
 
-        in_file = read_env()
+        in_file, overridden = read_env(), set(overridden_keys())
         cfgs = self.router.providers_cfg
         providers = {pc.api_key_env: name for name, pc in cfgs.items() if pc.api_key_env}
         catalog = env_catalog()
@@ -3358,6 +3358,10 @@ class AppState:
             source = "file" if val else ("env" if env_val else "")
             row = {**e, "set": bool(source), "source": source, "preview": mask_secret(val or env_val),
                    "provider": providers.get(key, "")}
+            if key in overridden:  # said where the page shows the key's end, and in the row's hint
+                hint = _("another {key} in the system's environment variables is used in place of this one", key=key)
+                row["preview"] += " · " + hint
+                row["help"] = " ".join(t for t in (hint + ".", row["help"]) if t)
             if source and key in self._key_checks:
                 row["check"] = self._key_checks[key]
             if row["provider"]:

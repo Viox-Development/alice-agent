@@ -52,6 +52,7 @@ class Talk:
     done: threading.Event = field(default_factory=threading.Event)
     decision: Any = None
     error: str = ""
+    late: bool = False  # nothing had come of it when the user had waited long enough
     one: bool = False  # the one live model has it
     pauses: bool = False  # a pause ends it (no key is held): the bar is told whether the words are a whole command
     joins: Any = None  # the session at work that hears it: more words for a running job
@@ -210,13 +211,20 @@ class LiveVoice:
         chat = self.state.live_chat()
         if chat.busy and not self.state._turn_ends(chat):  # a typed request is being worked on: the words join it
             session.leave()
-            self.state.send(got.words, sid=sess.LIVE_SID)
+            ok, error = self.state.send(got.words, sid=sess.LIVE_SID)
+            if not ok:
+                self._not_begun(error)
             return
         ok, error = self.state.send(got.words.strip(), sid=sess.LIVE_SID, first=self._keep(got),
                                     timing={"via": "one-model", "since_ms": got.times.get("ready_ms"), **got.times})
         if not ok:
             session.leave()
-            self._log(f"live bar: the request could not start: {error}")
+            self._not_begun(error)
+
+    def _not_begun(self, error: str | None) -> None:
+        """The page knows nothing of a request that the open microphone made: it is told what became of it."""
+        self._log(f"live bar: the request could not start: {error}")
+        self._publish({"type": "info", "level": "err", "text": error or _("could not send")})
 
     def _open_ear(self) -> dict[str, Any]:
         from alice.voice import one_model
@@ -234,6 +242,9 @@ class LiveVoice:
             self.state.bus.publish({"type": "live", "ear": False, "ear_id": tid, "closed": _closed_text(why), "why": failed})
 
         def tell(state: str, text: str = "") -> None:
+            if state in ("waiting", "waited"):  # a line in the bar for a few seconds, over the words it is about
+                self._publish({"type": "info", "level": "live", "text": _("Still waiting for Gemini…") if state == "waiting" else ""})
+                return
             self.state.bus.publish({"type": "live", "ear_id": tid, "hears": state, "said": text})
 
         ear = Ear(lambda: self._bar_session(open_mic=True), closed, voice_gate(self.state.cfg, self._log), self._log,
@@ -399,7 +410,8 @@ class LiveVoice:
         if talk is None:
             return {"ok": False, "live": False}
         talk.ended.set()
-        talk.done.wait(getattr(talk.session, "DECIDE_WAIT", 4.0) + 1.0)
+        if not talk.done.wait(getattr(talk.session, "DECIDE_WAIT", 4.0) + 1.0):
+            talk.late = True  # still connecting, or the service said nothing at all
         talk.stop.set()
         self._listens_no_more()
         got = talk.decision
@@ -431,7 +443,7 @@ class LiveVoice:
                 self.ear, self._ear_id = None, ""
         self._listens_no_more()
         if waits:
-            ear.over.wait(ear.REPLY * 2 + 10)  # a connection that is still opening counts too
+            ear.over.wait(ear.CONNECT + ear.ANSWER + 3)  # a connection that is still opening counts too
         if ear.why.startswith(FAILED):
             return {"ok": False, "live": False, "why": one_model.why_text(self.state.cfg, ear.why[len(FAILED):])}
         return {"ok": not (waits and ear.missed), "live": True, "done": True, "missed": ear.missed if waits else ""}
@@ -440,6 +452,8 @@ class LiveVoice:
         """Nothing came of what was said to the one live model: why, "" = no words were heard."""
         from alice.voice import one_model
 
+        if talk.late:
+            return one_model.why_text(self.state.cfg, "the model did not answer in time")
         if not talk.error or "NothingHeard" in talk.error or "words of the request did not arrive" in talk.error:
             return ""
         return one_model.why_text(self.state.cfg, talk.error)

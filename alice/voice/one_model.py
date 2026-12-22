@@ -165,8 +165,13 @@ def ready(cfg: Any) -> bool:
     return enabled(cfg) and has_key(cfg)
 
 
+# The connection dropped, or nothing came over it: over in a moment, like what live_models.passing knows
+_DROPPED = re.compile(r"\b1006\b|connection (ended|closed|reset)|Connection\w*Error|ConnectionClosed|did not answer|could not send|going away", re.I)
+
+
 def why_text(cfg: Any, why: str) -> str:
-    """Why the live model can't be used now, for the user."""
+    """Why the live model can't be used now, for the user: it is read aloud too, so never the service's own words, which
+    whoever calls this has put into voice.log."""
     unpaid = live_models.unpaid(cfg)
     if unpaid:
         return (_("Your Gemini spend cap is reached. Raise it at aistudio.google.com/spend.") if unpaid == "cap" else
@@ -175,7 +180,11 @@ def why_text(cfg: Any, why: str) -> str:
         return _("Gemini Live is at its limit for now.")
     if "could not connect" in why:
         return _("Gemini Live couldn't be reached. Is the internet working?")
-    return _("Gemini Live refused: {error}", error=why[:160])
+    if re.search(r"api[ _]?key", why, re.I):
+        return _("Google doesn't accept your Gemini API key. Check it in Settings > Model keys and accounts.")
+    if not re.search(r"\b100[78]\b", why) and (live_models.passing(why) or _DROPPED.search(why)):
+        return _("Gemini Live has a problem right now. Try again in a moment.")
+    return _("Gemini Live refused. The details are in voice.log.")
 
 
 # ------------------------------------------------------------------ what both sessions share

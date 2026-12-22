@@ -599,7 +599,19 @@ def test_a_drop_before_anything_was_done_is_said():
     said = []
     sw.announce = said.append
     sw.converse("saat kaç", queue.Queue(), threading.Event())
-    assert not today.got and len(said) == 1 and said[0].startswith("Gemini Live refused")
+    assert not today.got and said == ["Gemini Live has a problem right now. Try again in a moment."]
+
+
+@pytest.mark.parametrize("why, says", [
+    ("ConnectionClosedError: received 1011 (internal error) Internal error encountered.; then sent 1011", "has a problem right now"),
+    ("the connection ended: ConnectionError: 1006", "has a problem right now"), ("m: timed out; n: timed out", "has a problem right now"),
+    ("the model did not answer in time", "has a problem right now"), ("could not connect: no route", "internet"),
+    ("the connection ended: ConnectionClosedError: received 1008 (policy violation) not for this account", "refused. The details"),
+    ("1007 API key not valid. Please pass a valid API key.", "your Gemini API key"), ("1011 RESOURCE_EXHAUSTED", "at its limit")])
+def test_a_failure_is_told_in_plain_words(why, says):
+    """It is read aloud: "received 1011 (internal error)... then sent 1011..." was."""
+    text = one_model.why_text(config(), why)
+    assert says in text and "Error" not in text and not any(c.isdigit() for c in text)
 
 
 def test_at_a_limit_the_next_model_answers_the_same_words_and_the_last_one_says_so():
@@ -1075,7 +1087,21 @@ def test_a_failure_while_the_user_talks_is_said_and_nobody_else_gets_the_words(a
     until(lambda: any("audio" in r for r in ws.of("realtimeInput")))
     ws.say(ConnectionError("1011 internal"))
     got = v.end(tid)
-    assert not got["ok"] and got["why"].startswith("Gemini Live refused") and v.one_model()
+    assert not got["ok"] and got["why"].startswith("Gemini Live has a problem right now") and v.one_model()
+
+
+def test_a_held_key_says_that_the_service_did_not_answer_when_it_hangs_at_the_setup(app, monkeypatch):
+    """"I made out no words. Say it again, a little closer" was the answer to it."""
+    st, _ = app
+    go = threading.Event()
+    monkeypatch.setattr(one_model.ScreenSession, "_open", lambda self: go.wait(10) and None)
+    monkeypatch.setattr(BarSession, "DECIDE_WAIT", -0.8)
+    v = st.live_voice
+    tid = v.start(one=True, rate=16000)["id"]
+    v.mic(tid, LOUD)
+    got = v.end(tid)
+    go.set()
+    assert not got["ok"] and got["why"].startswith("Gemini Live has a problem right now")
 
 
 def test_without_a_key_the_bar_says_so(app, monkeypatch):
@@ -1222,6 +1248,64 @@ def test_a_plain_command_is_done_before_the_sentence_is_over(app, monkeypatch):
     until(lambda: len(ran) == 2)
     assert "video" in ran[1]
     v.end(tid)
+
+
+def test_the_time_of_a_request_counts_from_the_last_word(app, monkeypatch):
+    """`alice voice latency` said 0.0 s for every request of the open microphone, however long the model took."""
+    st, _ = app
+    ws = connect_bar(monkeypatch, lambda m, w: None)
+    reflexes(st.live_chat(), monkeypatch)
+    given = []
+    monkeypatch.setattr(st, "send", lambda text, **kw: given.append(kw["timing"]) or (True, None))
+    v, tid = ear_of(st, monkeypatch)
+    v.mic(tid, LOUD)
+    until(lambda: any("audio" in r for r in ws.of("realtimeInput")) or v.mic(tid, QUIET) is None)
+    ws.say(heard("ayarları aç"))
+    until(lambda: v.ear._words)
+    for _ in range(8):
+        time.sleep(0.1)
+        v.mic(tid, QUIET)
+    ws.say(calls("reflex", goal="ayarlar", target="desktop"))
+    until(lambda: given)
+    assert 700 < given[0]["since_ms"] < 5000 and given[0]["decided_ms"] <= given[0]["ready_ms"] == given[0]["since_ms"]
+    v.cancel(tid)
+
+
+@pytest.mark.parametrize("joins", [False, True], ids=["new", "more words for a typed job"])
+def test_a_request_that_could_not_start_is_told(app, monkeypatch, joins):
+    st, _ = app
+    ws = connect_bar(monkeypatch, lambda m, w: None)
+    chat, told = st.live_chat(), []
+    monkeypatch.setattr(st, "send", lambda text, **kw: (False, "every model is at its limit"))
+    monkeypatch.setattr(st, "_turn_ends", lambda chat: False)
+    monkeypatch.setattr(chat.ui, "publish", told.append)
+    v, tid = ear_of(st, monkeypatch)
+    until(lambda: v.ear.session is not None)
+    chat.agent.busy = joins
+    ws.say(heard("ayarları aç"), calls("reflex", goal="ayarlar", target="desktop"))
+    until(lambda: {"type": "info", "level": "err", "text": "every model is at its limit"} in told)
+    chat.agent.busy = False
+    v.cancel(tid)
+
+
+def test_while_the_model_thinks_the_bar_waits_and_does_not_ask_to_say_it_again(app, monkeypatch):
+    """"No answer came. Say it again" after five seconds, and the click at eight: who said it again got it twice."""
+    st, _ = app
+    ws = connect_bar(monkeypatch, lambda m, w: None)
+    monkeypatch.setattr(Ear, "REPLY", 0.3)
+    chat, told = st.live_chat(), []
+    ran = reflexes(chat, monkeypatch)
+    for bus in (chat.ui, st.bus):
+        monkeypatch.setattr(bus, "publish", lambda ev, pub=bus.publish: (told.append(ev), pub(ev))[1])
+    v, tid = ear_of(st, monkeypatch)
+    until(lambda: v.ear.session is not None)
+    ws.say(heard("ayarları aç"))
+    notes = lambda: [ev["text"] for ev in told if ev.get("level") == "live"]  # noqa: E731
+    until(lambda: (v.mic(tid, QUIET), time.sleep(0.02), len(notes()) >= 2)[2])
+    ws.say(calls("reflex", goal="ayarlar", target="desktop"))
+    until(lambda: ran and "" in notes())  # the line goes when the answer is there
+    assert set(notes()) == {"Still waiting for Gemini…", ""} and not [ev for ev in told if ev.get("hears") == "unanswered"]
+    v.cancel(tid)
 
 
 def test_the_models_own_answer_to_a_command_already_done_changes_nothing(app, monkeypatch):
@@ -1432,7 +1516,7 @@ def test_what_is_attached_goes_with_the_next_words_said(app, monkeypatch, early)
     row, = [m for m in ws.of("clientContent") if "attached" in json.dumps(m)]
     note, picture = row["turns"][0]["parts"]
     assert not row["turnComplete"] and "Fatura.pdf" in note["text"] and "Toplam 120 TL" in note["text"] and picture["inlineData"]["data"] == "UE5H"
-    assert ear.attached is None  # once
+    until(lambda: ear.attached is None)  # once
     v.end(tid)
 
 
@@ -1572,7 +1656,7 @@ def test_the_service_gets_every_sound_even_when_the_filter_here_hears_nobody(mon
 @pytest.mark.parametrize("words, end", [("", "unheard"), ("ayarları aç", "unanswered")])
 def test_the_bar_is_told_when_nothing_comes_of_what_was_said(monkeypatch, words, end):
     a, told = Sess(), []
-    e, _ = ear([a], monkeypatch, tell=lambda st, **more: told.append(st), REPLY=0.2)
+    e, _ = ear([a, Sess()], monkeypatch, tell=lambda st, **more: told.append(st), REPLY=0.2, ANSWER=0.6)
     until(lambda: (e.feed(LOUD), time.sleep(0.02), a.got)[2])
     if words:
         a.on_heard(words)
@@ -1581,6 +1665,69 @@ def test_the_bar_is_told_when_nothing_comes_of_what_was_said(monkeypatch, words,
     e.answered()
     assert told[-1] == "listening"
     e.close()
+
+
+def test_after_say_it_again_the_first_one_is_never_done(monkeypatch):
+    a, b, told = Sess(), Sess(), []
+    e, why = ear([a, b], monkeypatch, tell=lambda st, **more: told.append(st), REPLY=0.2, ANSWER=0.7)
+    until(lambda: (e.feed(LOUD), time.sleep(0.02), a.got)[2])
+    a.on_heard("ayarları aç")
+    a.sound[:] = b"\5\0" * 1600
+    until(lambda: (e.feed(QUIET), time.sleep(0.02), "unanswered" in told)[2])
+    assert told.count("waiting") >= 2 and told[told.index("unanswered") - 1] == "waited"
+    until(lambda: (e.feed(QUIET), time.sleep(0.02), b.got)[2])
+    assert a.closed and a.line is None and not any(b.got) and not why  # nor does the next one hear it
+    e.close()
+
+
+def test_a_model_that_has_nothing_to_say_is_not_waited_for(monkeypatch):
+    a, told = Sess(), []
+    e, _ = ear([a], monkeypatch, tell=lambda st, **more: told.append(st), REPLY=0.2)
+    until(lambda: (e.feed(LOUD), time.sleep(0.02), a.got)[2])
+    a.on_heard("sana demedim")
+    e.nothing()
+    until(lambda: (e.feed(QUIET), time.sleep(0.02), "unanswered" in told)[2])
+    assert "waiting" not in told and not a.closed
+    e.close()
+
+
+def test_pressed_again_while_the_model_thinks_the_answer_is_waited_for(monkeypatch):
+    a = Sess()
+    e, why = ear([a], monkeypatch, LATE=0.1, REPLY=0.3)
+    until(lambda: (e.feed(LOUD), time.sleep(0.02), a.got)[2])
+    a.on_heard("ayarları aç")
+    assert e.finish() and not e.over.wait(1.2) and not a.closed
+    e.answered()
+    assert e.over.is_set() and not e.missed
+    until(lambda: why == [""] and a.closed)
+
+
+def test_a_service_that_hangs_at_the_setup_is_given_up_in_time(monkeypatch):
+    """Three tries of three models each: "Listening…" for 36 seconds."""
+    go = threading.Event()
+    hung = [Sess() for _ in range(3)]
+    for s in hung:
+        s.connect = lambda: go.wait(10)
+    e, why = ear(hung, monkeypatch, CONNECT=0.6)
+    until(lambda: (e.feed(LOUD), time.sleep(0.02), why)[2], 3)
+    assert "has a problem right now" in one_model.why_text(config(), why[0].removeprefix(one_model_bar.FAILED))
+    go.set()
+
+
+def test_half_a_sentence_is_not_left_on_the_connection_for_the_next_one(app, monkeypatch):
+    """Unplugged, or closed by the page, in the middle of a sentence: the next request was glued onto it."""
+    st, _ = app
+    ws = connect_bar(monkeypatch, lambda m, w: None)
+    v, tid = ear_of(st, monkeypatch)
+    until(lambda: (v.mic(tid, LOUD), time.sleep(0.02), any("audio" in r for r in ws.of("realtimeInput")))[2])
+    v.cancel(tid)
+    until(lambda: ws.closed)
+    assert not v._lines[True].waiting
+    ws = connect_bar(monkeypatch, lambda m, w: None)
+    v, tid = ear_of(st, monkeypatch)
+    until(lambda: (v.mic(tid, QUIET), time.sleep(0.02), any("audio" in r for r in ws.of("realtimeInput")))[2])
+    v.cancel(tid)
+    until(lambda: v._lines[True].waiting)  # nothing was said: it is kept
 
 
 def test_a_session_that_cannot_even_be_made_closes_the_microphone_and_says_why(monkeypatch):

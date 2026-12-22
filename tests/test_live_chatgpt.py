@@ -127,6 +127,10 @@ def test_tool_schema_types_are_lowercase_for_realtime():
     assert params["properties"]["count"]["type"] == "integer"
 
 
+def test_the_tool_list_may_be_true():
+    assert make_session(live_realtime_tools=True).allowed_tools == set(live_chatgpt.REALTIME_TOOLS)
+
+
 def test_secret_uses_proxy_key_and_converse_sends_session_update():
     """Avoid the client_secrets 64 KiB limit: connect with the proxy key, update the session over WS."""
     s = make_session()

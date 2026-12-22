@@ -605,6 +605,14 @@ class CutIn:
             stop()
 
 
+def tool_names(value: Any, default: Any) -> set[str] | None:
+    """The tools a list in the config names, None = all of them ("*"). true or nothing: the default ones, false: none."""
+    if value is None or value is True:
+        value = default
+    names = [value] if isinstance(value, str) else value if isinstance(value, (list, tuple, set)) else []
+    return None if "*" in names else {str(n) for n in names}
+
+
 def _close(ws) -> None:
     try:
         ws.close()
@@ -618,6 +626,7 @@ class LiveSession(CutIn):
     STOP_SETTLE = 0.35  # s after the last piece of "dur": "kes" may still become "kesinlikle"
     STOP_LONGEST = 1.5  # s: ...and with somebody still heard, no longer than this
     ROOM = 30.0  # s of talk in the room with nothing said or done by ALICE: it isn't for her
+    LONGEST = 120.0  # s: the same before her first answer, when it is the request itself and may be a long one
     _cancelled: frozenset[str] = frozenset()  # the service said they are no longer wanted
     _ran_ids: frozenset[str] = frozenset()
     _calls_in = 0
@@ -634,8 +643,7 @@ class LiveSession(CutIn):
         names = [names] if isinstance(names, str) else [str(n) for n in names]
         self.newest = names == ["auto"] or names in OLD_DEFAULTS
         self.models = [*live_models.KNOWN, *OLDER_MODELS] if self.newest else names
-        tools = v.get("live_tools", VOICE_TOOLS)
-        self.allowed_tools: set[str] | None = None if tools in ("*", ["*"]) else {str(t) for t in tools}
+        self.allowed_tools = tool_names(v.get("live_tools"), VOICE_TOOLS)
         self.voice = str(v.get("live_voice", "Kore"))
         # After Alice stops talking (or the user finishes), the session closes after this many seconds of silence; at
         # most 5 s, otherwise things said while talking to people nearby were taken as commands too.
@@ -1334,10 +1342,10 @@ class LiveSession(CutIn):
                 on_step = now - state.get("tool_done_at", -1e9) < self.ANSWER_WAIT and working()
                 if out.playing or self._bg or on_step:
                     state["did_at"] = now
-                elif self.gated and self.quiet_for() < 1 and now - state["did_at"] > self.ROOM:
+                elif self.gated and self.quiet_for() < 1 and now - state["did_at"] > (self.ROOM if state["ever"] else self.LONGEST):
                     # A TV or people in the room kept the session open for good, with all they said going to the service.
-                    self.log(f"live: {self.ROOM:.0f} s of talk with nothing for ALICE in it, closing")
-                    state["pending"] = False
+                    self.log(f"live: {now - state['did_at']:.0f} s of talk with nothing for ALICE in it, closing")
+                    state["endless"], state["pending"] = not state["ever"] and any(state["heard"]), False
                     break
                 if out.playing or self._bg:  # _bg: a running think (a background screen task does not keep the session open)
                     touch()
@@ -1386,6 +1394,9 @@ class LiveSession(CutIn):
     def _unanswered(self, state: dict[str, Any]) -> None:
         """The conversation is over and the last request got nothing: the connection dropped, or the model never answered.
         It used to end like any other, and the user waited for an answer that nobody was working on."""
+        if state.get("endless") and not self.hushed and callable(self.announce):
+            # Not given back: only its first part was recorded, and half a request may mean something else
+            self.announce(_("You talked for two minutes without a pause, so I couldn't answer. Tell me again, a little shorter."))
         if self.hushed or not state["pending"] or state["got"] or not state["words"]:
             return
         why = state.get("lost") or f"no answer in {self.ANSWER_WAIT:.0f} s"

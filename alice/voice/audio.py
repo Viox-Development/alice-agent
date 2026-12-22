@@ -303,6 +303,12 @@ class Microphone:
 
     TARGET_PEAK = 0.35  # automatic gain: the speech peak level is brought up to about this value
     MAX_GAIN = 16.0
+    # What counts as speech for the gain. It used to follow every sound, so in a quiet room it climbed to the maximum on the
+    # noise, and came down over the first word of "Hey Alice".
+    ABOVE = 3.0  # times the level of the room
+    FAINT = 0.008  # the peak it takes while the room isn't known yet
+    KNOWN = 33  # frames (1 s) after which it is
+    STILL = 270  # frames (8 s) with nothing above the room, after which a level that is only the room's is forgotten
     LOUDEST = 0.9  # no gain takes a sample above this
     # Device buffer (sec). The default "low" is 0.06 sec: when the listening loop stalled longer than that (the game
     # hogging the CPU), audio was silently lost without an error. The "Ali" in "Alice naber" (what's up) went missing
@@ -384,15 +390,30 @@ class Microphone:
         data = bytes(data)
         return self._apply_gain(data) if self.auto_gain else data
 
+    _room: tuple[float, ...] = ()  # the peaks of the last 2 s
+    _still = 0
+
+    def _speech_level(self, peak: float) -> float:
+        """How loud the user speaks on this microphone, 0 = not heard yet. The quiet between their words doesn't change it."""
+        self._room = (*self._room[-59:], peak)
+        known = len(self._room) >= self.KNOWN
+        room = sorted(self._room)[len(self._room) // 5]  # speech has gaps, noise has none
+        if peak > (max(0.003, self.ABOVE * room) if known else self.FAINT):
+            self._peak, self._still = max(peak, self._peak * 0.995), 0
+        else:
+            self._still += 1
+            if known and self._still > self.STILL and self._peak < self.ABOVE * room:
+                self._peak = 0.0
+        return self._peak
+
     def _apply_gain(self, data: bytes) -> bytes:
         a = array.array("h", data)
         if not a:
             return data
         peak = max(abs(min(a)), max(a)) / 32768
-        # Peak tracker: rises fast, falls slowly (~10 sec). Gain is adjusted based on speech level only.
-        self._peak = peak if peak > self._peak else self._peak * 0.997
-        if self._peak > 0.003:
-            want = min(self.MAX_GAIN, max(1.0, self.TARGET_PEAK / self._peak))
+        if peak:  # zeros are a noise gate or a headset asleep, not a quiet room
+            level = self._speech_level(peak)
+            want = min(self.MAX_GAIN, max(1.0, self.TARGET_PEAK / level)) if level else 1.0
             self.gain += (want - self.gain) * 0.05
         if peak * self.gain > self.LOUDEST:
             # After a quiet spell the gain is at its highest, and it came down over 0.6 s: "Hey Alice" was cut square.
