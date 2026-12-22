@@ -62,8 +62,10 @@ the user has chosen another one.
 - Background: never the mouse or the screen in front. `browser` for sites, `ui_act` for apps.
 """
 MODE_NAMES = {"drive": "Drive", "guide": "Guide", "dry_run": "Preview", "background": "Background"}
-OPEN_PROMPT = """The microphone stays open, so you also hear what is not meant for you: other people, a call, a video. Act only on
-what the user says to you. For anything else stay silent and call nothing.
+OPEN_PROMPT = """The user opened the microphone by hand, so what you hear is them talking to you. Answer everything they say: a greeting, a
+question, half a thought. When there is nothing to do, one short sentence is the answer; never leave them without one.
+It stays open while they work, so a video, a call or other people may be heard too. Only what is plainly not said to you
+gets no answer and no tool call.
 """
 
 
@@ -89,6 +91,8 @@ class BarSession(ScreenSession):
     SETTLED = 0.15  # s without a new piece of transcript after they finished: these are all their words
     REFUSE = 3.0  # s after "dur": a step the model had still on its way is not taken
     WORDS_GRACE = 0.3  # s: how long a decided step waits for the transcript of what was said
+    LATE_WORDS = 2.0  # s: how long a request waits for its words before it goes on without them
+    TAIL = 0.3  # s after the model has said it is done, in which the rest of its words may still come
     HOLD = 1.5  # s: no input is sent this long after the user's last word, until the model has answered it
 
     def __init__(self, cfg: Any, agent: Any, log: Callable[[str], None] = lambda s: None,
@@ -112,6 +116,9 @@ class BarSession(ScreenSession):
         self._steps: queue.Queue[Step] = queue.Queue()
         self._now = Step()  # the answer that is coming in
         self._late: Step | None = None  # a finished one whose words are still on the way
+        self._awaited: Step | None = None  # ...and somebody waits for them
+        self._asked = False  # held key: the request is out, and nothing has come of it yet
+        self._done = False  # this answer was taken at generationComplete; the turnComplete that follows is not another one
         self._calls: dict[str, tuple[str, str]] = {}  # our id -> the service's id and name, waiting for a result
         self._carry: list[str] = []  # results of steps the service no longer waits for
         self._words = ""
@@ -273,7 +280,7 @@ class BarSession(ScreenSession):
         if heard:
             self._heard_at = time.monotonic()
             late = self._late
-            if late is not None and time.monotonic() - late.at < self.WORDS_GRACE:
+            if late is not None and (late is self._awaited or time.monotonic() - late.at < self.WORDS_GRACE):
                 late.heard += heard
             else:
                 now.heard += heard
@@ -293,19 +300,42 @@ class BarSession(ScreenSession):
                 continue  # the same call twice is one step
             self._ran.add(str(fc.get("id")))
             now.calls.append(fc)
-        if now.calls or sc.get("turnComplete"):
+        if now.calls:
+            self._done = False
             self._finish()
+        elif sc.get("turnComplete"):
+            done, self._done = self._done, False
+            if done:
+                now.text = ""  # the very end of an answer that is shown already
+            else:
+                self._finish()
+        elif sc.get("generationComplete") and now.text and not self._done:
+            # Written answers need no more than this. turnComplete comes only when the answer would have been spoken to its
+            # end, and an answer longer than the wait for it was thrown away.
+            tail = threading.Timer(self.TAIL, self._generated, (now,))
+            tail.daemon = True
+            tail.start()
         if "goAway" in ev:
             self.leaving = True  # it says so a few minutes before
 
+    def _generated(self, step: Step) -> None:
+        if step is self._now and not self._closed:
+            self._done = True
+            self._finish()
+
     def _finish(self) -> None:
         step, self._now = self._now, Step()
+        asked, self._asked = self._asked, False
         self.hold(0)
         self.sound.clear()
         if self._unmet and not step.heard:
             step.heard = self._unmet
         self._unmet = ""
         if not step.calls and not step.text.strip():
+            if asked and not self.in_turn:  # a request, and the model has nothing to say to it: known now, not after the wait
+                step.at = time.monotonic()
+                self._late = None if step.heard else step
+                self._steps.put(step)
             return  # not meant for ALICE, or nothing to say: a job that runs goes on
         if step.calls and not step.heard and time.monotonic() - self._stopped < self.REFUSE:
             self._answer(step.calls, "not done: the user said stop. Wait for the user.")
@@ -396,10 +426,16 @@ class BarSession(ScreenSession):
 
     def words_of(self, step: Step) -> str:
         """What the user said for this step; its transcript may come a moment after it."""
-        while not step.heard and step is self._late and time.monotonic() - step.at < self.WORDS_GRACE:
-            time.sleep(0.02)
         args = (step.calls[0].get("args") or {}) if step.calls else {}
-        return " ".join((step.heard or str(args.get("request") or args.get("goal") or "")).split())
+        meant = str(args.get("request") or args.get("goal") or "")  # good enough not to keep the step waiting
+        self._awaited = step
+        while not step.heard and step is self._late and self.usable \
+                and time.monotonic() - step.at < (self.WORDS_GRACE if meant else self.LATE_WORDS):
+            time.sleep(0.02)
+        if step.heard and time.monotonic() - step.at > self.WORDS_GRACE:
+            time.sleep(self.SETTLED)  # the rest of them
+        self._awaited = None
+        return " ".join((step.heard or meant).split())
 
     # ------------------------------------------------------------------ listening
     def hear(self, pcm: bytes, speech: bool = True) -> None:
@@ -429,6 +465,7 @@ class BarSession(ScreenSession):
             self.hear(pcm)
         if stop.is_set():
             raise LiveError("stopped")
+        self._asked = True
         self._send({"realtimeInput": {"activityEnd": {}}})
         if not spoke:
             raise NothingHeard("no speech was heard")
@@ -462,6 +499,8 @@ class BarSession(ScreenSession):
     def first(self, step: Step, closed: float | None = None) -> Decision:
         """The turn a step starts with. Raises LiveError when the words it answers are unknown."""
         words = self.words_of(step)
+        if not words and (step.calls or step.text.strip()):
+            words = _("(said aloud)")  # what came of it is worth more than its words
         if not words:
             raise LiveError("the words of the request did not arrive")
         out = Decision(words)
@@ -611,7 +650,7 @@ class Ear:
 
     SLEEP = 15.0  # s without speech or work before no more pictures are sent
     AWAY = 60.0  # s without speech or work before the microphone is closed
-    REPLY = 7.0  # s after the user's last word in which an answer or a step is expected
+    REPLY = 5.0  # s after the user's last word in which an answer or a step is expected
     TRIES = 3  # connections that end or don't open, one after the other, before it gives up
     STEADY = 30.0  # s: one that lived this long doesn't count as such a failure
     GONE = 4.0  # s without sound from the page: the bar was closed

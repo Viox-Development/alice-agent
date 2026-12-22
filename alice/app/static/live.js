@@ -935,7 +935,7 @@ async function capture(rate, plain, onPiece) {
   };
   try {
     ctx = plain ? new AudioContext() : new AudioContext({ sampleRate: rate });
-    if (ctx.state === "suspended") ctx.resume();
+    if (ctx.state === "suspended") await Promise.race([ctx.resume(), new Promise((ok) => setTimeout(ok, 500))]);
     await ctx.audioWorklet.addModule("/static/mic-worklet.js");
     const node = new AudioWorkletNode(ctx, "mic-pieces", { channelCount: 1, channelCountMode: "explicit" });
     let ended = () => {};
@@ -956,7 +956,10 @@ function sender(lost) {
     if (s.dead || s.busy || !s.id || !s.wait.length) return;
     let bin = "";
     for (const pcm of s.wait.splice(0)) for (const b of new Uint8Array(pcm)) bin += String.fromCharCode(b);
-    s.busy = api("/api/live/voice/mic", { id: s.id, pcm: btoa(bin) }).then((r) => {
+    const body = { id: s.id, pcm: btoa(bin) };
+    const pass = (tries) => api("/api/live/voice/mic", body).then((r) => (
+      r && r.error && tries ? new Promise((ok) => setTimeout(ok, 150)).then(() => pass(tries - 1)) : r));  // a request that failed on its way
+    s.busy = pass(3).then((r) => {
       s.busy = null;
       if (!r || r.ok === false) { s.dead = true; lost(); } else s.go();
     });
@@ -1020,6 +1023,7 @@ async function startOne(open) {
     if (!live.note && !live.micNote) note(_("Microphone off: ALICE stopped listening. Press it again"));
   });
   let mic = null;
+  const again = () => { if (one && one.out === out && checkMic(m, performance.now() - m.began)) { closeOne(); startOne(open); } };
   try {
     mic = await capture(ONE_RATE, plainMic, (pcm, loudest) => {
       out.push(pcm);
@@ -1028,7 +1032,7 @@ async function startOne(open) {
       root.style.setProperty("--lv-level", String(lv));
       m.loudest = Math.max(m.loudest, loudest);
       if (isVoice(lv, now)) { m.heard = m.heard || now; m.last = now; }
-      if (checkMic(m, now - m.began)) { closeOne(); startOne(open); }
+      again();
     });
   } catch (e) {
     opening = false;
@@ -1038,6 +1042,8 @@ async function startOne(open) {
   opening = false;
   m.name = mic.name || _("The microphone");
   m.began = performance.now();
+  // also when not a single piece comes, as from an audio engine that never started
+  const watch = setInterval(() => { if (one && one.out === out) again(); else clearInterval(watch); }, 500);
   one = { open, mic, out, m };
   live.listening = true;
   live.phase = "listening";

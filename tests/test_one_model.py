@@ -727,6 +727,72 @@ def held(*pcm):
     return q, ended, threading.Event()
 
 
+def done():
+    return {"serverContent": {"generationComplete": True}}
+
+
+def written(text):
+    return {"serverContent": {"outputTranscription": {"text": text}}}
+
+
+def on_end(*msgs):
+    return lambda m, w: "activityEnd" in m.get("realtimeInput", {}) and w.say(*msgs)
+
+
+def test_a_long_answer_is_taken_when_it_is_written_not_when_it_would_have_been_spoken(monkeypatch):
+    """turnComplete waits for the spoken answer to end; after 6 s the bar used to throw the answer away."""
+    monkeypatch.setattr(BarSession, "DECIDE_WAIT", 1.5)
+    s, ws = bar(on_end(heard("bana bir şey anlat"), written("Uzun "), done(), written("bir cevap.")))
+    assert s.decide(*held(LOUD)).text == "Uzun bir cevap."
+    s, ws = bar(on_end(heard("iki"), written("Bir."), done()), open_mic=True)
+    took = []
+    s.on_step = took.append
+    s.connect()
+    ws.say(heard("bir"), written("Bir."), done())
+    until(lambda: took)
+    ws.say({"serverContent": {"turnComplete": True}}, heard("iki"), says("İki."))  # the late end is not an answer of its own
+    until(lambda: len(took) == 2)
+    assert [(t.heard, t.text) for t in took] == [("bir", "Bir."), ("iki", "İki.")]
+    s.close()
+
+
+def test_a_request_the_model_says_nothing_to_is_known_at_once():
+    s, _ = bar(on_end(heard("hmm"), {"serverContent": {"turnComplete": True}}))
+    t0 = time.monotonic()
+    d = s.decide(*held(LOUD))
+    assert d.words == "hmm" and not d.text and d.call is None and time.monotonic() - t0 < 3
+    s, _ = bar(on_end({"serverContent": {"turnComplete": True}}))
+    with pytest.raises(LiveError, match="did not arrive"):
+        s.decide(*held(LOUD))
+
+
+def test_words_that_come_late_or_never_do_not_lose_the_answer(monkeypatch):
+    def late(m, w):
+        if "activityEnd" in m.get("realtimeInput", {}):
+            w.say(says("Merhaba!"))
+            threading.Timer(0.8, lambda: w.say(heard("merhaba"))).start()
+
+    s, _ = bar(late)
+    d = s.decide(*held(LOUD))
+    assert (d.words, d.text) == ("merhaba", "Merhaba!")
+    monkeypatch.setattr(BarSession, "LATE_WORDS", 0.3)
+    s, _ = bar(on_end(calls("windows", action="open", app="youtube")))
+    d = s.decide(*held(LOUD))
+    assert d.words == "(said aloud)" and d.call["function"]["name"] == "windows"
+
+
+def test_merhaba_into_the_open_microphone_is_answered_in_the_bar(app, monkeypatch):
+    st, _ = app
+    n = []
+    ws = connect_bar(monkeypatch, lambda m, w: "audio" in m.get("realtimeInput", {}) and not n and (
+        n.append(1), w.say(heard("merhaba"), written("Merhaba, "), written("buradayım."), done())))
+    chat = st.live_chat()
+    v, tid = ear_of(st, monkeypatch)
+    until(lambda: (v.mic(tid, LOUD), time.sleep(0.02), chat.agent.messages[-1].get("content") == "Merhaba, buradayım.")[2], 10)
+    assert "Answer everything they say" in ws.sent[0].get("setup", {}).get("systemInstruction", {"parts": [{"text": v.ear.session._setup("m")["setup"]["systemInstruction"]["parts"][0]["text"]}]})["parts"][0]["text"]
+    v.end(tid)
+
+
 def test_the_bar_hears_a_request_and_keeps_the_session_for_the_job():
     s, ws = bar(lambda m, w: "activityEnd" in m.get("realtimeInput", {}) and w.say(
         heard("mavi videoya tıkla"), calls("reflex", goal='"Mavi" videosuna tıkla', target="desktop")))

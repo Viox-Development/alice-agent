@@ -62,6 +62,7 @@ def _closed_text(why: str) -> str:
         "nobody spoke for a while": _("Microphone off: nobody spoke for a minute"),
         "turned off": _("Microphone off: the one live model was turned off in Settings"),
         "stopped": _("Microphone off: stopped"),
+        "the bar is gone": _("Microphone off: no sound came from it. Press it again"),
         "the sound piled up": _("Microphone off: this computer couldn't keep up. Press it again"),
     }.get(why, "")
 

@@ -20,6 +20,7 @@ import base64
 import json
 import math
 import os
+import random
 import subprocess
 import sys
 import tempfile
@@ -42,7 +43,7 @@ from alice.app.server import AppServer, AppState  # noqa: E402
 from alice.config import alice_home  # noqa: E402
 from alice.voice import one_model  # noqa: E402
 from tests.conftest import FakeProvider, make_config  # noqa: E402
-from tests.test_one_model import Service, heard, picture, says  # noqa: E402
+from tests.test_one_model import Service, heard, picture  # noqa: E402
 
 VOICE = ROOT / "tests" / "fixtures" / "voice" / "alisveris.wav"
 WORDS = "alışveriş listesini aç"
@@ -64,7 +65,9 @@ def microphone(rate: int, channels: int) -> Path:
     path = HOME / f"mic-{rate}-{channels}.wav"
     with wave.open(str(path), "wb") as w:
         w.setparams((channels, 2, rate, 0, "NONE", ""))
-        w.writeframes(bytes(2 * channels * rate * 3) + out.tobytes() + bytes(2 * channels * rate * 60))
+        noise = random.Random(1)  # noqa: S311 - a room is never quite silent; nothing but zeros is a broken microphone
+        room = array.array("h", [noise.randint(-60, 60) for _ in range(channels * rate)]).tobytes()
+        w.writeframes(room * 3 + out.tobytes() + room * 40)
     return path
 
 
@@ -154,9 +157,11 @@ class Check:
                 self.sound += base64.b64decode(data)
                 if not self.answered and len(self.sound) > 32000 * 7:
                     self.answered = True
-                    ws.say(heard(WORDS), says("Tamam, açtım."))
+                    # a greeting is answered too, and a written answer counts before the service would have spoken it to its end
+                    ws.say(heard(self.words), {"serverContent": {"outputTranscription": {"text": self.reply}}},
+                           {"serverContent": {"generationComplete": True}})
 
-        self.answered = False
+        self.answered, self.words, self.reply = False, WORDS, "Tamam, açtım."
         one_model.ScreenSession._open = lambda s: (setattr(s, "model", "one-model fake"), Service(service))[1]  # type: ignore[method-assign]
         one_model.ScreenSession.grab = staticmethod(picture)  # type: ignore[assignment]
         real = feature_flags.enabled
@@ -209,7 +214,8 @@ class Check:
 
         ImageGrab.grab().save(self.out / f"{name}.png")
 
-    def hear(self, page: Page, name: str, said: bytes) -> None:
+    def hear(self, page: Page, name: str, said: bytes, words: str = WORDS, reply: str = "Tamam, açtım.") -> None:
+        self.words, self.reply = words, reply
         self.sound.clear()
         self.answered = False
         page.run("document.querySelector('#mic').click()")
@@ -225,9 +231,12 @@ class Check:
         until(lambda: len(self.sound) > 32000 * 8, 20, "the sound stopped")
         got = alike(bytes(self.sound), said)
         top = max(loudness(bytes(self.sound)))
-        self.say(f"     {len(self.sound) / 32000:.1f} s arrived, loudest 20 ms {top:.4f}, the page's own settings {page.run('plainMic')}")
+        self.say(f"     {len(self.sound) / 32000:.1f} s arrived, loudest 20 ms {top:.4f}")
+        self.expect(not page.run("plainMic"), f"{name}: the first way of opening the microphone worked")
         self.expect(got["same"] > 0.8 and got["level"] > 0.3, f"{name}: Gemini got the sentence {got}")
-        self.expect(until(lambda: page.run("live.reply"), 10, "no answer in the bar") == "Tamam, açtım.", f"{name}: the answer is in the bar")
+        seen = until(lambda: page.run("(!document.querySelector('#card').hidden && document.querySelector('#reply').innerText.trim()) || ''"), 10,
+                     "no answer in the bar")
+        self.expect(seen == reply, f"{name}: the answer to \"{words}\" is in the bar: {seen}")
         self.shot(f"answer-{name}")
         page.run("document.querySelector('#mic').click()")
         until(lambda: not page.run("live.listening || live.ear"), 5, "the microphone stayed on")
@@ -254,7 +263,10 @@ class Check:
         for rate, channels in ((48000, 2), (44100, 2), (16000, 1)):
             page = self.open(microphone(rate, channels))
             try:
-                self.hear(page, f"{rate}-{channels}", said)
+                if rate == 48000:
+                    self.hear(page, f"{rate}-{channels}", said, "merhaba", "Merhaba, buradayım.")
+                else:
+                    self.hear(page, f"{rate}-{channels}", said)
             finally:
                 self.close()
         for mode in ("guide", "dry_run", "background"):
