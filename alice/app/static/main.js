@@ -104,11 +104,18 @@ function connect() {
     }
     // Events of a chat running in the background aren't drawn into the chat in front; it is only notified.
     if (ev.sid && S.status.session && ev.sid !== S.status.session) return onBackground(ev);
+    // On the web another tab may have opened another chat: what comes without a chat is about that one, not this tab's.
+    if (ALICE_WEB && ev.type === "status" && ev.session !== S.status.session) return otherTab();
+    if (ALICE_WEB && ev.type === "route" && !S.busy) return;
     const h = handlers[ev.type];
     if (h) h(ev);
   };
 }
 
+function otherTab() {
+  clearTimeout(otherTab._t);
+  otherTab._t = setTimeout(refreshStatus, 300);
+}
 function sessionTitle(id) {
   const s = (S.sessions || []).find((x) => x.id === id);
   return s && s.title ? `“${s.title.slice(0, 40)}”` : _("A background chat");
@@ -128,6 +135,11 @@ function onBackground(ev) {
   greet();
   await refreshStatus();
   await loadHistory();
+  if (ALICE_WEB && !list.childElementCount) {  // the tab's chat is empty or deleted: the one that was open last
+    showsChat("");
+    await refreshStatus();
+    await loadHistory();
+  }
   connect();
   if (PREFS.theme !== "system") api("/api/live/theme", { theme: PREFS.theme });  // the bar follows it
   loadSessions();

@@ -14,6 +14,7 @@ SX_DRAW.general = async () => {
         S.status.language = v;
         location.reload();
       }, _("Language"), { lazy: true })));
+  if (ALICE_WEB) look.append(sxLine(_("Your name"), _("What ALICE calls you"), sxWords(v, "ui", "name", _("Your name"), S.status.user || "")));
   // how the computer's window looks and works: the phone has its own Appearance on More
   if (!SX_PHONE) {
     look.append(

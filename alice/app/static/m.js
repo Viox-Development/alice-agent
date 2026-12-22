@@ -27,6 +27,7 @@ const S = {
 
 /* ================================================================== helpers */
 async function api(path, body) {
+  [path, body] = forChat(path, body, S.sid);  // on the web: the chat this page shows (place.js)
   // X-Alice-Client: ALICE is told a message came from the phone (the user is not at the computer).
   const opts = { headers: { "X-Alice-Client": "phone" } };
   if (body !== undefined) {

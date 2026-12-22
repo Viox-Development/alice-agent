@@ -45,6 +45,7 @@ function applyPrefs() {
 applyPrefs();
 
 async function api(path, body) {
+  [path, body] = forChat(path, body);  // on the web: which chat this tab shows (place.js)
   const opts = { headers: { "X-Alice-Token": TOKEN } };
   if (body !== undefined) {
     opts.method = "POST";
@@ -1158,6 +1159,7 @@ async function checkUpdate() {
 function applyStatus(s) {
   Object.assign(S.status, s);
   const st = S.status;
+  if (s.session && !(typeof isCloud === "function" && isCloud())) showsChat(s.session);
   // Session time counts from the chat's first opening (it isn't reset when the page reloads or the app reopens).
   if (s.started) S.started = s.started * 1000;
   if ("team" in s) renderTeam(s.team);
