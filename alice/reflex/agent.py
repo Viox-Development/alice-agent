@@ -563,6 +563,8 @@ class ScreenAgent:
         for n, (act, item) in enumerate(zip(acts, targets)):
             if global_kill_switch.aborted:
                 return self._aborted_result(n, log, "several steps"), [], 0
+            if n and (over := self._ended(n, log, scr)) is not None:
+                return over, [], 0
             if n:
                 now = self._safe_screen(goal)
                 there = chain.find(act, now, self._pointer(self.obs)) if now is not None else None
@@ -585,7 +587,10 @@ class ScreenAgent:
                 if act.kind == "type_text" and item is not None and already_has(item.value, act.text):
                     log.append(f"{n + 1}. not typed: the field already contains '{act.text[:40]}'")
                     continue
-                self.obs.act(act.kind, item, text=act.text, keys=act.keys)
+                with step_confirm.allowed(self.step_ctx is not None):  # _gate has asked about it
+                    self.obs.act(act.kind, item, text=act.text, keys=act.keys)
+            except JobEnded as e:
+                return self._interrupted(e, n, log, scr), [], 0
             except Exception as e:  # noqa: BLE001
                 log.append(f"{n + 1}. {what} -> ERROR {e}")
                 if classify(error=e) is FailureKind.MODE_REFUSED:

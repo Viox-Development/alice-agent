@@ -422,6 +422,29 @@ def stop_nowplaying_watchers():
         yield
 
 
+@pytest.fixture(autouse=True)
+def end_open_calls(monkeypatch):
+    """A call a test leaves open keeps taking the voice floor, and `alice_home()` is by then the next test's (#1648)."""
+    import threading
+
+    from alice.app.call import CallManager
+
+    calls, has_floor = [], CallManager._has_floor
+
+    def remember(self, c):
+        calls.append(c)
+        has_floor(self, c)
+
+    monkeypatch.setattr(CallManager, "_has_floor", remember)
+    yield
+    for c in calls:
+        c.state = "ended"
+        c.stop.set()
+    for t in threading.enumerate() if calls else ():
+        if t.name == "alice-call-floor":
+            t.join(5)
+
+
 def rm_rf(name: str) -> str:
     """A recursive delete command: PowerShell on Windows, bash elsewhere."""
     import sys
