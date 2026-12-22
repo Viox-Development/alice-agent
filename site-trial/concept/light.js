@@ -16,8 +16,8 @@ function sun(h) {
 // The room, in px of the viewport. W, H: the window. q: how far its top leans to the wall. t: how far it is turned from the wall
 function room(w, h) {
   const phone = w < 700, wide = Math.min(w, h * 1.9);
-  return phone ? { W: w * .92, H: h * .6, x: w * .07, y: h * .035, z: h * .1, q: .34, t: .1, k: .3, cols: [.5, .5], rows: [.2, .4, .4], bar: 8, clock: [1, 0], cat: [1, 2] }
-    : { W: wide * .73, H: h * .74, x: (w - wide) / 2 + wide * .13, y: h * .02, z: h * .1, q: .34, t: .16, k: 1, cols: [.31, .38, .31], rows: [.24, .38, .38], bar: Math.max(10, w * .009), clock: [1, 0], cat: [2, 2] };
+  return phone ? { W: w * .92, H: h * .6, x: w * .07, y: h * .055, z: h * .03, q: .34, t: .1, k: .3, cols: [.5, .5], rows: [.2, .4, .4], bar: 8, clock: [1, 0], cat: [1, 2] }
+    : { W: wide * .73, H: h * .78, x: (w - wide) / 2 + wide * .13, y: h * .05, z: h * .03, q: .34, t: .16, k: 1, cols: [.31, .38, .31], rows: [.24, .38, .38], bar: Math.max(10, w * .009), clock: [1, 0], cat: [2, 2] };
 }
 // glass (u right, v down) to wall: x = a u + c v + e, y = b u + d v + f
 function throwOf(h, r) {

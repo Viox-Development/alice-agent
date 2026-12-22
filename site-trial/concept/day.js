@@ -15,11 +15,12 @@
   const sun = Object.assign(document.createElement("div"), { className: "sun" }), copy = page.cloneNode(true), sunPill = sun.cloneNode();
   for (const n of copy.querySelectorAll("[id]")) n.removeAttribute("id");
   for (const i of copy.querySelectorAll("img")) { i.loading = "eager"; i.src = i.getAttribute("src").replace("-dark.", "-light."); i.alt = ""; }
+  for (const s of copy.querySelectorAll("source")) s.srcset = s.srcset.replace("-dark.", "-light.");
   for (const v of copy.querySelectorAll("video")) { const b = document.createElement("div"); b.style.aspectRatio = "900 / 534"; v.replaceWith(b); }
   sun.append(copy); sunPill.classList.add("pill"); sunPill.append(pill.cloneNode(true));
   for (const n of [sun, sunPill]) { n.setAttribute("aria-hidden", "true"); n.inert = true; document.body.append(n); }
   // small print is cut by the window's edge but not by its bars: ink stays ink where a thin shadow crosses it
-  const words = document.createElement("div"), print = copy.cloneNode(true); words.className = "sun words"; for (const i of print.querySelectorAll("img")) i.removeAttribute("src"); words.append(print);
+  const words = document.createElement("div"), print = copy.cloneNode(true); words.className = "sun words"; for (const i of print.querySelectorAll("img, source")) { i.removeAttribute("src"); i.removeAttribute("srcset"); } words.append(print);
   words.setAttribute("aria-hidden", "true"); words.inert = true; document.body.append(words);
   // what the mouse or the keyboard is on shows in the light too
   const all = "a, button", own = [...page.querySelectorAll(all), pill], twin = [...copy.querySelectorAll(all), sunPill.firstChild];
@@ -48,7 +49,8 @@
     const real = h > 21 && h < 25.5 && playing ? h - 24 : h, t = throwOf(real, R), wall = colour(WALL, real);
     root.style.backgroundColor = wall;
     const on = t.up > 0 && H > 0;
-    sun.style.visibility = words.style.visibility = sunPill.style.visibility = on ? "" : "hidden";
+    sun.style.visibility = sunPill.style.visibility = on ? "" : "hidden";
+    words.style.opacity = on && h > 6.6 && h < 19.5 ? 1 : 0;                 // over a wall this dark, black print would be lost in the bars
     if (glass) { glass.style.stroke = wall; glass.firstChild?.setAttribute("transform", glassAt(t)); }
     if (!on) return;
     const o = { hour: real, cat: drawn ? 1 : 0 };
@@ -97,7 +99,7 @@
     }
     await Alice.wait(120); if (mine.off) return;
     hand.click(); endCat(true);
-    const p = catPane(), [x, y] = put(throwOf(last, R).m, p.u + p.w * (W < 700 ? .06 : 1.16), p.v + p.h * (W < 700 ? .08 : .3));
+    const p = catPane(), [x, y] = put(throwOf(last, R).m, p.u + p.w * (W < 700 ? .92 : 1.16), p.v + p.h * (W < 700 ? .06 : .3));
     hand.go(x, y);
   }
   function endCat(stay) { drawn = true; if (drawing) drawing.off = true; glass?.remove(); glass = null; if (!stay && hand) { const h = hand; hand = null; h.stop(); h.hide(); setTimeout(() => h.host.remove(), 250); } if (!playing) paint(last); }
@@ -109,9 +111,9 @@
       const h = i ? +n.dataset.hour : start, t = throwOf(h, R);
       n.style.setProperty("--wall", colour(WALL, h));
       const s = sunHours[i].style; s.setProperty("--lit", lit(h)); s.setProperty("--shade", colour(WALL, h)); s.setProperty("--sx", t.k); s.setProperty("--sy", t.s);
-      if (h < 21) { P += lightPath(t, R, { hour: h, dy: n.offsetTop }); Q += outline(t, R, n.offsetTop); }
+      if (h < 21) { P += lightPath(t, R, { hour: h, dy: n.offsetTop }); if (!t.moon) Q += outline(t, R, n.offsetTop); }
     });
-    sun.style.clipPath = `path(evenodd, "${P}")`; words.style.clipPath = `path("${Q}")`; words.style.visibility = ""; sun.style.visibility = ""; root.style.backgroundColor = "";
+    sun.style.clipPath = `path(evenodd, "${P}")`; words.style.clipPath = `path("${Q}")`; words.style.opacity = 1; sun.style.visibility = ""; root.style.backgroundColor = "";
   }
 
   let wired = false;
