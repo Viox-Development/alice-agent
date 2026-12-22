@@ -10,7 +10,7 @@ import random
 import re
 from typing import TYPE_CHECKING, Any, Iterator
 
-from evals.screen.cases import Case, alike, click, drag, job, keys, scroll, shape, wait, write
+from evals.screen.cases import Case, alike, click, drag, job, keys, scroll, shape, sketch, svg, wait, write
 
 if TYPE_CHECKING:
     from evals.screen.desk import Desk, Screen
@@ -205,8 +205,9 @@ def draw_a_thing(r: random.Random) -> Case:
     def drawn(s: Screen) -> bool:
         pts = [p for ln in s.state["lines"] for p in ln["points"]]
         return len(s.state["lines"]) >= 3 and max(p[0] for p in pts) - min(p[0] for p in pts) > 0.2 and max(p[1] for p in pts) - min(p[1] for p in pts) > 0.2
+    inks = {"#ff0000": "pen:red", "#0000ff": "pen:blue", "#000000": "pen:black"}
     return Case(f"Buraya bir {thing} çiz", [("window", "easel", {})], done=drawn, right=("canvas", "pen:*"), eyes=True,
-                plan=lambda s: iter([[drag(*[("canvas", x, y) for x, y in p], seconds=0.8) for p in shape(r, 4)]]))
+                plan=lambda s: iter([[sketch(svg(shape(r, 3), list(inks)), (("canvas", 0.1, 0.05), ("canvas", 0.9, 0.95)), inks)]]))
 
 
 # ------------------------------------------------------------------ games

@@ -222,7 +222,7 @@ def text(d: dict[str, Any]) -> None:
 
 
 def easel(d: dict[str, Any]) -> None:
-    """A drawing program: a sheet, three pens and nothing else."""
+    """A drawing program: a sheet, three pens and undo."""
     k = Kit("Çizim", "900x640+100+40")
     pens = tk.Frame(k.root)
     pens.pack(pady=6)
@@ -242,13 +242,19 @@ def easel(d: dict[str, Any]) -> None:
 
     def drag(e: Any) -> None:
         if line:
-            c.create_line(line[-1][0] * w, line[-1][1] * h, e.x, e.y, width=3, fill=k.state["ink"])
+            c.create_line(line[-1][0] * w, line[-1][1] * h, e.x, e.y, width=3, fill=k.state["ink"], tags=f"n{len(k.state['lines'])}")
             line.append((e.x / w, e.y / h))
 
     def up(_e: Any) -> None:
         if line:
             k.set(lines=[*k.state["lines"], {"colour": k.state["ink"], "points": [list(p) for p in line]}])
         line.clear()
+
+    def undo(_e: Any) -> None:
+        if k.state["lines"]:
+            c.delete(f"n{len(k.state['lines']) - 1}")
+            k.set(lines=k.state["lines"][:-1])
+    k.root.bind("<Control-z>", undo)
     c.bind("<ButtonPress-1>", down)
     c.bind("<B1-Motion>", drag)
     c.bind("<ButtonRelease-1>", up)
