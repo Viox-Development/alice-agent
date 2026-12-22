@@ -35,6 +35,66 @@ def _connect_calendar() -> str:
     return _("Connections → Services → Google (command: alice connect google_calendar)")
 
 
+def key_refused(key: str) -> bool:
+    """Does Google refuse this Gemini key? Asking for the list of models costs nothing. Raises httpx.HTTPError offline."""
+    import httpx
+
+    return httpx.get("https://generativelanguage.googleapis.com/v1beta/models", params={"pageSize": 1}, timeout=15,
+                     headers={"x-goog-api-key": key}).status_code in (400, 401, 403)
+
+
+def check_live(cfg, network: bool = True) -> Check:
+    """What the live voice needs here: a key Google takes, the websockets package, a microphone. A refused key was
+    "Cloud voice: ready" everywhere, as only its presence was looked at."""
+    import importlib.util
+
+    from alice.voice import live_models, one_model
+    from alice.voice.audio import mic_available
+
+    name, wanted = _("Live voice"), one_model.enabled(cfg)
+    if not wanted and str((cfg.data.get("voice") or {}).get("mode", "live")) != "live":
+        return Check(name, "off", _("off ([voice] mode)"))
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not key:
+        return Check(name, "fail" if wanted else "off", _("no GEMINI_API_KEY, so Gemini Live can't be used"),
+                     _("add GEMINI_API_KEY"))
+    if importlib.util.find_spec("websockets") is None:
+        return Check(name, "fail", _("the websockets package is missing"), "pip install 'alice-harness[voice]'")
+    from alice.config import read_env
+
+    saved = read_env().get("GEMINI_API_KEY", "")
+    if saved and saved != key:  # a variable of the system comes before ~/.alice/.env
+        return Check(name, "warn", _("another GEMINI_API_KEY is set in the system's environment variables, and it is used "
+                                     "in place of the one saved in Settings"), _("remove that variable and restart ALICE"))
+    model = live_models.models(cfg)[0]
+    if network:
+        import httpx
+
+        try:
+            refused = key_refused(key)
+        except httpx.HTTPError as e:
+            return Check(name, "warn", _("Google can't be reached: {error}", error=str(e)[:120]))
+        if refused:
+            return Check(name, "fail", _("Google refuses the Gemini key"), _("paste a new one in Settings, Keys"))
+    if live_models.unpaid(cfg):
+        return Check(name, "warn", _("the Gemini balance or spend cap is used up"), "aistudio.google.com/billing")
+    if not mic_available():
+        return Check(name, "warn", _("no microphone found"), _("plug one in or allow it in the system's privacy settings"))
+    return Check(name, "ok", _("{model}: the key works", model=model) if network else _("key present (not tested)"))
+
+
+def check_keys() -> Check:
+    """Is every key saved in Settings the one in use? A refused provider with a good key on the page had no explanation."""
+    from alice.config import overridden_keys, read_env
+
+    name, other = _("Keys"), overridden_keys()
+    if other:
+        return Check(name, "warn", _("set in the system's environment variables too, and used in place of the ones saved in "
+                                     "Settings: {keys}", keys=", ".join(other)), _("remove those variables and restart ALICE"))
+    saved = len(read_env())
+    return Check(name, "ok" if saved else "off", _("{n} saved in Settings, all in use", n=saved) if saved else _("none saved"))
+
+
 def check_grounding(cfg, network: bool = True) -> Check:
     name = _("Google search")
     if not cfg.agent.get("search_grounding", True):
@@ -260,6 +320,8 @@ def run_all(cfg, cwd=None, network: bool = True) -> list[Check]:
         _safe(_("Screen reading (OCR)"), lambda: check_ocr(cfg)),
         _safe(_("Computer use"), lambda: check_computer_use(cfg)),
         _safe(_("Update health"), lambda: check_update_health(cfg)),
+        _safe(_("Live voice"), lambda: check_live(cfg, network)),
+        _safe(_("Keys"), check_keys),
     ]
 
 

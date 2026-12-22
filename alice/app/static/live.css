@@ -14,13 +14,26 @@ button { font: inherit; }
 #live { position: fixed; inset: 0; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-end;
   gap: var(--at-s-2); padding: var(--at-s-2); }
 
-/* raised paper over the desktop: a little of what is behind shows through where the window is transparent */
-.lv-glass { background: color-mix(in srgb, var(--at-raised) 92%, transparent); border: 1px solid var(--at-line);
-  box-shadow: var(--at-shadow); -webkit-backdrop-filter: blur(24px) saturate(1.5); backdrop-filter: blur(24px) saturate(1.5); }
+/* One surface: the bar, and what opens out of it. One edge, one shadow, round only outside. Every distance in here is one of
+   four: 4 inside a control, 8 between things of a row, 12 between a row's parts, 16 to the edge. What stands at the left of a
+   line has its middle under ALICE's picture (28 from the edge) and every text after one starts at 54. */
+.lv-shell { --lv-r: 28px; --lv-at: 14px; flex: 0 1 auto; min-height: 0; box-sizing: border-box; display: flex; flex-direction: column;
+  overflow: hidden; border-radius: var(--lv-r); background: var(--at-raised);
+  box-shadow: 0 0 0 1px var(--at-line), var(--at-shadow-near); }  /* no further than the window's own 8 px */
+/* what is open, above the bar; below it where the bar is so high on the screen that there is more room (live.js data-down) */
+.lv-top { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; }
+#live[data-down=true] { justify-content: flex-start; }
+#live[data-down=true] .lv-shell { flex-direction: column-reverse; }
+#live[data-down=true] .lv-top { justify-content: flex-start; }
+.lv-top.is-moving > * { flex-shrink: 0; }  /* it slides out of the bar whole, it is not squeezed */
+#top:has(> .lv-menu:not([hidden])) > .lv-card { display: none; }
 
 /* ================================================================== the bar */
 .lv-bar { position: relative; flex: none; display: flex; align-items: center; gap: var(--at-s-2); height: 56px;
-  box-sizing: border-box; padding: 0 var(--at-s-2) 0 10px; border-radius: var(--at-r-full); }
+  box-sizing: border-box; padding: 0 10px; }
+/* a hairline between the bar and what is open, not a gap */
+.lv-shell[data-open=true] > .lv-bar::before { content: ""; position: absolute; inset: 0 0 auto; height: 1px; background: var(--at-line); }
+#live[data-down=true] .lv-shell[data-open=true] > .lv-bar::before { inset: auto 0 0; }
 
 /* ALICE herself: her picture in a ring of the mode's tint. While she listens the ring follows the voice's level
    (--lv-level, 0..1, set from the microphone); while she works it turns solid. */
@@ -37,8 +50,8 @@ button { font: inherit; }
 #live[data-phase=asking][data-ask=step] .lv-orb::before { box-shadow: 0 0 0 2.5px var(--k); }  /* a step: the mode's tint */
 
 /* the field, with what ALICE is doing on a small line above it */
-.lv-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 1px; }
-.lv-status { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--at-fs-tiny);
+.lv-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+.lv-status { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--at-fs-tiny); line-height: 16px;
   font-weight: 500; color: color-mix(in srgb, var(--k) 70%, var(--at-text)); }
 .lv-status[hidden] { display: none; }
 /* the shimmer: only while ALICE thinks or acts, the one moving part */
@@ -46,88 +59,96 @@ button { font: inherit; }
   background: linear-gradient(100deg, color-mix(in srgb, var(--k) 70%, var(--at-text)) 35%, var(--at-text-2) 50%,
     color-mix(in srgb, var(--k) 70%, var(--at-text)) 65%) 0 0 / 220% 100%;
   -webkit-background-clip: text; background-clip: text; color: transparent; animation: at-shine var(--at-shimmer) linear infinite; }
-.lv-input { width: 100%; min-width: 0; height: 24px; padding: 0; border: 0; outline: 0; background: none; color: var(--at-text);
+.lv-input { width: 100%; min-width: 0; height: 20px; padding: 0; border: 0; outline: 0; background: none; color: var(--at-text);
   font: inherit; font-size: var(--at-fs-row); user-select: text; }
 .lv-input::placeholder { color: var(--at-text-2); }
 
 /* the mode: a chip of its tint that opens the menu */
-.lv-mode { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 8px 0 9px; border: 0;
+.lv-mode { display: inline-flex; align-items: center; gap: var(--at-s-1); height: 32px; padding: 0 var(--at-s-2); border: 0;
   border-radius: var(--at-r-full); flex: none; cursor: pointer; white-space: nowrap;
   background: color-mix(in srgb, var(--k) 16%, transparent); color: color-mix(in srgb, var(--k) 78%, var(--at-text));
   font-size: var(--at-fs-small); font-weight: 500; transition: background-color var(--at-fast) ease; }
 .lv-mode:hover, .lv-mode[aria-expanded=true] { background: color-mix(in srgb, var(--k) 26%, transparent); }
-.lv-mode > .at-i { width: 15px; height: 15px; }
-.lv-mode > .lv-chev { width: 13px; height: 13px; opacity: .7; transition: transform var(--at-fast) var(--at-ease); }
-.lv-mode[aria-expanded=true] > .lv-chev { transform: rotate(180deg); }  /* the menu opens upwards */
+.lv-mode > .at-i { width: 16px; height: 16px; }
+.lv-mode > .lv-chev { width: 14px; height: 14px; opacity: .7; transition: transform var(--at-fast) var(--at-ease); }
+.lv-mode[aria-expanded=true] > .lv-chev, #live[data-down=true] .lv-chev { transform: rotate(180deg); }  /* where the menu opens */
+#live[data-down=true] .lv-mode[aria-expanded=true] > .lv-chev { transform: none; }
 
 /* the microphone is on: filled red for as long as it is, whatever else the bar shows */
 #mic[aria-pressed=true], #mic[aria-pressed=true]:hover { background: var(--at-red); color: var(--at-on-primary); }
 /* the microphone stays open (#1590): a steady ring, also while ALICE works */
 #mic[data-open=true] { box-shadow: 0 0 0 2px color-mix(in srgb, var(--at-red) 45%, transparent); }
-.lv-stop { flex: none; }
+.lv-stop { flex: none; margin-inline-end: 2px; }  /* as far from the round end as from the top */
+.lv-bar > .at-ib + .at-ib { margin-inline-start: calc(-1 * var(--at-s-1)); }  /* round buttons carry air of their own */
+.lv-shell .at-btn.is-sm { height: 32px; padding: 0 var(--at-s-3); }
 .lv-stop > .at-i { width: 13px; height: 13px; fill: currentColor; stroke: none; }
-.lv-ib-sm { width: 28px; height: 28px; }
+.lv-ib-sm { width: 32px; height: 32px; }
 .lv-ib-sm > .at-i { width: 16px; height: 16px; }
 .at-ib { color: var(--at-text-2); }
 .at-ib:hover { color: var(--at-text); }
 
-/* ================================================================== the card above the bar */
-.lv-card { flex: 0 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--at-s-3);
-  padding: 12px 14px 14px; border-radius: var(--at-r-xl); user-select: text; scrollbar-width: thin; }
+/* ================================================================== the card */
+.lv-card { position: relative; flex: 0 1 auto; min-height: 0; overflow-y: auto; box-sizing: border-box; display: flex; flex-direction: column;
+  gap: var(--at-s-2); padding: var(--at-s-2) var(--at-s-4) var(--at-s-4); user-select: text; }
 .lv-card[hidden], .lv-menu[hidden] { display: none; }
-.lv-card:not([hidden]) { animation: at-sheet var(--at-base) var(--at-ease) both; }
-.lv-card-head { display: flex; align-items: center; gap: var(--at-s-2); min-height: 28px; margin-bottom: -4px; }
-/* an answer, or a line of state, needs no title: only the way to put it away, in its corner */
-.lv-card[data-plain=true] { padding: 14px 44px 14px 16px; position: relative; }
-.lv-card[data-plain=true] > .lv-card-head { position: absolute; top: 10px; right: 10px; margin: 0; }
+/* its title, and the way to put it away: always in the same place, right above the bar's last button */
+.lv-card-head { display: flex; align-items: center; min-height: 32px; padding-inline-end: 36px; }
+#cardHide { position: absolute; top: var(--at-s-2); right: var(--at-s-3); }
+/* an answer, or a line of state, needs no title */
+.lv-card[data-plain=true] { padding: 14px 52px 14px var(--at-s-4); }
+.lv-card[data-plain=true] > .lv-card-head { display: contents; }
 .lv-card[data-plain=true] .lv-card-t { display: none; }
 .lv-card-t { flex: 1; min-width: 0; font-size: var(--at-fs-small); font-weight: 500; color: var(--at-text-2);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* something that waits for the user, or that is wrong, colours the card itself: no box in the box */
+.lv-card:has(> :is(.lv-ask, #micNote):not([hidden])) { --k: var(--at-tint-orange); background: color-mix(in srgb, var(--k) 10%, transparent); }
+#live[data-ask=step] .lv-card:has(> .lv-ask:not([hidden])) { --k: inherit; }  /* a step: the mode's tint */
+.lv-card:has(> #taken:not([hidden])) { --k: var(--at-tint-green); background: color-mix(in srgb, var(--k) 10%, transparent); }
 
 /* the user's own commands (#1562): the name in mono, what it does, and the phrases to say for it as chips */
 .lv-cmds[hidden] { display: none; }
-.lv-cmds-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.lv-cmd { display: flex; flex-direction: column; gap: 4px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--at-r-md);
+.lv-cmds-list { list-style: none; margin: 0 calc(-1 * var(--at-s-2)); padding: 0; display: flex; flex-direction: column; }
+.lv-cmd { display: flex; flex-direction: column; gap: var(--at-s-1); width: 100%; padding: var(--at-s-2); border: 0; border-radius: var(--at-r-md);
   background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .lv-cmd:hover { background: var(--at-ghost); }
 .lv-cmd-top { display: flex; align-items: baseline; gap: var(--at-s-2); min-width: 0; }
 .lv-cmd-n { flex: none; font-family: var(--at-font-mono); font-size: var(--at-fs-small); }
 .lv-cmd-d { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--at-fs-small);
   color: var(--at-text-2); }
-.lv-cmd-p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.lv-cmd-p > small { font-size: var(--at-fs-tiny); color: var(--at-text-2); margin-inline-end: 2px; }
+.lv-cmd-p { display: flex; flex-wrap: wrap; align-items: center; gap: var(--at-s-1); }
+.lv-cmd-p > small { font-size: var(--at-fs-tiny); color: var(--at-text-2); margin-inline-end: var(--at-s-1); }
 
 /* what is attached (#1558, #1588): a thumbnail, or a sign for text; what it is, and a way to take it back */
 .lv-att[hidden] { display: none; }
-.lv-att { display: flex; align-items: center; gap: var(--at-s-3); padding: 8px; border-radius: var(--at-r-lg);
-  background: var(--at-ghost); }
+.lv-att { display: flex; align-items: center; gap: var(--lv-at); }
 .lv-att-img[hidden], .lv-att > .at-ic[hidden], .lv-att > .at-btn[hidden] { display: none; }
-.lv-att > .at-ic { --k: var(--at-tint-gray); margin-inline-start: 4px; }
+.lv-att > .at-ic { --k: var(--at-tint-gray); margin-inline: -3px; }
 .lv-att > .at-btn { flex: none; }
+#attDrop { margin-inline-end: calc(-1 * var(--at-s-1)); }  /* under the card's own arrow */
 .lv-att-img { width: 72px; height: 48px; flex: none; object-fit: cover; object-position: top left; border-radius: var(--at-r-sm);
   box-shadow: inset 0 0 0 1px var(--at-line); background: var(--at-surface); }
-.lv-att-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.lv-att-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .lv-att-t > b { font-weight: 500; font-size: var(--at-fs-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lv-att-t > small { font-size: var(--at-fs-tiny); color: var(--at-text-2); }
 
 /* what Live sends and keeps (#1559): two short lists of icon rows, a line on what is never saved, the OS permissions
    with a chip each, and Got it */
 .lv-priv[hidden] { display: none; }
-.lv-priv { display: flex; flex-direction: column; gap: 6px; }
-.lv-priv-list, .lv-priv-perms { display: flex; flex-direction: column; gap: 4px; }
+.lv-priv { display: flex; flex-direction: column; gap: var(--at-s-2); }
+.lv-priv-list, .lv-priv-perms { display: flex; flex-direction: column; gap: var(--at-s-1); }
 /* what stays on this computer: two columns of short items, so the panel fits the bar's window without scrolling */
-.lv-priv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px var(--at-s-3); }
+.lv-priv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--at-s-1) var(--at-s-3); }
 .lv-priv-l > .at-ic { width: 24px; height: 24px; border-radius: 7px; }
 .lv-priv-l > .at-ic > .at-i { width: 14px; height: 14px; }
 .lv-priv-perms:empty { display: none; }
-.lv-priv-h { margin: 4px 0 0; font-size: var(--at-fs-tiny); font-weight: 600; letter-spacing: .02em;
+.lv-priv-h { margin: var(--at-s-2) 0 0; font-size: var(--at-fs-tiny); font-weight: 600; letter-spacing: .02em;
   text-transform: uppercase; color: var(--at-text-2); }
-.lv-priv-l { display: flex; align-items: flex-start; gap: var(--at-s-3); }
+.lv-priv-l { display: flex; align-items: flex-start; gap: var(--lv-at); }
 .lv-priv-l > .at-ic { --k: var(--at-tint-gray); }
-.lv-priv-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.lv-priv-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .lv-priv-t > b { font-weight: 500; font-size: var(--at-fs-small); }
 .lv-priv-t > small { font-size: var(--at-fs-tiny); line-height: 1.4; color: var(--at-text-2); overflow-wrap: anywhere; }
-.lv-priv-foot { margin: 2px 0 0; padding: 8px 10px; border-radius: var(--at-r-md); background: var(--at-ghost);
+.lv-priv-foot { margin: var(--at-s-1) 0;
   font-size: var(--at-fs-tiny); line-height: 1.4; color: var(--at-text-2); }
 .lv-perm { display: flex; align-items: center; gap: var(--at-s-3); }
 .lv-perm > .at-chip { flex: none; }
@@ -137,17 +158,16 @@ button { font: inherit; }
 
 /* a line of state: a tinted icon tile, a title and a grey line under it */
 .lv-note[hidden] { display: none; }
-.lv-note { display: flex; align-items: flex-start; gap: var(--at-s-3); padding: 10px 12px; border-radius: var(--at-r-lg);
-  background: color-mix(in srgb, var(--k) 10%, transparent); }
+.lv-note { display: flex; align-items: flex-start; gap: var(--lv-at); }
+.lv-note > .at-ic { width: 28px; height: 28px; margin: 0 -2px; }
+.lv-note > .at-ic > .at-i { width: 16px; height: 16px; }
 .lv-note-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .lv-note-t > b { font-weight: 500; font-size: var(--at-fs-body); }
 .lv-note-t > small { font-size: var(--at-fs-small); color: var(--at-text-2); }
 
 /* the question ALICE waits on: the countdown ring, what she is about to do, Cancel and Confirm */
-.lv-ask { display: flex; align-items: center; gap: var(--at-s-3); padding: 10px 10px 10px 12px; border-radius: var(--at-r-lg);
-  background: color-mix(in srgb, var(--k) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k) 30%, transparent); }
-.lv-ask:not([hidden]) { animation: at-pop var(--at-base) var(--at-spring) both; }
-.lv-ring { position: relative; width: 36px; height: 36px; flex: none; display: grid; place-items: center; }
+.lv-ask { display: flex; align-items: center; gap: var(--lv-at); }
+.lv-ring { position: relative; width: 36px; height: 36px; margin: 0 -6px; flex: none; display: grid; place-items: center; }
 .lv-ring > svg { position: absolute; inset: 0; transform: rotate(-90deg); }
 .lv-ring circle { fill: none; stroke-width: 3; }
 .lv-ring-bg { stroke: color-mix(in srgb, var(--k) 22%, transparent); }
@@ -155,21 +175,21 @@ button { font: inherit; }
   transition: stroke-dashoffset 1s linear; }  /* one second: the countdown's own tick, not a motion */
 .lv-ring > b { position: relative; font-size: var(--at-fs-tiny); font-weight: 600; font-variant-numeric: tabular-nums;
   color: color-mix(in srgb, var(--k) 80%, var(--at-text)); }
-.lv-ask-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.lv-ask-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .lv-ask-t > small { font-size: var(--at-fs-tiny); color: var(--at-text-2); }
 .lv-ask-t > b { font-weight: 500; font-size: var(--at-fs-body); overflow-wrap: anywhere; }
-.lv-ask-b { display: flex; gap: 6px; flex: none; }
+.lv-ask-b { display: flex; gap: var(--at-s-2); flex: none; }
 
-.lv-choice { display: flex; flex-direction: column; gap: var(--at-s-2); padding: 10px 12px; border-radius: var(--at-r-lg); background: var(--at-ghost); }
+.lv-choice { display: flex; flex-direction: column; gap: var(--at-s-3); }
 .lv-choice-t { margin: 0; font-size: var(--at-fs-body); overflow-wrap: anywhere; }
-.lv-choice-b { display: flex; flex-wrap: wrap; gap: 6px; }
+.lv-choice-b { display: flex; flex-wrap: wrap; gap: var(--at-s-2); }
 
 /* the steps: done ones ticked, the one ALICE is on in her tint, the planned ones (Preview) numbered and grey */
-.lv-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.lv-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .lv-steps:empty { display: none; }
-.lv-step { display: flex; align-items: center; gap: 10px; min-height: 30px; font-size: var(--at-fs-body); color: var(--at-text-2);
+.lv-step { display: flex; align-items: center; gap: var(--lv-at); min-height: 32px; font-size: var(--at-fs-body); color: var(--at-text-2);
   animation: at-rise var(--at-slow) var(--at-ease) both; }
-.lv-step-n { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--at-ghost);
+.lv-step-n { width: 24px; height: 24px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--at-ghost);
   font-size: var(--at-fs-tiny); font-weight: 500; font-variant-numeric: tabular-nums; color: var(--at-text-2); }
 .lv-step-n > .at-i { width: 13px; height: 13px; stroke-width: 2.4; }
 .lv-step-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -185,48 +205,63 @@ button { font: inherit; }
 .lv-reply { font-size: var(--at-fs-body); line-height: 1.5; overflow-wrap: anywhere; }
 .lv-reply > :first-child { margin-top: 0; }
 .lv-reply > :last-child { margin-bottom: 0; }
-.lv-reply p { margin: 0 0 6px; }
-.lv-reply :is(ul, ol) { margin: 0 0 6px; padding-left: 20px; list-style: disc; }
+.lv-reply p { margin: 0 0 var(--at-s-2); }
+.lv-reply :is(ul, ol) { margin: 0 0 var(--at-s-2); padding-left: 20px; list-style: disc; }
 .lv-reply ol { list-style: decimal; }
-.lv-reply code { font-family: var(--at-font-mono); font-size: .92em; padding: 1px 4px; border-radius: 5px; background: var(--at-ghost); }
-.lv-reply pre { margin: 6px 0; padding: 8px 10px; border-radius: var(--at-r-xs); background: var(--at-ghost); overflow-x: auto; }
+.lv-reply code { font-family: var(--at-font-mono); font-size: .92em; padding: 1px var(--at-s-1); border-radius: 5px; background: var(--at-ghost); }
+.lv-reply pre { margin: var(--at-s-2) 0; padding: var(--at-s-2) var(--at-s-3); border-radius: var(--at-r-xs); background: var(--at-ghost); overflow-x: auto; }
 .lv-reply pre code { padding: 0; background: none; }
 .lv-reply.is-err { color: var(--at-red); }
 
-.lv-plan { display: flex; justify-content: flex-end; gap: 6px; padding-top: 2px; }
+.lv-plan { display: flex; justify-content: flex-end; gap: var(--at-s-2); }
 .lv-plan .at-i { width: 13px; height: 13px; fill: currentColor; stroke: none; }
 
-/* ================================================================== the mode menu, over the card's place */
-.lv-menu { position: absolute; right: var(--at-s-2); bottom: calc(56px + var(--at-s-2) * 2);
-  width: 470px; /* each line of it stays one line, so all of it fits on a small screen */ padding: 6px; box-sizing: border-box;
-  max-height: calc(100vh - 56px - var(--at-s-2) * 3); overflow-y: auto; /* a window that could not grow: it scrolls */
-  border-radius: var(--at-r-xl); display: flex; flex-direction: column; gap: 2px; transform-origin: bottom right;
-  animation: at-menu var(--at-fast) var(--at-ease) both; }
-.lv-opt { display: flex; align-items: center; gap: var(--at-s-3); width: 100%; padding: 6px 10px; border: 0; border-radius: var(--at-r-md);
-  background: none; color: var(--at-text); text-align: start; cursor: pointer; transition: background-color var(--at-fast) ease; }
+/* ================================================================== the menu, in the card's place and as wide as the bar */
+.lv-menu { flex: 0 1 auto; min-height: 0; box-sizing: border-box; padding: var(--at-s-2); overflow-y: auto;
+  display: flex; flex-direction: column; }
+.lv-opt { flex: none; box-sizing: border-box; display: flex; align-items: center; gap: var(--lv-at); width: 100%; min-height: 48px;
+  padding: 0 var(--at-s-2); border: 0; border-radius: calc(var(--lv-r) - var(--at-s-2)); background: none; color: var(--at-text);
+  text-align: start; cursor: pointer; transition: background-color var(--at-fast) ease; }
 .lv-opt:hover { background: var(--at-ghost); }
 .lv-opt[aria-checked=true] { background: color-mix(in srgb, var(--k) 10%, transparent); }
 .lv-opt:disabled { cursor: default; }
 .lv-opt:disabled .lv-opt-t > b, .lv-opt:disabled .at-ic { opacity: .5; }
-.lv-opt-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.lv-opt-t > b { font-weight: 500; font-size: var(--at-fs-body); }
-.lv-opt-t > small { font-size: var(--at-fs-tiny); line-height: 1.35; color: var(--at-text-2); }
+.lv-opt > .at-ic { width: 28px; height: 28px; margin: 0 -2px; }
+.lv-opt > .at-ic > .at-i { width: 16px; height: 16px; }
+.lv-opt-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.lv-opt-t > b { font-weight: 500; font-size: var(--at-fs-body); line-height: 20px; }
+.lv-opt-t > small { font-size: var(--at-fs-tiny); line-height: 16px; color: var(--at-text-2); }
 /* one line: what else can be done from here, with its keys */
-.lv-opt.is-line { padding: 5px 10px; }
+.lv-opt.is-line { min-height: 36px; }
 .lv-opt.is-line > b { flex: 1; min-width: 0; font-weight: 400; font-size: var(--at-fs-body); }
-.lv-opt.is-line > .at-ic { --k: var(--at-tint-gray); width: 26px; height: 26px; border-radius: 8px; }
-.lv-opt.is-line > .at-ic > .at-i { width: 14px; height: 14px; }
+.lv-opt.is-line > .at-ic { --k: var(--at-tint-gray); }
 .lv-opt.is-line > kbd { flex: none; font: inherit; font-size: var(--at-fs-tiny); color: var(--at-text-2); }
 /* a switch under the modes (#1560, #1590) */
-.lv-menu-hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--at-line); }
+.lv-menu-hr { flex: none; box-sizing: border-box; height: 1px; margin: var(--at-s-2); border: 0; background: var(--at-line); }
 .lv-opt-sw { cursor: default; }
 .lv-opt-sw:hover { background: transparent; }
 .lv-opt-sw > .at-ic { --k: var(--at-tint-gray); }
 .lv-opt-k { width: 16px; height: 16px; flex: none; color: color-mix(in srgb, var(--k) 80%, var(--at-text)); visibility: hidden; }
 .lv-opt[aria-checked=true] .lv-opt-k { visibility: visible; }
 
+/* a window that could not grow scrolls: the thumb stands in the edge's own space, so nothing moves sideways, keeps off the round
+   corners, and what goes on below fades out instead of being cut */
+#top > * { scrollbar-width: auto; scrollbar-color: auto; }
+.lv-top ::-webkit-scrollbar { width: var(--at-s-2); }
+.lv-top ::-webkit-scrollbar-track { margin-block: 20px var(--at-s-1); }
+[data-down=true] .lv-top ::-webkit-scrollbar-track { margin-block: var(--at-s-1) 20px; }
+.lv-top ::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: var(--at-s-1); background: var(--at-text-2) padding-box; }
+@supports (scrollbar-gutter: stable) {
+  .lv-top > .lv-card, .lv-top > .lv-menu { scrollbar-gutter: stable; }
+  .lv-menu { padding-inline-end: 0; }
+  .lv-card { padding-inline-end: var(--at-s-2); }
+  .lv-card[data-plain=true] { padding-inline-end: calc(52px - var(--at-s-2)); }
+  #cardHide { right: var(--at-s-1); }
+}
+.lv-top[data-more=true] > * { mask-image: linear-gradient(black calc(100% - 28px), transparent); }
+
 @media (prefers-reduced-motion: reduce) {
   #live .lv-status { animation: none !important; background: none; color: color-mix(in srgb, var(--k) 70%, var(--at-text)); }
-  .lv-card, .lv-ask, .lv-step, .lv-menu { animation: none !important; }
+  .lv-step { animation: none !important; }
   .lv-ring-fg, .lv-orb::before, .lv-mode > .lv-chev { transition: none; }
 }

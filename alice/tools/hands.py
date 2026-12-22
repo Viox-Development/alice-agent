@@ -12,6 +12,7 @@ says how many were done.
 
 from __future__ import annotations
 
+import re
 import sys
 import time
 from dataclasses import dataclass, field, replace
@@ -27,13 +28,15 @@ FRAME = 0.012  # s between two moves of a line
 DRAG = 0.35  # s for a drag that names no time
 GRIP = 0.05  # s the button is down before a drag moves, and before it lets go: drag and drop needs to notice both
 GAP = 0.03  # s between two inputs of a step that names no time
-CHUNK = 24  # characters typed at a time: between two the user can stop her
+CHUNK = 40  # characters typed at a time: between two the user can stop her
+PACE = 0.003  # s after each of them (Windows)
 SETTLE = 0.6  # s at most for the screen to come to rest after the last step
 WATCH_EVERY = 0.07  # s between two pictures while watching
 WATCH_MAX = 9  # pictures on one sheet
 DRIFT = 8.0  # px the pointer may be away from where she put it before it counts as the user's hand
 REACH = 110  # px each way round a followed thing in which it is looked for in the next picture
 WATCHED = "changes while watching"  # in the result of a call that has pictures of what it watched
+ROUGHLY = 80  # 0-255: the same for the colour as the model names it
 ALIKE = 48  # 0-255: a pixel whose channels are all this close to the followed colour belongs to it
 
 CLICKS = {"click": ("left", 1), "double_click": ("left", 2), "right_click": ("right", 1)}
@@ -52,6 +55,7 @@ class Step:
     button: str = "left"
     times: int = 1
     every: float = 0.0
+    colour: tuple[int, int, int] | None = None  # of the thing to follow
     said: int = 0  # points as the model gave them, before a curve was laid through
 
     def describe(self) -> str:
@@ -122,6 +126,11 @@ def read_step(raw: Any, n: int, screen: Region) -> Step:
     if button not in ("left", "right", "middle"):
         raise ToolError(f"step {n}: button is left, right or middle")
     step.button = button
+    if raw.get("colour"):
+        rgb = re.fullmatch(r"#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})", str(raw["colour"]).strip().lower())
+        if rgb is None:
+            raise ToolError(f"step {n}: colour is written #rrggbb, e.g. #e02020")
+        step.colour = (int(rgb[1], 16), int(rgb[2], 16), int(rgb[3], 16))
     step.times = int(_number(raw.get("times") or 1, "times", 1, MAX_TIMES))
     step.every = _number(raw.get("every") or 0, "every", 0.0, 10.0)
     if step.times * max(1, len(step.points) if do in CLICKS else len(step.keys)) > MAX_TIMES:
@@ -386,7 +395,7 @@ def type_out(text: str) -> None:
     for n, line in enumerate(text.replace("\r\n", "\n").split("\n")):
         if n:
             press_keys("enter")
-        if line and not (all(ord(c) < 0x10000 for c in line) and send_unicode(line)):
+        if line and not (all(ord(c) < 0x10000 for c in line) and send_unicode(line, PACE)):
             type_text(line, interval=0.0)
 
 
@@ -479,15 +488,49 @@ def _blob(img: Any, colour: tuple[int, ...], x: int, y: int) -> tuple[int, int, 
     return (round(sum(i % w for i in found) / len(found) * k), round(sum(i // w for i in found) / len(found) * k), len(found))
 
 
-def follow(ctx: ToolContext, pg: Any, screen: Region, x: int, y: int, seconds: float, slack: float) -> str:
+def _has_gone_to(ctx: ToolContext, screen: Region, x: int, y: int,
+                 colour: tuple[int, ...]) -> tuple[int, int, tuple[int, ...]] | None:
+    """Where the thing of this colour is now, and its colour as the screen has it. The point is from the picture the model saw, a second or two old, and
+    what is worth following has left it since: the nearest spot in roughly that colour that moves, else one that doesn't."""
+    from PIL import Image
+
+    from alice.reflex.close_up import capture
+
+    k = 4
+
+    def look() -> tuple[bytes, int, int]:
+        img = capture(screen)
+        small = img.resize((max(1, img.width // k), max(1, img.height // k)), Image.Resampling.NEAREST).convert("RGB")
+        return small.tobytes(), *small.size
+
+    before, w, h = look()
+    _rest(ctx, time.monotonic() + 0.1)
+    now, *_size = look()
+    r, g, b = colour
+    alike = [i for i in range(w * h) if abs(now[3 * i] - r) <= ROUGHLY and abs(now[3 * i + 1] - g) <= ROUGHLY
+             and abs(now[3 * i + 2] - b) <= ROUGHLY]
+    moving = [i for i in alike if max(abs(now[3 * i + c] - before[3 * i + c]) for c in range(3)) > ALIKE]
+    if not alike:
+        return None
+    cx, cy = (x - screen.left) // k, (y - screen.top) // k
+    i = min(moving or alike, key=lambda i: (i % w - cx) ** 2 + (i // w - cy) ** 2)
+    return *_inside(screen, screen.left + i % w * k + k // 2, screen.top + i // w * k + k // 2), tuple(now[3 * i:3 * i + 3])
+
+
+def follow(ctx: ToolContext, pg: Any, screen: Region, x: int, y: int, seconds: float, slack: float,
+           named: tuple[int, ...] | None = None) -> str:
     """Keep the pointer on the thing at (x, y) while it moves, by its colour. The model sees one picture a second, far too
     few for this, so it only says which one. Ends early when it is gone, or when the user moves the mouse."""
     from alice.modes.drive import UserTakeover
     from alice.tools.computer import mouse_position
 
+    known = _has_gone_to(ctx, screen, x, y, named) if named is not None else None
+    if known is not None:
+        x, y = known[:2]
     img, left, top = _patch(screen, x, y, REACH)
     near = img.convert("RGB").crop((x - left - 2, y - top - 2, x - left + 3, y - top + 3))
-    colour = tuple(sorted(c)[len(c) // 2] for c in (list(ch.tobytes()) for ch in near.split()))
+    # Not from the picture where it was found by its colour: it may have left that spot again.
+    colour = known[2] if known is not None else tuple(sorted(c)[len(c) // 2] for c in (list(ch.tobytes()) for ch in near.split()))
     blob = _blob(img, colour, x - left, y - top)
     size = blob[2] if blob else 1
     start, seen, dx, dy = time.monotonic(), time.monotonic(), 0, 0
@@ -533,7 +576,7 @@ class Hands(Tool):
                        "click/double_click/right_click: on each of the points, one after another. drag: press at the first "
                        "point, go through the others, let go at the last; two points move a thing, more draw a line."
                        " move: the pointer only. scroll: over the point. key: press keys. type: text into "
-                       "the field that has the keyboard. wait. follow: keep the pointer on the moving thing at the point. watch: look at "
+                       "the field that has the keyboard. wait. follow: keep the pointer on the moving thing at the point; give its colour, for it has moved on since the picture. watch: look at "
                        "the screen and get a picture of every change, for things that show only briefly."},
                 "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}},
                            "description": "[[y, x], ...]"},
@@ -546,6 +589,7 @@ class Hands(Tool):
                                                              "way takes (default 0.35; slower for a drawing). wait, watch, follow: how long."},
                 "amount": {"type": "integer", "description": "For scroll: notches, positive down, negative up. Default 5."},
                 "button": {"type": "string", "enum": ["left", "right", "middle"], "description": "For drag and click."},
+                "colour": {"type": "string", "description": "For follow: the thing's colour, #rrggbb."},
                 "times": {"type": "integer", "description": "Do the step this many times."},
                 "every": {"type": "number", "description": "With times, or with several points or keys: seconds from one "
                           "to the next, kept exactly (a beat, a melody)."},
@@ -676,7 +720,7 @@ class Hands(Tool):
                         start = time.monotonic()  # the beat counts from the first one, not from the checks before it
                     if step.do == "follow":
                         note = follow(ctx, _pyautogui(), screen, *stroke.points[0], 5.0 if step.seconds is None else step.seconds,
-                                      max(DRIFT, drive.tolerance(ctx.config)))
+                                      max(DRIFT, drive.tolerance(ctx.config)), stroke.colour)
                     else:
                         _send(ctx, _pyautogui(), stroke)
                 if ctx.cancelled():  # it was cut short (a held key), so it is not said to be done

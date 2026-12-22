@@ -51,7 +51,8 @@ def as_number(value: Any, name: str, kind: type = float) -> Any:
 
 
 def _dpi_aware() -> None:
-    """On Windows with display scaling (125%/150%), so that mss and pyautogui see the same pixels."""
+    """On Windows with display scaling (125%/150%), so that mss and pyautogui see the same pixels. The core calls it as it
+    starts: Windows refuses once the process has asked for a window or a screen size (#1686)."""
     global _DPI_SET
     if _DPI_SET or sys.platform != "win32":
         return
@@ -59,7 +60,9 @@ def _dpi_aware() -> None:
     try:
         import ctypes
 
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        # A refusal is the number it returns, not an exception. The older call may still be taken then.
+        if ctypes.windll.shcore.SetProcessDpiAwareness(2) not in (0, None):
+            ctypes.windll.user32.SetProcessDPIAware()
     except Exception:  # noqa: BLE001
         try:
             ctypes.windll.user32.SetProcessDPIAware()
@@ -186,7 +189,7 @@ def grab_screen(ctx: ToolContext, grid: bool = False, monitor: int = 1) -> tuple
             y += step
     b64, scale = image_to_png_b64(img, max_w)
     _announce_frames(ctx)
-    ctx.state["screen"] = {"scale": scale, "left": mon["left"], "top": mon["top"],
+    ctx.state["screen"] = {"scale": scale, "monitor": monitor, "left": mon["left"], "top": mon["top"],
                            "w": round(img.width / scale), "h": round(img.height / scale)}
     s = ctx.state["screen"]
     return b64, f"screenshot {s['w']}x{s['h']} (actual {img.width}x{img.height}, monitor {monitor})"
@@ -264,10 +267,10 @@ def to_real(ctx: ToolContext, x: float, y: float) -> tuple[int, int]:
 PASTE_OVER = 40  # characters: longer or multi-line text is pasted from the clipboard, not typed key by key
 
 
-def send_unicode(text: str) -> bool:
+def send_unicode(text: str, pace: float = 0.01) -> bool:
     """Windows: send the characters as Unicode rather than key codes (SendInput, KEYEVENTF_UNICODE). Independent of
     the keyboard layout: pyautogui pressed keys by the US layout, so on a Turkish Q keyboard typing '1234*5678='
-    lost the '*'. Returns False outside Windows (the caller types another way)."""
+    lost the '*'. Returns False outside Windows (the caller types another way). `pace`: seconds after each character."""
     if sys.platform != "win32":
         return False
     import ctypes
@@ -285,20 +288,24 @@ def send_unicode(text: str) -> bool:
         _fields_ = [("type", wintypes.DWORD), ("u", _U)]
 
     unicode_flag, keyup = 0x0004, 0x0002
-    for ch in text:
+    units = memoryview(text.encode("utf-16-le")).cast("H")  # an emoji is two of them
+    for unit in units:
         events = (INPUT * 2)()
         for n, flags in enumerate((unicode_flag, unicode_flag | keyup)):
             events[n].type = 1  # INPUT_KEYBOARD
-            events[n].ki = KEYBDINPUT(0, ord(ch), flags, 0, 0)
+            events[n].ki = KEYBDINPUT(0, unit, flags, 0, 0)
         ctypes.windll.user32.SendInput(2, ctypes.byref(events), ctypes.sizeof(INPUT))
-        time.sleep(0.01)
+        time.sleep(pace)
     return True
 
 
 def type_text(text: str, interval: float = 0.01) -> None:
     """interval: seconds between typed characters (the Drive speed, #1375)."""
     pg = _pyautogui()
-    if text.isascii() and "\n" not in text and len(text) <= PASTE_OVER:
+    short = "\n" not in text and len(text) <= PASTE_OVER
+    if short and not text.isascii() and send_unicode(text):
+        return  # "ışık" needs no clipboard, and the picture or file copied there stays
+    if short and text.isascii():
         # Letters, digits and spaces are on the same keys in every layout; symbols ('*', '=', '@') are not: they go as Unicode.
         if all(c.isalnum() or c == " " for c in text) or not send_unicode(text):
             pg.write(text, interval=interval)
@@ -319,7 +326,7 @@ def type_text(text: str, interval: float = 0.01) -> None:
     # The target app may handle the paste late (a busy tab, WhatsApp): if the clipboard is restored too early, the
     # user's old clipboard (possibly a password) gets pasted.
     time.sleep(0.5)
-    if old is not None:
+    if old:  # "": a picture or files were there, which this can't put back; an empty text would not be better
         try:
             pyperclip.copy(old)
         except Exception:  # noqa: BLE001
@@ -345,13 +352,25 @@ def split_keys(keys: str, alias: dict[str, str] | None = None) -> list[str]:
     return names
 
 
+# What models call the keys. pyautogui drops a name it doesn't know and presses the rest: "ArrowDown" did nothing and
+# "meta+r" typed an r.
+KEY_NAMES = {"control": "ctrl", "windows": "win", "return": "enter", "esc": "escape", "del": "delete", "ins": "insert",
+             "pgup": "pageup", "pgdn": "pagedown", "page_up": "pageup", "page_down": "pagedown", "spacebar": "space",
+             "arrowup": "up", "arrowdown": "down", "arrowleft": "left", "arrowright": "right", "caps": "capslock",
+             **({"cmd": "command", "meta": "command", "super": "command"} if sys.platform == "darwin" else
+                {"cmd": "ctrl", "command": "ctrl", "meta": "win", "super": "win", "option": "alt"})}
+
+
 def press_keys(keys: str) -> None:
     pg = _pyautogui()
-    alias = {"control": "ctrl", "cmd": "command", "win": "win", "windows": "win", "return": "enter",
-             "esc": "escape", "del": "delete", "pgup": "pageup", "pgdn": "pagedown"}
-    parts = split_keys(keys, alias)
+    parts = split_keys(keys, KEY_NAMES)
     if not parts:
         raise ToolError("no key given")
+    known = getattr(pg, "KEYBOARD_KEYS", None)
+    if isinstance(known, (list, tuple, set, frozenset)):
+        wrong = [p for p in parts if p not in known and len(p) > 1]
+        if wrong:
+            raise ToolError(f"unknown key: {', '.join(wrong)}; nothing was pressed")
     with global_kill_switch.own_esc(parts):
         if len(parts) == 1:
             pg.press(parts[0])
@@ -384,8 +403,7 @@ def press_keys_game(keys: str, seconds: float | None = None, rest: Callable[[flo
 
     from pyautogui import _pyautogui_win as pw
 
-    alias = {"control": "ctrl", "windows": "win", "return": "enter", "esc": "escape", "del": "delete"}
-    names = split_keys(keys, alias)
+    names = split_keys(keys, KEY_NAMES)
     if not names:
         raise ToolError("no key given")
     vks = []
@@ -477,7 +495,7 @@ class Computer(Tool):
         "amount": {"type": "integer", "description": "Notches for scroll; positive up, negative down. Default -5."},
         "seconds": {"type": "number", "description": "Seconds for wait, at most 30. Default 1."},
         "grid": {"type": "boolean", "description": "Draw a coordinate grid on the screenshot (for precise clicks)."},
-        "monitor": {"type": "integer", "description": "1 main monitor, 2 second, 0 all side by side. Default 1."},
+        "monitor": {"type": "integer", "description": "1 main monitor, 2 second, 0 all side by side. Default: the one of your last screenshot, else 1."},
         "screenshot_after": {"type": "boolean", "description": "Return a new screenshot after the action."},
     }, ["action"])
     risk = COMPUTER
@@ -488,7 +506,7 @@ class Computer(Tool):
     def run(self, ctx: ToolContext, action: str, x: float | None = None, y: float | None = None,
             to_x: float | None = None, to_y: float | None = None, text: str | None = None,
             keys: str | None = None, amount: int = -5, seconds: float = 1.0, grid: bool = False,
-            monitor: int = 1, screenshot_after: bool = False) -> ToolResult:
+            monitor: int | None = None, screenshot_after: bool = False) -> ToolResult:
         from alice.modes.policy import guard
 
         guard(ctx, "computer", action)  # Guide mode: no mouse or keyboard input at all (#1366)
@@ -515,7 +533,9 @@ class Computer(Tool):
         previewed = intercept(ctx, "computer", action, text=str(text or ""), keys=str(keys or ""), point=point)
         if previewed is not None:  # Dry run: recorded and shown on the HUD, nothing sent (#1374)
             return ToolResult(previewed)
-        monitor = as_number(1 if monitor is None else monitor, "monitor", int)
+        if monitor is None:  # the one the last screenshot was of: x and y belong to it
+            monitor = (ctx.state.get("screen") or {}).get("monitor", 1)
+        monitor = as_number(monitor, "monitor", int)
         if monitor < 0:
             raise ToolError(f"monitor must be 0 or positive, got {monitor}")
         screenshot_after = as_bool(screenshot_after, "screenshot_after")
@@ -576,16 +596,18 @@ class Computer(Tool):
                 request.acted(ctx)  # after the preview: that wait is part of the time to the click (#1584)
                 if action in ("click", "double_click", "right_click", "middle_click"):
                     button = {"right_click": "right", "middle_click": "middle"}.get(action, "left")
-                    pg.click(rx, ry, clicks=2 if action == "double_click" else 1, button=button, interval=0.08)
+                    with drive.clear_of_bar((rx, ry)):
+                        pg.click(rx, ry, clicks=2 if action == "double_click" else 1, button=button, interval=0.08)
                 elif action == "move":
                     pg.moveTo(rx, ry, duration=0.1)
                 elif action == "drag":
                     if to_x is None or to_y is None:
                         raise ToolError("drag needs to_x and to_y")
                     tx, ty = to_real(ctx, to_x, to_y)
-                    pg.moveTo(rx, ry)
-                    with mouse_button_held("left"):  # an abort during the drag lifts the left button
-                        pg.dragTo(tx, ty, duration=0.4, button="left")
+                    with drive.clear_of_bar((rx, ry), (tx, ty)):
+                        pg.moveTo(rx, ry)
+                        with mouse_button_held("left"):  # an abort during the drag lifts the left button
+                            pg.dragTo(tx, ty, duration=0.4, button="left")
                 elif action == "scroll":
                     pg.moveTo(rx, ry)
                     # Wheel delta unit: 120 = one notch on Windows, one notch on X11, one line on macOS.

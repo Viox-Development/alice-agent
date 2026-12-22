@@ -430,6 +430,11 @@ SX_DRAW.voice = async () => {
   const vol = [["0.25", "25%"], ["0.5", "50%"], ["0.75", "75%"], ["1", "100%"]];
   const volOf = (k, def) => String(vals["voice." + k] ?? def);
   how.append(
+    sxLine(_("Who hears \"Hey Alice\""), d.one_model
+      ? _("Gemini, as \"One live model does it all\" is on (Computer control)")
+      : _("Automatic: ChatGPT's live voice through the Claude Code proxy, Gemini Live when it doesn't answer. With Gemini the ALICE Live bar doesn't send your voice to ChatGPT either"),
+      d.one_model ? null : sxOptions([["auto", _("Automatic")], ["gemini", "Gemini"], ["chatgpt", "ChatGPT"]], String(vals["voice.live_backend"] || "auto"),
+        (x) => sxSet("voice", "live_backend", x, _("Who hears \"Hey Alice\"")), _("Who hears \"Hey Alice\""))),
     sxLine(_("Push-to-talk key"), _("Hold it and speak, without saying \"Hey Alice\""), sxHotkey(vals, "voice", "ptt_key", _("Push-to-talk key"), true)),
     sxLine(_("Go on without \"Hey Alice\""), _("After ALICE answers, you can go on talking for this many seconds"),
       sxOptions([["0", _("Off")], ["3", _("3 s")], ["5", _("5 s")]], String(vals["voice.follow_up"] ?? 5), (x) => sxSet("voice", "follow_up", Number(x), _("Go on without \"Hey Alice\"")), _("Go on without \"Hey Alice\""))),
@@ -448,6 +453,7 @@ SX_DRAW.voice = async () => {
     sxLine(_("No welcome during"), _("Hours when it stays quiet, like 00:30-07:00; empty for none"), sxHours(vals, "greeting", "quiet_hours", _("No welcome during"))));
   const voices = (d.voices || []).slice().sort((a, b) => (b.name === d.live) - (a.name === d.live));
   const list = sxSection(page, _("Voices · {n}", { n: voices.length }), [_("ALICE's speaking voice. Listen plays a short sample in that voice (the first time takes a few seconds). The voice you choose applies from the next \"Hey Alice\" in live conversation."),
+    d.speaker ? _("Now {who} answers \"Hey Alice\", with its own voice ({voice}). The voice below counts when Gemini answers.", { who: d.speaker, voice: d.chatgpt_voice }) : "",
     d.can_preview ? "" : _("Listening to a sample needs a Gemini key (Connections → Model keys and accounts).")].filter(Boolean).join(" "));
   // A long list: a filter by name or description, like Tools (#1158)
   const find = sxField(_("Search voices"), "", { type: "search" });
@@ -761,17 +767,20 @@ SX_DRAW.computer = async () => {
   const live = sxSection(page, "ALICE Live", _("The bar at the bottom of the screen that starts, shows and stops ALICE's work on this computer."));
   const pv = await api("/api/live/privacy").catch(() => null);
   const om = (pv && pv.one_model) || { provider: "Google Gemini", model: "", key: false };
+  // #1686: what the one live model has no use for says so, instead of a switch that does nothing
+  const unused = om.on && _("Not used while the one live model is on");
   live.append(
     // #1590: one live model instead of recognition, routing, screen reading and clicking one after the other
     sxLine(_("One live model does it all"), om.key
       ? _("{provider} ({model}) hears you, watches your screen and clicks, for “Hey Alice” and for this bar in every mode. Your voice goes straight to it and to nothing else; when it can't answer, ALICE says why. While it listens or works, your screen goes to Google, up to one picture a second; on a free key Google may use it to improve its products. Off: everything works as before, from your next request", om)
       : _("Needs a Gemini API key (Settings > Model keys and accounts). One Google model would hear you, watch your screen and click, all at once"),
-      sxOnOff(v, "live", "one_model", _("One live model does it all"))),
+      // with the next one on it is on whatever its own switch says, so there is nothing to switch
+      om.one_alice ? sxText("span", "sx-mark", _("on")) : sxOnOff(v, "live", "one_model", _("One live model does it all"), true)),
     // #1643: the same chat, memory and "dur" for the bar and for "Hey Alice"
     sxLine(_("“Hey Alice” and the bar are one"), om.key
       ? _("Both know what the other did, and “dur” said to either stops everything. The bar works silently and writes; “Hey Alice” opens no window and says briefly what came of it. What you say to either is kept in Live's conversation. While this is on, so is the one live model above. Off: they are separate again, from your next request")
       : _("Needs a Gemini API key too"),
-      sxOnOff(v, "live", "one_alice", _("“Hey Alice” and the bar are one"))),
+      sxOnOff(v, "live", "one_alice", _("“Hey Alice” and the bar are one"), true)),
     ...(om.on && om.unpaid ? [sxLine(_("Not answering now"), om.unpaid === "cap"
       ? _("Your Gemini spend cap is reached. Raise it at aistudio.google.com/spend.")
       : _("The Gemini balance is empty. Top it up at aistudio.google.com/billing."))] : []),
@@ -779,12 +788,12 @@ SX_DRAW.computer = async () => {
       ? _("{answers} answers, {tokens} tokens: about ${usd} with a paid key, nothing with a free one. An estimate from Google's prices; Google AI Studio has the bill",
         { answers: om.today.answers, tokens: om.today.tokens.toLocaleString(), usd: om.today.usd.toFixed(2) })
       : _("Nothing yet"))] : []),
-    sxLine(_("Open ALICE Live"), _("Works in any app, like the quick bar's shortcuts"), sxHotkey(v, "live", "hotkey", _("Open ALICE Live"))),
-    sxLine(_("Talk straight to the live voice model"), _("ChatGPT's live voice hears you as you talk and picks the first step, so nothing waits for speech-to-text. Off, or without the Claude Code proxy: your recording is transcribed first"),
-      sxOnOff(v, "live", "direct_voice", _("Talk straight to the live voice model"))),
+    sxLine(_("Open ALICE Live"), _("Works in any app, like the quick bar's shortcuts. A change counts after the core restarts (Core page)"), sxHotkey(v, "live", "hotkey", _("Open ALICE Live"))),
+    sxLine(_("Talk straight to the live voice model"), unused || _("ChatGPT's live voice hears you as you talk and picks the first step, so nothing waits for speech-to-text. Off, or without the Claude Code proxy: your recording is transcribed first"),
+      unused ? null : sxOnOff(v, "live", "direct_voice", _("Talk straight to the live voice model"))),
     // #1555: the bar sends what was said so far and gets ALICE ready; nothing is done before you finish
-    sxLine(_("Start while I'm still talking"), _("The bar shows what it heard as you talk and gets ALICE's tools ready; she acts once you finish. Each update is one more speech-to-text request"),
-      sxOnOff(v, "live", "stream", _("Start while I'm still talking"))),
+    sxLine(_("Start while I'm still talking"), unused || _("The bar shows what it heard as you talk and gets ALICE's tools ready; she acts once you finish. Each update is one more speech-to-text request"),
+      unused ? null : sxOnOff(v, "live", "stream", _("Start while I'm still talking"))),
     // #1554: hold one key in any app to talk; the bar opens if it is closed
     sxLine(_("Hold to talk"), _("Hold this key in any app: the bar opens and listens until you let go. Scroll Lock is also voice mode's key. From ALICE's next start"),
       sxOptions([["", _("Off")], ["<f9>", "F9"], ["<f10>", "F10"], ["<pause>", "Pause"], ["<scroll_lock>", "Scroll Lock"]],
@@ -792,11 +801,13 @@ SX_DRAW.computer = async () => {
     sxLine(_("Keep the keyboard in the bar"), _("Off: after you send, the keyboard goes back to the window you were in, where ALICE works"),
       sxOnOff(v, "live", "keep_focus", _("Keep the keyboard in the bar"))),
     // #1553: end of speech without letting go of the key
-    sxLine(_("Stop listening after a pause"), _("Off: ALICE listens until you let go of Ctrl+Space or press the microphone again"),
-      sxOptions([["0", _("Off")], ["0.8", "0.8 s"], ["1.2", "1.2 s"], ["2", "2 s"]], String(v["live.auto_stop"] ?? 1.2),
+    sxLine(_("Stop listening after a pause"), om.on
+      ? _("Not used while the one live model is on: the microphone stays open until you press it again, or a minute without a word")
+      : _("Off: ALICE listens until you let go of Ctrl+Space or press the microphone again"),
+      om.on ? null : sxOptions([["0", _("Off")], ["0.8", "0.8 s"], ["1.2", "1.2 s"], ["2", "2 s"]], String(v["live.auto_stop"] ?? 1.2),
         (x) => sxSet("live", "auto_stop", Number(x), _("Stop listening after a pause")), _("Stop listening after a pause"))),
     sxLine(_("How ALICE should use your computer"), _("In your own words; ALICE follows it whenever she uses the screen, mouse or keyboard"),
-      sxNote(v, "live", "instructions", _("How ALICE should use your computer"), _("e.g. Never close my browser tabs. Use Firefox, not Edge.")), { stack: true }));
+      sxOwnWords(v, "live", "instructions", _("How ALICE should use your computer"), _("e.g. Never close my browser tabs. Use Firefox, not Edge.")), { stack: true }));
 
   // #1559: what ALICE Live sends and keeps, from this computer's own setup, as the bar shows it
   if (pv && pv.ok !== false) {
@@ -807,7 +818,7 @@ SX_DRAW.computer = async () => {
     const one = om.on && om.key;
     if (one) {
       sec.append(sxLine(_("Your voice, your words and your screen, live"),
-        _("To {provider} ({model}): your voice while the microphone is on, and up to one picture a second while ALICE listens or works. On a free key Google may use it to improve its products", om)),
+        _("To {provider} ({model}): your voice while the microphone is on, and up to one picture a second while ALICE listens or works, which ends 15 seconds after the last word. On a free key Google may use it to improve its products", om)),
         sxLine(_("A job the live model hands over"), _("To the chat model: {models}", { models })));
     } else {
       sec.append(sxLine(_("What you type or say"), _("To the chat model: {models}", { models })),
@@ -821,6 +832,7 @@ SX_DRAW.computer = async () => {
       sxLine(_("What the computer plays, only when you ask about it"), _("To speech-to-text: {speech}", { speech: (pv.speech || [])
         .filter((s) => s !== "ElevenLabs").map((s) => (s === "local" ? _("Whisper on this computer") : s)).join(", ") || _("no speech-to-text is set up") })),
       sxLine(_("Live's conversation, as text"), _("Until you start a new conversation. No pictures or sound.")),
+      sxLine(_("What “Hey Alice” heard and answered"), _("As text, in voice.log on this computer; the oldest goes after 4 MB")),
       sxLine(_("Screen steps"), _("Goals, window titles and button names, in a small log that trims itself")),
       sxLine(_("Long tool results"), _("7 days")),
       sxLine(_("Voice timing"), _("Lengths only, never your words")));

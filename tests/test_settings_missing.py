@@ -19,7 +19,7 @@ NODE = shutil.which("node")
 # the kind of control each kind of value is drawn with (alice/app/static/settings.js)
 CONTROL = {setting_kinds.HOURS: "sxHours", setting_kinds.HOTKEY: "sxHotkey", setting_kinds.KEY_OR_OFF: "sxHotkey",
            setting_kinds.TEXT: "sxWords", setting_kinds.SUBSET: "sxSubset", setting_kinds.NAMES: "sxNames",
-           setting_kinds.NOTE: "sxNote"}
+           setting_kinds.NOTE: "sxOwnWords"}
 
 
 def drawn_on(section: str, key: str) -> str:
@@ -93,3 +93,10 @@ console.log(JSON.stringify([
     assert (ptt, pause) == ("<scroll_lock>", "<pause>")
     for k in (ptt, pause):
         assert setting_kinds.check(setting_kinds.KEY_OR_OFF, k) == k
+
+
+def test_no_helper_of_the_settings_pages_is_written_twice():
+    """The second one wins, in every script: each error and hint of these pages was an empty text box (#1712)."""
+    names = [n for f in sorted(STATIC.glob("*settings*.js"))
+             for n in re.findall(r"^(?:async )?function (\w+)", f.read_text(encoding="utf-8"), re.M)]
+    assert [n for n in set(names) if names.count(n) > 1] == []

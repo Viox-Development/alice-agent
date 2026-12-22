@@ -232,15 +232,27 @@ class SpeechGate:
 
 def utterances(frames: Iterator[bytes], vad: Any, start_frames: int = 6, end_silence: float = 0.8,
                max_seconds: float = 30, preroll: int = 10, rate: int = 16000, frame_len: int = 480,
-               stop: Callable[[], bool] = lambda: False, on_start: Callable[[], None] = lambda: None
-               ) -> Iterator[Audio]:
-    """Extract individual utterances from the frame stream. on_start is called when speech begins (for barge-in)."""
+               stop: Callable[[], bool] = lambda: False, on_start: Callable[[], None] = lambda: None,
+               hand_over: "dict[str, Callable[[], list[bytes]]] | None" = None) -> Iterator[Audio]:
+    """Extract individual utterances from the frame stream. on_start is called when speech begins (for barge-in).
+    hand_over: gets "take", which gives away what is held of a sentence that is still being said; `frames` calls it when
+    the microphone goes to somebody else in the middle of one."""
     ring: deque[bytes] = deque(maxlen=preroll)
     voiced = 0
     buf: list[bytes] | None = None
     silent = 0
     end_frames = int(end_silence * rate / frame_len)
     max_frames = int(max_seconds * rate / frame_len)
+
+    def take() -> list[bytes]:
+        nonlocal buf, voiced, silent
+        held = buf if buf is not None else list(ring)
+        buf, voiced, silent = None, 0, 0
+        ring.clear()
+        return held
+
+    if hand_over is not None:
+        hand_over["take"] = take
     for frame in frames:
         if stop():
             return
@@ -264,7 +276,7 @@ def utterances(frames: Iterator[bytes], vad: Any, start_frames: int = 6, end_sil
 # Whisper spells "Hey Alice" many ways: "Hey Alis", "Ey Alıs", "Hey Ellis", "Heyalis", "Hey Alize"...
 _FILLERS = {"e", "ee", "eee", "şey", "ya", "hmm", "hı", "ıı", "a", "ah", "oh", "pardon"}
 _HEYS = {"hey", "hay", "hei", "heyy", "ey", "hi", "he", "hej", "hello", "helo", "selam", "alo",
-         "merhaba", "merhabalar", "selamlar", "slm", "gunaydin", "naber", "bak", "baksana"}
+         "merhaba", "merhabalar", "selamlar", "slm", "gunaydin", "naber", "bak", "baksana", "haydi", "hadi"}
 _NAMES = {"alice", "alis", "alise", "alize", "aliz", "alisa", "alys", "elis", "ellis", "elise", "ales", "ailis",
           "alıs", "alıse", "aliş", "alış", "allis", "alliss", "alist", "alish"}
 _TR = str.maketrans("ıİçÇşŞğĞöÖüÜ", "iIcCsSgGoOuU")
@@ -273,12 +285,24 @@ _TR = str.maketrans("ıİçÇşŞğĞöÖüÜ", "iIcCsSgGoOuU")
 _REAL_HEYS = {"hey", "hay", "hei", "heyy", "ey", "hej"}
 # Real Turkish names that look like "Alice": "Selam Aliye" must not wake it up.
 _NOT_NAMES = {"aliye", "alisan"}
+# Whisper's spellings of "Alice" that are also names of people and a form of "alışmak" (to get used to). Said without "hey"
+# they are hers, unless the next word says that somebody is talked about: "Elis geldi mi okuldan", "Aliş nerede".
+_ALSO_PEOPLE = {"elis", "elise", "ellis", "alis"}
+_ABOUT_SOMEBODY = re.compile(
+    r"nerede(?:ydi|ymis|n)?|nereye|kim(?:di|mis|in)?|artik|(?:gel|git|cik|kal|bit|don|var|gec|otur|uyu|al|ver|yap|bak|ye|ic|soyle|de|iste)"
+    r"(?:di|du|ti|tu|mis|mus|iyor|uyor|yor|ecek|acak|medi|madi)(?:ydi|mus|mis)?|gidiyor|gidecek|diyor|istiyor")
 
 
 # Continuations starting with "Ali ..." that clearly address ALICE (Turkish characters simplified)
 _ALI_CALLS = {"naber", "nbr", "haber", "nasilsin", "nasilsiniz", "selam", "merhaba", "orda", "orada", "burada",
               "burda", "uyan", "uyandin", "duyuyor", "dinliyor", ("ne", "haber"), ("ne", "var"), ("orada", "misin"), ("orda", "misin"), ("beni", "duyuyor"),
               ("duyuyor", "musun")}
+
+
+def _simple(word: str) -> str:
+    """Lowercase in Latin letters, and a drawn-out greeting as it is written: "Heeey" is "hey"."""
+    w = word.lower().translate(_TR)
+    return re.sub(r"^h(e+)(y+)$", "hey", w)
 
 
 def _name_like(word: str, after_hey: bool | str) -> bool:
@@ -294,24 +318,29 @@ def _name_like(word: str, after_hey: bool | str) -> bool:
     if after_hey and w in _NOT_NAMES:
         return False
     # Similarity only after "hey": sentences like "Alicem nerede" alone must not wake it up.
-    return after_hey and len(w) >= 4 and max(difflib.SequenceMatcher(None, w, n).ratio() for n in ("alis", "alice", "elis")) >= 0.8
+    return after_hey and len(w) >= 4 and max(difflib.SequenceMatcher(None, w, n).ratio() for n in ("alis", "alice", "elis", "eliz")) >= 0.8
 
 
 # Turkish and English answers (the speech language may be either).
 YES_WORDS = {"evet", "tamam", "tamamdır", "olur", "onay", "onayla", "onaylıyorum", "yap", "yapabilirsin", "devam",
-             "peki", "tabii", "elbette",
+             "peki", "tabii", "tabi", "elbette", "aynen", "olsun", "kabul", "doğru", "uygun", "gönder", "sil",
              "yes", "yeah", "yep", "sure", "ok", "okay", "go", "approve", "approved", "confirm", "proceed", "do"}
 NO_WORDS = {"hayır", "hayir", "yapma", "dur", "durdur", "iptal", "vazgeç", "istemiyorum", "onaylama", "etme",
-            "silme", "açma", "kapatma", "gönderme", "olmaz", "yok", "bekle",
+            "silme", "açma", "kapatma", "gönderme", "olmaz", "yok", "bekle", "vazgeçtim", "istemem", "değil", "kalsın",
+            "boşver", "sakın", "olmasın",
             "no", "nope", "don", "dont", "not", "stop", "cancel", "wait", "never"}
 
 
 def is_yes(text: str) -> bool:
     """Is the spoken confirmation a yes? Word-based: "yapma" or "onaylama" must not count as yes (it used to, because
-    "yap" matched as a substring). If there is a negative word, the answer is always no."""
-    words = re.findall(r"\w+", text.lower())
-    if any(w in NO_WORDS for w in words):
+    "yap" matched as a substring). If there is a negative word, the answer is always no. So is a question back
+    ("Tamam mı?")."""
+    # Both alphabets: str.lower alone breaks "İptal" ("İptal et tamam" was a yes), Turkish lowercase breaks "CONFIRM".
+    words = re.findall(r"\w+", _tr_lower(text)) + re.findall(r"\w+", text.replace("İ", "i").lower())
+    if any(w in NO_WORDS or w in _QUESTION for w in words):
         return False
+    if words and set(words) <= {"he", "hee", "hı", "hıhı"}:  # alone: "he" is also an English word
+        return True
     return any(w in YES_WORDS or w.startswith(("evet", "tamam", "onaylı")) for w in words)
 
 
@@ -323,6 +352,13 @@ _VOCATIVE = re.compile(r"^[cç][ıiuü](?:m|ğ[ıiuü]m)$", re.I)
 def _mention(text: str, word: "re.Match[str]") -> bool:
     m = re.match(r"['’](\w+)", text[word.end():])
     return bool(m) and not _VOCATIVE.match(m.group(1))
+
+
+def _somebody_else(words: "list[re.Match[str]]") -> bool:
+    """Is the name at the start another person's (or "alış"), with what they do right after it?"""
+    if len(words) < 2 or words[0].group().lower().translate(_TR) not in _ALSO_PEOPLE:
+        return False
+    return bool(_ABOUT_SOMEBODY.fullmatch(words[1].group().lower().translate(_TR)))
 
 
 def strip_wake(text: str, strict: bool = False) -> str | None:
@@ -342,11 +378,11 @@ def strip_wake(text: str, strict: bool = False) -> str | None:
             if w.startswith(h) and len(w) > len(h) + 2 and _name_like(w[len(h):], True):
                 return text[words[i].end():].lstrip(" ,.!?;:-").strip()
     after_hey: bool | str = False
-    if i < len(words) and words[i].group().lower().translate(_TR) in _HEYS:
-        after_hey = words[i].group().lower().translate(_TR)
+    if i < len(words) and _simple(words[i].group()) in _HEYS:
+        after_hey = _simple(words[i].group())
         i += 1
         # "Hey hey Alice": a repeated greeting must not push the name off the start (ignored in Discord selective mode)
-        while i < len(words) - 1 and words[i].group().lower().translate(_TR) == after_hey:
+        while i < len(words) - 1 and _simple(words[i].group()) == after_hey:
             i += 1
     # The small model runs "Alice naber" together: "Alisneber", "Alisine ber", "Ali Cennaber" (3 of 6 in the voice test)
     if i < len(words) and i <= 1:
@@ -381,7 +417,7 @@ def strip_wake(text: str, strict: bool = False) -> str | None:
         rest = text[words[i + 1].end():]
         return re.sub(r"^['’]\w{1,3}", "", rest).lstrip(" ,.!?;:-'’").strip()
     if i < len(words) and i <= 2 and _name_like(words[i].group(), after_hey):
-        if _mention(text, words[i]):
+        if _mention(text, words[i]) or (not after_hey and _somebody_else(words[i:i + 2])):
             return None
         return re.sub(r"^['’]\w+", "", text[words[i].end():]).lstrip(" ,.!?;:-'’").strip()
     # Like "Bak şimdi Alice ...": the full name within the first three words (exact match, not similarity, so it
@@ -391,6 +427,8 @@ def strip_wake(text: str, strict: bool = False) -> str | None:
     for w in ([] if strict else words[:3]):
         if _name_like(w.group(), False):
             if _mention(text, w):
+                return None
+            if _somebody_else(list(re.finditer(r"\w+", text[w.start():]))[:2]):
                 return None
             rest = text[w.end():].lstrip(" ,.!?;:-'’").strip()
             meaningful = [x for x in re.findall(r"\w+", rest) if x.lower() not in _FILLERS | {"ya", "yaa", "be", "lan"}]
@@ -420,6 +458,11 @@ _HUSH_PHRASES = {
     ("shut", "up"), ("be", "quiet"), ("keep", "quiet"), ("stop", "talking"), ("stop", "listening"), ("quiet",),
     ("silence",), ("hush",), ("go", "to", "sleep"),
 }
+# Of those, the ones that are also said about a song, an app or the computer: "Müziğin sesini kıs" (turn the music down),
+# "Discord'u sessize al" (mute Discord), "bilgisayarı uyku moduna geçir". At the end of a longer sentence they are meant
+# for ALICE only right after her name.
+_SOUND_PHRASES = {("sesini", "kes"), ("kes", "sesini"), ("sesini", "kapat"), ("sesini", "kıs"), ("sessize", "al"),
+                  ("sessize", "geç"), ("uyku", "moduna", "geç")}
 # Weak: silences only if it is the whole sentence ("yeter" = enough, "kes" = cut, "dur" = stop), or if a name comes
 # right before it ("... Alice yeter"). At the end of a longer sentence it does not silence on its own:
 # "pastayı ikiye kes" (cut the cake in half) or "bu kadar yeter mi" (is that enough?) are not commands.
@@ -428,6 +471,11 @@ _HUSH_WEAK = {("yeter",), ("kes",), ("dur",), ("konuşma",), ("uyu",), ("bu", "k
               ("iyi", "geceler"), ("kes", "artık"), ("bırak",),
               ("stop",), ("enough",), ("that", "s", "all"), ("that", "s", "enough"), ("thanks",), ("thank", "you"),
               ("good", "night"), ("bye",), ("never", "mind")}
+# Said when the talk is over. The conversation ends, and what ALICE was asked to do goes on: "Tamam, teşekkürler" stopped
+# the job it was said about.
+_GOODBYES = {("teşekkürler",), ("teşekkür", "ederim"), ("sağ", "ol"), ("sağol",), ("eyvallah",), ("görüşürüz",),
+             ("iyi", "geceler"), ("bu", "kadar"), ("o", "kadar"), ("that", "s", "all"), ("thanks",), ("thank", "you"),
+             ("good", "night"), ("bye",)}
 _HUSH_FILLERS = {"tamam", "lütfen", "artık", "bi", "bir", "biraz", "hadi", "şimdi", "ya", "lan", "ok", "okey", "bakayım",
                  "bakim", "bakım", "oke", "ama", "be", "dedim", "diyorum", "sana", "yahu", "canım", "aşkım", "kızım",
                  "bebeğim", "artik", "hemen", "hele", "bakalım", "şu", "an", "mısın", "misin", "musun",
@@ -444,8 +492,8 @@ def _tr_lower(s: str) -> str:
     return s.replace("I", "ı").replace("İ", "i").lower()
 
 
-def _hush_parse(text: str) -> tuple[str | None, bool]:
-    """(kind, has name?). kind: "strong" | "weak" | None. Every word must be part of a hush phrase."""
+def _hush_parse(text: str, said: list[tuple[str, ...]] | None = None) -> tuple[str | None, bool]:
+    """(kind, has name?). kind: "strong" | "weak" | None. Every word must be part of a hush phrase. `said` gets the phrases."""
     words = re.findall(r"\w+", _tr_lower(text))
     named = False
     toks = []
@@ -467,10 +515,14 @@ def _hush_parse(text: str) -> tuple[str | None, bool]:
                 continue
             if (n == 1 and _HUSH_RX.match(seg[0])) or seg in _HUSH_PHRASES:
                 kinds.append("strong")
+                if said is not None:
+                    said.append(seg)
                 i += n
                 break
             if seg in _HUSH_WEAK:
                 kinds.append("weak")
+                if said is not None:
+                    said.append(seg)
                 i += n
                 break
         else:
@@ -504,10 +556,30 @@ def ends_with_hush(text: str, max_words: int = 6) -> bool:
     if is_hush(text):
         return True
     for k in range(1, min(max_words, len(words) - 1) + 1):
-        kind, named = _hush_parse(" ".join(words[-k:]))
-        if kind == "strong" or (kind == "weak" and named):
+        said: list[tuple[str, ...]] = []
+        kind, named = _hush_parse(" ".join(words[-k:]), said)
+        if kind == "strong" and all(p in _SOUND_PHRASES for p in said):
+            first = re.findall(r"\w+", words[-k])
+            if first and (_name_like(first[0], False) or _tr_lower(first[0]) == "ali"):
+                return True
+        elif kind == "strong" or (kind == "weak" and named):
             return True
     return False
+
+
+def about_sound(text: str) -> bool:
+    """"Sesini kıs", with nobody named: of a longer request ("Şarkıyı aç, sesini kıs") it is a part, not a hush."""
+    said: list[tuple[str, ...]] = []
+    _kind, named = _hush_parse(text, said)
+    return bool(said) and not named and all(p in _SOUND_PHRASES for p in said)
+
+
+def is_goodbye(text: str) -> bool:
+    """Of a sentence that ends the talk: does it only end the talk ("tamam, teşekkürler", "iyi geceler"), and not what
+    ALICE is doing, as "dur" does?"""
+    said: list[tuple[str, ...]] = []
+    kind, _named = _hush_parse(text, said)
+    return kind is not None and all(p in _GOODBYES for p in said)
 
 
 class WakeWord:

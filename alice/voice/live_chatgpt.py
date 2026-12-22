@@ -19,10 +19,10 @@ import threading
 import time
 from typing import Any, Callable
 
-from alice.i18n import speech_language
+from alice.i18n import _, speech_language
 from alice.tools.base import ToolResult
 from alice.voice import on_screen
-from alice.voice.live import AudioOut, CutIn, LiveError, LiveUI, ProxyDown, sanitize_schema
+from alice.voice.live import AudioOut, CutIn, LiveError, LiveUI, NoAnswer, ProxyDown, sanitize_schema, tool_names
 
 REALTIME_PROMPT = """# Live voice conversation
 You are talking with the user live, by voice. ALWAYS SPEAK {language}: natural, warm and short (usually 1-2 sentences).
@@ -99,7 +99,7 @@ REALTIME_TOOLS = ("youtube", "media", "windows", "weather", "notes", "now", "spo
 # Voices accepted by Codex Realtime (2026-11-06, from the server's "Supported values" error).
 REALTIME_VOICES = ("alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse", "marin", "cedar")
 
-HUSH_WORDS = ("sus", "sussana", "susun", "şşt", "boşver")  # silences ALICE even if the word is anywhere in the sentence
+HUSH_WORDS = ("sus", "sussana", "susun", "şşt", "boşver")  # silences ALICE even if the word is anywhere in the last part of the sentence
 
 _OPENAI_TYPES = {"OBJECT": "object", "STRING": "string", "INTEGER": "integer", "NUMBER": "number",
                  "BOOLEAN": "boolean", "ARRAY": "array", "NULL": "null"}
@@ -175,6 +175,7 @@ class RealtimeSession(CutIn):
 
     TOOL_TIMEOUT = 300.0
     PREFETCH_WAIT = 10.0
+    STOP_LONGEST = 3.0  # s after "dur" with the user still speaking: the words come in one piece, when they have finished
 
     def __init__(self, cfg, agent, log: Callable[[str], None] = lambda s: None,
                  out_factory: Callable[[], Any] = AudioOut, connect: Callable[..., Any] | None = None):
@@ -210,8 +211,7 @@ class RealtimeSession(CutIn):
         self.think_wait = max(5.0, float(v.get("live_think_wait", 12)))
         # Only the fast single-step tools go to the live model; the rest go to the strong model via think. The
         # 69 tool schemas (~112 KB) added ~1 s to each session.update and to first audio (Nov 6 measurement).
-        tools = v.get("live_realtime_tools", REALTIME_TOOLS)
-        self.allowed_tools: set[str] | None = None if tools == "*" or tools == ["*"] else {str(t) for t in tools}
+        self.allowed_tools = tool_names(v.get("live_realtime_tools"), REALTIME_TOOLS)
         # ChatGPT hears the audio itself: we send audio rather than waiting (≤1.5 s) for the local Whisper transcript
         # and sending text that may be mis-transcribed. Old behavior: live_realtime_text_hint = true.
         self.prefers_audio = not bool(v.get("live_realtime_text_hint", False))
@@ -525,7 +525,7 @@ class RealtimeSession(CutIn):
         self._ws, self._out, self._stop = ws, out, stop
         ui = LiveUI(self.agent.ui)
         old_ui, self.agent.ui = self.agent.ui, ui
-        self.hushed = False
+        self.hushed = self.goodbye = False
         state = {"active": time.monotonic(), "heard": "", "said": "", "calls": {}, "done": False,
                  "answered": False, "want_response": False, "output_until": 0.0,
                  "echo_notice": False, "finish": False, "said_parts": [], "tools": [],
@@ -535,7 +535,9 @@ class RealtimeSession(CutIn):
                  # Discord/game (single_turn): after the first answer the server no longer answers on its own; every
                  # later sentence in the session goes through the same Jev check. On 30 Nov friends' "Stay blessed"
                  # and "DoorDash" reached the open session, were answered and DoorDash was opened.
-                 "gating": check_addressed, "answered_items": set(), "barge_wait": False, "was_playing": False}
+                 "gating": check_addressed, "answered_items": set(), "barge_wait": False, "was_playing": False,
+                 "open": True,  # the last request has no answer and no step yet
+                 "speaking": False, "leaving": None}  # the user speaks now; "dur" was heard: (words, until when more may follow)
         self.declined = False
         # think routes on what the user said, not on the live model's retelling (see _think).
         self._user_words = lambda: str(state["heard"]).strip()
@@ -567,10 +569,29 @@ class RealtimeSession(CutIn):
             send({"type": "response.create", "response": {"output_modalities": ["audio"]}})
             touch()
 
+        def over(why: str) -> bool:
+            """The connection is gone. True: something was answered or done on it, so the first request must not be done
+            again, as it was: "Alarmı 7'ye kur" twice, or a message sent twice."""
+            if not (state["answered"] or state["said_parts"] or state["tools"]):
+                return False
+            self.log(f"{why}; not starting over")
+            if state["open"] and callable(self.announce):
+                self.announce(_("The live connection dropped before I could answer. Say it again."))
+            return True
+
+        def leave(words: str) -> None:
+            self.hush(words)
+            self.log(f"realtime hushed: {words[-80:]}")
+            pipe.reset()
+            state["done"] = True
+
         tool_thread: threading.Thread | None = None
         try:
             if not warm:
-                ws.recv()  # session.created (or an error); the details are not needed
+                try:
+                    ws.recv(timeout=10)  # session.created (or an error); the details are not needed
+                except TimeoutError as e:  # it waited here for good, and the microphone fed a conversation that never began
+                    raise ProxyDown("the proxy took the connection and says nothing") from e
                 if self._send_update:
                     # Instructions, tools and voice: sent after the session opens instead of in the HTTP body.
                     send({"type": "session.update", "session": self._session_config()["session"]})
@@ -595,6 +616,9 @@ class RealtimeSession(CutIn):
                     # between the end of "Alice ..." and the first sound, Dec 1 measurement).
                     pending_audio += b"\0\0" * (24000 * self.silence_ms // 1000)
             while not stop.is_set() and not state["done"] and not self.hushed:
+                if state["leaving"] is not None and time.monotonic() > state["leaving"][1]:
+                    leave(state["leaving"][0])
+                    break
                 if pending_audio:  # the sentence itself before mic frames that piled up while connecting
                     send_pcm(pending_audio)
                     pending_audio = b""
@@ -639,7 +663,9 @@ class RealtimeSession(CutIn):
                 except TimeoutError:
                     raw = None
                 except Exception as e:  # noqa: BLE001 - the connection dropped
-                    raise LiveError(f"realtime connection dropped: {e}") from e
+                    if over(f"realtime connection dropped: {e}"):
+                        break
+                    raise NoAnswer(f"realtime connection dropped: {e}") from e
                 if raw is None:
                     if self.playing:
                         # The silence window starts after ALICE stops talking. The model sends audio faster than real
@@ -695,7 +721,7 @@ class RealtimeSession(CutIn):
                         # Latency: from when the user stopped talking (otherwise from the session request) to the first sound.
                         start = ended if isinstance(ended, (int, float)) and ended > 0 else t0
                         self.log(f"realtime first audio: {time.monotonic() - start:.2f} s")
-                    state["answered"] = True
+                    state["answered"], state["open"] = True, False
                     touch()
                 elif kind in ("response.output_audio_transcript.delta", "response.audio_transcript.delta"):
                     state["said"] += str(ev.get("delta") or "")
@@ -705,6 +731,7 @@ class RealtimeSession(CutIn):
                     part = str(ev.get("transcript") or state["said"]).strip()
                     if part:
                         state["said_parts"].append(part)
+                        state["open"] = False
                         if self.on_said is not None:
                             try:
                                 self.on_said(part)
@@ -729,16 +756,22 @@ class RealtimeSession(CutIn):
                                 self.on_heard(text)
                             except Exception:  # noqa: BLE001 - a screen error must not break the conversation
                                 pass
-                        if self._is_hush(text):
+                        hush = self._is_hush(text)
+                        if state["leaving"] is not None and not hush:
+                            state["leaving"] = None  # "Dur" was the beginning of this
+                            self.wait_for_user(0)
+                        if hush:
                             # "Sus" (be quiet), "sana demedim" (I wasn't talking to you): cut the playing audio, cancel the answer
                             # being produced and close the session. Before, only the transcript queue was emptied; the server kept
                             # producing the answer and ALICE kept talking.
-                            self.hush()
                             if state["responding"]:
                                 send({"type": "response.cancel"})
-                            self.log(f"realtime hushed: {text[-80:]}")
-                            pipe.reset()
-                            state["done"] = True
+                            if state["speaking"]:  # they go on: "Dur" and, after a breath, "onu değil ötekini aç"
+                                out.clear()
+                                state.update(leaving=(text, time.monotonic() + self.STOP_LONGEST), muted=state["responding"])
+                                self.wait_for_user(self.STOP_LONGEST)
+                            else:
+                                leave(text)
                         elif state["gate"] == "pending":
                             if self._addressed(text):
                                 state["gate"] = "open"
@@ -767,6 +800,7 @@ class RealtimeSession(CutIn):
                                     state["done"] = True  # the talk with ALICE is over; don't keep listening to friends
                         else:
                             state["heard"] += " " + text
+                            state["open"] = True
                         touch()
                 elif kind == "input_audio_buffer.speech_started":
                     # With echo protection on, this event mostly comes from the previous few mic frames.
@@ -783,9 +817,11 @@ class RealtimeSession(CutIn):
                     if self._turn["words"] or state["answered"] or self._turn["ended"] is None:
                         self._new_words()  # else: the first sentence, sent at once; when it ended is already known
                     self._turn["item"] = str(ev.get("item_id") or "")
+                    state["speaking"] = True
                     pipe.speech_start()  # the screen is read while the user talks
                     touch()
                 elif kind == "input_audio_buffer.speech_stopped":
+                    state["speaking"] = False
                     self.prepared = pipe.endpoint()  # "thinking" now, before the model's first word
                     if self._turn["ended"] is None:
                         self._turn["ended"] = time.monotonic() - self.silence_ms / 1000  # the server waits that long
@@ -794,6 +830,7 @@ class RealtimeSession(CutIn):
                     if isinstance(item_added, dict) and item_added.get("name") == "on_screen":
                         self._prepare_screen()  # its arguments are still being written
                 elif kind in ("response.function_call_arguments.done",):
+                    state["open"] = False
                     args = str(ev.get("arguments") or "{}")
                     state["tools"].append(f"{ev.get('name') or '?'}({args[:120]})")
                     state["calls"][str(ev.get("call_id") or "")] = {
@@ -833,10 +870,14 @@ class RealtimeSession(CutIn):
                     err = str(info.get("code") or info.get("type") or "")
                     msg = str(info.get("message") or "")
                     if err in ("invalid_api_key", "session_expired"):
+                        if over(f"realtime session is not valid: {err}"):
+                            break
                         raise LiveError(f"realtime session is not valid: {err}. {msg[:120]}")
                     if any(k in (err + msg).lower() for k in ("rate limit", "quota", "exhausted", "billing", "429")):
                         # Quota/limit reached: instead of retrying on every "Hey Alice", VoiceAssistant
                         # uses the normal voice path for an hour (LiveError.limited tells this from the message).
+                        if over(f"realtime quota/rate limit: {err}"):
+                            break
                         raise LiveError(f"realtime quota/rate limit: {err}. {msg[:160]}")
                     if err in ("invalid_model",):
                         raise LiveError(f"realtime model is not supported: {msg[:160]}")
@@ -931,19 +972,19 @@ class RealtimeSession(CutIn):
     def _is_hush(text: str) -> bool:
         """Is this a transcript hush? Sentences like "Sus ya, sus ya." (punctuated and repeated), ones ending with
         "... Alice yeter" (said at the end), and "sana demedim / sana demiyorum" (not said to me) also count.
-        Before, words were compared with punctuation: "Sus!"/"Sus." alone did not hush; "sana demedim" was missed."""
+        Before, words were compared with punctuation: "Sus!"/"Sus." alone did not hush; "sana demedim" was missed.
+        How the sentence ends decides, as with Gemini: "Dur, onu değil ötekini aç" is a request."""
+        from alice.modes.interject import stop_words
         from alice.voice.lang import not_for_me
-        from alice.voice.listen import ends_with_hush, is_hush
+        from alice.voice.listen import ends_with_hush
 
         low = (text or "").strip()
         if not low:
             return False
-        if not_for_me(low):
+        if not_for_me(low) or ends_with_hush(low) or stop_words(low):
             return True
         parts = [x for x in re.split(r"[.!?,;:\n]+", low) if x.strip()]
-        if any(is_hush(x) or ends_with_hush(x) for x in parts) or ends_with_hush(low):
-            return True
-        words = re.findall(r"\w+", low.replace("I", "ı").replace("İ", "i").lower())
+        words = re.findall(r"\w+", parts[-1].replace("I", "ı").replace("İ", "i").lower()) if parts else []
         return any(w in HUSH_WORDS for w in words)
 
     def _hud(self, state: str, detail: str) -> None:

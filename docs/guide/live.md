@@ -88,7 +88,8 @@ light or dark look chosen in ALICE's settings.
     window are read on your computer when you begin to speak, and forgotten with the first step. In the first sentence of a
     "Hey Alice" conversation that moment is when she hears her name.
   - `python scripts/live_screen_check.py`, from ALICE's folder, asks Google's models whether they really use the pictures:
-    drawn ones, nothing of your screen. It uses twelve sessions unless you say otherwise.
+    drawn ones, nothing of your screen. It says how many sessions that takes (eight unless you choose fewer) and starts
+    with `--yes`. The table at the end shows, for each model, whether it saw what a step changed and how the picture got there.
   - One plain step ("aşağı kaydır", "şuna tıkla") that worked ends there: "Hey Alice" says nothing (unless the two are one,
     above), the bar shows "Done.".
     ALICE speaks when there is something to say: a question, a step that failed or one that waits for your yes.
@@ -182,7 +183,8 @@ light or dark look chosen in ALICE's settings.
 
 The bar is no chat. While ALICE works, the step she is on is the one line in it; the plan of a Preview is listed. Above it
 a card opens only when there is something to read or to answer: her answer, or a question that waits for you. An answer
-goes away by itself once there was time to read it, unless the mouse is on it. Before a step that can't be undone (sending, deleting, paying) ALICE asks
+goes away by itself once there was time to read it, unless the mouse is on it. The menu and the card are one piece with the
+bar: they grow out of it and go back into it, upwards, or downwards when you moved the bar to the top of the screen. Before a step that can't be undone (sending, deleting, paying) ALICE asks
 in the card with a 10 second countdown: **Confirm** goes ahead, **Cancel** or the end of the countdown doesn't.
 
 While ALICE drives, a soft blue light runs round the edge of the screen and her own pointer, with a small "ALICE"

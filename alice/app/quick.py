@@ -266,13 +266,19 @@ class QuickBar:
         def bg(fn):
             return lambda: threading.Thread(target=fn, daemon=True).start()
 
-        mapping = {self.hotkeys["open"]: bg(self.open), self.hotkeys["region"]: bg(self.ask_region),
-                   self.hotkeys["clipboard"]: bg(self.explain_clipboard), self.hotkeys.get("live", ""): bg(self.open_live)}
+        mapping = {self.hotkeys.get("live", ""): bg(self.open_live)}
+        if (getattr(getattr(self, "cfg", None), "data", None) or {}).get("quick", {}).get("enabled", True):
+            mapping = {self.hotkeys["open"]: bg(self.open), self.hotkeys["region"]: bg(self.ask_region),
+                       self.hotkeys["clipboard"]: bg(self.explain_clipboard), **mapping}
         from alice.hotkeys import IS_WIN, PynputHotkeys, WinHotkeys
 
         hk = WinHotkeys(mapping) if IS_WIN else PynputHotkeys(mapping)
         if hk.start():
             self._listener = hk
+            taken = getattr(hk, "failed", None) or []
+            if taken:  # the others work, and nobody said why these don't
+                self.hotkey_problem = _("another program uses these shortcuts: {keys}. Pick others in Settings, Shortcuts.",
+                                        keys=", ".join(taken))
             self._start_talk_key()
             return True
         self.hotkey_problem = getattr(hk, "problem", "") or _("the shortcuts are used by another program")

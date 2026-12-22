@@ -162,7 +162,7 @@ def test_fit_grows_the_window_upwards_in_one_step_and_keeps_the_bar_in_place(edg
     assert api.height == live.MAX_H
     api.fit(1)
     assert api.height == live.BAR_H
-    assert api.fit("junk") is False
+    assert api.fit("junk") == live.BAR_H
     # the mode menu is taller than the card may be, and its first row was cut off
     api.fit(10_000, True)
     assert api.height == live.MENU_H > live.MAX_H
@@ -172,6 +172,24 @@ def test_fit_grows_the_window_upwards_in_one_step_and_keeps_the_bar_in_place(edg
     win.y = 300
     api.fit(10_000, True)
     assert api.height == 300 + live.BAR_H and win.y == 0
+
+
+def test_a_bar_moved_to_the_top_opens_downwards(edges):
+    """What opens has to fit: up there the menu had no room above the bar and was cut to a strip that scrolled."""
+    api = live.WindowApi((1920, 1080))
+    win = api._window = FakeWindow()
+    assert api.side(590) == "up"
+    win.y = 100
+    assert api.side(590) == "down"
+    assert api.fit(590, True) == 590 and win.calls[-1] == (live.WIDTH, 590, 1 | 2)
+    win.y = 100  # its upper edge stays
+    assert api.side(300) == "down"  # still open: it does not turn over
+    api.fit(live.BAR_H)
+    win.y = 1080 - live.BAR_H - 200
+    assert api.side(200) == "up" and api.fit(200) == 200 and win.calls[-1][2] == 8 | 2
+    api.fit(1)
+    win.y = -500  # a screen above the main one
+    assert api.side(590) == "up"
 
 
 @pytest.fixture
@@ -386,6 +404,57 @@ def test_page_is_drawn_with_the_design_language():
     assert not re.findall(r"rgba?\(", rules)
 
 
+@pytest.mark.parametrize("corner, failed, soft", [(0x102030, 0, True), (0, 0, False), (0x102030, 1, False)])
+def test_the_window_is_see_through_or_cut_to_shape(monkeypatch, corner, failed, soft):
+    """Smooth corners where Windows can do it; a black square round the bar is never left."""
+    import ctypes
+    from types import ModuleType
+
+    colors = SimpleNamespace(Black="black", White="white", Transparent="none")
+    monkeypatch.setitem(sys.modules, "System", ModuleType("System"))
+    monkeypatch.setitem(sys.modules, "System.Drawing", ModuleType("System.Drawing"))
+    sys.modules["System"].Action = lambda f: f  # type: ignore[attr-defined]
+    sys.modules["System.Drawing"].Color = colors  # type: ignore[attr-defined]
+    cuts = []
+
+    class Fn:
+        def __init__(self, f):
+            self.f = f
+
+        def __call__(self, *a):
+            return self.f(*a)
+
+    user = SimpleNamespace(SetWindowRgn=lambda h, r, d: cuts.append(r), GetWindowRect=lambda h, r: 1, GetDC=Fn(lambda h: 5), ReleaseDC=lambda h, d: 1,
+                           GetDpiForWindow=lambda h: 96)
+    gdi = SimpleNamespace(CreateRectRgn=Fn(lambda *a: 9), DeleteObject=lambda h: 1, GetPixel=lambda d, x, y: corner,
+                          CreateRoundRectRgn=lambda *a: a, CombineRgn=lambda *a: 1)
+    dwm = SimpleNamespace(DwmEnableBlurBehindWindow=lambda h, b: failed)
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=user, gdi32=gdi, dwmapi=dwm), raising=False)
+    monkeypatch.setattr(live.sys, "platform", "win32")
+    form = SimpleNamespace(Handle=SimpleNamespace(ToInt64=lambda: 1), BackColor="white", webview=SimpleNamespace(DefaultBackgroundColor="white"),
+                           Invoke=lambda f: f(), Refresh=lambda: None)
+    api = live.WindowApi((1920, 1080))
+    api._window = SimpleNamespace(native=form)
+    monkeypatch.setattr(live, "_window_size", lambda h, s: (640, 72))
+    got = api.shape([[7, 7, 626, 58, 28]])
+    assert (got == "soft") is soft and api._soft is soft
+    assert (form.BackColor, form.webview.DefaultBackgroundColor) == (("black", "none") if soft else ("white", "white"))
+    assert cuts == [None] if soft else cuts[-1] is not None
+
+
+def test_what_is_open_and_the_bar_are_one_surface():
+    """The menu and every card stood apart from the bar, with the desktop showing in between."""
+    shell = HTML[HTML.index('id="shell"'):]
+    assert shell.index('id="card"') < shell.index('id="menu"') < shell.index('id="bar"') and "lv-glass" not in HTML + CSS
+    rules = re.sub(r"/\*.*?\*/", "", CSS, flags=re.S)
+    assert "position: absolute" not in re.search(r"\.lv-menu \{[^}]*\}", rules).group(0)
+    # one scale: 2 (two lines of one thing), 4, 8, 12, 16; where a round thing meets a round end the distance follows the shape
+    own = {"0", "2px", "14px", "20px", "36px", "52px", "10px", "1px"}
+    for prop, value in re.findall(r"\b(gap|padding(?:-[a-z-]+)?|margin(?:-[a-z-]+)?): ([^;]+);", rules):
+        for part in re.sub(r"calc\([^)]*\)*|var\([^)]*\)", "", value).split():
+            assert part.lstrip("-") in own | {"auto"} or part in ("-6px", "-3px"), (prop, value)
+
+
 def test_page_has_the_bar_card_and_menu():
     for part in ('id="bar"', 'id="card"', 'id="menu"', 'id="q"', 'id="mic"', 'id="stop"', 'id="mode"', 'id="ask"',
                  'id="plan"', 'id="taken"', 'id="steps"', 'id="reply"'):
@@ -512,11 +581,9 @@ def test_on_a_monitor_below_the_main_one_it_opens_as_on_the_main_one(edges):
     api.top = 1080
     win = api._window = FakeWindow()
     win.y = 1080 + 100
-    api.fit(590, True)
-    assert api.height == 100 + live.BAR_H  # as far as that monitor goes, not into the one above it
-    api.height, win.y = live.BAR_H, 1080 + 900
-    api.fit(590, True)
-    assert api.height == 590
+    assert api.side(590) == "down"
+    win.y = 1080 + 900
+    assert api.side(590) == "up" and api.fit(590, True) == 590
 
 
 def test_the_look_chosen_in_alice_is_the_bars_too(monkeypatch):

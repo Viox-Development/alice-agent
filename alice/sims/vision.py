@@ -253,11 +253,13 @@ class MissileWatcher:
 
     def _run(self) -> None:
         every = 1.0 / max(1.0, float(self.cfg["fps"]))
-        while not self._stop.is_set():
+        while True:
+            self._wake.clear()  # before the two looks: a poke or a stop that comes after them still ends the wait
+            if self._stop.is_set():
+                return
             if time.monotonic() - self._poked > IDLE_AFTER:  # hangar, death: the screen is not captured
                 with self._lock:
-                    self._current = None
-                self._wake.clear()
+                    self._current = self._lock_cur = None
                 self._wake.wait(5)
                 continue
             t0 = time.monotonic()

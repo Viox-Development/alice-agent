@@ -101,7 +101,7 @@ _ASKING = {("can", "you"), ("could", "you"), ("would", "you"), ("will", "you")}
 def _verb_forms() -> dict[str, str]:
     """How a request says these verbs -> the plain imperative: "kaydırır mısın", "kaydırabilir misin", "kaydırsana",
     "kaydırıver" -> "kaydır". The question word is joined on, as speech recognition often writes it."""
-    aorist = {"kaydir": "ir", "ac": "ar", "gec": "er", "don": "er", "git": "gider", "in": "er", "cik": "ar", "kis": "ar",
+    aorist = {"kaydir": "ir", "ac": "ar", "gec": "er", "don": "er", "git": "gider", "in": "er", "cik": "ar", "kis": "ar", "dusur": "ur",
               "artir": "ir", "yukselt": "ir", "azalt": "ir", "kapat": "ir", "kapa": "r", "baslat": "ir", "calistir": "ir",
               "yap": "ar", "bas": "ar", "goster": "ir", "durdur": "ur", "duraklat": "ir", "yenile": "r", "tekrarla": "r",
               "yinele": "r", "al": "ir", "ettir": "ir", "kucult": "ur", "buyut": "ur", "atla": "r", "degistir": "ir"}
@@ -142,6 +142,7 @@ def _words(text: str) -> tuple[list[str], list[str]]:
             said, low = said[:-2], low[:-2]
         else:
             break
+    low = [re.sub(r"^arttir", "artir", w) for w in low]  # as many people write "artır"
     if len(low) > 1 and low[-1] in _QUESTION and low[-2] + low[-1] in _FORMS:
         said, low = said[:-1], [*low[:-2], _FORMS[low[-2] + low[-1]]]
     elif low and low[-1] in _FORMS:
@@ -178,13 +179,15 @@ _SCROLL = [
 # "Biraz aşağı", "a bit down": without a verb only an amount makes it a scroll.
 _SCROLL_BARE = re.compile(rf"^({_WAY}|(go )?(?P<way_en>down|up))$")
 _VOLUME = [
-    (re.compile(r"^(sesi|sesini) (ac|artir|yukselt)$|^volume up$|^turn (the )?(volume|sound) up$|"
+    # "Ses aç" is "sesi aç" without its ending; the key also ends a mute. "Sesini kıs" is the sound of what was just talked
+    # about, an app's or a video's: only the model knows which.
+    (re.compile(r"^(sesi|ses) (ac|artir|yukselt)$|^volume up$|^turn (the )?(volume|sound) up$|"
                 r"^turn up the (volume|sound)$"), "volumeup", "volume up"),
-    (re.compile(r"^(sesi|sesini) (kis|azalt)$|^volume down$|^turn (the )?(volume|sound) down$|"
+    (re.compile(r"^(sesi|ses) (kis|azalt|dusur)$|^volume down$|^turn (the )?(volume|sound) down$|"
                 r"^turn down the (volume|sound)$"), "volumedown", "volume down"),
 ]
 
-_THING = r"(videoyu|sarkiyi|muzigi|parcayi|filmi|diziyi)"
+_THING = r"(videoyu|sarkiyi|muzigi|parcayi|filmi|diziyi|video|sarki|muzik|parca|film|dizi)"
 _THING_EN = r"(the |this )?(video|music|song|movie|playback)"
 _KEYS: list[tuple[re.Pattern[str], str, str]] = [
     # pattern, key combination, label
@@ -222,6 +225,7 @@ _WINDOW: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^(bu )?pencereyi (kucult|asagi al)$|^minimi[sz]e( (it|this|the window|this window))?$"), "minimize"),
     (re.compile(r"^(bu )?pencereyi buyut$|^maximi[sz]e( (it|this|the window|this window))?$"), "maximize"),
 ]
+_CALL_BACK = re.compile(r"\bbana geri don|\bgeri don\w* bana\b")  # "let me know", not the browser's back
 _DESKTOP = re.compile(r"^masaustunu (goster|ac)$|^masaustune (git|don|gec)$|^show (me )?(the |my )?desktop$")
 _MEDIA: list[tuple[re.Pattern[str], str, str]] = [
     (re.compile(rf"^{_THING} (durdur|duraklat)$|^(pause|stop) {_THING_EN}$"), "pause", "pause"),
@@ -252,7 +256,7 @@ _GENERIC = {"it", "this", "that", "window", "app", "application", "program", "ta
             "pencere", "uygulama", "sekme", "sayfa", "here", "there", "pencereyi", "sekmeyi", "sayfayi", "dosyayi",
             "menuyu", "ayarlari", "geri", "ileri", "basa", "sona", "eve", "yukari", "asagi", "settings", "menu",
             "back", "home", "ayarlar", "secenekler", "tercihler", "options", "preferences", "video", "videoyu", "muzik",
-            "muzigi", "sarki", "sarkiyi", "resim", "resmi", "link", "linki", "ekrani", "isigi"}
+            "muzigi", "sarki", "sarkiyi", "ses", "sesi", "sesini", "resim", "resmi", "link", "linki", "ekrani", "isigi"}
 
 
 def _app_name(raw: str) -> str | None:
@@ -263,6 +267,21 @@ def _app_name(raw: str) -> str | None:
     if norm(name) in _GENERIC:
         return None
     return name
+
+
+# The same endings when nobody writes the apostrophe, as speech recognition never does: "spotifyı aç", "discorda geç".
+_ENDING = {"open": re.compile(r"[ıiuü]$", re.I), "focus": re.compile(r"[ae]$", re.I)}
+
+
+def _without_ending(plan: InstantPlan) -> list[str]:
+    """What the app may be called when the last letters of its name are a Turkish case ending: "Spotifyı" -> "Spotify",
+    "hesap makinesini" -> "hesap makinesi". The words alone don't say; whether there is such an app does."""
+    rx = _ENDING.get(plan.kind)
+    stem = rx.sub("", plan.arg) if rx is not None else plan.arg
+    if stem == plan.arg:
+        return []
+    return [n for n in (stem, stem[:-1] if stem[-1:].lower() in ("y", "n") else "") if len(n.split()[-1] if n.split() else "") >= 3
+            and norm(n) not in _GENERIC]
 
 
 def _named(said: list[str], low: list[str]) -> InstantPlan | None:
@@ -293,7 +312,7 @@ def match_instant_command(text: str) -> InstantPlan | None:
     if ways := play.moves(text):
         return InstantPlan("key", " ".join(ways), "move " + ", ".join(ways), game=True)
     said, low = _words(text)
-    if not low or len(low) > 7:
+    if not low or len(low) > 7 or _CALL_BACK.search(norm(text)):
         return None
     t = " ".join(low)
     if _QUERY.match(t):
@@ -328,7 +347,7 @@ def match_instant_command(text: str) -> InstantPlan | None:
         return InstantPlan("window", "desktop", "show the desktop")
     for rx, action, label in _MEDIA:
         if rx.match(t):
-            video = re.search(r"\b(videoyu|filmi|diziyi|video|movie)\b", t)
+            video = re.search(r"\b(videoyu|filmi|diziyi|video|film|dizi|movie)\b", t)
             return InstantPlan("media", action, label + (" the video" if video else ""))
     if m := _PRESS.match(t):
         key = _KEY_NAMES[m.group("en") or m.group("tr")]
@@ -377,13 +396,22 @@ _NOT_AN_APP = frozenset("ses film filmler muzik video videolar sarki oyun kitap 
                         "sound volume music movie game book picture photo new news".split())
 
 
+_MAKERS = frozenset("google microsoft mozilla adobe apple".split())  # nobody says "Google" before "Chrome"
+
+
+def _plain_name(name: str) -> list[str]:
+    """The words of an app's name without its maker: "Google Chrome" -> chrome."""
+    words = norm(name).split()
+    return words[1:] if len(words) > 1 and words[0] in _MAKERS else words
+
+
 def _start_app(name: str, apps: list[tuple[str, str]]) -> bool:
     """Is there a Start-menu app called `name`, or whose name begins with that word? A piece of a word is not enough."""
     want = norm(name).split()
     if not want:
         return False
     names = [norm(n).split() for n, _id in apps]
-    return want in names or (not (len(want) == 1 and want[0] in _NOT_AN_APP) and any(n[:len(want)] == want for n in names))
+    return want in names or want in [_plain_name(n) for n, _id in apps] or (not (len(want) == 1 and want[0] in _NOT_AN_APP) and any(n[:len(want)] == want for n in names))
 
 
 def _app_window(name: str, windows: list[Any]) -> bool:
@@ -395,11 +423,37 @@ def _app_window(name: str, windows: list[Any]) -> bool:
     for w in windows:
         title, process = (w, "") if isinstance(w, str) else (w.title or "", getattr(w, "process", "") or "")
         own = norm(app_name(title)).strip()
-        if want and (own == want or norm(process).strip().removesuffix(".exe") == want
+        if want and (own == want or " ".join(_plain_name(own)) == want or norm(process).strip().removesuffix(".exe") == want
                      or own.startswith(want + " ") and own == norm(title).strip() and want not in _NOT_AN_APP
                      and len(own.split()) <= 2):
             return True
     return False
+
+
+def _as_called(plan: InstantPlan, app_known: Callable[[str], bool] | None = None, windows: list[str] | None = None) -> InstantPlan:
+    """The plan with the app's own name, where what was said is that name with an ending. Only a name in the Start menu or
+    of an open app counts: a piece of a word that some window's title or a command also has is a guess."""
+    names = _without_ending(plan)
+    if not names or (_window_named(plan.arg, windows) if plan.kind == "focus" else (app_known or known_app)(plan.arg)):
+        return plan
+    open_now = [*(_open_windows() if windows is None else windows), *(_windows() if windows is None else [])]
+    apps = _start_apps() if plan.kind == "open" else []
+    name = next((n for n in names if _app_window(n, open_now) or _start_app(n, apps)), "")
+    return replace(plan, arg=name, label=f"{plan.kind} {name}") if name else plan
+
+
+def _start_apps() -> list[tuple[str, str]]:
+    """The Start menu as far as it is known: building the list runs PowerShell for seconds."""
+    try:
+        from alice.tools import desktop
+
+        return getattr(desktop, "_START_APPS", None) or []
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _window_named(name: str, windows: list[str] | None = None) -> bool:
+    return any(name.lower() in w.lower() for w in (_open_windows() if windows is None else windows))
 
 
 def known_app(name: str) -> bool:
@@ -408,13 +462,8 @@ def known_app(name: str) -> bool:
     import shutil
     from pathlib import Path
 
-    try:
-        from alice.tools import desktop
-
-        if _start_app(name, getattr(desktop, "_START_APPS", None) or []):
-            return True
-    except Exception:  # noqa: BLE001
-        pass
+    if _start_app(name, _start_apps()):
+        return True
     if shutil.which(name) or shutil.which(name.lower()):
         return True
     if _IS_MAC and Path("/Applications", f"{name}.app").exists():
@@ -478,11 +527,10 @@ def resolvable(plan: InstantPlan, *, windows: list[str] | None = None,
     window ("open Privacy", "Ayarlar'ı aç"), so they take the fast path only when X is a real app or an open window;
     otherwise the screen agent looks for it on screen. "Back" and "reload" need a browser in front, "tekrar" a scroll
     just before, and "pause the video" something that plays. `front`: the window in front, when it is known."""
-    if plan.kind == "focus":
-        wins = _open_windows() if windows is None else windows
-        return any(plan.arg.lower() in w.lower() for w in wins)
-    if plan.kind == "open":
-        return bool((app_known or known_app)(plan.arg))
+    if plan.kind in ("focus", "open"):
+        named = _as_called(plan, app_known, windows)
+        return named is not plan or (_window_named(plan.arg, windows) if plan.kind == "focus"
+                                     else bool((app_known or known_app)(plan.arg)))
     if plan.kind == "again":
         return last_plan() is not None
     if plan.kind == "media":
@@ -589,6 +637,7 @@ def run_instant(plan: InstantPlan, *, mode: str = "drive", allow_irreversible: b
     from alice.telemetry.clocks import SixClocksTracker, exception_status
 
     acts = {**_default_actions(), **(actions or {})}
+    plan = _as_called(plan)
     if plan.kind == "again":
         before = last_plan()
         if before is None:

@@ -362,8 +362,9 @@ async function sxSet(section, key, value, label) {
   return !!(r && r.ok);
 }
 // On or off (on unless config.toml says false); a refused change puts the switch back.
-function sxOnOff(v, section, key, label) {
-  return sxSwitch(v[section + "." + key] !== false, (on) => sxSet(section, key, on, label).then((ok) => ok || false));
+// redraw: other lines of the page depend on it.
+function sxOnOff(v, section, key, label, redraw) {
+  return sxSwitch(v[section + "." + key] !== false, (on) => sxSet(section, key, on, label).then((ok) => { if (ok && redraw) sxRedraw(); return ok || false; }));
 }
 // A number that also takes a value of your own; the server accepts any whole number in its range (ASSISTANT_RANGES).
 function sxOwn(v, section, key, label, presets, fallback, min, max) {
@@ -382,9 +383,8 @@ function sxWords(v, section, key, label, placeholder, o) {
   return f;
 }
 const sxHours = (v, section, key, label) => sxWords(v, section, key, label, "23:00-07:00", { mono: true });
-/* A list of names (apps) as one field, the names split by commas; saved when you leave it, the server cleans it up. */
 // A few lines of the user's own words (ALICE Live's instructions, #1538): saved when the field is left.
-function sxNote(v, section, key, label, placeholder) {
+function sxOwnWords(v, section, key, label, placeholder) {
   const f = sxField(placeholder, v[section + "." + key] || "", { label, area: true });
   f.maxLength = 1500;
   let saved = f.value;
@@ -395,6 +395,7 @@ function sxNote(v, section, key, label, placeholder) {
   });
   return f;
 }
+/* A list of names (apps) as one field, the names split by commas; saved when you leave it, the server cleans it up. */
 function sxNames(v, section, key, label, placeholder) {
   const shown = (x) => (Array.isArray(x) ? x : []).join(", ");
   const f = sxField(placeholder, shown(v[section + "." + key]), { label });

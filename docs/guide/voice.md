@@ -76,10 +76,21 @@ whether a microphone was found and which speech recognition is ready, and has a 
 - **"Alice sus"** (Alice, hush) stops the conversation, closes the follow-up window and takes nothing as a command
   until you say "Alice" again; the name must then be at the start of the sentence. Push-to-talk always works. Natural
   Turkish forms are recognized ("sus be", "susar mısın", "şşt", "yeter", "kes", "dur", "sessiz ol", "kapa
-  çeneni"...), and closing phrases like "tamam teşekkürler", "sağ ol" or "iyi geceler" close the window too. The
+  çeneni"...). Closing phrases like "tamam teşekkürler", "sağ ol" or "iyi geceler" end the talk too, but not the work:
+  a job that runs goes on, and ALICE says when it is done. The
   whole sentence must be a hush: "pastayı ikiye kes" (cut the cake in two) or "sus diye bağırdı" (he shouted
   "hush") doesn't silence ALICE. In live conversation a strong word like "sus" also works at the end of a sentence;
-  everyday words like "yeter", "kes", "dur" only alone or with the name ("Alice yeter").
+  everyday words like "yeter", "kes", "dur" only alone or with the name ("Alice yeter"). "Müziğin sesini kıs" (turn the
+  music down) and "Discord'u sessize al" (mute Discord) are requests. Her voice stops at the first word, the
+  conversation only when nothing follows it: "Dur, onu değil ötekini aç" (stop, open the other one) is heard to the end.
+- You can say "Hey Alice", take a breath and go on: what you say while your first words are checked for the name is not
+  lost.
+- Hold the push-to-talk key during a live conversation to say something into it past the noise filter; ALICE waits.
+- If the live connection drops before your request was answered, the request goes over the normal voice path, or ALICE
+  asks you to say it again. What was already done is not done twice. What goes wrong with the microphone, the live voice
+  or the speakers is shown as a notification.
+- A TV or people talking in the room: ALICE waits for them for 2.5 s at most and then goes on speaking, and a live
+  conversation in which nothing was for ALICE closes after 30 s.
 - You can talk over ALICE, whatever you say: it listens while it speaks and goes quiet about 0.2 s after you start, in
   live conversation and on the classic path. If it was nothing (a cough, with an enrolled voiceprint somebody else), it
   goes on where it stopped. A step on the screen that is running waits too. "Dur" and the like end the answer, the step

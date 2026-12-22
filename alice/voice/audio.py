@@ -17,8 +17,9 @@ import tempfile
 import threading
 import time
 import wave
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 
 @dataclass
@@ -69,6 +70,11 @@ class Audio:
     @classmethod
     def silence(cls, seconds: float, rate: int = 24000) -> "Audio":
         return cls(b"\x00\x00" * int(seconds * rate), rate)
+
+    def frames(self, samples: int = 480) -> list[bytes]:
+        """In pieces of 30 ms at 16 kHz, as the microphone gives them; the last one is filled up with silence."""
+        n = samples * 2
+        return [self.pcm[i:i + n].ljust(n, b"\0") for i in range(0, len(self.pcm), n)]
 
     def __add__(self, other: "Audio") -> "Audio":
         if other.rate != self.rate:
@@ -137,6 +143,39 @@ def rms(pcm: bytes) -> float:
 
 
 # ----------------------------------------------------------------------- playback
+_devices = threading.RLock()  # the list of sound devices is being read again, or a stream is being opened
+_open_streams = 0
+
+
+@contextmanager
+def in_use() -> Iterator[None]:
+    """A sound stream of ours is open: `refresh_devices` leaves it alone."""
+    global _open_streams
+    with _devices:
+        _open_streams += 1
+    try:
+        yield
+    finally:
+        with _devices:
+            _open_streams -= 1
+
+
+def refresh_devices() -> bool:
+    """PortAudio lists the sound devices once, when it starts, so a microphone plugged in later was not found until ALICE
+    was restarted. Start it again; not while something plays or listens, as that would cut it off (False)."""
+    with _devices:
+        if _open_streams:
+            return False
+        try:
+            import sounddevice as sd
+
+            sd._terminate()
+            sd._initialize()
+            return True
+        except Exception:  # noqa: BLE001 - no sound library, or it can't start: opening the device says why
+            return False
+
+
 def silence(out: Any, on_cut: Callable[[], None] | None = None, until: float = 0.0) -> float:
     """Make a sounddevice stream silent now: what it was given and has not played yet, up to a few tenths of a second, is
     dropped. `until`: when it would have run out (time.monotonic). Returns how many seconds of sound that was."""
@@ -209,7 +248,7 @@ class Player:
         if self.backend == "sounddevice":
             import sounddevice as sd
 
-            with sd.RawOutputStream(samplerate=audio.rate, channels=1, dtype="int16") as out:
+            with in_use(), sd.RawOutputStream(samplerate=audio.rate, channels=1, dtype="int16") as out:
                 chunk = audio.rate // 25 * 2  # 40 ms
                 i, last = 0, 0.0  # last: when the device runs out of what it was given
                 while i < len(audio.pcm):
@@ -264,6 +303,13 @@ class Microphone:
 
     TARGET_PEAK = 0.35  # automatic gain: the speech peak level is brought up to about this value
     MAX_GAIN = 16.0
+    # What counts as speech for the gain. It used to follow every sound, so in a quiet room it climbed to the maximum on the
+    # noise, and came down over the first word of "Hey Alice".
+    ABOVE = 3.0  # times the level of the room
+    FAINT = 0.008  # the peak it takes while the room isn't known yet
+    KNOWN = 33  # frames (1 s) after which it is
+    STILL = 270  # frames (8 s) with nothing above the room, after which a level that is only the room's is forgotten
+    LOUDEST = 0.9  # no gain takes a sample above this
     # Device buffer (sec). The default "low" is 0.06 sec: when the listening loop stalled longer than that (the game
     # hogging the CPU), audio was silently lost without an error. The "Ali" in "Alice naber" (what's up) went missing
     # and only "Ne hayır?" was left (Oct 30, measured: a 0.4 sec stall lost ~0.3 sec of audio). At 0.5 sec nothing
@@ -304,13 +350,19 @@ class Microphone:
         return st
 
     def __enter__(self) -> "Microphone":
-        st = self._open()
+        used = in_use()
+        used.__enter__()
         try:
-            st.start()
-        except Exception:
-            st.close()
+            st = self._open()
+            try:
+                st.start()
+            except Exception:
+                st.close()
+                raise
+        except BaseException:
+            used.__exit__(None, None, None)
             raise
-        self._stream = st
+        self._stream, self._used = st, used
         return self
 
     def __exit__(self, *exc) -> None:
@@ -321,10 +373,14 @@ class Microphone:
             except Exception:  # noqa: BLE001
                 pass
             self._stream = None
+        used, self._used = getattr(self, "_used", None), None
+        if used is not None:
+            used.__exit__(None, None, None)
 
     def reopen(self) -> None:
         """When headphones sleep and wake up, the old stream keeps returning zeros: close it and reopen it."""
         self.__exit__()
+        refresh_devices()
         self.__enter__()
 
     def read(self) -> bytes:
@@ -334,16 +390,34 @@ class Microphone:
         data = bytes(data)
         return self._apply_gain(data) if self.auto_gain else data
 
+    _room: tuple[float, ...] = ()  # the peaks of the last 2 s
+    _still = 0
+
+    def _speech_level(self, peak: float) -> float:
+        """How loud the user speaks on this microphone, 0 = not heard yet. The quiet between their words doesn't change it."""
+        self._room = (*self._room[-59:], peak)
+        known = len(self._room) >= self.KNOWN
+        room = sorted(self._room)[len(self._room) // 5]  # speech has gaps, noise has none
+        if peak > (max(0.003, self.ABOVE * room) if known else self.FAINT):
+            self._peak, self._still = max(peak, self._peak * 0.995), 0
+        else:
+            self._still += 1
+            if known and self._still > self.STILL and self._peak < self.ABOVE * room:
+                self._peak = 0.0
+        return self._peak
+
     def _apply_gain(self, data: bytes) -> bytes:
         a = array.array("h", data)
         if not a:
             return data
         peak = max(abs(min(a)), max(a)) / 32768
-        # Peak tracker: rises fast, falls slowly (~10 sec). Gain is adjusted based on speech level only.
-        self._peak = peak if peak > self._peak else self._peak * 0.997
-        if self._peak > 0.003:
-            want = min(self.MAX_GAIN, max(1.0, self.TARGET_PEAK / self._peak))
+        if peak:  # zeros are a noise gate or a headset asleep, not a quiet room
+            level = self._speech_level(peak)
+            want = min(self.MAX_GAIN, max(1.0, self.TARGET_PEAK / level)) if level else 1.0
             self.gain += (want - self.gain) * 0.05
+        if peak * self.gain > self.LOUDEST:
+            # After a quiet spell the gain is at its highest, and it came down over 0.6 s: "Hey Alice" was cut square.
+            self.gain = max(1.0, self.LOUDEST / peak)
         if self.gain <= 1.01:
             return data
         g = self.gain

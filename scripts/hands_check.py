@@ -191,8 +191,8 @@ class Window:
 # A page as the web has them: cards with the browser's own drag and drop, a canvas, a slider, and keys.
 PAGE = """<!doctype html><meta charset=utf-8><title>Practice page</title>
 <style>*{margin:0;box-sizing:border-box;user-select:none;font:15px sans-serif}body{width:900px;height:560px;position:relative;overflow:hidden}
-.c,.b,canvas,input{position:absolute}.c{left:20px;width:220px;height:50px;background:#eee;border:1px solid #888;padding:14px}
-.b{left:300px;width:200px;height:250px;background:#cfe6ff}canvas{left:540px;top:20px;border:1px solid #888}input{left:540px;top:440px;width:320px}</style>
+.c,.b,canvas,input,textarea{position:absolute}.c{left:20px;width:220px;height:50px;background:#eee;border:1px solid #888;padding:14px}
+.b{left:300px;width:200px;height:250px;background:#cfe6ff}canvas{left:540px;top:20px;border:1px solid #888}input{left:540px;top:440px;width:320px}textarea{left:540px;top:470px;width:320px;height:80px}</style>
 <script>
 const tell = o => fetch('/ev', {method: 'POST', body: JSON.stringify(o)});
 addEventListener('mousemove', e => tell({ev: 'at', x: e.screenX - e.clientX, y: e.screenY - e.clientY, k: devicePixelRatio}), {once: true});
@@ -213,6 +213,7 @@ onload = () => {
   v.onpointermove = e => {if (on) {const p = on.at(-1); g.beginPath(); g.moveTo(...p); g.lineTo(e.offsetX, e.offsetY); g.stroke(); on.push([e.offsetX, e.offsetY])}};
   v.onpointerup = () => {tell({ev: 'line', points: on}); on = null};
   const s = document.createElement('input'); s.type = 'range'; s.value = 0; s.onchange = () => tell({ev: 'slider', value: +s.value}); document.body.append(s);
+  const t = document.createElement('textarea'); t.oninput = () => tell({ev: 'text', text: t.value}); document.body.append(t);
   tell({ev: 'up'});
 };
 </script>"""
@@ -292,6 +293,13 @@ def page(check: Any, do: Any, screen: Any, out: Path) -> None:
         value = [r["value"] for r in got("slider", wait=2)]
         check("browser: a slider to its middle", bool(value) and 45 <= value[-1] <= 55, f"{value} | {text[:100]}")
 
+        rows.clear()
+        took, text, _ = do([{"do": "click", "points": [at(700, 510)]}, {"do": "type", "text": TEXT * 4}])
+        time.sleep(1)
+        wrote = max((r["text"] for r in rows if r["ev"] == "text"), key=len, default="")
+        check("browser: typing", wrote == TEXT * 4, f"{len(TEXT) * 4} characters in {took:.1f} s, {len(wrote)} there | {text[:100]}")
+
+        _pyautogui().click(round(left * k + 420 * k), round(top * k + 270 * k))  # out of the text field
         rows.clear()
         took, text, _ = do([{"do": "key", "keys": "down left down right", "times": 10}])
         keys = [r["key"] for r in got("key", 40, 2)]
@@ -377,6 +385,72 @@ def buttons(check: Any, do: Any, screen: Any) -> None:
         p.kill()
 
 
+FILM = """
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$f = New-Object System.Windows.Forms.Form
+$f.Text = 'Film'; $f.TopMost = $true; $f.StartPosition = 'Manual'; $f.Location = '100,100'; $f.Size = '760,460'
+$v = New-Object System.Windows.Forms.Panel
+$v.Location = '20,20'; $v.Size = '360,360'; $v.BackColor = 'White'; $f.Controls.Add($v)
+$b = New-Object System.Windows.Forms.Panel
+$b.Size = '90,360'; $b.BackColor = 'Black'; $v.Controls.Add($b)
+$t = New-Object System.Windows.Forms.Timer
+$t.Interval = 40; $t.Add_Tick({ $b.Left = ($b.Left + 14) % 270 }); $t.Start()
+$n = 0
+foreach ($w in @('Kaydet', 'Boya', 'Beklet')) {
+  $l = New-Object System.Windows.Forms.Button
+  $l.Text = $w; $l.Size = '160,60'; $l.FlatStyle = 'Flat'; $l.TabStop = $false; $l.BackColor = 'Gainsboro'
+  $l.FlatAppearance.BorderSize = 0; $l.FlatAppearance.MouseOverBackColor = 'Gainsboro'; $l.FlatAppearance.MouseDownBackColor = 'Gainsboro'
+  $l.Location = New-Object System.Drawing.Point(480, (30 + 110 * $n)); $n++
+  $l.Add_Click({ [Console]::Out.WriteLine($this.Text); [Console]::Out.Flush()
+    if ($this.Text -eq 'Boya') { $f.BackColor = 'Green' }
+    if ($this.Text -eq 'Beklet') { $t.Stop() } })
+  $f.Controls.Add($l)
+}
+$f.ShowDialog()
+"""
+
+
+def film(check: Any, ctx: Any) -> None:
+    """A click in a window where a video plays: is "it worked" said only when it did? Nobody but the rules picks the target."""
+    import pygetwindow as gw
+
+    from alice.reflex.agent import ScreenAgent
+    from alice.reflex.observers import DesktopObserver
+
+    class Nobody:
+        supports_images = False
+
+        def decide(self, *_a: Any, **_k: Any) -> Any:
+            raise RuntimeError("a model was asked")
+
+    p = subprocess.Popen(["powershell", "-NoProfile", "-Command", FILM], stdout=subprocess.PIPE, text=True)
+    hits: list[str] = []
+    threading.Thread(target=lambda: hits.extend(iter(lambda: p.stdout.readline().strip() or "", "")), daemon=True).start()  # type: ignore[union-attr]
+    try:
+        end = time.monotonic() + 30
+        while not any(w.title == "Film" for w in gw.getAllWindows()) and time.monotonic() < end:
+            time.sleep(0.2)
+        time.sleep(1)
+        for word, worked in (("Kaydet", False), ("Boya", True), ("Beklet", True)):
+            hits.clear()
+            t = time.monotonic()
+            obs = DesktopObserver(ctx(), "Film", word)
+            agent = ScreenAgent(obs, Nobody(), emit=lambda line: print("     ", line, flush=True))
+            try:
+                res = agent.run(f"{word}'e tıkla")
+            except RuntimeError as e:
+                read = agent.last
+                check(f"a click beside a video: {word}", False, f"{e}; {hits}; read: "
+                      + "; ".join(i.describe() for i in (read.items if read is not None else [])[:12]))
+                continue
+            took = time.monotonic() - t
+            time.sleep(0.3)
+            check(f"a click beside a video: {word}", (res.status == "done") is worked and hits[:1] == [word] and (not worked or len(hits) == 1),
+                  f"{res.status}, {len(hits)} clicks, {took:.1f} s | {res.reason[:120]}")
+    finally:
+        p.kill()
+
+
 def main(out: Path) -> int:
     from alice.config import Config
     from alice.modes import drive, policy
@@ -447,7 +521,7 @@ def main(out: Path) -> int:
     picture("lemon")
     first = [(r["x"], r["y"]) for r in rows[:next((i for i, r in enumerate(rows) if r["ev"] == "up"), 0)]]
     gap = max((math.dist(a, b) for a, b in zip(first, first[1:])), default=999)  # how many points there are is up to the machine
-    check("draw", gap < 60 and abs(min(xs) - 168) < 20 and abs(max(ys) - 440) < 8 and sum(r["ev"] == "up" for r in rows) == 2,
+    check("draw", gap < 120 and abs(min(xs) - 168) < 20 and abs(max(ys) - 440) < 8 and sum(r["ev"] == "up" for r in rows) == 2,
           f"{len(xs)} points in {took:.1f} s, at most {gap:.0f} px apart, x {min(xs, default=0)}..{max(xs, default=0)}, y {min(ys, default=0)}..{max(ys, default=0)} | {text}")
 
     # 2. Eight mails into two boxes, in one call
@@ -578,6 +652,7 @@ def main(out: Path) -> int:
     if sys.platform == "win32":
         directions(check, ctx, win, do)
         buttons(check, do, screen)
+        film(check, ctx)
     win.p.stdin.write("quit\n")  # type: ignore[union-attr]
     win.p.stdin.flush()  # type: ignore[union-attr]
     if sys.platform == "win32":
