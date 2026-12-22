@@ -42,6 +42,7 @@ class Paint:
         self.gaps = False  # an app whose bucket gets through every line
         self.frame = self.hover = 0.0  # s between two looks at the pointer; s it must be over a colour before the click
         self.looked = self.came = 0.0
+        self.gappy = False  # a chalk
 
     def screen(self, r: Region) -> Image.Image:
         out = Image.new("RGB", (SCREEN.width, SCREEN.height), (214, 219, 230))
@@ -60,6 +61,9 @@ class Paint:
         d.line([self._in(a), self._in(b)], fill=colour, width=w)
         for p in (self._in(a), self._in(b)):
             d.ellipse((p[0] - w // 2, p[1] - w // 2, p[0] + w // 2, p[1] + w // 2), fill=colour)
+        if self.gappy:
+            for y in range(0, self.sheet.height, 5):
+                d.line([(0, y), (self.sheet.width, y)], fill=WHITE)
 
     def _press(self, x, y):
         for name, (a, b) in TOOLS.items():
@@ -247,6 +251,22 @@ def test_without_a_bucket_the_pen_fills(app):
     assert "filled" not in res.text and app.pg.tool == "pen"
     sheet = app.pg.sheet
     assert sheet.getpixel((sheet.width // 2, sheet.height // 2)) == RED
+
+
+def test_what_stands_on_something_the_pen_fills_is_drawn_after_it(app):
+    """A black arrowhead made black the first colour, and the words went under the blue of their box."""
+    draw(app, '<path d="M5 5 L15 5 L10 15Z"/><rect x="40" y="20" width="120" height="60" fill="#00a2e8"/><path d="M60 50 H140" stroke="black"/>',
+         bucket=None)
+    sheet = app.pg.sheet
+    assert sheet.getpixel((sheet.width // 2, sheet.height // 2)) == BLACK and share(app, BLUE)[0] > 0.1
+
+
+def test_a_pen_that_leaves_gaps_does_not_make_it_slow(app, monkeypatch):
+    monkeypatch.setattr(sketch, "CORNER", 0.001)
+    monkeypatch.setattr(sketch, "FRAMES", 0.002)
+    app.pg.gappy = True
+    draw(app, "".join(f'<circle cx="{25 + 30 * i}" cy="50" r="12" stroke="black" fill="none"/>' for i in range(6)))
+    assert app.pg.lines < 16 and app.ctx.state["sketch"].corner <= sketch.CORNER * sketch.SLOWER  # tried slower, then no more
 
 
 def test_colours_the_app_does_not_have(app):

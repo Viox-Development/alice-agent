@@ -29,12 +29,13 @@ from alice.tools.svg import BadSvg, Colour, Drawing, read
 CORNER = 0.010  # s on each point of a line to begin with. An app that is slower leaves some out, which the picture shows
 SLOWER = 1.6  # times as long after that...
 SLOWEST = 0.07  # ...up to this
+FRAMES = 0.04  # s: nearly every app has looked at the pointer by then
 GRIP = 0.012  # s the button is down before a line and after it
 BATCH = 12  # lines between two looks at the canvas
 NEW = 3  # as many after a colour was chosen: did the app take it?
 HOVER, HOVER_LONG = 0.015, 0.08  # s on a colour or a tool before the click and in it: some apps see only what the pointer has
 # been over for a moment, and then the line comes in the old colour
-THERE = 0.9  # of a line's own pixels must have ink: less, and corners are missing
+THERE = 0.93  # of each line's own pixels must have ink: less, and corners are missing
 MAX_SECONDS = 100.0  # of one drawing: after that the model looks
 APPEARS = 0.9  # s at most for the first line to be seen
 FILLS = 0.5  # s at most for a filled area to be seen
@@ -259,6 +260,7 @@ class Artist:
         self.rect = whole
         self.pen = PEN
         self.corner, self.hover = CORNER, HOVER
+        self.exact, self.share = True, 0.0  # is it the pace that decides how much of a line can be seen? How much was it?
         self.lines = self.filled = 0
         self.notes: list[str] = []
         self.began = time.monotonic()
@@ -283,12 +285,13 @@ class Artist:
         self.wait(self.hover)
 
     def undo(self, times: int, before: Any) -> bool:
-        """Is the canvas as it was before?"""
+        """Is the canvas as it was before? An app that draws everything anew draws the edges a little differently."""
+        rest = max(40, self.changed(before, self.shot()).histogram()[255] // 8)
         for _n in range(times):
             self.send(Step("key", keys=["ctrl+z"]))
             self.wait(0.02)
         end = time.monotonic() + FILLS
-        while self.changed(before, self.shot()).histogram()[255] >= 40:
+        while self.changed(before, self.shot()).histogram()[255] >= rest:
             if time.monotonic() > end:
                 return False
             self.wait(0.04)
@@ -338,7 +341,8 @@ class Artist:
 
     def put(self, some: list[Line], colour: Colour) -> None:
         """Some lines, and once more when the canvas shows that the app didn't get all of it: more slowly, or in the right colour."""
-        for turn in range(5):
+        first = 0.0
+        for turn in range(6):
             before = self.shot()
             try:
                 self.send(*(self.step(ln) for ln in some))
@@ -348,8 +352,11 @@ class Artist:
                 raise
             self.lines += len(some)
             wrong = self.wrong(before, some, colour)
-            if not wrong or turn == 4 or self.late() or (wrong == "shape" and self.corner >= SLOWEST):
+            if wrong == "shape" and self.corner >= FRAMES and self.share < first + 0.05:  # a chalk or a spray has gaps at any pace
+                self.exact, self.corner = False, CORNER * SLOWER
+            if not wrong or turn == 5 or self.late() or (wrong == "shape" and (self.corner >= SLOWEST or not self.exact)):
                 break
+            first = first or (self.share if wrong == "shape" else 0.0)
             if not self.undo(len(some), before):
                 self.notes.append("Some lines are not quite right, and undo did not take them back.")
                 break
@@ -374,6 +381,8 @@ class Artist:
             if colour != NOW:  # over something that has this colour already nothing changes
                 marks = ImageChops.lighter(marks, ImageChops.invert(self.changed(shot, Image.new("RGB", shot.size, want), SAME)))
             last, share = share, ImageChops.darker(mine, marks).histogram()[255] / size
+            if share >= THERE:  # each one, not only all together
+                share = min([share, *(self.seen(ln, marks) for ln in some if ln.length() > 25)])
             if share >= THERE or time.monotonic() > end or share and share == last:
                 break
         if colour != NOW:
@@ -385,7 +394,19 @@ class Artist:
                 mean = ImageStat.Stat(shot, full).mean
                 if _apart((round(mean[0]), round(mean[1]), round(mean[2])), want) > LIKE:
                     return "colour"
-        return "" if share >= THERE else "shape"
+        self.share = share
+        return "" if share >= THERE or not self.exact else "shape"
+
+    @staticmethod
+    def seen(line: Line, marks: Any) -> float:
+        """How much of a line has ink."""
+        from PIL import Image, ImageChops, ImageDraw
+
+        xs, ys = zip(*((round(x), round(y)) for x, y in line.points))
+        box = (min(xs), min(ys), max(xs) + 1, max(ys) + 1)
+        mine = Image.new("L", (box[2] - box[0], box[3] - box[1]), 0)
+        ImageDraw.Draw(mine).line([(x - box[0], y - box[1]) for x, y in zip(xs, ys)], fill=255)
+        return ImageChops.darker(mine, marks.crop(box)).histogram()[255] / max(1, mine.histogram()[255])
 
     # -------------------------------------------------------------- eyes
     def shot(self) -> Any:
@@ -612,7 +633,7 @@ class Artist:
 
         plan = plan_for(self.pen)
         for_paper = self.paper not in self.tools.colours  # nothing to paint white with
-        lines = [ln for ln in plan.first or plan.last if ln.colour != self.paper or not for_paper]
+        lines = [ln for ln in plan.first or plan.last or plan.shades if ln.colour != self.paper or not for_paper]
         if not lines:
             raise ToolError("NOT DONE: nothing of this drawing would be seen, as all of it has the colour of the paper. Give the colours.")
         # The one with the most corners tells whether the app gets them all
@@ -624,15 +645,16 @@ class Artist:
             if abs(self.pen - PEN) > 0.8:
                 plan = plan_for(self.pen)
             rest = [ln for ln in plan.first if ln.points != probe.points or ln.colour != probe.colour]
-            last = [ln for ln in plan.last if (ln.points != probe.points or ln.colour != probe.colour) and not (for_paper and ln.colour == self.paper)]
+            shades, last = ([ln for ln in some if (ln.points != probe.points or ln.colour != probe.colour) and not (for_paper and ln.colour == self.paper)]
+                            for some in (plan.shades, plan.last))
             whole = self.trace(rest)
             if whole and plan.areas:
                 for mask, colour in self.fill(plan):
-                    last = [Line(penplan.neat(w), colour) for w in penplan.shade(mask, self.pen, max(penplan.COVER * self.pen, mask.histogram()[255] / 9000))] + last
-            if self.holding == "bucket" and self.tools.pen is None and last:
+                    shades = [Line(penplan.neat(w), colour) for w in penplan.shade(mask, self.pen, max(penplan.COVER * self.pen, mask.histogram()[255] / 9000))] + shades
+            if self.holding == "bucket" and self.tools.pen is None and (shades or last):
                 self.notes.append("What goes on top of the filled areas was left out, as you gave no place for the pen.")
             elif whole:
-                whole = self.trace(last)
+                whole = self.trace(shades) and self.trace(last)
             if self.tools.bucket is not None and self.tools.pen is not None:
                 self.take("pen")  # as it was: the next line is one again
         except ToolError as e:
@@ -666,7 +688,7 @@ class Artist:
 
         self.wait(0.12)
         shot = self.shot()
-        lines = self.band([ln for ln in plan.first + plan.last if ln.colour != self.paper], 1)
+        lines = self.band([ln for ln in plan.first + plan.shades + plan.last if ln.colour != self.paper], 1)
         there = self.changed(self.before, shot, 24)
         share = ImageChops.darker(lines, there).histogram()[255] / max(1, lines.histogram()[255])
         seconds = time.monotonic() - self.began

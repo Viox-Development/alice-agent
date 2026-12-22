@@ -69,7 +69,7 @@ def main(out: Path) -> int:
     def shot(name: str) -> None:
         capture(screen).save(out / f"{name}.png")
 
-    def draw(where: str, name: str, most: float = 30, **args: Any) -> str:
+    def draw(where: str, name: str, most: float = 95, **args: Any) -> str:
         drive.monitor.reset()
         svg = (Path(__file__).parent / "sketches" / f"{name}.svg").read_text(encoding="utf-8")
         began = time.monotonic()
@@ -138,7 +138,9 @@ def main(out: Path) -> int:
             shot(f"paint-{name}-screen") if name == "cat" else None
             empty()
         draw("pencil", "house", box=paper, colours=colours, pen=pencil, bucket=bucket)
-        draw("instead", "horse", box=paper, colours=colours, pen=brush, bucket=bucket, instead=True)
+        empty()
+        draw("before", "horse", box=paper, colours=colours, pen=brush, bucket=bucket)
+        draw("instead", "cat", box=paper, colours=colours, pen=brush, bucket=bucket, instead=True)
         empty()
         stop("paint", box=paper, colours=colours, pen=brush, bucket=bucket)
         subprocess.run(["taskkill", "/f", "/im", "mspaint.exe"], capture_output=True, check=False)

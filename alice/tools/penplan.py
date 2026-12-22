@@ -19,7 +19,7 @@ from typing import Any, Callable, Iterator
 from alice.tools.svg import Colour, Drawing, Point, Shape
 
 NEAT = 0.7  # px a line may be off so that it needs fewer points
-SMALL = 9  # times the pen's width: what is narrower is filled with the pen, a click there would miss
+SMALL = 5  # times the pen's width: what is narrower is filled with the pen, a click there would miss
 DEEP = 12  # px from every line: further inside no place is better for a click
 COVER = 0.85  # of the pen's width from one line of a filled area to the next
 SHADE = 36_000  # px of lines at most for filling with the pen; more than that becomes hatching
@@ -49,7 +49,8 @@ class Area:
 class Plan:
     first: list[Line] = field(default_factory=list)  # outlines the bucket stops at
     areas: list[Area] = field(default_factory=list)
-    last: list[Line] = field(default_factory=list)  # what goes on top of the filled areas
+    shades: list[Line] = field(default_factory=list)  # what the pen fills
+    last: list[Line] = field(default_factory=list)  # what goes on top of all that is filled
     missing: list[tuple[Colour, tuple[int, int]]] = field(default_factory=list)  # fills without a colour to do them in
     wanted: Any = None  # "L": for each pixel the number of its fill, 0 = none
     colours: list[Colour] = field(default_factory=list)  # number n of `wanted` is colours[n - 1]
@@ -440,15 +441,14 @@ def make(drawing: Drawing, width: int, height: int, pen: float, paper: Colour, b
     for n, i in enumerate(sorted(sizes, key=lambda i: sizes[i])):
         steps[i] = max(COVER * pen, 1.0, sizes[i] * (len(sizes) - n) / max(room, 1.0))
         room -= sizes[i] / steps[i]
-    shaded = []
     for i, (mask, colour) in reversed(list(enumerate(fills))):
         step = steps[i]
         if colour != paper:
-            shaded += [Line(neat(way), colour) for way in shade(mask, pen, step)]
+            plan.shades += [Line(neat(way), colour) for way in shade(mask, pen, step)]
         else:  # only where there is something to cover
             shows = ImageChops.darker(mask, plan.wanted.point([0 if i in (0, n_paper) else 255 for i in range(256)]))
-            shaded += [Line(neat(way), colour) for way in shade(shows, pen, step)]
-    plan.last = [*shaded, *(ln for some in reversed(last) for ln in some)]
+            plan.shades += [Line(neat(way), colour) for way in shade(shows, pen, step)]
+    plan.last = [ln for some in reversed(last) for ln in some]
     for ln in plan.last:  # each point costs time, and nobody sees a third of the pen's width; the bucket would, at a border
         ln.points = neat(ln.points, min(1.5, max(NEAT, 0.3 * pen)))
     return plan
