@@ -1177,6 +1177,8 @@ class LiveSession(CutIn):
                                 state["cur"], state["pending"] = "", False
                                 state["turn_done_at"] = time.monotonic()
                                 state["hud"], state["hud_detail"] = "listen", ""
+                                if not msg.get("toolCall") and calls.empty():
+                                    self._hands_off()
                     # Only the calls the service names: a noise it takes for speech must not throw away a wanted step.
                     self._cancelled |= {str(i) for i in (msg.get("toolCallCancellation") or {}).get("ids") or []}
                     if msg.get("toolCall"):
@@ -1314,6 +1316,7 @@ class LiveSession(CutIn):
             pipe.reset()
             state["hud"] = None
             hud()
+            self._hands_off()
             self.log("live closed")
 
     def _pipeline(self, state: dict[str, Any], hud: Callable[[], None]):
@@ -1901,6 +1904,13 @@ class LiveSession(CutIn):
         if cid:
             self._ran_ids |= {cid}
         return False
+
+    def _hands_off(self) -> None:
+        """Nothing is left to do for this request: the user's next move is not a takeover (#1623)."""
+        if not self._tool_running:
+            from alice.modes import drive
+
+            drive.turn_over(getattr(self.agent, "ctx", None))
 
     _tool_running = False
 

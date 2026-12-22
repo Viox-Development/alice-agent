@@ -134,6 +134,10 @@ def normalize_action(b: dict[str, Any]) -> dict[str, Any]:
 _RUNNING = threading.Lock()  # mouse/keyboard is single: only one screen task at a time
 
 
+def screen_task_running() -> bool:
+    return _RUNNING.locked()
+
+
 def log_line(text: str) -> None:
     """Write screen task steps to voice.log (so it is understood afterwards why it failed)."""
     try:

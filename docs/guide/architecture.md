@@ -174,7 +174,7 @@ scripts preview by default and act only with `--live`.
 
 Drive mode, where ALICE uses the real mouse and keyboard (`computer`, the reflex loop on a desktop window), keeps the
 user in charge (`alice/modes/drive.py`). `[drive] allow_drive_mode = false` makes every such input refuse before
-anything moves. While ALICE drives, and for 15 seconds after its last input, a listener watches the physical mouse and
+anything moves. While ALICE drives, and between two inputs of a job for up to 15 seconds (never past the end of the turn), a listener watches the physical mouse and
 keyboard: a move of more than `takeover_tolerance` pixels from where ALICE left the pointer (so a head pointer's or a
 gamepad's drift does not count), a click or a key press stops ALICE at once, with the same abort as the double Esc
 (held keys and buttons are let go, the loops stop), and the next input refuses until the user's next message. ALICE's

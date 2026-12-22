@@ -924,6 +924,10 @@ class Agent:
             self._drop_pilot()
             self._last_turn_role = self.role  # so the next turn's routing can stay on the model with the warm cache
             self.role = old_role
+            if not self.is_child:
+                from alice.modes import drive
+
+                drive.turn_over(self.ctx)  # ALICE needs the mouse no more: the user's next move is not a takeover
         if not self._turn_blocked and not self._turn_error:
             self._page_card_answer(final, turn_started)
         if not self._turn_blocked:  # a message blocked by a hook must not be written to memory as an empty turn
@@ -1450,9 +1454,6 @@ class Agent:
         text = _("Done.") if CLICK_DONE in result else closing_words(result)
         if not text:
             return None
-        from alice.modes import drive
-
-        drive.monitor.disarm()  # ALICE needs the mouse no more: the user's next move is not a takeover
         if acted_at is not None and "_at" in first:
             from alice.voice import latency
 
