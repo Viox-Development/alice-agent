@@ -28,9 +28,14 @@ def test_newest_model_of_each_family():
     assert _main(e) == {"claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"}
 
 
+def test_ten_comes_after_nine():
+    assert menu.family("gpt-5.10")[1] > menu.family("gpt-5.9")[1] > menu.family("gpt-5")[1]
+    assert menu.family("claude-opus-5-10")[1] == menu.family("claude-opus-5.10")[1] == (5, 10)
+
+
 def test_variants_are_the_same_family():
     assert menu.family("kimi-k3.1-pro-highspeed")[0] == menu.family("kimi-k3.1-pro")[0]
-    assert menu.family("gemini-3.8-flash-high")[:2] == ("gemini flash", (3.8,))
+    assert menu.family("gemini-3.8-flash-high")[:2] == ("gemini flash", (3, 8))
     assert menu.family("z-ai/glm-5.3:free")[0] == "glm"
     assert menu.family("gpt-oss-120b")[0] != menu.family("gpt-oss-20b")[0]
     e = _entry("cliproxy:kimi-*", "kimi-k3", "kimi-k3-256k", "kimi-k2.8")

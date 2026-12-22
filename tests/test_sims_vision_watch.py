@@ -137,13 +137,25 @@ def test_poke_starts_one_capture_thread_and_stop_ends_it(monkeypatch):
     assert not thread.is_alive()
 
 
-def test_capture_pauses_when_flight_data_stops(monkeypatch):
+@pytest.fixture
+def clock(monkeypatch):
+    """The watcher's time stands still until the test moves it: with the real one and a short IDLE_AFTER, a capture
+    thread that a loaded machine started late was idle before its first picture."""
+    c = SimpleNamespace(now=100.0)
+    monkeypatch.setattr(vision, "time", SimpleNamespace(monotonic=lambda: c.now))
+    return c
+
+
+def test_capture_pauses_when_flight_data_stops(monkeypatch, clock):
     grabs: list[float] = []
-    monkeypatch.setattr(vision, "IDLE_AFTER", 0.2)
     monkeypatch.setattr(vision, "read_rwr", lambda frame, cfg: TextDetection(clock=2, launch=True, track=False))
-    w = watcher(lambda region: grabs.append(time.monotonic()), fps=50.0, hold=60.0)
+    w = watcher(lambda region: grabs.append(clock.now), fps=50.0, hold=60.0)
     w.poke()
     assert wait_for(lambda: w.contacts() != [])
+    clock.now += vision.IDLE_AFTER - 0.1
+    count = len(grabs)
+    assert wait_for(lambda: len(grabs) > count + 1) and w.contacts() != []  # not that long yet
+    clock.now += 0.2
     assert wait_for(lambda: w.contacts() == [])   # idle: the warning is dropped and capture stops
     count = len(grabs)
     time.sleep(0.15)
@@ -154,6 +166,36 @@ def test_capture_pauses_when_flight_data_stops(monkeypatch):
     assert w._thread is not None
     w._thread.join(5)
     assert not w._thread.is_alive()
+
+
+def test_a_radar_lock_goes_with_the_flight_data_too(monkeypatch, clock):
+    monkeypatch.setattr(vision, "read_rwr", lambda frame, cfg: TextDetection(clock=2, launch=False, track=True))
+    w = watcher(lambda region: None, fps=50.0, hold=60.0)
+    w.poke()
+    assert wait_for(lambda: w.contacts() != []) and w.contacts()[0]["missile"] is False
+    clock.now += vision.IDLE_AFTER + 1
+    assert wait_for(lambda: w.contacts() == [])
+    w.stop()
+
+
+def test_flight_data_that_comes_just_as_capture_pauses_is_not_missed(monkeypatch, clock):
+    monkeypatch.setattr(vision, "read_rwr", lambda frame, cfg: None)
+    grabs: list[float] = []
+    w = watcher(lambda region: grabs.append(clock.now), fps=50.0)
+    clear, late = w._wake.clear, [1]
+
+    def clear_after_a_poke():
+        if late and clock.now > 100:
+            late.clear()
+            w.poke()
+        clear()
+
+    monkeypatch.setattr(w._wake, "clear", clear_after_a_poke)
+    w.poke()
+    assert wait_for(lambda: grabs)
+    clock.now += vision.IDLE_AFTER + 1
+    assert wait_for(lambda: clock.now in grabs, timeout=2.0)  # not after the 5 s an idle watcher waits
+    w.stop()
 
 
 # ---------------------------------------------------------------- vision command
