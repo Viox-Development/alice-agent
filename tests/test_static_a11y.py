@@ -192,10 +192,9 @@ def test_a_tablist_holds_tabs(page):
 
 def test_the_side_panel_marks_its_open_tab():
     """renderPanel moves aria-selected with the highlighted tab, so a screen reader names the open one."""
-    src = (STATIC / "ui.js").read_text(encoding="utf-8")
-    body = src[src.index("function renderPanel("):]
-    body = body[:body.index("\n}\n")]
-    loop = body[body.index('$$("#panel .tab")'):body.index("app.classList.toggle")]
+    src = (STATIC / "side.js").read_text(encoding="utf-8")
+    body = src[src.index("renderPanel = function ("):]
+    loop = body[body.index('$$("#panel .tab")'):body.index("luChatPage()")]
     assert 'classList.toggle("on", on)' in loop and 'setAttribute("aria-selected", String(on))' in loop
 
 

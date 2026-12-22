@@ -173,17 +173,17 @@
       <header class="lu-side-head">
         <h2 id="paneTitle" class="lu-cut" data-i18n hidden>Focus</h2>
         <div id="paneTabs" class="lu-tabs" role="tablist" aria-label="Pane" data-i18n-attr="aria-label">
-          <button type="button" role="tab" data-pt="tasks" data-i18n>Focus</button>
-          <button type="button" role="tab" data-pt="chat" data-i18n>This chat</button>
+          <button type="button" role="tab" data-pt="tasks" aria-selected="true" data-i18n>Focus</button>
+          <button type="button" role="tab" data-pt="chat" aria-selected="false" data-i18n>This chat</button>
         </div>
         <button type="button" id="paneClose" class="lu-ib" title="Close the pane" aria-label="Close the pane" data-i18n-attr="title aria-label" aria-keyshortcuts="Control+Alt+."><i data-ic="x"></i></button>
       </header>
       <div id="tasksPaneWrap" class="lu-focus">
         <div id="tasksPane" class="lu-jobs-side">
           <div class="lu-sieve" role="tablist" aria-label="Tasks to show" data-i18n-attr="aria-label">
-            <button type="button" role="tab" data-tp="all" data-i18n>All</button>
-            <button type="button" role="tab" data-tp="needs" data-i18n>Suggested</button>
-            <button type="button" role="tab" data-tp="scheduled" data-i18n>Scheduled</button>
+            <button type="button" role="tab" data-tp="all" aria-selected="true" data-i18n>All</button>
+            <button type="button" role="tab" data-tp="needs" aria-selected="false" data-i18n>Suggested</button>
+            <button type="button" role="tab" data-tp="scheduled" aria-selected="false" data-i18n>Scheduled</button>
           </div>
           <form id="tpForm" class="lu-add">
             <i data-ic="plus"></i>
@@ -214,12 +214,12 @@
       <section id="panel" aria-label="This chat" data-i18n-attr="aria-label">
         <div class="panel-head" hidden>
           <div class="tabs" role="tablist">
-            <button type="button" class="tab" role="tab" data-tab="plan" aria-controls="panelBody" data-i18n>Plan</button>
-            <button type="button" class="tab" role="tab" data-tab="changes" aria-controls="panelBody"><span data-i18n>Changes</span><span class="badge" id="chCount"></span></button>
-            <button type="button" class="tab" role="tab" data-tab="context" aria-controls="panelBody" data-i18n>Context</button>
-            <button type="button" class="tab" role="tab" data-tab="browser" aria-controls="panelBody" data-i18n>Browser</button>
-            <button type="button" class="tab" role="tab" data-tab="prs" aria-controls="panelBody" data-i18n>PRs</button>
-            <button type="button" class="tab" role="tab" data-tab="agents" aria-controls="panelBody" data-i18n>Agents</button>
+            <button type="button" class="tab" role="tab" data-tab="plan" aria-selected="true" aria-controls="panelBody" data-i18n>Plan</button>
+            <button type="button" class="tab" role="tab" data-tab="changes" aria-selected="false" aria-controls="panelBody"><span data-i18n>Changes</span><span class="badge" id="chCount"></span></button>
+            <button type="button" class="tab" role="tab" data-tab="context" aria-selected="false" aria-controls="panelBody" data-i18n>Context</button>
+            <button type="button" class="tab" role="tab" data-tab="browser" aria-selected="false" aria-controls="panelBody" data-i18n>Browser</button>
+            <button type="button" class="tab" role="tab" data-tab="prs" aria-selected="false" aria-controls="panelBody" data-i18n>PRs</button>
+            <button type="button" class="tab" role="tab" data-tab="agents" aria-selected="false" aria-controls="panelBody" data-i18n>Agents</button>
           </div>
           <button type="button" id="panelClose" title="Close (Ctrl+J)" aria-label="Close (Ctrl+J)"></button>
         </div>
@@ -249,7 +249,7 @@
         </header>
         <ul id="createGrid" class="lu-made"></ul>
         <p id="createNone" class="lu-made-none" role="status" hidden></p>
-        <button type="button" id="createAll" class="lu-more lu-made-all" hidden></button>
+        <button type="button" id="createAll" class="lu-more lu-made-all" data-i18n hidden>Show all</button>
       </div>
     </section>
   </div>

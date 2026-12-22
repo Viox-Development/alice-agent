@@ -725,6 +725,11 @@ function ldAgentForm(a, box, defs) {
     app.classList.add("ld-on");
     app.classList.toggle("panel-browser", PREFS.tab === "browser");
     const tab = PREFS.tab;
+    $$("#panel .tab").forEach((b) => {
+      const on = b.dataset.tab === tab;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-selected", String(on));  // screen readers announce the open tab
+    });
     if (tab === "plan") luChatPage();
     else if (tab === "changes") ldChangesPage();
     else if (tab === "context") ldContextPage();
