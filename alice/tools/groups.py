@@ -396,7 +396,7 @@ def catalog(tools: dict[str, Tool], preload: frozenset[str] = frozenset(),
     for g, names in by_group.items():
         desc = groups[g][1] if g in groups else ("files, the shell, memory and tasks; open one by its name"
                                                   if g == "core" else "")
-        shown = sorted(names) if g == "core" else sorted(names)[:8] + (["…"] if len(names) > 8 else [])
+        shown = sorted(names) if g == "core" else sorted(names)[:12] + (["…"] if len(names) > 12 else [])
         lines.append(f"- {g} ({', '.join(shown)}): {_clip(desc, 90)}" if desc else f"- {g} ({', '.join(shown)})")
     if not lines:
         return ""

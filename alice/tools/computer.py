@@ -376,7 +376,7 @@ def press_keys_game(keys: str, seconds: float | None = None, rest: Callable[[flo
         if seconds is None:
             press_keys(keys)
         else:
-            hold_keys(keys, seconds, rest)
+            hold_keys(keys, seconds, *(() if rest is _hold else (rest,)))
         return
     import ctypes
     import ctypes.wintypes as wintypes
