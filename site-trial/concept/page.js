@@ -21,7 +21,7 @@
   const geo = (s) => $$("path, line, polyline, polygon, rect, circle, ellipse", s);
   const bare = (n) => { n.style.strokeDasharray = n.style.strokeDashoffset = n.style.visibility = n.style.fillOpacity = n.style.transition = ""; };
   // draws the shapes of `list` in their order within `ms`, whatever the frame rate: each from its start to its end, then its colour
-  async function draw(list, { ms = 0, token = {}, speed = 2600, lead = true } = {}) {
+  async function draw(list, { ms = 0, token = {}, speed = 4200, lead = true } = {}) {
     const o = area(); let total = 0, px = her.x, py = her.y;
     const steps = list.map((n) => {
       const m = n.getScreenCTM(), len = n.getTotalLength(), k = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)) || 1;
@@ -33,7 +33,7 @@
     if (lead) await her.go(steps[0].sx, steps[0].sy, { slow: 1 });
     if (token.off) return false;
     let i = 0, fx = her.x, fy = her.y;
-    return run(ms || clamp(total / speed * 1000, 260, 2600), (u) => {
+    return run(ms || clamp(total / speed * 1000, 220, 1300), (u) => {
       const w = u * total;
       while (i < steps.length && w >= steps[i].t + steps[i].hop + steps[i].go) { const s = steps[i++]; bare(s.n); [fx, fy] = s.at(s.len); her.at(fx, fy); }
       if (i >= steps.length) return;
@@ -100,11 +100,11 @@
   const stations = $$(".st"); let life = {};
   const finish = (s) => { geo(s).forEach(bare); $$(".al-read", s).forEach((n) => { n.parentElement.textContent = n.textContent; }); s.classList.remove("on"); s.classList.add("done"); };
   const from = () => { const v = view(); if (her.y < v.y - 60 || her.y > v.y + v.h + 60) her.at(clamp(her.x, v.x + 40, v.x + v.w - 90), her.y < v.y ? v.y - 40 : v.y + v.h + 20); her.show(); };   // she comes in from the edge she left by
-  async function letters(n, token) { const b = her.box(n); await her.go(b.x + 4, b.y + b.h * .7, { slow: 1 }); if (token.off) return; n.style.opacity = 1; const done = write(n, n.textContent, { token, pace: .7 }); await her.go(b.x + Math.min(b.w, 420), b.y + b.h * .7, { slow: 1.6 }); return done; }
+  async function letters(n, token) { const b = her.box(n); await her.go(b.x + 4, b.y + b.h * .7, { slow: 1 }); if (token.off) return; n.style.opacity = 1; const done = write(n, n.textContent, { token, pace: .7 }); await her.go(Math.min(b.x + Math.min(b.w, 420) + 14, innerWidth - 70), b.y + b.h * .4, { slow: 1.6 }); return done; }
   async function play(s, token) {
     const parts = $$("svg[data-draw], [data-w], [data-click]", s).filter(seen); from();
     for (const n of parts) if (!n.matches("[data-w]") && n.matches("svg")) geo(n).forEach((g) => { g.style.visibility = "hidden"; }); else if (n.matches("[data-w]")) n.style.opacity = 0;
-    s.classList.add("on");
+    s.classList.add("on"); token.at = s;
     for (const n of parts) {
       if (n.matches("svg")) await draw(geo(n), { token }); else if (n.matches("[data-w]")) await letters(n, token);
       if (n.dataset.click && !token.off) { const b = her.box($$("img", n).filter(seen).at(-1) || n), [x, y] = n.dataset.click.split(" "); await her.go(b.x + b.w * x, b.y + b.h * y, { click: !("wait" in n.dataset) && !token.off }); if ("wait" in n.dataset) await wait(250); }
@@ -123,7 +123,7 @@
     $$("[data-w]", s).forEach((n) => { n.style.opacity = ""; }); finish(s);
   }
   // the tail grows to L, her pointer at its tip
-  async function chase(L, token, ms = 0) { const a = tail.L; if (L - a < 2) return true; from(); const [x, y] = tip(a); await her.go(x, y, { slow: 1 }); if (token.off) return false; return run(ms || clamp((L - a) / 3.4, 160, 1500), (u) => { grow(a + (L - a) * u); her.at(...tip(tail.L)); }, token); }
+  async function chase(L, token, ms = 0) { const a = tail.L; if (L - a < 2) return true; from(); token.at = "tail"; const [x, y] = tip(a); await her.go(x, y, { slow: 1 }); if (token.off) return false; return run(ms || clamp((L - a) / 4.5, 140, 700), (u) => { grow(a + (L - a) * u); her.at(...tip(tail.L)); }, token); }
 
   let wake = () => {}, job = null, stopped = false, begun = false;
   const top = (n) => her.box(n).y;
@@ -134,7 +134,7 @@
     for (const s of stations) { const b = her.box(s); if (!s.matches(".done") && b.y + b.h < v.y + 60) finish(s); }                      // what you have passed is simply there
     const passed = until(v.y - 80); if (passed > tail.L) grow(passed);
     if (!begun) { begun = true; if (v.y < 200) return intro; finish(stations[0]); }
-    const s = stations.find((n) => !n.matches(".done") && low > top(n) + Math.min(n.offsetHeight * .42, v.h * .55));
+    const s = stations.find((n) => !n.matches(".done") && low > top(n) + Math.min(n.offsetHeight * .3, v.h * .4));
     const goal = Math.min(until(low - 30), s ? until(top(s) + 90) : Infinity);
     if (goal - tail.L > 30) return (t) => chase(Math.min(goal, tail.L + 2600), t);
     return s ? (t) => play(s, t) : null;
@@ -155,7 +155,7 @@
   async function big(name, vb, box, { fit = "xMidYMid meet", keep = () => true, ms = 1900, colour } = {}, token) {
     let text = await art$(name); if (colour) text = text.replace(/#[0-9a-f]{6}/g, (c) => colour[c] || c);
     const src = new DOMParser().parseFromString(text, "image/svg+xml").documentElement, s = svg("svg", { viewBox: vb, preserveAspectRatio: fit, width: box.w, height: box.h, fill: "none", "stroke-width": 5 }); s.style.cssText = `left:${box.x}px;top:${box.y}px`;
-    for (const n of geo(src).filter(keep)) { const c = document.importNode(n, true); for (let p = n.parentElement; p && p !== src.parentElement; p = p.parentElement) for (const a of ["fill", "stroke"]) if (!c.hasAttribute(a) && p.hasAttribute(a)) c.setAttribute(a, p.getAttribute(a)); s.append(c); }
+    for (const n of geo(src).filter(keep)) { const c = document.importNode(n, true); for (let p = n.parentElement; p && p !== src.parentElement; p = p.parentElement) for (const a of ["fill", "stroke"]) if (!c.hasAttribute(a) && p.hasAttribute(a)) c.setAttribute(a, p.getAttribute(a)); if (name === "bicycle") for (const a of ["fill", "stroke"]) if (c.getAttribute(a) === "#000000") c.style[a] = "var(--ink)"; s.append(c); }   // black tyres would be lost on a dark sheet
     s.dataset.name = name; made.append(s); await draw(geo(s), { ms: calm ? 1 : ms, token }); return s;
   }
   const jobs = {
@@ -193,7 +193,7 @@
     picking(false); give(jobs[k][1], jobs[k][0]); });
   $(".open").addEventListener("click", (e) => { const on = dock.classList.toggle("is-open"); e.currentTarget.setAttribute("aria-expanded", on); });
   halt.addEventListener("click", stop); if (calm) halt.hidden = true;
-  wipe.addEventListener("click", () => give(async (t) => { const v = view(), old = [...made.children]; her.at(v.x + 10, v.y + v.h * .3); if (!calm) await run(420, (u) => { const x = v.x + v.w * u; made.style.clipPath = `inset(0 0 0 ${x}px)`; her.at(x, v.y + v.h * (.5 + .22 * Math.sin(u * 22))); }, {}); old.forEach((n) => n.remove()); made.style.clipPath = ""; }, "ALICE çizdiklerini siliyor."));
+  wipe.addEventListener("click", () => give(async (t) => { const v = view(), old = [...made.children]; her.at(v.x + 10, v.y + v.h * .3); if (!calm) await run(420, (u) => { const x = v.x + v.w * u; made.style.clipPath = `inset(0 0 0 ${x}px)`; her.at(x, v.y + v.h * (.5 + .22 * Math.sin(u * 22))); }, {}); old.forEach((n) => n.remove()); made.style.clipPath = ""; made.setAttribute("aria-hidden", "true"); }, "ALICE çizdiklerini siliyor."));
   // Esc twice, as in the app: a key on the keyboard or the two on the page
   let esc = 0; const twice = () => { const t = performance.now(); if (t - esc < 900) { esc = 0; if (!stopped) stop(); } else esc = t; };
   addEventListener("keydown", (e) => { if (e.key !== "Escape" || e.repeat) return; const k = $$(".key")[esc && performance.now() - esc < 900 ? 1 : 0]; k.classList.add("down"); setTimeout(() => k.classList.remove("down"), 160); twice(); });
@@ -209,7 +209,9 @@
   /* ---------------------------------------------------------------- the film plays once when you get to it; the tail is laid again when the page changes its shape */
   const film = $("[data-play]"); if (!calm) new IntersectionObserver((es, io) => es.forEach((e) => { if (e.isIntersecting) { film.play().catch(() => {}); io.disconnect(); } }), { threshold: .6 }).observe(film);
   new IntersectionObserver(([e]) => { dock.classList.toggle("small", e.intersectionRatio < .45); }, { threshold: [0, .45, .9] }).observe($(".hero"));                  // on the first sheet the bench lies open, further down it is one button
-  addEventListener("scroll", () => wake(), { passive: true }); document.addEventListener("visibilitychange", () => wake());
+  // you are always ahead of her if you want: what she is busy with is finished at once when it has left the screen
+  const catchUp = () => { if (life.at && !life.off) { const v = view(), y = life.at === "tail" ? tip(tail.L)[1] : top(life.at) + life.at.offsetHeight; if (y < v.y - 20 || (life.at === "tail" ? y : top(life.at)) > v.y + v.h + 200) life.off = true; } wake(); };
+  addEventListener("scroll", catchUp, { passive: true }); document.addEventListener("visibilitychange", () => wake());
   let size = "", soon = 0; new ResizeObserver(() => { const s = main.offsetWidth + " " + main.offsetHeight; if (s === size) return; size = s; clearTimeout(soon); soon = setTimeout(() => { lay(); if (calm) grow(tail.all); wake(); }, begun ? 120 : 0); }).observe(main);
   (document.fonts?.ready || Promise.resolve()).then(() => { size = main.offsetWidth + " " + main.offsetHeight; lay(); if (calm) { stations.forEach(finish); grow(tail.all); begun = true; } live(); });
   window.she = { her, tail, stations, stop, get stopped() { return stopped; } };

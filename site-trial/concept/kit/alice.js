@@ -121,7 +121,7 @@
     // a whole picture, the way her `sketch` tool puts it into Paint: each line from its start to its end, back to front, then its colour.
     // `text`: one of kit/sketches/*.svg. `box`: {x, y, w, h} in the host. `speed`: px a second along the lines
     async sketch(text, box, { speed = 1500, total = 9000, cls = "al-sketch" } = {}) {
-      const token = this.token, src = new DOMParser().parseFromString(text, "image/svg+xml").documentElement, [vx, vy, vw, vh] = src.getAttribute("viewBox").split(/[\s,]+/).map(Number);
+      const token = this.token, src = new DOMParser().parseFromString(text.replace(/<svg (?!xmlns)/, '<svg xmlns="' + NS + '" '), "image/svg+xml").documentElement, [vx, vy, vw, vh] = src.getAttribute("viewBox").split(/[\s,]+/).map(Number);
       const k = Math.min(box.w / vw, box.h / vh), ox = box.x + (box.w - vw * k) / 2 - vx * k, oy = box.y + (box.h - vh * k) / 2 - vy * k;
       const g = svg("g", { class: cls, transform: `translate(${ox} ${oy}) scale(${k})` });
       this.ink.append(g);

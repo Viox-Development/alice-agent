@@ -25,18 +25,14 @@ const at = (p, s, dy = 0) => p.evaluate(([s, dy]) => { document.documentElement.
 const walk = async (p, step = 420, ms = 700) => { const H = await p.evaluate(() => document.documentElement.scrollHeight); for (let y = 0; y < H; y += step) { await p.mouse.wheel(0, step); await p.waitForTimeout(ms); } };
 const parts = async (p, name, list) => { for (const [n, s, dy] of list) { await at(p, s, dy); await p.waitForTimeout(500); await shot(p, `${name}-${n}`); } };
 const LIST = [["hero", "main", 0], ["film", ".film", -120], ["click", ".click", -80], ["hey", ".hey", -60], ["pair", ".pair", -60], ["gpu", ".gpu", -60], ["fly", ".fly", -20], ["odak", ".odak", 60], ["prizma", ".prizma", 0], ["tel", ".telefon", 0], ["kontrol", ".kontrol", 0], ["indir", ".indir", -120], ["end", "footer", -600]];
-let p = await open({ ua: WIN }); await p.waitForTimeout(3300); await shot(p, "desk"); await check(p, "desk");
-await at(p, ".film", -120); await p.waitForTimeout(2500); await shot(p, "film");
-await at(p, ".click", -80); await frames(p, "click", 5, 420);
-await at(p, ".gpu", -60); await frames(p, "gpu", 4, 420); await at(p, ".fly", 180); await frames(p, "fly", 5, 450);
-await at(p, ".kontrol", 0); await p.waitForTimeout(1600); await frames(p, "kontrol", 3, 600); await at(p, ".indir", -80); await frames(p, "indir", 5, 480);
-const pick = async (sel) => { if (!(await p.isVisible("[data-job=pick]"))) await p.click(".open"); await p.click("[data-job=pick]"); await p.click(sel); await p.waitForTimeout(1500); };
-await at(p, ".telefon", 0); await p.waitForTimeout(2500); await pick(".telefon h2"); await pick(".ph.b"); await shot(p, "pick");
-p = await open({ theme: "dark" }); await p.waitForTimeout(3600); await p.click("[data-job=bike]"); await p.waitForTimeout(2900); await shot(p, "darkbike");
-p = await open({ still: true, theme: "dark" }); await p.waitForTimeout(500); await parts(p, "n", LIST.filter((x) => ["film", "fly", "prizma", "tel", "indir"].includes(x[0])));
-p = await open({ w: 768, h: 1024, still: true }); await p.waitForTimeout(500); await check(p, "tablet"); await parts(p, "t", LIST);
-p = await open({ w: 1920, h: 1080, still: true }); await p.waitForTimeout(500); await check(p, "wide"); await parts(p, "x", LIST.filter((x) => ["hero", "film", "fly", "kontrol", "indir"].includes(x[0])));
-p = await open({ w: 390, h: 844 }); await frames(p, "ph", 5, 700); await parts(p, "m", LIST.filter((x) => ["fly", "tel", "kontrol", "indir"].includes(x[0])));
+let p = await open({ ua: WIN }); await frames(p, "desk", 8, 450); await check(p, "desk");
+await at(p, ".click", -80); await frames(p, "click", 5, 450);
+await at(p, ".gpu", -60); await frames(p, "gpu", 4, 450); await at(p, ".fly", 200); await frames(p, "fly", 4, 450);
+await at(p, ".odak", 60); await p.waitForTimeout(1900); await shot(p, "odak");
+await at(p, ".kontrol", 0); await frames(p, "kontrol", 4, 500); await at(p, ".indir", -80); await frames(p, "indir", 4, 500);
+p = await open({ theme: "dark" }); await p.waitForTimeout(3600); await p.click("[data-job=bike]"); await p.waitForTimeout(2700); await shot(p, "darkbike");
+p = await open({ w: 390, h: 844 }); await p.waitForTimeout(3600); await shot(p, "ph"); await parts(p, "m", LIST.filter((x) => ["fly", "kontrol", "indir"].includes(x[0])).map(([a, b, c]) => [a, b, c + 1]));
+p = await open({ w: 390, h: 844, still: true, theme: "dark" }); await p.waitForTimeout(500); await check(p, "phonedark"); await parts(p, "k", LIST.filter((x) => ["hero", "fly", "tel", "kontrol", "indir"].includes(x[0])));
 /* ---------------------------------------------------------------- to here */
 writeFileSync(`${out}/log.txt`, (log.join("\n") || "clean") + "\n"); console.log(log.join("\n") || "clean");
 await browser.close();
