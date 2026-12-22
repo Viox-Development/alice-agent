@@ -83,7 +83,7 @@ const step = async (name, fn) => { try { await fn(); } catch (e) { errors.push(`
   await page.waitForTimeout(2000);
   for (const mode of ["light", "dark"]) {
     await theme(page, mode);
-    for (const [v, tab] of [["p-chat", "chat"], ["p-focus", "bell"], ["p-prism", "proj"]]) await step(`old ${v} ${mode}`, async () => { await page.evaluate((t) => show(t), tab); await page.waitForTimeout(1300); await snap(page, `old-${v}-${mode}`); });
+    for (const [v, tab] of [["p-chat", "chat"], ["p-focus", "bell"], ["p-prism", "proj"]]) await step(`old ${v} ${mode}`, async () => { await page.evaluate((t) => { window.showOffline = () => {}; document.querySelectorAll('#offline, .offline').forEach((n) => { n.hidden = true; }); document.body.classList.remove("is-offline"); show(t); }, tab); await page.waitForTimeout(1300); await snap(page, `old-${v}-${mode}`); });
     await step("old rooms " + mode, async () => { await page.evaluate(() => { show("chat"); dmDrawChannels(); dmDrawer(true); }); await page.waitForTimeout(900); await snap(page, `old-p-rooms-${mode}`); await page.evaluate(() => dmDrawer(false)); await page.waitForTimeout(400); });
   }
   await ctx.close();

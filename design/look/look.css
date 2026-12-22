@@ -20,7 +20,7 @@
   --lift: 0 1px 2px rgba(0, 0, 0, .3), 0 10px 24px -10px rgba(0, 0, 0, .5);
 }
 [data-k=blue] { --k: var(--blue); } [data-k=orange] { --k: var(--orange); } [data-k=green] { --k: var(--green); }
-[data-k=yellow] { --k: var(--yellow); } [data-k=violet] { --k: var(--violet); } [data-k=aqua] { --k: var(--aqua); }
+[data-k=yellow] { --k: var(--yellow); --f: #f7b500; } [data-k=violet] { --k: var(--violet); } [data-k=aqua] { --k: var(--aqua); }
 [data-k=pink] { --k: var(--pink); } [data-k=red] { --k: var(--red); } [data-k=gray] { --k: var(--gray); }
 * { box-sizing: border-box; margin: 0; }
 body { font: 400 14px/1.5 Geist, system-ui, sans-serif; color: var(--ink); background: var(--ground); -webkit-font-smoothing: antialiased; }
@@ -55,7 +55,7 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 .nav { display: grid; gap: 2px; }
 .nav button, .rooms button { display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; padding: 0 10px 0 9px; border-radius: 10px; }
 .nav svg.i { color: var(--k); }
-.nav [aria-current], .rooms [aria-current] { background: color-mix(in srgb, var(--k, var(--blue)) var(--mix), transparent); font-weight: 500; }
+.nav [aria-current], .rooms [aria-current] { background: color-mix(in srgb, var(--f, var(--k, var(--blue))) calc(var(--mix) + 3%), transparent); font-weight: 500; }
 .count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 7px; font-size: 12px; line-height: 20px; text-align: center; font-weight: 600; color: var(--k); background: color-mix(in srgb, var(--k) var(--mix), transparent); }
 .cap { display: flex; align-items: center; height: 32px; margin: 18px 0 4px; padding-inline-start: 8px; color: var(--ink-2); font-size: 13px; font-weight: 500; }
 .cap .act { width: 28px; height: 28px; }
@@ -165,7 +165,7 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 .foot { display: grid; grid-template-columns: repeat(4, 1fr); padding: 7px 10px 20px; background: var(--ground); flex: none; border-top: 1px solid var(--line); }
 .foot button { display: grid; justify-items: center; gap: 3px; font-size: 12px; font-weight: 500; color: var(--ink-2); }
 .foot button > span { width: 54px; height: 32px; border-radius: 12px; display: grid; place-items: center; } .foot svg.i { width: 21px; height: 21px; }
-.foot [aria-current] { color: var(--ink); } .foot [aria-current] > span { color: var(--k); background: color-mix(in srgb, var(--k) calc(var(--mix) + 6%), transparent); }
+.foot [aria-current] { color: var(--ink); } .foot [aria-current] > span { color: var(--k); background: color-mix(in srgb, var(--f, var(--k)) calc(var(--mix) + 6%), transparent); }
 .phone .body { flex: 1; min-height: 0; overflow: hidden; padding: 0 16px; }
 .phone .title { display: flex; align-items: center; gap: 4px; height: 44px; font-size: 21px; letter-spacing: -.01em; }
 .phone .jobs li { padding: 10px 4px; }
