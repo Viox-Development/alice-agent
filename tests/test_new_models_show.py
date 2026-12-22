@@ -138,6 +138,7 @@ def test_a_chatgpt_list_is_read_again_after_an_hour(monkeypatch):
     started: list = []
     monkeypatch.setattr(chatgpt.threading, "Thread", lambda *a, **k: SimpleNamespace(
         start=lambda: (started.append(1), chatgpt._fetching.release())))
+    monkeypatch.setattr(chatgpt, "MODELS_MAX_AGE", 3600.0)
     account = {"models": ["gpt-6.1-terra"], "models_tried": time.time() - 60}
     monkeypatch.setattr(chatgpt, "load_auth", lambda: account)
     monkeypatch.setattr(chatgpt, "_update_active", lambda **kw: account.update(kw))

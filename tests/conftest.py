@@ -249,6 +249,11 @@ def isolated_home(tmp_path, monkeypatch):
 
     # A test that builds the app server must not download CLIProxyAPI from GitHub and start it.
     monkeypatch.setattr(cliproxy, "start_in_background", lambda install=False, version="": None)
+    from alice.providers import chatgpt
+
+    # A saved ChatGPT model list without a date counts as old and is read again from chatgpt.com in the background,
+    # and that read held the lock the next test on the worker needed. Tests about the age set it themselves.
+    monkeypatch.setattr(chatgpt, "MODELS_MAX_AGE", float("inf"))
     from alice import plugins
 
     # Loaded plugins are module state: one test's scaffold plugin ("hava_durumu") showed up in the setup panel's

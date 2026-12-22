@@ -771,7 +771,7 @@ class ChatGPTProvider(OpenAICompatProvider):
                 raise ProviderError("server", f"could not read the model list: {r.text[:160]}", 200) from e
             out = parse_models(data)
             if out:
-                _update_active(models=[m["id"] for m in out], models_error="")
+                _update_active(models=[m["id"] for m in out], models_error="", models_tried=time.time())
                 return out
             seen = r.text[:200]
         raise ProviderError("server", f"the model list came back empty (server answer: {seen or 'empty'})", 200)
