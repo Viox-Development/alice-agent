@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Only one group of pictures: "desktop", "phone", "layers", "live" or "cloud" (empty: all)'
+        description: 'Only these pictures, with commas: "desktop", "phone", "layers", "live", "cloud" (empty: all)'
         default: ""
       lang:
         description: 'Interface language ("en", "tr")'
